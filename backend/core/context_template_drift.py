@@ -54,10 +54,8 @@ file) to merge, and the file is never written:
 State lives beside the context files in ``.template-seeds.json``::
 
     {"version": 1, "files": {"SELF.md": {"template_sha256": "<hex>" | null,
-                                          "recorded_at": "<iso>",
                                           "pending": null | {"template_sha256": "<hex>",
-                                                             "kind": "untouched|edited|unrecorded",
-                                                             "raised_at": "<iso>"}}}}
+                                                             "kind": "untouched|edited|unrecorded"}}}}
 
 ``core.attention_authority._collect_template_drift`` reads it (read-only). The person
 confirms on the card, or an agent runs the CLI below on their yes in chat: ``python -m
@@ -116,10 +114,6 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 def _state_path(context_dir: Path) -> Path:
     return Path(context_dir) / STATE_FILENAME
 
@@ -167,16 +161,12 @@ def _normalize(data: Any) -> dict[str, Any]:
         if not isinstance(name, str) or not isinstance(rec, dict):
             continue
         clean = {"template_sha256": _sha_or_none(rec.get("template_sha256")),
-                 "recorded_at": rec.get("recorded_at") if isinstance(rec.get("recorded_at"), str) else None,
                  "pending": None}
         pending = rec.get("pending")
         if (isinstance(pending, dict) and _sha_or_none(pending.get("template_sha256"))
                 and pending.get("kind") in (KIND_UNTOUCHED, KIND_EDITED, KIND_UNRECORDED)):
-            clean["pending"] = {
-                "template_sha256": pending["template_sha256"],
-                "kind": pending["kind"],
-                "raised_at": pending.get("raised_at") if isinstance(pending.get("raised_at"), str) else None,
-            }
+            clean["pending"] = {"template_sha256": pending["template_sha256"],
+                                "kind": pending["kind"]}
         files[name] = clean
     return {"version": STATE_VERSION, "files": files}
 
@@ -213,7 +203,6 @@ def _set_baseline(context_dir: Path, rec: dict[str, Any], filename: str,
                   template_bytes: bytes) -> None:
     _atomic_write(_snapshot_path(context_dir, filename), template_bytes)
     rec["template_sha256"] = _sha256(template_bytes)
-    rec["recorded_at"] = _now()
     rec["pending"] = None
 
 
@@ -288,12 +277,7 @@ def check(context_dir: Path, templates_dir: Optional[Path] = None) -> list[dict[
                         continue  # the same drift is already raised
                     rec = files.setdefault(filename, {"template_sha256": None})
                     rec.setdefault("template_sha256", None)
-                    same_drift = pending.get("template_sha256") == template_sha
-                    rec["pending"] = {
-                        "template_sha256": template_sha,
-                        "kind": kind,
-                        "raised_at": pending.get("raised_at") if same_drift else _now(),
-                    }
+                    rec["pending"] = {"template_sha256": template_sha, "kind": kind}
                     changed = True
             except OSError as exc:
                 logger.warning("template drift: cannot record %s: %s", filename, exc)
@@ -364,8 +348,6 @@ def pending_drifts(context_dir: Path) -> list[dict[str, Any]]:
             "file": filename,
             "kind": pending["kind"],
             "template_sha256": str(pending.get("template_sha256") or ""),
-            "baseline_sha256": rec.get("template_sha256"),
-            "raised_at": pending.get("raised_at"),
         })
     return rows
 
@@ -397,13 +379,11 @@ def _baseline_text(context_dir: Path, filename: str) -> Optional[str]:
     return data.decode("utf-8", errors="replace")
 
 
-def template_change_diff(context_dir: Path, filename: str,
-                         templates_dir: Optional[Path] = None) -> Optional[str]:
+def template_change_diff(context_dir: Path, filename: str) -> Optional[str]:
     """The diff from the baseline template to the current one (product text only),
     or None when no verified baseline text is kept (an unrecorded file)."""
-    templates_dir = Path(templates_dir) if templates_dir else default_templates_dir()
     old = _baseline_text(context_dir, filename)
-    new = _read_text(templates_dir / filename)
+    new = _read_text(default_templates_dir() / filename)
     if old is None or new is None:
         return None
     return _diff(old, new, f"template {filename} (when copied)", f"template {filename} (now)")
@@ -489,26 +469,23 @@ def apply(context_dir: Path, filename: str,
     return True, f"{filename}: updated to the new template."
 
 
-def card_view(context_dir: Path, filename: str,
-              templates_dir: Optional[Path] = None) -> Optional[dict[str, Any]]:
+def card_view(context_dir: Path, filename: str) -> Optional[dict[str, Any]]:
     """What the person's Needs You card shows of one pending drift: its kind, the
     template hash it was raised for, and the diff from the person's live file to the
     product's new version (what taking the new version changes in their file). None when
     nothing is pending for *filename*. Read-only; the text is shown as plain text."""
     context_dir = Path(context_dir)
-    templates_dir = Path(templates_dir) if templates_dir else default_templates_dir()
     row = next((r for r in pending_drifts(context_dir) if r["file"] == filename), None)
     if row is None:
         return None
     live = _read_text(context_dir / filename) or ""
-    new = _read_text(templates_dir / filename)
+    new = _read_text(default_templates_dir() / filename)
     return {"file": filename, "kind": row["kind"], "template_sha256": row["template_sha256"],
             "diff": None if new is None else _diff(live, new, f"{filename} (yours)",
                                                    f"{filename} (the product's new version)")}
 
 
-def replace_with_template(context_dir: Path, filename: str, template_sha256: str,
-                          templates_dir: Optional[Path] = None, *,
+def replace_with_template(context_dir: Path, filename: str, template_sha256: str, *,
                           trash: Optional[Any] = None) -> tuple[bool, str]:
     """The person chose the product's new version over their own edits (an ``edited``
     item, on its card after a confirm). A copy of the live file goes to the Trash first
@@ -520,7 +497,7 @@ def replace_with_template(context_dir: Path, filename: str, template_sha256: str
     if filename not in tracked_files():
         return False, f"{filename}: not a product-owned context file; nothing changed."
     context_dir = Path(context_dir)
-    templates_dir = Path(templates_dir) if templates_dir else default_templates_dir()
+    templates_dir = default_templates_dir()
     if trash is None:
         from send2trash import send2trash as trash
     with md_lock(_state_path(context_dir)):
@@ -568,7 +545,7 @@ def resolve(context_dir: Path, filename: str,
     if filename not in tracked_files():
         return False, f"{filename}: not a product-owned context file; nothing changed."
     context_dir = Path(context_dir)
-    templates_dir = Path(templates_dir) if templates_dir else default_templates_dir()
+    templates_dir = default_templates_dir()
     with md_lock(_state_path(context_dir)):
         state = _read_state(context_dir, isolate_corrupt=True)
         rec = state["files"].get(filename)

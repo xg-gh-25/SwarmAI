@@ -66,7 +66,7 @@ class TestAncestryDetection:
         # relay (the caller is reaped before a daemon-killing op completes, so
         # there's nobody to read a /tmp file; outcome is observed out-of-band).
         with patch.object(dg.subprocess, "Popen") as mock_popen:
-            ret = dg.reexec_detached(["echo", "hi"], op="stop")
+            ret = dg.reexec_detached(["echo", "hi"])
         assert ret is None  # fire-and-forget returns nothing
         _, kwargs = mock_popen.call_args
         assert kwargs.get("start_new_session") is True

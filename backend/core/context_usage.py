@@ -33,7 +33,6 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -92,16 +91,6 @@ class TranscriptUsage:
     tokens: Optional[int]
     model: Optional[str]
     basis: str
-    measured_at: Optional[float]
-
-
-def _parse_ts(value: object) -> Optional[float]:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return None
 
 
 def _usage_tokens(usage: object) -> int:
@@ -197,22 +186,19 @@ def _scan_transcript_usage(path: Path, chunk_size: int) -> Optional[TranscriptUs
             if found is not None:
                 # Only the model is still missing (compaction found first).
                 if kind == "assistant" and _real_model(row):
-                    return TranscriptUsage(found.tokens, _real_model(row),
-                                           found.basis, found.measured_at)
+                    return TranscriptUsage(found.tokens, _real_model(row), found.basis)
                 continue
             if kind == "system" and row.get("subtype") == "compact_boundary":
                 md = row.get("compactMetadata")
                 post = md.get("postTokens") if isinstance(md, dict) else None
                 tokens = post if isinstance(post, int) and post > 0 else None
-                found = TranscriptUsage(tokens, None, "post_compact",
-                                        _parse_ts(row.get("timestamp")))
+                found = TranscriptUsage(tokens, None, "post_compact")
                 continue
             if kind == "assistant":
                 msg = row.get("message")
                 tokens = _usage_tokens(msg.get("usage") if isinstance(msg, dict) else None)
                 if tokens > 0:
-                    return TranscriptUsage(tokens, _real_model(row), "last_call",
-                                           _parse_ts(row.get("timestamp")))
+                    return TranscriptUsage(tokens, _real_model(row), "last_call")
     except OSError as exc:
         logger.warning("context_usage: cannot read transcript %s: %s", path, exc)
         return None
@@ -222,7 +208,7 @@ def _scan_transcript_usage(path: Path, chunk_size: int) -> Optional[TranscriptUs
 def snapshot_from_transcript(
     sdk_session_id: Optional[str],
     fallback_model: Optional[str],
-    requested_at: Optional[float] = None,
+    requested_at: float,
 ) -> dict:
     """Snapshot of what ``--resume`` of ``sdk_session_id`` would reload.
 
@@ -231,8 +217,7 @@ def snapshot_from_transcript(
     answer describes the backend's state as of that request, so it must beat
     any older value the frontend holds (a transcript row's own timestamp could
     lose to a "none" pushed moments earlier) while the caller's post-read live
-    check keeps it from beating a value recorded during the read. Without it,
-    the transcript row's timestamp is used.
+    check keeps it from beating a value recorded during the read.
     Blocking file I/O: run in a worker thread.
     """
     if not sdk_session_id:
@@ -243,11 +228,10 @@ def snapshot_from_transcript(
     if path is None:
         return none_snapshot(measured_at=requested_at)
     usage = read_transcript_usage(path)
-    stamp = requested_at if requested_at is not None else (usage.measured_at if usage else None)
     if usage is None or usage.tokens is None:
-        return none_snapshot(measured_at=stamp)
+        return none_snapshot(measured_at=requested_at)
     snap = build_snapshot(
         usage.tokens, usage.model or fallback_model,
-        source="transcript", basis=usage.basis, measured_at=stamp,
+        source="transcript", basis=usage.basis, measured_at=requested_at,
     )
-    return snap if snap is not None else none_snapshot(measured_at=stamp)
+    return snap if snap is not None else none_snapshot(measured_at=requested_at)

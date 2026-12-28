@@ -382,7 +382,7 @@ def _render_ddd(unit_id: str, group: Mapping[str, Any], *, answer: Any = None,
     source = re.sub(r"\W", "_", str(group.get("source") or "ingestion")) or "ingestion"
     rendered = render_ddd_unit(
         _ddd_entry(group, title, fallback_body, answer, effective),
-        date_str=_now().date().isoformat(), source=source,
+        source=source,
         taint="external" if bool(group.get("cited_external")) else None)
     lead, _, meta = rendered.partition("\n")
     marker = f"cand:{unit_id}"

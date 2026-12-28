@@ -225,8 +225,6 @@ def test_no_recorded_hash_self_differs_one_item(env, monkeypatch):
 
 def test_same_drift_never_raises_a_second_item(env, monkeypatch):
     ws, ctx, tpl = env
-    ticks = iter(range(10_000))
-    monkeypatch.setattr(ctd, "_now", lambda: f"2026-11-15T10:{next(ticks):05d}")  # every call differs
     _seed(ctx, tpl)
     (ctx / "SELF.md").write_text(OLD_SELF + MINE, encoding="utf-8")  # the person's edit: an item
     (tpl / "SELF.md").write_text(NEW_SELF, encoding="utf-8")
@@ -238,7 +236,7 @@ def test_same_drift_never_raises_a_second_item(env, monkeypatch):
         ctd.check(ctx, tpl)
     assert [i.id for i in _items(ws, monkeypatch, tpl)] == [i.id for i in first]
     assert len(first) == 1
-    # not even rewritten: the drift recorded first (and when it was raised) stands
+    # not even rewritten: the drift recorded first stands
     assert (ctx / ctd.STATE_FILENAME).read_bytes() == state_after_first
     assert (ctx / ctd.STATE_FILENAME).stat().st_ino == inode_after_first
 
@@ -256,12 +254,9 @@ def test_edit_while_pending_keeps_one_item(env, monkeypatch):
     ctd.check(ctx, tpl)
     assert _items(ws, monkeypatch, tpl) == []          # untouched: applied, never asked
     (ctx / "SELF.md").write_text(OLD_SELF + "edit\n", encoding="utf-8")
-    raised_at = ctd.pending_drifts(ctx)[0]["raised_at"]
-    monkeypatch.setattr(ctd, "_now", lambda: "2099-01-01T00:00:00+00:00")
     assert [p["kind"] for p in ctd.check(ctx, tpl)] == ["edited"]
     after = _items(ws, monkeypatch, tpl)
     assert len(after) == 1
-    assert ctd.pending_drifts(ctx)[0]["raised_at"] == raised_at  # the same drift, not a new one
 
 
 def test_apply_refuses_after_live_edit(env):

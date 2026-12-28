@@ -1,8 +1,8 @@
-"""DailyActivity day file: one current block per session and kind (run_1ec5ea9d).
+"""DailyActivity day file: one current summary block per session (run_1ec5ea9d).
 
 Verifies the single writer's identity rule (upsert_session_block):
-- a second write for the same session + kind replaces its block, never appends one
-- different kinds (checkpoint / summary) and different sessions keep their own blocks
+- a second write for the same session replaces its block, never appends one
+- different sessions keep their own blocks; a checkpoint block an older version wrote stays
 - text outside the session's own markers (legacy blocks, captures) is byte-identical
 - frontmatter sessions_count grows once per new summary block, not per write
 - the JSONL sidecar keeps one record per session (latest wins)
@@ -33,23 +33,24 @@ def _summary(title="Summary title one", sentence="sentence body"):
                              summary_sentence=sentence, session_title=title)
 
 
-def test_same_session_and_kind_is_replaced_not_appended(tmp_path):
+def test_same_session_is_replaced_not_appended(tmp_path):
     f = tmp_path / "2026-10-21.md"
-    upsert_session_block(f, "s1", "checkpoint", "## 10:00 | s1 | 📸 Mid-session checkpoint\n**Files:** `a.py`\n")
-    upsert_session_block(f, "s1", "checkpoint", "## 10:05 | s1 | 📸 Mid-session checkpoint\n**Files:** `a.py`, `b.py`\n")
+    upsert_session_block(f, "s1", "## 10:00 | s1 | 📸 Mid-session checkpoint\n**Files:** `a.py`\n")
+    upsert_session_block(f, "s1", "## 10:05 | s1 | 📸 Mid-session checkpoint\n**Files:** `a.py`, `b.py`\n")
     text = f.read_text(encoding="utf-8")
     assert text.count("Mid-session checkpoint") == 1
     assert "`b.py`" in text and "10:00" not in text
 
 
-def test_kinds_and_sessions_keep_their_own_blocks(tmp_path):
+def test_sessions_and_an_older_checkpoint_keep_their_own_blocks(tmp_path):
     f = tmp_path / "2026-10-21.md"
-    upsert_session_block(f, "s1", "checkpoint", "## 10:00 | s1 | 📸 Mid-session checkpoint\n")
-    upsert_session_block(f, "s1", "summary", "## 10:10 | s1 | Session summary\n")
-    upsert_session_block(f, "s2", "checkpoint", "## 10:20 | s2 | 📸 Mid-session checkpoint\n")
-    upsert_session_block(f, "s1", "checkpoint", "## 10:30 | s1 | 📸 Mid-session checkpoint\n")
+    f.write_text("<!-- da:checkpoint:s1 -->\n## 10:00 | s1 | 📸 Mid-session checkpoint\n<!-- /da -->\n",
+                 encoding="utf-8")                      # written by an older version
+    upsert_session_block(f, "s1", "## 10:10 | s1 | Session summary\n")
+    upsert_session_block(f, "s2", "## 10:20 | s2 | Other summary\n")
+    upsert_session_block(f, "s1", "## 10:30 | s1 | Session summary\n")
     text = f.read_text(encoding="utf-8")
-    assert text.count("| s1 | 📸") == 1 and text.count("| s2 | 📸") == 1
+    assert text.count("| s1 | 📸") == 1 and text.count("| s2 | Other summary") == 1
     assert text.count("Session summary") == 1
     assert "10:30 | s1" in text
 
@@ -61,19 +62,20 @@ def test_text_outside_the_session_markers_is_byte_identical(tmp_path):
               "**🔔 High-signal capture** (09:01): a capture line\n"
               "## 09:30 | old11111 | 📸 Mid-session checkpoint\n**Files:** `x.py`\n")
     f.write_text(legacy, encoding="utf-8")
-    upsert_session_block(f, "new1", "checkpoint", "## 11:00 | new1 | 📸 Mid-session checkpoint\n")
-    upsert_session_block(f, "new1", "checkpoint", "## 11:05 | new1 | 📸 Mid-session checkpoint\n")
+    upsert_session_block(f, "new1", "## 11:00 | new1 | 📸 Mid-session checkpoint\n")
+    upsert_session_block(f, "new1", "## 11:05 | new1 | 📸 Mid-session checkpoint\n")
     text = f.read_text(encoding="utf-8")
-    assert text.startswith(legacy.rstrip("\n"))
+    # only the count of sessions moves: one new block, written twice
+    assert text.startswith(legacy.rstrip("\n").replace("sessions_count: 3", "sessions_count: 4"))
     assert text.count("11:05 | new1") == 1 and "11:00 | new1" not in text
 
 
 def test_broken_marker_never_deletes_text(tmp_path):
     # F1: a start marker without its end marker (hand edit) is left alone.
     f = tmp_path / "2026-10-21.md"
-    f.write_text("<!-- da:checkpoint:s1 -->\n## 09:00 | s1 | broken\nuser notes here\n", encoding="utf-8")
-    upsert_session_block(f, "s1", "checkpoint", "## 10:00 | s1 | 📸 Mid-session checkpoint\n")
-    upsert_session_block(f, "s1", "checkpoint", "## 10:05 | s1 | 📸 Mid-session checkpoint\n")
+    f.write_text("<!-- da:summary:s1 -->\n## 09:00 | s1 | broken\nuser notes here\n", encoding="utf-8")
+    upsert_session_block(f, "s1", "## 10:00 | s1 | 📸 Mid-session checkpoint\n")
+    upsert_session_block(f, "s1", "## 10:05 | s1 | 📸 Mid-session checkpoint\n")
     text = f.read_text(encoding="utf-8")
     assert "user notes here" in text and "09:00 | s1 | broken" in text
     assert text.count("📸 Mid-session checkpoint") == 1 and "10:05" in text
@@ -105,7 +107,7 @@ def test_concurrent_writers_all_land(tmp_path):
     # F2: block upserts and plain captures from many threads serialize on one lock.
     f = tmp_path / "2026-10-21.md"
     def block(i):
-        upsert_session_block(f, f"s{i}", "checkpoint", f"## 10:00 | s{i} | 📸 Mid-session checkpoint\n")
+        upsert_session_block(f, f"s{i}", f"## 10:00 | s{i} | 📸 Mid-session checkpoint\n")
     def capture(i):
         append_daily_text(f, f"**🔔 High-signal capture** (10:00): capture {i}\n")
     ts = [threading.Thread(target=block, args=(i,)) for i in range(15)]
@@ -122,7 +124,7 @@ def test_concurrent_writers_all_land(tmp_path):
 def test_quoted_markers_in_text_do_not_break_the_block(tmp_path):
     f = tmp_path / "2026-10-21.md"
     for i in range(3):
-        upsert_session_block(f, "s1", "summary",
+        upsert_session_block(f, "s1",
                              f"## 10:0{i} | s1 | about markers\nquoting <!-- /da --> and <!-- da:summary:x --> v{i}\n")
     text = f.read_text(encoding="utf-8")
     assert text.count("about markers") == 1 and "v2" in text and "v0" not in text and "v1" not in text
@@ -130,8 +132,8 @@ def test_quoted_markers_in_text_do_not_break_the_block(tmp_path):
 
 def test_session_without_an_id_never_overwrites_another(tmp_path):
     f = tmp_path / "2026-10-21.md"
-    upsert_session_block(f, "unknown", "checkpoint", "## 10:00 | unknown | first\n")
-    upsert_session_block(f, "unknown", "checkpoint", "## 10:01 | unknown | second\n")
+    upsert_session_block(f, "unknown", "## 10:00 | unknown | first\n")
+    upsert_session_block(f, "unknown", "## 10:01 | unknown | second\n")
     text = f.read_text(encoding="utf-8")
     assert "first" in text and "second" in text
 
@@ -142,7 +144,7 @@ def test_rewrite_keeps_the_day_file_mode(tmp_path):
     f = tmp_path / "2026-10-21.md"
     f.write_text("---\ndate: \"x\"\n---\n", encoding="utf-8")
     os.chmod(f, 0o644)
-    upsert_session_block(f, "s1", "checkpoint", "## 10:00 | s1 | c\n")
+    upsert_session_block(f, "s1", "## 10:00 | s1 | c\n")
     assert stat.S_IMODE(f.stat().st_mode) == 0o644
 
 
@@ -164,9 +166,9 @@ def test_long_session_rerun_keeps_one_summary_block(tmp_path):
 
 def test_rewritten_block_moves_to_the_end(tmp_path):
     f = tmp_path / "2026-10-21.md"
-    upsert_session_block(f, "early", "checkpoint", "## 09:00 | early | 📸 Mid-session checkpoint\nv1\n")
-    upsert_session_block(f, "other", "summary", "## 10:00 | other | Other session\n")
-    upsert_session_block(f, "early", "checkpoint", "## 11:00 | early | 📸 Mid-session checkpoint\nv2\n")
+    upsert_session_block(f, "early", "## 09:00 | early | 📸 Mid-session checkpoint\nv1\n")
+    upsert_session_block(f, "other", "## 10:00 | other | Other session\n")
+    upsert_session_block(f, "early", "## 11:00 | early | 📸 Mid-session checkpoint\nv2\n")
     text = f.read_text(encoding="utf-8")
     assert text.rstrip().endswith("v2\n<!-- /da -->".rstrip())
     assert text.index("Other session") < text.index("v2") and "v1" not in text
@@ -174,7 +176,7 @@ def test_rewritten_block_moves_to_the_end(tmp_path):
 
 def test_day_file_lock_is_hidden(tmp_path):
     f = tmp_path / "2026-10-21.md"
-    upsert_session_block(f, "s1", "checkpoint", "## 10:00 | s1 | c\n")
+    upsert_session_block(f, "s1", "## 10:00 | s1 | c\n")
     append_daily_text(f, "capture\n")
     names = sorted(p.name for p in tmp_path.iterdir())
     assert all(n.startswith(".") for n in names if n.endswith(".lock")), names
@@ -186,9 +188,10 @@ def test_backlog_skip_sees_only_a_summary_not_a_checkpoint(tmp_path):
     # a checkpoint or crash-recovery block (which carries the full id) is not enough.
     from core.daily_activity_writer import has_session_summary
     f = tmp_path / "2026-10-21.md"
-    upsert_session_block(f, "sess-full-id-1", "checkpoint", "## 10:00 | sess-ful | 📸 Mid-session checkpoint\n")
+    f.write_text("<!-- da:checkpoint:sess-full-id-1 -->\n## 10:00 | sess-ful | 📸 Mid-session checkpoint\n"
+                 "<!-- /da -->\n", encoding="utf-8")
     assert not has_session_summary(f.read_text(encoding="utf-8"), "sess-full-id-1")
-    upsert_session_block(f, "sess-full-id-1", "summary", "## 10:30 | sess-ful | Summary\n")
+    upsert_session_block(f, "sess-full-id-1", "## 10:30 | sess-ful | Summary\n")
     assert has_session_summary(f.read_text(encoding="utf-8"), "sess-full-id-1")
 
 

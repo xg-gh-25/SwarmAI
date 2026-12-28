@@ -40,7 +40,7 @@ def _doc(rendered: str, section: str = "Recent Decisions") -> str:
 
 @pytest.mark.parametrize("etype", list(VALID_TYPES))
 def test_round_trip_keeps_type_title_section_source_taint(etype):
-    text = render_ddd_unit(_entry(etype), date_str="2026-10-27", taint="external")
+    text = render_ddd_unit(_entry(etype), taint="external")
     entries = parse_entries(_doc(text))
     assert len(entries) == 1
     e = entries[0]
@@ -52,14 +52,14 @@ def test_round_trip_keeps_type_title_section_source_taint(etype):
 
 
 def test_untainted_entry_has_no_taint():
-    text = render_ddd_unit(_entry("decision"), date_str="2026-10-27")
+    text = render_ddd_unit(_entry("decision"))
     (e,) = parse_entries(_doc(text))
     assert e.taint == ""
     assert "taint" not in text
 
 
 def test_body_carries_the_answer_card_fields_and_sources():
-    text = render_ddd_unit(_entry("decision"), date_str="2026-10-27")
+    text = render_ddd_unit(_entry("decision"))
     line = text.splitlines()[0]
     for part in ("**How:** python_requires", "**Why:** match statements",
                  "**Rejected:** keeping 3.9", "(sources: pyproject.toml; CHANGES.rst#2.2.0)"):
@@ -95,9 +95,9 @@ def test_taint_with_supersession_parses():
 ])
 def test_render_refuses_what_the_parser_cannot_read_back(bad):
     with pytest.raises(ValueError):
-        render_ddd_unit(bad, date_str="2026-10-27")
+        render_ddd_unit(bad)
 
 
 def test_render_refuses_an_unknown_taint():
     with pytest.raises(ValueError):
-        render_ddd_unit(_entry("model"), date_str="2026-10-27", taint="user")
+        render_ddd_unit(_entry("model"), taint="user")

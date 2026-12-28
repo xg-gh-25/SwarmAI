@@ -282,7 +282,7 @@ def check_entry(entry, evidence: Evidence, stamp: str) -> dict:
     from core.ddd_entry_lifecycle import render_ddd_unit
     v = validate(entry, evidence)
     try:
-        v["block"] = render_ddd_unit(v["render"], date_str=stamp, source="bootstrap",
+        v["block"] = render_ddd_unit(v["render"], source="bootstrap",
                                      taint=v["taint"])
     except Rejected:
         raise

@@ -217,9 +217,9 @@ def test_baseline_trust_reads_the_entry_metadata_taint(tmp_path: Path, monkeypat
     doc = tmp_path / "Projects/P/2-understanding/TECH.md"
     doc.parent.mkdir(parents=True)
     tainted = render_ddd_unit({"type": "pitfall", "title": "Repo claim", "what": "Read from a repo."},
-                              date_str="2026-10-27", source="bootstrap", taint="external")
+                              source="bootstrap", taint="external")
     clean = render_ddd_unit({"type": "guideline", "title": "User claim", "what": "Said by the user."},
-                            date_str="2026-10-27", source="manual")
+                            source="manual")
     doc.write_text(f"# Tech\n\n## Runtime Traps\n\n{tainted}\n{clean}\n", encoding="utf-8")
     monkeypatch.setattr(writer, "_workspace", lambda: tmp_path)
     trust = {row["identity"]: row["trust"] for row in writer._manifest_entry(doc)["units"]}

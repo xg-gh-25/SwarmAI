@@ -70,7 +70,6 @@ import re
 import logging
 import threading
 from collections import OrderedDict
-from datetime import datetime, date
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -83,12 +82,6 @@ logger = logging.getLogger(__name__)
 MEMORY_INDEX_START = "<!-- MEMORY_INDEX_START -->"
 MEMORY_INDEX_END = "<!-- MEMORY_INDEX_END -->"
 
-
-# ── Section definitions: imported from single source of truth ─────────
-from .ddd_entry_lifecycle import (
-    MEMORY_EVERGREEN_SECTIONS,
-    MEMORY_PREFIX_TO_SECTION,
-)
 
 # Common stop words to filter from keyword matching
 _STOP_WORDS = frozenset({
@@ -136,17 +129,6 @@ def _tokenize_lower(text: str) -> list[str]:
     )]
 
 
-# Mapping from ref prefix → MEMORY.md section name (from single source)
-_REF_PREFIX_TO_SECTION: dict[str, str] = {
-    **MEMORY_PREFIX_TO_SECTION,
-    # Legacy prefixes (backward compat for old index entries)
-    "KD": "Decisions",
-    "RC": "Guidelines",
-    "LL": "Pitfalls",
-}
-
-
-# ── Index Generation ──────────────────────────────────────────────────
 
 
 _SECTION_HEAD_RE = re.compile(r"^##\s+(.+)$")
@@ -206,9 +188,6 @@ def parse_memory_sections(content: str) -> dict[str, str]:
         else:
             sections[name] = body_part
     return sections
-
-
-# ── Keyword Relevance ─────────────────────────────────────────────────
 
 
 # ── Okapi-BM25 keyword scorer (run_1e2e663b, recall semantic upgrade) ──
@@ -522,9 +501,6 @@ def _normalize_bm25_scores(raw: dict[str, float]) -> dict[str, float]:
     return {k: v / hi for k, v in raw.items()}
 
 
-# ── Section Selection ─────────────────────────────────────────────────
-
-
 # ── SessionRecall singleton cache ────────────────────────────────────
 
 _session_recall_cache: dict[str, object] = {}  # db_path_str → SessionRecall
@@ -572,8 +548,6 @@ def _section_body_scores(
     user_message: str,
     sections: dict[str, str],
     superseded_keys: set[str] | None = None,
-    *,
-    include_evergreen: bool = False,
 ) -> dict[str, float]:
     """Score MEMORY ## sections against a query by body-BM25 (index-free).
 
@@ -586,24 +560,15 @@ def _section_body_scores(
     + more; (2) ``_bm25_tokenize`` emits CJK bigrams → natively cross-language,
     where the old index leg's whole-token/prefix CJK match missed reordered CJK.
 
-    ``include_evergreen`` selects the two callers' different section scopes — the
-    ONE seam where injection and recall legitimately differ:
-      • INJECTION (STEP1, default False): evergreen (principle/correction/COE/
-        standing-preference/open-threads) is ALWAYS injected in full (CYCLE 2), so
-        it is NOT keyword-selected — only OPERATIONAL sections are scored.
-      • RECALL (STEP5a, True): recall returns SCOPED sections by query (not full
-        injection), so evergreen MUST be reachable by a matching query too — score
-        ALL sections.
+    Every section is scored: recall returns SCOPED sections by query, so an evergreen
+    one (Principles, Corrections, COE) must be reachable by a matching query too.
 
     superseded entries are stripped from each body before scoring (see
     ``_strip_superseded_entries``).
 
     Returns ``{section_name: normalized_score in [0,1]}``; empty if none match.
     """
-    corpus_sections = {
-        name: body for name, body in sections.items()
-        if body.strip() and (include_evergreen or name not in MEMORY_EVERGREEN_SECTIONS)
-    }
+    corpus_sections = {name: body for name, body in sections.items() if body.strip()}
     if not corpus_sections:
         return {}
     _sup = superseded_keys or set()
@@ -631,9 +596,6 @@ def _extract_superseded_keys(memory_content: str) -> set[str]:
     return superseded
 
 
-# ── Memory Injection ──────────────────────────────────────────────────
-
-
 # ── Index Injection / Extraction ──────────────────────────────────────
 
 
@@ -645,8 +607,8 @@ def extract_body_without_index(content: str) -> str:
     2. Bare '## Memory Index' sections written by agent Edit tool (no markers)
 
     The bare section is the root cause of duplicate indexes: the agent
-    writes a '## Memory Index' via Edit, then inject_index_into_memory
-    adds a marker-wrapped copy at the top — two copies coexist.
+    wrote a '## Memory Index' via Edit beside the marker-wrapped copy the retired
+    generator added — two copies coexist.
 
     Returns the original content if no index block is present.
     """

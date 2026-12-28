@@ -20,8 +20,8 @@ import pytest
 from core.ddd_entry_lifecycle import format_memory_entry, parse_entries
 
 
-def _entry(etype: str, title: str, body: str, d: str, run_id: str | None = None) -> str:
-    lead, meta = format_memory_entry(etype, title, body, d, run_id)
+def _entry(etype: str, title: str, body: str, d: str) -> str:
+    lead, meta = format_memory_entry(etype, title, body, d)
     return f"{lead}\n{meta}"
 
 

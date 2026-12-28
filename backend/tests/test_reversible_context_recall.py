@@ -27,7 +27,7 @@ def _large_memory() -> str:
     30K-token threshold, forcing selective mode where most sections are excluded.
     """
     pad = ("lorem ipsum dolor sit amet consectetur adipiscing elit " * 60 + "\n")
-    # Index keys map to section names via memory_index._REF_PREFIX_TO_SECTION:
+    # Index keys map to section names:
     #   COE→"COE Registry", LL→"Lessons Learned", KD→"Key Decisions", RC→"Recent Context".
     index = (
         "## Memory Index\n"

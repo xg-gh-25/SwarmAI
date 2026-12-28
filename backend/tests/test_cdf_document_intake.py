@@ -126,7 +126,7 @@ def test_what_a_unit_says_about_its_own_basis_is_replaced_by_the_document(cdf_en
     tech = cdf_env["ddd"] / "TECH.md"
     old = render_ddd_unit({"type": "pitfall", "title": "Two writers share one store",
                            "what": "Two writers share the store today; the person said so."},
-                          date_str="2026-12-01", source="S1")
+                          source="S1")
     tech.write_text(tech.read_text(encoding="utf-8").replace(
         "## Runtime Traps\n", f"## Runtime Traps\n\n{old}\n"), encoding="utf-8")
     target = next(e for e in relations_v2.pool(cdf_env["workspace"], "P")

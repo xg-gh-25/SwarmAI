@@ -43,7 +43,7 @@ def cdf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     written = render_ddd_unit({"type": "pitfall", "title": "Rebuild the graph after a rename",
                                "what": "A renamed module keeps its old node until the code "
                                        "graph is rebuilt; rebuild it before trusting impact."},
-                              date_str="2026-12-07", source="bootstrap")
+                              source="bootstrap")
     tech.write_text(f"# TECH\n\n## Runtime Traps\n\n{written}\n", encoding="utf-8")
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))

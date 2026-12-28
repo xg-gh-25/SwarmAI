@@ -522,7 +522,7 @@ def _still_protected(record: dict[str, Any]) -> dict[str, str]:
     return hit
 
 
-def _replace(path: str, new: bytes, expected: str) -> str:
+def _replace(path: str, new: bytes, expected: str) -> None:
     """Revision-checked atomic replace of a protected file that is not a governed corpus
     file, with the governed editor's MemoryGuard comparison (a new blocked match is
     refused; secrets are redacted), held under the file's ``md_lock`` like its other
@@ -541,7 +541,6 @@ def _replace(path: str, new: bytes, expected: str) -> str:
             raise StagedConflict("the file changed while it was being adopted")
         mode = target.stat().st_mode & 0o777 if target.exists() else None
         _atomic_write(target, data or b"", mode)
-    return _revision(path)
 
 
 def adopt(record_id: str, *, caller: "Caller") -> dict[str, Any]:
@@ -594,18 +593,18 @@ def _adopt(record_id: str, *, decided_by: str) -> dict[str, Any]:
                     from core.ingestion.api import StaleRevision
                     from core.ingestion.governed_edit import apply_user_edit
                     try:
-                        revision = apply_user_edit(Path(path), new, expected_revision=expected,
-                                                   actor=f"user:{decided_by}:staged-change")
+                        apply_user_edit(Path(path), new, expected_revision=expected,
+                                        actor=f"user:{decided_by}:staged-change")
                     except StaleRevision as exc:
                         raise StagedConflict(str(exc)) from exc
                 else:
-                    revision = _replace(path, new, expected)
+                    _replace(path, new, expected)
         except (StagedConflict, MemoryGuardError) as exc:
             record["last_error"] = str(exc)
             _save(record)
             raise
         record.update(status=ADOPTED, decided_at=_now(), decided_by=decided_by,
-                      last_error=None, revision=revision)
+                      last_error=None)
         _save(record)
     logger.info("context_staging: %s adopted change %s to %s", decided_by, record_id, path)
     return record

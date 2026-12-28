@@ -78,12 +78,12 @@ MAX_ANCESTRY_HOPS = 12
 # ── Daemon pid discovery ─────────────────────────────────────────────────────
 
 
-def _read_backend_json_pid(backend_json: Path = BACKEND_JSON_PATH) -> Optional[int]:
+def _read_backend_json_pid() -> Optional[int]:
     """Return the daemon pid recorded in backend.json, or None, also when the record's owner
     (a core/owner_id token: pid and start time) is gone: its pid may belong to another
     process by now."""
     try:
-        data = json.loads(backend_json.read_text())
+        data = json.loads(BACKEND_JSON_PATH.read_text())
         pid = data.get("pid")
         if pid is None:
             return None
@@ -94,17 +94,17 @@ def _read_backend_json_pid(backend_json: Path = BACKEND_JSON_PATH) -> Optional[i
         return None
 
 
-def _launchctl_pid(label: str = DAEMON_LABEL) -> Optional[int]:
+def _launchctl_pid() -> Optional[int]:
     """Return the pid launchd reports for the daemon service, or None.
 
-    Parses ``launchctl print gui/<uid>/<label>`` for the ``pid = N`` line.
+    Parses ``launchctl print gui/<uid>/<DAEMON_LABEL>`` for the ``pid = N`` line.
     This is the authoritative source — if backend.json disagrees (stale after
     a recycle), trust launchd.
     """
     try:
         uid = os.getuid()
         out = subprocess.run(  # lifetime: a short system query; starts no children
-            ["launchctl", "print", f"gui/{uid}/{label}"],
+            ["launchctl", "print", f"gui/{uid}/{DAEMON_LABEL}"],
             capture_output=True, text=True, timeout=5,
         )
         if out.returncode != 0:
@@ -173,10 +173,8 @@ def build_ancestry(start_pid: Optional[int] = None,
     return chain
 
 
-def is_daemon_descendant(daemon_pid: Optional[int] = None,
-                         start_pid: Optional[int] = None) -> bool:
-    """True if the current (or ``start_pid``) process should be treated as a
-    daemon descendant for the C034 prevention guard.
+def is_daemon_descendant(daemon_pid: Optional[int] = None) -> bool:
+    """True if the current process should be treated as a daemon descendant for the C034 prevention guard.
 
     FAIL-CLOSED: when the daemon pid cannot be resolved we return ``True`` —
     i.e. "treat as descendant, re-exec detached". Rationale: the pid is
@@ -195,13 +193,13 @@ def is_daemon_descendant(daemon_pid: Optional[int] = None,
         daemon_pid = read_daemon_pid()
     if daemon_pid is None:
         return True  # fail-closed: re-exec detached when we can't prove safety
-    return daemon_pid in build_ancestry(start_pid=start_pid)
+    return daemon_pid in build_ancestry()
 
 
 # ── Prevention: detached re-exec (fire-and-forget) ───────────────────────────
 
 
-def reexec_detached(argv: list[str], op: str) -> None:
+def reexec_detached(argv: list[str]) -> None:
     """Re-launch ``argv`` in a NEW session group, fire-and-forget.
 
     This is the C034 prevention primitive. The whole reason we detach is that
@@ -401,8 +399,7 @@ def clear_sentinel(sentinel_path: Path = SENTINEL_PATH) -> None:
         pass
 
 
-def sentinel_is_stale(sentinel: dict, now: Optional[float] = None,
-                      stale_seconds: int = SENTINEL_STALE_SECONDS) -> bool:
+def sentinel_is_stale(sentinel: dict) -> bool:
     """True if the sentinel is old enough that the guardian should recover.
 
     - ``permanent`` sentinels (written by ``stop``) are NEVER stale — the
@@ -418,20 +415,17 @@ def sentinel_is_stale(sentinel: dict, now: Optional[float] = None,
         return False
     if _owner_gone(sentinel.get("owner")):
         return True                     # the operation that wrote it is gone
-    if now is None:
-        now = time.time()
     written_at = sentinel.get("written_at")
     try:
-        age = now - float(written_at)
+        age = time.time() - float(written_at)
     except (TypeError, ValueError):
         return True
     if age < -60:  # dated >60s in the future → untrustworthy → stale
         return True
-    return age > stale_seconds
+    return age > SENTINEL_STALE_SECONDS
 
 
-def sentinel_held_for_reload(sentinel: dict, now: Optional[float] = None,
-                             stale_seconds: int = SENTINEL_STALE_SECONDS) -> bool:
+def sentinel_held_for_reload(sentinel: dict, now: Optional[float] = None) -> bool:
     """Whether a plist reload must wait for the op that wrote *sentinel*: its owner still runs
     and it is younger than the stale window. Unlike the guardian (``sentinel_is_stale``), a
     permanent ``stop`` sentinel holds a reload only within that window: the reload re-registers
@@ -442,7 +436,7 @@ def sentinel_held_for_reload(sentinel: dict, now: Optional[float] = None,
         age = (time.time() if now is None else now) - float(sentinel.get("written_at"))
     except (TypeError, ValueError):
         return False
-    return -60 <= age <= stale_seconds
+    return -60 <= age <= SENTINEL_STALE_SECONDS
 
 
 # ── Recovery: guardian decision (pure function) ──────────────────────────────
@@ -453,7 +447,7 @@ SKIP = "SKIP"
 
 def guardian_decision(*, registered: bool, port_alive: bool,
                       dead_probe_count: int, required_dead_probes: int,
-                      sentinel: Optional[dict], now: Optional[float] = None) -> dict:
+                      sentinel: Optional[dict]) -> dict:
     """Decide whether the guardian should re-bootstrap the daemon.
 
     Returns a dict: ``{"action": SHOULD_BOOTSTRAP|SKIP, "reason": str,
@@ -477,7 +471,7 @@ def guardian_decision(*, registered: bool, port_alive: bool,
                 "clear_sentinel": False}
 
     if sentinel is not None:
-        if sentinel_is_stale(sentinel, now=now):
+        if sentinel_is_stale(sentinel):
             return {"action": SHOULD_BOOTSTRAP,
                     "reason": "sentinel present but stale — recovering",
                     "clear_sentinel": True}
@@ -515,7 +509,7 @@ def _main(argv: list[str]) -> int:
         child_argv = argv[1:]
         if not child_argv:
             return 1
-        reexec_detached(child_argv, op="lifecycle")  # fire-and-forget
+        reexec_detached(child_argv)  # fire-and-forget
         return 0
 
     if cmd == "write-sentinel":

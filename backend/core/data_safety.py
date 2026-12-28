@@ -576,16 +576,15 @@ def record_recovery_choice(app_data_dir: Path | str, isolated_path: str) -> dict
     return rec
 
 
-def discard_isolated(app_data_dir: Path | str, isolated_path: str, *, trash=None) -> list[str]:
+def discard_isolated(app_data_dir: Path | str, isolated_path: str) -> list[str]:
     """The person's DISCARD of the pending entry *isolated_path* (an isolated data.db or
     settings file, never one left in place): the file and its -wal/-shm go to the Trash
-    (*trash*, default ``send2trash``), never unlinked, and the entry leaves the marker
+    (``send2trash``), never unlinked, and the entry leaves the marker
     (and any recorded choice for it goes). Returns the paths moved. Raises LookupError
     when no such entry is pending, ValueError for a file that was left in place (that is
     the live file)."""
+    from send2trash import send2trash as trash
     from utils.file_lock import md_lock
-    if trash is None:
-        from send2trash import send2trash as trash
     marker = _marker_path(app_data_dir)
     with md_lock(marker):
         data = _read_marker_raw(marker)

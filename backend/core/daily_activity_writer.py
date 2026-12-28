@@ -10,11 +10,11 @@ Two files per local day:
    structured fields; read by the prompt injection, the COE threads and the session
    statistics.
 
-Identity rule (run_1ec5ea9d): a session has ONE block per kind in a day file. Every
+Identity rule (run_1ec5ea9d): a session has ONE summary block in a day file. Every
 producer writes through ``upsert_session_block``, which removes that session's old
-marked block (``<!-- da:<kind>:<session_id> -->`` … ``<!-- /da -->``) and appends the
+marked block (``<!-- da:summary:<session_id> -->`` … ``<!-- /da -->``) and appends the
 new one at the END of the file. Other text is never changed apart from the blank lines
-around a removed block and the frontmatter's ``sessions_count`` / ``has_coe``. The
+around a removed block and the frontmatter's ``sessions_count``. The
 sidecar keeps one record per session (latest wins). Every writer of a day file takes
 the ONE hidden ``.DailyActivity.lock`` of the directory (``_day_lock``) and writes
 through a temp file + rename, so a crash mid-write cannot truncate the day. The
@@ -23,7 +23,7 @@ sidecar is best-effort — if it fails, the markdown is still written.
 Key public symbols:
 
 - ``write_daily_activity``  — Upsert a session's summary in a day file + sidecar.
-- ``upsert_session_block``  — The one way to write a session's block (any kind).
+- ``upsert_session_block``  — The one way to write a session's block.
 - ``append_daily_text``     — Append session-less text (captures, job notes) under the lock.
 - ``read_jsonl_sidecar``    — Read structured session data from a JSONL sidecar.
 - ``parse_frontmatter``     — Parse YAML frontmatter from file content.
@@ -196,8 +196,8 @@ def _file_day(file_path: Path) -> str:
         return date.today().isoformat()
 
 
-def _start_marker(kind: str, session_id: str) -> str:
-    return f"<!-- da:{kind}:{session_id} -->"
+def _start_marker(session_id: str) -> str:
+    return f"<!-- da:summary:{session_id} -->"
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -218,10 +218,10 @@ def _atomic_write(path: Path, text: str) -> None:
         raise
 
 
-def _line_starts(content: str, needle: str, start: int = 0) -> "list[int]":
+def _line_starts(content: str, needle: str) -> "list[int]":
     """Positions where ``needle`` occupies a whole line of ``content``."""
     out = []
-    i = content.find(needle, start)
+    i = content.find(needle)
     while i != -1:
         end = i + len(needle)
         if (i == 0 or content[i - 1] == "\n") and (end == len(content) or content[end] == "\n"):
@@ -232,18 +232,18 @@ def _line_starts(content: str, needle: str, start: int = 0) -> "list[int]":
 
 def has_session_summary(content: str, session_id: str) -> bool:
     """True if ``content`` (a day file) already holds this session's summary block."""
-    return bool(session_id) and _start_marker("summary", session_id) in content
+    return bool(session_id) and _start_marker(session_id) in content
 
 
-def _find_block(content: str, kind: str, session_id: str) -> "tuple[int, int] | None":
-    """Span (start, end) of this session's last COMPLETE block of ``kind``, or None.
+def _find_block(content: str, session_id: str) -> "tuple[int, int] | None":
+    """Span (start, end) of this session's last COMPLETE summary block, or None.
 
     Markers count only as whole lines. A start marker counts only if its end
     marker follows before any other da block starts, so a broken pair (hand
     edit) is never stretched over other text — it is left alone and a fresh
     block is appended instead.
     """
-    start = _start_marker(kind, session_id)
+    start = _start_marker(session_id)
     ends = _line_starts(content, _END_MARKER)
     best = None
     for i in _line_starts(content, start):
@@ -273,17 +273,13 @@ def _split_frontmatter(content: str) -> "tuple[str, str]":
     return content[:cut], content[cut:]
 
 
-def upsert_session_block(
-    file_path: Path, session_id: str, kind: str, text: str, *,
-    count_session: bool = False, has_coe: bool = False,
-) -> bool:
-    """Write ``text`` as this session's one block of ``kind`` in ``file_path``.
+def upsert_session_block(file_path: Path, session_id: str, text: str) -> None:
+    """Write ``text`` as this session's one summary block in ``file_path``.
 
-    Removes the existing marked block for (kind, session_id) and appends the new
-    one at the end (the newest write is always last), or appends a new block. ``count_session`` adds 1 to the frontmatter's
-    ``sessions_count`` when a NEW block is appended (summaries only), so a
-    session re-summarized N times still counts once. Returns True when a new
-    block was appended. Holds the day file's md_lock for the whole read-write.
+    Removes the session's existing marked block and appends the new one at the end
+    (the newest write is always last), or appends a new block. A NEW block adds 1 to
+    the frontmatter's ``sessions_count``, so a session re-summarized N times still
+    counts once. Holds the day file's md_lock for the whole read-write.
     """
     file_path = Path(file_path)
     file_path.parent.mkdir(parents=True, exist_ok=True)  # md_lock's sidecar lives there
@@ -295,11 +291,11 @@ def upsert_session_block(
         # No identity to key on: a shared placeholder would make every id-less
         # session overwrite the others' block, so append it like a capture.
         append_daily_text(file_path, "\n" + text.strip("\n") + "\n")
-        return True
-    block = f"{_start_marker(kind, session_id)}\n{text.strip(chr(10))}\n{_END_MARKER}"
+        return
+    block = f"{_start_marker(session_id)}\n{text.strip(chr(10))}\n{_END_MARKER}"
     with _day_lock(file_path):
         content = file_path.read_text(encoding="utf-8") if file_path.exists() else ""
-        span = _find_block(content, kind, session_id)
+        span = _find_block(content, session_id)
         appended = span is None
         if span is not None:
             # MOVE, not in place: the prompt injects the file's tail as "newest", so a
@@ -310,20 +306,13 @@ def upsert_session_block(
         content = (content.rstrip("\n") + "\n\n" + block + "\n") if content.strip() else block + "\n"
         fm_text, body = _split_frontmatter(content)
         if not fm_text:
-            fm = {"date": _file_day(file_path),
-                  "sessions_count": 1 if (count_session and appended) else 0}
-            if has_coe:
-                fm["has_coe"] = True
+            fm = {"date": _file_day(file_path), "sessions_count": 1 if appended else 0}
             content = write_frontmatter(fm, body)
-        elif (count_session and appended) or (has_coe and "has_coe" not in fm_text):
+        elif appended:
             fm, _ = parse_frontmatter(content)
-            if count_session and appended:
-                fm["sessions_count"] = int(fm.get("sessions_count", 0) or 0) + 1
-            if has_coe:
-                fm["has_coe"] = True
+            fm["sessions_count"] = int(fm.get("sessions_count", 0) or 0) + 1
             content = write_frontmatter(fm, body)
         _atomic_write(file_path, content)
-    return appended
 
 
 def append_daily_text(file_path: Path, text: str) -> None:
@@ -343,9 +332,7 @@ def append_daily_text(file_path: Path, text: str) -> None:
 def _atomic_read_modify_write(file_path: Path, summary: StructuredSummary, context: HookContext) -> None:
     """Upsert this session's summary block (one per session per day)."""
     upsert_session_block(
-        file_path, context.session_id or "unknown", "summary",
-        _format_session_entry(summary, context),
-        count_session=True, has_coe=bool(summary.coe_signal),
+        file_path, context.session_id or "unknown", _format_session_entry(summary, context),
     )
 
 
@@ -359,7 +346,6 @@ def _summary_to_jsonl_record(summary: StructuredSummary, context: HookContext) -
     return {
         "session_id": context.session_id,
         "timestamp": summary.timestamp or datetime.now().strftime("%H:%M"),
-        "session_start": context.session_start_time,
         "message_count": context.message_count,
         "enriched": summary.enriched,
         "title": _shown_title(summary, context),
@@ -373,7 +359,6 @@ def _summary_to_jsonl_record(summary: StructuredSummary, context: HookContext) -
         "validation_status": summary.validation_status,
         "coe_signal": summary.coe_signal,
         "coe_topic": summary.coe_topic,
-        "git_commits": summary.git_commits,
     }
 
 

@@ -143,8 +143,6 @@ class TestTranscriptReader:
         got = context_usage.read_transcript_usage(path)
         assert got.tokens == 400_000 and got.basis == "last_call"
         assert got.model == "claude-opus-5-5"
-        assert got.measured_at == pytest.approx(
-            context_usage._parse_ts("2026-10-17T10:05:00Z"))
 
     def test_later_compact_boundary_uses_post_tokens_and_keeps_model(self, tmp_path):
         zero = _asst(10)
@@ -191,14 +189,15 @@ class TestTranscriptReader:
     def test_snapshot_from_transcript(self, tmp_path, monkeypatch):
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
         _write(tmp_path, [_asst(250_000)])
-        snap = context_usage.snapshot_from_transcript(SDK_ID, None)
+        snap = context_usage.snapshot_from_transcript(SDK_ID, None, 7.0)
         assert (snap["source"], snap["pct"], snap["basis"]) == ("transcript", 25, "last_call")
+        assert snap["measuredAt"] == 7.0
 
     def test_snapshot_from_transcript_none_cases(self, tmp_path, monkeypatch):
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-        assert context_usage.snapshot_from_transcript(None, None)["source"] == "none"
-        assert context_usage.snapshot_from_transcript(SDK_ID, None)["source"] == "none"  # no file
-        assert context_usage.snapshot_from_transcript("../../etc", None)["source"] == "none"
+        assert context_usage.snapshot_from_transcript(None, None, 7.0)["source"] == "none"
+        assert context_usage.snapshot_from_transcript(SDK_ID, None, 7.0)["source"] == "none"  # no file
+        assert context_usage.snapshot_from_transcript("../../etc", None, 7.0)["source"] == "none"
 
 
 # ── SessionUnit snapshot ownership ──────────────────────────────────────

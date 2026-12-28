@@ -142,7 +142,7 @@ class Fields:
         from core.ddd_entry_lifecycle import render_ddd_unit
         try:
             block = render_ddd_unit({k: getattr(self, k) for k in ("type", *self.NAMES)},
-                                    date_str="2000-01-01", source="S4")
+                                    source="S4")
         except ValueError:
             return ""
         return block.split("\n", 1)[0]

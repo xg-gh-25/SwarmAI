@@ -8,28 +8,23 @@ relying on fragile string-pattern matching against SDK error text.
 
 Key design decisions:
 
-- **Cache TTL**: ``is_valid`` caches a successful result for ``CACHE_TTL``
-  (30 min — ADA creds typically last ~1h). The newer tri-state ``check``
-  uses its OWN short cache (``_CHECK_CACHE_TTL`` = 90s) and caches ONLY
-  "valid" so a mid-session expiry surfaces fast and post-mwinit recovery is
-  immediate. Both avoid paying ~200 ms of STS latency on every request.
-- **Immediate invalidation on failure**: When a validation check fails the
-  cache is cleared so the very next request re-checks immediately.
+- **Cache TTL**: the tri-state ``check`` keeps a short cache (``_CHECK_CACHE_TTL``
+  = 90s) of ONLY "valid", so a mid-session expiry surfaces fast and post-mwinit
+  recovery is immediate. It avoids paying ~200 ms of STS latency on every request.
 - **Async-compatible**: The synchronous ``boto3`` STS call is offloaded to
-  a thread via ``asyncio.to_thread`` so it never blocks the event loop.
+  the 'spawn' thread pool so it never blocks the event loop.
 - **Graceful error handling**: ``ClientError``, ``NoCredentialsError``,
-  ``BotoCoreError``, and any unexpected exceptions are caught and treated
-  as "credentials invalid" rather than propagated.
+  ``BotoCoreError``, and any unexpected exceptions are caught and classified as
+  "expired" or "unknown" rather than propagated.
 
 Public API:
 
-- ``CredentialValidator`` — Main class with ``is_valid()`` and ``invalidate()``
-  methods.
+- ``CredentialValidator`` — Main class with ``check()`` and ``last_expired_reason``.
 
 Usage::
 
     validator = CredentialValidator()
-    if not await validator.is_valid("us-east-1"):
+    if await validator.check("us-east-1") == "expired":
         # yield CREDENTIALS_EXPIRED SSE error
         ...
 """
@@ -37,7 +32,7 @@ Usage::
 import asyncio
 import logging
 import time
-from typing import Any, Literal
+from typing import Literal
 
 logger = logging.getLogger(__name__)
 
@@ -108,28 +103,12 @@ def _sts_timeout_config():
 class CredentialValidator:
     """Cached STS-based credential validation.
 
-    Calls ``sts:GetCallerIdentity`` to verify AWS credentials are valid.
-    ``is_valid`` results are cached for ``CACHE_TTL`` (30 min); the tri-state
-    ``check`` uses its own ``_CHECK_CACHE_TTL`` (90s) and caches only "valid".
-    Cache is invalidated on validation failure so the next request re-checks
-    immediately.
-
-    Typical usage::
-
-        validator = CredentialValidator()
-        if not await validator.is_valid("us-east-1"):
-            # emit CREDENTIALS_EXPIRED SSE error
-            ...
+    Calls ``sts:GetCallerIdentity`` to verify AWS credentials are valid. The
+    tri-state ``check`` caches only "valid", for ``_CHECK_CACHE_TTL`` (90s).
     """
 
-    CACHE_TTL: int = 1800  # 30 minutes (ADA credentials typically last 1 hour)
-
     def __init__(self) -> None:
-        self._last_check: float = 0
-        self._last_result: bool = False
-        self._last_identity: dict[str, Any] | None = None
-        # Separate short-lived cache for check() — independent of the is_valid
-        # 30min cache. Only a "valid" status is ever stored here.
+        # check()'s short-lived cache. Only a "valid" status is ever stored here.
         self._check_cache_time: float = 0
         self._check_cache_status: AuthStatus | None = None
         # check(): the STS check in flight, shared by every caller
@@ -142,112 +121,25 @@ class CredentialValidator:
         self._unknown_until: float = 0.0
         self._unknown_hold: float = _UNKNOWN_HOLD_S
 
-    def _is_cache_valid(self) -> bool:
-        """Return True if the cached result is still within the TTL window."""
-        if self._last_check == 0:
-            return False
-        return (time.monotonic() - self._last_check) < self.CACHE_TTL
-
-    def _call_sts(self, region: str) -> dict[str, Any]:
-        """Synchronous STS GetCallerIdentity call.
-
-        This runs on a thread via ``asyncio.to_thread`` so it never blocks
-        the async event loop.  All boto3/botocore exceptions are caught and
-        re-raised as ``RuntimeError`` to keep the async layer simple.
-        """
-        import boto3
-        from botocore.exceptions import (
-            BotoCoreError,
-            ClientError,
-            NoCredentialsError,
-        )
-
-        try:
-            # Create a fresh Session each time to pick up credentials that
-            # were written after the backend started (e.g. ada credentials
-            # update).  The default boto3.client() reuses a module-level
-            # session that may have cached "no credentials" from startup.
-            session = boto3.Session()
-            sts = session.client("sts", region_name=region, config=_sts_timeout_config())
-            response = sts.get_caller_identity()
-            return {
-                "Account": response["Account"],
-                "Arn": response["Arn"],
-                "UserId": response["UserId"],
-            }
-        except NoCredentialsError:
-            raise RuntimeError("No AWS credentials found")
-        except ClientError as exc:
-            raise RuntimeError(str(exc))
-        except BotoCoreError as exc:
-            raise RuntimeError(str(exc))
-
-    async def is_valid(self, region: str) -> bool:
-        """Check if AWS credentials are valid (cached).
-
-        Returns ``True`` if credentials resolve and the STS call succeeds.
-        Results are cached for :attr:`CACHE_TTL` seconds.  On failure the
-        cache is invalidated so the next call re-checks immediately.
-        """
-        if self._is_cache_valid():
-            logger.debug("Credential cache hit (valid=%s)", self._last_result)
-            return self._last_result
-
-        logger.debug("Credential cache miss — calling STS in region %s", region)
-        try:
-            # Dedicated 'spawn' pool (run_e76b3ea5): this STS call is BOTH the
-            # cold-spawn preflight (blocks _ensure_spawned → TTFT) and the
-            # readiness-sampler auth leg. It must NEVER queue behind slow git
-            # writers (a ~100s context_health index rebuild; before it was deleted,
-            # a plugin clone) — which is exactly what the shared 'subprocess' pool
-            # allowed. 'spawn' hosts latency-sensitive READERS only, so a bulk-work
-            # saturation on 'subprocess' can no longer stall this preflight/sampler.
-            from core import executors
-            identity = await executors.run_in("spawn", self._call_sts, region)
-            self._last_result = True
-            self._last_identity = identity
-            self._last_check = time.monotonic()
-            logger.info(
-                "AWS credentials valid (account=%s)",
-                identity.get("Account", "unknown"),
-            )
-            return True
-        except RuntimeError as exc:
-            logger.warning("AWS credential validation failed: %s", exc)
-            self._invalidate_cache()
-            return False
-        except Exception as exc:
-            logger.warning("Unexpected error during credential validation: %s", exc)
-            self._invalidate_cache()
-            return False
-
-    def _call_sts_typed(self, region: str) -> dict[str, Any]:
+    def _call_sts_typed(self, region: str) -> None:
         """STS GetCallerIdentity that PRESERVES the botocore exception type.
 
-        Unlike :meth:`_call_sts` (which flattens every botocore error into a
-        generic ``RuntimeError`` and thus loses the error code), this raises
-        the original ``NoCredentialsError`` / ``ClientError`` / ``BotoCoreError``
-        so :meth:`check` can classify expired-vs-unknown. Runs on a thread via
-        ``asyncio.to_thread``.
+        Raises the original ``NoCredentialsError`` / ``ClientError`` /
+        ``BotoCoreError`` so :meth:`check` can classify expired-vs-unknown. Runs on
+        a thread.
         """
         import boto3
 
         # Fresh Session each call to pick up credentials written after startup.
         session = boto3.Session()
         sts = session.client("sts", region_name=region, config=_sts_timeout_config())
-        response = sts.get_caller_identity()
-        return {
-            "Account": response["Account"],
-            "Arn": response["Arn"],
-            "UserId": response["UserId"],
-        }
+        sts.get_caller_identity()
 
     async def check(self, region: str) -> AuthStatus:
         """Tri-state credential check: ``valid`` | ``expired`` | ``unknown``.
 
         This is the credential signal the spawn pre-flight and ``/health``
-        consume. The crucial distinction over :meth:`is_valid` (which collapses
-        every failure to ``False``):
+        consume:
 
         - ``valid``   — STS GetCallerIdentity succeeded. Cached for
           :data:`_CHECK_CACHE_TTL` seconds.
@@ -352,21 +244,3 @@ class CredentialValidator:
         """Clear the short check() cache so the next call re-checks."""
         self._check_cache_time = 0
         self._check_cache_status = None
-
-    def invalidate(self) -> None:
-        """Force re-check on next call.
-
-        Call this after detecting an auth error from the SDK so the next
-        chat request re-validates immediately instead of trusting a stale
-        cached ``True``.
-        """
-        logger.debug("Credential cache explicitly invalidated")
-        self._unknown_until, self._unknown_hold = 0.0, _UNKNOWN_HOLD_S
-        self._invalidate_cache()
-        self._invalidate_check_cache()
-
-    def _invalidate_cache(self) -> None:
-        """Clear all cached state."""
-        self._last_check = 0
-        self._last_result = False
-        self._last_identity = None

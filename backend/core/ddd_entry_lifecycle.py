@@ -38,25 +38,22 @@ DEFAULT_TYPE = "guideline"
 # section names elsewhere. If structure changes, change HERE only.
 #
 # Three layers: Meta-cognitive (top attention) → Cognitive → Operational
-MEMORY_SECTIONS: dict[str, dict] = {
-    "Principles":              {"type": "principle",  "layer": "meta-cognitive", "prefix": "PRI", "evergreen": True},
-    "Corrections":             {"type": "correction", "layer": "meta-cognitive", "prefix": "COR", "evergreen": True},
-    "Decisions":               {"type": "decision",   "layer": "cognitive",      "prefix": "DEC", "evergreen": False},
-    "Guidelines":              {"type": "guideline",  "layer": "operational",    "prefix": "GUI", "evergreen": False},
-    "Pitfalls":                {"type": "pitfall",    "layer": "operational",    "prefix": "PIT", "evergreen": False},
-    "Processes":               {"type": "process",    "layer": "operational",    "prefix": "PRC", "evergreen": False},
-    "Models":                  {"type": "model",      "layer": "cognitive",      "prefix": "MOD", "evergreen": False},
-    "COE Registry":             {"type": "pitfall",   "layer": "meta-cognitive", "prefix": "COE", "evergreen": True},
-    "Open Threads":            {"type": "process",    "layer": "operational",    "prefix": "OT",  "evergreen": True},
-    "Standing Preferences":    {"type": "guideline",  "layer": "meta-cognitive", "prefix": "SP",  "evergreen": True},
+MEMORY_SECTIONS: dict[str, str] = {   # section -> layer
+    "Principles":           "meta-cognitive",
+    "Corrections":          "meta-cognitive",
+    "Decisions":            "cognitive",
+    "Guidelines":           "operational",
+    "Pitfalls":             "operational",
+    "Processes":            "operational",
+    "Models":               "cognitive",
+    "COE Registry":         "meta-cognitive",
+    "Open Threads":         "operational",
+    "Standing Preferences": "meta-cognitive",
 }
 
 # Derived lookups (computed once, used by consumers)
-MEMORY_SECTION_NAMES = tuple(MEMORY_SECTIONS.keys())
-MEMORY_EVERGREEN_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v["evergreen"])
-MEMORY_PERMANENT_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v["layer"] == "meta-cognitive")
-MEMORY_ACTIVE_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v["layer"] in ("cognitive", "operational"))
-MEMORY_PREFIX_TO_SECTION = {v["prefix"]: k for k, v in MEMORY_SECTIONS.items()}
+MEMORY_PERMANENT_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v == "meta-cognitive")
+MEMORY_ACTIVE_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v in ("cognitive", "operational"))
 
 # PRIMARY insertion target per type. When multiple sections share a type
 # (e.g. "guideline" → Guidelines AND Standing Preferences), this gives the
@@ -123,22 +120,18 @@ _ENTRY_RE = re.compile(
 
 # ── Shared boundary-detection fragments (SSOT, run_3cb6b9ae Cycle-5 #5) ────────
 # The MEMORY entry-boundary detectors deliberately DIFFER in scope (each is tuned
-# to its job — see the note below), but two regex FRAGMENTS were duplicated as
-# string literals across `distillation_hook._is_entry_start` and
+# to its job — see the note below), but two regex FRAGMENTS are shared with
 # `context_recall._slice_section_entries`. They are defined ONCE here (the format
 # authority, alongside _ENTRY_RE + VALID_TYPES) and referenced there, so the
-# entry-shape vocabulary drifts in ONE place, not N. This is NOT a merge of the
-# detectors — the deliberate scope differences are preserved:
+# entry-shape vocabulary drifts in ONE place, not N. The deliberate scope
+# differences:
 #   • ddd_entry_lifecycle._ENTRY_RE — REQUIRES a bold `**title**` (autonomous
-#     parse/decay/reclaim; refuses to touch bold-less curated prose).
-#   • distillation._is_entry_start — BROAD (any `- ` OR a bare typed/ID lead) for
-#     size-valve span detection (must catch every archivable line).
+#     parse/reclaim; refuses to touch bold-less curated prose).
 #   • context_recall entry-lead — NARROW (typed/ID/emoji bullets only, never a
 #     plain `- `) so a body sub-bullet can't orphan on the recall read path.
 # ID-lead = an ID-shaped bare tag like [PRI01]/[COE8] (2-4 upper + 1-3 digits).
 _ID_LEAD_PAT = r"\[[A-Z]{2,4}\d{1,3}\]"
-# Type-lead = a bracketed VALID_TYPES tag, case-insensitive (the valve lowercases
-# before matching, so recall must too — P8 same-vocabulary-both-doors).
+# Type-lead = a bracketed VALID_TYPES tag, case-insensitive.
 _TYPE_LEAD_PAT = r"(?i:\[(?:" + "|".join(VALID_TYPES) + r")\])"
 
 def _match_entry_line(line: str):
@@ -208,7 +201,6 @@ def format_memory_entry(
     title: str,
     body: str,
     date_str: str,
-    run_id: "str | None" = None,
     *,
     source: str = "auto",
 ) -> "tuple[str, str]":
@@ -218,12 +210,12 @@ def format_memory_entry(
     IDENTICAL across doors — the fix for the format-drift bug where distillation's
     `_format_enriched_entry` wrote a bare ``- {date}: {text}`` (no [type], no **title**,
     no metadata) while context_health wrote the canonical shape. A divergent shape is
-    invisible to decay/dedup/recall boundary detection (parse_entries._ENTRY_RE requires
-    ``- [type] **title**``), so a malformed entry silently never decays and never dedups.
+    invisible to dedup/recall boundary detection (parse_entries._ENTRY_RE requires
+    ``- [type] **title**``), so a malformed entry silently never dedups.
 
     Returns ``(entry_line, meta_line)`` — the caller joins them with a newline. Shape:
 
-        - [<type>] **<title>** — <body> (<date>[, <run_id>])
+        - [<type>] **<title>** — <body> (<date>)
           <!-- source:<source> -->
 
     IDEMPOTENT / build-time only: this builds a NEW entry from PARTS. It never scans or
@@ -236,19 +228,13 @@ def format_memory_entry(
         title: short bold title (no surrounding ``**``; trailing ``.`` stripped here).
         body: the entry body (the durable rule). May equal or extend the title.
         date_str: YYYY-MM-DD (the entry's date).
-        run_id: optional provenance run id, appended as ``(date, run_id)``.
         source: metadata `source:` value (``auto`` | ``manual`` | ...).
     """
     etype = entry_type if entry_type in VALID_TYPES else DEFAULT_TYPE
     clean_title = title.strip().strip("*").rstrip(".").strip() or body[:60].strip()
-    prov = f"({date_str}, {run_id})" if run_id else f"({date_str})"
-    entry_line = f"- [{etype}] **{clean_title}** — {body} {prov}"
+    entry_line = f"- [{etype}] **{clean_title}** — {body} ({date_str})"
     meta_line = meta_comment(source=source)
     return entry_line, meta_line
-
-
-_BOLD_LEAD_RE = re.compile(r"^\*\*(.+?)\*\*\s*(?:—\s*)?(.*)$")
-_LEAD_SCAFFOLD_RE = re.compile(r"^\s*(?:-\s+)?(?:\d{4}-\d{2}-\d{2}:?\s+)?(?:\[\w+\]\s+)?")
 
 
 TAINTS = ("external",)
@@ -260,7 +246,7 @@ TITLE_FORBIDDEN = ("**", "|")
 COMMENT_MARKERS = ("<!--", "-->")
 
 
-def render_ddd_unit(entry: dict, *, date_str: str, source: str = "bootstrap",
+def render_ddd_unit(entry: dict, *, source: str = "bootstrap",
                     taint: "str | None" = None) -> str:
     """THE one renderer of a DDD knowledge entry (entry line + metadata line).
 
@@ -282,8 +268,8 @@ def render_ddd_unit(entry: dict, *, date_str: str, source: str = "bootstrap",
 
     Metadata contract (``_META_RE``): the segments appear in this fixed order — ``source``, ``taint``, ``valid_until``, ``superseded_by`` — and
     ``source`` / ``taint`` values are single words. A comment that breaks the order is
-    not read as metadata. (``format_memory_entry`` and ``canonical_entry_from_text``
-    are MEMORY.md's renderers; they write no taint.)
+    not read as metadata. (``format_memory_entry`` is MEMORY.md's renderer; it writes
+    no taint.)
     """
     etype = str(entry.get("type", "")).strip()
     if etype not in VALID_TYPES:
@@ -315,8 +301,7 @@ def render_ddd_unit(entry: dict, *, date_str: str, source: str = "bootstrap",
         parts.append("(sources: " + "; ".join(_one_line(s) for s in sources) + ")")
     body = " ".join(p for p in parts if p)
     meta = EntryMetadata(title=title, entry_type=etype, source=source,
-                         taint=taint or "",
-                         last_referenced=date.fromisoformat(date_str))
+                         taint=taint or "")
     line = f"- [{etype}] **{title}** {body}".rstrip()
     return f"{line}\n{meta.to_comment()}"
 
@@ -343,7 +328,7 @@ class EntryMetadata:
     taint: str = ""
     # Bi-temporal supersession (run_24299917). When superseded_by is set, this
     # entry has been REPLACED by a newer entry (anchor = the superseding entry's
-    # title): it is FILTERED from default recall + SKIPPED by age-decay + NEVER
+    # title): it is FILTERED from default recall + NEVER
     # deleted (lineage preserved — Principle 1: sediment flows UP, not just OUT).
     # valid_until = the date supersession was marked (the entry was "true" over
     # [created_date, valid_until]). Both None for a live entry.
@@ -443,8 +428,7 @@ def _scan_entry(lines: "list[str]", start: int) -> "tuple[int, int | None, int]"
     Returns ``(text_end, meta_idx, end)`` — all exclusive line indices except
     ``meta_idx``: ``lines[start:text_end]`` is the entry text (lead + continuation),
     ``meta_idx`` the ``<!-- ref ... -->`` line or None, ``lines[start:end]`` the whole
-    span to remove. Used by parse_entries and both strip
-    helpers, so what is read as one entry is rewritten and removed as one entry
+    span to remove. What is read as one entry is rewritten and removed as one entry
     (design 2026-10-25-memory-write-entry-dedup §3.1).
 
     Rules: the entry text runs over continuation lines and stops at a column-0
@@ -499,7 +483,7 @@ def split_entries(body: str) -> "list[str]":
     its continuation lines and sub-bullets, and its metadata tail. What lies between
     entries (a ``###`` subsection, a table, a paragraph) belongs to none of them.
     Recall's one entry splitter (design 2026-10-26-run-knowledge §3.0 R1), so what
-    recall shows as an entry is what parse_entries, decay and dedup treat as one.
+    recall shows as an entry is what parse_entries and dedup treat as one.
 
     Code fences are not tracked here (``split_blocks_at`` tracks them for blocks): a
     fence opened in a cut entry is often never closed, and honouring it would swallow
@@ -842,9 +826,6 @@ def reclaim_duplicate_entries(content: str) -> ReclaimReport:
     report.candidates = [e.title for e in selected]
 
     return report
-
-
-# ── Stacked-Metadata Heal (R-1, run_55c02bbe) ─────────────────────────────────
 
 
 # ── Private Helpers ───────────────────────────────────────────────────────────

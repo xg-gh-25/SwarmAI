@@ -279,12 +279,10 @@ def normalize(doc: str, text: str, *, brain: str, today: Optional[str] = None) -
         if all(not ln.strip() or ln.startswith("## ") for ln in lines):
             return                                   # nothing but a heading: nothing to move
         body = list(lines)
-        while body and not body[-1].strip():
+        while not body[-1].strip():
             body.pop()
-        while body and not body[0].strip():
+        while not body[0].strip():
             body.pop(0)
-        if not body:
-            return
         if rel not in moved:
             moved[rel] = [f"# {brain} — {title}", "",
                           f"<!-- Moved out of {doc} on {today} (ddd-format): reference material, "
@@ -382,8 +380,7 @@ def project_report(project_dir: Path) -> dict[str, list[Problem]]:
     return out
 
 
-def apply_project(project_dir: Path, *, apply: bool = False, today: Optional[str] = None,
-                  actor: str) -> dict:
+def apply_project(project_dir: Path, *, apply: bool = False, actor: str) -> dict:
     """Normalize the Brain's four docs. Without *apply*, report only. With it, the
     reference files are written first (appended to when one is there), then each doc
     through the journaled governed edit (archive-first, so the CDF baseline follows)."""
@@ -401,7 +398,7 @@ def apply_project(project_dir: Path, *, apply: bool = False, today: Optional[str
         rev = hashlib.sha256(raw).hexdigest()      # governed_edit.revision_of of these bytes
         text = raw.decode("utf-8")
         before = check(doc, text)
-        res = normalize(doc, text, brain=project_dir.name, today=today)
+        res = normalize(doc, text, brain=project_dir.name)
         changed = res.text != text
         report["docs"][doc] = {
             "exists": True, "problems": len(before), "changed": changed,

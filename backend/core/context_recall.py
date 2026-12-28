@@ -233,12 +233,9 @@ def recall_context(
 
         # Index-free body-BM25 (unified-retrieval STEP5a, 2026-08-14): section
         # selection scores the ## section BODY directly — the recall read path no
-        # longer touches the in-prompt index (which STEP3 stopped injecting and
-        # STEP5b deletes). Same scorer as the injection path (STEP1) but
-        # include_evergreen=True: recall returns SCOPED sections by query, so an
-        # evergreen section (Principles/Corrections/COE) matching the query MUST be
-        # reachable — unlike injection, where evergreen is always-injected in full
-        # and thus operational-only-scored. body-BM25 is natively cross-language
+        # longer touches the in-prompt index (deleted). Every section is scored: recall
+        # returns SCOPED sections by query, so an evergreen section
+        # (Principles/Corrections/COE) matching the query MUST be reachable. body-BM25 is natively cross-language
         # (``_bm25_tokenize`` CJK bigrams), which the old index ``_cjk_match``
         # missed. Pure keyword (pure-filesystem design §3.3/§5.4): the vector leg
         # was removed; the synonym blind spot is covered by AGENTIC re-search, not a
@@ -252,8 +249,7 @@ def recall_context(
         # correctness outweigh the narrow category-noun case, which agentic
         # re-search (re-grep with content synonyms) covers. Do NOT re-litigate as a
         # bug: it is the designed cost of retiring the index.
-        scores = memory_index._section_body_scores(
-            query, sections, superseded, include_evergreen=True)
+        scores = memory_index._section_body_scores(query, sections, superseded)
         hit_layer = "keyword" if scores else "none"
 
         # Bare-date fallback (run_2f4d92da): date aliases were dropped from the

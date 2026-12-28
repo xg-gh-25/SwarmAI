@@ -224,10 +224,8 @@ class TestTemporalDownweightKeyword:
             "Guidelines": "- [GUI01] **zephyr quartz active guideline** — detail\n",
             "Pitfalls": "- [PIT01] **zephyr quartz old superseded** — detail\n",
         }
-        active = _section_body_scores("zephyr quartz", sections, superseded_keys=set(),
-                                      include_evergreen=True)
-        stripped = _section_body_scores("zephyr quartz", sections, superseded_keys={"PIT01"},
-                                        include_evergreen=True)
+        active = _section_body_scores("zephyr quartz", sections, superseded_keys=set())
+        stripped = _section_body_scores("zephyr quartz", sections, superseded_keys={"PIT01"})
         assert active.get("Pitfalls", 0.0) > 0.0, "precondition: PIT01 matches when active"
         # Superseded PIT01 stripped → Pitfalls no longer matches; Guidelines still does.
         assert stripped.get("Pitfalls", 0.0) == 0.0, "superseded entry must be stripped"

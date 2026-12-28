@@ -157,4 +157,4 @@ def test_a_bootstrap_gap_entry_is_written_as_a_guideline() -> None:
     assert ap.validate(entry, ap.Evidence({}))["render"]["type"] == "guideline"
     assert ap.check_entry(entry, ap.Evidence({}), "2026-11-30")["block"].startswith("- [guideline]")
     with pytest.raises(ValueError, match="unknown entry type"):
-        render_ddd_unit({"type": "gap", "title": "t", "what": "w"}, date_str="2026-11-30")
+        render_ddd_unit({"type": "gap", "title": "t", "what": "w"})

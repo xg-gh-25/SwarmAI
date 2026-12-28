@@ -20,7 +20,7 @@ SLACK = "xoxb-1234567890-" + "abcdefghij" * 2
 
 def test_session_block_and_append_are_redacted(tmp_path):
     day = tmp_path / "2026-10-22.md"
-    upsert_session_block(day, "sess-1", "summary",
+    upsert_session_block(day, "sess-1",
                          f"## 10:00 | sess-1 | t\n\n**What happened:**\n- use {TOKEN} for push\n")
     append_daily_text(day, f"- capture: slack {SLACK}\n")
     text = day.read_text()
@@ -40,7 +40,7 @@ def test_jsonl_sidecar_is_redacted_in_nested_values(tmp_path):
 def test_ordinary_text_unchanged(tmp_path):
     day = tmp_path / "d.md"
     body = "## 10:00 | s | t\n\n- fixed recall; commit 16672a60 on main\n"
-    upsert_session_block(day, "s", "summary", body)
+    upsert_session_block(day, "s", body)
     assert "fixed recall; commit 16672a60 on main" in day.read_text()
 
 

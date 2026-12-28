@@ -352,7 +352,7 @@ The Memory Index is organized into two tiers:
 - **Permanent:** COEs (never age out), Architectural/Key Decisions (never age out unless superseded)
 - **Active:** Guidelines, Open Threads (and other decay-managed sections; subject to caps and archival)
 
-> Note: the live section names are **Open Threads** and **Guidelines** (`memory_index.py:1113-1115`). The older names "Recent Context" and "Lessons Learned" survive only as backward-compat aliases in `SECTION_KEY_PREFIX`/`_REF_PREFIX_TO_SECTION` for parsing legacy MEMORY.md files — the current writer no longer emits them.
+> Note: the live section names are **Open Threads** and **Guidelines** (`memory_index.py:1113-1115`). The older names "Recent Context" and "Lessons Learned" are no longer written or parsed.
 
 Each entry in the index is a one-line summary with:
 - Stable key (`[COE01]`, `[DEC15]`, `[GUI07]`, `[OT03]`, …; legacy `RC`/`KD`/`LL` still parse)

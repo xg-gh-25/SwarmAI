@@ -53,7 +53,7 @@ def _filled_doc(doc: str, name: str, *, skip: tuple[str, ...] = ()) -> str:
                 {"type": "model" if user_only else default_type(doc, section),
                  "title": f"{section} of {name}",
                  "what": f"What {name} records under {section}.", "sources": ["README.md"]},
-                date_str="2026-10-27", taint="external"))
+                taint="external"))
     return "\n".join(out) + "\n"
 
 
@@ -481,8 +481,7 @@ def test_empty_product_section_needs_a_gap(tmp_path):
     imp = d / "IMPROVEMENT.md"
     imp.write_text(imp.read_text().rstrip() + "\n" + render_ddd_unit(
         {"type": "guideline", "title": "Non-Goals: no evidence yet",
-         "what": "The repo and the person's answers say nothing about non-goals."},
-        date_str="2026-10-27") + "\n")
+         "what": "The repo and the person's answers say nothing about non-goals."}) + "\n")
     assert _status_of(gate.verify_project(d), "knowledge/content") == "PASS"
 
 

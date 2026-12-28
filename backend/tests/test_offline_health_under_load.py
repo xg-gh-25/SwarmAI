@@ -88,8 +88,7 @@ async def test_readiness_sampler_sts_leg_uses_dedicated_pool():
     # The STS call must be routed off the default pool. We detect this by
     # checking the thread name the sync STS helper runs on.
     seen = {}
-    # check() dispatches _call_sts_typed (is_valid() uses _call_sts) — spy the one
-    # check() actually calls, or the spy never fires and we test nothing.
+    # check() dispatches _call_sts_typed: spy that one.
     orig = validator._call_sts_typed
 
     def _spy(region):
