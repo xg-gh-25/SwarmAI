@@ -30,7 +30,7 @@ Drawn the same in three places: the Swarm Out page, the Canvas's Hive Runs, the 
   Steps come from the plan's `layer` and `after`; nothing is computed again.
 - **One run, one row**: number, name, state (icon and word), time.
 - **Drawn or not depends on the state only.** Running, being reviewed, waiting for an answer: the
-  row has its way under it (Sent · On the Hive · Handed back · Review · Merge; without Merge for
+  row has its way under it (Sent · On Hive · Back · Review · Merge; without Merge for
   work that returns an answer or a document). Merged or done, waiting for others, discarded: one
   line. A running one also says what it does now.
 - A run that waits for the person has its question (`SwarmOutWaitCard`) under its row.

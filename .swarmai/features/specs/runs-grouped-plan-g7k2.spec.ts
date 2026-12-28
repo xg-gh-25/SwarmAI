@@ -71,15 +71,13 @@ test('the runs of one dispatch-many are one group in Canvas Runs, J walks them',
   if (await rail.isVisible()) await rail.click();
   await page.getByTestId('canvas-tab-runs').click();
   const runs = page.getByTestId('canvas-runs');
-  const group = runs.getByTestId('so-group');
-  await expect(group).toHaveCount(1);
-  await expect(group.getByRole('heading', { name: TITLE })).toBeVisible();
-  await expect(group.getByTestId('so-run-card')).toHaveCount(2);
-  await expect(runs.getByTestId('so-run-card')).toHaveCount(2);          // each run once, both in the group
-  await expect(group.getByTestId('so-track').first()).toBeVisible();
-  // open the first package: a click on its card opens its big card (in a narrow Canvas
-  // the card's title can be cut to nothing by its time and pill: the card is the target)
-  await group.getByTestId('so-track').first().click();
+  const task = runs.getByTestId('rl-card');
+  await expect(task).toHaveCount(1);
+  await expect(task.getByRole('heading', { name: TITLE })).toBeVisible();
+  await expect(runs.getByTestId('rl-run')).toHaveCount(2);          // each run once, both under their task
+  await expect(task.getByTestId('rl-way').first()).toBeVisible();
+  // a run opens in the pop-up
+  await task.getByTestId('rl-row').first().click();
   const card = page.getByRole('dialog');
   await expect(card).toBeVisible();
   await expect(card).toBeInViewport({ ratio: 1 });

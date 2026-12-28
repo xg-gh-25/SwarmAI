@@ -205,7 +205,7 @@ describe('3. the same big card from Canvas Runs and from Swarm Out', () => {
     const r = run('b1', 'awaiting', { needs_person: true, title: 'Big card' });
     runsFn.mockResolvedValue(data([r]));
     const commands = async () => {
-      fireEvent.click(await screen.findByTestId('so-run-title'));
+      fireEvent.click(await screen.findByTestId(/^(rl-row|so-run-title)$/));
       const dialog = await screen.findByRole('dialog');
       return within(dialog).queryAllByTestId(/^swarm-out-cmd-/).map((b) => b.getAttribute('data-testid'));
     };
@@ -272,7 +272,7 @@ describe('4. one shared runs poll', () => {
     await act(async () => { vi.advanceTimersByTime(POLL_MS); await Promise.resolve(); });
     expect(runsFn).toHaveBeenCalledTimes(2);
     // every reader shows the one answer
-    expect(screen.getByTestId('so-run-title').textContent).toBe('Polled once');
+    expect(screen.getByTestId('rl-row').textContent).toContain('Polled once');
     expect(screen.getByTestId('dispatch-live')).toBeTruthy();
   });
 });
@@ -285,7 +285,7 @@ describe('the big card opened from Canvas Runs', () => {
     setOverlayCtxBridge({ openHiveSession });
     runsFn.mockResolvedValue(data([run('c1', 'running', { title: 'Canvas run' })]));
     render(<CanvasRuns sessionId="S1" />);
-    fireEvent.click(await screen.findByTestId('so-run-title'));
+    fireEvent.click(await screen.findByTestId('rl-row'));
     const open = within(await screen.findByRole('dialog')).getByTestId('swarm-out-cmd-open_session') as HTMLButtonElement;
     expect(open.disabled).toBe(false);
     fireEvent.click(open);
@@ -295,7 +295,7 @@ describe('the big card opened from Canvas Runs', () => {
   it('the board\'s card counts runs, not runs "waiting for you", and its arrows say which key walks', async () => {
     runsFn.mockResolvedValue(data([run('c1', 'running'), run('c2', 'running')]));
     render(<CanvasRuns sessionId="S1" />);
-    fireEvent.click((await screen.findAllByTestId('so-run-title'))[0]);
+    fireEvent.click((await screen.findAllByTestId('rl-row'))[0]);
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByTestId('swarm-out-review-position').textContent).toBe('Run 1 / 2');
     expect(within(dialog).getByTestId('swarm-out-review-next').getAttribute('title')).toBe('Next run (J)');
@@ -305,7 +305,7 @@ describe('the big card opened from Canvas Runs', () => {
   it('a card with only one run in its walk shows no position and no arrows', async () => {
     runsFn.mockResolvedValue(data([run('c1', 'running')]));
     render(<CanvasRuns sessionId="S1" />);
-    fireEvent.click(await screen.findByTestId('so-run-title'));
+    fireEvent.click(await screen.findByTestId('rl-row'));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByTestId('swarm-out-review-position')).toBeNull();
     expect(within(dialog).queryByTestId('swarm-out-review-next')).toBeNull();

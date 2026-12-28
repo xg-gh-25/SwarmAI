@@ -1,0 +1,114 @@
+/* The shared list of a task's runs (TaskCard.tsx, contract docs/design/
+   2026-12-28-swarm-out-and-settings.md). Colour says the state and nothing else; what moves
+   has its way drawn, what stands still is one line. At rest only the bee, the light on the
+   current step and the clock move: transform and opacity, none under reduced motion. */
+.rl { container: runs / inline-size; min-width: 0; color: var(--color-text); overflow-wrap: anywhere; }
+.rl [data-state="run"] { --c: var(--color-primary); --m: 26%; }
+.rl [data-state="review"] { --c: var(--line-judge); --m: 24%; }
+.rl :is([data-state="merged"], [data-state="done"]) { --c: var(--color-status-success); --m: 22%; }
+.rl [data-state="you"] { --c: var(--color-status-warning); --m: 28%; }
+.rl [data-state="stopped"] { --c: var(--color-status-error); --m: 22%; }
+
+.rl-card { padding: 20px 22px 12px; border-radius: 22px; background: var(--color-card); }
+.rl-card + .rl-card { margin-top: 14px; }
+.rl-card > header { display: flex; align-items: baseline; gap: 12px; }
+.rl-card h3 { flex: 1; min-width: 0; font-size: 16.5px; line-height: 24px; font-weight: 650; }
+.rl-card > header small { flex: none; font-size: 12.5px; color: var(--color-text-muted); }
+.rl-tally { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 8px; font-size: 13px; line-height: 21px; color: var(--color-text-muted); }
+.rl-tally i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--c, color-mix(in srgb, var(--color-text) 28%, transparent)); }
+
+.rl-head { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; margin: 12px 0 2px; font-size: 13px; line-height: 20px; font-weight: 600; }
+.rl-head span { font-weight: 400; color: var(--color-text-muted); }
+.rl-stage { position: relative; }
+
+.rl-item { margin: 0 -10px; border-radius: 12px; }
+.rl-item[data-fresh] { animation: rl-in .42s cubic-bezier(.22, .9, .24, 1); }
+.rl-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto minmax(64px, auto); gap: 0 10px; align-items: center; width: 100%; padding: 7px 12px 7px 9px; border-radius: 12px; text-align: left; font-size: 14px; line-height: 21px; color: inherit; }
+.rl-row:not(:disabled):hover { background: color-mix(in srgb, var(--color-text) 5%, transparent); }
+.rl-no { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text-secondary); background: color-mix(in srgb, var(--c, var(--color-text)) var(--m, 9%), transparent); }
+.rl-item:is([data-state="waits"], [data-state="ready"], [data-state="never"]) .rl-no { background: none; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-text) 22%, transparent); }
+.rl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-item:is([data-state="waits"], [data-state="ready"], [data-state="never"], [data-state="dropped"], [data-state="closed"]) .rl-name { color: var(--color-text-muted); }
+.rl-item:has(.rl-way) .rl-name { font-weight: 600; }
+.rl-name em { margin-left: 8px; padding: 1px 7px; border-radius: 8px; font-style: normal; font-weight: 400; font-size: 12px; color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 8%, transparent); }
+.rl-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--color-text-secondary); }
+.rl-state .material-symbols-outlined { font-size: 15px; color: var(--c, var(--color-text-dim)); }
+.rl-state:is([data-state="run"], [data-state="you"], [data-state="stopped"]) { font-weight: 600; color: var(--color-text); }
+.rl-state[data-state="run"] .material-symbols-outlined { animation: rl-turn 1.1s linear infinite; }
+.rl-time { text-align: right; white-space: nowrap; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+
+/* the way */
+.rl-more { grid-column: 2 / -1; display: block; padding-bottom: 3px; }
+.rl-way { position: relative; display: flex; margin-top: 21px; }
+.rl-step { position: relative; flex: 1 1 0; min-width: 0; padding: 8px 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 17px; color: var(--color-text-dim); transition: color .4s; }
+.rl-step i { position: absolute; left: 0; right: 4px; top: 0; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--color-text) 13%, transparent); }
+.rl-step i::before { content: ''; position: absolute; inset: 0; border-radius: 2px; background: var(--s); transform: scaleX(0); transform-origin: left; transition: transform .8s cubic-bezier(.22, .9, .24, 1), opacity .4s; }
+.rl-step[data-step="past"] { --s: var(--color-status-success); color: var(--color-text-secondary); }
+.rl-step[data-step="here"] { --s: var(--c); color: var(--color-text); font-weight: 600; }
+.rl-step:not([data-step="ahead"]) i::before { transform: none; }
+.rl-step[data-step="here"] i::before { opacity: .34; }
+.rl-step[data-step="here"] i::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 42%; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--c), transparent); animation: rl-light 1.9s linear infinite; }
+.rl-way:is([data-state="you"], [data-state="stopped"]) .rl-step[data-step="here"] i::before { opacity: 1; }
+.rl-way:is([data-state="you"], [data-state="stopped"]) .rl-step[data-step="here"] i::after { content: none; }
+/* the bee: the outer box is one step wide and stands on the current one, the next one walks */
+.rl-bee { position: absolute; left: 0; top: -22px; width: calc(100% / var(--n)); height: 23px; pointer-events: none; transform: translateX(calc(var(--at) * 100%)); transition: transform 1.1s cubic-bezier(.45, .05, .3, 1); }
+.rl-bee > span { display: block; width: calc(100% - 30px); animation: rl-walk 4.4s ease-in-out infinite alternate; }
+.rl-bee > span > span { display: inline-block; animation: rl-face 8.8s steps(1) infinite; }
+.rl-bee svg { display: block; animation: streaming-bee-bob .8s ease-in-out infinite; }
+.rl-bee .streaming-bee-wing { animation: streaming-bee-flap .11s ease-in-out infinite alternate; }
+.rl-way:is([data-state="you"], [data-state="stopped"]) .rl-bee * { animation: none; }
+.rl-now { display: block; margin-top: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 13px; line-height: 20px; color: var(--color-text-secondary); animation: rl-in .3s ease-out; }
+
+.rl-asks { padding: 4px 12px 12px 43px; font-size: 14px; line-height: 21px; }
+.rl-task { padding: 2px 12px 10px 43px; font-size: 13px; line-height: 20px; white-space: pre-wrap; color: var(--color-text-muted); }
+.rl-task b { font-weight: 600; color: var(--color-text); }
+.rl-fold { display: block; padding: 7px 0 5px; font-size: 13px; line-height: 20px; color: var(--color-text-muted); }
+.rl-fold:hover { color: var(--color-text); }
+.rl-flyer { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; }
+
+@container runs (max-width: 520px) {
+  .rl-card { padding: 16px 16px 10px; border-radius: 18px; }
+  .rl-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  .rl-time { display: none; }
+  .rl-name { white-space: normal; }
+  .rl-asks, .rl-task { padding-left: 12px; }
+}
+@container runs (max-width: 360px) {
+  .rl-row { grid-template-columns: 24px minmax(0, 1fr); }
+  .rl-row > .rl-state { grid-column: 2; }
+  .rl-step { font-size: 0; line-height: 0; padding-bottom: 6px; }
+  .rl-step[data-step="here"] { font-size: 12px; line-height: 17px; overflow: visible; }
+}
+
+@keyframes rl-in { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes rl-turn { to { transform: rotate(1turn); } }
+@keyframes rl-light { from { transform: translateX(-100%); } to { transform: translateX(240%); } }
+@keyframes rl-walk { from { transform: none; } to { transform: translateX(100%); } }
+@keyframes rl-face { 0% { transform: none; } 50% { transform: scaleX(-1); } }
+@media (prefers-reduced-motion: reduce) {
+  .rl *, .rl *::before, .rl *::after { animation: none !important; transition: none !important; }
+  .rl-step[data-step="here"] i::before { opacity: 1; }
+  .rl-step[data-step="here"] i::after { content: none; }
+}
+
+/* what was done, by day */
+.rl-day { display: flex; gap: 9px; align-items: baseline; margin: 22px 0 4px; font-size: 14px; line-height: 21px; font-weight: 600; color: var(--color-text); }
+.rl-day span { font-size: 12.5px; font-weight: 400; color: var(--color-text-muted); }
+.rl-done { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: calc(100% + 20px); margin: 0 -10px; padding: 8px 10px; border-radius: 12px; text-align: left; font-size: 14px; line-height: 21px; color: var(--color-text); }
+.rl-done:not(:disabled):hover { background: color-mix(in srgb, var(--color-text) 5%, transparent); }
+.rl-done > .material-symbols-outlined { font-size: 17px; color: var(--color-status-success); }
+.rl-done[data-off] { color: var(--color-text-muted); }
+.rl-done[data-off] > .material-symbols-outlined { color: var(--color-text-dim); }
+.rl-done small { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.rl-done small .material-symbols-outlined { font-size: 16px; }
+.rl-under { margin: 0 0 10px 28px; }
+@container runs (max-width: 520px) {
+  .rl-done { grid-template-columns: 18px minmax(0, 1fr); gap: 0 10px; }
+  .rl-done small { grid-column: 2; white-space: normal; }
+  .rl-under { margin-left: 8px; }
+}
+.rl-note, .rl-none { margin: 0 0 12px; font-size: 13px; line-height: 20px; color: var(--color-text-muted); }
+.rl-none { font-size: 14px; line-height: 22px; }
+.rl-foot { margin: 22px 0 0; font-size: 12.5px; line-height: 20px; color: var(--color-text-muted); }
+.rl-link { color: var(--color-primary); }
+.rl-link:hover { text-decoration: underline; }

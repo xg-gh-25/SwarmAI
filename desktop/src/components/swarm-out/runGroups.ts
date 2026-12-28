@@ -172,7 +172,8 @@ function inLayers(plan: DispatchPlanView): DispatchPlanPackage[] {
   return [...plan.packages].sort((a, b) => (a.layer - b.layer) || compareWp(a.wp, b.wp));
 }
 
-function buildGroup(key: string, rows: SwarmOutRun[], plan: DispatchPlanView | null, liveIds: Set<string>,
+/** A group from its runs and its plan document (what the board and a plan card draw). */
+export function groupOf(key: string, rows: SwarmOutRun[], plan: DispatchPlanView | null, liveIds: Set<string>,
   you: Set<string>, all: SwarmOutRun[], asks: SwarmOutAsk[]): RunGroup {
   const [kind, id] = key.startsWith('plan:') ? ['plan' as const, key.slice(5)] : ['run' as const, key.slice(4)];
   // each package's latest run (its earlier ones are attempts, on the big card); a package
@@ -251,8 +252,8 @@ export function boardPieces({ live, recent, you, all, plans, asks = [], now }: {
   for (const k of keys) {
     const rows = rowsOf.get(k) ?? [];
     const doc = docs.get(k) ?? null;
-    const g = buildGroup(k, rows, doc, liveIds, you, all, asks);
-    // live: one of its shown packages is a live run (buildGroup shows a live attempt first)
+    const g = groupOf(k, rows, doc, liveIds, you, all, asks);
+    // live: one of its shown packages is a live run (groupOf shows a live attempt first)
     if (g.items.some((x) => x.kind === 'run')) { groups.push(g); continue; }
     if (!doc) { done.push(...rows.map(loneRow)); continue; }    // not drawn as a group: listed as before
     // one of its packages' runs is live under another piece (its row names another group):

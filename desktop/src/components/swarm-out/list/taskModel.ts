@@ -1,0 +1,196 @@
+/**
+ * One piece of work sent out and its runs, as the shared list draws them (contract
+ * docs/design/2026-12-28-swarm-out-and-settings.md, "One task, many runs"). Pure: built from
+ * the board's own groups (../runGroups), so the Swarm Out page, the Canvas and a chat's plan
+ * card say the same about the same run; nothing about a run or its order is decided here
+ * that the backend did not say.
+ *
+ *  - A run's number is its place in the plan as written: a plan that gets more runs keeps
+ *    the numbers it had.
+ *  - Steps exist only when some run waits for another: a step is a rank of the plan's
+ *    ``layer``, and ``after`` are the numbers it waits for.
+ *  - ``moves``: the states whose way is drawn (it runs, is reviewed, waits for the person,
+ *    or stopped with nobody on it); every other state is one line.
+ *
+ * Exports: TaskView, TaskRow, TaskStep, RowState, WayStep, MOVES, taskOfGroup, taskOfRun,
+ * taskOfPlan, taskOfDone, tallyOf, numberRanges, minutesOf
+ */
+import type { DispatchPlanPackage, DispatchPlanView, SwarmOutAsk, SwarmOutRun } from '../../../services/swarmOut';
+import { groupKey, groupOf, isDroppedItem, shownTitle, type DonePiece, type GroupItem, type RunGroup } from '../runGroups';
+import { asksOf, boardParts, stageOf } from '../runReview';
+import { displayTitle } from '../title';
+import { dispatchTrack } from '../track';
+import { runTime } from '../where';
+
+export type RowState =
+  /** waits for the person, runs on its Hive, is reviewed and merged by Swarm, stopped with nobody on it */
+  | 'you' | 'run' | 'review' | 'stopped'
+  /** ended: merged, done with nothing to merge, discarded on purpose, closed any other way */
+  | 'merged' | 'done' | 'dropped' | 'closed'
+  /** not sent: waits for others, can go, never will; sent with no row here */
+  | 'waits' | 'ready' | 'never' | 'sent';
+
+/** The states whose way is drawn. */
+export const MOVES: readonly RowState[] = ['you', 'run', 'review', 'stopped'];
+
+export type WayStep = 'sent' | 'hive' | 'back' | 'review' | 'merge';
+
+export interface TaskRow {
+  /** stable while the list is shown: a live attempt by its dispatch, a package by its id */
+  key: string;
+  n: number;
+  title: string;
+  state: RowState;
+  run: SwarmOutRun | null;
+  pkg: DispatchPlanPackage | null;
+  /** which try this is (1: the first) */
+  attempt: number;
+  /** the numbers it waits for (not done yet when it is not sent) */
+  after: number[];
+  /** the runs it was sent ahead of, and those that closed after it was sent */
+  early: number[]; closedLater: number[];
+  /** where it stands on its way; null when it is one line */
+  way: { steps: WayStep[]; at: number } | null;
+  asks: SwarmOutAsk[];
+}
+
+export interface TaskStep { rows: TaskRow[]; after: number[]; met: boolean }
+
+export interface TaskView {
+  key: string;
+  title: string;
+  /** the plan or Swarm Run it is; null for one run of neither */
+  plan: DispatchPlanView | null;
+  rows: TaskRow[];
+  /** one step without a heading when nothing waits for anything */
+  steps: TaskStep[];
+  ordered: boolean;
+}
+
+const WAY: WayStep[] = ['sent', 'hive', 'back', 'review', 'merge'];
+
+function wayOf(r: SwarmOutRun): { steps: WayStep[]; at: number } {
+  const steps = r.project_agent && r.project_agent.returns !== 'commits' ? WAY.slice(0, 4) : WAY;
+  const { at } = dispatchTrack(r);
+  const step: WayStep = at === 'sent' ? 'sent' : at === 'on_hive' ? 'hive'
+    : at === 'return' ? (r.funnel?.current === 'review' ? 'review' : 'back') : 'merge';
+  return { steps, at: Math.min(WAY.indexOf(step), steps.length - 1) };
+}
+
+function liveState(r: SwarmOutRun, you: boolean): RowState {
+  if (you) return 'you';
+  const { kind } = dispatchTrack(r);
+  if (kind === 'stop') return 'stopped';
+  if (kind === 'run' && (stageOf(r) === 'running' || r.session_unknown)) return 'run';
+  return 'review';
+}
+
+const endedState = (r: SwarmOutRun): RowState => (stageOf(r) !== 'accepted' ? (r.why === 'discarded' ? 'dropped' : 'closed')
+  : r.settle?.code === 'landed' ? 'merged' : 'done');
+
+function rowState(x: GroupItem): RowState {
+  if (x.kind === 'run') return liveState(x.run, x.you);
+  if (x.kind === 'ghost') return isDroppedItem(x) || x.pkg.state === 'upstream_closed' ? 'never' : x.pkg.state === 'ready' ? 'ready' : 'waits';
+  if (x.mark === 'open') return 'sent';
+  if (x.mark === 'ok') return x.run ? (x.run.settle?.code === 'landed' ? 'merged' : 'done') : x.pkg?.returns === 'commits' ? 'merged' : 'done';
+  return isDroppedItem(x) ? (x.pkg && !x.pkg.sent ? 'never' : 'dropped') : 'closed';
+}
+
+/** A group of the board as a task. */
+export function taskOfGroup(g: RunGroup, asks: SwarmOutAsk[] = []): TaskView {
+  const pkgs = g.plan?.packages ?? [];
+  const num = new Map(pkgs.map((p, i) => [p.wp, i + 1]));
+  for (const x of g.items) if (!num.has(x.wp)) num.set(x.wp, num.size + 1);
+  const nums = (wps: string[] | undefined) => (wps ?? []).map((w) => num.get(w)).filter((n): n is number => n != null).sort((a, b) => a - b);
+  const rows = g.items.map((x): TaskRow => {
+    const run = x.kind === 'ghost' ? null : x.run;
+    const state = rowState(x);
+    const waits = x.pkg && !x.pkg.sent ? x.pkg.waits_for ?? x.pkg.closed_upstream : x.pkg?.after;
+    return {
+      key: x.kind === 'run' ? `${x.wp}/${x.attempt}` : x.wp,
+      n: num.get(x.wp) as number, title: shownTitle(x.kind === 'run' ? x.run.title : x.title, x.wp), state, run, pkg: x.pkg,
+      attempt: x.kind === 'run' ? x.attempt : Math.max(1, x.pkg?.attempts?.length ?? 1),
+      after: nums(waits), early: nums(x.pkg?.early), closedLater: nums(x.pkg?.closed_later),
+      way: run && MOVES.includes(state) ? wayOf(run) : null,
+      asks: run && state === 'you' ? asksOf(run, asks) : [],
+    };
+  }).sort((a, b) => a.n - b.n || a.attempt - b.attempt);
+  return { key: g.key, title: displayTitle(g.plan?.title ?? g.id), plan: g.plan, rows, ...stepsOf(rows) };
+}
+
+function stepsOf(rows: TaskRow[]): { steps: TaskStep[]; ordered: boolean } {
+  const ordered = rows.some((r) => (r.pkg?.after.length ?? 0) > 0);
+  if (!ordered) return { steps: [{ rows, after: [], met: true }], ordered };
+  const layers = [...new Set(rows.map((r) => r.pkg?.layer ?? 0))].sort((a, b) => a - b);
+  const wpNum = new Map(rows.map((r) => [r.pkg?.wp, r.n]));
+  const ended = new Set(rows.filter((r) => r.state === 'merged' || r.state === 'done').map((r) => r.n));
+  return {
+    ordered,
+    steps: layers.map((l) => {
+      const mine = rows.filter((r) => (r.pkg?.layer ?? 0) === l);
+      const after = [...new Set(mine.flatMap((r) => (r.pkg?.after ?? []).map((w) => wpNum.get(w)).filter((n): n is number => n != null)))].sort((a, b) => a - b);
+      return { rows: mine, after, met: after.every((n) => ended.has(n)) };
+    }),
+  };
+}
+
+/** One live run of no plan (or the one run of a plan of one). */
+export function taskOfRun(r: SwarmOutRun, you: boolean, asks: SwarmOutAsk[] = [], over: { key?: string; attempt?: number; wp?: string } = {}): TaskView {
+  const state = liveState(r, you);
+  const title = shownTitle(r.title, over.wp ?? r.wp);
+  const row: TaskRow = {
+    key: r.dispatch_id, n: 1, title, state, run: r, pkg: null, attempt: over.attempt ?? 1, after: [], early: [], closedLater: [],
+    way: wayOf(r), asks: you ? asksOf(r, asks) : [],
+  };
+  return { key: over.key ?? r.dispatch_id, title, plan: null, rows: [row], steps: [{ rows: [row], after: [], met: true }], ordered: false };
+}
+
+/** A plan read on its own (a chat's plan card) with the runs answer. */
+export function taskOfPlan(plan: DispatchPlanView, runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number): TaskView {
+  const key = `${plan.kind === 'run' ? 'run' : 'plan'}:${plan.plan}`;
+  const rows = runs.filter((r) => groupKey(r) === key);
+  const { live, you } = boardParts(rows, asks, now);
+  return taskOfGroup(groupOf(key, rows, plan, new Set(live.map((r) => r.dispatch_id)), you, runs, asks), asks);
+}
+
+/** A piece of what was done (../runGroups DonePiece). */
+export function taskOfDone(p: DonePiece): TaskView {
+  if (p.kind === 'run') {
+    const title = shownTitle(p.run.title, p.run.wp);
+    const row: TaskRow = { key: p.run.dispatch_id, n: 1, title, state: endedState(p.run), run: p.run, pkg: null, attempt: 1,
+      after: [], early: [], closedLater: [], way: null, asks: [] };
+    return { key: p.key, title, plan: p.plan, rows: [row], steps: [{ rows: [row], after: [], met: true }], ordered: false };
+  }
+  const items: GroupItem[] = p.kind === 'line' ? [p.item] : p.lines;
+  return taskOfGroup({ key: p.key, kind: 'plan', id: p.plan.plan, plan: p.plan, items, you: false, done: 0, total: 0, dropped: 0, changedAt: p.endAt });
+}
+
+const TALLY: RowState[] = ['you', 'stopped', 'run', 'review', 'merged', 'done', 'ready', 'waits', 'sent', 'dropped', 'closed', 'never'];
+
+/** How many runs are in each state, the ones that need somebody first. */
+export function tallyOf(t: Pick<TaskView, 'rows'>): { state: RowState; n: number }[] {
+  return TALLY.map((state) => ({ state, n: t.rows.filter((r) => r.state === state).length })).filter((x) => x.n > 0);
+}
+
+/** "2–6" for a run of three or more, single numbers otherwise. */
+export function numberRanges(ns: number[], sep: string): string {
+  const out: string[] = [];
+  for (let i = 0; i < ns.length; i++) {
+    let j = i;
+    while (ns[j + 1] === ns[j] + 1) j++;
+    if (j - i > 1) out.push(`${ns[i]}–${ns[j]}`); else out.push(...ns.slice(i, j + 1).map(String));
+    i = j;
+  }
+  return out.join(sep);
+}
+
+/** The minutes a row shows: so far while it runs, else how long the Hive worked (its plan's
+ *  own time when that is not known); null: nothing to show. */
+export function minutesOf(x: TaskRow, now: number): number | null {
+  if (x.run) {
+    const rt = runTime(x.run, now, x.asks);
+    const min = rt.phase === 'running' ? rt.min : rt.worked;
+    if (min != null) return min;
+  }
+  return x.pkg?.sent && x.pkg.seconds != null ? Math.round(x.pkg.seconds / 60) : null;
+}

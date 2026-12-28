@@ -7,10 +7,10 @@
  *   dispatched any listed run; its count is the unsettled runs (the board's Running
  *   cards), amber when one waits on the person (sessionRuns.useSessionRunsMark). When
  *   Runs is shown and the session's last listed run goes, it brings Artifacts back.
- * - ``CanvasRuns``: the body, Swarm Out's own RunBoard in its ``session`` scope: the same
- *   cards, rows and big card (RunOverlay) as the Swarm Out panel, fed by the one shared
- *   runs and fleet polls (components/swarm-out/runsPoll), never a poll of its own. Its
- *   Open session buttons open the run's Hive session through the bridge's opener.
+ * - ``CanvasRuns``: the body (swarm-out/list/SessionRuns): the same list of a task's runs as
+ *   the Swarm Out page and a chat's plan card, fed by the one shared runs poll
+ *   (components/swarm-out/runsPoll), never a poll of its own. The pop-up a run opens in opens
+ *   the run's Hive session through the bridge's opener.
  *
  * Each subscribes on its own, so a poll re-renders these two and never the Canvas
  * (FileViewerPanel is memoised: a keystroke or a poll must not repaint the file viewer).
@@ -19,8 +19,8 @@
  */
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { RunBoard } from '../swarm-out/RunBoard';
-import { reloadRuns, useSharedFleet, useSharedRuns } from '../swarm-out/runsPoll';
+import { SessionRuns } from '../swarm-out/list/SessionRuns';
+import { reloadRuns, useSharedRuns } from '../swarm-out/runsPoll';
 import { useSessionRunsMark } from '../swarm-out/sessionRuns';
 import { getOverlayCtxBridge } from '../layout/overlayRegistry';
 import { OpenSessionContext } from '../swarm-out/openSession';
@@ -57,15 +57,13 @@ export function CanvasRunsTab({ sessionId, selected, onSelect, onGone }: {
 
 export function CanvasRuns({ sessionId }: { sessionId: string | null | undefined }) {
   const runs = useSharedRuns(true);
-  const fleet = useSharedFleet(true);
   const bridge = getOverlayCtxBridge();
   return (
     // the cards' Open session opens the run's Hive session in the Hive tab (ChatPage
     // publishes it on the bridge); without the provider every Open stayed disabled
     <OpenSessionContext.Provider value={bridge.openHiveSession ?? null}>
       <div className="h-full overflow-y-auto px-4 py-4" data-testid="canvas-runs">
-        <RunBoard scope="session" sessionId={sessionId ?? null} compact fleet={fleet.data}
-          source={{ data: runs.data, failed: runs.failed, reload: reloadRuns }}
+        <SessionRuns sessionId={sessionId ?? null} data={runs.data} failed={runs.failed} reload={reloadRuns}
           onShowAll={bridge.showSwarmOut ? () => bridge.showSwarmOut?.() : undefined} />
       </div>
     </OpenSessionContext.Provider>
