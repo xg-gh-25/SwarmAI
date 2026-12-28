@@ -1028,8 +1028,7 @@ def _resolve_reference(ref: str, root: Path) -> str:
         # Already covered in _load_rules_context(), but add specific rule text
         return _extract_rule(ref, root)
 
-    # EVOLUTION references: "EVOLUTION.C012" (correction id, bold **C012** form) or
-    # "EVOLUTION.CLASS_A" (a "### CLASS A" section heading; underscore→space).
+    # EVOLUTION references: "EVOLUTION.C012" (an entry id) or "EVOLUTION.CLASS_A" (a "### CLASS A" section heading; underscore→space).
     if ref.startswith("EVOLUTION."):
         key = ref.replace("EVOLUTION.", "")
         return _extract_evolution_entry(key, root)
@@ -1142,12 +1141,10 @@ def _extract_evolution_entry(key: str, root: Path) -> str:
     """Extract a correction or class entry from EVOLUTION.md.
 
     Two ref shapes (see _resolve_reference EVOLUTION. branch):
-    - Correction id: "C012" → matches the inline-bold body form `**C012**`
-      (e.g. `- **C012** (05-12): ...`). EVOLUTION.md has no `[C012]` bracket form,
-      so we anchor on the bold marker.
-    - Class name: "CLASS_A" / "CLASS A" → matches a `### CLASS A` section heading
-      (underscore is normalized to space; we deliberately match the colon-suffixed
-      heading `### CLASS A:` to avoid colliding with the `CLASS A′` mirror heading).
+    - Entry id: "C012" → the entry headed `### C012 | <date>` (how the CDF writer renders
+      one), else the older inline-bold form `- **C012** (05-12): ...`.
+    - Class name: "CLASS_A" / "CLASS A" → the `### CLASS A` section heading
+      (underscore is normalized to space).
 
     Returns the entry chunk (up to the next blank line / ~800 chars) or "" if absent.
     """
@@ -1161,30 +1158,17 @@ def _extract_evolution_entry(key: str, root: Path) -> str:
 
     norm = key.strip().replace("_", " ")
 
-    # Class-name ref: "CLASS A" → "### CLASS A:" heading (colon disambiguates from CLASS A′)
+    name = _re.escape(norm)
     if norm.upper().startswith("CLASS "):
-        heading = f"### {norm}:"
-        idx = content.find(heading)
-        if idx == -1:
-            # tolerate no-colon heading, but still require it not be the ′ mirror
-            alt = f"### {norm}"
-            idx = content.find(alt)
-            if idx != -1 and content[idx + len(alt):idx + len(alt) + 1] in ("'", "′", "´"):
-                idx = -1  # that's the CLASS A′ mirror, not CLASS A
-        if idx == -1:
-            return ""
-        chunk = content[idx:idx + 800]
-        end = chunk.find("\n\n", 10)
-        return (chunk[:end] if end > 0 else chunk[:600]).strip()
-
-    # Correction id: "C012" → inline-bold `**C012**` body marker
-    marker = f"**{norm}**"
-    idx = content.find(marker)
-    if idx == -1:
+        # not a longer name (CLASS AB), nor the CLASS A′ mirror
+        found = _re.search(rf"^### {name}(?![\w'′´])", content, _re.M)
+    else:
+        # the heading, else the entry's own bold id: another entry may name this one in bold
+        found = (_re.search(rf"^### {name} \|", content, _re.M)
+                 or _re.search(rf"^[ \t]*- \*\*{name}\*\*", content, _re.M))
+    if found is None:
         return ""
-    # back up to the start of the bullet line for context
-    line_start = content.rfind("\n", 0, idx) + 1
-    chunk = content[line_start:line_start + 800]
+    chunk = content[found.start():found.start() + 800]
     end = chunk.find("\n\n", 10)
     return (chunk[:end] if end > 0 else chunk[:600]).strip()
 
