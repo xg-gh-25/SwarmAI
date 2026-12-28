@@ -80,7 +80,9 @@ One sub-agent per expert, in parallel, with the Agent tool:
 
 For `ux`, add screenshots (absolute paths) of every page the change draws, light and dark
 where both exist, one with about twenty entries and one empty, and one of a neighbouring page
-of the same product. Do not describe the layout or say what you meant by it: the expert's first
+of the same product. When the page exists today, also today's own screenshots in the same
+states, and at the end the person's request in their own words with what was agreed in earlier
+rounds: without them nobody can see what went missing. Do not describe the layout or say what you meant by it: the expert's first
 look is worth something only while it does not know. A mockup alone has no diff: skip the two
 code commands and give the file.
 

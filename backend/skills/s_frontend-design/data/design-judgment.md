@@ -66,7 +66,10 @@ For ANY info-dense card/dashboard, before shipping:
    by them. (b) Draw it with the amounts it will reach: about twenty entries in anything
    people can add to, long names, and none at all. A switcher that "scrolls beyond eight"
    has already failed. (c) What can be clicked shows it without a hover. (d) Start from the
-   product's own page and components, not from an empty canvas. (e) Before you show a page
+   product's own page and components, not from an empty canvas. When the page exists today,
+   open it and write down every element it has (tabs, buttons, counts, states, what opens on a
+   click) before you draw; each is kept where it is, or named to the person as moved or gone.
+   A request for a better feel moves nothing: offer a new structure apart from it. (e) Before you show a page
    or a mockup, give its screenshots to the `ux` expert (s_expert-review): it has not read
    your intent, so it sees whether the page says it. You cannot: this checklist, read by
    the author who then looked at hundreds of screenshots, still let a page of same-looking

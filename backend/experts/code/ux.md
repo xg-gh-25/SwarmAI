@@ -39,8 +39,9 @@ that as a HIGH finding (the look was not reviewed) and go on with the rest.
 | FL4 | **Navigation or content** | The two look alike, or the same person, number or status is shown twice |
 | FL5 | **The number it grows to** | A list, tab row, switcher or roster is shown with a handful where people will have twenty, or long names, or none. "It scrolls beyond N" is the failure, not the answer |
 | FL6 | **Its own product** | It does not look like the product's other pages: other components, type sizes or colours for the same thing |
+| FL7 | **Nothing lost, nothing moved** | The page exists today: list every element of today's picture (tabs, buttons, counts, columns, states, what opens on a click) and say for each kept, moved or gone. Gone or moved without the person having asked for it fails. "Smoother", "immersive" or "clearer" asks for no move |
 
-The person's complaint about one detail (a size, a colour) is a symptom: run all six on the
+The person's complaint about one detail (a size, a colour) is a symptom: run all of them on the
 whole screen, not on that detail.
 
 ### UX Review
@@ -64,7 +65,7 @@ Trace the full user path one level downstream:
 
 ## Output
 
-Report each finding in the format the review that called you gives (a pipeline handout's OUTPUT CONTRACT, or the reporting line of a native review); this file says only what to check. If you find nothing, say NO FINDINGS. Name which check found each one (the first look, the UX review or the E2E trace) in its claim. A failed FL1, FL2 or FL3 is HIGH: the person will ask for the page again.
+Report each finding in the format the review that called you gives (a pipeline handout's OUTPUT CONTRACT, or the reporting line of a native review); this file says only what to check. If you find nothing, say NO FINDINGS. Name which check found each one (the first look, the UX review or the E2E trace) in its claim. A failed FL1, FL2, FL3 or FL7 is HIGH: the person will ask for the page again.
 
 ## Focus: User-Visible Bugs (Not Hypothetical Misuse)
 
