@@ -293,7 +293,11 @@ async def test_every_other_line_holds_for_the_assistant_too(co):
     ("Is this Nova's work?", False), ("This is Nova's plan.", False), ("This is Nova team stuff", False),
     ("I think this is Nova", False), ("我是 Nova 的老板", False), ("This is Nova?", False), ("> This is Nova.\nReally", False),
     ("It's Nova. Which region?", False), ("This is Nova, our new cluster. Which region?", False), ("This is Nova, the assistant of Ana", True),
-    ("This is Novak.", False), ("Ask Nova", False), ("Nova", False)])
+    ("This is Novak.", False), ("Ask Nova", False), ("Nova", False),
+    ("Kai, I'm Ana's assistant Nova. Which one?", True), ("This is Ana's AI assistant, Nova.", True),
+    ("小刚，我是Ana的助手Nova，最近在整理", True), ("大家好，我是 Ana 的助手 Nova。请看", True), ("我是Ana的AI助理Nova", True),
+    ("他说，我是Ana的助手Nova", False), ("Ana said, I'm Nova", False), ("我是Ana的助手的老板Nova的同事", False),
+    ("小刚，这个你看下", False), ("Kai, Nova's plan is here", False), ("I'm Ana's boss Nova", False)])
 def test_what_says_that_the_assistant_writes(text, says):
     assert writer.introduces(text, "Nova") is says
 
