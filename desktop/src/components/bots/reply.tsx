@@ -21,14 +21,19 @@
  * away, H later, Cmd/Ctrl+Enter sends the item shown large; none while typing in a field,
  * inside another item, while a menu is open or on a held key's repeat (the next would go too).
  *
- * @exports useReply, DraftBox, SendButton, useItemKeys, isSendKey, sameSender
+ * `useDraft` is what stands as the draft now: what the person is writing, else the stored one.
+ * `useDiscuss` opens a chat that works the reply out with the person (../inbox/chatPrompt): it
+ * takes the draft as it stands, and what it saves is the draft here afterwards.
+ *
+ * @exports useReply, useDraft, useDiscuss, DraftBox, SendButton, useItemKeys, isSendKey, sameSender
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from '../layout/overlayQueries';
 import type { T } from '../layout/botsText';
 import { inboxService, type DraftOut, type ItemOut, type SendRefusal } from '../../services/inbox';
+import { inboxReplyPrompt } from '../inbox/chatPrompt';
 import { isApiError } from '../../services/api';
 import { modKeyLabel } from '../../utils/platform';
 import { Act, Icon, Tag } from '../look';
@@ -66,16 +71,31 @@ export interface Reply {
   refusal: SendRefusal | null;
 }
 
+/** The draft as it stands: being written here, else the stored one. */
+export function useDraft(item: ItemOut) {
+  const { edits } = useBots();
+  const stored = useQuery(overlayQuery.inboxDraft(item.id));
+  const held = edits[item.id];
+  const edit = held?.handed && stored.data && stored.data.id !== held.draftId ? undefined : held;
+  return { stored, edit, text: edit?.text ?? stored.data?.text ?? '', draftId: edit?.draftId ?? stored.data?.id ?? null };
+}
+
+/** Work the reply out in a chat, from the draft as it stands. */
+export function useDiscuss(item: ItemOut): () => void {
+  const { toChat, setEdit } = useBots();
+  const { edit, text } = useDraft(item);
+  return () => {
+    if (toChat(inboxReplyPrompt(item, text), true) && edit) setEdit(item.id, { ...edit, handed: true });
+  };
+}
+
 /** `said`: the confirmation once it went out; `onSent` then. */
 export function useReply(item: ItemOut, said: string, onSent: () => void): Reply {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { edits, setEdit, editOf, notify, settled } = useBots();
-  const edit = edits[item.id];
+  const { setEdit, editOf, notify, settled } = useBots();
   const target = useQuery(overlayQuery.inboxTarget(item.id));
-  const draft = useQuery(overlayQuery.inboxDraft(item.id));
-  const text = edit?.text ?? draft.data?.text ?? '';
-  const draftId = edit?.draftId ?? draft.data?.id ?? null;
+  const { stored: draft, edit, text, draftId } = useDraft(item);
   const [busy, setBusy] = useState(false);
   const [redrafting, setRedrafting] = useState(false);
   const [refusal, setRefusal] = useState<SendRefusal | null>(null);
@@ -189,6 +209,15 @@ function MarkedText({ text, spans }: { text: string; spans: SendRefusal['spans']
 export function DraftBox({ reply, title, aside }: { reply: Reply; title: string; aside?: ReactNode }) {
   const { t } = useTranslation();
   const { to } = reply;
+  // the whole draft is in sight: the box is as high as its text (`field-sizing` is not in every
+  // web view), up to its max-height
+  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
+  }, [reply.text, reply.drafting]);
   return (
     <>
       <div className="bt-paper">
@@ -211,7 +240,7 @@ export function DraftBox({ reply, title, aside }: { reply: Reply; title: string;
         {reply.drafting
           ? <div className="bt-draft text-[var(--color-text-muted)]" role="status">{reply.redrafting ? t('ui.InboxOverlay.reply.redrafting') : t('ui.InboxOverlay.reply.drafting')}</div>
           : (
-            <textarea className="bt-draft" data-testid="inbox-draft" aria-label={t('ui.InboxOverlay.reply.draftLabel')}
+            <textarea ref={box} className="bt-draft" data-testid="inbox-draft" aria-label={t('ui.InboxOverlay.reply.draftLabel')}
               value={reply.text} rows={Math.min(12, Math.max(2, reply.text.split('\n').length))} onChange={(e) => reply.setText(e.target.value)}
               onKeyDown={(e) => {
                 if (!(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return;

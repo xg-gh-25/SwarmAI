@@ -155,7 +155,8 @@ def run_knowledge(argv: "list[str]", prog: str = "knowledge") -> int:
 
 def run_inbox(argv: "list[str]") -> int:
     """``inbox submit``: jobs and skills hand the Inbox a proposed reply, or a record of
-    one they sent (core/inbox/submit.py). There is no HTTP route for it."""
+    one they sent; ``inbox draft``: a chat saves the reply it finished with the person
+    (core/inbox/submit.py). There is no HTTP route for either."""
     from core.inbox.submit import main as inbox_main
     return inbox_main(argv)
 
@@ -651,6 +652,7 @@ commands:
                                  read CDF's state, requeue units, list or resolve its events
   aws-credentials                credential_process of the swarmai AWS profile
   inbox submit [--sent] --json F hand a proposed reply, or a record of a sent one, to the Inbox
+  inbox draft --item ID --file F save a finished reply as an Inbox item's draft (never sends)
   api <METHOD> <path> [--json J | --json-file F] [--query k=v ...]
                                  call the local daemon's API with this session's credential
   ship now | hold | release | status [--repo P]

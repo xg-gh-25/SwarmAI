@@ -20,6 +20,7 @@ import { Act, Chevron, DateTile, Face, Go, Icon, Section, Tally, type Hue, type 
 import { dueTile } from './agenda';
 import { asksOf, proposalsOf } from './decisions';
 import { useInboxItems } from './InboxPage';
+import { useDiscuss, useDraft } from './reply';
 import { useReviewGroups } from './ReviewPage';
 import { changeId, readText, titleOf, unfixedId, unfixedLine } from './reviewGroups';
 import { settingsOf } from './stopped';
@@ -193,13 +194,13 @@ function InboxFirst({ r }: { r: BotRow }) {
   );
 }
 
-/** Who has waited for an answer, with the draft to read. It is sent from the Inbox, where the
- *  whole of it is seen. */
+/** Who has waited for an answer, with the whole draft. It is changed and sent in the Inbox, or
+ *  worked out in a chat first. */
 function First({ item }: { item: ItemOut }) {
   const { t } = useTranslation();
-  const { go, edits, putAway } = useBots();
-  const draft = useQuery(overlayQuery.inboxDraft(item.id));
-  const text = edits[item.id]?.text ?? draft.data?.text ?? '';
+  const { go, putAway } = useBots();
+  const { stored: draft, text } = useDraft(item);
+  const discuss = useDiscuss(item);
   const open = () => go(INBOX_BOT, { zone: 'reply', id: item.id });
   return (
     <article className="lk-focus" data-hue={0} data-testid="bots-first" data-item-id={item.id}>
@@ -213,10 +214,11 @@ function First({ item }: { item: ItemOut }) {
       <h3 className="bt-ask bt-ask-cut">{item.ask || item.excerpt}</h3>
       <div className="bt-paper" data-testid="bots-first-draft">
         <div className="bt-paper-head"><Icon n="edit_note" />{t(text.trim() ? 'ui.Bots.hasDraft' : 'ui.Bots.draft')}</div>
-        <p className="lk-cut2">{text.trim() ? text : t(draft.isPending ? 'ui.InboxOverlay.reply.drafting' : 'ui.Bots.noDraft')}</p>
+        <p>{text.trim() ? text : t(draft.isPending ? 'ui.InboxOverlay.reply.drafting' : 'ui.Bots.noDraft')}</p>
       </div>
       <div className="lk-acts mt-3.5">
         <Act main icon="rate_review" onClick={open} data-testid="bots-first-open">{t(text.trim() ? 'ui.Bots.readDraft' : 'ui.Bots.openIt')}</Act>
+        <Act icon="forum" onClick={discuss} data-testid="bots-first-discuss">{t('ui.Bots.discuss')}</Act>
         <Act icon="check" title={t('ui.Bots.doneElsewhere')} data-testid="bots-first-done"
           // the next one stands here at once: the second click of a double click is not for it
           onClick={(e) => e.detail < 2 && putAway({ ids: [item.id], write: (asOf) => inboxService.action(item.id, 'dismiss', undefined, asOf), said: t('ui.Bots.done'), counted: { bot: INBOX_BOT, kind: 'reply' } })}>

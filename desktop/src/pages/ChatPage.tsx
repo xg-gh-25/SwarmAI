@@ -247,6 +247,9 @@ export default function ChatPage() {
   const swarmOutHandoverRef = useRef<string | null>(null);
   // the restore from open_tabs.json is over (the Swarm Out tab's hub adoption waits for it)
   const tabsRestoredRef = useRef(false);
+  // the restore put the saved tabs in place, or found none: a tab opened before that is
+  // replaced by it, with what was sent in it
+  const tabsPlacedRef = useRef(false);
   /** Ref mirror of isExpanded for synchronous reads in handleTabSelect (avoids dep array churn). */
   const isExpandedRef = useRef(isExpanded);
   isExpandedRef.current = isExpanded;
@@ -1634,6 +1637,10 @@ export default function ChatPage() {
   // listener only sets the ACTIVE tab's input, it doesn't create/switch tabs.
   // So we resolve+activate a tab FIRST, THEN inject. Returns true if it landed.
   const handleDispatchJobPrompt = useCallback((prompt: string, opts?: { autoSend?: boolean }): boolean => {
+    if (!tabsPlacedRef.current) {
+      document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t('ui.ChatPage.tabsLoading') } }));
+      return false;
+    }
     // Same fresh-work landing as todo (sentinel key, opt into the draft guard).
     const verdict = classifyWorkLanding(
       `__jobprompt__${prompt.slice(0, 24)}`, tabsSnapshot(), maxTabsInfo.chatMax, activeTabIdRef.current ?? undefined,
@@ -1647,7 +1654,7 @@ export default function ChatPage() {
     // caller passes autoSend (a person's explicit "send now" click, e.g. Need You ↑).
     injectDispatchedPrompt(prompt, opts);
     return true;
-  }, [tabsSnapshot, maxTabsInfo.chatMax, activeTabIdRef, activeTabHasDraft, tabHasDraft, landingToast, setupDispatchTarget]);
+  }, [tabsSnapshot, maxTabsInfo.chatMax, activeTabIdRef, activeTabHasDraft, tabHasDraft, landingToast, setupDispatchTarget, t]);
 
   // Resume a session from All Chats into a chat tab.
   // Pure decision (resolveResumeTarget) + real execution via handleTabSelect —
@@ -1992,6 +1999,7 @@ export default function ChatPage() {
       }
 
       if (!mounted) return;
+      tabsPlacedRef.current = true;
 
       if (restored) {
         console.log('[ChatPage] Tabs restored from open_tabs.json');

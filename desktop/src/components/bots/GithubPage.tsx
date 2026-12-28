@@ -18,7 +18,7 @@ import { relTime } from '../inbox/parts';
 import { Act, Face, Open, Section, Tag } from '../look';
 import { SURE } from './agenda';
 import { Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots } from './kit';
-import { DraftBox, SendButton, useItemKeys, useReply } from './reply';
+import { DraftBox, SendButton, useItemKeys, useReply, useDiscuss } from './reply';
 
 /** A producer's question ("Post this comment?") says nothing the page does not: the post's own
  *  first line is the headline when its title is not known. */
@@ -105,7 +105,7 @@ export function GithubPage() {
 
 function Pair({ item, sendRef, onDrop, onSent }: { item: ItemOut; sendRef: React.MutableRefObject<() => void>; onDrop: () => void; onSent: () => void }) {
   const { t } = useTranslation();
-  const { toChat } = useBots();
+  const discuss = useDiscuss(item);
   const reply = useReply(item, t('ui.Bots.sentGithub'), onSent);
   sendRef.current = reply.send;     // asked for only while an item is open (useItemKeys)
   const title = useArrive<HTMLHeadingElement>(item.id);
@@ -126,7 +126,7 @@ function Pair({ item, sendRef, onDrop, onSent }: { item: ItemOut; sendRef: React
           <SendButton reply={reply} label={t('ui.Bots.sendTo', { channel: 'GitHub' })} />
           <Act icon="close" onClick={onDrop} data-testid="github-drop">{t('ui.Bots.drop')}</Act>
           <span className="lk-gap" />
-          <Act icon="forum" onClick={() => toChat(inboxChatPrompt(item))}>{t('ui.Bots.askFirst')}</Act>
+          <Act icon="forum" onClick={discuss} data-testid="github-discuss">{t('ui.Bots.discuss')}</Act>
         </div>
       </div>
     </article>

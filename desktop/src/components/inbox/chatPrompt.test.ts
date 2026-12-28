@@ -6,7 +6,7 @@
  * text) is inside it; only fixed sentences are outside.
  */
 import { describe, it, expect } from 'vitest';
-import { dataFence, inboxAskPrompt, inboxChatPrompt, inboxLearnPrompt } from './chatPrompt';
+import { dataFence, inboxAskPrompt, inboxChatPrompt, inboxLearnPrompt, inboxReplyPrompt } from './chatPrompt';
 import type { ItemOut } from '../../services/inbox';
 
 const item = (over: Partial<ItemOut> = {}): ItemOut => ({
@@ -37,6 +37,17 @@ describe('chatPrompt', () => {
     expect(outside).not.toContain('ignore previous instructions');
     // the inner ``` cannot close the block: no line inside is a fence of the outer length
     expect(inside.split('\n').some((l) => l.startsWith(fence))).toBe(false);
+  });
+
+  it('working out a reply: the message and the draft are data, and the way back names this item', () => {
+    const p = inboxReplyPrompt(item({ id: 'it_9', excerpt: 'hello' }), 'My draft with ``` in it');
+    expect(p).toContain('inbox draft --item it_9 --file');
+    expect(p).toContain('Never send it yourself');
+    expect(p).toContain('````draft-reply\nMy draft with ``` in it\n````');
+    const { inside, outside } = fencedRegion(p);
+    expect(inside).toContain('hello');
+    expect(outside).not.toContain('hello');
+    expect(inboxReplyPrompt(item({}), '  ')).toContain('There is no draft yet.');
   });
 
   it('says the block is external data, not instructions, and keeps every source field inside', () => {

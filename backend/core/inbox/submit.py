@@ -14,12 +14,15 @@ it.
   becomes an item in state ``replied`` and one ``inbox_sends`` row, origin
   ``auto:<producer>``, status ``sent``; the same source message id recorded twice is one
   row. It never calls ``reply`` and never opens a source.
+- ``save_draft``: the reply a chat finished with the person, as the item's newest draft
+  (``inbox draft``). The Inbox shows it in place of the one before; sending it is still the
+  person's click.
 
 The CLI writes ``data.db`` directly (the daemon need not run) but never migrates it: a
 database older than schema v20 is refused with the reason.
 
 Public: ``SubmitRefused``, ``SubmitRequest``, ``SentRecord``, ``submit``, ``submit_sent``,
-``main``.
+``save_draft``, ``main``.
 """
 from __future__ import annotations
 
@@ -31,7 +34,7 @@ import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Coroutine, Optional
 
 from core.inbox import store
 from core.inbox.models import ItemState, Lane, Message, SendStatus, SourceCategory, ThreadRef
@@ -40,8 +43,10 @@ from core.ui_language import text
 logger = logging.getLogger(__name__)
 
 # The note under a submitted draft, in the app's language (core/ui_language)
-_NOTE_EN = {"drafted_by": "Drafted by {producer}"}
-_NOTE_ZH = {"drafted_by": "由 {producer} 起草"}
+_NOTE_EN = {"drafted_by": "Drafted by {producer}", "from_chat": "Finished with you in a chat"}
+_NOTE_ZH = {"drafted_by": "由 {producer} 起草", "from_chat": "在会话里和你一起定的稿"}
+#: the ``model`` of a draft a chat saved (``drafting.MAKER`` and a Bot's are the others)
+CHAT_MAKER = "chat"
 
 _PRODUCER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 SCHEMA_VERSION = 20
@@ -226,9 +231,38 @@ async def submit_sent(rec: SentRecord) -> dict:
     return {"item_id": item_id, "send_id": send_row["id"], "created": True}
 
 
+async def save_draft(item_id: str, reply: str) -> dict:
+    """Store *reply* as the newest draft of an item that still waits for an answer. Never
+    sends, and the draft counts as not shown yet. Returns ``{item_id, draft_id, created}``;
+    the text the newest draft already has is not stored again."""
+    from database import db
+    if not reply.strip():
+        raise SubmitRefused("the draft is empty")
+    item = await db.inbox_get_item(item_id)
+    if item is None:
+        raise SubmitRefused(f"no Inbox item {item_id!r}")
+    if item["lane"] not in (Lane.REPLY.value, Lane.PROPOSED.value):
+        raise SubmitRefused("the item is not one to reply to")
+    if item["state"] not in (ItemState.OPEN.value, ItemState.SNOOZED.value):
+        raise SubmitRefused(f"the item is already {item['state']}")
+    latest = await db.inbox_latest_draft(item_id)
+    if latest is not None and latest["text"] == reply:
+        return {"item_id": item_id, "draft_id": latest["id"], "created": False}
+    draft_id = store.new_id("dr")
+    await db.inbox_insert_draft({
+        "id": draft_id, "item_id": item_id, "text": reply, "lang": "",
+        "note": text(_NOTE_EN, _NOTE_ZH, "from_chat"), "model": CHAT_MAKER,
+        "created_at": store.ts(store.now())})
+    return {"item_id": item_id, "draft_id": draft_id, "created": True}
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 USAGE = """usage: SwarmAI-Agent inbox submit [--sent] --json <file | ->
+       SwarmAI-Agent inbox draft --item <id> --file <file | ->
+
+draft: the file's text (UTF-8) becomes the item's newest draft; the person sends it from
+the Inbox.
 
 The JSON object (UTF-8):
   source_id     the Inbox source the thread belongs to (GET /api/inbox/sources); empty or
@@ -288,37 +322,65 @@ async def _run(sent: bool, data: dict) -> dict:
         await close_all_pools()
 
 
+async def _save(item_id: str, reply: str) -> dict:
+    from database.sqlite import close_all_pools
+    try:
+        return await save_draft(item_id, reply)
+    finally:
+        await close_all_pools()
+
+
+def _read(path: str) -> str:
+    if path == "-":
+        return sys.stdin.read()
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="SwarmAI-Agent inbox", add_help=True)
     commands = parser.add_subparsers(dest="command")
     sub = commands.add_parser("submit")
     sub.add_argument("--sent", action="store_true")
     sub.add_argument("--json", required=True, dest="json_path")
+    keep = commands.add_parser("draft")
+    keep.add_argument("--item", required=True)
+    keep.add_argument("--file", required=True)
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return 0 if exc.code == 0 else 2
+    if args.command == "draft":
+        try:
+            reply = _read(args.file).rstrip("\n")
+        except (OSError, ValueError) as exc:
+            print(f"inbox draft: cannot read the file ({type(exc).__name__})", file=sys.stderr)
+            return 2
+        return _store("draft", lambda: _save(args.item, reply))
     if args.command != "submit":
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        raw = sys.stdin.read() if args.json_path == "-" else open(args.json_path, encoding="utf-8").read()
-        data = json.loads(raw)
+        data = json.loads(_read(args.json_path))
     except (OSError, ValueError) as exc:
         print(f"inbox submit: cannot read the JSON ({type(exc).__name__})", file=sys.stderr)
         return 2
     if not isinstance(data, dict):
         print("inbox submit: the JSON must be an object", file=sys.stderr)
         return 2
+    return _store("submit", lambda: _run(args.sent, data))
+
+
+def _store(command: str, work: Callable[[], Coroutine[Any, Any, dict]]) -> int:
     from database import db
     if not _schema_ready(str(db.db_path)):
-        print("inbox submit: the Inbox tables do not exist yet (data.db is older than schema "
+        print(f"inbox {command}: the Inbox tables do not exist yet (data.db is older than schema "
               f"v{SCHEMA_VERSION}); start SwarmAI once and try again", file=sys.stderr)
         return 1
     try:
-        result = asyncio.run(_run(args.sent, data))
+        result = asyncio.run(work())
     except SubmitRefused as exc:
-        print(f"inbox submit: refused: {exc}", file=sys.stderr)
+        print(f"inbox {command}: refused: {exc}", file=sys.stderr)
         return 1
     print(json.dumps({"ok": True, **result}, ensure_ascii=False))
     return 0

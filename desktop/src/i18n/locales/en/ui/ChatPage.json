@@ -3,5 +3,6 @@
   "stillWorking": "Still working: SwarmAI is running, but this reply has been quiet for a while. Press Stop if it looks stuck.",
   "refreshBusy": "Cannot refresh while the AI is busy. Stop or answer first.",
   "refreshFailed": "Refresh failed: {{msg}}",
-  "refreshFailedPlain": "Refresh failed"
+  "refreshFailedPlain": "Refresh failed",
+  "tabsLoading": "The chats are still loading. Try again in a moment."
 }

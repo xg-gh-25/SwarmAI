@@ -217,3 +217,49 @@ async def test_no_source_id_means_the_one_conversation_source_of_the_kind(env):
     await fx.add_source("s2")
     with pytest.raises(submit.SubmitRefused, match="2 Inbox sources"):
         await submit.submit_sent(_rec(source_id="", external_msg_id="IC_999"))
+
+
+async def test_a_chat_saves_the_finished_reply_as_the_newest_draft_and_sends_nothing(env):
+    from database import db
+    item = await fx.add_item("s1", "e1")
+    await db.inbox_insert_draft({"id": "dr_1", "item_id": item["id"], "text": "first", "lang": "en",
+                                 "note": "", "model": "m", "created_at": "2026-11-20T00:00:00.000000+00:00"})
+    out = await submit.save_draft(item["id"], "final\n\nwords")
+    latest = await db.inbox_latest_draft(item["id"])
+    assert out["created"] is True and latest["id"] == out["draft_id"] and latest["text"] == "final\n\nwords"
+    assert latest["model"] == submit.CHAT_MAKER and latest["shown_at"] is None
+    assert env.calls["reply"] == 0 and (await db.inbox_get_item(item["id"]))["state"] == "open"
+    assert await submit.save_draft(item["id"], "final\n\nwords") == {
+        "item_id": item["id"], "draft_id": out["draft_id"], "created": False}
+
+
+async def test_a_finished_reply_is_refused_for_an_item_that_waits_for_none(env):
+    from database import db
+    item = await fx.add_item("s1", "e1")
+    for bad in (("nope", "x"), (item["id"], "  \n")):
+        with pytest.raises(submit.SubmitRefused):
+            await submit.save_draft(*bad)
+    await db.inbox_update_item(item["id"], "2026-11-20T00:00:00.000000+00:00", state="replied")
+    with pytest.raises(submit.SubmitRefused, match="already replied"):
+        await submit.save_draft(item["id"], "x")
+    assert await db.inbox_latest_draft(item["id"]) is None
+
+
+def test_the_draft_command_reads_a_file_and_says_what_it_did(tmp_path, capsys):
+    from database.sqlite import close_all_pools
+
+    async def setup():
+        await fx.clear()
+        await fx.add_source()
+        row = await fx.add_item("s1", "e1")
+        await close_all_pools()
+        return row
+
+    item = asyncio.run(setup())
+    reply = tmp_path / "reply.txt"
+    reply.write_text("好的，今天发你。\n", encoding="utf-8")
+    assert submit.main(["draft", "--item", item["id"], "--file", str(reply)]) == 0
+    assert json.loads(capsys.readouterr().out)["created"] is True
+    assert submit.main(["draft", "--item", "nope", "--file", str(reply)]) == 1
+    assert "inbox draft: refused" in capsys.readouterr().err
+    assert submit.main(["draft", "--item", item["id"], "--file", str(tmp_path / "missing")]) == 2

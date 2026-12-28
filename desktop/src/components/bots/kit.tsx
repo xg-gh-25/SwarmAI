@@ -34,8 +34,9 @@ import { Act, Chevron, Section, Tile, type Hue } from '../look';
 import type { ItemOut } from '../../services/inbox';
 import type { BotCard } from '../../services/bots';
 
-/** A reply being written: its text and the stored draft it started from. */
-export interface DraftEdit { text: string; draftId: string | null }
+/** A reply being written: its text and the stored draft it started from. `handed`: it went to a
+ *  chat to be worked out there, so a draft stored since stands in its place. */
+export interface DraftEdit { text: string; draftId: string | null; handed?: boolean }
 
 /** The pages of a Bot's gear: its settings, what it sent, its runs, its week. */
 export type GearTab = 'settings' | 'sent' | 'runs' | 'report';

@@ -1,7 +1,8 @@
 import { test, expect, type Route } from '@playwright/test';
 
-// A half-written reply is kept while the person looks at another page of Bots, or at the
-// Inbox's settings, and comes back (design 2026-12-27-bots-redesign). The Inbox's reads are
+// The overview shows a prepared reply whole. A half-written one is kept while the person looks at another page of Bots, or at the
+// Inbox's settings, and comes back; it can be worked out in a chat, which takes it
+// along (design 2026-12-27-bots-redesign). The Inbox's reads are
 // stubbed: one Slack channel and one message waiting on a reply, with its prepared draft.
 const now = new Date().toISOString();
 const SOURCE = {
@@ -18,7 +19,7 @@ const ITEM = {
 };
 const COUNTS = { reply: 1, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: now };
 const TARGET = { label: 'Slack DM · Priya', recipients: ['U0PRIYA01'], public: false, flags: [], target_sha: 'sha-1', can_send: true };
-const DRAFT = { id: 'dr_1', item_id: ITEM.id, text: 'Yes, I will look at it today.', lang: 'en', note: '', created_at: now };
+const DRAFT = { id: 'dr_1', item_id: ITEM.id, text: `Yes, I will look at it today. ${'The dates and the owners are what I read first. '.repeat(12)}That is all.`, lang: 'en', note: '', created_at: now };
 
 const INBOX = { id: 'inbox', kind: 'channel', group: 'work', status: 'online', status_code: 'online', status_params: {}, status_reason: '',
   attention_count: 1, waits: { reply: 1 }, waiting: 1, fresh: 0, last_wake_at: now, sources: ['slack-1'] };
@@ -40,6 +41,10 @@ test('a half-written reply survives a visit to another page', { tag: '@start:hom
   await page.route((url) => url.pathname.endsWith('/api/bots/roster'), (route) => json(route, { bots: [INBOX], channels_readable: true }));
   await page.goto('/');
   await page.getByTestId('nav-bots').click();
+  // the overview shows the draft to its last word
+  const shown = page.getByTestId('bots-first-draft').locator('p');
+  await expect(shown).toContainText('That is all.');
+  expect(await shown.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1);
   await page.getByTestId('bots-item-inbox').click();
   // nothing runs off the page's right edge
   const overlay = page.getByTestId('bots-overlay');
@@ -56,4 +61,14 @@ test('a half-written reply survives a visit to another page', { tag: '@start:hom
   await expect(page.getByTestId('inbox-channels')).toBeVisible();
   await page.getByTestId('bots-gear').click();
   await expect(box).toHaveValue('Half of my answer');
+  // it is worked out in a chat: the page gives way to one that was handed what was typed. The
+  // message is not sent on from here (the other walks share this app); what goes out is read.
+  let sent = '';
+  await page.route((url) => url.pathname.endsWith('/api/chat/stream'), (route) => { sent = route.request().postData() ?? ''; return route.abort(); });
+  await expect(async () => {     // right after a start the chats are still being put in place, and it says so
+    if (await overlay.isVisible()) await page.getByTestId('inbox-to-chat').click();
+    await expect(overlay).toBeHidden({ timeout: 700 });
+  }).toPass({ timeout: 15_000 });
+  await expect.poll(() => sent).toContain('Half of my answer');
+  expect(sent).toContain(`inbox draft --item ${ITEM.id}`);
 });

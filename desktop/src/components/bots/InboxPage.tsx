@@ -24,7 +24,7 @@ import { inboxChatPrompt } from '../inbox/chatPrompt';
 import { Act, Chevron, type Hue, DateTile, Face, Open, Section } from '../look';
 import { dueTile, dueWithin, type Due } from './agenda';
 import { Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots, type RestGroup } from './kit';
-import { DraftBox, SendButton, sameSender, useItemKeys, useReply } from './reply';
+import { DraftBox, SendButton, sameSender, useItemKeys, useReply, useDiscuss } from './reply';
 import { Decisions, Loops, Tracked, loopsOf, trackedOf } from './decisions';
 
 const SNOOZE: Array<{ until: SnoozeUntil; option: string; when: string }> = [
@@ -204,7 +204,7 @@ function Hero({ item, sendRef, onDone, onLater, onKnow, onMute, onSent }: {
   onSent: () => void;
 }) {
   const { t } = useTranslation();
-  const { toChat } = useBots();
+  const discuss = useDiscuss(item);
   const reply = useReply(item, t('ui.Bots.sent', { who: item.author }), onSent);
   sendRef.current = reply.send;     // asked for only while an item is open (useItemKeys)
   const title = useArrive<HTMLHeadingElement>(item.id);
@@ -227,7 +227,7 @@ function Hero({ item, sendRef, onDone, onLater, onKnow, onMute, onSent }: {
         <SendButton reply={reply} label={via} />
         <Act icon="check" onClick={onDone} title={t('ui.Bots.doneHint')} data-testid="inbox-done">{t('ui.Bots.done')}</Act>
         <span className="lk-gap" />
-        <Act icon="forum" onClick={() => toChat(inboxChatPrompt(item))} data-testid="inbox-to-chat">{t('ui.Bots.askFirst')}</Act>
+        <Act icon="forum" onClick={discuss} data-testid="inbox-to-chat">{t('ui.Bots.discuss')}</Act>
         <MenuButton label={t('ui.Bots.more')} testid="inbox-more" items={[
           ...SNOOZE.map((s) => ({ key: s.until, testid: `inbox-later-${s.until}`, onSelect: () => onLater(s),
             label: t(s.option) })),

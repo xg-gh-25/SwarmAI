@@ -339,7 +339,7 @@ export const overlayQuery = {
   inboxDraft: (id: string) => ({
     queryKey: ['overlay', 'inbox', 'draft', id] as const,
     queryFn: () => inboxService.draft(id),
-    staleTime: OVERLAY_STALE_MS,
+    staleTime: 0,      // a chat may have saved a newer one meanwhile
     retry: false,
   }),
   /** Every Bot the Bots page lists: the person's, then GitHub Community and External

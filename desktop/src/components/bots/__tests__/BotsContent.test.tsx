@@ -66,12 +66,17 @@ describe('the roster and the overview', () => {
     expect((await screen.findByTestId('inbox-ask')).textContent).toBe('Ask of r2');
   });
 
-  it('who waits on top has the draft to read; it is sent from the Inbox only', async () => {
+  it('who waits on top has the whole draft to read, and a chat to work it out in; it is sent from the Inbox only', async () => {
     const { inbox } = serve({ roster: [INBOX], items, details: [detail('inbox')] });
-    openBots();
+    const { onDispatch } = openBots();
     await waitFor(() => expect(byId('bots-first').textContent).toContain('Draft for r1'));
+    expect(byId('bots-first-draft').querySelector('.lk-cut, .lk-cut2')).toBeNull();
+    fireEvent.click(byId('bots-first-discuss'));
+    expect(onDispatch.mock.calls[0][0]).toContain('inbox draft --item r1 ');
+    expect(onDispatch.mock.calls[0][0]).toContain('```draft-reply\nDraft for r1\n```');
+    expect(onDispatch.mock.calls[0][1]).toEqual({ autoSend: true });
     expect(screen.queryByTestId('inbox-send')).toBeNull();
-    expect(inbox.markShown).not.toHaveBeenCalled();             // two lines of it are not "shown"
+    expect(inbox.markShown).not.toHaveBeenCalled();             // recorded where it can be sent from
     fireEvent.click(byId('bots-first-open'));
     expect((await screen.findByTestId('inbox-ask')).textContent).toBe('Ask of r1');
   });
