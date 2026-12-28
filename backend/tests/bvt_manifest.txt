@@ -166,3 +166,4 @@ test_skill_health.py  # skill health folding, and the frontend maps bound to the
 test_md2pdf_engine.py  # md2pdf.sh needs only the chosen engine (stand-in programs on PATH)
 test_browser_agent_read_depth.py  # s_browser-agent read --max-depth limits what is printed, never which element an index means (node, stand-in playwright)
 test_lint_skills_ddd_paths.py  # shipped text and s_project-manager name a DDD's folders as they are (repo files only)
+test_caller_key_static.py  # no caller key on a URL, a cookie, a command line or in a log (static scan of the repo)
