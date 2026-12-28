@@ -59,8 +59,8 @@ sections, not a competing structure. The full canonical shape:
 | # | Section | OWN/GOVERN | Concrete members | Provisioned by CREATE? |
 |---|---------|-----------|------------------|:---:|
 | ① | **IDENTITY & MANIFEST** | OWN | project dir + `.project.json`, `aim.json` (declares the 2 native skills), `AGENTS.md` (the ONE unified README), `.crux_template.md` | ✅ dir + `.project.json` + the 3 manifests |
-| ② | **KNOWLEDGE** | OWN | **the 4 docs (PRODUCT/TECH/IMPROVEMENT/PROJECT.md) + `Knowledge/`** — 冷启动 + judgment BORN here as prose | ✅ the 4 docs |
-| ③ | **GATES** (the moat) | OWN | `gates/<gate>.py|sh` + tests + `gates/context/includes/*denied*.json` — executable terminus of matured judgment | ✅ `gates/` + `context/includes/` empty dir (`.gitkeep`); **content accretes** as judgment matures (养成 ladder) |
+| ② | **KNOWLEDGE** | OWN | **`2-understanding/`: the 4 docs (PRODUCT/TECH/IMPROVEMENT/PROJECT.md) + `2-understanding/knowledge/`** — 冷启动 + judgment BORN here as prose | ✅ the 4 docs + an empty `2-understanding/knowledge/` (`.gitkeep`) |
+| ③ | **GATES** (the moat) | OWN | `3-gates/<gate>.py|sh` + tests + `3-gates/context/includes/*denied*.json` — executable terminus of matured judgment | ✅ empty `3-gates/` + `3-gates/context/includes/` (`.gitkeep`); **content accretes** as judgment matures (养成 ladder) |
 | ④ | **CAPABILITIES** | OWN | `4-capabilities/` — project-specific skills that accrete (the 2 default DDD-native skills are declared in `aim.json`, not stored here) | ✅ empty `4-capabilities/` (`.gitkeep`); project-specific capabilities accrete |
 | ⑤ | **DELIVERY CONTRACT** | GOVERN | **`bindings.yaml`** — the delivery contract per repo: remote_kind · build_system · branch · reviewers (all DATA) | ⬜ by **BIND**, not CREATE (repo shape is unknown at create) |
 | ⑥ | **CODE-INTEL REFRESHER** | GOVERN | a self-contained mechanism that REGENERATES the code-intel projection from code (ship the refresher, not the projection) | ✅ `REFRESHER.md` marker (shape-neutral: states it activates on BIND, no-op for a no-repo project); **live refresher accretes** |
@@ -106,8 +106,9 @@ Amazon infra, referenced in ⑤, never executed). **AIM-export-form members** (`
 `agent-sops/`, `context/`) are generated at export — NOT part of the SwarmWS-native skeleton.
 Sanctioned non-section dirs at project root: `assets/`, `templates/`, `.artifacts/`.
 
-**What CREATE provisions:** ① dir + `.project.json` + 3 manifests; ② the 4 docs + `Knowledge/`;
-③ `gates/` + `gates/context/includes/` empty dirs (`.gitkeep`); ④ an empty `skills/` (the
+**What CREATE provisions:** ① dir + `.project.json` + 3 manifests; ② the 4 docs +
+`2-understanding/knowledge/`; ③ `3-gates/` + `3-gates/context/includes/` empty dirs (`.gitkeep`);
+④ an empty `4-capabilities/` (the
 DDD-native skills are declared in `aim.json`, never copied in); ⑥ `REFRESHER.md` marker. **Only ⑤ waits** — `bindings.yaml`
 appears when a repo is BOUND. NOT scaffolded: `agents/`, `agent-sops/` (AIM-export-form).
 Project-specific content then accretes: gates as judgment matures, project skills as bound.
@@ -145,7 +146,7 @@ preserving all hand-authored ②/⑤ content. Safe to re-run; done per-project o
 | **P3 — BIND** *(CONDITIONAL)* | **Only if P0 listed assets. Run it right after P1, before P2** (the bind surveys the repo P2 reads). A `code-repo` URL → `artifact_cli bind --project <P> --url <url>` (clones it into the repository workspace and reads it in place: one checkout the person sees, where code is written and a Hive's commits land); a local checkout → `bind --local <path>`. A `data-source` / `skill-set` → a `governed_assets:` entry in `bindings.yaml`. A **0-asset brain SKIPS this** (no `bindings.yaml`). | Every P0 asset appears in `bindings.yaml` (P6 ⑤ checks the assets create recorded). 0-asset → ⑤ is N/A, which passes. |
 | **P3b — PROJECT AGENT** ⭐ | **Every brain.** Draft `project-agent.yaml` (next to `bindings.yaml`, section ⑤) with `artifact_cli project-agent-draft` from what this brain now knows — see "Generating the Project Agent" below. Creating the Brain already wrote a skeleton (the standard modes and the repos' checks; the reserved actions are fixed by the product and are not in the file); drafting fills in the judged fields. Nothing is confirmed: the agent keeps it current and a dispatch uses the latest. | P6 ⑤ Project Agent check (the same validator the tool uses): valid → PASS; missing, invalid or still a skeleton (the Brain has no identity, the "What this DDD is" of its AGENTS.md, or no mode has a `when`) → FAIL. |
 | **P4 — REFRESHER (code graph)** *(CONDITIONAL)* | **Only for a `kind: code-repo` asset.** `artifact_cli bind <project>` (P3's bind) clones the repo and builds its code graph, or `bind --local` reads a local checkout in place and builds its graph in a child; the reindex job keeps both current on each commit. Nothing else to write. **`data-source` / `skill-set` / `document-corpus` / 0-asset → NO-OP.** | P6 ⑥ check: code-repo asset + a code graph that opens, holds indexed files and was built from the brain's own repo → PASS; not bound yet / empty / foreign → **PENDING (not a failure)**; no code-repo asset → **N/A**. |
-| **P5 — CAPABILITIES** | Add/port the DDD's domain skills into `skills/s_<name>/` and register them in `aim.json` `domain_skills` (served `source_tier=ddd`). | Every `aim.json` domain skill has a dir + `SKILL.md` on disk (P6 ④ check). |
+| **P5 — CAPABILITIES** | Add/port the DDD's domain skills into `4-capabilities/s_<name>/` and register them in `aim.json` `domain_skills` (served `source_tier=ddd`). | Every `aim.json` domain skill has a dir + `SKILL.md` on disk (P6 ④ check). |
 | **P6 — VERIFY** ⭐ | Run the completeness gate. It is **asset-aware**: it never fails a data-agent / pure-knowledge brain for a missing code-intel. | `"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/verify_ddd_complete.py --project <NAME> --record` exits **0** (no `FAIL`; `PENDING`/`N/A` are fine). |
 
 **Progress while it is being born.** After each phase from P2 on, run the same P6

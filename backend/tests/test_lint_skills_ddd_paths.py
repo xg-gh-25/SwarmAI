@@ -8,6 +8,7 @@ to a concrete project's DDD in a skill.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -63,3 +64,14 @@ def test_project_name_rule_boundaries(tmp_path):
     assert any("one machine's project" in f
                for f in _lint(tmp_path, "--project-dir /abs/path/to/Projects/Globex\n"))
     assert _lint(tmp_path, "see SideProjects/foo/bar.md\n") == []
+
+
+def test_s_project_manager_names_the_folders_a_ddd_gets():
+    """It told the agent to put gates in `gates/` and skills in `skills/s_<name>/`, folders no
+    DDD has: what CREATE makes is swarm_workspace_manager.SECTION_DIRS. The path rule above
+    sees only names under `Projects/<X>/`. (The DDD skills an export carries name no numbered
+    folder on purpose: core/ddd_packager refuses one.)"""
+    from core.swarm_workspace_manager import SECTION_DIRS
+    text = (ROOT / "backend/skills/s_project-manager/SKILL.md").read_text(encoding="utf-8")
+    assert re.findall(r"`(?:(?:gates|Knowledge)/|skills/(?:s_<|`)).*", text) == []
+    assert [d for d in SECTION_DIRS if f"`{d}/" not in text] == []
