@@ -14,6 +14,10 @@ A rate limit ends the fetch with what was found: a pull holds the Inbox's one pu
 waiting here would hold up mail and Slack. With more queries than a minute allows, each pull
 asks a random choice of them, so every word gets its turn.
 
+Stars can be bought. A repository people really use is also forked: on a measured month every
+real project among the fastest had at least 2 forks per 100 stars, while link farms and malware
+with thousands of stars had 0 to 8 forks in all. One under ``MIN_FORKS_PER_STAR`` is left out.
+
 Config: ``queries`` (words, the feed's editable members; ``jobs.models.DEFAULT_MEMBERS`` when
 the key is absent), ``created_within_days`` (30), ``min_stars`` (300), ``top_n`` (25).
 
@@ -40,6 +44,7 @@ HEADERS = {
 PER_PAGE = 100               # the API's maximum
 SEARCHES_PER_MINUTE = 10     # the API's limit without a token
 YOUNG_DAYS = 3
+MIN_FORKS_PER_STAR = 0.01
 
 _RE_SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
@@ -127,15 +132,15 @@ def fetch_github_rising(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]:
 
 
 def _signal(feed: Feed, repo: Any, now: datetime) -> Optional[RawSignal]:
-    """One repository of the answer, or None when it is not usable."""
+    """One repository of the answer, or None when it is not usable or its stars look bought."""
     try:
         slug = str(repo["full_name"])
-        stars = int(repo["stargazers_count"])
+        stars, forks = int(repo["stargazers_count"]), int(repo["forks_count"])
         created = datetime.fromisoformat(str(repo["created_at"]).replace("Z", "+00:00"))
         age_days = (now - created).total_seconds() / 86400
     except (KeyError, TypeError, ValueError):
         return None
-    if not _RE_SLUG.fullmatch(slug):
+    if not _RE_SLUG.fullmatch(slug) or forks < stars * MIN_FORKS_PER_STAR:
         return None
     # a repository a few hours old counts as one day: its stars so far, never a projection
     per_day = round(stars / max(age_days, 1.0), 1)

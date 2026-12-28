@@ -230,7 +230,7 @@ def test_github_trending_heat_is_the_stars_of_today(monkeypatch, period, heat, u
 def repo(slug: str, stars: int, days: float, **over) -> dict:
     """The fields of one search result the fetcher reads, as the API sends them."""
     return {"full_name": slug, "html_url": f"https://github.com/{slug}", "description": f"About {slug}",
-            "stargazers_count": stars, "language": "Rust", "fork": False,
+            "stargazers_count": stars, "forks_count": stars // 10, "language": "Rust", "fork": False,
             "created_at": f"{NOW - timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}", **over}
 
 
@@ -257,6 +257,12 @@ def test_rising_ranks_by_stars_per_day_and_says_the_facts(monkeypatch):
     assert str(seen[0].url).startswith("https://api.github.com/search/repositories?")
     assert q["q"] == f"agent created:>={NOW - timedelta(days=30):%Y-%m-%d} stars:>=300" and q["sort"] == "stars"
     assert "authorization" not in seen[0].headers
+
+
+def test_rising_leaves_out_repositories_whose_stars_look_bought(monkeypatch):
+    serve(monkeypatch, github_rising, lambda request: answer(
+        repo("farm/links", 3147, 4, forks_count=5), repo("licence/only", 25661, 9, forks_count=733), repo("real/tool", 900, 9)))
+    assert [s.title for s in github_rising.fetch_github_rising(rising(queries=["ai"]))] == ["licence/only", "real/tool"]
 
 
 def test_rising_asks_again_for_the_newest_when_one_search_cannot_hold_all(monkeypatch):
