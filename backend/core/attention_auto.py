@@ -161,9 +161,6 @@ NOTE_MAX = 600
 
 #: the agent kinds an unattended run can finish (see the module docstring)
 AUTO_KINDS = frozenset({"job", "job_digest", "stalled", "poison"})
-#: kinds whose item leaves the queue once its cause is fixed (a digest stays queued
-#: until its freshness window ends, whatever is learned from it)
-_CLEARED_BY_FIX = frozenset({"job", "stalled", "poison"})
 #: how long after a reported fix each kind may stay queued unchanged: CDF moves within
 #: minutes of a fix, a job item clears only at the job's next run
 _STALE_AFTER_S = {"stalled": STALE_DONE_S, "poison": STALE_DONE_S, "job": STALE_JOB_DONE_S}
@@ -743,8 +740,7 @@ def _start_unattended(items: list, records: dict, now: datetime) -> Optional[str
                 continue
         elif rec is not None and rec.get("fingerprint") == fp:
             continue
-        elif rec is not None and (rec.get("state") in _ENDED_BADLY
-                                  or (rec.get("state") == DONE and kind in _CLEARED_BY_FIX)):
+        elif rec is not None and (rec.get("state") in _ENDED_BADLY or rec.get("state") == DONE):
             # A new state of an item whose run did not work, or that came back after
             # Swarm said it was fixed: never a second unattended run; the attended path
             # takes it (the Swarm Out session).
@@ -1176,13 +1172,6 @@ def unattended_scope(item: Any) -> dict:
     kind = ctx.get("kind")
     job_ids = [str(ctx["job_id"])] if kind == "job" and ctx.get("job_id") else []
     return {"kind": kind, "job_ids": job_ids}
-
-
-def unattended_config(base: dict, item: Any = None) -> dict:
-    """The default agent's config, scoped for a session nobody watches
-    (``core.unattended.unattended_config`` with the item's scope)."""
-    from core.unattended import unattended_config as _scoped
-    return _scoped(base, scope=unattended_scope(item) if item is not None else {})
 
 
 #: what each way a session stopped without finishing means for the item

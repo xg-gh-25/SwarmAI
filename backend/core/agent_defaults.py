@@ -144,7 +144,6 @@ async def build_agent_config(agent_id: str) -> dict | None:
         "description": base.get("description", "Human directs. AI delivers."),
         "is_default": True,
         "is_system_agent": True,
-        "status": "active",
 
         # Behavior from default-agent.json
         "permission_mode": base.get("permission_mode", "default"),
@@ -167,7 +166,6 @@ async def build_agent_config(agent_id: str) -> dict | None:
         "mcp_ids": base.get("mcp_ids", []),
         "allowed_tools": base.get("allowed_tools", []),
         "plugin_ids": base.get("plugin_ids", []),
-        "project_id": base.get("project_id"),
         "allowed_directories": base.get("allowed_directories", []),
         "add_dirs": base.get("add_dirs"),
     }

@@ -334,11 +334,11 @@ def test_a_legacy_sign_in_change_rederives_the_record(cfg, account, monkeypatch)
     new = {"source": "profile", "profile": "corp", "account_id": OTHER, "region": "us-east-1"}
     rec = aa.get_record()
     # a record the person connected (wizard / account page) is never re-derived
-    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: (dict(new), "aws"))
+    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: dict(new))
     cfg.update({"auth_method": "sso"})
     assert aa.rederive(cfg)["account_id"] == ACCT
     aa.save_record({**rec, "derived": True})            # one derived from the old settings is
-    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: (dict(new), "aws"))
+    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: dict(new))
     for method in ("apikey", "bedrock_api_key", "iam_role"):   # not an AWS sign-in: no move
         cfg.update({"auth_method": method})
         assert aa.rederive(cfg)["account_id"] == ACCT
@@ -346,12 +346,12 @@ def test_a_legacy_sign_in_change_rederives_the_record(cfg, account, monkeypatch)
     assert aa.rederive(cfg)["account_id"] == ACCT
     cfg.update({"auth_method": "sso"})
     monkeypatch.setattr(aa, "derive_from_legacy",
-                        lambda c: ({**new, "account_id": None}, "aws"))
+                        lambda c: {**new, "account_id": None})
     assert aa.rederive(cfg)["account_id"] == ACCT              # never to an unpinned record
-    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: (dict(new), "aws"))
+    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: dict(new))
     assert aa.rederive(cfg)["account_id"] == OTHER
     assert aa.get_record()["profile"] == "corp"
-    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: (None, "aws"))
+    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: None)
     assert aa.rederive(cfg)["account_id"] == OTHER             # nothing to derive: keep it
 
 

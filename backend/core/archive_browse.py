@@ -14,10 +14,9 @@ real shards — do NOT assume one parser fits both):
   metadata. parse_entries() is their native parser.
 
 - EVOLUTION archives (.context/EVOLUTION-archive*.md): ``### Fxxx | date`` /
-  ``### Cxxx`` / ``### CLASS …`` BLOCK entries, each preceded by a
-  ``<!-- size-evicted from <SECTION> -->`` provenance comment. parse_entries()
-  returns [] on this shape (it only recognizes ``## `` sections + ``- `` bullets),
-  so EVOLUTION shards get a dedicated block parser here.
+  ``### Cxxx`` / ``### CLASS …`` BLOCK entries. parse_entries() returns [] on this
+  shape (it only recognizes ``## `` sections + ``- `` bullets), so an EVOLUTION
+  shard's entries are counted by their ``### `` headers.
 
 Search is ARCHIVE-ONLY (XG decision): the live MEMORY/EVOLUTION/USER files are
 full-injected already, so searching them is redundant AND a privacy concern. The
@@ -51,12 +50,8 @@ ARCHIVE_GLOBS: dict[str, str] = {
 }
 
 # EVOLUTION block header: `### F001 | 2026-04-12` / `### C049 | 2026-08-11 [Bias A]`
-# / `### CLASS B: …` / `### DATA-POINT — …`. Capture the header text + an optional
-# trailing `| YYYY-MM-DD` or `[YYYY-MM-DD]` date.
+# / `### CLASS B: …` / `### DATA-POINT — …`.
 _EVO_HEADER_RE = re.compile(r"^###\s+(.+?)\s*$")
-_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-# Provenance comment written by the size-valve: `<!-- size-evicted from Failed Evolutions -->`
-_PROVENANCE_RE = re.compile(r"<!--\s*size-evicted from\s+(.+?)\s*-->")
 
 # A REAL evolution entry header leads with one of the known entry-token families
 # (Cxxx / Fxxx / Kxxx / CLASS / DATA-POINT / ROOT-CAUSE / META-CORRECTION / DIRECTIVE;
@@ -106,8 +101,8 @@ def _shards(ws_path: Path, source: ArchiveSource) -> list[Path]:
     )
 
 
-def _parse_memory_shard(text: str) -> list[dict]:
-    """MEMORY archive shard → entries via the native bullet parser (parse_entries).
+def _count_memory_entries(text: str) -> int:
+    """How many entries a MEMORY archive shard holds, by the native bullet parser.
 
     parse_entries needs a `## ` section to attach bullets to; a raw MEMORY shard is
     bullets under a `# Memory Archive — YYYY-MM` H1 title with no `## ` section. We
@@ -115,60 +110,17 @@ def _parse_memory_shard(text: str) -> list[dict]:
     mutating the file (read-only view)."""
     from core.ddd_entry_lifecycle import parse_entries
 
-    # Prepend a synthetic section so the flat bullet list parses. The H1 title line
-    # (if any) is harmless — parse_entries ignores non-`## `/`- ` lines.
-    synthetic = "## Archived\n" + text
-    out: list[dict] = []
     try:
-        for e in parse_entries(synthetic):
-            out.append({
-                "title": e.title,
-                "type": e.entry_type,
-                "date": e.last_referenced.isoformat() if e.last_referenced else None,
-                "status": e.decay_state,
-                "archived_from": "",  # MEMORY shards carry no per-entry provenance
-            })
+        return sum(1 for _ in parse_entries("## Archived\n" + text))
     except Exception:
         import logging as _logging
-        _logging.getLogger(__name__).debug("_parse_memory_shard: suppressed exception on a fail-safe path", exc_info=True)
-        return []
-    return out
+        _logging.getLogger(__name__).debug("_count_memory_entries: suppressed exception on a fail-safe path", exc_info=True)
+        return 0
 
 
-def _parse_evolution_shard(text: str) -> list[dict]:
-    """EVOLUTION archive shard → entries via a `### ` block parser.
-
-    Each entry is a `### <header>` block, optionally preceded by a
-    `<!-- size-evicted from <SECTION> -->` provenance comment. The date (if present)
-    is a `YYYY-MM-DD` in the header; the type is the header's leading token family
-    (F=failed-evolution, C=correction, CLASS/DATA-POINT/ROOT-CAUSE = their literal
-    kind). We do NOT force the 7-type memory ontology (Gate-0: EVOLUTION has its own
-    shape) — `type` here is a descriptive kind read from the header."""
-    lines = text.splitlines()
-    out: list[dict] = []
-    pending_from = ""  # most recent provenance comment, applies to the next header
-    for line in lines:
-        prov = _PROVENANCE_RE.search(line)
-        if prov:
-            pending_from = prov.group(1)
-            continue
-        m = _EVO_HEADER_RE.match(line)
-        if not m:
-            continue
-        header = m.group(1)
-        date_m = _DATE_RE.search(header)
-        date = date_m.group(1) if date_m else None
-        # A short title = the header with the trailing date stripped for readability.
-        title = header
-        out.append({
-            "title": title,
-            "type": _evolution_kind(header),
-            "date": date,
-            "status": "archived",
-            "archived_from": pending_from,
-        })
-        pending_from = ""  # consumed
-    return out
+def _count_evolution_entries(text: str) -> int:
+    """How many `### ` entry blocks an EVOLUTION archive shard holds."""
+    return sum(1 for line in text.splitlines() if _EVO_HEADER_RE.match(line))
 
 
 def _evolution_kind(header: str) -> str:
@@ -213,15 +165,12 @@ def list_archive_files(ws_path: Path, source: ArchiveSource) -> dict:
             size = shard.stat().st_size
         except OSError:
             continue
-        rows = (
-            _parse_memory_shard(text) if source == "memory"
-            else _parse_evolution_shard(text)
-        )
         files.append({
             "name": shard.name,
             "bytes": size,
             "period": _period_from_shard_name(shard.name),
-            "entry_count": len(rows),
+            "entry_count": (_count_memory_entries(text) if source == "memory"
+                            else _count_evolution_entries(text)),
         })
     return {"files": files, "total_files": len(files), "source": source}
 

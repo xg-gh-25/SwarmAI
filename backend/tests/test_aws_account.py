@@ -178,10 +178,10 @@ def test_legacy_ada_comes_from_ada_profile_print(cfg, user_aws, monkeypatch):
     monkeypatch.setattr(aa, "find_ada", lambda: "/opt/ada")
     monkeypatch.setattr(aa, "_ada_profile_print",
                         lambda b: {"account": ACCT, "role": "PowerUser", "provider": "Conduit"})
-    rec, via = aa.derive_from_legacy({"auth_method": "ada", "aws_region": "us-west-2"})
+    rec = aa.derive_from_legacy({"auth_method": "ada", "aws_region": "us-west-2"})
     assert rec["source"] == "ada" and rec["account_id"] == ACCT
     assert rec["ada"] == {"role": "PowerUser", "provider": "conduit", "bin": "/opt/ada"}
-    assert rec["region"] == "us-west-2" and rec["state"] == aa.UNVERIFIED and via == "aws"
+    assert rec["region"] == "us-west-2" and rec["state"] == aa.UNVERIFIED
 
 
 def test_legacy_default_profile_running_ada_becomes_an_ada_record(cfg, user_aws, monkeypatch):
@@ -190,7 +190,7 @@ def test_legacy_default_profile_running_ada_becomes_an_ada_record(cfg, user_aws,
                     f"--account={ACCT} --role=Admin --provider=isengard\n")
     monkeypatch.setattr(aa, "find_ada", lambda: "/opt/ada")
     monkeypatch.setattr(aa, "_same_file", lambda a, b: a == b)
-    rec, _ = aa.derive_from_legacy({"auth_method": "sso"})
+    rec = aa.derive_from_legacy({"auth_method": "sso"})
     assert rec["source"] == "ada" and rec["account_id"] == ACCT and rec["ada"]["role"] == "Admin"
 
 
@@ -199,27 +199,27 @@ def test_legacy_profile_records_take_the_account_from_the_config(cfg, user_aws, 
     conf.write_text(f"[profile corp]\nsso_account_id = {ACCT}\nsso_role_name = Dev\n"
                     f"[profile assumed]\nrole_arn = arn:aws:iam::{OTHER}:role/X\n")
     monkeypatch.setenv("AWS_PROFILE", "corp")
-    rec, _ = aa.derive_from_legacy({"auth_method": "sso"})
+    rec = aa.derive_from_legacy({"auth_method": "sso"})
     assert (rec["source"], rec["profile"], rec["account_id"]) == ("profile", "corp", ACCT)
     monkeypatch.setenv("AWS_PROFILE", "assumed")
-    assert aa.derive_from_legacy({})[0]["account_id"] == OTHER
+    assert aa.derive_from_legacy({})["account_id"] == OTHER
     # static keys: the account is unknown until STS pins it
     creds.write_text("[keysonly]\naws_access_key_id = AKIA\naws_secret_access_key = x\n")
     monkeypatch.setenv("AWS_PROFILE", "keysonly")
-    rec, _ = aa.derive_from_legacy({})
+    rec = aa.derive_from_legacy({})
     assert rec["source"] == "profile" and rec["account_id"] is None
 
 
-def test_legacy_keys_become_the_chat_path_and_nothing_is_guessed(cfg, user_aws):
-    assert aa.derive_from_legacy({"auth_method": "apikey", "use_bedrock": False}) == (None, "aws")
-    assert aa.derive_from_legacy({"auth_method": "bedrock_api_key"}) == (None, "bedrock_key")
-    assert aa.derive_from_legacy({}) == (None, "aws")
+def test_legacy_keys_make_no_record_and_nothing_is_guessed(cfg, user_aws):
+    assert aa.derive_from_legacy({"auth_method": "apikey", "use_bedrock": False}) is None
+    assert aa.derive_from_legacy({"auth_method": "bedrock_api_key"}) is None
+    assert aa.derive_from_legacy({}) is None
 
 
 def test_hive_mode_records_the_instance_role(cfg, user_aws, monkeypatch):
     monkeypatch.setenv("SWARMAI_MODE", "hive")
-    rec, via = aa.derive_from_legacy({"aws_region": "us-west-2"})
-    assert rec["source"] == "instance_role" and rec["account_id"] is None and via == "aws"
+    rec = aa.derive_from_legacy({"aws_region": "us-west-2"})
+    assert rec["source"] == "instance_role" and rec["account_id"] is None
 
 
 def test_ensure_record_keeps_an_existing_record(cfg, user_aws):
@@ -458,7 +458,7 @@ def test_swarmais_own_profile_is_never_adopted_or_resolved(cfg, user_aws, monkey
                     "[profile wrapper]\ncredential_process = /x/python-backend aws-credentials\n")
     for name in ("swarmai", "wrapper"):
         monkeypatch.setenv("AWS_PROFILE", name)
-        assert aa.derive_from_legacy({})[0] is None
+        assert aa.derive_from_legacy({}) is None
     with pytest.raises(aa.AccountError) as exc:
         aa._profile_creds({"profile": "swarmai"})
     assert exc.value.kind == "bad_record"

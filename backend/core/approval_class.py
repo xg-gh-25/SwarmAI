@@ -13,7 +13,7 @@ Hive's bridge refuses a dispatching agent's answer to any other class, so this l
 the boundary, not advice.
 
 Public: ``HOST_CLASSES``, ``CLASSES``, ``for_ask``, ``for_rule``, ``for_rules``,
-``for_external_tool``, ``for_destructive_data``, ``clean``.
+``for_external_tool``, ``clean``.
 """
 from __future__ import annotations
 
@@ -119,11 +119,6 @@ def for_external_tool(undeclared: bool = False) -> str:
     (*undeclared*) an MCP tool that declares nothing about what it does: ``unknown``. Both
     are the person's."""
     return UNKNOWN if undeclared else OFF_MACHINE
-
-
-def for_destructive_data() -> str:
-    """data_safety: destroying an irreplaceable store (STEERING #20)."""
-    return DESTRUCTIVE_DATA
 
 
 def clean(value: Any) -> Optional[str]:

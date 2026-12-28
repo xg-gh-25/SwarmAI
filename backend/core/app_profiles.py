@@ -50,7 +50,6 @@ HOST_PROFILES: tuple[HostProfile, ...] = (
         }),
     ),
 )
-_PROFILES = {profile.name: profile for profile in HOST_PROFILES}
 
 
 class ResourceProfileResult(BaseModel):

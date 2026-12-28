@@ -20,7 +20,7 @@ agent config gets this PreToolUse hook on Bash, and Bash may run only:
   ``py -m jobs.job_manager list|show|validate-cron`` ·
   ``py -m jobs.scheduler --status|--list-jobs|--validate``.
   Changing, only within the item's own scope (``unattended_scope``, set by
-  ``attention_auto.unattended_config`` from the item's ``dispatch.context``):
+  ``attention_auto.unattended_scope`` from the item's ``dispatch.context``):
   ``py -m jobs.job_manager pause|resume <id>``, ``edit <id> --json <object>`` where the
   object holds only ``safety.timeout_seconds`` (a whole number of seconds up to
   ``MAX_TIMEOUT_S``) and/or ``schedule``, and ``py -m jobs.scheduler --run-now <id>``,

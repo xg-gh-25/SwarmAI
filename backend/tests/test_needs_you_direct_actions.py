@@ -371,7 +371,7 @@ def test_the_db_recovery_item_carries_what_the_card_shows(recovery):
     app_dir, isolated, _live, _trash, _client = recovery
     (it,) = aa._collect_db_recovery()
     ctx = it.dispatch["context"]
-    assert ctx["variant"] == "db" and ctx["store"] == "data.db"
+    assert ctx["variant"] == "db"
     assert ctx["isolated_path"] == str(isolated) and ctx["size"] == isolated.stat().st_size
     assert ctx["modified_at"] and ctx["decision"] is None and ctx["recover_error"] is None
 

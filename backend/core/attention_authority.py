@@ -755,7 +755,7 @@ def _collect_escalations(workspace_root: Path) -> list[AttentionItem]:
                                 [f"escalation {esc.id}"],
                             ),
                             "context": {"kind": "escalation", "project": project,
-                                        "escalation_id": esc.id, "level": lvl,
+                                        "escalation_id": esc.id,
                                         "options": picks, "recommended": recommended},
                         },
                     ))
@@ -1093,7 +1093,7 @@ def _collect_db_recovery() -> list[AttentionItem]:
                         ),
                         # left in place: nothing to recover or discard from the card
                         "context": {"kind": "db_recovery", "isolated_path": isolated,
-                                    "variant": "in_place", "store": store_name},
+                                    "variant": "in_place"},
                     },
                 ))
                 continue
@@ -1127,7 +1127,7 @@ def _collect_db_recovery() -> list[AttentionItem]:
                         # a preserved settings file: discarding it is the card's; a
                         # recover is a JSON repair, asked in chat
                         "context": {"kind": "db_recovery", "isolated_path": isolated,
-                                    "variant": "file", "store": store_name,
+                                    "variant": "file",
                                     **_isolated_facts(isolated, app_dir)},
                     },
                 ))
@@ -1155,7 +1155,7 @@ def _collect_db_recovery() -> list[AttentionItem]:
                         "DISCARD = delete the isolated file. Do NOT delete it until you decide."
                     ),
                     "context": {"kind": "db_recovery", "isolated_path": isolated,
-                                "variant": isolated_store_kind(isolated), "store": "data.db",
+                                "variant": isolated_store_kind(isolated),
                                 **_isolated_facts(isolated, app_dir)},
                 },
             ))
@@ -1377,7 +1377,7 @@ def _collect_brain_skill_copies() -> list[AttentionItem]:
     return items
 
 
-def _collect_context_staging(workspace_root: Path) -> list[AttentionItem]:
+def _collect_context_staging() -> list[AttentionItem]:
     """An agent's change to a context file read into every prompt, staged instead of
     written (core.context_staging) → one REVIEW item per file, waiting on the person
     (nothing is blocked; the change just never lands without them). The staged text is
@@ -2427,7 +2427,6 @@ def _collect_ship_holds() -> list[AttentionItem]:
             continue
         for lg in held:
             hold = lg.get("hold") or {}
-            owner = lg.get("owner") or {}
             short = str(lg.get("new") or "")[:12]
             at = hold.get("at")
             since = (datetime.fromtimestamp(float(at), timezone.utc).isoformat()
@@ -2448,9 +2447,7 @@ def _collect_ship_holds() -> list[AttentionItem]:
                 detail=_one_line(hold.get("why") or "", 1500), since=since,
                 dispatch={"message": _prompt(ask, facts, [f"landing {lg['id']}",
                                                           f"repo {repo}"]),
-                          "context": {"kind": kind, "repo": str(repo), "branch": branch,
-                                      "landing": lg["id"],
-                                      "owner_session": owner.get("session")}}))
+                          "context": {"kind": kind, "repo": str(repo), "landing": lg["id"]}}))
     return out
 
 
@@ -2847,7 +2844,7 @@ def _collect(workspace_root: Path, brain: Optional[str]) -> AttentionResult:
     items += _collect_repeat_classes()  # a correction class that keeps growing (Swarm's)
     items += _collect_cdf_health()  # a failing CDF health check or a low destination (Swarm's)
     items += _collect_template_drift(workspace_root)  # product-owned context file behind its template
-    items += _collect_context_staging(workspace_root)  # an agent's context-file change, staged
+    items += _collect_context_staging()  # an agent's context-file change, staged
     items += _collect_brain_skill_copies()  # a Brain's edited s_ddd-* copy, kept (Swarm's)
     items += _collect_ship()         # a red CI line no session takes (core/ship_ci)
     items += _collect_stale_todos()  # open ToDos nobody touched for long

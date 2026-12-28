@@ -163,13 +163,14 @@ def test_the_gate_is_registered_only_for_unattended_sessions(monkeypatch):
 
 
 def test_unattended_tools_are_denied_and_the_ui_tool_left_out():
-    from core.attention_auto import unattended_config
+    from core.attention_auto import unattended_scope
     from core.attention_authority import AttentionItem
     from core.prompt_builder import PromptBuilder, offers_ui_tool
+    from core.unattended import unattended_config
 
     item = AttentionItem(id="job:j1", source="job", tier="blocking", brain=None, title="t",
                          dispatch={"message": "m", "context": {"kind": "job", "job_id": "j1"}})
-    cfg = unattended_config({"id": "default", "enable_web_tools": True}, item)
+    cfg = unattended_config({"id": "default", "enable_web_tools": True}, scope=unattended_scope(item))
     assert cfg["unattended_scope"] == {"kind": "job", "job_ids": ["j1"]}
     assert offers_ui_tool(cfg, None) is False
     assert offers_ui_tool({"id": "default"}, None) is True
@@ -187,10 +188,11 @@ async def test_an_unattended_session_is_built_without_the_ui_tool_or_mcp(tmp_pat
     """The real build_options: an unattended config gets no UI tool and every denied
     tool; the same build for an attended desktop session keeps the UI tool."""
     from unittest.mock import MagicMock
-    from core.attention_auto import unattended_config
+    from core.attention_auto import unattended_scope
     from core.attention_authority import AttentionItem
     from core.prompt_builder import PromptBuilder
     from core.ui_actions import UI_MCP_SERVER_NAME
+    from core.unattended import unattended_config
 
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     cfg = MagicMock()
@@ -206,7 +208,8 @@ async def test_an_unattended_session_is_built_without_the_ui_tool_or_mcp(tmp_pat
 
     item = AttentionItem(id="job:j1", source="job", tier="blocking", brain=None, title="t",
                          dispatch={"message": "m", "context": {"kind": "job", "job_id": "j1"}})
-    auto = await build(unattended_config({"id": "default", "model": "claude-opus-5-5"}, item))
+    auto = await build(unattended_config({"id": "default", "model": "claude-opus-5-5"},
+                                        scope=unattended_scope(item)))
     assert UI_MCP_SERVER_NAME not in (auto.mcp_servers or {})
     for tool in unattended_gate.DENIED_TOOLS:
         assert tool in auto.disallowed_tools, tool

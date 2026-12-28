@@ -65,24 +65,24 @@ ADA = {"source": "ada", "account_id": A, "region": "eu-west-1",
 
 
 def test_connect_replaces_the_record_only_after_sts(cfg, sts):
-    rec = aa.connect(ADA)
+    rec = aa.commit(*aa.verify_candidate(ADA))
     assert rec["account_id"] == A and rec["state"] == aa.CONNECTED and rec["derived"] is False
     assert rec["ada"]["bin"] == "/opt/tools/ada"            # the one found here, not the request's
     assert cfg.get("aws_region") == "eu-west-1"
     sts["Account"] = B                                        # the sign-in reaches another account
     with pytest.raises(aa.AccountMismatch):
-        aa.connect({**ADA, "account_id": "333333333333"})
+        aa.commit(*aa.verify_candidate({**ADA, "account_id": "333333333333"}))
     assert aa.get_record()["account_id"] == A                 # unchanged
 
 
 def test_a_failed_sign_in_keeps_the_current_record(cfg, sts, monkeypatch):
-    aa.connect(ADA)
+    aa.commit(*aa.verify_candidate(ADA))
 
     def fail(rec):
         raise aa.NeedsLogin("Midway has expired")
     monkeypatch.setitem(aa._RESOLVERS, "ada", fail)
     with pytest.raises(aa.NeedsLogin):
-        aa.connect({**ADA, "account_id": B})
+        aa.commit(*aa.verify_candidate({**ADA, "account_id": B}))
     assert aa.get_record()["account_id"] == A
 
 
@@ -103,21 +103,21 @@ def test_a_failed_sign_in_keeps_the_current_record(cfg, sts, monkeypatch):
 ])
 def test_what_reaches_a_command_is_checked(cfg, sts, cand, kind):
     with pytest.raises(aa.AccountError) as exc:
-        aa.connect(cand)
+        aa.commit(*aa.verify_candidate(cand))
     assert exc.value.kind == kind
 
 
 def test_ada_without_ada_installed(cfg, sts, monkeypatch):
     monkeypatch.setattr(aa, "find_ada", lambda: None)
     with pytest.raises(aa.AccountError) as exc:
-        aa.connect(ADA)
+        aa.commit(*aa.verify_candidate(ADA))
     assert exc.value.kind == "ada_not_found"
 
 
 def test_a_connected_record_is_never_re_derived(cfg, sts, monkeypatch):
-    aa.connect(ADA)
-    monkeypatch.setattr(aa, "derive_from_legacy", lambda c: (
-        {"source": "profile", "profile": "corp", "account_id": B, "region": "us-east-1"}, "aws"))
+    aa.commit(*aa.verify_candidate(ADA))
+    monkeypatch.setattr(aa, "derive_from_legacy", lambda c:
+        {"source": "profile", "profile": "corp", "account_id": B, "region": "us-east-1"})
     cfg.update({"auth_method": "sso"})
     assert aa.rederive(cfg)["account_id"] == A
 
@@ -180,7 +180,7 @@ async def test_a_mismatch_answers_with_both_accounts(client, cfg, sts):
 
 @pytest.mark.asyncio
 async def test_changing_with_hives_asks_then_keeps_them(client, cfg, sts, monkeypatch):
-    aa.connect(ADA)                                              # the current account: A
+    aa.commit(*aa.verify_candidate(ADA))                                              # the current account: A
     await _hive_in_swarmai_row()
     sts["Account"] = B
     r = await client.post("/api/aws-account/connect",
@@ -247,7 +247,7 @@ async def test_the_hive_rows_account_decides_not_only_the_record(client, cfg, st
 
 @pytest.mark.asyncio
 async def test_a_failed_commit_puts_the_hives_back(client, cfg, sts, monkeypatch):
-    aa.connect(ADA)
+    aa.commit(*aa.verify_candidate(ADA))
     await _hive_in_swarmai_row()
     sts["Account"] = B
 
@@ -269,7 +269,7 @@ async def test_only_the_sign_ins_still_used_are_kept_after_a_commit(client, cfg,
     from core import aws_signin
     seen = []
     monkeypatch.setattr(aws_signin, "prune", lambda records: seen.append(records))
-    aa.connect(ADA)
+    aa.commit(*aa.verify_candidate(ADA))
     await _hive_in_swarmai_row()
     sts["Account"] = B
     r = await client.post("/api/aws-account/connect", json={

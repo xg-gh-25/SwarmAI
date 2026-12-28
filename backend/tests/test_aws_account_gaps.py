@@ -206,10 +206,11 @@ def test_the_default_vpc_is_created_only_when_there_is_none(account, monkeypatch
                 return Ec2(existing)
         return lambda region=None: S()
     monkeypatch.setattr(aa, "session", sess(True))
-    assert aa.create_default_vpc("eu-west-1") == {"vpc_id": "vpc-old", "created": False}
+    aa.create_default_vpc("eu-west-1")
     assert calls == []
     monkeypatch.setattr(aa, "session", sess(False))
-    assert aa.create_default_vpc("eu-west-1") == {"vpc_id": "vpc-new", "created": True}
+    aa.create_default_vpc("eu-west-1")
+    assert calls == ["create"]
     with pytest.raises(aa.AccountError):
         aa.create_default_vpc("mars-1")
 
@@ -311,17 +312,18 @@ def test_the_permission_template_lets_the_person_create_the_default_vpc():
 
 
 def test_a_default_vpc_made_meanwhile_is_not_an_error(account, monkeypatch):
-    seen = []
+    created = []
 
     class Ec2:
         def describe_vpcs(self, **kw):
-            seen.append("describe")
-            return {"Vpcs": [] if len(seen) == 1 else [{"VpcId": "vpc-console"}]}
+            return {"Vpcs": []}
 
         def create_default_vpc(self):
+            created.append("create")
             raise _Err("DefaultVpcAlreadyExists")
     monkeypatch.setattr(aa, "session", lambda region=None: type("S", (), {"client": lambda self, *a, **kw: Ec2()})())
-    assert aa.create_default_vpc("eu-west-1") == {"vpc_id": "vpc-console", "created": False}
+    aa.create_default_vpc("eu-west-1")   # no AccountError
+    assert created == ["create"]
 
 
 @pytest.mark.asyncio

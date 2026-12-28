@@ -140,7 +140,7 @@ def test_a_changed_sign_in_method_keeps_that_the_sign_in_had_ended(monkeypatch):
     new = {"source": "profile", "account_id": "1", "derived": True, "profile": "p", "state": aws_account.UNVERIFIED}
     saved = []
     monkeypatch.setattr(aws_account, "get_record", lambda: dict(old))
-    monkeypatch.setattr(aws_account, "derive_from_legacy", lambda config: (dict(new), None))
+    monkeypatch.setattr(aws_account, "derive_from_legacy", lambda config: dict(new))
     monkeypatch.setattr(aws_account, "save_record", saved.append)
     aws_account.rederive({"auth_method": "sso"})
     assert saved[0]["login_lost"] is True

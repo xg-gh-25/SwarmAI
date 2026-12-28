@@ -629,7 +629,7 @@ async def test_a_folder_name_never_reaches_the_persons_message(ws, tmp_path):
         path = evil / ".context" / "TOOLS.md"
         path.write_text("# TOOLS.md\n\nline one\n", encoding="utf-8")
         record = await _stage_edit(path, "line one", "x")
-        text = json.dumps([it.to_dict() for it in aa._collect_context_staging(ws)])
+        text = json.dumps([it.to_dict() for it in aa._collect_context_staging()])
         text += json.dumps(context_staging.card([record["id"]]))
         assert "approved" not in text and "TOOLS.md" in text
 
@@ -668,7 +668,7 @@ async def test_a_forged_record_is_ignored(ws):
     assert kept["name"] == "STEERING.md" and kept["adoptable"] is False
     with pytest.raises(context_staging.NotAdoptable):
         context_staging.adopt(bash_id, caller=PERSON)
-    text = json.dumps([it.to_dict() for it in aa._collect_context_staging(ws)])
+    text = json.dumps([it.to_dict() for it in aa._collect_context_staging()])
     assert "I approved this" not in text
 
 
@@ -719,7 +719,7 @@ async def test_needs_you_item_per_file_without_content(ws):
     await _stage_edit(ws / ".context" / "STEERING.md", "line one", marker)
     await _stage_edit(ws / ".context" / "STEERING.md", "line one", marker + "-2")
     await _stage_edit(ws / ".context" / "USER.md", "line one", marker)
-    items = aa._collect_context_staging(ws)
+    items = aa._collect_context_staging()
     assert sorted(it.summary.split(" ")[0] for it in items) == ["STEERING.md", "USER.md"]
     for it in items:
         assert it.tier == aa.TIER_REVIEW and aa.handler_of(it) == aa.HANDLER_PERSON
@@ -730,7 +730,7 @@ async def test_needs_you_item_per_file_without_content(ws):
 
 def test_no_item_when_nothing_is_pending(ws):
     from core import attention_authority as aa
-    assert aa._collect_context_staging(ws) == []
+    assert aa._collect_context_staging() == []
 
 
 # ── R8: the warn-only guard is gone ─────────────────────────────────────────

@@ -2,35 +2,30 @@
 
 Invariants:
 - MEMORY shards (bullet `- [type] **title**`) and EVOLUTION shards (`### Fxxx` blocks
-  with `<!-- size-evicted from X -->` provenance) each parse with the RIGHT parser.
+  with `<!-- size-evicted from X -->` provenance) are each counted by the RIGHT parser.
 - Empty-but-valid when no shards exist (never crash).
 - Search is ARCHIVE-ONLY: filtered to the requested family's source_file prefix, so
   active files + the other family + Knowledge/ library docs never leak in.
 """
 from pathlib import Path
 
-from core.archive_browse import _parse_evolution_shard, _parse_memory_shard, search_archive
+from core.archive_browse import _count_evolution_entries, _count_memory_entries, search_archive
 
 
 # ── parse: MEMORY shard (native bullet format) ─────────────────────────────
-def test_memory_shard_parses_bullets():
-    entries = _parse_memory_shard(
+def test_memory_shard_counts_bullets():
+    assert _count_memory_entries(
         "# Memory Archive — 2026-03\n\n"
         "- [pitfall] **stale subprocess reused** — resolved 3/17. (2026-03-15)\n"
         "  <!-- ref:0 | last:2026-03-15 | decay:archived -->\n\n"
         "- [guideline] **tab switch content loss** — resolved 3/15. (2026-03-14)\n"
         "  <!-- ref:0 | last:2026-03-14 | decay:archived -->\n"
-    )
-    assert len(entries) == 2
-    titles = [e["title"] for e in entries]
-    assert any("stale subprocess" in t for t in titles)
-    types = {e["type"] for e in entries}
-    assert "pitfall" in types and "guideline" in types
+    ) == 2
 
 
 # ── parse: EVOLUTION shard (### block + provenance comment) ─────────────────
-def test_evolution_shard_parses_blocks_and_provenance():
-    entries = _parse_evolution_shard(
+def test_evolution_shard_counts_blocks():
+    assert _count_evolution_entries(
         "# EVOLUTION Archive — size-evicted entries\n\n"
         "<!-- size-evicted from Failed Evolutions -->\n"
         "### F001 | 2026-04-12\n"
@@ -39,16 +34,7 @@ def test_evolution_shard_parses_blocks_and_provenance():
         "<!-- size-evicted from Corrections Captured -->\n"
         "### C049 | 2026-08-11 [Bias A]\n"
         "- **Pattern**: improve-before-justify\n"
-    )
-    assert len(entries) == 2
-    f001 = next(e for e in entries if e["title"].startswith("F001"))
-    assert f001["date"] == "2026-04-12"
-    assert f001["type"] == "failed-evolution"
-    assert f001["archived_from"] == "Failed Evolutions"  # provenance from the comment
-    c049 = next(e for e in entries if e["title"].startswith("C049"))
-    assert c049["date"] == "2026-08-11"
-    assert c049["type"] == "correction"
-    assert c049["archived_from"] == "Corrections Captured"
+    ) == 2
 
 
 # ── search: blank query short-circuits (no DB touch) ────────────────────────

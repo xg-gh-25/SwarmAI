@@ -37,7 +37,7 @@ What it provides (steps 1-2 of design §9; Hive is step 3):
 - ``run_capability_checks``: Bedrock, Hive, cloud storage, voice (design §7.2). Hive
   and storage are "can it create" checks (``core.aws_permissions``: DryRun and policy
   simulation, nothing created);
-- ``connect``: make a candidate the account only after STS confirms it (the wizard and
+- ``verify_candidate`` / ``commit``: make a candidate the account only after STS confirms it (the wizard and
   the account page; a failure keeps the current record).
 
 Never here: writing the user's ``~/.aws`` files, a cost cap. A ``profile`` source is
@@ -624,13 +624,6 @@ def _check_candidate(cand: dict) -> dict:
     return rec
 
 
-def connect(candidate: dict) -> dict:
-    """Make *candidate* the SwarmAI account: ``verify_candidate`` then ``commit``. A
-    failure leaves the current record exactly as it was (design §6.1 ④: never locked out)."""
-    rec, creds = verify_candidate(candidate)
-    return commit(rec, creds)
-
-
 def verify_candidate(candidate: dict) -> "tuple[dict, Creds]":
     """Resolve *candidate* and check with STS that it is the account asked for (when one
     was given). Writes nothing."""
@@ -783,8 +776,8 @@ def _same_file(a: str, b: str) -> bool:
         return False
 
 
-def derive_from_legacy(config: Any) -> "tuple[Optional[dict], Optional[str]]":
-    """(record, chat_via) for an install that has no record yet (design §5.6).
+def derive_from_legacy(config: Any) -> Optional[dict]:
+    """The record for an install that has no record yet (design §5.6).
 
     Reads only local configuration (``auth_method``, ``ada profile print``, the user's
     ``~/.aws`` files); nothing is resolved here, ``resolve`` verifies afterwards. Never
@@ -792,10 +785,9 @@ def derive_from_legacy(config: Any) -> "tuple[Optional[dict], Optional[str]]":
     region = config.get("aws_region") or "us-east-1"
     context = config.get("deployment_context")
     auth = config.get("auth_method")
-    chat_via = "bedrock_key" if auth == "bedrock_api_key" else "aws"
     if is_hive_mode():
-        return ({"source": "instance_role", "account_id": None, "region": region,
-                 "context": context}, "aws")
+        return {"source": "instance_role", "account_id": None, "region": region,
+                "context": context}
     ada_bin = find_ada()
     rec: Optional[dict] = None
     if auth == "ada" and ada_bin:
@@ -808,10 +800,10 @@ def derive_from_legacy(config: Any) -> "tuple[Optional[dict], Optional[str]]":
         name = os.environ.get("AWS_PROFILE") or os.environ.get("AWS_DEFAULT_PROFILE") or "default"
         rec = _from_profile(name, ada_bin)
     if rec is None:
-        return None, chat_via
+        return None
     rec.update({"region": region, "context": context or ("internal" if ada_bin else "external"),
                 "state": UNVERIFIED, "state_detail": "not verified yet", "derived": True})
-    return rec, chat_via
+    return rec
 
 
 # ── the credential_process profile + the daemon endpoint ──────────────────────
@@ -894,9 +886,9 @@ def _bedrock_model_id(config: Any, call_region: Optional[str] = None) -> Optiona
                                 region=call_region or region(config))
 
 
-def create_default_vpc(region: str) -> dict:
+def create_default_vpc(region: str) -> None:
     """Create the default VPC in *region* (the Hive check found none; design §7.2). Only
-    when the person clicks it; AWS refuses when one already exists. Returns its id."""
+    when the person clicks it; AWS refuses when one already exists."""
     if not re.fullmatch(r"[a-z]{2}(-[a-z]+)+-\d", region or ""):
         raise AccountError("bad_input", "not an AWS region")
     ec2 = session(region).client("ec2", region_name=region)
@@ -907,18 +899,16 @@ def create_default_vpc(region: str) -> dict:
         raise AccountError("missing" if code in _DENIED else "create_failed",
                            f"ec2:DescribeVpcs ({code}): {msg}")
     if vpcs:
-        return {"vpc_id": vpcs[0]["VpcId"], "created": False}
+        return
     try:
         vpc = ec2.create_default_vpc()["Vpc"]
     except Exception as exc:  # noqa: BLE001
         code, msg = _err(exc)
         if code == "DefaultVpcAlreadyExists":   # made meanwhile (console, another click)
-            again = ec2.describe_vpcs(Filters=[{"Name": "isDefault", "Values": ["true"]}]).get("Vpcs", [])
-            return {"vpc_id": again[0]["VpcId"] if again else None, "created": False}
+            return
         raise AccountError("missing" if code in _DENIED else "create_failed",
                            f"ec2:CreateDefaultVpc ({code}): {msg}")
     logger.info("aws_account: created the default VPC %s in %s", vpc.get("VpcId"), region)
-    return {"vpc_id": vpc.get("VpcId"), "created": True}
 
 
 def _voice_check(sess: Any, rec: dict) -> dict:
@@ -1019,7 +1009,7 @@ def ensure_record(config: Any) -> Optional[dict]:
     rec = get_record()
     if rec is not None:
         return rec
-    rec, _chat_via = derive_from_legacy(config)
+    rec = derive_from_legacy(config)
     if rec is None:
         return None
     save_record(rec)
@@ -1048,7 +1038,7 @@ def rederive(config: Any) -> Optional[dict]:
         want = _METHOD_SOURCE.get(config.get("auth_method"))
         if want is None:
             return old
-        rec, _chat_via = derive_from_legacy(config)
+        rec = derive_from_legacy(config)
         if rec is None or rec.get("source") != want or _identity_key(rec) == _identity_key(old):
             return old
         if (old or {}).get("account_id") and not rec.get("account_id"):

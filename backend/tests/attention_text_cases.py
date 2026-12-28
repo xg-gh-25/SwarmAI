@@ -140,7 +140,7 @@ def context_staging(mp, tmp):
         {"id": "st1", "file": "TOOLS.md"}, {"id": "st2", "file": "USER.md"},
         {"id": "st3", "file": "USER.md"}])
     mp.setattr(cs, "place", lambda rec: rec["file"])
-    return aa._collect_context_staging(Path("/ws"))
+    return aa._collect_context_staging()
 
 
 # ── Swarm Out ────────────────────────────────────────────────────────────────
