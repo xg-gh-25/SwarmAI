@@ -149,7 +149,7 @@ items. A single item is a pick only when it matters by itself. Never join items 
 share a word or a broad subject.
 
 For each pick give:
-- external_ids: the ids of the 1 to 5 items that show it, exactly as given, the strongest first.
+- items: the ids of the 1 to 5 items that show it, the strongest first.
 - title: a short headline in the person's language that names what is moving.
 - why: one sentence, in the person's language, on why it matters to this person (their work,
   their projects), not a summary of the items.

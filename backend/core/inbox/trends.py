@@ -8,7 +8,7 @@ The model reads up to ``MAX_ITEMS`` items, each feed's hottest in fair shares
 (``core.inbox.heat``), and names what is moving: a point cites the 1 to 5 items that show it.
 
 The call is ``jobs.bedrock.structured`` (its one answer tool, only parsed). Each point names
-its items by ``external_ids`` through the schema's ``enum``, so a point always references
+its items by the short ids of this call (``i1``, ``i2``, …) through the schema's ``enum``, so a point always references
 items that were passed in; the title shown comes from the first of them when the model gives
 none. Item text sits in the user turn inside a nonce fence
 (``core.inbox.prompts.ExternalFence``).
@@ -78,8 +78,10 @@ async def summarize(items: list[Message], user_profile: str, *,
     if not by_id:
         return []
     shown = fair_share(by_id.values(), MAX_ITEMS)
-    given = {m.external_id: m for m in shown}
-    call = functools.partial(_ask, _prompt(shown, len(by_id) - len(shown), less), schema=_schema(list(given)),
+    # Short ids of this one call: an item's own id is often a long web address, and a model
+    # that copies one back changes it ("&amp;" to "&"), which refused the whole answer.
+    given = {f"i{n}": m for n, m in enumerate(shown, 1)}
+    call = functools.partial(_ask, _prompt(given, len(by_id) - len(shown), less), schema=_schema(list(given)),
                              system=with_profile(TRENDS_SYSTEM, user_profile))
     try:
         answer = await executors.run_in("llm", call)  # off the event loop and its default pool
@@ -89,11 +91,11 @@ async def summarize(items: list[Message], user_profile: str, *,
     used: set[str] = set()
     for p in answer.get("points") or []:
         cited: list[Message] = []
-        for eid in dict.fromkeys(p["external_ids"]):
-            if eid not in given:  # the enum already refuses it; kept so no point can name a non-item
-                raise SummaryRejected(f"a point names an item that was not given: {eid!r}")
-            if eid not in used:
-                cited.append(given[eid])
+        for i in dict.fromkeys(p["items"]):
+            if i not in given:  # the enum already refuses it; kept so no point can name a non-item
+                raise SummaryRejected(f"a point names an item that was not given: {i!r}")
+            if given[i].external_id not in used:
+                cited.append(given[i])
         cited = cited[:MAX_SOURCES]
         why = " ".join(str(p.get("why") or "").split())
         if not cited or not why:
@@ -145,7 +147,7 @@ def _schema(ids: list[str]) -> dict:
                 "items": {
                     "type": "object",
                     "properties": {
-                        "external_ids": {
+                        "items": {
                             "type": "array",
                             "description": f"The 1 to {MAX_SOURCES} items that show it, the strongest first.",
                             "items": {"type": "string", "enum": list(ids)},
@@ -153,7 +155,7 @@ def _schema(ids: list[str]) -> dict:
                         "title": {"type": "string"},
                         "why": {"type": "string"},
                     },
-                    "required": ["external_ids", "title", "why"],
+                    "required": ["items", "title", "why"],
                 },
             },
         },
@@ -161,12 +163,13 @@ def _schema(ids: list[str]) -> dict:
     }
 
 
-def _prompt(items: list[Message], hidden: int, less: Sequence[str] = ()) -> str:
-    texts = [t for m in items for t in (m.external_id, m.title, m.text, m.url, _source_label(m), m.author_name)] + list(less)
+def _prompt(given: dict[str, Message], hidden: int, less: Sequence[str] = ()) -> str:
+    items = list(given.values())
+    texts = [t for m in items for t in (m.title, m.text, m.url, _source_label(m), m.author_name)] + list(less)
     fence = ExternalFence.for_texts(texts)
     blocks = []
-    for m in items:
-        lines = [f"<item-{fence.nonce}>", f"external_id: {m.external_id}",
+    for i, m in given.items():
+        lines = [f"<item-{fence.nonce}>", f"id: {i}",
                  f"source: {_source_label(m)}", f"received: {m.received_at.isoformat()}"]
         if m.author_name and m.author_name != _source_label(m):
             lines.append(f"from: {clip(' '.join(m.author_name.split()), 200)}")

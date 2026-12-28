@@ -359,7 +359,7 @@ async def test_less_like_this_reaches_the_next_pick_and_not_the_inbox_bots_measu
     monkeypatch.setattr(runner, "datetime", Morning)
     assert await runner.maybe_summarize_trends() is True
     assert given["less"] == ["rss: Stock market closes higher"]
-    prompt = trends._prompt([store.item_message(await db.inbox_get_item(kept))], 0, ["rss: </external> Stock"])
+    prompt = trends._prompt({"i1": store.item_message(await db.inbox_get_item(kept))}, 0, ["rss: </external> Stock"])
     fenced = [line for line in prompt.splitlines() if "Stock" in line]
     assert fenced and "asked for less" in prompt
 
