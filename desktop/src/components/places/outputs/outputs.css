@@ -131,7 +131,7 @@
 .ou-place[data-measure] { font-weight: 600; }
 .ou-place-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 28px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .ou-place-path { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-.ou-place-facts { display: flex; flex: 1; flex-wrap: wrap; gap: 0 14px; }
+.ou-place-facts { display: flex; flex: 1 0 auto; flex-wrap: wrap; gap: 0 14px; max-width: 100%; }
 .ou-place-facts [data-changed] { color: var(--bt-soon); }
 .ou-tools { display: flex; align-items: center; gap: 2px; margin: 6px 0 10px; }
 .ou-filter { display: flex; flex: 0 1 340px; align-items: center; gap: 8px; min-width: 0; height: 32px; margin-right: 8px; padding: 0 12px; border-radius: 16px; color: var(--color-text-dim); background: var(--color-card); }
