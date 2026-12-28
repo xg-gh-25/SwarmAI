@@ -816,7 +816,7 @@ async def set_onboarding_complete():
 
 @router.delete("/onboarding-complete")
 async def reset_onboarding():
-    """Reset onboarding flag. Used by 'Re-run Setup Wizard' in Settings."""
+    """Reset onboarding flag. Used by 'Go through the setup again' in Settings, This app."""
     settings = await db.app_settings.get("default")
     if settings:
         await db.app_settings.update("default", {"onboarding_complete": 0})
@@ -1053,6 +1053,47 @@ async def restore_backup(body: RestoreBody):
             yield f"data: {_json.dumps(event)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+# ── The hourly backup on this machine (core/store_backup) ─────────
+# Person only, reads too: the copies hold private memory. The page asks for the caller key on
+# these reads (desktop services/storeBackup.ts).
+
+class StoreRestoreBody(BaseModel):
+    """One file or folder of one snapshot, as ``store-backup/files`` listed it."""
+    snapshot: str
+    path: str
+
+
+async def _store_restore(run, fn, *args) -> dict:
+    """*fn* of ``core/store_restore`` on a pool of its own; a refusal says what to do."""
+    from fastapi import HTTPException
+    from core.store_restore import BackupRefused
+    try:
+        return await run(fn, *args)
+    except BackupRefused as exc:
+        raise HTTPException(exc.status, detail={"code": exc.code, "message": exc.message}) from None
+
+
+@router.get("/store-backup", dependencies=[Depends(person_only("reading the backups on this machine"))])
+async def store_backup_overview() -> dict:
+    """Whether the hourly backup runs, its last one and the ones there are."""
+    from core import executors, store_restore
+    return await _store_restore(executors.run_nav, store_restore.overview)
+
+
+@router.get("/store-backup/files", dependencies=[Depends(person_only("reading the backups on this machine"))])
+async def store_backup_files(snapshot: str, path: str = "") -> dict:
+    """One folder of one snapshot (``core/store_restore.list_files``)."""
+    from core import executors, store_restore
+    return await _store_restore(executors.run_nav, store_restore.list_files, snapshot, path)
+
+
+@router.post("/store-backup/restore", dependencies=[Depends(person_only("getting a file back from a backup"))])
+async def store_backup_restore(body: StoreRestoreBody) -> dict:
+    """Put one file or folder back; what is there now is kept beside it under another name."""
+    from core import executors, store_restore
+    return await _store_restore(executors.run_nav_action, store_restore.get_back, body.snapshot, body.path)
 
 
 # ── Frontend log forwarding (observability) ──────────────────────

@@ -52,7 +52,8 @@ Restore (CLI): ``python -m core.store_backup list [<path>]`` lists the snapshots
 versions of one workspace path across them; ``restore <snapshot> <path> [--to <dest>]``
 writes a version back: it is copied next to the destination first, then whatever exists
 there is renamed to ``<name>.before-restore-<ts>`` (never overwritten) and the copy put in
-its place, so a restore that fails part way changes nothing.
+its place, so a restore that fails part way changes nothing. The person does the same in
+Settings, This app (``core/store_restore``, routes ``/api/system/store-backup``).
 """
 from __future__ import annotations
 
@@ -204,6 +205,24 @@ def list_snapshots(root: Path) -> list[Snapshot]:
 
 def read_manifest(snap_dir: Path) -> dict:
     return json.loads((snap_dir / _MANIFEST).read_text(encoding="utf-8"))
+
+
+def data_dir(snap: Snapshot) -> Path:
+    """Where a snapshot's copies are: the workspace's own layout below it."""
+    return snap.path / _DATA
+
+
+def last_run(root: Path) -> dict:
+    """What the last run wrote about itself (``take_snapshot``: ``at``, ``status``,
+    ``reason``, ...); empty when none ran or it cannot be read."""
+    try:
+        doc = json.loads((root / _STATUS).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        logger.warning("store_backup: %s unreadable", root / _STATUS, exc_info=True)
+        return {}
+    return doc if isinstance(doc, dict) else {}
 
 
 def _dedup_base(root: Path) -> tuple[Optional[Snapshot], dict]:
@@ -937,9 +956,26 @@ def _staleness_warning(root: Path, now: datetime, since: datetime) -> Optional[s
     return None
 
 
+_loops = 0
+
+
+def scheduled() -> bool:
+    """Whether this backend takes the hourly snapshots: ``run_loop`` is running in it."""
+    return _loops > 0
+
+
 async def run_loop(*, first_delay: float = FIRST_DELAY_S, interval: int = INTERVAL_S) -> None:
     """Hourly: start a snapshot when the newest complete one is an interval old (a
     restart does not add one), then sleep until the next is due."""
+    global _loops
+    _loops += 1
+    try:
+        await _run_loop(first_delay, interval)
+    finally:
+        _loops -= 1
+
+
+async def _run_loop(first_delay: float, interval: int) -> None:
     since = datetime.now(timezone.utc)
     await asyncio.sleep(first_delay)
     while True:
