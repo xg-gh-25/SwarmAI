@@ -2,7 +2,6 @@
 
 The writes used to re-dump the parsed YAML, which dropped every comment: a Brain's bindings.yaml
 carries its decisions in them (who reviews, why auto-merge, why a sandbox build)."""
-from pathlib import Path
 
 import pytest
 import yaml

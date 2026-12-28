@@ -66,7 +66,6 @@ def _code_spans(text: str) -> list[str]:
 
 def test_every_pipeline_v1_command_in_the_cards_parses():
     import shlex
-    import sys
     from core.run_protocol import cli_main as pipeline_v1
     parser = pipeline_v1.parser()
     seen = 0
@@ -121,7 +120,6 @@ def test_every_option_in_the_cards_exists_and_no_card_names_the_runner():
     """E (review): a standalone `--flag` span names an option of the pipeline CLI; a
     direct create always carries --requirement. S6-1: the pipeline no longer runs tests,
     so no card or skill doc names the old runner or its modes."""
-    import sys
     from core.run_protocol import cli_main as pipeline_v1
     from core import knowledge_cli
     known = _options(pipeline_v1.parser())

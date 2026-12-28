@@ -34,7 +34,6 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-import types
 from pathlib import Path
 
 import pytest
@@ -690,7 +689,6 @@ def test_interrupt_runs_while_stream_keeps_being_drained():
 
 def test_aborted_turn_usage_is_still_recorded():
     """The real ResultMessage read while draining carries the spent tokens."""
-    from claude_agent_sdk.types import StreamEvent
 
     orch = _make_orchestrator()
     parent = orch._parent

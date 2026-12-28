@@ -12,9 +12,8 @@ RP47 (test-theater) defense is explicit here:
 """
 from pathlib import Path
 
-import pytest
 
-from core.expert_manager import REQUIRED_FIELDS, ExpertInfo, ExpertManager, scan_experts
+from core.expert_manager import REQUIRED_FIELDS, ExpertManager, scan_experts
 
 # INDEPENDENT statement of intent — the 9 code experts after the S6-4 merge. Sourced
 # from the design roster (2026-10-24 usable-by-anyone §3.5.1), NOT from scan_experts() — so this list

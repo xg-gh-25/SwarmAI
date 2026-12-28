@@ -83,15 +83,6 @@ def follow_up(n: int = 1, rev: int = 2) -> BotThread:
                      title=base.title, ref={**base.ref, "follow": n}, facts=dict(base.facts))
 
 
-def answer_by_revision(answers: dict):
-    import re
-
-    def pick(message: str) -> str:
-        rev = int(re.search(r'"revision": (\d+)', message).group(1))
-        return answers[rev]
-    return pick
-
-
 def first_review(ws, monkeypatch, session, src):
     """Revision 2 reviewed: drafts r2p1 (the review-level comment) and r2p2 (a finding)."""
     ready(ws)

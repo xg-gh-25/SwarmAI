@@ -130,7 +130,6 @@ def test_deck_runtime_hiding_inactive_slides_still_captures_every_slide(env, cap
     the active one (``[data-deck-active] .reveal``); every slide must still render with its
     content, and deck.html must show all of them with JavaScript off."""
     need_browser()
-    from io import BytesIO
     from PIL import Image
     d = env["tmp"] / "stage"
     (d / "src").mkdir(parents=True)

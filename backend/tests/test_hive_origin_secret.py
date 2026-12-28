@@ -8,7 +8,6 @@ answers 403 to anything else (``/health`` excepted) before basic auth, and its a
 drops the header. Everything here runs against fakes: no AWS call is made.
 """
 
-import asyncio
 import copy
 import json
 import logging

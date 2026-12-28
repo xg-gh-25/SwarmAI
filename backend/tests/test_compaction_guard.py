@@ -11,9 +11,7 @@ Covers sub-tasks 1.1–1.10 of the compaction-guard-redesign spec.
 """
 from __future__ import annotations
 
-from unittest.mock import patch
 
-import pytest
 
 from core.compaction_guard import (
     CompactionGuard,

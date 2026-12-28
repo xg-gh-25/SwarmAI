@@ -22,7 +22,6 @@ KEY INVARIANTS (the properties, not the implementation):
   - query path uncached: `_bm25_tokenize` itself (the query tokenizer + the
     public contract pinned by test_cjk_encoding.py) is UNCHANGED.
 """
-import importlib
 import logging
 
 import pytest

@@ -178,14 +178,6 @@ def test_missing_risk_and_mode_provenance_fails_closed():
         assert checks.evaluate(check_id, ctx)[0] is False, check_id
 
 
-def _signed_event(kind, payload, *, stage=None, round=None, attempt=None, ordinal=None):
-    return events.make_event(
-        writer=AUTH.writer(events.EVENT_SPECS[kind].producer), run_id="run_x",
-        kind=kind, at="2026-10-22T00:00:00Z", payload=payload,
-        stage=stage, round=round, attempt=attempt, ordinal=ordinal,
-    )[0]
-
-
 def _report(repo, stage, tree, n_fail=0, ordinal=1, prev=None):
     return events.make_event(
         writer=AUTH.writer("cli"), run_id="run_x", kind="validation_report",

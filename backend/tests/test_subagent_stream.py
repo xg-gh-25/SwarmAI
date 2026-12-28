@@ -16,7 +16,6 @@ message classes from claude-agent-sdk; the DB is mocked at db.messages.put):
 """
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import time
 from unittest.mock import AsyncMock, MagicMock, patch

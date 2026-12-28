@@ -205,21 +205,6 @@ class TestBM25Normalization:
 # change — only the Bedrock network boundary is stubbed).
 # ===========================================================================
 
-def _onehot(idx: int, dim: int = 1024) -> list[float]:
-    v = [0.0] * dim
-    v[idx] = 1.0
-    return v
-
-
-class _FixedEmbedder:
-    """Stub ONLY the Bedrock network boundary — returns a fixed query vector."""
-
-    def __init__(self, query_vec):
-        self._q = query_vec
-
-    def embed_text(self, text):  # noqa: ARG002 — fixed by design
-        return self._q
-
 
 class TestTemporalDownweightKeyword:
     """NEW ARCHITECTURE (2026-08-14): the index-based _keyword_section_scores was

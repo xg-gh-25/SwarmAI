@@ -136,17 +136,6 @@ async def pending(db_path: Path, monkeypatch):
     return sp
 
 
-async def _seed_session_row(db_path: Path, session_id: str) -> None:
-    """Insert a 'sent' parent message so the session exists in history."""
-    async with aiosqlite.connect(str(db_path)) as conn:
-        await conn.execute(
-            "INSERT INTO messages (id, session_id, role, content, sent, created_at, updated_at) "
-            "VALUES (?, ?, 'user', '[]', 1, '2026-01-01', '2026-01-01')",
-            (f"seed-{session_id}", session_id),
-        )
-        await conn.commit()
-
-
 # ---------------------------------------------------------------------------
 # AC3 — persist_pending: sent=0 + monotonic pending_seq under concurrency
 # ---------------------------------------------------------------------------

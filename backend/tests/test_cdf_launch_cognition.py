@@ -11,12 +11,10 @@
 """
 from __future__ import annotations
 
-import json
 
 from pathlib import Path
 
 from tests.test_cdf_v2_e2e import _drain, _enqueue_metric_units, cdf_env  # noqa: F401
-from tests.test_cdf_launch_state_machine import _owned, _worker
 
 
 def _memory_unit(env):

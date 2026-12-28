@@ -24,7 +24,6 @@ import film  # noqa: E402
 import render  # noqa: E402
 
 FPS = 30
-needs_ffmpeg = pytest.mark.skipif(MEDIA_WHY is not None, reason=f"SwarmAI's media tools: {MEDIA_WHY}")
 
 
 def moving_pattern(speed_pct, amplitude, w=D.W, h=D.H, secs=4.0, fps=FPS, start=0.0, shift_at=None):

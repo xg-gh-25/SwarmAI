@@ -623,10 +623,6 @@ def text_shapes(slide):
                   key=lambda s: int(s.name.rsplit(" ", 1)[1]))
 
 
-def rprs(shape):
-    return list(shape._element.iter(f"{A}rPr"))
-
-
 def assert_package_sound(path: Path) -> None:
     """The OOXML package: every relationship target exists, every part has a content
     type, and no slide repeats a shape id (what makes PowerPoint offer a repair)."""

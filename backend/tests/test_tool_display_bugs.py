@@ -297,17 +297,6 @@ _ALL_SDK_NAMES: list[str] = sorted(
     | _TODOWRITE_NAMES
 )
 
-# Map each category set to its expected label prefix/format
-_CATEGORY_LABEL_PATTERNS: dict[str, tuple[set[str], str]] = {
-    "bash": (_BASH_NAMES, "Running: "),
-    "read": (_READ_NAMES, "Reading "),
-    "write": (_WRITE_NAMES, "Writing to "),
-    "search": (_SEARCH_NAMES, "Searching for "),
-    "web_fetch": (_WEB_FETCH_NAMES, "Fetching "),
-    "web_search": (_WEB_SEARCH_NAMES, "Searching web for "),
-    "list_dir": (_LIST_DIR_NAMES, "Listing "),
-}
-
 
 class TestSDKToolLabelPreservationPBT:
     """Property-based tests verifying SDK tool labels are unchanged.

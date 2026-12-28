@@ -9,7 +9,6 @@ import os
 import re
 import shutil
 
-import pytest
 
 from mv_fixtures import SKILL, save_sb, scene, storyboard, write_cues, write_voice
 

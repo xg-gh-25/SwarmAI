@@ -1,5 +1,4 @@
 """The Inbox shared contract: the types every Inbox part builds on keep their shape."""
-from datetime import datetime, timezone
 
 from core.inbox.models import Identity, Lane, ReplyTarget, ThreadRef, target_sha
 from core.inbox.sources import base

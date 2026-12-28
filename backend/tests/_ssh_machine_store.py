@@ -140,13 +140,6 @@ class FakeAWS:
                 aws.anchors[i] = a
                 return {"trustAnchor": a}
 
-            def update_trust_anchor(self, trustAnchorId, source):
-                aws.calls.append(("update_trust_anchor", region))
-                aws.anchors[trustAnchorId]["source"] = source
-
-            def enable_trust_anchor(self, trustAnchorId):
-                aws.anchors[trustAnchorId]["enabled"] = True
-
             def list_profiles(self, **kw):
                 return {"profiles": [p for p in aws.profiles.values() if p["region"] == region]}
 
@@ -158,12 +151,6 @@ class FakeAWS:
                      "profileArn": f"arn:aws:rolesanywhere:{region}:{ACCOUNT}:profile/{i}"}
                 aws.profiles[i] = p
                 return {"profile": p}
-
-            def update_profile(self, profileId, roleArns, durationSeconds):
-                aws.profiles[profileId]["roleArns"] = roleArns
-
-            def enable_profile(self, profileId):
-                aws.profiles[profileId]["enabled"] = True
 
             def delete_profile(self, profileId):
                 aws.calls.append(("delete_profile", region, profileId))

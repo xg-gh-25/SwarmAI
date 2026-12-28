@@ -18,7 +18,7 @@ import pytest
 
 from core.code_intel.build import DETACHED_CHILD_PATTERN, DETACHED_MODULES, spawn_child
 from core.lifecycle_manager import LifecycleManager
-from core.session_health_probe import Check, runaway_children, session_health_probe
+from core.session_health_probe import runaway_children, session_health_probe
 
 # python -c ignores the rest of argv, so this is an idle process whose command line
 # reads like a build child

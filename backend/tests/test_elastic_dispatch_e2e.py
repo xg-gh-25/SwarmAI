@@ -41,7 +41,7 @@ from core import hive_bundle, hive_records, hive_repo_inbox
 from core import swarm_out as so
 from core.carriers import agentcore as ac
 from core.carriers import registry
-from core.carriers.base import AGENTCORE, TIER_ELASTIC, RunHandle, current_handle, rounds_of
+from core.carriers.base import AGENTCORE, TIER_ELASTIC, current_handle, rounds_of
 from tests import _hive_work_fake as _work
 from tests.test_task_spec import BINDINGS, _brain, ws  # noqa: F401 — the Brain fixture
 

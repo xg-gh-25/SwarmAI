@@ -31,9 +31,6 @@ def test_a_full_design_must_name_properties_and_failure_modes():
     assert not any(issue.path in ("properties", "failure_modes") for issue in issues)
 
 
-CODE = 'def f(x):\n    """Doc."""\n    return x + 1  # add\n'
-
-
 def test_blob_tells_absent_from_unreadable(tmp_path):
     import subprocess
     from core.run_protocol.engine import _blob

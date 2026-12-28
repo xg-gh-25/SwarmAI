@@ -13,8 +13,6 @@ across the subsystem boundary, with NO mock of the thing-under-change, plus a
 mutation proof (revert the marker write → the item vanishes → RED).
 """
 import asyncio
-import sqlite3
-import sys
 
 import pytest
 

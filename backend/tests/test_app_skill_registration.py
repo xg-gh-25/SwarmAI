@@ -16,7 +16,7 @@ from unittest import mock
 import pytest
 
 from core.projection_layer import ProjectionLayer
-from core.skill_manager import SkillManager, parse_skill_md, validate_folder_name
+from core.skill_manager import SkillManager
 
 
 # ============================================================================

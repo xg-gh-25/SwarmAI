@@ -4,7 +4,6 @@ other byte, backs up first, and a second run changes nothing."""
 from __future__ import annotations
 
 import tarfile
-from pathlib import Path
 
 from tests.test_cdf_v2_e2e import cdf_env  # noqa: F401  (fixture)
 

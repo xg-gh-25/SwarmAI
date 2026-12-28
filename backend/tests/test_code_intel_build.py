@@ -19,7 +19,6 @@ import pytest
 from core.code_intel.graph_store import GraphStore
 from core.code_intel import CodeIntelDb as _CIDb
 from core.code_intel.tests.conftest import count_files, nodes_by_file
-_REF = _CIDb(db_path=Path("code_intel.db"))  # a project db ref for loader mocks
 
 _ROUTER = ('from fastapi import APIRouter\n\nrouter = APIRouter()\n\n'
            '@router.get("/items")\ndef list_items():\n    return []\n')

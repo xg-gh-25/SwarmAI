@@ -362,7 +362,6 @@ async def test_close_on_fact_never_closes_a_manual_todo(tdb):
 
 async def test_create_dedups_by_source_ref(tdb):
     from core.todo_manager import todo_manager
-    from schemas.todo import ToDoCreate
     first = await todo_manager.create(admitted_create(
         workspace_id="swarmws", title="Reminder: review waiting", source_type="email",
         source_ref="https://Code.Example.TEST/r/12/"))
@@ -383,7 +382,6 @@ async def test_create_dedups_by_source_ref(tdb):
 
 async def test_create_stores_a_checked_condition_and_refuses_a_bad_one(tdb):
     from core.todo_manager import todo_manager
-    from schemas.todo import ToDoCreate
     made = await todo_manager.create(admitted_create(
         workspace_id="swarmws", title="Register before the 20th", source_type="chat",
         done_when={"kind": "date", "at": "2999-12-20"}))
@@ -447,7 +445,6 @@ async def test_source_ref_dedup_skips_a_todo_waiting_in_review(tdb):
     """A new request about an object whose ToDo waits for the person's Confirm is new work:
     folded into it, the person would confirm it and lose the request."""
     from core.todo_manager import todo_manager
-    from schemas.todo import ToDoCreate
     await _put(tdb, "rev", source_type="email", review="completed", source_ref="https://x.test/r/9")
     made = await todo_manager.create(admitted_create(workspace_id="swarmws", title="Again", source_type="email",
                                                 source_ref="https://x.test/r/9"))

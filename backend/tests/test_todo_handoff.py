@@ -21,7 +21,6 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from pathlib import Path
-import urllib.error
 
 from core import todo_handoff
 

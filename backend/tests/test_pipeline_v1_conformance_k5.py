@@ -15,7 +15,6 @@ event log, its sealed finals and git. Covered:
 """
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest

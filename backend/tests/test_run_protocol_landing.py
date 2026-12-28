@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from core.run_protocol import auth, checks, events as ev, git_tree, tree
+from core.run_protocol import checks, events as ev, git_tree, tree
 from core.run_protocol.landing import (LandingError, approve_from_event, execute_request,
                                        prepare_request)
 from core.run_protocol.store import AuditStore

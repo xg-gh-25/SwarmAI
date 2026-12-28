@@ -10,7 +10,6 @@ fails, the agent sees it). A Hive's machine is there for its runs: the service h
 memory cap or CPU quota of its own; the daemon's spawn budget decides admission."""
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 UNIT = Path(__file__).resolve().parents[2] / "hive" / "swarmai-hive.service"

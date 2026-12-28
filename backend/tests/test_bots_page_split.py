@@ -18,7 +18,6 @@ from fastapi.testclient import TestClient
 from core.bots import review_table
 from core.inbox import agenda, runner, store, triage
 from core.inbox.models import Lane, SourceCategory
-from tests import bots_fixtures as bf
 from tests import inbox_fakes as fx
 from tests.caller_helpers import with_caller
 

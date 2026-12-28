@@ -227,7 +227,7 @@ class TestBiweeklyGuard:
         before that stamp turns 14 days old; that fire must still run, or the
         biweekly run slips to three weeks (observed: stamp 11:11 UTC, cron 10:30)."""
         from jobs.handlers.eval_scheduled import _should_run_biweekly
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timezone
         last = datetime(2026, 10, 12, 11, 11, tzinfo=timezone.utc)
         assert _should_run_biweekly(last, datetime(2026, 10, 26, 10, 30, tzinfo=timezone.utc)) is True
         # one week after a late start is still a skip

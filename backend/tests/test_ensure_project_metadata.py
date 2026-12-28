@@ -8,7 +8,6 @@ primitive guarantees the registry file exists, only-if-absent + non-destructive.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from core.swarm_workspace_manager import ensure_project_metadata
 

@@ -28,7 +28,6 @@ import sqlite3
 import zipfile
 from pathlib import Path
 
-import pytest
 
 import core.library_mounts as lm
 from core.library_mounts import LibraryMounts, _in_parts, _read_document

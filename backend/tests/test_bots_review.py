@@ -43,7 +43,6 @@ from tests.bots_fixtures import FakeUnit
 
 BOT = "review-bot"
 TODAY = date(2026, 12, 8)
-URL = "https://reviews.example.com/r/CR-1"
 
 METHOD_TEXT = "# Review method\n\nLook for correctness, security, tests. Confidence 1-10.\n"
 

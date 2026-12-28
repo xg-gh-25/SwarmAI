@@ -14,7 +14,7 @@ import json
 import pytest
 
 from core.inbox import submit
-from core.inbox.models import Message, ReplyTarget
+from core.inbox.models import ReplyTarget
 from tests import inbox_fakes as fx
 
 

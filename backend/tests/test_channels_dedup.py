@@ -13,8 +13,6 @@ Methodology: in-memory SQLite (real DB, no mock of our own code), only
 build_agent_config is stubbed (validates the agent exists — a boundary we
 don't exercise here). Each test drives the real create_channel handler.
 """
-import tempfile
-from pathlib import Path
 
 import pytest
 

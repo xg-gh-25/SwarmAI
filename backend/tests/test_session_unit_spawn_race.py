@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from core.session_unit import SessionState, SessionUnit
+from core.session_unit import SessionUnit
 
 STALL = "Command failed with exit code -9 (exit code: -9)"
 

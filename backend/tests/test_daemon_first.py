@@ -21,7 +21,6 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).parent.parent
 WRAPPER_SCRIPT = BACKEND_DIR.parent / "desktop" / "resources" / "daemon" / "swarmai_backend.sh"
-DAEMON_LABEL = "com.swarmai.backend"
 DAEMON_PORT = 18321
 
 

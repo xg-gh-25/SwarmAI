@@ -6,7 +6,6 @@ CLI that only imports enqueue/read APIs.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import sqlite3
 import time
@@ -14,14 +13,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-
-
-def _remember(text: str = "Always verify the invariant before changing code.") -> dict:
-    return {"kind": "remember", "text": text}
-
-
-def _envelope() -> dict:
-    return {"source_event_ids": ["evt-1"], "evidence": "user_explicit", "tainted": False}
 
 
 class TestStore:

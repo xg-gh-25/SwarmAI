@@ -10,7 +10,6 @@ graceful degradation (never crash, never corrupt state).
 
 import asyncio
 import time
-from pathlib import Path
 
 import pytest
 

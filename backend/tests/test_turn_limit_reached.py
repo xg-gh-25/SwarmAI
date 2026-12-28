@@ -36,7 +36,7 @@ def _max_turns_result():
 
 
 async def _drive_to_turn_limit():
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     from claude_agent_sdk import AssistantMessage, ToolResultBlock, ToolUseBlock, UserMessage
 

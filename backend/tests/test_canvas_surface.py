@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from core.canvas_surface import is_canvas_surfaceable, CanvasSurface
+from core.canvas_surface import is_canvas_surfaceable
 
 
 def _git(cwd: Path, *args: str) -> None:

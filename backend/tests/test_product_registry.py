@@ -685,7 +685,6 @@ class TestRun3RealTimestamp:
 
     def test_backfill_uses_git_commit_date_not_now(self, git_ws):
         import subprocess
-        from datetime import datetime, timezone
         from core.product_registry import ProductRegistry
 
         # Commit a deliverable at a KNOWN back-date via GIT_*_DATE env.

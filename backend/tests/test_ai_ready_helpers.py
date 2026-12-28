@@ -3,7 +3,6 @@
 Tests deterministic operations: git log parsing, repo info gathering, rendering.
 Uses real filesystem fixtures where possible (no mocks for file operations).
 """
-import json
 import subprocess
 import sys
 from pathlib import Path

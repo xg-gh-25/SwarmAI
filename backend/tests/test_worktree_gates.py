@@ -36,15 +36,6 @@ def _projection_is_the_signed_view(monkeypatch):
 RID, OTHER = "run_own1", "run_other1"
 
 
-def _v1_args(line: str):
-    """Parse an emitted hint with pipeline_v1's real argparse (the command must run)."""
-    import shlex as _shlex
-    import sys as _sys
-    from core.run_protocol import cli_main as pipeline_v1
-    toks = _shlex.split(line.strip())
-    i = next(n for n, t in enumerate(toks) if t == "pipeline-v1")
-    return pipeline_v1.parser().parse_args(toks[i + 1:])
-
 def _g(cwd, *a):
     p = subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
@@ -303,10 +294,6 @@ def test_owner_gate_denies_name_the_single_form(env):
 
 
 # ── per-repo isolation of the write gate ───────────────────────────────────────
-def _set_run(env, rid=RID, **kv):
-    d = json.loads(env["runs"][rid].read_text())
-    d.update(kv)
-    env["runs"][rid].write_text(json.dumps(d))
 
 
 def _other_repo(env, name="other"):

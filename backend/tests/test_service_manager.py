@@ -9,7 +9,7 @@ import pytest
 # Ensure backend is importable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.service_manager import ServiceManager, ManagedService, PORT_FILE
+from core.service_manager import ServiceManager, ManagedService
 
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,6 @@ Also: _handle_script timeout diagnostics (stdout/stderr tails on
 TimeoutExpired, SWARM_JOB_TIMEOUT_S passed to the script env).
 """
 import os
-import time
 from pathlib import Path
 from unittest.mock import patch
 

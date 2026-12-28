@@ -20,7 +20,6 @@ import pytest
 
 from core.skill_health import (
     STALENESS_DAYS,
-    MIN_INVOCATIONS_FOR_LOW_SUCCESS,
     fold_status,
     build_health_map,
 )

@@ -8,7 +8,6 @@ the Authorization header that reaches a local stub (tests/test_verify_bedrock_st
 """
 from __future__ import annotations
 
-import pytest
 
 from tests.test_verify_bedrock_stub import stub  # noqa: F401 — the stub endpoint fixture
 

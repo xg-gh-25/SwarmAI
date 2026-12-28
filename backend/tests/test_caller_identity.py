@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 
 from core import caller_identity
 from core.caller_identity import HEADER, Caller, KeyRegistry
-from core.caller_log import BAD_KEY, CallerLog, caller_log, read_counts
+from core.caller_log import BAD_KEY, CallerLog, read_counts
 from middleware.caller_identity import CallerIdentityMiddleware, resolve_scope
 
 

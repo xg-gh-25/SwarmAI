@@ -81,8 +81,6 @@ class TestRealCorpus:
         run fixes (a benchmark tuned to current behavior is blind to regression).
         'Open Threads' is the intent-first answer for a query about a recurring OPEN
         frontend bug (the reconcile race is tracked as OT01, an open thread)."""
-        import os
-        from pathlib import Path
         from config import get_swarmws
         mem = get_swarmws() / ".context" / "MEMORY.md"
         if not mem.exists():
@@ -245,8 +243,6 @@ class TestQueryClasses:
         acceptable-sets must include >=1 section that recall does NOT surface for
         ANY task query — proving the golds carry intent recall can MISS, not just
         echo the ranker. (Skips honestly if no live MEMORY.md.)"""
-        import os
-        from pathlib import Path
         from config import get_swarmws
         mem = get_swarmws() / ".context" / "MEMORY.md"
         if not mem.exists():

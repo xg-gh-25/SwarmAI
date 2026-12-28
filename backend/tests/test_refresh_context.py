@@ -36,11 +36,6 @@ class TestRefreshContextUnitGuard:
         unit._crash_to_cold_async = AsyncMock()
         return unit
 
-    @property
-    def _state_property(self):
-        """Helper — SessionUnit.state is a property, need to verify it reads _state."""
-        pass
-
     @pytest.mark.asyncio
     async def test_rejects_streaming(self):
         """STREAMING → RuntimeError raised (defense in depth with router)."""

@@ -17,7 +17,6 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-import pytest
 
 from tests.test_cdf_writer_core import _decision, _unit, corpus  # noqa: F401  (fixture)
 

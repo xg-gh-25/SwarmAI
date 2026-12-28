@@ -35,14 +35,6 @@ def _make_unit(session_id: str = "test-session-1") -> SessionUnit:
     return unit
 
 
-def _make_options_mock():
-    """Create a mock options that survives _build_retry_options(vars())."""
-    opts = MagicMock()
-    # _build_retry_options does vars(options), so we need a proper __dict__
-    opts.__dict__ = {"model": "claude-opus-4-8", "resume": None}
-    return opts
-
-
 # ---------------------------------------------------------------------------
 # Tests for _inject_abandon_continuation
 # ---------------------------------------------------------------------------

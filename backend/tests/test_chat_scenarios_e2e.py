@@ -397,13 +397,6 @@ class TestScenario1_FreshSend:
         mock_options = MagicMock()
         mock_options.system_prompt = "Hello\x00World"
 
-        spawned = False
-
-        async def fake_enter(self_wrapper):
-            nonlocal spawned
-            spawned = True
-            return FakeSDKClient()
-
         with patch(
             "core.claude_environment._ClaudeClientWrapper",
         ) as MockWrapper, patch(

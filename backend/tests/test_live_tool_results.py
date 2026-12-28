@@ -12,10 +12,9 @@ What is tested:
 """
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from claude_agent_sdk import AssistantMessage, SystemMessage, ToolResultBlock, ToolUseBlock, UserMessage

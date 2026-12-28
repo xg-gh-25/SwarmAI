@@ -64,7 +64,6 @@ def eval_workspace(tmp_path, monkeypatch):
     }
 
     # Write YAML
-    import yaml
     install_golden_fixture(monkeypatch, tmp_path, golden_set)
 
     # Write a sample run

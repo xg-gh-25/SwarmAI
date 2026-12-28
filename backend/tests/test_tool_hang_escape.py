@@ -452,10 +452,6 @@ class TestStaleToolDuringProbe:
         unit._last_event_time = time.time() - 700
         unit._open_tool_uses = _open_tool("Read", age=unit.TOOL_HANG_OPEN_S + 60)
 
-        # During the probe sleep, simulate the tool completing by clearing it.
-        async def _clear_after(_pid):
-            unit._open_tool_uses.clear()
-
         with patch("os.kill", return_value=None), \
              patch("core.resource_monitor.resource_monitor.tree_cpu_seconds",
                    return_value=5.0), \

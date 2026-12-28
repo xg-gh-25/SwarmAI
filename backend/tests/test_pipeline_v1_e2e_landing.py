@@ -39,7 +39,6 @@ def test_expired_approval_is_refused_and_a_fresh_one_lands(rig, monkeypatch):
 
 def test_code_changed_after_prepare_cannot_land_even_with_edited_json(rig):
     import json
-    from tests.pipeline_v1_rig import _git
     r = rig("trivial")
     _not_landed_tests_red(r)
     base = _main(r)

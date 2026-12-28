@@ -1660,7 +1660,7 @@ class TestPerSpawnSentinelWiring:
 
     def _run_build_options(self, tmp_root, channel_context):
         import asyncio
-        from unittest.mock import patch, AsyncMock, MagicMock
+        from unittest.mock import patch, AsyncMock
         from core.prompt_builder import PromptBuilder
 
         pb = PromptBuilder({})

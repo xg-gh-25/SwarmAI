@@ -6,7 +6,6 @@ AC3: Auto-purge — handled/cancelled > 7 days excluded from list
 """
 import pytest
 from datetime import datetime, timezone, timedelta
-from unittest.mock import patch, AsyncMock, MagicMock
 from fastapi.testclient import TestClient
 
 

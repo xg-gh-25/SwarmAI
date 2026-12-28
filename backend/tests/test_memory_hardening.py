@@ -7,44 +7,6 @@ Tests two improvements inspired by Anton competitive analysis:
 Methodology: TDD RED phase — all tests written before implementation.
 """
 
-import pytest
-
-# ---------------------------------------------------------------------------
-# Fixture: minimal MEMORY.md content for budget tests
-# ---------------------------------------------------------------------------
-
-SAMPLE_MEMORY = """\
-<!-- MEMORY_INDEX_START -->
-## Memory Index
-3 recent context | 2 key decisions | 1 lessons learned
-
-### Permanent (COEs + Architectural Decisions — never age out)
-- [KD01] 2026-03-27 Single-process architecture | auto-restart, sigterm
-- [KD02] 2026-03-25 Four mechanical decisions | decisions, mechanical
-
-### Active (Recent Context + Lessons)
-- [RC01] 2026-03-31 Progressive Memory Disclosure | 3-layer, memory_index
-- [RC02] 2026-03-30 GCR AI Task Force | bi-weekly, dataretriever
-- [RC03] 2026-03-29 AIDLC Expert | three-phase, evaluate
-- [LL01] 2026-03-31 Pipeline confidence != integration confidence | e2e, pipeline
-<!-- MEMORY_INDEX_END -->
-
-## Open Threads
-### P2 — Nice to have
-- 🔵 **Signal fetcher service** — not yet created.
-
-## Recent Context
-- 2026-03-31: **Progressive Memory Disclosure shipped** — 3-layer recall system.
-- 2026-03-30: **GCR AI Task Force** — Led by Ellen Sun.
-- 2026-03-29: **AIDLC Expert** — marathon session.
-
-## Key Decisions
-- 2026-03-27: **Single-process architecture** — keep auto-restart.
-- 2026-03-25: **Four mechanical decisions** — all approved.
-
-## Lessons Learned
-- 2026-03-31: **Pipeline confidence != integration confidence** — e2e review catches wiring bugs.
-"""
 
 
 # ===========================================================================

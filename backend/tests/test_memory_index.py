@@ -20,50 +20,7 @@ are no longer scanned — see ddd_entry_lifecycle.MEMORY_PERMANENT_SECTIONS /
 MEMORY_ACTIVE_SECTIONS.
 """
 
-import textwrap
 
-
-
-# ── Sample MEMORY.md for testing ──────────────────────────────────────
-
-SAMPLE_MEMORY = textwrap.dedent("""\
-    # Memory — What I Remember
-
-    _Curated long-term memory. Distilled from DailyActivity, not raw logs._
-
-    ## Principles
-
-    - 2026-03-19: **Prevent, don't handle** — Prevention > detection > recovery.
-    - 2026-03-24: **Self-evolution focus** — Self-evolution and autonomous operation.
-
-    ## Decisions
-
-    - 2026-03-30: **Slack bot users:read scope — BLOCKED.** AWS internal Slack doesn't allow adding custom scopes.
-    - 2026-03-27: **Single-process architecture confirmed** — Slack adapter runs in backend process.
-
-    ## Guidelines
-
-    - 2026-03-23: **Two credential chains coexist on this machine** — Claude CLI uses AWS SSO IdC tokens. boto3 uses credential_process. HTTP_PROXY issues. Isengard access blocked.
-    - 2026-03-22: **Don't parse OS internals when a library exists** — psutil over vm_stat.
-
-    ## COE Registry
-
-    - 2026-03-20: **Sev-2: Big-bang refactor migration misses** — v7 re-architecture deleted agent_manager.py before verifying migration.
-    - 2026-03-19: **Sev-2: Memory pipeline temporal lag gap** — DailyActivity captured mid-session, missing commits.
-    - 2026-03-17: **Sev-1: exit code -9 cascading SIGKILL failure** — CLI+5 MCPs ~500MB spike, jetsam kills.
-
-    ## Open Threads
-
-    ### P0 — Blocking
-    _(None — all clear)_
-
-    ### P1 — Important
-    _(None — all clear)_
-
-    ### P2 — Nice to have
-    - 🔵 **Signal fetcher service** — Services/signals/ directory not yet created.
-    - 🔵 **MCP Gateway (shared MCPs)** — 4 sessions × 5 MCPs = 20 instances.
-""")
 
 
 # ── L0: Index Generation ─────────────────────────────────────────────

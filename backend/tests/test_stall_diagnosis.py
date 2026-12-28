@@ -12,7 +12,6 @@ What is tested:
 from __future__ import annotations
 
 import json
-import sys
 import threading
 import types
 

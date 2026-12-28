@@ -4,16 +4,6 @@ Verifies that the core modules (temporal validity,
 multi-store RecallEngine) are actually wired into production hooks.
 """
 import sqlite3
-from unittest.mock import patch
-
-
-
-# ── Helpers ──────────────────────────────────────────────────────────
-
-
-def _make_conn():
-    """In-memory SQLite connection."""
-    return sqlite3.connect(":memory:")
 
 
 # ── W1: transcript indexing is gone (schema v13) ─────────────────────

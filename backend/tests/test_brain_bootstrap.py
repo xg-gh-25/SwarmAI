@@ -15,8 +15,6 @@ from pathlib import Path
 import pytest
 
 from core.brain_bootstrap import commands, docs, packages, repo_read, survey
-from core.code_intel import CodeIntelDb as _CIDb
-_REF = _CIDb(db_path=Path("code_intel.db"))  # a project db ref for loader mocks
 
 
 def _git(root: Path, *args: str) -> None:

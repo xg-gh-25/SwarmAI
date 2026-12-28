@@ -116,7 +116,6 @@ def test_review_session_two_turns(cdf_env, tmp_path, monkeypatch, model) -> None
     assert out["status"] == "reviewed" and out["units"] == 1 and out["invalid"] == 1
     first, second = run.calls
     assert (first["resume"], first["model"]) == (None, "session-model[1m]")
-    from core.ingestion.sources import extract_llm
     assert first["schema"] == s7_review.review_schema()
     assert "event_units" in first["schema"]["properties"]
     prompt = first["prompt"]

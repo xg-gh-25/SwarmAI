@@ -887,7 +887,7 @@ class TestGateFlagParsingGate2:
         return d, e
 
     def _mk_marker(self, tmp_path, sid, reviewed):
-        import json, os
+        import json
         audit = tmp_path / "audit"
         audit.mkdir(exist_ok=True)
         (audit / f"session_{sid}_adv_1.marker").write_text(json.dumps(

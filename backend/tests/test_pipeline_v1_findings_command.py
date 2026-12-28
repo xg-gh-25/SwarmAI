@@ -17,7 +17,6 @@ from __future__ import annotations
 import pytest
 
 from core.run_protocol import findings as fd
-from core.run_protocol import reflect
 from tests.pipeline_v1_rig import Rig
 from tests.test_pipeline_v1_review_address_atomic import _at_review
 

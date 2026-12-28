@@ -5,7 +5,6 @@ extractor answers in requires both, so an entry without them is never produced. 
 session review also sees the exchange just before its window, as context it may not cite."""
 from __future__ import annotations
 
-import asyncio
 import json
 
 import pytest

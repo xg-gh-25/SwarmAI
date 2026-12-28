@@ -161,10 +161,6 @@ def test_the_weakest_real_match_is_not_dropped():
 
 # ── every read path ──────────────────────────────────────────────────────────
 
-def _da_block(i: int, body: str) -> str:
-    return (f"<!-- da:summary:s{i} -->\n## 1{i}:00 | s{i} | task {i}\n\n**Delivered:**\n"
-            f"- {body}\n<!-- /da -->")
-
 
 def test_repo_guidance_file_shows_whole_sections_and_names_the_rest():
     from core import repo_guidance as rg

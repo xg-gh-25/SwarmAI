@@ -19,7 +19,6 @@ import os
 import re
 import sqlite3
 import uuid
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 

@@ -3,7 +3,6 @@
 Tests the provisioner logic with mocked boto3 calls. Each test verifies
 one acceptance criterion from the pipeline evaluation.
 """
-import asyncio
 import json
 import re
 from pathlib import Path
@@ -1383,7 +1382,6 @@ class TestG6AtomicUpdateLock:
     @pytest.mark.asyncio
     async def test_update_sets_updating_status(self):
         """update() must atomically set status to 'updating' first."""
-        import inspect
         from hive.provisioner import HiveProvisioner
 
         import aiosqlite

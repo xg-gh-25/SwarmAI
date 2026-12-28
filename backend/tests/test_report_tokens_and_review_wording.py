@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from tests.pipeline_v1_rig import BASE_FILES, Rig, _git
+from tests.pipeline_v1_rig import BASE_FILES, Rig
 
 pytestmark = pytest.mark.timeout(300)
 

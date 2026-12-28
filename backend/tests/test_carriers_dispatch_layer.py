@@ -119,10 +119,6 @@ def _dispatch(ws, hive_ref=None):
                                         returns="commits", seen_revision=rev, dispatched_by="person"))
 
 
-def _log(tmp):
-    return [json.loads(x) for x in (so._state_dir() / "dispatches.jsonl").read_text().splitlines()]
-
-
 # ── (1) placed, opened, its round kept ──
 
 def test_a_dispatch_writes_its_round_and_placement_without_credentials(world, brain_ok, ws):

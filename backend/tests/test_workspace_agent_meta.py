@@ -5,7 +5,6 @@ unsupported-file card (Open in Default App / Reveal in Finder / Copy Path). Unli
 the global /workspace/file/meta, this one honors the "work in a folder" base_path,
 so the absolute path is resolved against the RIGHT root. Content is never read.
 """
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient

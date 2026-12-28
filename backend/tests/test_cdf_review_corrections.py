@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest

@@ -22,7 +22,6 @@ signal ended it, 124 at the cap.
 """
 from __future__ import annotations
 
-import os
 import signal
 import subprocess
 import sys

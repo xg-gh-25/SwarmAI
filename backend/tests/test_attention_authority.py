@@ -203,7 +203,6 @@ def test_failure_streak_threshold_is_three():
 def _patch_collect(monkeypatch, result):
     """Patch attention_authority.collect (which format_attention_for_agent calls)."""
     import core.ui_actions as ui
-    from core.attention_authority import AttentionResult
     monkeypatch.setattr(
         "core.attention_authority.collect",
         lambda ws, brain=None: result,

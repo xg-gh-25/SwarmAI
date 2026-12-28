@@ -9,11 +9,8 @@ Verifies the single writer's identity rule (upsert_session_block):
 - writers serialize on the shared lock, so concurrent writes all land
 """
 import asyncio
-import json
 import threading
-from pathlib import Path
 
-import pytest
 
 from core.daily_activity_writer import (
     append_daily_text,

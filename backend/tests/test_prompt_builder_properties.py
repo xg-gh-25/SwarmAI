@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import threading
 
-import pytest
 from unittest.mock import MagicMock
 
 from hypothesis import given, strategies as st
@@ -301,7 +300,6 @@ class TestEvolutionUnconditionalLoad:
         briefing — code context is now PULL-only via recall's codeintel leg, never
         injected at session start."""
         import asyncio
-        import unittest.mock as mock
 
         builder = _make_builder()
         agent_config: dict = {}
@@ -397,7 +395,6 @@ class TestEphemeralBudgetCeiling:
 
     def _run_build(self, workspace) -> dict:
         import asyncio
-        import unittest.mock as mock
 
         builder = _make_builder()
         agent_config: dict = {}
@@ -471,7 +468,6 @@ class TestSystemPromptFaultIsolation:
 
     def _run_build(self, workspace, **kwargs):
         import asyncio
-        import unittest.mock as mock
         builder = _make_builder()
         agent_config: dict = {}
         asyncio.run(builder.build_system_prompt(
@@ -675,7 +671,6 @@ class TestSystemPromptFaultIsolation:
         _context_degraded that makes a successful call #2 report a healthy prompt as
         degraded. The flag must be a fresh per-build computation."""
         import asyncio
-        import unittest.mock as mock
         builder = _make_builder()
         agent_config: dict = {"_context_degraded": "core_context_failed: stale from prior build"}
         asyncio.run(builder.build_system_prompt(
@@ -730,7 +725,6 @@ class TestTerminalDataBoundary:
 
     def _run_build(self, workspace, **kwargs):
         import asyncio
-        import unittest.mock as mock
         builder = _make_builder()
         agent_config: dict = {}
         asyncio.run(builder.build_system_prompt(
@@ -929,7 +923,6 @@ class TestDefaultBuilderSplit:
 
     def _run_default(self, workspace, *, editor_context=None) -> str:
         import asyncio
-        import unittest.mock as mock
 
         builder = _make_builder()
         agent_config: dict = {}

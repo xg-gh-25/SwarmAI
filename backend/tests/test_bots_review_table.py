@@ -14,7 +14,7 @@ import pytest
 
 from core.bots import executor, inputs, ledger, review, review_live, review_table
 from core.bots.inputs import BotThread
-from tests.caller_helpers import AGENT, NOT_PERSON, with_caller
+from tests.caller_helpers import NOT_PERSON, with_caller
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
     BOT, FakeReview, _clean, block, change, finding, install, make_workspace,
     ready, recall, reviews, session, wake,
@@ -795,7 +795,6 @@ def test_the_measures_read_fixed_from_comment_details(client, monkeypatch):
 
 def test_a_finding_kept_for_the_person_carries_its_confidence():
     """The Work page says why a finding was not written on the change: its confidence."""
-    from core.bots import review_table
     kept = {"severity": "non-blocking", "confidence": 6, "title": "t", "file": "P:a.py", "line": 1,
             "end_line": 2, "body": "b"}
     record = {"kind": "review", "stage": "done", "outcome": "done", "key": "crux:CR-1", "change": "CR-1",

@@ -80,7 +80,6 @@ def test_verify_job_sparse_checkout_lists_only_the_script():
 
 # ── C6 / C7 run the way the app runs the backend on macOS (design 2026-11-30-macos-backend-identity) ──
 
-import os
 import subprocess
 import sys
 

@@ -48,21 +48,6 @@ def repo(tmp_path, monkeypatch):
     return Path(real)
 
 
-async def _turn(roots, writes: dict, at: str):
-    """One turn: snapshot, write {path: text|None}, note, finish → (at, [block])."""
-    t = TurnChanges.start(roots)
-    await t.ready()
-    for p, text in writes.items():
-        if text is None:
-            p.unlink()
-        else:
-            p.write_text(text)
-        t.note({"type": "file_changed", "absolutePath": str(p), "path": p.name,
-                "operation": "deleted" if text is None else "written"})
-    block = await t.finish()
-    return (at, [block] if block else [])
-
-
 @pytest.mark.asyncio
 async def test_a_non_run_worktree_is_not_a_code_root(repo, tmp_path, monkeypatch):
     """Only bound checkouts and run worktrees are code trees: an ad-hoc

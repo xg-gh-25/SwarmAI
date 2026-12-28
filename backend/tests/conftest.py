@@ -1339,51 +1339,8 @@ def _isolate_permission_queues(tmp_path_factory):
 
 
 @pytest.fixture
-def sample_skill_data():
-    return {
-        "name": "TestSkill",
-        "description": "A test skill for unit tests",
-        "version": "1.0.0",
-        "is_system": False,
-    }
-
-
-@pytest.fixture
-def sample_mcp_data():
-    return {
-        "name": "Test MCP Server",
-        "description": "A test MCP server",
-        "connection_type": "stdio",
-        "config": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-test"]},
-        "allowed_tools": [],
-        "rejected_tools": [],
-    }
-
-
-@pytest.fixture
-def sample_chat_request():
-    return {
-        "agent_id": "default",
-        "message": "Hello, this is a test message.",
-        "session_id": None,
-        "enable_skills": False,
-        "enable_mcp": False,
-    }
-
-
-@pytest.fixture
 def invalid_agent_id():
     return "nonexistent-agent-id-12345"
-
-
-@pytest.fixture
-def invalid_skill_id():
-    return "nonexistent-skill-id-12345"
-
-
-@pytest.fixture
-def invalid_mcp_id():
-    return "nonexistent-mcp-id-12345"
 
 
 @pytest.fixture

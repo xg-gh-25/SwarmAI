@@ -482,27 +482,8 @@ class TestPoisonGuardClassifiedZombie:
         )
 
 
-# ═══════════════════════════════════════════════════════════════════
-# Test scaffolding
-# ═══════════════════════════════════════════════════════════════════
-
-
 class _StopAfterDecisionError(Exception):
     pass
-
-
-class _StopAfterDecision:
-    """An async-iterator-returning callable that raises after the reuse decision,
-    so the test observes ONLY the recycle decision, not the full stream."""
-
-    def __call__(self, *args, **kwargs):
-        raise _StopAfterDecisionError("stop after reuse decision")
-
-
-async def _empty_async_iter(*args, **kwargs):
-    """A _read_formatted_response stand-in that yields nothing."""
-    if False:
-        yield {}
 
 
 # ═══════════════════════════════════════════════════════════════════

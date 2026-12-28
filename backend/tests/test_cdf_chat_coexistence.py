@@ -14,7 +14,6 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-import pytest
 
 from core.ingestion import units as U
 
@@ -102,7 +101,6 @@ def test_the_review_waits_for_the_spawn_budget(monkeypatch, tmp_path):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
     from core.ingestion import s2_jobs, worker
     from core.ingestion.store import connect_rw
-    from core.ingestion.sources import s2_session
     from core.resource_monitor import resource_monitor
     budget = type("Budget", (), {"can_spawn": False, "reason": "memory 91%"})()
     monkeypatch.setattr(resource_monitor, "spawn_budget", lambda alive_count=0: budget)

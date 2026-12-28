@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 
 import pytest
 
-from core.run_protocol import events as ev, git_tree, landing, lifecycle
+from core.run_protocol import events as ev, landing, lifecycle
 from core.run_protocol.engine import EngineError, IntegrationRequired, RunEngine
 from tests.review_bridge_helper import ReviewHookBridge
 from core.run_protocol.review import ReviewOrchestrator

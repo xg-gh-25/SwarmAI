@@ -32,7 +32,6 @@ watchfiles batch. surface_injection logic + needs_human_review verdict run for
 real (needs_human_review is itself fail-safe).
 """
 
-import asyncio
 from types import SimpleNamespace
 
 import pytest

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from core.mcp_stdio_client import MCP_HANG_S, McpTimeout, McpToolError
 
@@ -257,6 +257,3 @@ def rfc822(*, message_id: str, from_: str, to: str, subject: str = "Hi", body: s
     else:
         lines += ["Content-Type: text/plain; charset=utf-8", "", body, ""]
     return "\r\n".join(lines).encode()
-
-
-Handler = Callable[[dict], Any]

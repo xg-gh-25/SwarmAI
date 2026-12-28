@@ -10,7 +10,6 @@ What is tested:
 (REFLECT's knowledge candidates and their annotation of DDD entries were removed by
 CDF stage B: REFLECT now only enqueues its lessons, tested in test_cdf_v2_e2e.)
 """
-import pytest
 
 from core.run_protocol import audit, run_knowledge as rk
 

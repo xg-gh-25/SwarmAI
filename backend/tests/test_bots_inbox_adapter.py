@@ -196,7 +196,7 @@ async def test_outside_authors_are_external(monkeypatch):
     """Review: a Slack Connect author, a shared channel, and mail with nothing to compare
     with are outside the organisation."""
     from core.inbox import store
-    from core.inbox.models import Identity, Lane
+    from core.inbox.models import Lane
     from core.inbox.sources.base import SourceConfig
     from core.inbox.sources.slack import SlackMcpSource
     from database import db

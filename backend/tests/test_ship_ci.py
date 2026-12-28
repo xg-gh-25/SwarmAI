@@ -48,7 +48,7 @@ A = "session-alpha-0001"          # owns landings
 B = "session-bravo-0002"          # owns an older landing
 C = "session-charl-0003"          # a later owner
 STRANGER = "session-other-0009"   # owns nothing
-KA, KB, KC = (asi.session_key(s) for s in (A, B, C))
+KA = asi.session_key(A)
 URL = "https://github.com/acme/widget/actions/runs/{}"
 #: the gh seam and the session table read themselves, before a World stubs them
 REAL_GH_RERUN = ship_ci._gh_rerun

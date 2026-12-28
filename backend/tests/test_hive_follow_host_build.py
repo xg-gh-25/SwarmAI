@@ -38,7 +38,6 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import tarfile
 import types
 from pathlib import Path
 
@@ -166,19 +165,6 @@ def _syncs(bucket: _Bucket, strict: bool, times: int = 2, session=None) -> list:
             await ha.settle()
         return out
     return asyncio.run(go())
-
-
-def _package_tar(extra: dict | None = None) -> bytes:
-    """A Hive package (tar.gz under its top directory) holding *extra* {relative path: text}."""
-    buf = io.BytesIO()
-    top = f"swarmai-hive-v{VERSION}-linux-arm64"
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for rel, text in {"VERSION": VERSION + "\n", **(extra or {})}.items():
-            data = text.encode()
-            info = tarfile.TarInfo(f"{top}/{rel}")
-            info.size, info.mode = len(data), 0o755
-            tar.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
 
 
 def _fake_checkout(tmp_path: Path, monkeypatch, at: dict = HOST, fail: bool = False) -> tuple[Path, Path]:

@@ -31,7 +31,6 @@ RESOURCES_DAEMON_DIR = BACKEND_DIR.parent / "desktop" / "resources" / "daemon"
 PLIST_TEMPLATE = RESOURCES_DAEMON_DIR / "com.swarmai.backend.plist.template"
 WRAPPER_SCRIPT = RESOURCES_DAEMON_DIR / "swarmai_backend.sh"
 
-DAEMON_PORT = 18321
 DAEMON_LABEL = "com.swarmai.backend"
 
 

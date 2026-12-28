@@ -23,7 +23,7 @@ import time
 
 import pytest
 
-from core import dispatch_plan, swarm_out_plans as sp
+from core import swarm_out_plans as sp
 from tests.test_runs_grouped_by_plan import SID, _item, _many, daemon  # noqa: F401 — the fixture
 
 

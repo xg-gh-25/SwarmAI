@@ -10,7 +10,6 @@ validation cases. Key invariants:
 """
 from __future__ import annotations
 
-import itertools
 
 import pytest
 from pydantic import ValidationError

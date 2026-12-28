@@ -16,7 +16,6 @@ import sys
 from io import BytesIO
 from pathlib import Path
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_work_common import FONT, FONT_CSS_URL, env, need_browser, work_render  # noqa: E402

@@ -10,7 +10,6 @@ code before K3 (F14 was closed by K1; its test pins that). Covered:
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -209,37 +208,6 @@ def test_f11_an_unwritable_audit_area_is_named_and_nothing_else_is_caught(rig, m
         engine.store.put_blob(b"x")
     assert infra.find(caught.value).component == "audit_store"
     assert infra.find(ValueError("a plain refusal")) is None
-
-
-# ── F15 ──────────────────────────────────────────────────────────────────────
-
-# ── F19 ──────────────────────────────────────────────────────────────────────
-
-def _ddd(tmp_path):
-    from core.ddd_paths import ddd_path
-    project = tmp_path / "Projects" / "P"
-    project.mkdir(parents=True)
-    doc = ddd_path(project, "TECH.md")
-    doc.parent.mkdir(parents=True, exist_ok=True)
-    doc.write_text("# TECH\n\n## Conventions\n\n- Use the shared lock helper for every doc write.\n"
-                   "- Another entry.\n")
-    return doc
-
-
-def _lesson(kind: str) -> dict:
-    return {"id": "L1", "type": "guideline", "scope": "project",
-            "statement": "Every DDD doc write goes through md_lock, never a raw open.",
-            "tell": "a writer opened the doc without the lock", "evidence": ["e" * 64],
-            "relation": {"kind": kind,
-                         "entry": "TECH.md#Conventions: Use the shared lock helper"}}
-
-
-
-
-
-
-
-
 
 
 # ── review round 1 ───────────────────────────────────────────────────────────

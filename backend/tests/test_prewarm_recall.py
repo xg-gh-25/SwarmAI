@@ -17,7 +17,6 @@ These tests pin the two behaviors the body MUST have: it warms exactly the two
 cold legs (session + library, NOT ddd/context_files/codeintel), and it can
 NEVER raise (a startup warmup failure must be non-fatal — mirrors _prewarm_boto3).
 """
-import sys
 from unittest.mock import patch
 
 import pytest

@@ -20,9 +20,7 @@ from unittest.mock import patch
 import pytest
 
 from core.code_intel.graph_store import GraphStore
-from core.code_intel import CodeIntelDb as _CIDb
 from core.code_intel.tests.conftest import nodes_by_file
-_REF = _CIDb(db_path=Path("code_intel.db"))  # a project db ref for loader mocks
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────

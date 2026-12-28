@@ -378,7 +378,6 @@ def storyboard_report(proj):
     return json.load(open(proj / "review" / "check-storyboard.json", encoding="utf-8"))
 
 
-LATE = "今天我们先看一下整体的情况和细节，然后再看每个团队的进展，最后才说达标率"
 LATE_CUE = [{"id": "rate", "at": "达标率", "show": KEY}]
 
 

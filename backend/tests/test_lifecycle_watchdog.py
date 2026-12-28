@@ -797,7 +797,6 @@ class TestResumeEarlyWedgedGuard:
         """A non-resume dumb spawn (sdk_session_id=None) is NOT governed by the
         resume early-wedged path — it keeps the flat DUMB_SPAWN 120s behavior
         and does NOT accumulate resume strikes."""
-        from core.session_unit import DUMB_SPAWN_TIMEOUT_SECONDS
         # stall between 240 (would-be resume threshold) and never relevant here;
         # non-resume uses flat 120s so stall=300 > 120 → unstuck immediately,
         # with NO strike bookkeeping.

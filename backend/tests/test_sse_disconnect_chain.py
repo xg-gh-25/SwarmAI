@@ -61,22 +61,6 @@ class TestAutoRecoverStallGuard:
         unit._wrapper.__aexit__ = AsyncMock(return_value=False)
         return unit
 
-    @pytest.fixture
-    def stuck_unit(self):
-        """Create a SessionUnit stuck in STREAMING with NO recent activity."""
-        from core.session_unit import AUTO_RECOVER_STALL_THRESHOLD
-        unit = SessionUnit(session_id="test-stuck", agent_id="default")
-        unit._transition(SessionState.IDLE)
-        unit._transition(SessionState.STREAMING)
-        # Set last event time well beyond threshold — genuinely stuck
-        unit._last_event_time = time.time() - (AUTO_RECOVER_STALL_THRESHOLD + 30)
-        unit._streaming_start_time = time.time() - (AUTO_RECOVER_STALL_THRESHOLD + 60)
-        unit._client = MagicMock()
-        unit._client.interrupt = AsyncMock()
-        unit._wrapper = MagicMock()
-        unit._wrapper.__aexit__ = AsyncMock(return_value=False)
-        return unit
-
     @pytest.mark.asyncio
     async def test_active_session_not_killed(self, streaming_unit):
         """AC1: send() on actively-streaming (stall=1s) raises SessionBusyError."""
@@ -159,11 +143,6 @@ class TestSessionBusyErrorEvent:
         # Create a unit and mock send() to raise SessionBusyError
         unit = router.get_or_create_unit("test-busy-sess", "default")
         unit._transition(SessionState.IDLE)
-
-        async def mock_send(**kwargs):
-            raise SessionBusyError(detail="Session actively streaming")
-            # Make it an async generator
-            yield  # pragma: no cover
 
         # NOTE: mark_pending_by_id MUST be patched here. The SESSION_BUSY handler
         # in run_conversation converts the persisted row to a pending message via

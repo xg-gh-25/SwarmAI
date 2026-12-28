@@ -16,7 +16,6 @@ a hand-built session_context dict (the system boundary is the SDK hook input, a
 plain dict — nothing external to mock).
 """
 
-import re
 from pathlib import Path
 from unittest.mock import MagicMock
 

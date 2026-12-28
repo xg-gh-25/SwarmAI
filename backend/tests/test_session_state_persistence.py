@@ -26,17 +26,6 @@ def state_file(tmp_path):
     return tmp_path / "session_state.json"
 
 
-@pytest.fixture
-def mock_router(state_file):
-    """Minimal mock router with session state persistence."""
-    from core.session_router import SessionRouter
-
-    router = MagicMock(spec=SessionRouter)
-    router._units = {}
-    router.SESSION_STATE_FILE = state_file
-    return router
-
-
 class TestStatePersistence:
     """AC1, AC2, AC7: Persist live sessions, including ones cut off mid-turn."""
 

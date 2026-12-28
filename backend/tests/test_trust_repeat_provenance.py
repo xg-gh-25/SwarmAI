@@ -8,7 +8,6 @@ edit introduced it; unknown origin is recorded as ``unknown`` and raises nothing
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 

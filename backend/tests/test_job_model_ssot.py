@@ -21,7 +21,6 @@ hardcoded literal before the fix, and the model-source test is mutation-proven
 from __future__ import annotations
 
 import ast
-import inspect
 from pathlib import Path
 
 _JOBS_DIR = Path(__file__).resolve().parents[1] / "jobs"

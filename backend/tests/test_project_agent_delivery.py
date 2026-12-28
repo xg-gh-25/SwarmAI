@@ -24,7 +24,6 @@ Methodology: temp workspaces; the real renderer, router leg, post-compact hook, 
 spec, pin, CDF routing; a pipeline run through the real CLI rig.
 """
 import asyncio
-import json
 from pathlib import Path
 from types import SimpleNamespace
 

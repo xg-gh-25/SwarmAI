@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import subprocess
 import time
 from contextlib import nullcontext
@@ -76,10 +75,6 @@ def _keep(ws: Path, sha: str, data: bytes) -> str:
     inbox = hi.Inbox(ws, sha)
     inbox.write(data)
     return inbox.commit()
-
-
-def _sh(ws: Path, cmd: str) -> bool:
-    return subprocess.run(cmd, shell=True, cwd=str(ws), capture_output=True).returncode == 0
 
 
 def _prepare(w, sha: str, n: int = 1) -> Path:

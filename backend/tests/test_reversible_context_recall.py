@@ -12,24 +12,12 @@ is the write-side management line's job.)
 """
 from __future__ import annotations
 
-import re
 
 from core.context_directory_loader import ContextDirectoryLoader
 from core import memory_index
 
 
 # ── Fixtures ───────────────────────────────────────────────────────────────
-
-def _small_memory() -> str:
-    """A MEMORY.md well under FULL_INJECTION_THRESHOLD → full injection, no manifest."""
-    return (
-        "## Memory Index\n"
-        "<!-- MEMORY_INDEX_START -->\n"
-        "- [GUI01] tiny note | 2026-01-01, alpha\n"
-        "<!-- MEMORY_INDEX_END -->\n\n"
-        "## Guidelines\n- [guideline] one small thing (2026-01-01)\n\n"
-        "## Open Threads\n- nothing open\n"
-    )
 
 
 def _large_memory() -> str:

@@ -137,9 +137,8 @@ def test_never_raises():
 
 async def _stream(msgs) -> list[dict]:
     """The real orchestrator loop over scripted SDK messages (test_subagent_stream style)."""
-    import asyncio
     import time
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     from core import permission_manager as _pm
     from core.session_unit import SessionState, SessionUnit

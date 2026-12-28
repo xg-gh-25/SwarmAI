@@ -174,7 +174,6 @@ class TestContinuationClientIdStash:
         and !=` guard means even a would-be write is a no-op for the same value.
         Simulate: unit already holds cid1 (T1's turn, question pending). A busy
         send with cid2 must leave the stash at cid1."""
-        from core.session_unit import SessionUnit
         from core.exceptions import SessionBusyError
 
         unit = MagicMock()

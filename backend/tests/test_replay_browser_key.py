@@ -28,8 +28,6 @@ import pytest
 from core.feature_map.sandbox import CALLER_KEY_HEADER, Sandbox, curl_key_refusal
 from tests.feature_map_fixtures import app_data, pinned_runtime, runtime_env  # noqa: F401
 
-KEY = "sandbox-key-for-the-proxy-test-0123456789"
-
 
 class _Recorder(http.server.BaseHTTPRequestHandler):
     """Records ``(port, method, path, caller key or None)``; ``/redirect?to=<port>``

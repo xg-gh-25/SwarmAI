@@ -92,7 +92,6 @@ class TestStructuralNoise:
         # Gate-2: the bold-title allowlist requires a BALANCED **…** span, not a stray '**'
         # substring. A single dangling '**' does NOT count as a title (so it can't be the
         # thing that rescues an entry from the noise floor).
-        from core.extraction_patterns import _EMOJI_PREFIX
         import re
         # a real balanced span → recognized as a title
         assert bool(re.search(r"\*\*[^*]+\*\*", "**Real Title** — desc")) is True

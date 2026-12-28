@@ -267,32 +267,6 @@ def test_typical_backend_change_is_a_small_subset():
     assert len(got) <= len(rows) // 3, (len(got), len(rows))
 
 
-# ── compact listing + full rows on demand (run_a8fe815b) ──────────────────────
-# REVIEW read every applying row in full (35-70K chars) while recording 3-14
-# verdicts. --patterns-for now lists the same rows as one compact line each; the
-# full row of any row whose trigger is present comes from --patterns-rows.
-_SETS = {  # the three change sets measured at EVALUATE
-    "cli": ["backend/scripts/artifact_cli.py", "backend/scripts/pipeline_validator.py",
-            "backend/skills/s_autonomous-pipeline/stages/plan.md",
-            "backend/tests/test_stage_complete_reentry.py"],
-    "daemon": ["backend/core/surface_marker.py", "backend/core/ui_actions.py",
-               "backend/core/streaming_orchestrator.py", "backend/scripts/pipeline_run_profile.py"],
-    "frontend": ["desktop/src/pages/chat/components/WorkGroup.tsx", "desktop/src/pages/chat/turnView.ts"],
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # v13 §C3: the REVIEW card names checks and commands only; the RP rows reach the
 # reviewer through the correctness handout (test_correctness_handout_* below).
 

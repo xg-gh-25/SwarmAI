@@ -6,7 +6,6 @@ for git repos and in-memory SQLite for DB round-trips.
 """
 import asyncio
 import gzip
-import os
 import subprocess
 from unittest.mock import AsyncMock, MagicMock, patch
 

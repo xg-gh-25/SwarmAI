@@ -100,8 +100,6 @@ def test_p3_three_per_package_and_the_plans_total_in_flight_included(flights):
 
 # ── P5: what the plan looks like is computed ────────────────────────────────
 
-T0 = "2026-11-30T08:00:00Z"
-
 
 def _at(minutes: int) -> str:
     from datetime import datetime, timedelta, timezone

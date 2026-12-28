@@ -28,9 +28,7 @@ semantic and relative properties only.
 
 import json
 import sqlite3
-from pathlib import Path
 
-import pytest
 
 # The CJK sample is deliberately mixed-script: a 4-char CJK run, an ASCII word
 # glued to a CJK char (the token shape that broke a naive expansion), an

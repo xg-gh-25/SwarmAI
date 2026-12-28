@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.pipeline_v1_rig import Rig, documents
+from tests.pipeline_v1_rig import Rig
 from tests.pipeline_v1_e2e_common import (  # noqa: F401  (rig is a fixture)
     CODE_PROFILES, _decision, _landed_clean, _main, _not_landed_tests_red, _prepare,
     _reason, _request, rig)

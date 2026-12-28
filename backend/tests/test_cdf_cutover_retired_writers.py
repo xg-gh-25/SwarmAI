@@ -27,12 +27,6 @@ def test_retired_hook_modules_are_gone_and_unregistered():
     assert "EvolutionMaintenanceHook" not in hooks
 
 
-def _day(daily: Path, stem: str, sessions: int, delivered: list[str]) -> None:
-    body = "\n".join(f"- {d}" for d in delivered)
-    (daily / f"{stem}.md").write_text(
-        f"---\nsessions_count: {sessions}\n---\n\n**Delivered:**\n{body}\n", encoding="utf-8")
-
-
 def test_write_governance_keeps_orphan_alarm_without_caps(tmp_path: Path):
     from hooks.context_health_hook import ContextHealthHook
 

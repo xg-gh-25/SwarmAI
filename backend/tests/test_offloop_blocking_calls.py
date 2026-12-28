@@ -10,8 +10,6 @@ Method: the blocking callee is replaced with a spy that records
 running the event loop. Everything else the entry point needs is stubbed.
 """
 import threading
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 

@@ -26,7 +26,6 @@ migration, drafter and CDF unit pipeline (the user check's model call is stubbed
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import importlib
 import importlib.util

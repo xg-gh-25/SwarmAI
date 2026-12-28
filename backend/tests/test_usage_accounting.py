@@ -131,7 +131,7 @@ async def test_the_accounting_call_writes_the_ledger_once_per_result():
     counted again. (That the real result paths reach it:
     test_context_warning_bridge.TestUsageLedgerOnResultPaths.)"""
     import asyncio
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
     from core.streaming_orchestrator import StreamingOrchestrator
     parent = SimpleNamespace(session_id="sess-o", pid=4242, is_channel_session=True, _model_name="opus")
     orch = StreamingOrchestrator(parent)

@@ -376,7 +376,6 @@ def test_reinforcement_and_echo_are_real_worker_outcomes(cdf_env) -> None:
 def test_adversarial_external_roots_never_reach_per_turn_files(cdf_env, root_kind) -> None:
     """Bound files, copied web text, tool echoes, and peer messages remain external."""
     from core.ingestion import api_v2
-    from core.ingestion.sources import s4_code
 
     locator = {
         "file_revision": "repo:bound@abc",
@@ -588,7 +587,7 @@ async def test_the_users_words_once_and_the_same_external_root_across_s7_s4(cdf_
     import sqlite3
     from core import session_inputs
     from core.ingestion import api_v2
-    from core.ingestion.sources import s4_code, s7_review
+    from core.ingestion.sources import s7_review
 
     user_event = session_inputs.record_user_input_parts(
         SESSION, "ONE COPY CLAIM: use one writer.", None,
@@ -640,7 +639,6 @@ async def test_the_users_words_once_and_the_same_external_root_across_s7_s4(cdf_
 def test_installed_org_package_rule_is_external_and_never_per_turn(cdf_env) -> None:
     """An installed package entry remains external through corpus evidence and a real worker."""
     from core.ingestion import api_v2
-    from core.ingestion.sources import s4_code
     from core.ingestion.writer import ensure_baseline
 
     product = cdf_env["ddd"] / "PRODUCT.md"

@@ -6,7 +6,6 @@ after every case: the run's event log folds (``status`` succeeds).
 """
 from __future__ import annotations
 
-import json
 
 import pytest
 

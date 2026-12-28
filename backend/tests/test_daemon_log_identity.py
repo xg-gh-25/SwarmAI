@@ -17,7 +17,6 @@ import json
 import logging
 import os
 import socket
-from pathlib import Path
 
 
 def test_log_format_has_pid_after_timestamp_and_stays_ts_anchored():

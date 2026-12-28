@@ -19,7 +19,7 @@ from core import swarm_exec, swarm_out_results as results
 from tests.test_north_star import parts  # noqa: F401 — the other parts of the snapshot, stubbed
 
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)     # a Friday
-HOUR, DAY = 60, 24 * 60
+DAY = 24 * 60
 
 
 @pytest.fixture

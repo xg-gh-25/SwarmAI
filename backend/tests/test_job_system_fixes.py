@@ -15,7 +15,6 @@ import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-import pytest
 
 
 
@@ -221,7 +220,7 @@ class TestLastErrorPersistence:
         """A PERMANENT auth failure must not retry invisibly forever: past the threshold it
         surfaces as a BLOCKING item, distinct from a code failure. The person's sign-in works,
         so it is Swarm's to find out what failed, not theirs to sign in for."""
-        from jobs.models import Job, SchedulerState, JobState, JobResult
+        from jobs.models import Job, SchedulerState, JobResult
         from jobs.executor import _update_job_state, _FAILURE_ALERT_THRESHOLD
         from core.attention_authority import _collect_jobs, TIER_BLOCKING
         from jobs import scheduler as sched

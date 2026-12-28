@@ -133,16 +133,6 @@ def test_a_hand_edited_relative_entry_owns_nothing(env):
     assert owned_repo_roots(env["project"]) == []
 
 
-def _client(env, monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    import routers.ddd_brain as mod
-    monkeypatch.setattr(mod, "_resolve_brain_dir", lambda name: env["project"] if name == "Demo" else None)
-    app = FastAPI()
-    app.include_router(mod.router, prefix="/api/ddd")
-    return TestClient(app)
-
-
 def test_bind_local_files_the_entry_under_the_projects_own_name(env, capsys, monkeypatch):
     import scripts.artifact_cli as cli
     from core.code_intel.local_roots import entries

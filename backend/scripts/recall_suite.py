@@ -235,8 +235,6 @@ _CONTEXT_DOCS = ("MEMORY.md",)
 
 def _load_corpora(project: str = "SwarmAI") -> tuple[dict, dict]:
     """Return (ddd_docs, context_docs) as {doc: text}, pinned from live files."""
-    import os
-    from pathlib import Path
     from core.ddd_paths import ddd_path  # 2-understanding/ post-ad7f6623
     from config import get_swarmws
     base = get_swarmws() / "Projects" / project

@@ -39,7 +39,6 @@ from PIL import Image
 from core import artifact_thumbs as thumbs
 from core import media_tools
 from core.feature_map import runtime
-from core.product_registry import ProductRegistry
 
 RED, BLUE, WHITE = (255, 0, 0), (0, 0, 255), (255, 255, 255)
 

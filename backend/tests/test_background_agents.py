@@ -18,10 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
-import pytest
-from claude_agent_sdk import SystemMessage
 from claude_agent_sdk._internal.message_parser import parse_message
 
 from core.background_agents import MAX_AGENTS, BackgroundAgents, normalize_status

@@ -102,10 +102,6 @@ def brain(tmp_path):
     return _brain(tmp_path, _repo(tmp_path))
 
 
-def _ids(facts, **match):
-    return [c["id"] for c in facts["commands"] if all(c.get(k) == v for k, v in match.items())]
-
-
 def test_survey_lists_commands_with_role_and_working_directory(brain):
     f = pad.survey(brain)
     assert [r["name"] for r in f["repos"]] == ["lib"] and f["repos"][0]["checkout"]

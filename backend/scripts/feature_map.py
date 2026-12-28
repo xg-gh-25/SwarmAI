@@ -36,7 +36,6 @@ when they exist, start this CLI detached and read the ledger).
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import signal
 import subprocess

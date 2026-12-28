@@ -13,14 +13,8 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
-
-from core.session_hooks import HookContext
-
-_CTX = HookContext(session_id="s-crossref", agent_id="a", message_count=1,
-                   session_start_time="2026-10-27T00:00:00+00:00", session_title="t")
 
 
 
@@ -57,26 +51,6 @@ def git_repo(tmp_path: Path) -> Path:
         cwd=repo, capture_output=True, check=True,
     )
     return repo
-
-
-@pytest.fixture
-def workspace(tmp_path: Path) -> Path:
-    """Create a minimal SwarmWS-like workspace."""
-    ws = tmp_path / "SwarmWS"
-    ws.mkdir()
-    (ws / "Knowledge" / "DailyActivity").mkdir(parents=True)
-    (ws / ".context").mkdir(parents=True)
-    # Minimal MEMORY.md with required sections
-    (ws / ".context" / "MEMORY.md").write_text(
-        "## Key Decisions\n\n## Lessons Learned\n\n## COE Registry\n\n"
-        "## Open Threads\n\n### P0 — Blocking\n_(None — all clear)_\n\n"
-        "### Resolved (archive)\n- (none)\n"
-    )
-    # Minimal EVOLUTION.md
-    (ws / ".context" / "EVOLUTION.md").write_text(
-        "## Corrections Captured\n\n## Competence Learned\n\n"
-    )
-    return ws
 
 
 # ===========================================================================

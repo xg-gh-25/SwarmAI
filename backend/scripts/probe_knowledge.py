@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-from unittest import mock
 
 from scripts._probe_kit import run, tempdir, verdict
 

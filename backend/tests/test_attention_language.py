@@ -91,10 +91,6 @@ def _ssh(name, title_key, detail):
     return (w(title_key, name=name), z("ssh_summary", name=name), detail)
 
 
-def _bot_words(*kinds):
-    return z("list_sep").join(record_hashes.WORDS_ZH[k] for k in kinds)
-
-
 def _cred(why_key, failed, last):
     return (z("cred_title"), last,
             aa._one_line(z("cred_detail", why=z(why_key), failed=failed, last=last), 400))

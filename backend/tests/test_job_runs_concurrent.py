@@ -39,10 +39,6 @@ def _job(job_id, schedule="*/5 * * * *", **kw):
                category="user", **kw)
 
 
-def _event(event_id, name="git_commit"):
-    return {"event_id": event_id, "event_name": name, "emitted_at": T0.isoformat(), "data": {}}
-
-
 def _until(condition, what):
     end = time.monotonic() + WAIT
     while not condition():

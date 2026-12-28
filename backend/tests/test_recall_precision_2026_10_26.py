@@ -12,7 +12,6 @@ Each test pins one rule and was mutation-checked (reverting the rule turns it re
 - D4 live-MEMORY recall scores only entries outside the prompt, so a relevant
   entry the budget left out surfaces even when in-prompt sections outrank it.
 """
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import core.recall_filter as rf

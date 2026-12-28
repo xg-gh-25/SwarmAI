@@ -18,7 +18,7 @@ import json
 import pytest
 
 from core import project_agent_session as pas, swarm_out, swarm_out_results
-from tests.test_project_agent_session import PIN, _router, _run, _ws
+from tests.test_project_agent_session import PIN, _router, _run
 
 DID = "so_0123456789ab"
 SID = "sess-fi1"

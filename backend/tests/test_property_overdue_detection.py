@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from database import db
 from core.todo_manager import todo_manager
-from schemas.todo import ToDoCreate, ToDoStatus, ToDoSourceType, Priority
+from schemas.todo import ToDoStatus, ToDoSourceType, Priority
 from tests.helpers import ensure_default_workspace
 from tests.helpers import PROPERTY_SETTINGS
 

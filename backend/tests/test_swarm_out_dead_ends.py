@@ -23,7 +23,6 @@ Each test answers one question, and goes red when its fix is reverted:
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import dataclasses
 import time
 from datetime import datetime, timezone

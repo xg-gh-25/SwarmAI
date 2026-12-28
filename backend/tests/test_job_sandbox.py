@@ -13,7 +13,7 @@ import json
 import logging
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from core import protected_paths as pp
 

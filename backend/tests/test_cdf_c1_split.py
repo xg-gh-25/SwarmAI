@@ -53,14 +53,6 @@ def _basis(cand, basis):
         conn.close()
 
 
-def _trust_of(manifest, title):
-    for f in manifest["files"].values():
-        for u in f["units"]:
-            if title in str(u.get("identity")) or title in str(u):
-                return u
-    raise AssertionError(title)
-
-
 def test_f1b_the_baseline_registers_each_entry_with_what_it_rests_on(cdf_env):
     from core.ingestion.store import connect_rw
     from core.ingestion.units import parse_units
