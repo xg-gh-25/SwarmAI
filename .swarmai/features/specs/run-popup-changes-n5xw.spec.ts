@@ -1,8 +1,9 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 
 // One finished Hive run, already merged here, as the Swarm Out routes answer it, stubbed: the
-// sandbox has no Hive. The person opens it from the history, reads its result, looks at what
-// changed without leaving the pop-up, goes back and closes it.
+// sandbox has no Hive. The person opens it from the history: its page takes the list's place. They
+// read its result, look at what changed without leaving the page, open its session beside it,
+// and go back to the list.
 const ID = 'so_00000000d001';
 const TITLE = 'Upgrades no longer interrupt each other';
 const URL = 'https://github.com/acme/widget';
@@ -41,12 +42,16 @@ async function stub(page: Page, posted: string[]) {
   await on(`runs/${ID}/result`, () => ({ dispatch_id: ID, record: { result: r.result, fetch_error: null, checked_at: null, fetched_at: null }, host_answers: [],
     decisions: [{ at: r.sent_at, by: 'agent', decision: 'accept', why: 'Whole diff read; its tests pass here.' }],
     reviews: [{ url: URL, key: 'k', tip: TIP, protected_files: ['src/upgrade.py'], status: 'landed' }] }));
+  await on('remote/hs-1/relay', () => ({ session_id: 'hs-1', state: null, ended: true }));
+  await on('remote/hs-1/chat/sessions/hs-1/messages', () => [
+    { id: 'u1', session_id: 'hs-1', role: 'user', created_at: r.sent_at, content: [{ type: 'text', text: 'Make upgrades wait for each other.' }] },
+    { id: 'a1', session_id: 'hs-1', role: 'assistant', created_at: r.sent_at, content: [{ type: 'text', text: 'One lock per store, taken before the start.' }] }]);
   await on(`runs/${ID}/return/file`, (route) => ({ path: new globalThis.URL(route.request().url()).searchParams.get('path'), base_sha: 'a'.repeat(40), tip_sha: TIP,
     base: 'def start():\n    return retry()\n', tip: 'def start():\n    raise SystemExit(3)\n', base_exists: true, tip_exists: true, binary: false, too_large: false }));
   page.on('request', (q) => { if (q.method() === 'POST' && q.url().includes(`/swarm-out/runs/${ID}/`)) posted.push(q.url()); });
 }
 
-test('a finished run: its result, its changes and back, all in one pop-up', { tag: '@start:home' }, async ({ page }) => {
+test('a finished run: its result, its changes, its session beside it and back, all from one page', { tag: '@start:home' }, async ({ page }) => {
   const posted: string[] = [];
   await stub(page, posted);
   await page.goto('/');
@@ -56,24 +61,39 @@ test('a finished run: its result, its changes and back, all in one pop-up', { ta
   await dashboard.getByTestId('history-show-all').click();
   await dashboard.getByTestId('so-done-row').filter({ hasText: TITLE }).click();
 
-  const popup = page.getByRole('dialog', { name: TITLE });
-  await expect(popup).toBeInViewport({ ratio: 1 });
-  await expect(popup.getByTestId('swarm-out-review-state')).toHaveText('Done, merged into main on this machine');
-  await expect(popup.getByTestId('swarm-out-review-report')).toContainText('One upgrade runs at a time now');
-  await expect(popup.getByTestId('swarm-out-review-report')).not.toContainText('What changed');
-  await popup.getByTestId('swarm-out-review-report-more').click();
-  await expect(popup.getByTestId('swarm-out-review-report')).toContainText('What changed');
+  const run = dashboard.getByTestId('run-page');
+  await expect(run.getByTestId('run-page-title')).toHaveText(TITLE);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(dashboard.getByTestId('history-show-all')).toBeHidden();
+  await expect(run.getByTestId('swarm-out-review-state')).toHaveText('Done, merged into main on this machine');
+  await expect(run.getByTestId('run-page-way').getByRole('listitem')).toHaveCount(5);
+  await expect(run.getByTestId('swarm-out-review-report')).toContainText('One upgrade runs at a time now');
+  await expect(run.getByTestId('swarm-out-review-report')).not.toContainText('What changed');
+  await run.getByTestId('swarm-out-review-report-more').click();
+  await expect(run.getByTestId('swarm-out-review-report')).toContainText('What changed');
 
-  await popup.getByTestId('swarm-out-review-open-changes').click();
-  await expect(popup.getByTestId('swarm-out-review-diff')).toContainText('raise SystemExit(3)');
-  await popup.getByRole('button', { name: /test_upgrade\.py/ }).click();
-  await expect(popup.getByTestId('swarm-out-review-diff')).toContainText('tests/test_upgrade.py');
-  await expect(popup).toBeInViewport({ ratio: 1 });
+  await run.getByTestId('swarm-out-review-open-changes').click();
+  await expect(run.getByTestId('swarm-out-review-diff')).toContainText('raise SystemExit(3)');
+  await run.getByRole('button', { name: /test_upgrade\.py/ }).click();
+  await expect(run.getByTestId('swarm-out-review-diff')).toContainText('tests/test_upgrade.py');
+  await expect(run.getByTestId('swarm-out-review-diff')).toBeInViewport({ ratio: 1 });
+  await run.getByTestId('swarm-out-review-back').click();
+  await expect(run.getByTestId('swarm-out-review-verdict')).toContainText('Whole diff read');
 
-  await popup.getByTestId('swarm-out-review-back').click();
-  await expect(popup.getByTestId('swarm-out-review-verdict')).toContainText('Whole diff read');
-  await page.keyboard.press('Escape');
-  await expect(popup).toHaveCount(0);
+  // its session, at the right; the page stays
+  await run.getByTestId('run-page-session').click();
+  const chat = page.getByTestId('chat-panel');
+  await expect(chat.getByTestId('run-session-head')).toContainText(TITLE);
+  await expect(chat.getByTestId('run-session-state')).toHaveText('Read only');
+  await expect(chat.getByText('One lock per store, taken before the start.')).toBeVisible();
+  await expect(run).toBeInViewport({ ratio: 1 });
+  await chat.getByTestId('run-session-back').click();
+  await expect(chat.getByTestId('swarm-out-chat-head')).toBeVisible();
+  await expect(run).toBeVisible();
+
+  await run.getByTestId('run-page-back').click();
+  await expect(run).toHaveCount(0);
+  await expect(dashboard.getByTestId('so-done-row').filter({ hasText: TITLE })).toBeVisible();
   // looking is not acting: nothing was taken back, accepted or merged
   expect(posted).toEqual([]);
 });

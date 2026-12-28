@@ -1,7 +1,7 @@
 ---
 title: Hive 任务弹窗重做，会话没动静时自动换 Swarm Out 会话接手
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 project: SwarmAI
 status: r2 design（XG 已看样稿并同意：按样稿实现；会话没动静时自动换会话接手；经一轮零上下文审查，10 条意见都已并入）
 tags: [swarm-out, run-card, ui, wake]
@@ -155,7 +155,7 @@ related:
 
 ### 4.7 代码形状
 
-`RunOverlay.tsx` 只留外壳和数据读取，拆成：状态（纯函数 + 状态条）、结果列、改动页、右侧栏、底部操作。被取代的 `DispatchHero`、`NowLine`、`CommandPanel`、`ReturnPanel`、`FunnelLine` 等没有其他使用者就删，不留旧路径。文案进 `en.json` / `zh.json` 两份；只用主题变量和现有按钮类，浅色深色都要对。任务板和 Pipelines 里 `stuck` 的文案同步改（`RunBoard.tsx:385`、`layout/pipelineRows.ts:131`）。
+`RunOverlay.tsx` 只留外壳；内容和数据读取在 `run/RunBody.tsx`，弹窗和 run 自己的页共用（`2026-12-28-swarm-out-and-settings.md`），拆成：状态（纯函数 + 状态条）、结果列、改动页、右侧栏、底部操作。被取代的 `DispatchHero`、`NowLine`、`CommandPanel`、`ReturnPanel`、`FunnelLine` 等没有其他使用者就删，不留旧路径。文案进 `en.json` / `zh.json` 两份；只用主题变量和现有按钮类，浅色深色都要对。任务板和 Pipelines 里 `stuck` 的文案同步改（`RunBoard.tsx:385`、`layout/pipelineRows.ts:131`）。
 
 ## 5. 验证
 

@@ -2,7 +2,7 @@
 title: "Swarm Out：Hive 会话 tab——在 App 里直接打开、实时看、照常交互一个派出去的 run"
 date: 2026-10-29
 created: 2026-10-29
-updated: 2026-12-27
+updated: 2026-12-28
 status: draft r3（r1 经 correctness + security 审查，r2 经 concurrency 审查；两轮 finding 按原因并入本版，见 §8。审查到此为止，余下由测试先红后绿验证）
 project: SwarmAI
 supersedes: docs/design/2026-10-27-swarm-out.md §5.8（远程 session 浮层）
@@ -103,10 +103,12 @@ HTTP 类请求（发送、回答、审批、停止、读消息……）是无状
   会落到新 tab 上。`normalTabs()` 同时排除 Swarm Out 和 Hive tab，于是 tab 条、本机上限、落地目标、
   Cmd+1-9 都不碰它。**"不能关""标题固定"仍只对 Swarm Out**（`useUnifiedTabState.ts:662/834`、
   `ChatPage.tsx:1226` 不改成泛化判断），Hive tab 可以关。
-- **位置**：ChatHeader 里 Swarm Out 后面、同一分割线组。hive 图标，标题 `<Hive 名> · <run 标题>`；
-  `updateTabTitle`（:721）同样保护它，不被会话标题覆盖。没有 "+"。
-- **入口**：run 卡片标题区可点（运行、等你、结束的都行，只要有 `session_id`；`session_unknown` 不行），
-  历史行也可点。
+- **位置**：Swarm Out 页右侧、派发聊天原来的地方；左侧是这个 run 自己的页，两边同时在
+  （`2026-12-28-swarm-out-and-settings.md` "A run's page, and its session beside it"）。tab 条里没有它，
+  名字、机器和"运行中 / 只读"写在会话上方的一行里，那里也有回到派发聊天的按钮。标题仍存成
+  `<Hive 名> · <run 标题>`，`updateTabTitle` 同样保护它，不被会话标题覆盖。
+- **入口**：run 页上的"打开 Hive 会话"（运行、等你、结束的都行，只要有 `session_id`；`session_unknown`
+  不行）。从别处打开，先到 Swarm Out，run 页和会话一起出来。
 - **打开 / 切换 = 关掉旧的 Hive tab、开一个新的**：`openHiveSession(sid, title)`：
   1. 已经是这个 sid：只选中。
   2. 旧 Hive tab 的输入框有草稿：不换，toast "先发出或清空草稿"。
@@ -120,7 +122,8 @@ HTTP 类请求（发送、回答、审批、停止、读消息……）是无状
   不是这里的先例。
 - **切走不停 run**：Hive 上照跑。旧 sid 的迟到事件：旧 tab 已不存在；中继停时 `reset_relayed` 清了它在
   本机 hub 里的活动 turn（§3 规则 4），再切回来时从 DB 加载、从新的 JOIN 接上，不会补发残缺的 turn。
-- **关闭**：Hive tab 走单独的分支：不弹"关闭正在 streaming 的 tab"确认（关掉不停 run），不调
+- **关闭**：回到派发聊天、关掉 run 页或回到全部任务都会关掉它；输入框有草稿时留着，草稿不丢。
+  关闭走单独的分支：不弹"关闭正在 streaming 的 tab"确认（关掉不停 run），不调
   `releaseSession`（那是本机 CLI 的释放，`ChatPage.tsx:1201`），通知后端停中继。
 - **不占本机槽位**：本机不起 CLI，`normalTabs` 已排除。
 - **持久化与恢复**：`open_tabs.json` 存 `{id:'hive-session:<sid>', sessionId}`（`PersistedTab` 已有这两个
@@ -136,9 +139,9 @@ HTTP 类请求（发送、回答、审批、停止、读消息……）是无状
   `GET …/messages` 由 Host 用自己存的记录回答（`hive_records.conversation`：每一轮、按顺序；工具只有
   命令和成败，没有输出），分页和合并规则与 Hive 相同，不碰那台机器。登记为在运行、实际没应答的 Hive 也这样。`POST …/relay` 回 `ended: true`（发回修改后已在新一轮
   会话里继续的，另带 `continued: true`；没存
-  下任何对话则 410，照"已关闭"关掉 tab）；连不上是 502。tab 把输入框换成一行说明：机器已关就指向
+  下任何对话则 410，tab 留着并写明会话已关闭、什么都没留下）；连不上是 502。tab 把输入框换成一行说明：机器已关就指向
   「发回 Hive 修改」（它会开新的一轮），连不上就给「重试」。对已关的机器写入一律 409。
-  被丢弃的 run 仍然打不开（410）。只读时回复末尾的 next steps 不显示。
+  被丢弃的 run 仍然读不到（410），会话的位置写明是因为 run 被丢弃了。读不到对话时一律写原因，不显示欢迎页。只读时回复末尾的 next steps 不显示。
 
 ## 5. 前端传输层：只给 HTTP 请求换前缀
 

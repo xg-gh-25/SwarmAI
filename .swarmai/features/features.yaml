@@ -399,11 +399,12 @@ features:
       - desktop/src/components/swarm-out/list/
     spec: specs/runs-grouped-plan-g7k2.spec.ts
   - id: run-popup-changes-n5xw
-    title: A finished Hive run is read, changes included, without leaving its pop-up
-    reach: In the Swarm Out tab open History, show every task, click a finished one; then read its changes one by one, go back, press Esc
-    expect: The pop-up says once that it is done and merged, shows the opening of the Hive's reply with the rest one click away, shows each changed file's difference in place, returns to the result and closes; nothing is taken back or merged by looking
+    title: A finished Hive run is read on its page, changes included, with its session beside it
+    reach: In the Swarm Out tab open History, show every task, click a finished one; read its changes one by one, go back; open its session, go back to the dispatch chat; then all tasks
+    expect: The run is a page in the list's place that says once that it is done and merged, shows its way in five steps and the opening of the Hive's reply with the rest one click away, shows each changed file's difference in place and returns to the result; its session opens at the right, read only, while the page stays; all tasks brings the list back; nothing is taken back or merged by looking
     target: app
     owns:
+      - desktop/src/components/swarm-out/run/
       - desktop/src/components/swarm-out/RunOverlay.tsx
       - desktop/src/components/swarm-out/RunResult.tsx
       - desktop/src/components/swarm-out/RunChanges.tsx
