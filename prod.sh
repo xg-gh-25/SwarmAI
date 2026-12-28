@@ -89,6 +89,12 @@ _post_deploy_canary() {
     return 0
 }
 
+# The backend suite (run in $BACKEND_DIR), last lines only. Fails when a test fails:
+# without pipefail the pipe reports tail's success.
+_backend_tests() {
+    ( set -o pipefail; SWARMAI_SUITE=1 python -m pytest --timeout=120 -x -q --tb=short 2>&1 | tail -5 )
+}
+
 _eval_gate() {
     # Once-per-process: release-all calls cmd_release THEN cmd_release_hive — both
     # gate. Skip the redundant 2nd run (same git tree → same verdict; avoids a
@@ -261,7 +267,7 @@ cmd_release() {
     # 1d. Run targeted backend tests
     _log "Running backend tests..."
     cd "$BACKEND_DIR"
-    if SWARMAI_SUITE=1 python -m pytest --timeout=120 -x -q --tb=short 2>&1 | tail -5; then
+    if _backend_tests; then
         _ok "Backend tests passed"
     else
         _err "Tests FAILED"
@@ -860,7 +866,7 @@ with open('$DESKTOP_DIR/src-tauri/tauri.conf.json') as f:
     # Tests
     _log "Running backend tests..."
     cd "$BACKEND_DIR"
-    if SWARMAI_SUITE=1 python -m pytest --timeout=120 -x -q --tb=short 2>&1 | tail -5; then
+    if _backend_tests; then
         _ok "Tests passed"
     else
         _err "Tests FAILED"
