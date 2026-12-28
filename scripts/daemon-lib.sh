@@ -570,60 +570,6 @@ _daemon_wait_restarted() {
     return 1
 }
 
-# ── Kill + Deploy + Bootstrap (for file-overwriting deploys) ───
-
-_daemon_kill_and_bootstrap() {
-    # Kill-first restart: for processes that need to deploy AFTER killing daemon.
-    # SIGKILL (instant death) → bootout (disable KeepAlive) → bootstrap (start new).
-    #
-    # Use when: you are an INDEPENDENT process that will rsync AFTER this function.
-    #   Example: the s_swarm-release manual fallback.
-    #   Why: KeepAlive would restart the OLD binary during rsync → race condition.
-    #
-    # Do NOT use for:
-    #   - Deploy-first pattern (rsync already done) → just SIGKILL + KeepAlive.
-    #     Examples: prod.sh build, dev.sh deploy (script is daemon subprocess,
-    #     must deploy before kill because script dies with daemon).
-    #   - Simple restart with same binary → just SIGKILL + KeepAlive.
-    #     Examples: daemon-lib restart, daemon-lib force-restart.
-    local health_timeout="${1:-30}"
-
-    # 1. SIGKILL — instant process death (SSE cannot block SIGKILL)
-    _log "SIGKILL daemon (instant death)..."
-    launchctl kill SIGKILL "$GUI_TARGET" 2>/dev/null || true
-    sleep 1
-
-    # 2. bootout — deregister service (process already dead → instant return)
-    #    This disables KeepAlive so nothing restarts during/after our deploy.
-    launchctl bootout "$GUI_TARGET" 2>/dev/null || true
-    sleep 1
-
-    # 3. Confirm port is free
-    _wait_port_free "$DAEMON_PORT" 10 || {
-        _log "Port still held after 10s — force kill..."
-        _kill_backend_processes
-        sleep 2
-    }
-
-    # 4. Deploy fresh plist (ensures ExitTimeOut=15 is active for future bootouts)
-    local plist_dst="$HOME/Library/LaunchAgents/${DAEMON_LABEL}.plist"
-    local plist_src="$DESKTOP_DIR/resources/daemon/com.swarmai.backend.plist.template"
-    if [ -f "$plist_src" ]; then
-        local log_dir="$HOME/.swarm-ai/logs"
-        mkdir -p "$log_dir"
-        sed -e "s|__WRAPPER_PATH__|$HOME/.swarm-ai/swarmai_backend.sh|g" \
-            -e "s|__LOG_DIR__|${log_dir}|g" \
-            -e "s|__HOME__|${HOME}|g" \
-            "$plist_src" > "$plist_dst"
-    fi
-
-    # 5. bootstrap with retry (re-register + start new binary)
-    _bootstrap_daemon || return 1
-
-    # 6. Wait for health
-    _daemon_wait_healthy "$health_timeout"
-}
-
 # ── Bootstrap & Health ─────────────────────────────────────────
 
 _bootstrap_daemon() {
