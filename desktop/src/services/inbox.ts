@@ -119,6 +119,8 @@ export interface ItemOut {
   moved_at?: string | null;
   /** A `replied` item the person answered outside the app: how. */
   answered?: AnsweredOut | null;
+  /** Why it was not answered by itself, or that it is about to be (./inboxAuto). */
+  auto?: { id: string; state: string; line: string; reason: string; params: Record<string, string | number> } | null;
 }
 
 /** chat: in the 1:1 DM with the author; thread: in the same thread; group: at the top level of the

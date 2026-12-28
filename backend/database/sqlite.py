@@ -1759,7 +1759,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 37 — hive_instances.alias: the short name the person gives a machine (2026-12-24)
 # 38 — todos.owner, person_reason, start_when, priority_reason: ToDo admission (2026-12-24)
 # 39 — model_waits: chat turns waiting for a model that could not be reached (2026-12-24)
-CURRENT_SCHEMA_VERSION = 39
+# 40 — inbox_auto_replies: the ledger of automatic Inbox replies (2026-12-28)
+CURRENT_SCHEMA_VERSION = 40
 
 #: how long an opener waits for another one that creates or migrates the store. The wait holds
 #: the event loop, so main._init_db_bounded's own limit (the same 45 s) cannot end it: a holder
@@ -1954,6 +1955,33 @@ _INBOX_DDL = (
         points TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_inbox_trend_summaries_day ON inbox_trend_summaries(day)",
+    # One decision about answering an item automatically (v40, core/inbox/auto_reply; design
+    # 2026-12-28-inbox-auto-reply): ``line`` / ``reason`` say which condition stopped it,
+    # ``facts`` what it was decided from, ``sources`` what the reply rests on. A decision made
+    # again (after a restart during its wait) leaves its row in state ``again``.
+    """CREATE TABLE IF NOT EXISTS inbox_auto_replies (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('trial', 'on')),
+        state TEXT NOT NULL CHECK (state IN
+            ('held', 'would_send', 'waiting', 'sending', 'done', 'stopped', 'again')),
+        line TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        facts TEXT NOT NULL DEFAULT '{}',
+        text TEXT NOT NULL DEFAULT '',
+        sources TEXT NOT NULL DEFAULT '[]',
+        due_at TEXT,
+        send_id TEXT,
+        mark TEXT CHECK (mark IS NULL OR mark IN ('right', 'wrong')),
+        told_at TEXT,
+        taken_back_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_inbox_auto_replies_item ON inbox_auto_replies(item_id) "
+    "WHERE state != 'again'",
+    "CREATE INDEX IF NOT EXISTS idx_inbox_auto_replies_state ON inbox_auto_replies(state, created_at)",
 )
 
 #: usage_ledger (v18). ``kind``: spend rows are what was spent and the only rows any
@@ -3905,6 +3933,22 @@ class SQLiteDatabase(BaseDatabase):
                 raise
             logger.info("Migration v39: model_waits table")
 
+        if current_version < 40 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 39:
+            # Version 40: inbox_auto_replies (core/inbox/auto_reply), in _INBOX_DDL. Additive
+            # only: a new, empty table and its indexes.
+            await conn.execute("BEGIN")
+            try:
+                for stmt in _INBOX_DDL:
+                    if "inbox_auto_replies" in stmt:
+                        await conn.execute(stmt)
+                await conn.execute("PRAGMA user_version = 40")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v40: inbox_auto_replies table")
+
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.
 
@@ -4885,6 +4929,11 @@ class SQLiteDatabase(BaseDatabase):
     INBOX_SEND_COLS = ("id", "item_id", "source_id", "draft_id", "origin", "target", "target_sha",
                        "text", "status", "external_msg_id", "url", "error", "created_at",
                        "sent_at", "updated_at")
+    INBOX_AUTO_COLS = ("id", "item_id", "source_id", "mode", "state", "line", "reason", "facts", "text",
+                       "sources", "due_at", "send_id", "mark", "told_at", "taken_back_at", "created_at",
+                       "updated_at")
+    _INBOX_AUTO_SET = frozenset(("state", "line", "reason", "facts", "text", "due_at", "send_id", "mark",
+                                 "told_at", "taken_back_at"))
     INBOX_FEEDBACK_COLS = ("id", "item_id", "source_id", "action", "from_lane", "to_lane",
                            "created_at")
     INBOX_OWNER_FEEDBACK_COLS = ("id", "item_id", "source_id", "thread_key", "action", "facts",
@@ -4977,6 +5026,8 @@ class SQLiteDatabase(BaseDatabase):
                 (source_id, source_id))
             await conn.execute(f"DELETE FROM inbox_send_buttons WHERE item_id IN ({items})",
                                (source_id,))
+            await conn.execute(f"DELETE FROM inbox_auto_replies WHERE source_id = ? OR item_id IN ({items})",
+                               (source_id, source_id))
             removed_items = (await conn.execute("DELETE FROM inbox_items WHERE source_id = ?",
                                                 (source_id,))).rowcount
             await conn.execute("DELETE FROM inbox_sources WHERE id = ?", (source_id,))
@@ -5517,19 +5568,30 @@ class SQLiteDatabase(BaseDatabase):
         return row[0] if row else None
 
     # sends
-    async def inbox_insert_send(self, row: dict) -> bool:
+    async def inbox_insert_send(self, row: dict, *, only: str = "") -> bool:
         """Insert a send; False when a unique index refuses it (the item already has a
-        reserved / unknown send, or the source's message id is already recorded)."""
+        reserved / unknown send, or the source's message id is already recorded), or when
+        *only* does not hold in the same statement: ``open``: the item still is; ``first``:
+        that, it still waits on a reply, and nothing was ever sent for it."""
         cols = self.INBOX_SEND_COLS
+        where, params = "", ()
+        if only:
+            where = " WHERE EXISTS (SELECT 1 FROM inbox_items WHERE id = ? AND state = 'open')"
+            params = (row["item_id"],)
+        if only == "first":
+            where = where[:-1] + " AND lane = 'reply')"
+            where += (" AND NOT EXISTS (SELECT 1 FROM inbox_sends WHERE item_id = ? "
+                      "AND status IN ('reserved', 'unknown', 'sent'))")
+            params = (*params, row["item_id"])
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             try:
-                await conn.execute(
-                    f"INSERT INTO inbox_sends ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
-                    self._inbox_values(cols, row))
+                cursor = await conn.execute(
+                    f"INSERT INTO inbox_sends ({', '.join(cols)}) SELECT {', '.join('?' for _ in cols)}{where}",
+                    (*self._inbox_values(cols, row), *params))
             except aiosqlite.IntegrityError:
                 return False
             await conn.commit()
-            return True
+            return cursor.rowcount == 1
 
     async def inbox_get_send(self, send_id: str) -> Optional[dict]:
         rows = await self._inbox_fetch(
@@ -5621,6 +5683,92 @@ class SQLiteDatabase(BaseDatabase):
                 "WHERE status = 'reserved'", (now,))
             await conn.commit()
             return cursor.rowcount
+
+    # automatic replies (core/inbox/auto_reply)
+    async def inbox_auto_insert(self, row: dict) -> bool:
+        """One decision; False when the item already has one that stands."""
+        cols = self.INBOX_AUTO_COLS
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            try:
+                await conn.execute(
+                    f"INSERT INTO inbox_auto_replies ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                    self._inbox_values(cols, row))
+            except aiosqlite.IntegrityError:
+                return False
+            await conn.commit()
+            return True
+
+    async def inbox_auto_get(self, auto_id: str) -> Optional[dict]:
+        rows = await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_AUTO_COLS)} FROM inbox_auto_replies WHERE id = ?",
+            (auto_id,), self.INBOX_AUTO_COLS)
+        return rows[0] if rows else None
+
+    async def inbox_auto_move(self, auto_id: str, now: str, *, expect: str, **fields: Any) -> bool:
+        """Change one decision while it is in state *expect* (atomic: of Stop and the send's
+        claim one wins). ``facts`` is merged into what is there, so two writers of different
+        facts keep both."""
+        facts = fields.pop("facts", None)
+        bad = set(fields) - self._INBOX_AUTO_SET
+        if bad or not (fields or facts):
+            raise ValueError(f"inbox_auto_replies: cannot set {sorted(bad) or 'nothing'}")
+        sets, params = [f"{c} = ?" for c in fields], list(fields.values())
+        if facts:
+            sets.append("facts = json_patch(facts, ?)")
+            params.append(json.dumps(facts, ensure_ascii=False))
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                f"UPDATE inbox_auto_replies SET {', '.join(sets)}, updated_at = ? WHERE id = ? AND state = ?",
+                (*params, now, auto_id, expect))
+            await conn.commit()
+            return cursor.rowcount == 1
+
+    async def inbox_auto_stop_waiting(self, now: str, reason: str) -> int:
+        """Every reply still waiting is stopped, in one statement."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                "UPDATE inbox_auto_replies SET state = 'stopped', reason = ?, updated_at = ? "
+                "WHERE state = 'waiting'", (reason, now))
+            await conn.commit()
+            return cursor.rowcount
+
+    async def inbox_auto_rows(self, states: tuple[str, ...], *, since: str = "", limit: int = 200) -> list[dict]:
+        """Decisions in *states*, newest first."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_AUTO_COLS)} FROM inbox_auto_replies "
+            f"WHERE state IN ({', '.join('?' for _ in states)}) AND created_at >= ? "
+            "ORDER BY created_at DESC, id DESC LIMIT ?", (*states, since, limit), self.INBOX_AUTO_COLS)
+
+    async def inbox_auto_of_items(self, item_ids: list[str]) -> dict[str, dict]:
+        """The decision that stands for each of *item_ids*."""
+        rows = await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_AUTO_COLS)} FROM inbox_auto_replies WHERE state != 'again' "
+            "AND item_id IN (SELECT value FROM json_each(?))", (json.dumps(item_ids),), self.INBOX_AUTO_COLS)
+        return {r["item_id"]: r for r in rows}
+
+    async def inbox_auto_marks(self) -> dict[str, int]:
+        """How many replies the person marked right and wrong."""
+        rows = await self._inbox_fetch(
+            "SELECT mark, COUNT(*) FROM inbox_auto_replies WHERE mark IS NOT NULL AND state != 'again' "
+            "GROUP BY mark", (), ("mark", "n"))
+        return {"right": 0, "wrong": 0, **{r["mark"]: int(r["n"]) for r in rows}}
+
+    async def inbox_auto_corrected(self, limit: int = 20) -> list[dict]:
+        """The decisions whose writer the person corrected, newest first."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_AUTO_COLS)} FROM inbox_auto_replies "
+            "WHERE json_extract(facts, '$.writer.corrected') IS NOT NULL ORDER BY updated_at DESC LIMIT ?",
+            (limit,), self.INBOX_AUTO_COLS)
+
+    async def inbox_auto_todo(self, since: str, limit: int = 20) -> list[dict]:
+        """Open Slack items of a source that is on, that wait on a reply, arrived at or after *since*,
+        triaged, with no decision that stands: oldest first."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items i WHERE lane = 'reply' AND state = 'open' "
+            "AND source_kind = 'slack' AND triaged_at IS NOT NULL AND received_at >= ? "
+            "AND source_id IN (SELECT id FROM inbox_sources WHERE enabled = 1) AND NOT EXISTS "
+            "(SELECT 1 FROM inbox_auto_replies a WHERE a.item_id = i.id AND a.state != 'again') "
+            "ORDER BY received_at, id LIMIT ?", (since, limit), self.INBOX_ITEM_COLS)
 
     # feedback and trend summaries
     async def inbox_insert_feedback(self, row: dict) -> None:

@@ -405,6 +405,18 @@ async def _digest(adapters: list, trigger: dict, summary: dict, today: date) -> 
     return {"kind": "update", **digest}
 
 
+async def _answered(adapters: list, digest_day: bool) -> tuple[list, Any]:
+    """What an input answered automatically and the person was not told of (its optional
+    ``answered`` / ``answered_told``), on the day's timer wake or one that makes up for it."""
+    for adapter in adapters if digest_day else ():
+        if callable(getattr(adapter, "answered", None)):
+            try:
+                return list(await adapter.answered()), adapter.answered_told
+            except Exception:  # noqa: BLE001 — told at the next day's wake
+                logger.warning("bots: what was answered automatically is unreadable", exc_info=True)
+    return [], None
+
+
 async def _input_measures(adapters: list, bot_id: str) -> tuple[dict, dict]:
     values: dict = {}
     notes: dict = {}
@@ -687,13 +699,15 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         base["input_errors"] = input_errors
     changed = bool(measures) and measures != summary["last_measures"]
     digest = await _digest(adapters, trigger, summary, today)
+    answered, answered_told = await _answered(
+        adapters, trigger.get("kind") == "timer" or _local_day(summary.get("last_timer_at")) == today.isoformat())
     by_id = {t.id: t for t in threads}
     weekly = await executors.run_in("bots", _weekly, records, measures, defn, now)
     ctx = executor.WakeContext(bot_id=bot_id, definition=defn,
                                workspace=workspace, wake_id=wake_id, today=today,
                                threads=by_id, open_items=open_items,
                                digest=digest, told=dict(summary.get("told") or {}),
-                               weekly=weekly,
+                               weekly=weekly, answered=answered, answered_told=answered_told,
                                open_escalations=list(summary.get("open_escalations") or []))
     # ③' the reviews, one change at a time: fetched, one sealed read-only session each, the
     # executor's checks and actions, one ledger record each (core.bots.review)
@@ -737,13 +751,13 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             base.pop("blocked", None)
         return outcome, reason
     if not threads and not activity and not reminders:
-        dm = await executor.send_wake_message(ctx) if digest or ctx.weekly or ctx.review_told else None
+        dm = await executor.send_wake_message(ctx) if digest or answered or ctx.weekly or ctx.review_told else None
         # a message counts only once it went out: one that was built and not delivered
         # changed nothing (its digest and report go out again at the next wake)
         told = bool(dm and dm.get("delivered"))
         outcome = "done" if changed or told or events or review_rows else "quiet"
         reason = review_reason() or ("the digest" if told and dm.get("digest") else "") or \
-            ("the week's report" if told else "") \
+            ("the week's report" if told and ctx.weekly else "what was answered" if told else "") \
             or ("measures changed" if changed else "") or \
             (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if dm and not told:

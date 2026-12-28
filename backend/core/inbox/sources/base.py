@@ -33,6 +33,13 @@ Optional members (a source without them works; callers look them up with ``getat
 - ``look(ref, external_id) -> Look``: the conversation of one open item from its message on,
   with the person's own reactions on that message. Without it ``core.inbox.follow_up`` reads
   ``thread(ref)`` and knows no reactions.
+- what an automatic reply asks (``core.inbox.auto_reply``; a source without them is never
+  answered automatically): ``who(author_id) -> Author``; ``place(ref) -> Place``;
+  ``since(ref, after)``: the conversation from *after* on; ``again(ref, external_id)``: one
+  message read again, None when it is gone; ``own_public(words, limit)``: the person's own
+  messages with these words where everyone in the workspace can read them;
+  ``taking_back(external_msg_id) -> (preview, token)`` says what ``take_back(external_msg_id,
+  token)`` will delete, a message of the person's own (each raises ``SendFailed`` when it cannot).
 - ``own_recent``: after a pull, the person's own messages of the last days wherever they wrote
   them (``Message`` list, kept in memory only). Never items: they say what was answered.
 - ``facts_of(message) -> Message``: a stored message with ``is_direct``, ``mentions_me`` and

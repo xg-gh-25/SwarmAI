@@ -10,6 +10,9 @@
  * What is open stays open when a new message comes. "Done" on a reply is "handled elsewhere"
  * (dismiss). Every way of putting something away has a way back for a few seconds.
  *
+ * What the Bot is about to answer by itself stands on top with its countdown (./AutoReply); what
+ * it answered, or would have in the trial, is counted at the end.
+ *
  * Data: /inbox/items per lane, read for this Bot alone. The page never waits on the Bots
  * list: the Inbox Bot's own questions and open loops are added when its page is read. Nor does
  * it wait for a source: who a reply reaches is shown as the draft knows it (./reply). The quiet
@@ -28,6 +31,7 @@ import { Act, Chevron, type Hue, DateTile, Face, Open, Section } from '../look';
 import { dueTile, dueWithin, type Due } from './agenda';
 import { Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots, type RestGroup } from './kit';
 import { AnsweredRow, GroupsLately, checkedText } from './followed';
+import { AutoWaiting, HeldNote, autoGroups, useAuto } from './AutoReply';
 import { DraftBox, SendButton, sameSender, useItemKeys, useReply, useDiscuss } from './reply';
 import { Decisions, Loops, Tracked, loopsOf, trackedOf } from './decisions';
 
@@ -56,6 +60,7 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
   const answered = useQuery(overlayQuery.inboxAnswered('inbox'));
   const counts = useQuery(overlayQuery.inboxCounts('inbox'));
   const sources = useQuery(overlayQuery.inboxSources());
+  const auto = useAuto();
   const sendRef = useRef<() => void>(() => undefined);
 
   const current = replies.find((x) => x.id === picked.reply) ?? replies[0] ?? null;
@@ -110,6 +115,7 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
   const kept = bot ? loopsOf(bot, gone).length + trackedOf(bot, gone).length : 0;
   const already = answered.data ?? [];
   const rest: RestGroup[] = [
+    ...autoGroups(auto.data, t),
     dueGroup('later', t('ui.Bots.restLater'), 'pending_actions', 0),
     dueGroup('late', t('ui.Bots.restLate'), 'event_busy', 'error'),
     { key: 'loops', icon: 'handshake', label: t('ui.Bots.restLoops'), count: kept, body: () => bot && (
@@ -132,11 +138,12 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
         : week.length ? t('ui.Bots.long_due', { count: week.length }) : t('ui.Bots.nobodyWaits')}
         sub={[channels, at && t('ui.InboxOverlay.updatedAt', { time: at })].filter(Boolean).join(' · ')} />
       <UnsentLine count={counts.data?.sends_need_you} />
+      <AutoWaiting replies={auto.data?.waiting ?? []} />
       {bot && <Decisions bot={bot} />}
       <div className="bt-two" data-even>
         {(current || !week.length) && <div className="min-w-0" data-testid="inbox-replies">
           {current ? (
-            <Hero key={current.id} item={current} sendRef={sendRef} onDone={() => done(current)}
+            <Hero key={current.id} item={current} byItself={!!auto.data && auto.data.settings.mode !== 'off'} sendRef={sendRef} onDone={() => done(current)}
               onLater={(s) => later(current, s)}
               onKnow={() => leave(current, (asOf) => inboxService.action(current.id, 'to_aware', undefined, asOf), t('ui.InboxOverlay.reply.movedToAware'))}
               onMute={() => leave(current, (asOf) => inboxService.action(current.id, 'mute_sender', undefined, asOf),
@@ -223,8 +230,8 @@ function DueRow({ due: { item, ids }, onDone }: { due: Due; onDone: () => void }
 
 const dueLabelShort = (due: string) => { const [, m, d] = due.split('-').map(Number); return `${m}/${d}`; };
 
-function Hero({ item, sendRef, onDone, onLater, onKnow, onMute, onSent }: {
-  item: ItemOut; sendRef: React.MutableRefObject<() => void>;
+function Hero({ item, byItself, sendRef, onDone, onLater, onKnow, onMute, onSent }: {
+  item: ItemOut; byItself: boolean; sendRef: React.MutableRefObject<() => void>;
   onDone: () => void; onLater: (s: (typeof SNOOZE)[number]) => void; onKnow: () => void; onMute: () => void;
   onSent: () => void;
 }) {
@@ -247,6 +254,7 @@ function Hero({ item, sendRef, onDone, onLater, onKnow, onMute, onSent }: {
       </div>
       <h3 className="bt-ask" ref={title} tabIndex={-1} data-testid="inbox-ask">{item.ask || item.excerpt}</h3>
       <div className="bt-said"><Quote text={item.excerpt} cut={96} testid="inbox-original" /></div>
+      {byItself && <HeldNote item={item} />}
       <DraftBox reply={reply} title={t('ui.Bots.draft')} />
       <div className="lk-acts lk-foot">
         <SendButton reply={reply} label={via} />

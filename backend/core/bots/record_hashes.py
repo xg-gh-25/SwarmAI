@@ -9,6 +9,10 @@ The records a wake reads and the person sets (``KINDS``):
 - the Bot's definition ``Bots/<id>/bot.yaml`` in the workspace, once the Bot has an
   acceptance (a draft's is not a running Bot's: the enable form checks it by its sha).
 
+The Inbox Bot's ``auto_reply.json`` (``core.inbox.auto_reply.settings``) has its rows here too,
+but is no record a wake reads: a change made elsewhere turns automatic replies off (``standing``)
+and stops no Bot.
+
 Rows of the ``policy`` and ``visibility`` kinds that earlier versions wrote are left in the
 table and never checked: no Bot reads those files any more (core.bots.actions).
 
@@ -48,7 +52,7 @@ the person sees it in Needs You. When the database cannot be read, ``RecordsUnch
 raised.
 
 Public: ``KINDS``, ``STORE_KINDS``, ``GLOBAL``, ``RecordsUnchecked``, ``WRITE_LOCK``,
-``record_path``, ``note``, ``changed``, ``confirm``, ``baseline``, ``baseline_v32``,
+``record_path``, ``note``, ``standing``, ``changed``, ``confirm``, ``baseline``, ``baseline_v32``,
 ``WORDS`` (``WORDS_EN``; ``WORDS_ZH`` the same words in Chinese), ``UNREADABLE_BOUND_S``.
 """
 from __future__ import annotations
@@ -72,7 +76,8 @@ V31_KINDS = ("goal", "accepted")
 #: the Bot id the global ``visibility`` row of earlier versions is kept under (never checked)
 GLOBAL = "*"
 _FILES = {"goal": "goal.jsonl", "accepted": "accepted.json",
-          "state": "state.json", "watch": "watch.json"}
+          "state": "state.json", "watch": "watch.json",
+          "auto_reply": "auto_reply.json"}
 #: a missing file of these kinds is a change once a row says it existed (a removed
 #: ``state.json`` would resume a paused Bot; every acceptance writes one, ``store.accept``)
 _MISSING_IS_CHANGE = frozenset({"state"})
@@ -168,6 +173,23 @@ def _latest(conn: sqlite3.Connection, bot_id: str) -> dict[str, str]:
         "(SELECT MAX(version) FROM bot_record_hashes h WHERE h.bot_id = bot_record_hashes.bot_id "
         "AND h.kind = bot_record_hashes.kind)", (bot_id,)).fetchall()
     return {str(k): str(s) for k, s in rows}
+
+
+def standing(bot_id: str, kind: str) -> str:
+    """Whether the file of *kind* is what its latest row says: ``ours``, ``none`` (no file and no
+    row), ``changed`` (another content, a removed file, a file with no row), or ``unchecked``
+    when either cannot be read."""
+    try:
+        conn = _connect()
+        try:
+            latest = _latest(conn, bot_id).get(kind)
+        finally:
+            conn.close()
+        sha = _sha(bot_id, kind)
+        return "none" if not latest and sha is None else "ours" if latest and sha == latest else "changed"
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning("bots: the %s of %s cannot be checked (%s)", kind, bot_id, type(exc).__name__)
+        return "unchecked"
 
 
 #: (bot, kind) -> when its file was first found unreadable (monotonic), until it reads

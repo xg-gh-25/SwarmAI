@@ -31,6 +31,8 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
    - ``close_item(thread)``: marks done the thread's open AWARE items that are past
      their due date or that the person answered elsewhere (``answered_at``); any other
      item stays as it is, whatever was proposed;
+   - ``answered()`` / ``answered_told(ids)``: the automatic replies the person's daily message
+     has one line on (``core.inbox.auto_reply``);
    - ``measures(bot_id)`` (§8.5, the last ``MEASURE_DAYS`` days): ``handled_by_hand_share``
      (of the threads the person replied to, the share with no Bot-prepared draft; the
      Bot's own automatic replies are not the person's),
@@ -295,6 +297,15 @@ class InboxAdapter:
         except drafting.DraftUnavailable as exc:
             return f"not done: {exc.code} ({exc.message})"[:200]
         return f"draft prepared ({row['id']})"
+
+    async def answered(self) -> list[str]:
+        """The automatic replies the person was not told of yet (core.inbox.auto_reply)."""
+        from core.inbox.auto_reply import engine
+        return await engine.untold()
+
+    async def answered_told(self, ids: list[str]) -> None:
+        from core.inbox.auto_reply import engine
+        await engine.told(ids)
 
     async def close_item(self, thread: BotThread) -> str:
         from database import db

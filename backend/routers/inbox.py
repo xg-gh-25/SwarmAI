@@ -52,6 +52,7 @@ from pydantic import BaseModel
 
 from core import caller_identity, caller_policy, executors
 from core.inbox import connect, drafting, feedback, groups, heat, runner, send, store
+from core.inbox.auto_reply import views as auto_reply
 from core.inbox.models import ItemState, Lane, Message, SendStatus, SourceHealth
 from schemas.inbox import (
     AvailableSourceOut,
@@ -146,9 +147,10 @@ async def list_items(lane: Literal["reply", "proposed", "aware", "trend"] = Quer
     from database import db
     await store.settle_items()   # snoozed items due again woken, old items swept
     sources = {s["id"]: s for s in await db.inbox_list_sources()}
+    rows = await db.inbox_list_items(lane, owner=bot, query=q.strip())
+    auto = await auto_reply.for_items([r["id"] for r in rows]) if lane == "reply" and bot == "inbox" else {}
     out = ItemBrief if brief else ItemOut
-    return [out(**store.item_out(r, sources.get(r["source_id"])))
-            for r in await db.inbox_list_items(lane, owner=bot, query=q.strip())]
+    return [out(**store.item_out(r, sources.get(r["source_id"]), auto.get(r["id"]))) for r in rows]
 
 
 def _week_ago() -> str:
@@ -288,7 +290,8 @@ async def mark_draft_shown(item_id: str, body: DraftShownRequest, request: Reque
 
 @router.post("/items/{item_id}/send", response_model=SendOut, responses=_SEND_ERRORS)
 async def send_reply(item_id: str, body: SendRequest, request: Request) -> SendOut:
-    """The only route that sends (design §8)."""
+    """The person's click (design §8). An automatic reply goes out from no route
+    (``core.inbox.auto_reply``)."""
     _the_person(request, "sending a message")
     try:
         return SendOut(**await send.send_item(item_id, body.text, body.target_sha, body.draft_id))

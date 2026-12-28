@@ -154,6 +154,12 @@ Nobody resolves a comment after the merge, so the review site calls it open for 
   as fixed", "Still not fixed") until the file changes again.
 - It changes only this page. The Bot never resolves a blocking comment on the review site.
 
+## Answering by itself
+
+Off until the person turns it on, for Slack only: `2026-12-28-inbox-auto-reply.md`. On the page it
+is one block above the rest, there only when something is about to go out or went out, and a
+section of its own in the Bot's settings.
+
 ## Rejected
 
 - Heat normalised to one scale across units: 800 points and 300 stars a day have no exchange

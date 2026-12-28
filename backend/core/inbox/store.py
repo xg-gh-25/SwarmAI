@@ -515,10 +515,10 @@ def _answered(row: dict, meta: dict) -> Optional[dict]:
     return {k: str(answered.get(k) or "") for k in ("how", "at", "url", "where", "emoji")}
 
 
-def item_out(row: dict, source: Optional[dict] = None) -> dict:
+def item_out(row: dict, source: Optional[dict] = None, auto: Optional[dict] = None) -> dict:
     """An item as ``schemas.inbox.ItemOut`` fields (a mail item's title and excerpt, and
     the ``ask`` made from them, repaired as in ``_repaired``). *source*: its source's row, for
-    whether it can be read now."""
+    whether it can be read now; *auto*: its automatic reply (``auto_reply.views.for_items``)."""
     row = _repaired(row)
     meta = json.loads(row.get("meta") or "{}")
     received = parse_ts(row["received_at"]) or now()
@@ -542,7 +542,7 @@ def item_out(row: dict, source: Optional[dict] = None) -> dict:
         "confidence": _confidence(row, meta),
         "checked_at": max(str(meta.get("checked_at") or ""), row["created_at"]),
         "source_down": source_down(source), "moved_at": meta.get("moved_at"),
-        "answered": _answered(row, meta),
+        "answered": _answered(row, meta), "auto": auto,
     }
 
 

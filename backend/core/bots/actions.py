@@ -6,7 +6,8 @@ rules, never a set of its own (design docs/design/2026-12-16-approval-model-rede
 session: an action on the system's fixed list of what only the person may approve cannot be
 approved there, so it is left for the person, as in any unattended session. For a Bot that
 is the actions that reach outside as the person (§3.1 item 5, ``OUTWARD``): sending a reply
-(``send_reply``: the draft waits for the person to send it in the app), publishing a
+(``send_reply``: the draft waits for the person to send it in the app; an automatic reply is
+sent by a program after its own checks, ``core.inbox.auto_reply``, never by a Bot's session), publishing a
 review's drafted comments (``publish_review``: the drafts stay unpublished for the person)
 and resolving comments on the change (``resolve_review``: kept for the person). Every other
 action runs: drafting a reply or a review's comments (drafts only the person sees),

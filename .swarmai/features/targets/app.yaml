@@ -83,6 +83,13 @@ start_states:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/inbox_followed/seed.py"]
+  # the Inbox Bot with automatic replies on: one about to go out, one held, one answered, one of
+  # the trial (fixtures/inbox_auto/seed.py)
+  inbox-auto:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/inbox_auto/seed.py"]
   # an output made in an earlier chat: a page in the workspace, recorded in the product
   # registry the Outputs page lists (the file watcher that records it live is daemon-only)
   earlier-output:

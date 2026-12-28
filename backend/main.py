@@ -1796,6 +1796,9 @@ async def lifespan(app: FastAPI):
     _inbox_runner_on = _inbox_runner.should_run(backend_mode, _bjson_written)
     if _inbox_runner_on:
         _inbox_runner.start()
+        # answers by itself what is certain, once the person turned it on (core/inbox/auto_reply)
+        from core.inbox.auto_reply import engine as _auto_reply
+        _auto_reply.start()
         # The Inbox as a Bot input, the person's own id and the Slack DM to them
         # (core/inbox/bot_input.py, design 2026-11-27-bots §8): only where the Inbox runs,
         # so no other backend acts as the person. The Inbox Bot is created from its
@@ -2113,6 +2116,7 @@ async def lifespan(app: FastAPI):
             from core.swarm_out import cancel_refresh as _swarm_out_cancel_refresh
             _swarm_out_cancel_refresh()
         if _inbox_runner_on:
+            await _auto_reply.stop_tasks()
             await _inbox_runner.stop()
         if _scheduler_task and not _scheduler_task.done():
             _scheduler_task.cancel()
@@ -2387,7 +2391,9 @@ app.include_router(recall_metrics_router, tags=["recall-metrics"])  # prefix set
 # Inbox (design 2026-11-20-inbox): /api/inbox, incl. the feed configuration
 # (/api/inbox/feeds).
 from routers.inbox import router as inbox_router
+from routers.inbox_auto import router as inbox_auto_router
 app.include_router(inbox_router, tags=["inbox"])  # prefix set in router
+app.include_router(inbox_auto_router, tags=["inbox"])  # prefix set in router
 
 # Bots (design 2026-11-27-bots): /api/bots — read-only pages, and the caller-checked
 # routes that change a Bot's policy, goal, acceptance, pause and Brain visibility.

@@ -1,6 +1,6 @@
 /**
  * GearPage — everything about a Bot that is not its work, one step away behind the gear: its
- * settings and channels, what went out in the person's name, its runs, its week. Work and
+ * settings (for the Inbox Bot also whether it answers by itself) and channels, what went out in the person's name, its runs, its week. Work and
  * settings never share a page (docs/design/2026-12-27-bots-redesign.md).
  *
  * A channel Bot (GitHub Community, External Signals) has no definition and no wakes: only its
@@ -25,6 +25,7 @@ import { Act } from '../look';
 import { ViewSwitch, StatusBadge } from '../overlay';
 import { isReviewRow, type BotDetail, type WakeAction, type WakeRecord } from '../../services/bots';
 import type { InboxBot } from '../../services/inbox';
+import { AutoReplySettings } from './AutoReplySettings';
 import { INBOX_BOT } from './roster';
 import { useBots, type GearTab } from './kit';
 import { useRun } from './decisions';
@@ -68,6 +69,7 @@ export function GearPage({ id, name, bot, tab, onTab, onGotoItem }: {
           {bot && <BotSettingsPanel bot={bot} busy={busy} run={run} goalRef={goalRef} canPause={!!bot.accepted.at && !bot.draft}
             isInbox={id === INBOX_BOT} t={t} verdict={statusReason(bot, t)
               || (bot.last_wake_at ? t('ui.BotsOverlay.workingSince', { time: fmtTs(bot.last_wake_at) }) : t('ui.BotsOverlay.workingNoWake'))} />}
+          {bot && id === INBOX_BOT && <AutoReplySettings />}
           {owner && <ChannelSettings bot={owner} notify={notify} />}
           {bot && isReviewBot(bot) && <ReviewSourcesGroup />}
         </>

@@ -1,5 +1,7 @@
 """Inbox HTTP API contract (``/api/inbox``), shared by the router and the desktop client.
 
+Automatic replies have routes and shapes of their own (``schemas/inbox_auto.py``).
+
 Design: ``docs/design/2026-11-20-inbox.md`` §7-§8; the desktop mirror of these shapes is
 ``desktop/src/services/inbox.ts``. Every route below is served by ``routers/inbox.py``.
 
@@ -22,7 +24,7 @@ Routes:
   displayed that draft with that text; 403 caller is not the person, 409 ``draft_mismatch`` /
   ``text_mismatch``; the only writer of a draft's shown record)
 - ``POST /api/inbox/items/{id}/send``  ``SendRequest`` -> ``SendOut`` (403 caller is not the person;
-  409 ``target_changed`` / ``redacted`` / ``not_open``; the only route that sends)
+  409 ``target_changed`` / ``redacted`` / ``not_open``; the only route that sends what it is given)
 - ``POST /api/inbox/items/{id}/action`` ``ItemActionRequest`` -> ``ItemOut`` (later / dismiss / done /
   to_aware / mute_sender; applies to every open item of the thread in the item's lane)
 - ``POST /api/inbox/items/actions`` ``ItemsActionRequest`` -> ``ItemsActionOut`` (``done`` for many rows at
@@ -135,6 +137,16 @@ class ItemOut(BaseModel):
     source_down: bool = False    # its source cannot be read now: it may have changed since `checked_at`
     moved_at: Optional[str] = None  # others wrote on then: a draft with an earlier `read_at` is out of date
     answered: Optional[AnsweredOut] = None  # a `replied` item the person answered outside the app
+    auto: Optional["AutoStateOut"] = None  # why it was not answered by itself, or that it is about to be
+
+
+class AutoStateOut(BaseModel):
+    """How an item stands with automatic replies (``schemas.inbox_auto``)."""
+    id: str
+    state: str
+    line: str = ""               # the condition that stopped it: "1" .. "7", "2a"
+    reason: str = ""
+    params: dict[str, str | int] = Field(default_factory=dict)
 
 
 class GroupOut(BaseModel):

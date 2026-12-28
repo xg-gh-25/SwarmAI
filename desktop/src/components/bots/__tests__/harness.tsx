@@ -5,6 +5,7 @@ import { act, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { inboxService, type GroupOut, type ItemOut, type LaneName, type TargetOut } from '../../../services/inbox';
 import { botsService, type BotDetail, type BotReport, type RosterRow, type WakeRecord } from '../../../services/bots';
+import { inboxAutoService, type AutoOut } from '../../../services/inboxAuto';
 import { jobsService, type JobRosterRow } from '../../../services/jobs';
 import { BotsContent } from '../BotsContent';
 import { forgetEdits } from '../kit';
@@ -48,6 +49,10 @@ export const job = (id: string, over: Partial<JobRosterRow> = {}): JobRosterRow 
   lastRun: '2026-12-25T01:00:00Z', lastError: null, schedule: '0 1 * * *', lastStatus: 'success', type: 'agent_task',
   source: 'user', totalRuns: 3, ...over });
 
+export const noAuto = (over: Partial<AutoOut> = {}): AutoOut => ({
+  settings: { mode: 'off', since: '', ask_for: [], only_some: false, only_for: [], assistants: [], brains: [], files: [], sign: true },
+  outside: '', mode_now: 'off', has_directory: true, marks: { right: 0, wrong: 0 }, waiting: [], trial: [], answered: [], ...over });
+
 export interface World {
   roster: RosterRow[];
   /** `<bot>/<lane>`: its open items; an action on one takes it out */
@@ -57,6 +62,8 @@ export interface World {
   answered: ItemOut[];
   details: BotDetail[];
   jobs: JobRosterRow[];
+  /** automatic replies; an action on one changes it */
+  auto: AutoOut;
 }
 
 /** What was put away is written once its way back is over: here, as when the window closes. */
@@ -68,10 +75,16 @@ export function serve(over: Partial<World> = {}) {
   forgetRuns();
   forgetVisits();
   localStorage.clear();
-  const world: World = { roster: [], items: {}, groups: [], answered: [], details: [], jobs: [], ...over };
+  const world: World = { roster: [], items: {}, groups: [], answered: [], details: [], jobs: [], auto: noAuto(), ...over };
   const inbox = spies(inboxService);
   const bots = spies(botsService);
   const jobs = spies(jobsService);
+  const auto = spies(inboxAutoService);
+  for (const read of [auto.get, auto.now, auto.mark, auto.writer]) read.mockImplementation(async () => world.auto);
+  auto.save.mockImplementation(async (changes: object) => (world.auto = { ...world.auto, settings: { ...world.auto.settings, ...changes } }));
+  auto.stop.mockImplementation(async (id: string) => (world.auto = { ...world.auto, waiting: world.auto.waiting.filter((r) => r.id !== id) }));
+  auto.heldBack.mockResolvedValue({ at: now(), people: [], problem: '' });
+  auto.takeBack.mockImplementation(async (_id: string, confirm?: boolean) => ({ done: !!confirm, text: 'x', to: 'DM · Ana', preview: '' }));
   const away = (id: string) => {
     for (const [k, list] of Object.entries(world.items)) world.items[k] = list.filter((i) => i.id !== id);
   };
@@ -117,7 +130,7 @@ export function serve(over: Partial<World> = {}) {
   bots.templates.mockResolvedValue([]);
   jobs.fetchRoster.mockImplementation(async () => world.jobs);
   jobs.fetchJobRuns.mockResolvedValue({ jobId: '', lastOutput: null, recent: [] });
-  return { world, inbox, bots, jobs };
+  return { world, inbox, bots, jobs, auto };
 }
 
 type Props = Partial<Parameters<typeof BotsContent>[0]>;

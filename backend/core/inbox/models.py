@@ -2,7 +2,8 @@
 
 Design: ``docs/design/2026-11-20-inbox.md``. The Inbox pulls the person's own messages from
 pluggable sources (Slack, mail, GitHub, feeds), triages them into lanes, drafts replies and
-sends a reply only on the person's click in the desktop UI.
+sends a reply on the person's click in the desktop UI or, when they turned it on and every
+condition holds, by itself (``core/inbox/auto_reply``).
 
 This module holds plain data only: no I/O, no database, no model calls. The store
 (``core/inbox/store.py``), the sources (``core/inbox/sources/``), triage and drafting
@@ -17,6 +18,7 @@ Key public symbols:
 - ``Message``     one message as a source returns it (normalised)
 - ``Thread``      a thread fetched fresh, with the resolved reply target
 - ``Look``        an open item's conversation read again, with the person's reactions on it
+- ``Author``      who wrote a message, as the source knows them; ``Place``: who can read a conversation
 - ``ReplyTarget`` the resolved recipients of a reply and the flags a person must see
 - ``PullResult``  what one ``pull`` returns: new messages and the next cursor
 - ``SendReceipt`` what a source returns after sending, or after finding a sent reply
@@ -67,7 +69,8 @@ class SendStatus(str, Enum):
 class SendOrigin(str, Enum):
     CLICK = "click"  # the person clicked 发送 in the desktop UI
     SLACK_BUTTON = "slack_button"  # an older version's: the person pressed Send on a Bot's Slack DM
-    # sent without a click, ``auto:<producer>``: a job or skill that sent it itself and only
+    # sent without a click, ``auto:<producer>``: an automatic reply the person turned on
+    # (``auto:inbox-reply``, core.inbox.auto_reply); a job or skill that sent it itself and only
     # recorded it (``inbox submit --sent``), or (``auto:bot:<id>``) a reply an older
     # version's Bot sent itself
     AUTO = "auto"
@@ -183,6 +186,28 @@ class Look:
 
     messages: tuple[Message, ...] = ()
     reactions: Optional[tuple[str, ...]] = None
+
+
+@dataclass(frozen=True)
+class Author:
+    """Who an author is in the source's workspace. ``handle``: their user name there; "" / None:
+    the source did not say."""
+
+    id: str
+    handle: str = ""
+    name: str = ""
+    same_workspace: Optional[bool] = None
+    is_bot: Optional[bool] = None
+    is_guest: Optional[bool] = None
+
+
+@dataclass(frozen=True)
+class Place:
+    """Who can read a conversation. ``shared``: with people outside the workspace; ``public``:
+    everyone in the workspace; None: the source did not say."""
+
+    shared: Optional[bool] = None
+    public: Optional[bool] = None
 
 
 @dataclass(frozen=True)

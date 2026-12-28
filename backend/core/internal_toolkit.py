@@ -86,10 +86,16 @@ out.
 Each of ``cert_mint``, ``session_check`` and ``mounts`` may be declared alone; the table is read
 whole by every reader, so a value one of them cannot use makes all of them refuse it.
 
+A toolkit may bring the company's people directory, asked who is a leader of the person before
+an automatic reply is sent (``core.inbox.auto_reply.directory`` has the contract)::
+
+    [people_directory]
+    lookup = "bin/people-lookup"
+
 Public: ``CONFIG_KEY``, ``MANIFEST``, ``ToolkitError``, ``Manifest``, ``CertMint``,
 ``SessionCheck``, ``MachineMounts``, ``toolkit_dir()``, ``installed()``, ``profiles_dir()``,
 ``skills_dir()``, ``gates_dir()``, ``manifest()``, ``cert_mint()``, ``session_check()``,
-``machine_mounts()``, ``gate_source(name)``,
+``machine_mounts()``, ``people_directory()``, ``gate_source(name)``,
 ``is_internal_skill(name)``.
 """
 from __future__ import annotations
@@ -348,6 +354,19 @@ def machine_mounts() -> Optional[MachineMounts]:
     if table is None or not table["mounts"]:
         return None
     return MachineMounts(paths=table["mounts"], hosts=table["hosts"])
+
+
+def people_directory() -> Optional[str]:
+    """The command line of the toolkit's people directory as written; None with no toolkit or no
+    such table. Raises ``ToolkitError`` when the manifest or the table cannot be used."""
+    data = _manifest_data()
+    if data is None or "people_directory" not in data:
+        return None
+    table = data["people_directory"]
+    if not isinstance(table, dict) or set(table) != {"lookup"} or not isinstance(table["lookup"], str) \
+            or not table["lookup"].strip():
+        raise ToolkitError(f"{MANIFEST}: [people_directory] must be a table with one key, lookup, a command line")
+    return table["lookup"]
 
 
 def gate_source(name: str) -> Optional[Path]:

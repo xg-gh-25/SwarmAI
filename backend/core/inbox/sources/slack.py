@@ -78,6 +78,15 @@ conversation's words must not be drafted into it. Identity comes from the backen
 which has no "who am I" tool, the author of the person's own latest message (search
 ``from:me``).
 
+For automatic replies (``core.inbox.auto_reply``): ``who`` (users.info; slack-mcp's
+``lookup_user``), ``place`` (conversations.info; ``get_channel``), ``since``, ``again``,
+``own_public`` and ``taking_back`` / ``take_back`` (chat.delete; slack-mcp's ``delete_message``
+gives a preview and a token, ``confirm_message`` deletes: the person sees that preview
+first). What Slack does not say is None, never guessed: slack-mcp names no team (the mail domain of
+the same company says it instead) and no guest, and its ``isShared`` is true too for what only the
+company's own workspaces share. A message with a file or a forwarded
+message has ``extra["attached"]``: its text is not all it says.
+
 Options: ``watched_channels``, ``tool_family`` (mcp), ``max_dms`` (50), ``max_threads``
 (20), ``max_pages`` (5), ``thread_lookback_days`` (7), ``first_pull_hours`` (24),
 ``pull_budget_s`` (120), ``history_days`` (30).
@@ -97,9 +106,11 @@ from typing import Any, ClassVar, Optional
 from urllib.parse import parse_qs, urlparse
 
 from core.inbox.models import (
+    Author,
     Identity,
     Look,
     Message,
+    Place,
     PullResult,
     ReplyTarget,
     SendReceipt,
@@ -244,6 +255,31 @@ def _reacted_by(reactions: list[dict], me: Identity) -> tuple[str, ...]:
     return tuple(out)
 
 
+#: mail providers anyone can have an address at: the same one says nothing of a company
+_PUBLIC_MAIL = frozenset("""gmail.com googlemail.com outlook.com hotmail.com live.com msn.com yahoo.com icloud.com me.com
+aol.com proton.me protonmail.com gmx.com gmx.de gmx.net web.de mail.com mail.ru yandex.ru yandex.com qq.com foxmail.com
+163.com 126.com sina.com naver.com daum.net zoho.com""".split())
+
+
+def _company(user: dict) -> str:
+    """The company mail domain of a person; "" when there is none to tell."""
+    _, at, domain = str(user.get("email") or (user.get("profile") or {}).get("email") or "").strip().lower().rpartition("@")
+    return domain if at and domain not in _PUBLIC_MAIL else ""
+
+
+def _says(d: dict, *names: str) -> Optional[bool]:
+    """The first of *names* that is true or false in *d*; None: it says none."""
+    return next((d[n] for n in names if isinstance(d.get(n), bool)), None)
+
+
+def _attached(raw: dict) -> bool:
+    """Whether the message carries more than its text: a file, a forwarded message. The preview
+    of a link in the text is not more."""
+    cards = [a for a in raw.get("attachments") or () if isinstance(a, dict)]
+    return bool(raw.get("files") or raw.get("sharedMessages")
+                or any(a.get("is_share") or not (a.get("from_url") or a.get("original_url")) for a in cards))
+
+
 def _as_aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
@@ -351,6 +387,19 @@ class _SlackSource:
 
     async def _resolve_channel(self, name: str) -> Optional[str]:
         return name
+
+    async def _user(self, user_id: str) -> dict:
+        """What the backend knows of a person; {} when it names nobody or somebody else."""
+        raise NotImplementedError
+
+    async def _channel(self, channel: str) -> dict:
+        raise NotImplementedError
+
+    async def taking_back(self, external_msg_id: str) -> tuple[str, str]:
+        raise NotImplementedError
+
+    async def take_back(self, external_msg_id: str, token: str) -> None:
+        raise NotImplementedError
 
     def _know_dm(self, channel: str, peer: str, name: str) -> None:
         """Keep what the DM list says of a conversation."""
@@ -592,6 +641,69 @@ class _SlackSource:
         own.sort(key=lambda m: m.received_at)
         return own[-int(limit):]
 
+    # -- what an automatic reply asks (core.inbox.auto_reply) -------------------
+
+    async def who(self, author_id: str) -> Author:
+        await self.whoami()
+        user = await self._user(author_id)
+        if not user:
+            return Author(id=author_id)
+        team = str(_first(user, "team_id", "teamId", "team") or "")
+        same = team == self._team_id if team and self._team_id else None
+        if not team and _company(user):
+            # slack-mcp names no team: the mail address of the same company says it instead
+            mine = _company(user if author_id == self._me_id else await self._user(self._me_id))
+            same = True if mine == _company(user) else None
+        if _says(user, "is_stranger", "isStranger"):
+            same = False
+        guest = [_says(user, a, b) for a, b in (("is_restricted", "isRestricted"),
+                                                ("is_ultra_restricted", "isUltraRestricted"))]
+        return Author(id=author_id, handle=str(user.get("name") or ""),
+                      name=str(_first(user, "real_name", "realName", "display_name", "displayName") or ""),
+                      same_workspace=same, is_bot=_says(user, "is_bot", "isBot"),
+                      is_guest=True if True in guest else None if None in guest else False)
+
+    async def place(self, ref: ThreadRef) -> Place:
+        channel, _ = self._ref_parts(ref)
+        info = await self._channel(channel)
+        outside = [_says(info, "is_ext_shared", "isExtShared"), _says(info, "is_pending_ext_shared")]
+        shared = True if True in outside else False if outside[0] is False else None
+        if shared is None and _says(info, "is_shared", "isShared") is False:
+            shared = False      # true says less: it may be shared only among the company's own workspaces
+        private = _says(info, "is_private", "isPrivate")
+        return Place(shared=shared,
+                     public=channel.startswith("C") and private is False)
+
+    async def since(self, ref: ThreadRef, after: datetime) -> tuple[Message, ...]:
+        after = _as_aware(after)
+        return tuple(m for m in await self._thread_messages(ref, after.timestamp()) if m.received_at >= after)
+
+    async def again(self, ref: ThreadRef, external_id: str) -> Optional[Message]:
+        await self.whoami()
+        channel, thread_ts = self._ref_parts(ref)
+        ts = external_id.partition(":")[2]
+        raws = (await self._replies(channel, thread_ts, oldest=ts) if thread_ts
+                else await self._history_page(channel, _ts(ts) - 1, f"{_ts(ts) + 1:.6f}", _PAGE))
+        return next((m for m in (self._to_message(r, channel) for r in raws)
+                     if m is not None and m.external_id == external_id), None)
+
+    async def own_public(self, words: str, limit: int = 5) -> list[Message]:
+        me = await self.whoami()
+        # plain words only: the search's own operators (from:, in:) are never taken from a message
+        plain = " ".join(re.findall(r"\w+", words))
+        if not plain:
+            return []
+        out = []
+        for raw in await self._search_page(f"from:<@{self._me_id}> {plain}", 20, 1):
+            channel = raw.get("channel") if isinstance(raw.get("channel"), dict) else {}
+            if (_says(channel, "is_private", "isPrivate") is not False or not str(channel.get("id") or "").startswith("C")
+                    or any(channel.get(k) for k in ("is_im", "is_mpim", "is_ext_shared", "isExtShared"))):
+                continue
+            m = self._to_message(raw, None)
+            if m is not None and me.is_me(m.author_id):
+                out.append(m)
+        return out[:limit]
+
     async def close(self) -> None:
         return None
 
@@ -750,7 +862,7 @@ class _SlackSource:
             is_group=not one_to_one,
             mentions_me=self._mentioned(text, False),
             is_bot=is_bot,
-            extra={"ts": ts, "thread_ts": thread_ts, "external": shared or self._from_other_team(raw),
+            extra={"ts": ts, "thread_ts": thread_ts, "attached": _attached(raw), "external": shared or self._from_other_team(raw),
                    **self._about(channel, channel_name, is_dm and not one_to_one)},
         )
 
@@ -801,9 +913,10 @@ class SlackMcpSource(_SlackSource):
     get_reactions (when the server has it), post_message."""
 
     FAMILY: ClassVar[str] = "slack-mcp"
-    READ_TOOLS: ClassVar[frozenset[str]] = frozenset({"search", "list_dms", "get_messages", "get_thread", "get_reactions"})
-    OPTIONAL_TOOLS: ClassVar[frozenset[str]] = frozenset({"get_reactions"})
-    WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({"post_message"})
+    READ_TOOLS: ClassVar[frozenset[str]] = frozenset({
+        "search", "list_dms", "get_messages", "get_thread", "get_reactions", "lookup_user", "get_channel"})
+    OPTIONAL_TOOLS: ClassVar[frozenset[str]] = frozenset({"get_reactions", "lookup_user", "get_channel"})
+    WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({"post_message", "delete_message", "confirm_message"})
     ALLOWED_ARGS: ClassVar[dict[str, frozenset[str]]] = {
         "search": frozenset({"query", "sort", "sort_dir", "count", "scope", "page"}),
         "list_dms": frozenset({"limit"}),
@@ -811,7 +924,11 @@ class SlackMcpSource(_SlackSource):
         "get_thread": frozenset({"channel", "threadTs", "limit"}),
         "get_reactions": frozenset({"channel", "channelId", "channel_id",
                                     "timestamp", "ts", "messageTs", "message_ts"}),
+        "lookup_user": frozenset({"query"}),
+        "get_channel": frozenset({"channel"}),
         "post_message": frozenset({"channel", "text", "asUser", "replyTo", "reply_broadcast"}),
+        "delete_message": frozenset({"channel", "messageTs"}),
+        "confirm_message": frozenset({"token"}),
     }
 
     def __init__(self, config: SourceConfig, *, client: Any = None) -> None:
@@ -999,9 +1116,52 @@ class SlackMcpSource(_SlackSource):
             url = str(_first(data, "permalink", "url") or "")
         return ts, url
 
+    async def _user(self, user_id: str) -> dict:
+        data = await self._call("lookup_user", {"query": user_id})
+        user = data.get("user") if isinstance(data, dict) and isinstance(data.get("user"), dict) else data
+        return user if isinstance(user, dict) and str(user.get("id") or "") == user_id else {}
+
+    async def _channel(self, channel: str) -> dict:
+        data = await self._call("get_channel", {"channel": channel})
+        info = data.get("channel") if isinstance(data, dict) and isinstance(data.get("channel"), dict) else data
+        return info if isinstance(info, dict) and str(info.get("id") or "") == channel else {}
+
+    async def _write(self, tool: str, args: dict) -> Any:
+        from core.mcp_stdio_client import McpError, parse_tool_result
+
+        client = await self._get_client()
+        with self._gate.allow_writes(tool):
+            self._gate.check(tool, args, write=True)
+            try:
+                return parse_tool_result(await client.call_tool(tool, args, timeout=write_timeout()))
+            except McpError as exc:
+                raise SendFailed(str(exc)) from exc
+
+    async def taking_back(self, external_msg_id: str) -> tuple[str, str]:
+        channel, _, ts = external_msg_id.partition(":")
+        data = await self._write("delete_message", {"channel": channel, "messageTs": ts})
+        fields = data if isinstance(data, dict) else {}
+        preview = fields.get("preview") if isinstance(fields.get("preview"), str) else ""
+        token = str(_first(fields, "token", "confirmationToken", "confirmation_token") or "")
+        if not token:
+            # never one in the preview: that is the message's own text
+            rest = {k: v for k, v in fields.items() if k != "preview"} if fields else data
+            found = _TOKEN.search(rest if isinstance(rest, str) else json.dumps(rest, ensure_ascii=False))
+            token = found.group(0) if found else ""
+        if not token:
+            raise SendFailed("Slack did not offer to delete this message")
+        return preview, token
+
+    async def take_back(self, external_msg_id: str, token: str) -> None:
+        await self._write("confirm_message", {"token": token})
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.close()
+
+
+#: the single-use token of a slack-mcp write preview
+_TOKEN = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
 
 
 def _latest_of(item: dict) -> Optional[float]:
@@ -1043,9 +1203,9 @@ class SlackWebSource(_SlackSource):
     SECRET_NAMES: ClassVar[frozenset[str]] = frozenset({"user_token"})
     READ_TOOLS: ClassVar[frozenset[str]] = frozenset({
         "auth.test", "conversations.list", "conversations.history", "conversations.replies",
-        "search.messages", "chat.getPermalink",
+        "search.messages", "chat.getPermalink", "users.info", "conversations.info",
     })
-    WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({"chat.postMessage"})
+    WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({"chat.postMessage", "chat.delete"})
     ALLOWED_ARGS: ClassVar[dict[str, frozenset[str]]] = {
         "auth.test": frozenset(),
         "conversations.list": frozenset({"types", "exclude_archived", "limit", "cursor"}),
@@ -1053,7 +1213,10 @@ class SlackWebSource(_SlackSource):
         "conversations.replies": frozenset({"channel", "ts", "limit", "oldest", "inclusive"}),
         "search.messages": frozenset({"query", "sort", "sort_dir", "count", "page"}),
         "chat.getPermalink": frozenset({"channel", "message_ts"}),
+        "users.info": frozenset({"user"}),
+        "conversations.info": frozenset({"channel"}),
         "chat.postMessage": frozenset({"channel", "text", "thread_ts"}),
+        "chat.delete": frozenset({"channel", "ts"}),
     }
 
     def __init__(self, config: SourceConfig, *, transport: Any = None, token_reader: Any = None) -> None:
@@ -1205,6 +1368,25 @@ class SlackWebSource(_SlackSource):
                 logger.info("slack source %s: posted, but no permalink: %s", self.config.id, type(exc).__name__)
                 url = ""
         return ts, url
+
+    async def _user(self, user_id: str) -> dict:
+        user = (await self._api("users.info", {"user": user_id})).get("user")
+        return user if isinstance(user, dict) and str(user.get("id") or "") == user_id else {}
+
+    async def _channel(self, channel: str) -> dict:
+        info = (await self._api("conversations.info", {"channel": channel})).get("channel")
+        return info if isinstance(info, dict) and str(info.get("id") or "") == channel else {}
+
+    async def taking_back(self, external_msg_id: str) -> tuple[str, str]:
+        return "", external_msg_id      # Slack shows no preview; the caller has the text
+
+    async def take_back(self, external_msg_id: str, token: str) -> None:
+        channel, _, ts = external_msg_id.partition(":")
+        with self._gate.allow_writes("chat.delete"):
+            try:
+                await self._api("chat.delete", {"channel": channel, "ts": ts}, write=True)
+            except (SourceAuthError, SlackApiError) as exc:
+                raise SendFailed(str(exc)) from exc
 
     async def close(self) -> None:
         if self._http is not None:

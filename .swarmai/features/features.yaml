@@ -676,3 +676,17 @@ features:
     expect: No content runs past the page's edge or is cut off where no scroll reaches it, in both viewports
     target: app
     spec: specs/overlays-fit-window-wmag.spec.ts
+  - id: bots-inbox-by-itself-w5ne
+    title: The Inbox Bot answers by itself what is certain, and the person can stop it
+    reach: Click Bots in the left nav, then Inbox, with automatic replies on; press Stop on the reply about to go out; open Answered for you and mark a reply wrong; open the Bot's settings
+    expect: The reply counts down on top and is gone after Stop; a draft says why it was not answered by itself; after the wrong mark nothing more goes out and the settings show Trial
+    target: app
+    owns:
+      - backend/core/inbox/auto_reply/
+      - backend/routers/inbox_auto.py
+      - backend/schemas/inbox_auto.py
+      - desktop/src/components/bots/AutoReply.tsx
+      - desktop/src/components/bots/AutoReplySettings.tsx
+      - desktop/src/services/inboxAuto.ts
+      - .swarmai/features/fixtures/inbox_auto/
+    spec: specs/bots-inbox-by-itself-w5ne.spec.ts

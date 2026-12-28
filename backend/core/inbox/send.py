@@ -1,5 +1,5 @@
-"""The Inbox send path: a reply goes out only on the person's click, to the target they saw,
-at most once.
+"""The Inbox send path, the only one: a reply goes out to the target it was made for, at most
+once, on the person's click or, when they turned it on, as an automatic reply.
 
 Design: ``docs/design/2026-11-20-inbox.md`` §8. The route (``routers/inbox.py``) checks
 that the caller is the person (``core.caller_identity.require_person``) first; this module
@@ -36,14 +36,20 @@ after the source sent.
 The reply runs in its own task, shielded from the request: a client that disconnects
 mid-send does not cancel it, so the row always reaches its outcome.
 
-One caller starts a send, the person's: the route, for their click in the app (origin
-``click``). A Bot never sends: its replies wait as drafts for the person
-(core.bots.actions). A row an older version recorded with origin ``slack_button`` (a Send
-button on a Bot's Slack DM) is the person's own too. Rows an older version's Bot sent itself (origin ``auto:bot:<id>``)
-are still reconciled and recorded as ``origin: auto`` feedback, and a resend of one is the
-person's click.
+Two callers start a send:
 
-Public: ``SendRefused``, ``target_for``, ``send_item``, ``not_sent``,
+- the person's click in the app (origin ``click``), through the route;
+- ``core.inbox.auto_reply`` (origin ``AUTO_REPLY``), a program: no model session reaches it. It
+  passes ``last_look``, which is given the source and the thread just read for the target check
+  and raises unless every condition still holds (what it raises reaches the caller as it is). Its row is reserved only
+  while the item is open and nothing was ever sent for it, in one statement.
+
+A Bot's own session never sends: its replies wait as drafts (core.bots.actions). A row an older
+version recorded with origin ``slack_button`` is the person's own; those an older version's Bot
+sent (``auto:bot:<id>``) and the automatic replies are reconciled like any other and recorded
+as ``origin: auto`` feedback; a resend of one is the person's click.
+
+Public: ``AUTO_REPLY``, ``SendRefused``, ``target_for``, ``send_item``, ``not_sent``,
 ``resend``, ``recover_reserved``, ``reconcile_unknown``, ``REPLY_TIMEOUT_S``.
 """
 from __future__ import annotations
@@ -53,7 +59,7 @@ import difflib
 import json
 import logging
 from dataclasses import asdict
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from core.inbox import feedback, store
 from core.inbox.models import (
@@ -62,6 +68,7 @@ from core.inbox.models import (
     SendOrigin,
     SendStatus,
     SourceHealth,
+    Thread,
     ThreadRef,
     target_sha,
 )
@@ -72,6 +79,8 @@ logger = logging.getLogger(__name__)
 
 #: bounds a reply that hangs; the outcome is then ``unknown``, never retried
 REPLY_TIMEOUT_S = 120.0
+#: the origin of an automatic reply (core.inbox.auto_reply)
+AUTO_REPLY = f"{SendOrigin.AUTO.value}:inbox-reply"
 
 _IN_FLIGHT: set[asyncio.Task] = set()
 _SPAN_JOIN = 8
@@ -134,12 +143,11 @@ async def _open(source_row: dict) -> Source:
         raise SendRefused(503, "source_unavailable", type(exc).__name__)
 
 
-async def _fresh_target(source: Source, ref: ThreadRef) -> Optional[ReplyTarget]:
+async def _fresh_thread(source: Source, ref: ThreadRef) -> Thread:
     try:
-        thread = await source.thread(ref)
+        return await source.thread(ref)
     except Exception as exc:  # noqa: BLE001 — auth or network: nothing can be checked
         raise SendRefused(503, "source_unavailable", type(exc).__name__)
-    return thread.target
 
 
 async def _source_can_send(source: Source, source_row: dict) -> bool:
@@ -158,7 +166,7 @@ async def target_for(item_id: str) -> dict:
     source = await _open(source_row)
     try:
         ref = store.ref_from_json(item["thread_ref"])
-        target = await _fresh_target(source, ref)
+        target = (await _fresh_thread(source, ref)).target
         if target is None:
             raise SendRefused(409, "cannot_send", "this thread cannot be replied to")
         return _target_out(target, ref, await _source_can_send(source, source_row))
@@ -174,10 +182,11 @@ async def _close(source: Source) -> None:
 
 
 async def _checks(item: dict, source_row: dict, source: Source, text: str,
-                  shown_sha: str) -> tuple[ThreadRef, ReplyTarget]:
+                  shown_sha: str) -> tuple[ThreadRef, ReplyTarget, Thread]:
     """Design §8 steps 1-3. Raises ``SendRefused``."""
     ref = store.ref_from_json(item["thread_ref"])
-    target = await _fresh_target(source, ref)
+    thread = await _fresh_thread(source, ref)
+    target = thread.target
     if target is None:
         raise SendRefused(409, "cannot_send", "this thread cannot be replied to")
     if target_sha(target, ref) != shown_sha:
@@ -192,29 +201,34 @@ async def _checks(item: dict, source_row: dict, source: Source, text: str,
     if redacted != text:
         raise SendRefused(409, "redacted", "the text contains what looks like a credential",
                           spans=redaction_spans(text, redacted))
-    return ref, target
+    return ref, target, thread
 
 
 async def send_item(item_id: str, text: str, shown_sha: str,
-                    draft_id: Optional[str] = None) -> dict:
-    """Send one reply on the person's click in the app (module docstring). Returns
-    ``SendOut`` fields."""
+                    draft_id: Optional[str] = None, *, origin: str = SendOrigin.CLICK.value,
+                    send_id: Optional[str] = None,
+                    last_look: Optional[Callable[[Source, Thread], Awaitable[None]]] = None) -> dict:
+    """Send one reply (module docstring): the person's click, or with *origin*, *send_id* and
+    *last_look* an automatic one. Returns ``SendOut`` fields."""
     from database import db
     item, source_row = await _load(item_id)
     source = await _open(source_row)
     handed_over = False
     try:
-        ref, target = await _checks(item, source_row, source, text, shown_sha)
+        ref, target, thread = await _checks(item, source_row, source, text, shown_sha)
+        if last_look is not None:
+            await last_look(source, thread)
         stamp = store.ts(store.now())
-        row = {"id": store.new_id("snd"), "item_id": item_id, "source_id": item["source_id"],
-               "draft_id": draft_id, "origin": SendOrigin.CLICK.value,
+        row = {"id": send_id or store.new_id("snd"), "item_id": item_id, "source_id": item["source_id"],
+               "draft_id": draft_id, "origin": origin,
                "target": _target_json(target), "target_sha": shown_sha, "text": text,
                "status": SendStatus.RESERVED.value, "external_msg_id": None, "url": "",
                "error": "", "created_at": stamp, "sent_at": None, "updated_at": stamp}
-        if not await db.inbox_insert_send(row):
+        if not await db.inbox_insert_send(row, only="open" if last_look is None else "first"):
             existing = await db.inbox_open_send(item_id)
-            if existing is None:     # settled between the two statements: read it again
-                raise SendRefused(409, "not_open", "the item was just sent")
+            if existing is None:
+                await _refuse_if_removed(item, row["id"])
+                raise SendRefused(409, "not_open", "the item was just sent, or is no longer open")
             return await store.send_out(existing, item=item, source=source_row)
         await _refuse_if_removed(item, row["id"])
         handed_over = True
@@ -376,7 +390,7 @@ async def resend(send_id: str) -> dict:
     source = await _open(source_row)
     handed_over = False
     try:
-        ref, _target = await _checks(item, source_row, source, row["text"], row["target_sha"])
+        ref, _target, _thread = await _checks(item, source_row, source, row["text"], row["target_sha"])
         # the person's click sends it now: a failed automatic send becomes theirs
         mine = {"origin": SendOrigin.CLICK.value} if _automatic(row) else {}
         if not await db.inbox_update_send(send_id, store.ts(store.now()),

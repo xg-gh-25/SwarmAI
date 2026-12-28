@@ -68,7 +68,8 @@ One pull of a source:
    second pull in a row cut that way is an ``error`` (with the fix and the failing streak
    above): a call that hangs on every pull is a failure the person sees.
 
-7. Follow-up (the Inbox Bot's own sources, ``core.inbox.owners``), once the pull's cursor and
+7. Follow-up (the Inbox Bot's own sources, ``core.inbox.owners``; then the automatic replies are
+   woken, ``core.inbox.auto_reply.engine``, a task of their own), once the pull's cursor and
    health are stored: the open items are followed (``follow_up.run``: answered elsewhere, by a
    reaction, or moved on), its reads in what the pull left of the source's budget; then the
    groups' entries (``groups.update``). Neither can fail the pull, change the source's health or
@@ -452,6 +453,8 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
             fix=detail, last_error=note, last_pull_at=stamp, failing_s=failing)
         if category is SourceCategory.CONVERSATION and owner_of(row["kind"]) == INBOX:
             await _follow_up(row, source, me, 0.0 if limited is not None or cut else left)
+            from core.inbox.auto_reply import engine as auto_reply
+            auto_reply.wake()
         return health
     except RateLimited as exc:
         # not the person's to fix: no Needs You, the next pull waits. The backend answered,

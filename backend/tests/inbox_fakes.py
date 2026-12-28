@@ -26,7 +26,7 @@ from core.inbox.models import (
 from core.inbox.sources import base
 
 INBOX_TABLES = ("inbox_sources", "inbox_items", "inbox_drafts", "inbox_sends", "inbox_owner_feedback",
-                "inbox_feedback", "inbox_trend_summaries", "inbox_send_buttons")
+                "inbox_feedback", "inbox_trend_summaries", "inbox_send_buttons", "inbox_auto_replies")
 
 ME = Identity(ids=frozenset({"U_ME", "me@example.com"}), display="@me")
 # a day before the run, on the hour: inside the one-week window (store.ITEM_TTL_DAYS), so

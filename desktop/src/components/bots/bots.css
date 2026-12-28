@@ -189,6 +189,13 @@
   field-sizing: content;
 }
 .bt-draft:focus { border-color: color-mix(in srgb, var(--color-text) 28%, transparent); }
+/* a reply about to go out by itself: as wide as the one that waits below it */
+.bt-auto { max-width: 800px; padding: 16px 20px; }
+.bt-auto .bt-said { margin-top: 12px; }
+.bt-auto-part { margin: 0 0 24px; }
+/* a note with its button on one line */
+.bt-beside { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.bt-beside > .bt-note { margin-top: 0; }
 .bt-note { margin-top: 6px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .bt-note[data-tone="error"] { color: var(--color-status-error); }
 .bt-stop {

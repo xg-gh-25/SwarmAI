@@ -42,6 +42,7 @@ import { brainsWithPinnedQuery, getBrainRecent, getOneBrainRecent, searchBrains 
 import { attentionService } from '../../services/attention';
 import { workspaceLocationsService } from '../../services/workspace';
 import { ingestionService, type HealthWindow, type IngestionWindow } from '../../services/ingestion';
+import { inboxAutoService, type AutoOut } from '../../services/inboxAuto';
 import { inboxService, type InboxBot, type LaneName, type SendsFilter } from '../../services/inbox';
 
 /** The Bots service loads on demand (its own chunk), with the Bots page that uses it and
@@ -340,6 +341,22 @@ export const overlayQuery = {
     queryKey: ['overlay', 'inbox', 'groups', bot] as const,
     queryFn: asks(() => inboxService.groups(bot)),
     staleTime: OVERLAY_STALE_MS,
+    retry: false,
+  }),
+  /** Automatic replies: the setting and every list. While they are on it is read again by itself:
+   *  a reply starts its two minutes without a press here, and must be seen in time to stop it. */
+  inboxAuto: () => ({
+    queryKey: ['overlay', 'inbox', 'auto'] as const,
+    queryFn: () => inboxAutoService.get(),
+    staleTime: OVERLAY_STALE_MS,
+    refetchInterval: (q: { state: { data?: AutoOut } }) => (q.state.data?.waiting?.length ? 3_000 : q.state.data?.mode_now === 'on' ? 10_000 : false),
+    retry: false,
+  }),
+  /** Who the leader rule holds back: at most a day old in the backend, so a write leaves it. */
+  inboxHeldBack: () => ({
+    queryKey: ['overlay', 'inbox-held-back'] as const,
+    queryFn: () => inboxAutoService.heldBack(),
+    staleTime: 60 * 60_000,
     retry: false,
   }),
   inboxSends: (filter: SendsFilter, bot: InboxBot) => ({

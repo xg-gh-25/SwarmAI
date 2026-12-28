@@ -119,6 +119,10 @@ class WakeContext:
     notify: list[str] = field(default_factory=list)      # threads notify_self named
     watched: list[str] = field(default_factory=list)     # threads of watched people / projects
     digest: Optional[dict] = None                        # {kind, day, items: [DigestItem]}
+    #: replies sent automatically since the person was last told (``InputAdapter.answered``),
+    #: and what to call once the message with their number went out
+    answered: list = field(default_factory=list)
+    answered_told: Any = None
     told: dict[str, str] = field(default_factory=dict)   # thread -> facts sha already told
     dm: Optional[dict] = None                            # what send_wake_message did
     #: the open-loop reminders of this wake (``remind_loops``), until ``settle_reminders``
@@ -337,6 +341,18 @@ def _digest_items(ctx: WakeContext) -> list:
     return items
 
 
+def _answered_line(ctx: WakeContext) -> list:
+    """The day's one line on what was answered automatically."""
+    from core.bots.dm import DMItem, open_link
+    from core.ui_language import text
+    if not ctx.answered:
+        return []
+    what = text({"many": "{n} replies went out by themselves", "one": "1 reply went out by itself"},
+                {"many": "自动替你回复了 {n} 条", "one": "自动替你回复了 1 条"},
+                "one" if len(ctx.answered) == 1 else "many", n=len(ctx.answered))
+    return [DMItem(who="", what=what, due="", action="", link=open_link(ctx.bot_id, "auto"))]
+
+
 _REASON_EN = {"reply": "waits on your reply", "look": "needs something from you"}
 _REASON_ZH = {"reply": "在等你回复", "look": "需要你处理"}
 
@@ -381,7 +397,7 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
                    "threads": new, "told": {}, "digest": None}
     weekly = ctx.weekly if (ctx.weekly or {}).get("rows") else None
     reviews = [r for r in ctx.review_told if r.get("thread") in ctx.threads]
-    if not new and not digest and not loops_told and not weekly and not reviews:
+    if not new and not digest and not loops_told and not weekly and not reviews and not ctx.answered:
         ctx.dm = None
         return None
     if reviews:
@@ -394,12 +410,12 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
     if loops_told:
         # the reminders whose line the message holds in full (each digest item is one line
         # before them); one folded into "+N more" was not shown, so it is not done
-        entry["reminders"] = [str(loop["item"]) for loop in loops_told[:max(0, MAX_ITEMS - digest_n)]]
+        entry["reminders"] = [str(loop["item"]) for loop in loops_told[:max(0, MAX_ITEMS - digest_n - bool(ctx.answered))]]
 
     def build():
         # the lines and the title read the app language, the resolver the database: off the loop
         drafts = ctx.reminders.drafts if ctx.reminders is not None else {}
-        items = (_digest_items(ctx)
+        items = (_digest_items(ctx) + _answered_line(ctx)
                  + [_loop_dm_item(ctx, loop, getattr(drafts.get(str(loop["item"])), "verdict", None)
                                   == ALLOW) for loop in loops_told]
                  + _review_dm_items(ctx, reviews) + _dm_items(ctx, new))
@@ -411,10 +427,10 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
         # lines past it fold into "+N more"), or when it is alone in the message: longer
         # than one message, it never fits, and its link opens the whole table
         entry["weekly_shown"] = bool(weekly) and (len(items) <= MAX_ITEMS or news == 0)
-        if not (digest_n or new or loops_told or reviews):
+        if not (digest_n or new or loops_told or reviews or ctx.answered):
             title = _weekly_title(ctx)
         else:
-            title = _title(ctx, digest_n, len(new) + len(reviews), len(loops_told))
+            title = _title(ctx, digest_n, len(new) + len(reviews) + bool(ctx.answered), len(loops_told))
         return build_owner_dm(items, title=title)
     try:
         message = await executors.run_in("bots", build)
@@ -438,6 +454,12 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
     entry["delivered"] = result.startswith("sent")
     if entry["delivered"]:
         entry["told"] = {tid: shas[tid] for tid in told}
+        if ctx.answered and ctx.answered_told is not None:
+            entry["answered"] = len(ctx.answered)
+            try:
+                await ctx.answered_told(ctx.answered)
+            except Exception:  # noqa: BLE001 — the message went out; they are told again tomorrow
+                logger.warning("bots: %s: what was told could not be kept", ctx.bot_id, exc_info=True)
         if weekly and entry.get("weekly_shown"):
             # recorded only once delivered and shown whole: a message that did not go out,
             # or had no room for it, carries the report again at the next wake

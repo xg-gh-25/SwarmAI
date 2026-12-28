@@ -1013,10 +1013,17 @@ async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
     _the_person(request, "pausing or resuming a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
+    from core.bots.templates import INBOX_BOT
     await _nav(store.set_paused, bot_id, paused)
     if not paused:
         await _catch_up(bot_id)
-    from core.bots.templates import INBOX_BOT
+    if bot_id == INBOX_BOT:
+        # after the pause is written: a send that has not begun finds it, one that waits is stopped
+        from core.inbox.auto_reply import engine as auto_reply
+        if paused:
+            await auto_reply.stop_all("paused")
+        else:
+            auto_reply.wake()
     # the card answered is the list's card: the Inbox Bot's count reads the Inbox's replies
     replies = await _reply_threads() if bot_id == INBOX_BOT else frozenset()
     return await _nav(_card, bot_id, replies)
