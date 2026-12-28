@@ -240,7 +240,9 @@ def test_same_drift_never_raises_a_second_item(env, monkeypatch):
     assert (ctx / ctd.STATE_FILENAME).read_bytes() == state_after_first
     assert (ctx / ctd.STATE_FILENAME).stat().st_ino == inode_after_first
 
-    ok, _ = ctd.resolve(ctx, "SELF.md", tpl)  # the person keeps theirs
+    # the person keeps theirs, against the templates given, not the installed ones
+    monkeypatch.setattr(ctd, "default_templates_dir", lambda: tpl / "installed")
+    ok, _ = ctd.resolve(ctx, "SELF.md", tpl)
     assert ok and _live(ctx) == OLD_SELF + MINE
     for _ in range(2):
         assert ctd.check(ctx, tpl) == []

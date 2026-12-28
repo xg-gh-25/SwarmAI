@@ -1,4 +1,4 @@
-"""Connecting and changing the SwarmAI account (core/aws_account.connect, POST
+"""Connecting and changing the SwarmAI account (core/aws_account, POST
 /api/aws-account/connect; design 2026-10-31-swarmai-aws-account §6.1 ④, §6.5, §7.5).
 
 Questions answered:

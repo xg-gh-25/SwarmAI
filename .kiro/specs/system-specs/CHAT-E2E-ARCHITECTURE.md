@@ -157,7 +157,7 @@ _execute_on_session()
   │     Does NOT set AWS credentials (delegated to credential chain)
   │
   ├── 2. Pre-flight credential validation (Bedrock only)
-  │     CredentialValidator.is_valid() → boto3 STS get_caller_identity
+  │     CredentialValidator.check() → STS get_caller_identity
   │     If expired → yield error event, return early
   │
   ├── 3. _build_options(agent_config, enable_skills, enable_mcp, resume=None)

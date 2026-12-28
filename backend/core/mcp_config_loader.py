@@ -22,8 +22,8 @@ Key public symbols:
   (moved from ``mcp_config_builder.py``, unchanged logic).
 - ``inject_channel_mcp``        — Add channel-specific MCP server
   (moved from ``mcp_config_builder.py``, unchanged logic).
-- ``load_mcp_config``           — Synchronous entry point called by
-  ``PromptBuilder._build_mcp_config()``.  Reads both layers, merges,
+- ``load_mcp_config``           — Every enabled server, whatever its
+  tier (``load_mcp_config_for_cli``).  Reads both layers, merges,
   converts via ``add_mcp_server_to_dict()``, returns
   ``(mcp_servers, disallowed_tools)``.
 

@@ -425,7 +425,7 @@ Source files (11 editable .md files)
 PromptBuilder.build_system_prompt()
   │
   ├── 1. ContextDirectoryLoader (global context)
-  │     loader = ContextDirectoryLoader(SwarmWS/.context/, budget)
+  │     loader = ContextDirectoryLoader(SwarmWS/.context/)
   │     loader.ensure_directory()  → copy defaults from backend/context/
   │     context_text = loader.load_all(model_context_window)
   │       → ≥64K: L1 cache (if fresh) or assemble from 11 source files

@@ -33,7 +33,7 @@ These rules are the user trust model. Violating them destroys user customization
 ## Token Budget: Warn, Never Truncate
 
 - Budget tiers (`compute_token_budget`): ≥500K window → 150K, ≥200K → 50K, ≥64K → 30K,
-  <64K → instance default (L0 compact path). Below 32K, KNOWLEDGE.md is skipped.
+  <64K → the same default (L0 compact path). Below 32K, KNOWLEDGE.md is skipped.
 - The read-line NEVER truncates. Over budget, `_enforce_token_budget` logs an
   `over_budget` warning and returns full content. `_truncate_section` was deleted on
   2026-08-14; `truncatable` only marks the core files the memory page shows locked.

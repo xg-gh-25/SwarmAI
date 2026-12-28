@@ -545,7 +545,7 @@ def resolve(context_dir: Path, filename: str,
     if filename not in tracked_files():
         return False, f"{filename}: not a product-owned context file; nothing changed."
     context_dir = Path(context_dir)
-    templates_dir = default_templates_dir()
+    templates_dir = Path(templates_dir) if templates_dir else default_templates_dir()
     with md_lock(_state_path(context_dir)):
         state = _read_state(context_dir, isolate_corrupt=True)
         rec = state["files"].get(filename)

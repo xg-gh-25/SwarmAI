@@ -169,7 +169,7 @@ Key design decisions:
 | ≥ 500K tokens | 150,000 | `BUDGET_1M_MODEL` |
 | ≥ 200K tokens | 50,000 | `BUDGET_LARGE_MODEL` |
 | 64K – 200K | 30,000 | `DEFAULT_TOKEN_BUDGET` |
-| < 64K | 30,000 (instance default) | `self.token_budget` |
+| < 64K | 30,000 | `DEFAULT_TOKEN_BUDGET` |
 | None / 0 | 30,000 | `DEFAULT_TOKEN_BUDGET` |
 
 ### Ephemeral Headroom (`EPHEMERAL_HEADROOM`)
@@ -271,7 +271,7 @@ def load_all(self, model_context_window=200_000):
         return cached
 
     # Assemble from sources, write L1 cache
-    assembled = self._assemble_from_sources(model_context_window, dynamic_budget)
+    assembled = self._assemble_from_sources(dynamic_budget)
     if assembled:
         self._write_l1_cache(assembled, budget=dynamic_budget)
     return assembled
@@ -290,7 +290,7 @@ _build_system_prompt(agent_config, working_directory, channel_context)
   │
   ├── 1. ContextDirectoryLoader
   │     context_dir = Path(working_directory) / ".context"
-  │     loader = ContextDirectoryLoader(context_dir, budget, templates_dir)
+  │     loader = ContextDirectoryLoader(context_dir, templates_dir)
   │     loader.ensure_directory()
   │     model = _resolve_model(agent_config)
   │     model_context_window = _get_model_context_window(model)

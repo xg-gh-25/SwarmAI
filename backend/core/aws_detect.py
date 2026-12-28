@@ -18,7 +18,8 @@ SSO and console-login profiles are recorded as SwarmAI's own sign-in, never by r
 the person's CLI cache, design §6.1). A verification never refreshes a token, never
 reads stdin, and is killed with its children at a hang guard.
 
-Nothing here writes a file. The account's records are built by ``aws_account.connect``.
+Nothing here writes a file. The account's records are built by ``aws_account.verify_candidate``
+and written by ``aws_account.commit``.
 """
 from __future__ import annotations
 
