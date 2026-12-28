@@ -16,6 +16,7 @@ import os
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from core import caller_identity, job_message, placement_nudge, placement_record, swarm_out, task_repos
@@ -325,12 +326,22 @@ def _recorded(actor, command: str, dispatch_id: str, extra: Optional[dict[str, A
         logger.warning("swarm_out: command not recorded for %s", dispatch_id, exc_info=True)
 
 
+class _Conflict(Exception):
+    """``land`` met a branch the change no longer applies to (``conflict``)."""
+
+    def __init__(self, conflict):
+        super().__init__(str(conflict))
+        self.conflict = conflict
+
+
 async def _return(fn, *args) -> dict[str, Any]:
     from core import hive_return
     try:
         res = fn(*args)
         if hasattr(res, "__await__"):
             res = await res
+    except hive_return.ReturnConflict as e:
+        raise _Conflict(e) from None
     except hive_return.ReturnError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except swarm_out.SwarmOutError as e:
@@ -384,7 +395,10 @@ async def return_file(dispatch_id: str, url: str = "", path: str = "") -> dict[s
 
 @router.post("/runs/{dispatch_id}/return/land")
 async def return_land(dispatch_id: str, body: ReturnBody, request: Request) -> dict[str, Any]:
-    """Land the prepared commits: the panel's button, or the dispatching agent's command.
+    """Land the prepared commits: the panel's button, or the dispatching agent's command. A
+    change that no longer applies answers 409 with ``detail`` and, for the agent, ``next``: the
+    commands that go on, the first to take first (core/return_ways ``after_conflict``: back to
+    its worker with a correction already written; by hand last).
     The agent lands the repository's protected paths it reviewed (design
     2026-11-02-hive-run-decision-record §2: the funnel lands or re-runs, it never hands
     unlanded work to the person; the land entry keeps the paths and the reason), and the
@@ -399,8 +413,19 @@ async def return_land(dispatch_id: str, body: ReturnBody, request: Request) -> d
     if any(len(p) > 500 for p in body.reviewed):
         raise HTTPException(status_code=400, detail="a path is too long")
     await _allowed(actor, "return_land", dispatch_id)
-    out = await _return(asyncio.to_thread, hive_return.land, dispatch_id, body.key or "", body.tip or "",
-                        not actor.agent, body.summary, list(body.reviewed) if actor.agent else None)
+    try:
+        out = await _return(asyncio.to_thread, hive_return.land, dispatch_id, body.key or "", body.tip or "",
+                            not actor.agent, body.summary, list(body.reviewed) if actor.agent else None)
+    except _Conflict as e:
+        ways: list[dict[str, str]] = []
+        if actor.agent:
+            from core import return_ways
+            row = await _call(swarm_out.run_row(dispatch_id))
+            try:
+                ways = await asyncio.to_thread(return_ways.after_conflict, dispatch_id, e.conflict, row)
+            except Exception:  # noqa: BLE001 — the conflict is the answer; only its commands are missing
+                logger.exception("swarm_out: the ways on from a conflict could not be written")
+        return JSONResponse(status_code=409, content={"detail": str(e.conflict), **({"next": ways} if ways else {})})
     reviewed = (out.get("reviewed") or []) if isinstance(out, dict) else []
     _recorded(actor, "return_land", dispatch_id, {"reviewed": reviewed} if reviewed else None)
     return out

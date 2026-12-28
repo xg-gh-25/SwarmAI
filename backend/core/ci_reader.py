@@ -505,7 +505,8 @@ def _run_id(run_id) -> int:
 def failed_log(repo: Union[str, Path], run_id, dest_dir: Union[str, Path]) -> Path:
     """Save ``gh run view <run_id> --log-failed`` of *repo*'s origin to a file in
     *dest_dir* and return its path (``ci-run-<id>-failed.log``). The text is never
-    returned or read: the caller hands the location on, as CI output (data). Raises
+    returned or read here: the caller hands on the location, as CI output (data), or its
+    end with credentials redacted (core/return_ways ``red_text``). Raises
     CiReadError when gh fails or times out (no file is left), ValueError for a run id
     that is not a positive integer."""
     run_id = _run_id(run_id)

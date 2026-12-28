@@ -9,15 +9,15 @@ here, trusting nothing the Hive reported beyond "there is a bundle with this sha
   directory this host sent (core/hive_bundle.key);
 - the bundle's bytes have the sha256 the run's outcome named, within the size limit;
 - ``git bundle verify`` passes, it has exactly one ref, and every prerequisite is an
-  ancestor of this repository's main branch (the branch itself, not its upstream; a
-  checkout that is only behind its upstream, with no uncommitted change and in no
-  operation, takes commits built on the upstream's tip, after one bounded fetch of it:
-  they are reviewed against that tip and the checkout is fast-forwarded there only when
-  they land, ``_catch_up`` / ``land``, as a task sent from a lagging checkout starts from
-  the remote's branch; the same holds when every prerequisite is on main but the Hive
-  pulled the upstream during the run, so commits between main and the tip are the
-  upstream's: checked after the fetch, they are not counted as the run's change; any other
-  prerequisite only the upstream has is refused until main is brought up to date), or
+  ancestor of this repository's main branch or, after one bounded fetch, of its upstream:
+  a task brings its commits onto its upstream's newest commit before it returns them
+  (core/task_upstream), and one sent from a lagging checkout starts there. The commits
+  between main and the tip that the upstream has are the upstream's, never the run's
+  change: the review counts from where the tip leaves the upstream (``_catch_up``). A main
+  that is only behind its upstream is fast-forwarded there when the commits land, and not
+  before; one with commits of its own the upstream lacks (landings not pushed yet) or
+  uncommitted changes in the way is not moved, and the run's change alone is replayed onto
+  it. A prerequisite neither has is refused, or
   it has its equivalent there, as when main's history was rewritten since the
   dispatch: the prerequisite is still on this machine and exactly one commit of main
   makes the same change (``git patch-id --stable``, among the newest
@@ -101,7 +101,10 @@ that returned more makes an earlier turn's take-back stale);
 merges the reviewed change (``base..tip``; for a later turn of the same run, what came
 after the tip that landed) onto the run's branch from objects only (no working tree, no
 hook, no filter), as one commit with a message this host writes (the Hive's commits stay at the ``refs/hive/`` ref),
-and fast-forwards the branch to it (a tip already on the branch, every commit of it there
+and fast-forwards the branch to it. When the branch moved past the reviewed base the answer
+says which files both sides changed (``since``: none in common, no test is due). When the
+change does not apply there, ``ReturnConflict`` names the files and what core/return_ways
+needs to write the correction that sends it back to its worker; by hand is the last way (a tip already on the branch, every commit of it there
 because the Hive delivered its change itself and the checkout pulled it, is recorded as landed
 with no commit: ``already_on`` names the branch and the commits from the base to the tip, none
 when base == tip, and where a revert undoes back to; the same tree reached by other commits, the tip not on the branch, is still
@@ -159,6 +162,19 @@ _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 
 class ReturnError(ValueError):
     """The commits cannot be taken back or landed (the message says why)."""
+
+
+class ReturnConflict(ReturnError):
+    """The run's change does not apply onto the branch as it is now: nothing landed.
+    *files* conflict; *head* is the branch's commit it met; *lacks*: how many upstream
+    commits the run sits on that the branch does not have (it is the branch that is behind);
+    *unpushed*: the branch's commits that touch those files and only this machine has. What
+    to do next is core/return_ways ``after_conflict``'s."""
+
+    def __init__(self, message: str, state: dict, head: str, files: list[str], lacks: int,
+                 unpushed: list[str]):
+        super().__init__(message)
+        self.state, self.head, self.files, self.lacks, self.unpushed = state, head, files, lacks, unpushed
 
 
 class ReplayRefused(ReturnError):
@@ -587,43 +603,35 @@ def _behind_upstream(repo: Path, sha: str, branch: str) -> bool:
 
 
 def _catch_up(repo: Path, branch: str, prereq: list[str], also: tuple[str, ...] = (),
-              tip: Optional[str] = None) -> Optional[dict[str, str]]:
-    """Whether the commits build on what only the upstream has while the branch is only
-    behind it (``_behind_upstream``), with no uncommitted change and no operation in
-    progress (core/upstream_start ``follow_refusal``): a task sent from a checkout that
-    lagged starts from the remote's branch (core/task_spec), so its commits build on the
-    upstream's tip. ``{"from": the branch's tip, "to": the upstream's tip}`` then, else
-    None (the checks that follow say what is missing, as before). Two ways to tell:
+              tip: Optional[str] = None, start: Any = None) -> Optional[dict[str, Any]]:
+    """Whether the commits build on commits only the upstream has: ``{"from": the branch's
+    tip, "to": the upstream's tip}`` when the branch is only behind its upstream (``land``
+    fast-forwards it there), the same with ``"apart": True`` when the branch has commits of
+    its own the upstream lacks (it is not moved, and the run's change alone is replayed onto
+    it), else None (the checks that follow say what is missing). Two ways to tell:
 
     - *tip* None, before the bundle is fetched: a prerequisite not in the branch (nor in
-      *also*) is in the upstream;
+      *also*) is in the upstream. With a branch apart, not one the branch itself once had
+      (the run's start *start*, the row's ``sha``, or older, and the branch's reflog says so:
+      ``_once_on``): that one the branch rewrote, and ``_equivalents`` finds what it became;
     - *tip* given, after the fetch, every prerequisite in the branch: the merge-base of the
       tip and the upstream's tip is not in the branch, so the upstream holds commits that
-      come after the branch on the way to the tip. The Hive pulled the upstream during the
-      run (it started from a commit the branch has): those commits are the upstream's, not
-      the run's change, and the review counts from that merge-base.
+      come after the branch on the way to the tip (a Hive whose facts count from the run's
+      start all the same). Those commits are the upstream's, not the run's change, and the
+      review counts from that merge-base.
 
-    Moves no branch and no file: one bounded fetch of the upstream (its remote-tracking ref
-    only, core/upstream_start ``fetch``) when the upstream here does not hold what is
-    looked for yet: a prerequisite, or with *tip* any commit between the branch and the
-    tip, which is so for most take-backs (a run's own commits are on no upstream), so with
-    *tip* a take-back into a checkout that has an upstream fetches it once. The checkout is
-    fast-forwarded to ``to`` only when the commits land (``land``), after every check. With
-    *tip*, a checkout that may not follow its upstream (uncommitted changes, an operation in
-    progress) while the upstream holds such commits is refused, as a prerequisite only the
-    upstream has is (``_verify_and_fetch``): reviewed from the branch, the upstream's
-    commits would be counted as the run's change and landed again as a commit of its own."""
+    Moves no branch and no file, whatever state the checkout is in: one bounded fetch of the
+    upstream (its remote-tracking ref only, core/upstream_start ``fetch``) when the upstream
+    here does not hold what is looked for yet: a prerequisite, or with *tip* any commit
+    between the branch and the tip, which is so for most take-backs (a run's own commits are
+    on no upstream), so with *tip* a take-back into a checkout that has an upstream fetches
+    it once."""
     from core import upstream_start
-
-    def present(sha: str) -> bool:
-        return _git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
     def on_branch(sha: str) -> bool:
         return _git(repo, "merge-base", "--is-ancestor", sha, branch).returncode == 0
 
     if tip is None:
-        if not prereq:
-            return None
         pending = [sha for sha in prereq
                    if not on_branch(sha)
                    and not any(_git(repo, "merge-base", "--is-ancestor", sha, ref).returncode == 0
@@ -632,43 +640,47 @@ def _catch_up(repo: Path, branch: str, prereq: list[str], also: tuple[str, ...] 
             return None
 
         def holds(ref: str) -> bool:           # the upstream here has every pending prerequisite
-            return all(present(sha) and upstream_start.behind_only(repo, sha, ref) for sha in pending)
-
-        def builds_on(ref: str) -> bool:
-            return all(present(sha) and _behind_upstream(repo, sha, branch) for sha in pending)
+            return all(_git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+                       and upstream_start.behind_only(repo, sha, ref) for sha in pending)
     else:
         if on_branch(tip):                     # nothing after the branch: nothing to tell apart
             return None
 
-        def fork(ref: str) -> Optional[str]:   # where the tip leaves the upstream's history
+        def holds(ref: str) -> bool:           # the upstream here has a commit the branch lacks
             p = _git(repo, "merge-base", tip, ref)
             mb = p.stdout.decode().strip() if p.returncode == 0 else ""
-            return mb if _SHA_RE.fullmatch(mb) else None
-
-        def holds(ref: str) -> bool:           # the upstream here has a commit the branch lacks
-            mb = fork(ref)
-            return mb is not None and not on_branch(mb)
-
-        def builds_on(ref: str) -> bool:
-            mb = fork(ref)
-            return mb is not None and not on_branch(mb) and _behind_upstream(repo, mb, branch)
+            return bool(_SHA_RE.fullmatch(mb)) and not on_branch(mb)
     up = upstream_start.upstream(repo, branch)
     if up is None:
         return None
-    why = upstream_start.follow_refusal(repo)
-    if why is not None and tip is None:
-        return None                            # _verify_and_fetch refuses what is not on the branch
     if not holds(up["ref"]):
         upstream_start.fetch(repo, up)
-    if not builds_on(up["ref"]):
-        return None
-    if why is not None:
-        short = branch.replace("refs/heads/", "")
-        raise ReturnError(f"the commits build on {fork(up['ref'])[:12]} of {short}'s upstream, which {short} is "
-                          f"behind, and {short} cannot be brought there now ({why}): bring {short} up to date "
-                          "with its upstream, then take the commits back again")
-    return {"from": _out(repo, "rev-parse", "--verify", f"{branch}^{{commit}}"),
-            "to": _out(repo, "rev-parse", "--verify", f"{up['ref']}^{{commit}}")}
+        if not holds(up["ref"]):
+            return None
+    out: dict[str, Any] = {"from": _out(repo, "rev-parse", "--verify", f"{branch}^{{commit}}"),
+                           "to": _out(repo, "rev-parse", "--verify", f"{up['ref']}^{{commit}}")}
+    if _git(repo, "merge-base", "--is-ancestor", out["from"], out["to"]).returncode != 0:
+        if tip is None and (not isinstance(start, str) or not _SHA_RE.fullmatch(start) or any(
+                _git(repo, "merge-base", "--is-ancestor", sha, start).returncode == 0
+                and _once_on(repo, branch, sha) for sha in pending)):
+            return None                        # what the branch rewrote, not what only the upstream has
+        out["apart"] = True
+    return out
+
+
+#: how many of the branch's newest reflog entries ``_once_on`` looks at
+_REFLOG_WINDOW = 1000
+
+
+def _once_on(repo: Path, branch: str, sha: str) -> bool:
+    """Whether *branch* had *sha* at some time, by its reflog here (True when it keeps none:
+    not known, so nothing is assumed)."""
+    p = _git(repo, "rev-list", "-g", f"--max-count={_REFLOG_WINDOW}", branch)
+    was = dict.fromkeys(p.stdout.decode("utf-8", "replace").split()) if p.returncode == 0 else {}
+    if not was:
+        return True
+    left = _git(repo, "rev-list", "--max-count=1", sha, *(f"^{c}" for c in was))
+    return left.returncode != 0 or not left.stdout.strip()
 
 
 def _landing_lock(repo: Path):
@@ -955,25 +967,31 @@ def load(dispatch_id: str, key: str) -> Optional[dict]:
         return None
 
 
-def reviews(dispatch_id: str) -> list[dict[str, Any]]:
-    """What each take-back of the run's commits found, one entry per repository taken back
-    so far (``prepare``, then ``land``): its ``url``, ``key``, ``tip``, the protected files
-    the change touches and its ``status``. Read from the state files alone: nothing is
-    fetched for it, and a repository not taken back yet is not listed."""
-    out = []
+def states_of(dispatch_id: str) -> list[dict[str, Any]]:
+    """Every take-back state of the run kept here, by key. Blocking (file reads)."""
     try:
         files = sorted(_state_dir(dispatch_id).glob("*.json"))
     except (OSError, ReturnError):
         return []
+    out = []
     for f in files:
         try:
             st = load(dispatch_id, f.stem)
         except ReturnError:
             continue
-        if isinstance(st, dict) and st.get("url") and st.get("tip"):
-            out.append({"url": st["url"], "key": st.get("key") or f.stem, "tip": st["tip"],
-                        "protected_files": list(st.get("protected_files") or []), "status": st.get("status")})
+        if isinstance(st, dict):
+            out.append(st)
     return out
+
+
+def reviews(dispatch_id: str) -> list[dict[str, Any]]:
+    """What each take-back of the run's commits found, one entry per repository taken back
+    so far (``prepare``, then ``land``): its ``url``, ``key``, ``tip``, the protected files
+    the change touches and its ``status``. Read from the state files alone: nothing is
+    fetched for it, and a repository not taken back yet is not listed."""
+    return [{"url": st["url"], "key": st.get("key"), "tip": st["tip"],
+             "protected_files": list(st.get("protected_files") or []), "status": st.get("status")}
+            for st in states_of(dispatch_id) if st.get("url") and st.get("tip")]
 
 
 def _is_bundle_named(path: Path, b: dict) -> bool:
@@ -1059,9 +1077,9 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
         if len(refs) == 1 and refs[0][0] != result_head(swarm_out_results.load(dispatch_id), b["key"]):
             raise ReturnError("the bundle's commit is not the head the run's result names for this "
                               "repository; refresh the result, then take the commits back")
-        # a branch only behind the upstream the commits build on: reviewed against the
-        # upstream's tip, and fast-forwarded there when they land (``land``)
-        catch_up = _catch_up(repo, branch, _prereq, lead)
+        # commits that build on what only the upstream has: reviewed from where they leave
+        # it; a branch only behind it is fast-forwarded there when they land (``land``)
+        catch_up = _catch_up(repo, branch, _prereq, lead, start=declared.get("sha"))
         tip, base, mapped, stranded = _verify_and_fetch(repo, branch, bundle, local_ref,
                                                         (*lead, catch_up["to"]) if catch_up else lead,
                                                         declared.get("sha"))
@@ -1105,8 +1123,8 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
         # a Swarm Run child starts from a snapshot of its lead run's worktree, which may hold
         # the lead's own edits: what the child changed is what came after that snapshot
         start = None if (mapped or stranded) else _child_base(repo, declared.get("sha"), lead, tip)
-        if start is not None:
-            base = start
+        if start is not None and _git(repo, "merge-base", "--is-ancestor", start, base).returncode != 0:
+            base = start                       # (else the child took newer upstream commits in)
         landed = before.get("landed_tip")
         if landed and rewritten is not None:
             landed = before.get("landed_hive_tip") or landed     # the tip is the Hive's own commit
@@ -1118,10 +1136,15 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
             raise ReturnError("these commits already landed")
         if landed:
             # a later turn's commits: only what came after the landed tip is new
-            if _git(repo, "merge-base", "--is-ancestor", landed, tip).returncode != 0:
+            on = before.get("landed")
+            if _git(repo, "merge-base", "--is-ancestor", landed, tip).returncode == 0:
+                base = landed
+            elif not (isinstance(on, str) and _SHA_RE.fullmatch(on)
+                      and _git(repo, "merge-base", "--is-ancestor", on, tip).returncode == 0):
+                # (one built on the landing's own commit, brought onto the upstream that has
+                # it, counts from there as any other: ``base`` stands)
                 raise ReturnError("the Hive rewrote the commits that already landed; review them by hand "
                                   f"from {ref}")
-            base = landed
         review = _review(repo, base, tip, _protected(repo, branch))
         dirty = bool(_out(repo, "status", "--porcelain", "--untracked-files=no"))
         kept = ("landed_tip", "landed_hive_tip", "landed", "landed_at")
@@ -1136,7 +1159,11 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
             state.update({"status": "taken_back", "base_rewritten": rewritten,
                           "next": taken_back_next(dispatch_id, short, rewritten["why"], base, ref)})
         _save(dispatch_id, b["key"], state)
-        return state
+        from core import return_ways
+        # what the reader does next, and whether the branch moved since: of this moment, so
+        # answered and never kept
+        return {**state, **return_ways.commands(dispatch_id, state),
+                "standing": return_ways.standing(repo, branch, base, changed_paths(repo, base, tip))}
     return await asyncio.to_thread(_work)
 
 
@@ -1217,7 +1244,10 @@ def take_kept_bundle(dispatch_id: str, row: dict, declared: dict, round: Optiona
             _prereq, refs = _bundle_header(dest)
             if len(refs) == 1 and _held(dispatch_id, k, repo, local_ref, refs[0][0]):
                 return None
-        tip, _base, mapped, stranded = _verify_and_fetch(repo, branch, dest, local_ref, _lead_refs(repo, row),
+        lead = _lead_refs(repo, row)
+        caught = _catch_up(repo, branch, _bundle_header(dest)[0], lead, start=declared.get("sha"))
+        tip, _base, mapped, stranded = _verify_and_fetch(repo, branch, dest, local_ref,
+                                                         (*lead, caught["to"]) if caught else lead,
                                                          declared.get("sha"))
         if stranded and not rewritten_ok:
             short = branch.replace("refs/heads/", "")
@@ -1606,29 +1636,34 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
         # change itself and the checkout pulled it): nothing to merge, before merge-tree,
         # which would call later edits of the same lines a conflict
         return _settle_on_branch(dispatch_id, key, tip, state, repo, branch, held, allow_git_exec)
+    mine = changed_paths(repo, state["base"], tip)
     cu = state.get("catch_up")
-    if isinstance(cu, dict) and isinstance(cu.get("to"), str) and _SHA_RE.fullmatch(cu["to"]) \
-            and _git(repo, "merge-base", "--is-ancestor", cu["to"], head).returncode != 0:
+    if isinstance(cu, dict) and not cu.get("apart") and isinstance(cu.get("to"), str) \
+            and _SHA_RE.fullmatch(cu["to"]) and not _ancestor(repo, cu["to"], head) \
+            and not mine & _uncommitted(repo):
         # the commits build on the upstream's tip the branch was only behind when they were
         # prepared: the checkout goes there first, as a pull would (commits the person's
-        # own remote has), then the reviewed change lands on it
-        why = upstream_start.fast_forward(repo, branch, cu["to"])
-        if why:
-            short = branch.replace("refs/heads/", "")
-            raise ReturnError(f"the commits build on {cu['to'][:12]} of {short}'s upstream, which {short} is "
-                              f"behind, and it could not be fast-forwarded there ({why}): bring {short} up "
-                              "to date (git pull --ff-only), then land again")
-        logger.info("hive_return: %s fast-forwarded %s %s..%s to its upstream", repo, branch, head[:12],
-                    cu["to"][:12])
-        head = cu["to"]
-        if _ancestor(repo, tip, head):     # the upstream the branch caught up with holds them
-            return _settle_on_branch(dispatch_id, key, tip, state, repo, branch, held, allow_git_exec)
-    mt = _git(repo, *_SAFE, "merge-tree", "--write-tree", "--no-messages", f"--merge-base={state['base']}",
-              head, tip)
-    tree = mt.stdout.decode().strip().splitlines()[0] if mt.stdout else ""
+        # own remote has; git refuses where a file it would write has an uncommitted
+        # change), then the reviewed change lands on it. One that cannot go there now is not
+        # moved: the change alone is replayed onto the branch as it is
+        why = upstream_start.fast_forward(repo, branch, cu["to"], uncommitted_ok=True)
+        logger.info("hive_return: %s %s to its upstream %s%s", repo, branch, cu["to"][:12],
+                    f" not fast-forwarded ({why})" if why else " fast-forwarded")
+        if not why:
+            head = cu["to"]
+            if _ancestor(repo, tip, head):     # the upstream the branch caught up with holds them
+                return _settle_on_branch(dispatch_id, key, tip, state, repo, branch, held, allow_git_exec)
+    since = _since(repo, state["base"], head, mine)
+    mt = _git(repo, *_SAFE, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z",
+              f"--merge-base={state['base']}", head, tip)
+    fields = mt.stdout.decode("utf-8", "replace").split("\0")
+    tree = fields[0].strip()
     if mt.returncode == 1:
-        raise ReturnError(f"the commits do not apply onto {branch.replace('refs/heads/', '')} (a conflict); "
-                          f"land them by hand from {state['ref']}{by_hand}")
+        files = sorted({f for f in fields[1:] if f})
+        raise ReturnConflict(f"the commits do not apply onto {branch.replace('refs/heads/', '')} (a conflict in "
+                             f"{_names(files) or 'files git did not name'}); nothing landed. The last way is to "
+                             f"land them by hand from {state['ref']}{by_hand}", state, head, files,
+                             *_behind_and_unpushed(repo, branch, state["base"], head, files))
     if mt.returncode != 0 or not _SHA_RE.fullmatch(tree):
         raise ReturnError("git merge-tree failed (git 2.40 or newer is needed)")
     if tree == _out(repo, "rev-parse", f"{head}^{{tree}}"):
@@ -1669,7 +1704,50 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
         logger.warning("hive_return: ff into %s refused: %s", branch, m.stderr.decode("utf-8", "replace")[:300])
         raise ReturnError(f"{branch.replace('refs/heads/', '')} could not fast-forward (it moved, or the checkout "
                           f"has uncommitted edits to these files); the commit {new[:12]} is not landed")
-    return _mark_landed(dispatch_id, key, tip, state, branch, new, held, allow_git_exec)
+    return {**_mark_landed(dispatch_id, key, tip, state, branch, new, held, allow_git_exec), "since": since}
+
+
+def _uncommitted(repo: Path) -> set[str]:
+    """The tracked files of the checkout that differ from its HEAD."""
+    raw = _git(repo, *_SAFE, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv",
+               "HEAD").stdout.decode("utf-8", "replace")
+    return {p for p in raw.split("\0") if p}
+
+
+def _since(repo: Path, base: str, head: str, mine: set[str]) -> dict[str, Any]:
+    """What the branch at *head* got since the reviewed *base*: ``{"commits", "lacks",
+    "common", "tests"}``, *common* the files it and the run (*mine*) both changed there,
+    *lacks* the commits the run was tested on that the branch does not have (it could not be
+    fast-forwarded to its upstream): both decide whether a test is due on the landed code."""
+    count = _out(repo, "rev-list", "--count", f"{base}..{head}")
+    lacks = _out(repo, "rev-list", "--count", f"{head}..{base}")
+    p = _git(repo, "merge-base", base, head)
+    fork = p.stdout.decode().strip() if p.returncode == 0 else ""
+    both = sorted(mine & _changed(repo, fork, head)) if _SHA_RE.fullmatch(fork) else []
+    if lacks != "0":
+        say = (f"the branch lacks {lacks} upstream commit(s) the run was tested on: run its tests on the landed "
+               "code, or bring the branch up to date first")
+    elif count == "0":
+        say = "the branch had not moved: nothing to rerun here"
+    elif both:
+        say = f"both sides changed {_names(both)}: run the tests that reach these files on the landed code"
+    else:
+        say = "no file changed on both sides: nothing to rerun here"
+    return {"commits": int(count) if count.isdigit() else 0, "lacks": int(lacks) if lacks.isdigit() else 0,
+            "common": both, "tests": say}
+
+
+def _behind_and_unpushed(repo: Path, branch: str, base: str, head: str, files: list[str]) -> tuple[int, list[str]]:
+    """(how many commits the run's *base* has that *head* lacks, the commits of *head* since
+    then that touch *files* and are not on the branch's upstream) (``ReturnConflict``)."""
+    from core import upstream_start
+    lacks = _out(repo, "rev-list", "--count", f"{head}..{base}")
+    up = upstream_start.upstream(repo, branch)
+    out: list[str] = []
+    if files and up is not None and upstream_start._rev(repo, up["ref"]):
+        out = _out(repo, "--literal-pathspecs", "rev-list", head, f"^{base}", f"^{up['ref']}", "--",
+                   *files).split()
+    return int(lacks) if lacks.isdigit() else 0, [c for c in out if _SHA_RE.fullmatch(c)]
 
 
 def _mark_landed(dispatch_id: str, key: str, tip: str, state: dict[str, Any], branch: str, landed: str,

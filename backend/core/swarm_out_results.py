@@ -61,7 +61,7 @@ MAX_SPANS = 50
 #: bumped whenever ``summarize`` changes what it derives: a kept result of another
 #: version is fetched again in full (no ETag), so it is re-summarised instead of
 #: staying as the older rules made it
-SUMMARY_VERSION = 19
+SUMMARY_VERSION = 20
 
 DISPATCH_ID_RE = re.compile(r"so_[0-9a-f]{12}")
 _SHA_RE = re.compile(r"[0-9a-f]{7,64}")
@@ -167,7 +167,10 @@ def _repo_fact(f: Any, d: _Drops) -> Optional[dict]:
             "files": files, "files_total": d.i(f.get("files_total")) or 0,
             "added": d.i(f.get("added")) or 0, "deleted": d.i(f.get("deleted")) or 0,
             "untracked": d.i(f.get("untracked")) or 0, "pushed": pushed,
-            "error": d.s(f.get("error"), 200), "bundle": _bundle_fact(f.get("bundle"))}
+            "error": d.s(f.get("error"), 200), "bundle": _bundle_fact(f.get("bundle")),
+            # why the task could not fetch its upstream there (core/task_upstream): its
+            # commits came back on the commit they started from
+            **({"upstream_error": d.s(f["upstream_error"], 200)} if f.get("upstream_error") else {})}
 
 
 def _bundle_fact(b: Any) -> Optional[dict]:
@@ -1382,6 +1385,14 @@ def _declared(declared: Any) -> dict[str, dict]:
         return {}
 
 
+def repo_facts_of(dispatch_id: str) -> list[dict]:
+    """The repositories of the run's kept result, with their files (``/runs`` leaves them
+    out). Blocking (one file read)."""
+    res = (load(dispatch_id) or {}).get("result")
+    work = res.get("work") if isinstance(res, dict) else None
+    return [r for r in (work.get("repos") or []) if isinstance(r, dict)] if isinstance(work, dict) else []
+
+
 def _public_repo(r: dict, host: dict) -> dict:
     """A declared repository's numbers under the name this Host sent (``host``); its
     error only when it is one task_repos writes."""
@@ -1399,6 +1410,8 @@ def _public_repo(r: dict, host: dict) -> dict:
             "untracked": _int(r.get("untracked")),
             "pushed": r.get("pushed") if r.get("pushed") in ("yes", "no", "nothing_to_push", "unknown") else "unknown",
             "error": err,
+            # the Hive could not fetch the upstream: that it did not, no Hive text
+            **({"upstream_unreached": True} if r.get("upstream_error") else {}),
             # whether the commits can be taken back (and why not), no Hive text
             "bundle": None if not isinstance(r.get("bundle"), dict) else
             ({"available": True} if r["bundle"].get("sha256") else {"available": False, "error": r["bundle"].get("error")})}

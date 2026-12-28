@@ -194,6 +194,8 @@ def _call(method: str, path: str, body: dict | None = None, timeout: int = 120,
             if reply is not None:
                 return reply(out)
             print(_framed(out) if framed else json.dumps(out, ensure_ascii=False, indent=2))
+            if isinstance(out, dict) and not framed:
+                _say_next(out.get("land_command") or out.get("by_hand_command"))
             return 0
     except urllib.error.HTTPError as e:
         out = _http_error(e)
@@ -203,6 +205,9 @@ def _call(method: str, path: str, body: dict | None = None, timeout: int = 120,
             reply(out)
             return 1
         print(json.dumps(out, ensure_ascii=False))
+        way = next((w for w in out.get("next") or [] if isinstance(w, dict)), None)
+        if way:                        # the first way, by its words when it has no command
+            _say_next(way.get("command") or way.get("note"))
         return 1
     except urllib.error.URLError as e:
         if isinstance(getattr(e, "reason", None), TimeoutError):
@@ -211,6 +216,13 @@ def _call(method: str, path: str, body: dict | None = None, timeout: int = 120,
         return 1
     except TimeoutError:
         return _timed_out(path, timed_out_todo)
+
+
+def _say_next(what: object) -> None:
+    """What an answer names to do next, as it is typed: JSON escapes a command's quotes, and
+    one copied from there does not run. On stderr, so the answer on stdout stays JSON."""
+    if isinstance(what, str) and what:
+        print(f"next: {what}", file=sys.stderr)
 
 
 def _http_error(e: urllib.error.HTTPError) -> dict:
@@ -230,6 +242,8 @@ def _http_error(e: urllib.error.HTTPError) -> dict:
     elif isinstance(detail, dict) and isinstance(detail.get("duplicate_of"), str):
         # the same outside object is open as another dispatch (core/swarm_out.SwarmOutDuplicate)
         out.update(detail=str(detail.get("message") or ""), duplicate_of=detail["duplicate_of"])
+    if isinstance(body, dict) and isinstance(body.get("next"), list):
+        out["next"] = body["next"]     # the commands that go on, the first first (core/return_ways)
     fields = body.get("fields") if isinstance(body, dict) else None
     if isinstance(fields, list):
         clean = [{"field": str(f.get("field") or "")[:200], "error": str(f.get("error") or "")[:300]}

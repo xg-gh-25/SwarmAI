@@ -2,7 +2,8 @@
 docs/design/2026-10-28-project-agent-flow.md §7 ⑨, Hive side).
 
 At a turn's end, for each declared repository whose facts (core/task_repos) show
-commits ``base..head`` (a writable one: a work order's read-only worktree is never
+commits ``base..head`` (counted from where they leave the upstream the task took in,
+``task_repos.run_base``, so the bundle builds on that commit; a writable one: a work order's read-only worktree is never
 bundled, core/hive_workspace), ``make`` writes ``git bundle create <tmp> <base>..HEAD`` to a
 temporary file of the session's run record (core/hive_records); ``seal_bundles``, run by
 the turn's coroutine once the bundling thread returned, seals each one as a ``bundle``
@@ -73,6 +74,8 @@ def make(workspace: Path, session_id: str, fact: dict[str, Any]) -> Optional[dic
             or not isinstance(rdir, str) or not SESSION_RE.fullmatch(session_id or "")
             or fact.get("access") == "read"):
         return None                  # a read-only worktree is never bundled (core/hive_workspace)
+    # the branch as it was before a rebase that stopped half way (core/task_repos), else HEAD
+    at = fact.get("head_ref") if isinstance(fact.get("head_ref"), str) else "HEAD"
     ws = Path(workspace).resolve()
     repo = (ws / rdir).resolve()
     # inside Hive/repos or a work order's Hive/work/<id>, by the name the workspace gives
@@ -90,14 +93,14 @@ def make(workspace: Path, session_id: str, fact: dict[str, Any]) -> Optional[dic
         again = None
     if again is not None:
         return again                                   # no new commit: the sealed one stands
-    du = _git(str(repo), "rev-list", "--objects", "--disk-usage", f"{base}..HEAD")
+    du = _git(str(repo), "rev-list", "--objects", "--disk-usage", f"{base}..{at}")
     if du is not None and du.returncode == 0 and du.stdout.strip().isdigit() \
             and int(du.stdout.strip()) > MAX_BUNDLE_BYTES:
         return {"key": k, "error": ERR_TOO_LARGE}                # never written to disk
     try:
         tmp = hive_records.tmp_path(ws, session_id, k)
-        p = _git(str(repo), "bundle", "create", "-q", str(tmp), f"{base}..HEAD")
-        now = _git(str(repo), "rev-parse", "--verify", "--quiet", "HEAD")
+        p = _git(str(repo), "bundle", "create", "-q", str(tmp), f"{base}..{at}")
+        now = _git(str(repo), "rev-parse", "--verify", "--quiet", at)
         if p is None or p.returncode != 0 or not tmp.is_file():
             tmp.unlink(missing_ok=True)
             return {"key": k, "error": ERR_FAILED}

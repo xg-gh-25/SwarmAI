@@ -490,6 +490,12 @@ def _counted(cmds: list) -> int:
                and c.get("failed") is not True)
 
 
+def reruns_left(rec: dict[str, Any]) -> int:
+    """How many more corrections an agent may send on the run (*rec*: its settle record)."""
+    cmds = rec.get("commands") if isinstance(rec.get("commands"), list) else []
+    return MAX_AGENT_RERUNS - _counted([c for c in cmds if isinstance(c, dict) and c.get("by", "agent") == "agent"])
+
+
 def reserve_rerun(dispatch_id: str, a: Actor) -> Optional[str]:
     """Count an agent's re-send before it is sent, under the run's lock, so two at once
     cannot both pass the limit. Returns the entry's time (``release_rerun`` marks it
@@ -504,8 +510,7 @@ def reserve_rerun(dispatch_id: str, a: Actor) -> Optional[str]:
 
     def change(rec: dict[str, Any]):
         cmds = rec.get("commands") if isinstance(rec.get("commands"), list) else []
-        if _counted([c for c in cmds if isinstance(c, dict) and c.get("by", "agent") == "agent"]) \
-                >= MAX_AGENT_RERUNS:
+        if reruns_left(rec) <= 0:
             raise ActorError(f"an agent has re-sent this run {MAX_AGENT_RERUNS} times already: take "
                              "the task over yourself, or discard the run saying why")
         cmds.append(e)

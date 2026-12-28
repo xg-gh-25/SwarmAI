@@ -16,7 +16,7 @@ import MarkdownRenderer from '../common/MarkdownRenderer';
 import { Act, Go, Icon, Open } from '../look';
 import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
 import { splitLeft } from '../../pages/chat/turnView';
-import type { SwarmOutDecision, SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
+import type { SwarmOutDecision, SwarmOutRepoFact, SwarmOutResult, SwarmOutRun, SwarmOutStanding } from '../../services/swarmOut';
 import { FileButton } from './RunChanges';
 import { firstFile, sumOf, type ChangedFile, type RepoChanges } from './changedFiles';
 import { resultErrorLabel } from './live';
@@ -86,7 +86,7 @@ export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, hel
         </PopSection>
       )}
       {files.length > 0 && <div inert={held} className={held ? 'opacity-60' : undefined} data-testid="swarm-out-review-files-held" data-held={held || undefined}><RunFiles files={files} /></div>}
-      {repos.length > 0 && <Changes repos={repos} onReview={onReview} />}
+      {repos.length > 0 && <Changes repos={repos} standing={r.standing} unreached={r.result?.work.repos} onReview={onReview} />}
       {clauses.length > 0 && (
         <PopSection icon="checklist" hue={5} title={t('swarmOut.pop.doneWhen')} testId="swarm-out-card-done-when">
           <ol className="lk-card rp-pad rp-clauses">
@@ -153,7 +153,7 @@ function Report({ parts }: { parts: ReturnType<typeof splitReport> }) {
 }
 
 /** What changed, folded: the files to read with care, then the code, then the tests. */
-function Changes({ repos, onReview }: { repos: RepoChanges[]; onReview: (at?: { url: string; path: string }) => void }) {
+function Changes({ repos, standing, unreached, onReview }: { repos: RepoChanges[]; standing?: SwarmOutStanding[]; unreached?: SwarmOutRepoFact[] | null; onReview: (at?: { url: string; path: string }) => void }) {
   const { t } = useTranslation();
   const total = repos.reduce((n, x) => ({ c: n.c + x.commitsTotal, f: n.f + x.filesTotal, a: n.a + x.added, d: n.d + x.deleted }), { c: 0, f: 0, a: 0, d: 0 });
   const readable = firstFile(repos) !== null;
@@ -173,6 +173,7 @@ function Changes({ repos, onReview }: { repos: RepoChanges[]; onReview: (at?: { 
                   <Fold label={t('swarmOut.pop.changes.code')} files={x.code} pick={pick} />
                   <Fold label={t('swarmOut.pop.changes.tests')} files={x.tests} pick={pick} />
                   {x.unlisted > 0 && <p className="rp-in-rows">{t('swarmOut.detail.moreFiles', { count: x.unlisted })}</p>}
+                  <Standing s={standing?.find((v) => v.url === x.url)} unreached={!!unreached?.find((v) => v.url === x.url)?.upstream_unreached} />
                   {x.bundleError && <p className="rp-in-rows rp-failed" data-testid="swarm-out-review-bundle-error">{t('swarmOut.detail.bundleError', { error: x.bundleError })}</p>}
                 </div>
               )}
@@ -195,4 +196,16 @@ function Fold({ label, files, pick }: { label: string; files: ChangedFile[]; pic
       {files.map((f) => <FileButton key={f.path} file={f} onClick={pick(f)} />)}
     </Open>
   );
+}
+
+/** Where the commits sit against the branch they land on: whether merging needs a look first.
+ *  Nothing while that is not known here. */
+function Standing({ s, unreached }: { s?: SwarmOutStanding; unreached: boolean }) {
+  const { t } = useTranslation();
+  if (!s || s.behind === null) return null;
+  const words = s.behind === 0 ? [t('swarmOut.pop.changes.onNewest', { branch: s.branch })]
+    : [t('swarmOut.pop.changes.behind', { count: s.behind, branch: s.branch }),
+      s.common_total !== null && t('swarmOut.pop.changes.common', { count: s.common_total }),
+      unreached && t('swarmOut.pop.changes.unreached', { branch: s.branch })];
+  return <p className="rp-in-rows" data-testid="swarm-out-review-standing" data-behind={s.behind} title={s.common?.join(', ') || undefined}>{words.filter(Boolean).join(' · ')}</p>;
 }

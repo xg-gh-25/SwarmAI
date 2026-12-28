@@ -38,8 +38,11 @@ A task's clone is made from the mirror (``--reference``: the objects are shared,
 config is the one the daemon just wrote. A ``read`` repository's clone is detached at
 the commit and is never bundled (core/hive_bundle), so a commit made in it never comes
 back; a ``write`` one is on the branch ``hive/<work_id>`` made at the commit, and its
-commits come back as ``commit..hive/<work_id>``. The agent runs no clone, fetch or
-checkout.
+commits come back counted from where the branch leaves that commit, or the upstream's newer
+ones it was brought onto (core/task_repos ``run_base``). The agent runs no clone or checkout,
+and one fetch: core/task_upstream's, of the task's own upstream branch, before the commits go
+back. The order says this Hive has that command (``upstream_command``), so a Host never tells
+a task of an older Hive to run it.
 
 **What this guarantees, and what it does not** (design run-spec r4.2, XG's choice A).
 On a Hive the agent runs as the same OS user as the daemon and can run any command, so
@@ -52,7 +55,7 @@ separate design). What it does guarantee:
 - **content a repository carries never runs**: hooks off, the global, system and
   attributes/ignore files off, the config keys that start a command fixed on the command
   line (credential helper, askpass, ssh command, proxy, upload-pack, alternate refs,
-  fsmonitor), and only the https, ssh and file transports allowed (no remote helper);
+  fsmonitor, a log's signature check), and only the https, ssh and file transports allowed (no remote helper);
 - **a tampered mirror is not trusted**: its config is rewritten from the URL before each
   fetch, and one with a ``commondir``, ``gitdir`` or ``alternates`` file, or a link, is
   refused; a task's clone is made and checked out in the daemon's staging directory and
@@ -162,7 +165,9 @@ GIT_SAFE_OPTS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=fal
                  "-c", "core.alternateRefsCommand=", "-c", "remote.origin.uploadpack=git-upload-pack",
                  "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
                  "-c", "protocol.ssh.allow=always", "-c", "protocol.file.allow=always",
-                 "-c", "submodule.recurse=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false")
+                 "-c", "submodule.recurse=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                 # a log would start the signature program the repository's config names
+                 "-c", "log.showSignature=false")
 
 
 def git_env() -> dict[str, str]:
@@ -795,7 +800,7 @@ def _prepare(workspace: Path, work_id: str, repos: Any, checks: Any) -> dict[str
                            "branch": branch(work_id) if r["access"] == "write" else None})
         order = {"work_id": work_id, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                  "prepared_at": time.time(), "session_id": None, "repos": listed,
-                 "outputs": outputs_rel(work_id)}
+                 "outputs": outputs_rel(work_id), "upstream_command": True}
         if order_checks is not None:
             order["checks"] = order_checks
         if real is not None:
@@ -914,8 +919,10 @@ ERR_NO_BASE = "the work order names no commit this repository started from"
 ERR_BASE_CLONE = "the base commit could not be checked out"
 
 
-def base_clone(workspace: Path, order: dict[str, Any], name: str, target: Path) -> None:
-    """A clone of the order's repository *name* at the commit the run started from (the
+def base_clone(workspace: Path, order: dict[str, Any], name: str, target: Path,
+               commit: Optional[str] = None) -> None:
+    """A clone of the order's repository *name* at *commit* (scripts/task_checks: where the
+    task's own commits count from now), else the commit the run started from (the
     order's ``base`` when it names one: a correction round that starts at an earlier
     round's tip, so a check that round broke is not red on base; else its ``sha``), in
     *target* (which must not exist), for scripts/task_checks to run
@@ -927,7 +934,7 @@ def base_clone(workspace: Path, order: dict[str, Any], name: str, target: Path) 
     ws = Path(workspace)
     match = [r for r in order.get("repos") or [] if isinstance(r, dict) and r.get("name") == name]
     r = match[0] if match else None
-    at = (r.get("base") or r.get("sha")) if r is not None else None
+    at = (commit or r.get("base") or r.get("sha")) if r is not None else None
     if r is None or not isinstance(at, str) or not _SHA_RE.fullmatch(at) \
             or not isinstance(r.get("url"), str) or r.get("access") not in ACCESS \
             or not isinstance(r.get("dir"), str) or work_path(ws, r["dir"]) is None:

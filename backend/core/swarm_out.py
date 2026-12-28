@@ -820,7 +820,9 @@ async def _prepare_work(client: httpx.AsyncClient, inst: dict[str, Any], work_id
         raise SwarmOutError(f"Hive {inst['name']} did not confirm the workspace; nothing was sent")
     # the order is what this machine sent: the Hive adds only where each repository is,
     # and the commit of one sent without (its branch's head there)
-    order = {"work_id": work_id, "outputs": body["outputs"], "repos": []}
+    order: dict[str, Any] = {"work_id": work_id, "outputs": body["outputs"], "repos": []}
+    if body.get("upstream_command") is True:
+        order["upstream_command"] = True     # it has core/task_upstream: the task is told to run it
     for x in repos:
         h = got[x["name"]]
         sha = x.get("sha") or h.get("sha")
@@ -3666,6 +3668,14 @@ async def _compute_runs() -> dict[str, Any]:
     except Exception as e:                          # never breaks the list
         logger.warning("swarm_out: settling failed (%s)", type(e).__name__)
         errors.append("could not read the runs' acceptance")
+    # where the commits that wait to land sit against the branch they land on (core/return_ways)
+    from core import return_ways
+    try:
+        missing = await asyncio.to_thread(return_ways.attach_standing, rows)
+        if missing:
+            _fetch_upstreams_soon(missing)
+    except Exception as e:  # noqa: BLE001 -- the runs still list without it
+        logger.warning("swarm_out: where returned commits sit could not be read (%s)", type(e).__name__)
     # since when each open run's Hive has not answered, and since when a running one has
     # read so with a reported last event, as this Host first read it
     # (core/swarm_out_silence): kept across restarts; a run silent long enough, or running
@@ -3723,6 +3733,19 @@ def _refresh_soon() -> None:
     task.add_done_callback(_REFRESHES.discard)
 
 
+def _fetch_upstreams_soon(due: list[tuple[str, str, str]]) -> None:
+    """Fetch the upstream returned commits are measured against, off the refresh
+    (core/return_ways ``fetch_upstreams``: once per returned head), then list the runs again
+    when it moved."""
+    async def go() -> None:
+        from core import return_ways
+        if await asyncio.to_thread(return_ways.fetch_upstreams, due):
+            _refresh_soon()
+    task = asyncio.get_running_loop().create_task(go(), name="swarm-out-upstream-fetch")
+    _REFRESHES.add(task)
+    task.add_done_callback(_REFRESHES.discard)
+
+
 async def _session_row(dispatch_id: str) -> dict[str, Any]:
     row = await asyncio.to_thread(_log_row_of, dispatch_id)
     if not row.get("session_id"):
@@ -3730,11 +3753,15 @@ async def _session_row(dispatch_id: str) -> dict[str, Any]:
     return row
 
 
-async def _not_closed(dispatch_id: str) -> None:
+async def _not_closed(dispatch_id: str, correcting: bool = False) -> None:
     """Refuse a command on a run that is closed (discarded, expired) or accepted: the
-    same rule the Host proxy applies to its session (swarm_out_settle.closed_state)."""
+    same rule the Host proxy applies to its session (swarm_out_settle.closed_state).
+    *correcting*: a re-run, which a landing its agent has not judged yet still takes
+    (``correctable_landing``)."""
     from core import swarm_out_settle
     rec = await asyncio.to_thread(swarm_out_settle.load, dispatch_id)
+    if correcting and swarm_out_settle.correctable_landing(rec):
+        return
     state = await asyncio.to_thread(swarm_out_settle.closed_state, rec, dispatch_id)
     if state == "closed":
         raise SwarmOutError("this run is closed")
@@ -3792,11 +3819,16 @@ async def rerun(dispatch_id: str, text: str, origin: Optional[str] = None) -> di
     if len(text) > MAX_TASK_CHARS:
         raise SwarmOutError(f"the correction is longer than {MAX_TASK_CHARS} characters")
     progress = _sending_begin(dispatch_id)
+    from core import swarm_out_settle
     try:
         out = await _rerun(dispatch_id, text, origin, _Deadline(DISPATCH_DEADLINE_S, progress))
     except BaseException as e:
         _sending_end(dispatch_id, progress, e)
+        if isinstance(e, (SwarmOutMaybeSent, asyncio.CancelledError)):       # it may be working on it
+            await asyncio.shield(asyncio.to_thread(swarm_out_settle.reopen_landing, dispatch_id))
         raise
+    # sent after a landing nobody judged yet: the run is open again
+    await asyncio.to_thread(swarm_out_settle.reopen_landing, dispatch_id)
     _sending_end(dispatch_id, progress, None)
     return out
 
@@ -3869,7 +3901,7 @@ async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _
     """``rerun``'s work, each step on *deadline* (published while it runs)."""
     from core import swarm_out_settle
     row = await _session_row(dispatch_id)
-    await _not_closed(dispatch_id)
+    await _not_closed(dispatch_id, correcting=True)
     from core import swarm_out_results
     kept = await asyncio.to_thread(swarm_out_results.load, dispatch_id) or {}
     if kept.get("fetch_error") in swarm_out_settle.NO_RESULT_ERRORS:

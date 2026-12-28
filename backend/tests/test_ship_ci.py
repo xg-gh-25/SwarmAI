@@ -372,6 +372,19 @@ def test_red_wakes_only_range_owners_once(w):
     assert _items() == []                                     # owners are on it: not the person's
 
 
+def test_the_wake_text_is_written_off_the_event_loop(w, monkeypatch):
+    """It reads the runs' records and the saved logs, and writes a correction file."""
+    import threading
+    seen, real = [], wake.ship_wake_text
+
+    def text(*args):
+        seen.append(threading.current_thread() is threading.main_thread())
+        return real(*args)
+    monkeypatch.setattr(wake, "ship_wake_text", text)
+    _red_over(w, [(A, "a1")])
+    assert _wake(Router()) == [A] and seen == [False]
+
+
 def test_wake_text_is_fixed_and_carries_no_ci_text(w):
     w.land(A, "a1")
     red = w.push()

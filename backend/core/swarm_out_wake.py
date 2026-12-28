@@ -826,6 +826,24 @@ def _workflows(red: dict) -> str:
     return _named(names) if names else "no required workflow named"
 
 
+#: added to a red line's wake for a landing whose Hive run still keeps its session
+#: (core/return_ways ``after_red``): before fixing it here
+SHIP_BACK_TO_WORKER = (" Before you fix a change of a Hive run here, send it back to the worker that wrote it: its "
+                       "session is still there and the correction is written: {commands}. Take it over by hand only "
+                       "when that does not do it.")
+
+
+def _back_to_worker(red: dict, session_key: Optional[str]) -> str:
+    """``SHIP_BACK_TO_WORKER`` for the landings of *session_key* in *red* it applies to, else ""."""
+    from core import return_ways, swarm_out
+    try:
+        commands = return_ways.after_red(red, session_key, (swarm_out.snapshot() or {}).get("runs"))
+    except Exception:  # noqa: BLE001 — the wake goes out without it
+        logger.warning("swarm_out_wake: no way back to a red landing's worker", exc_info=True)
+        return ""
+    return SHIP_BACK_TO_WORKER.format(commands="; ".join(f"`{c}`" for c in commands)) if commands else ""
+
+
 def ship_wake_text(red: dict, session_key: Optional[str], role: str) -> str:
     """The fixed wake of *red* for the session *session_key* woken as *role* (``owner`` or
     ``steward``): Host fields only, the logs as file paths."""
@@ -842,7 +860,8 @@ def ship_wake_text(red: dict, session_key: Optional[str], role: str) -> str:
         landings=_named([_landing_line(lg, session_key) for lg in landings]),
         role=(_ROLE["owner"].format(mine=_named(mine) if mine else "a landing") if role == "owners"
               else _ROLE["steward"]),
-        logs=_named(list(red.get("logs") or ()), 5) if red.get("logs") else "none could be saved")
+        logs=_named(list(red.get("logs") or ()), 5) if red.get("logs") else "none could be saved") \
+        + (_back_to_worker(red, session_key) if red.get("state") == "red" else "")
 
 
 def _ship_rewake_text(red: dict, session_key: Optional[str], role: str,
@@ -1255,7 +1274,9 @@ async def _wake_reds(router: Any, budget: int) -> list[str]:
                         red, session_key(sid), item["role"])
                     meta = ship_fact_metadata(red)
                 else:
-                    text = (ship_wake_text(red, session_key(sid), item["role"]) if item["kind"] == "first"
+                    # the first one reads the runs' records and writes a correction (``after_red``)
+                    text = (await executors.run_in("ship_io", ship_wake_text, red, session_key(sid), item["role"])
+                            if item["kind"] == "first"
                             else _ship_rewake_text(red, session_key(sid), item["role"],
                                                    item.get("recorded")))
                     meta = ship_wake_metadata(red)

@@ -141,6 +141,25 @@ describe.each(Object.entries(STATES))('%s', (_name, s) => {
   });
 });
 
+describe('where the commits sit', () => {
+  const said = async (standing: object | undefined, fact = {}) => {
+    const r = run();
+    r.result = { ...r.result!, work: { ...r.result!.work, repos: r.result!.work.repos!.map((x) => ({ ...x, ...fact })) } };
+    show({ ...r, standing: standing && [{ url: repo().url, onto: TIP, branch: 'main', behind: 0, common_total: 0, common: [], ...standing }] } as SwarmOutRun);
+    await screen.findByTestId('swarm-out-review-changes');
+    return screen.queryByTestId('swarm-out-review-standing')?.textContent ?? null;
+  };
+  it.each([
+    [{}, {}, 'Sits on the newest main'],
+    [{ behind: 1, common_total: 0 }, {}, '1 commit behind main · no file in common'],
+    [{ behind: 3, common_total: 2, common: ['a', 'b'] }, {}, '3 commits behind main · 2 files in common'],
+    [{ behind: 3, common_total: null, common: null }, { upstream_unreached: true }, '3 commits behind main · its machine could not fetch the newest main'],
+    // not known on this machine: nothing is said, and never that it is the newest
+    [{ behind: null, common_total: null, common: null }, {}, null],
+    [undefined, {}, null],
+  ])('%j %j', async (standing, fact, words) => { expect(await said(standing, fact)).toBe(words); });
+});
+
 describe('reading the changes', () => {
   it('a merged run: read as this machine keeps it, never taken back, whatever its tip; the pop-up stays', async () => {
     svc.returnFile.mockImplementation(async (_i, _u, path) => file(path, { tip_sha: 'e'.repeat(40) }));   // replayed: not the Hive's own

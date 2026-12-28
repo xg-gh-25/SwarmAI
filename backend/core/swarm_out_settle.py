@@ -249,6 +249,30 @@ def mark_code_landed(dispatch_id: str) -> bool:
     return True
 
 
+def correctable_landing(rec: dict) -> bool:
+    """A run whose landing (``return-land``) the dispatching agent has not judged yet and that
+    has not settled: its Hive still keeps the session and the workspace, so a landing that
+    turned out wrong (CI went red on it) goes back to its worker with a correction
+    (core/swarm_out ``rerun``) instead of being fixed in the session that landed it. Never
+    one landed by hand, discarded, handled, or with a question open to the person."""
+    from core import swarm_out_record
+    return bool(rec.get("code_landed_at")) and not any(
+        rec.get(k) for k in ("settled", "manual_landed_at", "abandoned_at", "handled_at")) \
+        and swarm_out_record.ask(rec) is None and swarm_out_record.judgment_pending(rec)
+
+
+def reopen_landing(dispatch_id: str) -> None:
+    """A correction was sent into a run after its landing (``correctable_landing``): it is no
+    longer accepted, so what the new turn brings back is taken back and landed like any
+    result; with nothing new the landing stands and still waits for its judgment
+    (``_code``)."""
+    def change(rec):
+        if not rec.get("code_landed_at"):
+            return False
+        del rec["code_landed_at"]
+    _update(dispatch_id, change)
+
+
 def code_waiting(dispatch_id: str) -> bool:
     """Whether the dispatch's returned code still waits to be landed in some repository
     (``_code`` is ``waiting`` or ``unsealed``): core/ship_sets keeps a set of its landings
@@ -639,7 +663,8 @@ def _code(row: dict, res: dict, rec: dict) -> str:
     (all rejected), ``unsealed`` (a repository has commits the Hive did not seal into a
     bundle: they exist only in its workspace) or ``waiting``. A repository's take-back
     counts only when it is of the commits *res* names for it (core/hive_return
-    ``of_result``): an earlier turn's landing leaves a later turn's commits waiting.
+    ``of_result``): an earlier turn's landing leaves a later turn's commits waiting, and a
+    later turn that brought none leaves the landing standing.
     For a task that returns an answer or a document, ``derive`` reads ``unsealed`` and
     ``waiting`` as ``none``: its commits never land here."""
     from core import hive_bundle, hive_return
@@ -659,6 +684,14 @@ def _code(row: dict, res: dict, rec: dict) -> str:
             states.append(st.get("status") if hive_return.of_result(st, r.get("head")) else None)
         elif (r.get("commits_total") or 0) > 0:
             states.append("unsealed")
+        elif isinstance(r.get("dir"), str) and not r.get("error"):
+            # a turn after the landing that brought nothing new: what landed stays landed
+            try:
+                st = hive_return.load(row["dispatch_id"], hive_bundle.key(r["dir"])) or {}
+            except hive_return.ReturnError:
+                st = {}
+            if st.get("landed_tip") and st.get("status") in ("landed", "prepared"):
+                states.append("landed")
     if not states:
         return "none"
     if "unsealed" in states:
@@ -872,8 +905,9 @@ def _actions(stage: str, alive: bool, accept: Optional[str],
     ``swarm_out reverted``), nothing to give here: what landed counts as accepted for
     every other command (core/swarm_out ``_not_closed``), so a revert the host cannot
     match exactly waits until the run's records expire. ``judge``: the dispatching agent landed the result and judges
-    it: accept (its judgment) or hand it to the person (``swarm_out ask-person``); what
-    landed is not re-run or discarded (the run counts as accepted for those:
+    it: accept (its judgment), send it back to its worker with a correction while its session
+    is kept (``rerun``: ``correctable_landing``), or hand it to the person (``swarm_out
+    ask-person``); what landed is not discarded (the run counts as accepted for that:
     core/swarm_out ``_not_closed``)."""
     session = [_act("open_session")] if alive else []
     if stage == "awaiting" and ask == "open":
@@ -881,7 +915,7 @@ def _actions(stage: str, alive: bool, accept: Optional[str],
     if stage == "awaiting" and ask == "revert":
         return session
     if stage == "awaiting" and ask == "judge":
-        return [_act("accept", True, "verdict"), *session]
+        return [_act("accept", True, "verdict"), *([_act("rerun")] if alive else []), *session]
     if stage == "running":
         if reason == "answer_sent":
             return [*session, _act("discard")]

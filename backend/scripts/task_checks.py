@@ -60,9 +60,12 @@ through the same two files (design 2026-11-02-hive-task-toolchain).
 
 ``run`` runs the named checks (all of them without an id), one after the other, each
 in its own directory with what setup collected, and with ``SWARM_TASK_BASE``
-(``TASK_BASE_ENV``) set to the full commit id the task started from in that check's
-repository (the order's ``base`` of it, else its ``sha``; the base run below gets the same
-one): a check that diffs against a base names it, as a CI step diffs against the push's
+(``TASK_BASE_ENV``) set to the full commit id the task's own change counts from in that
+check's repository: the commit it started from (the order's ``base`` of it, else its
+``sha``), or, once the task brought its commits onto its upstream's newer ones
+(core/task_upstream), the upstream commit they sit on (``_task_base``, core/task_repos
+``run_base``: what other people changed since is not this change's; the base run below, and
+what "started from" means everywhere below, is the same commit): a check that diffs against a base names it, as a CI step diffs against the push's
 previous tip (core/project_agent_draft ``_map_ci`` drafts such a step bound to it, and
 the bound command skips, exit 0, when it is not set). It wins over the caller's
 environment and over a variable setup collected; an order that names no commit id for
@@ -379,20 +382,38 @@ def _env_for(state: dict[str, Any], extra: Optional[dict[str, str]] = None) -> d
     return env
 
 
-def _task_base(order: dict[str, Any], repo: Any) -> Optional[str]:
-    """The full commit id the task started from in *repo*: the order's ``base`` of it,
-    else its ``sha``; None when the order names no commit id for it."""
+def _root_of(ws: Path, order: dict[str, Any], roots: dict[str, Path], repo: Any) -> Optional[Path]:
+    """The checkout of *repo* the checks read: the run's worktree, else the order's clone."""
     from core import hive_workspace
+    if repo in roots:
+        return roots[repo]
+    match = [r for r in order.get("repos") or [] if isinstance(r, dict) and r.get("name") == repo]
+    return hive_workspace.work_path(ws, match[0]["dir"]) if match and isinstance(match[0].get("dir"), str) else None
+
+
+def _task_base(ws: Path, order: dict[str, Any], roots: dict[str, Path], repo: Any) -> Optional[str]:
+    """The full commit id the task's change counts from in *repo* (module doc): the order's
+    ``base`` of it, else its ``sha``, moved to where the checkout leaves its upstream once
+    the task took newer upstream commits in; None when the order names no commit id for
+    it."""
+    from core import hive_workspace, task_repos
     match = [r for r in order.get("repos") or [] if isinstance(r, dict) and r.get("name") == repo]
     at = (match[0].get("base") or match[0].get("sha")) if match else None
-    return at if isinstance(at, str) and hive_workspace._SHA_RE.fullmatch(at) else None
+    if not isinstance(at, str) or not hive_workspace._SHA_RE.fullmatch(at):
+        return None
+    root = _root_of(ws, order, roots, repo)
+    if root is None or not root.is_dir():
+        return at
+    now = task_repos.run_base(str(root), at, match[0].get("ref"), "HEAD",
+                              match[0].get("sha") if match[0].get("base") else None)
+    # only ever moved forward: a checkout that left the start another way keeps it
+    return now if now and task_repos.is_ancestor(str(root), at, now) else at
 
 
-def _check_env(state: dict[str, Any], order: dict[str, Any], item: dict[str, Any]) -> dict[str, str]:
-    """A check's environment: what setup collected, and ``TASK_BASE_ENV`` set to the
-    task's base of its repository over anything else, or removed when there is none
+def _check_env(state: dict[str, Any], base: Optional[str]) -> dict[str, str]:
+    """A check's environment: what setup collected, and ``TASK_BASE_ENV`` set to *base*
+    (``_task_base`` of its repository) over anything else, or removed when there is none
     (module doc)."""
-    base = _task_base(order, item.get("repo"))
     env = _env_for(state, {TASK_BASE_ENV: base} if base else None)
     if not base:
         env.pop(TASK_BASE_ENV, None)
@@ -1102,15 +1123,16 @@ BASE_DIR = "base-"
 
 class _Base:
     """The base a failed check is run on once more: a clone of each repository of the
-    order at the commit the run started from (core/hive_workspace ``base_clone``: the
-    order's ``base``, else its ``sha``), with the order's own setup lines run there, as on the task's clones
+    order at the commit the task's change counts from (``_task_base``;
+    core/hive_workspace ``base_clone``), with the order's own setup lines run there, as on the task's clones
     (the base's own lockfiles; nothing borrowed from the change's setup, whose output
     lives in the change's clones). Made at the first failed check of a ``run`` call,
     used for every failed check of that call, removed when the call ends (``remove``).
     When it cannot be made, ``error`` says why and no check runs on it."""
 
-    def __init__(self, ws: Path, order: dict[str, Any], cdir: Path) -> None:
-        self.ws, self.order, self.cdir = ws, order, cdir
+    def __init__(self, ws: Path, order: dict[str, Any], cdir: Path,
+                 roots: Optional[dict[str, Path]] = None) -> None:
+        self.ws, self.order, self.cdir, self.roots = ws, order, cdir, roots or {}
         self.root: Optional[Path] = None
         self.rel = ""
         self.made = False
@@ -1139,7 +1161,8 @@ class _Base:
         for r in self.order.get("repos") or []:
             name = r.get("name") if isinstance(r, dict) else None
             try:
-                hive_workspace.base_clone(self.ws, self.order, name, self.root / str(name))
+                hive_workspace.base_clone(self.ws, self.order, name, self.root / str(name),
+                                          _task_base(self.ws, self.order, self.roots, name))
             except hive_workspace.WorkError as exc:
                 raise _NoBase(f"{name}: {exc}") from None
         self._build()
@@ -1182,7 +1205,8 @@ class _Base:
             except _BadDir as exc:
                 return {"base_error": str(exc)}       # this check's directory only
             log = self.cdir / f"{cid}.base.log"
-            code = _run_one(item["command"], cwd, _check_env(self.state, self.order, item), log)
+            at = _task_base(self.ws, self.order, self.roots, item["repo"])
+            code = _run_one(item["command"], cwd, _check_env(self.state, at), log)
             return {"base_exit": code, "base_log": str(log.relative_to(self.ws))}
         except OSError as exc:              # a directory or clone the file system refused
             self.error = f"the base could not be made ({type(exc).__name__})"
@@ -1418,13 +1442,14 @@ def _subtree(root: Path, rev: str, cwd: str) -> Optional[str]:
 
 
 def _not_affected(ws: Path, order: dict[str, Any], roots: dict[str, Path],
-                  trees: Optional[dict[str, str]], item: dict[str, Any]) -> Optional[dict[str, Any]]:
+                  trees: Optional[dict[str, str]], item: dict[str, Any],
+                  at: Optional[str]) -> Optional[dict[str, Any]]:
     """``{"dir", "base", "reads"}`` when the task's change cannot affect the check *item*,
     else None (module doc). Only a check declared in a directory of its repository (``cwd``)
     can be unaffected: when that directory's git object in the code tree a check run now
     would find (*trees*, ``_code_tree``: committed, staged, unstaged and untracked files
-    that are not ignored) is the very one it has at the commit the task started from (the
-    order's ``base`` of the repository, else its ``sha``), and so is the object of every
+    that are not ignored) is the very one it has at the commit the task's change counts
+    from (*at*, ``_task_base``), and so is the object of every
     path the repository declares that directory's checks read (core/repo_pipeline_config
     ``check_reads``, read from that same commit, never from the change, and
     ``reads_for``). A check at the root, a base the order does not name, a code tree that
@@ -1438,15 +1463,9 @@ def _not_affected(ws: Path, order: dict[str, Any], roots: dict[str, Path],
     cwd, repo = item.get("cwd") or "", item.get("repo")
     if not cwd or not hive_workspace._plain_rel(cwd) or trees is None or not isinstance(trees.get(repo), str):
         return None
-    match = [r for r in order.get("repos") or [] if isinstance(r, dict) and r.get("name") == repo]
-    at = (match[0].get("base") or match[0].get("sha")) if match else None
-    if not isinstance(at, str) or not hive_workspace._SHA_RE.fullmatch(at):
+    root = _root_of(ws, order, roots, repo)
+    if at is None or root is None:
         return None
-    root = roots.get(repo)
-    if root is None:
-        root = hive_workspace.work_path(ws, match[0]["dir"]) if isinstance(match[0].get("dir"), str) else None
-        if root is None:
-            return None
     now = _subtree(root, trees[repo], cwd)
     if now is None or now != _subtree(root, at, cwd):
         return None
@@ -1562,7 +1581,7 @@ def _run(ws: Path, order: dict[str, Any], work_id: str, by_id: dict[str, dict[st
             missing.pop(name, None)
         build.update(run_build)
         missing.update(run_missing)
-    base = _Base(ws, order, cdir)
+    base = _Base(ws, order, cdir, roots)
     env_sha = _env_sha(state)
     worst = 0
     # the code the next check runs on: read once, and again only after a check that ran
@@ -1585,9 +1604,9 @@ def _run(ws: Path, order: dict[str, Any], work_id: str, by_id: dict[str, dict[st
             if run_id is not None:
                 code_of["run_id"] = run_id
             # what the check finds in TASK_BASE_ENV: a check may read it without naming it
-            code_of["task_base"] = _task_base(order, item["repo"])
+            at = code_of["task_base"] = _task_base(ws, order, roots, item["repo"])
             # decided by the program on every call, never by the agent (module doc)
-            unaffected = _not_affected(ws, order, roots, trees, item)
+            unaffected = _not_affected(ws, order, roots, trees, item, at)
             if unaffected is not None:
                 now = _now()
                 reads = unaffected.pop("reads")
@@ -1618,7 +1637,7 @@ def _run(ws: Path, order: dict[str, Any], work_id: str, by_id: dict[str, dict[st
             started = _now()
             _append(record, {"id": cid, "started_at": started})
             stale = True
-            code = _run_one(item["command"], cwd, _check_env(state, order, item), log)
+            code = _run_one(item["command"], cwd, _check_env(state, at), log)
             ended = {"id": cid, "exit": code, "started_at": started, "ended_at": _now(),
                      "log": str(log.relative_to(ws)), **code_of}
             # written before the base run: a call stopped during it leaves this line last,

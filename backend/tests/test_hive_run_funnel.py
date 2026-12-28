@@ -487,8 +487,11 @@ def test_agent_landing_waits_for_judgment(env, monkeypatch):
     d = st.derive(rows[DID], K())
     assert d["verdict"] is None and d["stage"] == "awaiting" and d["why"] == "judge" and not d["settles"]
     assert A(d)[0] == "*accept:verdict"
-    # what landed is judged, not re-run or discarded (the backend refuses those here)
-    assert not [a for a in A(d) if a.startswith(("rerun", "discard"))]
+    # what landed is judged, or goes back to its worker while its session is kept (CI went
+    # red on it, say); never discarded (the backend refuses that here)
+    assert "rerun" in A(d) and not [a for a in A(d) if a.startswith("discard")]
+    gone = st.derive({**rows[DID], "state_reason": "hive_gone"}, K())
+    assert gone["why"] == "judge" and "rerun" not in A(gone)
     assert st.set_verdict(DID, "pass", "", ENDED) == {"judged": True}   # no verdict written
     assert "verdict" not in st.load(DID)
     act.record(DID, act.actor("agent", SID, "acceptance holds"), "accept")

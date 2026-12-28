@@ -27,6 +27,14 @@ one, else the upstream as it was when the task pulled it, read from the remote-t
 ref's reflog at the session's start (``_pulled_upstream``), so a task that pushes to the
 declared branch still shows its commits instead of moving its own base.
 
+A task brings its commits onto its upstream's newest commit before it returns them
+(core/task_upstream), so the upstream's commits then lie between that fixed point and
+``HEAD``. They are not the task's change: ``run_base`` moves the point to the commit where
+``HEAD`` leaves the upstream, and commits, files and the bundle count from there. A rebase
+that stopped half way (a conflict nobody resolved) never comes back as half a change:
+``unfinished_rebase`` names the branch as it was before it, and that is what is reported
+and bundled (``head_ref``).
+
 - ``parse(items)``        — validated ``[{url, ref, dir}]``; raises ``TaskRepoError``.
 - ``author_value(v)``     — a repository's ``author`` (the git identity a writable clone
   commits as) as kept in a work order, or None.
@@ -38,6 +46,8 @@ declared branch still shows its commits instead of moving its own base.
 - ``repo_facts(workspace, repos, since)`` — per repository: present, origin, base,
   commits, changed files, untracked count, pushed. Blocking (runs git): call it in a
   pool. ``since``: the session's start (unix seconds), the point the base is read at.
+- ``run_base(cwd, start, ref)`` — where the run's own commits count from (above); the one
+  rule for the facts, the bundle and the checks' task base (scripts/task_checks).
 """
 from __future__ import annotations
 
@@ -326,13 +336,45 @@ def task_text(order: Optional[dict[str, Any]], returns: Optional[str] = None) ->
                  "and other deliverables that do not go into a repository here. Nothing under Hive/ "
                  f"comes back{commits}, so never write a deliverable there (not as "
                  f"Hive/work/{order['work_id']}/{order['outputs']}/ either).")
-    lines.append("Do not clone, fetch, pull or check out anything: the workspace is ready.")
+    if back and order.get("upstream_command") is True \
+            and any(r.get("access") == "write" for r in order.get("repos") or []):
+        lines.append(_upstream_text(str(order["work_id"])))
+    else:
+        lines.append("Do not clone, fetch, pull or check out anything: the workspace is ready.")
     lines.append("Put scratch and build output (cargo, npm or pytest targets, virtual environments) "
                  "under $TMPDIR (this task's own temporary folder) or inside the repository's "
                  "folder above, never in /tmp by its literal path or next to the worktrees: what "
                  "lands there outlives the task and fills the Hive's disk. Where $CARGO_TARGET_DIR "
                  "is set, it is inside this task's folder: do not set another.")
     return "\n".join(lines) + "\n\n"
+
+
+def upstream_command(work_id: str) -> str:
+    """The command that brings a task's commits onto its upstream's newest commit
+    (core/task_upstream), as every text that names it writes it."""
+    return f'"$SWARM_BACKEND_BIN" py -m scripts.task_upstream {work_id}'
+
+
+#: what follows the command wherever a task is told to run it: the tests on the new base,
+#: and what the report says
+AFTER_UPSTREAM = (
+    "Then run the tests your change reaches again on that code, and its page walks where this "
+    "machine can run them (where it cannot, write \"not run here\" and why). Say in your report "
+    "which upstream commit your commits sit on.")
+
+
+def _upstream_text(work_id: str) -> str:
+    """What a task that returns commits is told about its upstream (only for a Hive whose
+    backend has the command: the order says so, ``upstream_command``)."""
+    return (f"Before your last turn ends, bring your commits onto the newest upstream: commit, then run "
+            f"`{upstream_command(work_id)}`. It fetches each writable repository's own branch, puts your "
+            "commits on its newest commit and names the files both sides changed; on a conflict it says how "
+            "to go on: resolve it keeping what both sides meant. " + AFTER_UPSTREAM + " In a pipeline run, "
+            "run it right before `land`: the landing then takes the run onto that commit and asks for the "
+            "tests again where both sides changed a file. When it cannot fetch (a private remote this machine "
+            "has no access to), it says so: write that in your report, and the commits come back on the commit "
+            "they started from. Apart from that command do not clone, fetch, pull or check out anything: the "
+            "workspace is ready.")
 
 
 # ── facts ─────────────────────────────────────────────────────────────────────
@@ -469,6 +511,72 @@ def _numstat(out: str) -> tuple[list[dict[str, Any]], int, int, int]:
     return files, total, added, deleted
 
 
+def _sha(cwd: str, *args: str) -> Optional[str]:
+    out = (_git(cwd, *args) or "").strip()
+    return out if _SHA_RE.fullmatch(out) else None
+
+
+def is_ancestor(cwd: str, a: str, b: str) -> bool:
+    """*a* is *b* or an ancestor of it (False too when git cannot tell)."""
+    return _git(cwd, "merge-base", "--is-ancestor", a, b) is not None
+
+
+#: a reflog entry of HEAD that only moved it to a commit made elsewhere: every other entry
+#: is a commit made in this clone (a commit, a pick, a pipeline run's landing)
+_MOVED_ONLY = re.compile(r"clone|checkout|reset|fetch|branch|initial pull|swarm: fast-forward"
+                         r"|(?:pull|rebase)\b[^:]*\((?:start|finish|abort)\)|rebase finished"
+                         r"|(?:pull|merge|rebase)\b.*: Fast-forward$")
+
+
+def _made_here(cwd: str, base: str, head: str, earlier: Optional[str]) -> bool:
+    """Whether one of ``base..head`` is the task's: a commit HEAD's reflog says was made in
+    this clone, or *earlier* (the tip a correction round started at, an earlier round's
+    commit)."""
+    listed = set((_git(cwd, "rev-list", f"{base}..{head}") or "").split())
+    if earlier in listed:
+        return True
+    for line in (_git(cwd, "log", "-g", "--no-show-signature", "--format=%H%x09%gs", "HEAD") or "").splitlines():
+        sha, _, what = line.partition("\t")
+        if sha in listed and not _MOVED_ONLY.match(what):
+            return True
+    return False
+
+
+def run_base(cwd: str, start: str, ref: Optional[str], head: str = "HEAD",
+             earlier: Optional[str] = None) -> Optional[str]:
+    """The commit the task's own commits at *head* count from: where *head* leaves *start*
+    (the commit the run started from) or, when the task took its upstream's newer commits
+    in (``refs/remotes/origin/<ref>`` as last fetched here), where it leaves the upstream.
+    None when they share no history. When all of *head* is on the upstream it is *head*
+    itself (the task made nothing). A task that delivered commits of its own to the upstream
+    (``_made_here``: one of those was made in this clone) counts from *start* all the same:
+    better the upstream's commits listed with its own than its own left out. *earlier*:
+    the tip a correction round started at. The upstream ref is the agent's to write: the
+    Host checks the commits against its own fetch (core/hive_return ``_catch_up``)."""
+    base = _sha(cwd, "merge-base", head, start)
+    if base is None or not ref:
+        return base
+    fork = _sha(cwd, "merge-base", head, f"refs/remotes/origin/{ref}")
+    if fork is None or fork == base or not is_ancestor(cwd, base, fork):
+        return base
+    if _made_here(cwd, base, fork, earlier):
+        return base
+    return fork
+
+
+def unfinished_rebase(cwd: str) -> Optional[str]:
+    """The branch (``refs/heads/...``) a rebase stopped half way was started on, else None:
+    git moves it only when the rebase ends, so it still names every commit from before."""
+    for name in ("rebase-merge", "rebase-apply"):
+        d = (_git(cwd, "rev-parse", "--git-path", name) or "").strip()
+        raw = _read_tail(Path(cwd) / d / "head-name") if d else None
+        ref = (raw or "").strip()
+        if re.fullmatch(r"refs/heads/[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}", ref) and ".." not in ref \
+                and _sha(cwd, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"):
+            return ref
+    return None
+
+
 def _one(workspace: Path, repo: dict[str, Optional[str]], since: Optional[float] = None) -> dict[str, Any]:
     fact: dict[str, Any] = {"url": repo["url"], "ref": repo.get("ref"), "dir": repo["dir"],
                             "access": repo.get("access"),
@@ -506,8 +614,16 @@ def _one(workspace: Path, repo: dict[str, Optional[str]], since: Optional[float]
     fact["origin_matches"] = bool(origin) and _same_repo(_origin_key(origin), repo["url"])
     if not fact["origin_matches"]:
         return fact                                    # not the declared repository
-    head = (_git(str(real), "rev-parse", "--verify", "--quiet", "HEAD") or "").strip()
-    fact["head"] = head if _SHA_RE.fullmatch(head) else None
+    at = "HEAD"
+    if repo["dir"].startswith("Hive/work/"):
+        from core import task_upstream
+        why = task_upstream.last_error(workspace, repo["dir"])
+        if why:
+            fact["upstream_error"] = why             # the newest upstream was asked for, not reached
+        stopped = unfinished_rebase(str(real))
+        if stopped is not None:
+            at = fact["head_ref"] = stopped          # whole, as it was before the rebase
+    fact["head"] = _sha(str(real), "rev-parse", "--verify", "--quiet", at)
     ref = repo.get("ref")
     candidates = [f"refs/remotes/origin/{ref}", f"refs/tags/{ref}"] if ref else ["refs/remotes/origin/HEAD"]
     upstream = None
@@ -519,15 +635,15 @@ def _one(workspace: Path, repo: dict[str, Optional[str]], since: Optional[float]
         fact["error"] = ERR_NO_HEAD
         return fact
     declared = repo.get("sha")
-    run_base = repo.get("base")
-    if declared and run_base:
+    began = repo.get("base")
+    if declared and began:
         # a correction round: its commits count from where the run started, not from
         # where this round started (the earlier round's tip), so they hold every round's;
         # a base not here is said, never replaced by the round's own start
-        if _git(str(real), "cat-file", "-e", f"{run_base}^{{commit}}") is None:
+        if _git(str(real), "cat-file", "-e", f"{began}^{{commit}}") is None:
             fact["error"] = ERR_NO_COMMIT
             return fact
-        start = run_base
+        start = began
     elif declared:
         # the host's commit the task was told to start from; not fetched = said, never
         # replaced by a guess from the remote
@@ -540,18 +656,20 @@ def _one(workspace: Path, repo: dict[str, Optional[str]], since: Optional[float]
         return fact
     else:
         start = _pulled_upstream(str(real), upstream, since) or upstream
-    base = (_git(str(real), "merge-base", "HEAD", start) or "").strip()
-    if not _SHA_RE.fullmatch(base):
+    # a task pinned to the host's commit: its upstream's newer commits it took in are not its own
+    base = run_base(str(real), start, ref, at, declared if began else None) if declared \
+        else _sha(str(real), "merge-base", at, start)
+    if base is None:
         fact["error"] = ERR_NO_HISTORY
         return fact
     fact["base"] = base
-    count = (_git(str(real), "rev-list", "--count", f"{base}..HEAD") or "").strip()
+    count = (_git(str(real), "rev-list", "--count", f"{base}..{at}") or "").strip()
     fact["commits_total"] = int(count) if count.isdigit() else 0
-    listed = _git(str(real), "rev-list", f"--max-count={MAX_COMMITS}", f"{base}..HEAD") or ""
+    listed = _git(str(real), "rev-list", f"--max-count={MAX_COMMITS}", f"{base}..{at}") or ""
     fact["commits"] = [s for s in listed.split() if _SHA_RE.fullmatch(s)]
     # commits only, tree against tree: the working tree is never read (module doc)
     diff = _git(str(real), "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff",
-                "--no-textconv", base, "HEAD")
+                "--no-textconv", base, at)
     if diff is None:
         fact["error"] = ERR_DIFF
     else:
@@ -561,7 +679,7 @@ def _one(workspace: Path, repo: dict[str, Optional[str]], since: Optional[float]
     if fact["commits_total"] == 0:
         fact["pushed"] = "nothing_to_push"
     else:
-        remote = _git(str(real), "branch", "-r", "--contains", "HEAD")
+        remote = _git(str(real), "branch", "-r", "--contains", at)
         fact["pushed"] = "unknown" if remote is None else ("yes" if remote.strip() else "no")
     return fact
 

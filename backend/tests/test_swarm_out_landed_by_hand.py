@@ -743,7 +743,10 @@ def test_the_skill_says_to_record_a_hand_landing_never_to_discard_it():
     text = (Path(__file__).resolve().parents[1] / "skills" / "s_swarm-out" / "SKILL.md").read_text()
     assert "landed-by-hand <dispatch_id> --commit" in text
     i = text.index("When `return-land` answers a conflict")
-    para = text[i:i + 1500]
+    # the worker first, by hand last
+    assert text.index("a `rerun` with a correction it already wrote", i) < text.index("By hand is the last way", i)
+    i = text.index("By hand is the last way", i)
+    para = text[i:i + 1700]
     assert "session_worktree" in para and "landed-by-hand" in para
     assert "never `discard` a run whose code is on main" in para
 

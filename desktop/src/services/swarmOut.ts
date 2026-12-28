@@ -73,6 +73,8 @@ export interface SwarmOutRun {
   /** not settled, and this Host removes its records within 3 days (bundles can no
    *  longer land after that) */
   cleanup_soon?: boolean;
+  /** a finished run whose commits wait to land: one entry per repository; absent otherwise */
+  standing?: SwarmOutStanding[];
   /** The run's decision funnel (backend core/swarm_out_record.funnel; design
    *  docs/design/2026-11-02-hive-run-decision-record.md): the gates passed and the one
    *  it is at. Absent from an older backend. */
@@ -366,6 +368,22 @@ export interface SwarmOutRepoFact {
   /** The Hive's commits as a bundle the host can take back: /result {key, sha256,
    *  size} or {key, error}; /runs {available} or {available: false, error}. */
   bundle?: { key?: string; sha256?: string; size?: number; error?: string; available?: boolean } | null;
+  /** /runs: its Hive could not fetch the newest upstream, so the commits sit on where they started */
+  upstream_unreached?: boolean;
+}
+
+/** Where a repository's returned commits sit against the branch they land on, as last fetched
+ *  on this machine (backend core/return_ways.standing). */
+export interface SwarmOutStanding {
+  url: string;
+  /** the commit they sit on, and the branch they land on */
+  onto: string; branch: string;
+  /** how many commits came after it; null: not known here */
+  behind: number | null;
+  /** how many files both sides changed; null: not known here */
+  common_total: number | null;
+  /** the first of them */
+  common: string[] | null;
 }
 
 /** detail: /result only (null in /runs) */
