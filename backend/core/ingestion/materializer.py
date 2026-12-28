@@ -56,6 +56,31 @@ def is_governed(path: Path | str) -> bool:
     """
     candidate = _resolved(path)
     root = _workspace_root()
+    return _is_governed(candidate, root) or _governed_by_another_spelling(candidate, root)
+
+
+def _governed_by_another_spelling(candidate: Path, root: Path) -> bool:
+    """``knowledge/library/x.md`` where the disk opens ``Knowledge/Library/x.md`` for it (macOS,
+    Windows): the same document, so the same edit. The disk is asked only for a path that would
+    be governed in the right letters."""
+    from utils.disk_spelling import fold, folds_case
+    top = root.parts
+    if [fold(p) for p in candidate.parts[:len(top)]] != [fold(p) for p in top]:
+        return False
+    parts = [fold(p) for p in candidate.parts[len(top):]]
+    if len(parts) < 2:
+        return False
+    names = {
+        ".context": len(parts) == 2 and parts[-1] in {fold(n) for n in _CONTEXT_NAMES},
+        "knowledge": len(parts) > 2 and parts[1] in {fold(n) for n in _KNOWLEDGE_ROOTS} and parts[-1].endswith(".md"),
+        "projects": parts[-1] in {fold(n) for n in DDD_CANONICAL_DOCS}
+        and (len(parts) == 3 or (len(parts) == 4 and parts[2] == fold(UNDERSTANDING_DIR))),
+    }
+    return names.get(parts[0], False) and folds_case(root)
+
+
+def _is_governed(candidate: Path, root: Path) -> bool:
+    """``is_governed`` for a resolved path, in the letters it has."""
     context = root / ".context"
     if candidate.parent == context and candidate.name in _CONTEXT_NAMES:
         return True

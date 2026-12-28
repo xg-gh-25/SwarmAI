@@ -57,6 +57,10 @@ def is_protected_job_file(path) -> bool:
     (not a caller-supplied workspace root) is what makes this robust to a
     base_path that points straight at ``Services/swarm-jobs``.
 
+    Compared in one spelling (``disk_spelling.fold``): on macOS and Windows
+    ``services/User-Jobs.yaml`` is the file the scheduler loads, and ``resolve()`` keeps the
+    letters it was given.
+
     Args:
         path: the write target (str or Path); resolved here.
 
@@ -64,9 +68,10 @@ def is_protected_job_file(path) -> bool:
         True if the write must be denied (403).
     """
     from pathlib import Path
+    from utils.disk_spelling import fold
 
-    protected = {p.resolve() for p in (USER_JOBS_FILE, CONFIG_FILE, STATE_FILE)}
-    return Path(path).resolve() in protected
+    protected = {fold(str(p.resolve())) for p in (USER_JOBS_FILE, CONFIG_FILE, STATE_FILE)}
+    return fold(str(Path(path).resolve())) in protected
 
 
 def _migrate_legacy_state_dir() -> None:

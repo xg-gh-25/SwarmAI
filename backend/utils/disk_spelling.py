@@ -9,7 +9,7 @@ disk has for every part that exists; for a last part that does not exist yet it 
 A disk that tells the letters apart (most Linux ones) is left as it is: there the other
 spelling is another file.
 
-Exports: on_disk, same_name, folds_case.
+Exports: on_disk, same_name, folds_case, fold.
 """
 from __future__ import annotations
 
@@ -18,7 +18,9 @@ import unicodedata
 from pathlib import Path
 
 
-def _fold(name: str) -> str:
+def fold(name: str) -> str:
+    """One form for every spelling a disk may take for the same name. A rule that refuses may
+    compare in this form on any disk: it then refuses a name nobody uses besides."""
     return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
 
 
@@ -42,7 +44,7 @@ def folds_case(folder: Path) -> bool:
 
 def same_name(a: str, b: str, folder: Path) -> bool:
     """Whether *a* and *b* name one file in *folder*."""
-    return a == b or (_fold(a) == _fold(b) and folds_case(folder))
+    return a == b or (fold(a) == fold(b) and folds_case(folder))
 
 
 def on_disk(path: Path | str) -> Path:
@@ -60,7 +62,7 @@ def on_disk(path: Path | str) -> Path:
         except OSError:
             names = [part]
         if part not in names:
-            wanted = _fold(part)
-            part = next((n for n in names if _fold(n) == wanted), part)
+            wanted = fold(part)
+            part = next((n for n in names if fold(n) == wanted), part)
         out = out / part
     return out

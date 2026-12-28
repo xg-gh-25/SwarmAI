@@ -294,6 +294,8 @@ def runs_later_rules() -> list[str]:
         _dir(ws / ".context"),
         # a Bot's SOP (core.bots): read as instructions by every later wake
         rule_path(ws / "Bots") + "/*/SOP.md",
+        # a managed service (core.service_manager): its command runs at the next start
+        rule_path(ws / "Services") + "/*/service.json",
     ]
 
 
@@ -333,7 +335,8 @@ def job_write_denied_rules() -> list[str]:
 
 def _rule_regex(rule: str) -> "re.Pattern[str] | None":
     """A rule path (``~/…`` or ``//…``, ``*`` one segment, ``**`` any depth) as a regex over
-    an absolute POSIX path; None for a rule that is neither form."""
+    an absolute POSIX path, in capitals or not (macOS and Windows open ``projects`` for
+    ``Projects``; elsewhere it refuses a name nobody uses besides); None for a rule that is neither form."""
     if rule.startswith("~/"):
         base = Path.home().as_posix().rstrip("/") + "/" + rule[2:]
     elif rule.startswith("//"):
@@ -352,7 +355,7 @@ def _rule_regex(rule: str) -> "re.Pattern[str] | None":
     rx = "".join(out)
     if rx.endswith("/.*"):
         rx = rx[:-3] + "(?:/.*)?"   # ``dir/**`` covers the directory itself too
-    return re.compile("^" + rx + "$")
+    return re.compile("^" + rx + "$", re.I)
 
 
 def job_denied(path: Path) -> bool:

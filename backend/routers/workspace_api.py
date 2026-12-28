@@ -1105,6 +1105,12 @@ async def readable_path(path: str, session_id: str | None) -> Path:
     return _resolve_file_path(path, root, allowed_external=allowed, map_landed=True)[0]
 
 
+def _rel_on_disk(target: Path, root: Path) -> str:
+    """*target* below the workspace as the disk spells it, for the rules that read a path as
+    text: macOS and Windows open ``.Claude/skills`` for ``.claude/skills``. Blocking."""
+    return on_disk(target).relative_to(on_disk(root)).as_posix()
+
+
 async def restorable_path(http: Request, path: str) -> tuple[Path, str]:
     """``(file, journal actor)`` for a route that writes back *path*, an absolute path of its
     own store: what PUT /workspace/file refuses is refused here (403), and so is a file
@@ -1115,7 +1121,7 @@ async def restorable_path(http: Request, path: str) -> tuple[Path, str]:
     actor = await asyncio.to_thread(write_actor, http, target)
     if is_external:
         raise HTTPException(status_code=403, detail="Files outside the workspace are read-only")
-    rel = target.relative_to(root).as_posix()
+    rel = await asyncio.to_thread(_rel_on_disk, target, root)
     if is_protected_job_file(target) or rel.startswith(".claude/skills/") or _is_readonly_context_file(rel):
         raise HTTPException(status_code=403, detail="This file is read-only")
     return target, actor
@@ -1951,9 +1957,10 @@ async def put_workspace_file(
 
     # Readonly guards only apply to workspace-internal paths
     if not is_external:
-        if path.startswith(".claude/skills/") or path.startswith(".claude\\skills\\"):
+        rel = await asyncio.to_thread(_rel_on_disk, target, workspace_root)
+        if rel.startswith(".claude/skills/"):
             raise HTTPException(status_code=403, detail="Skill files are read-only")
-        if _is_readonly_context_file(path):
+        if _is_readonly_context_file(rel):
             raise HTTPException(status_code=403, detail="System-default context files are read-only")
 
     from core import output_versions
@@ -2059,7 +2066,7 @@ async def create_file(request: FolderCreateRequest, http: Request):
     # (Knowledge/, Projects/, etc.).  SYSTEM_MANAGED_FOLDERS protects the
     # folder *structure* from being deleted/renamed, not from having files
     # added to it — that's the whole point of these directories.
-    rel_path = request.path.replace("\\", "/").strip("/")
+    rel_path = await asyncio.to_thread(_rel_on_disk, target, Path(expanded_path))
 
     if target.exists():
         raise HTTPException(status_code=409, detail="File already exists")
