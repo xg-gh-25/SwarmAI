@@ -14,6 +14,7 @@ import type { ChatMessage } from '../../../types';
 import type { ChatState } from '../../../stores/mainPlaceStore';
 import { chatService } from '../../../services/chat';
 import { MessageBubble } from '../../../pages/chat/components/MessageBubble';
+import { PlanCardsContext, usePlanCardPlaces } from '../../../pages/chat/planCards';
 import { mergeOlderMessages, toDisplayMessage } from '../../../pages/chat/utils';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { overlayQuery } from '../../layout/overlayQueries';
@@ -40,6 +41,7 @@ export function Conversation({ id, state, onReady }: { id: string; state?: ChatS
     }
   }
   const messages = useMemo(() => mergeOlderMessages((older?.messages ?? []).map(toDisplayMessage), (q.data?.messages ?? []).map(toDisplayMessage)), [older, q.data]);
+  const planCards = usePlanCardPlaces(messages);
   const hasMore = older ? older.hasMore : !!q.data?.hasMore;
   const ready = !!q.data || q.isError;
   useEffect(() => { onReady(ready); }, [ready, onReady]);
@@ -104,7 +106,9 @@ export function Conversation({ id, state, onReady }: { id: string; state?: ChatS
                     </button>
                   </div>
                 )}
-                {messages.map((m) => <MessageBubble key={m.id} message={m} readOnly />)}
+                <PlanCardsContext.Provider value={planCards}>
+                  {messages.map((m) => <MessageBubble key={m.id} message={m} readOnly />)}
+                </PlanCardsContext.Provider>
               </div>
             )}
     </div>

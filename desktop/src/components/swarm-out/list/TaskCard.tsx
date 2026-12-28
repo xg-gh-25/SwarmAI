@@ -26,6 +26,8 @@ export interface ListProps {
   onReload: () => void;
   /** what the list is built from is still being read: nothing that changes now is news */
   settling?: boolean;
+  /** a run's question is said and led to, not asked here: its card is in another list */
+  asksElsewhere?: boolean;
 }
 
 export function TaskFrame({ children, className = '', testid }: { children: ReactNode; className?: string; testid?: string }) {
@@ -52,10 +54,10 @@ function StepHead({ s, i }: { s: TaskStep; i: number }) {
 }
 
 /** ``only``: the rows to draw, without step heads (the brief card). */
-export function TaskList({ task, now, onOpen, onReload, settling, only }: ListProps & { only?: (x: TaskRow) => boolean }) {
+export function TaskList({ task, now, onOpen, onReload, settling, asksElsewhere, only }: ListProps & { only?: (x: TaskRow) => boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const fresh = useListMotion(ref, task, settling);
-  const row = (x: TaskRow) => <RunRow key={x.key} x={x} now={now} onOpen={onOpen} onReload={onReload} fresh={fresh.has(x.key)} />;
+  const row = (x: TaskRow) => <RunRow key={x.key} x={x} now={now} onOpen={onOpen} onReload={onReload} asksElsewhere={asksElsewhere} fresh={fresh.has(x.key)} />;
   return (
     <div ref={ref} className="rl-list" data-testid="rl-list">
       {only ? <div className="rl-stage">{task.rows.filter(only).map(row)}</div>

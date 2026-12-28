@@ -6,7 +6,8 @@
  * tab's Canvas on Runs, also while another tab is active; does a tab that changes
  * session show Artifacts instead of the old session's Runs; does a tab switch leave the
  * other tab's Canvas tab as it was; does an auto-surface on a tab showing Runs open
- * nothing; does a file open bring Artifacts forward.
+ * nothing; does a file open bring Artifacts forward; is it said for that tab's chat, and
+ * only while it is on the screen, that its Canvas shows its runs (useCanvasRunsShown).
  *
  * Methodology: the real host; services/api `get` mocked (the rail's refresh).
  */
@@ -18,7 +19,7 @@ vi.mock('../../services/api', () => ({ default: { get: (...a: unknown[]) => get(
 
 import { useCanvasHost } from '../useCanvasHost';
 import { resetCanvasSession } from '../../services/canvasSession';
-import { openCanvasRuns } from '../../utils/canvasRuns';
+import { openCanvasRuns, useCanvasRunsShown } from '../../utils/canvasRuns';
 import { OPEN_FILE_EVENT } from '../../components/common/MarkdownRenderer';
 
 type P = { activeTabId: string; sessionId: string | null; isStreaming: boolean };
@@ -69,6 +70,31 @@ describe('the Canvas Runs tab', () => {
     expect(result.current.canvasTab).toBe('runs');
     act(() => result.current.setFile({ filePath: 'Knowledge/x.md', fileName: 'x.md' }));
     expect(result.current.canvasTab).toBe('artifacts');
+  });
+
+  it('says for its chat that it shows the runs: open, unfolded, on Runs, for that session', () => {
+    const { result, rerender } = host({ activeTabId: 'chat-1', sessionId: 'S1', isStreaming: false });
+    const said = renderHook(() => [useCanvasRunsShown('chat-1', 'S1'), useCanvasRunsShown('chat-2', 'S2'), useCanvasRunsShown('chat-1', 'S2'), useCanvasRunsShown(undefined, 'S1')]);
+    const now = () => said.result.current;
+    expect(now()).toEqual([false, false, false, false]);
+    act(() => openCanvasRuns({ tabId: 'chat-1', sessionId: 'S1' }));
+    expect(now()).toEqual([true, false, false, false]);
+    act(() => result.current.setCollapse({ railed: true }));
+    expect(now()[0]).toBe(false);
+    act(() => result.current.setCollapse({ railed: false, full: true }));        // over the chat: shown all the same
+    expect(now()[0]).toBe(true);
+    act(() => result.current.setCanvasTab('changes'));
+    expect(now()[0]).toBe(false);
+    act(() => result.current.setCanvasTab('runs'));
+    // each tab's own, also through the render of a switch that still has the other's session
+    rerender({ activeTabId: 'chat-2', sessionId: 'S1', isStreaming: false });
+    rerender({ activeTabId: 'chat-2', sessionId: 'S2', isStreaming: false });
+    expect(now()).toEqual([true, false, false, false]);
+    rerender({ activeTabId: 'chat-1', sessionId: 'S2', isStreaming: false });
+    rerender({ activeTabId: 'chat-1', sessionId: 'S1', isStreaming: false });
+    expect(now()[0]).toBe(true);
+    act(() => result.current.close());
+    expect(now()[0]).toBe(false);
   });
 
   it('an auto-surface on the tab showing Runs opens nothing', async () => {

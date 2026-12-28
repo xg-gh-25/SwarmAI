@@ -42,7 +42,7 @@ import type { GitStatus } from '../types';
 import { MAX_SNAPSHOT_COMMANDS, MAX_SNAPSHOT_OUTPUTS, type CanvasFileViewReport, type CanvasSnapshot, type UiCommandResult } from '../utils/uiContext';
 import { UI_COMMAND_RESULT_EVENT, type UiCommandResultDetail } from '../utils/uiCommands';
 import { isHiveTab } from '../pages/chat/swarmOut';
-import { OPEN_CANVAS_RUNS_EVENT, type OpenCanvasRunsDetail } from '../utils/canvasRuns';
+import { OPEN_CANVAS_RUNS_EVENT, publishCanvasRuns, type OpenCanvasRunsDetail } from '../utils/canvasRuns';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../pages/chat/injectChatInput';
 import { EXPLORER_ASK_ABOUT_FILE, EXPLORER_ATTACH_FILE } from '../constants/explorerEvents';
 import { isRemote } from '../services/remoteSession';
@@ -448,6 +448,12 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   }, [patch, activeTabId]);
 
   const isOpen = !!(slice.file || slice.manuallyOpen);
+
+  // Said for this tab's chat (utils/canvasRuns): a plan card there does not draw the list the
+  // Canvas shows. `runsFor` and not the tab's session: during a switch that is still the
+  // other tab's for a render.
+  const runsShown = visibleOf(slice) === 'open' && slice.canvasTab === 'runs' ? slice.runsFor : null;
+  useLayoutEffect(() => { if (activeTabId) publishCanvasRuns(activeTabId, runsShown); }, [activeTabId, runsShown]);
 
   // What lands in the message box for the person to finish (an attachment, a filled or
   // appended text) shows the chat: behind a full row they would not see it. A message that

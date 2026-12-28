@@ -48,6 +48,7 @@ import type { PendingQuestion } from '../types';
 import { resolvePendingToolUseId } from '../utils';
 import { MessageBubble } from './MessageBubble';
 import { ReadingContext } from '../readingContext';
+import { PlanCardsContext, usePlanCardPlaces } from '../planCards';
 import { useBackgroundAgents } from '../../../stores/backgroundAgentsStore';
 import { WelcomeScreen } from './WelcomeScreen';
 import { SwarmOutWelcome } from '../../../components/swarm-out/SwarmOutWelcome';
@@ -690,6 +691,9 @@ function TabViewImpl({
     return next;
   }, [messages, steerFlags]);
 
+  // which card of a plan is its newest in this chat
+  const planCards = usePlanCardPlaces(messages);
+
   const lastResumeBoundaryIdx = useMemo(
     () => messages.reduce((lastIdx, m, i) =>
       m.role === 'system' && !m.id.startsWith('refresh-') && !m.id.startsWith('compact-')
@@ -942,7 +946,11 @@ function TabViewImpl({
   );
 
   // Live Worked groups fold only while the user follows (pages/chat/readingContext.ts).
-  return <ReadingContext.Provider value={awayFromBottom}>{body}</ReadingContext.Provider>;
+  return (
+    <ReadingContext.Provider value={awayFromBottom}>
+      <PlanCardsContext.Provider value={planCards}>{body}</PlanCardsContext.Provider>
+    </ReadingContext.Provider>
+  );
 }
 
 /**

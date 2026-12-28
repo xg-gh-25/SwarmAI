@@ -58,8 +58,8 @@ function nowText(t: TFunction, x: TaskRow, now: number): string | null {
   return x.state === 'review' ? null : nowSentence(t, r, now, x.asks);
 }
 
-export function RunRow({ x, now, onOpen, onReload, fresh }: {
-  x: TaskRow; now: number; onOpen: (r: SwarmOutRun) => void; onReload: () => void; fresh?: boolean;
+export function RunRow({ x, now, onOpen, onReload, asksElsewhere, fresh }: {
+  x: TaskRow; now: number; onOpen: (r: SwarmOutRun) => void; onReload: () => void; asksElsewhere?: boolean; fresh?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -93,8 +93,8 @@ export function RunRow({ x, now, onOpen, onReload, fresh }: {
       {x.state === 'you' && run && (
         <div className="rl-asks" data-testid="rl-asks">
           {run.stuck && <p>{t('swarmOut.board.stuck')}</p>}
-          {x.asks.map((a) => <SwarmOutWaitCard key={`${a.hive_id}/${a.request_id}`} wait={a} onAnswered={onReload} mine />)}
-          {x.asks.length === 0 && (
+          {!asksElsewhere && x.asks.map((a) => <SwarmOutWaitCard key={`${a.hive_id}/${a.request_id}`} wait={a} onAnswered={onReload} mine />)}
+          {(asksElsewhere || x.asks.length === 0) && (
             <p>{run.stuck ? '' : run.why ? stageLabel(stageOf(run), run.why) : t('swarmOut.board.waitsYou')}{' '}
               <button type="button" className="btn-sm btn-secondary" data-testid="rl-decide" onClick={() => onOpen(run)}>{t('swarmOut.list.decide')}</button></p>
           )}

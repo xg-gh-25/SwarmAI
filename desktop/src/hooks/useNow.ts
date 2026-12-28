@@ -1,17 +1,17 @@
 /**
- * The present, re-read every second while *active* (no timer otherwise): for a running
- * time drawn from its start.
+ * The present, re-read every second (or every *everyMs*) while *active* (no timer
+ * otherwise): for a running time drawn from its start.
  *
  * @exports useNow
  */
 import { useEffect, useState } from 'react';
 
-export function useNow(active: boolean): number {
+export function useNow(active: boolean, everyMs = 1000): number {
   const [, tick] = useState(0);
   useEffect(() => {
     if (!active) return undefined;
-    const id = setInterval(() => tick((n) => n + 1), 1000);
+    const id = setInterval(() => tick((n) => n + 1), everyMs);
     return () => clearInterval(id);
-  }, [active]);
+  }, [active, everyMs]);
   return Date.now();
 }
