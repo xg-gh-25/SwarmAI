@@ -478,7 +478,7 @@ def _file_mtime_relative(fp: Path) -> str:
     return _relative_time(ts)
 
 
-def _brain_health_base(project_dir: Path, present: dict, pending: int, *,
+def _brain_health_base(project_dir: Path, pending: int, *,
                        run_facts: Optional[dict] = None) -> dict:
     """The CHEAP health fields present at EVERY density (gallery + detail).
 
@@ -532,16 +532,15 @@ def build_brain_state(
     by_source = pending_override if pending_override is not None else _pending_by_source(name)
     pending = sum(by_source.values())
     # `parsed` (run_43dc94f6): the detail path parses the ② docs once and passes them
-    # here so stats + metrics reuse them (None → self-parse, gallery unchanged).
+    # here so the stats reuse them (None → self-parse, gallery unchanged).
     stats = _gallery_entry_stats(project_dir, parsed=parsed)  # typeCounts
-    health = _brain_health_base(project_dir, present, pending,
-                                run_facts=run_facts)
+    health = _brain_health_base(project_dir, pending, run_facts=run_facts)
     recent = _recent_activity(project_dir)
     if with_noise:
         # Thread the already-computed `pending` into the detail metrics so
         # escalationPending reuses it instead of a SECOND _pending_count() scan
         # (the per-open double-scan; _pending_count → collect() is the expensive leg).
-        health.update(_brain_detail_metrics(project_dir, parsed=parsed, pending=pending,
+        health.update(_brain_detail_metrics(project_dir, pending=pending,
                                             recent_activity=recent))
     # On the detail path `parsed` is in hand — reuse its entry count instead of
     # a third re-parse inside _lifecycle_stage (_entry_count re-reads the same ②
@@ -554,7 +553,7 @@ def build_brain_state(
         "kind": _read_kind(project_dir),
         "description": _read_description(project_dir),
         "sectionsPresent": present,
-        "lifecycleStage": _lifecycle_stage(project_dir, present, pending, entry_count=entry_count),
+        "lifecycleStage": _lifecycle_stage(project_dir, pending, entry_count=entry_count),
         # setting-up | ready | None (no record: a Brain made before setup tracking)
         "setupState": read_setup_state(project_dir),
         # {done, total} checks from the last P6 --record while setting up, else None
@@ -600,8 +599,7 @@ def _recent_activity(project_dir: Path) -> int:
 
 
 def _brain_detail_metrics(
-    project_dir: Path, parsed: Optional[dict[str, list[EntryMetadata]]] = None,
-    pending: Optional[int] = None, recent_activity: Optional[int] = None,
+    project_dir: Path, pending: Optional[int] = None, recent_activity: Optional[int] = None,
 ) -> dict:
     """The DETAIL-only, admission-passing DDD health metrics (per-open).
 
@@ -632,7 +630,7 @@ def _sections_present(project_dir: Path) -> dict[str, bool]:
 
 
 def _lifecycle_stage(
-    project_dir: Path, present: dict[str, bool], pending: int,
+    project_dir: Path, pending: int,
     entry_count: Optional[int] = None,
 ) -> str:
     """Heuristic stage (design §4.1 R4 — explicit + cheap, not over-modeled).
@@ -1126,7 +1124,7 @@ async def get_brain_knowledge(name: str, since: Literal["week", "month", "all"] 
 # No stored metric — all live-computed (R30#4).
 
 
-def _output_is_committed(project_dir: Path, out_dir: Path) -> bool:
+def _output_is_committed(out_dir: Path) -> bool:
     """Return whether the distribute-output directory has a commit in this tree.
 
     Uncommitted output has no commit baseline, so freshness remains unknown.
@@ -1203,7 +1201,7 @@ def _distribution_state(project_dir: Path) -> dict:
             last_distribute_time = datetime.fromtimestamp(
                 out_mtime, tz=timezone.utc
             ).isoformat()
-            if _output_is_committed(project_dir, out_dir):
+            if _output_is_committed(out_dir):
                 # Source freshness is a commit-order question. The output commit is
                 # the baseline; any later commit touching reviewable DDD content
                 # (excluding .artifacts) makes the output stale.

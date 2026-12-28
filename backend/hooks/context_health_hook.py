@@ -107,7 +107,7 @@ class ContextHealthHook:
         # pool (NOT the default pool) so a slow refresh never starves the event
         # loop's /health scheduling (COE run_b36c7880, run_d72047b0).
         # ── Light: refresh indexes if workspace changed ──────────────
-        await executors.run_in("maintenance", self._light_refresh, root, ws_path)
+        await executors.run_in("maintenance", self._light_refresh, root)
 
         # ── Deep: once per calendar day ──────────────────────────────
         today = date.today().isoformat()
@@ -119,7 +119,7 @@ class ContextHealthHook:
     # Light refresh — every session, <2s
     # ------------------------------------------------------------------
 
-    def _light_refresh(self, root: Path, ws_path: str) -> None:
+    def _light_refresh(self, root: Path) -> None:
         """Refresh the MEMORY.md index and the FTS5 keyword stores."""
         # PE-4: Shared cultivation deadline (25s total for BOTH passes).
         # BackgroundHookExecutor has 30s timeout — 25s leaves 5s headroom.
@@ -724,7 +724,7 @@ class ContextHealthHook:
             logger.debug("context_health: AI docs refresh skipped: %s", exc)
 
         # 10. Governance budget enforcement (Three-Layer Governance)
-        findings += self._check_governance_budgets(root, context_dir)
+        findings += self._check_governance_budgets(context_dir)
 
         # 10b. Write-side governance health (R3): catch the drift class that let
         #      caps/section-targets silently rot. Entry-count based (NOT token —
@@ -1323,7 +1323,7 @@ class ContextHealthHook:
             )
         return findings
 
-    def _check_governance_budgets(self, root: Path, context_dir: Path) -> list[str]:
+    def _check_governance_budgets(self, context_dir: Path) -> list[str]:
         """Enforce Three-Layer Governance budget limits.
 
         Counts principles in SOUL.md, rules in AGENT.md, and standing rules

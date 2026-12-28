@@ -96,21 +96,21 @@ class TestGovernanceBudgets:
     def test_seven_principles_within_budget(self, hook, workspace):
         """7 principles (current taxonomy) must NOT be flagged — cap is 12."""
         ctx = self._ctx_with_principles(workspace, 7)
-        findings = hook._check_governance_budgets(workspace, ctx)
+        findings = hook._check_governance_budgets(ctx)
         assert not any("SOUL.md principles OVER BUDGET" in f for f in findings), \
             f"7 principles wrongly flagged over budget: {findings}"
 
     def test_twelve_principles_within_budget(self, hook, workspace):
         """12 principles = exactly at cap, still within budget (>12 flags)."""
         ctx = self._ctx_with_principles(workspace, 12)
-        findings = hook._check_governance_budgets(workspace, ctx)
+        findings = hook._check_governance_budgets(ctx)
         assert not any("SOUL.md principles OVER BUDGET" in f for f in findings), \
             f"12 principles (at cap) wrongly flagged: {findings}"
 
     def test_thirteen_principles_over_budget(self, hook, workspace):
         """13 principles exceeds cap=12 — gate MUST fire, citing /12 not /5."""
         ctx = self._ctx_with_principles(workspace, 13)
-        findings = hook._check_governance_budgets(workspace, ctx)
+        findings = hook._check_governance_budgets(ctx)
         over = [f for f in findings if "SOUL.md principles OVER BUDGET" in f]
         assert over, "13 principles should be flagged over budget"
         assert "13/12" in over[0], f"gate must cite the current cap /12: {over[0]}"

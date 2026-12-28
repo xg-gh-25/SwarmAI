@@ -128,7 +128,7 @@ class TestObserveRecord:
     async def test_authorized_message_recorded(self, gateway, mock_db):
         await self._resolve_stub(gateway)
         await gateway._observe_record(
-            _msg(), {"id": "ch1"}, "ch1", "agent1",
+            _msg(), "ch1", "agent1",
             _identity(PermissionTier.TRUSTED),
         )
         mock_db.channel_messages.put.assert_awaited_once()
@@ -143,7 +143,7 @@ class TestObserveRecord:
         # (the thread stays not-engaged). _resolve_session creates at 0.
         await self._resolve_stub(gateway)
         await gateway._observe_record(
-            _msg(), {"id": "ch1"}, "ch1", "agent1",
+            _msg(), "ch1", "agent1",
             _identity(PermissionTier.OWNER),
         )
         # the record write happened; NO message_count bump update
@@ -164,7 +164,7 @@ class TestObserveRecord:
         mock_db.channel_messages.put.side_effect = RuntimeError("db down")
         # should not raise
         await gateway._observe_record(
-            _msg(), {"id": "ch1"}, "ch1", "agent1",
+            _msg(), "ch1", "agent1",
             _identity(PermissionTier.TRUSTED),
         )
 
@@ -188,7 +188,7 @@ class TestObserveRecord:
             MagicMock(session_router=router),
         )
         await gateway._observe_record(
-            _msg(), {"id": "ch1"}, "ch1", "agent1",
+            _msg(), "ch1", "agent1",
             _identity(PermissionTier.TRUSTED),
         )
         # channel_session created with message_count == 0

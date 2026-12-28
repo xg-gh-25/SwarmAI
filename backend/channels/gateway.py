@@ -1374,8 +1374,7 @@ class ChannelGateway:
             # message_count (so the thread stays not-engaged) and NEVER spawns
             # an agent (returns here, before run_conversation).
             if _is_authorized_tier(sender_identity):
-                await self._observe_record(msg, channel, channel_id, agent_id,
-                                           sender_identity)
+                await self._observe_record(msg, channel_id, agent_id, sender_identity)
             return
 
         # 4. Rate limiting (owner exempt) -----------------------------------------
@@ -1464,7 +1463,6 @@ class ChannelGateway:
     async def _observe_record(
         self,
         msg: InboundMessage,
-        channel: dict,
         channel_id: str,
         agent_id: str,
         sender_identity: Optional[SenderIdentity],

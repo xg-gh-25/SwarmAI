@@ -779,8 +779,7 @@ class HiveProvisioner:
         return await executors.run_in(
             "hive_session", lambda: self._get_session(account_row, region, purpose))
 
-    async def _lifecycle_session(self, instance_id: str, account_row: dict, region: str,
-                                 purpose: str):
+    async def _lifecycle_session(self, account_row: dict, region: str, purpose: str):
         """The session for stop/start, after their status gate; what a failure does to the
         Hive is the caller's (``_lifecycle_failed``)."""
         return await self._session(account_row, region, purpose)
@@ -1980,7 +1979,7 @@ class HiveProvisioner:
         try:
             instance = await self._get_instance(instance_id)
             account = await self._get_account(instance["account_ref"])
-            session = await self._lifecycle_session(instance_id, account, instance["region"], "stop")
+            session = await self._lifecycle_session(account, instance["region"], "stop")
             ec2_id = instance.get("ec2_instance_id")
             if not ec2_id:
                 raise ValueError("No EC2 instance ID")
@@ -2048,7 +2047,7 @@ class HiveProvisioner:
             instance = await self._get_instance(instance_id)
             account = await self._get_account(instance["account_ref"])
             region = instance["region"]
-            session = await self._lifecycle_session(instance_id, account, region, "manage")
+            session = await self._lifecycle_session(account, region, "manage")
             ec2_id = instance.get("ec2_instance_id")
             if not ec2_id:
                 raise ValueError("No EC2 instance ID")

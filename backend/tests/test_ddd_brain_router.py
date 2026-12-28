@@ -76,7 +76,7 @@ class TestLifecycleStageOrdering:
         # A brain that HAS a distribute output AND HAS pending proposals.
         monkeypatch.setattr(m, "_has_distribute_output", lambda pd: True)
         monkeypatch.setattr(m, "_entry_count", lambda pd: 5)
-        stage = m._lifecycle_stage(tmp_path, present={}, pending=2)
+        stage = m._lifecycle_stage(tmp_path, pending=2)
         assert stage == "REVIEW", (
             "pending>0 must yield REVIEW even when a distribute output exists — "
             "else the stepper hides the un-reviewed queue behind a terminal DISTRIBUTE"
@@ -86,15 +86,15 @@ class TestLifecycleStageOrdering:
         import routers.ddd_brain as m
         monkeypatch.setattr(m, "_has_distribute_output", lambda pd: True)
         monkeypatch.setattr(m, "_entry_count", lambda pd: 5)
-        assert m._lifecycle_stage(tmp_path, present={}, pending=0) == "DISTRIBUTE"
+        assert m._lifecycle_stage(tmp_path, pending=0) == "DISTRIBUTE"
 
     def test_grow_and_create_fallthrough_unchanged(self, monkeypatch, tmp_path):
         import routers.ddd_brain as m
         monkeypatch.setattr(m, "_has_distribute_output", lambda pd: False)
         monkeypatch.setattr(m, "_entry_count", lambda pd: 3)
-        assert m._lifecycle_stage(tmp_path, present={}, pending=0) == "GROW"
+        assert m._lifecycle_stage(tmp_path, pending=0) == "GROW"
         monkeypatch.setattr(m, "_entry_count", lambda pd: 0)
-        assert m._lifecycle_stage(tmp_path, present={}, pending=0) == "CREATE"
+        assert m._lifecycle_stage(tmp_path, pending=0) == "CREATE"
 
 
 class TestSourceChangedSinceTristate:
@@ -109,7 +109,7 @@ class TestSourceChangedSinceTristate:
         (pd / "aim.json").write_text('{"distribution": {"targets": ["open-plugin"], "visibility": "internal"}}')
         monkeypatch.setattr(m, "_distribute_output_dir", lambda p: out)
         # output NOT committed → _output_is_committed False → tristate None
-        monkeypatch.setattr(m, "_output_is_committed", lambda p, o: False)
+        monkeypatch.setattr(m, "_output_is_committed", lambda o: False)
         d = m._distribution_state(pd)
         assert d["has_output"] is True
         assert d["source_changed_since"] is None, "uncommitted output must be freshness-UNKNOWN (None), never a confident False"
@@ -121,7 +121,7 @@ class TestSourceChangedSinceTristate:
         out.mkdir(parents=True)
         (pd / "aim.json").write_text('{"distribution": {"targets": ["open-plugin"], "visibility": "internal"}}')
         monkeypatch.setattr(m, "_distribute_output_dir", lambda p: out)
-        monkeypatch.setattr(m, "_output_is_committed", lambda p, o: True)
+        monkeypatch.setattr(m, "_output_is_committed", lambda o: True)
         monkeypatch.setattr(m, "_content_changed_since_output", lambda p, o: True)
         d = m._distribution_state(pd)
         assert d["source_changed_since"] is True
@@ -133,7 +133,7 @@ class TestSourceChangedSinceTristate:
         out.mkdir(parents=True)
         (pd / "aim.json").write_text('{"distribution": {"targets": ["open-plugin"], "visibility": "internal"}}')
         monkeypatch.setattr(m, "_distribute_output_dir", lambda p: out)
-        monkeypatch.setattr(m, "_output_is_committed", lambda p, o: True)
+        monkeypatch.setattr(m, "_output_is_committed", lambda o: True)
         monkeypatch.setattr(m, "_content_changed_since_output", lambda p, o: False)
         d = m._distribution_state(pd)
         assert d["source_changed_since"] is False

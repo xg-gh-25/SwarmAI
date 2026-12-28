@@ -146,5 +146,5 @@ async def test_an_observed_message_is_the_users_only_from_the_owner(monkeypatch,
                          metadata={"chat_type": "channel", "is_mention": False})
     tier = PermissionTier.OWNER if owner else PermissionTier.TRUSTED
     ident = SenderIdentity(external_id="U1", display_name="A", permission_tier=tier, is_owner=owner)
-    await gw._observe_record(msg, {"id": "ch1"}, "ch1", "agent1", ident)
+    await gw._observe_record(msg, "ch1", "agent1", ident)
     assert ("channel_message", trust) in recorded
