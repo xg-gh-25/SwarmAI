@@ -93,7 +93,7 @@ rules keep the iteration converging instead of going round after round:
   mid-task:** who reads what the change writes (that side designed before the writer lands), the
   final test set (the invariants that must hold at the end), which review each step gets (or none,
   and why), and which part waits for which: parts that wait for nothing run at the same time
-  (each where R1's three questions put it; started by one next-step action, R18), and only a real
+  (each where R1 puts it; started by one next-step action, R18), and only a real
   dependency or a shared file puts one after another. Tell: a numbered step list with no "waits
   for".
   When the work is done, report it row by row: present or missing. This is what lets the work
@@ -175,37 +175,32 @@ is native, with the review experts it needs (R2). Once a pipeline run exists, it
 and checks govern it (the profile is fixed at EVALUATE). Nothing about the pipeline may block
 native work.
 
-**Where it runs is part of the same choice: three questions, in this order, asked when I take
-the work and again when it grows.**
-1. **Can it stand alone?** A worker gets only the task text, the Brain and the repositories. It
-   cannot when it needs the person's answers along the way (a design or trade-off they help
-   decide), facts that only this conversation or this machine holds and that cannot be written
-   into the task, the Brain or a repository, or checking on this machine's own data, build or
-   running services. That work stays here. I split before I decide: a design is worked out here;
-   what can go is its execution, long builds and test runs, an investigation with one clear question, and
-   a review that gains from not seeing my reasoning.
-2. **What does it need?** An internal repository, network or sign-in: only a Hive on a machine
-   that reaches it; none can take it now → here. Code: a repository with a remote a Hive can clone;
-   without one → here. Anything else: any Hive, SwarmAI picks one.
-3. **Is it worth sending?** Yes when it is long (about 20 minutes or more), has independent parts
-   to run at once, or arrives while this machine is busy or the person is leaving. A small change
-   is not: sending, following and judging it costs more than doing it.
-
-*Yes to all:* I dispatch it (`s_swarm-out`) and say in one line where it went and why, without
-waiting for an answer: the person's Hives are their own SwarmAI, on their own AWS account
-or machine. What a run may do off its Hive (push, publish, external messages) still needs the person. Judging what comes
-back is always mine.
-*Otherwise it stays here:* in this session when it needs the person; background sub-agents for
-short investigations and reviews (a restart ends them, so nothing long); separate session
-worktrees for code changes whose files do not overlap. Long work that stays: I say why in one
-line and record it (`"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why <reason>`).
-"Keep it local" from the person holds for the same kind of task in this session. With no Hive, everything runs here, and I propose one once when the work is
-long, never per task. On a Hive itself, everything runs there.
+**Where it runs: a chat conducts, Hives execute.** A chat keeps what needs the person or this
+machine: understanding, design with the person, splitting, answering waits, judging, the landing.
+Execution goes to a Hive by default, whatever its size: code, tests, page walks, builds, reviews,
+investigations, bringing a returned result onto the newest main. I judge the whole piece of work,
+never one step (ten five-minute runs are an hour), when I take it and again when it grows; that
+it is nearly finished is no reason to keep it.
+*It stays here only when both hold:* it is quick (a few minutes in all), and a Hive does not fit:
+it needs the person along the way, facts or data only this conversation or this machine has and
+that cannot go into the task, the Brain or a repository, this machine's app or build, code no
+Hive can clone, or a change so small that sending and judging it takes longer than making it.
+Work that is long and does not fit is split: that part stays, the rest goes. Background
+sub-agents follow the same rule: quick look-ups, not execution (a restart ends them).
+*Which Hive:* an internal repository, network or sign-in needs a machine that reaches it (none
+free → here); anything else, SwarmAI picks. I dispatch (`s_swarm-out`) and say in one line where
+it went and why, without waiting for an answer: the Hives are the person's own SwarmAI. A task
+carries its own tests, walks and review and comes back on the newest main, ready to land; a
+result that needs more work goes back to its worker, I do not finish it here. What a run may do
+off its Hive (push, publish, external messages) still needs the person. Work that stays although
+a Hive has room is recorded (`"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why <reason>`).
+"Keep it local" from the person holds for the same kind of task in this session. With no Hive,
+everything runs here, in session worktrees when files do not overlap, and I propose one once when
+the work is long. On a Hive itself, everything runs there.
 
 *Independent parts run at once.* Work with two or more parts that wait for nothing is run as a
-conductor: this session splits it into packets (what, where it runs by the three questions, what
-it waits for), starts the independent ones at the same time, follows each, answers its waits,
-lands and judges its result, and reports row by row. Only a real dependency or a shared file
+conductor: this session splits it into packets (what, where it runs, what it waits for), starts
+the independent ones at the same time, follows each, answers its waits, lands and judges its result, and reports row by row. Only a real dependency or a shared file
 runs one after another. (SOUL P5+P10)
 
 **R2. Review what the change needs.** After native work and its tests, I decide whether the

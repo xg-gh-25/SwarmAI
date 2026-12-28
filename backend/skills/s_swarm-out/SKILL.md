@@ -74,12 +74,11 @@ a session with someone else the commands refuse. Do not try another way.
 ## Where a task runs
 
 The person may never think to ask for a Hive, so you judge where a task runs, when you take it
-and again when it grows, by the three questions of AGENT R1: can it stand alone, what does it
-need, is it worth sending. That is the one place the rule is written. This CLI answers the
-second: `hives` lists the machines and which can take work now (`blocked`, `load`); `spec` says
-whether the task needs a private network (`private`) and whether a machine reaches one
-(`private_reach`). Yes to all three: dispatch it and say in one line where it went and why; do
-not wait for an answer. A run on Elastic
+and again when it grows, by AGENT R1: a chat conducts, Hives execute; it stays here only when it
+is quick and a Hive does not fit. That is the one place the rule is written. `hives` lists the
+machines and which can take work now (`blocked`, `load`); `spec` says whether the task needs a
+private network (`private`) and whether a machine reaches one (`private_reach`). Dispatch it and
+say in one line where it went and why; do not wait for an answer. A run on Elastic
 Workers or an EC2 Hive never pushes: its commits land here, and SHIP pushes them where the
 repository's ship grant is `auto`. A run on the person's own SSH machine Hive (its
 private-network setting on) delivers itself on that machine, under the person's grants

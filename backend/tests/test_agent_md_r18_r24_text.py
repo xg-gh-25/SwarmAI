@@ -3,7 +3,7 @@
 R24 once said "CDF's score and decay decide what is injected", which contradicted R22/R23,
 SELF.md's Memory management flow and the MEMORY.md footer: MEMORY is injected whole and an
 entry leaves only by a declared override or a withdrawal. R1 ends with the conductor
-paragraph (independent parts run at once, each where R1's three questions put it), R18 says that the
+paragraph (independent parts run at once, each where R1 puts it), R18 says that the
 first next step is the one action that starts all those parts, and R1 / § Iterative
 Refinement point at both. R18 also states the ```next-steps block the desktop turns into
 chips, and the ```left block before it (work that ends says what is left), and that a qualifier the
@@ -135,10 +135,10 @@ def test_replaced_hive_only_dispatch_line_is_gone():
 def test_r1_and_iterative_refinement_point_at_r1_and_r18():
     text = _agent()
     r1 = _r1_block(text)
-    assert "has independent parts to run at once" in r1
-    assert "With no Hive, everything runs here, and I propose one once when the work is long" in r1
+    assert "Independent parts run at once" in r1
+    assert "starts the independent ones at the same time" in r1
     section = _flat(text[text.index("### Iterative Refinement"):text.index("### Escalation")])
-    assert "each where R1's three questions put it" in section
+    assert "each where R1 puts it" in section
     assert "started by one next-step action, R18" in section
     assert "only a real dependency or a shared file puts one after another" in section
 
