@@ -318,7 +318,7 @@ describe('chat-turn-liveness P0 (frontend)', () => {
       { kind: 'sending', clientId: 'local-2', sessionId: SID, tabId: 'T', text: 'hi' }, { kind: 'failed', clientId: 'local-2' },
       { kind: 'sending', clientId: 'local-4', sessionId: SID, tabId: 'T', text: 'hi' }, { kind: 'accepted', clientId: 'local-4', waiting: false },
       { kind: 'cancelled', clientId: 'local-4' },
-      { kind: 'sending', clientId: 'local-3', sessionId: SID, text: 'hi' }, { kind: 'failed', clientId: 'local-3' },
+      { kind: 'sending', clientId: 'local-3', sessionId: SID, tabId: 'T', text: 'hi' }, { kind: 'failed', clientId: 'local-3' },
     ]);
     off();
   });
