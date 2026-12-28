@@ -31,6 +31,7 @@ test('a word is fixed where it is read, and undone', { tag: '@start:home' }, asy
   await page.getByTestId('nav-outputs').click();
   await page.getByTestId('outputs-kind-folders').click();
   const files = page.getByTestId('outputs-folders');
+  await files.getByTestId('workspace-refresh').click();      // the folder was made behind the app's back: its list may be seconds old
   await files.getByText(FOLDER, { exact: true }).click();
   await files.getByText(NAME, { exact: true }).click();
 
