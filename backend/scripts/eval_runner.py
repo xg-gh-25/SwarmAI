@@ -222,8 +222,8 @@ _GATE_TIERS = frozenset({"active", "stable"})
 # denylist of draft/archived): a future tier wired to a gate-eligible evaluator
 # must be added here DELIBERATELY, never admitted by default. active = standard
 # trusted case; stable = a case an older version promoted after ten passes (still
-# returned by get_golden_set as an active gate member; nothing promotes now). draft (not yet trustworthy), archived (soft-
-# deleted) and live (runtime-state-dependent, non-gate) are absent by
+# returned by get_golden_set as an active gate member; nothing promotes now). draft (not yet trustworthy), archived (switched
+# off, kept in the file) and live (runtime-state-dependent, non-gate) are absent by
 # construction, as is any unknown/experimental tier.
 # NOTE: the other tier-set sites in eval_service (get_golden_set excludes only
 # archived; affected_by excludes archived+stable) encode DIFFERENT intents and are
@@ -319,8 +319,8 @@ def bvt_member(c: dict) -> bool:
     if not (set(c.get("evaluators", [])) & _GATE_ELIGIBLE_EVALUATORS):
         return False
     # Fail-closed ALLOWLIST: only _GATE_TIERS (active, stable) gate. This
-    # excludes draft (not yet trustworthy), archived (soft-deleted; delete_case
-    # sets tier='archived') AND any unknown/future tier not deliberately added to
+    # excludes draft (not yet trustworthy), archived (switched off by its tier; a
+    # deleted case is not in the file at all) AND any unknown/future tier not deliberately added to
     # _GATE_TIERS. The default 'active' keeps tier-less legacy cases counted.
     if c.get("tier", "active") not in _GATE_TIERS:
         return False

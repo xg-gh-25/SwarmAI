@@ -349,6 +349,16 @@ async def test_the_last_hive_is_replaced_never_deleted(client, _no_real_deploys,
 
 
 @pytest.mark.asyncio
+async def test_a_replacement_keeps_the_custom_image(client):
+    (only,) = await _seed(1)
+    async with aiosqlite.connect(str(_db())) as c:
+        await c.execute("UPDATE hive_instances SET custom_ami_id = 'ami-0123456789abcdef0'")
+        await c.commit()
+    new = (await client.post(f"/api/hive/instances/{only}/replace")).json()["new"]
+    assert set(await _rows("custom_ami_id = 'ami-0123456789abcdef0'")) == {only, new}
+
+
+@pytest.mark.asyncio
 async def test_a_failed_replacement_keeps_the_old_hive(client, monkeypatch):
     (only,) = await _seed(1)
     new = (await client.post(f"/api/hive/instances/{only}/replace")).json()["new"]

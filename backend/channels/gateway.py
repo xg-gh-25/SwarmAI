@@ -20,6 +20,7 @@ import logging
 import re as _re
 import time
 from collections import defaultdict
+from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -37,11 +38,6 @@ from channels.heartbeat import (
     estimate_complexity,
     pick_ack,
     reply_language,
-    stop_reply,
-)
-from channels.message_queue import (
-    ChannelMessageQueue,
-    QueuedMessage,
 )
 from channels.egress_redactor import redact_text
 from channels.response_formatter import HumanResponseFormatter
@@ -114,13 +110,38 @@ def _parse_json_list(value) -> list:
     if not value:
         return []
     if isinstance(value, str):
-        import json
         try:
             parsed = json.loads(value)
             return parsed if isinstance(parsed, list) else []
         except (json.JSONDecodeError, TypeError):
             return []
     return []
+
+
+def _pending_approvals(channel: dict) -> dict:
+    """The channel row's open and decided approval cards by sender id; never raises."""
+    pending = channel.get("pending_approvals")
+    if isinstance(pending, str):
+        try:
+            pending = json.loads(pending)
+        except (json.JSONDecodeError, TypeError):
+            pending = {}
+    return dict(pending) if isinstance(pending, dict) else {}
+
+
+def _auto_answer(questions: list) -> str:
+    """The answer to a question asked in a channel, where nobody is waiting at a card: the
+    first option of each. A JSON dict keyed on the EXACT question text, the shape the
+    CLI's AskUserQuestion and the ask_question_gate hook expect (an answer that does not
+    parse would count as empty)."""
+    answers: dict[str, str] = {}
+    for q in questions:
+        if not isinstance(q, dict) or not q.get("question"):
+            continue
+        opts = q.get("options") or []
+        first = opts[0].get("label") if opts and isinstance(opts[0], dict) else None
+        answers[q["question"]] = first or "Proceed with default"
+    return json.dumps(answers) if answers else ""
 
 
 def _is_authorized_tier(sender_identity: Optional[SenderIdentity]) -> bool:
@@ -168,7 +189,7 @@ def _resolve_reply_thread_ts(
 
 
 # Hard cap on live owner-approval prompts per channel (Gate-2 RANK-3 anti-DoS):
-# bounds channel_config['pending_approvals'] so a PUBLIC flood of distinct
+# bounds the channel row's pending_approvals so a PUBLIC flood of distinct
 # sender_ids can't grow it unboundedly. Dead entries are reaped before the check.
 _MAX_PENDING_APPROVALS = 200
 
@@ -239,10 +260,14 @@ class ChannelGateway:
         # Startup lifecycle state for the system status endpoint.
         # Valid values: "not_started", "starting", "started", "failed"
         self._startup_state: str = "not_started"
-        # Per-conversation lock prevents two rapid messages from the same
-        # external conversation from racing through _resolve_session +
-        # run_conversation simultaneously.  Key: (channel_id, external_chat_id).
+        # Per-conversation lock: the messages of one external conversation are
+        # handled one at a time. One sent while the assistant works waits here (in
+        # memory: a backend restart ends the wait), then runs as its own turn with its
+        # own sender's rights.  Key: (channel_id, external_chat_id).
         self._conv_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        # One change of a channel's approval cards and allowlist at a time: each reads
+        # the row, awaits, and writes it back whole.
+        self._approval_lock = asyncio.Lock()
         # Pre-warmed session ID (MeshClaw pattern): eliminates ~4s cold-start
         # latency on the owner's first message after daemon restart.
         self._prewarmed_session_id: Optional[str] = None
@@ -252,9 +277,6 @@ class ChannelGateway:
         self._prewarm_task: Optional[asyncio.Task] = None
         # Message counter for lazy rate-limiter eviction (G8/PE6)
         self._msg_counter: int = 0
-        # Per-conversation message queues (Slack channels).
-        # Key: (channel_id, external_chat_id) — same as conv_locks.
-        self._message_queues: dict[tuple[str, str], ChannelMessageQueue] = {}
         # Per-channel message counter for status reporting
         self._channel_msg_counts: dict[str, int] = {}
         # Per-channel start time (Unix timestamp) for uptime calculation
@@ -473,44 +495,42 @@ class ChannelGateway:
         """DM the owner ONE Allow/Deny card for an unapproved group-channel sender.
 
         Dedup: one prompt per (channel, sender). The 'prompted' set is persisted in
-        ``channel_config['pending_approvals']`` (survives gateway restart), so a
+        the channel row's ``pending_approvals`` (survives gateway restart), so a
         chatty stranger triggers exactly one owner DM, not one per message.
 
         This NEVER grants access — it only surfaces the decision. The owner's
         button click (resolved in the adapter → ``add_trusted_sender``) is the sole
         grant path. Returns True if a prompt was sent this call, False on dedup /
-        no owner / no adapter.
+        no owner / no adapter / a card Slack did not take. A sender the owner denied is
+        not asked about again (the owner can still add them in the channel's settings).
         """
         from channels import slack_approval as _sa
 
+        if _sa.already_asked(_pending_approvals(channel).get(msg.external_sender_id)):
+            return False  # the usual case: nothing to write, no lock
+        async with self._approval_lock:
+            return await self._prompt_owner(
+                await db.channels.get(channel_id) or channel, channel_id, msg)
+
+    async def _prompt_owner(self, channel: dict, channel_id: str, msg: "InboundMessage") -> bool:
+        """``_maybe_prompt_owner_approval`` on the row as it is now, under ``_approval_lock``."""
+        from channels import slack_approval as _sa
+
         allowed = _parse_json_list(channel.get("allowed_senders"))
-        if not allowed:
+        sender_id = msg.external_sender_id
+        if not allowed or sender_id in allowed:    # approved while this message waited
             return False
         owner_id = allowed[0]
-        sender_id = msg.external_sender_id
-
-        pending = channel.get("pending_approvals")
-        if isinstance(pending, str):
-            try:
-                pending = json.loads(pending)
-            except (json.JSONDecodeError, TypeError):
-                pending = {}
-        if not isinstance(pending, dict):
-            pending = {}
-
-        existing = pending.get(sender_id)
-        if _sa.pending_is_actionable(existing):
-            return False  # already have a live prompt out for this sender — dedup
+        pending = _pending_approvals(channel)
+        if _sa.already_asked(pending.get(sender_id)):
+            return False  # a live card, or the owner said no — dedup
 
         # Bound the pending set (Gate-2 RANK-3): a PUBLIC flood of distinct
-        # sender_ids must not grow channel_config unboundedly. First drop any
-        # dead (resolved/expired) entries; if still at cap, refuse to add a new
-        # prompt (the flood is denied, existing legit prompts are untouched).
-        pending = {
-            sid: e for sid, e in pending.items()
-            if _sa.pending_is_actionable(e) or sid == sender_id
-        }
-        if len(pending) >= _MAX_PENDING_APPROVALS and sender_id not in pending:
+        # sender_ids must not grow the channel row unboundedly. First drop the
+        # finished entries (approved, expired; a Deny is kept, it is the answer); if
+        # still at cap, refuse to add a new prompt (existing prompts are untouched).
+        pending = {sid: e for sid, e in pending.items() if _sa.already_asked(e)}
+        if sum(_sa.pending_is_actionable(e) for e in pending.values()) >= _MAX_PENDING_APPROVALS:
             logger.warning(
                 "owner-approval: pending cap (%d) reached on channel=%s — "
                 "refusing new prompt for %s", _MAX_PENDING_APPROVALS, channel_id, sender_id,
@@ -523,16 +543,13 @@ class ChannelGateway:
             return False  # adapter can't deliver an interactive card — skip quietly
 
         pending_id = uuid4().hex
-        pending[sender_id] = {
+        # recorded before it is sent: the owner can click as soon as the card is there
+        await self._save_pending(channel_id, {**pending, sender_id: {
             "pending_id": pending_id,
             "status": "pending",
             "created_at": time.time(),
             "chat_id": msg.external_chat_id,
-        }
-        await db.channels.update(channel_id, {"pending_approvals": pending})
-        refreshed = await db.channels.get(channel_id)
-        if refreshed is not None:
-            self._channel_cache[channel_id] = refreshed
+        }})
 
         blocks = _sa.build_approval_blocks(
             sender_id=sender_id,
@@ -540,15 +557,27 @@ class ChannelGateway:
             pending_id=pending_id,
             channel_label=msg.external_chat_id,
         )
-        await send_blocks(
+        sent = await send_blocks(
             owner_id, blocks,
             f"{msg.sender_display_name or sender_id} wants to talk to me — approve?",
         )
+        if not sent:
+            # the adapter logged why; a message of theirs asks again after a while
+            await self._save_pending(channel_id, {**pending, sender_id: {
+                "status": "failed", "created_at": time.time()}})
+            return False
         logger.info(
             "channel_gateway.audit.approval_prompt channel=%s sender=%s owner=%s "
             "pending_id=%s", channel_id, sender_id, owner_id, pending_id,
         )
         return True
+
+    async def _save_pending(self, channel_id: str, pending: dict) -> None:
+        """Write the channel's approval cards and refresh the cached row."""
+        await db.channels.update(channel_id, {"pending_approvals": pending})
+        refreshed = await db.channels.get(channel_id)
+        if refreshed is not None:
+            self._channel_cache[channel_id] = refreshed
 
     def connected_slack_adapter(self) -> Optional[ChannelAdapter]:
         """The running Slack adapter that is connected now (``socket_ready``), the first by
@@ -588,7 +617,16 @@ class ChannelGateway:
         if not pending_id or not sender_id:
             return
 
-        channel = self._channel_cache.get(channel_id) or await db.channels.get(channel_id)
+        async with self._approval_lock:
+            await self._resolve_approval(channel_id, action_id, pending_id, sender_id, clicker_id)
+
+    async def _resolve_approval(
+        self, channel_id: str, action_id: str, pending_id: str, sender_id: str, clicker_id: str
+    ) -> None:
+        """``resolve_approval`` on the row as it is now, under ``_approval_lock``."""
+        from channels import slack_approval as _sa
+
+        channel = await db.channels.get(channel_id)
         if not channel:
             return
 
@@ -599,14 +637,7 @@ class ChannelGateway:
             )
             return
 
-        pending = channel.get("pending_approvals")
-        if isinstance(pending, str):
-            try:
-                pending = json.loads(pending)
-            except (json.JSONDecodeError, TypeError):
-                pending = {}
-        if not isinstance(pending, dict):
-            pending = {}
+        pending = _pending_approvals(channel)
         entry = pending.get(sender_id)
         # Replay guard: the pending must exist, be unresolved, unexpired, AND match
         # the pending_id in the clicked button (a stale card carries an old id).
@@ -620,10 +651,7 @@ class ChannelGateway:
         approve = action_id == _sa.ACTION_ALLOW
         entry["status"] = "approved" if approve else "denied"
         pending[sender_id] = entry
-        await db.channels.update(channel_id, {"pending_approvals": pending})
-        refreshed = await db.channels.get(channel_id)
-        if refreshed is not None:
-            self._channel_cache[channel_id] = refreshed
+        await self._save_pending(channel_id, pending)
 
         if approve:
             await self.add_trusted_sender(channel_id, sender_id, actor=f"owner:{clicker_id}")
@@ -836,7 +864,6 @@ class ChannelGateway:
 
         config = channel.get("config", {})
         if isinstance(config, str):
-            import json
             try:
                 config = json.loads(config)
             except json.JSONDecodeError:
@@ -1351,7 +1378,9 @@ class ChannelGateway:
             try:
                 await self._maybe_prompt_owner_approval(channel, channel_id, msg)
             except Exception:
-                logger.debug("owner-approval prompt failed (non-fatal)", exc_info=True)
+                # the message goes on either way, but the owner was not asked: say so
+                logger.warning("owner-approval prompt failed on channel %s (the owner was "
+                               "not asked)", channel_id, exc_info=True)
 
         # 3.5. L1 activation gate (SHOULD-I-REPLY) --------------------------------
         # Orthogonal to access_mode (MAY-YOU-TALK, handled above). Decides whether
@@ -1415,37 +1444,26 @@ class ChannelGateway:
                 logger.debug("Failed to send busy notice")
 
         # 5. Resolve / create internal session ------------------------------------
-        # Per-conversation lock: prevents two rapid messages from the same
-        # external chat from racing into _resolve_session + run_conversation.
+        # Per-conversation lock: a message sent while the assistant works on another
+        # one of this chat waits its turn, then is answered.
         conv_key = (channel_id, msg.external_chat_id)
         if conv_key not in self._conv_locks:
             self._conv_locks[conv_key] = asyncio.Lock()
 
-        # ── Queue: merge/redirect if agent is busy ──
-        is_slack = channel.get("channel_type") == "slack"
-        if is_slack:
-            if conv_key not in self._message_queues:
-                self._message_queues[conv_key] = ChannelMessageQueue(
-                    session_id=f"{channel_id}:{msg.external_chat_id}",
-                )
-            queue = self._message_queues[conv_key]
-            result = await queue.enqueue(QueuedMessage(
-                text=msg.text or "",
-                external_message_id=msg.external_message_id,
-                external_sender_id=msg.external_sender_id,
-                timestamp=time.time(),
-            ))
-            if result == "merged":
-                # Message merged as supplement — don't process, just return
-                return
-            if result == "redirect":
-                # Current processing will be cancelled via queue.cancelled flag.
-                # The new request is in the queue and will be picked up after
-                # the current task exits. Don't start a new task here.
-                return
-            # result == "queued" — proceed to handle normally
-
         async with self._conv_locks[conv_key]:
+            # Read again: while it waited, the owner may have stopped the channel or
+            # changed who may talk. A channel that crashed is coming back: it still runs.
+            channel = self._channel_cache.get(channel_id) or await db.channels.get(channel_id)
+            stopped = channel_id not in self._adapters and (channel or {}).get("status") == "inactive"
+            if not channel or stopped or (
+                    is_dm and not self._check_access(channel, msg.external_sender_id)):
+                logger.info("Channel %s: stopped, or the sender lost access, while a message "
+                            "waited; not run", channel_id)
+                return
+            agent_id = channel.get("agent_id") or agent_id
+            sender_identity = self._resolve_sender_identity(
+                channel, msg.external_sender_id, msg.sender_display_name)
+            is_owner = sender_identity.is_owner
             return await self._handle_conversation(
                 msg=msg,
                 channel=channel,
@@ -1725,7 +1743,6 @@ class ChannelGateway:
         # Build channel context for MCP tool injection (e.g. send_file)
         channel_config = channel.get("config", {})
         if isinstance(channel_config, str):
-            import json
             try:
                 channel_config = json.loads(channel_config)
             except json.JSONDecodeError:
@@ -1864,16 +1881,6 @@ class ChannelGateway:
             return True
         error_occurred = False
         duplicate_delivery = False
-        # Mark the queue as processing + drain any early supplements
-        conv_key = (channel_id, msg.external_chat_id)
-        queue: Optional[ChannelMessageQueue] = self._message_queues.get(conv_key)
-        if queue:
-            queue.processing = True
-            # Drain supplements that arrived between enqueue and here (rapid-fire)
-            supplements = queue.drain_supplements()
-            if supplements:
-                final_text += f"\n\n{supplements}"
-
         _ttft_start = time.monotonic()
         _ttft_logged = False
         _turn_stream = None
@@ -1890,7 +1897,7 @@ class ChannelGateway:
             resume_sid = session_id if (prewarm_adopted or not is_new_session) else None
             # Closed in `finally` (docs/design/chat-turn-liveness.md S1): a turn claimed
             # at admission never outlives this handler.
-            _turn_stream = session_registry.session_router.run_conversation(
+            first = session_registry.session_router.run_conversation(
                 agent_id=agent_id,
                 user_message=final_text,
                 session_id=resume_sid,
@@ -1903,6 +1910,34 @@ class ChannelGateway:
                     channel_context.get("channel_type", ""), channel_id,
                     msg.external_chat_id, msg.external_message_id),
             )
+
+            async def turn_events():
+                """The turn's events, and those of the turn going on after each question
+                the agent asks: a question ends its stream, and its answer starts the
+                next one. One stream of events, so what is said, shown or fails after a
+                question is handled like what came before it."""
+                stream = first
+                while stream is not None:
+                    asked = None
+                    async with aclosing(stream) as events:
+                        async for ev in events:
+                            if ev.get("type") == "ask_user_question":
+                                asked = ev
+                            else:
+                                yield ev
+                    stream = None
+                    if asked is not None:
+                        if stream_buf:
+                            stream_buf.append("\n\n")
+                        answer_text = _auto_answer(asked.get("questions", []))
+                        logger.info("Channel %s: auto-answering AskUserQuestion (session=%s)",
+                                    channel_id, session_id)
+                        stream = session_registry.session_router.answer_in_code(
+                            session_id, answer_text,
+                            tool_use_id=asked.get("toolUseId"), answered_by="auto",
+                        )
+
+            _turn_stream = turn_events()
             async for event in _turn_stream:
                 event_type = event.get("type", "")
                 if event_type == "accepted" and event.get("duplicate"):
@@ -1933,63 +1968,6 @@ class ChannelGateway:
                     delta_text = event.get("text", "")
                     if delta_text:
                         stream_buf.append(delta_text)
-                    continue
-
-                if event_type == "ask_user_question":
-                    questions = event.get("questions", [])
-                    ask_tool_use_id = event.get("toolUseId")
-                    # Build a proper answers dict keyed on the EXACT question text
-                    # (the shape the CLI's AskUserQuestion call() and the
-                    # ask_question_gate hook's updatedInput.answers expect — same
-                    # as the desktop frontend's finalAnswers[q.question]). Channels
-                    # are unattended, so auto-pick the first option per question
-                    # (falling back to a generic default). A JSON-encoded dict is
-                    # REQUIRED: continue_with_answer does json.loads(answer) and an
-                    # un-parseable free-text string would degrade to empty answers.
-                    answers: dict[str, str] = {}
-                    for q in questions:
-                        if not isinstance(q, dict):
-                            continue
-                        q_text = q.get("question", "")
-                        if not q_text:
-                            continue
-                        opts = q.get("options", [])
-                        first_label = None
-                        if opts and isinstance(opts[0], dict):
-                            first_label = opts[0].get("label")
-                        answers[q_text] = first_label or "Proceed with default"
-                    answer_text = json.dumps(answers) if answers else ""
-                    logger.info(
-                        "Channel %s: auto-answering AskUserQuestion "
-                        "(session=%s, questions=%d, answers=%d)",
-                        channel_id, session_id, len(questions), len(answers),
-                    )
-                    try:
-                        async for follow_event in (
-                            session_registry.session_router.answer_in_code(
-                                session_id, answer_text,
-                                tool_use_id=ask_tool_use_id,
-                                answered_by="auto",
-                            )
-                        ):
-                            fe_type = follow_event.get("type", "")
-                            if fe_type == "assistant":
-                                for blk in follow_event.get("content", []):
-                                    if take_card(blk):
-                                        continue
-                                    if isinstance(blk, dict) and blk.get("type") == "text":
-                                        t = blk.get("text", "")
-                                        if t:
-                                            reply_text = t
-                            elif fe_type == "result":
-                                sub = follow_event.get("subtype", "")
-                                if sub and "error" in sub:
-                                    error_occurred = True
-                    except Exception:
-                        logger.exception(
-                            "Failed to auto-answer AskUserQuestion on channel %s",
-                            channel_id,
-                        )
                     continue
 
                 if event_type == "assistant":
@@ -2065,13 +2043,18 @@ class ChannelGateway:
                     logger.error(
                         f"Agent error on channel {channel_id}: {error_msg_text}"
                     )
-                    if not reply_text:
-                        reply_text = "Sorry, I hit an error processing that. Please try again."
+                    failed = "Sorry, I hit an error processing that. Please try again."
+                    if stream_buf:      # said after what was already written
+                        stream_buf.append(f"\n\n{failed}")
+                    elif not reply_text:
+                        reply_text = failed
                     error_occurred = True
 
         except Exception:
             logger.exception(f"Exception running agent conversation on channel {channel_id}")
             reply_text = "Sorry, something unexpected happened. Please try again."
+            if stream_buf:
+                stream_buf.append(f"\n\n{reply_text}")
             error_occurred = True
         finally:
             if _turn_stream is not None:
@@ -2084,26 +2067,6 @@ class ChannelGateway:
                     await heartbeat_task
                 except (asyncio.CancelledError, Exception):
                     pass
-            # Release queue processing state.
-            # IMPORTANT: Any supplements that arrived DURING SDK processing
-            # couldn't be injected mid-stream. Re-queue them as the next
-            # message so they get processed. Without this, they're silently
-            # dropped when processing=False clears _pending_supplements.
-            if queue:
-                late_supplements = queue._pending_supplements.copy()
-                queue.processing = False  # clears _pending_supplements
-                if late_supplements and not queue.cancelled:
-                    combined = " ".join(late_supplements)
-                    await queue._queue.put(QueuedMessage(
-                        text=combined,
-                        external_message_id=None,
-                        external_sender_id=msg.external_sender_id,
-                        timestamp=time.time(),
-                    ))
-                    logger.info(
-                        "Re-queued %d late supplement(s) for session %s",
-                        len(late_supplements), session_id,
-                    )
 
         if duplicate_delivery:
             # the ack posted for this delivery would be left dangling: the first
@@ -2128,40 +2091,31 @@ class ChannelGateway:
 
         # Delete the ack, post the complete response as segments
         if adapter and heartbeat_mgr:
-            # Check if cancelled (user sent "stop" during processing)
-            if queue and queue.cancelled:
-                await heartbeat_mgr.update_final(stop_reply(heartbeat_mgr.language))
-                logger.info("Channel %s: response cancelled by user", channel_id)
-                # Skip response posting — go to message logging
-                external_message_id = heartbeat_mgr.ack_ts
-                # Jump past all response posting logic
-                reply_text = "(Cancelled by user)"
-            else:
-                # Delete the ack message
-                await heartbeat_mgr.delete_ack()
+            # Delete the ack message
+            await heartbeat_mgr.delete_ack()
 
-                # Format and post response as human-like segments
-                formatter = HumanResponseFormatter()
-                segments = formatter.format(reply_text)
-                for i, segment in enumerate(segments):
-                    outbound = OutboundMessage(
-                        channel_id=channel_id,
-                        external_chat_id=msg.external_chat_id,
-                        external_thread_id=reply_thread_ts,
-                        text=segment,
+            # Format and post response as human-like segments
+            formatter = HumanResponseFormatter()
+            segments = formatter.format(reply_text)
+            for i, segment in enumerate(segments):
+                outbound = OutboundMessage(
+                    channel_id=channel_id,
+                    external_chat_id=msg.external_chat_id,
+                    external_thread_id=reply_thread_ts,
+                    text=segment,
+                )
+                try:
+                    seg_id = await adapter.send_message(outbound)
+                    if i == 0:
+                        external_message_id = seg_id
+                except Exception:
+                    logger.exception(
+                        "Failed to send reply segment %d on channel %s",
+                        i, channel_id,
                     )
-                    try:
-                        seg_id = await adapter.send_message(outbound)
-                        if i == 0:
-                            external_message_id = seg_id
-                    except Exception:
-                        logger.exception(
-                            "Failed to send reply segment %d on channel %s",
-                            i, channel_id,
-                        )
-                    # Human-like pacing between segments
-                    if i < len(segments) - 1:
-                        await asyncio.sleep(1.0)
+                # Human-like pacing between segments
+                if i < len(segments) - 1:
+                    await asyncio.sleep(1.0)
 
         # 7. Log outbound message -------------------------------------------------
         try:
@@ -2390,9 +2344,6 @@ class ChannelGateway:
                     external_chat_id,
                     channel_id,
                 )
-                # G2: Clean up conversation lock for the rotated session.
-                # The old key is stale — a new lock will be created on next use.
-                self._conv_locks.pop((channel_id, external_chat_id), None)
                 # G3: Kill the old SessionUnit subprocess to prevent zombie leak.
                 # Without this, old units remain alive with is_channel_session=True
                 # and TTL-immune — accumulating as resource leaks.

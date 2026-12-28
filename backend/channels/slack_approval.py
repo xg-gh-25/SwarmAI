@@ -23,6 +23,7 @@ unit-testable without a live Slack connection.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Optional
 
@@ -36,6 +37,17 @@ _KNOWN_ACTIONS = frozenset({ACTION_ALLOW, ACTION_DENY})
 # no-op (the owner must let the sender speak again to re-trigger). Bounds the
 # pending set and prevents a stale card from granting access days later.
 PENDING_TTL_SECONDS = 24 * 3600
+
+# A card Slack did not take is tried again no sooner than this: an owner who cannot be
+# messaged at all must not cost two Slack calls per message of every stranger.
+FAILED_RETRY_SECONDS = 600
+
+
+def _plain(name: str) -> str:
+    """A name the sender chose, as text in the card: no Slack markup, link or line break
+    that could make it read as somebody else's."""
+    name = " ".join(re.sub(r"[*_~`]", "", name).split())[:80]
+    return name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def build_approval_blocks(
@@ -51,7 +63,7 @@ def build_approval_blocks(
     is the replay/dedup key (resolve_pending no-ops on an already-resolved id),
     the sender_id is what gets appended on Allow.
     """
-    who = f"*{sender_display_name}* (`{sender_id}`)"
+    who = f"*{_plain(sender_display_name)}* (`{sender_id}`)"
     where = f" in <#{channel_label}>" if channel_label else ""
     value = f"{pending_id}:{sender_id}"
     return [
@@ -127,3 +139,13 @@ def pending_is_actionable(pending: Optional[dict], *, now: Optional[float] = Non
         if clock - float(created) > PENDING_TTL_SECONDS:
             return False  # expired
     return True
+
+
+def already_asked(pending: Optional[dict]) -> bool:
+    """Whether the owner needs no (new) card about a sender now: one is open, they denied
+    it, or one just failed to reach them."""
+    if not pending:
+        return False
+    if pending.get("status") == "failed":
+        return time.time() - float(pending.get("created_at") or 0) < FAILED_RETRY_SECONDS
+    return pending.get("status") == "denied" or pending_is_actionable(pending)

@@ -175,10 +175,8 @@ def ingest(dispatch_id: str, brain: str, lessons: list[Any], done: set[str]) -> 
             out["skipped"] += 1
             continue
         try:
-            text = json.dumps(unit, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-            size = len(text.encode("utf-8"))
             d = _digest(unit)
-        except (TypeError, ValueError):     # incl. a lone surrogate anywhere in the unit
+        except (TypeError, ValueError):     # incl. a lone surrogate in what is kept of the unit
             out["unreadable"] += 1
             continue
         if d in known:

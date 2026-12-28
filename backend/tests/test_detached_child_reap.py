@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -108,6 +109,40 @@ async def test_the_reaper_pass_includes_detached_children():
     mgr._get_mcp_server_patterns = lambda: []
     await mgr._reap_orphans_impl()
     assert (DETACHED_CHILD_PATTERN, True) in calls
+
+
+def test_the_reaper_knows_the_mcp_servers_of_both_files(tmp_path, monkeypatch):
+    """Sessions start servers from both files (mcp_config_loader.load_mcp_config). One that
+    npx or uvx starts is known by its package, never by the launcher: a page the person has
+    an agent serve with ``npx serve`` is not a leftover tool."""
+    import json
+    import re
+    import config
+    mcps = tmp_path / ".claude" / "mcps"
+    mcps.mkdir(parents=True)
+    monkeypatch.setattr(config, "get_swarmws", lambda: tmp_path)
+    assert _manager()._get_mcp_server_patterns() == []
+
+    shipped = json.loads((Path(__file__).parents[2] / "desktop/resources/mcp-catalog.json").read_text())
+    (mcps / "mcp-catalog.json").write_text(json.dumps([{**e, "enabled": True} for e in shipped]))
+    found = re.compile("|".join(_manager()._get_mcp_server_patterns()))
+    for running in ("npm exec @playwright/mcp@0.0.87", "node /h/.npm/_npx/9f/node_modules/.bin/playwright-mcp",
+                    "node /h/.npm/_npx/1a/node_modules/.bin/mcp-server-git", "npm exec @codefuturist/email-mcp",
+                    "/h/.cache/uv/archive-v0/x/bin/python /h/.cache/uv/archive-v0/x/bin/mcp-teams-server"):
+        assert found.search(running), running
+    for own in ("npm exec serve", "node /h/.npm/_npx/77/node_modules/.bin/serve", "npx vite", "uvx ruff"):
+        assert not found.search(own), own
+
+    def entry(name, command, *args, **extra):
+        return {"id": name, "connection_type": "stdio", "config": {"command": command, "args": list(args)}, **extra}
+    (mcps / "mcp-catalog.json").write_text(json.dumps([
+        entry("on", "/opt/bin/catalog-server", enabled=True), {"id": "in-process", "connection_type": "builtin"}]))
+    (mcps / "mcp-dev.json").write_text(json.dumps([
+        entry("mine", "my.server"), entry("off", "my-old-server", enabled=False), entry("same", "catalog-server"),
+        entry("uv", "uvx", "--python", "3.11", "acme-tool==1.2"), entry("empty", "npx", "-y")]))
+    assert _manager()._get_mcp_server_patterns() == ["catalog-server", r"my\.server", "my-old-server", "acme-tool"]
+    (mcps / "mcp-dev.json").write_text("not json")
+    assert _manager()._get_mcp_server_patterns() == ["catalog-server"]
 
 
 def test_spawn_child_runs_only_a_listed_module():

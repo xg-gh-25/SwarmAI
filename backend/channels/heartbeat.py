@@ -8,7 +8,7 @@ Key exports:
     HeartbeatManager — manages ack lifecycle (post, update, delete)
     estimate_complexity — classify request weight for ack template selection
     reply_language — the ack/heartbeat language for the triggering message
-    pick_ack / stop_reply — ack texts in that language
+    pick_ack — the ack text in that language
 """
 from __future__ import annotations
 
@@ -102,12 +102,6 @@ HEARTBEAT_PHASES = {
     ],
 }
 
-# The ack's final text after the user stops the request
-STOP_REPLIES = {
-    "zh": "好的，停了。有什么新问题随时说。",
-    "en": "OK, stopped. Ask me anything new whenever you like.",
-}
-
 
 def reply_language(text: str) -> str:
     """The ack/heartbeat language for a triggering message: "zh" or "en".
@@ -129,11 +123,6 @@ def reply_language(text: str) -> str:
     except Exception:
         logger.debug("reply_language: classifier failed", exc_info=True)
     return DEFAULT_LANGUAGE
-
-
-def stop_reply(language: str) -> str:
-    """The final ack text after the user stops the request."""
-    return STOP_REPLIES.get(language, STOP_REPLIES[DEFAULT_LANGUAGE])
 
 
 # Heavy keywords that signal a complex request
@@ -259,12 +248,3 @@ class HeartbeatManager:
         except Exception:
             logger.debug("Failed to delete ack message", exc_info=True)
         self.ack_ts = None
-
-    async def update_final(self, text: str) -> None:
-        """Update ack to a final status (e.g., after /stop)."""
-        if not self.ack_ts:
-            return
-        try:
-            await self.update_fn(self.channel, self.ack_ts, text)
-        except Exception:
-            logger.debug("Failed to update ack to final", exc_info=True)

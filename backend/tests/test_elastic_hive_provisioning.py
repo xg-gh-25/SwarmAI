@@ -254,6 +254,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(hive_accounts, "session_for", session_for)
     monkeypatch.setattr(hive_accounts, "swarmai_account", lambda: None)
     ep._WORKING.clear()
+    monkeypatch.setattr(ep, "_ROUND_LOCK", asyncio.Lock())   # one per test: a lock waited on keeps its loop
     w.elastic = ep.ElasticHive(db)
     return w
 
@@ -578,6 +579,104 @@ def test_routes_turn_on_show_status_and_turn_off(world):
         assert (await hive_router.elastic_status())["hives"] == []
     asyncio.run(go())
     assert world.control.deletes == [RUNTIME_ID]
+
+
+def _ec2_hive(world, monkeypatch, cleanup):
+    """An EC2 Hive in the same account, and the EC2 provisioner replaced by *cleanup*."""
+    from routers import hive as hive_router
+    with sqlite3.connect(world.db) as c:
+        c.execute("INSERT INTO hive_instances (id, name, account_ref, region, status, ec2_instance_id, "
+                  "created_at, updated_at) VALUES ('e1', 'one', 'acct1', ?, 'running', 'i-1', 't', 't')", (REGION,))
+
+    class Provisioner:
+        async def _session(self, *a):
+            return None
+        cleanup = staticmethod(lambda iid: cleanup(iid))
+    monkeypatch.setattr(hive_router, "_get_provisioner", lambda: Provisioner())
+
+
+def test_deleting_an_account_turns_its_elastic_workers_off(world, monkeypatch):
+    """The runtime goes with the account, reached as a cleanup (the only thing another
+    account's credentials may be used for), and a standby round that comes while the
+    account's EC2 Hives are deleted makes no new one in it."""
+    from routers import hive as hive_router
+    assert asyncio.run(world.elastic.enable("acct1", REGION))["status"] == "ready"
+    world.sessions.clear()
+    cleaned = []
+
+    async def go():
+        rounds = []
+
+        async def cleanup(iid):
+            cleaned.append(iid)
+            rounds.append(asyncio.create_task(world.elastic.reconcile()))
+            await asyncio.sleep(0.2)
+        _ec2_hive(world, monkeypatch, cleanup)
+        assert await hive_router.delete_account("acct1") == {"deleted": True}
+        await asyncio.gather(*rounds)
+    asyncio.run(go())
+    assert cleaned == ["e1"] and world.control.deletes == [RUNTIME_ID]
+    assert world.sessions == [("acct1", REGION, "cleanup")]
+    assert _rows(world.db) == [] and world.control.runtimes == {} and len(world.control.creates) == 1
+
+
+def test_a_hive_added_while_the_account_goes_is_not_forgotten(world, monkeypatch):
+    """Elastic Workers turned on by hand while the account's EC2 Hives are deleted: its row
+    and the account stay, so its runtime is still tracked."""
+    from fastapi import HTTPException
+    from routers import hive as hive_router
+    monkeypatch.setattr(ep, "ROUND_WAIT_S", 0.05)
+
+    async def cleanup(iid):
+        await world.elastic.enable("acct1", REGION)
+    _ec2_hive(world, monkeypatch, cleanup)
+
+    async def refused():
+        with pytest.raises(HTTPException) as got:
+            await hive_router.delete_account("acct1")
+        assert got.value.status_code == 409
+        return got.value.detail
+
+    async def go():
+        await world.elastic.enable("acct1", REGION)
+        assert "added" in await refused()
+        (left,) = _rows(world.db)
+        assert left["carrier"] == "agentcore" and RUNTIME_ID in world.control.runtimes
+        async with ep._ROUND_LOCK:                             # says so instead of hanging
+            assert (await refused()).startswith("Nothing was deleted")
+        assert await hive_router.delete_account("acct1") == {"deleted": True}
+    asyncio.run(go())
+    assert world.control.runtimes == {} and _rows(world.db) == []
+
+
+@pytest.mark.parametrize("why", ["unreachable", "aws refuses", "changing"])
+def test_an_account_whose_elastic_workers_cannot_be_turned_off_is_kept(world, monkeypatch, why):
+    from fastapi import HTTPException
+    from routers import hive as hive_router
+    row = asyncio.run(world.elastic.enable("acct1", REGION))
+    cleaned = []
+
+    async def cleanup(iid):
+        cleaned.append(iid)
+    _ec2_hive(world, monkeypatch, cleanup)
+    if why == "unreachable":
+        _offline(world, monkeypatch, ("cleanup",))
+    elif why == "changing":
+        _force(world.db, row["id"], status="upgrading")
+        ep._WORKING.add(row["id"])
+        from core import owner_id
+        _force(world.db, row["id"], claim_owner=owner_id.token())
+    else:
+        def refuse(agentRuntimeId):
+            raise _err("AccessDeniedException", "arn:aws:iam::secret")
+        monkeypatch.setattr(world.control, "delete_agent_runtime", refuse)
+    with pytest.raises(HTTPException) as got:
+        asyncio.run(hive_router.delete_account("acct1"))
+    assert got.value.status_code == 409 and got.value.detail.startswith("Nothing was deleted")
+    assert "secret" not in got.value.detail
+    assert {r["id"] for r in _rows(world.db)} == {"e1", row["id"]} and cleaned == []
+    assert RUNTIME_ID in world.control.runtimes
+    ep._WORKING.clear()
 
 
 def _force(db, row_id, **cols):
@@ -1115,7 +1214,7 @@ def test_a_host_whose_build_has_no_image_turns_on_at_its_version(world, monkeypa
 
 # ── an offline period never leaves Elastic Workers failed ───────────────────────
 
-def _offline(world, monkeypatch, purposes=("read", "manage")):
+def _offline(world, monkeypatch, purposes=("read", "manage", "cleanup")):
     """session_for raises AccountError for *purposes*, as on a Host that lost its network
     (an ada credential that cannot be fetched); returns the working session_for."""
     from core import aws_account
@@ -1248,7 +1347,7 @@ def test_a_turn_off_or_turn_on_again_that_cannot_reach_aws_spends_no_repair(worl
         asyncio.run(world.elastic.reconcile())
     (row,) = _rows(world.db)
     assert row["status"] == "failed" and row["runtime_arn"] is None
-    online = _offline(world, monkeypatch, ("manage",))
+    online = _offline(world, monkeypatch, ("manage", "cleanup"))
     did = asyncio.run(world.elastic.reconcile())             # the turn-off cannot reach AWS
     assert did.startswith("failed at 2.5.5: ")
     (left,) = _rows(world.db)
@@ -1314,7 +1413,7 @@ def test_a_turn_off_that_cannot_reach_aws_leaves_the_row(world, monkeypatch):
     delete the runtime, so the row stays ready (not failed) and a later round turns it off."""
     assert asyncio.run(world.elastic.reconcile()) == "enabled"
     world.config[ep.STANDBY_SETTING] = False
-    online = _offline(world, monkeypatch, ("manage",))
+    online = _offline(world, monkeypatch, ("manage", "cleanup"))
     assert asyncio.run(world.elastic.reconcile()) == "off"
     (row,) = _rows(world.db)
     assert row["status"] == "ready" and "Turning off not started" in row["error_message"]

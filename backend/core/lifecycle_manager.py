@@ -24,9 +24,9 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import json
 import logging
 import os
+import re
 import subprocess
 import time
 from core import executors
@@ -49,6 +49,24 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+def _mcp_process_pattern(config: dict) -> str:
+    """What an MCP server's processes have in their command line, as a regex; "" when nothing
+    names it. The command's name, except for npx and uvx: those start anything (a dev
+    server the person asked for too), so there it is the package: ``email-mcp`` of
+    ``@codefuturist/email-mcp``, and with its scope when the name alone is one general word
+    (``@playwright/mcp`` runs as ``npm exec @playwright/mcp`` and ``.bin/playwright-mcp``)."""
+    name = Path(str(config.get("command") or "")).name
+    joint = ""
+    if name in ("npx", "uvx"):
+        spec = next((a for a in config.get("args") or []
+                     if isinstance(a, str) and re.match(r"@?[A-Za-z]", a)), "")
+        scope, _, package = spec.rpartition("/")
+        name = re.split(r"[@=<>~!\[]", package)[0]
+        if scope and "-" not in name:
+            joint = scope.lstrip("@")
+    escaped = [re.sub(r"([.+*?()\[\]{}|^$\\])", r"\\\1", part) for part in (joint, name) if part]
+    return "[-/]".join(escaped)
 
 
 class LifecycleManager:
@@ -1827,40 +1845,19 @@ class LifecycleManager:
     def _get_mcp_server_patterns(self) -> list[str]:
         """Get MCP server process name patterns for orphan reaping.
 
-        Reads mcp-dev.json to extract command basenames dynamically. When the config
-        cannot be read there is nothing to match: no process is reaped by a guessed name.
+        One per server of ``mcp-catalog.json`` and ``mcp-dev.json`` (``_mcp_process_pattern``),
+        switched off or not: one switched off since may still have a process from before.
+        When a file cannot be read there is nothing to match from it: no process is reaped
+        by a guessed name.
         """
         try:
             from config import get_swarmws
+            from .mcp_config_loader import get_mcp_file_paths, read_layer
 
-            ws_path = str(get_swarmws())
-
-            mcp_config_path = Path(ws_path) / ".claude" / "mcps" / "mcp-dev.json"
-            if not mcp_config_path.exists():
-                return []
-
-            config = json.loads(mcp_config_path.read_text(encoding="utf-8"))
-
-            # mcp-dev.json can be either:
-            # - dict with "mcpServers" key (new format)
-            # - list of server objects (legacy format)
-            patterns = []
-            if isinstance(config, dict):
-                servers = config.get("mcpServers", {})
-                for name, server_config in servers.items():
-                    cmd = server_config.get("command", "")
-                    if cmd:
-                        basename = Path(cmd).name
-                        if basename and basename not in patterns:
-                            patterns.append(basename)
-            elif isinstance(config, list):
-                for server_config in config:
-                    cmd = server_config.get("config", {}).get("command", "") if isinstance(server_config, dict) else ""
-                    if cmd:
-                        basename = Path(cmd).name
-                        if basename and basename not in patterns:
-                            patterns.append(basename)
-            return patterns
+            entries = [e for path in get_mcp_file_paths(Path(get_swarmws()))
+                       for e in read_layer(path, default_enabled=False) if isinstance(e, dict)]
+            patterns = (_mcp_process_pattern(e.get("config") or {}) for e in entries)
+            return list(dict.fromkeys(p for p in patterns if p))
         except Exception as exc:
             logger.debug("Failed to read MCP config for reaper patterns: %s", exc)
             return []

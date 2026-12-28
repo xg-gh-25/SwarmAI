@@ -28,6 +28,7 @@ from pathlib import Path
 
 import yaml
 from .cron_utils import is_cron_due
+from .models import JobSafety
 from .paths import USER_JOBS_FILE, STATE_FILE
 from .system_jobs import SYSTEM_JOB_IDS, get_all_system_jobs
 
@@ -100,6 +101,21 @@ def _generate_id(name: str) -> str:
     slug = "".join(c for c in slug if c.isalnum() or c == "-")
     slug = slug.strip("-")[:40]
     return f"uj-{slug}"
+
+
+def _check_safety(job_type: str, safety: dict) -> None:
+    """Refuse safety settings that would not hold: values JobSafety cannot read (the
+    scheduler would not load the job), and no network for a job that is not an agent_task
+    (only that type's Bash runs in the sandbox that enforces it)."""
+    try:
+        offline = not JobSafety.model_validate(safety).allow_network
+    except ValueError as e:
+        print(json.dumps({"error": f"Invalid safety settings: {e}"}))
+        sys.exit(1)
+    if offline and job_type != "agent_task":
+        print(json.dumps({"error": "allow_network: false works for an agent_task only; "
+                                   f"a {job_type} job always has network access"}))
+        sys.exit(1)
 
 
 # ── Commands ─────────────────────────────────────────────────────────────
@@ -191,11 +207,13 @@ def cmd_create(job_json: str) -> None:
     }
 
     # The time limit of any job (unset: JobSafety's default, a hang guard; a script's also
-    # says whether it is long, scheduler._user_job_is_long); the tools of an agent_task
+    # says whether it is long, scheduler._user_job_is_long); every setting of an agent_task
     safety = spec.get("safety") or {}
-    kept = {"allowed_tools": safety.get("allowed_tools", [])} if job_type == "agent_task" else {}
-    if "timeout_seconds" in safety:
-        kept["timeout_seconds"] = safety["timeout_seconds"]
+    _check_safety(job_type, safety)
+    if job_type == "agent_task":
+        kept = {"allowed_tools": [], **{k: safety[k] for k in JobSafety.model_fields if k in safety}}
+    else:
+        kept = {k: safety[k] for k in ("timeout_seconds",) if k in safety}
     if kept:
         job_def["safety"] = kept
 
@@ -249,6 +267,8 @@ def cmd_edit(job_id: str, job_json: str) -> None:
                 job.setdefault("safety", {}).update(updates["safety"])
             if "prompt" in updates:
                 job.setdefault("config", {})["prompt"] = updates["prompt"]
+            if "safety" in updates or "type" in updates:
+                _check_safety(job.get("type", "agent_task"), job.get("safety") or {})
 
             found = True
             _save_user_jobs(user_jobs)

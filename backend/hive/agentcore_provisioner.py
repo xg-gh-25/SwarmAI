@@ -256,6 +256,9 @@ _STANDBY_TRIED: set[tuple[str, str]] = set()
 LAST_STANDBY: dict[str, Optional[str]] = {"at": None, "did": None}
 #: one standby round at a time (the loop's and an agent's: run_standby_round)
 _ROUND_LOCK = asyncio.Lock()
+#: how long deleting an account waits for a round before it says one is running: an ordinary
+#: round takes seconds, one that creates or updates a runtime up to CREATE_WAIT_S
+ROUND_WAIT_S = 15.0
 
 
 def standby_on() -> bool:
@@ -1242,7 +1245,8 @@ class ElasticHive:
             acct = await self._account(row["account_ref"])
             region = row["region"]
             from hive.accounts import session_for
-            session = await asyncio.to_thread(session_for, acct, region, "manage")
+            # a cleanup: allowed in another account too (hive/accounts), where it only deletes
+            session = await asyncio.to_thread(session_for, acct, region, "cleanup")
             ctl = await asyncio.to_thread(_control, session, region)
             mine = await asyncio.to_thread(_host_id)
             arn = ac.parse_runtime_arn(row.get("runtime_arn"))

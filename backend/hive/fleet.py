@@ -280,6 +280,8 @@ async def replace(db_path: Path, instance_id: str, *, start_deploy) -> dict:
             if old.get("idle_stop_minutes") is not None:
                 # its own idle stop goes with it: a replaced always-on Hive stays always on
                 row["idle_stop_minutes"] = old["idle_stop_minutes"]
+            # and its own image: without it the new one is built on the base image instead
+            row["custom_ami_id"] = old.get("custom_ami_id")
             await insert_rows(conn, [row])
             fleet = get_config()
             fleet.setdefault("replacing", {})[row["id"]] = instance_id

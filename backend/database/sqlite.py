@@ -1584,7 +1584,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 38 — todos.owner, person_reason, start_when, priority_reason: ToDo admission (2026-12-24)
 # 39 — model_waits: chat turns waiting for a model that could not be reached (2026-12-24)
 # 40 — inbox_auto_replies: the ledger of automatic Inbox replies (2026-12-28)
-CURRENT_SCHEMA_VERSION = 40
+# 41 — channels.pending_approvals: the owner's open Allow/Deny cards (2026-12-28)
+CURRENT_SCHEMA_VERSION = 41
 
 #: how long an opener waits for another one that creates or migrates the store. The wait holds
 #: the event loop, so main._init_db_bounded's own limit (the same 45 s) cannot end it: a holder
@@ -2162,6 +2163,7 @@ class SQLiteDatabase(BaseDatabase):
         enable_skills INTEGER DEFAULT 0,
         enable_mcp INTEGER DEFAULT 0,
         user_id TEXT,
+        pending_approvals TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
@@ -3768,6 +3770,24 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.rollback()
                 raise
             logger.info("Migration v40: inbox_auto_replies table")
+
+        if current_version < 41 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 40:
+            # Version 41: channels.pending_approvals, the owner's open Allow/Deny cards for
+            # people who are not approved yet, by sender (channels/slack_approval). Additive
+            # only: one nullable column, no row touched; NULL is no open card.
+            await conn.execute("BEGIN")
+            try:
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(channels)")).fetchall()}
+                if cols and "pending_approvals" not in cols:   # no table: nothing to add to
+                    await conn.execute("ALTER TABLE channels ADD COLUMN pending_approvals TEXT")
+                await conn.execute("PRAGMA user_version = 41")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v41: channels.pending_approvals")
 
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.

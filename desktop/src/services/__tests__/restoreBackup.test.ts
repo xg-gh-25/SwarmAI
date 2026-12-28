@@ -62,6 +62,23 @@ describe('restoreBackup() stall-guard', () => {
       expect.objectContaining({ method: 'POST' }));
   });
 
+  it('the counts the backend sends in snake_case reach the summary by the names it reads', async () => {
+    // the last event of BackupManager.restore (backend/core/backup_manager.py), as it is sent
+    const last = 'data: {"stage":"verify","progress":100,"detail":"Restore complete","tables_imported":9,'
+      + '"messages_count":12,"sessions_count":3,"todos_count":5}\n';
+    const read = vi.fn()
+      .mockResolvedValueOnce({ done: false, value: new TextEncoder().encode(last) })
+      .mockResolvedValue({ done: true, value: undefined });
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true, status: 200, body: { getReader: () => ({ read, cancel: vi.fn(), releaseLock: vi.fn() }) },
+    }) as unknown as typeof fetch;
+    const first = await systemService.restoreBackup('https://x/repo.git').next();
+    expect(first.value).toEqual({
+      stage: 'verify', progress: 100, detail: 'Restore complete',
+      tablesImported: 9, messagesCount: 12, sessionsCount: 3, todosCount: 5,
+    });
+  });
+
   it('AC1: a stalled stream yields a terminal .error event after the idle timeout', async () => {
     const resp = makeStallingResponse('data: {"stage":"cloning","progress":10}\n');
     // @ts-expect-error test double

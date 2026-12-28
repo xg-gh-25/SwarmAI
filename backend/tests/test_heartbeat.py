@@ -417,7 +417,6 @@ def test_templates_exist_for_both_languages():
         assert set(channel_hb.ACK_TEMPLATES[lang]) == {"quick", "medium", "heavy"}
         assert all(channel_hb.ACK_TEMPLATES[lang][level] for level in ("quick", "medium", "heavy"))
         assert len(channel_hb.HEARTBEAT_PHASES[lang]) == len(channel_hb.HEARTBEAT_PHASES["zh"])
-        assert channel_hb.stop_reply(lang)
 
 
 def _has_han(text: str) -> bool:
@@ -429,7 +428,6 @@ def test_english_sets_carry_no_chinese():
         assert not any(_has_han(t) for t in texts), level
     for _threshold, texts in channel_hb.HEARTBEAT_PHASES["en"]:
         assert not any(_has_han(t) for t in texts)
-    assert not _has_han(channel_hb.stop_reply("en"))
 
 
 @pytest.mark.parametrize("lang", ["zh", "en"])
@@ -440,11 +438,6 @@ def test_pick_ack_uses_the_language(lang):
 
 def test_pick_ack_unknown_language_falls_back_to_english():
     assert channel_hb.pick_ack("quick", "ja") in channel_hb.ACK_TEMPLATES["en"]["quick"]
-
-
-def test_stop_reply_per_language():
-    assert _has_han(channel_hb.stop_reply("zh"))
-    assert channel_hb.stop_reply("ko") == channel_hb.stop_reply("en")
 
 
 @pytest.mark.parametrize("lang", ["zh", "en"])

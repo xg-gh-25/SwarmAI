@@ -57,7 +57,7 @@ def _keep(task: asyncio.Task) -> asyncio.Task:
 
 
 def start_deploy(instance_id: str) -> None:
-    """Start provisioning a ``pending`` row in the background (the fleet's creations)."""
+    """Start provisioning a ``pending`` row in the background."""
     _keep(asyncio.create_task(_get_provisioner().deploy(instance_id),
                               name=f"hive-deploy-{instance_id[:8]}"))
 
@@ -422,20 +422,13 @@ async def create_account(body: HiveAccountCreate):
     return HiveAccountResponse(**row)
 
 
-@router.delete("/accounts/{account_id}")
-async def delete_account(account_id: str):
-    """Remove an AWS account and all its Hive instances.
-
-    Cleans up AWS resources for each instance before deleting DB rows. The SwarmAI
-    account's row cannot be deleted (its Hives are deleted one by one).
-    """
-    _require_desktop()
-    if account_id == hive_accounts.SWARMAI_ROW_ID:
-        raise HTTPException(status_code=409, detail=(
-            "The SwarmAI account cannot be removed here; delete its Hives one by one."))
+async def _delete_account(account_id: str) -> None:
+    """``delete_account``'s work, while no standby round runs: the account is read here, as
+    a wait for one can outlast what was true before it."""
     async with _conn() as c:
         cursor = await c.execute("SELECT * FROM hive_accounts WHERE id = ?", (account_id,))
-        acct = await cursor.fetchone()
+        found = await cursor.fetchone()
+    acct = dict(found) if found is not None else None
     if acct is not None and acct["auth_method"] == hive_accounts.MERGED_METHOD:
         # kept one version so the move to the SwarmAI account can be undone
         raise HTTPException(status_code=409, detail=(
@@ -451,9 +444,22 @@ async def delete_account(account_id: str):
     # instances keep running (and billing) with nothing tracking them.
     if acct is not None and any(i.get("ec2_instance_id") for i in instances):
         try:
-            await provisioner._session(dict(acct), instances[0]["region"], "cleanup")
+            await provisioner._session(acct, instances[0]["region"], "cleanup")
         except hive_accounts.ACCOUNT_ERRORS as e:
             raise HTTPException(status_code=409, detail=f"Nothing was deleted: {e}")
+    # Elastic Workers next, turned off as its own switch does. One that cannot be turned off
+    # keeps the account and everything in it, or its runtime stays in AWS with no record of it.
+    from hive.agentcore_provisioner import ElasticRefused
+    for inst in filter(_is_elastic, instances):
+        try:
+            await _get_elastic().disable(inst["id"])
+        except ElasticRefused as e:
+            raise HTTPException(status_code=409, detail=f"Nothing was deleted: {e}") from None
+        except Exception as e:  # noqa: BLE001 — logged; the row carries the reason
+            logger.warning("Elastic Workers of account %s not turned off: %s", account_id, e)
+            raise HTTPException(status_code=409, detail=(
+                "Nothing was deleted: Elastic Workers could not be turned off "
+                "(Swarm Out › settings says why).")) from None
     # Cleanup AWS resources (potentially minutes — EC2 terminate + CF disable)
     for inst in instances:
         if inst.get("ec2_instance_id"):
@@ -464,13 +470,48 @@ async def delete_account(account_id: str):
                     "Cleanup failed for instance %s (continuing): %s", inst["id"], e
                 )
 
-    # Quick transaction: delete DB rows
+    # Quick transaction: delete the DB rows read above. One added meanwhile (the cleanup can
+    # take minutes) has resources of its own: it stays, and the account with it.
     async with _conn() as c:
-        await c.execute("DELETE FROM hive_instances WHERE account_ref = ?", (account_id,))
-        cursor = await c.execute("DELETE FROM hive_accounts WHERE id = ?", (account_id,))
+        await c.executemany("DELETE FROM hive_instances WHERE id = ? AND account_ref = ?",
+                            [(i["id"], account_id) for i in instances])
+        cursor = await c.execute(
+            "DELETE FROM hive_accounts WHERE id = ? AND NOT EXISTS "
+            "(SELECT 1 FROM hive_instances WHERE account_ref = ?)", (account_id, account_id))
         await c.commit()
         if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Account not found")
+            raise HTTPException(status_code=404, detail="Account not found") if acct is None else \
+                HTTPException(status_code=409, detail=(
+                    "A Hive was added to this account while it was being deleted, so the account "
+                    "is kept with it. Delete the account again to remove both."))
+
+
+@router.delete("/accounts/{account_id}")
+async def delete_account(account_id: str):
+    """Remove an AWS account and all its Hive instances.
+
+    Cleans up AWS resources for each instance before deleting DB rows: EC2 Hives and the
+    Elastic Workers runtime. The SwarmAI account's row cannot be deleted (its Hives are
+    deleted one by one).
+    """
+    _require_desktop()
+    from hive import agentcore_provisioner
+    if account_id == hive_accounts.SWARMAI_ROW_ID:
+        raise HTTPException(status_code=409, detail=(
+            "The SwarmAI account cannot be removed here; delete its Hives one by one."))
+    # No standby round while the account goes: one that ran between turning its Elastic
+    # Workers off and deleting the row would turn them on in this account again.
+    lock = agentcore_provisioner._ROUND_LOCK
+    try:
+        await asyncio.wait_for(lock.acquire(), agentcore_provisioner.ROUND_WAIT_S)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=409, detail=(
+            "Nothing was deleted: Elastic Workers is being set up or updated now. "
+            "Try again when that has finished.")) from None
+    try:
+        await _delete_account(account_id)
+    finally:
+        lock.release()
     return {"deleted": True}
 
 
@@ -670,10 +711,7 @@ async def create_instance(body: HiveInstanceCreate):
         )
         await c.commit()
 
-    # Launch provisioner in background
-    provisioner = _get_provisioner()
-    task = asyncio.create_task(provisioner.deploy(row["id"]), name=f"hive-deploy-{row['id'][:8]}")
-    task.add_done_callback(_log_task_failure)
+    start_deploy(row["id"])
 
     return HiveInstanceResponse(**_with_idle_stop([row])[0])
 

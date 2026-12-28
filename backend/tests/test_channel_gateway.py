@@ -514,6 +514,65 @@ class TestGenericChannelContext:
         assert ("SECRET" in posted) is (chat_type == "im")
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("ending", ["text", "error", "raises"])
+    async def test_a_question_is_answered_when_the_config_comes_decoded(self, gateway, mock_db, ending):
+        """The database returns the channel's config as a dict (SQLiteTable decodes JSON
+        columns). Every question the agent asks must still get its automatic answer, one
+        after another, and the reply holds what was written before and after them. A
+        continuation that fails is said to have failed."""
+        from channels.base import InboundMessage
+        mock_db.channels.get.return_value = {
+            "id": "slack-1", "channel_type": "slack", "agent_id": "default",
+            "config": {"bot_token": "[REDACTED]"}, "access_mode": "open",
+            "rate_limit_per_minute": 10, "enable_skills": False, "enable_mcp": False,
+        }
+        msg = InboundMessage(channel_id="slack-1", external_chat_id="D017ZD4PUKT",
+                             external_sender_id="REDACTED_ID1", external_message_id="1729600000.0005",
+                             text="which one?", metadata={"chat_type": "im", "message_type": "text"})
+        adapter = AsyncMock()
+        gateway._adapters["slack-1"] = adapter
+        answered = []
+
+        def said(text):
+            return ({"type": "text_delta", "text": text},
+                    {"type": "assistant", "content": [{"type": "text", "text": text}]})
+
+        async def run(**kwargs):
+            for ev in said("Let me ask."):
+                yield ev
+            yield {"type": "ask_user_question", "toolUseId": "q1",
+                   "questions": [{"question": "Which Brain?", "options": [{"label": "SwarmAI"}]}]}
+
+        async def answer(session_id, text, **k):
+            answered.append((json.loads(text), k["tool_use_id"], k["answered_by"]))
+            if k["tool_use_id"] == "q1":
+                yield {"type": "ask_user_question", "toolUseId": "q2",
+                       "questions": [{"question": "Now?", "options": [{"label": "Yes"}]}]}
+                return
+            if ending == "raises":
+                raise RuntimeError("no client")
+            if ending == "error":
+                yield {"type": "error", "error": "model gone"}
+                return
+            for ev in said("SwarmAI it is."):
+                yield ev
+            yield {"type": "result", "subtype": "success"}
+
+        with patch.object(gateway, "_resolve_session", new=AsyncMock(return_value=("sid-1", "csid-1", False, None))):
+            with patch("channels.gateway.session_registry") as mock_sr:
+                mock_sr.session_router.run_conversation = run
+                mock_sr.session_router.answer_in_code = answer
+                await gateway.handle_inbound_message(msg)
+
+        assert answered == [({"Which Brain?": "SwarmAI"}, "q1", "auto"), ({"Now?": "Yes"}, "q2", "auto")]
+        posted = " ".join(str(c) for c in adapter.method_calls)
+        logged = mock_db.channel_messages.put.await_args_list[-1].args[0]
+        if ending == "text":
+            assert "Let me ask." in posted and "SwarmAI it is." in posted and logged["status"] == "sent"
+        else:
+            assert "Sorry, " in posted and logged["status"] == "error"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("chat_type", ["im", "channel"])
     async def test_a_plan_card_reaches_the_reply_as_text(self, gateway, mock_db, chat_type):
         """A plan card (core/swarm_out_plan_card) cannot be drawn in a channel either: a
@@ -546,6 +605,100 @@ class TestGenericChannelContext:
         posted = " ".join(str(c) for c in adapter.method_calls)
         assert "Dispatched W1, W2 to Hives" in posted and "Swarm Out in SwarmAI (plan pl_0123abcd)" in posted
         assert ("layer 0" in posted) is (chat_type == "im")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("second", ["also check CI", "算了，看下 CI", "stop"])
+    async def test_a_message_sent_while_busy_is_answered_next(self, gateway, mock_db, second):
+        """A message that arrives while the assistant works on another one of the same chat
+        waits for it, then runs as its own turn, with its own sender, and gets a reply."""
+        from channels.base import InboundMessage
+        mock_db.channels.get.return_value = {
+            "id": "slack-1", "channel_type": "slack", "agent_id": "default", "config": {},
+            "access_mode": "open", "allowed_senders": ["U1"], "rate_limit_per_minute": 10,
+        }
+
+        def message(text, sender, ts):
+            return InboundMessage(channel_id="slack-1", external_chat_id="C1", external_sender_id=sender,
+                                  external_message_id=ts, text=text,
+                                  metadata={"chat_type": "channel", "message_type": "text", "is_mention": True})
+        adapter = AsyncMock()
+        adapter.send_message = AsyncMock(return_value="ts")
+        gateway._adapters["slack-1"] = adapter
+        started, finish = asyncio.Event(), asyncio.Event()
+        turns, running = [], []
+
+        async def run(**kw):
+            assert not running, "two turns of one chat ran at once"
+            running.append(1)
+            turns.append((kw["user_message"], kw["channel_context"]["is_owner"]))
+            started.set()
+            await finish.wait()
+            yield {"type": "assistant", "content": [{"type": "text", "text": f"re: {kw['user_message']}"}]}
+            yield {"type": "result", "subtype": "success"}
+            running.pop()
+
+        with patch.object(gateway, "_resolve_session", new=AsyncMock(return_value=("sid-1", "csid-1", False, None))):
+            with patch("channels.gateway.session_registry") as mock_sr:
+                mock_sr.session_router.run_conversation = run
+                mock_sr.session_router._units = {}
+                first = asyncio.create_task(gateway.handle_inbound_message(message("look at X", "U1", "1.1")))
+                await started.wait()
+                later = asyncio.create_task(gateway.handle_inbound_message(message(second, "U2", "1.2")))
+                await asyncio.sleep(0.05)
+                assert [t for t, _ in turns] == ["look at X"]
+                finish.set()
+                await asyncio.wait_for(asyncio.gather(first, later), 10)
+
+        assert turns == [("look at X", True), (second, False)]
+        posted = [c.args[0].text for c in adapter.send_message.await_args_list]
+        assert "re: look at X" in posted and f"re: {second}" in posted
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("meanwhile", ["removed", "stopped", "crashed"])
+    async def test_a_waiting_message_has_the_rights_of_the_moment_it_runs(self, gateway, mock_db, meanwhile):
+        """While a message waits, the owner can take its sender off the list or stop the
+        channel: it then runs without those rights, or not at all."""
+        from channels.base import InboundMessage
+        row = {"id": "slack-1", "channel_type": "slack", "agent_id": "default", "config": {},
+               "access_mode": "open", "allowed_senders": ["U1", "U2"], "rate_limit_per_minute": 10}
+        mock_db.channels.get.return_value = row
+        gateway._adapters["slack-1"] = AsyncMock()
+        lock = gateway._conv_locks[("slack-1", "C1")] = asyncio.Lock()
+        await lock.acquire()
+        gateway._handle_conversation = AsyncMock()
+        waiting = asyncio.create_task(gateway.handle_inbound_message(InboundMessage(
+            channel_id="slack-1", external_chat_id="C1", external_sender_id="U2", external_message_id="1.2",
+            text="hi", metadata={"chat_type": "channel", "message_type": "text", "is_mention": True})))
+        await asyncio.sleep(0.05)
+        if meanwhile != "removed":
+            gateway._adapters.pop("slack-1")
+            gateway._channel_cache.pop("slack-1")
+            row["status"] = "inactive" if meanwhile == "stopped" else "failed"
+        else:
+            gateway._channel_cache["slack-1"] = {**row, "allowed_senders": ["U1"]}
+        lock.release()
+        await asyncio.wait_for(waiting, 5)
+        if meanwhile == "stopped":
+            gateway._handle_conversation.assert_not_awaited()
+        else:
+            used = gateway._handle_conversation.await_args.kwargs
+            assert used["sender_identity"].permission_tier.value == (
+                "public" if meanwhile == "removed" else "trusted")
+
+    @pytest.mark.asyncio
+    async def test_a_rotated_session_keeps_its_chats_lock(self, gateway, mock_db):
+        """Rotating an idle session happens while the chat's lock is held: a message that
+        comes next must wait on the same lock, never run beside the turn in progress."""
+        mock_db.channel_sessions.find_by_external.return_value = {
+            "id": "cs1", "session_id": "old", "last_message_at": "2020-01-01T00:00:00", "message_count": 4}
+        lock = gateway._conv_locks[("slack-1", "C1")] = asyncio.Lock()
+        with patch("channels.gateway.session_manager") as sm:
+            sm.store_session = AsyncMock()
+            _sid, _cs, is_new, prior = await gateway._resolve_session(
+                channel_id="slack-1", agent_id="default", external_chat_id="C1",
+                external_sender_id="U1", external_thread_id=None, sender_display_name=None)
+        assert is_new and prior == "old"
+        assert gateway._conv_locks[("slack-1", "C1")] is lock
 
     def test_inject_channel_mcp_slack(self):
         """inject_channel_mcp adds Slack-specific env vars."""

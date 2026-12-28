@@ -141,6 +141,17 @@ class TestCronUtils:
         with pytest.raises(ValueError, match="expected 5 fields"):
             is_cron_due("bad", datetime(2026, 1, 1, tzinfo=timezone.utc))
 
+    @pytest.mark.parametrize("expr", ["*/0 * * * *", "0 */0 * * *", "5,*/0 * * * *", "0 9 * * */-1"])
+    def test_a_step_below_one_is_an_invalid_expression(self, expr):
+        """It used to divide by zero: validate-cron and create ended in a traceback
+        instead of the message their callers show."""
+        from jobs.cron_utils import is_cron_due
+        from jobs.job_manager import _validate_cron
+        with pytest.raises(ValueError, match="step"):
+            is_cron_due(expr, datetime(2026, 1, 1, tzinfo=timezone.utc))
+        valid, message = _validate_cron(expr)
+        assert valid is False and message.startswith("Invalid cron expression")
+
     def test_matches_wildcard(self):
         from jobs.cron_utils import _matches
         assert _matches("*", 5) is True
@@ -722,3 +733,51 @@ def test_scheduler_validate_checks_cron_jobs(monkeypatch, capsys):
                                                        enabled=True, config={"prompt": "hi"})])
     scheduler.validate_config()  # exits 1 on any error
     assert "All configuration valid" in capsys.readouterr().out
+
+
+# ── job_manager: what a created or edited job keeps ──────────────────────────
+
+@pytest.fixture
+def user_jobs(tmp_path, monkeypatch):
+    from jobs import job_manager
+    path = tmp_path / "user-jobs.yaml"
+    monkeypatch.setattr(job_manager, "USER_JOBS_FILE", path)
+    return path
+
+
+def _saved(path):
+    import yaml
+    from jobs.models import Job
+    (job,) = yaml.safe_load(path.read_text())["jobs"]
+    return Job(**job)
+
+
+def test_a_created_job_keeps_every_safety_setting(user_jobs):
+    import json
+    from jobs import job_manager
+    from jobs.executor import _job_settings
+    job_manager.cmd_create(json.dumps({
+        "name": "offline", "schedule": "0 1 * * *", "prompt": "p",
+        "safety": {"allow_network": False, "timeout_seconds": 60, "retryable": True, "allowed_tools": ["Bash"]}}))
+    safety = _saved(user_jobs).safety
+    assert safety.allow_network is False and safety.retryable is True
+    assert safety.timeout_seconds == 60 and safety.allowed_tools == ["Bash"]
+    assert _job_settings(safety, sandboxed=True)["sandbox"]["network"]["allowedDomains"] == []
+
+
+@pytest.mark.parametrize("off", [False, "false", 0])
+def test_a_script_that_must_stay_offline_is_refused(user_jobs, capsys, off):
+    """Only an agent_task runs in the sandbox: a script would go online all the same."""
+    import json
+    from jobs import job_manager
+    spec = {"name": "s", "type": "script", "schedule": "0 1 * * *", "config": {"command": "true"}}
+    with pytest.raises(SystemExit):
+        job_manager.cmd_create(json.dumps({**spec, "safety": {"allow_network": off}}))
+    assert "allow_network" in json.loads(capsys.readouterr().out)["error"] and not user_jobs.exists()
+    job_manager.cmd_create(json.dumps({**spec, "safety": {"timeout_seconds": 600}}))
+    made = json.loads(capsys.readouterr().out)["job"]
+    assert made["safety"] == {"timeout_seconds": 600}
+    with pytest.raises(SystemExit):
+        job_manager.cmd_edit(made["id"], json.dumps({"safety": {"allow_network": off}}))
+    assert "allow_network" in json.loads(capsys.readouterr().out)["error"]
+    assert _saved(user_jobs).safety.allow_network is True

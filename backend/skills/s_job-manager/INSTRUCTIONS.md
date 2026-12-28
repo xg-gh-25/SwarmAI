@@ -55,7 +55,8 @@ Returns array of all jobs (system + user) with status, last run, failure count.
 }'
 ```
 `allowed_tools` takes the real tool names of the MCP servers the user has connected
-(`mcp__<server>__<tool>`; the Capabilities page lists them).
+(`mcp__<server>__<tool>`; the Capabilities page lists them). `"allow_network": false` in
+`safety` keeps the job's Bash off the network (an `agent_task` only; a `script` is refused).
 
 ### Edit a user job
 ```bash
@@ -92,7 +93,7 @@ Returns array of all jobs (system + user) with status, last run, failure count.
 | Type | What It Does | Key Config |
 |------|-------------|------------|
 | `agent_task` | Headless Claude CLI with MCP tools | `prompt`, `safety.allowed_tools` |
-| `script` | Run a shell command or Python script | `config.command` or `config.script` |
+| `script` | Run a shell command (a Python script: `python3 <path>`) | `config.command` |
 | `maintenance` | Prune caches, clean state | System only (read-only) |
 
 ## Parsing User Intent

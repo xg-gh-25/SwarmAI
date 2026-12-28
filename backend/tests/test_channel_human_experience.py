@@ -1,19 +1,12 @@
 """Tests for the Slack Human Experience modules.
 
 Tests cover:
-1. MessageQueue — FIFO, merge, redirect detection
-2. HeartbeatManager — phase progression, ack lifecycle
-3. HumanResponseFormatter — splitting long responses
-4. Effort Calibration system prompt injection (channel-only)
+1. HeartbeatManager — phase progression, ack lifecycle
+2. HumanResponseFormatter — splitting long responses
+3. Effort Calibration system prompt injection (channel-only)
 """
 import pytest
 
-from channels.message_queue import (
-    ChannelMessageQueue,
-    QueuedMessage,
-    is_redirect,
-    extract_post_redirect,
-)
 from channels.heartbeat import (
     HeartbeatManager,
     estimate_complexity,
@@ -21,106 +14,6 @@ from channels.heartbeat import (
     ACK_TEMPLATES,
 )
 from channels.response_formatter import HumanResponseFormatter
-
-
-# ===========================================================================
-# MessageQueue tests
-# ===========================================================================
-
-class TestRedirectDetection:
-    """Test redirect keyword detection."""
-
-    def test_chinese_redirect_detected(self):
-        assert is_redirect("算了，看别的") is True
-        assert is_redirect("不用了") is True
-        assert is_redirect("换个问题") is True
-        assert is_redirect("别查了") is True
-
-    def test_english_redirect_detected(self):
-        assert is_redirect("never mind") is True
-        assert is_redirect("forget it, let's do something else") is True
-        assert is_redirect("cancel") is True
-
-    def test_normal_message_not_redirect(self):
-        assert is_redirect("帮我查下 CI 状态") is False
-        assert is_redirect("what's the bug?") is False
-        assert is_redirect("顺便看下 backend") is False
-
-    def test_extract_post_redirect(self):
-        assert extract_post_redirect("算了，看下 CI") == "看下 CI"
-        assert extract_post_redirect("forget it, check the deploy") == "check the deploy"
-        # Bare cancel with no follow-up returns empty string
-        assert extract_post_redirect("算了") == ""
-        assert extract_post_redirect("cancel") == ""
-
-    def test_no_false_positive_on_substrings(self):
-        """English keywords require word boundaries — no mid-word match."""
-        assert is_redirect("nonstop service") is False
-        assert is_redirect("the cancellation policy") is False
-        assert is_redirect("stopwatch timer") is False
-        # But exact words still match
-        assert is_redirect("please stop") is True
-        assert is_redirect("cancel that") is True
-
-
-class TestMessageQueue:
-    """Test FIFO queue with merge semantics."""
-
-    @pytest.fixture
-    def queue(self):
-        return ChannelMessageQueue(session_id="test-session")
-
-    @pytest.mark.asyncio
-    async def test_enqueue_when_not_processing(self, queue):
-        msg = QueuedMessage(text="hello")
-        result = await queue.enqueue(msg)
-        assert result == "queued"
-        assert queue.qsize() == 1
-
-    @pytest.mark.asyncio
-    async def test_merge_when_processing(self, queue):
-        queue.processing = True
-        msg = QueuedMessage(text="also check CI")
-        result = await queue.enqueue(msg)
-        assert result == "merged"
-        assert queue.qsize() == 0  # not in queue
-        assert queue.drain_supplements() == "[追加] also check CI"
-
-    @pytest.mark.asyncio
-    async def test_redirect_cancels_current(self, queue):
-        queue.processing = True
-        msg = QueuedMessage(text="算了，看下 deploy")
-        result = await queue.enqueue(msg)
-        assert result == "redirect"
-        assert queue.cancelled is True
-        # New request should be in queue
-        assert queue.qsize() == 1
-        next_msg = await queue.get()
-        assert "deploy" in next_msg.text
-
-    @pytest.mark.asyncio
-    async def test_multiple_supplements_merge(self, queue):
-        queue.processing = True
-        await queue.enqueue(QueuedMessage(text="also check CI"))
-        await queue.enqueue(QueuedMessage(text="focus on backend"))
-        merged = queue.drain_supplements()
-        assert "[追加] also check CI" in merged
-        assert "[追加] focus on backend" in merged
-
-    @pytest.mark.asyncio
-    async def test_drain_returns_none_when_empty(self, queue):
-        queue.processing = True
-        assert queue.drain_supplements() is None
-
-    @pytest.mark.asyncio
-    async def test_processing_reset_clears_state(self, queue):
-        queue.processing = True
-        await queue.enqueue(QueuedMessage(text="supplement"))
-        queue._cancel_event.set()
-        # Reset
-        queue.processing = False
-        assert queue.cancelled is False
-        assert queue.drain_supplements() is None
 
 
 # ===========================================================================
@@ -171,17 +64,6 @@ class TestHeartbeatManager:
         await hb.delete_ack()
         assert "ack_ts_123" in fns.deleted
         assert hb.ack_ts is None
-
-    @pytest.mark.asyncio
-    async def test_update_final(self):
-        fns = MockHeartbeatFns()
-        hb = HeartbeatManager(
-            post_fn=fns.post, update_fn=fns.update,
-            delete_fn=fns.delete, channel="C123",
-        )
-        await hb.post_ack("看一下")
-        await hb.update_final("好的，停了。")
-        assert ("update", "好的，停了。") in fns.messages
 
 
 class TestComplexityEstimation:

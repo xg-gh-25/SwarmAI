@@ -245,7 +245,7 @@ class TestUpdateCase:
         assert case["title"] == "Persisted update"
 
 
-# ─── CRUD: Delete (Archive) Case ─────────────────────────────────────────────
+# ─── CRUD: Delete Case ─────────────────────────────────────────────
 
 
 class TestDeleteCase:
@@ -381,8 +381,8 @@ class TestPersistPreservesDiskOnlyCases:
     self._cases) means EXTERNALLY-added → preserve verbatim. The ONE exception is
     hard_delete_cases (run_110678fb): it shrinks self._cases AND passes the removed
     ids as `removed_ids` to the persist, so the disk-only loop SKIPS them — a
-    locally-hard-deleted id is therefore NOT resurrected. delete_case (soft) still
-    keeps the case in self._cases as archived. So: disk-only + NOT in removed_ids =
+    locally-hard-deleted id is therefore NOT resurrected (delete_case is the same for
+    one id). So: disk-only + NOT in removed_ids =
     externally-added (preserve); disk-only + in removed_ids = just hard-deleted (drop).
     """
 
@@ -447,18 +447,17 @@ class TestPersistPreservesDiskOnlyCases:
         assert gs002.get("tags") == ["behavior_trajectory", "full"], "user-owned tags lost"
         assert gs002.get("notes") == "hand-written note", "user-owned notes lost"
 
-    def test_soft_deleted_not_duplicated(self, svc, eval_workspace):
-        """AC4: a soft-deleted (archived) case is preserved once, not resurrected
-        as active nor duplicated. delete_case keeps it in _cases as archived;
-        the disk-only append must not re-add it."""
+    def test_archived_not_duplicated(self, svc, eval_workspace):
+        """AC4: an archived case is preserved once, not brought back as active nor
+        duplicated: the disk-only append must not re-add it."""
         svc.update_case("GS002", {"tier": "archived"})  # archived, persisted
         svc.update_case("GS001", {"title": "touch again"})  # another persist
 
         svc2 = EvalService(workspace_root=eval_workspace)
         gs = svc2.get_golden_set()
         gs002_entries = [c for c in gs["cases"] if c["id"] == "GS002"]
-        assert len(gs002_entries) == 1, "soft-deleted case duplicated"
-        assert gs002_entries[0]["tier"] == "archived", "soft-deleted case resurrected as active"
+        assert len(gs002_entries) == 1, "archived case duplicated"
+        assert gs002_entries[0]["tier"] == "archived", "archived case came back as active"
 
     def test_hard_delete_physically_removes_and_no_resurrection(self, svc, eval_workspace):
         """run_110678fb: hard_delete_cases PHYSICALLY removes a case (not archived)

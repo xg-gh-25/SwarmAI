@@ -247,9 +247,34 @@ def test_a_store_failure_leaves_the_unit_for_the_next_check(cdf_env, monkeypatch
     assert len(hive_lessons.ingest(DID, "P", lessons, set())["candidates"]) == 2
 
 
+@pytest.mark.parametrize("where", [
+    {"evidence": ["event:\ud800"]}, {"relation_hint": {"kind": "supersedes", "target": "unit:\ud800"}}])
+def test_a_bad_character_in_what_the_host_drops_leaves_no_lesson_waiting(cdf_env, where):
+    """The evidence and the relation hint are replaced here, so a character in them that
+    cannot be written says nothing about the lesson: it is taken. It used to be neither
+    taken nor refused, and waited at every check until the run was given up (14 days)."""
+    from core import hive_lessons
+    path = hive_lessons._legacy_path(DID)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"lessons": [{"unit": _pitfall("a good lesson", **where)}]}))
+    rec = hive_lessons.settle(DID, "P", None)
+    assert rec["pending"] == 0 and len(rec["candidates"]) == 1
+    again = hive_lessons.settle(DID, "P", rec)
+    assert again["pending"] == 0 and again["candidates"] == rec["candidates"]
+
+
+def test_a_bad_character_in_the_lesson_itself_leaves_nothing_waiting(cdf_env):
+    from core import hive_lessons
+    path = hive_lessons._legacy_path(DID)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"lessons": [{"unit": _pitfall("bad \ud800 title")}]}))
+    rec = hive_lessons.settle(DID, "P", None)
+    assert (rec["returned"], rec["pending"], rec["skipped"], rec["candidates"]) == (1, 0, 1, [])
+
+
 def test_one_poisoned_unit_does_not_stop_the_others(cdf_env):
     from core import hive_lessons
-    bad = _pitfall("poison", evidence=["\ud800"])
+    bad = _pitfall("poison \ud800")
     out = hive_lessons.ingest(DID, "P", [{"unit": _pitfall("good")}, {"unit": bad},
                                          {"unit": _pitfall("also good")}], set())
     assert len(out["candidates"]) == 2 and out["unreadable"] == 1

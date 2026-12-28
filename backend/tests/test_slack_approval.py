@@ -179,6 +179,7 @@ class TestOwnerPrompt:
         class _Adapter:
             async def send_blocks_to_user(self, user_id, blocks, fallback):
                 sent.append((user_id, blocks))
+                return "ts"
         gateway._adapters["ch1"] = _Adapter()
 
         ch = await __import__("channels.gateway", fromlist=["db"]).db.channels.get("ch1")
@@ -311,3 +312,139 @@ class TestDualSiteRegistration:
         adapter._register_handlers(_FakeBolt())
         assert set(events) >= {"message", "app_mention", "member_joined_channel"}
         assert set(actions) == {_APPROVAL_ACTION_ALLOW, _APPROVAL_ACTION_DENY}
+
+
+# ── the prompt on the real database ──────────────────────────────────────────
+
+@pytest.fixture
+def real_db(tmp_path, monkeypatch):
+    """A store in the shape every install has: the channels table as the schema makes it."""
+    import asyncio
+    from database.sqlite import SQLiteDatabase
+    store = SQLiteDatabase(tmp_path / "data.db")
+    asyncio.run(store.initialize())
+    monkeypatch.setattr("channels.gateway.db", store)
+    return store
+
+
+async def _seed_channel(store):
+    await store.agents.put({"id": "default", "name": "Swarm"})
+    await store.channels.put({"id": "ch1", "name": "Slack", "channel_type": "slack",
+                              "agent_id": "default", "allowed_senders": ["OWNER"]})
+
+
+@pytest.mark.asyncio
+async def test_a_strangers_card_reaches_the_owner_and_allow_works(real_db, gateway):
+    """The whole path a message takes: a stranger speaks in a channel, the owner gets one
+    card, a gateway restarted meanwhile sends no second one, and Allow makes them trusted."""
+    await _seed_channel(real_db)
+    sent = []
+
+    class _Adapter:
+        async def send_blocks_to_user(self, user_id, blocks, fallback):
+            sent.append((user_id, blocks))
+            return "ts"
+    gateway._adapters["ch1"] = _Adapter()
+
+    await gateway.handle_inbound_message(_inbound())
+    assert [u for u, _ in sent] == ["OWNER"]
+    value = sent[0][1][1]["elements"][0]["value"]
+
+    again = ChannelGateway()
+    again._adapters["ch1"] = _Adapter()
+    await again.handle_inbound_message(_inbound())
+    assert len(sent) == 1, "the pending card is remembered across a restart"
+
+    await again.resolve_approval("ch1", sa.ACTION_ALLOW, value, "OWNER")
+    row = await real_db.channels.get("ch1")
+    assert row["allowed_senders"] == ["OWNER", "ALICE"]
+    assert row["pending_approvals"]["ALICE"]["status"] == "approved"
+
+
+@pytest.mark.asyncio
+async def test_a_card_that_was_not_sent_is_asked_again_later(real_db, gateway, monkeypatch):
+    await _seed_channel(real_db)
+    results = [None, "ts"]
+    sent = []
+
+    class _Adapter:
+        async def send_blocks_to_user(self, *a):     # None: Slack refused (the adapter logs why)
+            sent.append(a[0])
+            return results.pop(0)
+    gateway._adapters["ch1"] = _Adapter()
+    await gateway.handle_inbound_message(_inbound())
+    await gateway.handle_inbound_message(_inbound())
+    assert sent == ["OWNER"], "not at every message"
+    monkeypatch.setattr(sa, "FAILED_RETRY_SECONDS", 0)
+    await gateway.handle_inbound_message(_inbound())
+    await gateway.handle_inbound_message(_inbound())
+    assert sent == ["OWNER", "OWNER"]
+
+
+@pytest.mark.asyncio
+async def test_someone_approved_meanwhile_is_not_asked_about(real_db, gateway):
+    await _seed_channel(real_db)
+    stale = await real_db.channels.get("ch1")
+    await gateway.add_trusted_sender("ch1", "ALICE")
+    gateway._adapters["ch1"] = MagicMock(send_blocks_to_user=AsyncMock(return_value="ts"))
+    assert await gateway._maybe_prompt_owner_approval(stale, "ch1", _inbound()) is False
+    gateway._adapters["ch1"].send_blocks_to_user.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_after_deny_the_owner_is_not_asked_about_them_again(real_db, gateway):
+    await _seed_channel(real_db)
+    sent = []
+
+    class _Adapter:
+        async def send_blocks_to_user(self, user_id, blocks, fallback):
+            sent.append(blocks[1]["elements"][0]["value"])
+            return "ts"
+    gateway._adapters["ch1"] = _Adapter()
+    await gateway.handle_inbound_message(_inbound())
+    await gateway.resolve_approval("ch1", sa.ACTION_DENY, sent[0], "OWNER")
+    await gateway.handle_inbound_message(_inbound("BOB"))         # drops finished entries
+    await gateway.handle_inbound_message(_inbound())
+    assert len(sent) == 2, "ALICE was denied: only BOB's card is new"
+
+
+@pytest.mark.asyncio
+async def test_strangers_at_once_each_get_one_working_card(real_db, gateway):
+    import asyncio
+    await _seed_channel(real_db)
+    sent = []
+
+    class _Adapter:
+        async def send_blocks_to_user(self, user_id, blocks, fallback):
+            await asyncio.sleep(0.01)
+            sent.append(blocks[1]["elements"][0]["value"])
+            return "ts"
+    gateway._adapters["ch1"] = _Adapter()
+    await asyncio.gather(*(gateway.handle_inbound_message(_inbound(who)) for who in ("ALICE", "BOB", "ALICE")))
+    assert sorted(v.split(":")[1] for v in sent) == ["ALICE", "BOB"]
+    await asyncio.gather(*(gateway.resolve_approval("ch1", sa.ACTION_ALLOW, v, "OWNER") for v in sent))
+    assert sorted((await real_db.channels.get("ch1"))["allowed_senders"][1:]) == ["ALICE", "BOB"]
+
+
+def test_a_strangers_name_cannot_dress_up_the_card():
+    text = sa.build_approval_blocks(sender_id="U9", pending_id="p",
+                                    sender_display_name="Al* (`U0BOSS`)\n<@U0BOSS>")[0]["text"]["text"]
+    assert text.startswith("👋 *Al (U0BOSS) &lt;@U0BOSS&gt;* (`U9`) wants")
+
+
+def test_a_store_from_before_gets_the_column_and_keeps_its_channel(tmp_path):
+    import asyncio
+    import sqlite3
+    from database.sqlite import CURRENT_SCHEMA_VERSION, SQLiteDatabase
+    path = tmp_path / "data.db"
+    store = SQLiteDatabase(path)
+    asyncio.run(store.initialize())
+    asyncio.run(_seed_channel(store))
+    with sqlite3.connect(path) as c:
+        c.execute("ALTER TABLE channels DROP COLUMN pending_approvals")
+        c.execute("PRAGMA user_version = 40")
+    asyncio.run(SQLiteDatabase(path).initialize())
+    with sqlite3.connect(path) as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION >= 41
+        assert c.execute("SELECT id, allowed_senders, pending_approvals FROM channels").fetchall() \
+            == [("ch1", '["OWNER"]', None)]

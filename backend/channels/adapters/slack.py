@@ -624,7 +624,7 @@ class SlackChannelAdapter(ChannelAdapter):
             )
             return result.get("ts")
         except Exception:
-            logger.debug("send_blocks_to_user failed for %s", user_id, exc_info=True)
+            logger.warning("send_blocks_to_user failed for %s", user_id, exc_info=True)
             return None
 
     # ------------------------------------------------------------------

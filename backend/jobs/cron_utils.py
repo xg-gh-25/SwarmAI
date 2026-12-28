@@ -58,9 +58,11 @@ def _matches_single(spec: str, value: int, is_dow: bool = False) -> bool:
     if spec.startswith("*/"):
         try:
             step = int(spec[2:])
-            return value % step == 0
         except ValueError:
             return False
+        if step < 1:
+            raise ValueError(f"Invalid cron step (must be 1 or more): {spec}")
+        return value % step == 0
 
     # N-M — range
     if "-" in spec:

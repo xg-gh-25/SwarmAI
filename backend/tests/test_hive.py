@@ -98,6 +98,25 @@ async def test_delete_account(client):
 
 
 @pytest.mark.asyncio
+async def test_a_new_hives_deploy_is_held_until_it_ends(client):
+    """The event loop keeps only weak references to tasks: a deploy nothing else holds can
+    be collected in the middle, leaving the Hive on 'pending'."""
+    from routers import hive as hive_router
+    finish = asyncio.Event()
+
+    async def deploy(_id):
+        await finish.wait()
+    hive_router._provisioner.deploy = deploy
+    acc = (await client.post("/api/hive/accounts", json={"account_id": "777888999000"})).json()["id"]
+    made = (await client.post("/api/hive/instances", json={"name": "held", "account_ref": acc})).json()["id"]
+    name = f"hive-deploy-{made[:8]}"
+    held = [t for t in hive_router._BACKGROUND if t.get_name() == name]
+    finish.set()
+    assert len(held) == 1
+    await held[0]
+
+
+@pytest.mark.asyncio
 async def test_delete_account_not_found(client):
     resp = await client.delete("/api/hive/accounts/nonexistent")
     assert resp.status_code == 404

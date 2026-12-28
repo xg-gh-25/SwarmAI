@@ -960,10 +960,10 @@ class EvalService:
             )
 
     def hard_delete_cases(self, ids) -> dict:
-        """PHYSICALLY remove cases from the golden_set file(s) — not soft-archive.
+        """PHYSICALLY remove cases from the golden_set file(s): they cannot be brought
+        back from here, only added again (delete_case is this for one id).
 
-        Unlike delete_case (tier='archived', row stays on disk forever), this drops
-        the rows entirely. It is the FIRST path that shrinks self._cases, so it must
+        It is the one path that shrinks self._cases, so it must
         defeat the merge-preserve disk-only re-append (which would otherwise resurrect
         a removed-from-memory case): it passes the removed ids as `removed_ids` to the
         locked persist, where _merge_partition_cases skips re-appending them.
@@ -1102,8 +1102,8 @@ class EvalService:
         - Cases on disk but NOT in memory: appended verbatim. These were added by
           another session (or manual edit) after this process loaded golden_set.yaml.
           Without this, they would be silently dropped (the 2026-06-25 data-loss bug,
-          Radar b40b9545). Safe because delete_case is a soft delete — see the
-          INVARIANT comment at the disk-only append below.
+          Radar b40b9545). A deleted case is not one of them: hard_delete_cases
+          names its ids in ``removed_ids`` (_merge_partition_cases).
         - New in-memory cases (add_case) are written as-is.
 
         Concurrency: in-process writers serialize on ``self._data_lock``; CROSS-process

@@ -352,7 +352,7 @@ export const systemService = {
         for (const line of lines) {
           if (line.startsWith('data: ')) {
             try {
-              const evt = JSON.parse(line.slice(6)) as RestoreEvent;
+              const evt = deepSnakeToCamel(JSON.parse(line.slice(6))) as RestoreEvent;
               if (typeof evt.progress === 'number') lastProgress = evt.progress;
               yield evt;
             } catch { /* skip malformed */ }
