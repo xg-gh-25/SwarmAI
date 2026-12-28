@@ -63,8 +63,8 @@ features:
     spec: specs/jobs-view-k98s.spec.ts
   - id: settings-view-ze9a
     title: Settings shows its eight pages and saves a change when it is made
-    reach: Click Settings in the left nav; change the folder repositories go to; follow an older link to About
-    expect: Settings opens inside the window with its pages listed at the left; the field says Saved with no save button; the link opens This app at About; Escape closes it
+    reach: Click Settings in the left nav; choose who turns speech into text; follow an older link to About
+    expect: Settings opens inside the window with its pages listed at the left; the row says Saved with no save button; the link opens This app at About; Escape closes it
     target: app
     owns:
       - backend/hive/

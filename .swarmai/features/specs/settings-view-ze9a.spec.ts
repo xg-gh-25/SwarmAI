@@ -21,14 +21,13 @@ test('opens with its pages, Escape closes', { tag: '@start:home' }, async ({ pag
 test('a change is saved when it is made, and an older link opens the part it names', { tag: '@start:home' }, async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('nav-settings').click();
-  const folder = page.getByTestId('repos-dir-field');
-  await expect(folder).toBeEnabled();
-  await folder.fill('~/Work-of-the-walk');
-  await folder.press('Enter');
-  await expect(page.getByTestId('repos-dir-saved')).toHaveText('Saved');
-  await folder.fill('~/SwarmAI-Repos');
-  await folder.press('Enter');
-  await expect(folder).toHaveValue('~/SwarmAI-Repos');
+  const local = page.getByTestId('voice-engine-pick-sensevoice');
+  await expect(local).toBeEnabled();
+  await local.click();
+  await expect(page.getByTestId('voice-engine-saved')).toHaveText('Saved');
+  await expect(local).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('voice-engine-pick-transcribe').click();
+  await expect(page.getByTestId('voice-engine-pick-transcribe')).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('swarm:open-settings', { detail: { tab: 'about' } })));
   await expect(page.getByTestId('settings-page-app')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('app-version')).toBeInViewport({ ratio: 1 });
