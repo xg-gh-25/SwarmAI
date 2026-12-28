@@ -2,7 +2,7 @@
 title: Computer use — SwarmAI 看屏幕、操作本机 app、语音入口，一等能力
 date: 2026-12-18
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-28
 project: SwarmAI
 status: v1 — 架构已认可（2026-12-18），待 pipeline 执行
 related: SECURITY-BASELINE.md · core/tool_risk.py · core/mcp_declarations.py · core/ui_actions.py · core/voice_transcribe.py · core/media_tools.py
@@ -92,7 +92,11 @@ flowchart LR
 1. **目标检查。** 目标 app 的 bundle id 在拒绝名单里就拒绝：终端类（Terminal、iTerm2 等）、系统设置、Keychain Access、密码管理器、SwarmAI 自己。名单是数据文件，按 bundle id 判断，不按显示名。
 2. **借前台（lease）。** 一次任务的第一个写操作开始借用：记下当前前台 app → 激活目标 app → 发 `computer_lease` 事件（`{state: "active", app, session_id}`，走现有 SSE / ui_command 通道）让桌面端显示浮条和停止键。`stop()`、任务结束、出错、或用户按停止，都会结束借用：重新激活原来的 app，发 `{state: "ended"}`。借用有最长时限（真挂死才触发的保护，不是业务上限）。
 3. **按键前查前台。** `type` / `press` / 模拟点击之前，读一次当前前台 app 的 bundle id；不等于目标就拒绝，并结束借用。能用辅助功能设值（`set_value`）或按（`press`）时不模拟按键。
-4. **会发出去的动作。** `act` 收到的元素，用最近一次 `observe` 的元素表解析出角色和名字，过一张规则表（多语言：send / submit / post / reply / delete / remove / pay / purchase / buy / sign in / log in / 发送 / 提交 / 回复 / 删除 / 付款 / 购买 / 登录……；数据文件）。命中就拒绝，并告诉模型改用 `act_confirmed`；`act_confirmed` 声明为 external，由现有审批卡片问用户，卡片上带 app、元素名、动作、`why`。元素表里找不到这个元素（不能确定它是什么）也按命中处理。
+4. **会发出去的动作。** `act` 收到的元素，用最近一次 `observe` 的元素表解析出角色和名字，过一张规则表（多语言：send / submit / post / reply / delete / remove / pay / purchase / buy / sign in / log in / 发送 / 提交 / 回复 / 删除 / 付款 / 购买 / 登录……；数据文件）。命中就拒绝，并告诉模型改用 `act_confirmed`；`act_confirmed` 声明为 external，由现有审批卡片问用户，卡片上带 app、元素名、动作、`why`。元素表里找不到这个元素（不能确定它是什么）、元素没有名字（只有图标字体的图形或看不见的字符也算没有），也按命中处理。
+   - **读不懂的名字也算命中。** 名字里只要有一个字母属于「规则表里一个词都没有」的文字系统（例如希腊文、阿拉伯文、高棉文），就没人能说清它是做什么的，按命中处理；拒绝信息和审批卡片会直说「SwarmAI cannot read the name …」。哪些文字系统算读得懂，由规则表里的词本身推出，不另外维护名单；数字、符号不算字母。文本输入框照旧不算。
+   - **匹配方式。** 中、日、韩、泰、老挝、高棉、缅甸文的词在名字的任意位置匹配（「ลบ」能匹配「ลบไฟล์」），除非后面紧跟元音或声调符号、使词尾字母属于下一个音节（「อัลบั้ม」是「相册」，不算），其他文字按整词匹配。含有规则词的日常标签（印尼语收件箱「Kotak Masuk」里的「masuk」是「登录」）列在数据文件的 `ordinary_phrases`，匹配前先从名字里去掉。
+   - **词表覆盖的语言：** 英、中、日、韩、西、法、德、葡、意、俄、越南、印尼、马来、土耳其、波兰、荷兰、乌克兰、泰、印地。
+   - **仍然存在的限制。** 没列出、但与已列语言共用字母的语言（瑞典语、捷克语、塞尔维亚语、马拉地语……）看起来就是一个普通名字，会直接放行；只能靠把它的词加进表里解决。
 
 **停止。** 后端提供 `POST /api/computer/stop`（带调用方凭证），结束当前借用并让正在执行的工具调用立即返回「用户已停止」。桌面端的停止键和浮条上的 Stop 按钮调它。
 
@@ -134,7 +138,7 @@ Bash 里直接让 peekaboo 发输入的命令一律拒绝：`peekaboo` 的 `clic
 
 1. 前台不是目标 app 时，`type` / `press` 一个按键都不发（单测：伪造 frontmost 返回别的 bundle id）。
 2. 拒绝名单里的 app，任何写工具都拒绝。
-3. 命中「会发出去」的元素，`act` 拒绝；`act_confirmed` 被声明为 external（`tool_risk.decide` 返回 EXTERNAL）。
+3. 命中「会发出去」的元素（包括名字读不懂的），`act` 拒绝；`act_confirmed` 被声明为 external（`tool_risk.decide` 返回 EXTERNAL）。
 4. 借用结束（正常、出错、停止、超时四条路径）都会激活原 app 并发 `ended` 事件（每条路径一个强制执行的测试）。
 5. Bash 里的 peekaboo 输入类命令被拒、只读命令放行（各种路径写法）。
 6. 非 macOS 或 Hive 会话不注册 `swarm_computer`。

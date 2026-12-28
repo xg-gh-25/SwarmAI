@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
@@ -57,6 +58,8 @@ ACTIONS = ("press", "focus", "set_value")
 #: what act_confirmed does: the elements that send, delete, pay or sign in are pressed
 CONFIRMED_ACTIONS = ("press", "focus")
 SCREENSHOT_MAX_BYTES = 3 << 20
+#: how much of an element's name a refusal or the approval card quotes
+NAME_SHOWN = 200
 #: how long a stopped call may take to wind down (its program was ended)
 STOP_SETTLE_S = 10.0
 _VALUE_REFUSED = ("Refused: [{ref}] is not a multi-line text area, and the value holds a line "
@@ -72,6 +75,29 @@ def _text(text: str, *, error: bool = False) -> dict:
     if error:
         out["is_error"] = True
     return out
+
+
+def _shown(name: str) -> str:
+    """An element's name as a refusal or the approval card quotes it. The app chose it, so it
+    may not add lines of its own to the card or hide its length."""
+    line = "".join(c for c in " ".join(name.split()) if unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
+    if len(line) > NAME_SHOWN:
+        line = f"{line[:NAME_SHOWN]}… ({len(line)} characters)"
+    return line or "(no name)"
+
+
+def _unread(el: guards.Element) -> str:
+    """That SwarmAI cannot read one of *el*'s names, "" when it reads them all."""
+    name = guards.unread_name(el)
+    return "" if name is None else (f"SwarmAI cannot read the name '{_shown(name)}' (it knows no "
+                                    "words in that writing system)")
+
+
+def _may_send(el: guards.Element) -> str:
+    """Why ``act`` and ``type`` refuse *el* (guard 4)."""
+    unread = _unread(el)
+    return (f"Refused: [{el.ref}] {el.role} '{_shown(el.name)}' may send, delete, pay or sign in"
+            + (f": {unread}" if unread else ""))
 
 
 @dataclass
@@ -322,9 +348,8 @@ class ComputerUse:
                              "act_confirmed on the element as it is now.", error=True)
             approvals.pop(tid)
         elif guards.send_hit(el):
-            return _text(f"Refused: [{el.ref}] {el.role} '{el.name or '(no name)'}' may send, "
-                         "delete, pay or sign in. Use act_confirmed with the same app, element "
-                         "and action and a `why`; the person approves it on a card first.",
+            return _text(f"{_may_send(el)}. Use act_confirmed with the same app, element and "
+                         "action and a `why`; the person approves it on a card first.",
                          error=True)
         if action == "set_value":
             if value is None:
@@ -371,8 +396,7 @@ class ComputerUse:
                              "apps. Type it without those, or use act_confirmed on the button "
                              "that sends.", error=True)
             if guards.send_hit(el):
-                return _text(f"Refused: [{el.ref}] {el.role} '{el.name or '(no name)'}' may send, "
-                             "delete, pay or sign in; typing would click it. Pick the text field.",
+                return _text(f"{_may_send(el)}; typing would click it. Pick the text field.",
                              error=True)
             how = "typed it"
 
@@ -512,8 +536,10 @@ class ComputerUse:
         if not tool_use_id:
             return "Refused: this call cannot be tied to an approval card; try again.", None
         st.approved[tool_use_id] = {"key": (bid, el.id, obs.snapshot, el.names), "approved": False}
-        what = f"{el.role or 'element'} '{el.name or '(no name)'}'"
-        card = (f"Does '{action}' on {what} in {app}. Why: {why}\nTarget: {app}\n"
+        what = f"{el.role or 'element'} '{_shown(el.name)}'"
+        unread = _unread(el)
+        unread = f" {unread}, so this may send, delete, pay or sign in." if unread else ""
+        card = (f"Does '{action}' on {what} in {app}.{unread} Why: {why}\nTarget: {app}\n"
                 "What it sends, deletes, pays or signs in may not be undoable from here.")
         return None, card
 
@@ -567,8 +593,9 @@ def build_server(controller: ComputerUse, session_context: dict):
     @tool(ACT, (
         "Act on one element from the last observe of that app: action 'press' (accessibility "
         "press), 'focus' (click into it) or 'set_value' (with `value`). Refused for an "
-        "element that sends, deletes, pays or signs in, or has no name: use act_confirmed "
-        "for those."), {"app": str, "element": str, "action": str, "value": str})
+        "element that sends, deletes, pays or signs in, has no name, or has a name in a writing "
+        "system SwarmAI cannot read: use act_confirmed for those."),
+        {"app": str, "element": str, "action": str, "value": str})
     async def act(args: dict) -> dict:
         return await controller.act(sid(), args.get("app"), args.get("element"),
                                     args.get("action"), args.get("value"))

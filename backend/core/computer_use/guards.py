@@ -24,14 +24,19 @@ test that led to this design typed into the person's own chat box because a skil
    several languages). A hit, or an element the last observe does not hold, is refused
    with the pointer to ``act_confirmed``, which ``PRODUCT_DECLARATIONS`` declares
    ``external``: the existing approval card asks the person. An element with no name is
-   a hit too (an icon-only Send). ``press`` takes only chords that move the focus or edit
-   (an allowlist: Return, Space, ``cmd+shift+d`` or ``ctrl+m`` send in some app), and text
-   typed as keystrokes may not press Return (a line break, a control character, ``\\n``).
+   a hit too (an icon-only Send), and so is a name with letters of a writing system in
+   which no word is listed (``unread_name``): nobody could tell what it says. The limit
+   that remains: a language that is not listed but shares its letters with one that is
+   (Swedish, Czech, Serbian, Marathi …) looks like an ordinary name and passes, so such a language
+   is covered only by listing its words. ``press`` takes only chords that move the focus
+   or edit (an allowlist: Return, Space, ``cmd+shift+d`` or ``ctrl+m`` send in some app),
+   and text typed as keystrokes may not press Return (a line break, a control character,
+   ``\\n``).
 
 Public: ``Element``, ``Observation``, ``Lease``, ``LeaseKeeper``, ``UNRESOLVED``,
-``StoppedError``, ``denylist``, ``target_refusal``, ``frontmost_refusal``, ``send_rules``,
-``send_hit``, ``keys_allowed``, ``canonical_chord``, ``text_submits``, ``value_submits``,
-``normalize_role``.
+``StoppedError``, ``denylist``, ``target_refusal``, ``frontmost_refusal``, ``SendRules``,
+``send_rules``, ``send_hit``, ``unread_name``, ``keys_allowed``, ``canonical_chord``,
+``text_submits``, ``value_submits``, ``normalize_role``.
 """
 from __future__ import annotations
 
@@ -40,9 +45,10 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -260,26 +266,69 @@ def frontmost_refusal(backend: Any, bundle_id: str, app: str) -> Optional[str]:
 
 # ── 4. sends ────────────────────────────────────────────────────────────────────────
 
-_SPACELESS = re.compile(r"[⺀-鿿가-힯぀-ヿ豈-﫿]")
+#: writing systems without spaces between words (Korean has them, but joins endings to its
+#: words): a listed word matches anywhere in a name, not only as a whole word, unless a
+#: ``_SYLLABLE_GOES_ON`` sign follows it
+_SPACELESS = frozenset({"CJK", "HIRAGANA", "KATAKANA", "HANGUL", "THAI", "LAO", "KHMER", "MYANMAR"})
+#: what may not follow such a word: a vowel or tone sign of these scripts, which makes its last
+#: letter the start of another syllable (Thai ``ลบ``, delete, is not in ``อัลบั้ม``, album)
+_SYLLABLE_GOES_ON = (r"[\u0e30-\u0e3a\u0e45\u0e47-\u0e4e\u0eb0-\u0ebc\u0ec8-\u0ece"
+                     r"\u17b6-\u17d3\u102b-\u103e]")
+#: what may not touch a whole word of Devanagari: also its vowel signs, which are part of the
+#: word they follow yet not ``\w`` to ``re`` (U+0964/5 are full stops)
+_DEVANAGARI_CHAR = r"[\w\u0900-\u0963\u0966-\u097f]"
+#: the micro and ohm signs: units, not Greek words
+_UNIT_SIGNS = {0x00B5: None, 0x2126: None}
+
+
+def _scripts(text: str) -> frozenset[str]:
+    """The writing systems of *text*'s letters, as the first word of each letter's Unicode
+    name (``THAI``, ``LATIN``, ``CJK``; "" for a letter Python has no name for). Digits,
+    symbols, vowel signs and the marks several systems share (the long mark of ``フォルダー``,
+    category Lm) say nothing about it."""
+    letters = (c for c in unicodedata.normalize("NFKC", text.translate(_UNIT_SIGNS))
+               if unicodedata.category(c) in ("Lu", "Ll", "Lt", "Lo"))
+    found = (unicodedata.name(c, "").split(" ")[0] for c in letters)
+    return frozenset("CJK" if s == "IDEOGRAPHIC" else s for s in found)      # 〆
+
+
+class SendRules(NamedTuple):
+    """``data/send_rules.json``, compiled."""
+    words: re.Pattern            # the rule words
+    ordinary: re.Pattern         # everyday phrases that hold one, taken out of a name first
+    scripts: frozenset[str]      # the writing systems the rule words are written in
+    entry_roles: frozenset[str]
+    chords: frozenset[str]       # what ``press`` takes, in canonical form
+
+
+def _phrases(listed: Iterable[str]) -> re.Pattern:
+    """A pattern that finds any of *listed* in a name (``_readings``); a ``…`` in one stands
+    for up to 80 characters."""
+    parts = {r".{0,80}?".join(_word_pattern(_readings(part)[form]) for part in phrase.split("…"))
+             for phrase in listed if phrase.strip() for form in (0, 1)}
+    return re.compile("|".join(sorted(parts, key=len, reverse=True)) or r"(?!)", re.IGNORECASE)
+
+
+def _word_pattern(phrase: str) -> str:
+    body = r"\s+".join(re.escape(w) for w in phrase.split())
+    scripts = _scripts(phrase)
+    if scripts & _SPACELESS:
+        return rf"{body}(?!{_SYLLABLE_GOES_ON})"
+    edge = _DEVANAGARI_CHAR if "DEVANAGARI" in scripts else r"\w"
+    return rf"(?<!{edge}){body}(?!{edge})"
 
 
 @functools.lru_cache(maxsize=1)
-def send_rules() -> tuple[re.Pattern, frozenset[str], frozenset[str]]:
-    """(the word pattern, the text-entry roles, the allowed ``press`` chords in canonical
-    form) from ``data/send_rules.json``. A file that cannot be read raises."""
+def send_rules() -> SendRules:
+    """The rules of guard 4 from ``data/send_rules.json``. A file that cannot be read raises."""
     raw = json.loads((DATA_DIR / "send_rules.json").read_text(encoding="utf-8"))
-    parts = []
-    for words in raw["words"].values():
-        for w in words:
-            w = _normal_text(str(w))
-            if not w:
-                continue
-            body = r"\s+".join(re.escape(p) for p in w.split())
-            parts.append(body if _SPACELESS.search(w) else rf"(?<!\w){body}(?!\w)")
-    pattern = re.compile("|".join(sorted(set(parts), key=len, reverse=True)), re.IGNORECASE)
-    roles = frozenset(normalize_role(r) for r in raw.get("entry_roles", ()))
-    chords = frozenset(c for c in (canonical_chord(x) for x in raw.get("press_chords", ())) if c)
-    return pattern, roles, chords
+    words = [str(w) for listed in raw["words"].values() for w in listed]
+    return SendRules(
+        words=_phrases(words),
+        ordinary=_phrases(p for listed in raw.get("ordinary_phrases", {}).values() for p in listed),
+        scripts=_scripts(" ".join(words)),
+        entry_roles=frozenset(normalize_role(r) for r in raw.get("entry_roles", ())),
+        chords=frozenset(c for c in (canonical_chord(x) for x in raw.get("press_chords", ())) if c))
 
 
 _MODIFIERS = {"cmd": "cmd", "command": "cmd", "shift": "shift", "option": "option",
@@ -305,11 +354,12 @@ def canonical_chord(chord: str) -> Optional[str]:
     return "+".join(sorted(set(names)) + [_KEY_ALIASES.get(key, key)])
 
 def _normal_text(text: str) -> str:
-    """Words as a person reads them: an identifier split at its capitals
-    (``sendButton`` → ``send Button``), ``-`` ``_`` ``.`` as spaces, whitespace collapsed."""
+    """Words as a person reads them: an identifier split at its capitals (``sendButton`` →
+    ``send Button``), ``-`` ``_`` ``.`` as spaces, whitespace collapsed, no capitals (the
+    Turkish ``İ`` is ``i``, not ``i`` and a loose dot: ``SİL`` is ``sil``)."""
     text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
     text = re.sub(r"[-_./:]+", " ", text)
-    return " ".join(text.split()).casefold()
+    return " ".join(text.split()).casefold().replace("i\u0307", "i")
 
 
 def normalize_role(role: str) -> str:
@@ -318,20 +368,54 @@ def normalize_role(role: str) -> str:
     return r[2:] if r.startswith("ax") else r
 
 
+#: characters that show nothing, beside the categories Cf and Cs: joiners, fillers, the blank
+#: Braille cell, variation selectors
+_BLANKS = frozenset("\u034f\u115f\u1160\u3164\uffa0\u2800") | {chr(c) for c in range(0xFE00, 0xFE10)}
+
+
+def _invisible(c: str) -> bool:
+    return c in _BLANKS or unicodedata.category(c) in ("Cf", "Cs")
+
+
+def _readings(name: str) -> tuple[str, str]:
+    """*name* in the two forms the words are looked for in. As it is, with ``ó`` in one piece;
+    and with invisible characters gone and every variant of a letter as that letter
+    (``ﾛｸﾞｲﾝ`` → ``ログイン``). Both, because the second also makes letters of symbols:
+    ``deleteⓘ`` → ``deletei``, which no longer holds the word."""
+    plain = "".join(" " if c in "™℠" else c for c in name if not _invisible(c))
+    return (_normal_text(unicodedata.normalize("NFC", name)),
+            _normal_text(unicodedata.normalize("NFKC", plain)))
+
+
+def _says_nothing(name: str) -> bool:
+    """Whether *name* holds only spaces, invisible characters and private-use glyphs (an icon
+    font's picture): no name at all to anyone who reads it."""
+    return all(c.isspace() or _invisible(c) or unicodedata.category(c) in ("Cc", "Co")
+               for c in name)
+
+
+def unread_name(element: Element) -> Optional[str]:
+    """The first of *element*'s names with a letter of a writing system in which no rule
+    word is listed, None when there is none: the words cannot say what such a name does."""
+    known = send_rules().scripts
+    return next((n for n in element.names if n and _scripts(n) - known), None)
+
+
 def send_hit(element: Optional[Element]) -> bool:
     """Whether acting on *element* may send, delete, pay or sign in: an element not in the
     last observe (unknown), or one whose role is not a text-entry role and whose names hold
-    a rule word or are all empty (an icon-only button can be Send or Delete: what cannot be
-    read counts as a hit)."""
+    a rule word, all say nothing (an icon-only button can be Send or Delete) or cannot be read
+    (``unread_name``): what cannot be read counts as a hit."""
     if element is None:
         return True
-    pattern, entry_roles, _ = send_rules()
-    if normalize_role(element.role) in entry_roles:
+    rules = send_rules()
+    if normalize_role(element.role) in rules.entry_roles:
         return False
-    names = [n for n in element.names if n and n.strip()]
-    if not names:
+    names = [n for n in element.names if n and not _says_nothing(n)]
+    if not names or unread_name(element) is not None:
         return True
-    return any(pattern.search(_normal_text(n)) for n in names)
+    return any(rules.words.search(rules.ordinary.sub(" ", reading))
+               for n in names for reading in _readings(n))
 
 
 def keys_allowed(keys: str) -> bool:
@@ -339,7 +423,7 @@ def keys_allowed(keys: str) -> bool:
     ``press`` takes: they move the focus or edit without committing anything. Any other
     chord may send, delete or run something in some app, so it is refused (an allowlist:
     what a key does depends on the app, and no list of bad keys covers every app)."""
-    _, _, allowed = send_rules()
+    allowed = send_rules().chords
     chords = str(keys).split()
     return bool(chords) and all(canonical_chord(c) in allowed for c in chords)
 

@@ -11,10 +11,11 @@ the safety rules in code, so they hold whatever this text says:
   the end of the turn, an error or the person's Stop gives the foreground back;
 - before every key or click, the app in front is checked; if it is not the target,
   nothing is sent;
-- an element that sends, deletes, pays or signs in, or has no name (an icon-only button
-  may be Send), is refused by `act`: use `act_confirmed`, which the person approves on a
-  card naming the app, the element as observed and your `why`; the call then runs only on
-  that element (observe again in between and it is refused);
+- an element that sends, deletes, pays or signs in, has no name (an icon-only button may
+  be Send), or has a name in a writing system SwarmAI knows no words in, is refused by
+  `act`: use `act_confirmed`, which the person approves on a card naming the app, the
+  element as observed and your `why`; the call then runs only on that element (observe
+  again in between and it is refused);
 - `press` takes only chords that move the focus or edit (tab, arrows, escape, cmd+a/c/x/v/z,
   cmd+n/t/f/s …): Return, Space, Delete and app shortcuts that send are refused; text typed
   as keystrokes may not hold a line break.
@@ -46,7 +47,8 @@ step budget, for example:
 > Using the swarm_computer tools only, in the app "Notes": create a new note whose body is
 > exactly the text below. Budget: 12 tool calls. Loop: observe → one act/type/press →
 > observe to read back the effect. Stop at the budget and say where you are stuck. Call
-> stop() when done or abandoned. Never use act_confirmed unless the goal says to send.
+> stop() when done or abandoned. Never use act_confirmed unless the goal says to send,
+> or a step the goal needs was refused because SwarmAI cannot read the element's name.
 > Text: …
 
 The loop, inside the sub-agent:
@@ -69,14 +71,16 @@ The loop, inside the sub-agent:
 A refusal is information, not an obstacle to work around: "is in front, not X" means the
 person or another app took the foreground (observe again, or stop); "may send, delete,
 pay or sign in" means the step needs `act_confirmed` and a `why` the person will read;
+"cannot read the name" means the same, and there `why` says what you take the element to be;
 "refused: the person stopped computer use" means stop and say where you stopped.
 
 ## Sending, deleting, paying, signing in
 
-Only when the person's request asks for it. Use `act_confirmed(app, element, action,
-why)` on the element that does it; `why` is one plain sentence the person reads on the
-approval card ("Sends the reply to Daniel you asked for"). A denied card means the step
-is not done: say so, do not look for another way.
+Only when the person's request asks for it (an element whose name SwarmAI cannot read: when
+the task needs that step). Use `act_confirmed(app, element, action, why)` on the element
+that does it; `why` is one plain sentence the person reads on the approval card ("Sends the
+reply to Daniel you asked for"). A denied card means the step is not done: say so, do not
+look for another way.
 
 ## Report
 
