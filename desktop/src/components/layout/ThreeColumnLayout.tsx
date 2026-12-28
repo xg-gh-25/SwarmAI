@@ -80,7 +80,7 @@ function TopBar({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
   const { data: tokenUsage } = useQuery<TokenUsageData>({
     queryKey: ['token-usage'],
     queryFn: async () => {
-      const resp = await api.get<TokenUsageData>('/system/tokens/usage');
+      const resp = await api.get<TokenUsageData>('/system/tokens/usage', { background: true });
       return resp.data;
     },
     refetchInterval: 30_000, // refresh every 30s

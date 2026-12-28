@@ -13,7 +13,7 @@
  * @exports runPopState, POP_TONE, DONE_ROWS
  */
 import { liveWords } from './runNow';
-import type { SwarmOutAsk, SwarmOutOwner, SwarmOutRun } from '../../services/swarmOut';
+import type { SwarmOutAsk, SwarmOutOpenRun, SwarmOutOwner, SwarmOutRun } from '../../services/swarmOut';
 import { actionsOf, clock, DONE_STAGES, stageLabel, stageOf, waitingSince, waitsOnPerson } from './runReview';
 import { endWord, isDiscarded, whyNotWords } from './stage';
 import { agoText, durText } from './runText';
@@ -77,7 +77,7 @@ const spaced = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}
 const plain = (s: string): string => s.replace(/\*\*|`/g, '');
 
 export function runPopState(t: T, { r, owner, waits, asks = [], now }: {
-  r: SwarmOutRun; owner: SwarmOutOwner | null | undefined;
+  r: SwarmOutOpenRun; owner: SwarmOutOwner | null | undefined;
   /** the run's own waits (runReview.waitsOf) */
   waits: SwarmOutAsk[]; asks?: SwarmOutAsk[]; now: number;
 }): PopState {

@@ -19,8 +19,9 @@
  *  - the first subscriber starts it with a load; a later one loads again only when the
  *    last load is older than FRESH_MS and none is in flight (a panel opened late is
  *    fresh, two readers mounted together make one request);
- *  - every tick asks again, also while an earlier request has not answered (one that
- *    never answers must not stop the poll for every reader); the newest answer wins;
+ *  - every tick asks again, unless an earlier request is still under way and not older than
+ *    UNDER_WAY_MS (one that never answers must not stop the poll for every reader, and slow
+ *    answers must not each be too late for the next); the newest answer wins;
  *  - ``reload`` asks again now (after a command): its answer wins over an older one
  *    still in flight;
  *  - a failed poll keeps the last answer (an unreachable daemon is not "nothing") and
@@ -37,6 +38,7 @@
  * PLANS_POLL_MS, FRESH_MS, _resetSharedPolls.
  */
 import { useSyncExternalStore } from 'react';
+import { BACKGROUND_TIMEOUT_MS, WAIT_MAX_MS } from '../../services/reads';
 import { swarmOutService, type DispatchPlanView, type SwarmOutFleet, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
 
 export const POLL_MS = 30_000;
@@ -63,6 +65,9 @@ export interface Store<T> {
   /** nothing subscribes */
   idle: () => boolean;
 }
+
+/** A background read waits this long at most, then is answered or given up (services/reads). */
+const UNDER_WAY_MS = WAIT_MAX_MS + BACKGROUND_TIMEOUT_MS;
 
 const EMPTY: Shared<never> = { data: null, failed: false };
 
@@ -92,6 +97,9 @@ export function sharedPoll<T>(fetch: () => Promise<T>, intervalMs: number = POLL
       pace();
       if (timer == null) return;
     }
+    // one still under way is given its time (services/reads ends it): asked again each tick,
+    // answers that take longer than a tick would each come too late for the next
+    if (inflight && keepPolling(state.data) && Date.now() - lastAt < UNDER_WAY_MS) return;
     load(true);
   };
   const pace = () => {

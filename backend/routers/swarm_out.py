@@ -1198,13 +1198,26 @@ async def swarm_run_stop(run_id: str, body: ActorBody, request: Request) -> dict
 
 
 @router.get("/runs")
-async def runs(known: Optional[str] = Query(None, max_length=64)) -> Response:
+async def runs(known: Optional[str] = Query(None, max_length=64), table: bool = False) -> Response:
     """Every dispatched run with its state, and the open questions (core/swarm_out
-    ``list_runs``), without what no reader of this route uses (core/swarm_out_answer). The
-    bytes are the snapshot's, encoded once off the event loop (``runs_body``). ``known``:
-    the ``token`` of the answer the caller holds; it then gets only what changed since."""
+    ``list_runs``), a plain list under ``runs``. ``table``: of each run what a list shows, as a
+    table (core/swarm_out_answer; the rest of one run is ``GET /runs/{dispatch_id}``), the
+    snapshot's bytes encoded once off the event loop (``runs_body``). ``known``, with
+    ``table``: the ``token`` of the answer the caller holds; it then gets only what changed."""
     _require_desktop()
-    return Response(await _call(swarm_out.runs_body(known)), media_type="application/json")
+    body = swarm_out.runs_body(known) if table else swarm_out.runs_whole()
+    return Response(await _call(body), media_type="application/json")
+
+
+@router.get("/runs/{dispatch_id}")
+async def run_opened(dispatch_id: str) -> dict[str, Any]:
+    """One run's row whole: what the list leaves to the run's own page (its task's summary,
+    acceptance and repositories, how it was sent, every gate, its result's parts)."""
+    _require_desktop()
+    row = await _call(swarm_out.opened_row(dispatch_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="no such run")
+    return row
 
 
 class AskPersonBody(BaseModel):

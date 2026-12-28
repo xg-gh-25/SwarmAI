@@ -2,9 +2,9 @@
 core/swarm_out_answer, core/record_cache).
 
 Questions:
-1. does the answer for a log of 709 runs shaped like the measured one stay under 5 MB,
-   without the parts no reader of the route uses and with every other field as the snapshot
-   has it, while the in-process snapshot keeps the whole row?
+1. is the list's answer for 771 runs of real lengths under 500 KB, with every field a list of
+   the desktop reads as the snapshot has it, and is the rest of a run its own read, while the
+   in-process snapshot keeps the whole row and the CLI gets whole rows?
 2. is one snapshot encoded once, off the event loop, for polls one after another and at the
    same time, and again after a command, a correction being sent and a renamed machine?
 3. is a settled run's record not parsed again while its file is unchanged, seen as soon as
@@ -46,7 +46,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setattr(swarm_out, "_db_path", lambda: str(db))
     monkeypatch.setattr(swarm_out_results, "_start_check", lambda r: False)
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
-    fresh = dict(at=None, data=None, task=None, task_gen=0, gen=0, body=None)
+    fresh = dict(at=None, data=None, task=None, task_gen=0, gen=0, body=None, whole=None)
     monkeypatch.setattr(swarm_out, "_SNAPSHOT", fresh)
     monkeypatch.setattr(swarm_out, "_SENDING", {})
     record_cache.clear()
@@ -54,14 +54,19 @@ def host(tmp_path, monkeypatch):
     record_cache.clear()
 
 
-def _get(**params):
-    """The route's answer, as a client reads it."""
+def _runs(answer: dict) -> list[dict]:
+    """The rows of an answer, as the desktop makes them (services/runsTable)."""
+    return swarm_out_answer.unpack(answer["table"])
+
+
+def _get(path="", **params):
+    """The route's answer, as a client reads it; the list as the desktop asks for it."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers.swarm_out import router
     app = FastAPI()
     app.include_router(router, prefix="/api/swarm-out")
-    r = TestClient(app).get("/api/swarm-out/runs", params=params)
+    r = TestClient(app).get(f"/api/swarm-out/runs{path}", params={**({} if path else {"table": True}), **params})
     assert r.status_code == 200 and r.headers["content-type"] == "application/json"
     return r
 
@@ -80,58 +85,142 @@ def encodings(monkeypatch):
 
 # ── 1. what the answer carries ──
 
-def test_a_long_log_answers_small_and_the_snapshot_keeps_the_whole_row(host):
-    log.generate(host, 709)
+def _real_lengths(i: int, row: dict) -> None:
+    """The made-up log repeats itself; a real one does not. Give *row* a title, a session, an
+    owner and figures of its own, as long as they get."""
+    row["title"] = f"{i} 把列表里每一行要显示的内容和打开之后才看的内容分开，慢的读取放到后面，页面先显示"
+    row["session_id"] = f"{i:08x}-2222-4333-8444-{i:012x}"
+    row["owner_session"] = f"{i % 90:08x}-2222-4333-8444-555555555555"
+    row["result"].update(cost_usd=1.234567 + i, active_s=1700 + i * 7, turns=1 + i % 9, tokens={
+        "input": 10_000 + i * 31, "output": 20_000 + i * 17, "cache_read": 3_000_000 + i * 1009,
+        "cache_write": 400_000 + i * 101})
+    row["machine"] = {"seconds": 900 + i, "usd": 0.123456 + i / 1000}
+    row.update(plan=f"plan_{i % 60:012x}", wp=f"W{i % 7}")
+
+
+def test_the_list_of_771_runs_is_under_500_kb(host):
+    log.generate(host, 771)
+    assert len(_get(table=False).content) > 3_500_000              # what it was
+    kept = swarm_out.snapshot()
+    for i, row in enumerate(kept["runs"]):
+        _real_lengths(i, row)
+    swarm_out._SNAPSHOT["body"] = None
     r = _get()
-    assert len(r.content) < 5_000_000
-    sent, kept = r.json(), swarm_out.snapshot()
-    assert len(sent["runs"]) == len(kept["runs"]) == 709
-    whole = json.loads(json.dumps(kept))
-    assert len(json.dumps(whole)) > 20_000_000                    # the shape that was measured
+    assert len(r.content) < 500_000
+    sent = _runs(r.json())
+    assert [x["dispatch_id"] for x in sent] == [x["dispatch_id"] for x in kept["runs"]] and len(sent) == 771
+    for one, row in zip(sent, kept["runs"]):
+        for k in ("title", "session_id", "owner_session", "stage", "machine", "plan", "wp", "actions", "end"):
+            assert one[k] == row[k]
+        for k in ("ended", "ended_at", "active_s", "turns", "tokens", "cost_usd"):
+            assert one["result"][k] == row["result"][k]
+        assert one["project_agent"] == {k: row["project_agent"][k] for k in swarm_out_answer.AGENT_FIELDS}
+        assert row["round_task"] and row["work_checks"]          # what a new round is sent
+    states = {x["stage"] for x in sent}
+    assert "accepted" in states and len(states) > 1              # settled runs and open ones
+
+
+def test_a_list_leaves_the_rest_to_the_runs_own_read_and_the_cli_gets_whole_rows(host):
+    log.generate(host, 8)
+    whole = json.loads(json.dumps(swarm_out.snapshot() or asyncio.run(swarm_out.refresh_runs())))
     for row in whole["runs"]:
-        assert row["round_task"] and row["work_checks"]           # what a new round is sent
-        assert len(row["project_agent"].pop("policies")) == 20 and row["project_agent"].pop("validations")
-        del row["round_task"], row["work_checks"]
-    assert sent.pop("token")
-    assert sent == whole                                          # nothing else is left out or changed
-    states = {x["stage"] for x in sent["runs"]}
-    assert "accepted" in states and len(states) > 1               # settled runs and open ones
+        del row["round_task"], row["work_checks"], row["project_agent"]["policies"], row["project_agent"]["validations"]
+        row.setdefault("hive_alias", None)      # read as it is now, for every answer
+    assert _get(table=False).json() == whole
+    listed, opened = _runs(_get().json())[0], _get(f"/{log.did(7)}").json()
+    assert opened == whole["runs"][0]
+    assert opened["brief"] and opened["timings"] and opened["project_agent"]["acceptance"] and opened["result"]["checks"]
+    assert not {"brief", "timings", "repos", "placement"} & set(listed)
+    assert "acceptance" not in listed["project_agent"] and "checks" not in listed["result"]
+    # one who does not ask for the table (the CLI, an app window from before it) gets plain rows,
+    # also when it names an answer it held
+    assert _get(table=False, known=_get().json()["token"]).json() == whole
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers.swarm_out import router
+    app = FastAPI()
+    app.include_router(router, prefix="/api/swarm-out")
+    assert TestClient(app).get("/api/swarm-out/runs/so_nobody").status_code == 404
 
 
-def test_nothing_in_the_desktop_reads_a_field_left_out():
-    """The desktop reads the answer through ``SwarmOutRun`` and ``SwarmOutAgent``
-    (services/swarmOut.ts): a field left out of the answer is in neither type, so a reader
-    of one does not compile."""
+def test_the_desktop_reads_no_field_of_a_list_row_that_is_not_sent():
+    """A list of the desktop reads ``SwarmOutRun`` (services/swarmOut.ts), a run's page
+    ``SwarmOutOpenRun``: a field the list does not get is not in the first, so a reader of one
+    does not compile."""
     ts = (REPO / "desktop" / "src" / "services" / "swarmOut.ts").read_text(encoding="utf-8")
 
     def fields(name: str) -> set[str]:
-        body = re.search(rf"export interface {name} \{{(.*?)\n\}}", ts, re.S).group(1)
+        body = re.search(rf"export interface {name}(?: extends [^{{]+)? \{{(.*?)\n\}}", ts, re.S).group(1)
         return set(re.findall(r"^  (\w+)\??:", body, re.M))
-    assert "brief" in fields("SwarmOutRun") and "acceptance" in fields("SwarmOutAgent")
-    assert not fields("SwarmOutRun") & set(swarm_out_answer.ROW_LEFT_OUT)
-    assert not fields("SwarmOutAgent") & set(swarm_out_answer.AGENT_LEFT_OUT)
+    parts = {"project_agent", "result", "funnel", "settle", "rounds", "dispatched_from"}
+    assert fields("SwarmOutRun") == set(swarm_out_answer.ROW_FIELDS) | parts
+    assert fields("SwarmOutRunAgent") == set(swarm_out_answer.AGENT_FIELDS)
+    assert set(swarm_out_answer.RESULT_FIELDS) <= fields("SwarmOutRunResult")
+    assert "brief" in fields("SwarmOutOpenRun")
+    assert not fields("SwarmOutOpenRun") & set(swarm_out_answer.ROW_LEFT_OUT)
 
 
-def test_a_row_of_an_older_dispatch_and_an_empty_answer():
-    got = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "so_1", "title": "é"}], "asks": []}, [{}])
-    assert got.body == f'{{"runs":[{{"dispatch_id":"so_1","title":"é"}}],"token":"{got.token}","asks":[]}}'.encode()
+def test_a_table_gives_back_the_rows_it_was_made_of():
+    """Values that repeat and values that do not, 1 and 1.0 and true, a part one row lacks, an
+    empty list of rows."""
+    rows = [{"dispatch_id": f"r{i}", "hive": "a" if i % 2 else "b", "n": [1, 1.0, True][i % 3],
+             **({"result": {"work": {"human": {"said": i % 2}}, "ended_at": f"t{i}"}} if i % 4 else {})}
+            for i in range(12)]
+    table = json.loads(json.dumps(swarm_out_answer.pack(rows)))
+    assert [repr(r) for r in swarm_out_answer.unpack(table)] == [repr(r) for r in rows]
+    assert set(table["same"]) == {"hive", "n", "result.work.human.said"}
+    assert swarm_out_answer.unpack(swarm_out_answer.pack([])) == []
+
+
+def test_what_a_list_row_says_and_leaves_out():
+    """A field of the list is sent as it is, also when it is empty (a run with no command is not
+    one that names none; a stage list that was not read is an empty one); one the row does not
+    have is not made up."""
+    row = swarm_out_answer.list_row({
+        "dispatch_id": "so_1", "title": "é", "why": None, "stuck": False, "needs_person": False, "owner_session": None,
+        "dispatched_from": "s1", "stage": "accepted", "actions": [], "person_decisions": 0, "sending": {"now": "old"},
+        "live_stage": {"run_id": "run_1", "stage": "build", "stages": [], "at": None}, "brief": "of its page",
+        "funnel": {"gates": [{"key": "review", "state": "done", "by": "agent"}, {"key": "land", "state": "done"}],
+                   "current": None, "ask": None, "reruns": 0},
+        "result": {"ended": "completed", "ended_at": "t", "final_at": "t", "provisional": False,
+                   "turn_spans": [{"start": "a", "end": "b"}, {"start": "c", "end": None, "by": "agent"}],
+                   "work": {"repos": [{"commits_total": 2, "url": "u"}, {"commits_total": 1}], "files": [{"path": "p"}]},
+                   "pipeline": {"run_id": "run_1", "status": "x", "audit": [{"dim": "D", "verdict": "PASS", "detail": "long"}]}}})
+    [sent] = swarm_out_answer.unpack(json.loads(json.dumps(swarm_out_answer.pack([row]))))
+    for got in (row, sent):
+        assert got["actions"] == [] and got["live_stage"]["stages"] == [] and got["stuck"] is False
+        assert got["needs_person"] is False and got["funnel"]["gates"] == [{"key": "land", "state": "done"}]
+        assert not {"brief", "sending", "dispatched_from", "cleanup_soon"} & set(got)
+        res = got["result"]
+        assert res["provisional"] is False and "final_at" not in res and res["turn_spans"][0]["start"] == "c"
+        assert res["pipeline"]["audit"] == [{"dim": "D", "verdict": "PASS"}]
+        # commits with no bundle are only on the Hive: what discarding the run would lose
+        assert res["work"]["repos"] == [{"commits_total": 3, "unsealed": True}]
+    # a row that does not know of owners at all: the session that sent it is said
+    assert swarm_out_answer.list_row({"dispatch_id": "so_2", "dispatched_from": "s1"})["dispatched_from"] == "s1"
+
+
+def test_an_empty_answer():
     empty = swarm_out_answer.encode_answer({"runs": []}, [])
-    assert empty.body == f'{{"runs":[],"token":"{empty.token}"}}'.encode()
+    assert json.loads(empty.body) == {"table": {"n": 0, "cols": {}, "same": {}}, "token": empty.token}
 
 
 def test_a_number_that_is_not_one_is_null_and_not_a_failed_poll():
     """As the route answered it before it wrote its own bytes."""
-    data = {"runs": [{"dispatch_id": "so_1", "cost": float("nan"), "x": [float("inf"), 1.5]}], "asks": []}
+    data = {"runs": [{"dispatch_id": "so_1", "machine": {"usd": float("nan"), "seconds": 1.5}}], "asks": []}
     sent = json.loads(swarm_out_answer.encode_answer(data, [{}]).body)
-    assert sent.pop("token") and sent == {
-        "runs": [{"dispatch_id": "so_1", "cost": None, "x": [None, 1.5]}], "asks": []}
+    assert _runs(sent)[0]["machine"] == {"seconds": 1.5} and sent["asks"] == []
+    assert json.loads(swarm_out_answer.encode_whole(data, [{}]))["runs"][0]["machine"] == {"usd": None, "seconds": 1.5}
 
 
 def _merged(base: dict, got: dict) -> dict:
     """What the desktop makes of an answer to ``known`` (services/swarmOut mergeRuns)."""
     if got.get("unchanged"):
         return base
-    by = {r["dispatch_id"]: r for r in base["runs"]} | {r["dispatch_id"]: r for r in got["changed"]}
+    if "table" in got:
+        return {k: v for k, v in got.items() if k != "table"} | {"runs": _runs(got)}
+    changed = swarm_out_answer.unpack(got["changed"])
+    by = {r["dispatch_id"]: r for r in base["runs"]} | {r["dispatch_id"]: r for r in changed}
     rest = {k: v for k, v in got.items() if k not in ("since", "ids", "changed")}
     return rest | {"runs": [by[i] for i in got["ids"]]}
 
@@ -146,21 +235,22 @@ def test_a_reader_that_names_its_answer_gets_only_what_changed():
         return swarm_out_answer.encode_answer(d, [{} for _ in d["runs"]])
     old, new = enc(data(("a", 1), ("b", 1), ("c", 1))), enc(data(("n", 1), ("a", 1), ("b", 2), asks=["q"]))
     delta = json.loads(new.since(old.token))
-    assert [r["dispatch_id"] for r in delta["changed"]] == ["n", "b"] and "runs" not in delta
-    assert _merged(json.loads(old.body), delta) == json.loads(new.body)
+    assert delta["changed"]["cols"]["dispatch_id"] == ["n", "b"] and "table" not in delta
+    whole = [_merged({}, json.loads(a.body)) for a in (old, new)]
+    assert _merged(whole[0], delta) == whole[1]
     assert json.loads(new.since(new.token)) == {"token": new.token, "unchanged": True}
     # the same content encoded again (a new snapshot in which nothing moved) is the same answer
     assert enc(data(("n", 1), ("a", 1), ("b", 2), asks=["q"])).token == new.token
     # only what is outside the rows changed: no row is sent, and it is not "unchanged"
     asked = json.loads(enc(data(("n", 1), ("a", 1), ("b", 2), asks=["r"])).since(new.token))
-    assert asked["changed"] == [] and asked["asks"] == ["r"]
+    assert asked["changed"]["n"] == 0 and asked["asks"] == ["r"]
 
 
 def test_a_token_nobody_knows_and_rows_that_cannot_be_named_get_the_whole_answer(monkeypatch):
     monkeypatch.setattr(swarm_out_answer, "_HELD_MAX", 2)
-    first = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "a", "n": 0}]}, [{}])
+    first = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "a", "wp": "0"}]}, [{}])
     for n in (1, 2):
-        last = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "a", "n": n}]}, [{}])
+        last = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "a", "wp": str(n)}]}, [{}])
     assert last.since(first.token) == last.body                   # pushed out by the later ones
     assert last.since("nonsense") == last.since(None) == last.body
     twice = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "a"}, {"dispatch_id": "a"}]}, [{}, {}])
@@ -195,11 +285,11 @@ def test_after_a_command_the_next_poll_shows_the_change(host, encodings):
     newest = log.did(7)
 
     async def go():
-        before = json.loads(await swarm_out.runs_body())["runs"][0]
+        before = _runs(json.loads(await swarm_out.runs_body()))[0]
         assert before["dispatch_id"] == newest and before["stage"] != "closed"
         swarm_out_settle.discard(newest, "not needed")
         swarm_out.invalidate_snapshot()
-        after = json.loads(await swarm_out.runs_body())["runs"][0]
+        after = _runs(json.loads(await swarm_out.runs_body()))[0]
         assert (after["stage"], after["why"]) == ("closed", "discarded") and len(encodings) == 2
     asyncio.run(go())
 
@@ -215,7 +305,7 @@ def test_an_answer_from_before_a_command_leaves_no_bytes_for_the_next_one(host, 
     monkeypatch.setattr(swarm_out, "list_runs", listed)
 
     async def go():
-        return [json.loads(await swarm_out.runs_body())["runs"][0]["stage"] for _ in range(2)]
+        return [_runs(json.loads(await swarm_out.runs_body()))[0]["stage"] for _ in range(2)]
     assert asyncio.run(go()) == ["running", "closed"]
 
 
@@ -223,13 +313,13 @@ def test_a_correction_being_sent_and_a_new_alias_show_within_one_snapshot(host, 
     log.generate(host, 3)
 
     async def row():
-        return json.loads(await swarm_out.runs_body())["runs"][0]
+        return _runs(json.loads(await swarm_out.runs_body()))[0]
 
     async def go():
         got = await row()
-        assert "sending" not in got and got["hive_alias"] is None
+        assert "sending" not in got and "hive_alias" not in got
         p = swarm_out._sending_begin(log.did(2))
-        assert (await row())["sending"]["now"] is None
+        assert "now" not in (await row())["sending"]
         p["now"] = "sending the correction"
         assert (await row())["sending"]["now"] == "sending the correction"
         assert (await row())["sending"]["now"] and len(encodings) == 3       # the same one twice
@@ -254,7 +344,7 @@ def test_a_poll_that_goes_away_does_not_end_the_shared_encoding(host, monkeypatc
         gone.cancel()
         await asyncio.sleep(0.01)
         go_on.set()
-        assert len(json.loads(await stays)["runs"]) == 3 and gone.cancelled()
+        assert len(_runs(json.loads(await stays))) == 3 and gone.cancelled()
     asyncio.run(go())
 
 
@@ -273,7 +363,7 @@ def test_an_encoding_that_failed_is_tried_again(host, monkeypatch):
         with pytest.raises(MemoryError):
             await swarm_out.runs_body()
         await asyncio.sleep(0)
-        assert len(json.loads(await swarm_out.runs_body())["runs"]) == 3
+        assert len(_runs(json.loads(await swarm_out.runs_body()))) == 3
     asyncio.run(go())
 
 

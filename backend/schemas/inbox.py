@@ -8,13 +8,15 @@ Routes:
 - ``GET  /api/inbox/counts``                    -> ``InboxCounts``   (tab counts and the nav badge)
 - ``GET  /api/inbox/items?lane=reply|proposed|aware|trend`` -> ``list[ItemOut]`` (open items, one row per
   thread (its newest open item, ``thread_count`` = the open items of the thread in that lane), newest first)
+  With ``brief=1`` -> ``list[ItemBrief]``: what a row shows before it is opened
+- ``GET  /api/inbox/items/{id}``                -> ``ItemOut``       (one item whole)
 - ``GET  /api/inbox/answered``                  -> ``list[ItemOut]`` (closed in the last week because the
   person answered outside the app: ``answered`` says how; ``reopen`` takes it back)
 - ``GET  /api/inbox/groups``                    -> ``list[GroupOut]`` (what groups said lately without naming
   the person, one entry a group, newest first; in no lane and no count)
 - ``GET  /api/inbox/items/{id}/target``         -> ``TargetOut``     (resolved fresh from the source)
-- ``GET  /api/inbox/items/{id}/draft``          -> ``DraftOut``      (the latest draft; made on first read,
-  and again when others wrote on in the conversation since)
+- ``GET  /api/inbox/items/{id}/draft``          -> ``DraftOut``      (the latest draft, with the recipient it was
+  written for; made on first read, and again when others wrote on in the conversation since)
 - ``POST /api/inbox/items/{id}/redraft``        -> ``DraftOut``
 - ``POST /api/inbox/items/{id}/draft/shown`` ``DraftShownRequest`` -> ``DraftShownOut`` (the desktop UI
   displayed that draft with that text; 403 caller is not the person, 409 ``draft_mismatch`` /
@@ -152,6 +154,24 @@ class GroupOut(BaseModel):
     source_down: bool = False
 
 
+class ItemBrief(BaseModel):
+    """A row of a quiet list ("only to know", "to do later"): what it shows closed. What it
+    says when opened is the item's own read (``GET /items/{id}``)."""
+    id: str
+    lane: LaneName
+    source_kind: str
+    channel_label: str
+    author: str
+    received_at: str
+    ask: str = ""
+    needs_action: bool = False
+    due: Optional[str] = None
+    due_passed: bool = False
+    thread_count: int = 1
+    when: str = ""
+    batch: str = ""
+
+
 class TargetOut(BaseModel):
     label: str                    # after "回复到"
     recipients: list[str]
@@ -179,6 +199,10 @@ class DraftOut(BaseModel):
     #: the research notes of a draft a Bot prepared ahead (design 2026-11-27-bots §8.2 B)
     evidence: list[DraftEvidence] = []
     read_at: str = ""            # when the conversation was read for it (against ItemOut.moved_at)
+    #: who a reply would have reached when the draft was written: shown at once, while the
+    #: source is asked only once the person writes or sends (a send always resolves it again and
+    #: refuses a changed one); None: that draft kept none
+    target: Optional[TargetOut] = None
 
 
 class DraftShownRequest(BaseModel):

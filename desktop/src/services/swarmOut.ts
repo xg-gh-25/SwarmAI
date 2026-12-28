@@ -5,7 +5,51 @@
  * a Hive's address or password; every call goes through the local daemon.
  */
 import api from './api';
+import { rowsOf, type RunsTable } from './runsTable';
 
+/** Of the Project Agent a run went under, what a list reads (SwarmOutAgent has the rest). */
+export interface SwarmOutRunAgent {
+  brain: string;
+  mode: string;
+  profile: string;
+  /** what comes back: an answer, a document, or commits (absent before run-spec r4) */
+  returns?: 'answer' | 'document' | 'commits';
+  /** how the dispatching agent chose to run it (absent before execution choice) */
+  execution?: 'native' | 'pipeline' | string;
+}
+
+/** Of a run's result, what a list, a count or the history's figures read (SwarmOutResult has
+ *  the rest and says what each means). */
+export interface SwarmOutRunResult {
+  ended: SwarmOutEnded;
+  provisional?: boolean | null;
+  ended_at: string | null;
+  /** only when it is another time than ``ended_at`` */
+  final_at?: string | null;
+  active_s: number | null;
+  active_partial?: boolean | null;
+  turns?: number | null;
+  tokens: SwarmOutResult['tokens'];
+  cost_usd: number | null;
+  cost_partial?: boolean | null;
+  /** only the round that runs now */
+  turn_spans?: { start: string | null; end: string | null }[] | null;
+  /** only when it differs from how it was dispatched */
+  execution_check?: SwarmOutResult['execution_check'];
+  /** an older dispatch whose row names no Project Agent */
+  project_agent?: { brain: string | null; mode: string | null; profile: string | null } | null;
+  pipeline: { run_id: string | null; profile: string | null; audit: { dim: string; verdict: string | null }[] } | null;
+  work: {
+    /** the commits that came back, all repositories together */
+    repos: { commits_total: number; unsealed?: boolean }[] | null;
+    /** some file came back: not which */
+    files: { kind: string }[];
+    human: { answered_questions: number; said?: number | null };
+  };
+}
+
+/** A run as the lists have it (backend core/swarm_out_answer ``list_row``). What only its own
+ *  page shows is SwarmOutOpenRun's, read when it is opened (components/swarm-out/run/useWholeRun). */
 export interface SwarmOutRun {
   dispatch_id: string;
   hive_id: string;
@@ -16,7 +60,6 @@ export interface SwarmOutRun {
   /** null when the Hive never named the session (the dispatch timed out) */
   session_id: string | null;
   title: string;
-  origin: string;
   sent_at: string;
   /** the Hive never named the session (the dispatch timed out): it may be running */
   session_unknown?: boolean;
@@ -28,27 +71,6 @@ export interface SwarmOutRun {
   /** why: e.g. waiting_input, question, preparing, idle, not_held, hive_stopped,
    *  hive_silent, hive_updating (the Hive is updating), no_session_id */
   state_reason: string;
-  /** the repositories the task declared, with the directory each goes to on the Hive */
-  repos?: { url: string; ref: string | null; dir: string; sha?: string | null; name?: string }[];
-  /** the dispatching agent's one- or two-sentence summary of the task, for the card
-   *  (backend swarm_out: whitespace collapsed, at most MAX_BRIEF_CHARS); absent for an
-   *  older dispatch. Not the person's own words. */
-  brief?: string | null;
-  /** the outside object the task works on (a URL or `<kind>:<id>`, backend core/source_ref):
-   *  the Host keeps one open run per value. Absent when the dispatch named none. */
-  source_ref?: string | null;
-  /** how the dispatch went, step by step (choosing a Hive, syncing, starting) */
-  timings?: { step: string; seconds: number }[];
-  /** The Project Agent the task went under (this machine's own dispatch record; absent
-   *  for a dispatch from before Project Agents). brain "General" = the Runner Agent. */
-  project_agent?: SwarmOutAgent;
-  /** How the run ended and what it did, as last read from its Hive (backend
-   *  core/swarm_out_results.public): no reply text, no error message. */
-  result?: SwarmOutResult | null;
-  result_status?: 'fetched' | 'pending' | 'failed' | 'not_applicable';
-  /** why the last check failed: session_gone, hive_silent, http_502, ... */
-  result_error?: string | null;
-  result_checked_at?: string | null;
   /** Where the run stands for the person, and the commands they can give in it, in
    *  their order (backend core/swarm_out_settle.derive; design
    *  docs/design/2026-10-31-swarm-out-run-review.md §1.2). The panel renders these and
@@ -73,12 +95,10 @@ export interface SwarmOutRun {
   /** not settled, and this Host removes its records within 3 days (bundles can no
    *  longer land after that) */
   cleanup_soon?: boolean;
-  /** a finished run whose commits wait to land: one entry per repository; absent otherwise */
-  standing?: SwarmOutStanding[];
   /** The run's decision funnel (backend core/swarm_out_record.funnel; design
    *  docs/design/2026-11-02-hive-run-decision-record.md): the gates passed and the one
    *  it is at. Absent from an older backend. */
-  funnel?: SwarmOutFunnel;
+  funnel?: SwarmOutRunFunnel;
   /** How many decisions the person made on the run (their commands, answers, what they
    *  said in its Hive tab); null for a record kept before the funnel. */
   person_decisions?: number | null;
@@ -115,9 +135,6 @@ export interface SwarmOutRun {
   /** A session dispatch plan's package (backend core/swarm_out_plans): the plan it belongs
    *  to; ``wp`` is the package. */
   plan?: string | null;
-  /** a child: its lead run's commands on it (accept is variant ``child``); the backend
-   *  checks a lead run's command against these */
-  lead_actions?: SwarmOutAction[];
   /** A running pipeline task's stage, read on this host from its Hive's in-progress turn
    *  (backend core/swarm_out_live; at most every 90 s); null when not running or not
    *  read. Never guessed. */
@@ -126,6 +143,42 @@ export interface SwarmOutRun {
    *  from its Hive's in-progress turn with the live stage; null when not running or not
    *  read. The Hive's words: shown as plain text, never as markdown or links. */
   live_now?: SwarmOutLiveNow | null;
+  /** The Project Agent the task went under (this machine's own dispatch record; absent
+   *  for a dispatch from before Project Agents). brain "General" = the Runner Agent. */
+  project_agent?: SwarmOutRunAgent | null;
+  /** How the run ended and what it did, as last read from its Hive (backend
+   *  core/swarm_out_results.public). */
+  result?: SwarmOutRunResult | null;
+}
+
+/** A run as its own page has it: the list's row and the rest (GET /swarm-out/runs/{id}). Until
+ *  that was read, or when it cannot be, the page shows what the list's row says. */
+export interface SwarmOutOpenRun extends SwarmOutRun {
+  /** a finished run whose commits wait to land: one entry per repository; absent otherwise */
+  standing?: SwarmOutStanding[];
+  origin?: string;
+  /** the repositories the task declared, with the directory each goes to on the Hive */
+  repos?: { url: string; ref: string | null; dir: string; sha?: string | null; name?: string }[];
+  /** the dispatching agent's one- or two-sentence summary of the task, for the card
+   *  (backend swarm_out: whitespace collapsed, at most MAX_BRIEF_CHARS); absent for an
+   *  older dispatch. Not the person's own words. */
+  brief?: string | null;
+  /** the outside object the task works on (a URL or `<kind>:<id>`, backend core/source_ref):
+   *  the Host keeps one open run per value. Absent when the dispatch named none. */
+  source_ref?: string | null;
+  /** how the dispatch went, step by step (choosing a Hive, syncing, starting) */
+  timings?: { step: string; seconds: number }[];
+  result_status?: 'fetched' | 'pending' | 'failed' | 'not_applicable';
+  /** why the last check failed: session_gone, hive_silent, http_502, ... */
+  result_error?: string | null;
+  result_checked_at?: string | null;
+  /** a child: its lead run's commands on it (accept is variant ``child``); the backend
+   *  checks a lead run's command against these */
+  lead_actions?: SwarmOutAction[];
+  project_agent?: (SwarmOutRunAgent & Partial<SwarmOutAgent>) | null;
+  /** no reply text, no error message */
+  result?: SwarmOutRunResult | SwarmOutResult | null;
+  funnel?: SwarmOutOpenFunnel;
 }
 
 export interface SwarmOutLiveNow {
@@ -259,11 +312,19 @@ export interface SwarmOutAskPerson {
   note?: string;
 }
 
-export interface SwarmOutFunnel {
-  gates: SwarmOutGate[];
+/** Of a run's funnel, what a list reads: a run that is over has only the last gate it reached. */
+export interface SwarmOutRunFunnel {
+  gates: Pick<SwarmOutGate, 'key' | 'state'>[];
   current: SwarmOutGateKey | null;
-  ask: SwarmOutAskPerson | null;
+  ask: Pick<SwarmOutAskPerson, 'state' | 'at'> | null;
   reruns: number;
+}
+
+/** The funnel on a run's page: who passed each gate and when, and what is asked of the person,
+ *  once the whole run was read. */
+export interface SwarmOutOpenFunnel extends SwarmOutRunFunnel {
+  gates: (Pick<SwarmOutGate, 'key' | 'state'> & Partial<SwarmOutGate>)[];
+  ask: (Pick<SwarmOutAskPerson, 'state' | 'at'> & Partial<SwarmOutAskPerson>) | null;
 }
 
 /** One decision on a run (backend core/swarm_out_record): who, when, which decision,
@@ -345,7 +406,7 @@ export interface SwarmOutSettle {
   why_not: SwarmOutWhyNot[];
   /** settled: the Hive was told to remove its workspace (released false: not yet, told
    *  again after a backoff; null: no Hive to tell) */
-  settled: { at: string; outcome: 'passed' | 'abandoned' | 'gone' | 'expired' | 'reverted'; released: boolean | null } | null;
+  settled: { at: string; outcome: 'passed' | 'abandoned' | 'gone' | 'expired' | 'reverted'; /** on its page */ released?: boolean | null } | null;
 }
 
 export type SwarmOutEnded = 'completed' | 'turn_limit' | 'error' | 'crashed' | 'paused' | 'no_terminal'
@@ -665,20 +726,30 @@ export interface SwarmOutRuns {
   token?: string;
 }
 
+/** The answer as it travels: its rows are a table (./runsTable). */
+type SwarmOutRunsWire = Omit<SwarmOutRuns, 'runs'> & { table: RunsTable };
 /** An answer to ``known``: nothing changed, or the rows that did, with every run's id in order. */
 type SwarmOutRunsDelta = { token: string; unchanged: true }
-  | (Omit<SwarmOutRuns, 'runs'> & { since: string; ids: string[]; changed: SwarmOutRun[] });
+  | (Omit<SwarmOutRuns, 'runs'> & { since: string; ids: string[]; changed: RunsTable });
+
+/** A whole answer with its rows. One that carries them as a list (an older backend) as it is. */
+function wholeRuns(got: SwarmOutRuns | SwarmOutRunsWire): SwarmOutRuns {
+  if (!('table' in got)) return got;
+  const { table, ...rest } = got;
+  return { ...rest, runs: rowsOf(table) };
+}
 
 /** The whole answer from *base* (the one whose token was sent) and what changed since; null
  *  when they do not fit together (a row neither has): the caller asks for the whole one. A
  *  row that did not change stays the same object. */
-export function mergeRuns(base: SwarmOutRuns, got: SwarmOutRuns | SwarmOutRunsDelta): SwarmOutRuns | null {
+export function mergeRuns(base: SwarmOutRuns, got: SwarmOutRuns | SwarmOutRunsWire | SwarmOutRunsDelta): SwarmOutRuns | null {
   if ('unchanged' in got) return got.token === base.token ? base : null;
-  if (!('changed' in got)) return got;
+  if (!('changed' in got)) return wholeRuns(got);
   if (got.since !== base.token) return null;
   const { since: _since, ids, changed, ...rest } = got;
   const by = new Map(base.runs.map((r) => [r.dispatch_id, r]));
-  for (const r of changed) by.set(r.dispatch_id, r);
+  // a backend from before the table sends the rows themselves
+  for (const r of Array.isArray(changed) ? changed as SwarmOutRun[] : rowsOf(changed)) by.set(r.dispatch_id, r);
   const runs = ids.map((id) => by.get(id));
   return runs.every((r): r is SwarmOutRun => !!r) ? { ...rest, runs } : null;
 }
@@ -822,7 +893,9 @@ export interface SwarmOutFileVersions {
  *  that does not say so as an agent's (core/swarm_out_actor). */
 const PERSON = 'person';
 
-const runPath = (dispatchId: string, tail: string) => `/swarm-out/runs/${encodeURIComponent(dispatchId)}/${tail}`;
+/** Asked by every reader of the runs, on any page: Swarm Out's own reads, background elsewhere. */
+const SWARM_OUT = ['swarm-out'] as const;
+const runPath = (dispatchId: string, tail = '') => `/swarm-out/runs/${encodeURIComponent(dispatchId)}${tail && `/${tail}`}`;
 
 export const swarmOutService = {
   async returnPrepare(dispatchId: string, url: string): Promise<SwarmOutReturn> {
@@ -904,28 +977,33 @@ export const swarmOutService = {
   /** Every Hive with its load: what the panel's fleet and free slots read. No address
    *  or credential (the rows are built from an allow-list of keys). */
   async fleet(): Promise<SwarmOutFleet> {
-    const { data } = await api.get('/swarm-out/fleet');
+    const { data } = await api.get('/swarm-out/fleet', { background: SWARM_OUT });
     return data as SwarmOutFleet;
   },
 
-  /** Every dispatched run. The answer is some MB and nearly always the one before, so only
-   *  what changed since the last one is fetched (``mergeRuns``). */
+  /** Every dispatched run, as the lists show it. The answer is nearly always the one before, so
+   *  only what changed since the last one is fetched (``mergeRuns``). */
   async runs(): Promise<SwarmOutRuns> {
     const base = heldRuns;
     let data: SwarmOutRuns | null = null;
     if (base?.token) {
-      const got = await api.get('/swarm-out/runs', { params: { known: base.token } });
-      data = mergeRuns(base, got.data as SwarmOutRuns | SwarmOutRunsDelta);
+      const got = await api.get('/swarm-out/runs', { params: { table: true, known: base.token }, background: SWARM_OUT });
+      data = mergeRuns(base, got.data as SwarmOutRunsWire | SwarmOutRunsDelta);
     }
-    data ??= (await api.get('/swarm-out/runs')).data as SwarmOutRuns;
+    data ??= wholeRuns((await api.get('/swarm-out/runs', { params: { table: true }, background: SWARM_OUT })).data as SwarmOutRuns | SwarmOutRunsWire);
     heldRuns = data;
     return data;
+  },
+  /** One run with everything its page shows. */
+  async run(dispatchId: string, signal?: AbortSignal): Promise<SwarmOutOpenRun> {
+    const { data } = await api.get(runPath(dispatchId), { signal });
+    return data as SwarmOutOpenRun;
   },
   /** The dispatch plans of a session (``session``), of a lead run (``run``), one plan by
    *  its id (``plan``: a plan card in a chat), or every plan of this person on this Host
    *  (``scope: 'all'``, the Swarm Out panel). */
   async plans(q: { session?: string; run?: string; plan?: string; scope?: 'all' }): Promise<DispatchPlanView[]> {
-    const { data } = await api.get('/swarm-out/plans', { params: q });
+    const { data } = await api.get('/swarm-out/plans', { params: q, background: SWARM_OUT });
     return ((data as { plans?: DispatchPlanView[] })?.plans ?? []);
   },
   /** A Swarm Run's head: its lead run, its children's count and spend. */

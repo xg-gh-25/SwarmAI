@@ -7,7 +7,11 @@
  *     next reply opens; a second press, a held key and a refusal send nothing more;
  *   - a refusal (target changed, a secret, a 403) is said under the draft with its reason, the
  *     spans marked by code point, the target read again; an unclear outcome is never "not sent";
- *   - Send is off while the target is being resolved or cannot take a reply;
+ *   - opening the page asks no source who a reply reaches: the recipient the draft was written
+ *     for shows with it, and the source is asked once the person writes;
+ *   - Send never sends to someone not shown: with a recipient on screen its fingerprint goes
+ *     with the reply, with none it waits for the source's answer and says so, and one that has to
+ *     be read first (public, a warning), cannot take a reply or did not come sends nothing;
  *   - a draft is reported shown once, never an edit of it;
  *   - putting something away hides it at once and opens the next; it is written once the way
  *     back is over, taken back it never is, and it comes back when the write failed;
@@ -20,7 +24,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '../../../services/api';
 import { isSendKey } from '../reply';
-import { detail, due, item, openBots, row, serve, writeNow, said } from './harness';
+import { detail, due, item, openBots, reaches, row, serve, writeNow, said } from './harness';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 /** When it was put away: goes with the write, which comes later. */
@@ -66,10 +70,10 @@ describe('sending', () => {
     const { inbox } = await inboxPage();
     await ready();
     inbox.send.mockResolvedValue({ ok: false, refusal: { status: 409, code: 'target_changed', message: '', spans: [] } });
-    const reads = inbox.target.mock.calls.length;
+    inbox.target.mockResolvedValue(reaches('r1', { label: 'Someone else', target_sha: 'sha-new' }));
     fireEvent.click(byId('inbox-send'));
     expect((await screen.findByTestId('inbox-send-error')).getAttribute('data-code')).toBe('target_changed');
-    await waitFor(() => expect(inbox.target.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(byId('inbox-target').textContent).toBe('Reply to Someone else'));
     expect(inbox.send).toHaveBeenCalledTimes(1);
     expect(ask()).toBe('Ask of r1');
   });
@@ -104,17 +108,149 @@ describe('sending', () => {
     expect(inbox.send).toHaveBeenCalledTimes(3);
   });
 
-  it('is off until the target is resolved, and where it cannot take a reply', async () => {
+  const draftWith = (target: unknown) => async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, lang: 'en', note: '', created_at: '', target });
+  /** A source that answers when it is told to. */
+  const slowSource = (inbox: ReturnType<typeof serve>['inbox']) => {
+    const answers: Array<{ ok: (v: unknown) => void; no: (e: Error) => void }> = [];
+    inbox.target.mockImplementation(() => new Promise((ok, no) => { answers.push({ ok, no }); }));
+    return answers;
+  };
+
+  it('opening the page asks no source: item, draft and recipient are there at once, and can be sent', async () => {
     const { inbox } = serve({ roster: ROSTER, details: [detail('inbox')], items: replies() });
-    let answer: (v: unknown) => void = () => undefined;
-    inbox.target.mockImplementation(() => new Promise((ok) => { answer = ok; }));
+    slowSource(inbox);
     openBots({ target: { bot: 'inbox' } });
-    await screen.findByTestId('inbox-ask');
-    expect((byId('inbox-send') as HTMLButtonElement).disabled).toBe(true);
+    await ready();
+    expect(byId('inbox-target').textContent).toBe('Reply to DM · r1');
+    expect((byId('inbox-draft') as HTMLTextAreaElement).value).toBe('Draft for r1');
+    expect(inbox.target).not.toHaveBeenCalled();
+    fireEvent.click(byId('inbox-send'));
+    await waitFor(() => expect(inbox.send).toHaveBeenCalledWith('r1', { draft_id: 'd-r1', text: 'Draft for r1', target_sha: 'sha-r1' }));
+  });
+
+  it('writing asks the source once; another recipient than the shown one is said, and the first press only shows it', async () => {
+    const { inbox } = serve({ roster: ROSTER, details: [detail('inbox')], items: replies() });
+    const answers = slowSource(inbox);
+    openBots({ target: { bot: 'inbox' } });
+    await ready();
+    for (const value of ['M', 'My', 'My words']) fireEvent.change(byId('inbox-draft'), { target: { value } });
+    await waitFor(() => expect(answers).toHaveLength(1));
+    expect(byId('inbox-target').textContent).toBe('Reply to DM · r1');           // until it is known better
+    await act(async () => { answers[0].ok(reaches('r1', { label: 'Someone else', target_sha: 'sha-new', flags: ['Goes to 200 people'] })); });
+    await waitFor(() => expect(byId('inbox-target').textContent).toBe('Reply to Someone else'));
+    expect(said(byId('inbox-target-flag'))).toBe('Goes to 200 people');
+    expect(byId('inbox-send-error').textContent).toBe('This reaches someone else than before. Check the recipients above, then send.');
+    fireEvent.click(byId('inbox-send'));       // it can have been on its way to the button already
+    await waitFor(() => expect(byId('inbox-send-error').textContent).toMatch(/^Not sent yet/));
+    expect(inbox.send).not.toHaveBeenCalled();
+    fireEvent.click(byId('inbox-send'));
+    await waitFor(() => expect(inbox.send).toHaveBeenCalledWith('r1', { draft_id: 'd-r1', text: 'My words', target_sha: 'sha-new' }));
+  });
+
+  it('a thread nobody can be answered in says so, and Send is off', async () => {
+    const { inbox } = serve({ roster: ROSTER, details: [detail('inbox')], items: replies() });
+    inbox.draft.mockImplementation(draftWith(null));
+    inbox.target.mockRejectedValue(new ApiError({ code: 'x', message: 'This thread cannot be replied to.', status: 409,
+      data: { detail: { code: 'cannot_send' } } } as never, 409));
+    openBots({ target: { bot: 'inbox' } });
+    await ready();
+    fireEvent.click(byId('inbox-send'));
+    await waitFor(() => expect(byId('inbox-send-error').textContent).toBe('This thread cannot be replied to.'));
+    expect(byId('inbox-send')).toBeDisabled();
+    fireEvent.change(byId('inbox-draft'), { target: { value: 'Another try' } });
+    expect(byId('inbox-send')).toBeDisabled();
+    expect(inbox.send).not.toHaveBeenCalled();
+  });
+
+  it('nobody can be answered, found out while writing: said over the recipient the draft had, until the source says otherwise', async () => {
+    const { inbox } = serve({ roster: ROSTER, details: [detail('inbox')], items: replies() });
+    const answers = slowSource(inbox);
+    openBots({ target: { bot: 'inbox' } });
+    await ready();
+    fireEvent.change(byId('inbox-draft'), { target: { value: 'My words' } });
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await act(async () => { answers[0].no(new ApiError({ code: 'x', message: 'This thread cannot be replied to.', status: 409,
+      data: { detail: { code: 'cannot_send' } } } as never, 409)); });
+    await waitFor(() => expect(byId('inbox-send-error').textContent).toBe('This thread cannot be replied to.'));
+    expect(byId('inbox-send')).toBeDisabled();
+    expect(byId('inbox-target').textContent).toBe('');
+    // a new draft comes with a recipient the source just gave
+    inbox.redraft.mockResolvedValue({ id: 'd2', item_id: 'r1', text: 'New words', lang: 'en', note: '', created_at: '', target: reaches('r1') });
+    fireEvent.click(byId('inbox-redraft'));
+    await waitFor(() => expect(byId('inbox-send')).toBeEnabled());
+  });
+
+  it('a new draft for someone else is shown before it goes out, and nothing goes out while it is written', async () => {
+    const { inbox } = await inboxPage();
+    await ready();
+    let done: (d: unknown) => void = () => {};
+    inbox.redraft.mockImplementation(() => new Promise((ok) => { done = ok; }));
+    fireEvent.click(byId('inbox-redraft'));
+    await waitFor(() => expect(byId('inbox-send')).toBeDisabled());
+    fireEvent.keyDown(window, { key: 'Enter', metaKey: true });
+    await act(async () => { done({ id: 'd2', item_id: 'r1', text: 'New words', lang: 'en', note: '', created_at: '', target: reaches('r1', { label: 'Someone else', target_sha: 'sha-new' }) }); });
+    await waitFor(() => expect(byId('inbox-target').textContent).toBe('Reply to Someone else'));
+    fireEvent.click(byId('inbox-send'));
+    await waitFor(() => expect(byId('inbox-send-error').textContent).toMatch(/^Not sent yet/));
+    expect(inbox.send).not.toHaveBeenCalled();
+    fireEvent.click(byId('inbox-send'));
+    await waitFor(() => expect(inbox.send).toHaveBeenCalledWith('r1', { draft_id: 'd2', text: 'New words', target_sha: 'sha-new' }));
+  });
+
+  it('with no recipient on screen Send waits for the source and says so, then sends once', async () => {
+    const { inbox } = serve({ roster: ROSTER, details: [detail('inbox')], items: replies() });
+    inbox.draft.mockImplementation(draftWith(null));
+    const answers = slowSource(inbox);
+    openBots({ target: { bot: 'inbox' } });
+    await ready();
+    expect(byId('inbox-target').textContent).toBe('Who this reaches is checked when you write or send');
+    fireEvent.click(byId('inbox-send'));
+    fireEvent.click(byId('inbox-send'));
+    expect(said(byId('inbox-send'))).toBe('Checking who this reaches…');
+    expect(byId('inbox-draft')).toHaveAttribute('readonly');       // what is on screen is what goes out
+    expect(inbox.send).not.toHaveBeenCalled();
+    await act(async () => { answers[0].ok(reaches('r1')); });
+    await waitFor(() => expect(inbox.send).toHaveBeenCalledWith('r1', { draft_id: 'd-r1', text: 'Draft for r1', target_sha: 'sha-r1' }));
+    expect(inbox.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['is public', reaches('r1', { public: true, flags: ['public'] }), /look at who this reaches/],
+    ['has a warning', reaches('r1', { flags: ['Goes to 200 people'] }), /look at who this reaches/],
+    ['cannot take a reply', reaches('r1', { can_send: false }), /refused/],
+    ['does not come', null, /couldn't check/],
+  ])('a recipient not seen yet that %s: nothing is sent', async (_what, target, words) => {
+    const { inbox } = serve({ roster: ROSTER, details: [detail('inbox')], items: replies() });
+    inbox.draft.mockImplementation(draftWith(null));
+    const answers = slowSource(inbox);
+    openBots({ target: { bot: 'inbox' } });
+    await ready();
+    fireEvent.click(byId('inbox-send'));
+    await act(async () => { if (target) answers[0].ok(target); else answers[0].no(new Error('503')); });
+    expect((await screen.findByTestId('inbox-send-error')).textContent).toMatch(words);
+    expect(inbox.send).not.toHaveBeenCalled();
+    if (target?.can_send) {
+      expect(byId('inbox-target').textContent).toBe('Reply to DM · r1');        // seen now: the next press sends
+      fireEvent.click(byId('inbox-send'));
+      await waitFor(() => expect(inbox.send).toHaveBeenCalledTimes(1));
+    }
+  });
+
+  it('a channel known to be signed out: Send is off', async () => {
+    const { inbox } = serve({ roster: ROSTER, details: [detail('inbox')], items: replies() });
+    inbox.draft.mockImplementation(draftWith(reaches('r1', { can_send: false })));
+    openBots({ target: { bot: 'inbox' } });
     await waitFor(() => expect((byId('inbox-draft') as HTMLTextAreaElement).value).toBe('Draft for r1'));
-    await act(async () => { answer({ label: 'x', recipients: [], public: true, flags: ['Goes to 200 people'], target_sha: 's', can_send: false }); });
-    expect(said(await screen.findByTestId('inbox-target-flag'))).toBe('Goes to 200 people');
     expect((byId('inbox-send') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('the source did not answer the send\'s own check: it is said to be not sent, never unsure', async () => {
+    const { inbox } = await inboxPage();
+    await ready();
+    inbox.send.mockRejectedValueOnce(new ApiError({ code: 'x', message: 'TimeoutError', status: 503,
+      data: { detail: { code: 'source_unavailable', message: 'TimeoutError' } } } as never, 503));
+    fireEvent.click(byId('inbox-send'));
+    expect((await screen.findByTestId('inbox-send-error')).textContent).toMatch(/^Not sent/);
   });
 
   it.each(['reserved', 'unknown'])('a send left %s is said to be unsure, and stays on the page', async (status) => {
@@ -424,7 +560,9 @@ describe('what is due, and what is quiet', () => {
     expect(screen.queryByTestId('bot-line-k1')).toBeNull();
     fireEvent.click(byId('bot-rest-know'));
     fireEvent.click(within(byId('bot-line-k1')).getAllByRole('button')[0]);
-    expect(byId('bot-line-k1').textContent).toContain('Message of k1');
+    // the list came without the message: it is read as the row opens
+    await waitFor(() => expect(byId('bot-line-k1').textContent).toContain('Message of k1'));
+    expect(inbox.item.mock.calls).toEqual([['k1']]);
     fireEvent.click(byId('bot-rest-bulk-know'));
     await writeNow();
     expect(inbox.actMany).toHaveBeenCalledWith(['k1', 'k2', 't1'], 'done', AT);

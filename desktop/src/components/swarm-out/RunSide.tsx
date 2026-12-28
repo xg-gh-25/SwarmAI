@@ -9,7 +9,7 @@
  */
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SwarmOutAsk, SwarmOutDecision, SwarmOutOwner, SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
+import type { SwarmOutAsk, SwarmOutDecision, SwarmOutOwner, SwarmOutResult, SwarmOutOpenRun } from '../../services/swarmOut';
 import { Icon, Tile, type Hue } from '../look';
 import { PopSection } from './popParts';
 import { checkGroups, runProgress } from './runProgress';
@@ -22,7 +22,7 @@ const STEP_ICON = { done: 'check_circle', on: 'pending', ahead: 'radio_button_un
 const RECORD_ICON: Record<RecordKey, string> = { autonomy: 'balance', process: 'footprint', cost: 'payments', lessons: 'school', timings: 'schedule_send' };
 
 export function RunSide({ r, res, hue, owner, decisions, task, records, open, onOpen, asks, now }: {
-  r: SwarmOutRun; res: SwarmOutResult | null;
+  r: SwarmOutOpenRun; res: SwarmOutResult | null;
   /** whose turn it is: what marks the step the run stands at */
   hue?: Hue;
   owner: SwarmOutOwner | null | undefined; decisions: SwarmOutDecision[] | null;

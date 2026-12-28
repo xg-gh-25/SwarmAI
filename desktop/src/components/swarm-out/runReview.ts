@@ -24,9 +24,9 @@
  * and offers only "open session".
  */
 import i18n from '../../i18n';
-import type { SwarmOutAction, SwarmOutAsk, SwarmOutCommand, SwarmOutRepoFact, SwarmOutResult, SwarmOutRun, SwarmOutStage } from '../../services/swarmOut';
+import type { SwarmOutAction, SwarmOutAsk, SwarmOutCommand, SwarmOutOpenRun, SwarmOutRepoFact, SwarmOutRun, SwarmOutRunResult, SwarmOutStage } from '../../services/swarmOut';
 import { judgeState, type JudgeState } from './judge';
-import { interventionsOf, runJudge } from './live';
+import { interventionsOf, verdictsOf } from './live';
 import { CLOSED_WHYS, stageOf, stageWord } from './stage';
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -210,12 +210,12 @@ export interface AutonomyWord {
 /** The one word on a row and in the card's header: a pipeline run's Autonomy Judge
  *  state, else "Fully autonomous" (nobody stepped in) or "Stepped in N×". None
  *  before a result is read. */
-export function autonomyWord(res: SwarmOutResult | null | undefined,
+export function autonomyWord(res: SwarmOutRunResult | null | undefined,
   personDecisions?: number | null): AutonomyWord | null {
   if (!res) return null;
-  const judge = runJudge(res);
-  if (judge) {
-    const { state } = judgeState(judge.verdicts);
+  const verdicts = verdictsOf(res);
+  if (verdicts) {
+    const { state } = judgeState(verdicts);
     return { kind: 'judge', state, text: i18n.t('swarmOut.review.autonomy.judge', { state }) };
   }
   // the run's decision record counts the person's own decisions (an agent's
@@ -308,14 +308,15 @@ export function typingIn(target: EventTarget | null): boolean {
  *  Hive's workspace, so settling or discarding the run removes them. The same reading as the backend's settle code (core/swarm_out_settle
  *  `_code`), from the result itself: a task that returns an answer or a document has
  *  code `none` whatever its repositories hold, and its card still says so. */
-function hasUnsealed(repos: SwarmOutRepoFact[] | null | undefined): boolean {
-  return (repos ?? []).some((x) => (x.commits_total ?? 0) > 0
-    && !(x.bundle && (x.bundle.available || x.bundle.sha256) && typeof x.dir === 'string'));
+function hasUnsealed(repos: (Partial<SwarmOutRepoFact> & { unsealed?: boolean })[] | null | undefined): boolean {
+  // a list's row says it itself (backend core/swarm_out_answer)
+  return (repos ?? []).some((x) => x.unsealed === true || ('dir' in x && (x.commits_total ?? 0) > 0
+    && !(x.bundle && (x.bundle.available || x.bundle.sha256) && typeof x.dir === 'string')));
 }
 
 /** The run holds commits only its Hive workspace has: its settle code says so (a task
  *  that delivers commits), or its result's repositories do (any task). */
-export function unsealedCommits(r: SwarmOutRun): boolean {
+export function unsealedCommits(r: SwarmOutOpenRun): boolean {
   return r.settle?.code === 'unsealed' || hasUnsealed(r.result?.work?.repos ?? []);
 }
 

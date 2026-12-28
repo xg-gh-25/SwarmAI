@@ -17,6 +17,7 @@
  *
  * Exports:
  * - `initLogForwarder()` — install once at app startup (idempotent).
+ * - `clientLog(level, message)` — a line of the app's own, not through the console.
  */
 import { getApiBaseUrl } from './tauri';
 
@@ -54,6 +55,11 @@ function enqueue(level: Entry['level'], args: unknown[], source?: string): void 
   } catch {
     // The logger must never throw.
   }
+}
+
+/** One line for the client log that is not a console message (services/pageWatch). */
+export function clientLog(level: 'warn' | 'error', message: string): void {
+  enqueue(level, [message]);
 }
 
 async function flush(): Promise<void> {

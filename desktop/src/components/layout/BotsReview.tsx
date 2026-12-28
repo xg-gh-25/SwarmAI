@@ -26,7 +26,7 @@ import { OverlayError } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, Hint } from '../overlay';
 import { openExternal } from '../../utils/openExternal';
-import { isReviewRow, type BotDetail, type DraftView, type ReviewBar, type ReviewRow } from '../../services/bots';
+import type { BotDetail, DraftView, ReviewBar, ReviewRow } from '../../services/bots';
 import { REVIEW_INPUT, reviewViewWords, type T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -43,7 +43,7 @@ export const isReviewDraft = (v: DraftView): boolean =>
  *  taken away. */
 export const isReviewBot = (b: BotDetail): boolean =>
   (b.accepted.inputs ?? []).includes(REVIEW_INPUT) || b.definition.inputs.includes(REVIEW_INPUT)
-  || b.summary.last_wakes.some((w) => (w.actions ?? []).some(isReviewRow));
+  || b.reviewed === true;
 
 /** A change as a link (opened in the browser), or as plain text when it has no URL; a link
  *  that cannot be opened says so, with the address to copy. */

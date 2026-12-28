@@ -18,7 +18,7 @@
  *
  * `data-strand` marks what the light strand is drawn between (SwarmFlow), in order.
  */
-import { useEffect, useSyncExternalStore, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useSyncExternalStore, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { LAYOUT_CONSTANTS, useLayout } from '../../contexts/LayoutContext';
@@ -26,6 +26,7 @@ import { useOverlay } from '../../contexts/OverlayContext';
 import { useTerminal } from '../../contexts/TerminalContext';
 import { terminalStore } from '../../stores/TerminalStore';
 import { goChats, goSwarmOut, useMainPlace } from '../../stores/mainPlaceStore';
+import { showPage } from '../../services/reads';
 import { openExternal } from '../../utils/openExternal';
 import { closeOpenOverlays } from './useExclusiveOverlay';
 import { PLACES, placeOf, type PlaceId } from './navTable';
@@ -55,6 +56,10 @@ export function LeftNav() {
     const timer = setTimeout(() => { void warmPlaces(qc, { agentId }); }, WARM_AFTER_MS);
     return () => clearTimeout(timer);
   }, [qc, agentId]);
+
+  // what is on screen is read first (services/reads); before the page's own reads begin
+  const shown = activeOverlay ?? (main.at === 'swarm-out' ? 'swarm-out' : 'chat');
+  useLayoutEffect(() => { showPage(shown); }, [shown]);
 
   const page = placeOf(activeOverlay);
   const here: PlaceId | 'swarm' = page ?? (main.at === 'swarm-out' ? 'swarm-out' : 'swarm');

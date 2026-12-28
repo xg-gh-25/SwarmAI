@@ -3472,30 +3472,63 @@ async def list_runs(max_age_s: float = 0) -> dict[str, Any]:
     return data
 
 
-async def runs_body(known: Optional[str] = None) -> bytes:
-    """The runs answer (``list_runs``) as GET /runs sends it: JSON without what no reader of
-    the route uses (core/swarm_out_answer), encoded once per snapshot, in a thread, and the
-    same bytes for every poll until the snapshot changes. *known*: the token of the answer
-    the reader holds; it then gets only what changed since (``swarm_out_answer.Answer``). The two fields ``list_runs`` puts
-    on the rows as of the answer, a correction being sent and the machine's alias, are part
-    of what the bytes are kept for: when one changes, the snapshot is encoded again."""
-    from core import swarm_out_answer
+def _as_of(row: Any) -> dict[str, Any]:
+    """The two fields ``list_runs`` puts on a row as of the answer: a correction being sent
+    and the machine's alias."""
+    return {k: row[k] for k in ("hive_alias", "sending") if k in row} if isinstance(row, dict) else {}
+
+
+async def _encoded_once(slot: str, encode: Callable[..., Any]) -> Any:
+    """What *encode* makes of the snapshot, made once per snapshot in a thread and shared by
+    every caller until it changes, the fields of ``_as_of`` included. *slot*: where it is kept."""
     data = await list_runs(SNAPSHOT_FRESH_S)
-    as_of = [{k: r[k] for k in ("hive_alias", "sending") if k in r} if isinstance(r, dict) else {}
-             for r in data.get("runs") or []]
-    kept = _SNAPSHOT.get("body")
+    as_of = [_as_of(r) for r in data.get("runs") or []]
+    kept = _SNAPSHOT.get(slot)
     if kept is None or kept["of"] is not data or kept["as_of"] != as_of:
-        task = asyncio.ensure_future(asyncio.to_thread(swarm_out_answer.encode_answer, data, as_of))
-        kept = _SNAPSHOT["body"] = {"of": data, "as_of": as_of, "task": task}
-        task.add_done_callback(lambda t, k=kept: _encoded(t, k))
-    # shielded: polls share the one encoding, and one that goes away does not end it
-    return (await asyncio.shield(kept["task"])).since(known)
+        task = asyncio.ensure_future(asyncio.to_thread(encode, data, as_of))
+        kept = _SNAPSHOT[slot] = {"of": data, "as_of": as_of, "task": task}
+        task.add_done_callback(lambda t, k=kept: _encoded(slot, t, k))
+    # shielded: callers share the one encoding, and one that goes away does not end it
+    return await asyncio.shield(kept["task"])
 
 
-def _encoded(task: "asyncio.Task", kept: dict[str, Any]) -> None:
+async def runs_whole() -> bytes:
+    """The runs answer with every row whole, a plain list under ``runs``."""
+    from core import swarm_out_answer
+    return await _encoded_once("whole", swarm_out_answer.encode_whole)
+
+
+async def runs_body(known: Optional[str] = None) -> bytes:
+    """The runs answer (``list_runs``) as GET /runs?table=1 sends it: what a list shows of each run
+    (core/swarm_out_answer), encoded once per snapshot, in a thread, and the same bytes for
+    every poll until the snapshot changes. *known*: the token of the answer the reader holds;
+    it then gets only what changed since (``swarm_out_answer.Answer``). The fields of
+    ``_as_of`` are part of what the bytes are kept for: when one changes, the snapshot is
+    encoded again."""
+    from core import swarm_out_answer
+    answer = await _encoded_once("body", swarm_out_answer.encode_answer)
+    return await asyncio.to_thread(answer.since, known)      # many runs can have changed at once
+
+
+#: a run's page shows the run as the list it was opened from has it: the refresh loop's last
+#: answer is new enough, and a command makes the next read a new one (invalidate_snapshot)
+OPENED_FRESH_S = 2 * REFRESH_EVERY_S
+
+
+async def opened_row(dispatch_id: str) -> Optional[dict[str, Any]]:
+    """One run's row whole (GET /runs/{id}), or None when there is no such run."""
+    from core import swarm_out_answer
+    data = await list_runs(OPENED_FRESH_S)
+    for r in data.get("runs") or []:
+        if isinstance(r, dict) and r.get("dispatch_id") == dispatch_id:
+            return swarm_out_answer.whole_row(r, _as_of(r))
+    return None
+
+
+def _encoded(slot: str, task: "asyncio.Task", kept: dict[str, Any]) -> None:
     """An encoding ended: one that failed is not kept, so the next poll tries again."""
-    if (task.cancelled() or task.exception() is not None) and _SNAPSHOT.get("body") is kept:
-        _SNAPSHOT["body"] = None
+    if (task.cancelled() or task.exception() is not None) and _SNAPSHOT.get(slot) is kept:
+        _SNAPSHOT[slot] = None
 
 
 async def _with_aliases(rows: list) -> None:

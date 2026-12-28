@@ -50,6 +50,24 @@ wake failed.
 - **What is open changes only by the person**: not when a new message comes, nor when the
   answer to an earlier send does.
 - **"Nothing waits" is said only when everything was read.**
+- **A page opens at once, whatever else the app is asking.** A web view opens six connections to
+  one host name, and a page used to wait behind every poll that held one. All reads of the app
+  go through one place (`services/reads`): what the page on screen shows is sent at once; what
+  is read whether or not anybody looks (the runs, the plans, the fleet, the counts, what the nav
+  reads ahead) has two connections and waits while the page loads; a read whose page was left
+  is given up. The streams of chats being written go to the backend's other loopback name
+  (`services/streams`), so they never take a read's connection.
+- **An answer carries what is shown.** A Bot's detail has its state and what waits; its wakes
+  come a page at a time (`/wakes`) and its weekly report with the report (`/report`). A quiet
+  item comes without its text, which is read when it is opened. The runs list carries what a row
+  shows, as a table the desktop asks for (`?table=1`; the CLI gets whole rows); the rest of a run
+  is read with its page (`core/swarm_out_answer`). The Brain list is answered from its last
+  result and read again behind it; after the person changed an entry it is read anew.
+- **Who a reply goes to never holds the page up**: the recipient the draft was written for shows
+  with the draft; the channel is asked when the person starts to write, and again as it is sent.
+  Someone else than was shown is shown first: that press sends nothing (`2026-11-20-inbox.md` §8).
+- **A page that stands still leaves one line in the app's log** (`services/pageWatch`): which
+  page, what blocked it or which reads it waited for, how long, how many connections were held.
 - **A reply being written survives** a visit to another Bot or to the settings.
 - **Only work counts.** The number on the nav card, on the overview and on each Bot is the
   same set of keys (`core/bots/cards`): replies someone waits for, things to do within seven
@@ -154,3 +172,9 @@ Nobody resolves a comment after the merge, so the review site calls it open for 
 - Making the channel Bots full Bots with a definition and wakes: nothing they do needs one.
 - A Bot switcher in the bar, or a menu: with twenty Bots nobody sees which ones exist.
 - A list and a detail pane for every Bot: every page then reads as a tree of rows.
+- Making the background reads faster only: they are many, they share one backend, and one of
+  them slow is enough to hold a page up.
+- One shared stream for every chat: a larger change to how a chat is sent, for the same six
+  connections the second name gives back.
+- Fewer runs in the runs list, or a page of them: the search, the history and a chat's cards
+  find any run by its id.

@@ -1,429 +1,163 @@
 {
-  "id": "inbox-bot",
-  "name": "Inbox Bot",
-  "keeps": "nobody who needs a reply is missed",
-  "status": "online",
-  "status_reason": "online",
-  "status_code": "online",
-  "status_params": {},
-  "last_wake_at": "2026-11-27T08:05:00+00:00",
-  "open_escalations": 1,
-  "draft": false,
-  "offers": [],
-  "definition": {
-    "inputs": [
-      "inbox"
-    ],
-    "triggers": [
-      {
-        "kind": "input",
-        "value": "inbox"
-      },
-      {
-        "kind": "timer",
-        "value": "08:00"
-      }
-    ],
-    "measures": [],
-    "report": "weekly",
-    "problems": []
-  },
-  "goal": {
-    "said": "Nobody who needs my reply is missed.",
-    "source": "typed",
-    "at": "2026-11-24T10:00:00+00:00"
-  },
-  "goal_default": "nobody who needs a reply is missed",
-  "accepted": {
-    "sop_sha": "90356221989dee7acb6c63a74dfcce87a427403302ddd3c2f55d75b9a9f5c8fe",
-    "at": "2026-11-24T10:01:00+00:00",
-    "inputs": [
-      "inbox"
-    ]
-  },
-  "records_changed": [],
-  "accepted_sop": null,
-  "paused": false,
-  "current": {
-    "sop": {
-      "text": "# SOP\n\nRead each thread, prepare what is needed.\n",
-      "sha": "90356221989dee7acb6c63a74dfcce87a427403302ddd3c2f55d75b9a9f5c8fe"
-    }
-  },
-  "watch": {
-    "people": [],
-    "projects": []
-  },
-  "report": {
-    "days": 7,
-    "since": "2026-11-21T09:00:00+00:00",
-    "wakes": {
-      "quiet": 2,
-      "done": 3,
-      "failed": 1
-    },
-    "threads": 2,
-    "actions": {
-      "draft_reply": {
-        "allow": 1,
-        "hold": 0,
-        "refuse": 1
-      },
-      "send_reply": {
-        "allow": 0,
-        "hold": 1,
-        "refuse": 0
-      },
-      "track_item": {
-        "allow": 1,
-        "hold": 0,
-        "refuse": 0
-      }
-    },
-    "drafts": 1,
-    "messages": 0,
-    "digests": 0,
-    "measures": {
-      "handled_share": {
-        "first": 0.07,
-        "last": 0.2,
-        "n": 6
-      }
-    },
-    "rows": [
-      {
-        "measure": "handled_share",
-        "unit": null,
-        "direction": null,
-        "baseline": 0.07,
-        "last_week": null,
-        "this_week": 0.2,
-        "compare": "baseline",
-        "delta": 0.13,
-        "trend": null
-      }
-    ]
-  },
-  "summary": {
-    "last_wakes": [
-      {
-        "v": 1,
-        "at": "2026-11-27T08:05:00+00:00",
-        "bot": "inbox-bot",
-        "kind": "wake",
-        "wake": "w-1127b",
-        "trigger": {
-          "kind": "input",
-          "value": "inbox"
-        },
-        "outcome": "quiet",
-        "reason": "nothing new",
-        "measures": {
-          "handled_share": 0.2
-        },
-        "cursors": {
-          "inbox": "c-110"
-        }
-      },
-      {
-        "v": 1,
-        "at": "2026-11-27T08:00:02+00:00",
-        "bot": "inbox-bot",
-        "kind": "wake",
-        "wake": "w-1127",
-        "trigger": {
-          "kind": "timer",
-          "value": "08:00"
-        },
-        "outcome": "done",
-        "reason": "1 thread(s), 0 due item(s)",
-        "actions": [
-          {
-            "action": "track_item",
-            "thread": "t-priya",
-            "verdict": "allow",
-            "reason": "the policy allows it",
-            "result": "tracking t-priya"
-          }
-        ],
-        "measures": {
-          "handled_share": 0.2
-        },
-        "cursors": {
-          "inbox": "c-110"
-        },
-        "ran_at": "local",
-        "research_at": [
-          {
-            "group": 0,
-            "ran_at": "local",
-            "fell_back": true,
-            "why": "no place it may go to took it",
-            "tried": [
-              {
-                "place": "elastic",
-                "why": "Elastic Workers cannot take a task now (elastic-1: at_quota)"
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "v": 1,
-        "at": "2026-11-26T08:00:03+00:00",
-        "bot": "inbox-bot",
-        "kind": "wake",
-        "wake": "w-1126",
-        "trigger": {
-          "kind": "timer",
-          "value": "08:00"
-        },
-        "outcome": "failed",
-        "reason": "research failed: the research ended without an ACTIONS block",
-        "measures": {
-          "handled_share": 0.12
-        }
-      },
-      {
-        "v": 1,
-        "at": "2026-11-25T09:40:00+00:00",
-        "bot": "inbox-bot",
-        "kind": "wake",
-        "wake": "w-0940",
-        "trigger": {
-          "kind": "input",
-          "value": "inbox"
-        },
-        "outcome": "quiet",
-        "reason": "nothing new",
-        "measures": {
-          "handled_share": 0.07
-        },
-        "cursors": {
-          "inbox": "c-102"
-        }
-      },
-      {
-        "v": 1,
-        "at": "2026-11-25T09:12:40+00:00",
-        "bot": "inbox-bot",
-        "kind": "wake",
-        "wake": "w-0912",
-        "trigger": {
-          "kind": "input",
-          "value": "inbox"
-        },
-        "outcome": "done",
-        "reason": "2 thread(s), 0 due item(s)",
-        "threads": [
-          {
-            "thread": "t-priya",
-            "input": "inbox",
-            "external": false
-          },
-          {
-            "thread": "t-acme",
-            "input": "inbox",
-            "external": true
-          }
-        ],
-        "actions": [
-          {
-            "action": "draft_reply",
-            "thread": "t-priya",
-            "verdict": "allow",
-            "reason": "the policy allows it",
-            "result": "draft prepared"
-          },
-          {
-            "action": "send_reply",
-            "thread": "t-priya",
-            "verdict": "hold",
-            "reason": "sending is the person's, in the app",
-            "result": "prepared for the person"
-          },
-          {
-            "action": "draft_reply",
-            "thread": "t-acme",
-            "verdict": "refuse",
-            "reason": "the thread's recipient is external or public, and the research held an owner-only Brain",
-            "result": ""
-          }
-        ],
-        "measures": {
-          "handled_share": 0.07
-        },
-        "cursors": {
-          "inbox": "c-102"
-        },
-        "ran_at": "local",
-        "research_at": [
-          {
-            "group": 0,
-            "ran_at": "local"
-          },
-          {
-            "group": 1,
-            "ran_at": "elastic",
-            "location": "elastic-1",
-            "dispatch_id": "d-0912",
-            "tried": []
-          }
-        ]
-      },
-      {
-        "v": 1,
-        "at": "2026-11-25T08:00:04+00:00",
-        "bot": "inbox-bot",
-        "kind": "wake",
-        "wake": "w-0801",
-        "trigger": {
-          "kind": "timer",
-          "value": "08:00"
-        },
-        "outcome": "done",
-        "reason": "measures changed",
-        "measures": {
-          "handled_share": 0.07
-        },
-        "cursors": {
-          "inbox": "c-100"
-        }
-      }
-    ],
-    "measures": {
-      "handled_share": [
-        {
-          "at": "2026-11-25T08:00:04+00:00",
-          "value": 0.07
-        },
-        {
-          "at": "2026-11-25T09:12:40+00:00",
-          "value": 0.07
-        },
-        {
-          "at": "2026-11-25T09:40:00+00:00",
-          "value": 0.07
-        },
-        {
-          "at": "2026-11-26T08:00:03+00:00",
-          "value": 0.12
-        },
-        {
-          "at": "2026-11-27T08:00:02+00:00",
-          "value": 0.2
-        },
-        {
-          "at": "2026-11-27T08:05:00+00:00",
-          "value": 0.2
-        }
-      ]
-    },
-    "last_measures": {
-      "handled_share": 0.2
-    },
-    "failure_streak": 0,
-    "open_items": [
-      {
-        "v": 1,
-        "at": "2026-11-24T06:05:00+00:00",
-        "bot": "inbox-bot",
-        "kind": "open",
-        "item": "w-1f2e3d4c5b6a",
-        "thread": "s1:t-lei",
-        "what": "whether the pricing page is approved",
-        "due": "",
-        "loop": "waiting",
-        "ask_kind": "review",
-        "input": "inbox",
-        "to": "U_LEI",
-        "to_name": "Lei",
-        "owner": "U_ME",
-        "since": "2026-11-24T06:00:00+00:00",
-        "title": "Pricing page",
-        "ref": {
-          "source_id": "s1",
-          "thread_key": "t-lei"
-        },
-        "external": false,
-        "public": false,
-        "wake": "w-1124"
-      },
-      {
-        "v": 1,
-        "at": "2026-11-25T09:12:41+00:00",
-        "bot": "inbox-bot",
-        "kind": "open",
-        "item": "p-0a1b2c3d4e5f",
-        "thread": "s1:t-priya",
-        "what": "send the launch deck",
-        "due": "2026-11-28",
-        "loop": "promised",
-        "input": "inbox",
-        "to": "U_PRIYA",
-        "to_name": "Priya",
-        "owner": "U_ME",
-        "since": "2026-11-25T09:00:00+00:00",
-        "title": "Launch",
-        "ref": {
-          "source_id": "s1",
-          "thread_key": "t-priya"
-        },
-        "external": false,
-        "public": false,
-        "wake": "w-0912"
-      }
-    ],
-    "open_escalations": [
-      {
-        "v": 1,
-        "at": "2026-11-26T08:30:00+00:00",
-        "bot": "inbox-bot",
-        "kind": "escalation",
-        "escalation": "e-1",
-        "asks": "only-person-can-decide",
-        "summary": "Acme asks for a discount above what the policy covers: your call.",
-        "thread": "t-acme",
-        "proposal": null,
-        "wake": "w-1126"
-      }
-    ]
-  },
-  "open_loops": {
-    "promised": [
-      {
-        "item": "p-0a1b2c3d4e5f",
-        "loop": "promised",
-        "thread": "s1:t-priya",
-        "input": "inbox",
-        "to": "U_PRIYA",
-        "to_name": "Priya",
-        "what": "send the launch deck",
-        "due": "2026-11-28",
-        "since": "2026-11-25T09:00:00+00:00",
-        "title": "Launch"
-      }
-    ],
-    "waiting": [
-      {
-        "item": "w-1f2e3d4c5b6a",
-        "loop": "waiting",
-        "thread": "s1:t-lei",
-        "input": "inbox",
-        "to": "U_LEI",
-        "to_name": "Lei",
-        "what": "whether the pricing page is approved",
-        "due": "",
-        "since": "2026-11-24T06:00:00+00:00",
-        "title": "Pricing page"
-      }
-    ]
-  },
-  "proposals": [],
-  "attention_count": 1,
-  "headline": null,
-  "definition_text": null,
-  "waits": {
-    "escalation": 1
+ "id": "inbox-bot",
+ "name": "Inbox Bot",
+ "keeps": "nobody who needs a reply is missed",
+ "status": "online",
+ "status_reason": "online",
+ "status_code": "online",
+ "status_params": {},
+ "last_wake_at": "2026-11-27T08:05:00+00:00",
+ "open_escalations": 1,
+ "draft": false,
+ "offers": [],
+ "definition": {
+  "inputs": [
+   "inbox"
+  ],
+  "triggers": [
+   {
+    "kind": "input",
+    "value": "inbox"
+   },
+   {
+    "kind": "timer",
+    "value": "08:00"
+   }
+  ],
+  "measures": [],
+  "report": "weekly",
+  "problems": []
+ },
+ "goal": {
+  "said": "Nobody who needs my reply is missed.",
+  "source": "typed",
+  "at": "2026-11-24T10:00:00+00:00"
+ },
+ "goal_default": "nobody who needs a reply is missed",
+ "accepted": {
+  "sop_sha": "90356221989dee7acb6c63a74dfcce87a427403302ddd3c2f55d75b9a9f5c8fe",
+  "at": "2026-11-24T10:01:00+00:00",
+  "inputs": [
+   "inbox"
+  ]
+ },
+ "records_changed": [],
+ "accepted_sop": null,
+ "paused": false,
+ "current": {
+  "sop": {
+   "text": "# SOP\n\nRead each thread, prepare what is needed.\n",
+   "sha": "90356221989dee7acb6c63a74dfcce87a427403302ddd3c2f55d75b9a9f5c8fe"
   }
+ },
+ "watch": {
+  "people": [],
+  "projects": []
+ },
+ "summary": {
+  "failure_streak": 0,
+  "open_items": [
+   {
+    "v": 1,
+    "at": "2026-11-24T06:05:00+00:00",
+    "bot": "inbox-bot",
+    "kind": "open",
+    "item": "w-1f2e3d4c5b6a",
+    "thread": "s1:t-lei",
+    "what": "whether the pricing page is approved",
+    "due": "",
+    "loop": "waiting",
+    "ask_kind": "review",
+    "input": "inbox",
+    "to": "U_LEI",
+    "to_name": "Lei",
+    "owner": "U_ME",
+    "since": "2026-11-24T06:00:00+00:00",
+    "title": "Pricing page",
+    "ref": {
+     "source_id": "s1",
+     "thread_key": "t-lei"
+    },
+    "external": false,
+    "public": false,
+    "wake": "w-1124"
+   },
+   {
+    "v": 1,
+    "at": "2026-11-25T09:12:41+00:00",
+    "bot": "inbox-bot",
+    "kind": "open",
+    "item": "p-0a1b2c3d4e5f",
+    "thread": "s1:t-priya",
+    "what": "send the launch deck",
+    "due": "2026-11-28",
+    "loop": "promised",
+    "input": "inbox",
+    "to": "U_PRIYA",
+    "to_name": "Priya",
+    "owner": "U_ME",
+    "since": "2026-11-25T09:00:00+00:00",
+    "title": "Launch",
+    "ref": {
+     "source_id": "s1",
+     "thread_key": "t-priya"
+    },
+    "external": false,
+    "public": false,
+    "wake": "w-0912"
+   }
+  ],
+  "open_escalations": [
+   {
+    "v": 1,
+    "at": "2026-11-26T08:30:00+00:00",
+    "bot": "inbox-bot",
+    "kind": "escalation",
+    "escalation": "e-1",
+    "asks": "only-person-can-decide",
+    "summary": "Acme asks for a discount above what the policy covers: your call.",
+    "thread": "t-acme",
+    "proposal": null,
+    "wake": "w-1126"
+   }
+  ]
+ },
+ "open_loops": {
+  "promised": [
+   {
+    "item": "p-0a1b2c3d4e5f",
+    "loop": "promised",
+    "thread": "s1:t-priya",
+    "input": "inbox",
+    "to": "U_PRIYA",
+    "to_name": "Priya",
+    "what": "send the launch deck",
+    "due": "2026-11-28",
+    "since": "2026-11-25T09:00:00+00:00",
+    "title": "Launch"
+   }
+  ],
+  "waiting": [
+   {
+    "item": "w-1f2e3d4c5b6a",
+    "loop": "waiting",
+    "thread": "s1:t-lei",
+    "input": "inbox",
+    "to": "U_LEI",
+    "to_name": "Lei",
+    "what": "whether the pricing page is approved",
+    "due": "",
+    "since": "2026-11-24T06:00:00+00:00",
+    "title": "Pricing page"
+   }
+  ]
+ },
+ "proposals": [],
+ "attention_count": 1,
+ "headline": null,
+ "definition_text": null,
+ "waits": {
+  "escalation": 1
+ },
+ "reviewed": false
 }

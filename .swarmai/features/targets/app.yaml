@@ -40,6 +40,13 @@ services:
   - id: ui
     argv: [npx, vite, preview, --port, "{port.ui}", --strictPort, --host, 127.0.0.1]
     ready: "http://127.0.0.1:{port.ui}/"
+  # the backend with slow background answers and chats that never end, for the walk that asks
+  # for it (start state busy-app); nothing else goes through it
+  - id: busy
+    argv: [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+           "{checkout}/.swarmai/features/fixtures/busy_app/relay.py", --port, "{port.busy}",
+           --to, "http://127.0.0.1:{port.api}"]
+    ready: "http://127.0.0.1:{port.busy}/health"
 base_url: "http://127.0.0.1:{port.ui}/"
 ready_timeout_s: 240
 env:
@@ -50,6 +57,7 @@ env:
   CORS_ORIGINS: '["http://127.0.0.1:{port.ui}"]'
   # read by the UI build and by specs that reset backend state
   VITE_API_URL: "http://127.0.0.1:{port.api}"
+  BUSY_APP_URL: "http://127.0.0.1:{port.busy}"
   # the model: every Bedrock call of the CLI and of the backend goes to the stand-in
   # (it is reached only in API-key mode, the `chat` state; elsewhere there is no key)
   ANTHROPIC_BEDROCK_BASE_URL: "http://127.0.0.1:{port.model}"
@@ -89,6 +97,13 @@ start_states:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/review_bot/seed.py"]
+  # an app used for months: 800 Swarm Out runs, 14,000 Inbox items, a review Bot with a
+  # hundred changes (fixtures/busy_app/seed.py)
+  busy-app:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/busy_app/seed.py"]
   # signed in with a (fake) Bedrock API key, so chat reaches the stand-in; the last step
   # lets the backend's 10 s readiness sample see the key before a page loads
   chat:

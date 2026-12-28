@@ -24,6 +24,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { HealthState, BackendStatus, AuthStatus } from '../types';
 import { getApiBaseUrl, isDesktop, setBackendPort, tauriService } from '../services/tauri';
+import { findOtherName } from '../services/streams';
 import { useToast } from '../contexts/ToastContext';
 import { describeBackendIssue, parseBackendDiag } from './backendIssue';
 import type { BackendIssue } from './backendIssue';
@@ -467,6 +468,7 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
 
         console.log(`[HealthMonitor] Backend restarted on port ${newPort}`);
         setBackendPort(newPort);
+        void findOtherName();
         recoveryKindRef.current = 'restarted';
 
         // Give the new backend a moment to become healthy, then check
@@ -488,6 +490,7 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
 
         console.log(`[HealthMonitor] Backend resumed (stall, no restart) on port ${port}`);
         setBackendPort(port);
+        void findOtherName();
         recoveryKindRef.current = 'resumed';
 
         setTimeout(() => {

@@ -627,6 +627,23 @@ features:
       - desktop/src/components/bots/roster.tsx
       - desktop/src/components/inbox/
     spec: specs/bots-inbox-while-slow-m8qd.spec.ts
+  - id: bots-open-at-once-w7kz
+    title: Bots opens at once, whatever else the app is asking
+    reach: With 800 Swarm Out runs and 14,000 Inbox items, right after the app starts or while six chats are written, click Bots in the left nav, then Inbox, while the background answers are slow
+    expect: The Bots and the Inbox (the first message, its draft and who it goes to) are there within 1.5 seconds, and a reply can be written and another message opened; the sixth chat is written too
+    target: app
+    owns:
+      - backend/core/swarm_out_answer.py
+      - backend/routers/bots.py
+      - backend/routers/inbox.py
+      - desktop/src/components/bots/BotsContent.tsx
+      - desktop/src/components/bots/InboxPage.tsx
+      - desktop/src/components/bots/reply.tsx
+      - desktop/src/components/layout/overlayQueries.ts
+      - desktop/src/services/reads.ts
+      - desktop/src/services/streams.ts
+      - .swarmai/features/fixtures/busy_app/
+    spec: specs/bots-open-at-once-w7kz.spec.ts
   - id: bots-reply-survives-sources-h2tc
     title: A half-written reply survives a visit to another page
     reach: In Bots, open Inbox, start editing a reply's draft, open the scheduled jobs and come back, open the Inbox's settings and close them; press Discuss in a chat

@@ -77,13 +77,13 @@ describe('this is not right', () => {
     const e = await ask();
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.change(within(e).getByTestId('withdraw-reason'), { target: { value: ' changed\nsince ' } });
-    const before = asked.filter((a) => a === 'GET /ddd/brains').length;
     fireEvent.click(within(e).getByTestId('withdraw-yes'));
     await waitFor(() => expect(screen.queryByText('Boards read Matrix only')).toBeNull());
     expect(api.post).toHaveBeenCalledWith('/ingestion/redact', { anchor: hit('Boards read Matrix only').anchor, reason: 'changed since' });
     expect(document.activeElement!.tagName).toBe('BUTTON');
     expect(document.activeElement).toHaveTextContent('A second one');
-    await waitFor(() => expect(asked.filter((a) => a === 'GET /ddd/brains').length).toBeGreaterThan(before));
+    // the list is read again, and not from what the backend read before
+    await waitFor(() => expect(asked).toContain('GET /ddd/brains?fresh=true'));
     // gone from the Brain's own list too, though the backend still sends it
     fireEvent.click(screen.getByTestId('cell-SwarmAI'));
     expect(await screen.findByText('A second one')).toBeInTheDocument();

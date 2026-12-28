@@ -1,10 +1,12 @@
 """Bots API (design docs/design/2026-11-27-bots.md §3, §9): the Bots page and its changes.
 
 Reads (any caller): ``GET /api/bots`` (each Bot with its status), ``GET /api/bots/{id}``
-(definition, goal, acceptance, status, the ledger summary, the watch list, the
-weekly report (``core.bots.report``), the SOP as it is now with its
-hash (``current``: what Accept accepts), and the proposals still waiting (not
-accepted, not declined, and not one whose escalation the person closed)),
+(definition, goal, acceptance, status, what is open in its ledger, the watch list, the SOP
+as it is now with its hash (``current``: what Accept accepts), and the proposals still
+waiting (not accepted, not declined, and not one whose escalation the person closed)),
+``GET /api/bots/{id}/wakes`` (its wakes by page, newest first) and ``GET
+/api/bots/{id}/report`` (its weekly report, ``core.bots.report``, and each measure's line):
+a page that shows the Bot's work never reads its history,
 ``GET /api/bots/review-sources`` (each code-review source, whether
 it is set up here and its last health report, never an option or a secret). One read is
 the person's only: ``GET /api/bots/{id}/reviews?days=7`` (a review Bot's reviewed changes
@@ -63,7 +65,7 @@ import logging
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from core import caller_identity
@@ -418,7 +420,6 @@ def _detail(bot_id: str, ready: frozenset = frozenset(),
     reply-waiting threads for the Inbox Bot's count (None: unread), as the list has them.
     Blocking."""
     from core.bots import ledger, loops, store
-    from core.bots.report import weekly_report
     from core.bots.definition import load_bot
     ws = _workspace()
     defn = load_bot(ws, bot_id)
@@ -464,9 +465,12 @@ def _detail(bot_id: str, ready: frozenset = frozenset(),
         # the SOP as it is now, with the hash Accept sends back
         "current": _current(ws, bot_id),
         "watch": store.get_watch(bot_id),
-        "report": weekly_report(bot_id, definition_measures=tuple(defn.measures)),
-        "summary": {**{k: summary[k] for k in ("last_wakes", "measures", "last_measures",
-                                               "failure_streak", "open_items")},
+        # a wake of late reviewed a change: what it published stays listed once the review
+        # input is taken away. The wakes are ``/wakes``, the measures ``/report``: with them a
+        # Bot that woke eight times a day for a year answered 480 KB on every read of its page
+        "reviewed": any(isinstance(a, dict) and a.get("kind") == "review"
+                        for w in summary["last_wakes"] for a in w.get("actions") or []),
+        "summary": {**{k: summary[k] for k in ("failure_streak", "open_items")},
                     # one row per thing asked (ledger.escalation_subject), as the card
                     # counts: Done on it closes every open one of its subject
                     "open_escalations": ledger.one_per_subject(summary["open_escalations"])},
@@ -619,6 +623,46 @@ async def get_bot(bot_id: str) -> dict:
     # the Inbox Bot's count reads the Inbox's reply threads, as the list does
     replies = await _reply_threads() if bot_id == INBOX_BOT else frozenset()
     return await _nav(_detail, bot_id, await _ready_kinds(), replies)
+
+
+#: a page of wakes, and the readings of a measure's line (it is drawn 96 px wide)
+WAKES_PAGE = 20
+LINE_POINTS = 96
+
+
+@router.get("/{bot_id}/wakes")
+async def bot_wakes(bot_id: str, before: Optional[str] = Query(None, max_length=200),
+                    limit: int = Query(WAKES_PAGE, ge=1, le=100)) -> dict:
+    """A page of the Bot's wakes, newest first: ``{"wakes": [...], "more"}``. ``before``: the
+    wake the last page ended with (one the ledger no longer holds: nothing earlier is left)."""
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import ledger
+    wakes = (await _nav(lambda: ledger.read_ledger(bot_id, kinds=("wake",))))[::-1]
+    start = next((i + 1 for i, w in enumerate(wakes) if w.get("wake") == before), len(wakes)) if before else 0
+    return {"wakes": wakes[start:start + limit], "more": len(wakes) > start + limit}
+
+
+def _report(bot_id: str) -> dict:
+    from core.bots import ledger
+    from core.bots.definition import load_bot
+    from core.bots.report import weekly_report
+    series = ledger.summary_for(bot_id)["measures"]
+    lines = {}
+    for name, points in series.items():
+        values = [p["value"] for p in points]
+        step = max(1.0, (len(values) - 1) / (LINE_POINTS - 1))
+        lines[name] = [values[round(i * step)] for i in range(min(len(values), LINE_POINTS))]
+    return {"report": weekly_report(bot_id, definition_measures=tuple(load_bot(_workspace(), bot_id).measures)),
+            "lines": lines}
+
+
+@router.get("/{bot_id}/report")
+async def bot_report(bot_id: str) -> dict:
+    """The Bot's weekly report (``core.bots.report``) and the line of each measure: its
+    readings, oldest first, at most ``LINE_POINTS`` evenly spaced ones, the first and the
+    last among them."""
+    await _nav(_bot_or_404, bot_id)
+    return await _nav(_report, bot_id)
 
 
 @router.get("/{bot_id}/published-comments")

@@ -13,7 +13,7 @@
  * Only the dot and the status word take the colour; titles and numbers stay neutral,
  * so a red or amber card is what stands out in a list of green ones.
  */
-import type { SwarmOutEnded, SwarmOutHive, SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
+import type { SwarmOutEnded, SwarmOutHive, SwarmOutRun, SwarmOutRunResult } from '../../services/swarmOut';
 
 export type Tone = 'ok' | 'busy' | 'attention' | 'error' | 'unknown';
 
@@ -41,7 +41,7 @@ const ENDED_TONE: Record<SwarmOutEnded, Tone> = {
 };
 
 /** How a recorded ending reads: a provisional ending is not known yet. */
-export function endedTone(res: SwarmOutResult): Tone {
+export function endedTone(res: Pick<SwarmOutRunResult, 'ended' | 'provisional'>): Tone {
   const tone = ENDED_TONE[res.ended] ?? 'unknown';
   return res.provisional && tone !== 'error' ? 'unknown' : tone;
 }

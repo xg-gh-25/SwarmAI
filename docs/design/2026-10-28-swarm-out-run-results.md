@@ -230,6 +230,7 @@ repos: [{ url, ref, dir,
 
 ```
 result: {...} | null,          # 4.2 的归纳和 4.3 的 work，按白名单构造（4.7）：只有 report_chars，没有正文
+# 2026-12-27：桌面要的列表（?table=1）不带这三项，打开一条 run（GET /runs/{id}）时才有
 result_status: "fetched" | "pending" | "failed" | "not_applicable",
 result_error: str | null,      # 中文可读，如 "Hive 没有回答" / "Hive 上已经没有这个会话"
 result_checked_at: str | null

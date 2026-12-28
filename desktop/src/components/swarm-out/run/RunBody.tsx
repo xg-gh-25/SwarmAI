@@ -17,7 +17,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { swarmOutService, type DispatchPlanAttempt, type SwarmOutAsk, type SwarmOutDecision, type SwarmOutHostAnswer, type SwarmOutResult, type SwarmOutReviewState, type SwarmOutRun } from '../../../services/swarmOut';
+import { swarmOutService, type DispatchPlanAttempt, type SwarmOutAsk, type SwarmOutDecision, type SwarmOutHostAnswer, type SwarmOutOpenRun, type SwarmOutResult, type SwarmOutReviewState, type SwarmOutRun } from '../../../services/swarmOut';
 import { firstFile, repoChanges } from '../changedFiles';
 import { AskPersonCard } from '../funnel';
 import { useOpenRun } from '../openSession';
@@ -36,6 +36,7 @@ import { useRunOwner } from '../useRunOwner';
 import { useTakeBack } from '../useTakeBack';
 import { RunTries } from './RunTries';
 import type { RunFrame } from './useRunFrame';
+import { isWholeAsk, isWholeResult } from './useWholeRun';
 
 /** What had the focus when a view opened: itself, and its test id for when it is drawn anew. */
 interface Opened { el: HTMLElement; id: string | undefined }
@@ -55,7 +56,7 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
   frame: RunFrame;
   /** the frame's own element: focus stays in it, keys pressed in it are the run's */
   rootRef: React.RefObject<HTMLDivElement | null>;
-  r: SwarmOutRun; runs: SwarmOutRun[]; asks: SwarmOutAsk[]; answered: SwarmOutAsk[]; attempts: DispatchPlanAttempt[]; now: number;
+  r: SwarmOutOpenRun; runs: SwarmOutRun[]; asks: SwarmOutAsk[]; answered: SwarmOutAsk[]; attempts: DispatchPlanAttempt[]; now: number;
   /** it is on screen: who answers for the run is read again and again */
   watch?: boolean;
   onReload: () => void;
@@ -187,7 +188,8 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
   // the row's cost is the usage ledger's (backend core/swarm_out_results.spend_of), the
   // record's what the Hive last reported: one figure wherever the cost shows
   const row = r.result;
-  const res = full && row?.cost_usd != null ? { ...full, cost_usd: row.cost_usd, cost_partial: row.cost_partial } : full ?? row ?? null;
+  const res = full && row?.cost_usd != null ? { ...full, cost_usd: row.cost_usd, cost_partial: row.cost_partial === true }
+    : full ?? (isWholeResult(row) ? row : null);
   const records = recordsOf(t, r, res, decisions ? decisions.length : null);
   const shownRecord = record && records.some((x) => x.key === record) ? record : null;
   const state = runPopState(t, { r, owner, waits, asks, now });
@@ -210,7 +212,10 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
   const byHand = (dir: string) => (back.left.every((x) => (x.dir ?? x.url) === dir) ? () => { setReview(false); setMode('manual'); } : undefined);
   const openRecord = (k: RecordKey) => { if (!record) mark('page'); setRecord(k); };
   const ownerId = owner === null ? null : owner?.session_id ?? r.owner_session ?? null;
-  const asked = waits.length > 0 || r.funnel?.ask?.state === 'open';
+  // what it asks is in the whole run, not in the list's row
+  const ask = r.funnel?.ask?.state === 'open' && isWholeAsk(r.funnel.ask) ? r.funnel.ask : null;
+  const askUnread = r.funnel?.ask?.state === 'open' && !ask;
+  const asked = waits.length > 0 || !!ask || askUnread;
   const going = stage === 'running' || stage === 'needs_answer';
   return (
     <>
@@ -231,7 +236,8 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
                 ))}
               </div>
             )}
-            {r.funnel?.ask?.state === 'open' && <AskPersonCard ask={r.funnel.ask} />}
+            {ask && <AskPersonCard ask={ask} />}
+            {askUnread && <p className="text-body text-[var(--color-text-muted)]" role="status" data-testid="swarm-out-ask-unread">{t('swarmOut.funnel.ask.unread')}</p>}
           </div>
         )}
       </RunStateBar>

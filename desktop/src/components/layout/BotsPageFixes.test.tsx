@@ -29,6 +29,7 @@ import type { BotCard, BotDetail, DraftView } from '../../services/bots';
 import type { InboxCounts, ItemOut } from '../../services/inbox';
 import { ApiError } from '../../services/api';
 import pageFixture from './__fixtures__/bot-page.json';
+import historyFixture from './__fixtures__/bot-history.json';
 
 const bots = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
@@ -38,6 +39,7 @@ const bots = vi.hoisted(() => ({
   addInput: vi.fn(), removeInput: vi.fn(), closeEscalation: vi.fn(), inputs: vi.fn(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(), enable: vi.fn(), closeLoop: vi.fn(),
   keptComments: vi.fn(), reviewSources: vi.fn(),
+  report: vi.fn(async () => historyFixture),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();

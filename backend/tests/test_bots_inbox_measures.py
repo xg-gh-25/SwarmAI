@@ -83,9 +83,10 @@ async def test_bot_page_shows_report_and_all_measures(tmp_path, monkeypatch):
     app.include_router(bots_router.router)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as c:
         page = (await c.get(f"/api/bots/{ib.BOT}")).json()
-    assert MEASURES <= set(page["summary"]["last_measures"])
-    assert {"misrouted", "handled_by_hand_share"} <= set(page["summary"]["measures"])
-    report = page["report"]
+        got = (await c.get(f"/api/bots/{ib.BOT}/report")).json()
+    report = got["report"]
+    assert MEASURES <= {r["measure"] for r in report["rows"]}
+    assert {"misrouted", "handled_by_hand_share"} <= set(got["lines"])
     assert report["days"] == 7 and sum(report["wakes"].values()) == 1
     assert report["measures"]["misrouted"] == {"first": 1, "last": 1, "n": 1}
     assert page["watch"] == {"people": [], "projects": []}

@@ -10,15 +10,19 @@
  *    shown as it is.
  * 3. What it did this week, in one sentence (report.wakes / reviews / drafts / messages),
  *    and, when nothing can be compared yet, that this is its first week.
- * The page computes nothing about the measures: the rows are core/bots/report.rows'.
+ * The page computes nothing about the measures: the rows are core/bots/report.rows'. It is read
+ * when the page is opened (GET /bots/{id}/report), not with the Bot.
  *
  * @exports BotReportPanel, fmtMeasure
  */
 import { useState } from 'react';
-import type { BotDetail, WeeklyRow } from '../../services/bots';
+import { useQuery } from '@tanstack/react-query';
+import type { BotDetail, BotReport, WeeklyReport, WeeklyRow } from '../../services/bots';
+import { overlayQuery } from './overlayQueries';
+import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { Hint, tableHeadClass } from '../overlay';
-import type { T } from './botsText';
+import { botsLoadError, type T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
 /** How many measures are big numbers at the top. */
@@ -78,7 +82,7 @@ function changeWords(r: WeeklyRow, t: T): string {
 }
 
 /** What the Bot did this week, in one sentence. */
-function weekSentence(report: NonNullable<BotDetail['report']>, t: T): string {
+function weekSentence(report: WeeklyReport, t: T): string {
   const w = report.wakes;
   const total = w.quiet + w.done + w.failed;
   const parts = [w.failed > 0 ? t('ui.BotReport.wakesFailed', { count: total, failed: w.failed })
@@ -96,7 +100,14 @@ function weekSentence(report: NonNullable<BotDetail['report']>, t: T): string {
 }
 
 export function BotReportPanel({ bot, onWriteGoal, t }: { bot: BotDetail; onWriteGoal: () => void; t: T }) {
-  const report = bot.report;
+  const q = useQuery(overlayQuery.botReport(bot.id));
+  if (q.isPending) return <OverlayLoading />;
+  if (!q.data) return <OverlayError testid="bot-report-error" message={botsLoadError(q.error, 'bot', t)} onRetry={() => { void q.refetch(); }} />;
+  return <Report bot={bot} data={q.data} onWriteGoal={onWriteGoal} t={t} />;
+}
+
+function Report({ bot, data, onWriteGoal, t }: { bot: BotDetail; data: BotReport; onWriteGoal: () => void; t: T }) {
+  const { report } = data;
   // the week shown: null for this week (live), else a sent report's week (report.history)
   const [week, setWeek] = useState<string | null>(null);
   const history = report?.history ?? [];
@@ -104,7 +115,7 @@ export function BotReportPanel({ bot, onWriteGoal, t }: { bot: BotDetail; onWrit
   const rows = sent ? sent.rows : report?.rows ?? [];
   const kpis = rows.slice(0, KPIS);
   const rest = rows.slice(KPIS);
-  const line = (m: string) => (bot.summary.measures[m] ?? []).map((p) => p.value);
+  const line = (m: string) => data.lines[m] ?? [];
   // nothing to compare in any measure: its first week
   const firstWeek = rows.length > 0 && rows.every((r) => r.last_week === null && r.baseline === null);
 

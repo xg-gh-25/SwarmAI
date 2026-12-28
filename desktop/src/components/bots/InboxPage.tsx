@@ -11,9 +11,11 @@
  * (dismiss). Every way of putting something away has a way back for a few seconds.
  *
  * Data: /inbox/items per lane, read for this Bot alone. The page never waits on the Bots
- * list: the Inbox Bot's own questions and open loops are added when its page is read.
+ * list: the Inbox Bot's own questions and open loops are added when its page is read. Nor does
+ * it wait for a source: who a reply reaches is shown as the draft knows it (./reply). The quiet
+ * lists come without the messages' text, which is read when one is opened (`Said`).
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
@@ -47,7 +49,7 @@ export function useInboxItems() {
 
 export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () => void }) {
   const { t } = useTranslation();
-  const { picked, pick, hold, passOn, putAway, toChat, gone } = useBots();
+  const { picked, pick, hold, passOn, putAway, gone } = useBots();
   const { reply, aware, replies, others, week } = useInboxItems();
   const trend = useQuery(overlayQuery.inboxItems('trend', 'inbox'));
   const groups = useQuery(overlayQuery.inboxGroups('inbox'));
@@ -92,15 +94,11 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
   }
 
   const row = (zone: string, x: ItemOut, ids: string[], when: string, isLate = false) => (
-    <LineRow key={x.id} zone={zone} id={x.id} who={x.author} what={x.ask || x.excerpt} when={when} late={isLate}>
-      <Quote text={x.excerpt} small />
-      <p className="bt-note">{checkedText(x, t)}</p>
-      <div className="bt-acts">
+    <LineRow key={x.id} zone={zone} id={x.id} who={x.author} what={x.ask} when={when} late={isLate}>
+      <Said item={x} done={(
         <Act small icon="check" onClick={() => seen(ids, t('ui.Bots.done'))} data-testid="inbox-row-done">
           {x.needs_action ? t('ui.Bots.done') : t('ui.Bots.seen')}</Act>
-        <OpenLink small url={x.url} label={t('ui.InboxOverlay.reply.openOriginal')} />
-        <Act small icon="forum" onClick={() => toChat(inboxChatPrompt(x))}>{t('ui.InboxOverlay.toChat')}</Act>
-      </div>
+      )} />
     </LineRow>
   );
   const dueGroup = (key: 'later' | 'late', label: string, icon: string, hue: Hue): RestGroup => {
@@ -180,10 +178,33 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
   );
 }
 
+/** What an item of a quiet list says, once it is opened (the list was read without it), and
+ *  what to do with it. */
+function Said({ item, cut, done }: { item: ItemOut; cut?: number; done: ReactNode }) {
+  const { t } = useTranslation();
+  const { toChat } = useBots();
+  const q = useQuery(overlayQuery.inboxItem(item.id));
+  const whole = q.data ?? item;
+  const has = !!q.data || !!whole.excerpt;      // read once, or the list had it (an older backend)
+  return (
+    <>
+      {has ? <Quote text={whole.excerpt} cut={cut} small />
+        : q.isPending ? <p className="bt-note" role="status">{t('ui.OverlayHost.loading')}</p>
+          : <OverlayError compact message={t('ui.InboxOverlay.loadError')} onRetry={() => { void q.refetch(); }} />}
+      {q.data && <p className="bt-note">{checkedText(q.data, t)}</p>}
+      <div className="bt-acts">
+        {done}
+        <OpenLink small url={whole.url} label={t('ui.InboxOverlay.reply.openOriginal')} />
+        <Act small icon="forum" disabled={!has} onClick={() => toChat(inboxChatPrompt(whole))}>{t('ui.InboxOverlay.toChat')}</Act>
+      </div>
+    </>
+  );
+}
+
 /** One thing due within the week: its day, and in place what the message says. */
 function DueRow({ due: { item, ids }, onDone }: { due: Due; onDone: () => void }) {
   const { t, i18n } = useTranslation();
-  const { picked, pick, toChat } = useBots();
+  const { picked, pick } = useBots();
   const at = useArrive<HTMLButtonElement>(item.id);
   const open = picked.week === item.id;
   return (
@@ -195,13 +216,7 @@ function DueRow({ due: { item, ids }, onDone }: { due: Due; onDone: () => void }
           <small className="lk-cut">{[item.author, ids.length > 1 && t('ui.Bots.merged', { count: ids.length })].filter(Boolean).join(' · ')}</small>
         </span>
       </>}>
-      <Quote text={item.excerpt} cut={84} small />
-      <p className="bt-note">{checkedText(item, t)}</p>
-      <div className="bt-acts">
-        <Act small icon="check" onClick={onDone} data-testid="inbox-due-done">{t('ui.Bots.done')}</Act>
-        <OpenLink small url={item.url} label={t('ui.InboxOverlay.reply.openOriginal')} />
-        <Act small icon="forum" onClick={() => toChat(inboxChatPrompt(item))}>{t('ui.InboxOverlay.toChat')}</Act>
-      </div>
+      <Said item={item} cut={84} done={<Act small icon="check" onClick={onDone} data-testid="inbox-due-done">{t('ui.Bots.done')}</Act>} />
     </Open>
   );
 }

@@ -26,8 +26,9 @@ process.env.TZ = 'UTC';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { BotCard, BotDetail, DraftView, PublishedComment } from '../../services/bots';
+import type { BotCard, BotDetail, BotReport, DraftView, PublishedComment, WakePage } from '../../services/bots';
 import reviewPage from './__fixtures__/bot-page-review.json';
+import reviewHistory from './__fixtures__/bot-history-review.json';
 import reviewDraft from './__fixtures__/bot-draft-review.json';
 import published from './__fixtures__/bot-published-comments.json';
 
@@ -38,6 +39,8 @@ const svc = vi.hoisted(() => ({
   draft: vi.fn<(id: string) => Promise<DraftView>>(),
   enable: vi.fn(),
   publishedComments: vi.fn<(id: string) => Promise<PublishedComment[]>>(),
+  wakes: vi.fn<(id: string, before?: string) => Promise<WakePage>>(),
+  report: vi.fn<(id: string) => Promise<BotReport>>(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
@@ -53,6 +56,7 @@ import type { T } from './botsText';
 import type { BotsTarget } from '../../contexts/LayoutContext';
 
 const PAGE = reviewPage as unknown as BotDetail;
+const HISTORY = reviewHistory as unknown as BotReport & Pick<WakePage, 'wakes'>;
 const DRAFT = reviewDraft as unknown as DraftView;
 const COMMENTS = published.comments as PublishedComment[];
 const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
@@ -69,7 +73,11 @@ function renderBots(tab?: BotsTarget['tab']) {
 /** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
 const asRoster = async () => ({ channels_readable: true, bots: (await svc.list()).map((c) => ({
   ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
-beforeEach(() => { svc.roster.mockImplementation(asRoster); });
+beforeEach(() => {
+  svc.roster.mockImplementation(asRoster);
+  svc.wakes.mockResolvedValue({ wakes: HISTORY.wakes, more: false });
+  svc.report.mockResolvedValue(HISTORY);
+});
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -168,9 +176,26 @@ describe('a review Bot page', () => {
     expect(failed.textContent).toContain('fetch failed: the login expired');
   });
 
+  it('its earlier wakes come a page at a time, after the last one shown', async () => {
+    svc.list.mockResolvedValue([reviewCard]);
+    svc.detail.mockResolvedValue(PAGE);
+    svc.publishedComments.mockResolvedValue([]);
+    const [first, second, ...older] = HISTORY.wakes;
+    svc.wakes.mockImplementation(async (_id, before) => (before ? { wakes: older, more: false } : { wakes: [first, second], more: true }));
+    renderBots('settings');
+    expect(svc.wakes).not.toHaveBeenCalled();            // the settings show none
+    fireEvent.click(await screen.findByTestId('bot-gear-runs'));
+    expect(within(await screen.findByTestId('bot-wakes')).queryByTestId('bot-wake-w-r0')).toBeNull();
+    fireEvent.click(screen.getByTestId('bot-wakes-earlier'));
+    await screen.findByTestId('bot-wake-w-r0');
+    expect(svc.wakes.mock.calls).toEqual([['cr-review', undefined], ['cr-review', second.wake]]);
+    expect(screen.queryByTestId('bot-wakes-earlier')).toBeNull();
+  });
+
   it('counts its reviews in the week\'s one sentence', async () => {
     svc.list.mockResolvedValue([reviewCard]);
-    svc.detail.mockResolvedValue({ ...PAGE, report: { ...PAGE.report!, reviews: { reviewed: 2, published: 4, kept: 3 } } });
+    svc.detail.mockResolvedValue(PAGE);
+    svc.report.mockResolvedValue({ ...HISTORY, report: { ...HISTORY.report!, reviews: { reviewed: 2, published: 4, kept: 3 } } });
     svc.publishedComments.mockResolvedValue(COMMENTS);
     renderBots('report');
     const line = await screen.findByTestId('bot-report');
@@ -191,10 +216,10 @@ describe('a review Bot page', () => {
   });
 
   it('a row without a view shows no empty label', async () => {
-    const rows = PAGE.summary.last_wakes[1].actions!.map((a) => ({ ...a, view: '' }));
-    const page = { ...PAGE, summary: { ...PAGE.summary, last_wakes: [{ ...PAGE.summary.last_wakes[1], actions: rows }] } };
+    const rows = HISTORY.wakes[1].actions!.map((a) => ({ ...a, view: '' }));
+    svc.wakes.mockResolvedValue({ wakes: [{ ...HISTORY.wakes[1], actions: rows }], more: false });
     svc.list.mockResolvedValue([reviewCard]);
-    svc.detail.mockResolvedValue(page);
+    svc.detail.mockResolvedValue(PAGE);
     svc.publishedComments.mockResolvedValue([]);
     renderBots('settings');
     fireEvent.click(await screen.findByTestId('bot-gear-runs'));

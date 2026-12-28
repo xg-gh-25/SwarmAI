@@ -7,7 +7,7 @@
  */
 /* eslint-disable react-refresh/only-export-components */
 import { useTranslation } from 'react-i18next';
-import type { SwarmOutDecision, SwarmOutHostAnswer, SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
+import type { SwarmOutDecision, SwarmOutHostAnswer, SwarmOutResult, SwarmOutOpenRun } from '../../services/swarmOut';
 import { Act } from '../look';
 import { Tabs } from '../overlay';
 import { DecisionsList } from './funnel';
@@ -26,7 +26,7 @@ type T = (key: string, o?: Record<string, unknown>) => string;
  *  there are some or a result says who stepped in; the process when steps were counted; the
  *  cost when a result was read; lessons when some came back; how it was sent when the
  *  dispatch's steps were recorded. */
-export function recordsOf(t: T, r: SwarmOutRun, res: SwarmOutResult | null, decisions: number | null): { key: RecordKey; figure: string }[] {
+export function recordsOf(t: T, r: SwarmOutOpenRun, res: SwarmOutResult | null, decisions: number | null): { key: RecordKey; figure: string }[] {
   const out: { key: RecordKey; figure: string }[] = [];
   if ((decisions ?? 0) > 0 || res) out.push({ key: 'autonomy', figure: decisions ? String(decisions) : '' });
   const steps = res?.work.steps.total ?? 0;
@@ -43,7 +43,7 @@ export function recordsOf(t: T, r: SwarmOutRun, res: SwarmOutResult | null, deci
 }
 
 export function RunRecord({ r, res, keys, value, onChange, onBack, answers, decisions, now }: {
-  r: SwarmOutRun; res: SwarmOutResult | null; keys: RecordKey[]; value: RecordKey;
+  r: SwarmOutOpenRun; res: SwarmOutResult | null; keys: RecordKey[]; value: RecordKey;
   onChange: (k: RecordKey) => void; onBack: () => void;
   answers: SwarmOutHostAnswer[]; decisions: SwarmOutDecision[] | null; now: number;
 }) {

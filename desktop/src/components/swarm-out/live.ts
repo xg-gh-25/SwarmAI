@@ -16,7 +16,7 @@
  * switch speaks the new language. Text a Hive wrote is data and is never translated.
  */
 import i18n from '../../i18n';
-import { type SwarmOutCheckStatus, type SwarmOutFleet, type SwarmOutRepoFact, type SwarmOutResult, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
+import { type SwarmOutCheckStatus, type SwarmOutFleet, type SwarmOutRepoFact, type SwarmOutOpenRun, type SwarmOutResult, type SwarmOutRun, type SwarmOutRunResult, type SwarmOutRuns } from '../../services/swarmOut';
 import { DIMENSIONS, type RunJudge, type Verdict } from './shapes';
 import { type Tone } from './tone';
 import { reloadFleet, reloadRuns, useSharedFleet, useSharedRuns } from './runsPoll';
@@ -267,7 +267,7 @@ export function tokenCount(n: number): string {
 
 /** All the tokens a run used, or null when not known (no record, or a record kept
  *  before the cache was counted: input + output alone would be a small fraction). */
-export function tokenTotal(res: SwarmOutResult): number | null {
+export function tokenTotal(res: Pick<SwarmOutResult, 'tokens'>): number | null {
   const t = res.tokens;
   if (!t || t.cache_read == null || t.cache_write == null) return null;
   return t.input + t.output + t.cache_read + t.cache_write;
@@ -294,7 +294,7 @@ export function modelLabel(name: string): string {
  *  product keeps for the person, and a question nobody answered is the run waiting, so
  *  neither counts (design 2026-11-01-brain-eval-and-runs §3; the local twin is
  *  backend core/run_interventions). */
-export function interventionsOf(res: SwarmOutResult): number | null {
+export function interventionsOf(res: Pick<SwarmOutRunResult, 'work'>): number | null {
   const h = res.work.human;
   // a record kept before what the person said was counted: not known, never a smaller number
   return h.said == null ? null : h.answered_questions + h.said;
@@ -352,8 +352,9 @@ export function tokenStats(res: SwarmOutResult): RunStat[] {
 }
 
 /** The Brain and the Project Agent a run went under, for the card's two labelled
- *  fields (the dispatch record's, else the result's). No Project Agent: both say so. */
-export function agentFacts(r: SwarmOutRun): { brain: string; agent: string; title?: string; none: boolean } {
+ *  fields (the dispatch record's, else the result's). No Project Agent: both say so. ``title``
+ *  (the definition's revision, what it was to deliver) is known once the run is opened. */
+export function agentFacts(r: SwarmOutOpenRun): { brain: string; agent: string; title?: string; none: boolean } {
   const pa = r.project_agent;
   const brain = pa?.brain ?? r.result?.project_agent?.brain ?? null;
   if (!brain) return { brain: i18n.t('swarmOut.card.noBrain'), agent: i18n.t('swarmOut.card.noAgent'), none: true };
@@ -366,17 +367,24 @@ export function agentFacts(r: SwarmOutRun): { brain: string; agent: string; titl
   return { brain, agent: [mode, profile].filter(Boolean).join(' · ') || i18n.t('swarmOut.card.agentDefault'), title: parts.join('\n') || undefined, none: false };
 }
 
-/** A pipeline run's five audit rows as the JudgeTag's shape (in its dimension order;
- *  a dimension the run does not carry is N/A), or null for any other run. */
-export function runJudge(res: SwarmOutResult): RunJudge | null {
+/** A pipeline run's five audit verdicts in the JudgeTag's dimension order (one the run does not
+ *  carry is N/A), or null for any other run. */
+export function verdictsOf(res: Pick<SwarmOutRunResult, 'pipeline'>): RunJudge['verdicts'] | null {
   const audit = res.pipeline?.audit ?? [];
-  if (!res.pipeline || audit.length === 0) return null;
+  if (audit.length === 0) return null;
   const norm = (v: string | null): Verdict => (v === 'N/A' ? 'NA' : (['PASS', 'WARN', 'BLOCK', 'NA', 'PENDING'].includes(v ?? '') ? v as Verdict : 'NA'));
-  const row = (d: string) => audit.find((a) => a.dim === d);
+  return DIMENSIONS.map((d) => norm(audit.find((a) => a.dim === d)?.verdict ?? null)) as RunJudge['verdicts'];
+}
+
+/** The same with each dimension's detail, as the JudgeTag's shape. */
+export function runJudge(res: SwarmOutResult): RunJudge | null {
+  const verdicts = verdictsOf(res);
   const p = res.pipeline;
+  if (!verdicts || !p) return null;
+  const row = (d: string) => p.audit.find((a) => a.dim === d);
   return {
     outcome: [p.status, p.landing, p.landed_sha].filter(Boolean).join(' · ').toUpperCase(),
-    verdicts: DIMENSIONS.map((d) => norm(row(d)?.verdict ?? null)) as RunJudge['verdicts'],
+    verdicts,
     numbers: DIMENSIONS.map((d) => row(d)?.detail ?? '') as RunJudge['numbers'],
   };
 }

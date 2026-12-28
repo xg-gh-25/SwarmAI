@@ -607,6 +607,7 @@
       "why": "Why it asks you",
       "revert": "What reverting does",
       "onHost": "this machine",
+      "unread": "What it asks has not been read yet. It is read again in a moment.",
       "revertCommits": "The session reverts these commits, then the run ends",
       "revertFiles": "The session moves these files out of the Brain, then the run ends"
     },

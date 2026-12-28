@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Union
 
 import pytest
 import yaml
@@ -60,7 +61,8 @@ def test_every_contract_route_exists():
 def test_routes_return_the_contract_models():
     by_route = {(m, _norm(r.path)): r.response_model for r in router.routes for m in r.methods}
     assert by_route[("GET", "/api/inbox/counts")] is contract.InboxCounts
-    assert by_route[("GET", "/api/inbox/items")] == list[contract.ItemOut]
+    assert by_route[("GET", "/api/inbox/items")] == Union[list[contract.ItemOut], list[contract.ItemBrief]]
+    assert by_route[("GET", "/api/inbox/items/{id}")] is contract.ItemOut
     assert by_route[("GET", "/api/inbox/items/{id}/target")] is contract.TargetOut
     assert by_route[("GET", "/api/inbox/items/{id}/draft")] is contract.DraftOut
     assert by_route[("POST", "/api/inbox/items/{id}/redraft")] is contract.DraftOut
@@ -140,6 +142,64 @@ async def test_draft_is_made_on_first_read_only(env):
     assert three.json()["text"] == "draft 2"
     latest = (await http.get(f"/api/inbox/items/{item['id']}/draft")).json()
     assert latest["id"] == three.json()["id"]
+
+
+async def test_a_quiet_list_says_what_its_rows_show_and_an_item_the_rest(env):
+    """``brief``: no message text, link or sender id in the list; the item's own read has them."""
+    _fake, http, _made, _cfg = env
+    item = await fx.add_item(lane="aware")
+    whole = (await http.get("/api/inbox/items?lane=aware")).json()[0]
+    row = (await http.get("/api/inbox/items?lane=aware&brief=1")).json()[0]
+    assert set(row) == set(contract.ItemBrief.model_fields) and row == {k: whole[k] for k in row}
+    assert not {"excerpt", "url", "author_id"} & set(row)
+    one = (await http.get(f"/api/inbox/items/{item['id']}")).json()
+    assert one == whole and one["excerpt"]
+    assert (await http.get("/api/inbox/items/nope")).status_code == 404
+
+
+async def test_a_draft_says_who_it_was_written_for_without_asking_the_source(env):
+    """The recipient the draft kept comes with it; the source is not opened for it. A send with
+    its fingerprint is checked against the source like any other: the same recipient goes out,
+    a changed one is refused and sends nothing."""
+    from core.inbox import store
+    fake, http, _made, _cfg = env
+    item = await fx.add_item()
+    await http.get(f"/api/inbox/items/{item['id']}/draft")
+    live = (await http.get(f"/api/inbox/items/{item['id']}/target")).json()
+    asked = []
+    real = store.open_source
+
+    async def counted(row):
+        asked.append(row["id"])
+        return await real(row)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(store, "open_source", counted)
+        known = (await http.get(f"/api/inbox/items/{item['id']}/draft")).json()["target"]
+        assert known == live and asked == []
+        body = {"text": "x", "target_sha": known["target_sha"]}
+        was = fake.target
+        fake.target = fx.ReplyTarget(label="Other", recipients=("other@example.com",))
+        refused = await http.post(f"/api/inbox/items/{item['id']}/send", json=body)
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == "target_changed"
+        assert not fake.replied
+        fake.target = was
+        assert (await http.post(f"/api/inbox/items/{item['id']}/send", json=body)).json()["status"] == "sent"
+
+
+async def test_a_signed_out_source_and_an_older_draft(env):
+    from database import db
+    _fake, http, _made, _cfg = env
+    item = await fx.add_item()
+    first = (await http.get(f"/api/inbox/items/{item['id']}/draft")).json()
+    for health in ("auth_failed", "read_only"):
+        await db.inbox_update_source("s1", "2026-01-01T00:00:00+00:00", health=health)
+        assert (await http.get(f"/api/inbox/items/{item['id']}/draft")).json()["target"]["can_send"] is False
+    # a draft from before drafts kept their recipient
+    row = {**await db.inbox_get_draft(first["id"]), "id": "dr_old", "created_at": "2099-01-01T00:00:00+00:00",
+           "target": "{}", "target_sha": "", "shown_at": None, "shown_sha": None}
+    await db.inbox_insert_draft(row)
+    got = (await http.get(f"/api/inbox/items/{item['id']}/draft")).json()
+    assert got["id"] == "dr_old" and got["target"] is None
 
 
 async def test_draft_history_is_own_messages_to_the_counterparty(env):

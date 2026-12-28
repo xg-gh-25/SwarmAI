@@ -29,11 +29,14 @@ import App from './App';
 import './index.css';
 import { initLogForwarder } from './services/logForwarder';
 import { initCallerKey } from './services/callerKey';
+import { startPageWatch } from './services/pageWatch';
 
 // Persist frontend console errors/warnings to ~/.swarm-ai/logs/frontend.log
 // so UI issues can be diagnosed from logs without opening DevTools. Must run
 // before render so early errors are captured. Idempotent + best-effort.
 initLogForwarder();
+// ... and why a page did not answer (services/pageWatch)
+startPageWatch();
 
 // The person's caller key (services/callerKey.ts): wrap fetch before anything sends, then
 // fetch the key from the shell. Never blocks the render.

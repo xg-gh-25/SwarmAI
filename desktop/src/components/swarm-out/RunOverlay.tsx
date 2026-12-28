@@ -33,6 +33,7 @@ import type { RunWalk } from './run/openRunPage';
 import { useOwnClick } from './run/useOwnClick';
 import { useRunFrame } from './run/useRunFrame';
 import { useRunScroll } from './run/useRunScroll';
+import { useWholeRun } from './run/useWholeRun';
 
 /** The position label and the previous / next labels of each walk: "waiting for you"
  *  only where the order is the runs that wait for the person. */
@@ -66,7 +67,7 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
   now: number;
 }) {
   const { t } = useTranslation();
-  const r = runs.find((x) => x.dispatch_id === id) ?? null;
+  const r = useWholeRun(runs.find((x) => x.dispatch_id === id) ?? null);
   const hidden = useContext(PanelHiddenContext);
   const dialogRef = useRef<HTMLDivElement>(null);
   // focus goes back to what opened it when it closes (it closes by unmounting)

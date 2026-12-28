@@ -64,8 +64,8 @@ def test_the_person_changes_a_bot_and_reads_its_page(client):
     page = c.get(f"/api/bots/{BOT}").json()
     assert page["status"] == "online"
     assert page["goal"]["said"].startswith("Nobody")
-    assert page["summary"]["measures"]["handled_share"][0]["value"] == 0.4
-    assert page["summary"]["last_wakes"][0]["wake"] == "w1"
+    assert c.get(f"/api/bots/{BOT}/report").json()["lines"]["handled_share"] == [0.4]
+    assert [w["wake"] for w in c.get(f"/api/bots/{BOT}/wakes").json()["wakes"]] == ["w1"]
     assert c.post(f"/api/bots/{BOT}/pause").json()["status"] == "paused"
     assert c.post(f"/api/bots/{BOT}/resume").json()["status"] == "online"
     assert c.get("/api/bots").json()[0]["id"] == BOT
@@ -92,8 +92,9 @@ def test_resuming_a_bot_asks_the_runtime_to_check_it_now(client, monkeypatch):
 
 
 def test_the_page_of_the_fixture_ledger_is_the_desktop_fixture(client, monkeypatch):
-    """The Bots card's test renders desktop/.../__fixtures__/bot-page.json: this keeps it the
-    page this API answers for the fixture ledger (tests/fixtures/bots/ledger.jsonl)."""
+    """The Bots card's test renders desktop/.../__fixtures__/bot-page.json and bot-history.json:
+    this keeps them the page, the wakes and the measures' lines this API answers for the
+    fixture ledger (tests/fixtures/bots/ledger.jsonl)."""
     import json
     import shutil
     from pathlib import Path
@@ -103,13 +104,36 @@ def test_the_page_of_the_fixture_ledger_is_the_desktop_fixture(client, monkeypat
     here = Path(__file__).resolve().parent
     shutil.copy(here / "fixtures" / "bots" / "ledger.jsonl", ledger.ledger_path(BOT))
     page = c.get(f"/api/bots/{BOT}").json()
-    fixture = json.loads((here.parents[1] / "desktop" / "src" / "components" / "layout"
-                          / "__fixtures__" / "bot-page.json").read_text(encoding="utf-8"))
+    folder = here.parents[1] / "desktop" / "src" / "components" / "layout" / "__fixtures__"
+    fixture, history = (json.loads((folder / n).read_text(encoding="utf-8")) for n in ("bot-page.json", "bot-history.json"))
+    assert c.get(f"/api/bots/{BOT}/wakes").json() == {"wakes": history["wakes"], "more": False}
+    assert c.get(f"/api/bots/{BOT}/report").json()["lines"] == history["lines"]
     for d in (page, fixture):
         d["goal"]["at"] = None
         d["accepted"]["at"] = None
-        d["report"] = None      # the last 7 days counted from now: shown, not pinned here
     assert page == fixture
+
+
+def test_a_bots_page_does_not_grow_with_its_history(client):
+    """A year of wakes: the page answers what is open, the wakes come by page and a measure's
+    line is as many readings as it is drawn with, its first and its last among them."""
+    c, ws = client
+    bf.ready_bot(ws)
+    before = len(c.get(f"/api/bots/{BOT}").content)
+    for i in range(1000):
+        executor.record(BOT, "wake", wake=f"w{i}", outcome="done", measures={"handled_share": i})
+    page = c.get(f"/api/bots/{BOT}")
+    assert len(page.content) < before + 200 and "last_wakes" not in page.json()["summary"]
+    first = c.get(f"/api/bots/{BOT}/wakes").json()
+    assert [w["wake"] for w in first["wakes"]] == [f"w{i}" for i in range(999, 979, -1)] and first["more"]
+    then = c.get(f"/api/bots/{BOT}/wakes", params={"before": "w980", "limit": 3}).json()
+    assert [w["wake"] for w in then["wakes"]] == ["w979", "w978", "w977"] and then["more"]
+    # one the ledger no longer holds: never the newest page a second time
+    assert c.get(f"/api/bots/{BOT}/wakes", params={"before": "gone"}).json() == {"wakes": [], "more": False}
+    last = c.get(f"/api/bots/{BOT}/wakes", params={"before": "w2"}).json()
+    assert [w["wake"] for w in last["wakes"]] == ["w1", "w0"] and last["more"] is False
+    line = c.get(f"/api/bots/{BOT}/report").json()["lines"]["handled_share"]
+    assert len(line) == 96 and (line[0], line[-1]) == (0, 999) and line == sorted(line)
 
 
 def test_a_proposal_is_shown_whole_and_accepting_it_answers_its_escalation(client, monkeypatch):

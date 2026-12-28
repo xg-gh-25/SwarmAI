@@ -220,7 +220,9 @@ class TestBrainsList:
             f"expected exactly 1 (aggregate-once-then-partition)"
         )
         # the desktop's own read of the queue is recent: the gallery uses it, no second scan
-        assert client.get("/api/ddd/brains").status_code == 200 and calls["n"] == 1
+        import routers.ddd_brain as m
+        again = lambda: (m._GALLERY.update(of=None), client.get("/api/ddd/brains"))[1]  # noqa: E731
+        assert again().status_code == 200 and calls["n"] == 1
         # a read that began before the last one and ends after it changes nothing
         root, at, _ = aa._LAST_COUNTS
         monkeypatch.setattr(aa, "_LAST_COUNTS", (root, at + 5, {"newer": {"job": 1}}))
@@ -229,7 +231,7 @@ class TestBrainsList:
         # an old one is read again
         root, at, counts = aa._LAST_COUNTS
         monkeypatch.setattr(aa, "_LAST_COUNTS", (root, at - aa.COUNTS_FRESH_S - 10, counts))
-        assert client.get("/api/ddd/brains").status_code == 200 and calls["n"] == 2
+        assert again().status_code == 200 and calls["n"] == 2
 
     def test_no_recall_heat_number_anywhere(self, client):
         """ref_count is dead → NO heat/crown/recall number in the payload (R30#4)."""
@@ -1042,6 +1044,136 @@ class TestListBrainsLegDegradation:
         assert any("runs" in r.message and "degraded" in r.message for r in caplog.records), (
             "a leg raise must be LOGGED as degraded, not silently swallowed"
         )
+
+
+class TestGalleryAnswersFromItsLastResult:
+    """GET /ddd/brains: the last answer at once, a new one behind it; another set of Brains is
+    waited for."""
+
+    @pytest.fixture
+    def slow(self, monkeypatch, tmp_path):
+        """The router with two Brains and readings that end when they are let go."""
+        import asyncio
+        import routers.ddd_brain as m
+        names, state = ["Alpha", "Beta"], {"n": 0, "go": None}
+        monkeypatch.setattr(m, "_list_project_dirs", lambda: [tmp_path / n for n in names])
+        monkeypatch.setattr(m, "_workspace_root", lambda: tmp_path)
+        monkeypatch.setattr(m, "get_pinned_projects", lambda: ["Alpha"])
+        monkeypatch.setattr(m, "_GALLERY", {"of": None, "data": None, "at": 0.0, "task": None, "task_of": None})
+
+        async def gallery(dirs, behind=False):
+            state["n"] += 1
+            n = state["n"]
+            if state["go"] is not None:
+                await state["go"].wait()
+            return {"brains": [{"name": d.name, "read": n} for d in dirs], "general": None}
+        monkeypatch.setattr(m, "_gallery", gallery)
+        return m, names, state, asyncio
+
+    def test_a_slow_reading_never_holds_the_answer(self, slow):
+        m, _names, state, asyncio = slow
+
+        async def go():
+            first = await m.list_brains()
+            assert [b["read"] for b in first["brains"]] == [1, 1] and first["pinned"] == ["Alpha"]
+            assert first["refreshing"] is False
+            m._GALLERY["at"] -= m.GALLERY_FRESH_S + 1
+            state["go"] = asyncio.Event()                       # the next reading does not end
+            for _ in range(3):
+                held = await asyncio.wait_for(m.list_brains(), 1)
+                assert [b["read"] for b in held["brains"]] == [1, 1] and held["refreshing"] is True
+            assert state["n"] == 2                              # one reading for all of them
+            state["go"].set()
+            await m._GALLERY["task"]
+            await asyncio.sleep(0)
+            new = await m.list_brains()
+            assert [b["read"] for b in new["brains"]] == [2, 2] and new["refreshing"] is False
+        asyncio.run(go())
+
+    def test_after_a_change_the_list_is_read_again_and_not_from_before_it(self, slow):
+        """``fresh``: a young answer is read again behind, and a reading that began before the
+        change neither counts as the new one nor takes its place when it ends later."""
+        m, _names, state, asyncio = slow
+
+        async def go():
+            await m.list_brains()
+            changed = await m.list_brains(fresh=True)
+            assert changed["refreshing"] is True
+            await m._GALLERY["task"]
+            await asyncio.sleep(0)
+            assert (await m.list_brains())["brains"][0]["read"] == 2
+            m._GALLERY["at"] -= m.GALLERY_FRESH_S + 1
+            state["go"] = asyncio.Event()
+            await m.list_brains()                               # a reading that began before
+            await asyncio.sleep(0)
+            early, state["go"] = state["go"], asyncio.Event()
+            old = m._GALLERY["task"]
+            await m.list_brains(fresh=True)
+            new = m._GALLERY["task"]
+            await asyncio.sleep(0)
+            state["go"].set()
+            await new
+            early.set()
+            await old
+            await asyncio.sleep(0)
+            assert (await m.list_brains())["brains"][0]["read"] == 4
+        asyncio.run(go())
+
+    def test_a_reading_behind_leaves_a_worker_to_who_waits(self, slow, monkeypatch):
+        """Ten slow Brains are read behind the last answer: the next asker lists its folders at
+        once, beside them, on the same pool of two."""
+        m, names, _state, asyncio = slow
+        import threading, time
+        from core import executors
+        monkeypatch.undo()
+        go_on, running, most = threading.Event(), [], []
+
+        def summary(d, *_a):
+            running.append(d.name)
+            most.append(len(running))
+            go_on.wait(5)
+            running.remove(d.name)
+            return {"name": d.name}
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(m, "_brain_summary", summary)
+            mp.setattr(m, "_general_summary", lambda: None)
+            mp.setattr(m, "_run_facts", lambda _ws: {})
+
+            async def go():
+                reading = asyncio.ensure_future(m._gallery([Path(f"/none/b{i}") for i in range(10)], True))
+                while not running:
+                    await asyncio.sleep(0.01)
+                t = time.monotonic()
+                await executors.run_nav(lambda: None)
+                took = time.monotonic() - t
+                go_on.set()
+                await reading
+                return took
+            assert asyncio.run(go()) < 1 and max(most) == 1
+
+    def test_a_new_brain_is_in_the_very_next_answer(self, slow):
+        m, names, state, asyncio = slow
+
+        async def go():
+            await m.list_brains()
+            names.append("Gamma")
+            assert [b["name"] for b in (await m.list_brains())["brains"]] == ["Alpha", "Beta", "Gamma"]
+        asyncio.run(go())
+
+    def test_a_reading_that_failed_leaves_the_last_answer(self, slow, monkeypatch):
+        m, _names, state, asyncio = slow
+
+        async def broken(_dirs, behind=False):
+            raise OSError("disk")
+
+        async def go():
+            await m.list_brains()
+            m._GALLERY["at"] -= m.GALLERY_FRESH_S + 1
+            monkeypatch.setattr(m, "_gallery", broken)
+            for _ in range(2):
+                assert [b["read"] for b in (await m.list_brains())["brains"]] == [1, 1]
+                await asyncio.sleep(0.01)
+        asyncio.run(go())
 
 
 class TestGallerySlowLog:

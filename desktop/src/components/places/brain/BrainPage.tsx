@@ -19,7 +19,7 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { useOverlay } from '../../../contexts/OverlayContext';
-import { useBrainsWithPinned } from '../../../services/ddd';
+import { brainsChanged, useBrainsWithPinned } from '../../../services/ddd';
 import { takeOverlayTarget } from '../../../utils/overlayTarget';
 import { ErrorBoundary } from '../../common/ErrorBoundary';
 import type { OverlayId } from '../../layout/overlayIds';
@@ -139,7 +139,7 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     withdrawn: (anchor, brain) => {
       setGone((g) => new Set([...g, anchor]));
       void invalidateOverlay(qc, 'brain');
-      void qc.invalidateQueries({ queryKey: ['brains-with-pinned'] });
+      brainsChanged(qc);
       // no name: it can be any Brain's
       for (const key of ['brain-knowledge', 'brain-detail']) void qc.invalidateQueries({ queryKey: brain ? [key, brain] : [key] });
       // what every reply carries, and what was learned, are other views of the same entries

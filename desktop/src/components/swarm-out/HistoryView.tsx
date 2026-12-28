@@ -14,7 +14,7 @@
 import { Act, Go } from '../look';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SwarmOutFleet, SwarmOutRuns } from '../../services/swarmOut';
+import type { SwarmOutFleet, SwarmOutRun, SwarmOutRuns } from '../../services/swarmOut';
 import { openRunPage } from './run/openRunPage';
 import { CostSection } from './CostSection';
 import { discardedOf, groupKey, matches, needsLook, RECORD_FILTERS, type GroupDim, type RecordFilter } from './historyStats';
@@ -26,7 +26,7 @@ import { shortMoney, type WeekStats } from './home/weekStats';
 const PAGE = 20;
 const LOOK = 5;
 const pct = (x: number) => Math.round(x * 100);
-const costOf = (r: { result?: { cost_usd: number | null; cost_partial?: boolean } | null }): string | null => {
+const costOf = (r: SwarmOutRun): string | null => {
   const v = r.result?.cost_usd;
   return v == null ? null : `${r.result?.cost_partial ? '≥ ' : ''}$${v < 0.1 ? v.toFixed(2) : v.toFixed(1)}`;
 };

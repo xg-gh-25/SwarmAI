@@ -45,14 +45,14 @@ import hashlib
 import json
 import logging
 from datetime import datetime, time as dtime, timedelta
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from core import caller_identity, caller_policy, executors
 from core.inbox import connect, drafting, feedback, groups, heat, runner, send, store
-from core.inbox.models import ItemState, Lane, Message, SendStatus
+from core.inbox.models import ItemState, Lane, Message, SendStatus, SourceHealth
 from schemas.inbox import (
     AvailableSourceOut,
     DraftOut,
@@ -63,6 +63,7 @@ from schemas.inbox import (
     GroupOut,
     InboxCounts,
     ItemActionRequest,
+    ItemBrief,
     ItemHeat,
     ItemOut,
     ItemsActionOut,
@@ -136,14 +137,17 @@ async def get_counts(bot: Optional[BotName] = None) -> InboxCounts:
     return InboxCounts(**await store.counts(bot))
 
 
-@router.get("/items", response_model=list[ItemOut])
+@router.get("/items", response_model=Union[list[ItemOut], list[ItemBrief]])
 async def list_items(lane: Literal["reply", "proposed", "aware", "trend"] = Query(...),
                      bot: Optional[BotName] = None,
-                     q: str = Query("", max_length=200)) -> list[ItemOut]:
+                     q: str = Query("", max_length=200),
+                     brief: bool = False) -> list[ItemOut] | list[ItemBrief]:
+    """The open items of a lane. ``brief``: only what a row shows before it is opened."""
     from database import db
     await store.settle_items()   # snoozed items due again woken, old items swept
     sources = {s["id"]: s for s in await db.inbox_list_sources()}
-    return [ItemOut(**store.item_out(r, sources.get(r["source_id"])))
+    out = ItemBrief if brief else ItemOut
+    return [out(**store.item_out(r, sources.get(r["source_id"])))
             for r in await db.inbox_list_items(lane, owner=bot, query=q.strip())]
 
 
@@ -165,6 +169,14 @@ async def list_groups(bot: Optional[BotName] = None) -> list[GroupOut]:
     sources = {s["id"]: s for s in await db.inbox_list_sources()}
     rows = await db.inbox_group_entries(state=ItemState.OPEN.value, since=_week_ago(), owner=bot)
     return [GroupOut(**store.group_out(r, sources.get(r["source_id"]))) for r in rows]
+
+
+@router.get("/items/{item_id}", response_model=ItemOut)
+async def get_item(item_id: str) -> ItemOut:
+    """One item whole: what a row of a ``brief`` list says once it is opened."""
+    from database import db
+    item = await _item(item_id)
+    return ItemOut(**store.item_out(item, await db.inbox_get_source(item["source_id"])))
 
 
 @router.get("/items/{item_id}/target", response_model=TargetOut)
@@ -189,12 +201,32 @@ def _evidence(raw: object) -> list[dict]:
             for r in rows if isinstance(r, dict) and r.get("text")] if isinstance(rows, list) else []
 
 
+#: signed out, or connected to read only
+_SENDS_NOTHING = (SourceHealth.AUTH_FAILED.value, SourceHealth.READ_ONLY.value)
+
+
+async def _known_target(row: dict, item: dict) -> Optional[TargetOut]:
+    """The recipient a draft was written for (``drafting.prepare_draft`` keeps it), without
+    asking the source. ``can_send`` is false when the source is known to send nothing now."""
+    from database import db
+    if not row.get("target_sha"):
+        return None
+    try:
+        kept = json.loads(row.get("target") or "{}")
+        source = await db.inbox_get_source(item["source_id"])
+        return TargetOut(**kept, target_sha=row["target_sha"],
+                         can_send=source is not None and source["health"] not in _SENDS_NOTHING)
+    except (ValueError, TypeError):     # another version's: the source is asked, as without one
+        return None
+
+
 async def _draft_out(row: dict) -> DraftOut:
     from database import db
     item = await db.inbox_get_item(row["item_id"]) or {}
     return DraftOut(id=row["id"], item_id=row["item_id"], text=row["text"], lang=row["lang"] or "",
                     note=row["note"] or "", created_at=row["created_at"],
-                    evidence=_evidence(row.get("evidence")), read_at=store.draft_read_at(item, row))
+                    evidence=_evidence(row.get("evidence")), read_at=store.draft_read_at(item, row),
+                    target=await _known_target(row, item) if item else None)
 
 
 async def _make_draft(item: dict) -> dict:

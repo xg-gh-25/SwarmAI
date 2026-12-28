@@ -57,10 +57,20 @@ describe('the shared runs poll', () => {
     runs.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(answer('later'));
     const h = renderHook(() => useSharedRuns());
     await flush();
-    await act(async () => { vi.advanceTimersByTime(POLL_MS); });
+    await act(async () => { vi.advanceTimersByTime(3 * POLL_MS); });
     await flush();
     expect(runs).toHaveBeenCalledTimes(2);
     expect(h.result.current.data?.runs[0].title).toBe('later');
+  });
+
+  it('an answer that takes longer than a tick is shown: it is not asked again meanwhile', async () => {
+    let first: (d: SwarmOutRuns) => void = () => {};
+    runs.mockImplementationOnce(() => new Promise((res) => { first = res; }));
+    const h = renderHook(() => useSharedRuns());
+    await act(async () => { vi.advanceTimersByTime(POLL_MS + 5_000); });
+    expect(runs).toHaveBeenCalledTimes(1);
+    await act(async () => { first(answer('slow')); });
+    expect(h.result.current.data?.runs[0].title).toBe('slow');
   });
 
   it('keeps the last answer when a poll fails', async () => {

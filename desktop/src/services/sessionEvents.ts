@@ -6,7 +6,8 @@
  * messages, CLI-initiated turns after a background task, channel turns,
  * continuations. This client keeps a single long-lived stream for the whole
  * window (never one per tab: the webview talks HTTP/1.1 to the daemon and caps
- * connections per host, so per-tab streams would starve ordinary requests).
+ * connections per host, so per-tab streams would starve ordinary requests). The
+ * chats' own streams are kept off the connections the pages read on (services/streams).
  *
  * - `connected` turns true on the server's `events_hello` and false when the
  *   stream ends, errors, or stays silent past `silenceMs` (the server sends a
@@ -25,7 +26,7 @@
  */
 import type { StreamEvent } from '../types';
 import { consumeSSEStream } from './chat';
-import { getApiBaseUrl } from './tauri';
+import { holdStream } from './streams';
 
 export interface SessionEnvelope extends StreamEvent {
   sessionId?: string;
@@ -59,7 +60,6 @@ const DEFAULT_SILENCE_MS = 45_000;
 const JOIN = -1;
 
 export function createSessionEventsClient(opts: SessionEventsOptions = {}): SessionEventsClient {
-  const baseUrl = opts.baseUrl ?? getApiBaseUrl;
   const doFetch = opts.fetchImpl ?? ((u: string, i?: RequestInit) => fetch(u, i));
   const delays = opts.reconnectDelaysMs?.length ? opts.reconnectDelaysMs : DEFAULT_DELAYS;
   const silenceMs = opts.silenceMs ?? DEFAULT_SILENCE_MS;
@@ -89,7 +89,7 @@ export function createSessionEventsClient(opts: SessionEventsOptions = {}): Sess
     }
   };
 
-  const buildUrl = () => {
+  const buildUrl = (base: string) => {
     const cur: Record<string, number> = {};
     for (const [sid, seq] of cursors) cur[sid] = seq;
     for (const sid of joins) if (!(sid in cur)) cur[sid] = JOIN;
@@ -98,7 +98,7 @@ export function createSessionEventsClient(opts: SessionEventsOptions = {}): Sess
     if (Object.keys(cur).length) q.set('cursors', JSON.stringify(cur));
     if (epoch) q.set('epoch', epoch);
     const qs = q.toString();
-    return `${baseUrl()}/api/chat/events${qs ? `?${qs}` : ''}`;
+    return `${base}/api/chat/events${qs ? `?${qs}` : ''}`;
   };
 
   const dispatch = (ev: SessionEnvelope) => {
@@ -152,12 +152,14 @@ export function createSessionEventsClient(opts: SessionEventsOptions = {}): Sess
     if (!running || controller) return;
     const ctl = new AbortController();
     controller = ctl;
+    const stream: ReturnType<typeof holdStream> = opts.baseUrl ? { base: opts.baseUrl(), release: () => undefined } : holdStream();
     const finish = () => {
+      stream.release();
       if (silenceTimer !== undefined) { clearTimeout(silenceTimer); silenceTimer = undefined; }
       if (controller === ctl) controller = null;
       scheduleReconnect();
     };
-    doFetch(buildUrl(), { method: 'GET', credentials: 'include', signal: ctl.signal })
+    doFetch(buildUrl(stream.base), { method: 'GET', credentials: 'include', signal: ctl.signal })
       .then(async (resp) => {
         if (!resp.ok || !resp.body) throw new Error(`events stream HTTP ${resp.status}`);
         const reader = resp.body.getReader();
@@ -172,6 +174,7 @@ export function createSessionEventsClient(opts: SessionEventsOptions = {}): Sess
       })
       .catch((err) => {
         if (err?.name !== 'AbortError') console.warn('[sessionEvents] stream failed:', err?.message ?? err);
+        stream.release(err instanceof TypeError);
         finish();
       });
   };

@@ -175,7 +175,7 @@ describe('a draft from before others wrote on', () => {
     fireEvent.change(byId('inbox-draft'), { target: { value: 'My words' } });
     world.items['inbox/reply'] = [item('r1', { moved_at: ago(0) })];
     fireEvent.click(byId('bots-refresh'));
-    await waitFor(() => expect(inbox.items.mock.calls.length).toBeGreaterThan(4));
+    await waitFor(() => expect(inbox.items.mock.calls.length).toBeGreaterThan(2));
     expect((byId('inbox-draft') as HTMLTextAreaElement).value).toBe('My words');
   });
 

@@ -2,8 +2,8 @@
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
  * Reads: the Bot list (each card's status with its reason code, what waits for the person and its headline measure), one Bot's page (definition,
- * goal, acceptance, the SOP as it is now with its hash, status, its ledger
- * summary, open loops, its watch list and its weekly report), and a review Bot's published
+ * goal, acceptance, the SOP as it is now with its hash, status, what is open in its ledger,
+ * open loops and its watch list), its wakes by page, its weekly report, and a review Bot's published
  * comments and its reviewed changes (the person's own read, sent with the caller key).
  * Changes (goal, the watch list, accept with the hash shown, declining a proposed SOP,
  * adding or removing an input, closing what the Bot asked, an open loop or something it
@@ -397,6 +397,8 @@ export interface BotDetail extends BotCard {
   review_scope?: string[];
   /** a review Bot only: its review bar (bot.yaml `review`) */
   review?: ReviewBar;
+  /** a wake of late reviewed a change (also once its review input was taken away) */
+  reviewed?: boolean;
   definition: {
     inputs: string[];
     triggers: Array<{ kind: string; value: string }>;
@@ -425,11 +427,7 @@ export interface BotDetail extends BotCard {
     /** a review Bot's method as its skill holds it now; Accept sends its sha */
     method?: { name: string; text: string | null; sha: string | null; why?: string } | null };
   watch?: WatchList;
-  report?: WeeklyReport | null;
   summary: {
-    last_wakes: WakeRecord[];
-    measures: Record<string, Array<{ at: string; value: number }>>;
-    last_measures: Record<string, number | null>;
     failure_streak: number;
     /** what the Bot keeps track of; an open loop has ``loop`` (promised / waiting) */
     open_items: Array<{ item: string; thread: string; what: string; due: string; loop?: string }>;
@@ -443,6 +441,12 @@ export interface BotDetail extends BotCard {
   open_loops: { promised: OpenLoop[]; waiting: OpenLoop[] };
 }
 
+/** A page of a Bot's wakes, newest first. */
+export interface WakePage { wakes: WakeRecord[]; more: boolean }
+
+/** A Bot's weekly report and, by measure, its readings as its line is drawn, oldest first. */
+export interface BotReport { report: WeeklyReport | null; lines: Record<string, number[]> }
+
 const enc = encodeURIComponent;
 
 export const botsService = {
@@ -455,11 +459,20 @@ export const botsService = {
   /** What the Bots nav card counts: each Bot's attention_count and whether it is a draft
    *  (GET /bots/attention-count). */
   async attentionCounts(): Promise<Pick<BotCard, 'id' | 'attention_count' | 'draft'>[]> {
-    const data = (await api.get('/bots/attention-count')).data;
+    const data = (await api.get('/bots/attention-count', { background: true })).data;
     return Array.isArray(data?.bots) ? data.bots : [];
   },
   async detail(id: string): Promise<BotDetail> {
     return (await api.get<BotDetail>(`/bots/${enc(id)}`)).data;
+  },
+  /** The wakes before the wake `before`; without one, the newest. */
+  async wakes(id: string, before?: string): Promise<WakePage> {
+    const d = (await api.get<Partial<WakePage>>(`/bots/${enc(id)}/wakes`, { params: before ? { before } : {} })).data;
+    return { wakes: Array.isArray(d?.wakes) ? d.wakes : [], more: d?.more === true };
+  },
+  async report(id: string): Promise<BotReport> {
+    const d = (await api.get<Partial<BotReport>>(`/bots/${enc(id)}/report`)).data;
+    return { report: d?.report ?? null, lines: d?.lines ?? {} };
   },
   async setPaused(id: string, paused: boolean): Promise<BotCard> {
     return (await api.post<BotCard>(`/bots/${enc(id)}/${paused ? 'pause' : 'resume'}`, null)).data;

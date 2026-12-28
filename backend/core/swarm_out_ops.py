@@ -75,6 +75,7 @@ _STATIC: "tuple[Op, ...]" = (
     _op("hive.elastic.standby_round", "POST", f"{_SO}/elastic/standby", _PO, "off_machine"),
     _op("hive.fleet", "GET", f"{_SO}/fleet", _PO, "read"),
     _op("run.list", "GET", f"{_SO}/runs", _PO, "read"),
+    _op("run.read", "GET", f"{_SO}/runs/{{dispatch_id}}", _PO, "read"),
     _op("run.result", "GET", f"{_SO}/runs/{{dispatch_id}}/result", _PO, "read"),
     # the title of each id a chat reply names (core/ref_names); a POST for its length only
     _op("ref.names", "POST", f"{_SO}/names", _PO, "read"),

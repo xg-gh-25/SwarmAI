@@ -3,14 +3,15 @@
 import { vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { inboxService, type GroupOut, type ItemOut, type LaneName } from '../../../services/inbox';
-import { botsService, type BotDetail, type RosterRow } from '../../../services/bots';
+import { inboxService, type GroupOut, type ItemOut, type LaneName, type TargetOut } from '../../../services/inbox';
+import { botsService, type BotDetail, type BotReport, type RosterRow, type WakeRecord } from '../../../services/bots';
 import { jobsService, type JobRosterRow } from '../../../services/jobs';
 import { BotsContent } from '../BotsContent';
 import { forgetEdits } from '../kit';
 import { forgetRuns } from '../JobsPage';
 import { forgetVisits } from '../ReviewPage';
 import pageFixture from '../../layout/__fixtures__/bot-page.json';
+import historyFixture from '../../layout/__fixtures__/bot-history.json';
 
 type Spies<S> = { [K in keyof S]: ReturnType<typeof vi.fn> };
 function spies<S extends object>(service: S): Spies<S> {
@@ -35,7 +36,11 @@ export const due = (id: string, days: number, over: Partial<ItemOut> = {}) => it
 export const row = (id: string, over: Partial<RosterRow> = {}): RosterRow => ({
   id, name: id, kind: 'bot', group: 'work', status: 'online', status_reason: '', status_code: 'online', status_params: {},
   attention_count: 0, last_wake_at: null, waits: {}, fresh: 0, ...over });
+/** Who a reply to an item reaches: as its draft kept it, and as the source says. */
+export const reaches = (id: string, over: Partial<TargetOut> = {}): TargetOut => ({
+  label: `DM · ${id}`, recipients: [id], public: false, flags: [], target_sha: `sha-${id}`, can_send: true, ...over });
 const PAGE = pageFixture as unknown as BotDetail;
+export const HISTORY = historyFixture as unknown as { wakes: WakeRecord[]; report: BotReport['report']; lines: BotReport['lines'] };
 export const detail = (id: string, over: Partial<BotDetail> = {}): BotDetail => ({ ...PAGE, id, name: id, status: 'online', status_code: 'online',
   status_params: {}, summary: { ...PAGE.summary, open_escalations: [], open_items: [] }, proposals: [],
   open_loops: { promised: [], waiting: [] }, ...over });
@@ -72,6 +77,9 @@ export function serve(over: Partial<World> = {}) {
   };
   inbox.items.mockImplementation(async (lane: LaneName, bot: string, words?: string) =>
     (world.items[`${bot}/${lane}`] ?? []).filter((x) => !words || x.ask.toLowerCase().includes(words.toLowerCase())));
+  // a quiet list's rows come without the message's text and link; the item itself has them
+  inbox.quietItems.mockImplementation(async (lane: LaneName) => (world.items[`inbox/${lane}`] ?? []).map((x) => ({ ...x, excerpt: '', url: '' })));
+  inbox.item.mockImplementation(async (id: string) => Object.values(world.items).flat().find((x) => x.id === id));
   inbox.groups.mockImplementation(async () => world.groups);
   inbox.answered.mockImplementation(async () => world.answered);
   inbox.action.mockImplementation(async (id: string, action: string) => {
@@ -87,8 +95,8 @@ export function serve(over: Partial<World> = {}) {
   inbox.counts.mockResolvedValue({ reply: 0, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: now() });
   inbox.sources.mockResolvedValue([{ id: 'slack-1', kind: 'slack', bot: 'inbox', channel_label: 'Slack', backend: 'b', identity: 'me', interval_s: 300,
     health: 'ok', fix: '', last_pull_at: now(), last_error: '', can_send: true, detail: '', status_detail: '', enabled: true, options: {} }]);
-  inbox.target.mockImplementation(async (id: string) => ({ label: `DM · ${id}`, recipients: [id], public: false, flags: [], target_sha: `sha-${id}`, can_send: true }));
-  inbox.draft.mockImplementation(async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, lang: 'en', note: '', created_at: now() }));
+  inbox.target.mockImplementation(async (id: string) => reaches(id));
+  inbox.draft.mockImplementation(async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, lang: 'en', note: '', created_at: now(), target: reaches(id) }));
   inbox.markShown.mockResolvedValue({});
   inbox.send.mockImplementation(async (id: string) => { away(id); return { ok: true, send: { id: 's', item_id: id, status: 'sent' } }; });
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
@@ -101,6 +109,8 @@ export function serve(over: Partial<World> = {}) {
     if (!d) throw new Error(`no such bot: ${id}`);
     return d;
   });
+  bots.wakes.mockResolvedValue({ wakes: HISTORY.wakes, more: false });
+  bots.report.mockResolvedValue({ report: HISTORY.report, lines: HISTORY.lines });
   bots.keptComments.mockResolvedValue([]);
   bots.publishedComments.mockResolvedValue([]);
   bots.reviewSources.mockResolvedValue([]);

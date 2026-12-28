@@ -16,7 +16,8 @@ import MarkdownRenderer from '../common/MarkdownRenderer';
 import { Act, Go, Icon, Open } from '../look';
 import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
 import { splitLeft } from '../../pages/chat/turnView';
-import type { SwarmOutDecision, SwarmOutRepoFact, SwarmOutResult, SwarmOutRun, SwarmOutStanding } from '../../services/swarmOut';
+import { isWholeResult } from './run/useWholeRun';
+import type { SwarmOutDecision, SwarmOutOpenRun, SwarmOutRepoFact, SwarmOutResult, SwarmOutStanding } from '../../services/swarmOut';
 import { FileButton } from './RunChanges';
 import { firstFile, sumOf, type ChangedFile, type RepoChanges } from './changedFiles';
 import { resultErrorLabel } from './live';
@@ -27,7 +28,7 @@ import { DONE_STAGES, stageOf } from './runReview';
 import { isDiscarded } from './stage';
 
 export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, held, onRetry, onReview }: {
-  r: SwarmOutRun;
+  r: SwarmOutOpenRun;
   full: SwarmOutResult | null;
   /** the record was read (``full`` null then: it holds no result yet, or none any more) */
   fullRead: boolean; fullFailed: boolean;
@@ -86,7 +87,7 @@ export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, hel
         </PopSection>
       )}
       {files.length > 0 && <div inert={held} className={held ? 'opacity-60' : undefined} data-testid="swarm-out-review-files-held" data-held={held || undefined}><RunFiles files={files} /></div>}
-      {repos.length > 0 && <Changes repos={repos} standing={r.standing} unreached={r.result?.work.repos} onReview={onReview} />}
+      {repos.length > 0 && <Changes repos={repos} standing={r.standing} unreached={isWholeResult(r.result) ? r.result.work.repos : null} onReview={onReview} />}
       {clauses.length > 0 && (
         <PopSection icon="checklist" hue={5} title={t('swarmOut.pop.doneWhen')} testId="swarm-out-card-done-when">
           <ol className="lk-card rp-pad rp-clauses">
@@ -118,7 +119,7 @@ function Stages({ stages, now }: { stages: string[]; now: string }) {
 
 /** What it was sent to do, in the dispatching session's words, and the outside object it
  *  works on (as given, never a link). ``card``: a part of the main column, else of the side. */
-export function RunTask({ r, card = false }: { r: SwarmOutRun; card?: boolean }) {
+export function RunTask({ r, card = false }: { r: SwarmOutOpenRun; card?: boolean }) {
   const { t } = useTranslation();
   const brief = typeof r.brief === 'string' ? r.brief.trim() : '';
   const ref = typeof r.source_ref === 'string' ? r.source_ref.trim() : '';

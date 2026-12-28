@@ -14,6 +14,7 @@
   "failing": "Its last runs failed",
   "comma": ", ",
   "colon": ": ",
+  "earlierRuns": "Earlier runs",
   "listSep": ", ",
   "tomorrow": "Tomorrow",
   "short_reply_one": "{{count}} waiting",

@@ -485,7 +485,7 @@ def test_a_new_round_is_sent_from_the_whole_row_after_a_poll_that_left_parts_out
     monkeypatch.setattr(swarm_out_results, "_start_check", lambda r: None)
     monkeypatch.setattr(so, "_SNAPSHOT", dict(at=None, data=None, task=None, task_gen=0, gen=0, body=None))
     did = _dispatch(world)["dispatch_id"]
-    [sent] = json.loads(asyncio.run(so.runs_body()))["runs"]
+    [sent] = json.loads(asyncio.run(so.runs_whole()))["runs"]
     [kept] = so.snapshot()["runs"]
     assert not set(swarm_out_answer.ROW_LEFT_OUT) & set(sent) and "policies" not in sent["project_agent"]
     assert "fix the signer" in kept["round_task"] and kept["work_checks"] and "policies" in kept["project_agent"]

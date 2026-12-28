@@ -7,7 +7,7 @@
  *
  * Everything here is a live read projection. No external actions.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import api from './api';
 
 // ── Types (mirror routers/ddd_brain.py response shapes) ──────────────────────
@@ -274,15 +274,30 @@ export interface GeneralBrain {
   entries?: number;
 }
 
-export interface BrainsList { brains: BrainSummary[]; pinned: string[]; general: GeneralBrain | null }
+export interface BrainsList {
+  brains: BrainSummary[]; pinned: string[]; general: GeneralBrain | null;
+  /** the backend answered from its last result and reads a new one now */
+  refreshing: boolean;
+}
 
 /** Gallery + Welcome Top-N need BOTH the summaries AND the pinned order (SwarmAI
  *  first + focus projects, existence-guarded, from the backend registry), and the Hub
  *  the built-in General Brain. One round-trip: `pinned` and `general` are sibling
  *  fields on /ddd/brains (an older daemon has no `general`: null). */
+let changed = false;
+/** The person changed a Brain's knowledge: the list is read again, and not from what the backend
+ *  read before it. */
+export function brainsChanged(qc: QueryClient): void {
+  changed = true;
+  void qc.invalidateQueries({ queryKey: brainsWithPinnedQuery().queryKey });
+}
+
 export async function getBrainsWithPinned(): Promise<BrainsList> {
-  const resp = await api.get<{ brains: BrainSummary[]; pinned?: string[]; general?: GeneralBrain | null }>('/ddd/brains');
-  return { brains: resp.data.brains ?? [], pinned: resp.data.pinned ?? [], general: resp.data.general ?? null };
+  const fresh = changed;
+  const resp = await api.get<{ brains: BrainSummary[]; pinned?: string[]; general?: GeneralBrain | null; refreshing?: boolean }>('/ddd/brains', fresh ? { params: { fresh: true } } : undefined);
+  if (fresh) changed = false;       // answered: one that failed asks for it again
+  return { brains: resp.data.brains ?? [], pinned: resp.data.pinned ?? [], general: resp.data.general ?? null,
+    refreshing: resp.data.refreshing === true };
 }
 
 /** GET /api/ddd/brains/{name} — Brain view: six-section breakdown. */
@@ -476,12 +491,18 @@ const BRAIN_STALE_MS = 30_000;
 /** Cached GET /ddd/brains — the Gallery summaries + pinned order. Re-opening the
  *  overlay within the window is instant (the aggregate scan is the ~4s cold cost). */
 export function useBrainsWithPinned() {
-  return useQuery<BrainsList>(brainsWithPinnedQuery());
+  return useQuery<BrainsList>({ ...brainsWithPinnedQuery(), refetchInterval: brainsBehind });
 }
 
 /** The options of the Gallery query — also what the Brain Hub nav item prefetches. */
 export function brainsWithPinnedQuery() {
   return { queryKey: ['brains-with-pinned'] as const, queryFn: getBrainsWithPinned, staleTime: BRAIN_STALE_MS };
+}
+
+/** While the backend reads the list again behind its last answer, the page asks once more. */
+const BEHIND_POLL_MS = 2_000;
+export function brainsBehind(q: { state: { data?: BrainsList } }): number | false {
+  return q.state.data?.refreshing ? BEHIND_POLL_MS : false;
 }
 
 /** Cached GET /ddd/runner-agent — the Runner Agent (the General Brain's Project Agent). */

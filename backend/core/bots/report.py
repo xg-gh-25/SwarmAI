@@ -1,6 +1,6 @@
 """A Bot's weekly report (design docs/design/2026-11-27-bots.md §6.4: "每周 — 周报，放在 Bot 页上").
 
-``weekly_report(bot_id)`` is read from the Bot's ledger when the Bot page is opened
+``weekly_report(bot_id)`` is read from the Bot's ledger when its report is opened
 (``routers.bots``): nothing is written for it and no model is called. Over the last
 ``DAYS`` days:
 

@@ -23,7 +23,7 @@
 import './bots.css';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEscape } from '../../hooks/useLayer';
 import { PAGE_HOME_EVENT } from '../layout/pageBar';
 import { invalidateOverlay, overlayQuery } from '../layout/overlayQueries';
@@ -33,6 +33,7 @@ import { BotDraftPage } from '../layout/BotDrafts';
 import { botsLoadError, statusReason, REVIEW_INPUT } from '../layout/botsText';
 import type { BotsTarget } from '../../contexts/LayoutContext';
 import { inboxService, type InboxBot, type LaneName } from '../../services/inbox';
+import { showPart } from '../../services/reads';
 import { whereShown } from './agenda';
 import { botsService, type BotCard } from '../../services/bots';
 import { ADD, HOME, INBOX_BOT, JOBS, Roster, rosterRows } from './roster';
@@ -91,6 +92,8 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
     [rosterQ.data, rosterQ.dataUpdatedAt, leaving, jobsQ.data, t]);
   pickRef.current = api.pick;
 
+  // which of its pages, for the log of what was slow (services/pageWatch)
+  useLayoutEffect(() => { showPart(gear ? `${current} ${gear}` : current); }, [current, gear]);
   // before the page's own effects: what was opened may be further down (`useArrive`)
   useLayoutEffect(() => { workRef.current?.scrollTo?.({ top: 0 }); }, [current, gear]);
   // what had the focus was put away: the keyboard goes on from this page, not from the top
@@ -117,7 +120,10 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
     if (goneNow.current.has(id)) { notify(t('ui.Bots.itemGone')); return; }
     let unread = false;
     for (const { bot, lane } of LISTS) {
-      const items = await qc.fetchQuery({ ...overlayQuery.inboxItems(lane, bot), staleTime: 0 }).catch(() => { unread = true; return []; });
+      const read = () => qc.fetchQuery({ ...overlayQuery.inboxItems(lane, bot), staleTime: 0 });
+      // the page that was reading the same list was just left, and its read ended with it
+      const items = await read().catch((e: unknown) => (isCancelledError(e) ? read() : Promise.reject(e)))
+        .catch(() => { unread = true; return []; });
       const x = items.find((i) => i.id === id);
       if (!x) continue;
       const at = whereShown(bot, lane, x, items);

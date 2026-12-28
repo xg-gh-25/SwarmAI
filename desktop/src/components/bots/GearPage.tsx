@@ -10,6 +10,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { ChannelSettings } from '../inbox/ChannelSettings';
 import { SentLane } from '../inbox/SentLane';
 import { BotReportPanel } from '../layout/BotReportPanel';
@@ -17,7 +18,10 @@ import { BotSettingsPanel } from '../layout/BotSettingsPanel';
 import { ReviewBarLine, ReviewRows, isReviewBot } from '../layout/BotsReview';
 import { ReviewSourcesGroup } from '../layout/BotReviewSources';
 import { fmtTs } from '../layout/overlayShell';
-import { statusReason, type T } from '../layout/botsText';
+import { botsLoadError, statusReason, type T } from '../layout/botsText';
+import { overlayQuery } from '../layout/overlayQueries';
+import { OverlayError, OverlayLoading } from '../layout/OverlayState';
+import { Act } from '../look';
 import { ViewSwitch, StatusBadge } from '../overlay';
 import { isReviewRow, type BotDetail, type WakeAction, type WakeRecord } from '../../services/bots';
 import type { InboxBot } from '../../services/inbox';
@@ -32,8 +36,6 @@ export function gearTabs(id: string, isBot: boolean): GearTab[] {
   const sends = id === INBOX_BOT || id === 'github';
   return ['settings', ...(sends ? ['sent' as const] : []), ...(isBot ? ['runs' as const, 'report' as const] : [])];
 }
-
-const LAST_WAKES = 30;
 
 export function GearPage({ id, name, bot, tab, onTab, onGotoItem }: {
   id: string; name: string; bot?: BotDetail; tab: GearTab; onTab: (tab: GearTab) => void; onGotoItem: (item: string) => void;
@@ -90,16 +92,20 @@ function wakeSummary(w: WakeRecord, t: T): string {
     .filter(Boolean).join(' · ');
 }
 
-/** Its last wakes that did something; the quiet ones are counted. */
+/** Its wakes that did something, a page at a time, newest first; the quiet ones among them
+ *  are counted. */
 function Runs({ bot }: { bot: BotDetail }) {
   const { t } = useTranslation();
-  const wakes = bot.summary.last_wakes;
-  const busy = wakes.filter((w) => w.outcome !== 'quiet').slice(0, LAST_WAKES);
-  const quiet = wakes.length - wakes.filter((w) => w.outcome !== 'quiet').length;
+  const q = useInfiniteQuery(overlayQuery.botWakes(bot.id));
+  if (q.isPending) return <OverlayLoading />;
+  if (!q.data) return <OverlayError testid="bot-wakes-error" message={botsLoadError(q.error, 'bot', t)} onRetry={() => { void q.refetch(); }} />;
+  const wakes = q.data.pages.flatMap((p) => p.wakes);
+  const busy = wakes.filter((w) => w.outcome !== 'quiet');
+  const quiet = wakes.length - busy.length;
   return (
     <section className="flex flex-col gap-4" data-testid="bot-wakes">
       {bot.review && <ReviewBarLine bar={bot.review} t={t} />}
-      {busy.length === 0 && <p className="bt-note">{t('ui.BotsOverlay.noWakes')}</p>}
+      {busy.length === 0 && !q.hasNextPage && <p className="bt-note">{t('ui.BotsOverlay.noWakes')}</p>}
       <ul className="flex flex-col gap-2.5">
         {busy.map((w) => {
           const reviews = (w.actions ?? []).filter(isReviewRow);
@@ -116,6 +122,13 @@ function Runs({ bot }: { bot: BotDetail }) {
         })}
       </ul>
       {quiet > 0 && <p className="bt-note">{t('ui.BotsOverlay.quietCount', { count: quiet })}</p>}
+      {q.isFetchNextPageError && (
+        <OverlayError compact message={botsLoadError(q.error, 'bot', t)} onRetry={() => { void q.fetchNextPage(); }} />
+      )}
+      {q.hasNextPage && !q.isFetchNextPageError && (
+        <div><Act small icon="expand_more" disabled={q.isFetchingNextPage} onClick={() => { void q.fetchNextPage(); }} data-testid="bot-wakes-earlier">
+          {t('ui.Bots.earlierRuns')}</Act></div>
+      )}
     </section>
   );
 }

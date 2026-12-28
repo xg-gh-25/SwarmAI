@@ -21,7 +21,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vites
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import i18n from '../../i18n';
-import type { BotCard, BotDetail, BotTemplate, DraftView } from '../../services/bots';
+import type { BotCard, BotDetail, BotReport, BotTemplate, DraftView } from '../../services/bots';
 import type { InboxCounts, ItemOut } from '../../services/inbox';
 import pageFixture from './__fixtures__/bot-page.json';
 
@@ -31,6 +31,7 @@ const bots = vi.hoisted(() => ({
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   templates: vi.fn<() => Promise<BotTemplate[]>>(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(),
+  report: vi.fn<(id: string) => Promise<BotReport>>(),
   inputs: vi.fn(), closeTracked: vi.fn(), confirmRecords: vi.fn(), closeLoop: vi.fn(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
@@ -108,7 +109,7 @@ const serve = (cards: BotCard[], ...pages: BotDetail[]) => {
 describe('the weekly report keeps the weeks it sent', () => {
   const ROW = { measure: 'misrouted', unit: 'count' as const, direction: 'down' as const, baseline: 22, last_week: 5,
     this_week: 3, compare: 'baseline' as const, delta: -19, trend: 'better' as const };
-  const withHistory: BotDetail = { ...OTHER, report: {
+  const withHistory: BotReport = { lines: { misrouted: [22, 5, 3] }, report: {
     days: 7, since: '', wakes: { quiet: 1, done: 1, failed: 0 }, threads: 0, actions: {}, drafts: 0, messages: 1,
     digests: 0, measures: {}, rows: [{ ...ROW, this_week: 3 }],
     history: [
@@ -117,26 +118,30 @@ describe('the weekly report keeps the weeks it sent', () => {
     ] } };
 
   it('picks a sent week without reading again, and goes back to this week', async () => {
-    serve([card(INBOX_BOT), card(withHistory)], INBOX_BOT, withHistory);
+    serve([card(INBOX_BOT), card(OTHER)], INBOX_BOT, OTHER);
+    bots.report.mockResolvedValue(withHistory);
     renderBots({ target: { bot: 'mail-bot', tab: 'report' } });
     const picker = await screen.findByTestId('bot-report-week') as HTMLSelectElement;
     // its one measure is a big number at the top of the page
     const cell = () => screen.getByTestId('bot-measure-value-misrouted').textContent;
     expect(cell()).toBe('3');
     expect([...picker.options].map((o) => o.value)).toEqual(['', '2026-W49', '2026-W48']);
+    expect(screen.getByTestId('bot-measure-line-misrouted').querySelector('polyline')).toBeTruthy();
+    expect(bots.report.mock.calls).toEqual([['mail-bot']]);
     const reads = bots.detail.mock.calls.length;
     fireEvent.change(picker, { target: { value: '2026-W48' } });
     expect(cell()).toBe('9');
     expect(screen.getByTestId('bot-report-sent').textContent).toContain('as it was sent');
     expect(screen.queryByTestId('bot-measure-line-misrouted')).toBeNull();
-    expect(bots.detail.mock.calls.length).toBe(reads);
+    expect([bots.detail.mock.calls.length, bots.report.mock.calls.length]).toEqual([reads, 1]);
     fireEvent.change(picker, { target: { value: '' } });
     expect(cell()).toBe('3');
     expect(screen.queryByTestId('bot-report-sent')).toBeNull();
   });
 
   it('no sent week yet: no picker', async () => {
-    serve([card(INBOX_BOT), card(OTHER)], INBOX_BOT, { ...OTHER, report: { ...withHistory.report!, history: [] } });
+    serve([card(INBOX_BOT), card(OTHER)], INBOX_BOT, OTHER);
+    bots.report.mockResolvedValue({ ...withHistory, report: { ...withHistory.report!, history: [] } });
     renderBots({ target: { bot: 'mail-bot', tab: 'report' } });
     await screen.findByTestId('bot-kpis');
     expect(screen.queryByTestId('bot-report-week')).toBeNull();

@@ -19,6 +19,7 @@ import type { ToastSeverity } from './types';
 import { HealthProvider } from './contexts/HealthContext';
 import { BackendStartupOverlay, BackendUpgradeBanner, UpdateNotification, ShutdownOverlay } from './components/common';
 import { getApiBaseUrl, isDesktop } from './services/tauri';
+import { findOtherName } from './services/streams';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { ToastStack } from './components/common/ToastStack';
 import AccountConnectedNotice from './components/common/AccountConnectedNotice';
@@ -92,6 +93,9 @@ export default function App() {
   const { i18n } = useTranslation();
   // the backend writes some text for the person (the Inbox): it needs the app's language
   useEffect(() => (isBackendReady ? startUiLanguageSync(i18n) : undefined), [isBackendReady, i18n]);
+
+  // the chats' streams get connections of their own once the backend answers by its other name
+  useEffect(() => { if (isBackendReady) void findOtherName(); }, [isBackendReady]);
 
   // App-wide zoom: Cmd+Plus / Cmd+Minus / Cmd+0
   useZoom();

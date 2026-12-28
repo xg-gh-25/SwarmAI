@@ -3,8 +3,15 @@
  * the Inbox and GitHub Community pages.
  *
  * `useReply(item, onSent)` holds the rules of sending, `DraftBox` draws the box:
- * - the reply goes to the target resolved from the source since this item opened, never an
- *   earlier answer; while it is being checked, Send is off and the box says so;
+ * - the page never waits for the source to say who a reply reaches (it can take seconds): the
+ *   recipient the draft was written for shows with it, and the source is asked once the person
+ *   starts to write. What is sent carries the fingerprint of the recipient on screen, and the
+ *   server resolves it again and refuses another one, so a reply never goes to someone not shown;
+ * - someone else than the one shown so far, or, with none on screen yet (a draft that kept none:
+ *   Send asks the source and says so), one with something to read about it (public, a warning):
+ *   the first press shows it and sends nothing, the next one sends;
+ * - a thread nobody can be answered in says so, and Send is off;
+ * - from Send to its outcome the text stays as it is: what is on screen is what goes out;
  * - one press, one POST: a press while one is in flight does nothing, and no outcome sends
  *   again. A refusal (target changed, a secret in the text, no longer open) or an error is
  *   said under the draft with the server's reason; every outcome reads the Inbox again, the
@@ -51,6 +58,14 @@ const REFUSAL_KEY: Record<string, string> = {
 
 const refusalText = (r: SendRefusal, t: T) => r.message || t(REFUSAL_KEY[r.code] ?? 'ui.InboxOverlay.refusal.other');
 
+const codeOf = (e: unknown): unknown => (isApiError(e)
+  ? (e.response.data as { detail?: { code?: unknown } } | undefined)?.detail?.code : undefined);
+/** The server refused because the source did not answer who the reply reaches: that is asked
+ *  before anything is sent, so nothing was. */
+const unasked = (e: unknown): boolean => codeOf(e) === 'source_unavailable';
+/** Nobody can be answered in this thread: the server's words for it. */
+const nobody = (e: unknown): string | null => (codeOf(e) === 'cannot_send' && isApiError(e) ? e.message : null);
+
 export interface Reply {
   text: string;
   setText: (text: string) => void;
@@ -61,11 +76,13 @@ export interface Reply {
   retryDraft: () => void;
   note: string;
   evidence: NonNullable<DraftOut['evidence']>;
-  /** who it goes to, in words; what is wrong with sending there */
-  to: { state: 'checking' | 'unknown' | 'ready'; label: string };
+  /** who it goes to, in words: shown (`ready`), being asked, not to be had, not asked yet, or
+   *  nobody (`none`: the thread cannot be answered) */
+  to: { state: 'checking' | 'unknown' | 'ready' | 'later' | 'none'; label: string };
   flags: string[];
   canSend: boolean;
-  busy: boolean;
+  /** Send was pressed: who it reaches is asked first, then it goes out */
+  busy: false | 'checking' | 'sending';
   send: () => void;
   redraft: () => void;
   redrafting: boolean;
@@ -98,15 +115,18 @@ export function useDiscuss(item: ItemOut): () => void {
   };
 }
 
-/** `said`: the confirmation once it went out; `onSent` then. */
-export function useReply(item: ItemOut, said: string, onSent: () => void): Reply {
+/** `said`: the confirmation once it went out; `onSent` then. `ask`: when the source is asked
+ *  who it reaches while nothing is known of it: once the person writes, or as the item opens. */
+export function useReply(item: ItemOut, said: string, onSent: () => void, ask: 'writing' | 'opened' = 'writing'): Reply {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { setEdit, editOf, notify, settled } = useBots();
-  const target = useQuery(overlayQuery.inboxTarget(item.id));
   const draft = useDraft(item);
   const { stored, edit, text, draftId } = draft;
-  const [busy, setBusy] = useState(false);
+  const known = stored?.target ?? null;
+  const [asked, setAsked] = useState(false);
+  const target = useQuery({ ...overlayQuery.inboxTarget(item.id), enabled: asked || (ask === 'opened' && !draft.making && !known) });
+  const [busy, setBusy] = useState<Reply['busy']>(false);
   const [redrafting, setRedrafting] = useState(false);
   const [refusal, setRefusal] = useState<SendRefusal | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,17 +145,55 @@ export function useReply(item: ItemOut, said: string, onSent: () => void): Reply
     });
   }, [stored, showsStored, item.id]);
 
-  const fresh = target.isFetchedAfterMount && !target.isFetching && !target.isError;
+  // what the source said since this item opened, else who the draft was written for
+  const [opened] = useState(() => Date.now());
+  const live = target.data && target.dataUpdatedAt >= opened ? target.data : null;
+  const shown = live ?? known;
+  // the one the person was shown: the first there was, then the one a press agreed to. Whoever
+  // comes in its place, from the source or with a new draft, is shown before anything goes out
+  const [seen, setSeen] = useState<string | null>(null);
+  const first = shown?.target_sha;
+  useEffect(() => { if (first) setSeen((was) => was ?? first); }, [first]);
+  const moved = !!shown && seen !== null && shown.target_sha !== seen;
+  // nobody can be answered, as far as the newest answer says
+  const [none, setNone] = useState<{ why: string; at: number } | null>(null);
+  const noOne = (target.isError && target.errorUpdatedAt >= opened ? nobody(target.error) : null)
+    ?? (none && none.at >= target.dataUpdatedAt ? none.why : null);
+  const writing = useRef(false);        // a new draft is: the text there was is not on screen
   const send = useCallback(async () => {
-    if (inFlight.current || !fresh || !target.data?.can_send || !text.trim()) return;
-    inFlight.current = true;
-    setBusy(true);
+    if (inFlight.current || writing.current || !text.trim() || shown?.can_send === false || noOne) return;
     setRefusal(null);
     setError(null);
+    if (moved && shown) { setSeen(shown.target_sha); setError(t('ui.InboxOverlay.reply.readFirst')); return; }
+    inFlight.current = true;
     const wrong = (why: string) => { setError(why); if (!onPage.current) notify(`${item.author}: ${why}`); };
+    const key = overlayQuery.inboxTarget(item.id).queryKey;
     try {
-      const r = await inboxService.send(item.id, { draft_id: draftId, text, target_sha: target.data.target_sha });
+      let to = shown;
+      if (!to) {
+        setBusy('checking');
+        // not the page's read of it, which ends when the item is left: Send was pressed
+        try { to = await inboxService.target(item.id); } catch (e) {
+          const why = nobody(e);
+          if (why) setNone({ why, at: Date.now() });
+          wrong(why ?? t('ui.InboxOverlay.reply.notChecked'));
+          return;
+        }
+        setAsked(true);
+        setSeen(to.target_sha);
+        qc.setQueryData(key, to);
+        if (!to.can_send) { wrong(t('ui.InboxOverlay.refusal.other')); return; }
+        if (to.public || to.flags.length > 0) { wrong(t('ui.InboxOverlay.reply.readFirst')); return; }
+      }
+      setBusy('sending');
+      const r = await inboxService.send(item.id, { draft_id: draftId, text, target_sha: to.target_sha });
       if (!r.ok) {
+        // who it reaches now is what the person has to see before the next press
+        if (r.refusal.code === 'target_changed') {
+          setAsked(true);
+          if (r.refusal.target) { qc.setQueryData(key, r.refusal.target); setSeen(r.refusal.target.target_sha); }
+        }
+        if (r.refusal.code === 'cannot_send') setNone({ why: refusalText(r.refusal, t), at: Date.now() });
         setRefusal(r.refusal);
         if (!onPage.current) notify(`${item.author}: ${refusalText(r.refusal, t)}`);
       } else if (r.send.status === 'failed') wrong(r.send.error || t('ui.InboxOverlay.reply.sendFailed'));
@@ -144,18 +202,20 @@ export function useReply(item: ItemOut, said: string, onSent: () => void): Reply
     } catch (e) {
       // a 4xx the router explains was refused before any send; anything else may have come
       // after the message went out
-      wrong(isApiError(e) && e.statusCode >= 400 && e.statusCode < 500
-        ? t('ui.InboxOverlay.reply.sendRejected', { reason: e.message })
-        : t('ui.InboxOverlay.reply.sendUnclear'));
+      wrong(unasked(e) ? t('ui.InboxOverlay.reply.notChecked')
+        : isApiError(e) && e.statusCode >= 400 && e.statusCode < 500
+          ? t('ui.InboxOverlay.reply.sendRejected', { reason: e.message })
+          : t('ui.InboxOverlay.reply.sendUnclear'));
     } finally {
       inFlight.current = false;
       setBusy(false);
       void invalidateOverlay(qc, 'inbox');
     }
-  }, [target.data, fresh, text, draftId, item.id, item.author, qc, onSent, said, notify, settled, setEdit, t]);
+  }, [shown, moved, noOne, text, draftId, item.id, item.author, qc, onSent, said, notify, settled, setEdit, t]);
 
   const redraft = async () => {
-    if (redrafting) return;
+    if (writing.current || inFlight.current) return;
+    writing.current = true;
     setRedrafting(true);
     setError(null);
     try {
@@ -165,31 +225,35 @@ export function useReply(item: ItemOut, said: string, onSent: () => void): Reply
       // the stored draft again, no words of the person's: it goes out of date like any other
       qc.setQueryData(overlayQuery.inboxDraft(item.id).queryKey, d);
       setEdit(item.id, null);
+      if (d.target) qc.setQueryData(overlayQuery.inboxTarget(item.id).queryKey, d.target);     // asked just now, for this draft
       if (before.text.trim()) notify(t('ui.Bots.redrafted'), () => setEdit(item.id, before));
     } catch {
       setError(t('ui.InboxOverlay.reply.redraftError'));
     } finally {
+      writing.current = false;
       setRedrafting(false);
     }
   };
 
   return {
     text,
-    setText: (value) => { setEdit(item.id, { text: value, draftId }); setRefusal(null); setError(null); },
+    setText: (value) => { setAsked(true); setEdit(item.id, { text: value, draftId }); setRefusal(null); setError(null); },
     drafting: (draft.making && !edit) || redrafting,
     noDraft: draft.failed && !edit,
     retryDraft: () => { void draft.refetch(); },
     note: stored?.note ?? '',
     evidence: stored?.evidence ?? [],
-    to: target.isError ? { state: 'unknown', label: '' }
-      : !fresh ? { state: 'checking', label: '' } : { state: 'ready', label: target.data?.label ?? '' },
-    flags: target.data?.flags ?? [],
-    canSend: fresh && !!target.data?.can_send && text.trim().length > 0 && !busy,
+    to: noOne ? { state: 'none', label: '' }
+      : shown ? { state: 'ready', label: shown.label }
+        : target.isFetching ? { state: 'checking', label: '' }
+          : { state: target.isError ? 'unknown' : 'later', label: '' },
+    flags: shown?.flags ?? [],
+    canSend: shown?.can_send !== false && !noOne && text.trim().length > 0 && !busy && !redrafting,
     busy,
     send: () => { void send(); },
     redraft: () => { void redraft(); },
     redrafting,
-    problem: refusal ? refusalText(refusal, t) : error,
+    problem: refusal ? refusalText(refusal, t) : error ?? noOne ?? (moved ? t('ui.InboxOverlay.reply.movedTo') : null),
     refusal,
   };
 }
@@ -235,10 +299,11 @@ export function DraftBox({ reply, title, aside }: { reply: Reply; title: string;
           <Icon n="edit_note" />{title}
           <span data-testid="inbox-target">
             {to.state === 'checking' ? t('ui.InboxOverlay.reply.targetLoading')
-              : to.state === 'unknown' ? <em className="not-italic text-[var(--color-status-error)]">{t('ui.InboxOverlay.reply.targetError')}</em>
-                : to.label && `${t('ui.InboxOverlay.reply.replyTo')} ${to.label}`}
+              : to.state === 'later' ? t('ui.InboxOverlay.reply.targetLater')
+                : to.state === 'unknown' ? <em className="not-italic text-[var(--color-status-error)]">{t('ui.InboxOverlay.reply.targetError')}</em>
+                  : to.label && `${t('ui.InboxOverlay.reply.replyTo')} ${to.label}`}
           </span>
-          <Act small icon="refresh" disabled={reply.drafting} onClick={reply.redraft} data-testid="inbox-redraft">
+          <Act small icon="refresh" disabled={reply.drafting || !!reply.busy} onClick={reply.redraft} data-testid="inbox-redraft">
             {reply.redrafting ? t('ui.InboxOverlay.reply.redrafting') : t('ui.InboxOverlay.reply.redraft')}</Act>
         </div>
         {(reply.flags.length > 0 || aside) && (
@@ -250,7 +315,7 @@ export function DraftBox({ reply, title, aside }: { reply: Reply; title: string;
         {reply.drafting
           ? <div className="bt-draft text-[var(--color-text-muted)]" role="status">{reply.redrafting ? t('ui.InboxOverlay.reply.redrafting') : t('ui.InboxOverlay.reply.drafting')}</div>
           : (
-            <textarea ref={box} className="bt-draft" data-testid="inbox-draft" aria-label={t('ui.InboxOverlay.reply.draftLabel')}
+            <textarea ref={box} className="bt-draft" data-testid="inbox-draft" aria-label={t('ui.InboxOverlay.reply.draftLabel')} readOnly={!!reply.busy}
               value={reply.text} rows={Math.min(12, Math.max(2, reply.text.split('\n').length))} onChange={(e) => reply.setText(e.target.value)}
               onKeyDown={(e) => {
                 if (!(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return;
@@ -286,7 +351,8 @@ export function SendButton({ reply, label }: { reply: Reply; label: string }) {
   const { t } = useTranslation();
   return (
     <Act main icon="send" disabled={!reply.canSend} onClick={reply.send}
-      title={`${modKeyLabel()}↵`} data-testid="inbox-send">{reply.busy ? t('ui.InboxOverlay.reply.sending') : label}</Act>
+      title={`${modKeyLabel()}↵`} data-testid="inbox-send" data-busy={reply.busy || undefined}>
+      {reply.busy ? t(reply.busy === 'checking' ? 'ui.InboxOverlay.reply.targetLoading' : 'ui.InboxOverlay.reply.sending') : label}</Act>
   );
 }
 

@@ -25,6 +25,7 @@ import { Kbd } from './popParts';
 import { actionsOf, commandForKey, commandMeta, stageOf, typingIn, unsealedCommits } from './runReview';
 import { detailOf } from './runText';
 import { keepDraft, sentDraft, type Drafts } from './runDrafts';
+import { isWholeAsk } from './run/useWholeRun';
 import type { Correction } from './useCorrection';
 import type { TakeBack } from './useTakeBack';
 
@@ -110,8 +111,10 @@ export function RunActions({ r, page = false, yours, cardAsks, hasCard, held, ow
   }, [id, setMode, t, text]);
 
   const pick = (m: PanelMode) => { setError(null); setMode(m); };
+  // keep or revert: only once what is to decide was read (run/useWholeRun)
+  const unread = (a: SwarmOutAction) => (a.key === 'keep' || a.key === 'revert') && r.funnel?.ask?.state === 'open' && !isWholeAsk(r.funnel.ask);
   const give = (a: SwarmOutAction) => {
-    if (busy) return;
+    if (busy || unread(a)) return;
     switch (a.key) {
       case 'accept':
         if (a.variant === 'land') onReview();
@@ -175,7 +178,7 @@ export function RunActions({ r, page = false, yours, cardAsks, hasCard, held, ow
 
   const button = (a: SwarmOutAction, look: { main?: boolean; label?: string } = {}) => {
     const m = commandMeta(a);
-    const off = busy || (a.key === 'open_session' && (!openRun || held)) || (a.key === 'accept' && a.variant === 'verdict' && !endedAt);
+    const off = busy || unread(a) || (a.key === 'open_session' && (!openRun || held)) || (a.key === 'accept' && a.variant === 'verdict' && !endedAt);
     return (
       <Act key={a.key} icon={a.key === 'accept' && a.variant === 'land' ? 'rate_review' : ICON[a.key]} main={look.main} danger={DANGER.includes(a.key)} disabled={off} onClick={() => give(a)}
         title={t(m.does)} data-testid={`swarm-out-cmd-${a.key}`} data-primary={a.primary || undefined} data-variant={a.variant}>{look.label ?? t(m.name)}{m.hint && <Kbd>{m.hint}</Kbd>}</Act>

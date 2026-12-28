@@ -1,0 +1,248 @@
+{
+ "wakes": [
+  {
+   "v": 1,
+   "at": "2026-11-27T08:05:00+00:00",
+   "bot": "inbox-bot",
+   "kind": "wake",
+   "wake": "w-1127b",
+   "trigger": {
+    "kind": "input",
+    "value": "inbox"
+   },
+   "outcome": "quiet",
+   "reason": "nothing new",
+   "measures": {
+    "handled_share": 0.2
+   },
+   "cursors": {
+    "inbox": "c-110"
+   }
+  },
+  {
+   "v": 1,
+   "at": "2026-11-27T08:00:02+00:00",
+   "bot": "inbox-bot",
+   "kind": "wake",
+   "wake": "w-1127",
+   "trigger": {
+    "kind": "timer",
+    "value": "08:00"
+   },
+   "outcome": "done",
+   "reason": "1 thread(s), 0 due item(s)",
+   "actions": [
+    {
+     "action": "track_item",
+     "thread": "t-priya",
+     "verdict": "allow",
+     "reason": "the policy allows it",
+     "result": "tracking t-priya"
+    }
+   ],
+   "measures": {
+    "handled_share": 0.2
+   },
+   "cursors": {
+    "inbox": "c-110"
+   },
+   "ran_at": "local",
+   "research_at": [
+    {
+     "group": 0,
+     "ran_at": "local",
+     "fell_back": true,
+     "why": "no place it may go to took it",
+     "tried": [
+      {
+       "place": "elastic",
+       "why": "Elastic Workers cannot take a task now (elastic-1: at_quota)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "v": 1,
+   "at": "2026-11-26T08:00:03+00:00",
+   "bot": "inbox-bot",
+   "kind": "wake",
+   "wake": "w-1126",
+   "trigger": {
+    "kind": "timer",
+    "value": "08:00"
+   },
+   "outcome": "failed",
+   "reason": "research failed: the research ended without an ACTIONS block",
+   "measures": {
+    "handled_share": 0.12
+   }
+  },
+  {
+   "v": 1,
+   "at": "2026-11-25T09:40:00+00:00",
+   "bot": "inbox-bot",
+   "kind": "wake",
+   "wake": "w-0940",
+   "trigger": {
+    "kind": "input",
+    "value": "inbox"
+   },
+   "outcome": "quiet",
+   "reason": "nothing new",
+   "measures": {
+    "handled_share": 0.07
+   },
+   "cursors": {
+    "inbox": "c-102"
+   }
+  },
+  {
+   "v": 1,
+   "at": "2026-11-25T09:12:40+00:00",
+   "bot": "inbox-bot",
+   "kind": "wake",
+   "wake": "w-0912",
+   "trigger": {
+    "kind": "input",
+    "value": "inbox"
+   },
+   "outcome": "done",
+   "reason": "2 thread(s), 0 due item(s)",
+   "threads": [
+    {
+     "thread": "t-priya",
+     "input": "inbox",
+     "external": false
+    },
+    {
+     "thread": "t-acme",
+     "input": "inbox",
+     "external": true
+    }
+   ],
+   "actions": [
+    {
+     "action": "draft_reply",
+     "thread": "t-priya",
+     "verdict": "allow",
+     "reason": "the policy allows it",
+     "result": "draft prepared"
+    },
+    {
+     "action": "send_reply",
+     "thread": "t-priya",
+     "verdict": "hold",
+     "reason": "sending is the person's, in the app",
+     "result": "prepared for the person"
+    },
+    {
+     "action": "draft_reply",
+     "thread": "t-acme",
+     "verdict": "refuse",
+     "reason": "the thread's recipient is external or public, and the research held an owner-only Brain",
+     "result": ""
+    }
+   ],
+   "measures": {
+    "handled_share": 0.07
+   },
+   "cursors": {
+    "inbox": "c-102"
+   },
+   "ran_at": "local",
+   "research_at": [
+    {
+     "group": 0,
+     "ran_at": "local"
+    },
+    {
+     "group": 1,
+     "ran_at": "elastic",
+     "location": "elastic-1",
+     "dispatch_id": "d-0912",
+     "tried": []
+    }
+   ]
+  },
+  {
+   "v": 1,
+   "at": "2026-11-25T08:00:04+00:00",
+   "bot": "inbox-bot",
+   "kind": "wake",
+   "wake": "w-0801",
+   "trigger": {
+    "kind": "timer",
+    "value": "08:00"
+   },
+   "outcome": "done",
+   "reason": "measures changed",
+   "measures": {
+    "handled_share": 0.07
+   },
+   "cursors": {
+    "inbox": "c-100"
+   }
+  }
+ ],
+ "report": {
+  "days": 7,
+  "since": "2026-11-21T09:00:00+00:00",
+  "wakes": {
+   "quiet": 2,
+   "done": 3,
+   "failed": 1
+  },
+  "threads": 2,
+  "actions": {
+   "draft_reply": {
+    "allow": 1,
+    "hold": 0,
+    "refuse": 1
+   },
+   "send_reply": {
+    "allow": 0,
+    "hold": 1,
+    "refuse": 0
+   },
+   "track_item": {
+    "allow": 1,
+    "hold": 0,
+    "refuse": 0
+   }
+  },
+  "drafts": 1,
+  "messages": 0,
+  "digests": 0,
+  "measures": {
+   "handled_share": {
+    "first": 0.07,
+    "last": 0.2,
+    "n": 6
+   }
+  },
+  "rows": [
+   {
+    "measure": "handled_share",
+    "unit": null,
+    "direction": null,
+    "baseline": 0.07,
+    "last_week": null,
+    "this_week": 0.2,
+    "compare": "baseline",
+    "delta": 0.13,
+    "trend": null
+   }
+  ]
+ },
+ "lines": {
+  "handled_share": [
+   0.07,
+   0.07,
+   0.07,
+   0.12,
+   0.2,
+   0.2
+  ]
+ }
+}

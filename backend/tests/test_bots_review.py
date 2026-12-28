@@ -762,7 +762,8 @@ def test_the_page_reads_the_published_comments_and_the_method(tmp_path, monkeypa
     assert detail["method"]["name"] == "s_review/references/bot-mode.md"
     assert detail["method"]["text"] == METHOD_TEXT and detail["method"]["newer"] is False
     assert detail["review_scope"] == ["PkgA", "PkgB"]
-    row = detail["summary"]["last_wakes"][0]["actions"][0]
+    assert detail["reviewed"] is True
+    row = c.get(f"/api/bots/{BOT}/wakes").json()["wakes"][0]["actions"][0]
     assert {"kind", "change", "url", "revision", "view", "findings", "published", "reason"} <= set(row)
     assert row["kind"] == "review" and row["published"] is False and row["findings"] == 1
 

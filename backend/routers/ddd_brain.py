@@ -54,6 +54,7 @@ import logging
 import os
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -919,10 +920,65 @@ def _general_summary() -> dict:
             "shadowed": any(is_general_name(p.name) for p in _list_project_dirs())}
 
 
+#: an answer younger than this is not made again behind the next one
+GALLERY_FRESH_S = 5.0
+#: the last answer (``list_brains``), the Brains it is about, when it was made (monotonic
+#: clock), and the reading that makes the next one with the Brains it reads
+_GALLERY: dict[str, Any] = {"of": None, "data": None, "at": 0.0, "task": None, "task_of": None}
+
+
+def _gallery_read(task: "asyncio.Task", of: tuple) -> None:
+    mine = _GALLERY["task"] is task
+    if mine:
+        _GALLERY["task"] = None
+    if task.cancelled():
+        return
+    if task.exception() is not None:
+        logger.warning("brains gallery: reading it failed (%s)", type(task.exception()).__name__)
+        return
+    if mine:        # one that a newer reading took the place of says how it was before that
+        _GALLERY.update(of=of, data=task.result(), at=time.monotonic())
+
+
+def _read_gallery(dirs: list[Path], of: tuple, anew: bool = False, behind: bool = False) -> "asyncio.Task":
+    """The reading of these Brains that runs, or a new one (*anew*: always, the one that runs
+    began too early): many askers share it, and one that goes away does not end it."""
+    task = _GALLERY["task"]
+    if (anew or task is None or task.done() or _GALLERY["task_of"] != of
+            or task.get_loop() is not asyncio.get_running_loop()):
+        task = asyncio.ensure_future(_gallery(dirs, behind))
+        _GALLERY.update(task=task, task_of=of)
+        task.add_done_callback(lambda t: _gallery_read(t, of))
+    return task
+
+
 @router.get("/brains")
-async def list_brains() -> dict:
-    """Gallery: one live summary per DDD project (read-only)."""
+async def list_brains(fresh: bool = False) -> dict:
+    """Gallery: one summary per DDD project (read-only). It answers from its last result and
+    reads again behind it (``refreshing``: the page asks once more in a moment), because on a
+    machine with many Brains a reading takes seconds and every worker of the nav pool. A Brain
+    made, renamed or deleted since is another list: that one is waited for. ``fresh``: the
+    caller changed a Brain's knowledge, so what was read before is not the newest."""
+    dirs = await executors.run_nav(_list_project_dirs)
+    of = (str(_workspace_root()), *(d.name for d in dirs))
+    if _GALLERY["of"] != of:
+        data = await asyncio.shield(_read_gallery(dirs, of, anew=fresh))
+    else:
+        data = _GALLERY["data"]
+        if fresh or time.monotonic() - _GALLERY["at"] > GALLERY_FRESH_S:
+            _read_gallery(dirs, of, anew=fresh, behind=True)
+    return {**data, "pinned": get_pinned_projects(), "refreshing": _GALLERY["task"] is not None}
+
+
+async def _gallery(dirs: list[Path], behind: bool = False) -> dict:
+    """Every Brain's summary and the General Brain's, read now. *behind*: nobody waits for it, so
+    it takes one worker of the nav pool at a time and leaves the other to who does."""
     import time as _time
+    gate = asyncio.Semaphore(1 if behind else len(dirs) + 3)
+
+    async def nav(fn, *args):
+        async with gate:
+            return await executors.run_nav(fn, *args)
     t_start = _time.perf_counter()
     leg_ms: dict[str, float] = {}
 
@@ -933,11 +989,9 @@ async def list_brains() -> dict:
         finally:
             leg_ms[name] = (_time.perf_counter() - t) * 1000
 
-    dirs = await executors.run_nav(_list_project_dirs)
-
     async def _general_leg() -> Optional[dict]:
         try:
-            return await executors.run_nav(_general_summary)
+            return await nav(_general_summary)
         except Exception as e:  # never 500 the gallery on the General Brain
             logger.warning("General Brain summary failed: %s", e)
             return None
@@ -952,14 +1006,14 @@ async def list_brains() -> dict:
     async def _pending_leg() -> dict[str, dict[str, int]]:
         try:
             from core.attention_authority import person_counts
-            return await executors.run_nav(person_counts, _workspace_root())
+            return await nav(person_counts, _workspace_root())
         except Exception as e:  # never 500 the gallery on an attention-scan hiccup
             logger.warning("attention aggregate failed, brains show pending=0: %s", e)
             return {}
 
     _pending_r, _runs_r, general = await asyncio.gather(
         _timed("pending", _pending_leg()),
-        _timed("runs", executors.run_nav(_run_facts, _workspace_root())),
+        _timed("runs", nav(_run_facts, _workspace_root())),
         _timed("general", _general_leg()),
         return_exceptions=True,
     )
@@ -973,7 +1027,7 @@ async def list_brains() -> dict:
     t_sum = _time.perf_counter()
     results = await asyncio.gather(
         *(
-            executors.run_nav(_brain_summary, d, pending_by_brain.get(d.name, {}),
+            nav(_brain_summary, d, pending_by_brain.get(d.name, {}),
                               run_facts.get(d.name, {}))
             for d in dirs
         ),
@@ -997,12 +1051,12 @@ async def list_brains() -> dict:
         from core.brain_knowledge import entry_count, week_counts
         from core.project_agent import GENERAL_BRAIN
         names = [b.get("name") for b in brains if b.get("name")] + ([GENERAL_BRAIN] if general else [])
-        weeks = await _timed("learned", executors.run_nav(week_counts, _workspace_root(), names))
+        weeks = await _timed("learned", nav(week_counts, _workspace_root(), names))
         for b in brains:
             b["learnedWeek"] = weeks.get(b.get("name"), 0)
         if general:
             general["learnedWeek"] = weeks.get(GENERAL_BRAIN, 0)
-            general["entries"] = await executors.run_nav(entry_count, _workspace_root(), GENERAL_BRAIN)
+            general["entries"] = await nav(entry_count, _workspace_root(), GENERAL_BRAIN)
     except Exception as e:  # never 500 the gallery on the count
         logger.warning("brains gallery: learned-this-week count failed: %s", e)
     total_ms = (_time.perf_counter() - t_start) * 1000
@@ -1015,7 +1069,7 @@ async def list_brains() -> dict:
         logger.warning("brains gallery slow: %.0f ms (%s, %d projects)", total_ms,
                        ", ".join(f"{k} {v:.0f}" for k, v in leg_ms.items()), len(dirs))
     # general: the built-in General Brain, second on the card wall (null if unreadable)
-    return {"brains": brains, "pinned": get_pinned_projects(), "general": general}
+    return {"brains": brains, "general": general}
 
 
 @router.get("/brains/{name}")

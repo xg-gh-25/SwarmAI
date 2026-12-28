@@ -1,9 +1,11 @@
 import axios from 'axios';
 import i18next from 'i18next';
-import type { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
+import type { AxiosError, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import type { ErrorResponse, RateLimitErrorResponse } from '../types';
 import { ErrorCodes } from '../types';
 import { getApiBaseUrl } from './tauri';
+import { asked, BACKGROUND_TIMEOUT_MS, enter, readName } from './reads';
+import { answered } from './pageWatch';
 import { CALLER_KEY_HEADER, callerKeyHeader, isCallerKeyRefusal, isDaemonUrl, isUnsafeMethod, keyForRetry } from './callerKey';
 
 // ---------------------------------------------------------------------------
@@ -29,6 +31,11 @@ const api = axios.create();
 
 declare module 'axios' {
   interface AxiosRequestConfig {
+    /** a read made whether or not anybody looks (a poll, a count): it waits for what the page
+     *  on screen reads (services/reads). The pages it is the content of, or true for none */
+    background?: true | readonly string[];
+    /** a read that takes long by nature: the page is there without it (services/reads) */
+    slow?: boolean;
     /** send the person's caller key on this read too (services/callerKey.ts): only for a
      *  route that answers the person or an agent session and nobody else */
     callerKeyOnRead?: boolean;
@@ -54,6 +61,31 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// Every read takes its turn (services/reads), and is asked with what its query says (a
+// `signal`: `asking`). Taken in the adapter: a read that waits, fails or is given up always
+// gives its place back.
+const send = axios.getAdapter(api.defaults.adapter);
+api.defaults.adapter = async (config) => {
+  if (isUnsafeMethod(config.method)) return send(config);
+  const { background, slow, signal } = config;
+  const name = `GET ${readName(config.url ?? '')}`;
+  const leave = await enter(name, { background, slow, signal: signal as AbortSignal | undefined });
+  // a poll is one on its own page too: it is asked again, so it never has to be waited for longer
+  if (background) config.timeout ||= BACKGROUND_TIMEOUT_MS;
+  try {
+    const answer = await send(config);
+    answered(name, Number(answer.headers['content-length']) || 0);
+    return answer;
+  } finally {
+    leave();
+  }
+};
+const get = api.get.bind(api);
+api.get = ((url: string, config?: AxiosRequestConfig) => {
+  const how = asked();
+  return how ? get(url, { ...how, ...config }) : config === undefined ? get(url) : get(url, config);
+}) as typeof api.get;
 
 // Error parsing utilities
 export function isErrorResponse(data: unknown): data is ErrorResponse {
@@ -236,6 +268,8 @@ async function retryWithFreshKey(error: AxiosError): Promise<AxiosResponse | nul
 api.interceptors.response.use(
   (response: AxiosResponse) => response,
   async (error: AxiosError) => {
+    // given up by who asked: no failure to tell of
+    if (axios.isCancel(error)) return Promise.reject(error);
     const retried = await retryWithFreshKey(error);
     if (retried) return retried;
     const parsedError = parseApiError(error);

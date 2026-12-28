@@ -23,7 +23,7 @@
 import './run.css';
 import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SwarmOutRun, SwarmOutRuns } from '../../../services/swarmOut';
+import type { SwarmOutOpenRun, SwarmOutRuns } from '../../../services/swarmOut';
 import ConfirmDialog from '../../common/ConfirmDialog';
 import { Act } from '../../look';
 import { useEscape } from '../../../hooks/useLayer';
@@ -43,6 +43,7 @@ import { answerRunPage, closeRunPage, dropFromRunPage, holdRunPage, leaveRunPage
 import { RunSessionContext } from './runSession';
 import { useOwnClick } from './useOwnClick';
 import { useRunFrame } from './useRunFrame';
+import { useWholeRun } from './useWholeRun';
 import { useRunScroll } from './useRunScroll';
 
 const NONE: SwarmOutRuns = { runs: [], asks: [], errors: [] };
@@ -79,7 +80,7 @@ export const RunPage = memo(function RunPage({ open, asking, hidden = false, now
     };
   }, [el]);
 
-  const r = data?.runs.find((x) => x.dispatch_id === open.id) ?? null;
+  const r = useWholeRun(data?.runs.find((x) => x.dispatch_id === open.id) ?? null, !hidden);
   const plans = usePlans({ scope: 'all' }, !hidden);
   const task = r && data ? runTask(r, data.runs, plans) : null;
   // its name everywhere on the page: without the plan's id of it
@@ -114,7 +115,7 @@ function Back({ onBack }: { onBack: () => void }) {
 }
 
 function Shown({ r, task, title, data, open, hidden, now, rootRef, onBack, onReload }: {
-  r: SwarmOutRun; task: RunTask | null; title: string; data: SwarmOutRuns; open: OpenRun; hidden: boolean; now: number;
+  r: SwarmOutOpenRun; task: RunTask | null; title: string; data: SwarmOutRuns; open: OpenRun; hidden: boolean; now: number;
   rootRef: React.RefObject<HTMLDivElement | null>; onBack: () => void; onReload: () => void;
 }) {
   const { t } = useTranslation();

@@ -153,6 +153,13 @@ export interface GroupOut {
   source_down: boolean;
 }
 
+/** A row of a quiet list (`?brief=1`): what it shows closed. */
+export type ItemBrief = Pick<ItemOut, 'id' | 'lane' | 'source_kind' | 'channel_label' | 'author' | 'received_at' | 'ask'
+  | 'needs_action' | 'due' | 'due_passed' | 'thread_count' | 'when' | 'batch'>;
+/** What such a row does not say. */
+const UNSAID: Omit<ItemOut, keyof ItemBrief> = { state: 'open', source_id: '', author_id: '', author_role: '', where: '', late: false,
+  ask_sub: '', excerpt: '', url: '', priority: 3, producer: null };
+
 export interface TargetOut {
   label: string;
   recipients: string[];
@@ -173,6 +180,8 @@ export interface DraftOut {
   read_at?: string;
   /** The research notes of a draft a Bot prepared ahead, each with its Brain unit. */
   evidence?: Array<{ text: string; brain: string; unit: string }>;
+  /** who a reply would have reached when it was written; null: it kept none (an older draft) */
+  target?: TargetOut | null;
 }
 
 /** `POST /items/{id}/draft/shown`: the first time the desktop UI displayed that draft. */
@@ -483,6 +492,14 @@ export const inboxService = {
   /** What groups said lately, one entry a group, newest first. */
   async groups(bot: InboxBot): Promise<GroupOut[]> {
     return list<GroupOut>((await api.get(`/inbox/groups${ofBot(bot, '?')}`)).data);
+  },
+  /** The Inbox Bot's own items to do later or only to know: what a row shows before it is
+   *  opened. What it does not say is empty here; `item` has it. */
+  async quietItems(lane: LaneName): Promise<ItemOut[]> {
+    return list<ItemBrief>((await api.get(`/inbox/items?lane=${enc(lane)}&bot=inbox&brief=1`)).data).map((x) => ({ ...UNSAID, ...x }));
+  },
+  async item(id: string): Promise<ItemOut> {
+    return (await api.get<ItemOut>(`/inbox/items/${enc(id)}`)).data;
   },
   async target(id: string): Promise<TargetOut> {
     return (await api.get<TargetOut>(`/inbox/items/${enc(id)}/target`)).data;

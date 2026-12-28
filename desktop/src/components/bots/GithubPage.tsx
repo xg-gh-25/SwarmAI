@@ -106,7 +106,7 @@ export function GithubPage() {
 function Pair({ item, sendRef, onDrop, onSent }: { item: ItemOut; sendRef: React.MutableRefObject<() => void>; onDrop: () => void; onSent: () => void }) {
   const { t } = useTranslation();
   const discuss = useDiscuss(item);
-  const reply = useReply(item, t('ui.Bots.sentGithub'), onSent);
+  const reply = useReply(item, t('ui.Bots.sentGithub'), onSent, 'opened');
   sendRef.current = reply.send;     // asked for only while an item is open (useItemKeys)
   const title = useArrive<HTMLHeadingElement>(item.id);
   return (
@@ -177,7 +177,7 @@ function Answer({ item, onSeen }: { item: ItemOut; onSeen: () => void }) {
 
 function AnswerReply({ item, onSeen }: { item: ItemOut; onSeen: () => void }) {
   const { t } = useTranslation();
-  const reply = useReply(item, t('ui.Bots.sentGithub'), () => undefined);
+  const reply = useReply(item, t('ui.Bots.sentGithub'), () => undefined, 'opened');
   return (
     <>
       <DraftBox reply={reply} title={t('ui.Bots.draft')} />
@@ -192,7 +192,7 @@ function AnswerReply({ item, onSeen }: { item: ItemOut; onSeen: () => void }) {
 
 function Unsure({ item, onDrop, onAsk }: { item: ItemOut; onDrop: () => void; onAsk: () => void }) {
   const { t } = useTranslation();
-  const reply = useReply(item, t('ui.Bots.sentGithub'), () => undefined);
+  const reply = useReply(item, t('ui.Bots.sentGithub'), () => undefined, 'opened');
   return (
     <>
       <Quote text={plain(item.excerpt)} small />

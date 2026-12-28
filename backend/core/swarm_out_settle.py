@@ -363,9 +363,8 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
         if not isinstance(r, dict):
             continue
         name = declared.get(r.get("dir")) or str(r.get("dir") or "a repository")
-        b = r.get("bundle")
-        if not (isinstance(b, dict) and (b.get("available") or b.get("sha256")) and isinstance(r.get("dir"), str)):
-            if (r.get("commits_total") or 0) > 0:
+        if not _sealed(r):
+            if only_on_the_hive(r):
                 raise SettleError(f"the commits of {name} were never sealed into a bundle: they are only on "
                                   "the Hive, not prepared here")
             continue
@@ -657,6 +656,18 @@ def set_handled(dispatch_id: str, note: str, ended_at: Optional[str], *, by: str
 
 # ── what follows from the records ────────────────────────────────────────────
 
+def _sealed(repo: dict) -> bool:
+    """A result's repository came back as a bundle this host can take back."""
+    b = repo.get("bundle")
+    # the panel's result says ``available``; the kept one has the bundle's sha256
+    return isinstance(b, dict) and bool(b.get("available") or b.get("sha256")) and isinstance(repo.get("dir"), str)
+
+
+def only_on_the_hive(repo: dict) -> bool:
+    """It has commits that did not come back: settling or discarding the run removes them."""
+    return (repo.get("commits_total") or 0) > 0 and not _sealed(repo)
+
+
 def _code(row: dict, res: dict, rec: dict) -> str:
     """``none`` (no commits came back), ``landed`` (every repository that brought commits
     back is landed or rejected, one at least landed; or landed by hand), ``rejected``
@@ -674,15 +685,13 @@ def _code(row: dict, res: dict, rec: dict) -> str:
     for r in ((res.get("work") or {}).get("repos") or []):
         if not isinstance(r, dict):
             continue
-        b = r.get("bundle")
-        # the panel's result says ``available``; the kept one has the bundle's sha256
-        if isinstance(b, dict) and (b.get("available") or b.get("sha256")) and isinstance(r.get("dir"), str):
+        if _sealed(r):
             try:
                 st = hive_return.load(row["dispatch_id"], hive_bundle.key(r["dir"])) or {}
             except hive_return.ReturnError:
                 st = {}
             states.append(st.get("status") if hive_return.of_result(st, r.get("head")) else None)
-        elif (r.get("commits_total") or 0) > 0:
+        elif only_on_the_hive(r):
             states.append("unsealed")
         elif isinstance(r.get("dir"), str) and not r.get("error"):
             # a turn after the landing that brought nothing new: what landed stays landed

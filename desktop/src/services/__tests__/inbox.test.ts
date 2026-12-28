@@ -58,6 +58,8 @@ describe('inbox client: the schema is covered', () => {
     for (const lane of ['reply', 'proposed', 'aware', 'trend'] as const) await inboxService.items(lane);
     await inboxService.answered('inbox');
     await inboxService.groups('inbox');
+    await inboxService.quietItems('aware');
+    await inboxService.item('i1');
     await inboxService.target('i1');
     await inboxService.draft('i1');
     await inboxService.redraft('i1');

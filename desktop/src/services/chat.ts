@@ -68,7 +68,7 @@ import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
 import { modelWaitStore, toModelWait, type ModelWait } from '../stores/modelWaitStore';
 import { sessionWorkStore, toSessionWork, type SessionWork } from '../stores/sessionWorkStore';
 import { notifyContextUsageStale, type ContextUsageSnapshot } from '../hooks/contextUsage';
-import { getApiBaseUrl } from './tauri';
+import { holdStream } from './streams';
 import { isRemote, remotePath, remoteWrite, REMOTE_WRITE_HEADERS } from './remoteSession';
 
 // ---------------------------------------------------------------------------
@@ -555,12 +555,13 @@ function startSSEFetch(opts: {
   onAffordance?: () => void;
 }): () => void {
   const controller = new AbortController();
-  const apiBase = getApiBaseUrl();
+  // a connection of its own, off the ones the pages read on (services/streams)
+  const stream = holdStream();
   const { clearStallTimer, startStallTimer } = createStallDetection(
     opts.onError, opts.label, opts.isBackendLive, opts.onAffordance,
   );
 
-  fetch(`${apiBase}${opts.path}`, {
+  fetch(`${stream.base}${opts.path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...opts.headers },
     body: JSON.stringify(opts.body),
@@ -582,10 +583,12 @@ function startSSEFetch(opts: {
     })
     .catch((error) => {
       clearStallTimer();
+      stream.release(error instanceof TypeError);      // what fetch says when no connection was made
       if (error.name !== 'AbortError') opts.onError(error);
-    });
+    })
+    .finally(() => stream.release());
 
-  return () => { clearStallTimer(); controller.abort(); };
+  return () => { clearStallTimer(); controller.abort(); stream.release(); };
 }
 
 /** An SSE endpoint's fetch path and extra headers for a session: the Host proxy's

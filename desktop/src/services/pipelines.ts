@@ -352,7 +352,7 @@ export const pipelinesService = {
    */
   async fetchAnalytics(): Promise<PipelineAnalytics> {
     const { data } = await api.get<Record<string, unknown>>(
-      '/pipelines/analytics',
+      '/pipelines/analytics', { background: ['swarm-out', 'pipeline', 'brain-hub'] },
     );
     const o = (data?.overall as Record<string, unknown>) ?? {};
     return {

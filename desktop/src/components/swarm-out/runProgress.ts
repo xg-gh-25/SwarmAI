@@ -9,7 +9,7 @@
  *
  * @exports runProgress, deliversCode, checkGroups, MISSED_CHECKS
  */
-import type { SwarmOutAsk, SwarmOutCheckStatus, SwarmOutDecision, SwarmOutOwner, SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
+import type { SwarmOutAsk, SwarmOutCheckStatus, SwarmOutDecision, SwarmOutOwner, SwarmOutResult, SwarmOutOpenRun } from '../../services/swarmOut';
 import { clock, DONE_STAGES, stageOf, waitingSince, waitsOnPerson } from './runReview';
 import { checkStatus } from './live';
 import { durText } from './runText';
@@ -28,12 +28,12 @@ export interface ProgressStep {
 const KEYS: readonly StepKey[] = ['sent', 'hive', 'return', 'review', 'land', 'judge'];
 
 /** The task delivers commits (an older dispatch: some came back). */
-export function deliversCode(r: SwarmOutRun): boolean {
+export function deliversCode(r: SwarmOutOpenRun): boolean {
   const returns = r.project_agent?.returns;
   return returns ? returns === 'commits' : (r.settle?.code ?? 'none') !== 'none';
 }
 
-export function runProgress(t: T, r: SwarmOutRun, now: number, { owner, decisions, asks }: {
+export function runProgress(t: T, r: SwarmOutOpenRun, now: number, { owner, decisions, asks }: {
   owner?: SwarmOutOwner | null; decisions?: SwarmOutDecision[] | null; asks?: SwarmOutAsk[];
 } = {}): ProgressStep[] {
   const p = (k: string, o?: Record<string, unknown>) => t(`swarmOut.pop.step.${k}`, o);

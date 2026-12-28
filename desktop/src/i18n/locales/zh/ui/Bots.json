@@ -14,6 +14,7 @@
   "failing": "最近几次没跑成",
   "comma": "，",
   "colon": "：",
+  "earlierRuns": "更早的运行记录",
   "listSep": "、",
   "tomorrow": "明天",
   "short_reply_one": "{{count}} 人在等",
