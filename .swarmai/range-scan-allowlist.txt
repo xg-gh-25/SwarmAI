@@ -274,3 +274,15 @@ f4a77174c4037334  # backend/tests/test_tool_output_redaction.py:255: made-up pas
 f5e8731b7b895505  # 2aadc0c95 desktop/src/components/layout/outcomes.test.ts:24: a made-up folder path in a test, no secret
 d30d2df3b57cd5b0  # 07011e20a desktop/src/components/places/brain/__tests__/OneBrain.test.tsx:251: a made-up revision in a test fixture, no secret
 9a723c58ec2393d0  # dac2b40f3 backend/tests/test_workspace_upload.py:142: a made-up key the test builds to see it left out, no secret
+b6d1f88cf5fbbd70  # 33bbfce21 desktop/src/i18n/locales/en/awsConnect.json:116: a screen label moved from the one locale file as it was, no secret
+538ecc9a4fdfa9f1  # 33bbfce21 desktop/src/i18n/locales/en/swarmOut.json:535: a screen label moved from the one locale file as it was, no secret
+4aa3da69fde15bd0  # 33bbfce21 desktop/src/i18n/locales/en/ui/InboxOverlay.json:124: a screen label moved from the one locale file as it was, no secret
+89f528fe50015c84  # 33bbfce21 desktop/src/i18n/locales/en/ui/InboxOverlay.json:125: a screen label moved from the one locale file as it was, no secret
+160e0990b6bf69e0  # 33bbfce21 desktop/src/i18n/locales/en/ui/InboxOverlay.json:126: a screen label moved from the one locale file as it was, no secret
+e9a3b3fe69f35891  # 33bbfce21 desktop/src/i18n/locales/en/ui/InboxOverlay.json:127: a screen label moved from the one locale file as it was, no secret
+89184db58774af3c  # 33bbfce21 desktop/src/i18n/locales/en/ui/InboxOverlay.json:152: a screen label moved from the one locale file as it was, no secret
+f8b17cc8f09c7b06  # 33bbfce21 desktop/src/i18n/locales/en/ui/hiveComponents.json:18: a screen label moved from the one locale file as it was, no secret
+de9d5a644e36070b  # 33bbfce21 desktop/src/i18n/locales/en/ui/hiveComponents.json:47: a screen label moved from the one locale file as it was, no secret
+565e2ee2263ab5e0  # 33bbfce21 desktop/src/i18n/locales/zh/awsConnect.json:116: a screen label moved from the one locale file as it was, no secret
+963160ac9f9dfa4c  # 33bbfce21 desktop/src/i18n/locales/zh/ui/InboxOverlay.json:124: a screen label moved from the one locale file as it was, no secret
+951e35984e4d36c2  # 33bbfce21 desktop/src/i18n/locales/zh/ui/hiveComponents.json:47: a screen label moved from the one locale file as it was, no secret
