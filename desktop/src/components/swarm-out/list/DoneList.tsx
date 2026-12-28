@@ -47,9 +47,9 @@ function DoneTaskRow({ x, order, open, onToggle, ...rest }: Common & { x: DoneRo
       <button type="button" className="rl-done" data-off={none || undefined} data-testid="rl-done" aria-expanded={many ? open : undefined}
         aria-haspopup={only?.run ? 'dialog' : undefined} disabled={!many && !only?.run} title={name}
         onClick={() => (many ? onToggle() : only?.run && rest.onOpen(only.run, order))}>
-        <span className="material-symbols-outlined" aria-hidden>{none ? 'remove' : 'check'}</span>
+        <span className="material-symbols-outlined icon-sm" aria-hidden>{none ? 'remove' : 'check'}</span>
         <span className="rl-name">{name}</span>
-        <small>{side}{many && <span className="material-symbols-outlined" aria-hidden>{open ? 'expand_less' : 'expand_more'}</span>}</small>
+        <small>{side}{many && <span className="material-symbols-outlined icon-sm" aria-hidden>{open ? 'expand_less' : 'expand_more'}</span>}</small>
       </button>
       {many && open && <div className="rl-under"><TaskList task={task} {...rest} onOpen={(r) => rest.onOpen(r, idsOf(task.rows))} /></div>}
     </>

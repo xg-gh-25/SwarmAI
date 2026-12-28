@@ -43,7 +43,7 @@ export function StateWord({ x }: { x: TaskRow }) {
   const { t } = useTranslation();
   return (
     <span className="rl-state" data-state={x.state} data-testid="rl-state">
-      <span className="material-symbols-outlined" aria-hidden>{ICON[x.state]}</span>{wordOf(t, x)}
+      <span className="material-symbols-outlined icon-xs" aria-hidden>{ICON[x.state]}</span>{wordOf(t, x)}
     </span>
   );
 }
