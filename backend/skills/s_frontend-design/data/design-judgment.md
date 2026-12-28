@@ -24,7 +24,7 @@
 > border, badge, redundant count, decorative tile — that carries neither data nor a
 > comparison. Everything secondary goes behind disclosure.
 
-## The pre-ship checklist (6 checks — burn these in)
+## The pre-ship checklist (7 checks — burn these in)
 
 For ANY info-dense card/dashboard, before shipping:
 
@@ -60,6 +60,17 @@ For ANY info-dense card/dashboard, before shipping:
    **Structural corollary:** if an element's distance to its neighbour "won't respond
    to tuning", check for `position:absolute` — its gap is (container height − sibling
    height), NOT its margin, so tuning the offset is futile. Move it in-flow first.
+
+7. **Design for the person and the number, then let someone else look.** (a) Before layout,
+   write the 2-4 questions the person comes here to answer; the page is ordered and sized
+   by them. (b) Draw it with the amounts it will reach: about twenty entries in anything
+   people can add to, long names, and none at all. A switcher that "scrolls beyond eight"
+   has already failed. (c) What can be clicked shows it without a hover. (d) Start from the
+   product's own page and components, not from an empty canvas. (e) Before you show a page
+   or a mockup, give its screenshots to the `ux` expert (s_expert-review): it has not read
+   your intent, so it sees whether the page says it. You cannot: this checklist, read by
+   the author who then looked at hundreds of screenshots, still let a page of same-looking
+   rows through.
 
 **The tell that you're about to ship a data-dump:** if you're enumerating signals
 as a grid of equal-weight tiles, or keeping a per-row diagnostics block "because we

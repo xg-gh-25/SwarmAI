@@ -94,3 +94,19 @@ def test_native_review_hands_over_before_the_minor_findings():
                                      "CRITICAL and HIGH", "**Then hand over**", "**After it:**")]
     assert order == sorted(order)
     assert "- Fix what is real," not in step
+
+
+def test_the_ux_expert_looks_at_the_page_before_the_code():
+    """The page's look is judged from screenshots by someone who does not know what it meant to
+    say: the six first-look checks come before the interaction checks, and the review skill
+    asks for the pictures without the author's explanation."""
+    ux = " ".join((BACKEND / "experts" / "code" / "ux.md").read_text(encoding="utf-8").split())
+    assert ux.index("### First look") < ux.index("### UX Review")
+    assert "Read the screenshots BEFORE any code or description" in ux
+    for n, check in enumerate(("Why the person came", "Where to look first", "What can be clicked",
+                               "Navigation or content", "The number it grows to", "Its own product"), 1):
+        assert f"| FL{n} | **{check}**" in ux
+    skill = " ".join((SKILL / "INSTRUCTIONS.md").read_text(encoding="utf-8").split())
+    assert "For `ux`, add screenshots" in skill and "Do not describe the layout" in skill
+    judgment = (BACKEND / "skills" / "s_frontend-design" / "data" / "design-judgment.md").read_text(encoding="utf-8")
+    assert "about twenty entries" in judgment and "`ux` expert (s_expert-review)" in judgment

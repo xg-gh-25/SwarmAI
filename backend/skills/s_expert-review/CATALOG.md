@@ -16,4 +16,4 @@ Prompt paths are relative to this skill's base directory.
 | `performance` | 性能评审官 / Performance Auditor | 端点、DB 查询、集合循环、渲染路径 | `../../experts/code/performance.md` |
 | `security` | 安全评审官 / Security Auditor | 注入、authz、数据流、密钥;高风险改动逐条确认防护成立 | `../../experts/code/security.md` |
 | `state-machine` | 状态机评审官 / State-Machine Auditor | 状态枚举、生命周期、状态转移完整性 | `../../experts/code/state-machine.md` |
-| `ux` | UX 评审官 / UX Auditor | 前端交互与体验(前端改动时) | `../../experts/code/ux.md` |
+| `ux` | UX 评审官 / UX Auditor | 页面层次、可点性与前端交互(页面、样稿或前端改动时) | `../../experts/code/ux.md` |

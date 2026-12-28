@@ -20,7 +20,7 @@ Read the diff, then pick from CATALOG.md:
 | Several modules, or callers changed | `integration` |
 | A hot path or large data | `performance` |
 | Background jobs, retries, timeouts, logging, failure recovery | `operational` |
-| UI interaction | `ux` |
+| A page or a mockup, new or laid out anew (before you show it to anyone), or a UI interaction | `ux` |
 | A tiny change or docs only | usually nobody |
 
 A content work (a deck, poster, long page or report, or platform copy; usually from the
@@ -77,6 +77,12 @@ One sub-agent per expert, in parallel, with the Agent tool:
   look things up there with `cognition find --project <P> --query "<words>"` when a finding
   needs it. An expert is a sub-agent: it does not get your system prompt, so this is its
   only way to know the project's domain knowledge exists.
+
+For `ux`, add screenshots (absolute paths) of every page the change draws, light and dark
+where both exist, one with about twenty entries and one empty, and one of a neighbouring page
+of the same product. Do not describe the layout or say what you meant by it: the expert's first
+look is worth something only while it does not know. A mockup alone has no diff: skip the two
+code commands and give the file.
 
 For a content expert, skip the two code commands above (`core.code_intel.changed` and
 the snapshot). Instead give: the work directory, its source file (`src/deck.html` with one
