@@ -80,7 +80,8 @@ export function useDraft(item: ItemOut) {
   const q = useQuery(overlayQuery.inboxDraft(item.id));
   const { refetch } = q;
   const old = !!q.data && !!item.moved_at && Date.parse(q.data.read_at || q.data.created_at) < Date.parse(item.moved_at);
-  useEffect(() => { if (old) void refetch(); }, [old, item.moved_at, refetch]);
+  // several places on a page read one draft: the first asks for another, the rest join it
+  useEffect(() => { if (old) void refetch({ cancelRefetch: false }); }, [old, item.moved_at, refetch]);
   const stored = old ? undefined : q.data;
   const held = edits[item.id];
   const edit = held?.handed && q.data && q.data.id !== held.draftId ? undefined : held;
