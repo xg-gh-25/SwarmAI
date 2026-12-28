@@ -27,11 +27,17 @@ export type CanvasVisible = 'hidden' | 'rail' | 'open';
 /** How the shown text file is displayed (FileEditorCore). Absent for renderers. */
 export type CanvasFileView = 'preview' | 'edit' | 'changes';
 
-/** How the shown file is displayed, as FileEditorCore reports it (§3.2). */
+/** The shown HTML page's script failed while it loaded (file-viewer/htmlPage `PageFailure`).
+ *  `text` was written by the page: data, and called that wherever the agent reads it. */
+export interface CanvasPageFailure { why: 'script' | 'refused'; text: string }
+
+/** How the shown file is displayed, as FileEditorCore reports it (§3.2); an HTML page has no
+ *  such view and reports only whether it failed to load. */
 export interface CanvasFileViewReport {
   path: string;
-  view: CanvasFileView;
-  review: boolean;
+  view?: CanvasFileView;
+  review?: boolean;
+  failed?: CanvasPageFailure;
 }
 
 export interface CanvasFileSnapshot {
@@ -42,6 +48,7 @@ export interface CanvasFileSnapshot {
   dirty: boolean;
   view?: CanvasFileView;
   review?: boolean;
+  failed?: CanvasPageFailure;
 }
 
 export interface CanvasOutputRow {
@@ -96,7 +103,7 @@ export interface EditorContextPayload {
     pinned: boolean;
     output_count: number;
     outputs: { path: string; kind?: string; new: boolean }[];
-    file?: { path: string; name: string; opened_by: 'user' | 'canvas'; dirty: boolean; view?: CanvasFileView; review?: boolean };
+    file?: { path: string; name: string; opened_by: 'user' | 'canvas'; dirty: boolean; view?: CanvasFileView; review?: boolean; page_failed?: CanvasPageFailure['why']; page_error?: string };
     pending_open?: string;
     commands?: { cmd: string; result: UiCommandResult['result']; reason?: string }[];
   };
@@ -149,6 +156,7 @@ export function toEditorContextPayload(
           dirty: c.file.dirty,
           ...(c.file.view ? { view: c.file.view } : {}),
           ...(c.file.review ? { review: true } : {}),
+          ...(c.file.failed ? { page_failed: c.file.failed.why, page_error: c.file.failed.text } : {}),
         },
       } : {}),
       ...(c.pendingOpen ? { pending_open: c.pendingOpen } : {}),

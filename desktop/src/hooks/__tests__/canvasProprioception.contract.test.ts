@@ -41,7 +41,7 @@ describe('T5 — every CanvasTabState field is classified', () => {
     fileDirty: 'file.dirty',
     pendingOpen: 'pendingOpen',
     seen: 'outputs[].isNew',
-    fileView: 'file.view / file.review',
+    fileView: 'file.view / file.review / file.failed',
     commands: 'commands',
     deferred: 'commands[] as pending (applies when the answer finishes)',
   };

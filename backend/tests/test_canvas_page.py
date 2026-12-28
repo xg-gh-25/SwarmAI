@@ -1,12 +1,14 @@
-"""The page script of the Canvas preview (core/canvas_page, GET /workspace/file/raw?canvas=).
+"""The page scripts of the Canvas preview (core/canvas_page, GET /workspace/file/raw?canvas=).
 
-Methodology: the raw route over a TestClient on a tmp workspace. What the script DOES in a page
-is checked in real browsers (the Feature Map walk canvas-comments-in-one-message) and, for the
-app's side of the messages, in desktop/src/components/file-viewer/__tests__/htmlPage.test.ts.
+Methodology: the raw route over a TestClient on a tmp workspace. What the scripts DO in a page
+is checked in real browsers (the Feature Map walks canvas-comments-one-message and
+canvas-page-failed), and in desktop/src/components/file-viewer/__tests__/ (htmlPage.test.ts, the
+app's side of the messages; pageLoad.test.ts, load.js).
 
 Questions: are the bytes the file's own without the parameter, and the file untouched with it;
-does the script come last whatever the page's text says; do the sandbox headers stay; does a
-page that is not HTML stay as it is; does the script name only the App's origins.
+does load.js come before every script of the page, never before its doctype nor inside a tag or
+a comment, and page.js last whatever the page's text says; do the sandbox headers stay; does a
+page that is not HTML stay as it is; do the scripts name only the App's origins, by one check.
 """
 import re
 
@@ -24,6 +26,14 @@ PAGES = {
 }
 
 
+def _taken_out(served: bytes) -> "tuple[list[bytes], bytes]":
+    """The two scripts of ours, and what is left of the page without them."""
+    ours = re.findall(rb'<script data-app="[^"<>]*">.*?</script>|\n<script data-app="[^"<>]*">.*?</script>\n', served, re.S)
+    assert len(ours) == 2
+    ours[1] = b"\n" + ours[1] + b"\n" if not ours[1].startswith(b"\n") else ours[1]
+    return ours, served.replace(ours[0], b"", 1)[: -len(ours[1])]
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     from routers import workspace_api
@@ -33,18 +43,19 @@ def client(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("page", PAGES.values(), ids=PAGES)
-def test_the_script_comes_after_the_page_and_only_when_asked_for(client, tmp_path, page):
+def test_the_scripts_are_there_only_when_asked_for_and_the_page_is_whole(client, tmp_path, page):
     f = tmp_path / "a.html"
     f.write_bytes(page)
     plain = client.get(RAW, params={"path": "a.html"})
     assert plain.content == page
     asked = client.get(RAW, params={"path": "a.html", "canvas": "abcdef0123456789"})
     assert asked.status_code == 200
-    assert asked.content.startswith(page)                       # nothing before it, nothing inside it
-    added = asked.content[len(page):].decode("ascii")
-    assert re.fullmatch(r'\n<script data-app="[^"<>]*">.*</script>\n', added, re.S)
-    assert added.count("</script") == 1 and "<!--" not in added  # nothing in it ends or hides it early
-    assert "abcdef0123456789" not in added                       # the request puts nothing in the page
+    (start, end), rest = _taken_out(asked.content)
+    assert rest == page                                          # nothing of it is changed or missing
+    assert asked.content.endswith(end)
+    for added in (start.decode("ascii"), end.decode("ascii")):
+        assert added.count("</script") == 1 and "<!--" not in added  # nothing in it ends or hides it early
+        assert "abcdef0123456789" not in added                       # the request puts nothing in the page
     assert f.read_bytes() == page
     for header in ("content-security-policy", "x-content-type-options"):
         assert asked.headers[header] == plain.headers[header]
@@ -58,8 +69,58 @@ def test_the_script_comes_after_the_page_and_only_when_asked_for(client, tmp_pat
 def test_a_utf16_page_gets_it_in_its_own_encoding(bom, encoding):
     page = bom + "<p>é</p>".encode(encoding)
     out = canvas_page.with_script(page)
-    assert out.startswith(page)
-    assert "<script data-app=" in out[2:].decode(encoding)
+    assert out.startswith(bom)
+    text = out[2:].decode(encoding)
+    assert text.count("<script data-app=") == 2 and "<p>é</p>\n<script" in text
+    assert text.startswith("<script data-app=")
+
+
+@pytest.mark.parametrize("before,after", [
+    ("<!doctype html><html lang=en><head>", "<meta charset=utf-8><script>x()</script>"),
+    ("<!DOCTYPE html>\n<!-- <head> -->\n<HTML data-a='>' data-b = \"<head>\">\n<Head class=x\n>", "<title>a</title>"),
+    ("\ufeff<?xml version='1.0'?>\n<!doctype html>\n", "<script>x()</script>"),
+    ("<!doctype html>\n<html>\n", "<body><header>a</header>"),          # a <header> is no <head>
+    ("<!--><!---><!-- a --!><html><head>", "<script>x()</script><!-- b -->"),
+    ("", "words <html><head>"),
+    ("", "<!-- a comment that never ends <html><head>"),
+    ("", "<html lang=en"),
+    # as the parser reads them: a `=` that no name comes before begins a name, so its quote is none
+    ('<html a="x"=">', '<script>x()</script><!-- "> -->'),
+    ("<html a = 'x>'b=\">\"/c d=e\"f = ><head a=>", "<title>a</title>"),
+    ("", '<html a="never closed><head><script>x()</script>'),
+])
+def test_the_first_script_is_the_first_thing_in_the_head(before, after):
+    """Before a doctype it would change how the page is laid out; in a comment it would not run."""
+    out = canvas_page.with_script((before + after).encode()).decode()
+    assert out.startswith(before + "<script data-app=")
+    assert out.index("</script>" + after) < out.rindex("<script data-app=")
+
+
+@pytest.mark.parametrize("bom,encoding", [(b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")])
+def test_half_a_character_moves_nothing(bom, encoding, monkeypatch):
+    before, after = '<!-- \ud800 --><html lang="\udc00\U0001f600"><head>', "<p>\U0001f600"
+    for tail in (b"", b"x"):                       # also a file of an odd number of bytes
+        out = canvas_page.with_script(bom + (before + after).encode(encoding, "surrogatepass") + tail)
+        assert out.startswith(bom + (before + "<script data-app=").encode(encoding, "surrogatepass"))
+    monkeypatch.setattr(canvas_page, "_LOOKED_AT", 8)   # the last pair it looks at is cut in two
+    assert canvas_page.with_script(bom + "   \U0001f600".encode(encoding))[2:].decode(encoding).startswith("   <script")
+
+
+def test_a_start_made_to_be_slow_is_read_once():
+    import time
+    began = time.perf_counter()
+    for page in (b"<html " + b'=""' * 300_000, b"<!--" * 250_000, b"<!--a-->" * 120_000, b"<html " + b'="' * 400_000,
+                 b"<html " + b"a " * 400_000, b"<html " + b'a="" ' * 200_000, b"<html a" + b" " * 900_000):
+        assert canvas_page.with_script(page).count(b"<script data-app=") == 2
+    assert time.perf_counter() - began < 5          # tried in every way there is, it would take years
+
+
+def test_both_scripts_ask_the_same_way_whether_the_app_is_there():
+    """The check is written in each of them: they come apart in the page, and share nothing in it."""
+    def check(name):
+        text = canvas_page._script(name)
+        return text[text.index("  var me = document.currentScript;"):text.index("  if (!nonce || !ok) return;")]
+    assert check("load.js") == check("page.js")
 
 
 @pytest.mark.parametrize("name,data", [
@@ -82,7 +143,9 @@ def test_it_names_the_apps_origins_and_no_others(monkeypatch, mode, own):
     monkeypatch.setenv("SWARMAI_MODE", mode)
     monkeypatch.setattr(settings, "debug", False)
     monkeypatch.setattr(settings, "cors_origins", ["tauri://localhost", 'https://x"><b>', "null", ""])
-    listed = re.search(r'data-app="([^"]*)"', canvas_page.with_script(b"").decode()).group(1).split()
+    names = re.findall(r'<script data-app="([^"]*)"', canvas_page.with_script(b"").decode())
+    assert len(names) == 2 and names[0] == names[1]
+    listed = names[0].split()
     assert listed[0] == "tauri://localhost" and "&quot;" in listed[1]
     assert ("self" in listed) is own and "*" not in listed
     assert "null" not in listed                                 # every sandboxed frame has that one

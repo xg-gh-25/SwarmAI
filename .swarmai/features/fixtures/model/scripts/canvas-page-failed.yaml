@@ -1,0 +1,31 @@
+# Two HTML outputs for the walk about a page that fails to load: a mockup that draws its pages in
+# frames and reads their documents, which the Canvas's sandbox refuses (its pages stay hidden),
+# and one that shows fine and throws only when it is clicked.
+steps:
+  - text: "I will write the mockup and the page."
+    tool_use:
+      name: Bash
+      input:
+        description: Write the mockup and the page
+        command: |-
+          mkdir -p Knowledge/Reports && cat > Knowledge/Reports/walk-mockup.html <<'EOF'
+          <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Walk mockup</title>
+          <style>body{background:#16181d;margin:0}iframe{display:none;width:900px;height:500px;border:0}</style></head><body>
+          <div id="pages"></div>
+          <script>
+          for (const name of ['Home', 'Settings']) {
+            const frame = document.createElement('iframe');
+            frame.srcdoc = '<h1>' + name + '</h1>';
+            document.getElementById('pages').append(frame);
+            frame.contentDocument.addEventListener('click', () => {});
+            frame.style.display = 'block';
+          }
+          </script></body></html>
+          EOF
+          cat > Knowledge/Reports/walk-fine.html <<'EOF'
+          <!doctype html><html><head><meta charset="utf-8"><title>Walk fine</title></head><body>
+          <h1>All of it is here</h1><button id="throws" onclick="missing.call()">Press</button>
+          <script>try { localStorage.getItem('theme'); } catch (e) { /* it does without */ }</script></body></html>
+          EOF
+          echo written
+  - text: "The mockup is `Knowledge/Reports/walk-mockup.html` and the page is `Knowledge/Reports/walk-fine.html`."

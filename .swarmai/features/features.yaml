@@ -691,3 +691,14 @@ features:
       - desktop/src/services/inboxAuto.ts
       - .swarmai/features/fixtures/inbox_auto/
     spec: specs/bots-inbox-by-itself-w5ne.spec.ts
+  - id: canvas-page-failed-k6zt
+    title: An HTML page whose script fails while it loads says so in one line, with the way to see it whole
+    reach: Open an HTML output in the Canvas whose script throws on load; then press Details, and Open in browser
+    expect: One quiet line above the page says that it may not show fully here, with Open in browser; the error's own text is behind Details; nothing of the page is covered; the next message tells the agent; a page that shows fine and throws on a click has no such line
+    target: app
+    owns:
+      - backend/core/canvas_page.py
+      - backend/templates/canvas/
+      - desktop/src/components/file-viewer/htmlPage.ts
+      - desktop/src/components/file-viewer/renderers/HtmlRenderer.tsx
+    spec: specs/canvas-page-failed-k6zt.spec.ts

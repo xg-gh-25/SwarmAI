@@ -20,7 +20,8 @@ vi.mock('../../common/FileEditorCore', () => ({
       onClick={() => onAttachToChat?.({ path: '/ws/out/app.ts', name: 'app.ts' })} />
   ),
 }));
-vi.mock('../renderers/HtmlRenderer', () => ({ default: () => <div data-testid="html-stub" /> }));
+const html = vi.hoisted(() => ({ props: {} as Record<string, unknown> }));
+vi.mock('../renderers/HtmlRenderer', () => ({ default: (props: Record<string, unknown>) => { html.props = props; return <div data-testid="html-stub" />; } }));
 vi.mock('../renderers/CsvRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/ImageRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/PdfRenderer', () => ({ default: () => <div /> }));
@@ -70,6 +71,13 @@ describe('FileViewer — non-text file-op cluster', () => {
     render(<FileViewer {...base('deck.html')} />);
     await waitFor(() => expect(screen.getByTestId('send-out')).toBeTruthy());
     expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(['/workspace/file/meta']);
+  });
+
+  it('html file: whether its page failed to load is reported like any file\'s view', async () => {
+    const onViewChange = vi.fn();
+    render(<FileViewer {...base('deck.html')} onViewChange={onViewChange} />);
+    await screen.findByTestId('html-stub');
+    expect(html.props.onViewChange).toBe(onViewChange);
   });
 
   it('html file (panel): no close anywhere (no file header, no status-bar close)', async () => {

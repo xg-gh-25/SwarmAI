@@ -1613,7 +1613,7 @@ async def get_workspace_file_raw(
     session_id: Optional[str] = Query(None, description="The session that surfaced a file outside home"),
     download: bool = Query(False, description="As a file to save, of any size, not a page to show"),
     canvas: Optional[str] = Query(None, max_length=64, description="The Canvas preview's number for this "
-                                                                   "load: an HTML page comes with its script"),
+                                                                   "load: an HTML page comes with its scripts"),
 ):
     """Serve a file as raw binary with proper Content-Type.
 
@@ -1622,8 +1622,8 @@ async def get_workspace_file_raw(
     Canvas to save a copy of the shown file. Accepts both absolute and workspace-relative
     paths, and with *session_id* exactly the files GET /workspace/file reads for it.
 
-    ``canvas`` (only the app's own preview sends it) adds one script after the bytes of an
-    HTML page (core/canvas_page); its value is read by that script, never by this route.
+    ``canvas`` (only the app's own preview sends it) adds one script before an HTML page's own
+    and one after its bytes (core/canvas_page); its value is read by them, never by this route.
     Without it, and for every other type, the bytes are the file's.
     """
     target = await readable_path(path, session_id)

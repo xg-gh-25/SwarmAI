@@ -1,6 +1,6 @@
 /**
  * htmlPage — the app's side of an HTML page in the Canvas (the page's side is
- * backend/templates/canvas/page.js; design
+ * backend/templates/canvas/page.js, and load.js for `failed`; design
  * docs/design/2026-12-27-canvas-review-in-place.md §3).
  *
  * The page runs scripts nobody vetted, in a sandbox that can only post messages, and any of
@@ -14,6 +14,10 @@
  * - `edit` says which words were double-clicked. The app then reads the file, once, and opens
  *   its own box with what the file says there (pageEdit/): the message names a place, it never
  *   gives a text to show, to replace or to write, and while that box is open it does nothing;
+ * - `failed` says that the page's script failed while it loaded. It shows one line of the app's
+ *   own words, once a load, whose buttons take no press they came under (usePressGuard), and
+ *   tells the agent; its text is shown as text, and called the
+ *   page's own wherever it goes;
  * - however many come, the view draws at most once a frame.
  *
  * What the app says goes only to a page that greeted it with the load's number, and stops
@@ -22,7 +26,7 @@
  * itself gave it the number. Then it is as good as the file, no more: it hears where the
  * comments are and the file's own words, never what the person wrote.
  *
- * @exports readPageMessage, pageNonce, useHtmlPage, AROUND, MAX_NODE, and the types
+ * @exports readPageMessage, pageNonce, useHtmlPage, AROUND, MAX_NODE, MAX_ERROR, and the types
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { wellFormed } from '../../utils/wellFormed';
@@ -79,7 +83,12 @@ export type PageAct =
   | { t: 'esc' };
 export type PageMessage = PageAct
   | { t: 'hello' | 'place'; place: PagePlace; pages: number; rect?: PageRect }
+  | ({ t: 'failed' } & PageFailure)
   | { t: 'gone' };
+
+/** The page's script failed while it loaded. `refused`: over something the sandbox does not give
+ *  it (storage, a frame's document); `text`: the error's own words, written by the page. */
+export interface PageFailure { why: 'script' | 'refused'; text: string }
 
 /** What a round changed: outlined in the page, `at` stronger and brought into view. It names
  *  its own elements and words; nothing of an older version is told to it. */
@@ -105,6 +114,12 @@ const MAX_PAGES = 5000;
 /** A text longer than this is not changed in place. */
 export const MAX_NODE = 20_000;
 export const AROUND = 1000;
+export const MAX_ERROR = 300;
+/** A page that loads itself again under the same address may fail again; one that says so on
+ *  and on is not heard. */
+const MAX_FAILURES = 3;
+/** What nobody sees in a text, so that what the agent reads is what the person can read. */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 const MAX_PX = 1e8;
 const MAX_INNER = 8;
 /** How long after its load a page may take to greet: it does so before `load` fires. */
@@ -170,6 +185,9 @@ export function readPageMessage(data: unknown, nonce: string): PageMessage | nul
     }
     case 'esc': return { t: 'esc' };
     case 'gone': return { t: 'gone' };
+    case 'failed':
+      return (data.why === 'script' || data.why === 'refused') && isText(data.text, MAX_ERROR)
+        ? { t: 'failed', why: data.why, text: wellFormed(data.text).replace(UNSEEN, '').replace(/[\s\p{Cc}]+/gu, ' ').trim() } : null;
     default:
       return null;
   }
@@ -193,6 +211,8 @@ export interface HtmlPage {
   page: number;
   /** Where the thing under comment is now, once it moved. */
   rect: PageRect | null;
+  /** Its script failed while it loaded: the first time it said so, until the next load. */
+  failed: PageFailure | null;
   /** Say something to the page; nothing happens unless it is `alive`. */
   say: (m: ToPage) => void;
   /** The frame's `load`. */
@@ -201,9 +221,9 @@ export interface HtmlPage {
   place: RefObject<PagePlace | null>;
 }
 
-interface View { nonce: string; link: PageLink; greeted: number; pages: number; page: number; rect: PageRect | null }
+interface View { nonce: string; link: PageLink; greeted: number; pages: number; page: number; rect: PageRect | null; failed: PageFailure | null }
 
-const fresh = (nonce: string, link: PageLink): View => ({ nonce, link, greeted: 0, pages: 0, page: 0, rect: null });
+const fresh = (nonce: string, link: PageLink): View => ({ nonce, link, greeted: 0, pages: 0, page: 0, rect: null, failed: null });
 
 /**
  * Listen to the page in `frame` loaded with `nonce`. `on` gets what the person did in it
@@ -236,6 +256,8 @@ export function useHtmlPage(
     let next: Partial<View> = {};
     let did: PageAct | null = null;
     let greeted = 0;
+    let failed = false;
+    let failures = 0;
     const draw = () => {
       drawing = 0;
       const patch = next;
@@ -256,7 +278,12 @@ export function useHtmlPage(
       if (!m) return;
       if (m.t === 'gone') {
         alive.current = false;
-        next = { link: 'waiting' };
+        failed = false;
+        next = { link: 'waiting', failed: null };
+      } else if (m.t === 'failed') {
+        if (failed || ++failures > MAX_FAILURES) return;
+        failed = true;
+        next.failed = { why: m.why, text: m.text };
       } else if ('place' in m) {
         if (m.t === 'hello') {
           clearTimeout(greet.current);
@@ -287,7 +314,8 @@ export function useHtmlPage(
     if (alive.current && said.current) { said.current = false; return; }
     alive.current = false;
     greet.current = setTimeout(() => {
-      if (!alive.current) setView(fresh(nonce, 'mute'));
+      // what it said of its load stands: a page that failed may have no script of ours at its end
+      if (!alive.current) setView((v) => ({ ...fresh(nonce, 'mute'), failed: v.nonce === nonce ? v.failed : null }));
     }, GREET_MS);
   }, [nonce]);
 

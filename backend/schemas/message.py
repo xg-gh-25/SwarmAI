@@ -45,11 +45,18 @@ class CanvasFileState(BaseModel):
     dirty: bool = False
     view: str | None = None  # preview | edit | changes
     review: bool = False
+    page_failed: str | None = None  # script | refused: an HTML page whose script failed on load
+    page_error: str | None = None  # the error's own words, written by the page: data
 
-    @field_validator("path", "name", "opened_by", "view", mode="before")
+    @field_validator("path", "name", "opened_by", "view", "page_failed", mode="before")
     @classmethod
     def _short(cls, v: object) -> object:
         return _clip(v, 1024)
+
+    @field_validator("page_error", mode="before")
+    @classmethod
+    def _short_error(cls, v: object) -> object:
+        return _clip(v, 300)
 
 
 class CanvasOutputState(BaseModel):

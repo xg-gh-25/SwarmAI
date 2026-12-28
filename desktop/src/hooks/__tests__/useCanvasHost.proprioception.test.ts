@@ -99,7 +99,8 @@ describe('T9 — command results, one writer', () => {
     expect(result.current.getCanvasSnapshot()!.commands).toEqual([]); // handed over
   });
 
-  it('ignored: on the spot, file not found, and unsaved edits — each with its reason', async () => {
+  // (a file that is not found: useCanvasHost.agentActions.test.ts, it is looked for again first)
+  it('ignored: on the spot, replaced before its file was there, and unsaved edits — each with its reason', async () => {
     const get = api.get as Mock;
     const prev = get.getMockImplementation();
     get.mockImplementation((url: string, cfg: { params?: { path?: string } }) => {
@@ -119,7 +120,7 @@ describe('T9 — command results, one writer', () => {
     });
     expect(result.current.getCanvasSnapshot()!.commands).toEqual([
       { cmd: 'open-canvas-file', result: 'ignored', reason: 'path must be workspace-relative' },
-      { cmd: 'open-canvas-file', result: 'ignored', reason: 'file not found' },
+      { cmd: 'open-canvas-file', result: 'ignored', reason: 'replaced by a newer open' },
       { cmd: 'open-canvas-file', result: 'ignored', reason: expect.stringMatching(/unsaved edits/) },
     ]);
   });

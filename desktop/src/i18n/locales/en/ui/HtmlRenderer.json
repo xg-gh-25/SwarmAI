@@ -20,5 +20,8 @@
   "openComment": "Open comment",
   "previousPage": "Previous page",
   "nextPage": "Next page",
-  "goToPage": "Go to a page, 1 to {{total}}"
+  "goToPage": "Go to a page, 1 to {{total}}",
+  "failedScript": "This page may not show fully here: its script stopped.",
+  "failedRefused": "This page may not show fully here: it needs something this view does not allow.",
+  "failedDetails": "Details"
 }

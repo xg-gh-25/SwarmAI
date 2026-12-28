@@ -23,6 +23,11 @@
  * comment into the chat session's list (services/canvasComments). A page that never answers
  * takes a comment on the whole file.
  *
+ * A PAGE THAT FAILED TO LOAD (§3): one line above it says that it may not show fully here, with
+ * "Open in browser" and, behind Details, the error's own words. The agent is told with its next
+ * message (`onViewChange`). The sandbox stays as it is: most pages that fail here ask for what it
+ * refuses, and the browser is the place for them.
+ *
  * A rewrite of the file (`reload`) loads the page again under the same component: the scroll
  * position, the #hash and a deck's page go back, and an open comment box keeps its text.
  *
@@ -69,10 +74,12 @@ import { BarButton, BarControls, BarRule } from '../ViewerBar';
 import { CanvasShown } from '../CanvasBeside';
 import { ToastContext } from '../../../contexts/ToastContext';
 import { CanvasChat, useCommentList } from '../canvasChat';
-import { pageNonce, useHtmlPage, type PageAct, type PageRect, type PageSpot } from '../htmlPage';
+import { pageNonce, useHtmlPage, type PageAct, type PageFailure, type PageRect, type PageSpot } from '../htmlPage';
+import type { CanvasFileViewReport } from '../../../utils/uiContext';
 import { CommentBox, GAP, type PopoverTarget } from '../../common/CommentPopover';
 import SelectionToolbar from '../../common/SelectionToolbar';
 import { useSendComments } from '../../common/SessionCommentsTray';
+import { usePressGuard } from '../../../hooks/usePressGuard';
 import { pressEscape, useDialogLayer, useEscape } from '../../../hooks/useLayer';
 import { dispatchInjectChatInput } from '../../../pages/chat/injectChatInput';
 import {
@@ -112,12 +119,44 @@ interface RendererProps {
   turnRunning?: boolean;
   /** Another address than the file's: an older version, only to look at. */
   src?: string;
+  /** Whether the page failed to load, for the agent's snapshot of the Canvas. */
+  onViewChange?: (v: CanvasFileViewReport | null) => void;
 }
 
 /** What the comment box is open on: something in the page, or the whole file; with an id,
  *  the comment being changed. `n`: one box after another. `why`: the words there were to be
  *  changed in place, and cannot be. */
 interface OpenBox { n: number; spot: PageSpot | null; kind: 'text' | 'block' | 'file'; id?: string; text?: string; why?: string }
+
+/** The page may not show fully: in the app's words, the error's own on request. In the flow
+ *  above the page, so it covers nothing of it. */
+function PageFailed({ failure, onBrowser }: { failure: PageFailure; onBrowser: () => void }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  // the page says when this comes: not under a press that was meant for it
+  const { press } = usePressGuard(true, 'here');
+  return (
+    <div className="border-b border-[var(--color-border)] px-3 py-1 text-[12px] leading-[18px] text-[var(--color-text-secondary)]" data-testid="page-failed">
+      <div className="flex flex-wrap items-center gap-x-2">
+        <span className="material-symbols-outlined icon-xs shrink-0" aria-hidden="true">info</span>
+        <span className="min-w-0 flex-1 basis-[180px]">{t(failure.why === 'refused' ? 'ui.HtmlRenderer.failedRefused' : 'ui.HtmlRenderer.failedScript')}</span>
+        {/* together, so a narrow Canvas puts both under the words */}
+        <span className="ml-auto flex items-center gap-1">
+          {failure.text && (
+            <button type="button" className="btn-sm btn-ghost" aria-expanded={open} onClick={press(() => setOpen(!open))} data-testid="page-failed-details">
+              {t('ui.HtmlRenderer.failedDetails')}
+            </button>
+          )}
+          <button type="button" className="btn-sm btn-ghost" title={t('ui.HtmlRenderer.openInBrowserTitle')} onClick={press(onBrowser)} data-testid="page-failed-browser">
+            <span className="material-symbols-outlined icon-xs" aria-hidden="true">open_in_new</span>
+            {t('ui.HtmlRenderer.openInBrowser')}
+          </button>
+        </span>
+      </div>
+      {open && <p className="pb-1 pl-[22px] font-mono text-[11px] leading-4 text-[var(--color-text-muted)] break-words" dir="ltr" data-testid="page-failed-text">{failure.text}</p>}
+    </div>
+  );
+}
 
 /** A deck's pages: back, on, and a number to jump to. */
 function DeckPages({ page, pages, onGo }: { page: number; pages: number; onGo: (page: number) => void }) {
@@ -199,6 +238,7 @@ export default function HtmlRenderer({
   onSave,
   turnRunning = false,
   src,
+  onViewChange,
 }: RendererProps) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered');
@@ -313,7 +353,8 @@ export default function HtmlRenderer({
     return true;
   };
   const page = useHtmlPage(frameRef, load.nonce, onAct);
-  const { link, greeted, say } = page;
+  const { link, greeted, say, failed } = page;
+  useEffect(() => { if (!src) onViewChange?.({ path: filePath, ...(failed && { failed }) }); }, [src, onViewChange, filePath, failed]);
 
   // Written again: load it again where it was. The hash is part of the address, so the page's
   // own scripts find it as they did; the rest is given back once the page greets.
@@ -598,6 +639,11 @@ export default function HtmlRenderer({
         document.body,
       )}
       <BlockEditBar page open={false} hintId="" {...edit.bar} />
+
+      {/* always there: a status region is read out only when its text changes under it */}
+      <div role="status" className="shrink-0">
+        {mode === 'rendered' && failed && <PageFailed key={load.nonce} failure={failed} onBrowser={openInBrowser} />}
+      </div>
 
       {/* Content area */}
       {mode === 'rendered' ? (

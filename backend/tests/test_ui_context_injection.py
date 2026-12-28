@@ -34,8 +34,8 @@ def test_full_ui_context_renders_current_ui_state_section():
     assert "2" in section
     # pin state is surfaced
     assert "pinned" in section.lower()
-    # the open overlay is named in human terms (ToDo), not the raw event id only
-    assert "todo" in section.lower()
+    # the open overlay is named in human terms (the person's own list), not the raw event id
+    assert "Needs You (your own list)" in section
 
 
 def test_legacy_file_only_degrades_to_currently_open_file():
@@ -85,7 +85,7 @@ def test_overlay_over_file_notes_occlusion():
     })
     assert "## Current UI State" in section
     assert "r.html" in section
-    assert "ToDo" in section
+    assert "Needs You (your own list)" in section
     # occlusion note present
     assert "not visible" in section.lower()
 
@@ -100,7 +100,7 @@ def test_overlay_alone_no_occlusion_note():
 
 def test_overlay_label_known_id():
     # where the person finds it, in the words of the nav
-    assert _overlay_label("swarm:show-todo") == "Needs You → ToDo"
+    assert _overlay_label("swarm:show-todo") == "Needs You (your own list)"
 
 
 def test_overlay_label_unknown_id_sanitized():

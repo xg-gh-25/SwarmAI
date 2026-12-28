@@ -1,7 +1,7 @@
 ---
 title: Canvas — read, comment, edit and finish in one place
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 status: active
 ---
 # Canvas: read, comment, edit and finish in one place
@@ -68,6 +68,33 @@ outputs (the Outputs page's own list).
   the App's origins: any website can frame a local page, and must learn nothing from it. Every
   message repeats the load's number, so a page the frame moved on to is neither heard nor told
   the person's comments. The app's side is `file-viewer/htmlPage.ts`.
+- **A page that fails while it loads says so.** The sandbox gives a page no storage and no document
+  of a frame inside it, so a page that needs one stops there and may stay empty; the person saw
+  that and nothing else. A second small script (`backend/templates/canvas/load.js`) is the first
+  thing in the page's head, since `page.js` at its end comes after the page's own scripts have
+  failed, and does not run at all in a page that is cut off. It never goes before the doctype,
+  into a tag or into a comment, and takes itself out of the page before anything else runs.
+  - It posts one message a load, `failed {why, text}`: the first uncaught error or unhandled
+    rejection until one second after `load`, or the person's first press after it. `why` is
+    `refused` for what the sandbox refuses, else `script`. A frame's document is null there and
+    throws nothing, so reading one counts by itself. A refusal or an error the page takes care of
+    is none (most pages that keep a theme try storage and do without), nor is the browser's own
+    `ResizeObserver loop` notice.
+  - The Canvas shows one line above the page, in the flow so that it covers nothing: that it may
+    not show fully here and why, Details with the error's own words as text (at most 300
+    characters), and Open in browser. It goes with the next load, and is not shown over the source.
+    The page can say it at any moment, so for the first 400 ms its buttons take no press: that one
+    was meant for the page. A page that says it again and again is heard three times an address.
+  - The agent reads it in its next "Current UI State", under the file (`page_failed`,
+    `page_error` in the snapshot), with the error's words marked as written by the page and without
+    characters nobody can see.
+  - The sandbox stays as it is.
+- **An open by the agent may come before its file.** The command leaves when the model asks for
+  it, before the tools of the same message have run. A 404 is tried again for about 5 seconds, and
+  once more when the answer ends (in a tab that is not on screen: when the person is back and it
+  ended); until then it is `pending`. A newer open, or the person changing the Canvas or going to
+  its Changes or Runs, ends it; what the Canvas opens by itself does not. A click of the person is told at
+  once, as before (`hooks/useCanvasHost.ts`).
 - What the page says counts only while the keys are in it, as after a real click or key there.
   An open box with typed words stays on its block whatever the page says; an empty one goes to
   the block clicked next. A press on the box's buttons within 400 ms of the box appearing or

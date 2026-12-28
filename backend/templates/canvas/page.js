@@ -8,6 +8,7 @@
  * and which page of a deck shows; it does what the app asks: comment mode, marks, what the last
  * turn changed, a place to go back to. Everything it says is data for the app: the page's own
  * scripts could say it too (the app's side: desktop/src/components/file-viewer/htmlPage.ts).
+ * That the page failed while it loaded is said by load.js, which is in the page before its scripts.
  *
  * It speaks only to the app: the window that frames the page must have one of the origins in
  * `data-app`, or any website that frames a local page could read it through this script.

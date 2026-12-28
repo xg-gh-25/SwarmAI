@@ -145,6 +145,24 @@ type AgentCompute = (cur: CanvasTabState) => {
 };
 interface DeferredAgentChange { cmd: string; cmdId: string; compute: AgentCompute }
 
+/** An agent's open, from its first request until it lands or is given up: its file may not be
+ *  there yet (a 404), and then it waits for the next try. */
+interface WaitingOpen {
+  /** Why it is over: a newer open, or the user changed the Canvas. */
+  dropped: string | null;
+  /** Its file was found: it is shown, or shows when the answer ends. */
+  landed: boolean;
+  /** Ends the wait it is in, if it is in one. */
+  wake: () => void;
+  /** It waits for the answer to end, for its last try. */
+  forAnswer: boolean;
+}
+
+/** When an agent's open is tried again after a 404: about 5 s in all. Its command leaves when the
+ *  model asks for it, before the tools of the same message have run (backend
+ *  streaming_orchestrator), so the file may be on its way. */
+const OPEN_AGAIN_MS = [300, 700, 1500, 2500];
+
 /** What the user sees: no Canvas, the folded side rail, or the open Canvas. */
 const visibleOf = (st: CanvasTabState): 'hidden' | 'rail' | 'open' =>
   !(st.file || st.manuallyOpen) ? 'hidden' : st.railed ? 'rail' : 'open';
@@ -329,6 +347,15 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   const writeQuiet = useCallback((k: string, p: Partial<CanvasTabState>) => {
     put(k, { ...(mapRef.current.get(k) ?? EMPTY), ...p });
   }, []);
+  // The agent's opens that have not landed yet, one a tab (the newest).
+  const waitingRef = useRef<Map<string, WaitingOpen>>(new Map());
+  const dropWaiting = useCallback((k: string, reason: string) => {
+    const w = waitingRef.current.get(k);
+    if (!w) return;
+    waitingRef.current.delete(k);
+    w.dropped = reason;
+    w.wake();
+  }, []);
   // The ONE writer of a tab's `commands`: a report with a known id replaces that
   // entry (pending → applied/ignored); otherwise it is appended; the last few kept.
   const recordCommand = useCallback((k: string, r: UiCommandResult & { id: string }) => {
@@ -354,7 +381,13 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
     }
     put(k, next);
     setSlice(k, next);
-  }, [activeTabId, recordCommand]);
+    // reading the changes or the runs, too: the file would take them away
+    const elsewhere = p.canvasTab !== undefined && p.canvasTab !== 'artifacts' && p.canvasTab !== cur.canvasTab;
+    if (layoutChanged || elsewhere) dropWaiting(k, 'the user changed the Canvas first');
+  }, [activeTabId, recordCommand, dropWaiting]);
+
+  const patchRef = useRef(patch);
+  patchRef.current = patch;
 
   // ── Agent Canvas changes (canvas-proprioception §4) ──────────────────────────
   // One path for every agent command: compute the change from the tab's CURRENT
@@ -393,6 +426,8 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   useEffect(() => {
     if (isStreaming) return;
     const k = keyFor(activeTabId);
+    const w = waitingRef.current.get(k);
+    if (w?.forAnswer) w.wake();
     const d = (mapRef.current.get(k) ?? EMPTY).deferred;
     if (!d) return;
     writeQuiet(k, { deferred: null });
@@ -437,7 +472,8 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   const setFileView = useCallback((v: CanvasFileViewReport | null) => {
     const k = keyFor(activeTabIdRef.current);
     const cur = (mapRef.current.get(k) ?? EMPTY).fileView;
-    if (cur === v || (cur && v && cur.path === v.path && cur.view === v.view && cur.review === v.review)) return;
+    if (cur === v || (cur && v && cur.path === v.path && cur.view === v.view && cur.review === v.review
+      && cur.failed?.why === v.failed?.why && cur.failed?.text === v.failed?.text)) return;
     writeQuiet(k, { fileView: v });
   }, [writeQuiet]);
   const resolvePending = useCallback((discard: boolean) => {
@@ -555,6 +591,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         openedBy: f.auto ? 'canvas' : 'user',
         dirty: cur.fileDirty,
         ...(view ? { view: view.view, review: view.review } : {}),
+        ...(view?.failed ? { failed: view.failed } : {}),
       } : null,
       pendingOpen: cur.pendingOpen?.filePath ?? null,
       outputCount: tabRows.length,
@@ -603,23 +640,21 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         }));
         return;
       }
+      // the person's: it ends what the agent's open waits for, as any change of theirs
+      if (activeTabIdRef.current === landingTab) { patchRef.current({ manuallyOpen: true }); return; }
       const k = keyFor(landingTab);
-      const cur = mapRef.current.get(k) ?? EMPTY;
-      const next = { ...cur, manuallyOpen: true };
-      put(k, next);
-      if (activeTabIdRef.current === landingTab) setSlice(k, next);
+      put(k, { ...(mapRef.current.get(k) ?? EMPTY), manuallyOpen: true });
+      dropWaiting(k, 'the user changed the Canvas first');
     };
     window.addEventListener('swarm:open-canvas', onOpenCanvas);
     return () => window.removeEventListener('swarm:open-canvas', onOpenCanvas);
-  }, [applyAgent]);
+  }, [applyAgent, dropWaiting]);
 
   // ── swarm:open-canvas-runs (window) — a user's way to the tab's Runs ─────────
   // The tab's runs mark (on any tab: its id and session come with it) or a dispatch
   // card's "View in Canvas" (the active tab). The landing tab's Canvas opens unfolded
   // on Runs for that session. A user layout change: an agent change still waiting for
   // the answer to finish is dropped, as patch() does. No session: nothing to list.
-  const patchRef = useRef(patch);
-  patchRef.current = patch;
   useEffect(() => {
     const onOpenRuns = (e: Event) => {
       const { tabId: stampedTab, sessionId: sid } = (e as CustomEvent<OpenCanvasRunsDetail>).detail ?? {};
@@ -635,10 +670,11 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         recordCommand(k, { id: cur.deferred.cmdId, cmd: cur.deferred.cmd, result: 'ignored', reason: 'the user changed the Canvas first' });
       }
       put(k, { ...(mapRef.current.get(k) ?? EMPTY), ...p, deferred: null });
+      dropWaiting(k, 'the user changed the Canvas first');
     };
     window.addEventListener(OPEN_CANVAS_RUNS_EVENT, onOpenRuns);
     return () => window.removeEventListener(OPEN_CANVAS_RUNS_EVENT, onOpenRuns);
-  }, [recordCommand]);
+  }, [recordCommand, dropWaiting]);
 
   // ── Agent-only Canvas layout commands (§4) — no user sender ─────────────────
   useEffect(() => {
@@ -701,6 +737,8 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   // stale and discards itself, so out-of-order /resolve completions can't clobber
   // the most-recently-clicked file with an older one.
   const openGenRef = useRef<Map<string, number>>(new Map());
+  // The same among what Canvas opens by itself: behind an agent's open they take no turn above.
+  const autoGenRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     let mounted = true;
     const handleOpenFile = async (e: Event) => {
@@ -732,8 +770,18 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       const settle = (result: 'applied' | 'ignored', reason?: string) => {
         if (cmdId) recordCommand(k, { id: cmdId, cmd: 'open-canvas-file', result, ...(reason ? { reason } : {}) });
       };
-      const gen = (openGenRef.current.get(k) ?? 0) + 1;
+      // What Canvas opens by itself (the file an agent just wrote) does not take the turn of
+      // the agent's open that waits, for its file or for the answer to end: that one comes
+      // after it.
+      const agentsDeferred = () => { const d = mapRef.current.get(k)?.deferred; return d?.cmd === 'open-canvas-file' ? d : undefined; };
+      const waitsForFile = auto ? waitingRef.current.get(k) : undefined;
+      const waitsForAnswer = auto ? agentsDeferred() : undefined;
+      const behind = waitsForFile ?? waitsForAnswer;
+      const gen = (openGenRef.current.get(k) ?? 0) + (behind ? 0 : 1);
       openGenRef.current.set(k, gen);
+      if (!behind) dropWaiting(k, 'replaced by a newer open');
+      const autoGen = (autoGenRef.current.get(k) ?? 0) + 1;
+      if (auto) autoGenRef.current.set(k, autoGen);
       let resolvedPath = filePath;
       // The session whose products are matched first: the active tab's, for an open
       // that carries no session of its own (a click on a reference in the chat). An
@@ -741,50 +789,88 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       // and resolves as before. Captured before the await.
       const resolveSid = !openSessionId && landingTab === activeTabIdRef.current ? sessionIdRef.current ?? undefined : undefined;
       let productSid: string | undefined;
-      try {
-        const resp = await api.get<{ resolved_path: string; session_product?: boolean }>('/workspace/file/resolve', {
-          params: { path: filePath, ...(resolveSid ? { session_id: resolveSid } : {}) },
+      const waiting: WaitingOpen = { dropped: null, landed: false, wake: () => {}, forAnswer: false };
+      // from the first request on, so that what ends it finds it at any moment
+      if (by === 'agent') waitingRef.current.set(k, waiting);
+      /** After a 404 of the agent's open: wait for the next try. False: there is none left. */
+      const waitForNext = async (tries: number, answering: boolean): Promise<boolean> => {
+        const last = tries >= OPEN_AGAIN_MS.length;
+        // One more when the answer is over: the file may be the last thing it writes. Of a tab
+        // that is not on screen it is not known here whether it answers: when it is back.
+        const onScreen = () => keyFor(activeTabIdRef.current) === k;
+        if (last && (waiting.forAnswer || (onScreen() && !isStreamingRef.current && !answering))) return false;
+        waiting.forAnswer = last;
+        if (last && onScreen() && !isStreamingRef.current) return true; // it ended during this try
+        if (cmdId) recordCommand(k, { id: cmdId, cmd: 'open-canvas-file', result: 'pending', reason: 'the file is not there yet; it is looked for again' });
+        await new Promise<void>((resolve) => {
+          const timer = last ? undefined : setTimeout(resolve, OPEN_AGAIN_MS[tries]);
+          waiting.wake = () => { clearTimeout(timer); resolve(); };
         });
-        if (!mounted) return;
-        resolvedPath = resp.data.resolved_path;
-        // A file the session wrote keeps its session on the opened file, so its reads
-        // pass that session's render gate (an outside-home product).
-        if (resp.data.session_product && resolveSid) productSid = resolveSid;
-      } catch (err: unknown) {
-        if (!mounted) return;
-        const status = (err as { response?: { status?: number } })?.response?.status;
-        if (status === 400) { settle('ignored', 'invalid path'); return; } // path traversal / invalid — drop
-        // 409 = several files this session wrote match the name: nothing is picked;
-        // the toast names them so the user opens the one they mean from the rail.
-        if (status === 409) {
-          const cands = (err as { response?: { data?: { detail?: { candidates?: unknown } } } })?.response?.data?.detail?.candidates;
-          const list = Array.isArray(cands) ? cands.filter((c): c is string => typeof c === 'string') : [];
-          document.dispatchEvent(new CustomEvent('swarm:toast', {
-            detail: { message: i18next.t('ui.useCanvasHost.severalMatch', { path: filePath, list: list.join(', ') }), severity: 'warning', id: 'canvas-file-ambiguous' },
-          }));
-          settle('ignored', 'several files match');
-          return;
+        return true;
+      };
+      const stopWaiting = () => { if (waitingRef.current.get(k) === waiting) waitingRef.current.delete(k); };
+      for (let tries = 0; ; tries++) {
+        const answering = isStreamingRef.current || keyFor(activeTabIdRef.current) !== k; // or may be
+        try {
+          const resp = await api.get<{ resolved_path: string; session_product?: boolean }>('/workspace/file/resolve', {
+            params: { path: filePath, ...(resolveSid ? { session_id: resolveSid } : {}) },
+          });
+          if (!mounted) return;
+          resolvedPath = resp.data.resolved_path;
+          // A file the session wrote keeps its session on the opened file, so its reads
+          // pass that session's render gate (an outside-home product).
+          if (resp.data.session_product && resolveSid) productSid = resolveSid;
+          break;
+        } catch (err: unknown) {
+          if (!mounted) return;
+          const status = (err as { response?: { status?: number } })?.response?.status;
+          // The agent asked for a file it may still be writing. A person's click is on a
+          // name they can see: they are told at once.
+          if (status === 404 && by === 'agent' && !waiting.dropped && await waitForNext(tries, answering)) {
+            if (!mounted) return;
+            if (!waiting.dropped) continue;
+          }
+          stopWaiting();
+          if (waiting.dropped) { settle('ignored', waiting.dropped); return; }
+          if (status === 400) { settle('ignored', 'invalid path'); return; } // path traversal / invalid — drop
+          // 409 = several files this session wrote match the name: nothing is picked;
+          // the toast names them so the user opens the one they mean from the rail.
+          if (status === 409) {
+            const cands = (err as { response?: { data?: { detail?: { candidates?: unknown } } } })?.response?.data?.detail?.candidates;
+            const list = Array.isArray(cands) ? cands.filter((c): c is string => typeof c === 'string') : [];
+            document.dispatchEvent(new CustomEvent('swarm:toast', {
+              detail: { message: i18next.t('ui.useCanvasHost.severalMatch', { path: filePath, list: list.join(', ') }), severity: 'warning', id: 'canvas-file-ambiguous' },
+            }));
+            settle('ignored', 'several files match');
+            return;
+          }
+          // 404 = the exhaustive resolve cascade found the file NOWHERE → it is
+          // genuinely nonexistent. DROP it (run_f49d3ff3 R1): the old fall-through to
+          // the raw path opened Canvas onto a file /workspace/file also can't read →
+          // an empty render (the reported bug). Surface a lightweight notice so the
+          // user sees WHY nothing opened. NOTE (Gate-1 amendment 4): ONLY 404 drops —
+          // a 500/network/transient error is NOT "file invalid", so it keeps the
+          // existing fall-through (open on the raw path; the fetch layer retries/errors).
+          if (status === 404) {
+            // Stable id → rapid repeated bad-path opens collapse into ONE refreshed toast
+            // instead of stacking (meta-review LOW; ToastContext dedups by id).
+            document.dispatchEvent(new CustomEvent('swarm:toast', {
+              detail: { message: i18next.t('ui.useCanvasHost.fileNotFound', { path: filePath }), severity: 'warning', id: 'canvas-file-not-found' },
+            }));
+            settle('ignored', 'file not found');
+            return;
+          }
+          break; // other errors (500/network) → fall through to raw path (unchanged).
         }
-        // 404 = the exhaustive resolve cascade found the file NOWHERE → it is
-        // genuinely nonexistent. DROP it (run_f49d3ff3 R1): the old fall-through to
-        // the raw path opened Canvas onto a file /workspace/file also can't read →
-        // an empty render (the reported bug). Surface a lightweight notice so the
-        // user sees WHY nothing opened. NOTE (Gate-1 amendment 4): ONLY 404 drops —
-        // a 500/network/transient error is NOT "file invalid", so it keeps the
-        // existing fall-through (open on the raw path; the fetch layer retries/errors).
-        if (status === 404) {
-          // Stable id → rapid repeated bad-path opens collapse into ONE refreshed toast
-          // instead of stacking (meta-review LOW; ToastContext dedups by id).
-          document.dispatchEvent(new CustomEvent('swarm:toast', {
-            detail: { message: i18next.t('ui.useCanvasHost.fileNotFound', { path: filePath }), severity: 'warning', id: 'canvas-file-not-found' },
-          }));
-          settle('ignored', 'file not found');
-          return;
-        }
-        // other errors (500/network) → fall through to raw path (unchanged).
       }
+      stopWaiting();
+      if (waiting.dropped) { settle('ignored', waiting.dropped); return; }
       // Stale-resolve guard (B): a newer open on the SAME origin tab superseded us.
       if (openGenRef.current.get(k) !== gen) { settle('ignored', 'replaced by a newer open'); return; }
+      if (auto && autoGenRef.current.get(k) !== autoGen) return;
+      waiting.landed = true;
+      // the agent's open came first
+      if (waitsForFile?.landed || (!waitsForFile && waitsForAnswer && agentsDeferred() !== waitsForAnswer)) return;
       const fileName = resolvedPath.split('/').pop() || resolvedPath;
       // Land the file on its ORIGIN tab's slice (captured pre-await), and only push
       // it into the live React mirror if that ORIGIN tab is STILL active — a switch
@@ -821,7 +907,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         return;
       }
       // A user open wins over an agent change still waiting for the answer to end.
-      if (cur.deferred) {
+      if (cur.deferred && !(auto && agentsDeferred())) {
         recordCommand(k, { id: cur.deferred.cmdId, cmd: cur.deferred.cmd, result: 'ignored', reason: 'the user changed the Canvas first' });
         writeQuiet(k, { deferred: null });
         cur = mapRef.current.get(k) ?? EMPTY;
@@ -849,11 +935,14 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       if (activeTabIdRef.current === landingTab) setSlice(k, next);
     };
     document.addEventListener('swarm:open-file', handleOpenFile);
+    const waits = waitingRef.current;
     return () => {
       mounted = false;
       document.removeEventListener('swarm:open-file', handleOpenFile);
+      for (const w of waits.values()) w.wake();
+      waits.clear();
     };
-  }, [recordCommand, applyAgent, writeQuiet]);
+  }, [recordCommand, applyAgent, writeQuiet, dropWaiting]);
 
   // ── Auto-surface (streaming-gated, fail-closed) ─────────────────────────────
   // activeTabId = the tab-scope key (run_26aa6caa) — the same stable key the rest

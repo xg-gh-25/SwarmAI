@@ -41,6 +41,14 @@ describe('toEditorContextPayload', () => {
     expect(p!.active_overlay).toBe('swarm:show-todo');
   });
 
+  it('a page that failed to load goes with its file, in the names the backend reads', () => {
+    const file = { path: 'a.html', name: 'a.html', openedBy: 'user' as const, dirty: false };
+    const sent = (f: object) => toEditorContextPayload({ canvas: canvas({ file: { ...file, ...f } }) })!.canvas!.file;
+    expect(sent({ failed: { why: 'refused', text: 'TypeError: x' } }))
+      .toEqual({ path: 'a.html', name: 'a.html', opened_by: 'user', dirty: false, page_failed: 'refused', page_error: 'TypeError: x' });
+    expect(sent({})).not.toHaveProperty('page_failed');
+  });
+
   it('caps the output rows sent', () => {
     const outputs = Array.from({ length: 20 }, (_, i) => ({ path: `f${i}.md`, isNew: false }));
     const p = toEditorContextPayload({ canvas: canvas({ outputCount: 20, outputs }) });

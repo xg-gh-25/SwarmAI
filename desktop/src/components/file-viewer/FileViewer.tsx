@@ -110,7 +110,7 @@ export interface FileViewerProps {
    *  dot by the file name while the list is folded). */
   onDirtyChange?: (dirty: boolean) => void;
   /** Reports how the shown text file is displayed (Preview / Edit / Changes +
-   *  Review) — the agent's Canvas snapshot reads it (canvas-proprioception §3.2). */
+   *  Review), or whether the shown HTML page failed to load — the agent's Canvas snapshot reads it (canvas-proprioception §3.2). */
   onViewChange?: (v: CanvasFileViewReport | null) => void;
   /** Escape reached the editor's own surface: true when the caller used it (it left the full
    *  row), so the editor does not also close the file. Referentially stable. */
@@ -1004,6 +1004,7 @@ function FileViewerImpl({
             key={`${tabScopeKey ?? ''}:${filePath}`}
             reload={refetchNonce}
             onEscape={escapeHere}
+            onViewChange={onViewChange}
             onSave={readOnly || noChat ? undefined : savePage}
             turnRunning={turnRunning}
             {...rendererProps}
