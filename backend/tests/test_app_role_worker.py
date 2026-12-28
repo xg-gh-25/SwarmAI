@@ -308,7 +308,7 @@ def test_a_worker_recalls_only_its_brain(as_role, monkeypatch):
     from core import session_router as sr
     ddd_calls: list[str] = []
 
-    async def fake_ddd(user_message, options, unit, editor_context):
+    async def fake_ddd(user_message, options, unit):
         ddd_calls.append(user_message)
     monkeypatch.setattr(sr, "_maybe_inject_ddd", fake_ddd)
 

@@ -116,7 +116,7 @@ pass found (``ship[<branch>].diverged``) and each landing an exposure scan holds
 swarm_out_wake wakes who takes them (``recipients``: the owners first, else the steward)
 with the red line's rules.
 
-Public: ``watch``, ``load_record``, ``record_path``, ``open_reds``, ``open_facts``,
+Public: ``watch``, ``load_record``, ``open_reds``, ``open_facts``,
 ``fingerprint``, ``live_sessions``, ``recipients``, ``status``, ``rerun``, ``fixed``,
 ``waits_for_origin``, ``takes``,
 ``reverted``, ``ShipError``, ``ShipRefused``, ``MAX_RERUNS_PER_RED``,
@@ -193,9 +193,6 @@ def _now() -> int:
 
 
 # ── the CI record ────────────────────────────────────────────────────────────
-
-def record_path(repo: "str | Path") -> Path:
-    return ship_ledger.state_dir() / f"{ship_ledger.repo_key(repo)}.ci.json"
 
 
 def _logs_dir(key: str, sha: str) -> Path:
@@ -376,7 +373,7 @@ def _watch(repo: Path, branch: str) -> dict:
             if res.state not in _LEDGER_STATE:
                 _note_wait(repo, branch, sha, [], [f"the CI reader answered {str(res.state)[:20]!r}"])
             elif res.state == "wait":
-                _note_wait(repo, branch, sha, _runs(res, settings), list(res.problems), gaps)
+                _note_wait(repo, branch, sha, _runs(res), list(res.problems), gaps)
             else:
                 _conclude(repo, branch, sha, res, settings)
     # the open reds no pending read covers: CI on their sha may have turned green outside
@@ -662,7 +659,7 @@ def _unred(repo: Path, branch: str, sha: str, res: "ci_reader.CiResult", setting
             if s != sha and y.get("branch") == branch and (not y.get("closed") or s in reopen)
             for lg in y.get("landings") or ()}
     back = [lg.get("id") for lg in x.get("landings") or () if lg.get("id") not in held]
-    runs = _runs(res, settings)
+    runs = _runs(res)
     led = {lg.get("id"): lg for lg in ship_ledger.load(repo).get("landings") or ()}
     for lid in back:
         if (led.get(lid) or {}).get("state") in ("red", "infra"):
@@ -713,7 +710,7 @@ def _reread(repo: Path, branch: str, sha: str, settings) -> None:
     if res is not None and res.state in ("red", "infra") and not (
             res.state == "infra" and red.get("state") == "red") and all(
             (r.status or "").lower() == "completed" for r in res.runs if r.workflow in required):
-        failed = sorted({r["workflow"] for r in _runs(res, settings) if r["failed"]})
+        failed = sorted({r["workflow"] for r in _runs(res) if r["failed"]})
         if res.state != red.get("state") or failed != sorted(red.get("failed") or ()):
             _conclude(repo, branch, sha, res, settings)
             return
@@ -732,7 +729,7 @@ def _failed(run: "ci_reader.CiRun") -> bool:
         (run.conclusion or "").lower() not in ("success", "cancelled")
 
 
-def _runs(res: "ci_reader.CiResult", settings) -> list:
+def _runs(res: "ci_reader.CiResult") -> list:
     """The runs as the record keeps them: a required workflow's name (repo config, never
     CI text: a run of another workflow is named by nothing), its id, a URL of plain
     shape, and whether it failed."""
@@ -781,7 +778,7 @@ def _last_green(repo: Path, led: dict, red: str) -> Optional[str]:
 
 def _conclude(repo: Path, branch: str, sha: str, res: "ci_reader.CiResult", settings) -> None:
     state = _LEDGER_STATE[res.state]
-    runs = _runs(res, settings)
+    runs = _runs(res)
     ship_ledger.record_ci(repo, sha, runs, state, branch=branch)
     rec = load_record(repo)
     if state == "superseded":

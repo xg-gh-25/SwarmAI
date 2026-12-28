@@ -150,7 +150,6 @@ def classify_failure(
         notif = hook_context.get("_last_notification")
         if notif and _is_rate_limit_notification(notif, error_lower):
             metadata["notification_type"] = notif.get("type", "")
-            metadata["message"] = notif.get("message", "")
             # Extract resets_at if present in the notification message
             resets_at = _extract_resets_at(notif.get("message", ""))
             if resets_at:

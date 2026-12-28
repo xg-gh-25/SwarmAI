@@ -880,55 +880,8 @@ def test_strip_removes_opener_word_and_leaves_no_placeholder():
 # ── 4. user-side persist strip (run_67250d95) ──────────────────────────────
 # The ONLY path a RAW ‹invoke> body persists to data.db is a USER message:
 # assistant-persist funnels through _clean_blocks_for_persist, but user-persist
-# did not. Two user-content write doors (R27 + Gate-1): session_router's
-# db.messages.put (production) and session_pending._payload_json (the raw-INSERT
-# second door). Both must strip. Verified harm: data.db had 2 raw rows, both
-# role=user — a user re-fed a prior turn's on-screen leak remnant.
-
-def _decode_payload_text(payload: str) -> str:
-    """Reconstruct the human-readable text from a _payload_json result.
-
-    MUST decode (not substring-match the raw JSON): dumps_json escapes `"` →
-    `\\"`, so a raw `‹invoke name="Bash">` in the text serializes to
-    `‹invoke name=\\"Bash\\">` and a naive `'‹invoke name="Bash">' in payload`
-    is ALWAYS False — a vacuous assertion that passes with OR without the strip
-    (RP47 theater, caught at BUILD). Decoding back to the real text restores the
-    bytes detect_tool_call_leak actually judges."""
-    import json
-    blocks = json.loads(payload)
-    return "\n".join(b.get("text", "") for b in blocks if isinstance(b, dict))
-
-
-def test_payload_json_strips_user_message_leak():
-    """session_pending._payload_json (the 2nd write door, raw INSERT) must strip
-    a raw ‹invoke> body from a user_message. Mutation proof: without the strip,
-    the DECODED payload text contains the raw ‹invoke> → detect fires → RED."""
-    from core.session_pending import _payload_json
-    leak = tc('why does this keep happening \'core\n‹invoke name="Bash">\n‹parameter name="command">ls‹/parameter>')
-    text = _decode_payload_text(_payload_json(leak, None))
-    assert tc('‹invoke name="Bash">') not in text, text
-    assert detect_tool_call_leak(text) is False, text
-
-
-def test_payload_json_strips_user_content_leak():
-    """Same door, content (multimodal) path: a raw ‹invoke> body in a content
-    block must be stripped (judged on the DECODED text, not the escaped JSON)."""
-    from core.session_pending import _payload_json
-    content = [{"type": "text", "text": tc('look:\n‹invoke name="Bash">\n‹parameter name="command">rm‹/parameter>')}]
-    text = _decode_payload_text(_payload_json(None, content))
-    assert tc('‹invoke name="Bash">') not in text, text
-    assert detect_tool_call_leak(text) is False, text
-
-
-def test_payload_json_preserves_clean_and_fenced():
-    """No over-reach: clean text + a fenced ‹invoke discussion survive intact."""
-    from core.session_pending import _payload_json
-    # clean
-    assert "hello world" in _decode_payload_text(_payload_json("hello world", None))
-    # fenced discussion must be preserved (strip only removes RAW leaks)
-    fenced = tc('the leak looks like ```\n‹invoke name="Bash">\n```')
-    text = _decode_payload_text(_payload_json(fenced, None))
-    assert tc("‹invoke") in text, "fenced discussion wrongly stripped: " + text
+# did not. session_router's db.messages.put must strip. Verified harm: data.db had
+# 2 raw rows, both role=user — a user re-fed a prior turn's on-screen leak remnant.
 
 
 def test_session_router_user_persist_calls_clean():

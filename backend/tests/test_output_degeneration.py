@@ -693,7 +693,7 @@ def test_aborted_turn_usage_is_still_recorded():
     orch = _make_orchestrator()
     parent = orch._parent
     recorded = []
-    orch._record_token_usage_bg = lambda m, u: recorded.append(u)
+    orch._record_token_usage_bg = lambda m: recorded.append(m.usage)
     gate = {"open": False}
 
     class _Client:

@@ -81,7 +81,7 @@ def held_no_change(retention: Any) -> bool:
     (``run_worktree.snapshot_to_ledger``: the diff from the run's base to every unignored
     file of the worktree, commits included) is there and empty. A worktree with no
     snapshot, a ledger outside the ledger root, or a diff that cannot be read counts as
-    may have held a change. Ledgers never expire (``run_worktree._purge_ledgers``)."""
+    may have held a change. Ledgers never expire."""
     if not isinstance(retention, list) or not retention:
         return False
     import os

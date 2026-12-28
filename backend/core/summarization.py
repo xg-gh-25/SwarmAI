@@ -78,9 +78,6 @@ from .extraction_patterns import (
     structural_noise as _is_noise_entry,
 )
 
-# Tool names whose input contains file paths
-_FILE_TOOL_NAMES = {"Write", "Edit", "Read", "Bash"}
-
 # Write-only tools (for Files Modified, exclude Read)
 _WRITE_TOOL_NAMES = {"Write", "Edit"}
 
@@ -90,8 +87,8 @@ class StructuredSummary:
     """One session's record for one day.
 
     Rule-based, from the messages: ``topics`` (user messages), ``decisions``,
-    ``files_modified`` (write tool calls), ``open_questions`` and a derived
-    ``session_title``. Written by the model (``enriched`` says it answered):
+    ``files_modified`` (write tool calls) and a derived ``session_title``
+    (``open_questions`` stays empty: stored messages carry no question text). Written by the model (``enriched`` says it answered):
     ``session_title``, ``summary_sentence``, ``deliverables``, ``key_outputs``,
     ``validation_status``, ``todos`` (the open ToDos it was shown that this transcript
     finished: ``{"action": "done", "todo_id"}``; the hook sends them to review. The
@@ -268,7 +265,6 @@ class SummarizationPipeline:
         self,
         messages: list[dict],
         *,
-        session_id: str = "",
         open_todos: list[dict[str, str]] | None = None,
         open_problems: list[str] | None = None,
         earlier: dict[str, str] | None = None,
@@ -293,7 +289,6 @@ class SummarizationPipeline:
             topics=self._extract_topics(messages),
             decisions=self._extract_decisions(messages),
             files_modified=self._extract_files_modified(messages),
-            open_questions=self._extract_open_questions(messages),
             session_title=self._derive_title(messages),
             timestamp=self._last_time(messages),
         )
@@ -518,37 +513,6 @@ class SummarizationPipeline:
                             seen.add(path)
                             files.append(path)
         return files
-
-    def _extract_open_questions(self, messages: list[dict]) -> list[str]:
-        """Extract open questions from the conversation.
-
-        ``AskUserQuestion`` events are NOT stored as tool_use content blocks
-        in the DB — they're yielded as separate SSE events.  So we can't
-        extract them from stored messages directly.
-
-        Instead, we look for user messages that appear to be answers to
-        questions (contain JSON with ``"answers"`` key from
-        ``continue_with_answer``), which indicates a question was asked.
-        This is a best-effort heuristic.
-        """
-        questions: list[str] = []
-        for msg in messages:
-            content = msg.get("content")
-            if not isinstance(content, list):
-                continue
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                # Check for the raw SDK format (in case messages come from
-                # a non-DB source like the on-demand skill)
-                if block.get("type") == "tool_use":
-                    name = block.get("name", "")
-                    if name == "AskUserQuestion" or name == "ask_user_question":
-                        inp = block.get("input", {})
-                        q = inp.get("question", "")
-                        if q:
-                            questions.append(q)
-        return questions
 
     @staticmethod
     def _get_text_content(msg: dict) -> str:

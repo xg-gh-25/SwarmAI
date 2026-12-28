@@ -34,7 +34,6 @@ import json
 import logging
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Optional
@@ -65,7 +64,7 @@ class ManagedService:
 
     __slots__ = (
         "name", "command", "cwd", "env", "restart_policy",
-        "process", "pgid", "crash_count", "last_start_time", "enabled", "caller_key",
+        "process", "crash_count", "last_start_time", "enabled", "caller_key",
     )
 
     def __init__(
@@ -84,7 +83,6 @@ class ManagedService:
         self.restart_policy = restart_policy  # "always" | "never"
         self.enabled = enabled
         self.process: Optional[subprocess.Popen] = None
-        self.pgid: Optional[int] = None  # Process group ID for tree-kill
         self.crash_count = 0
         self.last_start_time: float = 0
         self.caller_key: Optional[str] = None  # this process's SWARM_CALLER_KEY
@@ -318,11 +316,9 @@ class ServiceManager:
                 stderr=stderr_log,
             )
             svc.last_start_time = time.monotonic()
-            # its own group leader (a new session), so pgid == pid
-            svc.pgid = svc.process.pid if sys.platform != "win32" else None
             logger.info(
-                "Started service %s (pid=%d, pgid=%s, cmd=%s)",
-                svc.name, svc.process.pid, svc.pgid, " ".join(svc.command),
+                "Started service %s (pid=%d, cmd=%s)",
+                svc.name, svc.process.pid, " ".join(svc.command),
             )
             return True
 

@@ -60,11 +60,8 @@ def _build_bare_unit():
     #     gated by FailureType.OOM at :224). The ZOMBIE injection never reaches it,
     #     so None is safe HERE. ⚠️ If an OOM-injection variant is added to this
     #     harness, replace None with a real/mock RecoveryCoordinator or :250 crashes.
-    #   _buffer_overflow_recovery — write-only on the buffer-overflow branch (:88);
-    #     set for parity with the sibling recovery-paths test builder.
     u._recycle_kill_pending = False
     u._recovery_coordinator = None
-    u._buffer_overflow_recovery = False
     from core.streaming_orchestrator import StreamingOrchestrator
     u._streaming_orchestrator = StreamingOrchestrator(parent=u)
     u._retry_manager = RetryManager(parent=u)

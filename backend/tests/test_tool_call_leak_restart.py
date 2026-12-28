@@ -269,7 +269,7 @@ async def test_restart_kills_cleans_resumes_and_continues(tmp_path, monkeypatch)
     assert calls[1] == ("spawn", SID), "resumes the SAME sdk session"
     assert calls[2] == ("query", StreamingOrchestrator._LEAK_CONTINUATION_PROMPT)
     assert events[-1] == {"_recovered": True}
-    assert u._leak_restart_done is True and u._leak_count == 0
+    assert u._leak_restart_eligible is False and u._leak_count == 0
     assert tc("‹invoke") not in p.read_text()
 
 

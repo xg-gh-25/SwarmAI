@@ -298,10 +298,9 @@ def _git_entry_id(root: str) -> tuple[int, int] | None:
 
 
 def repo_identities() -> list[dict]:
-    """One entry per object store among the bound repos: ``{common, store, root, name,
-    roots}`` — ``store`` the common dir plus its inode (a cache key that changes when
-    the store is replaced), ``root`` the store's main checkout (else its first bound
-    path), ``roots`` every bound path of it plus that main checkout. Blocking."""
+    """One entry per object store among the bound repos: ``{root, roots}`` — ``root`` the
+    store's main checkout (else its first bound path), ``roots`` every bound path of it
+    plus that main checkout. Blocking."""
     global _IDENT_CACHE
     bound = allowed_roots()
     # the .git entry's identity is in the key: a repo replaced at the same path
@@ -311,7 +310,7 @@ def repo_identities() -> list[dict]:
         if _IDENT_CACHE[0] == key and key:
             return _IDENT_CACHE[1]
     by_common: dict[str, dict] = {}
-    for root, name in sorted(bound.items()):
+    for root in sorted(bound):
         try:
             common = os.path.realpath(_git(root, "rev-parse", "--path-format=absolute",
                                            "--git-common-dir").strip())
@@ -319,14 +318,8 @@ def repo_identities() -> list[dict]:
             logger.info("repo_changes: %s has no git store: %s", root, exc)
             continue
         main = os.path.dirname(common) if os.path.basename(common) == ".git" else root
-        try:
-            st = os.stat(common)
-            store = f"{common}|{st.st_dev}:{st.st_ino}"
-        except OSError:
-            store = common
-        ident = by_common.setdefault(common, {"common": common, "store": store,
-                                              "root": main if os.path.isdir(main) else root,
-                                              "name": name, "roots": set()})
+        ident = by_common.setdefault(common, {"root": main if os.path.isdir(main) else root,
+                                              "roots": set()})
         ident["roots"].update({root, ident["root"]})
     out = list(by_common.values())
     with _IDENT_LOCK:

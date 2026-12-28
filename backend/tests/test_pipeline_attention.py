@@ -36,7 +36,6 @@ def test_run_block_is_the_alignment():
     assert b["type"] == "pipeline_run" and b["runId"] == "run_a1"
     assert b["requirement"] == "Add claude-opus-5-5 to MODEL_REGISTRY after opus-4-8."
     assert b["stages"][0] == "evaluate" and "deliver" in b["stages"]
-    assert b["checklist"] == [{"stage": s, "gate": False} for s in b["stages"]]
     assert pse.run_block("run_a1", {"stages": {}, "requirement": "  "}, "T") is None
 
 

@@ -43,7 +43,7 @@ from typing import Any, Optional
 import yaml
 
 from core.brain_bootstrap import repo_read as rr
-from core.brain_bootstrap.commands import _GH_BASE_REF, _uses, parse_commands
+from core.brain_bootstrap.commands import _GH_BASE_REF, parse_commands
 from core import project_agent_standard as std
 from core.project_agent import (PROJECT_AGENT_FILE, _MODE_ID_RE, TOOL_RE,
                                 _bindings, _skills, gate_files, repo_roots, validate)
@@ -718,7 +718,7 @@ def _default_commands(commands: list[dict[str, Any]], role: str) -> list[str]:
     return out
 
 
-def build(project_dir: Path, proposal: Any, now: Optional[str] = None) -> tuple[dict[str, Any], list[str]]:
+def build(project_dir: Path, proposal: Any) -> tuple[dict[str, Any], list[str]]:
     """(draft definition, dropped rows with reasons) — nothing is written."""
     project_dir = Path(project_dir)
     facts = survey(project_dir)
@@ -982,7 +982,7 @@ def refresh_draft(project_dir: Path) -> Optional[dict[str, Any]]:
 
 
 def apply(project_dir: Path, proposal: Any, *, dry_run: bool = False,
-          now: Optional[str] = None, merge: bool = True) -> dict[str, Any]:
+          merge: bool = True) -> dict[str, Any]:
     """Build the definition and write it unless it does not validate. With *merge* (the
     default) what the definition there holds (its judged fields and other modes) is kept
     where the proposal does not decide it (``_merge``). Returns ``{written, path, dropped, unmapped,
@@ -1001,7 +1001,7 @@ def apply(project_dir: Path, proposal: Any, *, dry_run: bool = False,
             report["problems"].append(f"{err}; fix it before drafting")
     if report["problems"]:
         return report
-    doc, dropped = build(project_dir, proposal, now)
+    doc, dropped = build(project_dir, proposal)
     if merge and existing and isinstance(proposal, dict):
         _merge(doc, existing, proposal, project_dir)
         doc = std.ordered(doc)

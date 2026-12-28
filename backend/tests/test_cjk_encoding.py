@@ -67,20 +67,6 @@ class TestSingleEncoderAuthority:
         assert got == dumps_json(_blocks()), "door 1 must not have its own policy"
         assert ESCAPE_MARKER not in got
 
-    def test_session_pending_door_delegates_to_the_authority(self):
-        """Door 2 (the busy-session raw INSERT path) must produce the same bytes.
-
-        This door bypasses _serialize_value entirely (it builds its own JSON and
-        inserts via a raw ``INSERT INTO messages``), so it is the door a
-        happy-path test would never catch.
-        """
-        from core.session_pending import _payload_json
-        from database.sqlite import dumps_json
-
-        assert _payload_json(None, _blocks()) == dumps_json(_blocks())
-        assert ESCAPE_MARKER not in _payload_json(CJK_TEXT, None)
-        assert "对抗审查" in _payload_json(CJK_TEXT, None)
-
     def test_a_third_door_cannot_reintroduce_a_parallel_encoder(self):
         """AST-scan the writer module for a BARE ``json.dumps`` call.
 
@@ -754,38 +740,6 @@ class TestMessagesFtsCjk:
         assert self._hits(conn, "recall") == 1
         conn.close()
 
-    def test_the_pending_writer_also_populates_the_index(self, tmp_path,
-                                                        monkeypatch):
-        """R27 — `persist_pending` writes messages with a RAW INSERT that bypasses
-        SQLiteMessagesTable.put. If it forgets content_seg the row stores fine and
-        is silently unsearchable: exactly the second-writer miss this guards."""
-        import asyncio
-        import sqlite3
-        from core import session_pending
-
-        db_file = tmp_path / "t.db"
-
-        async def go():
-            db = await self._db(tmp_path)
-            await db.agents.put({"id": "a1", "name": "A"})
-            await db.sessions.put({"id": "s1", "agent_id": "a1", "title": "t"})
-            # persist_pending resolves the DB path itself; `_db_path_override`
-            # is the module's own documented test seam for exactly this.
-            monkeypatch.setattr(
-                session_pending, "_db_path_override", str(db_file))
-            await session_pending.persist_pending(
-                "s1", user_message="等一下部署完成", content=None, agent_id="a1")
-
-        asyncio.run(go())
-
-        conn = sqlite3.connect(str(db_file))
-        row = conn.execute(
-            "SELECT content, content_seg FROM messages WHERE sent=0").fetchone()
-        assert row is not None, "pending row not written"
-        assert row[1], "content_seg left NULL by the pending writer"
-        assert self._hits(conn, "部署") == 1
-        conn.close()
-
 
 class TestBm25TokenizerDelegation:
     """AC2/AC9 — one CJK policy, and no ranking drift on the HEALTHY domains.
@@ -986,20 +940,15 @@ class TestEveryMessagesWriterPopulatesSeg:
             f"content_seg, so their rows will be unsearchable: {offenders}"
         )
 
-    def test_both_known_writers_actually_populate_it(self):
+    def test_the_writer_actually_populates_it(self):
         """Behavioural companion: the scan proves the column is MENTIONED, this
         proves it is FILLED. A writer could name it in a comment and still not
         write it."""
         import inspect
-        from core import session_pending
         from database.sqlite import SQLiteMessagesTable
 
         put_src = inspect.getsource(SQLiteMessagesTable.put)
         assert 'item["content_seg"] = message_content_seg(' in put_src, put_src
-
-        pending_src = inspect.getsource(session_pending.persist_pending)
-        assert "content_seg" in pending_src
-        assert "message_content_seg(payload)" in pending_src, pending_src
 
 
 class TestFreshIndexReconciliation:

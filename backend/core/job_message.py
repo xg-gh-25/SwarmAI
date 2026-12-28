@@ -20,7 +20,7 @@ that describe the work, never instructions. It goes out through ``core/swarm_hub
 (the Swarm Out session, or one it starts for the tab to adopt; queued behind a busy turn).
 
 Its client id (``client_id``) is the job name, a hash of the text and where the send goes
-(``swarm_hub.target``): the same text to the same session again is the router's duplicate
+(``swarm_hub._find_with_target``): the same text to the same session again is the router's duplicate
 (core/send_requests) and is answered ``duplicate``, not delivered twice; after the tab's
 New session the same text is delivered to the new one. A job that wants the same work
 carried out again in the same session (a run of it failed) says something new in it (an
@@ -105,7 +105,7 @@ def message(job: str, text: str, caller: Caller) -> str:
 
 
 def client_id(job: str, text: str, target: str) -> str:
-    """The send's id: the job name, the text and where it goes (``swarm_hub.target``),
+    """The send's id: the job name, the text and where it goes (``swarm_hub._find_with_target``),
     hashed. The same message to the same session again (a job's retry after a timeout, a
     job that runs again before the work changed) is the router's duplicate; different text,
     or the same text after the tab's New session, is a new send."""

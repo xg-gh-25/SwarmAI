@@ -387,7 +387,7 @@ def _why(v):
 
 
 def test_owner_deny_names_claim_only_when_main_file_is_uncommitted(env):
-    own = wg._Own(RID, [("swarmai", str(env["wt"]))], project="P")
+    own = wg._Own(RID, [("swarmai", str(env["wt"]))])
     clean = _why(wg.judge(_call("Write", file_path=str(env["main"] / "a.py")), own))
     assert str(env["wt"] / "a.py") in clean and "re-apply that change" not in clean
     (env["main"] / "left.txt").write_text("l\n")

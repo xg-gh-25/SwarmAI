@@ -503,7 +503,6 @@ async def summarize_session_day(
         "daily_activity", _before_summary, workspace, context.session_id, day, open_problems)
     summary = await pipeline.summarize(
         day_messages[start:end],
-        session_id=context.session_id,
         open_todos=open_todos,
         open_problems=problems,
         earlier=earlier,

@@ -659,10 +659,6 @@ def with_caller_key(session_env: "dict | None", session_context: "dict | None",
 
 
 
-#: Claude Code's permission-rule path syntax; one home for every settings builder
-from core.protected_paths import rule_path as _rule_path  # noqa: E402
-
-
 #: tools a non-owner channel session may use besides the path-checked file tools
 _RESTRICTED_PASS_TOOLS = frozenset({
     "WebFetch", "WebSearch", "TodoWrite", "ToolSearch", "Task", "Agent",
@@ -698,7 +694,8 @@ def restricted_session_policy() -> dict:
       SwarmAI account and no API key: ADA / Midway can need the local network), the
       session gets no WebFetch instead;
     - ``Read`` deny rules on the owner's credential stores as a second layer (the CLI
-      applies deny rules in every mode; ``//abs`` / ``~/`` syntax, ``_rule_path``);
+      applies deny rules in every mode; ``//abs`` / ``~/`` syntax,
+      ``protected_paths.rule_path``);
     - no setting sources and no inline shell in skills: files the session writes into its
       own folder (``.claude/settings.json`` hooks, skills) never configure the CLI.
 
@@ -1939,17 +1936,15 @@ class PromptBuilder:
         agent_config["_system_prompt_metadata"] = prompt_metadata
 
         # ── 2. SystemPromptBuilder (non-file sections only) ────────────
-        sdk_add_dirs = agent_config.get("add_dirs", [])
         prompt_builder = SystemPromptBuilder(
             working_directory=working_directory,
             agent_config=agent_config,
             channel_context=channel_context,
-            add_dirs=sdk_add_dirs,
         )
         # Stable framing ONLY (identity/safety/workspace). The datetime/runtime
         # tail closes the session-context block instead: the minute-precision
         # datetime would make every new session's system prompt differ.
-        builder_text = prompt_builder.build(include_volatile=False)
+        builder_text = prompt_builder.build()
 
         # ── 3. Combine: stable framing + governed context files ────────
         # Context files were loaded into agent_config["system_prompt"] by step 1
@@ -2287,7 +2282,6 @@ class PromptBuilder:
         in-memory registry carries. HARD invariant: no database read on this path.
         """
         from . import session_registry
-        import time
 
         router = getattr(session_registry, "session_router", None)
         if not router:

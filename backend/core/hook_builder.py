@@ -172,7 +172,7 @@ class HookRegistry:
         permissionDecisionReason bypass fields survive — the lossless invariant). The
         field-ACCUMULATION for non-terminal results is kept as explicit dict merging:
         two allow hooks must BOTH contribute (one carries additionalContext, another
-        updatedInput), which a single-winner ``merge_verdicts`` could not express — so
+        updatedInput), which a single winner could not express — so
         Verdict governs the terminal/severity decision, dict-merge governs
         accumulation. This preserves every observable output of the legacy chain
         (pinned by the back-to-back equivalence tests in test_hook_builder.py).

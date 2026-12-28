@@ -64,9 +64,9 @@ def test_each_source_of_a_private_need_refuses_and_a_public_task_passes(ws, monk
     (b / "bindings.yaml").write_text((b / "bindings.yaml").read_text() + INTERNAL.split("bindings:\n", 1)[1])
     assert "svc is an internal repository" in _private(_build(ws, "Lib", "fix", "ok"))[0]
     (b / "bindings.yaml").write_text(INTERNAL)
-    assert "svc is an internal repository" in ts.private_needs(b, "code-change", {"repos": [], "skills": []}, "x", "y")
+    assert "svc is an internal repository" in ts.private_needs(b, {"repos": [], "skills": []})
     # nothing named in a task is private by default
-    assert ts.private_needs(b.parent / "nope", "m", {"repos": [], "skills": []}, "see code.example.test", "") == []
+    assert ts.private_needs(b.parent / "nope", {"repos": [], "skills": []}) == []
 
 
 def test_a_refusal_is_recorded_on_its_own_before_anything_is_sent(ws, monkeypatch, tmp_path):

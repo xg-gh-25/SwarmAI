@@ -317,7 +317,7 @@ class InitializationManager:
                     from core.skill_manager import skill_manager as _sm
                 from core.projection_layer import ProjectionLayer
                 _projection = ProjectionLayer(_sm)
-                await _projection.project_skills(Path(workspace_path), allow_all=True)
+                await _projection.project_skills(Path(workspace_path))
                 logger.info("Skill symlinks projected during refresh")
             except Exception as e:
                 logger.error("Skill projection failed during refresh (non-fatal): %s", e)

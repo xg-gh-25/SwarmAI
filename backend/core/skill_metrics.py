@@ -25,9 +25,6 @@ class SkillStats:
     """Aggregated statistics for a single skill."""
     skill_name: str
     invocation_count: int
-    success_rate: float         # 0.0-1.0
-    avg_duration: float         # seconds
-    correction_rate: float      # 0.0-1.0 (user_satisfaction='correction' / total)
     last_used: str              # ISO date
 
 
@@ -112,27 +109,13 @@ class SkillMetricsStore:
                 SELECT
                     skill_name,
                     COUNT(*) as cnt,
-                    SUM(CASE WHEN outcome = 'success' THEN 1 ELSE 0 END) as successes,
-                    AVG(duration_seconds) as avg_dur,
-                    SUM(CASE WHEN user_satisfaction = 'correction' THEN 1 ELSE 0 END) as corrections,
                     MAX(invocation_date) as last_used
                 FROM skill_metrics
                 GROUP BY skill_name
                 """
             ).fetchall()
-        results = []
-        for row in rows:
-            name, cnt, successes, avg_dur, corrections, last_used = row
-            if cnt > 0:
-                results.append(SkillStats(
-                    skill_name=name,
-                    invocation_count=cnt,
-                    success_rate=successes / cnt,
-                    avg_duration=avg_dur or 0.0,
-                    correction_rate=corrections / cnt,
-                    last_used=last_used or "",
-                ))
-        return results
+        return [SkillStats(skill_name=name, invocation_count=cnt, last_used=last_used or "")
+                for name, cnt, last_used in rows]
 
     def invocations_since(self, day: str) -> dict[str, int]:
         """``{skill_name: invocations}`` on or after the ISO date *day*."""

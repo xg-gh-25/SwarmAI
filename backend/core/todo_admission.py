@@ -25,14 +25,13 @@ the person's rule of 2026-12-24). It looks at the fields only and raises
 written before the field existed a default from where it came from (§8: ``manual``,
 ``email``, ``slack``, ``meeting`` and a ToDo a Bot made before 2026-12-24 are the person's,
 any other Swarm's).
-``SQL_EFFECTIVE_OWNER`` is the same rule as a SQL expression over the ``todos`` table
-(``owner_sql`` builds it for a table that lacks a column).
+``owner_sql`` is the same rule as a SQL expression over the ``todos`` table.
 
 ``owner`` says who must act. Who closes a ToDo on a met ``done_when`` fact stays decided
 by who made it (``core.todo_conditions.owner_is_person``): that rule is unchanged.
 
 Public: ``PRIORITIES``, ``OWNERS``, ``PERSON_REASONS``, ``NO_START``, ``AdmissionError``,
-``parse_start``, ``check``, ``effective_owner``, ``SQL_EFFECTIVE_OWNER``, ``owner_sql``.
+``parse_start``, ``check``, ``effective_owner``, ``owner_sql``.
 """
 from __future__ import annotations
 
@@ -171,16 +170,9 @@ def effective_owner(row: Any) -> str:
     return "swarm"
 
 
-#: ``effective_owner`` over the ``todos`` table (a store with the ``owner`` column)
-SQL_EFFECTIVE_OWNER = (
-    "COALESCE(owner, CASE WHEN source_type IN ('manual','email','slack','meeting') "
-    "OR (source_type = 'ai_detected' AND COALESCE(source, '') LIKE 'Bot %') "
-    "THEN 'person' ELSE 'swarm' END)")
-
-
 
 def owner_sql(columns: "set[str] | frozenset[str]") -> str:
-    """``SQL_EFFECTIVE_OWNER`` for a ``todos`` table with *columns*: a store not migrated
+    """``effective_owner`` as SQL for a ``todos`` table with *columns*: a store not migrated
     yet (no ``owner``) is read by where each ToDo came from, and one with neither
     ``owner`` nor ``source_type`` counts every ToDo as the person's (nothing says
     otherwise)."""
@@ -194,4 +186,4 @@ def owner_sql(columns: "set[str] | frozenset[str]") -> str:
 
 
 __all__ = ["AdmissionError", "NO_START", "OWNERS", "PERSON_REASONS", "PRIORITIES",
-           "SQL_EFFECTIVE_OWNER", "check", "effective_owner", "owner_sql", "parse_start"]
+           "check", "effective_owner", "owner_sql", "parse_start"]

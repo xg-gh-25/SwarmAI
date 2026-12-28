@@ -473,7 +473,7 @@ def _root() -> Path:
         import time
         for p in d.iterdir():
             try:
-                ours = p.name.startswith(("run-", "cmd-", "chk-"))
+                ours = p.name.startswith(("run-", "chk-"))
                 if ours and time.time() - p.lstat().st_mtime < _STALE_S:
                     continue
                 if p.is_dir() and not p.is_symlink():

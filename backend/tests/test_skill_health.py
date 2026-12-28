@@ -29,7 +29,6 @@ from core.skill_metrics import SkillStats
 def _stats(
     name="s_x",
     invocation_count=10,
-    success_rate=1.0,
     last_used=None,
 ) -> SkillStats:
     if last_used is None:
@@ -37,9 +36,6 @@ def _stats(
     return SkillStats(
         skill_name=name,
         invocation_count=invocation_count,
-        success_rate=success_rate,
-        avg_duration=0.0,
-        correction_rate=0.0,
         last_used=last_used,
     )
 
@@ -55,10 +51,6 @@ class TestFoldStatus:
     def test_corrections_over_the_floor_are_low_success(self):
         # >= floor invocations in the window AND 1 - 5/10 = 0.5 < 0.7 -> low_success.
         assert fold_status(_stats(), recent_invocations=10, corrections=5) == "low_success"
-
-    def test_the_stores_lifetime_success_rate_is_not_read(self):
-        # the old keyword-derived success_rate in the store no longer decides anything
-        assert fold_status(_stats(success_rate=0.1), recent_invocations=10, corrections=0) == "healthy"
 
     def test_low_success_below_invocation_floor_is_not_low_success(self):
         # a rarely-run skill (below the floor) must NOT show low_success on no real signal
@@ -98,7 +90,7 @@ class TestFoldStatus:
 class TestBuildHealthMap:
     def test_absent_skill_is_never_used(self):
         # A skill in the list but with no metrics row -> never_used entry present.
-        stats = [_stats(name="s_used", success_rate=1.0)]
+        stats = [_stats(name="s_used")]
         m = build_health_map(stats, ["s_used", "s_never_run"])
         assert m["s_never_run"]["status"] == "never_used"
         assert m["s_used"]["status"] == "healthy"
@@ -131,7 +123,7 @@ class TestBuildHealthMap:
         # run_ff4adc88: the frontend Most-Used strip + within-group frequency sort need the
         # RAW invocation_count (drives ORDER + strip membership, NOT a visible count — R30#4).
         # It exists in the merged SkillStats but was omitted from the returned map.
-        stats = [_stats(name="s_used", invocation_count=42, success_rate=0.9, last_used="2026-08-01")]
+        stats = [_stats(name="s_used", invocation_count=42, last_used="2026-08-01")]
         m = build_health_map(stats, ["s_used"])
         assert m["s_used"]["invocation_count"] == 42
 
@@ -146,14 +138,14 @@ class TestBuildHealthMap:
         # summary-parse path). The visible skill list is always folder_name ("s_pdf"). Without
         # canonicalizing the join, a heavily-used skill recorded under the bare name would
         # falsely fold to never_used. Verified against prod DB: 9 bare + 53 prefixed names live.
-        stats = [_stats(name="pdf", invocation_count=10, success_rate=1.0)]
+        stats = [_stats(name="pdf", invocation_count=10)]
         m = build_health_map(stats, ["s_pdf"])
         assert m["s_pdf"]["status"] == "healthy", "bare metrics name must match s_-prefixed folder"
 
     def test_prefixed_metrics_name_still_matches_prefixed_folder(self):
         # The other recording path (summary → "s_pdf") must ALSO match — canonicalization
         # must not break the already-matching case.
-        stats = [_stats(name="s_autonomous-pipeline", invocation_count=10, success_rate=1.0)]
+        stats = [_stats(name="s_autonomous-pipeline", invocation_count=10)]
         m = build_health_map(stats, ["s_autonomous-pipeline"])
         assert m["s_autonomous-pipeline"]["status"] == "healthy"
 
@@ -167,9 +159,9 @@ class TestBuildHealthMap:
         old = (date.today() - timedelta(days=STALENESS_DAYS + 40)).isoformat()
         stats = [
             # dominant, recent bare row (like deep-research bare: 199 / recent)
-            _stats(name="deep-research", invocation_count=199, success_rate=1.0, last_used=recent),
+            _stats(name="deep-research", invocation_count=199, last_used=recent),
             # minority, OLD s_-prefixed row (like s_deep-research: 17 / old)
-            _stats(name="s_deep-research", invocation_count=17, success_rate=1.0, last_used=old),
+            _stats(name="s_deep-research", invocation_count=17, last_used=old),
         ]
         m = build_health_map(stats, ["s_deep-research"])
         # MAX(last_used) = recent → NOT stale (the bug: replace picks the old row → stale)

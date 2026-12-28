@@ -119,8 +119,7 @@ setting_sources=["project"] → SDK scans {cwd}/.claude/skills/
 ```
 
 Projection rules:
-- Built-in skills: always projected unconditionally
-- User/plugin skills: projected based on agent's `allowed_skills` list or `allow_all` flag
+- Every available skill is projected (built-in, user, plugin)
 - Stale symlinks (skills no longer available) cleaned up on every projection pass
 - Symlink targets validated against known tier directories before creation
 

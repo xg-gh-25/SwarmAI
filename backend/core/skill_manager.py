@@ -78,7 +78,6 @@ class SkillInfo:
     source_tier: Literal["built-in", "ddd", "user", "plugin"]
     path: Path
     platform: str = "all"  # "all" | "macos" | "desktop"
-    content: str | None = None
     # Optional frontmatter overrides for the Capabilities domain (run_b5d98151).
     # When None, the category comes from the curated map and visibility is public.
     category: str | None = None
@@ -208,7 +207,6 @@ def parse_skill_md(
     path: Path,
     folder_name: str,
     source_tier: Literal["built-in", "ddd", "user", "plugin"],
-    load_content: bool = True,
 ) -> SkillInfo:
     """Parse a SKILL.md file into a ``SkillInfo`` instance.
 
@@ -221,8 +219,6 @@ def parse_skill_md(
         path: Absolute path to the SKILL.md file.
         folder_name: The skill directory name (used as fallback).
         source_tier: Which tier the skill belongs to.
-        load_content: If ``False``, ``content`` is set to ``None``
-            (cache/list mode).
 
     Returns:
         A populated ``SkillInfo`` instance.
@@ -232,7 +228,7 @@ def parse_skill_md(
             path and malformation description in the message).
         FileNotFoundError: If *path* does not exist.
     """
-    meta, body = parse_frontmatter(path)
+    meta, _ = parse_frontmatter(path)
 
     name = meta.get("name")
     description = meta.get("description")
@@ -310,7 +306,6 @@ def parse_skill_md(
         source_tier=source_tier,
         path=path.parent,
         platform=platform,
-        content=body if load_content else None,
         category=category,
         visibility=visibility,
         tier=tier,
@@ -676,7 +671,7 @@ class SkillManager:
         # Parse and register
         try:
             info = parse_skill_md(
-                skill_md, folder_name, "built-in", load_content=False,
+                skill_md, folder_name, "built-in",
             )
             result[folder_name] = info
             logger.debug("external-app tier: registered %s from %s", folder_name, skill_dir)
@@ -750,7 +745,7 @@ class SkillManager:
                 continue
             try:
                 info = parse_skill_md(
-                    skill_md, folder_name, "ddd", load_content=False,
+                    skill_md, folder_name, "ddd",
                 )
                 result[folder_name] = info
             except Exception as exc:  # noqa: BLE001 — one bad skill can't break the tier
@@ -891,7 +886,6 @@ class SkillManager:
                     path=skill_md,
                     folder_name=folder_name,
                     source_tier=tier_name,
-                    load_content=False,
                 )
                 result[folder_name] = info
             except SkillParseError as exc:

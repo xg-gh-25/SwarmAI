@@ -20,7 +20,7 @@ is read until the person's next write for it moves it):
 {"version": 1, "repos": {"<repo key>": {
     "ship": "auto", "repo": "/abs/main/checkout", "branch": "main",
     "url": "git@github.com:acme/widget.git", "at": 1796108047,
-    "ci_command": "ci-read --repo widget", "ci_command_at": 1796108047}}}
+    "ci_command": "ci-read --repo widget"}}}
 ```
 
 ``ci_command`` is the repository's CI reader command, the person's setting: core/ship_ci
@@ -655,7 +655,8 @@ def set_ci_command(caller: "caller_identity.Caller", repo: "str | Path",
             entry.pop("ci_command", None)
             entry.pop("ci_command_at", None)
         else:
-            entry.update(ci_command=value, ci_command_at=int(time.time()))
+            entry["ci_command"] = value
+            entry.pop("ci_command_at", None)
         return json.loads(json.dumps(entry))
 
 

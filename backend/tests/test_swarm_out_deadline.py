@@ -19,6 +19,7 @@ import time
 import httpx
 import pytest
 
+from tests import opened_dispatch
 from core import swarm_out as so
 from tests import _hive_work_fake as _work
 from tests.test_swarm_out_host import INST
@@ -85,7 +86,7 @@ def test_a_slow_prepare_fails_within_the_deadline_and_releases_the_work_order(hi
     _deadline(monkeypatch, 1.0, 0.2)
     hive["delay"]["/api/hive/work"] = 3.0            # a first clone: longer than the deadline
     with pytest.raises(so.SwarmOutError) as e:
-        _timed(so.dispatch("worker-1", "Fix it", "do X"))
+        _timed(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert e.value.elapsed < 1.5
     assert not isinstance(e.value, so.SwarmOutMaybeSent)
     msg = str(e.value)
@@ -183,7 +184,7 @@ def test_every_git_call_of_a_pack_is_bounded_by_its_timeout(monkeypatch, tmp_pat
 def test_a_step_that_does_not_fit_is_not_started(hive, monkeypatch):
     _deadline(monkeypatch, 0.5, 60)                  # less than the session's own window
     with pytest.raises(so.SwarmOutError) as e:
-        asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert "ran out of time before" in str(e.value) and "nothing was sent" in str(e.value)
     assert hive["seen"] == []                         # nothing was asked of the Hive
 
@@ -194,7 +195,7 @@ def test_a_hanging_release_does_not_hold_the_answer(hive, monkeypatch):
     hive["status"]["/api/hive/work"] = 500            # the prepare fails at once ...
     hive["delay"]["release"] = 5.0                    # ... and the release is never answered
     with pytest.raises(so.SwarmOutError, match="could not prepare the workspace") as e:
-        _timed(so.dispatch("worker-1", "Fix it", "do X"))
+        _timed(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert e.value.elapsed < 1.5
     assert "release" in hive["seen"][-1]
 
@@ -204,7 +205,7 @@ def test_session_naming_keeps_its_window_and_still_reports_maybe_sent(hive, monk
     hive["delay"]["/api/hive/work"] = 0.6            # fits: the session's window is held back
     hive["names_session"] = False
     with pytest.raises(so.SwarmOutMaybeSent, match="may be running") as e:
-        _timed(so.dispatch("worker-1", "Fix it", "do X"))
+        _timed(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert e.value.elapsed < 1.5
     assert not any(p.endswith("/release") for p in hive["seen"])   # the session may have started
     rows = [json.loads(x) for x in (hive["dir"] / "dispatches.jsonl").read_text().splitlines()]
@@ -230,7 +231,7 @@ def test_a_dispatch_that_ran_out_of_time_is_a_plain_failure_end_to_end(hive, mon
     from routers import swarm_out as route
     _deadline(monkeypatch, 0.5, 60)
     with pytest.raises(HTTPException) as h:
-        asyncio.run(route._call(so.dispatch("worker-1", "Fix it", "do X")))
+        asyncio.run(route._call(opened_dispatch.dispatch("worker-1", "Fix it", "do X")))
     assert h.value.status_code == 400 and "ran out of time before" in h.value.detail
     body = json.dumps({"detail": h.value.detail}).encode()
 
@@ -262,7 +263,7 @@ def test_a_prepare_given_up_on_is_released_again_once_it_can_have_finished(hive,
 
     async def run():
         with pytest.raises(so.SwarmOutError, match="preparing the workspace"):
-            await so.dispatch("worker-1", "Fix it", "do X")
+            await opened_dispatch.dispatch("worker-1", "Fix it", "do X")
         await asyncio.sleep(1.4)
     asyncio.run(run())
     assert history == ["released-nothing", "made", "released"] and not orders
@@ -278,7 +279,7 @@ def test_a_refused_session_step_releases_the_work_order(hive, monkeypatch):
             return super().budget(step, cap, keep)
     monkeypatch.setattr(so, "SESSION_ID_WAIT_S", 0.5)
     with pytest.raises(so.SwarmOutError, match="before starting the session") as e:
-        asyncio.run(so.dispatch("worker-1", "Fix it", "do X", deadline=SessionDoesNotFit(30)))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X", deadline=SessionDoesNotFit(30)))
     assert not isinstance(e.value, so.SwarmOutMaybeSent)
     assert "/api/chat/stream" not in hive["seen"] and hive["seen"][-1].endswith("/release")
     assert not (hive["dir"] / "dispatches.jsonl").exists()

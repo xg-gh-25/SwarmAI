@@ -418,8 +418,7 @@ async def test_the_drain_carries_the_first_person_row_to_the_turn(monkeypatch, p
     from core.session_router import SessionRouter
     from core.session_unit import SessionState
     sid = "s-restate-drain"
-    rows = [PendingMessage(id=i, session_id=sid, pending_seq=n, user_message=t, content=None,
-                           created_at="2026-01-01")
+    rows = [PendingMessage(id=i, pending_seq=n, user_message=t, content=None)
             for n, (i, t) in enumerate([("q1", "[App note] stop"), ("q2", "and the tests"),
                                         ("q3", "x")], 1)]
 
@@ -472,9 +471,8 @@ async def test_a_send_that_coalesces_a_queued_person_row_is_the_persons(monkeypa
         yield {"type": "result", "subtype": "success"}
 
     async def _claimed(self, unit, session_id):
-        return [PendingMessage(id="q-person", session_id=session_id, pending_seq=1,
-                               user_message="also run the tests", content=None,
-                               created_at="2026-01-01")]
+        return [PendingMessage(id="q-person", pending_seq=1,
+                               user_message="also run the tests", content=None)]
 
     monkeypatch.setattr(SessionUnit, "send", _send)
     monkeypatch.setattr(SessionRouter, "_claim_cold_spawn_pending", _claimed)

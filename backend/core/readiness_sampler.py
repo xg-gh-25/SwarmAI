@@ -63,12 +63,10 @@ class ReadinessCache:
         can't currently confirm."""
         age = time.time() - self._sampled_at if self._sampled_at else None
         if age is None or age > STALE_AFTER_S:
-            return {"db_healthy": None, "auth": "unknown", "stale": True, "age_s": age}
+            return {"db_healthy": None, "auth": "unknown"}
         return {
             "db_healthy": self._db_healthy,
             "auth": self._auth,
-            "stale": False,
-            "age_s": age,
         }
 
 
@@ -94,7 +92,7 @@ async def _sample_once() -> None:
         from core import session_registry
         from core.app_config_manager import AppConfigManager
         _cfg = AppConfigManager.instance()
-        from core import aws_account, executors
+        from core import aws_account
         if aws_account.get_chat_via(_cfg) != "aws":
             auth = "valid"
         elif aws_account.active():

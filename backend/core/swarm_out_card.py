@@ -144,7 +144,7 @@ def _args(command: str) -> dict[str, str]:
 _TASK_MAX = 20000
 
 
-def _task_of(a: dict[str, str], cwd: Optional[str]) -> Optional[str]:
+def _task_of(a: dict[str, str]) -> Optional[str]:
     """The task the refused call named: ``--task``, or the ``--task-file`` it read
     (opened without following a link, a regular file, at most ``_TASK_MAX`` bytes)."""
     if a.get("task"):
@@ -155,10 +155,10 @@ def _task_of(a: dict[str, str], cwd: Optional[str]) -> Optional[str]:
         return None
     import os
     import stat
-    if not os.path.isabs(f) and not cwd:
+    path = f
+    if not os.path.isabs(f):
         from core.project_registry import get_swarmws      # where a session's Bash runs
-        cwd = str(get_swarmws())
-    path = f if os.path.isabs(f) else os.path.join(cwd, f)
+        path = os.path.join(str(get_swarmws()), f)
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError:
@@ -236,7 +236,7 @@ def _row_of_session(command: str, since: Optional[float], session_id: Optional[s
     return rows[0] if len(rows) == 1 else None
 
 
-def cards(command: str, output: str, since: Optional[float] = None, cwd: Optional[str] = None,
+def cards(command: str, output: str, since: Optional[float] = None,
           session_id: Optional[str] = None) -> list[dict]:
     """Every card of a dispatch call's result. One, as ``card`` gives, except for a call
     that printed no JSON and whose ``--title`` the shell expanded: such a call (a loop)
@@ -251,7 +251,7 @@ def cards(command: str, output: str, since: Optional[float] = None, cwd: Optiona
         rows = _rows_of_session(command, since, session_id)
         if rows:
             return [from_row(r) for r in rows]
-    block = card(command, output, since, cwd, session_id)
+    block = card(command, output, since, session_id)
     return [block] if block else []
 
 
@@ -267,12 +267,12 @@ def literal_title(command: str) -> Optional[str]:
 
 
 def cards_of_claimed(dispatch_ids: list[str], runs: list[tuple[str, float]],
-                     plans: Optional[list[tuple[str, float, list[tuple[str, str]]]]] = None) -> list[dict]:
+                     plans: Optional[list[tuple[str, list[tuple[str, str]]]]] = None) -> list[dict]:
     """The cards of the rows core/swarm_out_dispatch_index claimed for a Bash call, from
     one read of the dispatch log: each dispatch id's row (``from_row``), in the order
     given, then each Swarm Run's card (``runs``: ``(run_id, since)``) when the call seen
     at ``since`` sent its first children (core/swarm_run_card ``card_of_run``), then each
-    plan's card (``plans``: ``(plan_id, since, [(wp, dispatch_id), …])``,
+    plan's card (``plans``: ``(plan_id, [(wp, dispatch_id), …])``,
     core/swarm_out_plan_card ``card_of_plan``: a dispatch card per row when the plan
     cannot be read). An id the log does not hold draws nothing."""
     if not dispatch_ids and not runs and not plans:
@@ -283,12 +283,12 @@ def cards_of_claimed(dispatch_ids: list[str], runs: list[tuple[str, float]],
     out = [from_row(by_id[d]) for d in dispatch_ids if d in by_id]
     for run_id, since in runs:
         out += swarm_run_card.card_of_run(run_id, since, log)
-    for plan_id, since, sent in plans or []:
-        out += swarm_out_plan_card.card_of_plan(plan_id, since, sent, log)
+    for plan_id, sent in plans or []:
+        out += swarm_out_plan_card.card_of_plan(plan_id, sent, log)
     return out
 
 
-def card(command: str, output: str, since: Optional[float] = None, cwd: Optional[str] = None,
+def card(command: str, output: str, since: Optional[float] = None,
          session_id: Optional[str] = None) -> Optional[dict]:
     """The card for a dispatch call's result, or None when nothing is to be shown.
 
@@ -330,7 +330,7 @@ def card(command: str, output: str, since: Optional[float] = None, cwd: Optional
                         a.get("brain"), a.get("hive"), maybe_sent=got.get("maybe_sent") is True,
                         refused=refused, private=got.get("private") is True)
         if block.get("refused"):
-            block["task"] = _task_of(a, cwd)          # "do it here instead" (desktop card)
+            block["task"] = _task_of(a)          # "do it here instead" (desktop card)
         return block
     return None
 

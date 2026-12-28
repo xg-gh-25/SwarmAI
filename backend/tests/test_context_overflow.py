@@ -130,6 +130,10 @@ def _session(tmp_path, monkeypatch, sizes, tail=""):
     return _write(tmp_path, monkeypatch, recs, tail)
 
 
+def _backups(p):
+    return list(p.parent.glob(f"{p.name}{tm.BACKUP_INFIX}*"))
+
+
 def _ids_and_texts(path: Path):
     ids, texts, imgs = [], [], 0
     for line in path.read_text().splitlines():
@@ -162,8 +166,9 @@ def test_shed_keeps_everything_but_media(tmp_path, monkeypatch):
     r = tm.shed_transcript_media(p, target_bytes=150)
 
     assert r.removed_blocks == 3 and r.removed_bytes == 300 and r.remaining_bytes == 100
-    assert r.backup_path is not None and r.backup_path.read_bytes() == before
-    assert not r.backup_path.name.endswith(".jsonl")
+    backup, = _backups(p)
+    assert backup.read_bytes() == before
+    assert not backup.name.endswith(".jsonl")
     ids_after, texts_after, imgs_after = _ids_and_texts(p)
     assert ids_after == ids_before, "every tool_use / tool_result id kept"
     assert set(texts_before) <= set(texts_after), "every text kept"
@@ -182,7 +187,7 @@ def test_shed_under_target_does_not_rewrite(tmp_path, monkeypatch):
     p = _session(tmp_path, monkeypatch, [10, 10])
     mtime, before = p.stat().st_mtime_ns, p.read_bytes()
     r = tm.shed_transcript_media(p, target_bytes=1000)
-    assert r.removed_blocks == 0 and r.backup_path is None and r.remaining_bytes == 20
+    assert r.removed_blocks == 0 and not _backups(p) and r.remaining_bytes == 20
     assert p.read_bytes() == before and p.stat().st_mtime_ns == mtime
     assert not list(p.parent.glob("*.bak"))
 
@@ -326,7 +331,7 @@ async def test_shed_restart_strips_and_resumes(tmp_path, monkeypatch):
     assert notice and notice[0]["reason"] == "context_too_large"
     assert "images were removed" in notice[0]["message"]
     assert events[-1] == {"_recovered": True}
-    assert u._media_shed_done is True
+    assert u._media_shed_eligible is False
     assert tm.live_media_bytes(p) <= tm.MEDIA_SHED_TARGET_BYTES
     assert list(p.parent.glob(f"{SID}.jsonl{tm.BACKUP_INFIX}*.bak"))
 
@@ -566,8 +571,9 @@ def test_shed_backup_mtime_is_creation_time(tmp_path, monkeypatch):
     p = _session(tmp_path, monkeypatch, [100, 100])
     old = time.time() - 10 * 86400
     os.utime(p, (old, old))
-    r = tm.shed_transcript_media(p, target_bytes=50)
-    assert time.time() - r.backup_path.stat().st_mtime < 60
+    tm.shed_transcript_media(p, target_bytes=50)
+    backup, = _backups(p)
+    assert time.time() - backup.stat().st_mtime < 60
 
 
 def test_sweep_is_fail_soft(tmp_path):
@@ -630,7 +636,8 @@ def test_only_the_damaged_image_is_dropped(tmp_path, monkeypatch):
     p = _with_a_damaged_image(tmp_path, monkeypatch)
     before = p.read_bytes()
     r = tm.drop_unreadable_media(p)
-    assert r.removed_blocks == 1 and r.backup_path.read_bytes() == before
+    backup, = _backups(p)
+    assert r.removed_blocks == 1 and backup.read_bytes() == before
     after = p.read_text()
     assert after.count('"type":"image"') == 2 and "[REDACTED]" not in after
     assert "damaged was removed from this conversation: /tmp/shot1.png" in after

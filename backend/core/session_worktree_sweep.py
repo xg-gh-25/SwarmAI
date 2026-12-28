@@ -201,7 +201,7 @@ def _has_git(p: Path) -> bool:
 
 
 def _scan(root: Path, keys, now: float, limit: int, report: dict, mains: "set[str]") -> None:
-    candidates: "list[tuple[float, Path]]" = []
+    candidates: "list[Path]" = []
     for e in sorted(root.iterdir()):
         if e.name.startswith("."):
             continue
@@ -210,7 +210,7 @@ def _scan(root: Path, keys, now: float, limit: int, report: dict, mains: "set[st
             continue
         if _has_git(e):
             # a repository or worktree right under the root: not <name>/<repo>
-            candidates.append((0.0, e))
+            candidates.append(e)
             continue
         try:
             kids = [c for c in sorted(e.iterdir()) if not c.name.startswith(".")]
@@ -224,10 +224,10 @@ def _scan(root: Path, keys, now: float, limit: int, report: dict, mains: "set[st
             if c.is_symlink() or not c.is_dir() or not _has_git(c):
                 _quarantine(c, f"{e.name}-{c.name}", root, now, report)
             else:
-                candidates.append((0.0, c))
+                candidates.append(c)
     budget = [limit]
     rows = []
-    for _, c in candidates:
+    for c in candidates:
         g = _gitdir(c)
         if g is None:
             # a .git folder (a clone) or a pointer to no admin dir: no worktree git knows,

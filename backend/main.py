@@ -1424,7 +1424,7 @@ async def lifespan(app: FastAPI):
     from hooks.ingestion_session_kick import IngestionSessionKickHook
     hook_manager.register(IngestionSessionKickHook())
     logger.info("Registered IngestionSessionKickHook last")
-    session_registry.configure_hooks(executor=hook_executor, manager=hook_manager)
+    session_registry.configure_hooks(executor=hook_executor)
     logger.info("SessionRouter architecture initialized")
     await session_registry.start_lifecycle()
     logger.info("LifecycleManager started at startup")
@@ -1706,7 +1706,7 @@ async def lifespan(app: FastAPI):
     # per data dir); not on an Elastic Workers microVM (a one-task copy of the workspace).
     from core import store_backup as _store_backup
     _store_backup_task: asyncio.Task | None = None
-    if _store_backup.should_run(backend_mode, _bjson_written, os.environ.get("SWARMAI_CARRIER")):
+    if _store_backup.should_run(_bjson_written, os.environ.get("SWARMAI_CARRIER")):
         _store_backup_task = asyncio.create_task(_store_backup.run_loop(), name="store-backup")
 
     # ── Inbox runner (daemon/subprocess, owner only) ─────────────────

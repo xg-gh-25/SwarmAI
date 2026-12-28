@@ -514,8 +514,7 @@ def _notes(packages: list[dict], view: dict, task_at: dict) -> list[str]:
     return out
 
 
-def view(doc: dict[str, Any], log: Iterable[dict], snapshot: Optional[dict], *, now: Any = None,
-         records: bool = True) -> dict[str, Any]:
+def view(doc: dict[str, Any], log: Iterable[dict], snapshot: Optional[dict], *, now: Any = None) -> dict[str, Any]:
     """A session plan as ``GET /plans`` shows it: the derived picture
     (``dispatch_plan.derive``) with each package's own fields, the notes on what a
     package does not get from its upstream, and the text DAG (``text``)."""
@@ -523,7 +522,7 @@ def view(doc: dict[str, Any], log: Iterable[dict], snapshot: Optional[dict], *, 
     packages = [c for c in doc.get("packages") or [] if isinstance(c, dict)]
     rows = _rows_of(pid, log)
     snap = {str(r.get("dispatch_id")): r for r in (snapshot or {}).get("runs") or [] if isinstance(r, dict)}
-    facts = facts_of(rows, snap, records=records)
+    facts = facts_of(rows, snap)
     out = _derived(packages, rows, facts, now)
     out.update(kind="plan", plan=pid, title=doc.get("title"), owner=owner(doc), updated_at=doc.get("updated_at"),
                rev=_rev(doc), finished_at=doc.get("finished_at"))
@@ -818,7 +817,7 @@ def _read_children(run_id: str) -> list[dict]:
 
 
 def run_view(run_id: str, *, now: Any = None, log: Optional[list[dict]] = None,
-             snapshot: Optional[dict] = None, records: bool = True) -> Optional[dict[str, Any]]:
+             snapshot: Optional[dict] = None) -> Optional[dict[str, Any]]:
     """A lead run's plan (``children.json``) as ``GET /plans?run=`` shows it, its children
     the dispatches that carry its packages (``parent_run``), every ``after`` edge kept
     whether a package went out or not. None when *run_id* is not a readable lead run.
@@ -849,7 +848,7 @@ def run_view(run_id: str, *, now: Any = None, log: Optional[list[dict]] = None,
         # a plan kept before the cycle check: shown flat, saying why
         packages = [{**c, "after": []} for c in raw if isinstance(c, dict) and c.get("wp")]
         base["error"] = str(exc)
-    out = {**base, **_derived(packages, rows, facts_of(rows, snap, records=records), now), "notes": []}
+    out = {**base, **_derived(packages, rows, facts_of(rows, snap), now), "notes": []}
     out["text"] = dispatch_plan.render_text(out)
     return out
 
@@ -889,17 +888,17 @@ def digest_line(row: dict[str, Any], data: dict[str, Any], now: Any = None) -> O
 
 # ── who answers for a plan ───────────────────────────────────────────────────
 
-def is_open(doc: dict[str, Any], log: Optional[list[dict]] = None) -> bool:
+def is_open(doc: dict[str, Any], log: list[dict]) -> bool:
     """The plan still has work its owner answers for: it is not done (a package neither
     accepted nor dropped: core/dispatch_plan.derive), or it is not finished and a package
     is dropped (``plan dispatch --again`` may still send that one). From the settle
     records; the runs snapshot when it has them."""
     from core import swarm_out
-    v = view(doc, swarm_out._read_log() if log is None else log, swarm_out.snapshot())
+    v = view(doc, log, swarm_out.snapshot())
     return not v["done"] or (not doc.get("finished_at") and any(i.get("dropped") for i in v["packages"]))
 
 
-def hand_over(from_session: str, to_session: str, person: str, log: Optional[list[dict]] = None, *,
+def hand_over(from_session: str, to_session: str, person: str, *,
               by: str, only: Optional[str] = None) -> list[str]:
     """Every open plan *from_session* answers for, of *person*, answers to *to_session*
     from now on (its dispatches are handed over on their own: core/swarm_out_actor).
@@ -909,7 +908,7 @@ def hand_over(from_session: str, to_session: str, person: str, log: Optional[lis
     from core import swarm_out, swarm_run
     moved = []
     docs = [d for d in owned_by(from_session) if only is None or d["plan"] == only]
-    log = swarm_out._read_log() if log is None and docs and only is None else log
+    log = swarm_out._read_log() if docs and only is None else []
     for doc in docs:
         if str(doc.get("person") or "") != person or (only is None and not is_open(doc, log)):
             continue

@@ -15,7 +15,7 @@ The module is fail-safe (it never raises):
 - ``new_stage_blocks(run_id, before, after, at)`` — one ``pipeline_stage`` block per
   stage that closed (completed / degraded) and per stage that opened between the two
   states, completions first, in the profile's order.
-- ``run_block`` / ``checklist`` — the run's alignment (requirement, planned stages).
+- ``run_block`` — the run's alignment (requirement, planned stages).
 - ``attention_due`` / ``attention_block`` — the needs-you card, once the run's change
   has landed (what did not land, then the agent's own decisions).
 - ``attach_stage_docs`` / ``summary_block`` — each closed stage's documents, and the
@@ -30,16 +30,15 @@ These blocks are persisted like assistant content but are NOT conversation
 (context_injector treats them as non-conversational).
 
 @exports parse_watched_run_id, is_run_create, resolve_watch, read_stage_state,
-         new_stage_blocks, current_stage, run_block, checklist, attention_due,
-         attention_block, attach_stage_docs, summary_block, doc_excerpt,
+         new_stage_blocks, current_stage, run_block, attention_due,
+         attention_block, attach_stage_docs, summary_block,
          BLOCK_TYPE, RUN_BLOCK_TYPE, ATTENTION_BLOCK_TYPE, SUMMARY_BLOCK_TYPE,
-         RUN_END_STATUSES, RUN_CREATE_WATCH, STAGE_ORDINALS, SUMMARY_MAX
+         RUN_END_STATUSES, RUN_CREATE_WATCH, STAGE_ORDINALS
 """
 from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from pathlib import Path
 from typing import Any, Optional
@@ -64,7 +63,6 @@ _CLOSED = {"completed": "completed", "degraded": "completed"}
 _OPEN = "open"
 #: projection statuses that end a run: each gets the summary card
 RUN_END_STATUSES = ("completed", "abandoned", "failed")
-SUMMARY_MAX = 160
 REQUIREMENT_MAX = 400
 ITEM_TEXT_MAX = 200
 MAX_ATTENTION_ITEMS = 8
@@ -87,13 +85,6 @@ _VAR_REF_RE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 STAGE_DOCS: dict[str, tuple[str, ...]] = {
     "evaluate": ("REQUIREMENTS.md",), "plan": ("DESIGN_SPEC.md",),
     "deliver": ("REVIEW.md", "FIXING_SPEC.md", "REPORT.md"),
-}
-DOC_PURPOSES = {
-    "REQUIREMENTS.md": "Requirements · each requirement and its acceptance check",
-    "DESIGN_SPEC.md": "Design · the approach, its properties and failure modes",
-    "REVIEW.md": "Review · each expert and each finding",
-    "FIXING_SPEC.md": "Fixing spec · the fix and break test of each finding",
-    "REPORT.md": "Report · what this run did, its evidence and conclusion",
 }
 
 
@@ -202,10 +193,6 @@ def read_stage_state(run_id: object) -> Optional[dict]:
                 "landed": any(c.get("landed") for c in commits),
                 "landed_shas": [str(c["sha"]) for c in commits
                                 if c.get("landed") and isinstance(c.get("sha"), str)],
-                # every repo's landed commit (a run can land several repos)
-                "landed_commits": [{"repo": str(c.get("repo") or ""), "sha": str(c["sha"])}
-                                   for c in commits
-                                   if c.get("landed") and isinstance(c.get("sha"), str)],
                 "audit_card": _text(data.get("audit_card")),
                 "audit_rows": _audit_rows(data.get("audit_rows")),
                 "run_dir": str(run_dir)}
@@ -240,12 +227,6 @@ def _order(profile: object) -> list[str]:
     return list(PROFILE_STAGES.get(profile, ())) if isinstance(profile, str) else []
 
 
-def checklist(profile: Optional[str]) -> list[dict[str, Any]]:
-    """The run's plan as the chat lists it: every stage of the profile, in order (v1
-    has no separate gate rows: REVIEW is a stage)."""
-    return [{"stage": stage, "gate": False} for stage in _order(profile)]
-
-
 def _clip(value: object, limit: int = ITEM_TEXT_MAX) -> Optional[str]:
     if not isinstance(value, str):
         return None
@@ -264,7 +245,7 @@ def run_block(run_id: str, state: Optional[dict], at: str) -> Optional[dict[str,
         return None
     profile = state.get("profile")
     return {"type": RUN_BLOCK_TYPE, "runId": run_id, "profile": profile,
-            "stages": _order(profile), "checklist": checklist(profile),
+            "stages": _order(profile),
             "requirement": requirement, "current": current_stage(state), "at": at}
 
 
@@ -344,7 +325,7 @@ def attention_block(run_id: str, state: Optional[dict], at: str) -> Optional[dic
     if state.get("landing") == "not_landed":
         reason = _clip(state.get("reason"), 120) or "not landed"
         items.append({"kind": "not_landed", "reasons": [reason],
-                      "reasonCodes": [None], "detail": "Details: REPORT.md"})
+                      "detail": "Details: REPORT.md"})
     items += _agent_decisions(state.get("run_dir"))
     if not items:
         return None
@@ -353,77 +334,11 @@ def attention_block(run_id: str, state: Optional[dict], at: str) -> Optional[dic
             "more": max(0, len(items) - MAX_ATTENTION_ITEMS), "at": at}
 
 
-def doc_excerpt(path: Any, max_chars: int = 500) -> Optional[str]:
-    """The first section of a run document (after its title): what a chat card shows
-    before the reader opens it. None when unreadable or empty."""
-    try:
-        text = Path(str(path)).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError, TypeError):
-        return None
-    return _excerpt_of(text, max_chars)
-
-
-def _excerpt_of(text: str, max_chars: int = 500) -> Optional[str]:
-    lines = text.splitlines()
-    start = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), None)
-    if start is None:
-        body = [ln for ln in lines if ln.strip() and not ln.startswith("# ")]
-    else:
-        end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## ")),
-                   len(lines))
-        body = [ln for ln in lines[start:end] if ln.strip()]
-    out = "\n".join(body).strip()
-    if not out:
-        return None
-    return out if len(out) <= max_chars else out[: max_chars - 1].rstrip() + "…"
-
-
-_DOC_READ_CAP = 256 * 1024
-
-
-def _read_regular_no_follow(base: Path, directory: Path, name: str) -> Optional[str]:
-    """*name* inside *directory* (which lies under *base*), read without following a
-    link anywhere below *base*: every component from *base* down is opened with
-    O_NOFOLLOW relative to its parent's fd, and the file is read from its own fd only
-    when it is a regular file; else None. A swap of the run directory or any parent to
-    a symlink after the caller's checks is refused by the opens themselves (re-audits
-    536bb62b, 84b72ec1)."""
-    import stat
-    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0)
-    try:
-        parts = directory.relative_to(base).parts
-        dir_fd = os.open(str(base), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    except (ValueError, OSError):
-        return None
-    try:
-        for part in parts:
-            nxt = os.open(part, flags, dir_fd=dir_fd)
-            os.close(dir_fd)
-            dir_fd = nxt
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
-    except OSError:
-        return None
-    finally:
-        os.close(dir_fd)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        with os.fdopen(fd, "rb", closefd=True) as f:
-            fd = -1
-            data = f.read(_DOC_READ_CAP)
-        return data.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    finally:
-        if fd >= 0:
-            os.close(fd)
-
-
 def _doc_ref(run_dir: Optional[str], name: str) -> Optional[dict[str, str]]:
-    """``{name, path, absolutePath, excerpt?}`` for a run document on disk (``path``
+    """``{name, path, absolutePath}`` for a run document on disk (``path``
     workspace-relative, as the Canvas lists it); None when absent. The run directory
     is agent-writable, so a document that is a symlink, or resolves outside the run
-    directory or the workspace, is not a run document: its bytes are never read
+    directory or the workspace, is not a run document
     (R3 review)."""
     if not run_dir:
         return None
@@ -436,17 +351,7 @@ def _doc_ref(run_dir: Optional[str], name: str) -> Optional[dict[str, str]]:
         real = p.resolve(strict=True)
         if real.parent != root or ws not in root.parents:
             return None
-        ref = {"name": name, "path": str(real.relative_to(ws)), "absolutePath": str(real)}
-        # read through ONE fd opened without following a link, relative to the checked
-        # run directory: a swap to a symlink after the checks above is refused by the
-        # open itself (re-audit 536bb62b TOCTOU)
-        text = _read_regular_no_follow(ws, root, name)
-        if text is None:
-            return None
-        excerpt = _excerpt_of(text)
-        if excerpt:
-            ref["excerpt"] = excerpt
-        return ref
+        return {"name": name, "path": str(real.relative_to(ws)), "absolutePath": str(real)}
     except Exception:  # noqa: BLE001 — a display aid must never break the stream
         logger.debug("_doc_ref: suppressed exception on a fail-safe path", exc_info=True)
         return None
@@ -549,25 +454,19 @@ def summary_block(run_id: str, state: Optional[dict], at: str) -> Optional[dict[
     if not state or state.get("status") not in RUN_END_STATUSES:
         return None
     run_dir = state.get("run_dir")
-    order = _order(state.get("profile"))
     docs: list[dict[str, Any]] = []
-    for stage in order:
+    for stage in _order(state.get("profile")):
         for name in STAGE_DOCS.get(stage, ()):
             ref = _doc_ref(run_dir, name)
-            docs.append({"name": name, "purpose": DOC_PURPOSES.get(name),
-                         "path": ref["path"] if ref else None,
-                         "absolutePath": ref["absolutePath"] if ref else None,
-                         "required": name != "FIXING_SPEC.md",
-                         "reason": None if ref else "not written by this run"})
+            docs.append({"name": name, "absolutePath": ref["absolutePath"] if ref else None,
+                         "required": name != "FIXING_SPEC.md"})
     not_landed = state.get("landing") == "not_landed"
     landed = state.get("landed_shas") or []
     return {"type": SUMMARY_BLOCK_TYPE, "runId": run_id, "profile": state.get("profile"),
-            "intent": _clip(state.get("requirement"), 200), "solved": None,
+            "intent": _clip(state.get("requirement"), 200),
             "landedSha": str(landed[-1])[:12] if landed else None,
-            "commits": [dict(c) for c in state.get("landed_commits") or []],
             "status": state.get("status"), "landing": state.get("landing"),
             "notLandedReason": _clip(state.get("reason"), 200) if not_landed else None,
-            "stagesDone": sum(1 for s in order if _status(state, s) == "completed"),
             "docs": docs, "at": at, "auditCard": state.get("audit_card"),
             "audit": state.get("audit_rows"), "tests": _test_commands(run_dir),
             **_review_left(run_dir)}

@@ -30,13 +30,13 @@ def _one(command):
 def test_program_form_is_a_v1_call():
     call, single = _one(f"{PROG} stage-complete --project P --run-id run_ab")
     assert single
-    assert (call["tool"], call["sub"], call["run_id"], call["project"], call["form"]) == \
-        ("pipeline_v1", "stage-complete", "run_ab", "P", "program")
+    assert (call["tool"], call["sub"], call["run_id"], call["project"]) == \
+        ("pipeline_v1", "stage-complete", "run_ab", "P")
 
 
 def test_the_removed_script_form_is_not_a_call():
     call, _ = _one("python-backend pipeline-v1 status --run-id run_q")
-    assert (call["tool"], call["sub"], call["form"]) == ("pipeline_v1", "status", "program")
+    assert (call["tool"], call["sub"]) == ("pipeline_v1", "status")
     # S6-5: the script and its command form are gone; naming it runs nothing of ours
     assert pc.calls("python3 -u /x/backend/scripts/pipeline_v1.py status --run-id run_q")[0] == []
     # the test runner is gone (S6-1): its script is not a pipeline call any more

@@ -501,12 +501,11 @@ def open_children(run_id: str) -> list[dict]:
 
 def view(run_id: str) -> Optional[dict]:
     """What the Swarm Run card shows above its children (design §5.9): the lead run's
-    title, project, profile and status, how many packages its plan has (the plan itself,
-    every package with its dependencies sent or not, is core/swarm_out_plans.run_view), and
+    title, project, profile and status (its plan, every package with its dependencies sent
+    or not, is core/swarm_out_plans.run_view), and
     the children's spend (each child's own, by dispatch id: never added twice, I10). The
     children's rows themselves are Swarm Out's ``/runs`` (filtered by ``parent_run``).
     None when *run_id* is not a readable v1 run."""
-    import json
     found = lead(run_id)
     if found is None:
         return None
@@ -520,16 +519,12 @@ def view(run_id: str) -> Optional[dict]:
     except Exception as exc:  # noqa: BLE001 — the card names the run by its id then
         logger.debug("swarm_run: %s has no readable title (%s)", run_id, type(exc).__name__)
         title = None
-    try:
-        plan = json.loads((engine.run_dir / "children.json").read_text(encoding="utf-8")).get("children") or []
-    except (OSError, ValueError, AttributeError):
-        plan = []
     kids = children(swarm_out._read_log(), run_id)
     spend = swarm_out_results.spend_of([str(r.get("dispatch_id")) for r in kids])
     cost = sum(float(v.get("cost_usd") or 0) for v in spend.values())
     return {"run_id": run_id, "project": found.project, "title": title or run_id,
-            "profile": engine.contract.get("profile"), "status": found.status, "stage": found.stage,
-            "children": len(kids), "planned": len(plan),
+            "profile": engine.contract.get("profile"), "status": found.status,
+            "children": len(kids),
             "children_cost_usd": round(cost, 4) if spend else None}
 
 

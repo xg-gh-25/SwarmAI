@@ -25,31 +25,24 @@ class SystemPromptBuilder:
         working_directory: str,
         agent_config: dict,
         channel_context: Optional[dict] = None,
-        add_dirs: Optional[list[str]] = None,
     ):
         self.working_directory = working_directory
         self.agent_config = agent_config
         self.channel_context = channel_context
-        self.add_dirs = add_dirs or []
 
     # SDK identity line to strip (injected by Claude Agent SDK at runtime)
     _SDK_IDENTITY_LINE = 'You are a Claude agent, built on Anthropic\'s Claude Agent SDK.'
 
-    def build(self, include_volatile: bool = True) -> str:
+    def build(self) -> str:
         """Assemble and return the non-file system prompt string.
 
         Post-processes the assembled prompt to strip any SDK-injected
         identity line, avoiding the need for a counter-instruction that
         wastes tokens on every API call.
 
-        Args:
-            include_volatile: When True (default, for standalone callers and
-                tests), append the volatile per-request sections (datetime +
-                runtime) so the returned string is a complete framing block.
-                The production assembly path (``build_system_prompt``) passes
-                False: the system prompt must stay byte-stable, and
-                ``build_volatile_tail()`` closes the session-context block that
-                rides the first query instead — see that method's docstring.
+        The volatile per-request sections (datetime, runtime) are not in it: the
+        system prompt must stay byte-stable, so ``build_volatile_tail()`` closes the
+        session-context block that rides the first query instead.
         """
         sections = [
             self._section_identity(),
@@ -58,11 +51,7 @@ class SystemPromptBuilder:
             self._section_channel_communication_style(),
             self._section_large_content(),
             self._section_workspace(),
-            self._section_selected_dirs(),
         ]
-        if include_volatile:
-            sections.append(self._section_datetime())
-            sections.append(self._section_runtime())
 
         prompt = "\n\n".join(s for s in sections if s)
         # Strip SDK identity injection if present (saves ~30 tokens vs counter-instruction)
@@ -282,14 +271,6 @@ class SystemPromptBuilder:
 
     def _section_workspace(self) -> str:
         return f"Your working directory is: `{self.working_directory}`"
-
-    def _section_selected_dirs(self) -> Optional[str]:
-        if not self.add_dirs:
-            return None
-        lines = ["## Selected Working Directories"]
-        for d in self.add_dirs:
-            lines.append(f"- `{d}`")
-        return "\n".join(lines)
 
     def _section_datetime(self) -> str:
         utc_now = datetime.now(timezone.utc)

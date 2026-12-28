@@ -55,11 +55,9 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 MIB = 1024 * 1024
-#: The CLI's own request limit (33,554,432 bytes in the bundled CLI); the model
-#: service enforces about the same.
-REQUEST_LIMIT_BYTES = 32 * MIB
-#: Live media above this sheds before the next send (75% of the limit, leaving room
-#: for the text of a long session and the system prompt).
+#: Live media above this sheds before the next send: 75% of the CLI's own request limit
+#: (32 MiB in the bundled CLI; the model service enforces about the same), leaving room
+#: for the text of a long session and the system prompt.
 MEDIA_SHED_TRIGGER_BYTES = 24 * MIB
 #: A shed keeps at most this much media, the most recent first. With 12 MiB kept, about
 #: two dozen 500 KB screenshots fit before the next shed, so sheds (each also rewrites
@@ -91,7 +89,6 @@ class ShedResult:
     removed_blocks: int = 0
     removed_bytes: int = 0
     remaining_bytes: int = 0
-    backup_path: Optional[Path] = None
     error: Optional[str] = None
 
 
@@ -303,15 +300,14 @@ def _shed(path: Path, target_bytes: int, unreadable: bool = False) -> ShedResult
         except OSError:
             pass
         logger.warning("transcript_media.shed_failed path=%s: %s", path, exc)
-        return ShedResult(remaining_bytes=total + removed_bytes, error=f"write failed: {exc}",
-                          backup_path=backup if backup.exists() else None)
+        return ShedResult(remaining_bytes=total + removed_bytes, error=f"write failed: {exc}")
     logger.warning(
         "transcript_media.shed path=%s removed_blocks=%d removed_bytes=%d "
         "remaining_bytes=%d backup=%s dur_ms=%d", path, removed, removed_bytes, total,
         backup.name, (time.monotonic() - t0) * 1000,
     )
     return ShedResult(removed_blocks=removed, removed_bytes=removed_bytes,
-                      remaining_bytes=total, backup_path=backup)
+                      remaining_bytes=total)
 
 
 def sweep_orphan_backups(projects_dir: Optional[Path] = None,

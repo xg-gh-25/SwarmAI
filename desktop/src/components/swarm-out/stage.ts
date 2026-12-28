@@ -82,7 +82,7 @@ export const STAGE_TONE_KIND: Record<SwarmOutStage, Tone> = {
   running: 'busy', needs_answer: 'attention', awaiting: 'attention', stopped: 'error', accepted: 'ok', closed: 'unknown',
 };
 
-/** Every way a run's session ends (backend core/swarm_out_settle END_REASONS). */
+/** Every way a run's session ends (backend core/swarm_out_settle, `end.reason`). */
 export const END_REASONS: readonly SwarmOutEndReason[] = ['completed', 'turn_limit', 'stopped_by_agent',
   'stopped_by_person', 'crashed', 'carrier_expired', 'hive_stopped', 'lost'];
 

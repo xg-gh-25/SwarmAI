@@ -199,7 +199,7 @@ def test_the_same_message_twice_is_the_routers_duplicate(client, hub):
 
 
 def test_after_the_tabs_new_session_the_same_text_is_delivered_again(client, hub, tmp_path):
-    """The client id names where the send goes (swarm_hub.target): the person pressing New
+    """The client id names where the send goes (swarm_hub._find_with_target): the person pressing New
     session in the Swarm Out tab makes the same text a new send to the new session, never
     the old session's duplicate."""
     body = {"job": "dispatcher", "text": "W1 ready"}

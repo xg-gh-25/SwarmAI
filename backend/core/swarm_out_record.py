@@ -40,10 +40,6 @@ from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-#: the decisions an entry can record
-DECISIONS = ("dispatch", "answer_wait", "said", "review", "rerun", "stop", "land", "accept",
-             "take_over", "discard", "escalate", "ask_person", "keep", "revert", "reverted",
-             "place_files", "settle", "settle_without_files", "adopt")
 #: an entry written before ``decision`` existed: its command -> its decision
 _COMMAND_DECISION = {"accept": "accept", "return_prepare": "review", "return_land": "land",
                      "manual_landed": "land", "rerun": "rerun", "stop": "stop",

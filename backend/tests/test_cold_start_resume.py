@@ -73,24 +73,6 @@ class TestResumeViaQueryExecution:
             "query, not options.system_prompt"
         )
 
-    def test_no_double_inject_recall_sense_orthogonal_to_resume(self):
-        """AC4: is_cold_resume (COLD) and _is_warm_reuse (IDLE) are mutually
-        exclusive — a turn takes at most ONE prefix path. Assert the resume path
-        (cold) does NOT render SENSE/recall (those belong to the warm path)."""
-        from core.session_router import (
-            _prepend_resume_to_query, _prepend_dynamic_context_to_query,
-        )
-        # A cold-resume turn: resume prefix fires, dynamic (warm) does NOT.
-        q = "next"
-        q = _prepend_dynamic_context_to_query(
-            q, {"canvas": {"open": True}}, recall_block="[RECALLED] x",
-            should_prefix=False,  # not warm-reuse on a cold turn
-        )
-        q = _prepend_resume_to_query(q, "prior chat", should_prefix=True)
-        assert "prior chat" in q, "resume present on cold turn"
-        assert "[RECALLED]" not in q, "recall NOT injected on cold turn (warm-only)"
-        assert "Current UI State" not in q, "SENSE NOT injected on cold turn (warm-only)"
-
     def test_steady_state_no_resume_prefix(self):
         """AC1: a normal (non-cold-resume) turn gets NO resume prefix — the query is
         the user's message verbatim (no leaked stale block)."""
@@ -196,8 +178,7 @@ class TestFullTextIncludesDeliveredPrefix:
         )
         base = "SYSTEM PROMPT BODY"
         recall = "[RECALLED]\nprior decision: use approach X"
-        ctx = {"open_file": "notes.md", "canvas_open": True}
-        delivered = _build_dynamic_prefix_block(ctx, recall)
+        delivered = _build_dynamic_prefix_block(recall, None)
         full_text = _compose_full_text(base, delivered)
         assert "[RECALLED]" in full_text, "warm-turn recall now visible in full_text"
 

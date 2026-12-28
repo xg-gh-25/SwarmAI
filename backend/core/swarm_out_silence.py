@@ -315,12 +315,12 @@ def quiet_pending(row: Any, now: Optional[float] = None) -> bool:
     return q is not None and q >= QUIET_AFTER_S
 
 
-def is_quiet(row: Any, now: Optional[float] = None) -> bool:
+def is_quiet(row: Any) -> bool:
     """Running with the reported last event unchanged for at least QUIET_AFTER_S (this
     Host's clock), read so for at least
     CONFIRM_S since this Host's last gap in reading the runs, by a read no older than
     READ_GAP_S (``is_silent``'s rules): the run needs its owner."""
-    now = time.time() if now is None else now
+    now = time.time()
     if not quiet_pending(row, now):
         return False
     last = _time(row.get("quiet_read_last"))

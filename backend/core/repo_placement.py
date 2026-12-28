@@ -124,7 +124,7 @@ def _kind(binding: Any, root: Optional[Path], workspace: Path) -> str:
 
 
 def placement(project_dir: Path) -> dict[str, dict[str, Any]]:
-    """``{repo: {remote, branch, checkout}}`` for each repository the Brain binds;
+    """``{repo: {branch, checkout}}`` for each repository the Brain binds;
     ``checkout`` is the kind (see the module docstring), never a path."""
     from core.project_agent import _bindings, repo_roots
     roots = repo_roots(Path(project_dir))
@@ -132,7 +132,7 @@ def placement(project_dir: Path) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for name, b in _bindings(Path(project_dir)).items():
         contract = getattr(b, "delivery_contract", None)
-        out[name] = {"remote": b.clone, "branch": getattr(contract, "branch", None),
+        out[name] = {"branch": getattr(contract, "branch", None),
                      "checkout": _kind(b, roots.get(name), workspace)}
     return out
 
@@ -456,7 +456,7 @@ def _move_dir(src: Path, dst: Path) -> Optional[str]:
     return None
 
 
-def _other_brains_on(project_dir: Path, repo: str, mirror: Path) -> list[str]:
+def _other_brains_on(project_dir: Path, mirror: Path) -> list[str]:
     """Other Brains whose binding uses the same mirror folder (it has no Brain in its
     name, so two Brains binding one remote share it)."""
     from core.ddd_bindings import binding_worktree
@@ -498,7 +498,7 @@ def relocate(project_dir: Path, repo: str) -> Placed:
         raise PlacementError(f"{repo} already has its own checkout ({b.worktree})")
     if not mirror.is_dir():
         raise PlacementError(f"{repo} has no mirror on this machine; bind it with --url")
-    others = _other_brains_on(project_dir, repo, mirror)
+    others = _other_brains_on(project_dir, mirror)
     if others:
         raise PlacementError(f"{', '.join(others)} also use{'s' if len(others) == 1 else ''} "
                              f"{mirror}; bind this Brain with --url instead (nothing was moved)")

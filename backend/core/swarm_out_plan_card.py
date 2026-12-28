@@ -43,7 +43,7 @@ facts, so a sent package reads "sent"; no runs snapshot, no settle record), any 
 sent, and where to follow it. It is not conversation (core/context_injector).
 
 - ``BLOCK_TYPE``, ``watched(command)``, ``cards(command, output, since, session_id)``,
-  ``card_of_plan(plan_id, since, sent, log)``, ``channel_text(block, direct)``
+  ``card_of_plan(plan_id, sent, log)``, ``channel_text(block, direct)``
 """
 from __future__ import annotations
 
@@ -126,8 +126,6 @@ def _plan_arg(tail: str) -> Optional[str]:
     """The ``--plan`` the call names, up to the first shell separator."""
     words = _words(tail)
     for i, w in enumerate(words):
-        if w in ("&&", "||", ";", "|"):
-            break
         if w == "--plan" and i + 1 < len(words):
             return words[i + 1]
         if w.startswith("--plan="):
@@ -192,7 +190,7 @@ def cards(command: str, output: str, since: Optional[float], session_id: Optiona
         if items is None:
             # no answer: this card stands for every row of the plan written so far
             _ids, _runs, claimed = index.claim(session_id, t0, time.time(), plan=pid)
-            held = [pair for _p, _s0, pairs in claimed for pair in pairs]
+            held = [pair for _p, pairs in claimed for pair in pairs]
             picked = [d for _wp, d in held]
             if any(d not in {r.get("dispatch_id") for r in log} for d in picked):
                 log = swarm_out._read_log()   # indexed after the read above
@@ -249,15 +247,15 @@ def cards(command: str, output: str, since: Optional[float], session_id: Optiona
     except Exception:
         # claimed but not drawn: the session's next Bash result draws them
         if held:
-            index.undrawn(session_id, [], [], [(pid, t0, held)])
+            index.undrawn(session_id, [], [], [(pid, held)])
         raise
 
 
-def card_of_plan(plan_id: str, since: Optional[float], sent: list[tuple[str, str]], log: list[dict]) -> list[dict]:
+def card_of_plan(plan_id: str, sent: list[tuple[str, str]], log: list[dict]) -> list[dict]:
     """The card of a plan's rows the index claimed for a call (``sent``: ``(wp,
     dispatch_id)`` in sent order), from *log* (the dispatch log, read once by the
     caller); when the plan cannot be read, each row's dispatch card. An id the log does
-    not hold draws nothing. *since* is the call's (unused: every claimed row is new)."""
+    not hold draws nothing."""
     from core import swarm_out_card, swarm_out_plans
     by_id = {r.get("dispatch_id"): r for r in log if isinstance(r, dict)}
     rows = [by_id[d] for _wp, d in sent if d in by_id]

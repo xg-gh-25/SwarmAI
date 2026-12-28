@@ -117,7 +117,7 @@ def test_bind_url_clones_into_the_workspace_and_owns_it_in_place(env, capsys):
     assert (checkout / "m.py").is_file()
     assert json.loads(out.out)["local_root"]["path"] == str(checkout.resolve())
     assert repo_roots(env["project"]) == {"app": checkout.resolve()}
-    assert placement(env["project"])["app"] == {"remote": url, "branch": "trunk",
+    assert placement(env["project"])["app"] == {"branch": "trunk",
                                                  "checkout": "repos_dir:app"}
     assert not (env["bindings"] / "app").exists()          # no managed mirror
 

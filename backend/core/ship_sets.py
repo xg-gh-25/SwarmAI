@@ -223,7 +223,7 @@ def deliver(leader_plan: dict, *, caller_session: Optional[str], now: float,
     with contextlib.ExitStack() as locks:
         nodes = [leader]
         for p, b in _members(real, leader_plan["deliv"], bindings):
-            node = {"real": p, "branch": b, "plan": None, "facts": None,
+            node = {"real": p, "branch": b, "plan": None,
                     "binding": bindings.get(p)}
             try:
                 locks.enter_context(ship_ledger.repo_lock(p))
@@ -245,7 +245,7 @@ def deliver(leader_plan: dict, *, caller_session: Optional[str], now: float,
                                                    if not lg.get("delivered")])
             else:
                 # read again: its pass may have fetched an origin that holds them now
-                node.update(facts=got, undelivered=_undelivered_here(p, b),
+                node.update(undelivered=_undelivered_here(p, b),
                             why=f"{got.get('outcome')}: {got.get('why') or 'nothing to deliver'}")
             nodes.append(node)
         return _decide(leader, nodes, caller_session, now, explicit)
@@ -353,7 +353,7 @@ def _decide(leader: dict, nodes: "list[dict]", caller_session: Optional[str], no
             if m is leader:
                 result = out
         return result
-    r = _send(comp, names)
+    r = _send(comp)
     if not r["ok"]:
         return _fail(comp, leader, names, r["step"], r["why"], r.get("review"),
                      r.get("deliver_ran", False), key)
@@ -480,7 +480,7 @@ def _set_readback_problem(out: bytes, written: str, desc: Path,
     return None
 
 
-def _send(comp: "list[dict]", names: "list[str]") -> dict:
+def _send(comp: "list[dict]") -> dict:
     """Every member's steps, then one deliver and one readback call (module doc):
     ``{"ok": True, review, parts: [{origin, tip, commits, rebased_past_build}]}`` in
     *comp*'s order, or ``{"ok": False, step, why, review, deliver_ran}``. Nothing of the

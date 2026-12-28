@@ -23,15 +23,14 @@ overwrite an earlier ``deny``; ``.update()`` last-wins merge; ``additionalContex
 accumulation). That logic was correct but un-typed and easy to regress.
 
 This module collapses the six carriers onto ONE ordered scale
-(``ALLOW < WARN < HITL < DENY``) with a ``max``-severity merge, so "strictest
-wins / earlier wins on a tie" is a property of the type, not of five lines of
-hand-written dict juggling.
+(``ALLOW < WARN < HITL < DENY``), so "is this terminal" is one comparison, not
+five lines of hand-written dict juggling.
 
 ## Scope (Phase 1 — deliberately narrow)
 
 - Verdict lives ONLY inside ``_build_chain``'s merge step. Gates still RETURN
   dicts (their signatures are untouched); ``from_sdk`` adapts a returned dict to a
-  Verdict, ``to_sdk`` adapts the merged Verdict back. The solo-hook path
+  Verdict, ``to_sdk`` hands that dict back. The solo-hook path
   (``hook_builder.py`` ``len(hooks) == 1``) never enters the chain, so a solo
   gate's dict reaches the SDK unchanged — zero regression surface.
 - NOT in scope (Phase 2+): a Policy∩Profile two-level model, a matcher registry,
@@ -41,7 +40,7 @@ hand-written dict juggling.
 ## The lossless-passthrough invariant (load-bearing)
 
 ``from_sdk(d)`` stashes the ORIGINAL dict in ``Verdict.sdk_payload``, and
-``to_sdk`` returns it verbatim when present. So ``to_sdk(from_sdk(d)) == d`` for
+``to_sdk`` returns it verbatim. So ``to_sdk(from_sdk(d)) == d`` for
 every real carrier — which is exactly what lets ``_build_chain``'s terminal
 short-circuit hand back the original dict (preserving bypass fields like
 ``reason`` / ``systemMessage`` / ``permissionDecisionReason``) while still routing
@@ -57,14 +56,14 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any, Optional
 
-__all__ = ["Disposition", "Verdict", "merge_verdicts", "from_sdk", "to_sdk"]
+__all__ = ["Disposition", "Verdict", "from_sdk", "to_sdk"]
 
 
 class Disposition(IntEnum):
     """Ordered gate decision scale — strictness increases with the value.
 
-    The ordering is the whole point: ``max`` over a list of dispositions yields
-    the strictest, and that single comparison replaces the hand-written
+    The ordering is the whole point: ``>= HITL`` is terminal, and that single
+    comparison replaces the hand-written
     short-circuit/clobber rules in the legacy chain.
     """
 
@@ -74,44 +73,18 @@ class Disposition(IntEnum):
     DENY = 3   # tool blocked (decision=block / permissionDecision=deny)
 
 
-# Terminal SDK permissionDecision values — these STOP the chain in the legacy
-# merge (a later hook must not clobber them). Kept here as the single source so
-# from_sdk and _build_chain agree on what "terminal" means.
-_TERMINAL_PERMISSION = ("deny", "ask", "defer")
-
-
 @dataclass(frozen=True)
 class Verdict:
     """A single gate's decision, on the ordered Disposition scale.
 
-    ``sdk_payload`` is the ORIGINAL dict the gate returned (or ``None`` for a
-    synthetic verdict). It is what makes the adapter lossless: ``to_sdk`` returns
+    ``sdk_payload`` is the ORIGINAL dict the gate returned (``None`` when it returned
+    no dict, which is ALLOW). It is what makes the adapter lossless: ``to_sdk`` returns
     it verbatim, so no bypass field (reason / systemMessage / updatedInput /
     permissionDecisionReason) is ever dropped by the round-trip.
     """
 
     disposition: Disposition
-    reason: str = ""
     sdk_payload: Optional[dict] = field(default=None)
-
-
-def merge_verdicts(verdicts: list[Verdict]) -> Verdict:
-    """Combine gate verdicts: strictest disposition wins; a TIE keeps the FIRST.
-
-    "Tie keeps first" is the typed form of the run_6af22b0d clobber fix — a later
-    verdict of equal (or lower) severity must never displace an earlier one, so a
-    later ``allow`` can never overwrite an earlier ``deny``, and two equal-severity
-    verdicts resolve to the earlier guard's.
-
-    Empty list → ALLOW (a no-op, matching the legacy chain's empty ``combined``).
-    """
-    best: Optional[Verdict] = None
-    for v in verdicts:
-        if best is None or v.disposition > best.disposition:
-            best = v
-    if best is None:
-        return Verdict(Disposition.ALLOW)
-    return best
 
 
 def from_sdk(d: Any) -> Verdict:
@@ -127,7 +100,7 @@ def from_sdk(d: Any) -> Verdict:
 
     # Carrier 3: top-level decision=block → DENY
     if d.get("decision") == "block":
-        return Verdict(Disposition.DENY, reason=str(d.get("reason", "")), sdk_payload=d)
+        return Verdict(Disposition.DENY, sdk_payload=d)
 
     # NOTE on the `behavior` carrier: the legacy _build_chain NEVER inspected a
     # top-level `behavior` key — a `{"behavior": "deny"}` dict fell through to its
@@ -144,11 +117,9 @@ def from_sdk(d: Any) -> Verdict:
     if isinstance(hso, dict):
         pd = hso.get("permissionDecision")
         if pd == "deny":
-            return Verdict(Disposition.DENY,
-                           reason=str(hso.get("permissionDecisionReason", "")), sdk_payload=d)
+            return Verdict(Disposition.DENY, sdk_payload=d)
         if pd in ("ask", "defer"):
-            return Verdict(Disposition.HITL,
-                           reason=str(hso.get("permissionDecisionReason", "")), sdk_payload=d)
+            return Verdict(Disposition.HITL, sdk_payload=d)
         # pd == "allow" or absent → non-terminal; falls through to the allow/warn
         # classification below (an allow hso may carry additionalContext).
 
@@ -163,23 +134,7 @@ def from_sdk(d: Any) -> Verdict:
     return Verdict(Disposition.ALLOW, sdk_payload=d)
 
 
-def to_sdk(verdict: Verdict) -> dict:
-    """Render a Verdict back to the SDK dict carrier.
-
-    When ``sdk_payload`` is present (the common case — the verdict came from a real
-    gate via ``from_sdk``), it is returned VERBATIM: the round-trip is lossless, so
-    every bypass field survives. Only a synthetic verdict (no payload) is
-    materialised into a minimal canonical dict.
-    """
-    if verdict.sdk_payload is not None:
-        return verdict.sdk_payload
-    if verdict.disposition is Disposition.DENY:
-        return {"decision": "block", "reason": verdict.reason}
-    if verdict.disposition is Disposition.HITL:
-        return {"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "ask",
-            "permissionDecisionReason": verdict.reason,
-        }}
-    if verdict.disposition is Disposition.WARN:
-        return {"decision": "approve", "additionalContext": verdict.reason}
-    return {}
+def to_sdk(verdict: Verdict) -> Optional[dict]:
+    """The gate's own dict, VERBATIM: the round-trip is lossless, so every bypass field
+    survives."""
+    return verdict.sdk_payload

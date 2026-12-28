@@ -19,7 +19,6 @@ def test_readiness_cache_unknown_before_first_sample():
     snap = c.snapshot()
     assert snap["db_healthy"] is None
     assert snap["auth"] == "unknown"
-    assert snap["stale"] is True
 
 
 def test_readiness_cache_fresh_snapshot():
@@ -28,8 +27,6 @@ def test_readiness_cache_fresh_snapshot():
     snap = c.snapshot()
     assert snap["db_healthy"] is True
     assert snap["auth"] == "valid"
-    assert snap["stale"] is False
-    assert snap["age_s"] < 1.0
 
 
 def test_readiness_cache_stale_reports_unknown(monkeypatch):
@@ -43,7 +40,6 @@ def test_readiness_cache_stale_reports_unknown(monkeypatch):
     snap = c.snapshot()
     assert snap["db_healthy"] is None
     assert snap["auth"] == "unknown"
-    assert snap["stale"] is True
 
 
 @pytest.mark.asyncio

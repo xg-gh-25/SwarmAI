@@ -516,7 +516,7 @@ def library_get(*, unit_id: Optional[str] = None, source: Optional[str] = None,
     seen: set[str] = set()
     text = _knowledge_text(source) if rows else None       # the one file, read once
     for src, head, content in rows:
-        whole = _knowledge_shape_text(src, head or "", content, text)["content"] or content
+        whole = _knowledge_shape_text(src, head or "", content, text) or content
         uid = item_id(whole)
         if uid in seen:
             continue

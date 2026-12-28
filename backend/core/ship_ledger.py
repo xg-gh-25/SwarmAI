@@ -101,7 +101,7 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   ``on_branch(repo, branch, landings)`` (those the local branch still holds),
   ``unshipped(repo, branch, landings)`` (those not shipped yet, each with ``left_branch``)
 - ``repo_key(repo)``, ``origin_url(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
-  ``refresh_bound()``; ``STATES``, ``CI_STATES``, ``COUNT_KINDS``, ``OWNER_KINDS``,
+  ``refresh_bound()``; ``STATES``, ``CI_STATES``, ``COUNT_KINDS``,
   ``HOLD_BY``, ``RETIRED_HOLD_BY``, ``SCHEMA_VERSION``, ``LedgerError``
 """
 from __future__ import annotations
@@ -130,7 +130,6 @@ CI_STATES = ("wait", "shipped", "superseded", "red", "infra")
 #: ``revert``: the times a landing was reverted by a landing SHIP counted as the fix of a
 #: red (core/ship_engine ``_is_fix``, at most ``ship_ci.MAX_FIX_ROUNDS``)
 COUNT_KINDS = ("fix", "rerun", "revert")
-OWNER_KINDS = ("session", "dispatch", "run", "outside")
 
 GIT_TIMEOUT_S = 30.0
 LOCK_TIMEOUT_S = 30.0
@@ -158,7 +157,7 @@ class LedgerError(Exception):
 
 
 class Owner(TypedDict):
-    kind: str            # OWNER_KINDS
+    kind: str            # "session", "dispatch", "run" or "outside"
     id: Optional[str]    # session key, dispatch id or run id; None for outside
     session: Optional[str]   # 12-hex session key, or None
 
@@ -1570,17 +1569,15 @@ def record_delivery_failure(repo: "str | Path", branch: str, failure: dict) -> d
         return led
 
 
-def clear_delivery_failure(repo: "str | Path", branch: str, tip: str) -> bool:
+def clear_delivery_failure(repo: "str | Path", branch: str, tip: str) -> None:
     """Drop ``pending_delivery[branch]`` when it names *tip*: a stopped delivery whose tip
     reached origin some other way (its review merged by hand, another delivery) has
-    nothing left to deliver (core/ship_engine ``_pass_locked``). True when one went."""
+    nothing left to deliver (core/ship_engine ``_pass_locked``)."""
     _check_branch(branch)
     with _update(repo) as led:
         pending = led.get("pending_delivery") or {}
-        if (pending.get(branch) or {}).get("tip") != tip:
-            return False
-        pending.pop(branch, None)
-        return True
+        if (pending.get(branch) or {}).get("tip") == tip:
+            pending.pop(branch, None)
 
 
 def count(repo: "str | Path", landing_id: str, kind: str, add: int = 1) -> int:

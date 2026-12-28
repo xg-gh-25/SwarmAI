@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import threading
 from collections import deque
-from typing import Any, Iterable, Optional
+from typing import Any, Optional
 
 # Per-context bounded ring. maxlen bounds memory between flushes: recall is
 # once-per-session (session_prompt) or per-user-search (overlays), so a few hundred

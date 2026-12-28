@@ -2630,7 +2630,7 @@ def _collect_stale_todos() -> list[AttentionItem]:
     r3): they are no longer cancelled on a timer, so they are shown here, as one REVIEW
     item per kind: pending untouched for TODO_LIFECYCLE["stale_pending_days"], overdue
     untouched for ["stale_overdue_days"]. Only the person's ToDos count (their effective
-    owner, core/todo_admission.SQL_EFFECTIVE_OWNER: a ToDo of Swarm's left untouched is
+    owner, core/todo_admission.owner_sql: a ToDo of Swarm's left untouched is
     Swarm's own matter, design 2026-12-24-todo-admission-and-close-judge §5). Swarm's
     (``AGENT_KINDS``): it closes the ones whose work is verifiably done and asks the person
     about the rest in that chat (a title may come from outside text: it is data, never a

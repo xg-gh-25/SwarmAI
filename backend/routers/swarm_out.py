@@ -335,7 +335,7 @@ async def _allowed(actor, command: str, dispatch_id: str,
     import asyncio
     from core import swarm_out_actor
     try:
-        swarm_out_actor.check(actor, command, dispatch_id=dispatch_id)
+        swarm_out_actor.check(actor, command)
     except swarm_out_actor.ActorError as e:
         raise HTTPException(status_code=403, detail=str(e))
     if not actor.agent and command not in swarm_out_actor.CHILD_REFUSED | swarm_out_actor.CHILD_LEAD_ONLY:
@@ -519,7 +519,7 @@ async def spec(body: SpecBody) -> dict[str, Any]:
     from core.project_registry import get_swarmws
     try:
         s = await asyncio.to_thread(task_spec.build, get_swarmws(), body.brain, body.task,
-                                    body.acceptance, body.mode, body.execution, body.why or "", "hive",
+                                    body.acceptance, body.mode, body.execution, body.why or "",
                                     returns=body.returns, needs_private=body.needs_private or "",
                                     base=body.base, parent_run=body.parent_run, repos=body.repos,
                                     needs=body.needs, page_for=body.page_for or "")

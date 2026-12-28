@@ -222,7 +222,7 @@ def _readers(d: Path) -> tuple:
     from core.ddd_bindings import classify_project
     from core.task_spec import private_needs
     return (classify_project(d),
-            private_needs(d, "code-change", {"skills": []}, "t", "a"),
+            private_needs(d, {"skills": []}),
             [(g.repo, str(g.repo_root), str(g.db_path)) for g in owned_graphs(d)])
 
 

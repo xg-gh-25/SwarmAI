@@ -23,7 +23,7 @@ is applied between ``recall_all`` and rendering:
    EVOLUTION archive hits with their own budget; a past session or a DailyActivity day older than
    ``SESSION_FRESH_DAYS`` must match ``SESSION_STALE_MIN_TERMS`` query terms.
 5. Never fetched feeds or the briefs built from them: a hit of any domain whose path
-   has a ``DailyBriefs`` or ``Signals`` folder anywhere (``NO_INJECT_SEGMENTS``:
+   has a ``DailyBriefs`` or ``Signals`` folder anywhere (``FETCHED_CONTENT_SEGMENTS``:
    ``Signals/``, ``Archives/Signals/``, ``Notes/x/DailyBriefs/``) is dropped.
 
 Nothing is removed from any corpus; this only decides which hits of this
@@ -38,7 +38,7 @@ Public:
 - ``filter_recall(result, prompt_text="", followup=False, caps=None, slots=None)`` -> BucketedRecall
 - ``in_prompt_text(text, prompt_norm)``
 - ``is_no_inject(hit)``
-- ``DOMAIN_CHAR_CAPS``, ``FOLLOWUP_CHAR_CAPS``, ``FOLLOWUP_SLOTS``, ``LIBRARY_TOP``, ``ARCHIVE_SLOTS``, ``NO_INJECT_SEGMENTS``
+- ``DOMAIN_CHAR_CAPS``, ``FOLLOWUP_CHAR_CAPS``, ``FOLLOWUP_SLOTS``, ``LIBRARY_TOP``, ``ARCHIVE_SLOTS``
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ import logging
 import re
 from typing import Any, Callable
 
-from core.recall_multi import FETCHED_CONTENT_SEGMENTS, has_fetched_content_segment
+from core.recall_multi import has_fetched_content_segment
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +57,8 @@ logger = logging.getLogger(__name__)
 # a longer one is listed by its location, never cut.
 DOMAIN_CHAR_CAPS: dict[str, int] = {
     "context_files": 1500,
-    "ddd": 2000,
     "library": 4500,
     "session": 1800,
-    "codeintel": 500,
     "memory_archive": 1200,   # the library leg's archive slots (D4), own budget
 }
 
@@ -71,10 +69,8 @@ DOMAIN_CHAR_CAPS: dict[str, int] = {
 # follow-up roughly doubles how many a session gets (design 2026-10-26 §9).
 FOLLOWUP_CHAR_CAPS: dict[str, int] = {
     "context_files": 700,
-    "ddd": 1000,
     "library": 2400,
     "session": 900,
-    "codeintel": 300,
     "memory_archive": 600,
 }
 FOLLOWUP_SLOTS: dict[str, int] = {"library": 2, "memory_archive": 1, "session": 1}
@@ -92,13 +88,12 @@ ARCHIVE_SLOTS = 2
 # the index for explicit Library search; just never auto-injected, wherever they sit
 # (Knowledge/Archives/Signals/, a nested Notes/x/DailyBriefs/): matched by folder name,
 # the same set (core.recall_multi) that fences an on-demand read of them as untrusted.
-NO_INJECT_SEGMENTS: frozenset[str] = FETCHED_CONTENT_SEGMENTS
 _HIT_PATH_KEYS = ("source", "source_file", "doc")
 
 
 def is_no_inject(hit: Any) -> bool:
     """True when *hit*'s path (``source`` / ``source_file`` / ``doc``) has a
-    ``NO_INJECT_SEGMENTS`` folder anywhere in it (case-insensitive)."""
+    ``FETCHED_CONTENT_SEGMENTS`` folder anywhere in it (case-insensitive)."""
     if not isinstance(hit, dict):
         return False
     return any(has_fetched_content_segment(str(hit.get(key) or "")) for key in _HIT_PATH_KEYS)
@@ -410,12 +405,8 @@ def not_shown_note(items: list[tuple[str, str, int]], noun: str = "entry",
     return "\n".join(lines)
 
 
-def _pointer(domain: str, hit: dict) -> str:
+def _pointer(hit: dict) -> str:
     """Where the whole text of *hit* is: the locator of a hit that is not shown."""
-    if domain == "session":
-        return f"session {hit.get('session_id') or ''}".strip()
-    if domain == "context_files":
-        return "MEMORY.md" + (f"#{hit['section']}" if hit.get("section") else "")
     src = str(hit.get("doc") or hit.get("source") or "")
     sec = str(hit.get("section") or hit.get("heading") or "")
     return f"{src}#{sec}" if src and sec and not sec.startswith("(") else src
@@ -443,22 +434,10 @@ def _hit_text(domain: str, hit: dict) -> str:
         # every matched message, whole (``matched``), so a session is judged by what
         # it said even when a message is too long to show in the budget
         return hit.get("matched") or hit.get("text") or ""
-    if domain == "codeintel":
-        # The symbol name plus its FILE's stem: a term naming a file
-        # (``session_router``) names that file's code, but a directory term
-        # (``s_autonomous-pipeline``) named every symbol under the tree.
-        stem = str(hit.get("file_path") or "").rsplit("/", 1)[-1].rsplit(".", 1)[0]
-        return f"{hit.get('name') or ''} {stem}"
     return " ".join(str(hit.get(k) or "") for k in ("heading", "section", "content"))
 
 
-def _keep(domain: str, text: str, terms: list[str], prompt_norm: str,
-          code_terms: list[str]) -> bool:
-    if domain == "codeintel":
-        # ``text`` is the symbol name + file stem (``_hit_text``): matching the
-        # whole path (``s_autonomous-pipeline`` -> every symbol in that skill's
-        # scripts) returned _Parser / main / GATES; 75% of code hits were noise.
-        return _coverage(text, code_terms) >= 1
+def _keep(text: str, terms: list[str], prompt_norm: str) -> bool:
     if _coverage(text, terms) < _required(terms):
         return False
     return not _in_prompt(text, prompt_norm)
@@ -498,14 +477,14 @@ def filter_recall(result: Any, prompt_text: str = "", followup: bool = False,
             # One hit carries every matched section in `content`; gate per section.
             content = (hits[0].get("content") or "") if hits else ""
             sections = [s for s in split_sections(content)
-                        if _keep(domain, s, terms, prompt_norm, code_terms)]
+                        if _keep(s, terms, prompt_norm)]
             if sections:
                 names = [s.splitlines()[0].lstrip("# ").strip() for s in sections]
                 kept = [{"section": n} for n in names]
                 kept[0]["content"] = "\n\n".join(sections)
         else:
             kept = [h for h in hits if isinstance(h, dict)
-                    and _keep(domain, _hit_text(domain, h), terms, prompt_norm, code_terms)]
+                    and _keep(_hit_text(domain, h), terms, prompt_norm)]
             if domain == "library":
                 kept = [h for h in kept if _daily_fresh_or_strong(h, terms)]
                 kept = _library_slots(kept, slots.get("library", LIBRARY_TOP),
@@ -654,16 +633,12 @@ def _omitted_rows(domain: str, omitted: list[dict]) -> list[dict]:
         for h in group:
             if domain == "session":
                 loc = f"session {h.get('session_id') or ''} ({h.get('date') or ''})"
-            elif domain == "codeintel":
-                loc = str(h.get("id") or h.get("name") or "?")
             elif trust:
                 loc = str(h.get("source") or "")       # untrusted: its location only
             else:
-                loc = _pointer(domain, h)
-            title = unit_title(h.get(key) or "") if domain == "ddd" else ""
-            items.append((loc, title, _hit_size(domain, h)))
-        noun, nouns = {"session": ("past session", "past sessions"),
-                       "codeintel": ("symbol", "symbols")}.get(domain, ("entry", "entries"))
+                loc = _pointer(h)
+            items.append((loc, "", _hit_size(domain, h)))
+        noun, nouns = {"session": ("past session", "past sessions")}.get(domain, ("entry", "entries"))
         row = {"kind": "omitted", key: not_shown_note(items, noun, nouns, max_items=NOTE_ITEMS)}
         if domain in ("library", "memory_archive"):
             # an untrusted note carries its sources' location, so it renders in their

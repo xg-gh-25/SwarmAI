@@ -3,8 +3,7 @@
 What is tested: every run.json under Projects/*/.artifacts/runs/ is listed; an
 unchanged file is not parsed again (json.load counted); a rewritten file is; a
 half-written file is skipped and read again next call; a removed run drops out;
-callers get copies (setting a top-level key does not leak into the next call);
-live_runs keeps running/paused only.
+callers get copies (setting a top-level key does not leak into the next call).
 """
 from __future__ import annotations
 
@@ -67,7 +66,6 @@ def test_removed_run_drops_out_and_callers_get_copies(tmp_path):
     for r in first:
         r.data["_project"] = "mutated"
     assert all("_project" not in r.data for r in run_index.runs(tmp_path))
-    assert [r.path.parent.name for r in run_index.live_runs(tmp_path)] == ["run_1"]
     f.unlink()
     f.parent.rmdir()
     assert [r.path.parent.name for r in run_index.runs(tmp_path)] == ["run_2"]

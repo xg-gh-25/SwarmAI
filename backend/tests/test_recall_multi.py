@@ -250,14 +250,6 @@ class TestRenderBucketedRecall:
                                    "content": "real body text", "score": 1.0}]))
         assert "[RECALLED]" in s and "real body text" in s
 
-    def test_ddd_carries_project_provenance(self):
-        from core.recall_multi import render_bucketed_recall
-        s = render_bucketed_recall(
-            self._bucket(ddd=[{"doc": "TECH.md", "section": "Arch",
-                               "content": "ddd body"}]),
-            project="Acme_SalesIntel")
-        assert "[DDD:Acme_SalesIntel]" in s and "ddd body" in s
-
     def test_renders_content_not_bare_names(self):
         """The regression this feature exists to prevent: a hit with content
         must render the CONTENT, not just its section name."""
@@ -271,15 +263,8 @@ class TestRenderBucketedRecall:
         """A hit missing content falls back to its pointer (never blank)."""
         from core.recall_multi import render_bucketed_recall
         s = render_bucketed_recall(
-            self._bucket(ddd=[{"doc": "TECH.md", "section": "Arch"}]))
-        assert "TECH.md" in s and "Arch" in s
-
-    def test_codeintel_renders_symbol_refs(self):
-        from core.recall_multi import render_bucketed_recall
-        s = render_bucketed_recall(
-            self._bucket(codeintel=[{"name": "foo", "id": "a.py::foo",
-                                     "callers": ["bar"]}]))
-        assert "a.py::foo" in s and "bar" in s
+            self._bucket(library=[{"source": "Notes/a.md", "heading": "Arch"}]))
+        assert "Notes/a.md" in s and "Arch" in s
 
 
 class TestRecallCoverageGapLine:
@@ -304,17 +289,17 @@ class TestRecallCoverageGapLine:
         return r
 
     def test_surprising_miss_emits_gap_line(self):
-        """AC1: query implies codeintel (mentions 'function') but codeintel empty
-        while another leg hit → one gap line naming Code Symbols."""
+        """AC1: query implies past sessions ('we discussed') but that leg is empty
+        while another leg hit → one gap line naming Past Sessions."""
         from core.recall_multi import render_recall_body
         r = self._result(
-            "why does the parser function fail on empty input",
+            "why does the parser we discussed fail on empty input",
             {"context_files": [{"section": "S", "content": "some memory body"}],
-             "codeintel": []},
+             "session": []},
         )
         s = render_recall_body(r)
         assert "Recall gap" in s
-        assert "Code Symbols" in s
+        assert "Past Sessions" in s
         # the leg that HIT must not be named as a gap
         assert "Memory" not in s.split("Recall gap")[1]
 
@@ -324,9 +309,9 @@ class TestRecallCoverageGapLine:
         stay clean."""
         from core.recall_multi import render_recall_body
         r = self._result(
-            "summarize the weekly revenue numbers",   # no code/session/library token
+            "summarize the weekly revenue numbers",   # no session/library token
             {"context_files": [{"section": "S", "content": "some memory body"}],
-             "codeintel": [], "session": []},
+             "library": [], "session": []},
         )
         s = render_recall_body(r)
         assert "Recall gap" not in s
@@ -335,9 +320,9 @@ class TestRecallCoverageGapLine:
         """AC3: every requested leg hit → no gap line even if query has tokens."""
         from core.recall_multi import render_recall_body
         r = self._result(
-            "how does the parser function work",       # implies codeintel
+            "how does the parser we discussed work",       # implies session
             {"context_files": [{"section": "S", "content": "mem"}],
-             "codeintel": [{"name": "parse", "id": "p.py::parse"}]},  # codeintel HIT
+             "session": [{"text": "we talked about it"}]},  # session HIT
         )
         s = render_recall_body(r)
         assert "Recall gap" not in s
@@ -346,54 +331,35 @@ class TestRecallCoverageGapLine:
         """A leg NOT in the requested set (not in buckets/hit_layers) is never
         reported as empty — even if the query would imply it."""
         from core.recall_multi import render_recall_body
-        # ddd not requested (runtime excludes it); query mentions 'design decision' (ddd token)
+        # library not requested; query mentions 'the paper' (library token)
         r = self._result(
-            "what design decision drove the parser function",  # 'design decision'→ddd, 'function'→codeintel
+            "what did the paper we discussed say",  # 'the paper'→library, 'we discussed'→session
             {"context_files": [{"section": "S", "content": "mem"}],
-             "codeintel": []},   # ddd absent from the requested set entirely
+             "session": []},   # library absent from the requested set entirely
         )
         s = render_recall_body(r)
         assert "Recall gap" in s
-        assert "Code Symbols" in s
-        assert "Project DDD" not in s   # not requested → never a gap
+        assert "Past Sessions" in s
+        assert "Knowledge Library" not in s   # not requested → never a gap
 
     def test_substring_collisions_do_not_false_fire(self):
         """RP42 regression (Gate-2, run_3416ad35): whole-word matching means a
-        token must not fire inside an unrelated word — 'code'∌encode/barcode,
-        'import'∌important, 'paper'∌newspaper, 'reference'∌preference. Each query
-        below has an EMPTY implicated leg but NO real domain intent → NO line."""
+        token must not fire inside an unrelated word — 'the paper'∌the paperwork. Each
+        query below has an EMPTY implicated leg but NO real domain intent → NO line."""
         from core.recall_multi import render_recall_body
         collide = [
-            "how does the encoder decode the barcode payload",   # codeintel: encode/decode/barcode
-            "summarize the important quarterly numbers",         # codeintel: important
-            "what did the newspaper say about paperwork",        # library: newspaper/paperwork
-            "state my preference for a shorter format",          # library: preference (context_files 'my preference' IS intended → see note)
+            "what did the newspaper say about the paperwork",    # library: the paper
+            "list the notebooks we own",                         # library: the note
+            "the elapsed time of the last timeout",              # session: last time
         ]
         for q in collide:
             r = self._result(
                 q,
-                {"library": [{"source": "N.md", "heading": "H", "content": "hit"}],
-                 "codeintel": []},   # codeintel empty; query has NO whole-word codeintel token
+                {"context_files": [{"section": "S", "content": "hit"}],
+                 "library": [], "session": []},
             )
             s = render_recall_body(r)
-            assert "Code Symbols" not in s, f"false Code Symbols gap on: {q!r}"
-
-    def test_extension_token_matches_real_filename(self):
-        """A file-extension token (.py) still fires on a real filename mention
-        but not inside an unrelated word ('occupy')."""
-        from core.recall_multi import render_recall_body
-        # positive: '.py' present, codeintel empty, another leg hit
-        r_hit = self._result(
-            "trace session_router.py resume handling",
-            {"context_files": [{"section": "S", "content": "mem"}], "codeintel": []},
-        )
-        assert "Code Symbols" in render_recall_body(r_hit)
-        # negative: 'occupy' must NOT match '.py'
-        r_no = self._result(
-            "how many seats does the layout occupy",
-            {"context_files": [{"section": "S", "content": "mem"}], "codeintel": []},
-        )
-        assert "Recall gap" not in render_recall_body(r_no)
+            assert "Recall gap" not in s, f"false gap on: {q!r}"
 
 
 class TestContentCarriedInBuckets:
@@ -537,24 +503,6 @@ class TestRecallAll:
             assert domain in result.buckets, f"missing domain bucket: {domain}"
         # AC4: per-domain hit_layer.
         assert hasattr(result, "hit_layers")
-
-    def test_policy_excluded_context_files_returns_empty(self, monkeypatch):
-        """PRIVACY (Gate-2 leak fix): when MEMORY.md is policy-excluded for the
-        session (e.g. group_channel), the context_files bucket must be EMPTY —
-        multi-domain recall must enforce the SAME gate as single-file recall.
-        Without the fix, --domains leaked MEMORY to sessions --file denies."""
-        from core import recall_multi
-
-        monkeypatch.setattr(recall_multi, "_codeintel_recall", lambda q, project=None, **kw: [])
-        # MEMORY.md excluded by policy → context_files bucket must be empty.
-        result = recall_multi.recall_all(
-            "exit code sigkill oom", project="SwarmAI",
-            domains=("context_files",),
-            policy_excluded_files=frozenset({"memory.md"}),
-        )
-        assert result.buckets["context_files"] == [], \
-            "policy-excluded MEMORY must NOT leak through multi-domain recall"
-        assert result.hit_layers["context_files"] == "none"
 
     # test_no_exclusion_allows_context_files REMOVED 2026-08-16 (CI = BVT only).
     # It asserted a HIT against the live ~/.swarm-ai/SwarmWS/.context/MEMORY.md, absent

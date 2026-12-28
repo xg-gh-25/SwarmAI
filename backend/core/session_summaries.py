@@ -77,7 +77,7 @@ def _outputs(ids: Sequence[str], workspace: Optional[str]) -> dict[str, list[tup
             full = os.path.realpath(row["absolutePath"])
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             # the path decides the role; the catalog below also knows what git ignores
-            if not rel.startswith("../") and derive_role(rel, None) == Role.DELIVERABLES:
+            if not rel.startswith("../") and derive_role(rel) == Role.DELIVERABLES:
                 named.setdefault(sid, []).append((rel, full))
     facts = ProductRegistry(root).lookup(sorted({full for rows in named.values() for _rel, full in rows})) if named else {}
     return {sid: [(rel, full) for rel, full in rows

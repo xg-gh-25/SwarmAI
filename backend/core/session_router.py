@@ -252,7 +252,7 @@ _RECALL_TRUE_FAILURE_PREFIXES: tuple[str, ...] = (
 )
 # INFORMATIONAL (NOT failures): "empty_with_keywords" (genuine no-match).
 _DDD_TRUE_FAILURE_PREFIXES: tuple[str, ...] = ("declined:exception:",)
-# NOT failures: "injected" (success), "declined:no_ddd_hits" (project has no DDD),
+# NOT failures: "injected" (success),
 # "declined:<signal>" (fail-closed no-active-project — by design).
 
 
@@ -267,7 +267,7 @@ _RECALL_KNOWN_INFORMATIONAL: frozenset[str] = frozenset({
     "budget_stopped",
 })
 _DDD_KNOWN_INFORMATIONAL: frozenset[str] = frozenset({
-    "injected", "declined:no_ddd_hits", "injected_pointer_only",
+    "injected", "injected_pointer_only",
     # dynamic "declined:<signal>" from detect_active_project — by-design declines:
     "declined:no_projects", "declined:ambiguous", "declined:no_signal",
     # project found via the bound repo, no section matched: repo_guidance already
@@ -276,7 +276,6 @@ _DDD_KNOWN_INFORMATIONAL: frozenset[str] = frozenset({
 })
 # NOTE: deliberately NOT a blanket "declined:" prefix — a future "declined:db_broke"
 # should surface as UNCLASSIFIED (visible), not be swallowed as by-design.
-_DDD_KNOWN_INFORMATIONAL_PREFIXES: tuple[str, ...] = ()
 
 
 def _is_recall_true_failure(reason: str) -> bool:
@@ -302,7 +301,7 @@ def _system_prompt_cache_to_pass(
 
 
 def _should_store_system_prompt_cache(
-    built_prompt: "object", *, will_reuse_live: bool, needs_context_injection: bool
+    built_prompt: "object", *, needs_context_injection: bool
 ) -> bool:
     """True iff this turn's system prompt should SEED/refresh the per-session cache
     (run_1dc710db).
@@ -310,15 +309,14 @@ def _should_store_system_prompt_cache(
     Store any NON-RESUME turn whose prompt is a real non-empty string. The ONE hard
     exclusion is ``needs_context_injection`` — a resume build carries a ONE-SHOT
     prior-conversation block that must never be re-served on a later turn (Gate-2 MED
-    run_1dc710db). We deliberately do NOT exclude ``will_reuse_live``: on a warm turn
+    run_1dc710db). We deliberately do NOT exclude a reused live process: on a warm turn
     whose cache was still empty (every turn of a session whose turn-1 was a resume,
     which otherwise never seeds), build_options rebuilt a full history-free prompt —
     storing THAT seeds the cache so later warm turns finally hit it (closes the
     "resumed session never caches" perf gap, Gate-2 MED#4 run_1dc710db). When a warm
     turn actually REUSED the cache, ``built_prompt`` IS the cache, so storing it back
     is a harmless no-op — and never history-bearing, because the resume exclusion
-    still holds. ``will_reuse_live`` is kept in the signature for call-site symmetry
-    with ``_system_prompt_cache_to_pass`` and documentation, though not gated on."""
+    still holds."""
     return (
         not needs_context_injection
         and isinstance(built_prompt, str)
@@ -344,7 +342,6 @@ def ddd_unclassified_reasons(snapshot: "dict[str, int] | None" = None) -> dict[s
         r: n for r, n in snap.items()
         if not _is_ddd_true_failure(r)
         and r not in _DDD_KNOWN_INFORMATIONAL
-        and not r.startswith(_DDD_KNOWN_INFORMATIONAL_PREFIXES)
     }
 
 
@@ -380,11 +377,8 @@ from .injected_blocks import (  # noqa: E402
 )
 
 # Keyword extraction lives in recall_filter (one copy for chat and pipeline recall,
-# run-knowledge §2); the names are kept here for existing callers and tests.
-from .recall_filter import (  # noqa: E402,F401
-    _CJK_MAX_TERM, _CJK_RUN_RE, _CJK_STOP_WORDS, _STOP_WORDS, _cjk_terms,
-    extract_query_keywords as _extract_query_keywords,
-)
+# run-knowledge §2).
+from .recall_filter import extract_query_keywords as _extract_query_keywords  # noqa: E402
 
 
 # ── UI state without piling up (canvas-proprioception.md §10) ─────────────────
@@ -393,7 +387,6 @@ from .recall_filter import (  # noqa: E402,F401
 # lines start with the UI-state header, so strip_injected_blocks removes them.
 UI_STATE_UNCHANGED = "## Current UI State\n(unchanged since your previous message)"
 UI_STATE_NOTHING = "## Current UI State\nNothing is shown now: no open file, Canvas closed, no overlay."
-_RENDER = object()  # "render the UI block yourself" (callers that did not decide)
 
 
 def _prepend_block_to_query(query_content: Any, block: Optional[str]) -> Any:
@@ -531,38 +524,6 @@ def _decide_ui_block(unit: Any, editor_context: Optional[dict], first_query: boo
     return block
 
 
-def _prepend_dynamic_context_to_query(
-    query_content: Any,
-    editor_context: Optional[dict],
-    recall_block: Optional[str],
-    should_prefix: bool,
-    ui_block: Any = _RENDER,
-    session_block: Optional[str] = None,
-) -> Any:
-    """Prefix the per-turn DYNAMIC segment (session context on a first query,
-    recall, UI-SENSE) onto the user query. Pure — no IO, no mutation of inputs.
-
-    Why the query channel (not system_prompt): the system prompt is kept
-    byte-identical across sessions so its prompt cache is reused, and a reused live
-    ClaudeSDKClient is only handed ``system_prompt`` at ``_spawn`` anyway. So the
-    query is the one per-message path, for a cold spawn and a warm reuse alike.
-
-    Segment order: see ``_build_dynamic_prefix_block``. Returns ``query_content``
-    UNCHANGED when ``should_prefix`` is False or every segment is empty. For a
-    ``str`` query the segment is prepended as text; for a multimodal ``list`` it is
-    a leading ``{type:text}``.
-    """
-    if not should_prefix:
-        return query_content
-    block = _build_dynamic_prefix_block(editor_context, recall_block, ui_block=ui_block,
-                                        session_block=session_block)
-    if not block:  # nothing dynamic to report → clean no-op
-        return query_content
-    if isinstance(query_content, list):
-        return [{"type": "text", "text": block}, *query_content]
-    return f"{block}\n\n{query_content}"
-
-
 def _build_session_context_block(
     session_block: Optional[str], recall_block: Optional[str],
 ) -> Optional[str]:
@@ -588,14 +549,13 @@ def _build_session_context_block(
 
 
 def _build_dynamic_prefix_block(
-    editor_context: Optional[dict],
     recall_block: Optional[str],
-    ui_block: Any = _RENDER,
+    ui_block: Optional[str],
     session_block: Optional[str] = None,
 ) -> Optional[str]:
     """TSCC/security-scan alignment (run_380413c5) — SSoT builder for the
     session-context + recall + UI-SENSE prefix block. Returns the exact block string
-    that ``_prepend_dynamic_context_to_query`` prepends (or ``None`` when empty).
+    put in front of the query (or ``None`` when empty).
 
     ``session_block`` not None (the first query of a new subprocess): the block
     starts with the wrapped session context, which holds ``recall_block`` too.
@@ -605,15 +565,9 @@ def _build_dynamic_prefix_block(
     Extracted so the send-site can capture EXACTLY what was delivered onto the
     query (for TSCC ``full_text`` + the security-scan panel) without a fragile
     before/after diff of ``query_content`` — a diff is ambiguous for the
-    multimodal ``list`` shape (Gate-1 P1/P2). One source of truth: this builder
-    is the only place the block text is assembled; both the prefixer and the
-    metadata-capture read it.
+    multimodal ``list`` shape (Gate-1 P1/P2). ``_compose_turn_prefix`` returns
+    this text for both the query and the capture (a steer prepends *ui_block* alone).
     """
-    # Lazy import: prompt_builder imports session-layer types; keep it in-function
-    # to avoid an import cycle at module load (matches the existing lazy-import
-    # pattern for build_agent_config in this module).
-    from .prompt_builder import _render_ui_context_section
-
     parts: list[str] = []
     if session_block is not None:
         wrapped = _build_session_context_block(session_block, recall_block)
@@ -622,11 +576,8 @@ def _build_dynamic_prefix_block(
     # recall_block passed through VERBATIM — preserves the [RECALLED] header (AC4).
     elif recall_block and recall_block.strip():
         parts.append(recall_block.strip())
-    if ui_block is _RENDER:
-        ui_block = _render_ui_context_section(editor_context)
     if ui_block:
-        # _render_ui_context_section returns a leading "\n\n" — strip for a clean join.
-        parts.append(str(ui_block).lstrip("\n"))
+        parts.append(ui_block)
     if not parts:
         return None
     return "\n\n".join(parts)
@@ -653,8 +604,7 @@ def _build_terminal_prefix_block(terminal_context: Optional[dict]) -> Optional[s
     """
     if not terminal_context:
         return None
-    # Lazy import mirrors _build_dynamic_prefix_block's in-function import to
-    # avoid the prompt_builder ↔ session-layer import cycle at module load.
+    # Lazy import to avoid the prompt_builder ↔ session-layer import cycle at module load.
     from .prompt_builder import render_terminal_data_block
 
     buffer_tail = terminal_context.get("buffer_tail", "") or ""
@@ -914,7 +864,7 @@ def _compose_turn_prefix(
         _keep_session_context(unit, _build_session_context_block(session_block, recall_block),
                               session_block)
     return _build_dynamic_prefix_block(
-        editor_context, recall_block, ui_block=ui_block,
+        recall_block, ui_block=ui_block,
         session_block=(session_block or "") if first_query else None,
     )
 
@@ -936,28 +886,23 @@ def _flatten_recall_hits(result: Any) -> list[dict]:
     #   ddd:           {doc, section, score, (content)}            score in [0,1]
     #   context_files: {section, (content)}                       NO score
     #   session:       {text}                                     NO source, NO score
-    #   codeintel:     {name, file_path, rank}                    rank = NEGATIVE FTS5, NOT [0,1]
     # Probe the REAL keys, synthesize a source where the domain has none, and only
     # surface a score when it's a real normalized [0,1] value (adversarial HIGH,
-    # run_abab234c: old probes gave blank sources / false 0.0 / a negative "BM25"
-    # for codeintel under a "[0,1]" label).
+    # run_abab234c: old probes gave blank sources / false 0.0).
     def _source_for(domain: str, h: dict) -> str:
         if h.get("doc") and h.get("section"):
             return f"{h['doc']} § {h['section']}"
         cand = (h.get("source_file") or h.get("source") or h.get("heading")
-                or h.get("section") or h.get("name") or h.get("file_path") or "")
+                or h.get("section") or "")
         if cand:
             return str(cand)
         if domain == "session":
             return "past session"
-        if domain == "codeintel":
-            return "code symbol"
         return ""
 
     def _score_for(h: dict):
-        # Only real normalized [0,1] scores. context_files/session have none;
-        # codeintel `rank` is a raw negative FTS5 rank — NOT comparable to BM25 [0,1],
-        # so it is NOT surfaced as a score (return None -> UI omits the number).
+        # Only real normalized [0,1] scores. context_files/session have none
+        # (return None -> UI omits the number).
         raw = h.get("recall_score", h.get("score", h.get("fts_score")))
         if raw is None:
             return None
@@ -1113,7 +1058,7 @@ def _unified_recall_body(
         # (core/recall_filter.py): ranking alone never says "nothing relevant".
         from .recall_filter import filter_recall
         result = filter_recall(result, prompt_text, followup=followup)
-        body = render_recall_body(result, project=project)
+        body = render_recall_body(result)
         if body:
             # recorded after this turn's send, on the io pool (_flush_recall_usage):
             # it does not change what is sent, so it is not pre-send work
@@ -1200,7 +1145,7 @@ def _session_bound_project(unit: Any) -> "str | None":
 
 
 async def _maybe_inject_ddd(
-    user_message: str, options: Any, unit: Any, editor_context: Optional[dict],
+    user_message: str, unit: Any, editor_context: Optional[dict],
 ) -> None:
     """Resolve the session's project and, once one is known, run the DDD leg once.
 
@@ -1209,7 +1154,7 @@ async def _maybe_inject_ddd(
     ``repo_guidance.session_bound_project``) usually only exists after the
     agent's first tool calls. Never raises.
     """
-    from core import executors, repo_guidance
+    from core import executors
 
     editor_fp = editor_context.get("file_path") if editor_context else None
     bound = _session_bound_project(unit)
@@ -1229,7 +1174,7 @@ async def _maybe_inject_ddd(
         return
     try:
         await executors.run_in(
-            "io", _inject_ddd_for_active_project, options, user_message, project,
+            "io", _inject_ddd_for_active_project, user_message, project,
             lambda block: _deliver_block(unit, block))
     except Exception as exc:  # noqa: BLE001 — additive leg must never break recall
         _record_ddd_inject(f"declined:exception:{type(exc).__name__}")
@@ -1237,7 +1182,7 @@ async def _maybe_inject_ddd(
                        type(exc).__name__, exc)
     finally:
         unit._ddd_injected = True
-    await _maybe_inject_contract(project[0], options, unit)
+    await _maybe_inject_contract(project[0], unit)
 
 
 #: the hook-context key naming the Brain whose contract block this subprocess was given
@@ -1258,7 +1203,7 @@ def _contract_block(project: str) -> str:
     return render_contract(d, project)
 
 
-async def _maybe_inject_contract(project: str, options: Any, unit: Any) -> None:
+async def _maybe_inject_contract(project: str, unit: Any) -> None:
     """Deliver the session's Brain's Project Agent contract once, with the DDD block, and
     keep it for the first prompt after a compaction (design
     2026-11-09-project-agent-contract §3.1). Not on a worker Hive or in a session pinned
@@ -1370,8 +1315,6 @@ async def _maybe_followup_recall(
     Never raises.
     """
     try:
-        if getattr(unit, "is_channel_session", False):
-            return None
         used = _recall_chars_used(unit)
         if used >= _RECALL_SESSION_CHARS:
             return None
@@ -1541,7 +1484,7 @@ async def _maybe_inject_recall_inner(
     # project. Until a project is found the leg re-checks each message — signal-2
     # usually appears after the agent's first tool calls, not before message 1.
     if not getattr(unit, "_ddd_injected", False):
-        await _maybe_inject_ddd(user_message, options, unit, editor_context)
+        await _maybe_inject_ddd(user_message, unit, editor_context)
     _active_project = getattr(unit, "_active_project", None) or (None, "no_signal")
 
     # A worker Hive runs tasks for other dispatches and Brains: its sessions,
@@ -1781,22 +1724,19 @@ def _ttft_event_label(event: dict) -> str:
 
 def _format_ttft_line(
     event_type: str,
-    already_recorded: bool,
     ttft_ms: float,
     slot_ms: float,
     recall_ms: Optional[float],
-    recall_ran_this_turn: bool,
     retry_count: int,
-    sw_overhead_ms: Optional[float] = None,
+    sw_overhead_ms: float,
     spawn_ms: Optional[float] = None,
 ) -> Optional[str]:
     """Pure decision + formatter for the end-to-end TTFT probe (observability-only).
 
     Returns the one-line ``TTFT=`` log string when ``event_type`` is the model's
     FIRST output of the turn (:data:`_TTFT_FIRST_CONTENT_TYPES`; the caller passes
-    :func:`_ttft_event_label`) and it has not already been recorded,
-    else ``None``. This function ONLY formats a string — it never mutates state, so
-    the caller owns the once-per-turn latch (``already_recorded``).
+    :func:`_ttft_event_label`), else ``None``. This function ONLY formats a string — it
+    never mutates state, so the caller owns the once-per-turn latch.
 
     Segments (all measured from the ``run_conversation`` entry t0):
       - ``ttft_ms``  — entry → this first content delta (the headline number)
@@ -1813,13 +1753,10 @@ def _format_ttft_line(
         assembly (``build_options``), multimodal conversion, and recall injection.
         On a clean single-spawn turn (``retry_count == 0``)
         ``send+infer = ttft − pre_send − spawn`` is then the SDK-send + Bedrock
-        first-token span. Emitted on EVERY turn (incl. warm ``recall=n/a``)
-        whenever ``sw_overhead_ms`` was measured — the case the old recall-only
-        residual left opaque. It is a DIRECT measurement, not the old
+        first-token span. Emitted on EVERY turn (incl. warm ``recall=n/a``) — the case
+        the old recall-only residual left opaque. It is a DIRECT measurement, not the old
         ``ttft − slot − recall`` computed residual (that lumped prompt-build+DB into
         the model span and contradicted itself on recall-ran turns — Gate-1 BLOCK).
-        ``sw_overhead_ms=None`` (not measured) → the split is omitted (legacy shape,
-        backward-compatible with callers that don't pass it).
       - ``spawn`` (run_8149838f) — the SDK ``__aenter__`` subprocess handshake
         (~13-20s measured), relayed from ``session_unit._last_turn_spawn_ms``. On a
         COLD turn the spawn runs INSIDE ``unit.send()`` — AFTER the ``pre_send``
@@ -1839,34 +1776,31 @@ def _format_ttft_line(
         5-15s backoff + ``--resume`` respawn, so the raw number is meaningless
         without this note (Gate-1).
     """
-    if already_recorded or event_type not in _TTFT_FIRST_CONTENT_TYPES:
+    if event_type not in _TTFT_FIRST_CONTENT_TYPES:
         return None
-    if recall_ran_this_turn and recall_ms is not None:
+    if recall_ms is not None:
         recall_seg = f"recall={recall_ms:.0f}ms"  # sub-leg inside pre_send
     else:
         recall_seg = "recall=n/a"  # did not run this turn — NOT a real 0ms
-    if sw_overhead_ms is not None:
-        # Direct-measured router/model split. On a clean single-spawn turn
-        # send+infer is the residual of measured boundaries (pre_send, and spawn on
-        # a cold turn), reflecting the SDK-send + Bedrock first-token span.
-        # spawn is subtracted ONLY when a real (>0) handshake was measured (cold
-        # turn) AND retry_count == 0: on a retried turn ttft spans multiple failed
-        # spawns + backoff but _last_turn_spawn_ms holds only the LAST, so
-        # subtracting it would over-attribute / render negative (Gate-2). A warm
-        # turn (spawn_ms None/0) also leaves send+infer = ttft − pre_send.
-        _spawn = (
-            spawn_ms
-            if (spawn_ms is not None and spawn_ms > 0 and not retry_count)
-            else 0.0
-        )
-        spawn_seg = f" spawn={_spawn:.0f}ms" if _spawn > 0 else ""
-        split_seg = (
-            f" pre_send={sw_overhead_ms:.0f}ms"
-            f"{spawn_seg}"
-            f" send+infer={ttft_ms - sw_overhead_ms - _spawn:.0f}ms"
-        )
-    else:
-        split_seg = ""
+    # Direct-measured router/model split. On a clean single-spawn turn
+    # send+infer is the residual of measured boundaries (pre_send, and spawn on
+    # a cold turn), reflecting the SDK-send + Bedrock first-token span.
+    # spawn is subtracted ONLY when a real (>0) handshake was measured (cold
+    # turn) AND retry_count == 0: on a retried turn ttft spans multiple failed
+    # spawns + backoff but _last_turn_spawn_ms holds only the LAST, so
+    # subtracting it would over-attribute / render negative (Gate-2). A warm
+    # turn (spawn_ms None/0) also leaves send+infer = ttft − pre_send.
+    _spawn = (
+        spawn_ms
+        if (spawn_ms is not None and spawn_ms > 0 and not retry_count)
+        else 0.0
+    )
+    spawn_seg = f" spawn={_spawn:.0f}ms" if _spawn > 0 else ""
+    split_seg = (
+        f" pre_send={sw_overhead_ms:.0f}ms"
+        f"{spawn_seg}"
+        f" send+infer={ttft_ms - sw_overhead_ms - _spawn:.0f}ms"
+    )
     retry_seg = f" retries={retry_count}" if retry_count else ""
     return (
         f"TTFT={ttft_ms:.0f}ms (first-token={event_type}) | "
@@ -1910,7 +1844,7 @@ def _best_entry_of_section(hit: dict, base, docs_text: dict, keywords: str,
         return hit
 
 
-def _ddd_hit_line(project: str, base, docs_text: dict, hit: dict) -> str:
+def _ddd_hit_line(base, docs_text: dict, hit: dict) -> str:
     """One chat DDD hit as a pointer: an entry by its own title (its first line, no
     longer than 160 characters) and where it is, a section by its heading line. Falls
     back to ``doc § section`` when the doc's file is not known."""
@@ -1960,37 +1894,27 @@ def _ddd_repo_lines(project_dir: Any) -> str:
 
 
 def _inject_ddd_for_active_project(
-    options: Any,
     user_message: str,
-    active_project: Optional[tuple[Optional[str], str]],
-    deliver: Optional[Callable[[str], None]] = None,
+    active_project: tuple[str, str],
+    deliver: Callable[[str], None],
 ) -> None:
-    """Inject the active project's top DDD sections. FAIL-CLOSED.
+    """Inject the active project's top DDD sections.
 
-    The active project is RESOLVED ONCE by the caller (_maybe_inject_recall via
-    _resolve_active_project, run_6ebf6479) and passed in as (project, signal) — this
+    The active project is RESOLVED ONCE by the caller (_maybe_inject_ddd via
+    _resolve_active_project, run_6ebf6479) and passed in as (project, signal); the
+    caller declines when none was found. This
     leg no longer re-detects (was: its own detect_active_project(query=user_message),
     a second blocking iterdir that could resolve a DIFFERENT project than the unified
     leg's keyword-based detection). Runs in a thread (recall_all does blocking fs
-    reads). On a non-confident detection, records a declined-reason and injects
-    NOTHING (Gate-2 L1: the counter distinguishes 'correctly declined' from 'detector
-    broken').
+    reads).
 
-    ``deliver(block)`` places the block. The router always passes
-    ``_deliver_block`` (the per-turn query-prefix stash): the system prompt stays
-    byte-stable. The default, appending to ``options.system_prompt``, is only for
-    direct callers outside a chat turn.
+    ``deliver(block)`` places the block. The router passes ``_deliver_block`` (the
+    per-turn query-prefix stash): the system prompt stays byte-stable.
     """
-    if deliver is None:
-        def deliver(block: str) -> None:
-            options.system_prompt = (options.system_prompt or "") + block
     from .recall_multi import (_load_ddd_docs_text, _parse_docs_sections, recall_all)
     from .recall_filter import _coverage, _required, query_terms
 
-    project, signal = active_project if active_project else (None, "no_detection")
-    if not project:
-        _record_ddd_inject(f"declined:{signal}")
-        return
+    project, signal = active_project
 
     # Score on the extracted keywords, not the raw message, and keep only
     # sections that actually contain enough of them (the recall relevance rule,
@@ -2081,7 +2005,7 @@ def _inject_ddd_for_active_project(
     # read: an entry by its title and file:line, a section by its heading line
     # (knowledge addressing §2.6 -- a bare "TECH.md § Architecture" named a 110K
     # section in a file the agent's cwd may not even contain).
-    lines = [_ddd_hit_line(project, base, docs_text, h) for h in ddd_hits]
+    lines = [_ddd_hit_line(base, docs_text, h) for h in ddd_hits]
     block = (
         f"\n\n## Project DDD — [DDD:{project}]\n"
         f"> **[DDD:{project}]** Retrieved from this project's DDD docs "
@@ -2096,7 +2020,7 @@ def _inject_ddd_for_active_project(
                 project, signal, len(ddd_hits))
 
 
-def _get_access_hint(ext: str, filename: str) -> str:
+def _get_access_hint(ext: str) -> str:
     """Return file-type-specific guidance for how the agent should access the file."""
     ext_lower = ext.lower()
     if ext_lower == ".pdf":
@@ -2179,7 +2103,7 @@ async def _convert_unsupported_blocks_to_path_hints(
                 )
                 rel_path = file_path.relative_to(ws_path)
                 # Generate file-type-specific guidance for the agent
-                access_hint = _get_access_hint(extension_of(media_type), file_path.name)
+                access_hint = _get_access_hint(extension_of(media_type))
                 converted.append({
                     "type": "text",
                     "text": (
@@ -2213,12 +2137,10 @@ class TurnOpener:
     published at ``session_start``, as before. ``open`` is synchronous: the hub's
     check-and-claim is one step, so two sends can never both get the turn."""
 
-    __slots__ = ("turn_id", "source", "turn_client_id", "session_id")
+    __slots__ = ("turn_id", "session_id")
 
-    def __init__(self, *, source: str, turn_client_id: Optional[str]) -> None:
+    def __init__(self) -> None:
         self.turn_id = uuid4().hex[:12]
-        self.source = source
-        self.turn_client_id = turn_client_id
         self.session_id: Optional[str] = None
 
     @property
@@ -2537,8 +2459,8 @@ class SessionRouter:
 
     @classmethod
     def _note_deliverable(cls, files: dict, event: dict) -> None:
-        """Remember a file_changed event that is a product of this turn (latest
-        operation per file wins — a file written then deleted is not a product)."""
+        """Remember a file_changed event that is a product of this turn (a file
+        written then deleted is not a product)."""
         path = event.get("absolutePath") or event.get("path")
         if not isinstance(path, str) or not path:
             return
@@ -2546,12 +2468,11 @@ class SessionRouter:
             files.pop(path, None)
             return
         if event.get("kind") in cls._DELIVERABLE_KINDS:
-            prev = files.get(path)
             files[path] = {
                 "path": str(event.get("path") or path), "absolutePath": path,
                 "kind": event["kind"],
                 # created vs updated is not known here; "written" is the honest word
-                "operation": (prev or {}).get("operation", "written"),
+                "operation": "written",
             }
 
     async def _persist_stream_event(
@@ -3005,7 +2926,6 @@ class SessionRouter:
         """
         from .resource_monitor import resource_monitor
 
-        _needs_queue = False
         evicted_for_this_wait = False  # at most one eviction per wait (below)
         async with self._slot_lock:
             # R6a (§9.5): backend admission is gated SOLELY by spawn_budget
@@ -3071,14 +2991,12 @@ class SessionRouter:
             # queue and wait for a slot to free naturally before force-killing.
             # Eviction cost (800K token context lost) >> queue cost (60s wait).
             # Evidence: 28 exit-9 kills in 24h from immediate force.
-            _needs_queue = True
 
-        # All chat slots occupied OR budget-denied with grace block — queue with deadline
+        # Budget-denied with grace block — queue with deadline
         deadline = time.monotonic() + self.QUEUE_TIMEOUT
-        reason = "budget_denied_grace_block" if _needs_queue else "all_slots_occupied"
         logger.info(
-            "session_router: queuing session %s reason=%s (timeout=%.0fs)",
-            requesting_unit.session_id, reason, self.QUEUE_TIMEOUT,
+            "session_router: queuing session %s reason=budget_denied_grace_block (timeout=%.0fs)",
+            requesting_unit.session_id, self.QUEUE_TIMEOUT,
         )
 
         while True:
@@ -4414,8 +4332,7 @@ class SessionRouter:
         if client_id is None:
             client_id = f"{source}-{uuid4().hex}"
         writer = TurnWriter(self, session_id, row_key=f"{client_id}-asst")
-        opener = TurnOpener(source=source,
-                            turn_client_id=f"{client_id}-asst" if client_id else None)
+        opener = TurnOpener()
         agen = self._run_conversation_impl(
             agent_id=agent_id, user_message=user_message, content=content,
             session_id=session_id, enable_skills=enable_skills, enable_mcp=enable_mcp,
@@ -4545,12 +4462,10 @@ class SessionRouter:
         query = await _convert_attachment_blocks(content, session_id)
         # a steer goes to the live process mid-turn: never its first query
         ui_block = _decide_ui_block(unit, editor_context, first_query=False)
-        query = _prepend_dynamic_context_to_query(query, editor_context, recall_block=None,
-                                                  should_prefix=True, ui_block=ui_block)
+        query = _prepend_block_to_query(query, ui_block)
         query = _prepend_terminal_to_query(query, terminal_context)
         prefix = "\n\n".join(p for p in (_build_terminal_prefix_block(terminal_context),
-                                          _build_dynamic_prefix_block(editor_context, None,
-                                                                      ui_block=ui_block)) if p)
+                                          ui_block) if p)
         try:
             inflight = await session_pending.mark_steer_inflight(
                 session_id, row_id, terminal_context=terminal_context)
@@ -4775,7 +4690,7 @@ class SessionRouter:
         input_origin: str = "system",
         *,
         writer: TurnWriter,
-        opener: Optional[TurnOpener] = None,
+        opener: TurnOpener,
         project_agent: Optional[dict] = None,
         row_metadata: Optional[dict] = None,
         work_id: Optional[str] = None,
@@ -4896,7 +4811,7 @@ class SessionRouter:
         persisted_msg_id: Optional[str] = None
         if resume_wait is not None:
             # nothing to store or queue; a session that is busy now keeps its wait
-            if opener is not None and not opener.open(session_id, unit):
+            if not opener.open(session_id, unit):
                 return
         elif user_content and not _drained_pending:
             title = (user_message or "Chat")[:50]
@@ -5005,7 +4920,7 @@ class SessionRouter:
                 # message instead; that turn's end, or the Stop's, drains it --
                 # unless it can go into the running turn now (a steer, design
                 # docs/design/2026-10-24-chat-steer.md D1/D2).
-                if opener is not None and not opener.open(session_id, unit):
+                if not opener.open(session_id, unit):
                     # A channel message is neither steered nor queued: a queued row is
                     # drained later without its channel context (no sender, no reply
                     # route), which would run a non-owner sender's text with the
@@ -5031,7 +4946,7 @@ class SessionRouter:
                     # send as before (unit.send decides; a busy unit answers SESSION_BUSY)
                 else:
                     yield receipt
-            elif opener is not None and not opener.open(session_id, unit):
+            elif not opener.open(session_id, unit):
                 # The row could not be written and another turn holds the session:
                 # nothing to queue, so the send is handed back (one turn at a time
                 # holds even when the database does not).
@@ -5042,7 +4957,7 @@ class SessionRouter:
                            terminal_context),
                        "_post_only": True}
                 return
-        elif _drained_pending and opener is not None and not opener.open(session_id, unit):
+        elif _drained_pending and not opener.open(session_id, unit):
             # a drain that lost the race to another turn: the drain worker rolls the
             # claimed set back (it sees this error) and the winner's end kicks again
             session_events.hub().note_waiter(session_id)
@@ -5299,7 +5214,6 @@ class SessionRouter:
         # cache we just reused (no-op churn).
         if _should_store_system_prompt_cache(
             options.system_prompt,
-            will_reuse_live=_will_reuse_live,
             needs_context_injection=bool(agent_config.get("needs_context_injection")),
         ):
             unit._cached_system_prompt = options.system_prompt
@@ -5617,7 +5531,6 @@ class SessionRouter:
             )
             _coalesced_pending_seqs = []
 
-        _coalesce_delivered_ok = False
         _coalesce_saw_error: Optional[str] = None
         _coalesce_saw_terminal = False
         # the key this turn's recall deferred its usage records under (_unified_recall_body)
@@ -5660,7 +5573,6 @@ class SessionRouter:
                         if isinstance(event, dict) and event.get("terminal"):
                             _coalesce_saw_terminal = True
                     elif _ev_t == "result":
-                        _coalesce_delivered_ok = True
                         # FINALIZE-ON-RESULT, not after the loop (Gate-2 HIGH,
                         # 2nd adversarial round): a terminal `result` is observed
                         # here, but the `result` frame is then handed to the
@@ -5726,11 +5638,9 @@ class SessionRouter:
                         _ttft_ms_now = (time.perf_counter() - _ttft_t0) * 1000.0
                         _ttft_line = _format_ttft_line(
                             event_type=_ttft_event_label(event),
-                            already_recorded=_ttft_recorded,
                             ttft_ms=_ttft_ms_now,
                             slot_ms=_ttft_slot_ms,
                             recall_ms=_ttft_recall_ms,
-                            recall_ran_this_turn=_ttft_recall_ms is not None,
                             retry_count=getattr(unit, "_retry_count", 0) or 0,
                             sw_overhead_ms=_ttft_presend_ms,
                             spawn_ms=getattr(unit, "_last_turn_spawn_ms", None),
@@ -5826,7 +5736,7 @@ class SessionRouter:
                     if _coalesced_pending_seqs:
                         await self._finalize_pending_delivery(
                             session_id, _coalesced_pending_seqs,
-                            delivered_ok=_coalesce_delivered_ok,
+                            delivered_ok=False,
                             saw_error=_coalesce_saw_error or "aborted",
                             terminal=_coalesce_saw_terminal, unit=unit,
                         )
@@ -5836,8 +5746,8 @@ class SessionRouter:
                 for _extra in _before:
                     yield _extra
                 yield event
-            # Stream completed normally — finalize the coalesced pending set
-            # (mark_sent on an observed result + no error, else roll back). ONE
+            # Stream ended with no `result` seen (that one finalizes at once, above) —
+            # finalize the coalesced pending set (roll back). ONE
             # lifecycle shared with the serial drain worker (_finalize_pending_delivery).
             # Clear the tracker FIRST so a raise INSIDE finalize (e.g. a partial
             # mark_sent that commits some rows then throws) does NOT fall through to
@@ -5850,7 +5760,7 @@ class SessionRouter:
                 _coalesced_pending_seqs = []
                 await self._finalize_pending_delivery(
                     session_id, _seqs_to_finalize,
-                    delivered_ok=_coalesce_delivered_ok,
+                    delivered_ok=False,
                     saw_error=_coalesce_saw_error,
                     terminal=_coalesce_saw_terminal, unit=unit,
                 )
@@ -5982,7 +5892,7 @@ class SessionRouter:
         in_flight = self.__dict__.setdefault("_stops_in_flight", set())
         if session_id in in_flight:
             return {"success": True, "message": "Stop already in progress",
-                    "subprocess_alive": unit.is_alive, "receipt": []}
+                    "receipt": []}
         in_flight.add(session_id)
         try:
             return await self._interrupt_session(session_id, unit)
@@ -6024,12 +5934,9 @@ class SessionRouter:
                 session_id, extra, None, label="turn_stop-products",
                 client_id=self._segment_asst_key(unit),
             )
-        # PIT01 recycle: a user Stop recycles the subprocess to COLD, so a stopped
-        # turn does not imply a live process. Re-read is_alive for liveness.
         return {
             "success": True,
             "message": message,
-            "subprocess_alive": unit.is_alive,
             "receipt": [*extra, *stop_rows],
         }
 

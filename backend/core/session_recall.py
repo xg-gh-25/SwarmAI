@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import re
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -45,18 +44,12 @@ _SEARCH_ROW_LIMIT = 500
 class SessionMatch:
     session_id: str
     date: str           # from created_at
-    match_count: int
     key_messages: list[dict] = field(default_factory=list)  # [{role, content, created_at}]
 
 
 @dataclass
 class RecallResult:
-    query: str
     sessions: list[SessionMatch] = field(default_factory=list)
-    # Count of matched rows CONSIDERED for ranking — capped at _SEARCH_ROW_LIMIT
-    # (run_78bd708f), so for a very broad query this is the top-N-by-rank count, not
-    # the true grand total. No production consumer relies on it as an exact total.
-    total_matches: int = 0
 
 
 # the "N more matching messages ... not shown" line of a session hit, at most
@@ -139,7 +132,7 @@ class SessionRecall:
             else:
                 safe_query = expand_cjk_query(query)
             if not safe_query:
-                return RecallResult(query=query, sessions=[], total_matches=0)
+                return RecallResult()
 
             # One snapshot for the match query and the reads around each match: a
             # row re-stamped in between (session_pending.restamp_steer) would
@@ -172,7 +165,7 @@ class SessionRecall:
             """, (safe_query, exclude_session_id or "", _SEARCH_ROW_LIMIT)).fetchall()
 
             if not rows:
-                return RecallResult(query=query, sessions=[], total_matches=0)
+                return RecallResult()
 
             # Step 3: Group by session_id. Carry each match's fts.rank so session
             # scoring can be rank-primary (the best/min rank per session decides
@@ -184,8 +177,6 @@ class SessionRecall:
                     "rowid": row["msg_rowid"],
                     "rank": row["fts_rank"],
                 })
-
-            total_matches = len(rows)
 
             # Step 4: Rank sessions RANK-PRIMARY (run_78bd708f).
             #
@@ -243,18 +234,13 @@ class SessionRecall:
                 results.append(SessionMatch(
                     session_id=session_id,
                     date=match_date,
-                    match_count=len(matches),
                     key_messages=key_messages,
                 ))
 
-            return RecallResult(
-                query=query,
-                sessions=results,
-                total_matches=total_matches,
-            )
+            return RecallResult(sessions=results)
         except Exception as exc:
             logger.error("Session recall search failed: %s", exc)
-            return RecallResult(query=query, sessions=[], total_matches=0)
+            return RecallResult()
         finally:
             conn.close()
 

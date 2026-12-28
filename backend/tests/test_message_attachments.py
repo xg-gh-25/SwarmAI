@@ -19,6 +19,7 @@ import pytest
 
 from core.message_attachments import (
     REF_TYPE, attachments_dir, externalize_attachments, keep_in_workspace, rehydrate_attachments)
+from tests.pending_rows import queue_message
 
 _RAW = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
 _B64 = base64.b64encode(_RAW).decode()
@@ -97,7 +98,7 @@ async def test_pending_image_redelivered_intact(tmp_path, monkeypatch):
     db = SQLiteDatabase(db_path=str(db_file))
     await db.initialize()
     monkeypatch.setattr(session_pending, "_db_path_override", str(db_file))
-    await session_pending.persist_pending(
+    await queue_message(
         "s1", user_message=None, content=[_TXT, _IMG], agent_id="a")
     conn = sqlite3.connect(str(db_file))
     stored = conn.execute("SELECT content FROM messages WHERE sent=0").fetchone()[0]

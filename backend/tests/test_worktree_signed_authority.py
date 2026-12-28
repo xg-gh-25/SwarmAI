@@ -54,7 +54,7 @@ def test_a_forged_projection_does_not_change_who_owns_the_worktree(rig):
            id="run_other", project="Nope")
     got = run_worktree.own_isolated_run(SESSION, r.ws)
     assert got is not None and got["id"] == r.run_id and got["project"] == PROJECT
-    assert got["worktrees"] and got["status"] == "active"
+    assert got["worktrees"]
     assert run_worktree.own_isolated_run("someone_else", r.ws) is None
 
 
@@ -98,8 +98,7 @@ def test_the_sweeper_keeps_a_run_whose_logged_state_is_unreadable(rig):
     lines = log.read_bytes().splitlines(keepends=True)
     lines[0] = lines[0].replace(b"\"at\":\"", b"\"at\":\"X", 1)   # a damaged, complete record
     log.write_bytes(b"".join(lines))
-    report = run_worktree.sweep(r.ws, owner_active=lambda sid: False,
-                                now=1e12, release_orphans=False)
+    report = run_worktree.sweep(r.ws, owner_active=lambda sid: False, now=1e12)
     assert not any(isinstance(x, dict) and x.get("run") == r.run_id
                    for x in report["released"]), report
     assert r.worktree.is_dir()

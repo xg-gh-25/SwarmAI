@@ -143,29 +143,19 @@ class TestRouterCacheGating:
         P = "A COMPLETE FRESH PROMPT"
         # Fresh cold build, not resume → store (seeds the cache).
         assert _should_store_system_prompt_cache(
-            P, will_reuse_live=False, needs_context_injection=False
-        ) is True
-        # Warm turn, non-resume → ALSO store (Gate-2 MED#4 fix): if the cache was
-        # empty (resumed-session case), this warm build is a full history-free
-        # prompt that seeds it; if the cache was reused, this is a harmless no-op
-        # (built_prompt == the cache). Either way, non-resume → safe to store.
-        assert _should_store_system_prompt_cache(
-            P, will_reuse_live=True, needs_context_injection=False
+            P, needs_context_injection=False
         ) is True
         # Resume build (one-shot history block) → NEVER store (Gate-2 MED), regardless
         # of warm/cold — this is the single hard exclusion.
         assert _should_store_system_prompt_cache(
-            P, will_reuse_live=False, needs_context_injection=True
-        ) is False
-        assert _should_store_system_prompt_cache(
-            P, will_reuse_live=True, needs_context_injection=True
+            P, needs_context_injection=True
         ) is False
         # Empty/non-str prompt → don't store.
         assert _should_store_system_prompt_cache(
-            "", will_reuse_live=False, needs_context_injection=False
+            "", needs_context_injection=False
         ) is False
         assert _should_store_system_prompt_cache(
-            None, will_reuse_live=False, needs_context_injection=False
+            None, needs_context_injection=False
         ) is False
 
 

@@ -295,7 +295,7 @@ class Bridge:
         return out
 
     def _valid(self, key: str, mirrored: _Mirrored, raw: bytes,
-               waiting: Optional[dict[str, Any]] = None) -> tuple[Optional[dict[str, Any]], str]:
+               waiting: dict[str, Any]) -> tuple[Optional[dict[str, Any]], str]:
         """(the answer to deliver, None) or (None, the reason code it is refused with:
         ``no_option`` it is unreadable or answers something else, ``changed`` it was given
         for a card that does not show what waits now, ``too_long`` an approve of a command
@@ -320,9 +320,9 @@ class Bridge:
             # for this run; anything else is the person's (design §2.4, H3). Checked
             # here, on the Hive, whatever the Host checked
             from . import approval_class
-            if (waiting or {}).get("approval_class") not in approval_class.HOST_CLASSES:
+            if waiting.get("approval_class") not in approval_class.HOST_CLASSES:
                 logger.warning("swarm_out_bridge: a host answer for %s refused: the wait is "
-                               "%s, the person's to answer", key, (waiting or {}).get("approval_class"))
+                               "%s, the person's to answer", key, waiting.get("approval_class"))
                 return None, "not_host_class"
         if mirrored.kind == "question":
             answers = ans.get("answers")
@@ -333,15 +333,15 @@ class Bridge:
             # it answers the questions still waiting, not a rewritten mirror of them
             if not ok:
                 return None, "no_option"
-            asked = {q.get("question") for q in (waiting or {}).get("questions") or []}
-            if waiting is not None and set(answers) != asked:
+            asked = {q.get("question") for q in waiting.get("questions") or []}
+            if set(answers) != asked:
                 logger.warning("swarm_out_bridge: answer for %s does not match the waiting "
                                "questions; not delivered", key)
                 return None, "changed"
             if by == "host":
                 # the host picks options, never free text (design §4 layer 2)
                 labels = {q.get("question"): {o.get("label") for o in q.get("options") or []}
-                          for q in (waiting or {}).get("questions") or []}
+                          for q in waiting.get("questions") or []}
                 if any(v not in labels.get(k, set()) for k, v in answers.items()):
                     return None, "no_option"
             return {"answers": answers, "by": by}, ""
@@ -350,12 +350,12 @@ class Bridge:
             return None, "no_option"
         if decision == "deny":   # always safe: no content check (an older Host sends none)
             return {"decision": decision, "by": by}, ""
-        if waiting is None or ans.get("shown_sha256") != approval_digest(
+        if ans.get("shown_sha256") != approval_digest(
                 waiting.get("tool_name", ""), waiting.get("command", ""), waiting.get("reason", "")):
             logger.warning("swarm_out_bridge: approval for %s does not match the waiting "
                            "request; not delivered", key)
             return None, "changed"
-        if decision == "approve" and waiting.get("truncated"):
+        if waiting.get("truncated"):
             logger.warning("swarm_out_bridge: approval for %s refused: the command was too "
                            "long to be shown whole", key)
             return None, "too_long"

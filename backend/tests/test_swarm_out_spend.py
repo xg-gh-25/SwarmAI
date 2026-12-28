@@ -15,6 +15,7 @@ import sqlite3
 import httpx
 import pytest
 
+from tests import opened_dispatch
 from core import swarm_out_model, swarm_out_results as res
 from tests import _hive_work_fake as _work
 from core.swarm_out_results import summarize
@@ -231,7 +232,7 @@ def _dispatching_hive(monkeypatch, tmp_path, *, takes=True, busy=False):
 
 def test_a_dispatch_sets_the_hives_model_before_it_sends_the_task(monkeypatch, tmp_path):
     swarm_out, seen, settings = _dispatching_hive(monkeypatch, tmp_path)
-    row = asyncio.run(swarm_out.dispatch("worker-1", "Dive deep", "do X"))
+    row = asyncio.run(opened_dispatch.dispatch("worker-1", "Dive deep", "do X"))
     assert row["session_id"] == "sess-42" and settings["default_model"] == "claude-opus-5-5"
     assert seen.index(("PUT", "/api/settings")) < seen.index(("POST", "/api/chat/stream"))
 
@@ -239,7 +240,7 @@ def test_a_dispatch_sets_the_hives_model_before_it_sends_the_task(monkeypatch, t
 def test_a_hive_that_refuses_the_model_gets_no_task(monkeypatch, tmp_path):
     swarm_out, seen, _ = _dispatching_hive(monkeypatch, tmp_path, takes=False)
     with pytest.raises(swarm_out.SwarmOutError, match="the task was not sent"):
-        asyncio.run(swarm_out.dispatch("worker-1", "Dive deep", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Dive deep", "do X"))
     assert ("POST", "/api/chat/stream") not in seen
     assert not (tmp_path / "dispatches.jsonl").exists()
 
@@ -247,5 +248,5 @@ def test_a_hive_that_refuses_the_model_gets_no_task(monkeypatch, tmp_path):
 def test_a_busy_hive_keeps_its_model(monkeypatch, tmp_path):
     swarm_out, seen, settings = _dispatching_hive(monkeypatch, tmp_path, busy=True)
     with pytest.raises(swarm_out.SwarmOutError, match="busy"):
-        asyncio.run(swarm_out.dispatch("worker-1", "Dive deep", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Dive deep", "do X"))
     assert settings["default_model"] == "claude-opus-4-6" and ("PUT", "/api/settings") not in seen

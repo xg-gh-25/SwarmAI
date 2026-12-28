@@ -19,9 +19,8 @@ from core.prompt_builder import UI_SECTION_BUDGET, _render_ui_context_section
 from core.session_router import (
     UI_STATE_NOTHING,
     UI_STATE_UNCHANGED,
-    _build_dynamic_prefix_block,
     _decide_ui_block,
-    _prepend_dynamic_context_to_query,
+    _prepend_block_to_query,
 )
 
 
@@ -82,14 +81,9 @@ def test_compaction_forgets_the_last_block():
 
 
 def test_the_decided_block_is_what_gets_prefixed():
-    block = _build_dynamic_prefix_block(_ctx(), None, ui_block=UI_STATE_UNCHANGED)
-    assert block == UI_STATE_UNCHANGED
-    q = _prepend_dynamic_context_to_query("hi", _ctx(), None, True, ui_block=UI_STATE_UNCHANGED)
+    q = _prepend_block_to_query("hi", UI_STATE_UNCHANGED)
     assert q == f"{UI_STATE_UNCHANGED}\n\nhi"
-    # nothing decided → nothing prefixed, even with UI state present
-    assert _prepend_dynamic_context_to_query("hi", _ctx(), None, True, ui_block=None) == "hi"
-    # old callers (no ui_block) keep rendering it themselves
-    assert "`a.md`" in _prepend_dynamic_context_to_query("hi", _ctx(), None, True)
+    assert _prepend_block_to_query("hi", None) == "hi"
 
 
 def test_one_line_forms_are_stripped():

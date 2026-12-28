@@ -105,7 +105,7 @@ def run_worktree_sweep() -> dict:
                     "build_workspaces_removed": len(built.get("removed") or []),
                     "reclaim_started": started,
                     **_session_counts(ses)}
-        rep = sweep(workspace, owner_active=owner_active, release_orphans=True)
+        rep = sweep(workspace, owner_active=owner_active)
     except Exception as exc:  # noqa: BLE001 — a sweep failure is reported, never raised
         logger.exception("worktree sweep failed")
         # the session worktrees are judged on their own: a failing run sweep never

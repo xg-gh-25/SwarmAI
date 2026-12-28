@@ -68,7 +68,6 @@ class RetryManager:
         query_content: Any,
         options: ClaudeAgentOptions,
         config: Optional[Any],
-        error_str: str,
     ) -> AsyncIterator[dict]:
         """Recover from CLI 10MB JSONRPC buffer overflow.
 
@@ -87,7 +86,6 @@ class RetryManager:
             "will inject progressive processing recovery",
             self._parent.session_id,
         )
-        self._parent._buffer_overflow_recovery = True
         resume_sid = self._parent._sdk_session_id
         await self._parent._crash_to_cold_async()
         # No fixed sleep needed — _crash_to_cold_async() calls _force_kill()
@@ -141,7 +139,7 @@ class RetryManager:
         kept) → strip leak text from ``<sid>.jsonl`` → spawn with --resume →
         send the short continuation prompt (NOT the user's message again —
         the turn's earlier work is already in history). Once per user
-        message (``_leak_restart_done``, set first); a later leak in the same
+        message (``_leak_restart_eligible``); a later leak in the same
         message falls back to the orchestrator's in-process continuation.
 
         Sentinels match ``_handle_buffer_overflow``: ``_recovered`` on
@@ -152,7 +150,6 @@ class RetryManager:
         from .streaming_orchestrator import StreamingOrchestrator
 
         parent = self._parent
-        parent._leak_restart_done = True
         resume_sid = parent._sdk_session_id
         await parent._crash_to_cold_async()  # keep identity → --resume
 
@@ -195,7 +192,7 @@ class RetryManager:
 
         Raised for by the orchestrator when the model service refused the turn as
         too large (``session_utils.is_context_overflow``) on the primary send()
-        stream, at most once per user message (``_media_shed_done``, set first).
+        stream, at most once per user message (``_media_shed_eligible``).
         Resending the same history fails identically, so: stop the CLI (identity
         kept; it owns the file and holds the history in memory) → back up the
         transcript and strip its oldest images/documents (core.transcript_media) →
@@ -218,7 +215,6 @@ class RetryManager:
         from .transcript_media import drop_unreadable_media, shed_transcript_media
 
         parent = self._parent
-        parent._media_shed_done = True
         resume_sid = parent._sdk_session_id
         await parent._crash_to_cold_async()  # keep identity → --resume
 
@@ -368,26 +364,19 @@ class RetryManager:
         gen_at_entry = getattr(self._parent, "_send_generation", 0)
         # Capture SDK session ID before cleanup for --resume
         resume_session_id = self._parent._sdk_session_id
-        _consecutive_timeouts = 0
-        # Once-only guard *within this retry loop invocation*: prevents
-        # duplicate continuation injection across multiple retry iterations
-        # after the abandon transition (Property 3).  Resets naturally on
-        # each new send() call since _retry_with_resume is re-entered fresh.
-        _continuation_injected = False
 
         _tb_str = initial_tb_str or ""
         self._parent._retrying = True
         try:
             async for event in self._retry_loop(
                     query_content, options, config, error_str, _tb_str, gen_at_entry,
-                    resume_session_id, _consecutive_timeouts, _continuation_injected):
+                    resume_session_id):
                 yield event
         finally:
             self._parent._retrying = False
 
     async def _retry_loop(self, query_content, options, config, error_str, _tb_str,
-                          gen_at_entry, resume_session_id, _consecutive_timeouts,
-                          _continuation_injected) -> AsyncIterator[dict]:
+                          gen_at_entry, resume_session_id) -> AsyncIterator[dict]:
         """The attempts of ``_retry_with_resume`` (split out so the retrying mark
         covers every exit)."""
         from .session_utils import (
@@ -401,6 +390,7 @@ class RetryManager:
         )
         import core.session_unit as session_unit_mod
         from core.session_unit import SessionState
+        _consecutive_timeouts = 0
         while (
             _is_retriable_error(error_str, _tb_str)
             and self._parent._retry_count < self._parent.MAX_RETRY_ATTEMPTS
@@ -514,14 +504,14 @@ class RetryManager:
             # is likely broken.  Abandon resume and start fresh.
             # Before abandoning, attempt to inject an enriched conversation
             # continuation into query_content so the blank respawn preserves
-            # context (Resume-Fallback Context Preservation fix).
+            # context (Resume-Fallback Context Preservation fix).  At most once:
+            # resume_session_id is None from here on.
             if _consecutive_timeouts >= 2 and resume_session_id:
                 injected = False
-                if not _continuation_injected and self._parent._app_session_id:
+                if self._parent._app_session_id:
                     query_content, injected = await self._inject_abandon_continuation(
                         query_content,
                     )
-                    _continuation_injected = injected
                 logger.warning(
                     "session_unit: %d consecutive timeouts with --resume, "
                     "abandoning resume for session %s (context_injected=%s)",
@@ -565,7 +555,7 @@ class RetryManager:
                 backoff,
                 resume_session_id,
                 failure_type.value,
-                {k: v for k, v in failure_meta.items() if k != "message"},
+                failure_meta,
             )
 
             yield {

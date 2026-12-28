@@ -200,11 +200,9 @@ def test_knowledge_recall_shape_returns_whole_section_parent_and_summary(
     monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     from core.recall_multi import _knowledge_hit_shape
     shaped = _knowledge_hit_shape("Notes/reference.md", "Child", "partial")
-    assert shaped["summary"] == "A complete document summary."
-    assert shaped["parent_heading"] == "Parent"
-    assert shaped["content"].startswith("## Parent\n\n### Child")
-    assert "Second sentence." in shaped["content"]
-    assert "Not part of the hit." not in shaped["content"]
+    assert shaped.startswith("## Parent\n\n### Child")
+    assert "Second sentence." in shaped
+    assert "Not part of the hit." not in shaped
 
 
 def test_baseline_trust_reads_the_entry_metadata_taint(tmp_path: Path, monkeypatch) -> None:
@@ -276,4 +274,4 @@ def test_a_general_brain_library_file_is_indexed_and_recalled_one_entry_at_a_tim
     from core.recall_multi import _knowledge_hit_shape
     hit = next(r for r in whole if "cand:c-two.unit" in r)
     shaped = _knowledge_hit_shape("Library/general-knowledge.md", "Pitfalls", hit)
-    assert shaped["content"] == hit                            # the entry, not the whole section
+    assert shaped == hit                            # the entry, not the whole section

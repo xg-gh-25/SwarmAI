@@ -30,7 +30,7 @@ Design invariants (from Gate-1 review of run_597f4ed1):
 - **Authorization is NOT here.** Which agent/host may USE a domain skill is a
   distribution-time (Run 4) concern handled by the existing ``allowed_skills``
   allow-list. This engine only DISCOVERS ownership; ``SkillManager`` tags these as
-  ``source_tier="ddd"`` and projection gates them exactly like user/plugin skills.
+  ``source_tier="ddd"`` and projection links them like user/plugin skills.
 """
 from __future__ import annotations
 

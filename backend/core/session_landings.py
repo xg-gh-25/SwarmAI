@@ -1,7 +1,7 @@
 """session_landings — a session's landings, read from the stamp git keeps.
 
-``session_worktree land`` and a pipeline run's landing (``run_worktree.land``, the
-manual ``landing`` path) merge with ``GIT_REFLOG_ACTION="swarm-land <branch>
+``session_worktree land`` and a pipeline run's landing (core/run_protocol/landing)
+merge with ``GIT_REFLOG_ACTION="swarm-land <branch>
 session=<key> turn=<id> onto=<commit>"`` (``stamp``: the one place the format is
 written; ``<commit>`` is the one the landing's own commits sit on, so ``onto..new`` is
 that landing's commits only), so the destination branch's reflog entry for that update is the landing's
@@ -172,7 +172,7 @@ def _landing(root: str, dest: str, deadline: Deadline, branch: str, turn: str, o
             "state": "on" if on else "off", "files": files}
 
 
-def _scan(root: str, key: str, deadline: Deadline, turn_id: "Optional[str]", cap: int,
+def _scan(root: str, key: str, deadline: Deadline, cap: int,
           since_days: "Optional[int]") -> dict:
     """One checkout's stamps of this session, newest first, not yet checked:
     ``{dest, cands: [(at, branch, turn, onto, new)], capped, unknown}``. ``capped``:
@@ -203,7 +203,7 @@ def _scan(root: str, key: str, deadline: Deadline, turn_id: "Optional[str]", cap
                 out["capped"] = False        # the window ended inside the read
                 break
             m = _STAMP.match(msg)
-            if not m or m.group(2) != key or (turn_id and m.group(3) != turn_id):
+            if not m or m.group(2) != key:
                 continue
             out["cands"].append((at, m.group(1), m.group(3), m.group(4), new))
     except _OutOfTime:
@@ -295,19 +295,19 @@ def read_turn(session_id: str, turn_id: str, *, deadline: Deadline,
     return _expand(scans, deadline, limit)
 
 
-def read_session(session_id: str, *, deadline: Deadline, turn_id: "Optional[str]" = None,
+def read_session(session_id: str, *, deadline: Deadline,
                  cap: int = TURN_CAP, since_days: "Optional[int]" = None,
                  limit: "Optional[int]" = None) -> dict:
     """This session's landings into every bound main checkout's current branch, with ONE
     *limit* for the session and newest first across them: ``{landed, unverified,
-    truncated, unknown: [{repo, reason}]}``. ``turn_id``: only that turn's.
+    truncated, unknown: [{repo, reason}]}``.
     ``since_days`` / ``limit``: Canvas's window (by the reflog's own date, judged on every
     entry). Blocking: run it on a dedicated pool."""
     from core.app_session_id import session_key, valid_app_session_id
     if not valid_app_session_id(session_id):
         return {"landed": [], "unverified": 0, "truncated": False, "unknown": []}
     key = session_key(session_id)
-    scans = [_scan(root, key, deadline, turn_id, cap, since_days)
+    scans = [_scan(root, key, deadline, cap, since_days)
              for root in _bound_checkouts()]
     return _expand(scans, deadline, limit)
 

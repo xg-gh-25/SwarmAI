@@ -346,12 +346,12 @@ async def test_projections_never_overlap_and_the_later_skill_list_wins(skills, m
     monkeypatch.setattr(layer, "_cleanup_stale_entries", lambda *a: (clean(*a), events.append("out"))[0])
     monkeypatch.setattr(pl.shutil, "copytree", lambda *a, **k: (time.sleep(0.005), copytree(*a, **k))[1])
     await skills.sm.get_cache()
-    first = asyncio.create_task(layer.project_skills(skills.ws, allow_all=True))
+    first = asyncio.create_task(layer.project_skills(skills.ws))
     await asyncio.sleep(0)
     _skill(skills.user, "s_late")                 # a skill installed while the first one runs
     skills.sm.invalidate_cache()
-    second = asyncio.create_task(layer.project_skills(skills.ws, allow_all=True))
-    third = asyncio.create_task(layer.project_skills(skills.ws, allow_all=True))
+    second = asyncio.create_task(layer.project_skills(skills.ws))
+    third = asyncio.create_task(layer.project_skills(skills.ws))
     await asyncio.gather(first, second, third)
     assert events == ["in", "out"] * 3
     assert (skills.out / "s_late" / "SKILL.md").is_file()
@@ -371,13 +371,13 @@ async def test_a_projection_whose_caller_was_cancelled_finishes_before_the_next(
         events.append("out")
         return real(ws, *a, **k)
     monkeypatch.setattr(pl, "project_experts", held)
-    task = asyncio.create_task(layer.project_skills(skills.ws, allow_all=True))
+    task = asyncio.create_task(layer.project_skills(skills.ws))
     while not started.is_set():
         await asyncio.sleep(0.005)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    again = asyncio.create_task(layer.project_skills(skills.ws, allow_all=True))
+    again = asyncio.create_task(layer.project_skills(skills.ws))
     await asyncio.sleep(0.05)
     assert events == ["in"]
     release.set()

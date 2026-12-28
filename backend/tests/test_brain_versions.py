@@ -347,9 +347,9 @@ def test_the_host_dispatches_a_changed_brain_to_a_busy_hive(hive_app, monkeypatc
     async def instance(ref):
         return {"id": "i1", "name": ref}
 
-    async def dispatch(hive, title, task, origin, repos, **k):
+    async def dispatch(title, task, origin, repos, **k):
         sent.append(task)
-        return {"dispatch_id": "so_1"}
+        return {"dispatch_id": "so_1", **k["extra"]}
 
     async def nothing(*a, **k):
         return None

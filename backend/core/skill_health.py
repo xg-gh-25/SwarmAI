@@ -159,7 +159,7 @@ def build_health_map(
     recent, corrected = _by_canon(recent_invocations), _by_canon(corrections)
 
     # Merge all metrics rows sharing a canonical name into one aggregate (SUM invocations,
-    # invocation-weighted success_rate, MAX last_used) — never last-write-replace.
+    # MAX last_used) — never last-write-replace.
     merged: dict[str, SkillStats] = {}
     for s in all_stats:
         key = _canon(s.skill_name)
@@ -167,20 +167,9 @@ def build_health_map(
         if prev is None:
             merged[key] = s
             continue
-        total = prev.invocation_count + s.invocation_count
-        weighted = (
-            (prev.success_rate * prev.invocation_count + s.success_rate * s.invocation_count) / total
-            if total else 0.0
-        )
         merged[key] = SkillStats(
             skill_name=key,
-            invocation_count=total,
-            success_rate=weighted,
-            avg_duration=max(prev.avg_duration, s.avg_duration),
-            correction_rate=(
-                (prev.correction_rate * prev.invocation_count + s.correction_rate * s.invocation_count) / total
-                if total else 0.0
-            ),
+            invocation_count=prev.invocation_count + s.invocation_count,
             last_used=max(prev.last_used or "", s.last_used or ""),  # ISO date strings sort correctly
         )
 

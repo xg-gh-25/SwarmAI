@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from tests import opened_dispatch
 from tests import _hive_work_fake as _work
 import yaml
 
@@ -301,7 +302,7 @@ def _fake_hive(monkeypatch, remote_digest, supported=True, current=None, sync_er
     calls = {"sync": [], "dispatch": []}
 
     async def instance(ref):
-        return {"id": "i1", "name": ref}
+        return {"id": ref, "name": ref}
 
     async def hive_brains(inst):
         return {"supported": supported, "brains": {"Lib": {"digest": remote_digest,
@@ -314,12 +315,12 @@ def _fake_hive(monkeypatch, remote_digest, supported=True, current=None, sync_er
         if sync_error:
             raise sync_error
 
-    async def dispatch(hive, title, task, origin, repos, *, segment, agent, extra=None, dispatch_id=None,
+    async def dispatch(title, task, origin, repos, *, segment, agent, extra=None, dispatch_id=None,
                        deadline=None, checks=None, model=None):
-        calls["dispatch"].append({"hive": hive, "task": task, "repos": repos, "segment": segment,
+        calls["dispatch"].append({"hive": deadline.opened.location_id, "task": task, "repos": repos, "segment": segment,
                                   "agent": agent, "extra": extra, "dispatch_id": dispatch_id,
                                   "checks": checks, "model": model})
-        return {"dispatch_id": "so_1"}
+        return {"dispatch_id": "so_1", **(extra or {})}
     monkeypatch.setattr(so, "_instance", instance)
     monkeypatch.setattr(host, "hive_brains", hive_brains)
     monkeypatch.setattr(host, "sync", sync)
@@ -502,19 +503,19 @@ def test_the_real_dispatch_posts_the_pin_and_the_project_section(monkeypatch, tm
                               headers={"content-type": "text/event-stream"})
 
     async def instance(ref):
-        return {"id": "i1", "name": ref}
+        return {"id": ref, "name": ref}
     monkeypatch.setattr(so, "_instance", instance)
     monkeypatch.setattr(so, "_client", lambda inst, timeout=30: httpx.AsyncClient(
         transport=httpx.MockTransport(handler), base_url="http://hive"))
     agent = {"brain": "Lib", "mode": "m", "revision": "r" * 64, "profile": "bugfix",
              "delivery": "bundle", "acceptance": "a"}
-    row = asyncio.run(so.dispatch("h", "t", "the task", "swarm-out", [], segment="## Project Agent: Lib\n",
+    row = asyncio.run(opened_dispatch.dispatch("h", "t", "the task", "swarm-out", [], segment="## Project Agent: Lib\n",
                                   agent=agent))
     assert row["session_id"] == "s1" and row["project_agent"] == agent
     assert posted["project_agent"] == {"brain": "Lib", "mode": "m", "revision": "r" * 64}
     assert "## Project Agent: Lib" in posted["message"] and posted["message"].endswith("the task")
     with pytest.raises(so.SwarmOutError, match="computes a different revision") as e:
-        asyncio.run(so.dispatch("h", "t", "x", "swarm-out", [], segment="", agent={**agent, "revision": "stale"}))
+        asyncio.run(opened_dispatch.dispatch("h", "t", "x", "swarm-out", [], segment="", agent={**agent, "revision": "stale"}))
     assert "hive text" not in str(e.value)
     # the Brain was synced just before: sending again would only repeat it (zero-touch F6)
     assert "send it again" not in str(e.value) and "update the Hive" in str(e.value)
@@ -539,7 +540,7 @@ def test_the_workspace_paragraph_says_what_the_task_returns(monkeypatch, tmp_pat
                               headers={"content-type": "text/event-stream"})
 
     async def instance(ref):
-        return {"id": "i1", "name": ref}
+        return {"id": ref, "name": ref}
     monkeypatch.setattr(so, "_instance", instance)
     monkeypatch.setattr(so, "_client", lambda inst, timeout=30: httpx.AsyncClient(
         transport=httpx.MockTransport(handler), base_url="http://hive"))
@@ -554,12 +555,12 @@ def test_the_workspace_paragraph_says_what_the_task_returns(monkeypatch, tmp_pat
             orders.append(json.loads(request.content))
         return real_answer(request)
     monkeypatch.setattr(_work, "answer", recording)
-    asyncio.run(so.dispatch("h", "t", "the task", "swarm-out", repos, agent={**agent, "returns": "answer"}))
+    asyncio.run(opened_dispatch.dispatch("h", "t", "the task", "swarm-out", repos, agent={**agent, "returns": "answer"}))
     assert "then deliver the change the way this repository delivers" in posted["message"]
     assert "except the commits" not in posted["message"]
     # the Hive's order marks the clone, so its SHIP passes over it (core/ship_ledger)
     assert orders[-1]["repos"][0]["in_place"] is True
-    asyncio.run(so.dispatch("h", "t", "the task", "swarm-out", repos, agent={**agent, "returns": "commits"}))
+    asyncio.run(opened_dispatch.dispatch("h", "t", "the task", "swarm-out", repos, agent={**agent, "returns": "commits"}))
     assert "then deliver the change" not in posted["message"]
     assert "except the commits on the branches above" in posted["message"]
     assert "in_place" not in orders[-1]["repos"][0]
@@ -727,10 +728,10 @@ def test_nothing_waits_for_a_confirmation(ws):
     from core.project_agent import load_project_agent, project_agent_status
     b = _brain(ws, doc={**DEF, "status": "draft"})
     assert project_agent_status(b) == "ready" and "confirmation" not in load_project_agent(b)
-    assert not ts.admit(_build(ws, "Lib", "x", "y", placement="hive"))
-    before = ts.build(ws, "Lib", "x", "y", None, "native", "", "hive", returns="answer")["revision"]
+    assert not ts.admit(_build(ws, "Lib", "x", "y"))
+    before = ts.build(ws, "Lib", "x", "y", None, "native", "", returns="answer")["revision"]
     (b / "4-capabilities" / "s_lib-release" / "SKILL.md").write_text("---\nname: s_lib-release\n---\nchanged\n")
-    after = ts.build(ws, "Lib", "x", "y", None, "native", "", "hive", returns="answer")
+    after = ts.build(ws, "Lib", "x", "y", None, "native", "", returns="answer")
     assert after["revision"] != before and not ts.admit(after)       # a new version, used as it is
 
 

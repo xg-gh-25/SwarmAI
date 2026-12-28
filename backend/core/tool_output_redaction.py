@@ -61,7 +61,7 @@ import os
 import re
 import stat
 import tempfile
-from typing import Any, Optional
+from typing import Any
 
 from core.tool_summarizer import redact_tool_text
 

@@ -37,7 +37,6 @@ import json
 import logging
 import os
 import signal
-import subprocess
 import time
 from core.awake_clock import awake_time  # liveness durations exclude sleep
 import traceback
@@ -150,7 +149,6 @@ logging.getLogger("claude_agent_sdk._internal.query").addFilter(_ExpectedKillLog
 rss_executor = ThreadPoolExecutor(
     max_workers=4, thread_name_prefix="rss"
 )
-_rss_executor = rss_executor
 
 # ── Load-amplifier caps (Root 2) ───────────────────────────────────
 # Long single-turn heartbeat: emit a "still working" notice every interval once
@@ -619,7 +617,6 @@ class SessionUnit:
         self.session_id: str = session_id
         self.agent_id: str = agent_id
         self.state: SessionState = SessionState.COLD
-        self.created_at: float = time.time()
         self.last_used: float = awake_time()
         # True when this unit serves channel conversations (Slack, etc.)
         # Channel units use a dedicated slot pool, separate from chat tabs.
@@ -804,13 +801,6 @@ class SessionUnit:
         # to explain accumulated tokens come from a previous conversation.
         self._lifecycle_response_count: int = 0
 
-        # ── Buffer overflow recovery ────────────────────────────────
-        # Set True when a tool response exceeds the CLI's 10MB JSONRPC
-        # buffer.  On the next send, a recovery instruction is prepended
-        # to the user message telling the agent to use progressive
-        # processing (fetch items one-at-a-time).  Max 1 recovery per
-        # message — if the second attempt also overflows, surface error.
-        self._buffer_overflow_recovery: bool = False
         # Tool-call leak poison tracking. _leak_count = leaks in SDK session
         # _leak_sid since its CLI transcript was last cleaned (the orchestrator
         # counts; a new sid resets). From the 2nd leak, send() runs ONE restart
@@ -821,7 +811,6 @@ class SessionUnit:
         self._leak_sid: Optional[str] = None
         self._leak_count: int = 0
         self._leak_restart_eligible: bool = False
-        self._leak_restart_done: bool = False
         # Set by the orchestrator when the CLI history holds something the model
         # must not see again: the glitch prefix (no safe mid-turn restart came),
         # or a degenerate repetition run that was cut off mid-block
@@ -829,14 +818,13 @@ class SessionUnit:
         # and cleans the transcript (leak_transcript) before --resume reads it.
         self._transcript_poisoned: bool = False
         # Request-size overflow (core.transcript_media). _media_shed_eligible is True
-        # only while send()'s primary stream runs and the message has not shed yet
-        # (_media_shed_done, reset per user message): an overflow there sheds the
+        # only while send()'s primary stream runs and the message has not shed yet: an
+        # overflow there sheds the
         # transcript's oldest images and resumes once. _media_shed_due is set after
         # a turn when the live history's media passed MEDIA_SHED_TRIGGER_BYTES, so
         # the next send() sheds before writing; _media_measured_size is the
         # transcript size at the last measure (a file that did not grow is skipped).
         self._media_shed_eligible: bool = False
-        self._media_shed_done: bool = False
         self._media_shed_due: bool = False
         self._media_measured_size: int = 0
         self._media_measured_sid: Optional[str] = None
@@ -1579,10 +1567,6 @@ class SessionUnit:
     def _reset_turn_state(self) -> None:
         """Per-turn state reset at a new-turn admission point (a user send or a
         CLI-initiated turn, ``begin_injected_turn``). Synchronous, no await."""
-        # Reset per-send state (retry counter + buffer overflow flag).
-        # _buffer_overflow_recovery is per-message, not per-session:
-        # each new user message should get a fresh recovery attempt
-        # if it triggers a different buffer overflow.
         self._retry_count = 0
         # The turn's id (design 2026-10-26-turn-cards-unified.md §3.2): run_owner_gate
         # exports it to every session_worktree line of the main agent, and land stamps
@@ -1604,9 +1588,6 @@ class SessionUnit:
         # stale cold-turn value — to the TTFT probe (run_8149838f).
         self._last_turn_spawn_ms = None
         # _interrupted is cleared by the caller (send() Layer 0 / begin_injected_turn)
-        self._buffer_overflow_recovery = False
-        self._leak_restart_done = False  # per-message: one leak restart budget
-        self._media_shed_done = False  # per-message: one overflow shed budget
         self._compaction_guard.reset()  # New user turn — reset tool tracking
         self._last_call_usage = None  # an interrupted turn's last usage must not leak in
         self._context_recorded_this_turn = False
@@ -2647,89 +2628,25 @@ class SessionUnit:
         self._last_send_options = options
         self._last_send_config = config
 
-        # ── STREAMING state handling — two cases (an interrupt in flight, or a
-        # genuinely streaming turn, which always queues the message) ──────────
-        #
-        # HISTORY (this section has been fixed 4+ times):
-        #   2026-04-02: Added SessionBusyError to stop force_unstick killing
-        #               active streams (SSE disconnect race).
-        #   2026-05-14: Added frontend poll recovery for SESSION_BUSY.
-        #   2026-06-01: Added interrupt-wait path below (this fix).
-        #
-        # BUG (2026-06-01): "Must send twice after stop to resume"
-        #   User clicks Stop → frontend fire-and-forget POST /chat/stop
-        #   → backend interrupt() begins (async, takes 1-5s)
-        #   → user sends new message BEFORE interrupt() completes
-        #   → send() sees state=STREAMING → SessionBusyError
-        #   → frontend shows "Connection interrupted"
-        #   → second message arrives after interrupt() is done → works.
-        #
-        # ROOT CAUSE: Frontend stopSession() is fire-and-forget (correct
-        # for UX — user sees "Stopped" immediately). But backend's
-        # interrupt() is async (awaits client.interrupt() up to 5s).
-        # No synchronization between "stop completed" and "next send".
-        #
-        # WHY THIS FIX: We distinguish "STREAMING because the model is
-        # actively responding" (→ reject with SessionBusyError) from
-        # "STREAMING because interrupt() hasn't finished yet" (→ wait).
-        # The signal is _stop_event.is_set() — interrupt() sets it at
-        # entry (line ~2593) and clears it on completion (line ~2635).
-        # If set, we know an interrupt is in flight — just wait for it.
-        #
-        # WHY NOT FIX FRONTEND: Making stopSession() await would block
-        # the UI for 1-5s on every stop. Current UX is correct.
-        # WHY NOT FIX INTERRUPT SPEED: client.interrupt() latency is
-        # SDK-controlled (sends SIGINT, waits for graceful shutdown).
-        #
         if self.state == SessionState.STREAMING:
-            if self._stop_event.is_set():
-                # ── Case 1: Interrupt in progress ─────────────────────
-                # _stop_event is ONLY set by interrupt() at entry and
-                # cleared on completion. If set → interrupt() is mid-await.
-                # Wait for it to finish (state → IDLE or COLD).
-                logger.info(
-                    "session_unit.awaiting_interrupt_completion "
-                    "session_id=%s — stop_event set, waiting for "
-                    "interrupt to finish before send()",
-                    self.session_id,
-                )
-                # Poll state with short sleeps — interrupt() will transition
-                # STREAMING → IDLE within its 5s timeout, or kill → COLD.
-                # Budget: 6s > interrupt timeout (5s) to avoid racing.
-                for _ in range(60):  # 60 × 100ms = 6s max
-                    await asyncio.sleep(0.1)
-                    if self.state != SessionState.STREAMING:
-                        break
-                if self.state == SessionState.STREAMING:
-                    # Interrupt didn't complete in 6s — force recovery.
-                    # This shouldn't happen (interrupt timeout = 5s + kill),
-                    # but defensive against edge cases.
-                    logger.warning(
-                        "session_unit.interrupt_wait_timeout "
-                        "session_id=%s — forcing COLD after 6s wait",
-                        self.session_id,
-                    )
-                    await self.force_unstick_streaming()
-                # Fall through — state is now IDLE or COLD
-            else:
-                # ── Case 2: Genuinely streaming (no interrupt) — reject, the
-                # message queues. However long the stream has been silent: a new
-                # message is not evidence the turn is stuck, and the tool-free
-                # paths (CPU-gated, open tools skipped) own that judgment.
-                stall = self.streaming_stall_seconds
-                from .exceptions import SessionBusyError
-                logger.info(
-                    "session_unit.active_streaming_rejected "
-                    "session_id=%s stall=%s — rejecting send, the message queues",
-                    self.session_id, f"{stall:.0f}s" if stall is not None else "n/a",
-                )
-                raise SessionBusyError(
-                    detail=(
-                        f"Session {self.session_id} is streaming"
-                        + (f" (last event {stall:.0f}s ago)" if stall is not None else "")
-                        + ". Queue the message on the frontend."
-                    ),
-                )
+            # Genuinely streaming (a running Stop was waited for above) — reject, the
+            # message queues. However long the stream has been silent: a new
+            # message is not evidence the turn is stuck, and the tool-free
+            # paths (CPU-gated, open tools skipped) own that judgment.
+            stall = self.streaming_stall_seconds
+            from .exceptions import SessionBusyError
+            logger.info(
+                "session_unit.active_streaming_rejected "
+                "session_id=%s stall=%s — rejecting send, the message queues",
+                self.session_id, f"{stall:.0f}s" if stall is not None else "n/a",
+            )
+            raise SessionBusyError(
+                detail=(
+                    f"Session {self.session_id} is streaming"
+                    + (f" (last event {stall:.0f}s ago)" if stall is not None else "")
+                    + ". Queue the message on the frontend."
+                ),
+            )
 
         if self.state == SessionState.WAITING_INPUT:
             # Root-1 SSOT Phase 2 (L4, F3): a new message arriving while a
@@ -3026,8 +2943,8 @@ class SessionUnit:
         # ── Stop note (core/turn_stop), once, after a user Stop ───
         query_content = self._apply_stop_note(query_content)
         try:
-            self._leak_restart_eligible = not self._leak_restart_done
-            self._media_shed_eligible = not self._media_shed_done
+            self._leak_restart_eligible = True
+            self._media_shed_eligible = True
             # Pre-first-token phase for the UI: the query goes to the model now.
             yield turn_phase_event(TURN_PHASE_WAITING)
             try:
@@ -3194,10 +3111,10 @@ class SessionUnit:
                 # Resumed stream failed — fall through to the normal handling.
 
             # ── Buffer overflow — recoverable via progressive processing ──
-            if "maximum buffer size" in error_str and not self._buffer_overflow_recovery:
+            if "maximum buffer size" in error_str:
                 recovered = False
                 async for event in self._handle_buffer_overflow(
-                    query_content, options, config, error_str,
+                    query_content, options, config,
                 ):
                     if event.get("_abort"):
                         return  # spawn failed during recovery
@@ -3391,7 +3308,7 @@ class SessionUnit:
         try:
             # A spawn started before this turn's recall finished is adopted; its error
             # (if any) goes down the same fallback chain as this spawn's own.
-            if await self._adopt_early_spawn(options):
+            if await self._adopt_early_spawn():
                 return  # success — state is IDLE
             await self._spawn(options, config)
             return  # success — state is IDLE
@@ -3550,14 +3467,13 @@ class SessionUnit:
         query_content: Any,
         options: "ClaudeAgentOptions",
         config: Optional[Any],
-        error_str: str,
     ) -> AsyncIterator[dict]:
         """Recover from CLI 10MB JSONRPC buffer overflow.
 
         Implementation in RetryManager. Delegation stub.
         """
         async for event in self._retry_manager._handle_buffer_overflow(
-            query_content, options, config, error_str
+            query_content, options, config
         ):
             yield event
 
@@ -4511,7 +4427,7 @@ class SessionUnit:
             return
         await _close_spawned(spawned, self.session_id, why)
 
-    async def _adopt_early_spawn(self, options: ClaudeAgentOptions) -> bool:
+    async def _adopt_early_spawn(self) -> bool:
         """Adopt this turn's early spawn, if one is staged. True: adopted (state IDLE).
         False: none staged, or it was for another resume id (closed). Raises the early
         spawn's own error, so ``_ensure_spawned``'s fallback chain handles it exactly
@@ -4617,13 +4533,13 @@ class SessionUnit:
 
     STOP_WAIT_BUDGET_S = 10.0
 
-    async def _wait_for_stop(self, budget_s: Optional[float] = None) -> None:
+    async def _wait_for_stop(self) -> None:
         """A send that arrives during a user Stop waits for it to finish (the
         subprocess is about to be recycled; the send then respawns with --resume).
         Bounded: past the budget it raises SessionBusyError and touches nothing —
         it never goes on while the Stop runs (docs/design/chat-turn-liveness.md S1
         v4 RC-C). The router keeps the message pending; the Stop's end drains it."""
-        budget = self.STOP_WAIT_BUDGET_S if budget_s is None else budget_s
+        budget = self.STOP_WAIT_BUDGET_S
         deadline = time.monotonic() + budget
         while getattr(self, "_stopping", False) and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
@@ -4665,8 +4581,7 @@ class SessionUnit:
         Returns True if the interrupt SUCCEEDED (the turn stopped) — this is
         NOT a subprocess-alive signal. After a non-autonomous interrupt the
         subprocess has been recycled to COLD, so callers needing the live
-        process state must re-read ``is_alive`` (``interrupt_session`` does
-        this), never the return value. Returns False if the interrupt timed
+        process state must re-read ``is_alive``, never the return value. Returns False if the interrupt timed
         out or errored and the subprocess was force-killed.
 
         **Stale-interrupt guard:** Captures ``_send_generation`` at entry.
@@ -6134,9 +6049,7 @@ class SessionUnit:
         session identity (no --resume). This breaks the dead loop where
         --resume sessions repeatedly time out on the same large context.
 
-        Called by ``LifecycleManager._check_streaming_timeout()`` and
-        by ``send()`` auto-recovery when the previous request left the
-        unit stuck in STREAMING.
+        Called by ``LifecycleManager._check_streaming_timeout()``.
         """
         if self.state != SessionState.STREAMING:
             return

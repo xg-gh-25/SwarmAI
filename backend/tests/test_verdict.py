@@ -1,7 +1,7 @@
 """Tests for core/verdict.py — the ordered Verdict value object.
 
 Phase 1 of the gate-governance refactor: a single ordered disposition
-(ALLOW < WARN < HITL < DENY) + a severity-max merge + a dict<->Verdict adapter,
+(ALLOW < WARN < HITL < DENY) + a dict<->Verdict adapter,
 so hook_builder._build_chain stops hand-merging three inconsistent dict carriers.
 
 The adapter must be LOSSLESS at the SDK boundary: from_sdk(d) carries the original
@@ -23,41 +23,6 @@ class TestDispositionOrdering:
         from core.verdict import Disposition
         assert max(Disposition.ALLOW, Disposition.DENY) is Disposition.DENY
         assert max(Disposition.WARN, Disposition.HITL) is Disposition.HITL
-
-
-class TestMergeVerdicts:
-    """merge_verdicts = strictest disposition wins; ties keep the FIRST
-    (reproduces the legacy 'earlier guard wins' clobber fix, run_6af22b0d)."""
-
-    def test_empty_is_allow(self):
-        from core.verdict import merge_verdicts, Disposition
-        assert merge_verdicts([]).disposition is Disposition.ALLOW
-
-    def test_single_passthrough(self):
-        from core.verdict import merge_verdicts, Verdict, Disposition
-        v = Verdict(Disposition.WARN, reason="r")
-        assert merge_verdicts([v]) is v
-
-    def test_strictest_wins(self):
-        from core.verdict import merge_verdicts, Verdict, Disposition
-        vs = [Verdict(Disposition.ALLOW), Verdict(Disposition.DENY), Verdict(Disposition.WARN)]
-        assert merge_verdicts(vs).disposition is Disposition.DENY
-
-    def test_tie_keeps_first(self):
-        """A later equal-severity verdict must NOT clobber an earlier one — this
-        is the run_6af22b0d CRITICAL (a later allow must not overwrite an earlier
-        deny) generalized: at the SAME disposition, first wins."""
-        from core.verdict import merge_verdicts, Verdict, Disposition
-        first = Verdict(Disposition.DENY, reason="first-deny")
-        second = Verdict(Disposition.DENY, reason="second-deny")
-        assert merge_verdicts([first, second]) is first
-
-    def test_earlier_deny_survives_later_allow(self):
-        """The concrete clobber case: deny before allow → deny wins."""
-        from core.verdict import merge_verdicts, Verdict, Disposition
-        deny = Verdict(Disposition.DENY, reason="guard says no")
-        allow = Verdict(Disposition.ALLOW)
-        assert merge_verdicts([deny, allow]) is deny
 
 
 class TestFromSdkToSdk:

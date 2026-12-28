@@ -85,7 +85,7 @@ def _settle(monkeypatch, unit, options, project=("Demo", "signal2_bound_repo")):
     from core import session_router as sr
     monkeypatch.setattr(sr, "_resolve_active_project", lambda *a: project)
     monkeypatch.setattr(sr, "_inject_ddd_for_active_project", lambda *a, **k: None)
-    asyncio.run(sr._maybe_inject_ddd("继续", options, unit, None))
+    asyncio.run(sr._maybe_inject_ddd("继续", unit, None))
 
 
 def test_the_chat_gets_the_contract_once(ws, monkeypatch):
@@ -105,7 +105,7 @@ def test_the_chat_gets_the_contract_once(ws, monkeypatch):
     # a warm turn: the block goes to the query prefix as well
     unit2, options2 = _unit(), SimpleNamespace(system_prompt="BASE")
     from core import session_router as sr
-    asyncio.run(sr._maybe_inject_contract("Demo", options2, unit2))
+    asyncio.run(sr._maybe_inject_contract("Demo", unit2))
     assert options2.system_prompt == "BASE" and "## Project Agent — Demo" in unit2._recall_query_block
 
 
@@ -115,7 +115,7 @@ def test_no_contract_where_the_task_text_is_the_contract(ws, monkeypatch):
 
     def run(project="Demo"):
         unit, options = _unit(), SimpleNamespace(system_prompt="BASE")
-        asyncio.run(sr._maybe_inject_contract(project, options, unit))
+        asyncio.run(sr._maybe_inject_contract(project, unit))
         assert options.system_prompt == "BASE"
         return "BASE" + (unit._recall_query_block or ""), unit
 
@@ -265,12 +265,12 @@ def test_text_with_a_newline_reaches_every_prompt_as_one_line(ws, monkeypatch):
 
 def test_a_respawn_that_delivers_nothing_keeps_no_earlier_block(ws, monkeypatch):
     from core import session_router as sr
-    unit, options = _unit(), SimpleNamespace(system_prompt="BASE")
-    asyncio.run(sr._maybe_inject_contract("Demo", options, unit))
+    unit = _unit()
+    asyncio.run(sr._maybe_inject_contract("Demo", unit))
     assert "_project_agent_block" in unit._hook_session_context
     # the subprocess respawns and the session now settles on a Brain without a definition
     (ws / "Projects" / "Empty").mkdir()
-    asyncio.run(sr._maybe_inject_contract("Empty", SimpleNamespace(system_prompt="BASE"), unit))
+    asyncio.run(sr._maybe_inject_contract("Empty", unit))
     assert "_project_agent_block" not in unit._hook_session_context
 
 
@@ -304,12 +304,12 @@ def test_the_chat_input_names_the_brain_whose_contract_was_given(ws, monkeypatch
     from core import session_router as sr
     unit = _real_unit()
     assert _published_fact(unit) == (None, None)
-    asyncio.run(sr._maybe_inject_contract("Demo", SimpleNamespace(system_prompt="BASE"), unit))
+    asyncio.run(sr._maybe_inject_contract("Demo", unit))
     want = {"brain": "Demo", "pinned": False, "mode": ""}
     assert _published_fact(unit) == (want, want)
     # a respawn settles on a Brain with no definition: no contract, so no Brain shown
     (ws / "Projects" / "Empty").mkdir()
-    asyncio.run(sr._maybe_inject_contract("Empty", SimpleNamespace(system_prompt="BASE"), unit))
+    asyncio.run(sr._maybe_inject_contract("Empty", unit))
     assert _published_fact(unit) == (None, None)
 
 

@@ -200,7 +200,7 @@ class RelayManager:
     def _current(self, relay: _Relay, gen: int) -> bool:
         return relay.gen == gen and self._relays.get(relay.sid) is relay
 
-    def _publish(self, relay: _Relay, gen: int, ev: dict[str, Any]) -> None:
+    def _publish(self, relay: _Relay, ev: dict[str, Any]) -> None:
         """Callers check ``_current`` first; a stopped relay's task is cancelled and
         awaited before ``_stop`` returns, so nothing of it publishes afterwards."""
         payload = {k: v for k, v in ev.items()
@@ -253,7 +253,7 @@ class RelayManager:
             if isinstance(ev.get("state"), dict) and self._current(relay, gen):
                 relay.entry = dict(ev["state"])
                 relay.version += 1
-                self._publish(relay, gen, {"type": "session_state", "state": relay.entry})
+                self._publish(relay, {"type": "session_state", "state": relay.entry})
             return
         seq = ev.get("eventSeq")
         if isinstance(seq, int):
@@ -264,7 +264,7 @@ class RelayManager:
         if clean is None or not self._current(relay, gen):
             return
         self._update_state(relay, clean)
-        self._publish(relay, gen, clean)
+        self._publish(relay, clean)
 
     async def _stream_once(self, relay: _Relay, gen: int) -> None:
         cursor = JOIN if not relay.joined else relay.high
@@ -314,9 +314,9 @@ class RelayManager:
     def _publish_idle(self, relay: _Relay, gen: int) -> None:
         """The session is gone from its Hive: nothing of it runs, and the tab is told so."""
         relay.entry = _idle(relay.entry)
-        self._publish(relay, gen, {"type": "session_activity",
+        self._publish(relay, {"type": "session_activity",
                                    **{k: relay.entry[k] for k in ("activity", "activity_seq", *_WORK_KEYS)}})
-        self._publish(relay, gen, {"type": "background_agents", "agents": []})
+        self._publish(relay, {"type": "background_agents", "agents": []})
 
     async def _run(self, relay: _Relay, gen: int) -> None:
         poller = asyncio.get_running_loop().create_task(self._poll_state(relay, gen))

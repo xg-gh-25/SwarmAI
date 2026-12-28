@@ -94,7 +94,7 @@ def _staged(sender_key):
         unit._early_spawn = _EarlySpawn(resume=None, options=None, task=fut, started=0.0,
                                         sender_key=sender_key)
         unit._turn_sender_key = turn_key
-        return await unit._adopt_early_spawn(None)
+        return await unit._adopt_early_spawn()
     return unit, _go
 
 

@@ -421,11 +421,10 @@ def test_cli_list_and_restore(env, monkeypatch, capsys):
 
 # ── schedule ───────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("mode", ["daemon", "subprocess", "hive", "dev"])
-def test_runs_in_every_backend_form_that_owns_backend_json(mode):
-    assert sb.should_run(mode, True) is True
-    assert sb.should_run(mode, False) is False
-    assert sb.should_run(mode, True, "agentcore") is False
+def test_runs_in_every_backend_form_that_owns_backend_json():
+    assert sb.should_run(True) is True
+    assert sb.should_run(False) is False
+    assert sb.should_run(True, "agentcore") is False
 
 
 def test_a_second_snapshot_is_skipped_while_one_runs(env):
@@ -504,7 +503,7 @@ def test_run_loop_starts_a_snapshot_off_the_event_loop(env, monkeypatch):
 
 def test_the_lifespan_starts_the_loop_in_every_form_and_cancels_it():
     main = (Path(__file__).resolve().parents[1] / "main.py").read_text()
-    start = main.index("_store_backup.should_run(backend_mode, _bjson_written,")
+    start = main.index("_store_backup.should_run(_bjson_written,")
     line = main[main.rindex("\n", 0, start) + 1: main.index("\n", start)]
     assert line.startswith("    if _store_backup.should_run(")   # not nested under a mode check
     assert 'os.environ.get("SWARMAI_CARRIER")' in line

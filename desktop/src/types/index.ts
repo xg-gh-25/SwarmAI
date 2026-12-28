@@ -268,7 +268,7 @@ export interface PipelineDocRef {
   name: string;
   path: string;
   absolutePath: string;
-  /** The document's first section (pipeline_stage_events.doc_excerpt): what the card shows folded. */
+  /** The document's first section (older blocks only): what the card shows folded. */
   excerpt?: string;
 }
 
@@ -758,7 +758,7 @@ export const MAX_ATTACHMENTS = 10;
 /** Pre-first-token step of a turn (backend core/turn_phase.py). */
 export type TurnPhase = 'preparing' | 'starting' | 'waiting';
 /** Whether a turn of a session is in progress and in which step (backend
- *  core/session_state ACTIVITIES, docs/design/chat-turn-liveness.md S1). */
+ *  core/session_state derive_activity, docs/design/chat-turn-liveness.md S1). */
 export type SessionActivity =
   | 'idle' | 'preparing' | 'starting' | 'waiting' | 'streaming' | 'waiting_input' | 'stopping';
 

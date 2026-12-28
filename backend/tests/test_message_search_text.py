@@ -4,7 +4,7 @@ Properties checked:
 - text blocks and tool_use summaries are indexed (search still finds them);
 - base64 payloads, thinking, tool results, ids and JSON keys are not;
 - legacy plain-string content is indexed whole;
-- every writer (SQLiteMessagesTable.put, session_pending.persist_pending)
+- the writer (SQLiteMessagesTable.put)
   stores the same value, so search and migration agree.
 """
 

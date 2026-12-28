@@ -44,7 +44,7 @@ Rules:
 
 The state machine is the guard (`SessionUnit.send()`); there is no per-session lock dict.
 
-- STREAMING with an interrupt in flight (`_stop_event` set) → wait up to 6s for it.
+- A Stop in progress (`_stopping`) → wait for it, bounded (`_wait_for_stop`), then `SessionBusyError`.
 - STREAMING, at any stall → `SessionBusyError` (the message queues; only Stop ends the
   turn). `AUTO_RECOVER_STALL_THRESHOLD` only feeds the `stalled_streaming` probe.
 - WAITING_INPUT with a live outstanding tool_use → `SessionBusyError`. A new message is

@@ -37,11 +37,6 @@ FIFO-coalesce (product decision): pending messages are persisted individually bu
 ``\\n\\n`` latest-last; multimodal content-block lists concatenated). The drain
 worker claims the whole set atomically and marks it sent together, so P5
 (single in-flight turn) and P4 (exactly-once) hold trivially.
-
-**Phase 1 scope:** these are pure persistence primitives. NOTHING in this module
-is wired into the send/read path yet — the drain worker, the Option-B disconnect
-change, and the truthful SESSION_BUSY all land in Phase 2. The only Phase-1
-consumer is :func:`reopen_dangling_claims`, called once at daemon startup.
 """
 from __future__ import annotations
 
@@ -50,7 +45,6 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from uuid import uuid4
 
 import aiosqlite
 
@@ -123,11 +117,9 @@ class PendingMessage:
     """
 
     id: str
-    session_id: str
     pending_seq: int
     user_message: str | None  # text path
     content: list[dict] | None  # multimodal blocks path
-    created_at: str
     # The send's attached terminal output ({buffer_tail, cwd}), kept in the row's
     # metadata while it is pending (mark_pending_by_id) so the drain delivers it.
     terminal_context: dict | None = None
@@ -202,11 +194,11 @@ def _terminal_of(metadata_json: str | None) -> dict | None:
 
 
 def _row_to_pending(row: aiosqlite.Row | tuple) -> PendingMessage:
-    """Build a PendingMessage from a (id, session_id, pending_seq, content,
-    created_at[, metadata]) row. ``content`` is the stored JSON for the message
-    payload; ``metadata`` (when selected) carries a pending send's terminal output."""
-    msg_id, session_id, pending_seq, content_json, created_at = row[:5]
-    terminal_context = _terminal_of(row[5]) if len(row) > 5 else None
+    """Build a PendingMessage from an (id, pending_seq, content, metadata) row.
+    ``content`` is the stored JSON for the message payload; ``metadata`` carries a
+    pending send's terminal output."""
+    msg_id, pending_seq, content_json, metadata_json = row
+    terminal_context = _terminal_of(metadata_json)
     user_message: str | None = None
     content: list[dict] | None = None
     try:
@@ -236,135 +228,19 @@ def _row_to_pending(row: aiosqlite.Row | tuple) -> PendingMessage:
                 attachments_dir, rehydrate_attachments)
             content = rehydrate_attachments(parsed, attachments_dir(_get_db_path()))
     # parsed is None (malformed/empty) or [] → both user_message and content stay
-    # None; the row is a degenerate pending message (persist_pending rejects
-    # fully-empty input, so this only arises from corrupt/legacy data).
+    # None; the row is a degenerate pending message (corrupt/legacy data).
     return PendingMessage(
         id=msg_id,
-        session_id=session_id,
         pending_seq=pending_seq,
         user_message=user_message,
         content=content,
-        created_at=created_at,
         terminal_context=terminal_context,
     )
-
-
-def _payload_json(user_message: str | None, content: list[dict] | None) -> str:
-    """Serialize the message payload for the messages.content column.
-
-    Text path stores ``[{"type":"text","text":...}]`` (matches the existing
-    session_router persist shape), multimodal stores the block list verbatim.
-
-    Encoding is DELEGATED to ``database.sqlite.dumps_json`` — the single authority
-    for DB-stored JSON — not decided here. This module is the SECOND write door
-    into ``messages.content`` (it inserts via a raw ``INSERT``, bypassing
-    ``SQLiteTable._serialize_value``), so an independently-chosen policy here is
-    how the CJK-escape defect recurs: a bare ``json.dumps`` escapes non-ASCII, and
-    ``messages_fts`` then indexes escape tokens instead of Chinese (run_a7587134).
-    """
-    from database.sqlite import dumps_json
-    from .session_utils import strip_tool_call_leak
-
-    # Strip raw tool-call leaks before persisting (this is the SECOND user-content
-    # write door — the raw INSERT below bypasses SQLiteMessagesTable.put, so the
-    # assistant path's _clean_blocks_for_persist does NOT run here). Without this a
-    # user who re-feeds a prior turn's on-screen leak remnant persists a raw
-    # ‹invoke> body that resume then splices back into the prompt, re-inducing the
-    # leak. strip is lossless on clean text + preserves fenced/inline discussion.
-    if content is not None:
-        cleaned = [
-            {**b, "text": strip_tool_call_leak(b["text"])}
-            if isinstance(b, dict) and isinstance(b.get("text"), str)
-            else b
-            for b in content
-        ]
-        return dumps_json(cleaned)
-    return dumps_json([{"type": "text", "text": strip_tool_call_leak(user_message or "")}])
 
 
 # ---------------------------------------------------------------------------
 # Public API — persistence primitives (Phase 1)
 # ---------------------------------------------------------------------------
-
-async def persist_pending(
-    session_id: str,
-    *,
-    user_message: str | None,
-    content: list[dict] | None,
-    agent_id: str,
-    client_id: str | None = None,
-) -> PendingMessage:
-    """Persist an arriving user message with sent=0 and a fresh monotonic
-    pending_seq, under the per-session seq lock (F6).
-
-    Exactly one of ``user_message`` / ``content`` should be non-empty. No
-    subprocess interaction — pure persistence.
-
-    ``client_id`` is the frontend's optimistic-message id. It MUST be threaded
-    into ``metadata.client_id`` exactly as the live send path does
-    (session_router persist-before-slot, ~line 1086) — otherwise when Phase 2
-    drains this row the frontend cannot dedup its optimistic bubble against the
-    persisted message and the user sees a duplicate. Stored in the existing
-    ``metadata`` JSON column (no schema change).
-    """
-    if not user_message and not content:
-        raise ValueError("persist_pending requires user_message or content")
-
-    db_path = _get_db_path()
-    now = datetime.now().isoformat()
-    msg_id = str(uuid4())
-    # Attachment bytes go to files, the row keeps a reference; the drain
-    # (_row_to_pending) turns it back into base64 before re-sending.
-    from core.message_attachments import attachments_dir, externalize_attachments
-    if content:
-        try:
-            content = externalize_attachments(content, attachments_dir(db_path))
-        except OSError as exc:
-            logger.warning("persist_pending: attachment externalize failed, "
-                           "storing inline: %s", exc)
-    payload = _payload_json(user_message, content)
-    # Same single-authority encoder as the payload — a client_id is ASCII today,
-    # but the policy must not fork per call site (that is how door 2 drifted).
-    from core.message_search_text import message_content_seg
-    from database.sqlite import dumps_json
-    metadata_json = dumps_json({"client_id": client_id}) if client_id else "{}"
-
-    async def _do() -> int:
-        # SELECT MAX+INSERT held inside the per-session lock for monotonic
-        # pending_seq (F6). Retry wraps the whole thing so a transient
-        # "database is locked" never loses the message.
-        async with _get_seq_lock(session_id):
-            async with _pooled(db_path) as conn:
-                await conn.execute("PRAGMA busy_timeout=5000")
-                cursor = await conn.execute(
-                    "SELECT COALESCE(MAX(pending_seq), 0) FROM messages "
-                    "WHERE session_id = ?",
-                    (session_id,),
-                )
-                max_seq = (await cursor.fetchone())[0]
-                next_seq = max_seq + 1
-                # content_seg is what messages_fts actually indexes (schema
-                # v10) — a 2-char Chinese word is unfindable under any FTS5
-                # built-in tokenizer, so the text is bigram-segmented in Python.
-                # This raw INSERT bypasses SQLiteMessagesTable.put (the usual
-                # chokepoint), so it MUST populate the column itself: the trigger
-                # only copies it, and a NULL here would leave the message
-                # invisible to search while looking perfectly stored (R27 — the
-                # second writer is the one that gets forgotten).
-                await conn.execute(
-                    "INSERT INTO messages "
-                    "(id, session_id, role, content, content_seg, model, metadata, "
-                    " sent, pending_seq, claimed_at, "
-                    " created_at, updated_at) "
-                    "VALUES (?, ?, 'user', ?, ?, NULL, ?, 0, ?, NULL, ?, ?)",
-                    (msg_id, session_id, payload, message_content_seg(payload),
-                     metadata_json, next_seq, now, now),
-                )
-                await conn.commit()
-                return next_seq
-
-    next_seq = await _with_retry(_do)
-    return _row_to_pending((msg_id, session_id, next_seq, payload, now))
 
 
 async def mark_pending_by_id(session_id: str, message_id: str, *,
@@ -376,7 +252,7 @@ async def mark_pending_by_id(session_id: str, message_id: str, *,
     message *before* slot acquisition (with its ``client_id`` in metadata). When
     the slot check yields SESSION_BUSY / QUEUE_TIMEOUT, that row must NOT be
     deleted — it becomes a pending message owned by the drain worker. Flipping the
-    existing row (rather than delete + re-:func:`persist_pending`) preserves:
+    existing row (rather than delete + insert) preserves:
       - the row id (stable across the conversion),
       - ``metadata.client_id`` (frontend optimistic-bubble dedup, R1),
       - a single FTS-trigger insertion (no duplicate index entry).
@@ -397,7 +273,7 @@ async def mark_pending_by_id(session_id: str, message_id: str, *,
 
     async def _do() -> int | None:
         # MAX(pending_seq)+1 + UPDATE held under the per-session lock so the seq
-        # stays monotonic against concurrent persist_pending on the same session.
+        # stays monotonic against a concurrent call on the same session.
         async with _get_seq_lock(session_id):
             async with _pooled(db_path) as conn:
                 await conn.execute("PRAGMA busy_timeout=5000")
@@ -459,7 +335,7 @@ async def claim_pending_batch(session_id: str) -> list[PendingMessage]:
                 # started, so no start's sweep saw it dead) goes back to the queue first
                 await _reopen(conn, " AND session_id = ?", (session_id,), legacy=False)
                 cursor = await conn.execute(
-                    "SELECT id, session_id, pending_seq, content, created_at, metadata "
+                    "SELECT id, pending_seq, content, metadata "
                     "FROM messages WHERE session_id = ? AND sent = 0 "
                     "AND claimed_at IS NULL ORDER BY pending_seq ASC",
                     (session_id,),

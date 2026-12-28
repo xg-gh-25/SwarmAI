@@ -394,13 +394,13 @@ class StreamingOrchestrator:
             return False
         return True
 
-    def _record_token_usage_bg(self, message: Any, usage: dict) -> None:
+    def _record_token_usage_bg(self, message: Any) -> None:
         """Fire-and-forget usage accounting of one CLI result, on every path that sees
         one (the normal end, the turn limit, an SDK error, a leak continuation, a
         degeneration abort): its tokens were spent whether or not the result is
         forwarded. Writes the usage ledger (core/usage_accounting: per model, each
         result the increase over the previous result of the same process), the one
-        record of spend every reader uses. ``usage`` is unused here: the ledger reads
+        record of spend every reader uses. The ledger reads
         the result itself (its ``model_usage``, which counts sub-agents too; the first
         result of a resumed process, whose totals include the restored history, is
         told apart by ``resumed``)."""
@@ -568,7 +568,7 @@ class StreamingOrchestrator:
             try:
                 from .turn_products import result_text
                 got = await executors.run_in("io", _swarm_out_card.cards, command, result_text(content), seen,
-                                             None, sid)
+                                             sid)
             except Exception as e:  # noqa: BLE001 — a display aid must never break the turn
                 logger.warning("dispatch card failed: %s", type(e).__name__)
                 got = []
@@ -1375,7 +1375,7 @@ class StreamingOrchestrator:
             if msg is _STREAM_END:
                 break
             if isinstance(msg, ResultMessage):
-                self._record_token_usage_bg(msg, getattr(msg, "usage", None) or {})
+                self._record_token_usage_bg(msg)
             elif isinstance(msg, SteerRead):
                 # its row is confirmed by the echo itself; no segment starts here
                 logger.info("session_unit.steer_read_while_aborting session_id=%s client_id=%s",
@@ -1501,11 +1501,7 @@ class StreamingOrchestrator:
         )
         from claude_agent_sdk.types import StreamEvent, ThinkingBlock
 
-        try:
-            from core.tool_summarizer import summarize_tool_use, get_tool_category, tool_display, truncate_tool_result
-            _has_tool_summarizer = True
-        except ImportError:
-            _has_tool_summarizer = False
+        from core.tool_summarizer import summarize_tool_use, get_tool_category, tool_display, truncate_tool_result
 
         # ── Per-message timeout: structurally prevents hanging ─────
         # The SDK async iterator can hang forever if the subprocess
@@ -1758,7 +1754,7 @@ class StreamingOrchestrator:
             if perm_request is not None and _held_result is not None:
                 # the steer's round asks before this loop read its first frame (the
                 # reader runs ahead): the held round is part of the turn now
-                self._record_token_usage_bg(_held_result, getattr(_held_result, "usage", None) or {})
+                self._record_token_usage_bg(_held_result)
                 self._absorb_steer_round(_steer_rounds, _held_result)
                 _held_result, _awaiting_steer = None, False
             if perm_request is not None:
@@ -1875,7 +1871,7 @@ class StreamingOrchestrator:
                     # the steer's round has begun: the held round is part of this
                     # turn now (its tokens were spent; its time and tokens join the
                     # turn's result)
-                    self._record_token_usage_bg(_held_result, getattr(_held_result, "usage", None) or {})
+                    self._record_token_usage_bg(_held_result)
                     self._absorb_steer_round(_steer_rounds, _held_result)
                     _held_result = None
                 _awaiting_steer = False
@@ -2580,20 +2576,12 @@ class StreamingOrchestrator:
                             # or drain (the old headless self-resolution bug). The hook
                             # owns the lifecycle; the stream continues normally.
                             continue
-                        if _has_tool_summarizer:
-                            summary = summarize_tool_use(block.name, block.input)
-                            category = get_tool_category(block.name)
-                            # The strip's object (redacted, ≤2000) + merge key; this
-                            # dict is both yielded and persisted, so live and history
-                            # show the same thing (chat turn spec v6 §7.1).
-                            display = tool_display(block.name, block.input)
-                        else:
-                            summary = f"{block.name}(...)"
-                            category = "unknown"
-                            # Nothing to redact with: show no object, never raw input.
-                            _tool = block.name.split("__")
-                            display = {"tool": _tool[-1] if len(_tool) >= 3 and _tool[0].lower() == "mcp" else block.name,
-                                       "object": "", "key": ""}
+                        summary = summarize_tool_use(block.name, block.input)
+                        category = get_tool_category(block.name)
+                        # The strip's object (redacted, ≤2000) + merge key; this
+                        # dict is both yielded and persisted, so live and history
+                        # show the same thing (chat turn spec v6 §7.1).
+                        display = tool_display(block.name, block.input)
                         _tu_block = {
                             "type": "tool_use", "id": block.id,
                             "name": block.name, "summary": summary, "category": category,
@@ -2669,11 +2657,7 @@ class StreamingOrchestrator:
                         self._parent._compaction_guard.record_tool_result(
                             block.tool_use_id, block.content, getattr(block, "is_error", False))
                         block_content = str(block.content) if block.content else ""
-                        if _has_tool_summarizer:
-                            truncated, was_truncated = truncate_tool_result(block_content)
-                        else:
-                            truncated = block_content[:2000]
-                            was_truncated = len(block_content) > 2000
+                        truncated, was_truncated = truncate_tool_result(block_content)
                         content_blocks.append({
                             "type": "tool_result", "tool_use_id": block.tool_use_id,
                             "content": truncated, "is_error": getattr(block, "is_error", False),
@@ -2771,7 +2755,7 @@ class StreamingOrchestrator:
             if isinstance(message, ResultMessage):
                 # What the result spent is recorded first, before any branch below can
                 # yield (a consumer may stop there), kill the process or raise.
-                self._record_token_usage_bg(message, getattr(message, "usage", None) or {})
+                self._record_token_usage_bg(message)
                 _rate_line = _rate.log_line()
                 if _rate_line:
                     logger.info("%s session_id=%s", _rate_line, self._parent.session_id)
@@ -2915,7 +2899,7 @@ class StreamingOrchestrator:
                             self._parent.session_id, _api_error_continuations,
                             self._MAX_API_ERROR_CONTINUATIONS, _wait, _api_err,
                         )
-                        self._record_token_usage_bg(message, getattr(message, "usage", None) or {})
+                        self._record_token_usage_bg(message)
                         yield {"type": "reconnecting", "reason": "api_error",
                                "message": "The model service had a temporary error; continuing",
                                "attempt": _api_error_continuations, "delay": _wait}
@@ -3323,7 +3307,7 @@ class StreamingOrchestrator:
                         self._parent.session_id, _leak_continuations,
                         self._MAX_LEAK_CONTINUATIONS, stop_reason,
                     )
-                    self._record_token_usage_bg(message, usage)
+                    self._record_token_usage_bg(message)
                     await write_user_message(
                         self._parent, self._LEAK_CONTINUATION_PROMPT, kind="leak")
                     response_iter = self._turn_iter()

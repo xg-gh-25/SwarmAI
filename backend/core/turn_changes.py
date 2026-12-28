@@ -380,7 +380,7 @@ class TurnChanges:
         self._result: Optional[asyncio.Future] = None
         self._jobs: dict[str, asyncio.Future] = {}      # root -> (toplevel, start tree)
         self._discovery: Optional[asyncio.Future] = None
-        self._raw: dict[str, str] = {}                  # path as noted -> last operation
+        self._raw: dict[str, None] = {}                 # the paths as noted, in order
         self._partial: list[dict] = []
         self._skipped: set[str] = set()                 # live at the start, not snapshotted
         self._session_roots: set[str] = set()           # this session's worktrees at the start
@@ -428,10 +428,10 @@ class TurnChanges:
                 pass
 
     def note(self, event: dict) -> None:
-        """Remember a ``file_changed`` event's file (latest operation wins)."""
+        """Remember a ``file_changed`` event's file."""
         path = event.get("absolutePath") or event.get("path")
         if isinstance(path, str) and os.path.isabs(path):
-            self._raw[path] = str(event.get("operation") or "written")
+            self._raw[path] = None
 
     def note_tool(self, block: dict) -> None:
         """Remember the file an Edit/Write tool_use names, and when the turn's first
@@ -445,7 +445,7 @@ class TurnChanges:
         inp = block.get("input") if isinstance(block.get("input"), dict) else {}
         path = inp.get("file_path") or inp.get("notebook_path")
         if isinstance(path, str) and os.path.isabs(path):
-            self._raw.setdefault(path, "written")
+            self._raw[path] = None
 
     async def finish(self) -> Optional[dict]:
         """The ``turn_changes`` block for this turn, or None when nothing changed.

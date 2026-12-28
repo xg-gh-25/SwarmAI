@@ -28,18 +28,6 @@ class SessionInfo:
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     last_accessed: str = field(default_factory=lambda: datetime.now().isoformat())
 
-    def to_dict(self) -> dict:
-        """Convert to dictionary for storage."""
-        return {
-            "id": self.session_id,
-            "agent_id": self.agent_id,
-            "title": self.title,
-            "user_id": self.user_id,
-            "work_dir": self.work_dir,
-            "created_at": self.created_at,
-            "last_accessed": self.last_accessed,
-        }
-
     @classmethod
     def from_dict(cls, data: dict) -> SessionInfo:
         """Create from dictionary."""
@@ -100,8 +88,6 @@ class SessionManager:
         session_id: str,
         agent_id: str,
         title: str = "New Chat",
-        user_id: Optional[str] = None,
-        work_dir: Optional[str] = None,
         unattended: bool = False,
     ) -> SessionInfo:
         """Store session information in database. An existing session keeps its title
@@ -116,9 +102,6 @@ class SessionManager:
             updates = {"last_accessed": now}
             if (existing.get("title") or "") in UNNAMED and title not in UNNAMED:
                 updates["title"] = title
-            # Update work_dir if provided (don't overwrite with None)
-            if work_dir is not None:
-                updates["work_dir"] = work_dir
             await db.sessions.update(session_id, updates)
             existing.update(updates)
             session_info = SessionInfo.from_dict(existing)
@@ -128,8 +111,6 @@ class SessionManager:
                 "id": session_id,
                 "agent_id": agent_id,
                 "title": title,
-                "user_id": user_id,
-                "work_dir": work_dir,
                 "created_at": now,
                 "last_accessed": now,
                 **({"metadata": {"unattended": True}} if unattended else {}),
@@ -169,22 +150,19 @@ class SessionManager:
     async def list_sessions(
         self,
         agent_id: Optional[str] = None,
-        user_id: Optional[str] = None,
         limit: Optional[int] = None,
     ) -> list[SessionInfo]:
-        """List sessions, optionally filtered by agent_id or user_id.
+        """List sessions, optionally filtered by agent_id.
 
         Args:
             agent_id: Filter sessions by agent ID (applied in-memory).
-            user_id: Filter sessions by user ID (pushed to SQL layer).
             limit: Maximum number of sessions to return. Applied after
                    in-memory agent_id filtering and sorting.
 
         Returns:
             Sessions sorted by last_accessed DESC, created_at DESC.
         """
-        # Fetch from database with user_id filter if provided
-        sessions_data = await db.sessions.list(user_id=user_id)
+        sessions_data = await db.sessions.list()
 
         # Convert to SessionInfo objects
         sessions = [SessionInfo.from_dict(s) for s in sessions_data]

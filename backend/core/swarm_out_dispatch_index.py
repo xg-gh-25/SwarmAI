@@ -30,7 +30,7 @@ gets two cards, also when two parallel calls' windows both hold its row.
 - ``claim(session_id, since, until, title=None, plan=None)`` — the rows of the session
   sent within ``[since - SKEW_S, until]`` that nothing claimed yet, claimed now, after
   whatever an earlier draw left undrawn: ``(dispatch_ids, runs, plans)`` in sent order,
-  ``runs`` as ``(run_id, since)``, ``plans`` as ``(plan_id, since, [(wp, dispatch_id),
+  ``runs`` as ``(run_id, since)``, ``plans`` as ``(plan_id, [(wp, dispatch_id),
   …])``. A Swarm Run child's row claims its own id and yields its run once (the run's
   card, never a card per child), with the ``since`` its first-children check takes; a
   session plan's row is grouped with the other rows of its plan (one plan card,
@@ -64,8 +64,8 @@ class _Row(NamedTuple):
     wp: Optional[str] = None
 
 
-#: a plan's rows one claim found: (plan id, the call's since, [(wp, dispatch id), …])
-PlanClaim = tuple[str, float, list[tuple[str, str]]]
+#: a plan's rows one claim found: (plan id, [(wp, dispatch id), …])
+PlanClaim = tuple[str, list[tuple[str, str]]]
 
 
 _LOCK = threading.Lock()
@@ -125,7 +125,7 @@ def claim(session_id: Optional[str], since: float, until: float, title: Optional
     ``(dispatch_ids, runs, plans)``, oldest first, after what an earlier draw left
     undrawn (``undrawn``; not with *title* or *plan*): the dispatch ids of rows that are
     neither a Swarm Run's child nor a plan's package, ``(run_id, since)`` for children
-    whose run nothing claimed yet, and ``(plan_id, since, [(wp, dispatch_id), …])`` for
+    whose run nothing claimed yet, and ``(plan_id, [(wp, dispatch_id), …])`` for
     each plan whose packages' rows were found (each plan once, in the order its first
     row was sent)."""
     if not session_id:
@@ -155,7 +155,7 @@ def claim(session_id: Optional[str], since: float, until: float, title: Optional
             if r.plan is not None:
                 if r.plan not in of_plan:
                     of_plan[r.plan] = []
-                    plans.append((r.plan, since, of_plan[r.plan]))
+                    plans.append((r.plan, of_plan[r.plan]))
                 of_plan[r.plan].append((r.wp or "", r.dispatch_id))
             elif r.parent_run is None:
                 ids.append(r.dispatch_id)

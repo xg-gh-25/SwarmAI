@@ -51,7 +51,7 @@ def test_semantic_fields_are_never_sliced_or_shortened():
 # ``entry[:200]`` or ``prompt[:500]``. A slice of an id or a hash is a locator, allowed.
 PRODUCERS = {
     "core/summarization.py": {"_extract_topics", "_extract_first_sentence",
-                              "_extract_decisions", "_extract_open_questions"},
+                              "_extract_decisions"},
     "core/runtime_hooks.py": {"create_session_checkpoint"},
 }
 _LOCATOR = ("id", "hash", "digest", "sha")

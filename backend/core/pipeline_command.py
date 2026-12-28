@@ -14,7 +14,6 @@ Public:
 - ``mentions(command)`` — cheap text pre-filter: could the command hold a pipeline call.
 - ``recognize(prog)`` — one unwrapped simple command's tokens -> its call dict or None.
 - ``calls(command)`` — (calls, single) for a whole command line.
-- ``program_word(base)`` — a program basename that runs a pipeline CLI / the backend.
 - ``segment_mentions(tokens)`` — a simple command that names a pipeline CLI at all.
 - ``last_call_offset(command)`` / ``is_create(command)`` / ``is_land(command)``.
 - ``command_text(args)`` — the canonical command the agent is told to run.
@@ -43,11 +42,6 @@ def mentions(command: object) -> bool:
 
 def _is_program_word(word: str) -> bool:
     return word in _ENV_REFS or is_backend_program(word)
-
-
-def program_word(base: str) -> bool:
-    """A program word (basename) that runs a pipeline CLI or the backend program."""
-    return is_backend_program(base)
 
 
 def segment_mentions(tokens: "list[str]") -> bool:
@@ -83,13 +77,13 @@ def _ambiguous(rest: "list[str]") -> bool:
     return any(n > 1 for n in seen.values())
 
 
-def _call(tool: str, rest: "list[str]", **extra) -> dict:
+def _call(tool: str, rest: "list[str]") -> dict:
     sub = next((t for t in rest if not t.startswith("-")), None)
     return {"tool": tool, "sub": sub, "run_id": _opt(rest, "--run-id"),
             "project": _opt(rest, "--project"), "session_id": _opt(rest, "--session-id"),
             "ambiguous": _ambiguous(rest), "argv": list(rest),
-            "run_ids": _opt_all(rest, "--run-id"), "projects": _opt_all(rest, "--project"),
-            "session_ids": _opt_all(rest, "--session-id"), **extra}
+            "projects": _opt_all(rest, "--project"),
+            "session_ids": _opt_all(rest, "--session-id")}
 
 
 _FOREIGN = {"tool": "foreign", "sub": None, "run_id": None, "project": None,
@@ -103,7 +97,7 @@ def recognize(prog: "list[str]") -> "dict | None":
     if not prog or not segment_mentions(prog):
         return None
     if _is_program_word(prog[0]) and len(prog) > 1 and prog[1] == SUBCOMMAND:
-        return _call("pipeline_v1", prog[2:], form="program", program=prog[0])
+        return _call("pipeline_v1", prog[2:])
     return dict(_FOREIGN)
 
 
@@ -170,5 +164,5 @@ def command_text(args: str) -> str:
 
 
 __all__ = ["ENV_VAR", "SUBCOMMAND", "calls", "command_text", "is_create",
-           "is_land", "last_call_offset", "mentions", "program_word", "recognize",
+           "is_land", "last_call_offset", "mentions", "recognize",
            "segment_mentions"]

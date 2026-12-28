@@ -79,7 +79,7 @@ async def test_done_accepts_only_todos_presented_to_generator(monkeypatch):
     monkeypatch.setattr(pipeline, "_enrich_with_llm", fake_enrich)
     messages = [{"role": "user", "content": "完成 open-1"}] * 9
     result = await pipeline.summarize(
-        messages, session_id="session-b", open_todos=[{"id": "open-1", "title": "验证工作"}])
+        messages, open_todos=[{"id": "open-1", "title": "验证工作"}])
     assert result.todos == [{"action": "done", "todo_id": "open-1"}]
 
 
@@ -101,5 +101,5 @@ async def test_a_model_sentence_outside_the_old_length_window_is_kept(monkeypatc
         summary.summary_sentence = long + "\n"
         return summary
     monkeypatch.setattr(pipeline, "_enrich_with_llm", fake_enrich)
-    result = await pipeline.summarize([{"role": "user", "content": "修库"}] * 9, session_id="s")
+    result = await pipeline.summarize([{"role": "user", "content": "修库"}] * 9)
     assert result.summary_sentence == long

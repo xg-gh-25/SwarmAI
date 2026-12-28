@@ -258,7 +258,7 @@ def test_i7_each_package_lists_its_attempts_by_id(daemon, capsys, tmp_path):
     capsys.readouterr()
     # a loose dispatch with the same title is no attempt of it: ids link, never titles
     d["log"].append({"dispatch_id": "so_0000000000ff", "title": "W1 · parser", "sent_at": "2026-11-30T09:00:00Z"})
-    v = sp.view(sp.load(pid), d["log"], {"runs": d["log"]}, records=False)
+    v = sp.view(sp.load(pid), d["log"], {"runs": d["log"]})
     w1 = next(p for p in v["packages"] if p["wp"] == "W1")
     assert [(a["dispatch_id"], a["stage"], a["hive"]) for a in w1["attempts"]] == [
         (d["log"][0]["dispatch_id"], "closed", "h1"), (d["log"][2]["dispatch_id"], "running", "h1")]

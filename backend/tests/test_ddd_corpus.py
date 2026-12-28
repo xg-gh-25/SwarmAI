@@ -17,7 +17,6 @@ import random
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings, strategies as st
@@ -207,7 +206,7 @@ def _reference_best_entry(hit, base, docs_text, keywords, accept=None):
 
 def _inject(project=P, message="pipeline worktree landing review"):
     out = []
-    sr._inject_ddd_for_active_project(SimpleNamespace(system_prompt=""), message,
+    sr._inject_ddd_for_active_project(message,
                                       (project, "signal1_editor_path"), deliver=out.append)
     return "".join(out)
 

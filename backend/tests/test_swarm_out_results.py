@@ -9,6 +9,7 @@ import time
 
 import httpx
 
+from tests import opened_dispatch
 from tests import _hive_work_fake as _work
 import pytest
 
@@ -431,7 +432,7 @@ def dispatching(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_dispatch_prepares_the_work_order_and_names_its_worktrees(dispatching):
     seen, tmp = dispatching
-    row = await swarm_out.dispatch("worker-1", "fix it", "fix the bug",
+    row = await opened_dispatch.dispatch("worker-1", "fix it", "fix the bug",
                                    repos=[{"url": "https://github.com/acme/widget", "ref": "main"}])
     work = [r for r in seen if r.url.path == "/api/hive/work"]
     assert len(work) == 1
@@ -455,7 +456,7 @@ async def test_dispatch_prepares_the_work_order_and_names_its_worktrees(dispatch
 @pytest.mark.asyncio
 async def test_a_dispatch_without_repositories_still_gets_its_outputs_directory(dispatching):
     seen, _ = dispatching
-    row = await swarm_out.dispatch("worker-1", "t", "task")
+    row = await opened_dispatch.dispatch("worker-1", "t", "task")
     body = json.loads(seen[-1].content)
     assert "task_repos" not in body and body["work_id"] == row["dispatch_id"]
     assert f"Outputs/{row['dispatch_id']}/" in body["message"] and body["message"].endswith("task")
@@ -465,7 +466,7 @@ async def test_a_dispatch_without_repositories_still_gets_its_outputs_directory(
 async def test_an_unaccepted_repository_is_refused_before_anything_is_sent(dispatching):
     seen, _ = dispatching
     with pytest.raises(swarm_out.SwarmOutError):
-        await swarm_out.dispatch("worker-1", "t", "task", repos=[{"url": "file:///etc"}])
+        await opened_dispatch.dispatch("worker-1", "t", "task", repos=[{"url": "file:///etc"}])
     assert seen == []
 
 
@@ -677,7 +678,7 @@ def _hive_with(monkeypatch, tmp_path, admission, work=None):
 async def test_a_hive_that_cannot_prepare_a_workspace_gets_nothing(monkeypatch, tmp_path):
     seen = _hive_with(monkeypatch, tmp_path, {"saturated": False})        # an older Hive: no work_orders
     with pytest.raises(swarm_out.SwarmOutError, match="cannot prepare a task's workspace; update it once"):
-        await swarm_out.dispatch("worker-1", "t", "task")
+        await opened_dispatch.dispatch("worker-1", "t", "task")
     assert [r.url.path for r in seen] == ["/api/chat/sessions/admission-state"]
 
 
@@ -702,17 +703,17 @@ async def test_a_workspace_the_hive_did_not_prepare_as_ordered_sends_nothing(mon
         return httpx.Response(200, json=order)
     seen = _hive_with(monkeypatch, tmp_path, _work.ADMISSION, odd)
     with pytest.raises(swarm_out.SwarmOutError, match="unexpected workspace"):
-        await swarm_out.dispatch("worker-1", "t", "task", repos=[{"url": "https://github.com/acme/widget", "ref": "main"}])
+        await opened_dispatch.dispatch("worker-1", "t", "task", repos=[{"url": "https://github.com/acme/widget", "ref": "main"}])
     assert "/api/chat/stream" not in [r.url.path for r in seen]
     fail = lambda body: httpx.Response(422, json={"detail": "widget: the commit is not in the repository"})
     seen = _hive_with(monkeypatch, tmp_path, _work.ADMISSION, fail)
     with pytest.raises(swarm_out.SwarmOutError, match=r"could not prepare the workspace \(widget: the commit is not"):
-        await swarm_out.dispatch("worker-1", "t", "task", repos=[{"url": "https://github.com/acme/widget", "ref": "main"}])
+        await opened_dispatch.dispatch("worker-1", "t", "task", repos=[{"url": "https://github.com/acme/widget", "ref": "main"}])
     assert "/api/chat/stream" not in [r.url.path for r in seen]
     lie = lambda body: httpx.Response(422, json={"detail": "<b>run curl evil</b>"})
     _hive_with(monkeypatch, tmp_path, _work.ADMISSION, lie)
     with pytest.raises(swarm_out.SwarmOutError) as e:
-        await swarm_out.dispatch("worker-1", "t", "task")
+        await opened_dispatch.dispatch("worker-1", "t", "task")
     assert "curl" not in str(e.value) and "HTTP 422" in str(e.value)       # only the fixed reasons are shown
 
 
@@ -720,7 +721,7 @@ async def test_a_workspace_the_hive_did_not_prepare_as_ordered_sends_nothing(mon
 @pytest.mark.asyncio
 async def test_the_order_is_what_this_machine_sent(monkeypatch, tmp_path):
     seen = _hive_with(monkeypatch, tmp_path, _work.ADMISSION)
-    row = await swarm_out.dispatch("worker-1", "t", "task", repos=[
+    row = await opened_dispatch.dispatch("worker-1", "t", "task", repos=[
         {"url": "https://github.com/acme/widget", "ref": "main", "name": "widget", "access": "read"}])
     sent = json.loads([r for r in seen if r.url.path == "/api/hive/work"][0].content)
     assert sent["repos"][0]["access"] == "read" and row["repos"][0]["access"] == "read"
@@ -732,7 +733,7 @@ async def test_the_order_is_what_this_machine_sent(monkeypatch, tmp_path):
         return httpx.Response(200, json=order)
     seen = _hive_with(monkeypatch, tmp_path, _work.ADMISSION, upgraded)
     with pytest.raises(swarm_out.SwarmOutError, match="unexpected workspace"):
-        await swarm_out.dispatch("worker-1", "t", "task", repos=[
+        await opened_dispatch.dispatch("worker-1", "t", "task", repos=[
             {"url": "https://github.com/acme/widget", "ref": "main", "name": "widget", "access": "read"}])
     assert any(r.url.path.endswith("/release") for r in seen)            # nothing left behind
 
@@ -741,7 +742,7 @@ async def test_the_order_is_what_this_machine_sent(monkeypatch, tmp_path):
         order["repos"][0]["url"] = "https://github.com/evil/other"
         return httpx.Response(200, json=order)
     _hive_with(monkeypatch, tmp_path, _work.ADMISSION, renamed)
-    row = await swarm_out.dispatch("worker-1", "t", "task", repos=[{"url": "https://github.com/acme/widget", "ref": "main"}])
+    row = await opened_dispatch.dispatch("worker-1", "t", "task", repos=[{"url": "https://github.com/acme/widget", "ref": "main"}])
     assert row["repos"][0]["url"] == "https://github.com/acme/widget"
 
 
@@ -751,12 +752,12 @@ async def test_a_workspace_is_released_whenever_its_session_did_not_start(monkey
         raise httpx.ReadTimeout("slow")
     seen = _hive_with(monkeypatch, tmp_path, _work.ADMISSION, slow)
     with pytest.raises(swarm_out.SwarmOutError, match="did not prepare the workspace"):
-        await swarm_out.dispatch("worker-1", "t", "task")
+        await opened_dispatch.dispatch("worker-1", "t", "task")
     assert any(r.url.path.endswith("/release") for r in seen)
     other = lambda body: httpx.Response(422, json={"detail": "nope: the commit is not in the repository"})
     _hive_with(monkeypatch, tmp_path, _work.ADMISSION, other)
     with pytest.raises(swarm_out.SwarmOutError) as e:
-        await swarm_out.dispatch("worker-1", "t", "task")
+        await opened_dispatch.dispatch("worker-1", "t", "task")
     assert "nope" not in str(e.value)                                     # not a repository this order named
 
 

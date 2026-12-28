@@ -596,7 +596,7 @@ class TestRecallStashClearedEveryTurn:
 class TestRecallDynamicSeamE2E:
     """阶段二 Layer-4 Cross-Boundary E2E (cross_boundary=true): drive the REAL
     recall→query_content seam end-to-end — _maybe_inject_recall stashes the block
-    on a WARM turn, then the REAL _prepend_dynamic_context_to_query consumes it
+    on a WARM turn, then the REAL prefix pieces (tests.dynamic_prefix) put it
     into the query prefix. NEITHER function is mocked (only the leaf _unified_recall_body
     leg supplies deterministic recall content). Mutation-verified below."""
 
@@ -617,7 +617,8 @@ class TestRecallDynamicSeamE2E:
         """REAL wiring: recall → stash → REAL prefixer →
         query_content carries the recall block with [RECALLED]; system_prompt is NOT
         mutated. Drives both real functions, no mock of either."""
-        from core.session_router import _maybe_inject_recall, _prepend_dynamic_context_to_query
+        from core.session_router import _maybe_inject_recall
+        from tests.dynamic_prefix import prefixed
         unit = self._unit()
         opts = MagicMock(); opts.system_prompt = "## Base"
         base = opts.system_prompt
@@ -632,9 +633,9 @@ class TestRecallDynamicSeamE2E:
         assert unit._recall_query_block, "recall must stash a block on the warm turn"
 
         # REAL prefixer consumes the stash (as send() does at the prefix site)
-        out = _prepend_dynamic_context_to_query(
+        out = prefixed(
             "my question", editor_context=None,
-            recall_block=unit._recall_query_block, should_prefix=True,
+            recall_block=unit._recall_query_block,
         )
         assert "SEAM_RECALL_BODY" in out, "recall did not flow through the real seam to query"
         assert "[RECALLED]" in out, "provenance lost crossing the seam"
@@ -645,7 +646,8 @@ class TestRecallDynamicSeamE2E:
         """A first query: the same stash flows into the wrapped session-context
         block, after the session sections; the system prompt is untouched."""
         from core.injected_blocks import SESSION_CONTEXT_FOOTER, SESSION_CONTEXT_HEADER
-        from core.session_router import _maybe_inject_recall, _prepend_dynamic_context_to_query
+        from core.session_router import _maybe_inject_recall
+        from tests.dynamic_prefix import prefixed
         unit = self._unit()
         opts = MagicMock(); opts.system_prompt = "## Base"
         with patch("core.session_router._unified_recall_body", return_value=("SEAM_RECALL_BODY", None)):
@@ -654,9 +656,9 @@ class TestRecallDynamicSeamE2E:
                 options=opts, unit=unit, session_block="## My North Star\nNS",
             )
         assert opts.system_prompt == "## Base"
-        out = _prepend_dynamic_context_to_query(
+        out = prefixed(
             "my question", editor_context=None,
-            recall_block=unit._recall_query_block, should_prefix=True,
+            recall_block=unit._recall_query_block,
             session_block="## My North Star\nNS",
         )
         assert out.startswith(SESSION_CONTEXT_HEADER)

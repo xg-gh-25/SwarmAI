@@ -407,7 +407,8 @@ class TestSixSectionScaffold:
         pdir.mkdir()
         manager = SwarmWorkspaceManager()
         await manager.migrate_project_to_six_section(
-            "IntProj", workspace_path=str(ws), internal=True, actor="agent")
+            "IntProj", workspace_path=str(ws), actor="agent")
+        await manager.provision_project_ddd("IntProj", str(ws), internal=True)
 
         # the 3 internal skills physically present (④ 4-capabilities/), no s_ddd-* copy
         for skill in INTERNAL_DDD_SKILLS:

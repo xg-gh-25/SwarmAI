@@ -402,7 +402,6 @@ class TestRecallDegradationReader:
         # ddd side
         sr._record_ddd_inject("declined:exception:KeyError") # failure (prefix)
         sr._record_ddd_inject("declined:exception:OSError")  # failure (prefix)
-        sr._record_ddd_inject("declined:no_ddd_hits")        # by-design
         sr._record_ddd_inject("declined:multi_project")      # by-design (signal)
         sr._record_ddd_inject("injected")                    # success
         assert sr.ddd_inject_true_failure_total() == 2
@@ -417,7 +416,7 @@ class TestRecallDegradationReader:
     def test_no_finding_when_only_informational(self, hook):
         import core.session_router as sr
         sr._record_recall_degraded("empty_with_keywords")   # not a failure
-        sr._record_ddd_inject("declined:no_ddd_hits")        # not a failure
+        sr._record_ddd_inject("declined:no_signal")          # not a failure
         findings = hook._check_recall_degradation()
         assert not any("DEGRADED" in f for f in findings), \
             "informational-only counters must NOT raise a failure finding"
@@ -462,7 +461,7 @@ class TestRecallDegradationReader:
                   "empty_with_keywords", "budget_stopped"):
             sr._record_recall_degraded(r)
         for o in ("injected", "declined:exception:X",
-                  "declined:no_ddd_hits", "declined:no_projects",
+                  "declined:no_projects",
                   "declined:ambiguous", "declined:no_signal"):
             sr._record_ddd_inject(o)
         findings = hook._check_recall_degradation()
@@ -504,8 +503,7 @@ class TestRecallDegradationReader:
         assert recall_pfx, "found no dynamic recall reasons — regex has rotted"
         assert ddd_pfx, "found no dynamic ddd outcomes — regex has rotted"
 
-        # `declined:{signal}` is DELIBERATELY left un-prefixed: see
-        # _DDD_KNOWN_INFORMATIONAL_PREFIXES, which is empty on purpose so a future
+        # `declined:{signal}` is DELIBERATELY left un-prefixed, so a future
         # "declined:db_broke" surfaces as UNCLASSIFIED instead of being swallowed
         # as by-design. Its known values are classified individually, by exact
         # match. Every OTHER dynamic prefix must be covered.
@@ -520,8 +518,7 @@ class TestRecallDegradationReader:
             )
         for p in ddd_pfx - deliberately_open:
             probe = f"{p}SyntheticError"
-            assert (sr._is_ddd_true_failure(probe)
-                    or probe.startswith(sr._DDD_KNOWN_INFORMATIONAL_PREFIXES)), (
+            assert sr._is_ddd_true_failure(probe), (
                 f"dynamic ddd outcome {p!r}<Type> is emitted but no prefix tuple "
                 f"matches it — classify it or add it to deliberately_open here"
             )

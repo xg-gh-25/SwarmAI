@@ -204,7 +204,7 @@ def test_p8_plan_dispatch_records_plan_and_wp_and_goes_out_unready(host, monkeyp
     # what the plan shows of it
     log.append({"dispatch_id": "so_000000000002", "plan": pid, "wp": "W2", "sent_at": "2026-11-30T08:00:00Z",
                 "stage": "running"})
-    v = sp.view(sp.load(pid), log, {"runs": log}, now="2026-11-30T08:30:00Z", records=False)
+    v = sp.view(sp.load(pid), log, {"runs": log}, now="2026-11-30T08:30:00Z")
     w2 = next(i for i in v["packages"] if i["wp"] == "W2")
     assert w2["state"] == "sent" and w2["early"] == ["W1"] and "W2 running [sent before W1 was done]" in v["text"]
     # a dispatch without a plan carries neither field, as before

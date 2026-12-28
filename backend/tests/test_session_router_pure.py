@@ -12,12 +12,6 @@ import pytest
 from core.session_router import _extract_query_keywords, _get_access_hint
 
 
-class _FakeOpts:
-    """Minimal stand-in for the SDK options object (only system_prompt matters)."""
-    def __init__(self, base="BASE PROMPT"):
-        self.system_prompt = base
-
-
 class TestUnifiedRecallCfull:
     """C-full (run_ccd1b6c5): runtime recall unified onto recall_all's 5-domain
     path (minus ddd, which keeps its own pre-gate leg). Strangler-fig fallback."""
@@ -139,56 +133,52 @@ class TestDddRuntimeInjection:
         yield
 
     def test_e1_editor_path_injects_ddd_provenance(self):
-        """E1: signal-1 editor path → system_prompt gains [DDD:<project>] token
+        """E1: signal-1 editor path → the delivered block has the [DDD:<project>] token
         (assert the PROVENANCE token, NOT string length — L2 anti-vacuity)."""
         from core.session_router import _inject_ddd_for_active_project
-        o = _FakeOpts()
         from core.session_router import _resolve_active_project
+        out: list = []
         _ap = _resolve_active_project(
             f"/x/SwarmWS/Projects/{self._ACTIVE}/TECH.md",
             "weekly revenue forecast baseline",
         )
-        _inject_ddd_for_active_project(o, "weekly revenue forecast baseline", _ap)
-        assert f"[DDD:{self._ACTIVE}]" in o.system_prompt, o.system_prompt
-        assert o.system_prompt.startswith("BASE PROMPT"), "base must be preserved"
+        _inject_ddd_for_active_project("weekly revenue forecast baseline", _ap, out.append)
+        assert f"[DDD:{self._ACTIVE}]" in "".join(out), out
+
+    @staticmethod
+    def _ddd_leg(message, editor_path=None):
+        """One message through the DDD leg; returns what it put on the query."""
+        import asyncio
+        from types import SimpleNamespace
+        from core.session_router import _maybe_inject_ddd
+        unit = SimpleNamespace(session_id="sess-ddd", _recall_injected=False,
+                               _active_project=None, _recall_query_block=None)
+        asyncio.run(_maybe_inject_ddd(message, unit,
+                                      {"file_path": editor_path} if editor_path else None))
+        return unit._recall_query_block or ""
 
     def test_e4_no_signal_injects_nothing(self):
-        """E4 fail-closed: no active project → NO [DDD:] token injected,
-        prompt byte-unchanged.
+        """E4 fail-closed: no active project → NO [DDD:] token injected.
 
         Asserts the SPECIFIC decline reason `declined:no_signal`, not merely the
-        absence of injection: a downstream `no_ddd_hits` gate would ALSO produce
+        absence of injection: a downstream relevance gate would ALSO produce
         'no [DDD:]' for a wrongly-selected project on a garbage query, masking a
         broken fail-closed. Keying on the reason gives the test real teeth —
         mutation-verified (break the no_signal return → this goes RED)."""
-        from core.session_router import (
-            _inject_ddd_for_active_project, _ddd_inject_count,
-        )
+        from core.session_router import _ddd_inject_count
         _ddd_inject_count.clear()
-        o = _FakeOpts()
-        from core.session_router import _resolve_active_project
-        _inject_ddd_for_active_project(
-            o, "hello how are you",
-            _resolve_active_project(None, "hello how are you"))
-        assert "[DDD:" not in o.system_prompt
-        assert o.system_prompt == "BASE PROMPT"
+        assert self._ddd_leg("hello how are you") == ""
         # teeth: decline must be at the DETECTION stage, not a downstream gate.
         assert _ddd_inject_count.get("declined:no_signal", 0) == 1, \
             f"expected fail-closed at detection; got {dict(_ddd_inject_count)}"
 
     def test_e4_ambiguous_injects_nothing(self):
         """E4: ambiguous query (2 project matches) → fail-closed at detection."""
-        from core.session_router import (
-            _inject_ddd_for_active_project, _ddd_inject_count,
-        )
+        from core.session_router import _ddd_inject_count
         _ddd_inject_count.clear()
-        o = _FakeOpts()
         # Names BOTH synthetic projects by their whole names → 2 matches →
         # fail-closed at detection.
-        from core.session_router import _resolve_active_project
-        q = "compare acme salesintel and beacon_community rollout"
-        _inject_ddd_for_active_project(o, q, _resolve_active_project(None, q))
-        assert "[DDD:" not in o.system_prompt
+        assert self._ddd_leg("compare acme salesintel and beacon_community rollout") == ""
         assert _ddd_inject_count.get("declined:ambiguous", 0) == 1, \
             f"expected fail-closed on ambiguity; got {dict(_ddd_inject_count)}"
 
@@ -196,18 +186,11 @@ class TestDddRuntimeInjection:
         """E5 anti-silent-death (Gate-2 L1): the counter must record BOTH an
         inject AND a decline — proving the detector isn't permanently failing
         closed (which would be byte-identical to 'correctly declined')."""
-        from core.session_router import (
-            _inject_ddd_for_active_project, _ddd_inject_count,
-        )
+        from core.session_router import _ddd_inject_count
         _ddd_inject_count.clear()
         # one injected (signal-1) + one declined (no signal)
-        from core.session_router import _resolve_active_project
-        _inject_ddd_for_active_project(
-            _FakeOpts(), "weekly revenue",
-            _resolve_active_project(
-                f"/x/SwarmWS/Projects/{self._ACTIVE}/TECH.md", "weekly revenue"))
-        _inject_ddd_for_active_project(
-            _FakeOpts(), "hi", _resolve_active_project(None, "hi"))
+        self._ddd_leg("weekly revenue", f"/x/SwarmWS/Projects/{self._ACTIVE}/TECH.md")
+        self._ddd_leg("hi")
         assert _ddd_inject_count.get("injected", 0) >= 1, _ddd_inject_count
         assert any(k.startswith("declined:") for k in _ddd_inject_count), \
             f"no declined outcome recorded — counter can't detect silent-death: {dict(_ddd_inject_count)}"
@@ -341,76 +324,62 @@ class TestGetAccessHint:
     ])
     def test_known_extensions(self, ext, expected_substring):
         """Each known extension returns appropriate guidance."""
-        result = _get_access_hint(ext, f"test{ext}")
+        result = _get_access_hint(ext)
         assert expected_substring in result, f"ext={ext}, got: {result}"
 
     def test_unknown_extension_fallback(self):
         """Unknown extension returns generic Read hint."""
-        result = _get_access_hint(".xyz", "data.xyz")
+        result = _get_access_hint(".xyz")
         assert "Read tool" in result
 
     def test_case_insensitive(self):
         """Extension matching is case-insensitive."""
-        result = _get_access_hint(".PDF", "report.PDF")
+        result = _get_access_hint(".PDF")
         assert "PDF" in result
 
     def test_uppercase_extension(self):
         """.XLSX (uppercase) still matches."""
-        result = _get_access_hint(".XLSX", "data.XLSX")
+        result = _get_access_hint(".XLSX")
         assert "s_xlsx" in result
 
 
 class TestPrependUiStateToQuery:
-    """_prepend_dynamic_context_to_query with no recall block — the live-session
+    """The turn prefix with no recall block — the live-session
     SENSE fix (run_5d460dd5).
 
     UI-state (SENSE) reaches a COLD-spawning turn via options.system_prompt, but a
     REUSED live subprocess discards the rebuilt system_prompt — so the request-time
-    canvas/overlay state must ride the QUERY channel instead. This pure helper
-    decides whether to prefix and builds the prefixed query (str or multimodal list).
+    canvas/overlay state must ride the QUERY channel instead (str or multimodal list).
     """
 
     _CANVAS_CTX = {"file_path": "", "file_name": "", "canvas": {"open": True, "output_count": 2, "pinned": False, "muted": False, "collapsed": False}}
 
     def test_prefixes_str_query_when_reuse(self):
-        from core.session_router import _prepend_dynamic_context_to_query
-        out = _prepend_dynamic_context_to_query("what's open?", self._CANVAS_CTX, None, should_prefix=True)
+        from tests.dynamic_prefix import prefixed
+        out = prefixed("what's open?", self._CANVAS_CTX, None)
         assert isinstance(out, str)
         assert "Current UI State" in out
         assert "Canvas (output panel)" in out
         assert out.rstrip().endswith("what's open?"), "original query preserved at the end"
 
-    def test_no_prefix_when_not_reuse(self):
-        """COLD/spawn or poisoned-recycle path: system_prompt already carries it →
-        must NOT double-inject."""
-        from core.session_router import _prepend_dynamic_context_to_query
-        out = _prepend_dynamic_context_to_query("what's open?", self._CANVAS_CTX, None, should_prefix=False)
-        assert out == "what's open?", "unchanged when not reusing"
-
     def test_no_prefix_when_editor_context_empty(self):
         """Channel/no-UI clients: empty editor_context → clean no-op even on reuse."""
-        from core.session_router import _prepend_dynamic_context_to_query
-        assert _prepend_dynamic_context_to_query("hi", None, None, should_prefix=True) == "hi"
-        assert _prepend_dynamic_context_to_query("hi", {}, None, should_prefix=True) == "hi"
+        from tests.dynamic_prefix import prefixed
+        assert prefixed("hi", None, None) == "hi"
+        assert prefixed("hi", {}, None) == "hi"
 
     def test_multimodal_list_inserts_leading_text_block(self):
-        from core.session_router import _prepend_dynamic_context_to_query
+        from tests.dynamic_prefix import prefixed
         blocks = [{"type": "image", "source": {"x": 1}}, {"type": "text", "text": "look"}]
-        out = _prepend_dynamic_context_to_query(blocks, self._CANVAS_CTX, None, should_prefix=True)
+        out = prefixed(blocks, self._CANVAS_CTX, None)
         assert isinstance(out, list)
         assert out[0]["type"] == "text", "UI-state text block inserted at index 0"
         assert "Current UI State" in out[0]["text"]
         assert out[1:] == blocks, "original blocks preserved after the inserted one"
 
-    def test_multimodal_list_unchanged_when_not_reuse(self):
-        from core.session_router import _prepend_dynamic_context_to_query
-        blocks = [{"type": "text", "text": "look"}]
-        out = _prepend_dynamic_context_to_query(blocks, self._CANVAS_CTX, None, should_prefix=False)
-        assert out == blocks
-
 
 class TestPrependDynamicContextToQuery:
-    """阶段二 prompt-builder 两分 — _prepend_dynamic_context_to_query carries
+    """阶段二 prompt-builder 两分 — the turn prefix carries
     the per-turn DYNAMIC segment (recall_block
     + UI-SENSE) as a query_content prefix on a warm-reuse turn. recall_block MUST
     preserve its [RECALLED] provenance header verbatim.
@@ -421,9 +390,9 @@ class TestPrependDynamicContextToQuery:
 
     def test_prefixes_recall_block_with_provenance_preserved(self):
         """AC2/AC4: recall_block prepended and its [RECALLED] header preserved."""
-        from core.session_router import _prepend_dynamic_context_to_query
-        out = _prepend_dynamic_context_to_query(
-            "what did we learn?", self._CANVAS_CTX, recall_block=self._RECALL, should_prefix=True,
+        from tests.dynamic_prefix import prefixed
+        out = prefixed(
+            "what did we learn?", self._CANVAS_CTX, recall_block=self._RECALL,
         )
         assert isinstance(out, str)
         assert "[RECALLED]" in out, "recall provenance header dropped in migration"
@@ -431,40 +400,32 @@ class TestPrependDynamicContextToQuery:
         assert "Current UI State" in out, "SENSE must still ride the same dynamic segment"
         assert out.rstrip().endswith("what did we learn?"), "original query preserved at end"
 
-    def test_no_prefix_when_not_reuse(self):
-        """COLD/spawn path: dynamic segment rides system_prompt → must NOT double-inject."""
-        from core.session_router import _prepend_dynamic_context_to_query
-        out = _prepend_dynamic_context_to_query(
-            "q", self._CANVAS_CTX, recall_block=self._RECALL, should_prefix=False,
-        )
-        assert out == "q", "unchanged when not reusing (cold path carries it in system_prompt)"
-
     def test_recall_only_no_sense(self):
         """recall_block present, no editor_context → recall still prefixed."""
-        from core.session_router import _prepend_dynamic_context_to_query
-        out = _prepend_dynamic_context_to_query(
-            "q", None, recall_block=self._RECALL, should_prefix=True,
+        from tests.dynamic_prefix import prefixed
+        out = prefixed(
+            "q", None, recall_block=self._RECALL,
         )
         assert "[RECALLED]" in out and out.rstrip().endswith("q")
 
     def test_sense_only_no_recall(self):
         """No recall_block, SENSE present → behaves like the old UI-state prefix."""
-        from core.session_router import _prepend_dynamic_context_to_query
-        out = _prepend_dynamic_context_to_query(
-            "q", self._CANVAS_CTX, recall_block=None, should_prefix=True,
+        from tests.dynamic_prefix import prefixed
+        out = prefixed(
+            "q", self._CANVAS_CTX, recall_block=None,
         )
         assert "Current UI State" in out and out.rstrip().endswith("q")
 
     def test_empty_dynamic_is_noop(self):
         """No recall, no SENSE → clean no-op even on reuse."""
-        from core.session_router import _prepend_dynamic_context_to_query
-        assert _prepend_dynamic_context_to_query("hi", None, recall_block=None, should_prefix=True) == "hi"
+        from tests.dynamic_prefix import prefixed
+        assert prefixed("hi", None, recall_block=None) == "hi"
 
     def test_multimodal_list_inserts_leading_text_block(self):
-        from core.session_router import _prepend_dynamic_context_to_query
+        from tests.dynamic_prefix import prefixed
         blocks = [{"type": "image", "source": {"x": 1}}, {"type": "text", "text": "look"}]
-        out = _prepend_dynamic_context_to_query(
-            blocks, self._CANVAS_CTX, recall_block=self._RECALL, should_prefix=True,
+        out = prefixed(
+            blocks, self._CANVAS_CTX, recall_block=self._RECALL,
         )
         assert isinstance(out, list)
         assert out[0]["type"] == "text"
@@ -599,15 +560,15 @@ class TestTerminalChannelRelocationE2E:
         """Replicate send()'s REAL query-assembly + full_text composition sequence,
         calling the REAL session_router functions in the REAL order (the seam)."""
         from core.session_router import (
-            _prepend_dynamic_context_to_query, _prepend_resume_to_query,
-            _prepend_terminal_to_query, _build_dynamic_prefix_block,
+            _prepend_resume_to_query, _prepend_terminal_to_query,
             _build_resume_prefix_block, _build_terminal_prefix_block,
             _should_prefix_resume, _compose_full_text,
         )
+        from tests.dynamic_prefix import prefix_block, prefixed
         query = "why did the build fail?"
         # Delivery (exact send() order): dynamic → resume → terminal (terminal last = outermost)
-        query = _prepend_dynamic_context_to_query(
-            query, editor_context, recall_block=recall_block, should_prefix=will_reuse_live)
+        if will_reuse_live:
+            query = prefixed(query, editor_context, recall_block=recall_block)
         query = _prepend_resume_to_query(
             query, resume_block,
             should_prefix=_should_prefix_resume(is_cold_resume, needs_channel_resume))
@@ -618,7 +579,7 @@ class TestTerminalChannelRelocationE2E:
         if _term:
             parts.append(_term)
         if will_reuse_live:
-            _dyn = _build_dynamic_prefix_block(editor_context, recall_block)
+            _dyn = prefix_block(editor_context, recall_block)
             if _dyn:
                 parts.append(_dyn)
         if _should_prefix_resume(is_cold_resume, needs_channel_resume):
@@ -706,8 +667,8 @@ class TestFormatTtftLine:
     def _call(self, **kw):
         from core.session_router import _format_ttft_line
         base = dict(
-            event_type="text_delta", already_recorded=False, ttft_ms=1234.0,
-            slot_ms=0.0, recall_ms=None, recall_ran_this_turn=False, retry_count=0,
+            event_type="text_delta", ttft_ms=1234.0,
+            slot_ms=0.0, recall_ms=None, retry_count=0, sw_overhead_ms=100.0,
         )
         base.update(kw)
         return _format_ttft_line(**base)
@@ -724,11 +685,6 @@ class TestFormatTtftLine:
         it must trigger the TTFT record, not just text_delta."""
         line = self._call(event_type="thinking_delta", ttft_ms=800.0)
         assert line is not None and "TTFT=" in line
-
-    def test_already_recorded_returns_none(self):
-        """AC5 idempotency: once the first delta was recorded, later deltas → None
-        (the log fires exactly once per turn)."""
-        assert self._call(event_type="text_delta", already_recorded=True) is None
 
     def test_non_content_event_returns_none(self):
         """An event that is not the model's answer (session_start, result, text_start,
@@ -764,15 +720,14 @@ class TestFormatTtftLine:
     def test_segments_present(self):
         """AC2: the line carries the segment attribution — slot + recall + the
         first-token span — so a reader can locate WHICH segment was slow."""
-        line = self._call(ttft_ms=2000.0, slot_ms=150.0, recall_ms=480.0,
-                          recall_ran_this_turn=True)
+        line = self._call(ttft_ms=2000.0, slot_ms=150.0, recall_ms=480.0)
         assert "slot" in line and "recall" in line
 
     def test_recall_none_labelled_not_faked_as_zero(self):
         """Gate-1 fix: on a turn where recall did NOT run (turn 2+, channel,
         keyword-miss), recall must be shown as not-run, NOT silently 0 — otherwise
-        the residual math lies. recall_ran_this_turn=False → a distinct label."""
-        line = self._call(recall_ms=None, recall_ran_this_turn=False)
+        the residual math lies. recall_ms=None → a distinct label."""
+        line = self._call(recall_ms=None)
         # not-run must be visually distinct from a real 0ms recall
         assert "recall=n/a" in line or "recall=—" in line or "recall=none" in line, line
 
@@ -801,7 +756,7 @@ class TestFormatTtftLine:
         exact case the old probe left opaque."""
         line = self._call(
             event_type="text_delta", ttft_ms=10000.0, slot_ms=0.0,
-            recall_ms=None, recall_ran_this_turn=False, sw_overhead_ms=300.0,
+            recall_ms=None, sw_overhead_ms=300.0,
         )
         assert line is not None
         assert "pre_send=300" in line, f"pre_send segment must appear: {line}"
@@ -814,15 +769,6 @@ class TestFormatTtftLine:
         assert "pre_send=300ms" in line, line
         assert "send+infer=1700ms" in line, f"2000-300=1700 must appear: {line}"
 
-    def test_sw_overhead_none_is_backward_compatible(self):
-        """AC4: sw_overhead_ms=None (not measured) → NO pre_send/send+infer segment;
-        the line is exactly the legacy shape. Guarantees the signature change does
-        not perturb any caller that omits the new arg."""
-        line = self._call(ttft_ms=1234.0, sw_overhead_ms=None)
-        assert line is not None
-        assert "pre_send=" not in line, f"no pre_send when unmeasured: {line}"
-        assert "send+infer=" not in line, f"no send+infer when unmeasured: {line}"
-
     def test_pre_send_split_on_recall_ran_turn_no_contradiction(self):
         """AC4: when recall ran, recall= stays as a SUB-annotation within pre_send,
         and pre_send is the DIRECT measurement (not ttft-slot-recall). The old
@@ -831,7 +777,7 @@ class TestFormatTtftLine:
         can disagree. recall(500) <= pre_send(800) since recall is inside it."""
         line = self._call(
             ttft_ms=3000.0, slot_ms=0.0, recall_ms=500.0,
-            recall_ran_this_turn=True, sw_overhead_ms=800.0,
+            sw_overhead_ms=800.0,
         )
         assert "recall=500ms" in line, f"recall stays visible: {line}"
         assert "pre_send=800ms" in line, f"pre_send is the direct measure: {line}"
@@ -852,7 +798,7 @@ class TestFormatTtftLine:
         distinct spawn= segment — the handshake cost is no longer hidden."""
         line = self._call(
             event_type="text_delta", ttft_ms=20000.0, slot_ms=0.0,
-            recall_ms=None, recall_ran_this_turn=False,
+            recall_ms=None,
             sw_overhead_ms=300.0, spawn_ms=12000.0,
         )
         assert line is not None
@@ -990,7 +936,7 @@ class TestWarmReuseComplement:
 class TestPrependResumeToQuery:
     """resume-context-injection去根 (run_d108b914) — _prepend_resume_to_query is the
     INDEPENDENT resume-only query prefix path. It is ORTHOGONAL to
-    _prepend_dynamic_context_to_query (recall+SENSE, warm-reuse only): resume rides
+    the turn prefix (recall+SENSE, warm-reuse only): resume rides
     the query on a COLD-resume turn (state==COLD), recall/SENSE ride it on a
     WARM-reuse turn (state==IDLE) — the two gates never fire on the same turn, so
     resume must NOT reuse the dynamic-context function (Gate-1 F: doing so would
@@ -1087,22 +1033,20 @@ class TestQueryPrefixBlockBuilders:
 
     def test_dynamic_block_builder_matches_what_prepend_emits(self):
         """_build_dynamic_prefix_block returns EXACTLY the recall+SENSE block."""
-        from core.session_router import (
-            _build_dynamic_prefix_block, _prepend_dynamic_context_to_query,
-        )
+        from tests.dynamic_prefix import prefix_block, prefixed
         recall = "[RECALLED]\nprior context here"
-        block = _build_dynamic_prefix_block(self._CANVAS_CTX, recall)
+        block = prefix_block(self._CANVAS_CTX, recall)
         assert block is not None
         assert "[RECALLED]" in block
-        out = _prepend_dynamic_context_to_query(
-            "q", self._CANVAS_CTX, recall_block=recall, should_prefix=True,
+        out = prefixed(
+            "q", self._CANVAS_CTX, recall_block=recall,
         )
         assert out.startswith(block), "builder block IS the prepended text (SSoT)"
 
     def test_dynamic_block_builder_none_when_empty(self):
-        from core.session_router import _build_dynamic_prefix_block
-        assert _build_dynamic_prefix_block(None, None) is None
-        assert _build_dynamic_prefix_block({}, None) is None
+        from tests.dynamic_prefix import prefix_block
+        assert prefix_block(None) is None
+        assert prefix_block({}) is None
 
     def test_compose_full_text_appends_prefix_with_provenance(self):
         """_compose_full_text(base, prefix) = base + separator + prefix. This is

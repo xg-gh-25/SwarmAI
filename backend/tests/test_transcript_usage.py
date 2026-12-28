@@ -78,7 +78,7 @@ class TestUsageInWindow:
                    [_resp("m1", "2026-10-18T10:00:05Z")])
         assert tu.usage_in_window([a, b], LO, HI)["responses"] == 1
 
-    def test_subagent_files_count_when_asked(self, cfg):
+    def test_subagent_files_count(self, cfg):
         main = _write(cfg / f"{SID}.jsonl", [_resp("m1", "2026-10-18T10:00:05Z")])
         _write(cfg / SID / "subagents" / "agent-abc.jsonl",
                [_resp("s1", "2026-10-18T10:10:00Z", out=50, sidechain=True)])
@@ -86,7 +86,6 @@ class TestUsageInWindow:
                [_resp("s2", "2026-10-18T09:00:00Z", out=70, sidechain=True)])
         with_sub = tu.usage_in_window([main], LO, HI)
         assert with_sub["responses"] == 2 and with_sub["output_tokens"] == 55
-        assert tu.usage_in_window([main], LO, HI, include_subagents=False)["responses"] == 1
 
     def test_nothing_in_window_is_none(self, cfg):
         main = _write(cfg / f"{SID}.jsonl", [_resp("m0", "2026-10-18T09:00:00Z")])

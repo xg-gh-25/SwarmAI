@@ -235,7 +235,7 @@ def test_the_card_of_a_twenty_package_plan_at_the_size_limit_is_cheap(capsys):
     times = []
     for _ in range(50):
         t0 = time.perf_counter()
-        (b,) = plan_card.card_of_plan(PID, time.time(), sent, log)
+        (b,) = plan_card.card_of_plan(PID, sent, log)
         times.append((time.perf_counter() - t0) * 1000)
     med, p95 = statistics.median(times), sorted(times)[int(len(times) * 0.95)]
     with capsys.disabled():
@@ -320,7 +320,7 @@ def test_what_a_failed_draw_claimed_is_drawn_at_the_next_result(monkeypatch):
     monkeypatch.setattr(plan_card, "_block", real)
     later = time.time() + 3600
     _ids, _runs, plans = index.claim(SID, later, later)
-    assert [(p, pairs) for p, _s, pairs in plans] == [(PID, [("W1", D1)])]
+    assert plans == [(PID, [("W1", D1)])]
 
 
 def test_an_unreadable_plans_failure_card_has_the_items_title():
@@ -353,7 +353,7 @@ def test_a_not_sure_card_whose_log_read_fails_keeps_its_rows_for_the_next_result
     monkeypatch.setattr(swarm_out, "_read_log", real)
     later = time.time() + 3600
     _ids, _runs, plans = index.claim(SID, later, later)
-    assert [(p, pairs) for p, _s, pairs in plans] == [(PID, [("W1", D1)])]
+    assert plans == [(PID, [("W1", D1)])]
 
 
 # ── a single dispatch that adds to a plan ───────────────────────────────────
@@ -387,10 +387,10 @@ def test_v10_a_loose_dispatch_after_a_plans_one_is_carded_from_its_own_answer():
     loose = f"{CLI} dispatch --title loose --brain Lib --hive h2 --task y --acceptance a --execution native --returns answer --revision r"
     refused = json.dumps({"ok": False, "detail": "Lib's Project Agent changed"})
     out = _dispatched(PID, [{"wp": "W4", "ok": True, "dispatch_id": D1, "index": 0}]) + "\n" + refused
-    b = swarm_out_card.card(f"{plan_call} ; {loose}", out, time.time(), None, SID)
+    b = swarm_out_card.card(f"{plan_call} ; {loose}", out, time.time(), SID)
     assert b is not None and (b["title"], b["brain"], b["hive"]) == ("loose", "Lib", "h2") and "changed" in b["error"]
     # alone, a loose dispatch's card reads its first answer as before
-    assert swarm_out_card.card(loose, refused, time.time(), None, SID)["title"] == "loose"
+    assert swarm_out_card.card(loose, refused, time.time(), SID)["title"] == "loose"
 
 
 def test_a_new_plan_not_kept_draws_each_item_it_could_not_send():

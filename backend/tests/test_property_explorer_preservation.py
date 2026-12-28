@@ -331,73 +331,12 @@ class TestSkillTierPrecedence:
         )
         layer = ProjectionLayer(manager)
 
-        # Empty allowed_skills, allow_all=False — built-ins still projected
-        await layer.project_skills(
-            workspace, allowed_skills=[], allow_all=False,
-        )
+        await layer.project_skills(workspace)
 
         skills_dir = workspace / ".claude" / "skills"
         projected = {e.name for e in skills_dir.iterdir()}
         assert "s_builtin_a" in projected
         assert "s_builtin_b" in projected
-
-    @pytest.mark.asyncio
-    async def test_user_skill_gated_by_allowed_skills(self, tmp_path: Path):
-        """User skills only projected when in allowed_skills list.
-
-        **Validates: Requirements 3.4**
-        """
-        workspace = tmp_path / "SwarmWS"
-        workspace.mkdir()
-
-        # Create a mixed cache: one built-in, two user skills
-        builtin_dir = tmp_path / "builtin_skills"
-        user_dir = tmp_path / "user_skills"
-        plugin_dir = tmp_path / "plugin_skills"
-        for d in (builtin_dir, user_dir, plugin_dir):
-            d.mkdir(parents=True, exist_ok=True)
-
-        cache = {}
-        # Built-in skill
-        bi_path = builtin_dir / "s_builtin"
-        bi_path.mkdir()
-        (bi_path / "SKILL.md").write_text("---\nname: s_builtin\n---\n")
-        cache["s_builtin"] = SkillInfo(
-            folder_name="s_builtin", name="s_builtin",
-            description="test", version="1.0.0",
-            source_tier="built-in", path=bi_path,
-        )
-        # User skills
-        for name in ("s_user_a", "s_user_b"):
-            u_path = user_dir / name
-            u_path.mkdir()
-            (u_path / "SKILL.md").write_text(f"---\nname: {name}\n---\n")
-            cache[name] = SkillInfo(
-                folder_name=name, name=name,
-                description="test", version="1.0.0",
-                source_tier="user", path=u_path,
-            )
-
-        mgr = MagicMock()
-        mgr.builtin_path = builtin_dir
-        mgr.user_skills_path = user_dir
-        mgr.plugin_skills_path = plugin_dir
-        mgr.get_cache = AsyncMock(return_value=cache)
-
-        layer = ProjectionLayer(mgr)
-
-        # Only allow s_user_a
-        await layer.project_skills(
-            workspace, allowed_skills=["s_user_a"], allow_all=False,
-        )
-
-        skills_dir = workspace / ".claude" / "skills"
-        projected = {e.name for e in skills_dir.iterdir()}
-        assert "s_builtin" in projected, "Built-in always projected"
-        assert "s_user_a" in projected, "Allowed user skill projected"
-        assert "s_user_b" not in projected, (
-            "Non-allowed user skill should NOT be projected"
-        )
 
     @pytest.mark.asyncio
     async def test_allow_all_projects_everything(self, tmp_path: Path):
@@ -437,12 +376,12 @@ class TestSkillTierPrecedence:
         mgr.get_cache = AsyncMock(return_value=cache)
 
         layer = ProjectionLayer(mgr)
-        await layer.project_skills(workspace, allow_all=True)
+        await layer.project_skills(workspace)
 
         skills_dir = workspace / ".claude" / "skills"
         projected = {e.name for e in skills_dir.iterdir()}
         assert projected == {"s_bi", "s_usr", "s_plg"}, (
-            f"allow_all=True should project all skills, got {projected}"
+            f"all skills should be projected, got {projected}"
         )
 
     @given(
@@ -452,8 +391,6 @@ class TestSkillTierPrecedence:
         user_names=st.frozensets(
             _path_segment.map(lambda s: f"s_u_{s}"), min_size=0, max_size=3,
         ),
-        allowed_subset=st.data(),
-        allow_all=st.booleans(),
     )
     @settings(
         suppress_health_check=[HealthCheck.function_scoped_fixture],
@@ -464,10 +401,8 @@ class TestSkillTierPrecedence:
         tmp_path: Path,
         builtin_names: frozenset[str],
         user_names: frozenset[str],
-        allowed_subset: st.DataObject,
-        allow_all: bool,
     ):
-        """Property: built-ins always projected; user gated by allow_all/list.
+        """Property: the skills of every tier are projected.
 
         **Validates: Requirements 3.4**
         """
@@ -507,14 +442,6 @@ class TestSkillTierPrecedence:
                 source_tier="user", path=p,
             )
 
-        # Draw a random subset of user names as allowed
-        user_list = sorted(user_names)
-        allowed = allowed_subset.draw(
-            st.frozensets(st.sampled_from(user_list))
-            if user_list
-            else st.just(frozenset()),
-        )
-
         mgr = MagicMock()
         mgr.builtin_path = builtin_dir
         mgr.user_skills_path = user_dir
@@ -522,35 +449,15 @@ class TestSkillTierPrecedence:
         mgr.get_cache = AsyncMock(return_value=cache)
 
         layer = ProjectionLayer(mgr)
-        await layer.project_skills(
-            workspace,
-            allowed_skills=list(allowed),
-            allow_all=allow_all,
-        )
+        await layer.project_skills(workspace)
 
         skills_dir = workspace / ".claude" / "skills"
         projected = {
             e.name for e in skills_dir.iterdir()
         } if skills_dir.exists() else set()
 
-        # Built-in skills ALWAYS projected
-        for name in builtin_names:
-            assert name in projected, (
-                f"Built-in skill {name} must always be projected"
-            )
-
-        # User skills: gated
-        for name in user_names:
-            if allow_all or name in allowed:
-                assert name in projected, (
-                    f"User skill {name} should be projected "
-                    f"(allow_all={allow_all}, allowed={allowed})"
-                )
-            else:
-                assert name not in projected, (
-                    f"User skill {name} should NOT be projected "
-                    f"(allow_all={allow_all}, allowed={allowed})"
-                )
+        for name in builtin_names | user_names:
+            assert name in projected, f"{name} must be projected"
 
 
 # ---------------------------------------------------------------------------

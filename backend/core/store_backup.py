@@ -336,23 +336,20 @@ def prune(root: Path, now: datetime) -> list[str]:
     return removed
 
 
-def _discard_stale_partials(root: Path) -> list[str]:
+def _discard_stale_partials(root: Path) -> None:
     """Remove ``<ts>.partial`` (a snapshot cut short, e.g. the process was stopped) and
     ``<ts>.deleting`` directories: only called with the stores lock held, so none of them
     is being written."""
-    removed: list[str] = []
     for s in list_snapshots(root):
         if s.name != _base_name(s.name):
             try:
                 _remove_snapshot(root, s.name)
-                removed.append(s.name)
             except (OSError, ValueError):
                 logger.warning("store_backup: stale partial not removed %s", s.name, exc_info=True)
                 continue
             if s.name.endswith(_PARTIAL_SUFFIX):
                 logger.warning("store_backup: discarded unfinished snapshot %s (the run "
                                "that wrote it was stopped before it completed)", s.name)
-    return removed
 
 
 # ── walking the sources ────────────────────────────────────────────────────
@@ -383,9 +380,7 @@ def _sig(st: os.stat_result) -> list:
     return [st.st_size, st.st_mtime_ns]
 
 
-def _under(path: Path, root: Optional[Path]) -> bool:
-    if root is None:
-        return False
+def _under(path: Path, root: Path) -> bool:
     try:
         return path.resolve().is_relative_to(root.resolve())
     except OSError:
@@ -713,12 +708,6 @@ def _write_json(path: Path, doc: dict) -> None:
     os.replace(tmp, path)
 
 
-def _reserve(root: Path, min_free: Optional[int]) -> int:
-    if min_free is not None:
-        return min_free
-    return MIN_FREE_BYTES
-
-
 def _write_snapshot(root: Path, workspace: Path, now: datetime, result: Result,
                     sources: Iterable[str], bindings: Optional[Path],
                     min_free: Optional[int]) -> None:
@@ -733,7 +722,7 @@ def _write_snapshot(root: Path, workspace: Path, now: datetime, result: Result,
     to_copy = [rel for rel, e in walk.entries.items()
                if e["t"] == "file" and not _same_in_previous(prev_entries, rel, e)]
     need = sum(walk.entries[r]["sig"][0] for r in to_copy)
-    free, reserve = shutil.disk_usage(root).free, _reserve(root, min_free)
+    free, reserve = shutil.disk_usage(root).free, MIN_FREE_BYTES if min_free is None else min_free
     if free < need + reserve:
         result.status = "skipped"
         result.reason = (f"low disk: {free} bytes free, {need} to copy + {reserve} kept free")
@@ -903,9 +892,8 @@ _worker_started = 0.0
 _worker_guard = threading.Lock()
 
 
-def should_run(backend_mode: str, owns_backend_json: bool, carrier: Optional[str] = None) -> bool:
+def should_run(owns_backend_json: bool, carrier: Optional[str] = None) -> bool:
     """Every backend form that owns backend.json, except the Elastic Workers microVM."""
-    del backend_mode   # every form: daemon, subprocess, hive, dev
     return bool(owns_backend_json) and carrier != EPHEMERAL_CARRIER
 
 
@@ -1206,7 +1194,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == "__main__":

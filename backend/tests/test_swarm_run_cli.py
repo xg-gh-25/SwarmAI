@@ -412,7 +412,7 @@ def test_the_run_card_head_is_the_lead_run_and_its_plan_keeps_every_dependency(r
     swarm_out._append(json.dumps({"dispatch_id": "so_000000000001", "parent_run": rig.run_id, "wp": "W1",
                                   "project": PROJECT}) + "\n")
     v = swarm_run.view(rig.run_id)
-    assert (v["project"], v["profile"], v["status"], v["children"], v["planned"]) == (PROJECT, "direct", "active", 1, 2)
+    assert (v["project"], v["profile"], v["status"], v["children"]) == (PROJECT, "direct", "active", 1)
     assert v["children_cost_usd"] is None                                     # no ledger rows: unknown, not 0
     assert swarm_run.view("run_ffffffffffff") is None
     # the card's plan (core/swarm_out_plans.run_view): every package with its dependencies,

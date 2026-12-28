@@ -115,9 +115,3 @@ def test_fetched_content_at_any_depth_is_external(src):
 @pytest.mark.parametrize("src", ["Notes/a.md", "Notes/Signals.md", "Designs/daily-briefs.md"])
 def test_other_paths_are_not_external(src):
     assert not is_external_source(src)
-
-
-def test_the_fence_and_the_no_inject_rule_share_one_set():
-    from core.recall_filter import NO_INJECT_SEGMENTS
-    from core.recall_multi import FETCHED_CONTENT_SEGMENTS
-    assert NO_INJECT_SEGMENTS is FETCHED_CONTENT_SEGMENTS

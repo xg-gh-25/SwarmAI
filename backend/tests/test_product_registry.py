@@ -98,29 +98,29 @@ class TestAC1WorkspaceStore:
 
 class TestAC2DeriveRole:
     @pytest.mark.parametrize(
-        "rel_path,repo,expected_role",
+        "rel_path,expected_role",
         [
-            ("Projects/AIDLC/assets/deck.html", None, "Deliverables"),
+            ("Projects/AIDLC/assets/deck.html", "Deliverables"),
             # Attachments is INPUT (chat attachments), not a product OUTPUT — excluded
             # entirely (run_fe228bc0). derive_role returns Other so _classify drops it.
-            ("Attachments/2026-09-30/x.png", None, "Other"),
-            ("Knowledge/Designs/2026-09-30-x.md", None, "Deliverables"),
-            ("Knowledge/Mockups/2026-12-27-places.html", None, "Deliverables"),
-            ("Knowledge/Mockups/nav/notes.md", None, "Deliverables"),
+            ("Attachments/2026-09-30/x.png", "Other"),
+            ("Knowledge/Designs/2026-09-30-x.md", "Deliverables"),
+            ("Knowledge/Mockups/2026-12-27-places.html", "Deliverables"),
+            ("Knowledge/Mockups/nav/notes.md", "Deliverables"),
             # the folder of that shelf only: a source folder may have the same name
-            ("Knowledge/Notes/Mockups/x.md", None, "Knowledge"),
-            ("Projects/SwarmAI/2-understanding/TECH.md", None, "Knowledge"),
-            ("Knowledge/Library/2026-09-11-x.md", None, "Knowledge"),
-            ("Projects/SwarmAI/.artifacts/runs/run_x/REPORT.md", None, "Pipeline"),
-            ("Knowledge/DailyActivity/2026-09-30.md", None, "Activity"),
-            ("Knowledge/Signals/2026-09-29.md", None, "Activity"),
-            ("some/unclassified/thing.xyz", None, "Other"),
+            ("Knowledge/Notes/Mockups/x.md", "Knowledge"),
+            ("Projects/SwarmAI/2-understanding/TECH.md", "Knowledge"),
+            ("Knowledge/Library/2026-09-11-x.md", "Knowledge"),
+            ("Projects/SwarmAI/.artifacts/runs/run_x/REPORT.md", "Pipeline"),
+            ("Knowledge/DailyActivity/2026-09-30.md", "Activity"),
+            ("Knowledge/Signals/2026-09-29.md", "Activity"),
+            ("some/unclassified/thing.xyz", "Other"),
         ],
     )
-    def test_role_mapping(self, rel_path, repo, expected_role):
+    def test_role_mapping(self, rel_path, expected_role):
         from core.product_registry import derive_role
 
-        assert derive_role(rel_path, repo) == expected_role
+        assert derive_role(rel_path) == expected_role
 
     def test_delegates_kind_not_reimplemented(self):
         """derive_role must call needs_human_review._classify_kind, not fork it."""
@@ -135,7 +135,7 @@ class TestAC2DeriveRole:
 
         pr._classify_kind = spy
         try:
-            pr.derive_role("Projects/SwarmAI/2-understanding/TECH.md", None)
+            pr.derive_role("Projects/SwarmAI/2-understanding/TECH.md")
         finally:
             pr._classify_kind = real
         assert called.get("hit"), "derive_role must DELEGATE to _classify_kind"
@@ -461,14 +461,14 @@ class TestRun2RoleEnum:
 
         known = {"Deliverables", "Knowledge", "Pipeline", "Activity", "Other"}
         samples = [
-            ("Knowledge/Designs/x.html", None),
-            ("Projects/SwarmAI/2-understanding/TECH.md", None),
-            ("Projects/SwarmAI/.artifacts/runs/run_x/REPORT.md", None),
-            ("Knowledge/DailyActivity/2026-09-30.md", None),
-            ("randomconfig.xyz", None),
+            "Knowledge/Designs/x.html",
+            "Projects/SwarmAI/2-understanding/TECH.md",
+            "Projects/SwarmAI/.artifacts/runs/run_x/REPORT.md",
+            "Knowledge/DailyActivity/2026-09-30.md",
+            "randomconfig.xyz",
         ]
-        for rel, repo in samples:
-            r = derive_role(rel, repo)
+        for rel in samples:
+            r = derive_role(rel)
             assert str(r) in known or getattr(r, "value", r) in known, (
                 f"derive_role({rel!r}) returned {r!r} — not in the closed role set"
             )
@@ -904,7 +904,7 @@ class TestNoiseCleanupExclusions:
     def test_excluded_paths_derive_to_other(self, rel_path):
         from core.product_registry import derive_role
 
-        assert derive_role(rel_path, None) == "Other", f"{rel_path} should be excluded"
+        assert derive_role(rel_path) == "Other", f"{rel_path} should be excluded"
 
     @pytest.mark.parametrize(
         "rel_path,expected",
@@ -918,7 +918,7 @@ class TestNoiseCleanupExclusions:
     def test_deck_main_products_kept(self, rel_path, expected):
         from core.product_registry import derive_role
 
-        assert derive_role(rel_path, None) == expected, f"{rel_path} should be kept"
+        assert derive_role(rel_path) == expected, f"{rel_path} should be kept"
 
 
 class TestPurgeExcludedOnRebackfill:

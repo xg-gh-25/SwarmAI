@@ -127,7 +127,7 @@ def actor(by: Optional[str], session: Optional[str], why: Optional[str]) -> Acto
     return Actor("person" if by == "person" else "agent", sid, clean)
 
 
-def check(a: Actor, command: str, *, dispatch_id: str = "") -> None:
+def check(a: Actor, command: str) -> None:
     """Raise ActorError when an agent may not give *command* now (module docstring);
     the discard check needs the run's row and is ``discard_blocker``."""
     if not a.agent:

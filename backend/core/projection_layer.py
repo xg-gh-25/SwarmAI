@@ -236,10 +236,8 @@ class ProjectionLayer:
     """Project skill copies into a workspace for Claude SDK discovery.
 
     Merges skills from all three tiers (built-in, user, plugin) into
-    ``SwarmWS/.claude/skills/`` via ``shutil.copytree()``.  Built-in
-    skills are always projected unconditionally.  User and plugin skills
-    are projected based on the agent's ``allowed_skills`` list or the
-    ``allow_all`` flag.
+    ``SwarmWS/.claude/skills/`` via ``shutil.copytree()``: every
+    skill this platform can run.
 
     Stale entries (both legacy symlinks and real directories pointing to
     skills no longer available) are cleaned up on every projection pass.
@@ -259,17 +257,11 @@ class ProjectionLayer:
     async def project_skills(
         self,
         workspace_path: Path,
-        allowed_skills: list[str] | None = None,
-        allow_all: bool = False,
     ) -> None:
         """Project skill copies into ``workspace_path/.claude/skills/``.
 
-        Built-in skills are **always** projected unconditionally.  For
-        user and plugin skills:
-
-        - If *allow_all* is ``True``, project everything.
-        - Otherwise, project only those whose ``folder_name`` appears in
-          *allowed_skills*.
+        Every skill this platform can run is projected; which ones an agent may
+        invoke is decided per call (``hook_builder``).
 
         Stale entries (for skills no longer in the target set) are
         removed — both legacy symlinks and real directories.  Each skill
@@ -280,9 +272,6 @@ class ProjectionLayer:
         Args:
             workspace_path: Root of the SwarmWorkspace (e.g.
                 ``<app_data>/SwarmWS``).
-            allowed_skills: Folder names the current agent may access.
-                Ignored when *allow_all* is ``True``.
-            allow_all: If ``True``, project all skills from every tier.
 
         The files are compared and copied on the 'skills' pool, whose one thread runs
         projections whole and in the order they were asked for here. The skill list is read
@@ -290,15 +279,12 @@ class ProjectionLayer:
         older list.
         """
         cache = await self._skill_manager.get_cache()
-        await executors.run_in(
-            "skills", self._project, cache, workspace_path, allowed_skills, allow_all)
+        await executors.run_in("skills", self._project, cache, workspace_path)
 
     def _project(
         self,
         cache: dict,
         workspace_path: Path,
-        allowed_skills: list[str] | None,
-        allow_all: bool,
     ) -> None:
         """``project_skills`` for the skill list *cache*. Blocking; only on the 'skills' pool."""
         skills_dir = workspace_path / ".claude" / "skills"
@@ -308,31 +294,14 @@ class ProjectionLayer:
         is_hive = os.environ.get("SWARMAI_MODE") == "hive"
         _hive_excluded = {"macos", "desktop"} if is_hive else set()
 
-        # Determine which skills to project
-        allowed_set = set(allowed_skills) if allowed_skills else set()
         target_skills: dict[str, Path] = {}
         skipped_platform: list[str] = []
 
         for folder_name, info in cache.items():
-            # Filter by platform before tier check
             if info.platform in _hive_excluded:
                 skipped_platform.append(folder_name)
                 continue
-
-            if info.source_tier == "built-in":
-                # Built-in skills are ALWAYS projected (trusted platform skills)
-                target_skills[folder_name] = info.path
-            elif allow_all:
-                # allow_all (e.g. the default desktop agent) projects every tier,
-                # incl. ddd domain skills — so on SwarmAI they are fully available.
-                target_skills[folder_name] = info.path
-            elif folder_name in allowed_set:
-                # ddd / user / plugin skills are ALLOW-LIST-GATED — projected only
-                # when explicitly authorized. DDD domain skills are NOT always-on
-                # like built-in: source_tier=="built-in" is the ONLY auth-bypass
-                # signal (see hook_builder builtin_names). Authorization of domain
-                # skills to non-allow_all agents is a distribution-time concern.
-                target_skills[folder_name] = info.path
+            target_skills[folder_name] = info.path
 
         if skipped_platform:
             logger.info(
@@ -614,6 +583,6 @@ async def refresh_workspace_skills(workspace: Path, *, why: str) -> None:
             # would keep its old skill set
             skill_manager.invalidate_cache()
             await skill_manager.get_cache()
-            await ProjectionLayer(skill_manager).project_skills(workspace, allow_all=True)
+            await ProjectionLayer(skill_manager).project_skills(workspace)
         except Exception as exc:  # noqa: BLE001 — see the docstring
             logger.error("skill refresh after %s failed: %s", why, exc)

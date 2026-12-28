@@ -292,7 +292,7 @@ class TestModelWrittenRecord:
                             staticmethod(lambda prompt: answer))
         msgs = [_user("修一下解析器空行崩溃的问题"), _assistant("好的，已修复。")]
         summary = await pipeline.summarize(
-            msgs, session_id="s1", open_todos=[{"id": "t-open", "title": "修解析器"}])
+            msgs, open_todos=[{"id": "t-open", "title": "修解析器"}])
         assert summary.enriched is True
         assert summary.session_title == "解析器修复"
         assert summary.summary_sentence == "修好了解析器的空行崩溃，测试全绿。"
@@ -307,7 +307,7 @@ class TestModelWrittenRecord:
                             staticmethod(lambda prompt: {}))
         msgs = [_user("Does it handle concurrent streams? What about the edge case?"),
                 _assistant("Yes.")]
-        summary = await pipeline.summarize(msgs, session_id="s1")
+        summary = await pipeline.summarize(msgs)
         assert summary.enriched is False
         assert summary.summary_sentence == ""
         assert summary.todos == [] and summary.deliverables == []
@@ -373,7 +373,7 @@ class TestModelWrittenRecord:
                             staticmethod(lambda prompt: prompts.append(prompt) or answer))
         so_far = {"title": "Parser", "summary_sentence": "s",
                   "todos": [{"action": "new", "title": "APPLIED-EARLIER"}]}
-        summary = await pipeline.summarize([_user("more on the parser please")], session_id="s",
+        summary = await pipeline.summarize([_user("more on the parser please")],
                                            open_todos=[], so_far=so_far)
         assert summary.session_title == "Parser fix" and summary.deliverables == ["x y"]
         assert "record so far" in prompts[0]           # one message is enough when continuing
@@ -610,7 +610,7 @@ class TestSentenceLimit:
             calls.append(kw.get("name", "summary"))
             return self._answer(self.LONG) if kw.get("name") != "sentence" else {"summary_sentence": self.SHORT}
         monkeypatch.setattr(SummarizationPipeline, "_call_enrichment_llm", staticmethod(llm))
-        summary = await pipeline.summarize([_user("评估一下 Swarm Run 设计"), _assistant("好的")], session_id="s1")
+        summary = await pipeline.summarize([_user("评估一下 Swarm Run 设计"), _assistant("好的")])
         assert summary.summary_sentence == self.SHORT
         assert calls == ["summary", "sentence"]
 
@@ -622,7 +622,7 @@ class TestSentenceLimit:
             calls.append(kw.get("name", "summary"))
             return self._answer(self.LONG) if kw.get("name") != "sentence" else {"summary_sentence": self.LONG + "还有"}
         monkeypatch.setattr(SummarizationPipeline, "_call_enrichment_llm", staticmethod(llm))
-        summary = await pipeline.summarize([_user("评估一下 Swarm Run 设计"), _assistant("好的")], session_id="s1")
+        summary = await pipeline.summarize([_user("评估一下 Swarm Run 设计"), _assistant("好的")])
         assert summary.summary_sentence == self.LONG
         assert calls == ["summary", "sentence"]          # one more call at most
 
@@ -631,5 +631,5 @@ class TestSentenceLimit:
         calls = []
         monkeypatch.setattr(SummarizationPipeline, "_call_enrichment_llm",
                             staticmethod(lambda prompt, **kw: calls.append(1) or self._answer(self.SHORT)))
-        summary = await pipeline.summarize([_user("评估一下 Swarm Run 设计"), _assistant("好的")], session_id="s1")
+        summary = await pipeline.summarize([_user("评估一下 Swarm Run 设计"), _assistant("好的")])
         assert summary.summary_sentence == self.SHORT and calls == [1]

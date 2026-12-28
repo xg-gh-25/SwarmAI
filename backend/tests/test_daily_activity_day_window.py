@@ -241,7 +241,7 @@ def test_the_hook_declares_its_own_hang_guard_and_others_keep_the_default():
 
 
 def test_a_slow_hook_with_its_own_timeout_is_not_cut_at_the_default():
-    from core.session_hooks import SessionLifecycleHookManager
+    from core.session_hooks import BackgroundHookExecutor, SessionLifecycleHookManager
 
     done: list[str] = []
 
@@ -255,7 +255,12 @@ def test_a_slow_hook_with_its_own_timeout_is_not_cut_at_the_default():
 
     manager = SessionLifecycleHookManager(timeout_seconds=0.1)
     manager.register(_Slow())
-    asyncio.run(manager.fire_post_session_close(_ctx()))
+
+    async def _chain():
+        executor = BackgroundHookExecutor(manager)
+        executor.fire(_ctx())
+        await executor.drain(timeout=5.0)
+    asyncio.run(_chain())
     assert done == ["slow"]
 
 

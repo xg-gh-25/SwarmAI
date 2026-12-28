@@ -91,8 +91,8 @@ class TestStructuredRecall:
         assert ddd[0]["score"] == 0.67 and ddd[0]["source"] == "TECH.md § Context"
 
     def test_flatten_domains_without_score_marked_has_score_false(self):
-        """context_files/session have NO comparable score; codeintel `rank` is a
-        raw negative FTS5 value — none should surface a fake [0,1] score."""
+        """context_files/session have NO comparable score — none should surface a
+        fake [0,1] score."""
         from core.session_router import _flatten_recall_hits
         from core.recall_multi import BucketedRecall
 
@@ -101,9 +101,8 @@ class TestStructuredRecall:
             buckets={
                 "context_files": [{"section": "Guidelines", "content": "some memory"}],
                 "session": [{"text": "a past chat blob"}],
-                "codeintel": [{"name": "foo", "file_path": "a.py", "rank": -8.42}],
             },
-            hit_layers={"context_files": "keyword", "session": "fts", "codeintel": "graph"},
+            hit_layers={"context_files": "keyword", "session": "fts"},
         )
         hits = _flatten_recall_hits(result)
         for h in hits:
@@ -111,8 +110,6 @@ class TestStructuredRecall:
         # sources synthesized/real, never blank
         cf = next(h for h in hits if h["domain"] == "context_files")
         assert cf["source"] == "Guidelines"
-        ci = next(h for h in hits if h["domain"] == "codeintel")
-        assert ci["source"] == "foo"  # name preferred over synth label
 
     def test_flatten_never_raises_on_bad_shape(self):
         """A shape surprise must yield [] (or partial), never raise into the recall leg.

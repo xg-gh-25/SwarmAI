@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from tests import opened_dispatch
 from core import swarm_out
 from tests import _hive_work_fake as _work
 from core.swarm_out_bridge import MAX_COMMAND_CHARS, _ask_record, approval_digest, approval_view
@@ -136,7 +137,7 @@ def test_a_refused_answer_is_listed_as_not_delivered():
         B + "closed/s3/r3.json": json.dumps({"request_id": "r3"}).encode(),   # done
         B + "ask/s4/r4.json": _ask("s4", "r4"),             # still open
     })
-    asks = swarm_out._open_asks(s3, "bucket", "worker-1")
+    asks = swarm_out._open_asks(s3, "bucket", "worker-1", [], None)
     by_rid = {a["request_id"]: a for a in asks}
     assert set(by_rid) == {"r1", "r4"}
     assert by_rid["r1"]["refused"] is True and "refused" not in by_rid["r4"]
@@ -144,7 +145,7 @@ def test_a_refused_answer_is_listed_as_not_delivered():
 
 def test_one_malformed_ask_hides_no_other():
     s3 = ListingS3({B + "ask/s1/r1.json": b"{not json", B + "ask/s2/r2.json": _ask("s2", "r2")})
-    assert [a["request_id"] for a in swarm_out._open_asks(s3, "bucket", "worker-1")] == ["r2"]
+    assert [a["request_id"] for a in swarm_out._open_asks(s3, "bucket", "worker-1", [], None)] == ["r2"]
 
 
 # ── answering ────────────────────────────────────────────────────────────────
@@ -192,7 +193,7 @@ def test_a_read_timeout_is_recorded_like_a_timeout(monkeypatch, tmp_path):
     monkeypatch.setattr(swarm_out, "_client", lambda inst, timeout=None: httpx.AsyncClient(
         base_url=swarm_out._base(inst), transport=httpx.MockTransport(handler)))
     with pytest.raises(swarm_out.SwarmOutError, match="may be running"):
-        asyncio.run(swarm_out.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     row = json.loads((tmp_path / "dispatches.jsonl").read_text())
     assert row["session_id"] is None
 
@@ -241,7 +242,7 @@ def test_an_old_close_is_not_read_and_not_listed():
             return super().get_object(Bucket, Key)
     s3 = Old({B + "ask/s1/r1.json": _ask("s1", "r1"), B + "answer/s1/r1.json": b"{}",
               B + "closed/s1/r1.json": json.dumps({"why": "answer_refused"}).encode()})
-    assert swarm_out._open_asks(s3, "bucket", "worker-1") == []
+    assert swarm_out._open_asks(s3, "bucket", "worker-1", [], None) == []
     assert reads == []
 
 
@@ -271,7 +272,7 @@ def test_a_plain_close_with_no_answer_is_not_read():
             return super().get_object(Bucket, Key)
     s3 = Counting({B + "ask/s1/r1.json": _ask("s1", "r1"),
                    B + "closed/s1/r1.json": json.dumps({"request_id": "r1"}).encode()})
-    assert swarm_out._open_asks(s3, "bucket", "worker-1") == []
+    assert swarm_out._open_asks(s3, "bucket", "worker-1", [], None) == []
     assert reads == []
 
 

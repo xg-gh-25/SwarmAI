@@ -26,6 +26,7 @@ import aiosqlite
 import pytest
 
 from database.sqlite import SQLiteDatabase
+from tests.pending_rows import queue_message
 
 SID = "sess-steer"
 
@@ -85,7 +86,7 @@ async def _row(db_path: Path, row_id: str) -> dict:
 async def test_an_inflight_steer_is_neither_history_nor_queue(pending, db_path: Path):
     await _live_user_row(db_path, "steer-1", "c-steer")
     assert await pending.mark_steer_inflight(SID, "steer-1") is True
-    queued = await pending.persist_pending(SID, user_message="queued", content=None, agent_id="a")
+    queued = await queue_message(SID, user_message="queued", content=None, agent_id="a")
     r = await _row(db_path, "steer-1")
     assert r["sent"] == 0 and r["claimed_at"] is not None and r["pending_seq"] is None
     assert r["metadata"] == {"client_id": "c-steer", "steer": "inflight"}
@@ -108,7 +109,7 @@ async def test_only_a_delivered_user_row_goes_in_flight(pending, db_path: Path):
     await _live_user_row(db_path, "steer-1", "c-steer")
     assert await pending.mark_steer_inflight(SID, "steer-1") is True
     assert await pending.mark_steer_inflight(SID, "steer-1") is False  # already in flight
-    q = await pending.persist_pending(SID, user_message="queued", content=None, agent_id="a")
+    q = await queue_message(SID, user_message="queued", content=None, agent_id="a")
     assert await pending.mark_steer_inflight(SID, q.id) is False       # a queued row
     assert (await _row(db_path, q.id))["metadata"].get("steer") is None
     assert await pending.mark_steer_inflight(SID, "no-such-row") is False
@@ -120,7 +121,7 @@ async def test_b3_no_steer_while_a_message_is_queued(pending, db_path: Path):
     2026-10-25 §5, B3): the claim refuses while the session has a queued row, in the
     same statement (under the seq lock the queue writers hold), so there is no
     check-then-claim window. A steer in flight does not count as queued."""
-    q = await pending.persist_pending(SID, user_message="queued", content=None, agent_id="a")
+    q = await queue_message(SID, user_message="queued", content=None, agent_id="a")
     await _live_user_row(db_path, "steer-1", "c-steer")
     assert await pending.mark_steer_inflight(SID, "steer-1") is False
     r = await _row(db_path, "steer-1")
@@ -211,7 +212,7 @@ async def test_b1_restamp_touches_only_a_steer_row(pending, db_path: Path):
 async def test_a_released_steer_is_queued_last_and_drains_once(pending, db_path: Path):
     await _live_user_row(db_path, "steer-1", "c-steer")
     await pending.mark_steer_inflight(SID, "steer-1")
-    first = await pending.persist_pending(SID, user_message="queued", content=None, agent_id="a")
+    first = await queue_message(SID, user_message="queued", content=None, agent_id="a")
 
     seq = await pending.release_steer(SID, "steer-1")
     assert seq == first.pending_seq + 1
@@ -264,7 +265,7 @@ async def _owner_died(db_path: Path) -> None:
 async def test_startup_requeues_an_inflight_steer_with_a_seq(pending, db_path: Path):
     """A daemon that died before the echo: the CLI never ran it (E7), so it goes back
     to the queue -- with a seq, or claim takes it and mark_sent_batch never flips it."""
-    other = await pending.persist_pending(SID, user_message="queued", content=None, agent_id="a")
+    other = await queue_message(SID, user_message="queued", content=None, agent_id="a")
     await pending.claim_pending_batch(SID)                       # a drain in flight
     await _live_user_row(db_path, "steer-1", "c-steer")
     await pending.mark_steer_inflight(SID, "steer-1")

@@ -127,7 +127,7 @@ async def test_ddd_runs_on_a_later_message_once_the_project_is_known():
     import core.session_router as sr
     calls = []
 
-    def _fake_ddd(options, msg, project, deliver=None):
+    def _fake_ddd(msg, project, deliver=None):
         calls.append(project)
         deliver("\n\n## Project DDD — [DDD:SwarmAI]\nsection list")
 
@@ -183,17 +183,6 @@ def test_live_memory_recall_scores_only_entries_outside_the_prompt(tmp_path):
     assert "decision from March" in out.buckets["context_files"][0]["content"]
     assert allin.buckets["context_files"] == [] and allin.hit_layers["context_files"] == "in_prompt"
     assert cli.buckets["context_files"]           # no prompt_text: whole-file, as before
-
-
-def test_code_hits_match_the_symbol_name_not_a_project_name(monkeypatch):
-    import core.recall_multi as rm
-    monkeypatch.setattr(rm, "list_project_names", lambda: ["SwarmAI"])
-    hits = [{"name": "_Parser", "id": "a", "file_path": "skills/s_autonomous-pipeline/x.py"},
-            {"name": "_find_swarmai_repo", "id": "b", "file_path": "core/x.py"},
-            {"name": "build", "id": "c", "file_path": "core/session_router.py"}]
-    out = filter_recall(BucketedRecall(
-        query="SwarmAI s_autonomous-pipeline session_router", buckets={"codeintel": hits}))
-    assert [h["name"] for h in out.buckets["codeintel"]] == ["build"]   # via its file
 
 
 def test_followup_recall_is_smaller_than_the_first():

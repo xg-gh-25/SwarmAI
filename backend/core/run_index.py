@@ -6,7 +6,6 @@ system-stability design).
   again only when its (mtime_ns, size) changed since the last call, so a call costs
   one directory walk + one stat per run instead of parsing the whole history
   (1027 files / 7.4 MB measured 2026-10-21: ~200 ms to parse, ~20 ms to stat).
-- ``live_runs(workspace)`` — the same, only status running / paused.
 - ``recent(workspace)`` — runs whose run.json changed in the last
   ``RUN_WINDOW_DAYS`` (30); older files are not opened. What the nav shows.
 
@@ -123,11 +122,6 @@ def _scan(workspace: "str | Path", since: "float | None") -> "list[RunFile]":
         for gone in [k for k in _CACHE if k.startswith(prefix) and k not in seen]:
             del _CACHE[gone]
     return out
-
-
-def live_runs(workspace: "str | Path") -> "list[RunFile]":
-    """The running / paused runs under *workspace*."""
-    return [r for r in runs(workspace) if r.data.get("status") in LIVE_STATUSES]
 
 
 def _clear_for_tests() -> None:

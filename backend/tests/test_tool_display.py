@@ -186,23 +186,6 @@ async def test_orchestrator_tool_use_carries_display():
     assert tu and tu[0]["display"] == tool_display("Bash", {"command": "git log -3"})
 
 
-@pytest.mark.asyncio
-async def test_orchestrator_without_summarizer_still_sets_display():
-    """The no-summarizer branch has nothing to redact with, so it shows no object."""
-    import sys
-    from unittest.mock import patch
-
-    from claude_agent_sdk import AssistantMessage, SystemMessage, ToolUseBlock
-
-    with patch.dict(sys.modules, {"core.tool_summarizer": None}):
-        events = await _stream([
-            SystemMessage(subtype="init", data={"session_id": "s"}),
-            AssistantMessage(content=[ToolUseBlock(id="b1", name="mcp__srv__do_it", input={"x": "secret"})], model="m"),
-        ])
-    tu = _tool_uses(events)
-    assert tu and tu[0]["display"] == {"tool": "do_it", "object": "", "key": ""}
-
-
 def test_display_survives_persist_cleaning():
     from core.session_router import _clean_blocks_for_persist
 

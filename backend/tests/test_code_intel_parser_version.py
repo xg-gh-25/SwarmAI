@@ -166,7 +166,6 @@ def test_the_daemon_recall_leg_stamps_an_older_graph(built, monkeypatch):
     ref = CodeIntelDb(db_path=db, repo="repo", repo_root=repo.resolve())
     hits = recall_multi._graph_codeintel_hits("a", ref, g, 5)
     assert hits and all(h.get("graph_stale") for h in hits), hits
-    assert "older parser" in hits[0]["stale_reason"]
 
 
 def test_build_children_parse_one_at_a_time(built, monkeypatch, tmp_path):

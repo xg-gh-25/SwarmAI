@@ -107,15 +107,13 @@ def test_a_landing_is_read_from_its_stamp(tmp_path, monkeypatch):
     assert rows["b.py"]["status"] == "added" and rows["b.py"]["gitRoot"] == str(repo)
 
 
-def test_turn_filter_and_other_sessions(tmp_path, monkeypatch):
+def test_other_sessions_are_left_out(tmp_path, monkeypatch):
     repo = _repo(tmp_path / "proj")
     _land(monkeypatch, repo, "t1", {"b.py": "b\n"}, turn=T1)
     _land(monkeypatch, repo, "t2", {"c.py": "c\n"}, turn=T2)
     _land(monkeypatch, repo, "t3", {"d.py": "d\n"}, sid=OTHER, turn=T2)
     _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "plain")
     assert [x["turn"] for x in _read(repo)["landed"]] == [T2, T1]
-    [only] = _read(repo, turn_id=T2)["landed"]
-    assert [f["path"] for f in only["files"]] == ["c.py"]
 
 
 def test_reset_back_and_forth_and_a_deleted_entry_change_nothing(tmp_path, monkeypatch):

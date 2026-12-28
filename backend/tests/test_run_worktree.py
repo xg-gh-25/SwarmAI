@@ -5,11 +5,9 @@ Methodology: real git in temp repos (a "main checkout" with its own empty hooks 
 so the machine's global git hooks never run), WT_ROOT / ledger redirected into
 tmp_path through SWARM_WORKTREE_ROOT / SWARM_WORKTREE_LEDGER. Invariants pinned:
 - the worktree is derived from run_id and every use re-validates it;
-- T excludes un-added files and B; un-added files block landing;
+- T excludes un-added files and B;
 - sync rebases onto the moved integration branch and reports conflicts until the
   unmerged list is empty;
-- landing is ff-only: keeps non-overlapping uncommitted main edits, refuses on
-  overlap / moved branch, and always returns the worktree to HEAD == base;
 - an unintegrated worktree is deleted only after a verified ledger snapshot;
 - the run lock is re-entrant per thread and excludes other processes.
 """
@@ -37,9 +35,7 @@ def _projection_is_the_signed_view(monkeypatch):
     from core import run_worktree as _rw
     # an "integrated" row stands in for the signed landing the real view reads
     monkeypatch.setattr(_rw, "_signed_view", lambda f, d: {
-        **d, "id": f.parent.name, "project": f.parents[3].name,
-        "_settled": any(isinstance(e, dict) and e.get("state") in ("integrated", "released")
-                        for e in d.get("worktrees") or [])})
+        **d, "id": f.parent.name, "project": f.parents[3].name})
 
 
 RUN = "run_abc123"
@@ -290,94 +286,14 @@ def test_sync_untracked_collision_restores_invariant(env):
     assert rw.changed_paths(wt, e["base"], rw.change_tree(wt, RUN)) == ["a.py"]
 
 
-# ── landing ─────────────────────────────────────────────────────────────────────
-def _ready(env, edit=("a.py", "a = 2\n")):
-    e = rw.create(RUN, "swarmai", env["main"])
-    wt = rw.wt_path(RUN, "swarmai")
-    (wt / edit[0]).write_text(edit[1])
-    return e, wt, rw.change_tree(wt, RUN)
-
-
-def _write_b(wt):
-    d = wt / ".aidlc" / "deliverables" / RUN
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "REPORT.md").write_text("# report\n")
-    return [f".aidlc/deliverables/{RUN}/REPORT.md"]
-
-
-def test_land_ff_keeps_non_overlapping_main_edits(env):
-    main = env["main"]
-    (main / "b.py").write_text("b = 'staged by someone'\n")
-    _g(main, "add", "b.py")
-    (main / "c.py").write_text("c = 'unstaged by someone'\n")
-    e, wt, t = _ready(env)
-    res = rw.land(RUN, e, main, "msg\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>", t, write_b=_write_b)
-    assert _g(main, "rev-parse", "HEAD") == res["sha"] and e["state"] == "integrated"
-    assert (main / "a.py").read_text() == "a = 2\n"
-    assert (main / "c.py").read_text() == "c = 'unstaged by someone'\n"
-    assert "b.py" in _g(main, "diff", "--cached", "--name-only")
-    assert sorted(res["files"]) == sorted(["a.py", f".aidlc/deliverables/{RUN}/REPORT.md"])
-    assert _g(main, "show", "--name-only", "--format=", "HEAD").split() == sorted(res["files"])
-
-
-def test_land_blocked_by_overlapping_uncommitted_edit(env):
-    e, wt, t = _ready(env)
-    (env["main"] / "a.py").write_text("a = 'someone'\n")
-    before = _g(env["main"], "rev-parse", "HEAD")
-    with pytest.raises(rw.WorktreeError) as ei:
-        rw.land(RUN, e, env["main"], "m", t)
-    assert ei.value.code == "blocked_by_uncommitted"
-    assert _g(env["main"], "rev-parse", "HEAD") == before
-    assert (env["main"] / "a.py").read_text() == "a = 'someone'\n"
-    assert _g(wt, "rev-parse", "HEAD") == e["base"] and e["state"] == "active"
-
-
-@pytest.mark.parametrize("case,code", [
-    ("moved", "needs_resync"), ("edited", "changed_since_review"),
-    ("untracked", "untracked_new_files"),
-])
-def test_land_preconditions(env, case, code):
-    e, wt, t = _ready(env)
-    if case == "moved":
-        _commit_main(env["main"], "b.py", "b = 9\n")
-    elif case == "edited":
-        (wt / "a.py").write_text("a = 3\n")
-    else:
-        (wt / "foo_helper.py").write_text("x = 1\n")
-    with pytest.raises(rw.WorktreeError) as ei:
-        rw.land(RUN, e, env["main"], "m", t)
-    assert ei.value.code == code
-    assert _g(wt, "rev-parse", "HEAD") == e["base"]
-
-
-def test_land_commit_timeout_returns_worktree_to_base(env, monkeypatch):
-    hook = env["hooks"] / "pre-commit"
-    hook.write_text("#!/bin/sh\nsleep 5\n")
-    hook.chmod(0o755)
-    monkeypatch.setattr(rw, "COMMIT_TIMEOUT_S", 1.0)
-    e, wt, t = _ready(env)
-    before = _g(env["main"], "rev-parse", "HEAD")
-    with pytest.raises(rw.WorktreeError) as ei:
-        rw.land(RUN, e, env["main"], "m", t)
-    assert ei.value.code == "commit_slow"
-    assert _g(wt, "rev-parse", "HEAD") == e["base"]
-    assert _g(env["main"], "rev-parse", "HEAD") == before
-
-
-def test_land_rejects_gitlink_and_outside_symlink(env):
-    e = rw.create(RUN, "swarmai", env["main"])
-    wt = rw.wt_path(RUN, "swarmai")
-    os.symlink("/etc/passwd", wt / "evil")
-    _g(wt, "add", "evil")
-    with pytest.raises(rw.WorktreeError) as ei:
-        rw.land(RUN, e, env["main"], "m", rw.change_tree(wt, RUN))
-    assert ei.value.code == "path_rejected"
-
-
 # ── release / ledger / sweep ──────────────────────────────────────────────────
 def test_release_integrated_removes_worktree_and_branch(env):
-    e, wt, t = _ready(env)
-    rw.land(RUN, e, env["main"], "m", t)
+    e = rw.create(RUN, "swarmai", env["main"])
+    wt = rw.wt_path(RUN, "swarmai")
+    (wt / "a.py").write_text("a = 2\n")
+    _g(wt, "commit", "-q", "-a", "-m", "m")
+    _g(env["main"], "merge", "-q", "--ff-only", f"run/{RUN}")
+    e.update(state="integrated", base=_g(wt, "rev-parse", "HEAD"))
     state = {"worktrees": [e]}
     res = rw.release(RUN, state, {"swarmai": env["main"]}, "completed")
     assert res[0]["ok"] and e["state"] == "released" and not wt.exists()
@@ -432,13 +348,6 @@ def test_release_mid_rebase_keeps_conflict_work(env):
     assert "half resolved" in diff
 
 
-def test_ledger_snapshots_never_expire_without_authorized_discard(env):
-    ledger = rw.ledger_root() / RUN / "swarmai"
-    ledger.mkdir(parents=True)
-    marker = ledger / "meta.json"; marker.write_text("{}")
-    report = {"ledgers_purged": 0}
-    rw._purge_ledgers(10**12, report)
-    assert marker.is_file() and report["ledgers_purged"] == 0
 def test_sweep_quarantines_unregistered_and_releases_terminal(env):
     ws = env["tmp"] / "ws"
     rd = ws / "Projects" / "P" / ".artifacts" / "runs" / RUN
@@ -588,7 +497,7 @@ def test_sweep_keeps_with_reason_when_git_cannot_answer(env, monkeypatch, where,
             raise rw.WorktreeError("git_timeout", f"git {args[0]} timed out after 60s")
         return real_git(cwd, *args, **kw)
     monkeypatch.setattr(rw, "git", blocked)
-    rep = rw.sweep(ws, owner_active=lambda sid: False, release_orphans=True)
+    rep = rw.sweep(ws, owner_active=lambda sid: False)
     assert rep["errors"] == [], rep
     assert any(k.startswith(f"{RUN}/swarmai: git could not tell") and "timed out" in k
                for k in rep["kept"]), rep
@@ -611,7 +520,7 @@ def test_sweep_never_touches_another_workspaces_worktrees(env):
     rw.create(RUN, "swarmai", env["main"], workspace=real_ws)
     other = env["tmp"] / "scratch"
     (other / "Projects").mkdir(parents=True)
-    rep = rw.sweep(other, owner_active=lambda sid: False, release_orphans=True)
+    rep = rw.sweep(other, owner_active=lambda sid: False)
     assert rw.wt_path(RUN, "swarmai").is_dir() and not rep["released"] and not rep["quarantined"]
 
 
@@ -737,15 +646,6 @@ def test_entry_main_cross_checks_git_and_the_pinned_path(env):
         rw.entry_main(RUN, dict(e, git_common_dir=str(other / ".git")))
 
 
-def test_entry_main_of_a_released_entry_needs_matching_common_dir(env):
-    e = rw.create(RUN, "swarmai", env["main"])
-    rw._remove(RUN, e, env["main"], merged=True)
-    assert rw.entry_main(RUN, e) == env["main"]
-    other = _init_repo(env["tmp"] / "else" / "y", env["hooks"])
-    with pytest.raises(rw.WorktreeError):
-        rw.entry_main(RUN, dict(e, main=str(other)))
-
-
 def test_a_run_with_no_worktree_claims_nothing(env):
     """A run owns a session's writes only through its worktrees: one with none yet claims
     nothing (a repository a run does not name is edited in place)."""
@@ -815,12 +715,6 @@ def test_own_isolated_runs_lists_every_owned_run_newest_first(env):
     assert rw.own_isolated_runs("", ws) == [] and rw.own_isolated_run("", ws) is None
 
 
-def test_adopt_records_a_worktree_left_unrecorded(env):
-    rw.create(RUN, "swarmai", env["main"])
-    e = rw.adopt(RUN, "swarmai", env["main"])
-    assert e["state"] == "active" and rw.validate(RUN, e, env["main"]) == rw.wt_path(RUN, "swarmai")
-
-
 def test_release_unintegrated_with_dependency_link_snapshots(env):
     """A worktree carrying the desktop/node_modules link (already in info/exclude)
     releases with a ledger snapshot: naming the ignored link in an :(exclude)
@@ -850,87 +744,6 @@ def test_release_unintegrated_with_dependency_link_snapshots(env):
     assert not any(p.startswith("desktop/node_modules") for p in tree)
 
 
-# ── carry-over after a rebase, uncommitted main edits (auto-landing) ──────────
-_LINES = "".join(f"l{i} = {i}\n" for i in range(1, 9))
-
-
-def _multi(env):
-    _commit_main(env["main"], "m.py", _LINES, msg="multi-line file")
-
-
-def test_land_carries_another_sessions_uncommitted_edit_in_the_same_file(env):
-    """Another session edits a different hunk of a file the run changed: the landing
-    merges it in place instead of blocking — HEAD gets the run's change only, the
-    working file keeps both, and their bytes were saved before anything was touched."""
-    _multi(env)
-    e, wt, t = _ready(env, edit=("m.py", _LINES.replace("l2 = 2", "l2 = 'run'")))
-    theirs = _LINES.replace("l7 = 7", "l7 = 'them'")
-    (env["main"] / "m.py").write_text(theirs)
-    res = rw.land(RUN, e, env["main"], "m", t)
-    assert res["carried_uncommitted"] == ["m.py"]
-    assert _g(env["main"], "show", "HEAD:m.py") + "\n" == _LINES.replace("l2 = 2", "l2 = 'run'")
-    both = _LINES.replace("l2 = 2", "l2 = 'run'").replace("l7 = 7", "l7 = 'them'")
-    assert (env["main"] / "m.py").read_text() == both
-    assert _g(env["main"], "diff", "--name-only") == "m.py"
-    kept = list((rw.ledger_root() / RUN / "main-uncommitted").rglob("m.py"))
-    assert kept and kept[0].read_text() == theirs
-
-
-@pytest.mark.parametrize("case", ["conflict", "staged"])
-def test_land_still_blocks_an_uncommitted_edit_it_cannot_merge(env, case):
-    _multi(env)
-    e, wt, t = _ready(env, edit=("m.py", _LINES.replace("l2 = 2", "l2 = 'run'")))
-    theirs = _LINES.replace("l2 = 2", "l2 = 'them'" if case == "conflict" else "l2 = 2") \
-        .replace("l8 = 8", "l8 = 'x'")
-    (env["main"] / "m.py").write_text(theirs)
-    if case == "staged":
-        _g(env["main"], "add", "m.py")
-    before = _g(env["main"], "rev-parse", "HEAD")
-    with pytest.raises(rw.WorktreeError) as ei:
-        rw.land(RUN, e, env["main"], "m", t)
-    assert ei.value.code == "blocked_by_uncommitted"
-    assert _g(env["main"], "rev-parse", "HEAD") == before
-    assert (env["main"] / "m.py").read_text() == theirs
-    assert _g(wt, "rev-parse", "HEAD") == e["base"]
-
-
-def test_land_puts_their_bytes_back_when_the_merge_fails(env, monkeypatch):
-    _multi(env)
-    e, wt, t = _ready(env, edit=("m.py", _LINES.replace("l2 = 2", "l2 = 'run'")))
-    theirs = _LINES.replace("l7 = 7", "l7 = 'them'")
-    (env["main"] / "m.py").write_text(theirs)
-    real = rw.git
-
-    def boom(cwd, *args, **kw):
-        if args[:1] == ("merge",):
-            raise rw.WorktreeError("git_timeout", "simulated")
-        return real(cwd, *args, **kw)
-    monkeypatch.setattr(rw, "git", boom)
-    with pytest.raises(rw.WorktreeError):
-        rw.land(RUN, e, env["main"], "m", t)
-    assert (env["main"] / "m.py").read_text() == theirs
-
-
-def test_land_restores_their_bytes_when_git_fails_after_checkout(env, monkeypatch):
-    """git can update the file and then fail (a ref lock): their bytes still go back."""
-    _multi(env)
-    run_v = _LINES.replace("l2 = 2", "l2 = 'run'")
-    e, wt, t = _ready(env, edit=("m.py", run_v))
-    theirs = _LINES.replace("l7 = 7", "l7 = 'them'")
-    (env["main"] / "m.py").write_text(theirs)
-    real = rw.git
-
-    def half(cwd, *args, **kw):
-        if args[:1] == ("merge",):
-            (env["main"] / "m.py").write_text(run_v)
-            return subprocess.CompletedProcess(args, 1, "", "fatal: cannot lock ref")
-        return real(cwd, *args, **kw)
-    monkeypatch.setattr(rw, "git", half)
-    with pytest.raises(rw.WorktreeError):
-        rw.land(RUN, e, env["main"], "m", t)
-    assert (env["main"] / "m.py").read_text() == theirs
-
-
 def test_deliver_done_reads_the_v1_stage_map():
     """R6 review: run.json ``stages`` is v1's {stage: state} map, not old records."""
     assert rw._deliver_done({"stages": {"deliver": "completed", "reflect": "open"}})
@@ -951,26 +764,6 @@ def test_without_a_declaration_nothing_is_linked(env):
     e = rw.create(RUN, "swarmai", env["main"])
     assert e["dep_links"] == []
     assert not os.path.lexists(rw.wt_path(RUN, "swarmai") / "desktop" / "node_modules")
-
-
-def test_land_writes_the_landing_stamp(env, monkeypatch):
-    """design 2026-10-29-pipeline-retro-fixes F1: the run's merge into main is recorded
-    with core/session_landings.stamp, so the turn's changes card reads it."""
-    from core import app_session_id as asi
-    sid, turn = "11111111-2222-3333-4444-555555555555", "0123456789abcdef0123456789abcdef"
-    monkeypatch.setenv("SWARM_APP_SESSION_ID", sid)
-    monkeypatch.setenv("SWARM_TURN_ID", turn)
-    main = env["main"]
-    # written whatever the repo says: no reflog yet, and the repo would not start one
-    _g(main, "config", "core.logAllRefUpdates", "false")
-    (Path(_g(main, "rev-parse", "--absolute-git-dir")) / "logs" / "refs" / "heads" / "main").unlink()
-    onto = _g(main, "rev-parse", "HEAD")
-    e, wt, t = _ready(env)
-    res = rw.land(RUN, e, main, "msg\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>", t, write_b=_write_b)
-    msg = _g(main, "reflog", "show", "-n1", "--format=%gs", "refs/heads/main")
-    assert msg == (f"swarm-land run/{RUN} session={asi.session_key(sid)} turn={turn} "
-                   f"onto={onto}: Fast-forward"), msg
-    assert _g(main, "rev-parse", "HEAD") == res["sha"]
 
 
 

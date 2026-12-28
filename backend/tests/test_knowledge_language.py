@@ -53,7 +53,7 @@ def leg(tmp_path, monkeypatch):
     def run(text, message, signal="signal2_bound_repo"):
         (base / "2-understanding" / "TECH.md").write_text(text, encoding="utf-8")
         out = []
-        sr._inject_ddd_for_active_project(None, message, ("P", signal), out.append)
+        sr._inject_ddd_for_active_project(message, ("P", signal), out.append)
         return "".join(out), metrics
     return run
 

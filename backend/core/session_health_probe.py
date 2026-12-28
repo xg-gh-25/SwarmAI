@@ -226,7 +226,7 @@ def session_health_probe(
     # 1. Daemon health: /health up + db_healthy + channel_gateway started.
     try:
         h = health_fetcher()
-        db_ok = bool(h.get("database", {}).get("healthy", h.get("db_healthy", False)))
+        db_ok = bool(h.get("db_healthy", False))
         gw = h.get("channel_gateway", {})
         gw_ok = (gw.get("startup_state") in ("started", "ready")) if isinstance(gw, dict) else bool(gw)
         checks.append(Check("daemon_health", db_ok and gw_ok,
@@ -245,13 +245,13 @@ def session_health_probe(
     # 3. Per-STREAMING-session wedged check (double-signal, fail-safe).
     try:
         sessions = streaming_fetcher()
-        streaming = [s for s in sessions if s.get("state") in ("streaming", "STREAMING") or s.get("streaming")]
+        streaming = [s for s in sessions if s.get("state") == "streaming" or s.get("streaming")]
         wedged: list[str] = []
         # Read the log window ONCE; progress is now a recency check over it
         # (real turn event within _PROGRESS_RECENCY_S), not a 2s before/after delta.
         log_now = log_reader()
         for s in streaming:
-            pid = s.get("pid") or s.get("claude_pid")
+            pid = s.get("pid")
             sid = str(s.get("session_id", "?"))[:8]
             if not pid:
                 continue  # no pid → cannot probe → skip (fail-safe)

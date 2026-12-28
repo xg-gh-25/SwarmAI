@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
+from tests import opened_dispatch
 from core import hive_workspace, swarm_out
 from core import swarm_out_actor as actor
 from core import swarm_out_settle as st
@@ -140,7 +141,7 @@ def test_a_refusal_in_the_session_stream_fails_the_dispatch_and_releases_its_ord
     body = 'data: {"type": "turn_phase", "phase": "preparing"}\n\n' + f"data: {json.dumps(REFUSED)}\n\n"
     seen = _hive(monkeypatch, tmp_path, lambda r: httpx.Response(200, text=body))
     with pytest.raises(swarm_out.SwarmOutError) as e:
-        asyncio.run(swarm_out.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert not isinstance(e.value, swarm_out.SwarmOutMaybeSent)
     assert "PROJECT_AGENT_NOT_RECORDED" in str(e.value) and "nothing ran there" in str(e.value)
     assert seen[-1].endswith("/release") and _rows(tmp_path) == []

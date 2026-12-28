@@ -38,7 +38,6 @@ R2 = result(mu("sonnet", 6, 10, 18815, 19482, 0.1227045), 0.1227045,
 def test_the_definition():
     row = {"input": 10, "output": 500, "cache_read": 900, "cache_write": 90}
     assert ua.billed(row) == 1500
-    assert ua.comparable(row) == 600
     assert ua.cache_hit_rate(row) == 0.9            # 900 / (10 + 900 + 90): output is not input
     assert ua.cache_hit_rate({"output": 5}) is None
 
@@ -139,9 +138,9 @@ async def test_the_accounting_call_writes_the_ledger_once_per_result():
     r1, r2 = (result(m.model_usage, m.total_cost_usd, m.usage) for m in (R1, R2))
     rows: list = []
     with patch("core.usage_accounting.record_sync", lambda r: rows.extend(r)):
-        orch._record_token_usage_bg(r1, r1.usage)
-        orch._record_token_usage_bg(r2, r2.usage)
-        orch._record_token_usage_bg(r2, r2.usage)          # another path seeing the same result
+        orch._record_token_usage_bg(r1)
+        orch._record_token_usage_bg(r2)
+        orch._record_token_usage_bg(r2)          # another path seeing the same result
         await asyncio.sleep(0)
         await asyncio.sleep(0)
     assert [(r["surface"], r["session_id"], r["cli_pid"], r["cache_write"]) for r in rows] == \
@@ -227,7 +226,7 @@ def test_the_writer_thread_writes_queued_rows_once_and_never_waits_the_caller(tm
     assert ua.flush(5)
     with sqlite3.connect(db_file) as conn:
         assert conn.execute("SELECT feature, surface, input, output FROM usage_ledger").fetchall() == [("job.x", "job", 1, 2)]
-    assert ua.stats()["written"] == 2 and ua.stats()["lost"] == 0
+    assert w.lost == 0
 
 
 def test_the_writer_never_creates_a_database_and_counts_what_it_lost(tmp_path, monkeypatch):
@@ -238,7 +237,7 @@ def test_the_writer_never_creates_a_database_and_counts_what_it_lost(tmp_path, m
     ua.record_sync([ua.bedrock_row({"inputTokens": 1}, model="m", feature="job.x")])
     assert ua.flush(10)
     assert not missing.exists()
-    assert ua.stats()["lost"] == 1
+    assert w.lost == 1
 
 
 def test_a_full_queue_drops_and_counts_instead_of_blocking(monkeypatch):
@@ -389,7 +388,7 @@ def test_the_orchestrator_and_the_review_tell_the_ledger_a_process_was_resumed()
                              _spawned_with_resume=True)
     rows: list = []
     with patch("core.usage_accounting.record_sync", lambda r: rows.extend(r)):
-        StreamingOrchestrator(parent)._record_token_usage_bg(RES_1, RES_1.usage)
+        StreamingOrchestrator(parent)._record_token_usage_bg(RES_1)
     assert [(r["input"], r["cost_usd"]) for r in rows] == [(421, None)]
     # the review: a fork's result with the session's whole history in its totals
     import claude_agent_sdk

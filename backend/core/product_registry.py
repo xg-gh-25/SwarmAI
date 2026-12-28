@@ -285,16 +285,12 @@ def _under_product_dir(rel_path: str) -> bool:
 # ── role derivation (AC2) — kind (delegated) + path sub-map ──────────────────
 
 
-def derive_role(rel_path: str, repo: Optional[str]) -> Role:
+def derive_role(rel_path: str) -> Role:
     """Map a SwarmWS-relative path to its PRODUCT role.
 
     Two axes (design §8): CONTENT-ROLE (kind, DELEGATED to needs_human_review) +
     a PATH sub-map. Extension is only a tiebreaker WITHIN a path. Every path lands
     in exactly one role; ``Other`` is the exhaustiveness catch-all (never dropped).
-
-    ``repo`` is the owning bound-repo name (or None for SwarmWS content) — passed
-    straight to ``_classify_kind`` so a DDD ``.md`` inside a bound worktree is
-    classified as knowledge, not source (matches _classify_kind's own precedence).
     """
     parts = [p for p in Path(rel_path).parts if p not in (".", "")]
 
@@ -324,7 +320,7 @@ def derive_role(rel_path: str, repo: Optional[str]) -> Role:
         return Role.DELIVERABLES
 
     # Otherwise fall back to the delegated content-kind.
-    kind = _classify_kind(rel_path, repo)
+    kind = _classify_kind(rel_path, None)
     if kind == "knowledge":
         return Role.KNOWLEDGE
     if kind in ("content",):
@@ -365,7 +361,7 @@ def _stored(row: dict) -> Product:
     today's rule answers it for a row written under an earlier one; any other role stays as
     it was stored (the kind it came from may have needed the owning repo)."""
     prod = Product(**row)
-    if prod.role != Role.DELIVERABLES and derive_role(prod.path, None) == Role.DELIVERABLES:
+    if prod.role != Role.DELIVERABLES and derive_role(prod.path) == Role.DELIVERABLES:
         prod.role = Role.DELIVERABLES
     return prod
 
@@ -544,7 +540,7 @@ class ProductRegistry:
     # ── classification (delegated) ────────────────────────────────────────────
 
     def _resolve(self, abs_path: str):
-        """Resolve a raw path to (tree_root, rel_path, repo) or None if external.
+        """Resolve a raw path to (tree_root, rel_path) or None if external.
 
         Split out of _classify so register_batch can group rel_paths by owning tree
         and run ONE check-ignore per tree (AC5) before classifying.
@@ -562,7 +558,7 @@ class ProductRegistry:
             # never a SwarmWS product, whatever their name (design
             # 2026-10-26-artifacts-one-rule.md §2.2).
             return None
-        return tree_root, rel_path.replace("\\", "/"), repo
+        return tree_root, rel_path.replace("\\", "/")
 
     def is_ignored_product(self, abs_path: str) -> bool:
         """Would *abs_path* be a product even though git ignores it? The product rule
@@ -572,16 +568,14 @@ class ProductRegistry:
         a fact of its turn (design 2026-10-26-artifacts-one-rule.md §2.3). Never raises."""
         try:
             r = self._resolve(abs_path)
-            return r is not None and self._classify(r[0], r[1], r[2], True) is not None
+            return r is not None and self._classify(r[1], True) is not None
         except Exception:  # noqa: BLE001 — a display aid: unknown = not a product
             logger.debug("is_ignored_product failed for %s", abs_path, exc_info=True)
             return False
 
     def _classify(
         self,
-        tree_root: Path,
         rel_path: str,
-        repo: Optional[str],
         ignored: Optional[bool],
         ts: Optional[str] = None,
     ) -> Optional[Product]:
@@ -606,7 +600,7 @@ class ProductRegistry:
         if _is_garbage(rel_path):
             return None
 
-        role = derive_role(rel_path, repo)
+        role = derive_role(rel_path)
 
         # GUARD 1 — the store holds PRODUCTS only. `Other` is the classification
         # model's exhaustiveness catch-all (§8) — a real file that is NOT a user
@@ -630,7 +624,7 @@ class ProductRegistry:
             return None
         gitignored = ignored is True
 
-        kind = _classify_kind(rel_path, repo)
+        kind = _classify_kind(rel_path, None)
         # AC1: real file time when provided (backfill/fs-scan), else now() (live).
         stamp = ts or datetime.now(timezone.utc).isoformat()
         return Product(
@@ -705,36 +699,36 @@ class ProductRegistry:
 
     def lookup(self, abs_paths: list[str]) -> dict[str, dict]:
         """What each path IS, by the same classification the store is written with
-        (one door), WITHOUT writing: ``{abs_path: {role, kind, starred, product,
+        (one door), WITHOUT writing: ``{abs_path: {role, starred, product,
         displayLabel}}``. A stored row answers for its path (its role / favorite /
         first time); an unstored one is classified now (``product`` False when the
         store would not keep it: not a product, or outside SwarmWS → role Other).
         Blocking (one check-ignore per tree for the unstored ones)."""
         stored = {e.get("path"): e for e in self._read().get("products", [])}
         out: dict[str, dict] = {}
-        pending: dict[Path, list[tuple[str, str, Optional[str]]]] = {}
+        pending: dict[Path, list[tuple[str, str]]] = {}
         cache: dict[str, str] = {}
         for ap in abs_paths:
             r = self._resolve(ap)
             if r is None:
-                out[ap] = {"role": Role.OTHER.value, "kind": None, "starred": False, "product": False,
+                out[ap] = {"role": Role.OTHER.value, "starred": False, "product": False,
                            "displayLabel": os.path.basename(ap)}
                 continue
-            tree_root, rel, repo = r
+            tree_root, rel = r
             row = stored.get(rel)
             if row is not None:
                 prod = _stored(row)
-                out[ap] = {"role": getattr(prod.role, "value", prod.role), "kind": prod.kind,
+                out[ap] = {"role": getattr(prod.role, "value", prod.role),
                            "starred": bool(prod.starred), "product": True,
                            "displayLabel": display_label(prod, str(self.workspace_root), cache)}
             else:
-                pending.setdefault(tree_root, []).append((ap, rel, repo))
+                pending.setdefault(tree_root, []).append((ap, rel))
         for tree_root, items in pending.items():
-            ignored = self._batch_gitignored(tree_root, [rel for _ap, rel, _repo in items])
-            for ap, rel, repo in items:
-                prod = self._classify(tree_root, rel, repo, ignored.get(rel))
-                role = prod.role if prod else derive_role(rel, repo)
-                out[ap] = {"role": getattr(role, "value", role), "kind": prod.kind if prod else None,
+            ignored = self._batch_gitignored(tree_root, [rel for _ap, rel in items])
+            for ap, rel in items:
+                prod = self._classify(rel, ignored.get(rel))
+                role = prod.role if prod else derive_role(rel)
+                out[ap] = {"role": getattr(role, "value", role),
                            "starred": False, "product": prod is not None,
                            "displayLabel": display_label(prod, str(self.workspace_root), cache) if prod
                            else os.path.basename(rel)}
@@ -756,9 +750,9 @@ class ProductRegistry:
         with that time instead of now(). Absent → now() (the live-watcher path).
         """
         times = times or {}
-        # 1. Resolve every raw path to (tree_root, rel_path, repo); drop externals.
+        # 1. Resolve every raw path to (tree_root, rel_path); drop externals.
         #    Keep the raw abs_path so we can look up its real time in `times`.
-        resolved = []  # (tree_root, rel_path, repo, ts)
+        resolved = []  # (tree_root, rel_path, ts)
         for a in paths:
             r = self._resolve(a)
             if r is not None:
@@ -768,7 +762,7 @@ class ProductRegistry:
 
         # 2. Group rel_paths per owning tree → ONE batched check-ignore per tree (AC5).
         by_tree: dict[Path, list[str]] = {}
-        for tree_root, rel_path, _repo, _ts in resolved:
+        for tree_root, rel_path, _ts in resolved:
             by_tree.setdefault(tree_root, []).append(rel_path)
         ignore_maps: dict[Path, dict[str, Optional[bool]]] = {
             tree_root: self._batch_gitignored(tree_root, rels)
@@ -777,9 +771,9 @@ class ProductRegistry:
 
         # 3. Classify each with its pre-computed gitignore verdict + real time.
         classified = []
-        for tree_root, rel_path, repo, ts in resolved:
+        for tree_root, rel_path, ts in resolved:
             ignored = ignore_maps.get(tree_root, {}).get(rel_path)
-            prod = self._classify(tree_root, rel_path, repo, ignored, ts)
+            prod = self._classify(rel_path, ignored, ts)
             if prod is not None:
                 classified.append(prod)
         if not classified:
@@ -789,7 +783,7 @@ class ProductRegistry:
         # CORRECT a stale first_produced (Gate-2 meta-review Finding 1: a re-backfill
         # must overwrite the v1 fetch-instant stamp with the real git-commit date, not
         # preserve the wrong value). A live re-touch (no ts) still preserves first_produced.
-        real_ts_rels = {rel for _t, rel, _r, ts in resolved if ts}
+        real_ts_rels = {rel for _t, rel, ts in resolved if ts}
 
         def _upsert(data: dict) -> None:
             products = data.setdefault("products", [])
@@ -926,7 +920,7 @@ class ProductRegistry:
         REMOVE, so a newly-excluded path (assets image, dot-folder, Attachments,
         garbage byproduct) already in the store would persist forever. This re-applies
         the SAME two drop-gates _classify uses on write — `_is_garbage` OR
-        `derive_role(path, None) == Role.OTHER` — so the purge and the write path are
+        `derive_role(path) == Role.OTHER` — so the purge and the write path are
         ONE door (P8), never a divergent predicate.
 
         run_cb127db1: this MUST route through derive_role, NOT call _is_excluded_path
@@ -934,9 +928,7 @@ class ProductRegistry:
         but derive_role short-circuits a `.artifacts/runs/*/REPORT.md` to Role.PIPELINE
         (a kept product) BEFORE the exclusion — so calling _is_excluded_path directly
         wrongly purged every Pipeline REPORT. derive_role is the single source of truth
-        for "is this a product?"; repo=None is safe because the exclusion / REPORT /
-        DailyActivity / product-dir branches never read repo (repo only feeds
-        _classify_kind's knowledge/source split, which never yields OTHER).
+        for "is this a product?".
 
         RE-derives, does NOT trust the stored role: a stale role=Deliverables (written
         before the exclusion shipped) must not shield a noise row from purge.
@@ -962,7 +954,7 @@ class ProductRegistry:
                 if bool(e.get("starred", False))  # a favorite is permanent (mirrors eviction)
                 or not (
                     _is_garbage(e.get("path", ""))
-                    or derive_role(e.get("path", ""), None) == Role.OTHER
+                    or derive_role(e.get("path", "")) == Role.OTHER
                 )
             ]
             removed["n"] = len(products) - len(kept)

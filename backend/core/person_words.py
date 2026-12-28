@@ -18,8 +18,6 @@ Key public symbols:
 - ``quote_key(said)``           sha256 of the normalized words: what a record keeps
 - ``whole_sentences(said, text)`` whether *said* is whole sentences of *text*
 - ``persons_words(session_id)`` (event id, authored text) of the session's latest user message
-- ``rules_dir()``               where the retired Brain rules' verification records are
-                                (kept, never deleted)
 
 What this guards against is the agent's mistake (quoting what the person did not say, or a
 piece of it); like every check made in the agent's own process, not a defence against an
@@ -30,7 +28,6 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from pathlib import Path
 
 # how long the person's words must be once normalized, a wide character counting two: six
 # Latin characters, or three Chinese ones ("撤掉吧"). A bare acknowledgement ("ok", "好的")
@@ -50,14 +47,6 @@ _EDGE = " \t\r\n。！？.!?\"'“”‘’「」『』"
 
 class RuleError(ValueError):
     """Why the person's words cannot be taken (the command prints it)."""
-
-
-def rules_dir() -> Path:
-    """Where the retired Brain rules' verification records are (one ``<brain>.jsonl``
-    each), inside the directory the audit write gate protects. Kept as an audit; nothing
-    writes it any more."""
-    from config import get_app_data_dir
-    return Path(get_app_data_dir()) / "state" / "pipeline_agent_audit" / "project_agent_rules"
 
 
 def _norm(text: str) -> str:

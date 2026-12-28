@@ -31,6 +31,7 @@ import pytest
 from database.sqlite import SQLiteDatabase
 from core.session_router import SessionRouter
 from core.session_unit import SessionState
+from tests.pending_rows import queue_message
 
 
 @pytest.fixture
@@ -82,7 +83,7 @@ async def test_drain_marks_sent_on_terminal_permanent_error(wired):
     router, sp = wired
     sid = "sess-terminal-perm"
     router._units[sid] = _make_idle_unit(sid)
-    await sp.persist_pending(sid, user_message="geo-blocked message", content=None, agent_id="a")
+    await queue_message(sid, user_message="geo-blocked message", content=None, agent_id="a")
     assert await sp.count_pending(sid) == 1
 
     def _permanent_error_run_conversation(**kwargs):
@@ -123,7 +124,7 @@ async def test_drain_marks_sent_on_terminal_error_followed_by_result(wired):
     router, sp = wired
     sid = "sess-terminal-then-result"
     router._units[sid] = _make_idle_unit(sid)
-    await sp.persist_pending(sid, user_message="geo-blocked, then result", content=None, agent_id="a")
+    await queue_message(sid, user_message="geo-blocked, then result", content=None, agent_id="a")
     assert await sp.count_pending(sid) == 1
 
     def _terminal_then_result_run_conversation(**kwargs):
@@ -161,7 +162,7 @@ async def test_drain_rolls_back_on_transient_coded_error(wired):
     router, sp = wired
     sid = "sess-transient"
     router._units[sid] = _make_idle_unit(sid)
-    await sp.persist_pending(sid, user_message="transient-failed message", content=None, agent_id="a")
+    await queue_message(sid, user_message="transient-failed message", content=None, agent_id="a")
 
     def _transient_error_run_conversation(**kwargs):
         async def _agen():

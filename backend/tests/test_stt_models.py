@@ -46,7 +46,6 @@ def test_install_checks_every_file_and_writes_ready_last(models):
     assert (folder / "model.int8.onnx").read_bytes() == b"weights"
     ready = json.loads((folder / "ready.json").read_text())
     assert ready["pin"] == pin.id and set(ready["files"]) == set(contents)
-    assert stt_models.ready_folder(pin) == folder
     assert not list(models.glob(".install-*"))                    # the staged folder is gone
     # a second call uses the installed folder and downloads nothing
     assert stt_models.ensure(pin, install=True, download=_serving(contents, log)) == folder
@@ -58,7 +57,6 @@ def test_a_checksum_mismatch_keeps_nothing(models):
     with pytest.raises(stt_models.SttModelUnavailable, match="does not match its pinned checksum"):
         stt_models.ensure(pin, install=True, download=_serving({"model.int8.onnx": b"REPLACED", "tokens.txt": b"t"}, []))
     assert not (models / pin.id).exists()
-    assert stt_models.ready_folder(pin) is None
 
 
 def test_a_folder_without_ready_json_is_not_used(models):
@@ -66,7 +64,6 @@ def test_a_folder_without_ready_json_is_not_used(models):
     pin = _pin(contents)
     (models / pin.id).mkdir(parents=True)
     (models / pin.id / "tokens.txt").write_bytes(b"t")             # files there, but the install never finished
-    assert stt_models.ready_folder(pin) is None
     with pytest.raises(stt_models.SttModelUnavailable, match="not installed yet"):
         stt_models.ensure(pin, install=False)
 

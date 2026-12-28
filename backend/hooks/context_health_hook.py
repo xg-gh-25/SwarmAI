@@ -856,7 +856,7 @@ class ContextHealthHook:
         be READ). This is the read side.
 
         Reports ONLY true-failure totals (crash/timeout/unavailable) — NEVER the
-        informational no-match keys (empty_with_keywords / declined:no_ddd_hits),
+        informational no-match keys (empty_with_keywords / declined:no_signal),
         which would false-alarm on every legitimate empty recall. Factual, no
         blocking threshold (STEERING #2): one self-describing line labeled
         'since daemon start', so a lone transient reads as transient, not chronic.

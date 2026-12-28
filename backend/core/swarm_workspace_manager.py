@@ -7,7 +7,6 @@ This module was refactored from a multi-workspace model to a single-workspace
 - ``_batch_move_to_trash``           — Sync helper moving legacy items into a dated trash folder
 - ``FOLDER_STRUCTURE``               — Minimal folder layout (Knowledge, Projects)
 - ``SYSTEM_MANAGED_*`` constants     — Sets of paths that cannot be deleted/renamed
-- ``PROJECT_SYSTEM_FILES``           — Per-project system files (.project.json)
 - ``GITIGNORE_CONTENT``              — Default .gitignore for git-backed workspace
 - Project CRUD methods               — create / delete / get / list projects
 
@@ -20,7 +19,7 @@ import logging
 import os
 import re
 import shutil
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from uuid import uuid4
@@ -164,10 +163,6 @@ def _assert_ai_instruction_sentinels(root: Path) -> None:
                 "ai-instruction-sentinel: failed to assert %s (non-blocking): %s",
                 name, exc,
             )
-
-PROJECT_SYSTEM_FILES = {".project.json"}
-
-PROJECT_SYSTEM_FOLDERS: set[str] = set()
 
 # The SwarmAI project ships with every workspace. Users can edit its DDD
 # docs but cannot delete or rename the project itself. Defined once, in project_registry.
@@ -1027,12 +1022,8 @@ class SwarmWorkspaceManager:
             if len(parts) < 3:
                 return (True, "")
             sub_path = parts[2:]
-            if sub_path and sub_path[0] in PROJECT_SYSTEM_FOLDERS:
-                section_type = "project_system"
-                depth = len(sub_path) - 1
-            else:
-                section_type = "project_user"
-                depth = len(sub_path) - 1
+            section_type = "project_user"
+            depth = len(sub_path) - 1
         else:
             return (True, "")
 
@@ -1429,15 +1420,12 @@ class SwarmWorkspaceManager:
 
     async def migrate_project_to_six_section(
         self, project_name: str, workspace_path: str = None,
-        internal: bool = False, *, actor: str,
+        *, actor: str,
     ) -> dict:
         """Backfill an EXISTING project to the six-section canonical structure.
 
         *actor* (required): who the governed moves are journaled for (an agent running
         the s_project-manager skill passes ``agent``; never the person's ``user``).
-
-        ``internal=True`` also copies the skills and gates the internal toolkit's
-        manifest lists (for a DDD bound to a repository on an internal code host).
 
         Idempotent + non-destructive. For a project that predates this scaffold
         (e.g. AIDLC — created before the metadata system, so it has no
@@ -1607,7 +1595,7 @@ class SwarmWorkspaceManager:
         # no longer see them.
         pruned = await anyio.to_thread.run_sync(_prune_legacy_scaffold)
         relocated = await anyio.to_thread.run_sync(_migrate_layout_to_numbered)
-        scaffolded = await self.provision_project_ddd(project_name, workspace_path, internal=internal)
+        scaffolded = await self.provision_project_ddd(project_name, workspace_path)
         logger.info(
             "Migrated project '%s' to six-section structure (metadata_created=%s, "
             "relocated=%d, pruned=%d, scaffolded=%d items)",
@@ -2791,13 +2779,6 @@ class SwarmWorkspaceManager:
         await anyio.to_thread.run_sync(
             lambda: self._write_project_metadata(project_dir, metadata)
         )
-
-        # Create system folders
-        for folder in sorted(PROJECT_SYSTEM_FOLDERS):
-            folder_path = project_dir / folder
-            await anyio.to_thread.run_sync(
-                lambda fp=folder_path: fp.mkdir(parents=True, exist_ok=True)
-            )
 
         # Provision DDD document templates for the new project
         await self.provision_project_ddd(project_name, workspace_path)

@@ -31,6 +31,7 @@ from core import session_events
 from core.session_router import SessionRouter
 from core.session_unit import SessionState, SessionUnit
 from core.turn_phase import turn_phase_event
+from tests.pending_rows import queue_message
 
 
 @pytest.fixture
@@ -238,7 +239,7 @@ async def test_t4_nothing_starts_on_a_subprocess_a_stop_is_recycling(hub, monkey
     await asyncio.wait_for(in_checkpoint.wait(), 5)
     # the window in which 10-22 19:20 accepted a new send onto a dying process
     assert derive_activity("s-t4", unit) == "stopping"
-    assert not TurnOpener(source="chat", turn_client_id=None).open("s-t4", unit)
+    assert not TurnOpener().open("s-t4", unit)
     gen = unit._send_generation
     send = asyncio.ensure_future(unit.send("next", options=MagicMock()).__anext__())
     await asyncio.sleep(0.2)
@@ -348,9 +349,9 @@ async def test_t8_a_queued_message_is_listed_and_cancellable_until_claimed():
     sid = "s-t8"
     assert hasattr(session_pending, "list_pending"), "no queue list (spec S3)"
     assert hasattr(session_pending, "cancel_unclaimed"), "no queue cancel (spec S3)"
-    await session_pending.persist_pending(sid, user_message="later", content=None,
+    await queue_message(sid, user_message="later", content=None,
                                           agent_id="default", client_id="local-t8a")
-    await session_pending.persist_pending(sid, user_message="much later", content=None,
+    await queue_message(sid, user_message="much later", content=None,
                                           agent_id="default", client_id="local-t8b")
     listed = [p for p in await session_pending.list_pending(sid) if not p["claimed"]]
     assert [p["client_id"] for p in listed] == ["local-t8a", "local-t8b"]
@@ -366,9 +367,9 @@ async def test_a_queued_message_of_swarmais_own_carries_its_mark():
     from core.session_router import user_row_metadata
     from database import get_database
     sid, mark = "s-own", swarm_hub.system_row("needs_you", "A check fails")
-    own = await session_pending.persist_pending(sid, user_message="[Needs You] x", content=None,
+    own = await queue_message(sid, user_message="[Needs You] x", content=None,
                                                 agent_id="default", client_id="needs-you-1")
-    await session_pending.persist_pending(sid, user_message="mine", content=None,
+    await queue_message(sid, user_message="mine", content=None,
                                           agent_id="default", client_id="local-1")
     await get_database().messages.update(own.id, {"metadata": user_row_metadata("needs-you-1", "system", mark)})
     first, second = await session_pending.list_pending(sid)

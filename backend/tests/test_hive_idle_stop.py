@@ -303,15 +303,6 @@ def test_a_dispatch_arriving_during_the_claim_keeps_the_hive(world):
     assert hive_idle._LAST_BUSY["h1"] == NOW          # the dispatch is use: its count starts again
 
 
-def test_the_in_flight_marker_counts_nested_dispatches():
-    so._IN_FLIGHT.clear()
-    with so._Dispatching("worker-1"):
-        with so._Dispatching("worker-1"):
-            assert so.dispatch_in_flight("h1", "worker-1")
-        assert so.dispatch_in_flight("h1", "worker-1")
-    assert not so.dispatch_in_flight("h1", "worker-1") and so._IN_FLIGHT == {}
-
-
 # ── (6) wake ──
 
 class _Row:

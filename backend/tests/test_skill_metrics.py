@@ -6,7 +6,6 @@ thread safety, and database auto-creation.
 from __future__ import annotations
 
 import threading
-import pytest
 from pathlib import Path
 
 
@@ -37,30 +36,6 @@ class TestSkillMetricsStore:
         assert stats is not None
         assert stats.skill_name == "test-skill"
         assert stats.invocation_count == 5
-        assert stats.success_rate == 1.0
-        assert stats.avg_duration == pytest.approx(3.0, abs=0.01)  # (1+2+3+4+5)/5
-
-    def test_success_rate_calculation(self, tmp_path):
-        """3 success + 2 failure = 0.6 success rate."""
-        store = self._make_store(tmp_path)
-        for _ in range(3):
-            store.record("calc-skill", "s1", "success", 1.0)
-        for _ in range(2):
-            store.record("calc-skill", "s1", "failure", 1.0)
-        stats = _stats(store, "calc-skill")
-        assert stats is not None
-        assert stats.success_rate == pytest.approx(0.6, abs=0.01)
-
-    def test_correction_rate(self, tmp_path):
-        """user_satisfaction tracking: 2 corrections out of 5."""
-        store = self._make_store(tmp_path)
-        for i in range(3):
-            store.record("corr-skill", f"s{i}", "success", 1.0, "accepted")
-        for i in range(2):
-            store.record("corr-skill", f"s{i+3}", "success", 1.0, "correction")
-        stats = _stats(store, "corr-skill")
-        assert stats is not None
-        assert stats.correction_rate == pytest.approx(0.4, abs=0.01)
 
     def test_invocations_since_counts_only_the_window(self, tmp_path):
         """The health dots measure success over a window: invocations before it are

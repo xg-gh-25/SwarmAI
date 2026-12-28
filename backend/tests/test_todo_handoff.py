@@ -160,7 +160,7 @@ def test_refusals_write_nothing(client, router):
     assert client.post("/api/todos/missing/hand-off", json={"session_id": sid, "packet": "x"}).status_code == 404
     in_review = _todo(client)
     from core.todo_manager import todo_manager
-    assert asyncio.run(todo_manager.to_review(in_review["id"], "done", source="test", suggested=True))
+    assert asyncio.run(todo_manager.to_review(in_review["id"], "done", source="test"))
     assert client.post(f"/api/todos/{in_review['id']}/hand-off",
                        json={"session_id": sid, "packet": "x"}).status_code == 409
     assert router.calls == []

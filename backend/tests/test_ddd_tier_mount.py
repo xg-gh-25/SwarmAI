@@ -87,41 +87,9 @@ async def test_ddd_skill_projected_when_allow_all(env, tmp_path):
 
     proj = ProjectionLayer(sm)
     dest_ws = tmp_path / "dest_ws"
-    await proj.project_skills(dest_ws, allow_all=True)
+    await proj.project_skills(dest_ws)
     projected = dest_ws / ".claude" / "skills" / "s_acme-weekly-report"
     assert projected.is_dir(), "ddd domain skill must be projected under allow_all"
-
-
-@pytest.mark.asyncio
-async def test_ddd_skill_NOT_projected_when_restricted_and_not_allowlisted(env, tmp_path):
-    """CRITICAL-1 auth fix: a restricted agent (not allow_all, empty allow-list)
-    must NOT receive a ddd domain skill — it is allow-list-gated, NOT always-on."""
-    ws, builtin, sm = env
-    _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
-    reg.build_manifest(ws)
-    await sm.scan_all()
-
-    proj = ProjectionLayer(sm)
-    dest_ws = tmp_path / "dest_ws"
-    await proj.project_skills(dest_ws, allowed_skills=[], allow_all=False)
-    projected = dest_ws / ".claude" / "skills" / "s_acme-weekly-report"
-    assert not projected.exists(), "ddd domain skill must NOT leak to a restricted agent"
-
-
-@pytest.mark.asyncio
-async def test_ddd_skill_projected_when_explicitly_allowlisted(env, tmp_path):
-    ws, builtin, sm = env
-    _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
-    reg.build_manifest(ws)
-    await sm.scan_all()
-
-    proj = ProjectionLayer(sm)
-    dest_ws = tmp_path / "dest_ws"
-    await proj.project_skills(
-        dest_ws, allowed_skills=["s_acme-weekly-report"], allow_all=False,
-    )
-    projected = dest_ws / ".claude" / "skills" / "s_acme-weekly-report"
-    assert projected.is_dir(), "explicitly allow-listed ddd skill must be projected"
 
 
 @pytest.mark.asyncio

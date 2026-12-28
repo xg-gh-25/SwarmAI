@@ -61,7 +61,6 @@ HIVE_DIR = "hive-work"
 #: the pointer file of each root, in the app data dir
 POINTER_NAMES = {RUN_DIR: "worktree-base", SESSION_DIR: "session-worktree-base",
                  HIVE_DIR: "hive-work-base"}
-POINTER_NAME = POINTER_NAMES[RUN_DIR]
 #: the file SwarmAI puts in each root it makes: a root holding other things is not taken
 #: (the run root's sweep quarantines every entry that is not a run's)
 ROOT_MARKER = ".swarmai-worktree-root"
@@ -272,20 +271,20 @@ def refusal(value: str, *, require_exists: bool = True,
     return f"{path} does not exist; create the folder first (its volume must be mounted)"
 
 
-def occupants(sub: Optional[str] = None) -> list[str]:
-    """What the roots in effect still hold (*sub*: only that root's): each run dir
+def occupants(sub: str) -> list[str]:
+    """What root *sub* in effect still holds: each run dir
     (``<root>/<run id>``), each session worktree (``<root>/<name>/<repo>`` holding a
     ``.git``) and each work order directory (``<hive root>/<work id>``), as paths.
     Quarantine and other dot entries do not count, nor a folder in the session root that
     is not a git worktree (a session's logs or scratch)."""
     out: list[str] = []
-    if sub in (None, RUN_DIR):
+    if sub == RUN_DIR:
         try:
             out += [str(d) for d in sorted(run_root().iterdir())
                     if _RUN_ID_RE.fullmatch(d.name) and (d.is_dir() or d.is_symlink())]
         except OSError:
             pass
-    if sub in (None, SESSION_DIR):
+    if sub == SESSION_DIR:
         try:
             for name in sorted(session_root().iterdir()):
                 if name.name.startswith(".") or not name.is_dir():
@@ -294,7 +293,7 @@ def occupants(sub: Optional[str] = None) -> list[str]:
                         if not w.name.startswith(".") and os.path.lexists(w / ".git")]
         except OSError:
             pass
-    if sub in (None, HIVE_DIR):
+    if sub == HIVE_DIR:
         root = hive_root()
         try:
             out += [str(d) for d in sorted(root.iterdir())

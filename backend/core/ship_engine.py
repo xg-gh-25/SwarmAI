@@ -265,7 +265,7 @@ call is bounded (a hang guard only). A pass never raises into the refresh loop: 
 ledger (``ship_ledger.record_ship``).
 
 Public: ``ship_pass``, ``granted``, ``queue_now``, ``ship_now``, ``status``,
-``pass_state``, ``owner_hold``, ``owner_release``, ``mark_fix``, ``set_grant``,
+``pass_state``, ``owner_hold``, ``owner_release``, ``set_grant``,
 ``set_ci_command``, ``set_delivery``, ``owner_delivered``, ``owner_close``, ``MAX_CLOSE_COMMITS``, ``MAX_HAND_LANDINGS``, ``HAND_WAIT_S``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
 ``SETTLE_S``, ``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``,
 ``MAX_HARNESS_FINDINGS``, ``ShipError``.
@@ -324,12 +324,10 @@ class ShipError(Exception):
     that is not the caller's to release); the message is safe to show."""
 
 
-def granted(repo: "str | Path", branch: Optional[str] = None) -> bool:
-    """The person's grant for *repo* is ``auto`` (core/ship_policy); with *branch*, it was
-    given for this checkout and this branch (``ship_policy.grants_push``), the check a pass
+def granted(repo: "str | Path", branch: str) -> bool:
+    """The person's grant for *repo* is ``auto`` (core/ship_policy) and was given for this
+    checkout and this branch (``ship_policy.grants_push``), the check a pass
     makes before it fetches and again before it pushes."""
-    if branch is None:
-        return ship_policy.ship_grant(repo) == "auto"
     return ship_policy.grants_push(repo, branch)
 
 
@@ -369,14 +367,13 @@ def _command_env() -> dict:
     return env
 
 
-def _run(repo: Path, args: "list[str]", timeout: float, *, cwd: Optional[str] = None,
-         stdout=None) -> "tuple[Optional[int], str]":
+def _run(repo: Path, args: "list[str]", timeout: float, *, stdout=None) -> "tuple[Optional[int], str]":
     """Run ``git -C repo args`` bounded (the whole process group is killed at
     *timeout*); (exit code or None when it timed out or could not start, stderr)."""
     from core import ci_reader
     argv = ["git", "-C", str(repo), *args]
     try:
-        p = ci_reader._bounded(argv, timeout=timeout, env=_env(), cwd=cwd, stdout=stdout)
+        p = ci_reader._bounded(argv, timeout=timeout, env=_env(), stdout=stdout)
     except subprocess.TimeoutExpired:
         logger.warning("ship_engine: git %s timed out after %ss in %s", args[0], timeout, repo.name)
         return None, "timed out"
@@ -799,14 +796,13 @@ def _program_word(command: str) -> Optional[str]:
     return argv[0] if argv else None
 
 
-def _missing_programs(repo: Path, scans: "tuple[str, ...]", scan_path: "tuple[str, ...]",
-                      tree: Optional[Path] = None) -> "list[str]":
+def _missing_programs(repo: Path, scans: "tuple[str, ...]", scan_path: "tuple[str, ...]") -> "list[str]":
     """The program words of *scans* that cannot start here, in order, once each."""
     path = _scan_env(Path(tempfile.gettempdir()), repo=repo, scan_path=scan_path).get("PATH")
     out: "list[str]" = []
     for command in scans:
         word = _program_word(command)
-        if word and word not in out and _scan_program(repo, word, scan_path, path, tree) is None:
+        if word and word not in out and _scan_program(repo, word, scan_path, path) is None:
             out.append(word)
     return out
 
@@ -1490,7 +1486,7 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         return finish("red")
     # floor 3: the exposure scans on the range
     if settings.scans:
-        prefix, failed, new_scans, held = _scan(real, led, prefix, origin, settings.scans, tips,
+        prefix, failed, new_scans, held = _scan(real, prefix, origin, settings.scans, tips,
                                                 settings.scan_path, explicit,
                                                 _rule_paths(real, origin, settings))
         missing = held.get("missing") or []
@@ -1591,8 +1587,6 @@ def _clean(value: object, limit: int = 120) -> str:
     return "".join(ch for ch in str(value if value is not None else "") if ch.isprintable())[:limit]
 
 
-#: the steps of a command delivery, as ``ship[<b>].delivery.step`` names them
-DELIVERY_STEPS = ("settings", "behind", "rebase", "description", "deliver", "readback")
 #: a review state as SHIP records it: one lower-case word; anything else is "unrecognised"
 _STATE_WORD = re.compile(r"[a-z][a-z_-]{0,19}")
 #: what the person changing the delivery setting during a pass leaves sent: nothing
@@ -2141,14 +2135,14 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict, url: s
         shutil.rmtree(base, ignore_errors=True)
 
 
-def _release(repo: Path, landings: "list[dict]", by: str) -> None:
-    """Release the engine's *by* holds on *landings*: their condition no longer holds."""
+def _release(repo: Path, landings: "list[dict]") -> None:
+    """Release the engine's scan holds on *landings*: their condition no longer holds."""
     for lg in landings:
-        if _held_by(lg) == by:
+        if _held_by(lg) == "scan":
             ship_ledger.release_hold(repo, lg["id"])
 
 
-def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
+def _scan(repo: Path, prefix: "list[dict]", origin: str,
           scans: "tuple[str, ...]", tips: "set[str]", scan_path: "tuple[str, ...]" = (),
           explicit: bool = False, rules: "tuple[str, ...]" = ()
           ) -> "tuple[list[dict], Optional[dict], dict, dict]":
@@ -2193,7 +2187,7 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
 
     last = len(at) - 1
     if result(last)["ok"]:
-        _release(repo, prefix, "scan")
+        _release(repo, prefix)
         return prefix, None, new, {}
     lo, hi = -1, last
     while hi - lo > 1:
@@ -2208,7 +2202,7 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
     ship_ledger.hold(repo, failed["id"], _scan_why(r, origin, failed["new"], scan_path, repo), by="scan",
                      facts=facts)
     passed = prefix[:at[lo] + 1] if lo >= 0 else []
-    _release(repo, passed, "scan")
+    _release(repo, passed)
     return passed, failed, new, facts
 
 
@@ -2637,20 +2631,6 @@ def owner_release(caller: Caller, repo_hint: "str | Path", landing_id: str) -> d
             raise caller_identity.CallerRefused("only the session that holds it (or the "
                                                 "person) releases a hold")
     led = ship_ledger.release_hold(real, landing_id)
-    return next(x for x in led["landings"] if x["id"] == landing_id)
-
-
-def mark_fix(caller: Caller, repo_hint: "str | Path", landing_id: str, red_sha: str) -> dict:
-    """Record the caller's landing as the fix of the red on *red_sha* (floor 5)."""
-    _person_or_agent(caller, "recording a fix")
-    real, _branch = bound_for(repo_hint)
-    lg = _landing(real, landing_id)
-    me = _caller_key(caller)
-    if not caller_identity.speaks_for_person(caller) and _owner_key(lg) != me:
-        raise caller_identity.CallerRefused("only the landing's owner session (or the person) "
-                                            "records it as a fix; an outside landing's is the "
-                                            "person's")
-    led = ship_ledger.mark_fix(real, landing_id, red_sha)
     return next(x for x in led["landings"] if x["id"] == landing_id)
 
 

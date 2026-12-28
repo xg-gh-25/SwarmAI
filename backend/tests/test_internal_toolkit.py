@@ -124,7 +124,7 @@ async def test_toolkit_skills_are_projected_into_a_session(tmp_path):
     _skill(tk.skills_dir(), "s_example-tool")
     ws = tmp_path / "ws"
     ws.mkdir()
-    await ProjectionLayer(_manager(tmp_path)).project_skills(ws, allow_all=True)
+    await ProjectionLayer(_manager(tmp_path)).project_skills(ws)
     assert (ws / ".claude" / "skills" / "s_example-tool" / "SKILL.md").is_file()
 
 

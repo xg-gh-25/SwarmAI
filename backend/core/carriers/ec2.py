@@ -119,7 +119,7 @@ def parse_admission(d: Any) -> Optional[dict[str, Any]]:
     from core import swarm_out
     if not isinstance(d, dict):
         return None
-    streaming, saturated = swarm_out._count(d.get("streaming_count"), 0), d.get("saturated")
+    streaming, saturated = swarm_out._count(d.get("streaming_count")), d.get("saturated")
     if streaming is None or not isinstance(saturated, bool):
         return None
     from core import build_identity

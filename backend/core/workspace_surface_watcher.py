@@ -101,10 +101,6 @@ class WorkspaceSurfaceWatcher:
             self._task = None
         logger.info("WorkspaceSurfaceWatcher stopped")
 
-    @property
-    def is_running(self) -> bool:
-        return self._running
-
     def _filter(self, change, path: str) -> bool:
         """Lightweight per-event filter (NO subprocess). Extension + segment only."""
         p = Path(path)

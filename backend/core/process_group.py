@@ -39,7 +39,7 @@ core/feature_map/sandbox.py and every backend site the lint lists as going throu
 
 Public: ``NEW_GROUP``, ``wait``, ``kill_group``, ``group_alive``, ``run``, ``spawn``, ``release``,
 ``release_async``,
-``exec_async``, ``run_async``, ``kill_group_async``, ``end_all``, ``live_groups``,
+``exec_async``, ``run_async``, ``kill_group_async``, ``end_all``,
 ``enable_ledger``, ``sweep_ledgers``.
 """
 from __future__ import annotations
@@ -147,12 +147,6 @@ def _unregister(proc: Any) -> None:
             del _LIVE[proc.pid]
             _STARTS.pop(proc.pid, None)
             _write_ledger()
-
-
-def live_groups() -> "list[int]":
-    """The leader pids of the groups started here that are still registered."""
-    with _LIVE_LOCK:
-        return sorted(_LIVE)
 
 
 def _signal_group(pid: int, sig: int) -> None:

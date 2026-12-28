@@ -8,8 +8,6 @@ running total). Every reader computes the derived figures here:
 
 - ``billed(row)`` — every token billed: the four kinds together
 - ``cache_hit_rate(row)`` — cache reads over the input side (output is not input)
-- ``comparable(row)`` — input + cache writes + output: what runs compare on (a call's
-  cache reads depend on how long its host session already was)
 
 The cost is the book cost the CLI computes from its own price list (``costBasis:
 "list"``), not the provider's bill.
@@ -35,12 +33,12 @@ Writers:
 - ``bedrock_row`` — one direct Bedrock Converse call.
 - ``attribute(feature)`` — names what the calls inside a block are spent for.
 
-``record_sync(rows)`` (and its awaitable twin ``record``) hands rows to one writer
+``record_sync(rows)`` hands rows to one writer
 thread, which inserts them into ``usage_ledger`` (schema v18) in batches; a row whose
 ``dedup_key`` is already there is not written again. A caller never waits on the
 database and never touches the async connection pool (it is per event loop: a write
 from a short-lived loop would leave a pool and its connection thread behind). The
-queue is bounded: when full, rows are dropped and counted (``stats()``), never
+queue is bounded: when full, rows are dropped and counted (logged), never
 blocking the work they account for. A failed write is logged once a minute at most.
 """
 from __future__ import annotations
@@ -80,11 +78,6 @@ def _n(v: Any) -> int:
 def billed(row: Mapping[str, Any]) -> int:
     """Every token billed: input, output, cache reads and cache writes."""
     return sum(_n(row.get(k)) for k in KINDS)
-
-
-def comparable(row: Mapping[str, Any]) -> int:
-    """Input + cache writes + output: what runs are compared on (cache reads apart)."""
-    return _n(row.get("input")) + _n(row.get("cache_write")) + _n(row.get("output"))
 
 
 def cache_hit_rate(row: Mapping[str, Any]) -> Optional[float]:
@@ -271,12 +264,12 @@ def surface_of(feature: Optional[str]) -> str:
 
 
 def bedrock_row(usage: Mapping[str, Any], *, model: Optional[str], feature: Optional[str] = None,
-                cost: Optional[float] = None, **refs: Any) -> dict[str, Any]:
+                **refs: Any) -> dict[str, Any]:
     """One direct Bedrock Converse call, attributed to ``feature`` (else the enclosing
-    ``attribute`` block, else "unattributed"). ``cost`` when known (a price table)."""
+    ``attribute`` block, else "unattributed"). It carries no cost: the writer prices it."""
     tokens = {k: _n((usage or {}).get(src)) for k, src in _CONVERSE_KEYS.items()}
     feat = feature or current_feature() or "unattributed"
-    return _row(surface=surface_of(feat), model=model, tokens=tokens, cost=cost, cost_source="priced",
+    return _row(surface=surface_of(feat), model=model, tokens=tokens, cost=None, cost_source="priced",
                 dedup_key=f"bedrock:{uuid.uuid4().hex}", feature=feat, **refs)
 
 
@@ -297,7 +290,7 @@ class _Writer:
         self._q: "queue.Queue[dict]" = queue.Queue(self.MAX_QUEUED)
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
-        self.written = self.dropped = self.lost = 0
+        self.dropped = self.lost = 0
         self._last_log = 0.0
         self._db_path: Optional[str] = None
 
@@ -367,7 +360,6 @@ class _Writer:
                     conn.commit()
                 finally:
                     conn.close()
-                self.written += len(batch)
                 return True
             except sqlite3.OperationalError as e:
                 if "locked" in str(e) or "busy" in str(e):
@@ -422,19 +414,8 @@ def insert_now(rows: list[dict[str, Any]]) -> bool:
     return _writer._write(list(rows)) if rows else True
 
 
-async def record(rows: list[dict[str, Any]]) -> None:
-    """``record_sync`` for an async caller (it does not wait on the database either)."""
-    record_sync(rows)
-
-
 def flush(timeout: float = 5.0) -> bool:
     return _writer.flush(timeout)
-
-
-def stats() -> dict[str, int]:
-    """Rows written, dropped (queue full) and lost (a write that failed) since start."""
-    return {"written": _writer.written, "dropped": _writer.dropped, "lost": _writer.lost,
-            "queued": _writer._q.qsize()}
 
 
 #: the columns a Hive serves to its host (core/usage_hive_sync): accounting only

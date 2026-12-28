@@ -106,10 +106,6 @@ def test_ssh_round_written_and_read(machines, monkeypatch, tmp_path):
     swarm_out._record_maybe_sent(None, rec, "T", "swarm-out", [], None, "so_aaaaaaaaaaaa", opened)
     row = json.loads(lines[-1])
     assert row["rounds"][0]["carrier"] == SSH and registry.handle_of(row).carrier == SSH
-    # a dispatch on its own to an SSH machine (no placement): its round is still an SSH one
-    swarm_out._record_maybe_sent(None, rec, "T", "swarm-out", [], None, "so_bbbbbbbbbbbb", None)
-    assert json.loads(lines[-1])["rounds"][0]["carrier"] == SSH
-    assert swarm_out._first_round(None, rec, "sess-1").carrier == SSH
     # an EC2 Hive's maybe-sent row stays as before (no rounds: read as its Hive's round)
     row_e, acct = asyncio.run(swarm_out._row_and_account("e1"))
     ec2_rec = swarm_out._validate_instance(row_e, acct)
@@ -117,4 +113,3 @@ def test_ssh_round_written_and_read(machines, monkeypatch, tmp_path):
                                  RunHandle(carrier=EC2, location_id="e1", round=1, run_ref=None))
     legacy = json.loads(lines[-1])
     assert "rounds" not in legacy and registry.handle_of(legacy).carrier == EC2
-    assert swarm_out._first_round(None, ec2_rec, "sess-2").address == "ec2-one.cloudfront.net"

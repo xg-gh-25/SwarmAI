@@ -239,7 +239,6 @@ def _make_mock_skill_manager(
             version="1.0.0",
             source_tier="built-in",
             path=path,
-            content=None,
         )
 
     mock_sm = MagicMock()
@@ -298,7 +297,7 @@ class TestStaleSymlinkCleanup:
             # Act
             projection = ProjectionLayer(mock_sm)
             asyncio.run(
-                projection.project_skills(workspace, allow_all=True)
+                projection.project_skills(workspace)
             )
 
             # Assert: stale symlink removed, active skill preserved (as copy, not symlink)

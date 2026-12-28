@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
+from tests import opened_dispatch
 from core import hive_return, swarm_out, swarm_out_results, swarm_out_settle as st
 
 DID = "so_bbbbbbbbbbbb"
@@ -277,7 +278,7 @@ def _raise(exc):
 def test_a_dispatch_the_hive_took_without_naming_a_session_may_be_running(monkeypatch, tmp_path, stream):
     seen = _hive(monkeypatch, tmp_path, stream)
     with pytest.raises(swarm_out.SwarmOutMaybeSent, match="may be running there"):
-        asyncio.run(swarm_out.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     (row,) = _rows(tmp_path)
     assert row["session_id"] is None and row["title"] == "Fix it" and row["dispatch_id"]
     assert not any(p.endswith("/release") for p in seen)
@@ -290,7 +291,7 @@ def test_a_dispatch_the_hive_took_without_naming_a_session_may_be_running(monkey
 def test_a_dispatch_that_never_reached_the_hive_fails_and_releases(monkeypatch, tmp_path, stream):
     seen = _hive(monkeypatch, tmp_path, stream)
     with pytest.raises(Exception) as e:
-        asyncio.run(swarm_out.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert not isinstance(e.value, swarm_out.SwarmOutMaybeSent)
     assert seen[-1].endswith("/release") and _rows(tmp_path) == []
 
@@ -305,7 +306,7 @@ def test_a_dispatch_cancelled_after_the_hive_took_it_keeps_the_row_and_the_work_
     seen = _hive(monkeypatch, tmp_path, lambda r: httpx.Response(200, stream=_HangStream()))
 
     async def go():
-        t = asyncio.create_task(swarm_out.dispatch("worker-1", "Fix it", "do X"))
+        t = asyncio.create_task(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
         while "/api/chat/stream" not in seen:
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.05)

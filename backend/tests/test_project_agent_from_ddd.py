@@ -345,7 +345,6 @@ def test_migration_archives_rules_before_retiring_them(ws):
 # ── 6 ─────────────────────────────────────────────────────────────────────────
 
 def test_person_words_moved_without_changing_behaviour(ws, monkeypatch):
-    from config import get_app_data_dir
     from core import person_words as pw, session_inputs
     from core.ingestion.pipeline_v2 import _quote_norm
     from core.ingestion import withdraw_on_words
@@ -357,7 +356,6 @@ def test_person_words_moved_without_changing_behaviour(ws, monkeypatch):
     for short in ("好的", "好", "ok", "yes", "fine.", ""):
         assert not pw.long_enough(short), short
     assert pw.quote_key("Ab  「c」") == hashlib.sha256(_quote_norm("Ab  「c」").encode("utf-8")).hexdigest()
-    assert pw.rules_dir() == Path(get_app_data_dir()) / "state" / "pipeline_agent_audit" / "project_agent_rules"
     text = "以后在 Demo 里这样：不要把发布说明放到仓库里。Never push to main without asking!"
     assert pw.whole_sentences("以后在 Demo 里这样：不要把发布说明放到仓库里", text)
     assert pw.whole_sentences("never push to main without asking", text)

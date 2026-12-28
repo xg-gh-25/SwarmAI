@@ -36,7 +36,7 @@ State: ``HUB_FILE`` in the app data dir, ``{"session_id", "shown", "at"}``, writ
 here, under one lock.
 
 Public: ``SWARM_OUT_TAB_ID``, ``HUB_FILE``, ``ACCEPT_WAIT_S``, ``HubSendError``,
-``tab_session``, ``find``, ``is_hub``, ``pending``, ``adopt``, ``owned``, ``target``,
+``tab_session``, ``find``, ``is_hub``, ``pending``, ``adopt``, ``owned``,
 ``send_message``, ``system_row``, ``send``.
 """
 from __future__ import annotations
@@ -201,20 +201,15 @@ def is_hub(session_id: str) -> bool:
 
 
 def _find_with_target() -> "tuple[Optional[str], str]":
-    """``find()`` and the target key it stands for (``target``), from one read."""
+    """``find()`` and where a send would go now, as a key for a sender's idempotent client
+    id, from one read: the Swarm Out session, else ``new-after:<the session last recorded>``,
+    which changes with every session this module starts. The same text with the same key is
+    one send; after the tab's New session it is a new one (``send`` hands it to
+    ``client_id`` when that is a callable)."""
     sid = find()
     if sid:
         return sid, sid
     return None, "new-after:" + (_session_id(_load().get("session_id")) or "")
-
-
-def target() -> str:
-    """Where a send would go now, as a key for a sender's idempotent client id: the Swarm
-    Out session (``find``), else ``new-after:<the session last recorded>``, which changes
-    with every session this module starts. The same text with the same target is one send;
-    after the tab's New session it is a new one. ``send`` takes a client id built from it
-    (``client_id`` as a callable), so the key and the destination come from one read."""
-    return _find_with_target()[1]
 
 
 async def send_message(router: Any, session_id: Optional[str], text: str, *,

@@ -248,7 +248,7 @@ def test_a_task_needing_them_is_placed_only_where_they_go_and_refused_naming_why
     from core.carriers.base import TIER_ELASTIC, TIER_WARM, Needs, Offer
     from core.carriers.placement import place
     b = _brain(tmp_path / "host")
-    why = ts.private_needs(b, "research", {"skills": []}, "", "")       # any mode's internal skill counts
+    why = ts.private_needs(b, {"skills": []})       # any mode's internal skill counts
     assert len(why) == 1 and INTERNAL in why[0] and "internal toolchain skill" in why[0]
     offers = [Offer("ec2", "i1", "ec2-one", TIER_WARM), Offer("agentcore", "rt", "elastic", TIER_ELASTIC),
               Offer("ssh", "s1", "dev-dsk", TIER_WARM, reaches_private=True),
@@ -265,7 +265,7 @@ def test_a_task_needing_them_is_placed_only_where_they_go_and_refused_naming_why
     assert INTERNAL in str(err) and "ec2-one: private" in str(err) and "nothing was sent" in str(err)
     assert "update the Hive" not in str(err)
     plain = _brain(tmp_path / "host2", {**DEF, "modes": [DEF["modes"][0]]}, name="Plain")
-    assert ts.private_needs(plain, "research", {"skills": []}, "", "") == []
+    assert ts.private_needs(plain, {"skills": []}) == []
 
 
 # ── a refused pin: its kind, in the host's words ─────────────────────────────

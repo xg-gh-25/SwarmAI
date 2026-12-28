@@ -63,7 +63,6 @@ class TestPersistenceSurvivesRestart:
         pm2 = PermissionManager(persist_path=persist_path)
         assert pm2.get_pending_request("perm_x") is None        # not a live request
         assert pm2.decided_status("s", "tx") == "resolved"      # retained, resolved
-        assert pm2.get_pending_for_session("s") == []  # NOT a live pending prompt
 
     def test_update_persisted(self, persist_path):
         pm1 = PermissionManager(persist_path=persist_path)
@@ -120,15 +119,6 @@ class TestRealGateSequenceIdempotency:
         # decision: never an approve (only a recorded approve approves).
         pm2 = PermissionManager(persist_path=persist_path)
         assert pm2.decided_status("sess1", "toolu_g") == "resolved"
-
-    def test_get_pending_for_session_excludes_resolved(self, persist_path):
-        # A resolved (kept-for-idempotency) record must NOT re-surface as a live prompt.
-        pm = PermissionManager(persist_path=persist_path)
-        pm.store_pending_request(
-            {"id": "perm_r", "session_id": "s", "tool_call_id": "t", "status": "pending"}
-        )
-        pm.remove_pending_request("perm_r")
-        assert pm.get_pending_for_session("s") == []
 
     def test_resolved_records_pruned_to_bound_growth(self, persist_path):
         # Resolved records are kept for idempotency but must be bounded, or the store

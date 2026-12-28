@@ -135,50 +135,49 @@ def _conflict(repo: Path, onto: Optional[str]) -> list[str]:
 
 
 def _one(workspace: Path, work_id: str, r: dict[str, Any], landed: Optional[str]) -> dict[str, Any]:
-    """``{"ok", "lines", "onto"}`` of one repository: *ok* False when something is left for
-    the task to do; ``onto`` the upstream commit its commits sit on now."""
+    """``{"ok", "lines"}`` of one repository: *ok* False when something is left for
+    the task to do."""
     from core import hive_workspace
     repo = hive_workspace.work_path(Path(workspace), str(r.get("dir") or ""))
     ref, start = r.get("ref"), r.get("base") or r.get("sha")
     if repo is None or not repo.is_dir() or not isinstance(start, str):
-        return {"ok": False, "lines": ["its clone is not where the work order put it"], "onto": None}
+        return {"ok": False, "lines": ["its clone is not where the work order put it"]}
     cwd, mine = str(repo), hive_workspace.branch(work_id)
     where = f"origin/{ref}"
     fetched = task_repos._sha(cwd, "rev-parse", "--verify", "--quiet", f"refs/remotes/{where}^{{commit}}") if ref else None
     if task_repos.unfinished_rebase(cwd):
-        return {"ok": False, "lines": _conflict(repo, fetched), "onto": None}
+        return {"ok": False, "lines": _conflict(repo, fetched)}
     if _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")[1] != mine:
-        return {"ok": False, "lines": [f"it is not on {mine}: put your commits there first"], "onto": None}
+        return {"ok": False, "lines": [f"it is not on {mine}: put your commits there first"]}
     why = upstream_start.follow_refusal(repo)
     if why:
-        return {"ok": False, "lines": [f"nothing was changed: {why}. Commit what belongs to the change first"],
-                "onto": None}
+        return {"ok": False, "lines": [f"nothing was changed: {why}. Commit what belongs to the change first"]}
     here = f"your commits stay on {start[:12]}, the commit they started from, and come back as they are"
     if not isinstance(ref, str) or not ref:
-        return {"ok": True, "lines": [f"the task names no branch of it to follow; {here}"], "onto": None}
+        return {"ok": True, "lines": [f"the task names no branch of it to follow; {here}"]}
     err = upstream_start.fetch_error(repo, {"remote": "origin", "branch": ref, "ref": f"refs/remotes/{where}"},
                                      timeout=FETCH_TIMEOUT_S)
     if err:
         _note(workspace, work_id, str(r["name"]), {"error": err[:MAX_ERROR_CHARS], "onto": None})
         return {"ok": True, "lines": [f"{where} could not be fetched from this machine ({err}); {here}. "
-                                      "Say so in your report"], "onto": None}
+                                      "Say so in your report"]}
     tip = task_repos._sha(cwd, "rev-parse", "--verify", "--quiet", f"refs/remotes/{where}^{{commit}}")
     if tip is None:
-        return {"ok": False, "lines": [f"{where} names no commit after the fetch"], "onto": None}
+        return {"ok": False, "lines": [f"{where} names no commit after the fetch"]}
     _note(workspace, work_id, str(r["name"]), {"error": None, "onto": tip})
     if not task_repos.is_ancestor(cwd, start, tip):
         return {"ok": True, "lines": [f"{where} ({tip[:12]}) does not have {start[:12]}, the commit this task "
                                       f"started from (not pushed yet, or rewritten since); {here}. Say so in "
-                                      "your report"], "onto": None}
+                                      "your report"]}
     base = task_repos.run_base(cwd, start, ref, "HEAD", r.get("sha") if r.get("base") else None)
     if landed and task_repos.is_ancestor(cwd, landed, "HEAD"):
         base = task_repos._sha(cwd, "rev-parse", "--verify", "--quiet", f"{landed}^{{commit}}")
     if base is None:
-        return {"ok": False, "lines": [f"your commits share no history with {start[:12]}"], "onto": None}
+        return {"ok": False, "lines": [f"your commits share no history with {start[:12]}"]}
     fork = task_repos._sha(cwd, "merge-base", "HEAD", tip)
     own = _git(repo, "rev-list", "--count", f"{base}..HEAD")[1]
     if fork == tip:
-        return {"ok": True, "lines": [f"your commits sit on {where}'s newest commit, {tip[:12]}"], "onto": tip}
+        return {"ok": True, "lines": [f"your commits sit on {where}'s newest commit, {tip[:12]}"]}
     came = _git(repo, "rev-list", "--count", f"{fork}..{tip}")[1]
     both = sorted(changed(repo, base, "HEAD") & changed(repo, str(fork), tip))
     if own == "0" and not landed:
@@ -188,13 +187,12 @@ def _one(workspace: Path, work_id: str, r: dict[str, Any], landed: Optional[str]
     if rc != 0:
         if task_repos.unfinished_rebase(cwd):
             return {"ok": False, "lines": [f"{came} commits of {where} came in since; your commits go onto "
-                                           f"{tip[:12]} with a", *_conflict(repo, tip)], "onto": None}
-        return {"ok": False, "lines": [f"git could not move your commits onto {tip[:12]}: {said[-300:]}"],
-                "onto": None}
+                                           f"{tip[:12]} with a", *_conflict(repo, tip)]}
+        return {"ok": False, "lines": [f"git could not move your commits onto {tip[:12]}: {said[-300:]}"]}
     lines = [f"your commits sit on {where}'s newest commit now, {tip[:12]} ({came} commits came in)"]
     lines.append(f"both sides changed {_named(both)}: read these files again and run the tests that reach them"
                  if both else "no file changed on both sides")
-    return {"ok": True, "lines": lines, "onto": tip}
+    return {"ok": True, "lines": lines}
 
 
 def bring(workspace: Path, order: dict[str, Any], landed: Optional[str] = None) -> "tuple[bool, list[str]]":

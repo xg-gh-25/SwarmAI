@@ -475,11 +475,11 @@ def test_which_files_are_pages(turn, model, monkeypatch):
     gone = turn.write("gone.html", "x")
     gone.unlink()
     since = turn.ctx["_turn_started_wall"]
-    assert set(turn_look.changed_pages(SID, since)) == {str(page), str(styled)}
+    assert set(turn_look._changed(SID, since)[0]) == {str(page), str(styled)}
     time.sleep(0.02)
     since = time.time()
     turn.write("Knowledge/Mockups/multi/css/s.css", "x")
-    assert turn_look.changed_pages(SID, since) == [str(styled)], "its stylesheet is part of the page"
+    assert turn_look._changed(SID, since)[0] == [str(styled)], "its stylesheet is part of the page"
 
 
 def test_a_page_of_a_turn_that_was_cut_off_says_so(turn):

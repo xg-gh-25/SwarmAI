@@ -159,15 +159,15 @@ def test_a_duplicate_of_a_start_never_recorded_is_the_hub(hub):
 
 
 def test_target_names_where_a_send_goes(hub):
-    assert swarm_hub.target() == "new-after:"
+    assert swarm_hub._find_with_target()[1] == "new-after:"
     asyncio.run(swarm_hub.send(FakeRouter("new-1"), "x", client_id="c", label="t"))
     hub["known"].add("new-1")
-    assert swarm_hub.target() == "new-1"
+    assert swarm_hub._find_with_target()[1] == "new-1"
     assert swarm_hub.adopt("new-1")
     hub["tabs"]("new-1")                                  # the tab shows it
-    assert swarm_hub.target() == "new-1"
+    assert swarm_hub._find_with_target()[1] == "new-1"
     hub["tabs"](None)                                     # then New session
-    assert swarm_hub.target() == "new-after:new-1"
+    assert swarm_hub._find_with_target()[1] == "new-after:new-1"
 
 
 def test_a_send_not_taken_raises_and_records_nothing(hub):

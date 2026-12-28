@@ -261,10 +261,9 @@ def test_sense_tool_registered_in_ui_server():
     name constants AND that the tool is actually wired into the built server — so a
     regression that drops it from the tools=[...] list goes RED (adversarial note)."""
     from core.ui_actions import (
-        SENSE_ATTENTION_TOOL_NAME, SENSE_ATTENTION_FULL_TOOL_NAME, get_ui_mcp_server,
+        SENSE_ATTENTION_TOOL_NAME, get_ui_mcp_server,
     )
     assert SENSE_ATTENTION_TOOL_NAME == "sense_attention"
-    assert SENSE_ATTENTION_FULL_TOOL_NAME == "mcp__swarm_ui__sense_attention"
     server = get_ui_mcp_server()
     assert server is not None, "swarm_ui MCP server must build"
     # Assert the tool is actually wired into the built server (not just that the

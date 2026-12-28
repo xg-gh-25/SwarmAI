@@ -125,7 +125,7 @@ def test_a_child_over_the_cpu_limit_degrades_the_probe_and_a_normal_one_does_not
 
     def probe(children):
         return session_health_probe(
-            health_fetcher=lambda: {"database": {"healthy": True},
+            health_fetcher=lambda: {"db_healthy": True,
                                     "channel_gateway": {"startup_state": "started"}},
             streaming_fetcher=lambda: [], rss_fetcher=lambda: 100.0,
             cpu_sampler=lambda pid: 0.0, log_reader=lambda: "",

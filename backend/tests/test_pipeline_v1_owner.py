@@ -75,15 +75,12 @@ def _denied(value) -> bool:
 def test_parser_recognizes_pipeline_v1_mutation(_cli_form):
     calls, single = gate.parse_cli_calls(_cmd("stage-complete"))
     assert single
-    where = ({"form": "program", "program": "/opt/swarm/runtime/2.3.0/python-backend"}
-             if _cli_form == "script" else
-             {"form": "program", "program": "$SWARM_BACKEND_BIN"})
     assert calls == [{
-        "tool": "pipeline_v1", "sub": "stage-complete", "run_id": "run_one", **where,
+        "tool": "pipeline_v1", "sub": "stage-complete", "run_id": "run_one",
         "project": "proj", "session_id": None,
         "ambiguous": False, "assigns": [],
         "argv": ["stage-complete", "--project", "proj", "--run-id", "run_one"],
-        "run_ids": ["run_one"], "projects": ["proj"], "session_ids": [],
+        "projects": ["proj"], "session_ids": [],
     }]
 
 

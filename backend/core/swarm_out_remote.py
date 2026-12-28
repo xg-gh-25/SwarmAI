@@ -221,10 +221,10 @@ class LineTooLong(Exception):
     pass
 
 
-async def iter_sse_lines(chunks: AsyncIterator[bytes], cap: Optional[int] = None) -> AsyncIterator[str]:
+async def iter_sse_lines(chunks: AsyncIterator[bytes]) -> AsyncIterator[str]:
     """Lines of an SSE byte stream; raises LineTooLong as soon as one line passes
-    ``cap`` (default MAX_LINE_BYTES; it is never buffered whole)."""
-    cap = MAX_LINE_BYTES if cap is None else cap
+    ``MAX_LINE_BYTES`` (it is never buffered whole)."""
+    cap = MAX_LINE_BYTES
     buf = b""
     async for chunk in chunks:
         buf += chunk

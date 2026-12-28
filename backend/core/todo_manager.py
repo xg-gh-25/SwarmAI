@@ -308,9 +308,7 @@ class ToDoManager:
     def gate_ai_detected(data: ToDoCreate) -> ToDoCreate:
         """The gate for a ToDo a model wrote (``ai_detected``): no new one is created
         (``create`` refuses it, ``AutomaticToDoRefused``), so this guards an edit of one
-        made before 2026-12-24 (PUT /api/todos, ``update``): credentials redacted (in the title, the description and every
-        text of linked_context, which is shown and put into a dispatched agent's
-        prompt), and refused
+        made before 2026-12-24 (PUT /api/todos, ``update``): credentials redacted (in the title and the description), and refused
         (ValueError) when the injection scanner flags the title or a sentence of the
         description, or cannot load. The text came from a transcript that may hold
         fetched content, and a ToDo is read back into an agent's context."""
@@ -323,17 +321,10 @@ class ToDoManager:
         description = redact_credentials(data.description) if data.description else data.description
         if scan_text(title) or scan_text(description or "", sentence_split=True):
             raise ValueError("ai_detected ToDo refused: injection pattern")
-        return data.model_copy(update={"title": title, "description": description,
-                                       "linked_context": _redact_context(data.linked_context),
-                                       "source_ref": redact_credentials(data.source_ref)
-                                       if data.source_ref else data.source_ref})
-
-    async def list_all(self) -> "list[dict]":
-        """Every ToDo row, any status (single-workspace model)."""
-        return list(await db.todos.list())
+        return data.model_copy(update={"title": title, "description": description})
 
     async def to_review(self, todo_id: str, note: str, *, source: str,
-                        suggested: bool = False, marks: Optional[dict] = None) -> bool:
+                        marks: Optional[dict] = None) -> bool:
         """Put an active ToDo with no review state into review (``review_state=
         'completed'``, status unchanged; the person's Confirm sets ``handled``, and a ToDo
         Swarm made is also closed when its completion condition holds: ``close_on_fact``),
@@ -341,9 +332,9 @@ class ToDoManager:
         conditional write per try (``db.todos.update_if``, only while the row is as
         read), so a Confirm, Reject or edit made meanwhile wins. True when it moved.
 
-        ``suggested``: something other than the person said the work is done (a model,
-        or a met condition on the person's own ToDo); the mark ``review_suggested_by``
-        records who said so. Only the person confirms it. *marks*: more keys for the work
+        ``source``: what other than the person said the work is done (a met condition on
+        the person's own ToDo), kept as the mark ``review_suggested_by``. Only the person
+        confirms it. *marks*: more keys for the work
         packet in the same write (a condition's suggestion records ``review_suggested_then``,
         which ``confirm`` reads)."""
         from core.credential_patterns import redact_credentials
@@ -361,8 +352,7 @@ class ToDoManager:
             existing = ctx.get("notes") or ""
             note = redact_credentials(note)     # often a model's words, read back into prompts
             ctx["notes"] = f"{existing}\n{note}".strip() if existing else note
-            if suggested:
-                ctx["review_suggested_by"] = source
+            ctx["review_suggested_by"] = source
             ctx.pop("review_suggested_then", None)    # each review carries its own marks
             ctx.update(marks or {})
             if await db.todos.update_if(
@@ -652,20 +642,15 @@ class ToDoManager:
         logger.info("ToDo %s: %s -> %s (source=%s)", todo_id[:8], current, new_status, source)
         return True
 
-    async def update(self, todo_id: str, data: ToDoUpdate, *,
-                     as_read: Optional[dict] = None) -> Optional[ToDoResponse]:
+    async def update(self, todo_id: str, data: ToDoUpdate) -> Optional[ToDoResponse]:
         """Update an existing ToDo.
 
         Args:
             todo_id: The ID of the ToDo to update.
             data: ToDoUpdate schema with fields to update.
-            as_read: an automatic write's row as it read it: the update is then ONE
-                conditional write, applied only while the ToDo is open, out of review
-                and unchanged since that read (its ``updated_at``), so a person's
-                close, Confirm or edit made meanwhile wins (``db.todos.update_if``).
 
         Returns:
-            Updated ToDoResponse if found (and, with *as_read*, written), None otherwise.
+            Updated ToDoResponse if found, None otherwise.
 
         Validates: Requirements 6.4
         """
@@ -767,15 +752,7 @@ class ToDoManager:
             # shown, and put into a dispatched agent's prompt)
             updates["linked_context"] = _redact_context(updates["linked_context"])
 
-        if as_read is not None:
-            if not await db.todos.update_if(
-                    todo_id, updates, status_in=ACTIVE_STATUSES, review_state_null=True,
-                    where_eq={"updated_at": as_read.get("updated_at")}):
-                logger.info("ToDo %s: changed meanwhile or not open; left as it is", todo_id[:8])
-                return None
-            result = await db.todos.get(todo_id)
-        else:
-            result = await db.todos.update(todo_id, updates)
+        result = await db.todos.update(todo_id, updates)
         if not result:
             return None
 

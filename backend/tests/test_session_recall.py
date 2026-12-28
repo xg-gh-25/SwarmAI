@@ -117,7 +117,7 @@ def test_fts5_auto_sync(db_path: Path):
     recall = SessionRecall(db_path=db_path)
     _insert_message(db_path, "sess-sync", "user", "kubernetes deployment strategy")
     result = recall.search("kubernetes")
-    assert result.total_matches >= 1
+    assert result.sessions
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +131,7 @@ def test_search_returns_matches(db_path: Path, recall: SessionRecall):
     _insert_message(db_path, "sess-1", "user", "Thanks that works for pytest")
 
     result = recall.search("pytest")
-    assert result.total_matches >= 2
+    assert len(result.sessions[0].key_messages) >= 2
     assert len(result.sessions) >= 1
     assert result.sessions[0].session_id == "sess-1"
 
@@ -156,7 +156,7 @@ def test_search_window_context(db_path: Path, recall: SessionRecall):
                        created_at=f"2026-04-08T10:{i:02d}:00")
 
     result = recall.search("kubernetes")
-    assert result.total_matches >= 1
+    assert result.sessions
     sess = result.sessions[0]
     # Should have context messages (up to ±10)
     assert len(sess.key_messages) > 1
@@ -165,7 +165,7 @@ def test_search_window_context(db_path: Path, recall: SessionRecall):
 def test_search_no_matches(recall: SessionRecall):
     """Query with no results should return empty."""
     result = recall.search("nonexistent_query_xyz_12345")
-    assert result.total_matches == 0
+    assert result.sessions == []
     assert result.sessions == []
 
 
@@ -180,7 +180,7 @@ def test_multiword_query_recalls_via_or(db_path: Path, recall: SessionRecall):
 
     # No single message contains "pipeline goal cycle recall" as a phrase.
     result = recall.search("pipeline goal cycle recall")
-    assert result.total_matches >= 1, "OR-join must recall scattered terms (was 0 under phrase-wrap)"
+    assert result.sessions, "OR-join must recall scattered terms (was 0 under phrase-wrap)"
     assert result.sessions[0].session_id == "sess-r3"
 
 
@@ -192,8 +192,8 @@ def test_multiword_phrase_only_no_longer_required(db_path: Path, recall: Session
     _insert_message(db_path, "sess-r3b", "user", "alpha configuration")
     _insert_message(db_path, "sess-r3b", "assistant", "beta deployment")
 
-    assert recall.search("alpha beta").total_matches >= 1  # scattered terms → OR hit
-    assert recall.search("zzzznope qqqnope").total_matches == 0  # genuinely absent → still 0
+    assert recall.search("alpha beta").sessions  # scattered terms → OR hit
+    assert recall.search("zzzznope qqqnope").sessions == []  # genuinely absent → still 0
 
 
 def test_max_sessions_limit(db_path: Path, recall: SessionRecall):
@@ -221,7 +221,7 @@ def test_search_excludes_unsent_pending(db_path: Path, recall: SessionRecall):
     _insert_message(db_path, "sess-pending", "user",
                     "zzzphantom unsent pending message", sent=0)
     result = recall.search("zzzphantom")
-    assert result.total_matches == 0
+    assert result.sessions == []
     assert result.sessions == []
 
 
@@ -233,7 +233,7 @@ def test_search_mixed_sent_and_pending(db_path: Path, recall: SessionRecall):
     _insert_message(db_path, "sess-mix", "user",
                     "qqterm pending message", created_at="2026-04-08T10:01:00", sent=0)
     result = recall.search("qqterm")
-    assert result.total_matches == 1  # only the sent=1 row
+    assert len(result.sessions) == 1  # only the sent=1 row
     # the pending row's content must not leak via the context window
     all_content = " ".join(
         m.get("content", "")

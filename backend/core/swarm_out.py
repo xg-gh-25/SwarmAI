@@ -263,14 +263,13 @@ class _Deadline:
         return t
 
 
-async def _within(deadline: _Deadline, step: str, cap: float, make, keep: Optional[float] = None,
-                  hint: str = "") -> Any:
-    """``await make()`` within *step*'s budget (``_Deadline.budget``; *keep* defaults to
-    the session's window). A step that runs past it is stopped and fails as
+async def _within(deadline: _Deadline, step: str, cap: float, make, hint: str = "") -> Any:
+    """``await make()`` within *step*'s budget (``_Deadline.budget``, the session's
+    window held back). A step that runs past it is stopped and fails as
     SwarmOutError naming the step: it comes before the session, so nothing was sent.
     The step's name and how long it took are recorded on the deadline (``timings``),
     whether it ended well or not."""
-    t = deadline.budget(step, cap, SESSION_ID_WAIT_S if keep is None else keep)
+    t = deadline.budget(step, cap, SESSION_ID_WAIT_S)
     started = time.monotonic()
     deadline.begin(step)
     try:
@@ -292,8 +291,7 @@ START_TIMEOUT_S = 270
 #: leave a Hive alone while this is set, and placement counts it in the Hive's load
 #: (``Offer.in_flight``, R1.4). A dispatch is counted once, from when placement chooses
 #: its location (``_Placed``) until its row is written. Keyed by the location's id; a
-#: Hive named by its name is keyed by that name until opening it reads its id. A
-#: ``dispatch`` called on its own (no placement) marks the ref it was given.
+#: Hive named by its name is keyed by that name until opening it reads its id.
 _IN_FLIGHT: dict[str, int] = {}
 
 
@@ -367,27 +365,6 @@ class _Placed:
 
     def __exit__(self, *exc):
         self.drop()
-        return False
-
-
-class _Dispatching:
-    """Marks a ``dispatch`` called on its own (no placement: ``_Placed`` marks one that
-    placement opened) in flight to *hive_ref* (an id or a name) while the ``with`` block
-    runs. Set synchronously on entry, before anything is awaited."""
-
-    def __init__(self, hive_ref: str):
-        self.hive_id = str(hive_ref)
-
-    def __enter__(self):
-        _IN_FLIGHT[self.hive_id] = _IN_FLIGHT.get(self.hive_id, 0) + 1
-        return self
-
-    def __exit__(self, *exc):
-        n = _IN_FLIGHT.get(self.hive_id, 0) - 1
-        if n > 0:
-            _IN_FLIGHT[self.hive_id] = n
-        else:
-            _IN_FLIGHT.pop(self.hive_id, None)
         return False
 
 
@@ -561,8 +538,7 @@ def _ec2(hive_ref: str):
 async def _machine(hive_ref: str):
     """The location of the machine with this id or name: an SSH machine's through its
     carrier (``registry.location_of``), else an EC2 Hive's. For the per-machine reads
-    that work on any machine that keeps sessions (its questions, its session states, a
-    named dispatch). Any other row goes through ``_ec2`` as before (an Elastic Workers row
+    that work on any machine that keeps sessions (its questions, its session states). Any other row goes through ``_ec2`` as before (an Elastic Workers row
     keeps no sessions of its own: the EC2 lookup refuses it, as it always has)."""
     from core.carriers import registry
     from core.carriers.base import SSH
@@ -878,15 +854,14 @@ async def _release_work(client: httpx.AsyncClient, work_id: str) -> None:
         logger.warning("swarm_out: releasing work order %s failed", work_id)
 
 
-async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-out",
-                   repos: Optional[list] = None, *, segment: str = "",
+async def dispatch(title: str, task: str, origin: str = "swarm-out",
+                   repos: Optional[list] = None, *, deadline: _Deadline, segment: str = "",
                    agent: Optional[dict] = None, extra: Optional[dict] = None,
                    dispatch_id: Optional[str] = None,
-                   deadline: Optional[_Deadline] = None,
                    checks: Optional[dict[str, Any]] = None,
                    model: Optional[str] = None) -> dict[str, Any]:
-    """Start the task on the Hive; return {dispatch_id, hive, session_id, title, sent_at,
-    repos}. ``repos``: ``[{url, ref[, sha]}]`` the task works on (core/task_repos; ``sha``:
+    """Start the task on the location whose round placement opened; return {dispatch_id,
+    hive, session_id, title, sent_at, repos}. ``repos``: ``[{url, ref[, sha]}]`` the task works on (core/task_repos; ``sha``:
     this machine's commit, its bundle kept on the Hive first by ``_ship_repos``).
     ``segment`` + ``agent``: the project section put before the task and the Project
     Agent the Hive pins the session to (``dispatch_spec``). ``extra``: what the dispatch
@@ -894,16 +869,14 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
     kept on the row; never over the row's own fields (core/swarm_out_card).
     ``dispatch_id``: the id ``dispatch_spec`` chose (its pipeline run is named after it);
     a new one otherwise. The row keeps the run's round (``rounds``: the handle placement
-    opened, ``deadline.opened``, or this Hive's, with the session; no credential). The
-    round placement opened is addressed through its carrier (``connect`` and
-    ``registry.client_for``: a Hive's record, or an elastic round's session endpoint),
-    never looked up by name again; a dispatch on its own goes to the Hive *hive_ref*
-    names, started when it is stopped. The Hive prepares the task's workspace under it first (a work
+    opened, ``deadline.opened``, with the session; no credential). The round is
+    addressed through its carrier (``connect`` and ``registry.client_for``: a Hive's record, or an elastic round's session endpoint),
+    never looked up by name again. The Hive prepares the task's workspace under it first (a work
     order, core/hive_workspace); every failure after that releases it, except one where
     the Hive may have taken the task (it answered the session request, or the reply was
     cut off or did not come in time) but named no session: that one is recorded without a
     session, keeps the work order and raises SwarmOutMaybeSent. ``deadline``: the
-    dispatch's (``dispatch_spec``'s); a new DISPATCH_DEADLINE_S otherwise. Every step runs within it, the session's window
+    dispatch's (``dispatch_spec``'s). Every step runs within it, the session's window
     (SESSION_ID_WAIT_S) held back until the session is started."""
     from core import task_repos
     title = " ".join((title or "").split())[:MAX_TITLE_CHARS]
@@ -916,140 +889,116 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
         declared = task_repos.parse(repos)
     except task_repos.TaskRepoError as e:
         raise SwarmOutError(str(e)) from None
-    deadline = deadline or _Deadline(DISPATCH_DEADLINE_S)
     # in flight from before the Hive's status is read until the row is written (hive_idle):
-    # placement's mark when it opened the round (counted once, R1.4), else this one's
-    from contextlib import nullcontext
+    # placement's mark, set when it chose the location (``_Placed``, R1.4)
     from core.carriers import registry
     opened = deadline.opened
-    with nullcontext() if opened is not None else _Dispatching(hive_ref):
-        inst = await registry.carrier(opened.carrier).connect(opened) if opened is not None \
-            else await (await _machine(hive_ref)).up(deadline)
-        name = inst["name"]
-        async with registry.client_for(inst) as client:
-            r = await _within(deadline, f"checking Hive {name}", HTTP_TIMEOUT_S,
-                              lambda: client.get("/api/chat/sessions/admission-state"))
-            if r.status_code != 200:
-                raise SwarmOutError(f"Hive {inst['name']} did not answer (HTTP {r.status_code})")
-            if r.json().get("saturated"):
-                raise SwarmOutError(f"Hive {inst['name']} is busy; try again later")
-            if r.json().get("work_orders") is not True:
-                raise SwarmOutError(f"Hive {inst['name']}'s version cannot prepare a task's workspace; update it once")
-            # an older Hive takes at most 10 repositories in a task: refused here, before
-            # anything is written to it. The EC2 and SSH carriers check it when they open the
-            # round, so placement fails over to another Hive; Elastic Workers offers a task
-            # with more than 10 only on an image of this Host's own build (core/carriers/
-            # agentcore ``offers``)
-            too_many = task_repos.too_many_for_hive(name, r.json(), len(declared))
-            if too_many:
-                raise SwarmOutError(too_many)
-            # the task runs on the model this host runs on (core/swarm_out_model); only a
-            # Hive that can take the task has its model set
-            from core import swarm_out_model
-            try:
-                # at most three requests (read the settings, check the model, set it)
-                await _within(deadline, f"setting Hive {name}'s model", 3 * HTTP_TIMEOUT_S,
-                              lambda: swarm_out_model.align(client, inst["name"], model))
-            except swarm_out_model.ModelAlignError as e:
-                raise SwarmOutError(f"{e}; the task was not sent") from None
-            # the Hive's backend makes the work order real before the session starts
-            # (design 2026-10-30-run-spec §4.3): a failure there sends nothing
-            dispatch_id = dispatch_id or new_dispatch_id()
-            work = _work_repos(declared, (agent or {}).get("returns"))
-            prepare_step = f"preparing the workspace on Hive {name}"
-            deadline.budget(prepare_step, PREPARE_TIMEOUT_S, SESSION_ID_WAIT_S)   # nothing asked yet
-            try:
-                order = await _within(deadline, prepare_step, PREPARE_TIMEOUT_S,
-                                      lambda: _prepare_work(client, inst, dispatch_id, work, checks),
-                                      hint="A first clone of a large repository can take this long; the Hive "
-                                           "goes on building its copy, so sending the task again in a few "
-                                           "minutes is usually faster")
-            except BaseException:
-                await _release_work(client, dispatch_id)     # a prepare this side gave up on
-                _release_again_later(inst, dispatch_id)      # ... may still be running there
-                raise
-            from core import hive_workspace
-            declared = hive_workspace.task_repos_of(order)
-            taken: list = []                  # set once the Hive answered the request with 200
-            session_step = f"starting the session on Hive {name}"
-            started = time.monotonic()
-            try:
-                # the window held back for it, or what is left when that is less
-                wait = deadline.budget(session_step, SESSION_ID_WAIT_S)
-                session_id = await asyncio.wait_for(
-                    _start_session(client, task_message(segment + task, order, (agent or {}).get("returns")), dispatch_id,
-                                   _pin_request(agent, task), on_accepted=lambda: taken.append(True)),
-                    wait)
-            except SwarmOutSessionRefused as e:
-                # the Hive ended the request before it named a session: nothing ran there,
-                # so it is a refusal like any other (its order released, the round too)
-                deadline.took(session_step, started)
-                await _release_work(client, dispatch_id)
-                raise SwarmOutError(f"Hive {name} refused the task: {e.reason}; nothing ran there, "
-                                    "so it can be sent again") from None
-            except BaseException as e:
-                deadline.took(session_step, started)
-                if not (taken or isinstance(e, _MAYBE_TAKEN)):
-                    await _release_work(client, dispatch_id)     # the request never reached the Hive
-                    raise
-                # The Hive may be running the task (fixing spec J1, e2e-fixes #3): record the
-                # dispatch without a session so it is listed and this Hive's questions still
-                # are, keep the work order, and say so instead of a generic failure
-                deadline.recorded = True
-                _record_maybe_sent(_timed(extra, deadline), inst, title, origin, declared, agent, dispatch_id,
-                                   opened)
-                deadline.row_written()
-                if not isinstance(e, Exception):
-                    raise                                        # a cancel stays a cancel
-                waited = isinstance(e, (asyncio.TimeoutError, httpx.ReadTimeout))
-                raise SwarmOutMaybeSent(
-                    f"Hive {name} " + (f"did not name the session within {wait:.0f}s" if waited
-                                       else "took the task, but the connection ended before it "
-                                            "named the session")
-                    + "; the task may be running there. Check the Hive's own page before "
-                    "sending it again.") from None
+    inst = await registry.carrier(opened.carrier).connect(opened)
+    name = inst["name"]
+    async with registry.client_for(inst) as client:
+        r = await _within(deadline, f"checking Hive {name}", HTTP_TIMEOUT_S,
+                          lambda: client.get("/api/chat/sessions/admission-state"))
+        if r.status_code != 200:
+            raise SwarmOutError(f"Hive {inst['name']} did not answer (HTTP {r.status_code})")
+        if r.json().get("saturated"):
+            raise SwarmOutError(f"Hive {inst['name']} is busy; try again later")
+        if r.json().get("work_orders") is not True:
+            raise SwarmOutError(f"Hive {inst['name']}'s version cannot prepare a task's workspace; update it once")
+        # an older Hive takes at most 10 repositories in a task: refused here, before
+        # anything is written to it. The EC2 and SSH carriers check it when they open the
+        # round, so placement fails over to another Hive; Elastic Workers offers a task
+        # with more than 10 only on an image of this Host's own build (core/carriers/
+        # agentcore ``offers``)
+        too_many = task_repos.too_many_for_hive(name, r.json(), len(declared))
+        if too_many:
+            raise SwarmOutError(too_many)
+        # the task runs on the model this host runs on (core/swarm_out_model); only a
+        # Hive that can take the task has its model set
+        from core import swarm_out_model
+        try:
+            # at most three requests (read the settings, check the model, set it)
+            await _within(deadline, f"setting Hive {name}'s model", 3 * HTTP_TIMEOUT_S,
+                          lambda: swarm_out_model.align(client, inst["name"], model))
+        except swarm_out_model.ModelAlignError as e:
+            raise SwarmOutError(f"{e}; the task was not sent") from None
+        # the Hive's backend makes the work order real before the session starts
+        # (design 2026-10-30-run-spec §4.3): a failure there sends nothing
+        dispatch_id = dispatch_id or new_dispatch_id()
+        work = _work_repos(declared, (agent or {}).get("returns"))
+        prepare_step = f"preparing the workspace on Hive {name}"
+        deadline.budget(prepare_step, PREPARE_TIMEOUT_S, SESSION_ID_WAIT_S)   # nothing asked yet
+        try:
+            order = await _within(deadline, prepare_step, PREPARE_TIMEOUT_S,
+                                  lambda: _prepare_work(client, inst, dispatch_id, work, checks),
+                                  hint="A first clone of a large repository can take this long; the Hive "
+                                       "goes on building its copy, so sending the task again in a few "
+                                       "minutes is usually faster")
+        except BaseException:
+            await _release_work(client, dispatch_id)     # a prepare this side gave up on
+            _release_again_later(inst, dispatch_id)      # ... may still be running there
+            raise
+        from core import hive_workspace
+        declared = hive_workspace.task_repos_of(order)
+        taken: list = []                  # set once the Hive answered the request with 200
+        session_step = f"starting the session on Hive {name}"
+        started = time.monotonic()
+        try:
+            # the window held back for it, or what is left when that is less
+            wait = deadline.budget(session_step, SESSION_ID_WAIT_S)
+            session_id = await asyncio.wait_for(
+                _start_session(client, task_message(segment + task, order, (agent or {}).get("returns")), dispatch_id,
+                               _pin_request(agent, task), on_accepted=lambda: taken.append(True)),
+                wait)
+        except SwarmOutSessionRefused as e:
+            # the Hive ended the request before it named a session: nothing ran there,
+            # so it is a refusal like any other (its order released, the round too)
             deadline.took(session_step, started)
-            if not session_id or not KEY_RE.match(session_id):
-                # answered with 200 (the only way to get here) but named no usable session
-                deadline.recorded = True
-                _record_maybe_sent(_timed(extra, deadline), inst, title, origin, declared, agent, dispatch_id,
-                                   opened)
-                deadline.row_written()
-                raise SwarmOutMaybeSent(
-                    f"Hive {name} took the task but did not name the session; the task may be "
-                    "running there. Check the Hive's own page before sending it again.")
-        row = {**_timed(extra, deadline), **_log_row(inst, session_id, title, origin, declared, agent, dispatch_id)}
-        row["rounds"] = [_first_round(deadline.opened, inst, session_id).to_row()]
-        line = json.dumps(row, ensure_ascii=False) + "\n"
-        deadline.recorded = True              # a cancel while it is written leaves it written
-        if row.get("source_ref"):
-            _ROWS_COMING.add(row["dispatch_id"])     # the write drops its claim (_release_source_ref)
-        # shielded: a cancel (the request went away) never stops the row of a started session
-        await asyncio.shield(asyncio.ensure_future(asyncio.to_thread(_append, line)))
-        deadline.row_written()
-        logger.info("swarm_out: dispatched %s to %s (session %s)", row["dispatch_id"], inst["name"], session_id)
-        return row
-
-
-def _first_round(opened: Optional[RunHandle], inst: dict[str, Any], session_id: str) -> RunHandle:
-    """The dispatch's first round with its chat session (``RunHandle.with_session``: an
-    elastic round keeps its runtime session in ``run_ref``): the one placement opened, or
-    (a ``dispatch`` on its own) the round of the machine it went to (``_machine_round``)."""
-    if opened is not None:
-        return opened.with_session(session_id)
-    return _machine_round(inst, session_id)
-
-
-def _machine_round(inst: dict[str, Any], session_id: Optional[str]) -> RunHandle:
-    """Round 1 on the machine *inst* names, of the carrier its record says (``carrier``:
-    an EC2 Hive's row, or an SSH machine's, whose location builds its record from the row;
-    a record without it is an EC2 Hive's). Its address is the CloudFront domain for an EC2
-    Hive; an SSH machine's is found by its carrier at each use, so none is kept."""
-    from core.carriers.base import EC2
-    kind = str(inst.get("carrier") or EC2)
-    return RunHandle(carrier=kind, location_id=str(inst["id"]), round=1, run_ref=session_id,
-                     address=inst.get("cloudfront_domain") if kind == EC2 else None,
-                     auth_ref=f"hive_instances:{inst['id']}", opened_at=time.time())
+            await _release_work(client, dispatch_id)
+            raise SwarmOutError(f"Hive {name} refused the task: {e.reason}; nothing ran there, "
+                                "so it can be sent again") from None
+        except BaseException as e:
+            deadline.took(session_step, started)
+            if not (taken or isinstance(e, _MAYBE_TAKEN)):
+                await _release_work(client, dispatch_id)     # the request never reached the Hive
+                raise
+            # The Hive may be running the task (fixing spec J1, e2e-fixes #3): record the
+            # dispatch without a session so it is listed and this Hive's questions still
+            # are, keep the work order, and say so instead of a generic failure
+            deadline.recorded = True
+            _record_maybe_sent(_timed(extra, deadline), inst, title, origin, declared, agent, dispatch_id,
+                               opened)
+            deadline.row_written()
+            if not isinstance(e, Exception):
+                raise                                        # a cancel stays a cancel
+            waited = isinstance(e, (asyncio.TimeoutError, httpx.ReadTimeout))
+            raise SwarmOutMaybeSent(
+                f"Hive {name} " + (f"did not name the session within {wait:.0f}s" if waited
+                                   else "took the task, but the connection ended before it "
+                                        "named the session")
+                + "; the task may be running there. Check the Hive's own page before "
+                "sending it again.") from None
+        deadline.took(session_step, started)
+        if not session_id or not KEY_RE.match(session_id):
+            # answered with 200 (the only way to get here) but named no usable session
+            deadline.recorded = True
+            _record_maybe_sent(_timed(extra, deadline), inst, title, origin, declared, agent, dispatch_id,
+                               opened)
+            deadline.row_written()
+            raise SwarmOutMaybeSent(
+                f"Hive {name} took the task but did not name the session; the task may be "
+                "running there. Check the Hive's own page before sending it again.")
+    row = {**_timed(extra, deadline), **_log_row(inst, session_id, title, origin, declared, agent, dispatch_id)}
+    # an elastic round keeps its runtime session in ``run_ref`` (``RunHandle.with_session``)
+    row["rounds"] = [opened.with_session(session_id).to_row()]
+    line = json.dumps(row, ensure_ascii=False) + "\n"
+    deadline.recorded = True              # a cancel while it is written leaves it written
+    if row.get("source_ref"):
+        _ROWS_COMING.add(row["dispatch_id"])     # the write drops its claim (_release_source_ref)
+    # shielded: a cancel (the request went away) never stops the row of a started session
+    await asyncio.shield(asyncio.ensure_future(asyncio.to_thread(_append, line)))
+    deadline.row_written()
+    logger.info("swarm_out: dispatched %s to %s (session %s)", row["dispatch_id"], inst["name"], session_id)
+    return row
 
 
 def _timed(extra: Optional[dict], deadline: _Deadline) -> dict:
@@ -1060,7 +1009,7 @@ def _timed(extra: Optional[dict], deadline: _Deadline) -> dict:
 
 def _record_maybe_sent(extra: Optional[dict], inst: dict[str, Any], title: str, origin: str,
                        declared: Any, agent: Optional[dict], dispatch_id: str,
-                       opened: Optional[RunHandle] = None) -> None:
+                       opened: RunHandle) -> None:
     """The dispatch's row without a session. Written in place (one short line), so a
     cancelled dispatch still leaves it. A round whose carrier named the run itself
     (*opened* with a ``run_ref``: an elastic round) is kept with it, so the run stays
@@ -1069,10 +1018,8 @@ def _record_maybe_sent(extra: Optional[dict], inst: dict[str, Any], title: str, 
     is the one its row names, as before."""
     from core.carriers.base import EC2
     row = {**(extra or {}), **_log_row(inst, None, title, origin, declared, agent, dispatch_id)}
-    if opened is not None and (opened.run_ref is not None or opened.carrier != EC2):
+    if opened.run_ref is not None or opened.carrier != EC2:
         row["rounds"] = [opened.to_row()]
-    elif opened is None and str(inst.get("carrier") or EC2) != EC2:
-        row["rounds"] = [_machine_round(inst, None).to_row()]
     _append(json.dumps(row, ensure_ascii=False) + "\n")
 
 
@@ -1731,7 +1678,7 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
     from core import brain_sync_host, task_spec
     try:
         spec = await asyncio.to_thread(task_spec.build, ws, brain, task, acceptance, mode, execution, why,
-                                       "hive", returns=returns, needs_private=needs_private, base=base,
+                                       returns=returns, needs_private=needs_private, base=base,
                                        parent_run=lead.run_id if lead else None, repos=repos, needs=needs,
                                        page_for=page_for)
     except task_spec.SpecError as e:
@@ -1933,7 +1880,7 @@ async def _dispatch_spec_on(deadline: "_Deadline", ws: Path, lead: Any, handle: 
     from core.carriers import registry
     car = registry.carrier(handle.carrier)
     try:
-        row, inst, synced, agent = await _dispatch_round(deadline, ws, lead, handle, placement, spec, frozen,
+        row, inst, agent = await _dispatch_round(deadline, ws, lead, handle, placement, spec, frozen,
                                                          brain, title, origin, brief, dispatched_from, wp,
                                                          dispatch_id, car, plan=plan, source_ref=source_ref)
     except BaseException:
@@ -1948,7 +1895,7 @@ async def _dispatch_spec_on(deadline: "_Deadline", ws: Path, lead: Any, handle: 
         _session_or_none(dispatched_from), "dispatch", None,
         {"hive": inst.get("name"), "brain": brain, "execution": spec["execution"]["how"],
          "returns": spec["returns"], "revision": agent.get("revision")})
-    out = {**row, "brain_sync": synced}
+    out = dict(row)
     if frozen:
         out["frozen"] = {k: frozen.get(k) for k in ("brain", "digest", "revision", "model")}
     return out
@@ -2091,9 +2038,9 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
                           brain: str, title: str, origin: str, brief: str,
                           dispatched_from: Optional[str], wp: Optional[str], dispatch_id: str,
                           car: Any, plan: Optional[str] = None, source_ref: Optional[str] = None
-                          ) -> tuple[dict[str, Any], dict[str, Any], str, dict[str, Any]]:
-    """``_dispatch_spec_on``'s steps up to the row: (row, the round's connection, what the
-    Brain sync did, the Project Agent sent)."""
+                          ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """``_dispatch_spec_on``'s steps up to the row: (row, the round's connection, the
+    Project Agent sent)."""
     from core import brain_sync_host, swarm_run, task_spec
     inst = await car.connect(handle)
     # a Hive that runs a task's checks by id (scripts/task_checks) gets them as data and
@@ -2171,7 +2118,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     # sessions adopt the run); none recorded for the install's owner
     person = await asyncio.to_thread(_person_of, dispatched_from)
     # the round placement opened (``deadline.opened``), addressed through its carrier
-    row = await dispatch(placement.offer.name, title, spec["task"], origin,
+    row = await dispatch(title, spec["task"], origin,
                          [{"url": r["url"], "ref": r["ref"], **({"sha": r["sha"]} if r.get("sha") else {}),
                            "name": r["name"], "access": r["access"],
                            **({"contract": r["contract"]} if isinstance(r.get("contract"), dict) else {}),
@@ -2201,7 +2148,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
                                                 **({"base": r["base"]} if r.get("base") else {})}
                                                for r in spec["repos"]],
                                 **again})
-    return row, inst, synced, agent
+    return row, inst, agent
 
 
 def work_checks(spec: dict[str, Any]) -> dict[str, Any]:
@@ -2688,8 +2635,8 @@ def _chosen(kind: str, answer: Any) -> str:
 
 
 def _open_asks(s3, bucket: str, hive: str,
-               answered_out: Optional[list[dict[str, Any]]] = None,
-               decisions: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
+               answered_out: list[dict[str, Any]],
+               decisions: Optional[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """The waits of one Hive that need the person (design 2026-10-31-swarm-out-single-
     loop-fixes §2.1): questions and approvals the Hive wrote that are neither answered,
     closed nor too old, and the ones whose answer the Hive's bridge refused (``refused``,
@@ -2700,7 +2647,7 @@ def _open_asks(s3, bucket: str, hive: str,
     answered here is marked the same way (refused, or moved to the answered list).
     None when the list could not be read: then an answered decision is not listed at
     all this time (it may still be waiting; never concluded gone from a list not read).
-    ``answered_out``: when given, the waits answered from here are appended to it with
+    ``answered_out``: the waits answered from here are appended to it with
     their ``phase``: ``sent`` (the Hive has not closed it), ``taken`` (closed ``why:
     delivered``, the only sign the answer was used), ``gone`` (closed otherwise, or no
     longer listed: answered on the Hive's page, expired, the session ended). Each keeps
@@ -2736,7 +2683,7 @@ def _open_asks(s3, bucket: str, hive: str,
             return "refused", reason if reason in REFUSAL_REASONS else "other"
         return "gone", ""
 
-    def answered_entry(rec: dict[str, Any], rel: str, phase: str, answer: Any) -> dict[str, Any]:
+    def answered_entry(rec: dict[str, Any], phase: str, answer: Any) -> dict[str, Any]:
         if rec["kind"] == "decision":
             text = answer.get("shown_question") if isinstance(answer, dict) else None
             question = text if isinstance(text, str) and text else rec.get("question", "")
@@ -2782,8 +2729,8 @@ def _open_asks(s3, bucket: str, hive: str,
         if phase == "refused":
             clean.update(refused=True, phase="refused", refused_reason=reason, chosen=_chosen(clean["kind"], answer))
             out.append(clean)
-        elif answered_out is not None:
-            answered_out.append(answered_entry(clean, rel, phase, answer))
+        else:
+            answered_out.append(answered_entry(clean, phase, answer))
     # the pipeline decisions: listed in decisions.json, answered and closed like a question
     listed_rel = set()
     for d in list(decisions or []):
@@ -2801,12 +2748,12 @@ def _open_asks(s3, bucket: str, hive: str,
         if phase == "refused":
             d.update(refused=True, phase="refused", refused_reason=reason, chosen=_chosen("decision", answer))
             out.append(d)
-        elif answered_out is not None:
-            answered_out.append(answered_entry(d, rel, phase, answer))
+        else:
+            answered_out.append(answered_entry(d, phase, answer))
     # a Hive from before decision closes never closes one: an answered decision it no
     # longer lists may have been taken, so it is not shown as "not used"
     closes_decisions = any(rel.partition("/")[2].startswith(DECISION_KEY_PREFIX) for rel in closed)
-    if answered_out is not None and decisions is not None:
+    if decisions is not None:
         # an answered decision the Hive no longer lists: its card text is in the answer
         for rel, lm in sorted(answered.items()):
             sid, _, name = rel.partition("/")
@@ -2823,7 +2770,7 @@ def _open_asks(s3, bucket: str, hive: str,
             rec = {"kind": "decision", "session_id": sid, "request_id": rid,
                    "asked_at": "", "question": ""}
             # no longer waiting: a refusal no longer matters (settled elsewhere)
-            answered_out.append(answered_entry(rec, rel, "gone" if phase == "refused" else phase, answer))
+            answered_out.append(answered_entry(rec, "gone" if phase == "refused" else phase, answer))
     return out
 
 
@@ -4099,7 +4046,7 @@ def _new_round_work(row: dict[str, Any], starts: list) -> list[dict[str, Any]]:
 
 async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: RunHandle, text: str,
                               kept: dict[str, Any], origin: Optional[str],
-                              took: dict[str, bool], deadline: Optional[_Deadline] = None) -> dict[str, Any]:
+                              took: dict[str, bool], deadline: _Deadline) -> dict[str, Any]:
     """Send a correction into a new round its carrier opened (an Elastic Workers' run whose
     session ended, design D7): a fresh machine, so it gets the Brain (the dispatch's
     frozen one for a Swarm Run's child, else this machine's), a work order at the
@@ -4112,7 +4059,6 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
     from core import swarm_out_results
     from core.carriers import registry
     from core.project_registry import get_swarmws
-    deadline = deadline or _Deadline(DISPATCH_DEADLINE_S)
     conn = await registry.carrier(target.carrier).connect(target)
     agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else None
     starts = (target.extra or {}).get("repos")
@@ -4408,8 +4354,8 @@ FLEET_KEYS = ("name",
               "on_host_build")
 
 
-def _count(v: Any, low: int) -> Optional[int]:
-    return v if isinstance(v, int) and not isinstance(v, bool) and low <= v <= MAX_REPORTED_SESSIONS else None
+def _count(v: Any) -> Optional[int]:
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_REPORTED_SESSIONS else None
 
 
 def _percent(v: Any) -> Optional[float]:

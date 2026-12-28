@@ -381,9 +381,9 @@ def user_authored_text(event_id: str, session_id: str | None = None, *,
         return None
 
 
-def user_message_events(session_id: str, limit: int = 200) -> tuple[str, ...]:
+def user_message_events(session_id: str) -> tuple[str, ...]:
     """The session's ``user_message`` event ids (the person's own words), newest first, at
-    most *limit*; () when it has none or the ledger cannot be read."""
+    most 200; () when it has none or the ledger cannot be read."""
     if not session_id or not _db_path().exists():
         return ()
     try:
@@ -391,8 +391,8 @@ def user_message_events(session_id: str, limit: int = 200) -> tuple[str, ...]:
         with sqlite3.connect(uri, uri=True, timeout=1.0) as conn:
             rows = conn.execute(
                 "SELECT event_id FROM session_inputs WHERE session_id = ? AND kind = 'user_message' "
-                "ORDER BY created_at DESC, event_id DESC LIMIT ?",
-                (session_id, int(limit)),
+                "ORDER BY created_at DESC, event_id DESC LIMIT 200",
+                (session_id,),
             ).fetchall()
     except sqlite3.Error:
         return ()

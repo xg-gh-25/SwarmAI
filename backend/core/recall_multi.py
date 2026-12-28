@@ -69,9 +69,6 @@ class BucketedRecall:
     buckets: dict[str, list] = field(default_factory=dict)
     hit_layers: dict[str, str] = field(default_factory=dict)
 
-    def any_hits(self) -> bool:
-        return any(self.buckets.get(d) for d in DOMAINS)
-
 
 # ── DDD domain: generic ##-section keyword scorer ─────────────────────
 
@@ -121,7 +118,6 @@ def _ddd_entry_hits(query: str, docs_text: dict[str, str], top_n: int,
     highest-first; empty when no entry shares query vocabulary (precision > coverage —
     never emit head-biased non-matches). Pure keyword, never embeds.
     """
-    import re as _re
     from core import memory_index
     from core.ddd_entry_lifecycle import split_entries
 
@@ -341,7 +337,6 @@ def _graph_codeintel_hits(query: str, ref, graph, limit: int, *,
     commit marker stamps the hits: grep is always live, the graph can be behind, and
     a stamped hit tells the agent to verify against the file."""
     stale_flag = False
-    stale_reason = None
     repo_root = graph.get_meta("repo_root")
     repo = ref.repo or (Path(repo_root).name if repo_root else None)
     try:
@@ -350,16 +345,10 @@ def _graph_codeintel_hits(query: str, ref, graph, limit: int, *,
             from .code_intel.build import ensure_fresh
             fr = ensure_fresh(PROJECTS_DIR / project, ref, graph)
             stale_flag = not fr.current
-            stale_reason = fr.message or None
         else:
             from .code_intel.build import parser_outdated
-            from .code_intel.freshness import OUTDATED_REASON, head_stamp
-            if parser_outdated(graph):
-                stale_flag, stale_reason = True, OUTDATED_REASON
-            else:
-                stale, _head = head_stamp(graph)
-                stale_flag = bool(stale)
-                stale_reason = "the graph is behind the repo's HEAD" if stale else None
+            from .code_intel.freshness import head_stamp
+            stale_flag = parser_outdated(graph) or bool(head_stamp(graph)[0])
     except Exception as exc:  # noqa: BLE001 — freshness is best-effort; never block recall
         logger.debug("codeintel recall: freshness check failed (non-fatal): %s", exc)
 
@@ -374,7 +363,7 @@ def _graph_codeintel_hits(query: str, ref, graph, limit: int, *,
 
     # Stamp freshness on every hit (DoD5) — cheap, lets the agent discount stale edges.
     if stale_flag:
-        hits = [{**h, "graph_stale": True, "stale_reason": stale_reason} for h in hits]
+        hits = [{**h, "graph_stale": True} for h in hits]
     return hits
 
 
@@ -387,7 +376,6 @@ def recall_all(
     project: Optional[str] = None,
     domains: tuple[str, ...] = DOMAINS,
     max_sections: int = 3,
-    policy_excluded_files: frozenset[str] = frozenset(),
     exclude_session_id: Optional[str] = None,
     prompt_text: Optional[str] = None,
 ) -> BucketedRecall:
@@ -402,12 +390,6 @@ def recall_all(
         project: project name for the DDD + codeintel domains (e.g. "SwarmAI").
         domains: subset of DOMAINS to fan across (default: all 5).
         max_sections: per-text-domain section cap.
-        policy_excluded_files: files the current session excludes by POLICY
-            (privacy), passed through to the file-reading legs so multi-domain
-            recall enforces the SAME privacy gate as single-file recall_context.
-            A leg whose source file is excluded returns an empty bucket. This
-            closes the privacy leak where --domains bypassed the gate that --file
-            enforces (run_4358cc95 Gate-2).
         exclude_session_id: the asking session, left out of the ``session``
             domain (its own just-persisted message would be the best match).
         prompt_text: the asking session's prompt (plus what it already recalled).
@@ -447,8 +429,7 @@ def recall_all(
     # context_files + ddd are markdown ##-section domains.
     if _go("context_files"):
         result.buckets["context_files"], result.hit_layers["context_files"] = \
-            _recall_context_files(query, max_sections,
-                                  policy_excluded_files, prompt_text)
+            _recall_context_files(query, max_sections, prompt_text)
 
     if _go("ddd"):
         result.buckets["ddd"], result.hit_layers["ddd"] = \
@@ -491,18 +472,16 @@ def recall_library_hits(query: str, scope: str) -> BucketedRecall:
 
 # ── Render layer: BucketedRecall → injectable system-prompt string ────
 # C-full M1 (run_ccd1b6c5): the unified runtime-injection path renders the
-# 5-domain bucket into ONE provenance-tagged string. Replaces the two divergent
+# memory, library and past-session hits into ONE provenance-tagged string. Replaces the two divergent
 # formatters (RecallEngine.recall_knowledge string vs raw buckets). Each domain
 # gets a labeled block; a [RECALLED] header marks the whole as retrieved (not
-# this-turn reasoning); the project-DDD block additionally carries [DDD:<proj>].
+# this-turn reasoning).
 # Empty buckets produce NO output (no noise). Pure formatting, no I/O.
 
 _DOMAIN_LABELS = {
     "context_files": "Memory (MEMORY.md)",
-    "ddd": "Project DDD",
     "library": "Knowledge Library",
     "session": "Past Sessions",
-    "codeintel": "Code Symbols",
 }
 
 # Query tokens that IMPLY a recall domain should have matched (run_3416ad35,
@@ -525,20 +504,12 @@ _DOMAIN_LABELS = {
 # intent-bearing phrases — a missed weak signal is acceptable (false-negative
 # bias); a false line is not.
 _DOMAIN_EXPECT_TOKENS = {
-    "codeintel": (
-        "symbol", "function", "class", "module", "endpoint",
-        "def", "docstring", ".py", ".ts", ".tsx", ".rs",
-    ),
     "library": (
         "article", "the paper", "research paper", "the note", "knowledge base",
     ),
     "session": (
         "last time", "we discussed", "prior session", "we talked",
         "we decided", "earlier session", "previous session",
-    ),
-    "ddd": (
-        "design decision", "tech spec", "product decision", "improvement.md",
-        "architecture decision",
     ),
     "context_files": (
         "you said", "my preference", "remember that", "i told you",
@@ -561,10 +532,7 @@ def _query_implies_domain(query_lc: str, tokens: tuple[str, ...]) -> bool:
     )
 
 
-def render_bucketed_recall(
-    result: "BucketedRecall",
-    project: Optional[str] = None,
-) -> str:
+def render_bucketed_recall(result: "BucketedRecall") -> str:
     """Render a BucketedRecall into an injectable system-prompt block.
 
     Returns "" when there is nothing to inject (all buckets empty) — the caller
@@ -573,10 +541,8 @@ def render_bucketed_recall(
     Provenance:
       - a top-level ``[RECALLED]`` header (the whole block is retrieved context,
         NOT this turn's reasoning — the confabulation-boundary marker).
-      - the DDD block additionally carries ``[DDD:<project>]`` so the project
-        cognition layer is distinguishable from generic recall.
     """
-    body = render_recall_body(result, project=project)
+    body = render_recall_body(result)
     if not body:
         return ""
     provenance = (
@@ -660,15 +626,12 @@ def is_repo_doc_source(source: str) -> bool:
     return str(source or "").startswith(FOREIGN_KEY_PREFIXES)
 
 
-def render_recall_body(
-    result: "BucketedRecall",
-    project: Optional[str] = None,
-) -> str:
+def render_recall_body(result: "BucketedRecall") -> str:
     """The domain-blocks body of a rendered recall — WITHOUT the outer
     ``## Recalled Knowledge`` header + [RECALLED] provenance.
 
     Split out (C-full M2) so the runtime injection path can reuse the exact same
-    5-domain rendering while keeping ITS OWN header/provenance/agentic-hint
+    rendering while keeping ITS OWN header/provenance/agentic-hint
     wrapping (single source of that wrapping stays in _maybe_inject_recall).
     Returns "" when nothing to render.
     """
@@ -687,10 +650,7 @@ def render_recall_body(
             hits = [h for h in hits if h not in external and h not in repo_docs]
         if not hits:
             continue
-        label = _DOMAIN_LABELS.get(domain, domain)
-        header = (f"### {label} — [DDD:{project}]"
-                  if domain == "ddd" and project else f"### {label}")
-        parts.append(header + "\n" + _render_domain_hits(domain, hits))
+        parts.append(f"### {_DOMAIN_LABELS.get(domain, domain)}\n" + _render_domain_hits(domain, hits))
     if external:
         parts.append(f"{EXTERNAL_BLOCK_HEADER}\n{EXTERNAL_BLOCK_NOTE}\n"
                      + _render_domain_hits("library", external))
@@ -713,8 +673,8 @@ def render_recall_body(
         q = (result.query or "").lower()
         requested = set(result.hit_layers.keys()) | set(result.buckets.keys())
         surprising = [
-            _DOMAIN_LABELS.get(d, d)
-            for d in DOMAINS
+            label
+            for d, label in _DOMAIN_LABELS.items()
             if d in requested
             and not (result.buckets.get(d) or [])
             and _query_implies_domain(q, _DOMAIN_EXPECT_TOKENS.get(d, ()))
@@ -730,8 +690,7 @@ def render_recall_body(
 
 
 def _render_domain_hits(domain: str, hits: list) -> str:
-    """Render one domain's hit list. Text domains emit content; codeintel emits
-    symbol references; a hit missing content falls back to its pointer fields; a
+    """Render one domain's hit list: its content; a hit missing content falls back to its pointer fields; a
     "not shown" row (``kind == "omitted"``) emits its note."""
     lines: list[str] = []
     for h in hits:
@@ -740,27 +699,12 @@ def _render_domain_hits(domain: str, hits: list) -> str:
             note = str(h.get("content") or h.get("text") or "").strip()
             if note:
                 lines.append(note)
-        elif domain == "codeintel":
-            ref = h.get("id") or h.get("name", "?")
-            if h.get("file_path") and h.get("line"):
-                ref = f"{h['file_path']}:{h['line']}"
-            callers = h.get("callers") or []
-            stale = " ⚠️STALE" if h.get("graph_stale") else ""
-            line = f"- `{ref}`"
-            if h.get("signature"):
-                line += f" `{h['signature']}`"
-            if h.get("repo"):
-                line += f" ({h['repo']})"
-            line += stale
-            if callers:
-                line += f" (callers: {', '.join(str(c) for c in callers)})"
-            lines.append(line)
         elif domain == "session":
             txt = (h.get("text") or "").strip()
             if txt:
                 lines.append(txt)
         else:
-            # context_files / ddd / library: prefer real content, else pointer.
+            # context_files / library: prefer real content, else pointer.
             content = (h.get("content") or "").strip()
             if content:
                 lines.append(content)
@@ -842,7 +786,6 @@ def _memory_outside_prompt(content: str, prompt_text: str,
 
 
 def _recall_context_files(query: str, max_sections: int,
-                          policy_excluded_files: frozenset[str] = frozenset(),
                           prompt_text: Optional[str] = None,
                           ) -> tuple[list, str]:
     """Recall over the 11 context files via the existing recall_context verb.
@@ -856,11 +799,8 @@ def _recall_context_files(query: str, max_sections: int,
     scoring. ``None`` (the CLI, which recalls policy/budget-excluded sections)
     keeps the whole-file behaviour.
 
-    Privacy: ``policy_excluded_files`` is passed to ``recall_context``, which
-    HARD-DENIES (returns allowed=False, empty) when MEMORY.md is policy-excluded
-    for this session (e.g. group_channel). This makes multi-domain recall enforce
-    the same privacy gate as single-file recall — without it, --domains leaked
-    MEMORY to sessions that --file correctly denies (run_4358cc95 Gate-2).
+    Privacy: whether a session may recall MEMORY at all is decided before this runs
+    (``session_router._channel_recall_allowed``).
     """
     from core.context_recall import recall_context
     from core.project_registry import get_swarmws
@@ -879,7 +819,6 @@ def _recall_context_files(query: str, max_sections: int,
         if not content.strip():
             return hits, "in_prompt"
     res = recall_context("MEMORY.md", query, memory_content=content,
-                         policy_excluded_files=policy_excluded_files,
                          max_sections=max_sections)
     if res.allowed and res.sections:
         # the MEMORY units CDF's store records as external, fenced (the store decides,
@@ -1679,8 +1618,8 @@ def _project_name_forms(project_name: str) -> set[str]:
     return forms
 
 
-def _knowledge_hit_shape(source_file: str, heading: str, fallback: str) -> dict[str, str]:
-    """Return a whole Knowledge section plus its parent and document metadata."""
+def _knowledge_hit_shape(source_file: str, heading: str, fallback: str) -> str:
+    """The whole Knowledge section a hit is in, under its parent heading line."""
     return _knowledge_shape_text(source_file, heading, fallback, _knowledge_text(source_file))
 
 
@@ -1699,28 +1638,19 @@ def _knowledge_text(source_file: str) -> Optional[str]:
 
 
 def _knowledge_shape_text(source_file: str, heading: str, fallback: str,
-                          text: Optional[str]) -> dict[str, str]:
+                          text: Optional[str]) -> str:
     """``_knowledge_hit_shape`` of a file whose *text* was read by ``_knowledge_text``
     (None: unreadable, the hit is *fallback*)."""
     from core.knowledge_store import is_cdf_multi_unit
     if text is None:
-        return {"content": fallback, "summary": "", "parent_heading": "",
-                "reference_kind": ""}
-    multi = is_cdf_multi_unit(source_file, text)        # the hit is one entry, whole
-    frontmatter = text.split("---", 2)[1] if text.startswith("---") and text.count("---") >= 2 else ""
-    def field(name: str) -> str:
-        match = re.search(rf"^{re.escape(name)}:\s*(.+?)\s*$", frontmatter, re.MULTILINE)
-        return match.group(1).strip().strip('"') if match else ""
-    if multi:
-        parent = heading or field("title")
-        return {"content": fallback, "summary": field("summary"),
-                "parent_heading": parent, "reference_kind": field("reference_kind")}
+        return fallback
+    if is_cdf_multi_unit(source_file, text):            # the hit is one entry, whole
+        return fallback
     headings = list(re.finditer(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", text, re.MULTILINE))
     selected = next((index for index, match in enumerate(headings)
                      if match.group(2).strip() == heading), None)
     if selected is None:
-        return {"content": fallback, "summary": field("summary"),
-                "parent_heading": field("title"), "reference_kind": field("reference_kind")}
+        return fallback
     match = headings[selected]
     level = len(match.group(1))
     end = len(text)
@@ -1729,14 +1659,11 @@ def _knowledge_shape_text(source_file: str, heading: str, fallback: str,
             end = following.start()
             break
     section = text[match.start():end].rstrip()
-    parent = ""
     for previous in reversed(headings[:selected]):
         if len(previous.group(1)) < level:
-            parent = previous.group(2).strip()
             section = previous.group(0) + "\n\n" + section
             break
-    return {"content": section, "summary": field("summary"),
-            "parent_heading": parent, "reference_kind": field("reference_kind")}
+    return section
 
 
 _REPO_DOC_TOP_K = 4
@@ -1793,15 +1720,11 @@ def _recall_library(query: str,
         if is_repo_doc_source(source):
             # a repo document or a mounted file: the indexed chunk as-is (it is not a
             # Knowledge/ file, and it is rendered in an untrusted block)
-            shaped = {"content": result.get("content", ""), "summary": "",
-                      "parent_heading": "", "reference_kind": ""}
+            content = result.get("content", "")
         else:
-            shaped = _knowledge_hit_shape(source, heading, result.get("content", ""))
+            content = _knowledge_hit_shape(source, heading, result.get("content", ""))
         hits.append({"source": source, "heading": heading,
-                     "content": shaped["content"], "summary": shaped["summary"],
-                     "parent_heading": shaped["parent_heading"],
-                     "reference_kind": shaped["reference_kind"],
-                     "score": round(result.get("recall_score", result.get("fts_score", 0.0)), 4)})
+                     "content": content, "score": round(result["recall_score"], 4)})
     return hits, "fts"
 
 

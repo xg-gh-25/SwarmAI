@@ -704,8 +704,7 @@ Skills are projected as symlinks into `SwarmWS/.claude/skills/` for Claude SDK d
 setting_sources=["project"] → SDK scans {cwd}/.claude/skills/
 ```
 
-- Built-in skills: always projected unconditionally
-- User/plugin skills: projected based on agent's `allowed_skills` list or `allow_all` flag
+- Every skill the platform can run is projected; what an agent may invoke is checked per call
 - Stale symlinks cleaned up on every projection pass
 - Symlink targets validated against known tier directories
 

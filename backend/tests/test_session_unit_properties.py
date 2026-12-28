@@ -661,16 +661,10 @@ class TestBufferOverflowRecovery:
     # Feature: progressive-content-processing
 
     When a tool response exceeds the CLI's 10MB JSONRPC buffer, the unit
-    recovers once per message. Here: the flag it starts from, its isolation
-    between units, and the crash to COLD the recovery uses.
+    recycles its subprocess before it asks again.
 
     **Validates: Design doc 2026-03-20-progressive-content-processing-design.md**
     """
-
-    def test_buffer_overflow_flag_initializes_false(self):
-        """Recovery flag starts as False."""
-        unit = SessionUnit(session_id="test-bo-init", agent_id="default")
-        assert unit._buffer_overflow_recovery is False
 
     @pytest.mark.asyncio
     async def test_crash_to_cold_resets_state_for_recovery(self):
@@ -692,11 +686,3 @@ class TestBufferOverflowRecovery:
         assert unit.state == SessionState.COLD
         assert unit._client is None
         assert unit._wrapper is None
-
-    def test_buffer_overflow_isolated_between_units(self):
-        """Recovery flag in unit A does not affect unit B."""
-        unit_a = SessionUnit(session_id="bo-iso-a", agent_id="default")
-        unit_b = SessionUnit(session_id="bo-iso-b", agent_id="default")
-
-        unit_a._buffer_overflow_recovery = True
-        assert unit_b._buffer_overflow_recovery is False

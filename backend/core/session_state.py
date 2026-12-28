@@ -9,7 +9,7 @@ any turn) whenever the unit changes state — so a tab learns a change when it
 happens, not at its next poll.
 
 Public: ``session_state_entry``, ``bg_snapshot``, ``work_snapshot``, ``publish``, ``snapshot``, ``forget``,
-``ACTIVITIES``, ``derive_activity``, ``refresh_activity``, ``refresh_work``.
+``derive_activity``, ``refresh_activity``, ``refresh_work``.
 """
 from __future__ import annotations
 
@@ -22,9 +22,7 @@ logger = logging.getLogger(__name__)
 #: subprocess state: a turn is ``preparing`` from the moment it is admitted (slot,
 #: recall, prompt build), ``starting`` while its CLI spawns, ``waiting`` once its
 #: query is sent, ``streaming`` from its first produced event; ``stopping`` from a
-#: user Stop until the subprocess is recycled.
-ACTIVITIES = ("idle", "preparing", "starting", "waiting", "streaming",
-              "waiting_input", "stopping")
+#: user Stop until the subprocess is recycled; ``waiting_input`` and ``idle`` otherwise.
 
 
 def derive_activity(session_id: str, unit) -> str:
@@ -44,8 +42,8 @@ def derive_activity(session_id: str, unit) -> str:
     return "idle"
 
 
-def refresh_activity(session_id: str, unit, *, publish: bool = True) -> "tuple[str, int]":
-    """Derive the activity; when it changed, record it with a new seq and (publish)
+def refresh_activity(session_id: str, unit) -> "tuple[str, int]":
+    """Derive the activity; when it changed, record it with a new seq and
     push a small ``session_activity`` envelope (outside any turn: no DB read, the
     full ``session_state`` snapshot goes out at state boundaries). It carries
     ``work_snapshot``: the news that a turn ended says in the same breath whether work of
@@ -56,7 +54,7 @@ def refresh_activity(session_id: str, unit, *, publish: bool = True) -> "tuple[s
     try:
         activity = derive_activity(session_id, unit)
         seq = hub.set_activity(session_id, activity)
-        if seq is not None and publish and not session_id.startswith("prewarm-"):
+        if seq is not None and not session_id.startswith("prewarm-"):
             _push_activity(session_id, activity, seq, work_snapshot(unit))
     except Exception as exc:  # noqa: BLE001 — a display fact must never break a turn
         logger.warning("session_state.activity_refresh_failed session=%s: %s", session_id, exc)
@@ -175,7 +173,7 @@ async def session_state_entry(unit, router=None) -> dict:
         "streaming": is_streaming,
         "state": unit.state.value,
         # Whether a turn is in progress and in which step (docs/design/
-        # chat-turn-liveness.md S1): ACTIVITIES, with a seq that only grows, so a
+        # chat-turn-liveness.md S1): derive_activity's words, with a seq that only grows, so a
         # tab keeps the newest of a push and a slower poll. `streaming` above keeps
         # its old meaning (the subprocess streams) for the clients that read it.
         "activity": activity,

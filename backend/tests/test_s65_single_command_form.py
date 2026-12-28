@@ -31,7 +31,7 @@ def test_the_script_form_is_not_a_call():
                     "/repo/.venv/bin/python3 -u /x/pipeline_v1.py land --run-id run_a"):
         assert pipeline_command.calls(command)[0] == [], command
     call = pipeline_command.calls('"$SWARM_BACKEND_BIN" pipeline-v1 status --run-id run_a')[0]
-    assert call and call[0]["form"] == "program"
+    assert call and call[0]["tool"] == "pipeline_v1"
 
 
 _RUN_SCRIPT = re.compile(r"python[\w.]*\s+\S*pipeline_v1\.py|scripts/pipeline_v1\.py")

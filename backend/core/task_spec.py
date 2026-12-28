@@ -7,7 +7,7 @@ docs/design/2026-10-28-project-agent-flow.md §7 ①–④, ⑥).
   several: ``certain`` is False and ``choices`` lists every Brain with a definition
   (its identity and each mode's ``when``, for the model to propose one and the person to
   pick) plus "not part of any Brain" = the General Brain's Runner Agent.
-- ``build(workspace, brain, task, acceptance, mode=, execution=, why=, placement=, returns=)``: the
+- ``build(workspace, brain, task, acceptance, mode=, execution=, why=, returns=)``: the
   Task Spec. The mode is the agent's choice (it matches the mode's prose ``when``); how
   the task runs (``execution``: ``native`` or ``pipeline:<profile>``) is the agent's
   choice for this request, by the rules every Brain shares (design 2026-10-30-run-spec
@@ -43,7 +43,7 @@ from typing import Any, Optional
 import yaml
 
 from core.project_agent import (GENERAL_BRAIN, PROJECT_AGENT_FILE, RESERVED_ACTIONS, _bindings, _list_of_dicts,
-                                _mode_view, _skills, dispatch_problems, normalize, revision, validate)
+                                _mode_view, _skills, dispatch_problems, normalize, revision)
 from core.project_agent_session import PinError, brain_dir
 
 MAX_ACCEPTANCE_CHARS = 2000
@@ -139,8 +139,8 @@ def _clone_host(url: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
-def private_needs(d: Path, mid: str, view: dict[str, Any], task: str, acceptance: str,
-                  agent_reason: str = "", carried: Optional[list[str]] = None) -> list[str]:
+def private_needs(d: Path, view: dict[str, Any], agent_reason: str = "",
+                  carried: Optional[list[str]] = None) -> list[str]:
     """Why this task needs a private network (design 2026-10-30-dispatch-center §2.2), which
     only some locations reach (an SSH machine; placement keeps the task to those, design
     2026-11-24-swarm-out-ssh-machine §4.4), from facts that decide it: its repositories (the
@@ -203,7 +203,7 @@ def _hive_setup(view: dict[str, Any], repos: list[dict[str, Any]]) -> list[dict[
 
 
 def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optional[str] = None,
-          execution: Optional[str] = None, why: str = "", placement: str = "hive", *,
+          execution: Optional[str] = None, why: str = "", *,
           returns: Optional[str] = None, needs_private: str = "",
           base: Optional[list[str]] = None, parent_run: Optional[str] = None,
           repos: Optional[list[str]] = None, needs: Optional[list[str]] = None,
@@ -270,8 +270,7 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
                       and r["name"] not in internal]
     skills, _err = _skills(d)
     platform = skills or {}
-    usable = [s for s in view["skills"]
-              if placement != "hive" or platform.get(s, "any") not in _DESKTOP_PLATFORMS]
+    usable = [s for s in view["skills"] if platform.get(s, "any") not in _DESKTOP_PLATFORMS]
     from core.project_agent_ddd import identity, policy_texts
     return {
         "brain": brain, "mode": mid, "mode_when": view["when"],
@@ -281,7 +280,7 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         "execution": ex, "profile": ex["profile"], "returns": returns, "parent_run": parent_run or None,
         # what makes this task need a private network (refused on a Hive, §2.2 of the
         # dispatch-center design); [] when nothing does
-        "private": private_needs(d, mid, view, task or "", acceptance or "", needs_private, carried)
+        "private": private_needs(d, view, needs_private, carried)
         + in_place_needs,
         # what the task needs of its machine (placement leaves out one that lacks any:
         # core/carriers/placement), and the repositories it must change
@@ -290,7 +289,7 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         "page_for": " ".join((page_for or "").split()),
         "task": (task or "").strip(), "acceptance": " ".join((acceptance or "").split()),
         # what comes back is decided by ``returns``; a bundle is the one delivery there is
-        "placement": placement, "repos": repos,
+        "repos": repos,
         # how the repositories were chosen: the task named them, or every one the Brain
         # binds; ``repos_bound``: every name the Brain binds, for a refusal to name them
         "repos_chosen": "named" if named is not None else "every bound repository",
@@ -298,7 +297,7 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         "revision": revision(d),
         "reserved": sorted(RESERVED_ACTIONS), "gates": view["gates"],
         "skills": usable, "skills_not_here": [s for s in view["skills"] if s not in usable],
-        "setup": _hive_setup(view, repos) if placement == "hive" else view["setup"],
+        "setup": _hive_setup(view, repos),
         # the checks verify a change that comes back to land here: a task that returns an
         # answer or a document changes no repository it brings back (read-only worktrees
         # would only re-check the unchanged base, at most of the run's time), and a change
@@ -314,7 +313,7 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         "policies": policy_texts(d),
         # a Hive task needs a definition P6 calls ready, for this mode (host only: the
         # sources live in the repositories): the agent fixes what it names
-        "problems": dispatch_problems(d, mid) if placement == "hive" else validate(raw, d),
+        "problems": dispatch_problems(d, mid),
     }
 
 
@@ -562,32 +561,31 @@ def admit(spec: dict[str, Any]) -> list[str]:
         # a smoke alarm, not a wall: a Brain may bind more; the task names what it needs
         out.append(f"the task carries {len(spec['repos'])} repositories and a task carries at most "
                    f"{MAX_REPOS}: {NARROW_HINT} (it binds: {', '.join(spec.get('repos_bound') or [])})")
-    if spec["placement"] == "hive":
-        # a task that needs a private network is not refused here: placement puts it only
-        # on a location that reaches one (an SSH machine) and refuses it, as private, when
-        # none can take it (core/swarm_out._placement_refused; design
-        # docs/design/2026-11-24-swarm-out-ssh-machine.md §4.4)
-        for r in spec["repos"]:
-            if not str(r["url"]).startswith(("https://", "git@", "ssh://")):
-                out.append(f"{r['name']} has no remote a Hive can clone ({r['url']!r})")
-            if r.get("error"):
-                out.append(f"{r['name']}: {r['error']}")
-            if (spec["returns"] == "commits" and r.get("base") and r.get("base_on_branch") is False
-                    and not spec.get("parent_run")):
-                # the returned commits build on the base, and they land only on top of this
-                # machine's branch (core/hive_return.prepare): refused now, not after the work
-                out.append(f"{r['name']}: base {r['base']!r} is not on this machine's {r['ref']}, so "
-                           "the commits that come back could not land here; start from a commit "
-                           "on it, or return a document")
-            if (spec["returns"] == "commits" and r.get("access") == "write"
-                    and r.get("checkout") and r.get("checkout_kind") == "mirror"):
-                # the returned commits land on this machine's checkout (core/hive_return);
-                # in the bind-managed mirror that is where nobody works, and a re-bind
-                # moves it aside (fixing-spec 2026-11-02 G1). With no checkout at all the
-                # return itself waits until one is bound, so that is not refused here.
-                out.append(f"{r['name']}'s checkout is SwarmAI's managed mirror, not one you "
-                           f"work in, and the commits would land there: artifact_cli bind "
-                           f"--project {spec['brain']} --relocate {r['name']}")
+    # a task that needs a private network is not refused here: placement puts it only
+    # on a location that reaches one (an SSH machine) and refuses it, as private, when
+    # none can take it (core/swarm_out._placement_refused; design
+    # docs/design/2026-11-24-swarm-out-ssh-machine.md §4.4)
+    for r in spec["repos"]:
+        if not str(r["url"]).startswith(("https://", "git@", "ssh://")):
+            out.append(f"{r['name']} has no remote a Hive can clone ({r['url']!r})")
+        if r.get("error"):
+            out.append(f"{r['name']}: {r['error']}")
+        if (spec["returns"] == "commits" and r.get("base") and r.get("base_on_branch") is False
+                and not spec.get("parent_run")):
+            # the returned commits build on the base, and they land only on top of this
+            # machine's branch (core/hive_return.prepare): refused now, not after the work
+            out.append(f"{r['name']}: base {r['base']!r} is not on this machine's {r['ref']}, so "
+                       "the commits that come back could not land here; start from a commit "
+                       "on it, or return a document")
+        if (spec["returns"] == "commits" and r.get("access") == "write"
+                and r.get("checkout") and r.get("checkout_kind") == "mirror"):
+            # the returned commits land on this machine's checkout (core/hive_return);
+            # in the bind-managed mirror that is where nobody works, and a re-bind
+            # moves it aside (fixing-spec 2026-11-02 G1). With no checkout at all the
+            # return itself waits until one is bound, so that is not refused here.
+            out.append(f"{r['name']}'s checkout is SwarmAI's managed mirror, not one you "
+                       f"work in, and the commits would land there: artifact_cli bind "
+                       f"--project {spec['brain']} --relocate {r['name']}")
     prof = spec["execution"]["profile"]
     if prof is not None:
         from core.run_protocol.lifecycle import caps

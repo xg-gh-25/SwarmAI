@@ -433,12 +433,10 @@ async def _forward(session, questions, answers):
     return rec["forward"]
 
 
-def _mapped(rec: dict[str, Any], answers: Any, *, options_only: bool) -> "dict[str, Any] | str":
+def _mapped(rec: dict[str, Any], answers: dict, *, options_only: bool) -> "dict[str, Any] | str":
     """The ``swarm_out.answer`` arguments for *answers* given on the card *rec*, or why
     they do not map. *options_only*: every question's answer is one of its options'
     labels (the host never answers in free text, design §4 layer 2)."""
-    if not isinstance(answers, dict):
-        return "no answer"
     kwargs: dict[str, Any] = {}
     if rec["kind"] == "question":
         mapped = {}
@@ -521,7 +519,7 @@ async def answer_as_host(session: Optional[str], dispatch_id: str, request_id: s
         # what the person reads afterwards: the words the agent answered (a card's first
         # line is the marker naming the run), and the label picked
         asked = "\n\n".join(_unmarked(t) for t in (shown.get("questions") or {}).keys())
-        pick = " · ".join(str(v).strip() for v in answers.values()) if isinstance(answers, dict) else ""
+        pick = " · ".join(str(v).strip() for v in answers.values())
         rec["forward"] = {"status": "forwarded", "by": "host", "why": why, "at": _now()}
         _save(rec)
     swarm_out_actor.record_wait_answer(dispatch_id, session, request_id, cls, pick, why, asked=asked)

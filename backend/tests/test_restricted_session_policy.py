@@ -28,8 +28,9 @@ from pathlib import Path
 
 import pytest
 
-from core.prompt_builder import (_reaches_this_machine, _rule_path, restricted_session_policy,
+from core.prompt_builder import (_reaches_this_machine, restricted_session_policy,
                                  restricted_tool_gate)
+from core.protected_paths import rule_path as _rule_path
 from core.security_hooks import create_file_access_permission_handler
 
 

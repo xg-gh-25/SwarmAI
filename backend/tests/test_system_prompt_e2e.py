@@ -279,7 +279,7 @@ def _simulate_build(
     # the volatile datetime/runtime tail LAST. Keeping this simulation aligned
     # with the production order is what makes the cache-prefix ordering test
     # (test_volatile_tail_after_context) meaningful rather than a parallel fiction.
-    stable_framing = builder.build(include_volatile=False)
+    stable_framing = builder.build()
     volatile_tail = builder.build_volatile_tail()
 
     context_part = agent_config.get("system_prompt", "") or ""
@@ -518,16 +518,14 @@ class TestE2EDirectChannel:
         assert last_pos < runtime_pos, "runtime tail must trail context too"
 
     def test_stable_framing_has_no_datetime(self, workspace):
-        """build(include_volatile=False) must NOT contain the minute-level
+        """build() must NOT contain the minute-level
         datetime — otherwise the 'stable' prefix silently churns every minute."""
         builder = SystemPromptBuilder(
             working_directory=str(workspace), agent_config={"name": "SwarmAI"}
         )
-        stable = builder.build(include_volatile=False)
+        stable = builder.build()
         assert "Current date/time:" not in stable
-        # ... but the standalone default build() (tests / non-assembly callers)
-        # still includes it, preserving backward compatibility.
-        assert "Current date/time:" in builder.build()
+        assert "Current date/time:" in builder.build_volatile_tail()
 
 
 class TestE2EGroupChannel:

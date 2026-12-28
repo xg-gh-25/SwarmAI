@@ -94,8 +94,8 @@ def test_combine_terminal_joins_a_coalesced_set_within_the_limit():
     from core.session_pending import PendingMessage, combine_terminal, _TERMINAL_MAX
 
     def row(seq, tc):
-        return PendingMessage(id=f"m{seq}", session_id="s", pending_seq=seq, user_message="x",
-                              content=None, created_at="t", terminal_context=tc)
+        return PendingMessage(id=f"m{seq}", pending_seq=seq, user_message="x",
+                              content=None, terminal_context=tc)
     a = {"buffer_tail": "from a", "cwd": "/r/a"}
     b = {"buffer_tail": "from b", "cwd": "/r/b"}
     got = combine_terminal([row(1, a), row(2, None), row(3, a), row(4, b)])

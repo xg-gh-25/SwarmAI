@@ -14,7 +14,7 @@ def test_entry_hit_gives_title_and_path_line(tmp_path):
     (base / "2-understanding" / "TECH.md").write_text(TECH, encoding="utf-8")
     hit = {"doc": "TECH.md", "section": "Architecture",
            "content": "- [pitfall] **Quokka rule** — never feed quokkas after midnight."}
-    line = _ddd_hit_line("P", base, {"TECH.md": TECH}, hit)
+    line = _ddd_hit_line(base, {"TECH.md": TECH}, hit)
     path = base / "2-understanding" / "TECH.md"
     assert line.startswith("- ") and "Quokka rule" in line and f"{path}:7 (§ Architecture)" in line
 
@@ -23,21 +23,21 @@ def test_section_hit_gives_heading_line(tmp_path):
     base = tmp_path / "Projects" / "P"
     (base / "2-understanding").mkdir(parents=True)
     (base / "2-understanding" / "TECH.md").write_text(TECH, encoding="utf-8")
-    line = _ddd_hit_line("P", base, {"TECH.md": TECH}, {"doc": "TECH.md", "section": "Architecture"})
+    line = _ddd_hit_line(base, {"TECH.md": TECH}, {"doc": "TECH.md", "section": "Architecture"})
     assert line == f"- § Architecture — {base / '2-understanding' / 'TECH.md'}:3 (§ Architecture)"
 
 
 def test_unknown_file_falls_back_to_doc_and_section():
-    assert _ddd_hit_line("P", None, {}, {"doc": "TECH.md", "section": "X"}) == "- **TECH.md** § X"
+    assert _ddd_hit_line(None, {}, {"doc": "TECH.md", "section": "X"}) == "- **TECH.md** § X"
 
 
 def test_whitespace_or_comment_first_content_never_crashes(tmp_path):
     base = tmp_path / "Projects" / "P"
     (base / "2-understanding").mkdir(parents=True)
     (base / "2-understanding" / "TECH.md").write_text(TECH, encoding="utf-8")
-    assert "§ Architecture" in _ddd_hit_line("P", base, {"TECH.md": TECH},
+    assert "§ Architecture" in _ddd_hit_line(base, {"TECH.md": TECH},
                                              {"doc": "TECH.md", "section": "Architecture", "content": "  \n "})
-    line = _ddd_hit_line("P", base, {"TECH.md": TECH}, {"doc": "TECH.md", "section": "Architecture",
+    line = _ddd_hit_line(base, {"TECH.md": TECH}, {"doc": "TECH.md", "section": "Architecture",
                                                         "content": "<!-- ref:0 -->\nplain words"})
     assert "<!--" not in line
 
@@ -73,7 +73,7 @@ def test_a_section_hit_points_at_its_best_entry(tmp_path):
     base = _ddd(tmp_path)
     hit = _best_entry_of_section({"doc": "TECH.md", "section": "Architecture"}, base,
                                  {"TECH.md": BIG}, "quokkas midnight")
-    line = _ddd_hit_line("P", base, {"TECH.md": BIG}, hit)
+    line = _ddd_hit_line(base, {"TECH.md": BIG}, hit)
     assert line == f"- Quokka rule — {base / '2-understanding' / 'TECH.md'}:9 (§ Architecture)"
 
 
@@ -82,7 +82,7 @@ def test_a_plain_bullet_title_has_no_doubled_marker(tmp_path):
     base = _ddd(tmp_path)
     hit = _best_entry_of_section({"doc": "TECH.md", "section": "Architecture"}, base,
                                  {"TECH.md": BIG}, "platypus burrows")
-    assert _ddd_hit_line("P", base, {"TECH.md": BIG}, hit).startswith("- plain bullet about platypus")
+    assert _ddd_hit_line(base, {"TECH.md": BIG}, hit).startswith("- plain bullet about platypus")
 
 
 def test_no_matching_entry_keeps_the_heading_pointer(tmp_path):
@@ -102,8 +102,7 @@ def test_the_injected_block_names_entries_not_sections(tmp_path, monkeypatch):
         buckets={"ddd": [{"doc": "TECH.md", "section": "Architecture", "score": 1.0}]}))
     monkeypatch.setattr(recall_multi, "_load_ddd_docs_text", lambda p: (base, {"TECH.md": BIG}))
     out: list = []
-    sr._inject_ddd_for_active_project(types.SimpleNamespace(system_prompt=""),
-                                      "why never feed quokkas after midnight", ("P", "signal3_keyword"),
+    sr._inject_ddd_for_active_project("why never feed quokkas after midnight", ("P", "signal3_keyword"),
                                       deliver=out.append)
     block = "".join(out)
     assert "Quokka rule" in block and "TECH.md:9 (§ Architecture)" in block
@@ -124,7 +123,6 @@ def test_the_ddd_pointer_says_where_the_code_is_and_where_to_write_it(tmp_path, 
     # fixing-spec 2026-11-02-new-brain-setup G1: an agent coding natively learns the
     # repository's checkout and the rule (a session worktree of it), not only the Brain
     import subprocess
-    from types import SimpleNamespace
     from core import session_router as sr
     repo = tmp_path / "Repos" / "app"
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
@@ -138,7 +136,7 @@ def test_the_ddd_pointer_says_where_the_code_is_and_where_to_write_it(tmp_path, 
     monkeypatch.setattr("core.addressing.project_root", lambda project: base)
     monkeypatch.setattr(sr, "_record_ddd_inject", lambda *a: None)
     got: list[str] = []
-    sr._inject_ddd_for_active_project(SimpleNamespace(system_prompt=""), "继续",
+    sr._inject_ddd_for_active_project("继续",
                                       ("P", "signal1_project_path"), deliver=got.append)
     assert len(got) == 1 and "[DDD:P]" in got[0]
     assert f"checkout {repo.resolve()}" in got[0] and "session_worktree create" in got[0]
@@ -172,7 +170,7 @@ def test_the_ddd_block_with_hits_also_says_where_the_code_is(tmp_path, monkeypat
                         lambda *a, **k: SimpleNamespace(buckets={"ddd": [hit]}))
     monkeypatch.setattr("core.recall_multi._load_ddd_docs_text", lambda project: (base, {"TECH.md": TECH}))
     got: list[str] = []
-    sr._inject_ddd_for_active_project(SimpleNamespace(system_prompt=""), "quokka rule after midnight",
+    sr._inject_ddd_for_active_project("quokka rule after midnight",
                                       ("P", "signal1_project_path"), deliver=got.append)
     assert len(got) == 1 and "Quokka rule" in got[0]
     assert f"checkout {repo.resolve()}" in got[0]

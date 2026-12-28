@@ -141,12 +141,3 @@ class TestLiveWaiterAndSessionLookup:
         pm.store_pending_request({"id": "req_orphan", "session_id": "s1", "status": "pending"})
         # Stored but nobody is awaiting (respawned) → not live.
         assert pm.has_live_waiter("req_orphan") is False
-
-    def test_get_pending_for_session_filters_by_session(self):
-        pm = PermissionManager()
-        pm.store_pending_request({"id": "r1", "session_id": "sA", "status": "pending"})
-        pm.store_pending_request({"id": "r2", "session_id": "sB", "status": "pending"})
-        pm.store_pending_request({"id": "r3", "session_id": "sA", "status": "expired"})
-        got = pm.get_pending_for_session("sA")
-        ids = {r["id"] for r in got}
-        assert ids == {"r1"}  # only pending + matching session

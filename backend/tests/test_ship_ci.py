@@ -966,9 +966,9 @@ def test_a_ci_record_kept_under_the_path_key_moves_with_its_red_logs(tmp_path):
     with ship_ci._update(r) as rec:
         assert "a" * 40 in rec["reds"]
     key = ship_ledger.repo_key(r)
-    assert ship_ci.record_path(r).is_file() and not (ship_ledger.state_dir() / f"{path_key}.ci.json").exists()
+    assert (ship_ledger.state_dir() / f"{key}.ci.json").is_file() and not (ship_ledger.state_dir() / f"{path_key}.ci.json").exists()
     assert (ship_ci._logs_dir(key, "a" * 40) / "ci.log").read_text() == "red\n"
-    assert json.loads(ship_ci.record_path(r).read_text())["key"] == key
+    assert json.loads((ship_ledger.state_dir() / f"{key}.ci.json").read_text())["key"] == key
 
 
 # ── a job no runner picked up is not a code red ─────────────────────────────

@@ -93,22 +93,20 @@ def _doc_with(tools, setup=True):
 
 def test_a_hive_task_starts_setup_with_task_tools(ws):  # noqa: F811
     _brain(ws, doc=_doc_with(["python@3.11", "node@22"]))
-    spec = _build(ws, "Lib", "x", "y", placement="hive")
+    spec = _build(ws, "Lib", "x", "y")
     assert spec["setup"][0] == {"command": "task-tools python@3.11 node@22", "source": "project-agent.yaml",
                                 "repo": "lib", "cwd": ""}
     assert [s["command"] for s in spec["setup"][1:]] == ["uv sync"]
-    local = _build(ws, "Lib", "x", "y", placement="chat-tab")
-    assert [s["command"] for s in local["setup"]] == ["uv sync"]          # only a Hive has task-tools
 
 
 def test_no_tools_no_line(ws):  # noqa: F811
     _brain(ws)
-    assert [s["command"] for s in _build(ws, "Lib", "x", "y", placement="hive")["setup"]] == ["uv sync"]
+    assert [s["command"] for s in _build(ws, "Lib", "x", "y")["setup"]] == ["uv sync"]
 
 
 def test_a_checks_only_mode_is_asked_to_run_setup(ws):  # noqa: F811
     _brain(ws, doc=_doc_with(["rust@stable"], setup=False))
-    spec = _build(ws, "Lib", "x", "y", placement="hive")
+    spec = _build(ws, "Lib", "x", "y")
     assert [s["command"] for s in spec["setup"]] == ["task-tools rust@stable"]
     assert f"scripts.task_checks setup {W1}" in ts.segment(spec, None, work_id=W1)
 

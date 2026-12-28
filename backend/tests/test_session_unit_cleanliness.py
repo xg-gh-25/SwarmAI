@@ -84,7 +84,6 @@ def _make_unit(
     # bypasses __init__) raises AttributeError. Pre-existing fixture gap since the
     # prewarm-pool commit (ec88af16) added the attr to __init__ but not here.
     unit._adopted_prewarm_fresh = False
-    unit._buffer_overflow_recovery = False
     unit._active_agent_tools = {}
     unit._open_tool_uses = {}
     unit._pending_tool_use_id = None

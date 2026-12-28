@@ -263,7 +263,7 @@ def _lessons_block(path: str, text: str, budget: int) -> str:
     return head + body + tail
 
 
-def _ddd_block(project: str, docs: list) -> str:
+def _ddd_block(project: str) -> str:
     """One line: which project this repo is bound to, where its DDD is, and how to look
     things up in it. It used to list the four document paths and say "read" them --
     about 2MB for SwarmAI, which nobody can read (knowledge addressing §3)."""
@@ -456,7 +456,7 @@ def _judge(session_id: str, input_data: dict) -> "str | None":
             key = hashlib.sha256("\n".join([project] + docs).encode()).hexdigest()
             if seen.get("@ddd") != key:
                 pending["@ddd"] = key
-                extras.append(("@ddd", lambda b, s=_ddd_block(project, docs): s))
+                extras.append(("@ddd", lambda b, s=_ddd_block(project): s))
         got = _lessons(main)
         if got is not None:
             sha = hashlib.sha256(got[1].encode("utf-8", "replace")).hexdigest()

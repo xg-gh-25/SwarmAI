@@ -49,13 +49,6 @@ def test_single_plain_word_recalls_nothing_but_code_term_does():
     assert filter_recall(_result("session_router", library=[code])).buckets["library"]
 
 
-def test_code_symbols_only_for_code_like_terms():
-    sym = [{"id": "core/session_router.py::build", "name": "build",
-            "file_path": "core/session_router.py"}]
-    assert filter_recall(_result("build 重启", codeintel=sym)).buckets["codeintel"] == []
-    assert filter_recall(_result("session_router build", codeintel=sym)).buckets["codeintel"]
-
-
 def test_hit_already_in_prompt_is_dropped():
     body = "## COE Registry\n- [pitfall] the recall leg re-injected sections " * 3
     prompt = "base prompt\n" + body + "\nmore"
@@ -143,8 +136,6 @@ async def test_followup_recall_runs_on_a_new_topic_only(monkeypatch):
     assert "new knowledge about pipeline worktree" in u._recall_query_block
     assert u._recall_followups == 1 and "pipeline" in u._recall_terms
 
-    u.is_channel_session = True
-    assert await sr._maybe_followup_recall("deploy hive ami 镜像", o, u, False) is None
 
 
 async def test_followup_recall_stops_at_the_session_budget(monkeypatch):
@@ -191,7 +182,6 @@ def test_ddd_leg_injects_only_relevant_sections(tmp_path, monkeypatch):
     section must contain enough of the message's keywords, and a keyword-less
     message gets the project pointer only."""
     import core.recall_multi as rm
-    from types import SimpleNamespace
     from core.session_router import _inject_ddd_for_active_project
 
     base = tmp_path / "P"
@@ -202,12 +192,12 @@ def test_ddd_leg_injects_only_relevant_sections(tmp_path, monkeypatch):
     monkeypatch.setattr(rm, "recall_all", lambda q, project=None, domains=(): BucketedRecall(
         query=q, buckets={"ddd": [{"doc": "TECH.md", "section": "Architecture", "score": 1.0},
                                   {"doc": "TECH.md", "section": "Philosophy", "score": 1.0}]}))
-    o = SimpleNamespace(system_prompt="")
-    _inject_ddd_for_active_project(o, "pipeline worktree 隔离", ("P", "signal1_project_path"))
-    assert "§ Architecture" in o.system_prompt and "§ Philosophy" not in o.system_prompt
-    o = SimpleNamespace(system_prompt="")
-    _inject_ddd_for_active_project(o, "继续", ("P", "signal1_project_path"))
-    assert "[DDD:P]" in o.system_prompt and "§" not in o.system_prompt
+    out: list = []
+    _inject_ddd_for_active_project("pipeline worktree 隔离", ("P", "signal1_project_path"), out.append)
+    assert "§ Architecture" in "".join(out) and "§ Philosophy" not in "".join(out)
+    out = []
+    _inject_ddd_for_active_project("继续", ("P", "signal1_project_path"), out.append)
+    assert "[DDD:P]" in "".join(out) and "§" not in "".join(out)
 
 
 # ── one-character stop words never cut a kept word (会话 is not 话) ─────────────

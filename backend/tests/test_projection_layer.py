@@ -133,7 +133,7 @@ class TestSharedProjectedFromDDDPackage:
         (pkg_shared / "project_paths.py").write_text(sentinel + "\n")
         mgr = _FakeSkillManager(builtin, {}, workspace_root=ws_root)
         ws = tmp_path / "ws"
-        await ProjectionLayer(mgr).project_skills(ws, allow_all=True)
+        await ProjectionLayer(mgr).project_skills(ws)
         projected = ws / ".claude" / "skills" / "_shared" / "project_paths.py"
         assert projected.is_file(), "_shared must be projected from the DDD package"
         assert sentinel in projected.read_text(), \
@@ -156,7 +156,7 @@ class TestProjectionExcludesBytecode:
         mgr = _FakeSkillManager(builtin, {"s_probe": _FakeSkillInfo("s_probe", src)})
         ws = tmp_path / "ws"
 
-        await ProjectionLayer(mgr).project_skills(ws, allow_all=True)
+        await ProjectionLayer(mgr).project_skills(ws)
 
         dst = ws / ".claude" / "skills" / "s_probe"
         # AC2: real source files still copied intact.
@@ -181,7 +181,7 @@ class TestProjectionExcludesBytecode:
         mgr = _FakeSkillManager(builtin, {"s_only": _FakeSkillInfo("s_only", src)})
         ws = tmp_path / "ws"
 
-        await ProjectionLayer(mgr).project_skills(ws, allow_all=True)
+        await ProjectionLayer(mgr).project_skills(ws)
 
         # Resolve _shared the same way project_skills does (module-relative source).
         shared_source = Path(pl.__file__).resolve().parent.parent / "skills" / "_shared"
@@ -214,7 +214,7 @@ class TestProjectionExcludesBytecode:
 
         # First projection (clean — no bytecode in source), then INJECT a stale
         # .pyc into the projected dst as a pre-fix boot would have left behind.
-        await ProjectionLayer(mgr).project_skills(ws, allow_all=True)
+        await ProjectionLayer(mgr).project_skills(ws)
         stale = dst / "scripts" / "__pycache__" / "mod.cpython-312.pyc"
         stale.parent.mkdir(parents=True, exist_ok=True)
         stale.write_text("\x00\x00stale-bytecode")
@@ -222,7 +222,7 @@ class TestProjectionExcludesBytecode:
 
         # Re-project from the UNCHANGED source. Without self-heal, skip-when-fresh
         # would leave the stale .pyc; with it, the dst is purged.
-        await ProjectionLayer(mgr).project_skills(ws, allow_all=True)
+        await ProjectionLayer(mgr).project_skills(ws)
 
         assert (dst / "scripts" / "mod.py").exists(), "source must survive re-copy"
         assert _projected_bytecode(dst) == [], (
@@ -267,8 +267,7 @@ class TestPluginTierStillProjected:
         return mgr, tiers["plugin"]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("allow_all", [True, False])
-    async def test_skill_under_plugin_root_is_projected(self, tmp_path, allow_all):
+    async def test_skill_under_plugin_root_is_projected(self, tmp_path):
         mgr, plugin_root = self._manager(tmp_path)
         _mkskill(plugin_root, "s_legacy-plugin",
                  {"SKILL.md": "---\nname: s_legacy-plugin\ndescription: x\n---\n# legacy\n",
@@ -277,19 +276,10 @@ class TestPluginTierStillProjected:
         assert cache["s_legacy-plugin"].source_tier == "plugin"
 
         ws = tmp_path / "ws"
-        await ProjectionLayer(mgr).project_skills(
-            ws, allowed_skills=None if allow_all else ["s_legacy-plugin"], allow_all=allow_all)
+        await ProjectionLayer(mgr).project_skills(ws)
         projected = ws / ".claude" / "skills" / "s_legacy-plugin"
         assert (projected / "SKILL.md").read_text().endswith("# legacy\n")
         assert (projected / "scripts" / "run.py").is_file()
-
-    @pytest.mark.asyncio
-    async def test_plugin_skill_not_allowed_is_not_projected(self, tmp_path):
-        mgr, plugin_root = self._manager(tmp_path)
-        _mkskill(plugin_root, "s_legacy-plugin", {"SKILL.md": "# legacy\n"})
-        ws = tmp_path / "ws"
-        await ProjectionLayer(mgr).project_skills(ws, allowed_skills=[], allow_all=False)
-        assert not (ws / ".claude" / "skills" / "s_legacy-plugin").exists()
 
     @pytest.mark.asyncio
     async def test_symlinked_skill_dir_under_plugin_root_is_not_projected(self, tmp_path):
@@ -297,7 +287,7 @@ class TestPluginTierStillProjected:
         outside = _mkskill(tmp_path / "elsewhere", "s_outside", {"SKILL.md": "# outside\n"})
         os.symlink(str(outside), str(plugin_root / "s_outside"))
         ws = tmp_path / "ws"
-        await ProjectionLayer(mgr).project_skills(ws, allow_all=True)
+        await ProjectionLayer(mgr).project_skills(ws)
         assert not (ws / ".claude" / "skills" / "s_outside").exists()
 
 

@@ -411,7 +411,7 @@ def test_a_dispatch_goes_to_the_opened_round_not_to_a_name(world):
     d = so._Deadline(so.DISPATCH_DEADLINE_S)
     d.opened = RunHandle(carrier=EC2, location_id="h1", round=1, run_ref=None,
                          address="bbb111.cloudfront.net", auth_ref="hive_instances:h1")
-    row = asyncio.run(so.dispatch("worker-0", "t", "do it", deadline=d))
+    row = asyncio.run(so.dispatch("t", "do it", deadline=d))
     assert (row["hive_id"], row["session_id"]) == ("h1", "sess-bbb111")
     assert {host for host, _m, _p in world["seen"]} == {"bbb111"}
     assert current_handle(row) == d.opened.with_session("sess-bbb111")

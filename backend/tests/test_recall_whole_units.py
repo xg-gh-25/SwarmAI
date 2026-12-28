@@ -99,16 +99,16 @@ def test_unit_title_is_the_bold_title_or_heading_whole():
 
 def test_budget_shows_hits_whole_and_names_the_rest():
     long = "A long rule sentence. " * 80                     # ~1760 chars
-    hits = [{"doc": "TECH.md", "section": "S1", "content": "- **First** rule."},
-            {"doc": "TECH.md", "section": "S2", "content": long},
-            {"doc": "TECH.md", "section": "S3", "content": "- **Third** rule."}]
-    out = recall_filter._budget_one("ddd", hits, {"ddd": 1000})
+    hits = [{"source": "a.md", "heading": "S1", "content": "- **First** rule."},
+            {"source": "a.md", "heading": "S2", "content": long},
+            {"source": "a.md", "heading": "S3", "content": "- **Third** rule."}]
+    out = recall_filter._budget_one("library", hits, {"library": 1000})
     assert out[0] == hits[0]                                  # whole, untouched
-    assert [h.get("section") for h in out[:-1]] == ["S1"]     # S3 fits, but S2 ranks above it
+    assert [h.get("heading") for h in out[:-1]] == ["S1"]     # S3 fits, but S2 ranks above it
     note = out[-1]
     assert note["kind"] == "omitted" and "score" not in note and "id" not in note
-    assert f"- TECH.md#S2 ({len(long)} characters)" in note["content"]
-    assert "- TECH.md#S3: Third (" in note["content"]
+    assert f"- a.md#S2 ({len(long)} characters)" in note["content"]
+    assert "- a.md#S3 (" in note["content"]
     assert "A long rule sentence." not in note["content"]    # named, not quoted
 
 
@@ -336,15 +336,6 @@ def test_a_file_read_only_in_part_names_its_last_section(monkeypatch):
     text = "# T\nintro\n## A\n" + "a" * 100 + "\n## Tail\n" + "t" * 400
     out = rg._file_body(text, 3500, "/r/AGENTS.md")
     assert "t" * 20 not in out and "Tail (" in out and "## A\n" + "a" * 100 in out
-
-
-def test_a_codeintel_note_is_rendered():
-    from core.recall_multi import _render_domain_hits
-    hits = [{"name": f"sym{i}", "id": f"f.py::sym{i}"} for i in range(9)]
-    out = recall_filter._budget_one("codeintel", hits, {"codeintel": 500})
-    text = _render_domain_hits("codeintel", out)
-    assert "`?`" not in text and "3 more matching symbols not shown" in text
-    assert "- f.py::sym6 (80 characters)" in text
 
 
 def test_notes_are_not_tscc_hits():

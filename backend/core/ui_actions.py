@@ -160,14 +160,10 @@ def _expected_post_state(cmd: str) -> str:
             "not an overlay. The person is now in Swarm Out, on Runs with only the pipelines shown; "
             "back-to-chat brings them back to their chat"
         )
-    if cmd.startswith("show-"):
-        return (
-            "the 'Current UI State' section should show an 'Open overlay:' line "
-            f"for the '{cmd}' view"
-        )
-    # Any other allowlisted cmd (future-proofing) — generic pointer, still honest.
+    # every other allowlisted cmd is a show-* view
     return (
-        f"the 'Current UI State' section should reflect the '{cmd}' action"
+        "the 'Current UI State' section should show an 'Open overlay:' line "
+        f"for the '{cmd}' view"
     )
 
 
@@ -291,7 +287,6 @@ UI_MCP_SERVER_NAME = "swarm_ui"
 UI_ACTION_TOOL_NAME = "ui_action"
 UI_ACTION_FULL_TOOL_NAME = f"mcp__{UI_MCP_SERVER_NAME}__{UI_ACTION_TOOL_NAME}"
 SENSE_ATTENTION_TOOL_NAME = "sense_attention"
-SENSE_ATTENTION_FULL_TOOL_NAME = f"mcp__{UI_MCP_SERVER_NAME}__{SENSE_ATTENTION_TOOL_NAME}"
 
 
 def format_attention_for_agent(brain: Optional[str] = None) -> str:

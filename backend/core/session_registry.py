@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from .session_router import SessionRouter
     from .prompt_builder import PromptBuilder
     from .lifecycle_manager import LifecycleManager
-    from .session_hooks import BackgroundHookExecutor, SessionLifecycleHookManager
+    from .session_hooks import BackgroundHookExecutor
     from .app_config_manager import AppConfigManager
     from .credential_validator import CredentialValidator
 
@@ -45,7 +45,6 @@ session_router: Optional[SessionRouter] = None
 prompt_builder: Optional[PromptBuilder] = None
 lifecycle_manager: Optional[LifecycleManager] = None
 hook_executor: Optional[BackgroundHookExecutor] = None
-hook_manager: Optional[SessionLifecycleHookManager] = None
 
 # Per-session system prompt metadata, keyed by session_id.
 # Populated by SessionRouter after PromptBuilder runs, read by TSCC API.
@@ -143,17 +142,15 @@ def initialize(config: AppConfigManager) -> None:
 
 def configure_hooks(
     executor: BackgroundHookExecutor,
-    manager: SessionLifecycleHookManager,
 ) -> None:
     """Wire lifecycle hook infrastructure after initialize().
 
     Called from ``main.py`` lifespan after hooks are registered.
     Must be called AFTER ``initialize()`` so ``lifecycle_manager`` exists.
     """
-    global hook_executor, hook_manager
+    global hook_executor
 
     hook_executor = executor
-    hook_manager = manager
 
     # Wire executor into LifecycleManager so TTL kills fire hooks
     if lifecycle_manager is not None:

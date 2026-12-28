@@ -61,8 +61,7 @@ def measure(store: AuditStore, *, transcript_ids: Sequence[str], created_at: str
     if not paths:
         raise UsageError("no trusted transcript resolved for this run")
     hi = _epoch(finished_at) if finished_at else datetime.now(timezone.utc).timestamp()
-    value = transcript_usage.usage_in_window(paths, _epoch(created_at), hi,
-                                              include_subagents=True)
+    value = transcript_usage.usage_in_window(paths, _epoch(created_at), hi)
     if value is None:
         raise UsageError("no measured response in the run window")
     # cache reads apart: how many a call reads depends on how long the host session

@@ -17,6 +17,7 @@ import json
 import httpx
 import pytest
 
+from tests import opened_dispatch
 from core import dispatch_plan, swarm_out_results as res, task_repos
 from core import task_spec as ts
 from tests import _hive_work_fake as _work
@@ -229,7 +230,7 @@ async def test_an_older_hive_is_refused_a_task_with_more_than_ten_repositories(m
     repos = [{"url": f"https://github.com/acme/r{i}", "ref": "main", "name": f"r{i}", "access": "read"}
              for i in range(11)]
     with pytest.raises(so.SwarmOutError, match="takes at most 10 repositories"):
-        await so.dispatch("worker-1", "t", "task", "swarm-out", repos)
+        await opened_dispatch.dispatch("worker-1", "t", "task", "swarm-out", repos)
     assert [r.url.path for r in seen] == ["/api/chat/sessions/admission-state"]
 
 

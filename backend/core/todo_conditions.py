@@ -575,7 +575,7 @@ async def check_row(row: dict, kinds: Optional[dict[str, str]] = None) -> str:
     if person:
         note = (f"[{evidence['checked_at']}] Its condition holds: {describe(evidence)}. "
                 "Confirm to close it.")
-        moved = await todo_manager.to_review(row["id"], note, source="condition", suggested=True,
+        moved = await todo_manager.to_review(row["id"], note, source="condition",
                                              marks={"review_suggested_then": cond["then"]})
         return "suggested" if moved else "unchanged"
     return "closed" if await todo_manager.close_on_fact(row, evidence) else "unchanged"

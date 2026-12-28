@@ -1074,7 +1074,7 @@ class TestRealBrowser:
 
         def drawing() -> list[int]:
             """The driver's group, once its Chromium has a renderer (a process may end while it is read)."""
-            for group in thumbs.process_group.live_groups():
+            for group in sorted(thumbs.process_group._LIVE):
                 try:
                     if any("--type=renderer" in p.cmdline() for p in psutil.Process(group).children(recursive=True)):
                         return [group]

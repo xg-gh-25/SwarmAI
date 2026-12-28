@@ -22,6 +22,7 @@ import pytest
 from database.sqlite import SQLiteDatabase
 from core.session_router import SessionRouter
 from core.session_unit import SessionState
+from tests.pending_rows import queue_message
 
 
 @pytest.fixture
@@ -74,8 +75,8 @@ async def test_drain_coalesces_pending_into_one_turn(wired):
     sid = "sess-drain"
     router._units[sid] = _make_idle_unit(sid)
 
-    await sp.persist_pending(sid, user_message="first", content=None, agent_id="a")
-    await sp.persist_pending(sid, user_message="second", content=None, agent_id="a")
+    await queue_message(sid, user_message="first", content=None, agent_id="a")
+    await queue_message(sid, user_message="second", content=None, agent_id="a")
     assert await sp.count_pending(sid) == 2
 
     # Capture every run_conversation invocation.
@@ -112,7 +113,7 @@ async def test_drain_rolls_back_on_yielded_error_event(wired):
     router, sp = wired
     sid = "sess-err-event"
     router._units[sid] = _make_idle_unit(sid)
-    await sp.persist_pending(sid, user_message="must survive an error event", content=None, agent_id="a")
+    await queue_message(sid, user_message="must survive an error event", content=None, agent_id="a")
 
     def _error_event_run_conversation(**kwargs):
         async def _agen():
@@ -138,7 +139,7 @@ async def test_drain_marks_sent_only_on_result_event(wired):
     router, sp = wired
     sid = "sess-ok-event"
     router._units[sid] = _make_idle_unit(sid)
-    await sp.persist_pending(sid, user_message="deliver me", content=None, agent_id="a")
+    await queue_message(sid, user_message="deliver me", content=None, agent_id="a")
 
     def _ok_run_conversation(**kwargs):
         async def _agen():
@@ -211,7 +212,7 @@ async def test_drain_noop_when_outstanding_tool_use(wired):
     sid = "sess-tooluse"
     router._units[sid] = _make_idle_unit(sid, outstanding_tool=True)
 
-    await sp.persist_pending(sid, user_message="while waiting", content=None, agent_id="a")
+    await queue_message(sid, user_message="while waiting", content=None, agent_id="a")
 
     called = False
 
@@ -241,7 +242,7 @@ async def test_drain_noop_when_not_idle(wired):
     unit = _make_idle_unit(sid)
     unit.state = SessionState.STREAMING  # busy
     router._units[sid] = unit
-    await sp.persist_pending(sid, user_message="queued", content=None, agent_id="a")
+    await queue_message(sid, user_message="queued", content=None, agent_id="a")
 
     called = False
 
@@ -267,7 +268,7 @@ async def test_drain_rollback_on_send_failure(wired):
     router, sp = wired
     sid = "sess-fail"
     router._units[sid] = _make_idle_unit(sid)
-    await sp.persist_pending(sid, user_message="must survive", content=None, agent_id="a")
+    await queue_message(sid, user_message="must survive", content=None, agent_id="a")
 
     def _boom_run_conversation(**kwargs):
         async def _agen():
@@ -501,8 +502,8 @@ async def test_cold_spawn_claims_pending_when_cold_and_pending_exist(wired):
     router, sp = wired
     sid = "sess-cold-claim"
     router._units[sid] = _make_cold_unit(sid)
-    await sp.persist_pending(sid, user_message="stranded-1", content=None, agent_id="a")
-    await sp.persist_pending(sid, user_message="stranded-2", content=None, agent_id="a")
+    await queue_message(sid, user_message="stranded-1", content=None, agent_id="a")
+    await queue_message(sid, user_message="stranded-2", content=None, agent_id="a")
 
     claimed = await router._claim_cold_spawn_pending(router._units[sid], sid)
     assert [c.user_message for c in claimed] == ["stranded-1", "stranded-2"]
@@ -519,7 +520,7 @@ async def test_cold_spawn_noop_when_not_cold(wired):
     unit = _make_cold_unit(sid)
     unit.state = SessionState.IDLE  # not a cold-spawn turn
     router._units[sid] = unit
-    await sp.persist_pending(sid, user_message="idle-path", content=None, agent_id="a")
+    await queue_message(sid, user_message="idle-path", content=None, agent_id="a")
 
     claimed = await router._claim_cold_spawn_pending(unit, sid)
     assert claimed == []
@@ -533,7 +534,7 @@ async def test_cold_spawn_merge_puts_pending_first_arriving_last(wired):
     router, sp = wired
     sid = "sess-merge"
     router._units[sid] = _make_cold_unit(sid)
-    await sp.persist_pending(sid, user_message="older-pending", content=None, agent_id="a")
+    await queue_message(sid, user_message="older-pending", content=None, agent_id="a")
     claimed = await router._claim_cold_spawn_pending(router._units[sid], sid)
 
     merged = router._merge_pending_into_query(claimed, "arriving-now")
@@ -548,7 +549,7 @@ async def test_cold_spawn_finalize_marks_sent_on_success(wired):
     router, sp = wired
     sid = "sess-finalize-ok"
     router._units[sid] = _make_cold_unit(sid)
-    await sp.persist_pending(sid, user_message="deliver-me", content=None, agent_id="a")
+    await queue_message(sid, user_message="deliver-me", content=None, agent_id="a")
     claimed = await router._claim_cold_spawn_pending(router._units[sid], sid)
     seqs = [c.pending_seq for c in claimed]
 
@@ -563,7 +564,7 @@ async def test_cold_spawn_finalize_rolls_back_on_error(wired):
     router, sp = wired
     sid = "sess-finalize-fail"
     router._units[sid] = _make_cold_unit(sid)
-    await sp.persist_pending(sid, user_message="must-survive", content=None, agent_id="a")
+    await queue_message(sid, user_message="must-survive", content=None, agent_id="a")
     claimed = await router._claim_cold_spawn_pending(router._units[sid], sid)
     seqs = [c.pending_seq for c in claimed]
 
@@ -580,7 +581,7 @@ async def test_cold_spawn_claim_atomic_no_double_delivery(wired):
     router, sp = wired
     sid = "sess-atomic"
     router._units[sid] = _make_cold_unit(sid)
-    await sp.persist_pending(sid, user_message="only-once", content=None, agent_id="a")
+    await queue_message(sid, user_message="only-once", content=None, agent_id="a")
 
     first = await router._claim_cold_spawn_pending(router._units[sid], sid)
     assert len(first) == 1
@@ -610,8 +611,8 @@ async def test_cold_spawn_coalesce_integration_delivers_and_marks_sent(wired, mo
     unit._transition(SessionState.COLD) if unit.state != SessionState.COLD else None
 
     # Two rows stranded in the pending queue (sent=0) — the strand this fix targets.
-    await sp.persist_pending(sid, user_message="stranded-older", content=None, agent_id="a")
-    await sp.persist_pending(sid, user_message="stranded-newer", content=None, agent_id="a")
+    await queue_message(sid, user_message="stranded-older", content=None, agent_id="a")
+    await queue_message(sid, user_message="stranded-newer", content=None, agent_id="a")
     assert await sp.count_pending(sid) == 2
 
     # Capture what unit.send actually receives as query_content, yield a result.
@@ -667,7 +668,7 @@ async def test_cold_spawn_rollback_on_abandoned_generator(wired):
     unit = router.get_or_create_unit(sid, "default")
     unit._transition(SessionState.COLD) if unit.state != SessionState.COLD else None
 
-    await sp.persist_pending(sid, user_message="dont-strand-me", content=None, agent_id="a")
+    await queue_message(sid, user_message="dont-strand-me", content=None, agent_id="a")
 
     # unit.send yields one event then WAITS — we abandon the generator at that yield.
     async def _hang_send(**kwargs):
@@ -722,7 +723,7 @@ async def test_cold_spawn_result_then_disconnect_keeps_sent(wired):
     unit = router.get_or_create_unit(sid, "default")
     unit._transition(SessionState.COLD) if unit.state != SessionState.COLD else None
 
-    await sp.persist_pending(sid, user_message="deliver-me-once", content=None, agent_id="a")
+    await queue_message(sid, user_message="deliver-me-once", content=None, agent_id="a")
 
     # send yields a result (delivery confirmed) then a TRAILING frame — we disconnect
     # at the trailing frame, i.e. AFTER result was observed but at a later yield.
@@ -779,7 +780,7 @@ async def test_cold_spawn_multimodal_pending_gets_converted(wired):
 
     # A pending row carrying a multimodal (image) block.
     img_block = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "ZZ"}}
-    await sp.persist_pending(sid, user_message=None, content=[img_block], agent_id="a")
+    await queue_message(sid, user_message=None, content=[img_block], agent_id="a")
 
     captured = {}
     async def _fake_convert(blocks, session_id):
@@ -850,8 +851,8 @@ async def test_cold_spawn_merge_puts_session_context_first(wired):
     router, sp = wired
     sid = "sess-ctx-first"
     router.get_or_create_unit(sid, "default")
-    await sp.persist_pending(sid, user_message="queued-older", content=None, agent_id="a")
-    await sp.persist_pending(sid, user_message="queued-newer", content=None, agent_id="a")
+    await queue_message(sid, user_message="queued-older", content=None, agent_id="a")
+    await queue_message(sid, user_message="queued-newer", content=None, agent_id="a")
 
     qc, _ = await _deliver_cold(router, sid)
     assert isinstance(qc, str)
@@ -874,7 +875,7 @@ async def test_cold_spawn_merge_multimodal_session_context_first(wired):
     router.get_or_create_unit(sid, "default")
     image = {"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                           "data": "iVBORw0KGgo="}}
-    await sp.persist_pending(sid, user_message=None, agent_id="a",
+    await queue_message(sid, user_message=None, agent_id="a",
                              content=[{"type": "text", "text": "queued-block"}, image])
 
     qc, _ = await _deliver_cold(router, sid)

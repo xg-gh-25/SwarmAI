@@ -18,6 +18,7 @@ import json
 
 import pytest
 
+from tests import opened_dispatch
 from core import hive_idle
 from core import swarm_out as so
 from tests.test_swarm_out_deadline import _deadline, hive  # noqa: F401 — the fake Hive
@@ -67,7 +68,7 @@ def _rows(hive):
 # ── (1) start, then dispatch ──
 
 def test_a_dispatch_to_a_stopped_hive_starts_it_first(hive, stopped):
-    row = asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+    row = asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert row["session_id"] == "sess-42" and stopped["starts"] == 1
     first_request = next(i for i, e in enumerate(stopped["events"]) if e.startswith("/"))
     assert stopped["events"].index("start") < first_request
@@ -80,7 +81,7 @@ def test_a_dispatch_to_a_stopped_hive_starts_it_first(hive, stopped):
 
 def test_a_running_hive_is_not_started(hive, stopped):
     stopped["status"] = "running"
-    asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+    asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert stopped["starts"] == 0
     assert all(t["step"] != "starting Hive worker-1" for t in _rows(hive)[0]["timings"])
 
@@ -90,7 +91,7 @@ def test_a_running_hive_is_not_started(hive, stopped):
 def test_a_start_that_fails_sends_nothing(hive, stopped):
     stopped["error"] = "Start failed: InsufficientInstanceCapacity"
     with pytest.raises(so.SwarmOutError) as e:
-        asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert "InsufficientInstanceCapacity" in str(e.value) and "nothing was sent" in str(e.value)
     assert hive["seen"] == [] and _rows(hive) == []
 
@@ -101,7 +102,7 @@ def test_a_start_longer_than_the_deadline_fails_and_goes_on(hive, stopped, monke
 
     async def go():
         with pytest.raises(so.SwarmOutError) as e:
-            await so.dispatch("worker-1", "Fix it", "do X")
+            await opened_dispatch.dispatch("worker-1", "Fix it", "do X")
         assert stopped["status"] == "starting"           # not cut off
         await asyncio.sleep(1.0)
         return e.value
@@ -117,21 +118,21 @@ def test_a_start_longer_than_the_deadline_fails_and_goes_on(hive, stopped, monke
 def test_a_hive_in_another_status_is_refused_without_a_start(hive, stopped, status):
     stopped["status"] = status
     with pytest.raises(so.SwarmOutError, match=f"is {status}, not running"):
-        asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert stopped["starts"] == 0 and hive["seen"] == []
 
 
 def test_a_hive_running_again_after_a_given_back_claim_is_dispatched_to(hive, stopped):
     # read 'stopping' (an idle stop's claim), then 'running' (the claim given back)
     stopped["next"] = ["stopping", "running"]
-    row = asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+    row = asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert row["session_id"] == "sess-42" and stopped["starts"] == 0
 
 
 def test_an_unusable_stopped_hive_is_not_started(hive, stopped):
     stopped["row"] = {"cloudfront_domain": "evil.example.com"}
     with pytest.raises(so.SwarmOutError, match="unexpected address"):
-        asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert stopped["starts"] == 0 and hive["seen"] == []
 
 
@@ -279,7 +280,7 @@ def test_no_hive_named_skips_a_running_hive_another_swarm_run_holds(hive, stoppe
 def test_the_row_records_each_step_and_its_duration(hive, stopped):
     stopped["status"] = "running"
     hive["delay"]["/api/hive/work"] = 0.2
-    row = asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+    row = asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     steps = [t["step"] for t in row["timings"]]
     assert steps == ["checking Hive worker-1", "setting Hive worker-1's model",
                      "preparing the workspace on Hive worker-1", "starting the session on Hive worker-1"]
@@ -293,7 +294,7 @@ def test_a_row_that_may_have_been_sent_has_its_timings(hive, stopped, monkeypatc
     _deadline(monkeypatch, 2.0, 0.2)
     hive["names_session"] = False
     with pytest.raises(so.SwarmOutMaybeSent):
-        asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+        asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     rec = _rows(hive)[0]
     assert rec["session_id"] is None
     assert rec["timings"][-1]["step"] == "starting the session on Hive worker-1"
@@ -306,6 +307,6 @@ def test_the_dispatch_is_in_flight_while_it_runs(hive, stopped):
     stopped["status"] = "running"
     seen = []
     hive["on_prepare"] = lambda path: seen.append(so.dispatch_in_flight(INST["id"], INST["name"]))
-    asyncio.run(so.dispatch("worker-1", "Fix it", "do X"))
+    asyncio.run(opened_dispatch.dispatch("worker-1", "Fix it", "do X"))
     assert seen == [True]
     assert not so.dispatch_in_flight(INST["id"], INST["name"])

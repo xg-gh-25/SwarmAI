@@ -414,7 +414,7 @@ def working_repo(session_id: str, db_path: str) -> Optional[dict]:
     seen: set[str] = set()
     for r in rows:
         for c in reversed(r["cards"]):
-            for root in c.get("roots") or [f.get("gitRoot") for f in c["files"]]:
+            for root in c["roots"]:
                 if not isinstance(root, str) or not root or root in seen:
                     continue
                 seen.add(root)

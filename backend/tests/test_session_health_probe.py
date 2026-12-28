@@ -209,7 +209,7 @@ def test_gate2_substring_sid_collision_does_not_absolve():
 
 def _healthy_kwargs(**over):
     base = dict(
-        health_fetcher=lambda: {"database": {"healthy": True},
+        health_fetcher=lambda: {"db_healthy": True,
                                 "channel_gateway": {"startup_state": "started"}},
         streaming_fetcher=lambda: [],
         rss_fetcher=lambda: 1200.0,
@@ -230,7 +230,7 @@ def test_ac1_all_healthy():
 
 def test_ac1_db_down_degraded():
     r = shp.session_health_probe(**_healthy_kwargs(
-        health_fetcher=lambda: {"database": {"healthy": False},
+        health_fetcher=lambda: {"db_healthy": False,
                                 "channel_gateway": {"startup_state": "started"}}))
     assert r.red
     assert any(c.name == "daemon_health" and not c.ok for c in r.checks)
@@ -506,7 +506,7 @@ def test_bug2_and_bug1_end_to_end_checks_actually_execute(tmp_path, monkeypatch)
     # progress — the double-signal declares wedged. This proves the check RAN.
     cpu_vals = iter([5.0, 5.0])
     result = shp.session_health_probe(
-        health_fetcher=lambda: {"database": {"healthy": True},
+        health_fetcher=lambda: {"db_healthy": True,
                                 "channel_gateway": {"startup_state": "started"}},
         streaming_fetcher=h._fetch_streaming,          # REAL fetcher
         rss_fetcher=lambda: 1000.0,
@@ -607,7 +607,7 @@ def test_bug1_healthy_turn_not_wedged_end_to_end(monkeypatch):
     monkeypatch.setattr(h, "_http_json", lambda p, timeout=4.0: payload)
     cpu_vals = iter([5.0, 5.0])  # zero CPU delta — IO-wait; only the log signal can clear it
     result = shp.session_health_probe(
-        health_fetcher=lambda: {"database": {"healthy": True},
+        health_fetcher=lambda: {"db_healthy": True,
                                 "channel_gateway": {"startup_state": "started"}},
         streaming_fetcher=h._fetch_streaming,
         rss_fetcher=lambda: 1000.0,
@@ -716,7 +716,7 @@ def test_bug1_mutation_prefix_dict_makes_wedged_check_fail_safe():
     green with the buggy shape, the fix was cosmetic."""
     raw_dict = {"sid-aaaa": {"streaming": True, "state": "streaming", "pid": 1}}
     result = shp.session_health_probe(
-        health_fetcher=lambda: {"database": {"healthy": True},
+        health_fetcher=lambda: {"db_healthy": True,
                                 "channel_gateway": {"startup_state": "started"}},
         streaming_fetcher=lambda: raw_dict,   # BUG shape: dict, not list
         rss_fetcher=lambda: 1000.0,

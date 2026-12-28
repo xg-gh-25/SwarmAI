@@ -276,7 +276,7 @@ def test_red_line_ships_only_a_recorded_fix(repo):
     fix = _land(repo, "fix")
     ship_ledger.refresh(repo, "main")
     assert _pass(repo)["outcome"] == "red"                    # not recorded as a fix yet
-    ship_engine.mark_fix(AGENT, repo, _landing(repo, fix)["id"], red)
+    ship_ledger.mark_fix(repo, _landing(repo, fix)["id"], red)
     out = _pass(repo)
     assert out["outcome"] == "pushed" and out["pushed"] == fix
     assert _origin(repo) == fix and _landing(repo, other)["on_remote"]   # below the fix: with it
@@ -1478,19 +1478,6 @@ def test_a_scan_that_cannot_run_is_not_cached_and_says_so(repo, monkeypatch):
 
 
 # ── review round 1: who may lift the line, and the person's ship now ────────
-
-def test_an_agent_cannot_mark_an_outside_landing_as_the_fix(repo):
-    _grant(repo)
-    red = _land(repo, "broken")
-    _pass(repo)
-    ship_ledger.record_ci(repo, red, [], "red", branch="main")
-    outside = _terminal(repo, "terminal-fix")
-    ship_ledger.refresh(repo, "main")
-    lid = _landing(repo, outside)["id"]
-    with pytest.raises(caller_identity.CallerRefused):
-        ship_engine.mark_fix(AGENT, repo, lid, red)
-    ship_engine.mark_fix(PERSON, repo, lid, red)
-    assert _pass(repo)["pushed"] == outside
 
 
 def test_the_persons_ship_now_skips_the_settle_window(repo):

@@ -18,7 +18,7 @@ Public symbols:
   (each id is checked by ``leak_transcript.find_transcript``; anything that is not
   a session id never becomes a path)
 - ``find_subagent_transcripts(transcripts)`` — the sub-agent files of those transcripts
-- ``usage_in_window(paths, lo, hi, include_subagents=True)`` — token sums of the
+- ``usage_in_window(paths, lo, hi)`` — token sums of the
   responses inside ``[lo, hi]`` (epoch seconds) in the old ``token_usage`` key names
   (``input_tokens``, ``output_tokens``, ``cache_read_tokens``,
   ``cache_creation_tokens``), plus ``tokens`` (input + output + cache creation,
@@ -35,7 +35,7 @@ import os
 from datetime import datetime
 from typing import Iterable, Optional
 
-from core.leak_transcript import _SID_RE, find_transcript
+from core.leak_transcript import find_transcript
 
 _USAGE_KEYS = (
     ("input_tokens", "input_tokens"),
@@ -130,8 +130,7 @@ def _scan(path: str, main_thread: bool, best: dict) -> None:
                 continue
 
 
-def usage_in_window(paths: Iterable[str], lo: float, hi: float,
-                    include_subagents: bool = True) -> Optional[dict]:
+def usage_in_window(paths: Iterable[str], lo: float, hi: float) -> Optional[dict]:
     """Token sums of the responses inside ``[lo, hi]`` (see module docstring)."""
     mains = list(dict.fromkeys(p for p in (paths or []) if isinstance(p, str)))
     if not mains:
@@ -139,9 +138,8 @@ def usage_in_window(paths: Iterable[str], lo: float, hi: float,
     best: dict = {}
     for p in mains:
         _scan(p, True, best)
-    if include_subagents:
-        for p in find_subagent_transcripts(mains):
-            _scan(p, False, best)
+    for p in find_subagent_transcripts(mains):
+        _scan(p, False, best)
     inside = [(usage, model) for first, usage, model in best.values() if lo <= first <= hi]
     if not inside:
         return None

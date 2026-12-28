@@ -50,16 +50,16 @@ def test_a_request_that_does_not_say_person_is_an_agents():
 def test_a_person_is_never_limited(state):
     p = act.actor("person", None, "")
     for cmd in act.COMMANDS:
-        act.check(p, cmd, dispatch_id=DID)
+        act.check(p, cmd)
 
 
 def test_an_agent_must_say_why(state):
     with pytest.raises(act.ActorError, match="say why"):
-        act.check(_agent(""), "accept", dispatch_id=DID)
+        act.check(_agent(""), "accept")
 
 
 def test_an_agent_may_give_return_land(state):
-    act.check(_agent(), "return_land", dispatch_id=DID)
+    act.check(_agent(), "return_land")
 
 
 def test_every_command_is_kept_with_who_gave_it_and_why(state):

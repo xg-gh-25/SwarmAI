@@ -501,11 +501,11 @@ def test_the_skill_refresh_rescans_and_projects(tmp_path, monkeypatch):
         def __init__(self, sm):
             pass
 
-        async def project_skills(self, w, allow_all=False):
-            calls.append(("project", w, allow_all))
+        async def project_skills(self, w):
+            calls.append(("project", w))
     monkeypatch.setattr(pl, "ProjectionLayer", _PL)
     asyncio.run(hb.refresh_skills(tmp_path))
-    assert calls == [("manifest", tmp_path), ("scan",), ("project", tmp_path, True)]
+    assert calls == [("manifest", tmp_path), ("scan",), ("project", tmp_path)]
     assert skill_manager.workspace_root == tmp_path
 
 

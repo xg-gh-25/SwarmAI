@@ -221,8 +221,6 @@ def test_codeintel_hits_name_their_place_and_every_graph_is_searched(tmp_path, m
     assert {h["repo"] for h in hits} == {"alpha", "beta"}
     a = next(h for h in hits if h["repo"] == "alpha")
     assert a["line"] == 3 and a["signature"] == "def widget_alpha(x, y):"
-    out = rm._render_domain_hits("codeintel", hits)
-    assert "`src/w.py:3` `def widget_alpha(x, y):` (alpha)" in out
 
 
 def test_freshness_is_computed_once_per_head(tmp_path, monkeypatch) -> None:

@@ -2,7 +2,7 @@
  * How a run ended and what still keeps it from settling, in the person's words.
  *
  * Questions:
- *  - does every end reason the backend records (core/swarm_out_settle END_REASONS) read as
+ *  - does every end reason the backend records (core/swarm_out_settle, `end.reason`) read as
  *    its own sentence in English and in Chinese, never a raw key or code;
  *  - does every why_not value of an unsettled run (verdict, code, files, lessons) read in
  *    English and in Chinese, and is the line left out while the run runs or once it settled;

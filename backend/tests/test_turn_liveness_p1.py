@@ -24,6 +24,7 @@ from core import session_events
 from core.session_router import SessionRouter, TurnOpener
 from core.session_unit import SessionState, SessionUnit
 from core.turn_phase import turn_phase_event
+from tests.pending_rows import queue_message
 
 
 @pytest.fixture
@@ -142,7 +143,7 @@ async def test_cleanup_paths_leave_a_claimed_session_alone(hub):
     unit._transition(SessionState.IDLE)
     unit.last_used = 0.0                         # as old as it gets
     unit.kill = AsyncMock()
-    assert TurnOpener(source="chat", turn_client_id=None).open(sid, unit)
+    assert TurnOpener().open(sid, unit)
     assert r.is_busy(sid) is True
     out = await r.release_session(sid, force=True)
     assert out["status"] == "skipped_active" and hub.open_turn_id(sid) is not None
@@ -168,7 +169,7 @@ async def test_a_drain_that_loses_the_race_is_delivered_when_the_winner_ends(hub
     unit._transition(SessionState.IDLE)      # an IDLE edge kicks a drain: let it pass
     await asyncio.sleep(0.1)
     await _stop_drain(r)
-    await session_pending.persist_pending(sid, user_message="queued one", content=None,
+    await queue_message(sid, user_message="queued one", content=None,
                                           agent_id="default", client_id="local-q1")
     in_claim, go = asyncio.Event(), asyncio.Event()
     real_claim = session_pending.claim_pending_batch
@@ -256,7 +257,7 @@ async def test_cancel_and_claim_race_has_one_winner_and_the_client_id_can_be_res
     for _ in range(5):
         res = await send_requests.reserve("local-c", sid)
         assert res.taken
-        row = await session_pending.persist_pending(sid, user_message="x", content=None,
+        row = await queue_message(sid, user_message="x", content=None,
                                                     agent_id="default", client_id="local-c")
         await send_requests.persisted("local-c", row.id)
         cancel, claimed = await asyncio.gather(
@@ -282,7 +283,7 @@ async def test_dead_cleanup_leaves_a_claimed_session_alone(hub):
     unit._transition(SessionState.IDLE)
     unit._transition(SessionState.DEAD)
     unit._hooks_enqueued = True
-    assert TurnOpener(source="chat", turn_client_id=None).open(sid, unit)
+    assert TurnOpener().open(sid, unit)
     await LifecycleManager(router=r)._cleanup_dead()
     assert hub.open_turn_id(sid) is not None, "DEAD cleanup dropped a live claim"
     assert unit.state == SessionState.DEAD   # the claimed send recovers it
@@ -347,9 +348,9 @@ async def test_the_queue_preview_is_computed_without_parsing_on_the_loop():
     from core import session_pending
     sid = "s-preview"
     big = "x" * 500_000
-    await session_pending.persist_pending(sid, user_message=big, content=None,
+    await queue_message(sid, user_message=big, content=None,
                                           agent_id="default", client_id="local-p1")
-    await session_pending.persist_pending(
+    await queue_message(
         sid, user_message=None, agent_id="default", client_id="local-p2",
         content=[{"type": "image", "source": {"data": "A" * 1000}},
                  {"type": "text", "text": "hello"}, {"type": "text", "text": "world"}])

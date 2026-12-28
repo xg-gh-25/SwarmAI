@@ -60,7 +60,7 @@ def _stubborn(f: Path) -> list[str]:
 @pytest.fixture(autouse=True)
 def _no_leaks():
     yield
-    left = pg.live_groups()
+    left = sorted(pg._LIVE)
     pg.end_all(grace=0.5)
     assert left == [], f"a helper left groups registered: {left}"
 
@@ -113,10 +113,10 @@ def test_end_all_ends_every_spawned_group(tmp_path):
     f = tmp_path / "pid"
     proc = pg.spawn(_stubborn(f), stdout=subprocess.DEVNULL)
     grandchild = _pid_from(f)
-    assert proc.pid in pg.live_groups()
+    assert proc.pid in sorted(pg._LIVE)
     assert pg.end_all(grace=0.5) == 1
     assert _gone(proc.pid) and _gone(grandchild)
-    assert pg.live_groups() == []
+    assert sorted(pg._LIVE) == []
     proc.wait(timeout=5)
 
 
@@ -124,7 +124,7 @@ def test_end_all_ends_every_spawned_group(tmp_path):
 def test_kill_group_unregisters(tmp_path):
     proc = pg.spawn(["sleep", "60"])
     pg.kill_group(proc, grace=0.2)
-    assert proc.pid not in pg.live_groups() and proc.returncode is not None
+    assert proc.pid not in sorted(pg._LIVE) and proc.returncode is not None
 
 
 @posix
@@ -241,7 +241,7 @@ def test_windows_kill_ends_the_tree_with_taskkill(monkeypatch):
     p = P()
     pg._LIVE[p.pid] = p
     pg.kill_group(p)
-    assert calls == [4242] and 4242 not in pg.live_groups()
+    assert calls == [4242] and 4242 not in sorted(pg._LIVE)
     pg._LIVE[p.pid] = p
     assert pg.end_all(grace=0) == 1 and calls == [4242, 4242]
 
@@ -266,7 +266,7 @@ def test_a_waited_for_leader_whose_pid_another_group_took_is_never_signalled(mon
         pg._LIVE[r.pid] = r
         pg._STARTS[r.pid] = 1.0
         pg.release(r)
-        assert other.poll() is None and r.pid not in pg.live_groups()
+        assert other.poll() is None and r.pid not in sorted(pg._LIVE)
     finally:
         other.kill()
         other.wait()
@@ -284,7 +284,7 @@ def test_end_all_ends_what_an_exited_unreleased_leader_left(tmp_path):
     grandchild = _pid_from(f)
     assert not _gone(grandchild, within=0.2)
     assert pg.end_all(grace=0.5) == 1
-    assert _gone(grandchild) and pg.live_groups() == []
+    assert _gone(grandchild) and sorted(pg._LIVE) == []
 
 
 @posix
@@ -337,7 +337,7 @@ def test_exec_async_cancelled_while_registering_ends_the_command(tmp_path, monke
         await asyncio.sleep(1.0)                     # the registration finishes, then is undone
     asyncio.run(main())
     assert _gone(_pid_from(f))
-    assert pg.live_groups() == []
+    assert sorted(pg._LIVE) == []
 
 
 @posix
@@ -376,7 +376,7 @@ def test_kill_group_async_on_windows_never_raises_from_taskkill(monkeypatch):
     p = P()
     pg._LIVE[p.pid] = p
     asyncio.run(pg.kill_group_async(p))
-    assert 4243 not in pg.live_groups()
+    assert 4243 not in sorted(pg._LIVE)
 
 
 @posix
@@ -394,7 +394,7 @@ def test_a_forked_child_owns_none_of_its_parents_groups():
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:                                  # the child: nothing of the parent's is its own
-        os.write(w, str(len(pg.live_groups())).encode())
+        os.write(w, str(len(sorted(pg._LIVE))).encode())
         os._exit(0)
     os.close(w)
     try:

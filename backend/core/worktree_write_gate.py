@@ -55,10 +55,8 @@ import asyncio
 import logging
 import os
 import stat
-import sys
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
 from core.gate_force import force_enabled
@@ -114,13 +112,11 @@ def _under(p: str, root: str) -> bool:
 
 
 class _Own:
-    """The session's isolated run: id, {repo: worktree path}, {repo: main checkout},
-    and its project."""
+    """The session's isolated run: id, {repo: worktree path}, {repo: main checkout}."""
 
-    def __init__(self, run_id: str, wts: "list[tuple[str, str]]", project: "str | None" = None):
+    def __init__(self, run_id: str, wts: "list[tuple[str, str]]"):
         from core.run_worktree import main_of
         self.id = run_id
-        self.project = project
         self.wts = dict(wts)
         self.mains = {}
         for name, path in wts:
@@ -167,13 +163,6 @@ def _v1_reserved(p: str, worktree: str, run_id: str) -> "str | None":
         return None
     if not (rel == ".aidlc/deliverables" or rel.startswith(".aidlc/deliverables/")):
         return None
-    try:
-        from config import get_app_data_dir
-        from core.run_protocol.contract import is_v1_run
-        if not is_v1_run(get_app_data_dir(), run_id):
-            return None
-    except Exception:   # unknown: the reserved path is still reserved
-        logger.debug("v1 run check failed run=%s", run_id, exc_info=True)
     return (f"{p} is under .aidlc/deliverables/, which run {run_id} reserves: nothing "
             "there lands (the run's REPORT stays in its own records, "
             ".artifacts/runs/<run_id>/REPORT.md); do not write it")
@@ -661,7 +650,7 @@ def create_worktree_write_gate(session_context: "dict[str, Any]"):
         # every run the session owns, not only the newest: each write is judged
         # against the run whose worktree it targets
         rs = own_isolated_runs(sid, _pipeline_runs_root()) if sid and any_wt else []
-        own = [_Own(r["id"], r["worktrees"], project=r.get("project")) for r in rs] or None
+        own = [_Own(r["id"], r["worktrees"]) for r in rs] or None
         nr = bool(sid) and own is None and not session_context.get("_unbound")
         return own, nr
 

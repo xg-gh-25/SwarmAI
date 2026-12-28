@@ -96,7 +96,7 @@ from typing import Any, Callable, Optional
 logger = logging.getLogger(__name__)
 
 #: a result fetch that failed for good (core/swarm_out_results fetch_error)
-NO_RESULT_ERRORS = ("no session", "session_gone", "http_404")
+NO_RESULT_ERRORS = ("no session", "session_gone")
 VERDICTS = ("pass",)
 MAX_NOTE_CHARS = 2000
 #: the person is reminded this many days before the Host's records of a run are swept
@@ -865,7 +865,7 @@ def closed_state(rec: dict, dispatch_id: Optional[str] = None) -> Optional[str]:
 #: run ended without being accepted; ``why`` says how (``discarded``, ``reverted``,
 #: ``expired``, ``hive_gone``). One stage, because no reader treats those endings
 #: differently (design 2026-11-02-swarm-out-hive-deaths-diagnostics-states §3 S1).
-STAGES = ("running", "needs_answer", "awaiting", "stopped", "accepted", "closed")
+#: They are ``running``, ``needs_answer``, ``awaiting``, ``stopped``, ``accepted``, ``closed``.
 #: a settle outcome -> its stage (``reverted``: the person had what landed undone)
 _OUTCOME_STAGE = {"passed": "accepted", "abandoned": "closed", "gone": "closed", "expired": "closed",
                   "reverted": "closed", "handled": "accepted"}
@@ -1174,10 +1174,6 @@ def _no_result_ever(row: dict, res: Optional[dict]) -> bool:
 
 # ── how the run's session ended (``end``) ─────────────────────────────────────
 
-#: ``end.reason``: how the run's session ended, from its own final result, or from what
-#: proved that no result will come
-END_REASONS = ("completed", "turn_limit", "stopped_by_agent", "stopped_by_person", "crashed",
-               "carrier_expired", "hive_stopped", "lost")
 #: a final result's ending -> its end reason (``stopped`` is named by who stopped it);
 #: an ending missing here (paused, no_terminal, no_record, restarted, superseded) does
 #: not say the session ended

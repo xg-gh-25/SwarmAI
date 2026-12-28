@@ -241,7 +241,7 @@ class TestProjectionLayerCopytree:
         )
         layer = ProjectionLayer(manager)
 
-        await layer.project_skills(workspace, allow_all=True)
+        await layer.project_skills(workspace)
 
         skill_entry = workspace / ".claude" / "skills" / "s_test_skill"
         assert skill_entry.exists(), (
@@ -276,7 +276,7 @@ class TestProjectionLayerCopytree:
         )
         layer = ProjectionLayer(manager)
 
-        await layer.project_skills(workspace, allow_all=True)
+        await layer.project_skills(workspace)
 
         skill_dir = workspace / ".claude" / "skills" / "s_copy_test"
         # The directory itself must not be a symlink

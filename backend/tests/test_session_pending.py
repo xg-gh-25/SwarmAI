@@ -23,6 +23,7 @@ import aiosqlite
 import pytest
 
 from database.sqlite import SQLiteDatabase, CURRENT_SCHEMA_VERSION
+from tests.pending_rows import queue_message
 
 
 # ---------------------------------------------------------------------------
@@ -137,15 +138,14 @@ async def pending(db_path: Path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# AC3 — persist_pending: sent=0 + monotonic pending_seq under concurrency
+# AC3 — a queued message: sent=0 + monotonic pending_seq under concurrency
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_persist_pending_writes_sent_0(pending, db_path: Path):
-    msg = await pending.persist_pending(
+async def test_a_queued_message_is_sent_0(pending, db_path: Path):
+    msg = await queue_message(
         "sess-a", user_message="hello", content=None, agent_id="agent-1"
     )
-    assert msg.session_id == "sess-a"
     assert msg.user_message == "hello"
     assert msg.pending_seq == 1  # first pending for this session
 
@@ -159,11 +159,11 @@ async def test_persist_pending_writes_sent_0(pending, db_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_persist_pending_monotonic_under_concurrency(pending):
+async def test_pending_seq_monotonic_under_concurrency(pending):
     """AC3: 5 concurrent persists to the SAME session get distinct, contiguous
     pending_seq values (per-session seq lock serializes assignment)."""
     results = await asyncio.gather(*[
-        pending.persist_pending("sess-c", user_message=f"m{i}", content=None, agent_id="a")
+        queue_message("sess-c", user_message=f"m{i}", content=None, agent_id="a")
         for i in range(5)
     ])
     seqs = sorted(r.pending_seq for r in results)
@@ -173,8 +173,8 @@ async def test_persist_pending_monotonic_under_concurrency(pending):
 @pytest.mark.asyncio
 async def test_count_pending(pending):
     assert await pending.count_pending("sess-cnt") == 0
-    await pending.persist_pending("sess-cnt", user_message="a", content=None, agent_id="a")
-    await pending.persist_pending("sess-cnt", user_message="b", content=None, agent_id="a")
+    await queue_message("sess-cnt", user_message="a", content=None, agent_id="a")
+    await queue_message("sess-cnt", user_message="b", content=None, agent_id="a")
     assert await pending.count_pending("sess-cnt") == 2
 
 
@@ -218,7 +218,7 @@ async def test_mark_pending_by_id_converts_existing_row(pending, db_path: Path):
 @pytest.mark.asyncio
 async def test_mark_pending_by_id_monotonic_after_existing_pending(pending, db_path: Path):
     """A converted row gets MAX(pending_seq)+1, coexisting with prior pendings."""
-    await pending.persist_pending("sess-mp2", user_message="first", content=None, agent_id="a")
+    await queue_message("sess-mp2", user_message="first", content=None, agent_id="a")
     async with aiosqlite.connect(str(db_path)) as conn:
         await conn.execute(
             "INSERT INTO messages (id, session_id, role, content, sent, created_at, updated_at) "
@@ -246,8 +246,8 @@ async def test_a_queued_message_is_ordered_where_it_was_delivered(pending, db_pa
     """A message queued while a turn runs enters the record when it is claimed:
     after every row that turn writes later, before its own answer; a set keeps
     its queue order (2026-10-24: a queued bubble jumped above the running turn)."""
-    a = await pending.persist_pending("sess-o", user_message="first", content=None, agent_id="a")
-    b = await pending.persist_pending("sess-o", user_message="second", content=None, agent_id="a")
+    a = await queue_message("sess-o", user_message="first", content=None, agent_id="a")
+    b = await queue_message("sess-o", user_message="second", content=None, agent_id="a")
     from datetime import datetime
     await asyncio.sleep(0.01)
     later = datetime.now().isoformat()
@@ -272,7 +272,7 @@ async def test_a_queued_message_is_ordered_where_it_was_delivered(pending, db_pa
 
 @pytest.mark.asyncio
 async def test_claim_then_mark_sent(pending, db_path: Path):
-    await pending.persist_pending("sess-m", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-m", user_message="x", content=None, agent_id="a")
     claimed = await pending.claim_pending_batch("sess-m")
     assert len(claimed) == 1
 
@@ -291,7 +291,7 @@ async def test_claim_then_mark_sent(pending, db_path: Path):
 
 @pytest.mark.asyncio
 async def test_rollback_claim_returns_to_pending(pending, db_path: Path):
-    await pending.persist_pending("sess-r", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-r", user_message="x", content=None, agent_id="a")
     claimed = await pending.claim_pending_batch("sess-r")
     await pending.rollback_claim_batch("sess-r", [c.pending_seq for c in claimed])
 
@@ -306,8 +306,8 @@ async def test_rollback_claim_returns_to_pending(pending, db_path: Path):
 async def test_claim_is_exactly_once_under_concurrency(pending):
     """AC4: two concurrent claim_pending_batch on the same session — exactly one
     gets the rows, the other gets an empty set (no double-drain)."""
-    await pending.persist_pending("sess-x", user_message="a", content=None, agent_id="a")
-    await pending.persist_pending("sess-x", user_message="b", content=None, agent_id="a")
+    await queue_message("sess-x", user_message="a", content=None, agent_id="a")
+    await queue_message("sess-x", user_message="b", content=None, agent_id="a")
 
     r1, r2 = await asyncio.gather(
         pending.claim_pending_batch("sess-x"),
@@ -323,8 +323,8 @@ async def test_claim_is_exactly_once_under_concurrency(pending):
 
 @pytest.mark.asyncio
 async def test_combine_pending_text_fifo_latest_last(pending):
-    await pending.persist_pending("sess-t", user_message="first", content=None, agent_id="a")
-    await pending.persist_pending("sess-t", user_message="second", content=None, agent_id="a")
+    await queue_message("sess-t", user_message="first", content=None, agent_id="a")
+    await queue_message("sess-t", user_message="second", content=None, agent_id="a")
     rows = await pending.claim_pending_batch("sess-t")
     text, content = pending.combine_pending(rows)
     assert content is None
@@ -333,11 +333,11 @@ async def test_combine_pending_text_fifo_latest_last(pending):
 
 @pytest.mark.asyncio
 async def test_combine_pending_multimodal_concatenates_blocks(pending):
-    await pending.persist_pending(
+    await queue_message(
         "sess-mm", user_message=None,
         content=[{"type": "text", "text": "a"}], agent_id="a",
     )
-    await pending.persist_pending(
+    await queue_message(
         "sess-mm", user_message=None,
         content=[{"type": "image", "source": {"x": 1}}], agent_id="a",
     )
@@ -357,7 +357,7 @@ async def test_combine_pending_multimodal_concatenates_blocks(pending):
 async def test_reopen_dangling_claims(pending, db_path: Path):
     """AC6: a row stuck in 'claimed' (claimed_at set, sent=0) by a crash is
     reopened to pending (claimed_at=NULL)."""
-    await pending.persist_pending("sess-d", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-d", user_message="x", content=None, agent_id="a")
     await pending.claim_pending_batch("sess-d")  # now claimed, sent=0
     # the claimer crashed: its owner token names a process that is gone
     async with aiosqlite.connect(str(db_path)) as conn:
@@ -389,7 +389,7 @@ def _dead_owner() -> str:
 async def test_reopen_keeps_a_claim_whose_owner_still_runs(pending, db_path: Path):
     """A claim of a live backend (this process: a second backend, a restart overlap) is
     never reopened: its message would be delivered twice."""
-    await pending.persist_pending("sess-live", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-live", user_message="x", content=None, agent_id="a")
     await pending.claim_pending_batch("sess-live")
     assert await pending.reopen_dangling_claims(session_id="sess-live") == 0
     async with aiosqlite.connect(str(db_path)) as conn:
@@ -404,7 +404,7 @@ async def test_a_drain_takes_back_a_claim_whose_owner_stopped_after_the_start(pe
     """A second backend's claim was kept at this backend's start (its owner ran then); the
     owner stopped later. The next drain of the session releases it and delivers the message,
     instead of leaving it claimed until some later restart."""
-    await pending.persist_pending("sess-gone", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-gone", user_message="x", content=None, agent_id="a")
     await pending.claim_pending_batch("sess-gone")
     async with aiosqlite.connect(str(db_path)) as conn:
         await conn.execute("UPDATE messages SET claim_owner = ? WHERE session_id='sess-gone'",
@@ -426,7 +426,7 @@ async def test_a_start_less_token_is_released_only_by_the_data_dir_owner(pending
     """"<pid>:" (no start time) cannot tell a reused pid: it counts as a claim from before
     owners, released only by the backend that owns the data dir."""
     import os
-    await pending.persist_pending("sess-nostart", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-nostart", user_message="x", content=None, agent_id="a")
     await pending.claim_pending_batch("sess-nostart")
     async with aiosqlite.connect(str(db_path)) as conn:
         await conn.execute("UPDATE messages SET claim_owner = ? WHERE session_id='sess-nostart'",
@@ -438,7 +438,7 @@ async def test_a_start_less_token_is_released_only_by_the_data_dir_owner(pending
 
 @pytest.mark.asyncio
 async def test_reopen_of_a_claim_from_before_owners_needs_the_data_dir_owner(pending, db_path: Path):
-    await pending.persist_pending("sess-old", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-old", user_message="x", content=None, agent_id="a")
     await pending.claim_pending_batch("sess-old")
     async with aiosqlite.connect(str(db_path)) as conn:
         await conn.execute("UPDATE messages SET claim_owner = NULL WHERE session_id='sess-old'")
@@ -451,7 +451,7 @@ async def test_reopen_of_a_claim_from_before_owners_needs_the_data_dir_owner(pen
 @pytest.mark.asyncio
 async def test_reopen_does_not_touch_sent_rows(pending, db_path: Path):
     """reopen must NOT resurrect already-sent rows."""
-    await pending.persist_pending("sess-s", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-s", user_message="x", content=None, agent_id="a")
     claimed = await pending.claim_pending_batch("sess-s")
     await pending.mark_sent_batch("sess-s", [c.pending_seq for c in claimed])
 
@@ -487,34 +487,11 @@ async def test_row_to_pending_survives_empty_and_nondict_payloads(pending, db_pa
 async def test_mark_sent_ignores_stale_unclaimed_seq(pending, db_path: Path):
     """CONC/CORR: mark_sent_batch must NO-OP on a seq that is not currently
     claimed (e.g. rolled back / reopened) — never mark an undelivered row sent."""
-    await pending.persist_pending("sess-stale", user_message="x", content=None, agent_id="a")
+    await queue_message("sess-stale", user_message="x", content=None, agent_id="a")
     # Row is pending (claimed_at=NULL). Try to mark it sent WITHOUT claiming.
     await pending.mark_sent_batch("sess-stale", [1])
     # Must remain pending — the claimed_at guard blocked the flip.
     assert await pending.count_pending("sess-stale") == 1
-
-
-@pytest.mark.asyncio
-async def test_persist_threads_client_id_into_metadata(pending, db_path: Path):
-    """R1 (cross-track BLOCKER): client_id must land in metadata.client_id exactly
-    as the live send path does, or Phase-2 drain can't dedup the optimistic bubble
-    → duplicate user message. No client_id → metadata stays '{}'."""
-    msg = await pending.persist_pending(
-        "sess-cid", user_message="hi", content=None, agent_id="a", client_id="local-123"
-    )
-    async with aiosqlite.connect(str(db_path)) as conn:
-        cur = await conn.execute("SELECT metadata FROM messages WHERE id=?", (msg.id,))
-        meta = (await cur.fetchone())[0]
-    import json as _json
-    assert _json.loads(meta) == {"client_id": "local-123"}, f"got {meta!r}"
-
-    # No client_id → empty metadata (no spurious null client_id key).
-    msg2 = await pending.persist_pending(
-        "sess-cid2", user_message="hi", content=None, agent_id="a"
-    )
-    async with aiosqlite.connect(str(db_path)) as conn:
-        cur = await conn.execute("SELECT metadata FROM messages WHERE id=?", (msg2.id,))
-        assert (await cur.fetchone())[0] == "{}"
 
 
 @pytest.mark.asyncio
@@ -525,7 +502,7 @@ async def test_no_message_is_deleted_by_age(pending, db_path: Path):
     assert not hasattr(SQLiteMessagesTable, "cleanup_expired")
     assert not hasattr(SQLiteDatabase, "cleanup_expired_messages")
     assert not hasattr(SQLiteDatabase, "cleanup_expired_compactions")
-    msg = await pending.persist_pending("sess-exp", user_message="x", content=None, agent_id="a")
+    msg = await queue_message("sess-exp", user_message="x", content=None, agent_id="a")
     table = SQLiteMessagesTable(table_name="messages", db_path=db_path)
     put = await table.put({"session_id": "sess-exp", "role": "assistant", "content": []})
     async with aiosqlite.connect(str(db_path)) as conn:
@@ -571,7 +548,7 @@ async def test_with_retry_recovers_then_propagates():
 async def test_unique_pending_seq_index_blocks_duplicate(pending, db_path: Path):
     """CONC-LOW: a cross-process duplicate (session_id, pending_seq) must fail
     loudly via the UNIQUE partial index, not silently duplicate the coalesce key."""
-    await pending.persist_pending("sess-uniq", user_message="a", content=None, agent_id="a")
+    await queue_message("sess-uniq", user_message="a", content=None, agent_id="a")
     async with aiosqlite.connect(str(db_path)) as conn:
         with pytest.raises(aiosqlite.IntegrityError):
             await conn.execute(

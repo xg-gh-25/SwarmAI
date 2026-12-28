@@ -109,12 +109,9 @@ def get_voice_for_language(language: str) -> tuple[str, str, str]:
 # CJK voices read "API" as individual Chinese/Japanese/Korean characters otherwise.
 _CJK_LANGUAGES = {"zh-CN", "ja-JP", "ko-KR", "cmn-CN"}
 
-# Minimum length for English terms to wrap (skip 1-char like "I", "a")
-_MIN_EN_TERM_LEN = 2
-
 # Regex for English words/acronyms in CJK text (2+ chars, allows hyphens/dots)
 _EN_TERM_RE = re.compile(
-    r'[A-Za-z][A-Za-z0-9\-\.]*[A-Za-z0-9]|[A-Za-z]{2,}',
+    r'[A-Za-z][A-Za-z0-9\-\.]*[A-Za-z0-9]',
     re.ASCII,
 )
 
@@ -130,8 +127,6 @@ def _wrap_english_terms(text: str) -> str:
     """
     def _wrap(match: re.Match) -> str:
         term = match.group(0)
-        if len(term) < _MIN_EN_TERM_LEN:
-            return term
         return f'<lang xml:lang="en-US">{term}</lang>'
 
     return _EN_TERM_RE.sub(_wrap, text)
@@ -260,10 +255,6 @@ def _inject_breaks(text: str) -> str:
     for pattern, replacement in _BREAK_RULES:
         text = pattern.sub(replacement, text)
     return text
-
-
-# CJK Unicode range for boundary detection
-_CJK_CHAR = re.compile(r'[一-鿿㐀-䶿]')
 
 
 def _add_language_switch_breaks(ssml: str) -> str:

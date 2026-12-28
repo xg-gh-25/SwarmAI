@@ -97,13 +97,13 @@ def test_one_unreadable_doc_is_skipped_alone(ws, caplog):
 
 @pytest.mark.parametrize("state", STATES)
 def test_chat_injection_never_raises(ws, state):
-    from types import SimpleNamespace
     from core.session_router import _inject_ddd_for_active_project
     _make(ws, state)
-    o = SimpleNamespace(system_prompt="")
-    _inject_ddd_for_active_project(o, "swap the operands of add", (PROJECT, "signal1_project_path"))
+    out: list = []
+    _inject_ddd_for_active_project("swap the operands of add", (PROJECT, "signal1_project_path"), out.append)
+    block = "".join(out)
     if state in ("tech_only", "one_doc_not_utf8"):
-        assert "Operands trap" in o.system_prompt or "Traps" in o.system_prompt, o.system_prompt
+        assert "Operands trap" in block or "Traps" in block, block
 
 
 # ── pipeline readers in-process (H3) ────────────────────────────────────────

@@ -77,12 +77,7 @@ def persist_session_state(
         # --resume continues it with the interrupted tool call marked as not finished
         # (module docstring). COLD / DEAD units have no live conversation.
         if unit.state in _RESUMABLE_STATES and getattr(unit, "_sdk_session_id", None):
-            health = getattr(unit, "_health_sensor", None)
-            state[sid] = {
-                "sdk_session_id": unit._sdk_session_id,
-                "turn_count": health.turn_count if health else 0,
-                "last_used": getattr(unit, "last_used", 0),
-            }
+            state[sid] = {"sdk_session_id": unit._sdk_session_id}
             if getattr(unit, "has_background_work", False) is True:
                 state[sid].update(_background(unit.background_sign_at()))
             count += 1
@@ -93,11 +88,7 @@ def persist_session_state(
     if pending_ids:
         for sid, sdk_id in pending_ids.items():
             if sid not in state:  # live unit takes precedence
-                state[sid] = {
-                    "sdk_session_id": sdk_id,
-                    "turn_count": 0,
-                    "last_used": 0,
-                }
+                state[sid] = {"sdk_session_id": sdk_id}
                 if pending_background and sid in pending_background:
                     state[sid].update(_background(pending_background[sid]))
                 count += 1

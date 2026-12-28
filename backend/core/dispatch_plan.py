@@ -82,7 +82,7 @@ MAX_PACKAGE_FILES = 100
 MAX_FILE_CHARS = 300
 #: dispatches of one work package, corrections and replacements included
 MAX_WP_DISPATCHES = 3
-#: the Swarm Out stages a package's latest dispatch can be in (core/swarm_out_settle.STAGES)
+#: the Swarm Out stages a package's latest dispatch can be in (core/swarm_out_settle)
 DONE = "accepted"
 CLOSED = "closed"
 

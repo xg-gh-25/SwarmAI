@@ -230,10 +230,10 @@ def test_a_slow_question_read_does_not_hold_up_the_poll(monkeypatch):
     assert out["errors"] == ["could not read the questions of: Hive w-h1"]   # the second in a row is
 
 
-@pytest.mark.parametrize("value,low,ok", [(3, 0, True), (0, 0, True), (0, 1, False), (True, 0, False),
-                                          (swarm_out.MAX_REPORTED_SESSIONS + 1, 0, False), ("3", 0, False), (-1, 0, False)])
-def test_a_reported_count_is_an_int_in_range(value, low, ok):
-    assert (swarm_out._count(value, low) == value) is ok
+@pytest.mark.parametrize("value,ok", [(3, True), (0, True), (True, False),
+                                      (swarm_out.MAX_REPORTED_SESSIONS + 1, False), ("3", False), (-1, False)])
+def test_a_reported_count_is_an_int_in_range(value, ok):
+    assert (swarm_out._count(value) == value) is ok
 
 
 def test_the_runs_answer_survives_a_machine_cost_failure(monkeypatch):

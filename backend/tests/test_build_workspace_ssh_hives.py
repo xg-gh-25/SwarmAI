@@ -548,7 +548,7 @@ def test_a_clean_lagging_checkout_dispatches_the_remotes_branch(lagging, tmp_pat
     assert row["sha"] == lagging["a"] and row["dirty"] == 1 and not row.get("from_remote")
 
 
-def test_a_run_worktree_starts_at_the_upstream_tip_and_lands_by_fast_forwarding(lagging, tmp_path, monkeypatch):
+def test_a_run_worktree_starts_at_the_upstream_tip(lagging, tmp_path, monkeypatch):
     from core import run_worktree as rw
     from core.run_protocol import facts
     monkeypatch.setenv("SWARM_WORKTREE_ROOT", str(tmp_path / "wt"))
@@ -559,11 +559,6 @@ def test_a_run_worktree_starts_at_the_upstream_tip_and_lands_by_fast_forwarding(
     assert _head(person) == lagging["a"] and not (person / "c").exists()       # not moved
     assert facts.resolve_base(wt, person, "refs/heads/main") == lagging["c"]      # its change only
     assert rw.sync("run_abc", entry, person)["status"] == "noop"
-    (wt / "c").write_text("the run's change")
-    landed = rw.land("run_abc", entry, person, "the change", rw.change_tree(wt, "run_abc"))
-    assert _g(person, "rev-parse", "HEAD^") == lagging["c"] and _head(person) == landed["sha"]
-    assert landed["files"] == ["c"] and (person / "c").read_text() == "the run's change"
-    assert _g(person, "rev-list", "--count", "--merges", "HEAD") == "1"       # the upstream's merge kept
 
 
 def test_a_checkout_with_its_own_commits_or_a_failed_fetch_starts_at_head(lagging, tmp_path, monkeypatch):
@@ -648,14 +643,10 @@ def test_a_main_reset_behind_a_run_that_started_at_its_own_head_is_not_moved_bac
     dropped = _commit(person, "dropped")                              # a commit of main's own
     entry = rw.create("run_reset", "lib", person)
     assert entry["base"] == dropped and entry["start"]["from"] == "head"
-    wt = rw.wt_path("run_reset", "lib")
     _g(person, "reset", "-q", "--hard", "HEAD~1")                      # the person drops it
     with pytest.raises(rw.WorktreeError, match="was it rewritten"):
         rw.sync("run_reset", entry, person)
-    (wt / "c").write_text("the run's change")
-    with pytest.raises(rw.WorktreeError) as e:
-        rw.land("run_reset", entry, person, "the change", rw.change_tree(wt, "run_reset"))
-    assert e.value.code == "needs_resync" and _head(person) == lagging["c"]
+    assert _head(person) == lagging["c"]
 
 
 def test_on_a_hive_work_starts_where_the_order_put_it(lagging, monkeypatch):

@@ -566,7 +566,7 @@ async def _stalled(router: Any, session: str) -> bool:
 
 def _hand_over_id(did: str, fp: str) -> Any:
     """The client id of the message that starts a Swarm Out session for this run in this
-    state: the same on every try (core/swarm_hub ``target``: until another session was
+    state: the same on every try (core/swarm_hub ``_find_with_target``: until another session was
     started, so a session the person has left is never written to again)."""
     return lambda where: "swarm-out-hand-over-" + hashlib.sha256(f"{did}|{fp}|{where}".encode()).hexdigest()[:24]
 
@@ -1291,13 +1291,13 @@ async def _wake_reds(router: Any, budget: int) -> list[str]:
     return woken
 
 
-def ship_needs_you(now: Optional[float] = None) -> list[tuple[dict, str, dict]]:
+def ship_needs_you() -> list[tuple[dict, str, dict]]:
     """(red, why, its wake entry) of each open red, or fact (``red["kind"]``: ``red``,
     ``diverged`` or ``scan``), that is the person's now: ``nobody`` (no live session can take
     it) or ``exhausted`` (woken MAX_REWAKES times again, the last SHIP_REWAKE_AFTER_S ago,
     nothing recorded since). Read from ``ship_wake.json`` alone, which the last wake pass
     wrote (it holds only the reds and facts open then): one small file, no git. Blocking."""
-    now = _ship_now() if now is None else now
+    now = _ship_now()
     out = []
     for e in _load_ship().values():
         red = e.get("red")

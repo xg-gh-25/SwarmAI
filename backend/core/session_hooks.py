@@ -12,9 +12,10 @@ Key public symbols:
 - ``SessionLifecycleHook``         — Runtime-checkable Protocol defining the
                                       hook interface (``name`` property +
                                       ``async execute(context)`` method).
-- ``SessionLifecycleHookManager``  — Manages registration and sequential,
-                                      error-isolated execution of hooks at
-                                      session lifecycle events.
+- ``SessionLifecycleHookManager``  — The registered hooks, in order, and each one's
+                                      timeout.
+- ``BackgroundHookExecutor``       — Runs them for a closing session, one chain at a
+                                      time, each hook error-isolated.
 
 Design decisions:
 - Hooks execute in registration order so dependencies can be expressed
@@ -99,16 +100,12 @@ class SessionLifecycleHook(Protocol):
 
 
 class SessionLifecycleHookManager:
-    """Manages registration and execution of session lifecycle hooks.
-
-    Hooks are registered at startup and executed in registration order
-    when a ``post_session_close`` event fires.  Each hook is
-    error-isolated: a failing hook logs the error and does not prevent
-    subsequent hooks from running.
+    """The session lifecycle hooks, registered at startup and executed in registration
+    order (``BackgroundHookExecutor``).
 
     Args:
-        timeout_seconds: Per-hook timeout enforced via
-            ``asyncio.wait_for``.  Defaults to 30 seconds.
+        timeout_seconds: Per-hook timeout of a hook that declares none of its own.
+            Defaults to 30 seconds.
     """
 
     def __init__(self, timeout_seconds: float = 30.0) -> None:
@@ -126,58 +123,6 @@ class SessionLifecycleHookManager:
     def register(self, hook: SessionLifecycleHook) -> None:
         """Register a hook.  Hooks execute in registration order."""
         self._hooks.append(hook)
-
-    async def fire_post_session_close(self, context: HookContext) -> None:
-        """Execute all registered hooks for a session close event.
-
-        Each hook runs in sequence.  If a hook raises, the error is
-        logged and execution continues with the next hook.  Per-hook
-        timeout is enforced via ``asyncio.wait_for``.
-        """
-        for hook in self._hooks:
-            try:
-                await asyncio.wait_for(
-                    hook.execute(context),
-                    timeout=self.timeout_for(hook),
-                )
-                logger.info(
-                    "Hook '%s' completed for session %s",
-                    hook.name,
-                    context.session_id,
-                )
-            except asyncio.TimeoutError:
-                logger.error(
-                    "Hook '%s' timed out for session %s",
-                    hook.name,
-                    context.session_id,
-                )
-            except Exception as exc:
-                logger.error(
-                    "Hook '%s' failed for session %s: %s",
-                    hook.name,
-                    context.session_id,
-                    exc,
-                    exc_info=True,
-                )
-
-
-class _HookWorkItem:
-    """Internal work item for the hook serialization queue.
-
-    Each item represents a full hook chain (``fire()``).  The worker
-    processes items one at a time, guaranteeing no two hook executions
-    overlap.
-    """
-
-    __slots__ = ("context", "skip_hooks")
-
-    def __init__(
-        self,
-        context: HookContext,
-        skip_hooks: list[str] | None = None,
-    ) -> None:
-        self.context = context
-        self.skip_hooks = skip_hooks
 
 
 class BackgroundHookExecutor:
@@ -218,11 +163,10 @@ class BackgroundHookExecutor:
 
     def __init__(self, hook_manager: SessionLifecycleHookManager) -> None:
         self._hook_manager = hook_manager
-        self._pending: set[asyncio.Task] = set()
         self._git_lock = asyncio.Lock()
         # unbounded: one item per session or single hook; a bound of 100 dropped a
         # session's hooks (its summary, ToDos and review request) when it filled
-        self._queue: asyncio.Queue[_HookWorkItem | None] = asyncio.Queue()
+        self._queue: asyncio.Queue[HookContext | None] = asyncio.Queue()
         self._worker_task: asyncio.Task | None = None
         self._started = False
         # Per-hook status tracking: {hook_name: {last_run, last_status, total_runs, total_errors}}
@@ -251,11 +195,6 @@ class BackgroundHookExecutor:
         """
         if not self._started:
             self.start()
-
-    @property
-    def hooks(self) -> list[SessionLifecycleHook]:
-        """Access registered hooks (for selective firing)."""
-        return self._hook_manager._hooks
 
     @property
     def git_lock(self) -> asyncio.Lock:
@@ -349,7 +288,7 @@ class BackgroundHookExecutor:
                         stats["last_error"] or "(no message)",
                     )
 
-    def fire(self, context: HookContext, skip_hooks: list[str] | None = None) -> None:
+    def fire(self, context: HookContext) -> None:
         """Enqueue all hooks for serialized background execution.
 
         Returns immediately — the caller is never blocked.  The work
@@ -358,15 +297,11 @@ class BackgroundHookExecutor:
 
         Args:
             context: Session metadata for the hooks.
-            skip_hooks: Optional list of hook names to skip (e.g.
-                ``["daily_activity_extraction"]`` when activity was
-                already extracted by the idle trigger).
         """
         self._ensure_started()
         if context.backlog:
             self._backlog_left += 1
-        item = _HookWorkItem(context=context, skip_hooks=skip_hooks)
-        self._queue.put_nowait(item)
+        self._queue.put_nowait(context)
 
     @property
     def pending_count(self) -> int:
@@ -396,23 +331,17 @@ class BackgroundHookExecutor:
         # Send sentinel to tell worker to exit after current queue
         self._queue.put_nowait(None)
 
-        tasks_to_wait: set[asyncio.Task] = set()
-        if self._worker_task and not self._worker_task.done():
-            tasks_to_wait.add(self._worker_task)
-        tasks_to_wait.update(self._pending)
-
-        if not tasks_to_wait:
+        if not self._worker_task or self._worker_task.done():
             return (0, 0)
 
         logger.info(
-            "Draining hook executor (queue=%d, in-flight=%d, timeout=%ds)",
+            "Draining hook executor (queue=%d, timeout=%ds)",
             self._queue.qsize(),
-            len(self._pending),
             timeout,
         )
 
         done, still_pending = await asyncio.wait(
-            tasks_to_wait, timeout=timeout
+            {self._worker_task}, timeout=timeout
         )
 
         for task in still_pending:
@@ -471,19 +400,18 @@ class BackgroundHookExecutor:
             await self._process_item(item)
             self._queue.task_done()
 
-    async def _process_item(self, item: _HookWorkItem) -> None:
+    async def _process_item(self, context: HookContext) -> None:
         """Execute a single work item: a full hook chain, or a backlog session's own
         hooks, then the workspace-wide ones when it was the backlog's last."""
-        context, skip = item.context, set(item.skip_hooks or ())
         if not context.backlog:
-            await self._run_session(context, skip)
+            await self._run_session(context, set())
             return
         self._backlog_left -= 1
         wide = {h.name for h in self._hook_manager._hooks if getattr(h, "workspace_wide", False)}
-        finished = await self._run_session(context, skip | wide)
+        finished = await self._run_session(context, wide)
         if finished and wide and self._backlog_left == 0:
             await self._run_all_safe(
-                context, skip | {h.name for h in self._hook_manager._hooks if h.name not in wide})
+                context, {h.name for h in self._hook_manager._hooks if h.name not in wide})
 
     async def _run_session(self, context: HookContext, skip: set[str]) -> bool:
         """The session's chain, recorded when it ran to its end. Returns whether it did.

@@ -43,7 +43,7 @@ about a main checkout, decided from git alone, and never moves it unless the wor
   commit *to* when it is on *branch_ref*, may follow (``follow_refusal``; a run's landing
   also with uncommitted changes, which git's fast-forward never overwrites) and its HEAD is
   a strict ancestor of *to*; the reason it did not, or None when it did. Used when work
-  that started from the upstream lands (core/run_worktree ``land``, core/hive_return).
+  that started from the upstream lands (core/run_protocol/landing, core/hive_return).
 
 Nothing here reads a file of the repository or runs its hooks. A fetch runs with the
 person's own git config (their credential helper, their ssh command), as their own
@@ -269,7 +269,7 @@ def recorded_default_branch(repo: "str | Path", remote: str) -> Optional[str]:
     return out[len(prefix):] if rc == 0 and out.startswith(prefix) else None
 
 
-def start_point(repo: "str | Path", do_fetch: bool = True) -> dict:
+def start_point(repo: "str | Path") -> dict:
     """Where new work on the main checkout *repo* starts (module doc). On a Hive, always
     its HEAD: a Hive's checkouts are the work orders' clones, started where the Host put
     them, and their config is the Hive agent's to write (a fetch there would run the
@@ -285,7 +285,7 @@ def start_point(repo: "str | Path", do_fetch: bool = True) -> dict:
     up = upstream(repo, _branch(repo) or "")
     if up is None:
         return {"sha": head, "from": "head", "why": "its branch has no upstream"}
-    if do_fetch and not fetch(repo, up):
+    if not fetch(repo, up):
         return {"sha": head, "from": "head", "why": f"fetching {up['remote']}/{up['branch']} failed"}
     tip = _rev(repo, up["ref"])
     if tip is None:

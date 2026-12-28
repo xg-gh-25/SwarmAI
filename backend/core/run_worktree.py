@@ -1,4 +1,4 @@
-"""run_worktree — one git worktree per pipeline run: create, validate, sync, land,
+"""run_worktree — one git worktree per pipeline run: create, validate, sync,
 release, sweep (docs/design/pipeline-run-worktree.md, r4).
 
 All deterministic git work for an isolated run lives here; the engine, the write
@@ -7,15 +7,14 @@ gate and the daemon sweep call it. Invariants:
 - Paths and branches are DERIVED from run_id, never read from run.json:
   ``WT_ROOT/<run_id>/<repo_name>`` and ``refs/heads/run/<run_id>`` (§5.2).
 - The run's change stays uncommitted relative to ``base``: worktree HEAD == base,
-  except transiently inside ``sync`` / ``land`` (§7.1).
+  except transiently inside ``sync`` (§7.1).
 - Change set = tracked edits/deletions + explicitly ``git add``-ed new files;
   never ``add -A`` (§6.2). ``T`` = that set's tree (B excluded).
-- Landing is native ``git merge --ff-only`` in the main checkout (§7.4).
 - An unintegrated worktree is deleted only after a verified ledger snapshot (§8.1).
 
 Key public symbols: ``WorktreeError``, ``wt_root``, ``wt_path``, ``branch_ref``,
 ``create``, ``validate``, ``change_tree``,
-``untracked_new_files``, ``changed_paths``, ``sync``, ``landing_base``, ``land``, ``release``,
+``untracked_new_files``, ``changed_paths``, ``sync``, ``landing_base``, ``release``,
 ``snapshot_to_ledger``, ``sweep``, ``purge_quarantine``, ``own_isolated_run``,
 ``own_isolated_runs``,
 ``run_for_path``, ``active_worktree_roots``, ``last_activity``.
@@ -43,7 +42,6 @@ logger = logging.getLogger(__name__)
 
 RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_]{1,64}$")
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-COMMIT_TIMEOUT_S = 300.0
 INTEGRATE_LOCK_TIMEOUT_S = 30.0
 STALE_DAYS = 14
 _LIVE = ("active", "awaiting_human", "paused", "reflecting")   # = run_index.LIVE_STATUSES
@@ -521,7 +519,7 @@ def create(run_id: str, repo_name: str, main: "str | Path",
     tracked file, no commit its upstream lacks and is in no operation; else its HEAD; the
     main checkout itself is not moved, and other sessions' uncommitted edits stay out), or
     at commit *at* (a ledger restore). A run that starts ahead of the main checkout lands
-    by fast-forwarding it (``sync``, ``land``). Returns the run.json ``worktrees[]`` entry
+    by fast-forwarding it (``sync``, core/run_protocol/landing). Returns the run.json ``worktrees[]`` entry
     (``start``: where it started from and why). Raises WorktreeError; the v1 engine then
     pauses the run, it never falls back to shared."""
     main = Path(os.path.realpath(str(main)))
@@ -567,21 +565,6 @@ def create(run_id: str, repo_name: str, main: "str | Path",
     if start is not None:
         entry["start"] = {"from": start["from"], "why": start["why"]}
     return entry
-
-
-def adopt(run_id: str, repo_name: str, main: "str | Path") -> dict:
-    """The entry for a worktree ``create`` made but its caller never recorded (killed
-    in between). Only an untouched one is adopted: HEAD still at main's HEAD."""
-    main = Path(os.path.realpath(str(main)))
-    path = wt_path(run_id, repo_name)
-    head_ref = _symbolic_head(main)
-    base = _rev(path, "HEAD")
-    if not head_ref or not is_registered(main, run_id, repo_name):
-        raise WorktreeError("worktree_invalid", f"{path} cannot be adopted")
-    return {"repo_name": repo_name, "main": str(main), "git_common_dir": _common_dir(main),
-            "integration_branch": head_ref, "base": base, "pre_sync_tip": None,
-            "state": "active", "created_at": _now_iso(), "dep_links": [],
-            "adopted": True}
 
 
 def validate(run_id: str, entry: dict, main: "str | Path") -> Path:
@@ -663,22 +646,9 @@ def changed_paths(wt: "str | Path", base: str, tree: str) -> "list[str]":
     return sorted(p for p in out.split("\0") if p)
 
 
-def hardlinked(wt: "str | Path", paths: Iterable[str]) -> "list[str]":
-    """Tracked paths whose file has st_nlink > 1 (writes would reach another inode)."""
-    bad = []
-    for rel in paths:
-        try:
-            st = os.lstat(os.path.join(str(wt), rel))
-        except OSError:
-            continue
-        if st.st_nlink > 1 and not os.path.islink(os.path.join(str(wt), rel)):
-            bad.append(rel)
-    return bad
-
-
 #: the identity of a run's own snapshot commits (review snapshots, a Swarm Run's chain and
 #: child bases): never landed, never pushed, so they need no git identity on the machine
-#: (a fresh Hive or a CI runner has none). Dates stay real, unlike _FIXED_ID's
+#: (a fresh Hive or a CI runner has none). Dates stay real
 RUN_SNAPSHOT_ID = {"GIT_AUTHOR_NAME": "swarm-run", "GIT_AUTHOR_EMAIL": "run@swarm.local",
                    "GIT_COMMITTER_NAME": "swarm-run", "GIT_COMMITTER_EMAIL": "run@swarm.local"}
 
@@ -690,12 +660,6 @@ def _snapshot(wt, parent: str, tree: str, msg: str) -> str:
 # ── review snapshots and test overlays (deterministic convergence §4) ────────
 SNAPSHOT_REF_PREFIX = "refs/swarm/snapshots/"
 _LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-# Overlay commits are content-addressed: a fixed identity and date make the same base
-# plus the same file bytes give the same commit, so a checkout of it is reusable.
-_FIXED_ID = {"GIT_AUTHOR_NAME": "swarm-overlay", "GIT_AUTHOR_EMAIL": "overlay@swarm.local",
-             "GIT_COMMITTER_NAME": "swarm-overlay", "GIT_COMMITTER_EMAIL": "overlay@swarm.local",
-             "GIT_AUTHOR_DATE": "1970-01-01T00:00:00+0000",
-             "GIT_COMMITTER_DATE": "1970-01-01T00:00:00+0000"}
 
 
 def snapshot_ref(run_id: str, label: str) -> str:
@@ -757,7 +721,7 @@ def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None
     when given (a local run's landing on the latest upstream, the engine's pinned
     ``core/upstream_start.landing_point``: a commit the branch's upstream has and the main
     checkout is only behind; the landing then fast-forwards main to it first:
-    ``land`` here, core/run_protocol/landing ``_catch_up`` for the engine). Mutates *entry*
+    core/run_protocol/landing ``_catch_up``). Mutates *entry*
     (base / pre_sync_tip) on success. Returns {"status": "noop"|"rebased", "base",
     "patch_changed"} or raises WorktreeError: 'conflict' (rebase left in progress,
     ``unmerged`` listed), 'rebase_stopped' (git stopped the rebase with no unmerged path,
@@ -770,7 +734,6 @@ def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None
     wt = validate(run_id, entry, main)
     old_base = entry["base"]
     onto = _rebase_onto(wt)
-    restore_invariant(run_id, entry, wt)
     if onto:                                   # re-entry after the model resolved conflicts
         left = _unmerged(wt)
         if left:
@@ -797,11 +760,11 @@ def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None
     if git(wt, "merge-base", "--is-ancestor", target, old_base).returncode == 0 \
             and _on_upstream(main, entry, old_base):
         # the run started from the upstream's tip and the main checkout is only behind
-        # it (``create``): nothing to rebase onto; ``land`` fast-forwards main first. A
+        # it (``create``): nothing to rebase onto; the landing fast-forwards main first. A
         # base the upstream does not have (main was reset behind a run that started at
         # its own HEAD) is not that: it is refused below, as a rewritten branch
-        return {"status": "noop", "base": old_base, "patch_changed": False, "main_behind": True}
-    folded = _fold_hand_commits(run_id, wt, old_base)
+        return {"status": "noop", "base": old_base, "patch_changed": False}
+    _fold_hand_commits(run_id, wt, old_base)
     if _symbolic_head(wt) != branch_ref(run_id) or _rev(wt, "HEAD") != old_base:
         raise WorktreeError("worktree_invalid", "worktree HEAD is not the run's base "
                             "(was something committed by hand?)")
@@ -856,10 +819,7 @@ def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None
                                 "integration branch added — git add or delete them",
                                 files=_overwritten_list(err))
         raise WorktreeError("git_failed", err.strip()[:300])
-    result = _finish_rebase(run_id, entry, wt, target, old_base)
-    if folded:
-        result["folded_commits"] = folded
-    return result
+    return _finish_rebase(run_id, entry, wt, target, old_base)
 
 
 def landing_base(main: "str | Path", branch_ref: "str | None", base: "str | None",
@@ -892,45 +852,22 @@ def _on_upstream(main: Path, entry: dict, base: str) -> bool:
     return up is not None and upstream_start.behind_only(main, base, up["ref"])
 
 
-def _fold_hand_commits(run_id: str, wt: Path, base: str) -> int:
+def _fold_hand_commits(run_id: str, wt: Path, base: str) -> None:
     """Commits made by hand on the run branch on top of its base: fold them back into
     the run's change (``reset --soft base``: the index and every file keep their
     content; the commits stay in the reflog), so the sync rebases the change as usual
-    instead of refusing (design 2026-11-01-pipeline-delivery-friction N3). Returns how
-    many commits were folded; 0 when HEAD is the base, not on the run branch, or not a
-    descendant of the base (then the sync refuses as before)."""
+    instead of refusing (design 2026-11-01-pipeline-delivery-friction N3). Does nothing
+    when HEAD is the base, not on the run branch, or not a descendant of the base (then
+    the sync refuses as before)."""
     try:
         head = _rev(wt, "HEAD")
     except WorktreeError:
-        return 0
+        return
     if head == base or _symbolic_head(wt) != branch_ref(run_id):
-        return 0
+        return
     if git(wt, "merge-base", "--is-ancestor", base, head).returncode != 0:
-        return 0
-    count = _out(wt, "rev-list", "--count", f"{base}..{head}").strip()
+        return
     _out(wt, "reset", "-q", "--soft", base)
-    return int(count or 0)
-
-
-def restore_invariant(run_id: str, entry: dict, wt: Path) -> bool:
-    """Re-enter cleanly after an interrupted sync (killed, timed out, or the model ran
-    ``git rebase --abort``): HEAD left on the pre-sync snapshot S (parent = base) with no
-    rebase in progress → ``reset --soft base``. The change itself is untouched (S's tree
-    is the working state). Returns True when it repaired something."""
-    snap = entry.get("pre_sync_tip")
-    base = entry.get("base")
-    if not snap or not base or _rebase_onto(wt):
-        return False
-    try:
-        head = _rev(wt, "HEAD")
-        if head != snap or _rev(wt, f"{snap}^") != base \
-                or _symbolic_head(wt) != branch_ref(run_id):
-            return False
-    except WorktreeError:
-        return False
-    _out(wt, "reset", "-q", "--soft", base)
-    logger.warning("run %s: recovered an interrupted sync (HEAD back to base)", run_id)
-    return True
 
 
 def _overwritten_list(err: str) -> "list[str]":
@@ -953,41 +890,10 @@ def _finish_rebase(run_id: str, entry: dict, wt: Path, onto: str, old_base: str)
     new_tree = change_tree(wt, run_id)
     snap = entry.get("pre_sync_tip")
     changed = bool(snap) and _patch_id(wt, old_base, snap, run_id) != _patch_id(wt, onto, new_tree, run_id)
-    return {"status": "rebased", "base": onto, "patch_changed": changed,
-            "pre_sync_tip": snap}
+    return {"status": "rebased", "base": onto, "patch_changed": changed}
 
 
-# ── landing (deliver stage-complete, §7.4) ───────────────────────────────────
-def path_check(wt: "str | Path", base: str, tree: str) -> "list[str]":
-    """Paths the landing refuses (§7.4 step 1): gitlinks, .gitmodules, symlinks that are
-    absolute or leave the repo, .gitattributes filter/diff/merge drivers, .git variants."""
-    bad: list[str] = []
-    raw = _out(wt, "diff-tree", "-r", "--no-renames", "-z", base, tree)
-    fields = raw.split("\0")
-    i = 0
-    while i + 1 < len(fields):
-        meta, rel = fields[i], fields[i + 1]
-        i += 2
-        if not meta.startswith(":"):
-            continue
-        new_mode = meta[1:].split(" ")[1] if len(meta[1:].split(" ")) > 1 else ""
-        parts = rel.split("/")
-        if new_mode == "160000":
-            bad.append(f"{rel}: submodule (gitlink) changes are not landed")
-        elif rel == ".gitmodules":
-            bad.append(".gitmodules: submodule config changes are not landed")
-        elif any(p.lower() in (".git",) or p.lower().startswith(".git~") for p in parts):
-            bad.append(f"{rel}: a .git path component")
-        elif new_mode == "120000":
-            target = _out(wt, "cat-file", "-p", f"{tree}:{rel}").strip()
-            dest = os.path.normpath(os.path.join(os.path.dirname(rel), target))
-            if os.path.isabs(target) or dest.startswith(".."):
-                bad.append(f"{rel}: symlink pointing outside the repo ({target})")
-        elif parts[-1] == ".gitattributes":
-            text = git(wt, "cat-file", "-p", f"{tree}:{rel}").stdout
-            if re.search(r"\b(filter|diff|merge)=", text):
-                bad.append(f"{rel}: declares a filter/diff/merge driver — needs a human review")
-    return bad
+# ── the landing lock (core/hive_return) ──────────────────────────────────────
 
 
 def _integrate_lock(entry: dict):
@@ -996,253 +902,6 @@ def _integrate_lock(entry: dict):
     common = str(entry.get("git_common_dir") or entry.get("repo_name"))
     d = wt_root() / ".integrate" / hashlib.sha256(common.encode()).hexdigest()[:16]
     return run_lock(d, timeout=INTEGRATE_LOCK_TIMEOUT_S)
-
-
-def _blob(main: Path, rev: str, rel: str) -> "bytes | None":
-    """Bytes of *rel* at *rev* ("" = the index), None when it is not there. cat-file, not
-    show: ``git show HEAD:app/[i].py`` for a path absent at HEAD falls back to treating the
-    argument as a pathspec glob and exits 0 with no output, so a missing file read as
-    empty bytes."""
-    p = subprocess.run(["git", "-C", str(main), "cat-file", "blob", f"{rev}:{rel}"],  # lifetime: a short local git command; starts no long-lived children
-                       capture_output=True,
-                       timeout=60, env={**os.environ, **_GIT_ENV})
-    return p.stdout if p.returncode == 0 else None
-
-
-_LAST_CARRY_BACKUP: "dict[str, str]" = {}
-
-
-def _three_way(ours: bytes, base: bytes, theirs: bytes) -> "bytes | None":
-    """The 3-way rule landing (_dirty_merge_plan) uses:
-    ``git merge-file`` of *ours* and *theirs* against *base* → the merged bytes, or None
-    for a binary input or a conflict."""
-    if b"\0" in ours or b"\0" in base or b"\0" in theirs:
-        return None
-    tmp = Path(tempfile.mkdtemp(prefix="swarm-3way-"))
-    try:
-        for name, data in (("ours", ours), ("base", base), ("theirs", theirs)):
-            (tmp / name).write_bytes(data)
-        r = subprocess.run(["git", "merge-file", "-p", str(tmp / "ours"), str(tmp / "base"),  # lifetime: a short local git command; starts no long-lived children
-                            str(tmp / "theirs")], capture_output=True, timeout=60)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    return r.stdout if r.returncode == 0 else None
-
-
-def _dirty_merge_plan(main: Path, base: str, n: str, files: "list[str]",
-                      run_id: str) -> "list[tuple[str, bytes, bytes, bytes, bytes]]":
-    """Uncommitted edits in the main checkout (another session's) to files this run
-    changes: ``git merge --ff-only`` refuses them, which blocked every landing while
-    any session worked in main. Plan instead to carry them over: per file
-    (rel, their bytes, base bytes, 3-way merge of theirs + the run's change, the run's bytes). Raises
-    WorktreeError('blocked_by_uncommitted') — touching nothing — when an edit is
-    staged, binary, a deletion, or does not merge cleanly."""
-    unstaged = {p for p in _out(main, "diff", "--name-only", "-z").split("\0") if p}
-    staged = {p for p in _out(main, "diff", "--cached", "--name-only", "-z").split("\0") if p}
-    hit = sorted((unstaged | staged) & set(files))
-    if not hit:
-        return []
-    plan, bad = [], []
-    for rel in hit:
-        cur_p = main / rel
-        base_b, new_b = _blob(main, base, rel), _blob(main, n, rel)
-        if (rel in staged or base_b is None or new_b is None or not cur_p.is_file()
-                or cur_p.is_symlink()):
-            bad.append(rel)
-            continue
-        cur_b = cur_p.read_bytes()
-        merged = _three_way(cur_b, base_b, new_b)
-        if merged is None:
-            bad.append(rel)
-            continue
-        plan.append((rel, cur_b, base_b, merged, new_b))
-    if bad:
-        raise WorktreeError("blocked_by_uncommitted", "uncommitted changes in the main "
-                            "checkout overlap this run's files and cannot be merged "
-                            "automatically", files=bad)
-    # their bytes go to disk first: nothing below may lose them (STEERING #20)
-    keep = ledger_root() / run_id / "main-uncommitted" / time.strftime("%Y%m%dT%H%M%S")
-    for rel, cur_b, *_rest in plan:
-        dst = keep / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(cur_b)
-    _LAST_CARRY_BACKUP[run_id] = str(keep)
-    return plan
-
-
-def _replace_bytes(path: Path, data: bytes) -> None:
-    """Write *data* over *path* atomically (temp file + rename), keeping its mode."""
-    tmp = path.with_name(f".{path.name}.swarm-{os.getpid()}.tmp")
-    tmp.write_bytes(data)
-    try:
-        shutil.copymode(path, tmp)
-    except OSError:
-        pass
-    os.replace(tmp, path)
-
-
-def _merge_carrying(main: Path, n: str, plan, run_id: "str | None" = None
-                    ) -> subprocess.CompletedProcess:
-    """``git merge --ff-only n`` with the planned uncommitted files carried over: each
-    is set back to base (refused if it changed since planned), the merge runs, then
-    each gets the 3-way result. If the merge fails or raises, their bytes go back
-    (whether git left the file at base or already at the run's version). A file a third
-    writer changed in between is left as that writer left it; their planned bytes are
-    in the ledger copy either way. *run_id*: the merge writes the landing stamp of
-    ``run/<run_id>`` (core/session_landings.stamp) so the turn's changes card reads it."""
-    reset: "list[tuple[str, bytes, bytes, bytes, bytes]]" = []
-    m = None
-    try:
-        for item in plan:
-            rel, cur_b, base_b, _m, _n = item
-            if (main / rel).read_bytes() != cur_b:
-                raise WorktreeError("blocked_by_uncommitted", "an uncommitted file in the "
-                                    "main checkout changed while landing", files=[rel])
-            _replace_bytes(main / rel, base_b)
-            reset.append(item)
-        env = None
-        if run_id is not None:
-            from core.session_landings import stamp
-            # the entry must be written whatever the repo's core.logAllRefUpdates (git()
-            # drops inherited GIT_CONFIG_*; these are the merge's own)
-            env = {"GIT_REFLOG_ACTION": stamp(f"run/{run_id}", _rev(main, "HEAD")),
-                   "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.logAllRefUpdates",
-                   "GIT_CONFIG_VALUE_0": "always"}
-        m = git(main, "merge", "-q", "--ff-only", n, timeout=120, env=env)
-    finally:
-        ok = m is not None and m.returncode == 0
-        for rel, cur_b, base_b, merged, new_b in reset:
-            p = main / rel
-            now = p.read_bytes() if p.is_file() else None
-            if ok and now == new_b:
-                _replace_bytes(p, merged)          # their edit + the run's change
-            elif not ok and now in (base_b, new_b):
-                _replace_bytes(p, cur_b)           # nothing landed: exactly what they had
-    return m
-
-
-def _main_busy(main: Path, entry: dict) -> "str | None":
-    if _symbolic_head(main) != entry.get("integration_branch"):
-        return "main checkout is not on the integration branch"
-    b = busy_state(main)
-    return f"main checkout has {b} in progress" if b else None
-
-
-def land(run_id: str, entry: dict, main: "str | Path", message: str, expect_tree: str,
-         write_b: "Callable[[Path], list] | None" = None,
-         still_live: "Callable[[], bool] | None" = None) -> dict:
-    """Final commit N in the worktree (parent C == base, full git hooks) + native
-    ``git merge --ff-only N`` in the main checkout. Uncommitted edits in main to the
-    run's files (another session's) are carried over by a clean 3-way merge (backed up
-    to the ledger first), else the landing is refused (_dirty_merge_plan). A main that is
-    only behind the run's base, a commit its upstream has (the run started from its
-    upstream's tip, ``create``; ``_on_upstream``), is fast-forwarded to that base first (core/upstream_start ``fast_forward``: on its
-    branch, no operation in progress, and git refusing to overwrite an uncommitted change;
-    else needs_resync, saying why). On ANY
-    failure the worktree goes back to HEAD == base, main's HEAD is unchanged (but for that
-    fast-forward to commits its upstream already has) and those edits are back as they
-    were. Mutates *entry* on success (state integrated). Returns
-    {"sha", "files", "commit_s", "merge_s", "carried_uncommitted", "carried_backup"};
-    raises WorktreeError
-    with code changed_since_review | needs_resync | main_checkout_busy |
-    blocked_by_uncommitted | busy | commit_slow | path_rejected | untracked_new_files."""
-    main = Path(os.path.realpath(str(main)))
-    wt = validate(run_id, entry, main)
-    base = entry["base"]
-    if _rebase_onto(wt) or _unmerged(wt):
-        raise WorktreeError("conflict", "a rebase is in progress — finish or abort it, then run land again")
-    if _rev(wt, "HEAD") != base:
-        raise WorktreeError("worktree_invalid", "worktree HEAD is not the run's base")
-    left = untracked_new_files(wt, run_id)
-    if left:
-        raise WorktreeError("untracked_new_files", "un-added new files in the worktree",
-                            files=left, worktree=str(wt))
-    tree = change_tree(wt, run_id)
-    if tree != expect_tree:
-        raise WorktreeError("changed_since_review", "the change differs from the tree that "
-                            "was tested and reviewed")
-    tip = _rev(main, entry["integration_branch"])
-    if tip != base and git(main, "merge-base", "--is-ancestor", tip, base).returncode == 0 \
-            and _on_upstream(main, entry, base):
-        # the run started from the upstream's tip (``create``) and main is only behind it:
-        # main is fast-forwarded to that start first, as a pull would (the commits are the
-        # upstream's own); a main that may not follow it is left as it is, and said
-        from core import upstream_start
-        from core.run_lock import RunLockTimeout
-        try:
-            with _integrate_lock(entry):
-                why = upstream_start.fast_forward(main, entry["integration_branch"], base,
-                                                  uncommitted_ok=True)
-        except RunLockTimeout as exc:
-            raise WorktreeError("busy", "another run is landing into this repo") from exc
-        if why:
-            raise WorktreeError("needs_resync", f"the run started from {base[:12]} on the main "
-                                f"checkout's upstream, which the main checkout is behind, and it "
-                                f"could not be fast-forwarded there: {why}; bring it up to date "
-                                "(git pull --ff-only), then land again")
-    if _rev(main, entry["integration_branch"]) != base:
-        raise WorktreeError("needs_resync", "the integration branch moved since the last sync")
-    why = _main_busy(main, entry)
-    if why:
-        raise WorktreeError("main_checkout_busy", why)
-    bad = path_check(wt, base, tree)
-    if bad:
-        raise WorktreeError("path_rejected", "landing refused for some paths", paths=bad)
-    files = changed_paths(wt, base, tree)
-    if not files:
-        raise WorktreeError("nothing_to_land", "the run changed nothing in this repo")
-    try:
-        b_paths = list(write_b(wt) or []) if write_b else []
-        _out(wt, "add", "-u")
-        if b_paths:
-            _out(wt, "add", "--", *b_paths)
-        t0 = time.monotonic()
-        try:
-            p = git(wt, "commit", "-q", "-m", message, timeout=COMMIT_TIMEOUT_S)
-        except WorktreeError as exc:
-            if exc.code == "git_timeout":
-                raise WorktreeError("commit_slow", f"the final commit took over "
-                                    f"{COMMIT_TIMEOUT_S:.0f}s and was stopped") from exc
-            raise
-        commit_s = round(time.monotonic() - t0, 2)
-        if p.returncode != 0:
-            raise WorktreeError("commit_failed", (p.stderr or p.stdout).strip()[:400])
-        n = _rev(wt, "HEAD")
-        if _rev(wt, "HEAD^") != base:
-            raise WorktreeError("worktree_invalid", "final commit's parent is not the base")
-        if still_live is not None and not still_live():
-            raise WorktreeError("run_not_live", "the run was cancelled before landing")
-        from core.run_lock import RunLockTimeout
-        carried: "list[str]" = []
-        carried_backup = None
-        try:
-            with _integrate_lock(entry):
-                plan = _dirty_merge_plan(main, base, n, files, run_id)
-                t1 = time.monotonic()
-                m = _merge_carrying(main, n, plan, run_id)
-                merge_s = round(time.monotonic() - t1, 2)
-                carried = [rel for rel, *_ in plan] if m.returncode == 0 else []
-                carried_backup = _LAST_CARRY_BACKUP.pop(run_id, None) if carried else None
-        except RunLockTimeout as exc:
-            raise WorktreeError("busy", "another run is landing into this repo") from exc
-        if m.returncode != 0:
-            err = (m.stderr or m.stdout)
-            if "would be overwritten" in err:
-                raise WorktreeError("blocked_by_uncommitted", "uncommitted changes in the main "
-                                    "checkout overlap this run's files",
-                                    files=_overwritten_list(err) or None)
-            if "Not possible to fast-forward" in err or "not possible to fast-forward" in err:
-                raise WorktreeError("needs_resync", "the integration branch moved")
-            if "index.lock" in err:
-                raise WorktreeError("busy", "the main checkout's index is locked")
-            raise WorktreeError("merge_failed", err.strip()[:400])
-    except BaseException:
-        git(wt, "reset", "-q", "--soft", base)
-        raise
-    entry.update(state="integrated", integrated={"sha": n, "at": _now_iso()}, base=n)
-    return {"sha": n, "files": files + [p for p in b_paths if p not in files],
-            "commit_s": commit_s, "merge_s": merge_s, "carried_uncommitted": carried,
-            "carried_backup": carried_backup}
 
 
 # ── the main checkout's uncommitted changes (main_dirty_scan) ─────────────────
@@ -1599,11 +1258,6 @@ def _signed_view(run_file: Path, data: dict) -> "dict | None":
                                         and by_repo[name].get("state") != "active"):
                 by_repo[name] = e
         view["worktrees"] = list(by_repo.values())
-        # whether the run stopped claiming the session's writes comes from SIGNED facts
-        # (a landed repo, or a logged status that ended), never from a row's state an
-        # agent can write (B-e re-audit HIGH: a forged "released" row ended the claim)
-        view["_settled"] = bool(landed) or logged.get("status") not in (
-            "active", "awaiting_human", "reflecting", "paused")
     return view
 
 
@@ -1696,7 +1350,7 @@ def own_isolated_run(session_id: str, workspace: "str | Path",
                      ids: "set[str] | None" = None) -> "dict | None":
     """The isolated run THIS session is driving (§4.2: no time window): the most
     recently changed of ``own_isolated_runs`` → {"project", "id", "worktrees":
-    [(repo_name, path)], "cli", "settled", "status"}, or None. For a caller that needs
+    [(repo_name, path)]}, or None. For a caller that needs
     one run (the amend gate's run name, the main-dirty reporter's seen state); whether
     the session may write a path is the write gate's question, judged against every
     run it owns."""
@@ -1727,17 +1381,13 @@ def own_isolated_runs(session_id: str, workspace: "str | Path",
             main = main_of(p)
             if main is not None and is_registered(main, rid, str(e.get("repo_name"))):
                 wts.append((str(e.get("repo_name")), str(p)))
-        # logged facts (_signed_view); an unverifiable run claims nothing
-        settled = bool(data["_settled"]) if "_settled" in data \
-            else bool(data.get("_unreadable"))
         if wts:
             try:
                 t = f.stat().st_mtime
             except OSError:
                 t = 0.0
             cand = (t, {"project": str(data.get("project") or f.parents[3].name), "id": rid,
-                        "worktrees": wts, "cli": data.get("cli"), "settled": settled,
-                        "status": data.get("status")})
+                        "worktrees": wts})
             found.append(cand)
     found.sort(key=lambda c: c[0], reverse=True)   # stable: equal times keep scan order
     return [c[1] for c in found]
@@ -1752,39 +1402,27 @@ def main_of(path: "str | Path") -> "Path | None":
     return Path(common).parent if os.path.basename(common) == ".git" else None
 
 
-def entry_main(run_id: str, entry: dict, hint: "str | Path | None" = None) -> Path:
+def entry_main(run_id: str, entry: dict) -> Path:
     """The main checkout of a run.json worktree entry, NAMED BY GIT (§16.9: run.json is
-    untrusted, bindings are only a hint). A worktree on disk names its main through its
-    own git pointer, which must be a linked worktree of that main and agree with the
-    entry's pinned ``main`` and recorded common dir. A worktree no longer on disk (a
-    released one) uses the pinned ``main`` (legacy entries: *hint*), accepted only if
-    its git common dir is the recorded one. Raises WorktreeError 'worktree_invalid'."""
+    untrusted). The worktree names its main through its own git pointer, which must be a
+    linked worktree of that main and agree with the entry's pinned ``main`` and recorded
+    common dir. Raises WorktreeError 'worktree_invalid', also when it is not on disk."""
     name = str(entry.get("repo_name")) if isinstance(entry, dict) else ""
     wt = wt_path(run_id, name)
-    pinned = entry.get("main") or (str(hint) if hint is not None else None)
     recorded = entry.get("git_common_dir")
     bad = lambda why: WorktreeError("worktree_invalid", f"worktree {wt}: {why}")  # noqa: E731
-    if os.path.lexists(wt):
-        m = main_of(wt)
-        if m is None:
-            raise bad("its git pointer names no main checkout")
-        m = Path(os.path.realpath(str(m)))
-        if entry.get("main") and os.path.realpath(str(entry["main"])) != str(m):
-            raise bad("the recorded main checkout is not the one git registered it under")
-        if recorded and _common_dir(m) != recorded:
-            raise bad("git common dir differs from the recorded one")
-        if is_listed(m, wt) is not True:
-            raise bad("not a registered linked worktree of its main checkout")
-        return m
-    if not pinned:
-        raise bad("not on disk and no recorded main checkout")
-    m = Path(os.path.realpath(str(pinned)))
-    try:
-        ok = _toplevel(m) == str(m) and recorded is not None and _common_dir(m) == recorded
-    except WorktreeError:
-        ok = False
-    if not ok:
-        raise bad(f"{m} is not the repo this entry was created in")
+    if not os.path.lexists(wt):
+        raise bad("not on disk")
+    m = main_of(wt)
+    if m is None:
+        raise bad("its git pointer names no main checkout")
+    m = Path(os.path.realpath(str(m)))
+    if entry.get("main") and os.path.realpath(str(entry["main"])) != str(m):
+        raise bad("the recorded main checkout is not the one git registered it under")
+    if recorded and _common_dir(m) != recorded:
+        raise bad("git common dir differs from the recorded one")
+    if is_listed(m, wt) is not True:
+        raise bad("not a registered linked worktree of its main checkout")
     return m
 
 
@@ -1917,13 +1555,6 @@ def purge_quarantine(q: "str | Path", now: "float | None" = None,
     return purged, kept, errors
 
 
-def _iso_ts(v) -> float:
-    try:
-        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def _deliver_done(data: dict) -> bool:
     """The v1 run passed DELIVER: run.json ``stages`` is its {stage: state} map."""
     stages = data.get("stages")
@@ -1931,7 +1562,7 @@ def _deliver_done(data: dict) -> bool:
 
 
 def sweep(workspace: "str | Path", owner_active: "Callable[[str | None], bool]",
-          now: "float | None" = None, release_orphans: bool = False) -> dict:
+          now: "float | None" = None) -> dict:
     """Release what nobody will release (§8.3). Only worktrees under WT_ROOT that git
     has registered, and ``run/*`` branches, are touched. *owner_active(session_id)*
     must return True when the owner may still be working (the run is then left).
@@ -1945,16 +1576,15 @@ def sweep(workspace: "str | Path", owner_active: "Callable[[str | None], bool]",
     with try_run_lock(ledger_root()) as got:
         if not got:
             return {"released": [], "kept": [], "quarantined": [], "errors": [],
-                    "branches": [], "tokens_purged": 0, "ledgers_purged": 0,
-                    "skipped": "another worktree sweep is running"}
-        return _sweep(workspace, owner_active, now, release_orphans)
+                    "branches": [], "skipped": "another worktree sweep is running"}
+        return _sweep(workspace, owner_active, now)
 
 
-def _sweep(workspace, owner_active, now, release_orphans) -> dict:
+def _sweep(workspace, owner_active, now) -> dict:
     from core.run_lock import RunLockTimeout, update_run
     now = time.time() if now is None else now
     report: dict = {"released": [], "kept": [], "quarantined": [], "errors": [],
-                    "branches": [], "tokens_purged": 0, "ledgers_purged": 0}
+                    "branches": []}
     runs ={str(d.get("id") or f.parent.name): (f, d) for f, d in _iter_runs(workspace)}
     root = wt_root()
     for rd in sorted(root.iterdir()) if root.is_dir() else []:
@@ -1983,7 +1613,7 @@ def _sweep(workspace, owner_active, now, release_orphans) -> dict:
             if listed is False:
                 _quarantine(wd, report)
                 continue
-            if rd.name not in runs and release_orphans:
+            if rd.name not in runs:
                 entry = {"repo_name": wd.name, "state": "active", "base": _rev(main, "HEAD")}
                 try:
                     snapshot_to_ledger(rd.name, entry, main, "run record missing")
@@ -2002,7 +1632,6 @@ def _sweep(workspace, owner_active, now, release_orphans) -> dict:
         if rec is None or rec[1].get("status") not in _LIVE or idle:
             drop_stamp_only_dir(rd.name, workspace)   # the next pipeline_v1.py call re-arms an idle run
     _sweep_branches(runs, report)
-    _purge_ledgers(now, report)
     purged, kept, errs = purge_quarantine(root / ".quarantine", now)
     report["quarantine_purged"] = purged
     report["kept"] += kept
@@ -2058,11 +1687,9 @@ def _release_reason(rid, f, data, entries, now) -> "str | None":
     if data.get("status") not in _LIVE:
         return f"run {data.get('status')}"
     act = last_activity(rid, data) or 0.0
-    # Deliver is recorded completed BEFORE its landing; a landing that is backing off
-    # (busy, blocked by uncommitted main edits) stamps landing_attempt_at.
-    tried = _iso_ts(data.get("landing_attempt_at"))
+    # Deliver is recorded completed BEFORE its landing.
     if _deliver_done(data) and any(e.get("state") == "active" for e in entries) \
-            and now - max(act, tried) > 86400:
+            and now - act > 86400:
         return "deliver finished but never integrated"
     try:
         mtime = f.stat().st_mtime
@@ -2092,9 +1719,6 @@ def _release_stale(rid, f, entries, live, reason, report, update_run, RunLockTim
             return False                      # revived meanwhile
         res = release(rid, fresh, mains, reason, landed=landed)
         holder["res"] = res
-        if live:
-            fresh["worktree_released_stale"] = {"at": _now_iso(), "reason": reason}
-        fresh.pop("release_requested", None)
         return True
     try:
         update_run(f, _mut, timeout=5.0)
@@ -2147,11 +1771,6 @@ def _sweep_branches(runs: dict, report: dict) -> None:
                 continue
             git(main, "branch", "-q", "-D", ref[len("refs/heads/"):])
             report["branches"].append(f"{ref} (merged)")
-
-
-def _purge_ledgers(now: float, report: dict) -> None:
-    """V1 snapshots never expire; only authorized discard_snapshot deletes them."""
-    report.setdefault("ledgers_purged", 0)
 
 
 # ── after release (§6.4, §8.1, §8.3) ─────────────────────────────────────────
@@ -2237,5 +1856,4 @@ def restore_from_ledger(run_id: str, entry: dict, main: "str | Path",
         raise fail(exc.message) from exc
     finally:
         git(main, "update-ref", "-d", ref)
-    new["restored_from"] = str(dest)
     return new

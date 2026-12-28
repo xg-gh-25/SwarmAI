@@ -162,7 +162,6 @@ def test_a_forged_row_neither_settles_a_live_run_nor_hides_its_worktree(tmp_path
         run_file.write_text(json.dumps(data))
         view = run_worktree._signed_view(run_file, data)
         assert [e["state"] for e in view["worktrees"]] == ["active"]
-        assert view["_settled"] is False, "only signed facts end the run's claim"
         # a forged "released" row alone: the run still claims the session's writes
         data["worktrees"] = [{"repo_name": repo, "state": "released"}]
         run_file.write_text(json.dumps(data))
@@ -171,7 +170,7 @@ def test_a_forged_row_neither_settles_a_live_run_nor_hides_its_worktree(tmp_path
                                 run_file, json.loads(run_file.read_text())))]))
         from tests.pipeline_v1_rig import SESSION
         own = run_worktree.own_isolated_run(SESSION, r.ws)
-        assert own is not None and own["settled"] is False
+        assert own is not None and own["id"] == r.run_id
     finally:
         r.close()
 

@@ -154,7 +154,7 @@ _HEREDOC_WRITE_RE = re.compile(
     r"(?P<q>['\"])(?P<delim>[A-Za-z_]\w*)(?P=q)[ \t]*\n")
 
 
-def _token_binding(command: str, cwd: "str | None" = None) -> "tuple[str, str] | None":
+def _token_binding(command: str) -> "tuple[str, str] | None":
     """(prefix, rest) such that ``prefix + VAR=… + rest`` hands the session id to the CLI
     call that starts *rest* and to nothing else, or None. *prefix* is zero or more
     ``cat >[>] FILE <<'DELIM'`` … ``DELIM`` writes (a quoted delimiter: the body is
@@ -234,7 +234,7 @@ def _take_over(run_file: Path, run_id: str, sid: str, owner: str) -> "str | None
     def m(d: dict) -> bool:
         hist = d.get("session_history") if isinstance(d.get("session_history"), list) else []
         hist.append({"session_id": owner, "until": time.time(), "reason": "takeover"})
-        d.update(session_history=hist, session_id=sid, session_id_source="takeover")
+        d.update(session_history=hist, session_id=sid)
         return True
     try:
         update_run(run_file, m, timeout=3.0)
@@ -471,8 +471,7 @@ def _user_only_deny_of(command: str) -> "dict | None":
 
 
 def _decide(sid: str, command: str, tool_input: dict,
-            phase: str = "check", cwd: "str | None" = None,
-            approved_by: "str | None" = None) -> "dict | None":
+            phase: str = "check", approved_by: "str | None" = None) -> "dict | None":
     """The decision for one Bash command (module docstring). S6-3: pipeline commands
     run in the agent's own process; the hook hands them no token, only this session's
     id (``_with_session``), and records the approval of an approved action (the
@@ -483,7 +482,6 @@ def _decide(sid: str, command: str, tool_input: dict,
         return user_only
     calls, _single = parse_cli_calls(command)
     for c in calls:
-        c["cwd"] = cwd
         if c["tool"] != "pipeline_v1":
             continue
         if c.get("ambiguous"):
@@ -606,11 +604,6 @@ _SO_MODULE = "scripts.swarm_out"
 _FM_MODULE = "scripts.feature_map"
 # the backend program under either executable name (utils.backend_bin), in any case
 _BACKEND_PROGRAM_RE = "(?i:" + "|".join(re.escape(n) for n in EXE_NAMES) + ")"
-#: a withdrawal on the person's words is checked against this session's own user message
-#: (``core.ingestion.withdraw_on_words``): the command needs the session id. Matched when
-#: the command RUNS it: as a module (-m), as a path an interpreter is given, or imported
-#: (python -c); a cat, grep or git diff of the script is no run of it
-_WITHDRAW_MODULE = "scripts.knowledge_withdraw"
 #: a landing that names a Hive run's person-only files as reviewed (``swarm_out return-land``
 #: / ``landed-by-hand``, ``pipeline-v1 child merge``: their parsers take no abbreviation)
 _REVIEWED_RE = re.compile(r"--reviewed\b")
@@ -622,6 +615,10 @@ _REVIEWED_CLI_RE = re.compile(
     r"|\b(?:python[\d.]*|py|python-backend(?:\.exe)?)\s+(?:-\S+\s+)*\S*swarm_out(?:\.pyc?)?(?![\w.])"
     r"|\b(?:import|from)\s+\S*swarm_out(?![\w.])"
     r"|(?:\$\{?SWARM_BACKEND_BIN\}?|python-backend(?:\.exe)?)\s+pipeline-v1\b")
+#: a withdrawal on the person's words is checked against this session's own user message
+#: (``core.ingestion.withdraw_on_words``): the command needs the session id. Matched when
+#: the command RUNS it: as a module (-m), as a path an interpreter is given, or imported
+#: (python -c); a cat, grep or git diff of the script is no run of it
 _WITHDRAW_CLI_RE = re.compile(
     r"-m\s+(?:scripts\.)?knowledge_withdraw\b"
     r"|\b(?:python[\d.]*|py|" + _BACKEND_PROGRAM_RE + r")\s+(?:-\S+\s+)*\S*knowledge_withdraw\b"
@@ -748,7 +745,7 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
         if not isinstance(command, str) or not (pipeline_command.mentions(command)
                                                 or "/api/pipelines/" in command):
             return sw_allow(command) if sw_allow else {"decision": "approve"}  # no IO
-        res = await _pipeline_decision(command, tool_input, input_data, tool_use_id)
+        res = await _pipeline_decision(command, tool_input, tool_use_id)
         if sw_allow is None:
             return res
         if _plain_allow(res):
@@ -759,7 +756,7 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
             return sw_allow(str((out.get("updatedInput") or {}).get("command") or command))
         return res
 
-    async def _pipeline_decision(command, tool_input, input_data, tool_use_id):
+    async def _pipeline_decision(command, tool_input, tool_use_id):
         if phase == "approved" and not any(c in command for c in AFTER_APPROVAL):
             return {"decision": "approve"}  # nothing of this phase in the command
         approved_by = None
@@ -779,7 +776,7 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
         try:
             res = await asyncio.wait_for(
                 executors.run_in("gate", _decide, sid, command, dict(tool_input),
-                                 phase, input_data.get("cwd") or None, approved_by),
+                                 phase, approved_by),
                 timeout=_DECIDE_TIMEOUT)
         except Exception:  # incl. TimeoutError — fail-open, never block a command
             logger.warning("run_owner_gate: decision failed — failing open", exc_info=True)

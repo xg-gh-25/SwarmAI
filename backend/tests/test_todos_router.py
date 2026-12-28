@@ -73,7 +73,7 @@ def _to_review(todo_id: str, note: str = "done") -> None:
     condition on the person's own ToDo, does): the state Confirm and Reopen act on."""
     import asyncio
     from core.todo_manager import todo_manager
-    assert asyncio.run(todo_manager.to_review(todo_id, note, source="test", suggested=True))
+    assert asyncio.run(todo_manager.to_review(todo_id, note, source="test"))
 
 
 def _read(client: TestClient, todo_id: str) -> dict:

@@ -164,7 +164,7 @@ _work_cache_lock = threading.Lock()
 # ── where a path belongs ───────────────────────────────────────────────────
 
 def _work_meta(folder: str) -> Optional[dict]:
-    """``{"open": bool, "src": str}`` for a folder with a schema-1 work.json, else None
+    """``{"src": str}`` for a folder with a schema-1 work.json, else None
     (cached by the file's mtime and size)."""
     path = os.path.join(folder, "work.json")
     try:
@@ -182,7 +182,7 @@ def _work_meta(folder: str) -> Optional[dict]:
         with open(path, "rb") as fh:
             data = json.loads(fh.read())
         ok = isinstance(data, dict) and data.get("schema") == 1 and isinstance(data.get("kind"), str)
-        meta = {"open": bool(data.get("open")), "src": data.get("src") if isinstance(data.get("src"), str) else ""} if ok else None
+        meta = {"src": data.get("src") if isinstance(data.get("src"), str) else ""} if ok else None
     except (OSError, ValueError):
         meta = None
     with _work_cache_lock:
@@ -726,8 +726,6 @@ def record(snaps, session: Optional[str], tool: str) -> list:
     """After a call: append an entry for each source file whose content the call changed
     (made, changed or removed); returns the entries. ``snaps`` is ``snapshot``'s result.
     Blocking; run it on ``POOL``."""
-    if isinstance(snaps, list):                 # a list of file snaps (older callers)
-        snaps = {"files": snaps, "works": {}}
     files = list(snaps.get("files") or [])
     known = {s["path"] for s in files}
     oldest = snaps.get("at", time.monotonic())

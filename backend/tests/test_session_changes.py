@@ -376,11 +376,13 @@ def test_bad_input_costs_no_git(repo, monkeypatch):
 def test_a_replaced_repo_at_the_same_path_is_looked_up_again(repo, tmp_path, monkeypatch):
     import shutil
     monkeypatch.setattr(rc, "allowed_roots", lambda: {str(repo): "proj"})
-    first = rc.repo_identities()[0]["store"]
+    rc.repo_identities()
+    first = rc._IDENT_CACHE[0]
     backup = tmp_path / "gone"
     shutil.move(str(repo / ".git"), str(backup))
     _git(repo, "init", "-q")
-    assert rc.repo_identities()[0]["store"] != first
+    rc.repo_identities()
+    assert rc._IDENT_CACHE[0] != first
 
 
 def test_the_changes_path_reads_no_run_json(db, repo, monkeypatch):

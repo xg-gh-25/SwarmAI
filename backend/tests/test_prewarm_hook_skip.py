@@ -29,7 +29,7 @@ class _RecordingExecutor:
     def __init__(self) -> None:
         self.fired: list[str] = []
 
-    def fire(self, context: HookContext, skip_hooks=None) -> None:
+    def fire(self, context: HookContext) -> None:
         self.fired.append(context.session_id)
 
 

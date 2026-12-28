@@ -1,7 +1,7 @@
 """A mockup or a page made in a chat is looked at before the turn ends.
 
 ``create_page_look`` is the Stop hook (``core.runtime_hooks``). When the turn is about to end,
-each HTML page it wrote that the person is shown (``changed_pages``: the session's own output
+each HTML page it wrote that the person is shown (``_changed``: the session's own output
 list, the one the Canvas draws) is drawn without a network in two windows, and in the dark
 scheme when it has one, and looked at (``core.first_look``). A page that was there before the
 turn is drawn as it was too. When a look finds something serious the stop is held **once**,
@@ -21,7 +21,7 @@ was cut off, or a changed page of an application whose walks were not replayed
 at it), and whatever the session's output list leaves out already (a file git ignores, a job's
 output).
 
-Public: ``create_page_look``, ``changed_pages``, ``look_at_page``, ``block``, ``with_thumbs``, ``dispatched``, ``BLOCK_TYPE``.
+Public: ``create_page_look``, ``look_at_page``, ``block``, ``with_thumbs``, ``dispatched``, ``BLOCK_TYPE``.
 """
 from __future__ import annotations
 
@@ -84,14 +84,9 @@ def _uses(page: str, parts: list[str]) -> bool:
     return any(name in text for name in beside)
 
 
-def changed_pages(session_id: str, since: float) -> list[str]:
-    """The real paths of the pages this session wrote since *since* (epoch), or whose
-    stylesheet or script it wrote."""
-    return _changed(session_id, since)[0]
-
-
 def _changed(session_id: str, since: float) -> tuple[list[str], dict[str, float]]:
-    """``(changed_pages, every file written since: when the session first wrote it)``."""
+    """``(the real paths of the pages this session wrote since *since* (epoch), or whose
+    stylesheet or script it wrote; every file written since: when the session first wrote it)``."""
     from core import session_outputs
     rows = {os.path.realpath(r["absolutePath"]): r for r in session_outputs.read(session_id)["rows"]
             if os.path.isabs(str(r.get("absolutePath") or "")) and not r.get("deleted")}

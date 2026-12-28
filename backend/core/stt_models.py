@@ -14,7 +14,6 @@ Public API:
     ModelPin, ModelFile                 — what a pin names
     SttModelUnavailable                 — raised with one line when the model cannot be had
     models_dir()                        — <app data>/stt_models
-    ready_folder(pin)                   — the installed folder, or None (never downloads)
     ensure(pin, install=True, download) — the installed folder, downloading it when allowed
     install_in_background(pin)          — the install on a daemon thread; its Future
 """
@@ -168,11 +167,6 @@ def _read_ready(folder: Path, pin: ModelPin) -> dict | None:
     if not all((folder / f.name).is_file() for f in pin.files):
         return None
     return ready
-
-
-def ready_folder(pin: ModelPin) -> Path | None:
-    folder = models_dir() / pin.id
-    return folder if _read_ready(folder, pin) is not None else None
 
 
 def _install(folder: Path, pin: ModelPin, download: Callable[[str, Path], None], lock: Path) -> None:

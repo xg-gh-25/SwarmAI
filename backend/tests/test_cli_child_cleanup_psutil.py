@@ -43,7 +43,7 @@ class _FakeProc:
 def no_commands():
     def refuse(*args, **kwargs):
         raise AssertionError(f"a command was run: {args[0] if args else kwargs}")
-    with patch("core.session_unit.subprocess.run", side_effect=refuse):
+    with patch("subprocess.run", side_effect=refuse):
         yield
 
 

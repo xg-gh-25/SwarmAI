@@ -244,8 +244,7 @@ def _credential_paths() -> list[str]:
     return [os.path.realpath(p) for p in credential_paths()]
 
 
-def resolve_read(tool: str, tool_input: dict, scope: ReadScope,
-                 credentials: Optional[list[str]] = None) -> tuple[Optional[str], str]:
+def resolve_read(tool: str, tool_input: dict, scope: ReadScope) -> tuple[Optional[str], str]:
     """(why it may not read, or None; the resolved path it reads). Pure apart from
     resolving symlinks. A relative path is taken from the workspace, never from the
     process's own directory."""
@@ -269,8 +268,7 @@ def resolve_read(tool: str, tool_input: dict, scope: ReadScope,
     real = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(workspace, raw))
     if not _inside(real, workspace) or not any(_inside(real, r) for r in roots):
         return where, real
-    creds = _credential_paths() if credentials is None else credentials
-    if any(_inside(real, c) for c in creds):
+    if any(_inside(real, c) for c in _credential_paths()):
         return "Credential files cannot be read in this session.", real
     return None, real
 
@@ -439,8 +437,3 @@ def scope_gate_for(agent_config: dict):
     return create_tool_scope_gate(list(tools),
                                   ReadScope.from_config(agent_config.get("unattended_read_scope")),
                                   str(agent_config.get("unattended_run_token") or ""))
-
-
-def workspace_root() -> Path:
-    from config import get_swarmws
-    return Path(get_swarmws())

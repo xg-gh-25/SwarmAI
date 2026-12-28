@@ -202,8 +202,8 @@ class PermissionManager:
         (session, tool_call)'s decision across a daemon restart. Retained records are
         bounded by _prune_resolved on load and on save.
 
-        get_pending_for_session and get_pending_request return only pending records, so
-        a retired one never re-surfaces as a live prompt."""
+        get_pending_request returns only pending records, so a
+        retired one never re-surfaces as a live prompt."""
         with self._lock:
             req = self._pending_requests.get(request_id)
             if req is None:
@@ -228,24 +228,6 @@ class PermissionManager:
                 if found is None or str(req.get("created_at") or "") >= str(found.get("created_at") or ""):
                     found = req
         return str(found.get("status")) if found is not None else None
-
-    def get_pending_for_session(self, session_id: str) -> list[dict[str, Any]]:
-        """Return all still-pending permission requests for a session.
-
-        Used by the reconnect/resume re-surface path (chat.py streaming-state):
-        the durable store survives respawn, so when a session's transient
-        ``_pending_question`` is gone but a request is still ``status=='pending'``
-        and has a LIVE waiter, the frontend can re-render the approval prompt.
-
-        Filters to ``status == 'pending'`` only — expired/resolved requests must
-        never be re-surfaced. Returns a list (FIFO order of insertion).
-        """
-        return [
-            req
-            for req in self._pending_requests.values()
-            if req.get("session_id") == session_id
-            and req.get("status", "pending") == "pending"
-        ]
 
     def has_live_waiter(self, request_id: str) -> bool:
         """True iff a ``wait_for_permission_decision`` coroutine is currently

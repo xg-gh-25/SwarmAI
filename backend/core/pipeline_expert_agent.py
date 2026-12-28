@@ -62,10 +62,6 @@ def agent_definitions() -> dict[str, Any]:
     )}
 
 
-def _forced(gate: str = "expert_gate", input_data: Any = None) -> bool:
-    return force_enabled(gate, input_data)
-
-
 def _deny(reason: str) -> dict[str, Any]:
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                    "permissionDecision": "deny",
@@ -94,7 +90,7 @@ def create_expert_type_gate():
             expert_id = _extract_expert_id(str(ti.get("prompt") or "")[:2000])
             if not expert_id or str(ti.get("subagent_type") or "") == PIPELINE_EXPERT:
                 return {}
-            if _forced("expert_type_gate", input_data):
+            if force_enabled("expert_type_gate", input_data):
                 logger.warning("[expert-type-gate] FORCE: %s spawned as %r", expert_id,
                                ti.get("subagent_type"))
                 return {}
