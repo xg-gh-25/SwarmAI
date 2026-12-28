@@ -6,7 +6,7 @@ status: active
 ---
 # Swarm Out, a run's page, the plan card, Hive Runs and Settings
 
-Status: in force, being built. The person accepted a clickable mockup; its styles and script are
+Status: in force. The person accepted a clickable mockup; its styles and script are
 quoted in the Brain (`2-understanding/knowledge/designs/2026-12-28-swarm-out-mockup.md`): the
 reference for layout, order, sizes and Chinese wording. Where it and this document differ, this
 document wins. The rules and shared parts of `2026-12-27-places.md` hold here too: the first line is
@@ -119,6 +119,36 @@ there is a state to say):
 Every old page id and deep link opens where its content went, at that part. Everything a page has
 today is on the new one, or in the report's list of what went and why. On a Hive's web UI the pages
 that differ today still differ.
+
+## The look
+
+All of it is drawn from `components/look` by the rules of `2026-12-28-page-look.md`. The person
+accepted a second clickable mockup for these places; its styles and script are in the Brain
+(`2-understanding/knowledge/designs/2026-12-28-swarm-out-look-mockup.md`, with a script that draws it). It is
+the reference for layout, order and the Chinese wording; where it and the older mockup differ, it wins.
+
+- **The list, everywhere the same.** A row: number, name, state as a tag in its hue (`run`, `judge`,
+  `good`, `soon`, `off`) with its icon, time, chevron, because the row opens the run. Tags end at one
+  line whatever the time says. A row that opens nothing (not sent, nothing to read) has no chevron
+  and is no button. The way stays under a run that moves.
+- **One tinted card a page.** Swarm Out: what waits for the person (`soon`); nothing waits: the first
+  task that moves (`run`, `TaskCard focus`); nothing moves: the machines beside what finished last
+  (`good`). When something waits, the tasks stand in plain cards below. A run's page: who has it now
+  and what can be done about it, state and commands in one card (`soon` yours, `judge` Swarm's, `run`
+  running, `good` done, `error` failed); the way to its session is the page's one main button. The
+  plan card in a chat and the Canvas are never tinted: they stand among other things.
+- **No row of totals** on Swarm Out: its first line and a task's own tally say those numbers.
+- The last 7 days: a section with the four numbers large and one button that opens the rest. What was
+  done: a section whose heading carries the switch (all, pipelines only) and the search; days in one
+  card, a row per task.
+- Swarm Out's settings: a row per machine that opens in place, its state a tag, the rest under it in
+  one line; opened, `Fact`s and its commands as buttons. Elastic Workers is the tinted card.
+- Settings: sections with a mark; a card of `Setting` rows, the control at the right. What leads to
+  another page is a row or a tile with a chevron; what is changed elsewhere is said once, at the end.
+  A page has a tinted card only when one thing comes first (does the account work, may it be released,
+  where the money goes, the backup).
+- Every coloured word that did something becomes an `Act` with an icon, or a `Go` when it only leads
+  on. Nothing a page does today goes away for the look.
 
 ## Type
 

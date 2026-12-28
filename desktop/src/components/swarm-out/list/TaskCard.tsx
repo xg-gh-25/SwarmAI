@@ -4,7 +4,8 @@
  * 2026-12-28-swarm-out-and-settings.md).
  *
  *  - ``TaskCard``   the whole card: title, how many, the tally, the list. ``brief``: only what
- *                   moves, the rest behind one line (the page's second task and later ones)
+ *                   moves, the rest behind one line (the page's second task and later ones).
+ *                   ``focus``: the page's one tinted card (../../look)
  *  - ``TaskTally``  how many runs are in each state, in words
  *  - ``TaskList``   the runs, in steps when some wait for others; it plays the motion
  *                   (./useListMotion)
@@ -73,7 +74,7 @@ export function TaskList({ task, now, onOpen, onReload, settling, asksElsewhere,
 
 /** ``from``: the chat the task was sent from, on the title's hover (where a list has tasks of
  *  several chats). */
-export function TaskCard({ task, brief, side, from, ...rest }: ListProps & { brief?: boolean; side?: ReactNode; from?: string | null }) {
+export function TaskCard({ task, brief, side, from, focus, ...rest }: ListProps & { brief?: boolean; focus?: boolean; side?: ReactNode; from?: string | null }) {
   const { t } = useTranslation();
   const [all, setAll] = useState(false);
   const still = task.rows.filter((x) => !MOVES.includes(x.state)).length;
@@ -81,7 +82,7 @@ export function TaskCard({ task, brief, side, from, ...rest }: ListProps & { bri
   const one = task.rows.length === 1;
   const name = useTaskTitle(task);
   return (
-    <article className="rl-card" data-testid="rl-card" data-task={task.key}>
+    <article className={focus ? 'rl-card lk-focus' : 'rl-card'} data-hue={focus ? 'run' : undefined} data-testid="rl-card" data-task={task.key}>
       {!one && <header><h3 title={from ? t('swarmOut.group.from', { title: from }) : undefined}>{name}
         {from && <span className="sr-only"> · {t('swarmOut.group.from', { title: from })}</span>}</h3><small>{side ?? t('swarmOut.list.total', { count: task.rows.length })}</small></header>}
       {!one && <TaskTally task={task} />}

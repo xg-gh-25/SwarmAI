@@ -11,17 +11,20 @@
  *   `Tile`      what can wait: a name and a number, its list opened below
  *   `Tag`       a state in a word; never clickable
  *   `Find`      a search box
+ *   `Setting`   a setting in an `lk-settings` card: name, note, its value or control
+ *   `Fact`      label and value in an opened row, inside a `dl`; `Switch`: on or off
  *
  * The other shapes (lk-card, lk-focus, lk-rows, lk-row, lk-door, lk-seg) are classes of
- * ./look.css. A hue is a Bot's own number or what it says: error, soon, good.
+ * ./look.css. A hue is a Bot's own number or what it says: error, soon, good; run, judge, off for
+ * a run on its way.
  *
- * @exports Icon, Chevron, Act, Go, Section, Tally, Open, DateTile, Face, Tile, Tag, Find, Hue
+ * @exports Icon, Chevron, Act, Go, Section, Tally, Open, DateTile, Face, Tile, Tag, Find, Setting, Fact, Switch, Hue
  */
 import './look.css';
 import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref } from 'react';
 import { initials } from '../inbox/parts';
 
-export type Hue = number | 'error' | 'soon' | 'good';
+export type Hue = number | 'error' | 'soon' | 'good' | 'run' | 'judge' | 'off';
 
 const SIZED = { xs: 'material-symbols-outlined icon-xs', sm: 'material-symbols-outlined icon-sm', md: 'material-symbols-outlined icon-md' };
 export function Icon({ n, size = 'sm' }: { n: string; size?: keyof typeof SIZED }) {
@@ -124,4 +127,25 @@ export function Tag({ icon, hue, children, ...rest }: { icon?: string; hue?: Hue
 
 export function Find(props: InputHTMLAttributes<HTMLInputElement>) {
   return <label className="lk-find"><Icon n="search" /><input {...props} /></label>;
+}
+
+/** `below`: what the setting opens or says under it (an error, a note that it was saved). */
+export function Setting({ name, note, children, below, ...rest }: {
+  name: ReactNode; note?: ReactNode; children?: ReactNode; below?: ReactNode;
+} & { [data: `data-${string}`]: string | undefined }) {
+  return (
+    <div {...rest} className="lk-set">
+      <div className="lk-set-what"><b>{name}</b>{note && <small>{note}</small>}{below}</div>
+      {children && <div className="lk-set-value">{children}</div>}
+    </div>
+  );
+}
+
+export function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return <div className="lk-fact"><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+/** Named by `aria-label` or `aria-labelledby`. */
+export function Switch({ on, ...rest }: ButtonProps & { on: boolean }) {
+  return <button {...rest} type="button" role="switch" aria-checked={on} className="lk-switch" />;
 }

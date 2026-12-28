@@ -9,7 +9,8 @@
 .rl [data-state="you"] { --c: var(--color-status-warning); --m: 28%; }
 .rl [data-state="stopped"] { --c: var(--color-status-error); --m: 22%; }
 
-.rl-card { padding: 20px 22px 12px; border-radius: 22px; background: var(--color-card); }
+.rl-card { padding: 20px 22px 12px; border-radius: 22px; }
+.rl-card:not(.lk-focus) { background: var(--color-card); }
 .rl-card + .rl-card { margin-top: 14px; }
 .rl-card > header { display: flex; align-items: baseline; gap: 12px; }
 .rl-card h3 { flex: 1; min-width: 0; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; }

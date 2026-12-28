@@ -22,6 +22,10 @@
 [data-hue="error"] { --h: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
 [data-hue="soon"] { --h: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
 [data-hue="good"] { --h: color-mix(in srgb, var(--color-status-success) 66%, var(--color-text)); }
+/* a run on its way: it runs, Swarm reviews it, it stands aside */
+[data-hue="run"] { --h: color-mix(in srgb, var(--color-status-running) 78%, var(--color-text)); }
+[data-hue="judge"] { --h: color-mix(in srgb, var(--line-judge) 80%, var(--color-text)); }
+[data-hue="off"] { --h: var(--color-text-secondary); }
 
 :is([class^="lk-"], [class*=" lk-"]) {
   --lk-raised: color-mix(in srgb, var(--color-text) 5%, var(--color-card));
@@ -98,6 +102,30 @@ button:hover > .lk-chev { color: var(--color-text); }
 .lk-body { padding: 2px 14px 14px; }
 .lk-bar { flex: none; align-self: stretch; width: 4px; border-radius: 2px; background: var(--h); }
 
+/* ── a setting: what it is at the left, its value or control at the right; it is no button ── */
+.lk-settings { display: grid; grid-template-columns: minmax(0, 1fr); padding: 6px; container: lk-settings / inline-size; }
+.lk-set { display: flex; align-items: center; gap: 8px 18px; min-width: 0; padding: 12px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
+.lk-set + .lk-set { box-shadow: 0 -1px 0 color-mix(in srgb, var(--color-text) 6%, transparent); }
+.lk-set-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lk-set-what > b { font-weight: 600; }
+.lk-set-what > small { display: block; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.lk-set-value { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-width: 60%; min-width: 0; overflow-wrap: anywhere; }
+@container lk-settings (max-width: 560px) {
+  .lk-set { flex-wrap: wrap; }
+  .lk-set-what { flex: 1 1 200px; }
+  .lk-set-value { max-width: 100%; justify-content: flex-start; }
+}
+/* a fact of an opened row */
+.lk-fact { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px 14px; align-items: center; padding: 8px 0; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
+.lk-fact + .lk-fact { border-top: 1px solid color-mix(in srgb, var(--color-text) 7%, transparent); }
+.lk-fact > dt { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.lk-fact > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.lk-switch { flex: none; position: relative; width: 38px; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--color-text) 22%, transparent); transition: background .15s; }
+.lk-switch::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: white; transition: transform .15s; }
+.lk-switch[aria-checked="true"] { background: var(--color-status-success); }
+.lk-switch[aria-checked="true"]::after { transform: translateX(16px); }
+.lk-switch:disabled { opacity: .5; }
+
 /* ── a day, a person ── */
 .lk-date { flex: none; width: 46px; overflow: hidden; border-radius: 10px; text-align: center; background: var(--lk-key); }
 .lk-date i { display: block; overflow: hidden; font-style: normal; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-weight: 600; white-space: nowrap; color: var(--color-text-secondary); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
@@ -140,4 +168,5 @@ button:hover > .lk-chev { color: var(--color-text); }
 .lk-find input { flex: 1; min-width: 0; font-size: var(--text-body); color: var(--color-text); background: none; outline: none; }
 .lk-find input::placeholder { color: var(--color-text-muted); }
 
-:is(.lk-act, .lk-go, .lk-row, .lk-door, .lk-tile, .lk-tally button, .lk-seg button):focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
+:is(.lk-act, .lk-switch, .lk-go, .lk-row, .lk-door, .lk-tile, .lk-tally button, .lk-seg button):focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .lk-switch, .lk-switch::after { transition: none; } }
