@@ -228,7 +228,7 @@ const PAGES: Array<{ at: string; nav: string; then?: string; also?: string }> = 
   { at: 'Brain', nav: 'nav-brain' }, { at: 'Brain, SwarmAI', nav: 'nav-brain', then: 'cell-SwarmAI', also: 'brain-more-agent' },
   { at: 'Brain, General', nav: 'nav-brain', then: 'cell-:general' }, { at: 'Memory', nav: 'nav-brain', then: 'cell-:memory' },
   { at: 'Library', nav: 'nav-brain', then: 'cell-:library' }, { at: 'Is it getting better', nav: 'nav-brain', then: 'cell-:better' },
-  ...['general', 'human-settings', 'channels', 'ai-models', 'aws-account', 'capabilities', 'eval', 'usage', 'backup', 'system', 'about']
+  ...['general', 'human-settings', 'channels', 'account', 'capabilities', 'eval', 'usage', 'app']
     .map((id) => ({ at: `Settings, ${id}`, nav: 'nav-settings', then: `settings-page-${id}` })),
 ];
 
