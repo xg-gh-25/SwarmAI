@@ -284,6 +284,6 @@ def test_the_report_says_all_passed_only_when_nothing_failed(tmp_path):
         return Path(generate_html_report(run, {"cases": [case]}, tmp_path / sub)).read_text()
 
     failed, passed = render("failed", "f"), render("passed", "p")
-    assert "1 failed this run" in failed and "Everything passed this run" not in failed
+    assert "1 did not pass this run" in failed and "Everything passed this run" not in failed
     assert "Everything passed this run" in passed
     assert "Flywheel" not in passed and "correction → case" not in passed

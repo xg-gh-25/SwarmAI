@@ -1028,8 +1028,7 @@ def _resolve_reference(ref: str, root: Path) -> str:
         # Already covered in _load_rules_context(), but add specific rule text
         return _extract_rule(ref, root)
 
-    # EVOLUTION references: "EVOLUTION.C012" (correction id, bold **C012** form) or
-    # "EVOLUTION.CLASS_A" (a "### CLASS A" section heading; underscore→space).
+    # EVOLUTION references: "EVOLUTION.C012" (an entry id) or "EVOLUTION.CLASS_A" (a "### CLASS A" section heading; underscore→space).
     if ref.startswith("EVOLUTION."):
         key = ref.replace("EVOLUTION.", "")
         return _extract_evolution_entry(key, root)
@@ -1142,12 +1141,10 @@ def _extract_evolution_entry(key: str, root: Path) -> str:
     """Extract a correction or class entry from EVOLUTION.md.
 
     Two ref shapes (see _resolve_reference EVOLUTION. branch):
-    - Correction id: "C012" → matches the inline-bold body form `**C012**`
-      (e.g. `- **C012** (05-12): ...`). EVOLUTION.md has no `[C012]` bracket form,
-      so we anchor on the bold marker.
-    - Class name: "CLASS_A" / "CLASS A" → matches a `### CLASS A` section heading
-      (underscore is normalized to space; we deliberately match the colon-suffixed
-      heading `### CLASS A:` to avoid colliding with the `CLASS A′` mirror heading).
+    - Entry id: "C012" → the entry headed `### C012 | <date>` (how the CDF writer renders
+      one), else the older inline-bold form `- **C012** (05-12): ...`.
+    - Class name: "CLASS_A" / "CLASS A" → the `### CLASS A` section heading
+      (underscore is normalized to space).
 
     Returns the entry chunk (up to the next blank line / ~800 chars) or "" if absent.
     """
@@ -1161,30 +1158,17 @@ def _extract_evolution_entry(key: str, root: Path) -> str:
 
     norm = key.strip().replace("_", " ")
 
-    # Class-name ref: "CLASS A" → "### CLASS A:" heading (colon disambiguates from CLASS A′)
+    name = _re.escape(norm)
     if norm.upper().startswith("CLASS "):
-        heading = f"### {norm}:"
-        idx = content.find(heading)
-        if idx == -1:
-            # tolerate no-colon heading, but still require it not be the ′ mirror
-            alt = f"### {norm}"
-            idx = content.find(alt)
-            if idx != -1 and content[idx + len(alt):idx + len(alt) + 1] in ("'", "′", "´"):
-                idx = -1  # that's the CLASS A′ mirror, not CLASS A
-        if idx == -1:
-            return ""
-        chunk = content[idx:idx + 800]
-        end = chunk.find("\n\n", 10)
-        return (chunk[:end] if end > 0 else chunk[:600]).strip()
-
-    # Correction id: "C012" → inline-bold `**C012**` body marker
-    marker = f"**{norm}**"
-    idx = content.find(marker)
-    if idx == -1:
+        # not a longer name (CLASS AB), nor the CLASS A′ mirror
+        found = _re.search(rf"^### {name}(?![\w'′´])", content, _re.M)
+    else:
+        # the heading, else the entry's own bold id: another entry may name this one in bold
+        found = (_re.search(rf"^### {name} \|", content, _re.M)
+                 or _re.search(rf"^[ \t]*- \*\*{name}\*\*", content, _re.M))
+    if found is None:
         return ""
-    # back up to the start of the bullet line for context
-    line_start = content.rfind("\n", 0, idx) + 1
-    chunk = content[line_start:line_start + 800]
+    chunk = content[found.start():found.start() + 800]
     end = chunk.find("\n\n", 10)
     return (chunk[:end] if end > 0 else chunk[:600]).strip()
 
@@ -2332,7 +2316,7 @@ _REPORT_EN = {
     "check_denominator": "Denominator check · what did not run cannot be left out",
     "check_record": "Recorded reasoning · why this version is released",
     "fixed_recent": "Recently fixed:", "all_passed": "Everything passed this run",
-    "n_failed": "{n} failed this run; see the details in each dimension",
+    "n_not_passed": "{n} did not pass this run; see the details in each dimension",
     "growth_title": "Growth Intelligence — evidence of getting better",
     "golden_sub": "cases defined", "stable_sub": "behaviour settled (passed 10+ times in a row)",
     "active_sub": "actively watched",
@@ -2360,7 +2344,7 @@ _REPORT_ZH = {
     "check_denominator": "分母核对 · 没跑的不能排除",
     "check_record": "口径留痕 · 这一版为什么放行",
     "fixed_recent": "最近修复:", "all_passed": "本次全部通过",
-    "n_failed": "本次 {n} 条未通过，见各维度里的明细",
+    "n_not_passed": "本次 {n} 条未通过，见各维度里的明细",
     "growth_title": "Growth Intelligence — 越来越好的证据",
     "golden_sub": "定义的 case 总数", "stable_sub": "行为已固化（连续通过 10+ 次）",
     "active_sub": "活跃监测中",
@@ -2457,6 +2441,10 @@ def _classify_failure(note) -> str:
     if _re.search(_CITE_IS_ABOUT_NOT, note):
         return "case-broken"
     return "regressed"
+
+
+#: a case that ran and did not pass (skipped: it did not run)
+NOT_PASSED = ("failed", "error", "timeout")
 
 
 def _mini_sparkline(values: list, color: str = "#6366f1", w: int = 90, h: int = 22) -> str:
@@ -2736,24 +2724,27 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
     comparable_history, non_comparable_excluded = _comparable_full_runs(history)
 
     # Streak calculation (over comparable full runs only)
+    def _clean(run: dict) -> bool:
+        return (run.get("cases_failed", 1) == 0
+                and not run.get("cases_error") and not run.get("cases_timeout"))
+
     streak = 0
     for h in reversed(comparable_history):
-        if h.get("cases_failed", 1) == 0:
-            streak += 1
-        else:
+        if not _clean(h):
             break
-    if run_result["cases_failed"] == 0:
+        streak += 1
+    if _clean(run_result):
         streak += 1  # include current run
 
     # Last failure info (over comparable full runs only)
     last_failure_info = "Never failed (first run)" if not comparable_history else ""
     for h in reversed(comparable_history):
-        if h.get("cases_failed", 0) > 0:
+        if not _clean(h):
             fail_date = h.get("triggered_at", "")[:10]
             # .get() not direct-subscript: a malformed snapshot case (missing
             # id/status) must not KeyError → debug-swallowed silent no-report
             # (meta-review MED fix run_0e29db9a).
-            fail_cases = [c.get("id", "?") for c in h.get("cases", []) if c.get("status") == "failed"]
+            fail_cases = [c.get("id", "?") for c in h.get("cases", []) if c.get("status") in NOT_PASSED]
             last_failure_info = f"{fail_date}: {', '.join(fail_cases[:3])}"
             break
     if not last_failure_info:
@@ -2965,15 +2956,16 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
     first_run_cases = comparable_history[0].get("total_cases", 0) if comparable_history else 0
     growth_delta = total_cases - first_run_cases if first_run_cases > 0 else 0
 
-    # "No regressions" only when nothing failed in THIS run; a failure the
-    # previous run also had is not a fix and not clean either.
-    failed_now = [c["id"] for c in run_result.get("cases", []) if c.get("status") == "failed"]
+    # "Everything passed" only when no case that ran failed, errored or timed out in THIS
+    # run; a failure the previous run also had is not a fix and not clean either.
+    not_passed_now = [c["id"] for c in run_result.get("cases", [])
+                      if c.get("status") in NOT_PASSED]
     if recently_fixed:
         _fixed_html = f'<div class="growth-fixed"><strong>{T["fixed_recent"]}</strong> {html_mod.escape(", ".join(recently_fixed))}</div>'
-    elif not failed_now:
+    elif not not_passed_now:
         _fixed_html = f'<div class="growth-fixed"><span class="growth-clean">{T["all_passed"]}</span></div>'
     else:
-        _fixed_html = f'<div class="growth-fixed">{T["n_failed"].format(n=len(failed_now))}</div>'
+        _fixed_html = f'<div class="growth-fixed">{T["n_not_passed"].format(n=len(not_passed_now))}</div>'
     _other_card = (f'''<div class="growth-card">
                 <div class="growth-value">{len(other_cases)}</div>
                 <div class="growth-label">Other</div>
@@ -3013,7 +3005,9 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
     if delta:
         delta_html = '<div class="delta-section"><h3>Changes since last run</h3><ul>'
         for d in delta:
-            icon = "🟢→🔴" if d["to"] == "failed" else "🔴→🟢"
+            # green is only a pass: a timeout or an error is no improvement, nor a loss
+            # when the case did not pass before either
+            icon = "→".join("🟢" if s == "passed" else "🔴" for s in (d["from"], d["to"]))
             delta_html += f'<li>{icon} <code>{html_mod.escape(d["id"])}</code> {d["from"]} → {d["to"]}</li>'
         delta_html += "</ul></div>"
 

@@ -292,6 +292,7 @@ _DOC_LINT_SUITES = (
     "backend/tests/test_lint_experts.py",
     "backend/tests/test_skill_python.py",          # skill scripts: syntax and imports
     "backend/tests/test_skill_scripts_import.py",
+    "backend/tests/test_skill_data_dir_resolver.py",  # skill scripts: one way to the data dir
 )
 # The suites that read the governed context sources (backend/context/): a change there
 # has no importers either.
@@ -301,37 +302,62 @@ _CONTEXT_SUITES = (
 )
 # The suites that scan backend source text or AST (rglob over *.py) for a rule: no
 # import edge reaches them, so a change to any backend module can turn them red
-# unseen (8d3b7c1e reddened test_silent_except_baseline on main, 10-21). ~20s in total.
+# unseen (8d3b7c1e reddened test_silent_except_baseline on main, 10-21).
 # tests/test_swarm_select_tests.py pins this list against every test that globs *.py.
 _SOURCE_SCAN_SUITES = (
     # skill scripts import backend modules by name: a module rename can break them
     "backend/tests/test_skill_scripts_import.py",
     "backend/tests/test_app_config_manager.py",
+    "backend/tests/test_app_data_dir_single_source.py",
+    "backend/tests/test_aws_account_integrity.py",
+    "backend/tests/test_bots_inbox_delivery.py",
+    "backend/tests/test_bots_k_records.py",
+    "backend/tests/test_bots_ledger.py",
+    "backend/tests/test_brain_driven.py",
+    "backend/tests/test_carriers_no_instance_outside.py",
+    "backend/tests/test_cdf_provenance_at_source.py",
+    "backend/tests/test_cdf_timeline_entry.py",
+    "backend/tests/test_cdf_v2_sources_no_truncation.py",
     "backend/tests/test_cjk_encoding.py",
+    "backend/tests/test_code_intel_membership.py",
+    "backend/tests/test_code_intel_r3_invariants.py",
+    "backend/tests/test_ddd_bindings.py",
     "backend/tests/test_ddd_canonical_docs_single_source.py",
     "backend/tests/test_ddd_paths_single_source.py",
+    "backend/tests/test_doc_paths.py",
     "backend/tests/test_gate_decision_log.py",
     "backend/tests/test_guard_contracts.py",
     "backend/tests/test_handler_log_safety.py",
+    "backend/tests/test_hive_claim_boot.py",
+    "backend/tests/test_inbox_store.py",
     "backend/tests/test_job_model_ssot.py",
-    "backend/tests/test_no_person_default.py",
+    "backend/tests/test_mcp_approval_by_declaration.py",
     "backend/tests/test_nav_routers_import.py",
+    "backend/tests/test_no_person_default.py",
+    "backend/tests/test_no_unused_auth_deps.py",
     "backend/tests/test_output_degeneration.py",
     "backend/tests/test_pipeline_command.py",
     "backend/tests/test_pipeline_v1_cards.py",
     "backend/tests/test_pipeline_v1_cutover.py",
     "backend/tests/test_pipeline_v1_profile_table.py",
+    "backend/tests/test_project_agent_from_ddd.py",
     "backend/tests/test_r6a_ceiling_decouple.py",
+    "backend/tests/test_reflect_report_bound.py",
     "backend/tests/test_router_async_blocking.py",
     "backend/tests/test_silent_except_baseline.py",
+    "backend/tests/test_swarm_out_single_entry.py",
     "backend/tests/test_swarmws_resolver.py",
     "backend/tests/test_transcript_event_schema.py",
+    "backend/tests/test_tree_sitter_grammars.py",
     "backend/tests/test_turn_writer.py",
+    "backend/tests/test_usage_accounting.py",
 )
 # Glob *.py but not over backend source (a tmp_path or a generated tree).
 # globs *.py of the skills, not of backend modules (selected with _DOC_LINT_SUITES);
-# the acceptance matrix globs its own tmp_path repo.
+# the acceptance matrix and the DDD corrections glob their own tmp_path repo.
 _NOT_SOURCE_SCANS = ("backend/tests/test_skill_python.py",
+                     "backend/tests/test_skill_data_dir_resolver.py",
+                     "backend/tests/test_ddd_corrections.py",
                      "backend/tests/test_pipeline_v1_acceptance_matrix.py")
 # The generated App index hashes every file an App declares (backend/apps/*/app.json
 # "source"), frontend files included, and the generator refuses a declared source that is

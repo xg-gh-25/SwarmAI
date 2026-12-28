@@ -188,7 +188,7 @@ node .claude/skills/s_browser-agent/browser-agent.mjs close
 
 | Command | Description |
 |---------|-------------|
-| `read [--max-depth N]` | Get compressed DOM (default depth: 15) |
+| `read [--max-depth N]` | Get the page's accessibility tree with element indices; `--max-depth N` prints only its first N levels (default: all of it) |
 | `screenshot [path] [--full]` | Screenshot (default: /tmp/browser-screenshot.png) |
 | `extract <css-selector>` | Get text from all matching elements |
 

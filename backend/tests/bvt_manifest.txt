@@ -69,7 +69,6 @@ test_silent_except_baseline.py
 test_tool_risk.py
 test_tool_summary_fixture.py
 test_tscc_security_scan.py
-test_lint_problem_values.py   # scripts/lint_problem_values.py: banned shapes, pinned scope, clean tree
 test_media_tools_selftest_coverage.py  # every product file that runs ffmpeg/ffprobe has cases in scripts/media-tools/selftest.py, which runs them on SwarmAI's FFmpeg + x264 build (repo files only)
 test_p7_no_swarmai_special.py  # P7 closed-world scan: one `git ls-files`, no fs writes (closing guards K1)
 test_context_files_strip_test.py  # shipped context files pass the strip test; the release checklist keeps its strip-test review (repo files only, no workspace)
@@ -152,3 +151,19 @@ test_verify_ddd_complete.py  # s_project-manager completeness gate: asset-aware 
 test_knowledge_language.py  # recall when the message and the Brain are in different languages: noise dropped, search note given (synthetic Brain in tmp_path)
 test_reply_language_of_the_person.py  # a turn SwarmAI starts, or a message that shows no language, is answered in the language the person last wrote in (chat store in tmp_path)
 test_message_rate.py  # corrections and repeats per 100 of the person's messages: labels, retries, rates and their interval (stores in tmp_path, stub judge)
+test_dev_sh_channel.py  # ./dev.sh channel sends the caller key a write needs (the script against a loopback server)
+test_eval_report_changes.py  # eval report: a change is green only when the case passes; clean runs (run records in tmp_path)
+test_golden_case_refs_gate.py  # a golden case's refs resolve in the format CDF writes today (synthetic workspace in tmp_path)
+test_eval_runner.py  # eval runner: loading, evaluators, dispatch, judge model and reply shapes (judges and spawns replaced, no AWS call)
+test_eval_runner_split.py  # eval runner: the product set merged with a workspace's own cases (tmp_path)
+test_eval_gate.py  # eval gate: the code digest and the BVT block (throwaway git repos in tmp_path)
+test_recall_suite.py  # recall benchmark: scoring on a pinned corpus; every seed section exists in the documents SwarmAI ships
+test_scenario_runner.py  # real-agent eval cases: stream parsing, infra failure is never a behaviour failure (the spawn replaced)
+test_prod_backend_tests_step.py  # prod.sh release and preflight stop on a failing backend test (the step run from prod.sh with a stand-in python)
+test_swarm_select_tests.py  # the test selector; every test that scans *.py is registered (repo files, throwaway git repos)
+test_skill_data_dir_resolver.py  # skill scripts resolve the data dir one way (repo files only)
+test_skill_health.py  # skill health folding, and the frontend maps bound to the backend's names
+test_md2pdf_engine.py  # md2pdf.sh needs only the chosen engine (stand-in programs on PATH)
+test_browser_agent_read_depth.py  # s_browser-agent read --max-depth limits what is printed, never which element an index means (node, stand-in playwright)
+test_lint_skills_ddd_paths.py  # shipped text and s_project-manager name a DDD's folders as they are (repo files only)
+test_caller_key_static.py  # no caller key on a URL, a cookie, a command line or in a log (static scan of the repo)

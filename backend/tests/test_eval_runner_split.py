@@ -5,14 +5,12 @@ The runner only READS the golden set (write_run targets EvalHistory), so these
 tests cover merging and validation, not writes.
 """
 
-import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scripts.eval_runner import load_merged_golden_set  # noqa: E402
+from scripts.eval_runner import load_merged_golden_set
 
 
 def _case(cid: str, affected: list[str]) -> dict:

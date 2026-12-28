@@ -839,7 +839,9 @@ class Sandbox:
              extra_env: Mapping[str, str] | None = None) -> None:
         argv = [self.expand(a) for a in argv]
         log = f"{target.id}-{label}.log"
-        withheld = curl_key_refusal(argv, set(self.ports.values())) if self.person_key else None
+        withheld = None
+        if self.person_key:
+            withheld = curl_key_refusal(argv, set(self.ports.values()))
         if withheld:
             # its write would be refused for want of a key: say why, not only "exited 22"
             os.write(self._log(log), f"[feature-map] this curl line runs without the sandbox's "

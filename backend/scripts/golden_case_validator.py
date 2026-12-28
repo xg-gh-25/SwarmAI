@@ -389,9 +389,9 @@ def privacy_scan(case: dict) -> tuple[bool, list[str]]:
 # the structural fix for the silent-drift class: STEERING.RX refs went empty after
 # the 2026-06-27 reorg, EVOLUTION. wasn't resolved at all, MEMORY ids reshuffled.
 #
-# Self-contained resolver (NOT an import of eval_runner — eval_runner imports THIS
-# module at runtime, so importing it back is a circular import). It MIRRORS
-# eval_runner._resolve_reference's prefix gate: only the dotted forms are governed;
+# EVOLUTION refs go through eval_runner's own resolver, imported inside the function:
+# eval_runner imports THIS module at runtime, so a top-level import would be circular. The
+# other kinds MIRROR eval_runner._resolve_reference's prefix gate: only the dotted forms are governed;
 # bare identifiers (GC12, "Pipeline Rule 23") and slash-paths are out of scope here
 # (bare ids are never claimed to resolve; paths are checked by existence only).
 
@@ -424,12 +424,8 @@ def _ref_resolves(ref: str, root: Path) -> bool:
         # eval_runner._extract_rule patterns: '### R1' / '**R1**' / 'R1.' / 'R1:'
         return any(p in txt for p in (f"### {key}", f"**{key}**", f"{key}.", f"{key}:"))
     if kind == "EVOLUTION":
-        txt = _read(_ctx_path(root, "EVOLUTION.md"))
-        norm = key.replace("_", " ")  # mirror eval_runner._extract_evolution_entry
-        if norm.upper().startswith("CLASS "):
-            return f"### {norm}:" in txt or f"### {norm}\n" in txt
-        # correction id: eval_runner matches the NORMALIZED bold marker, not raw key
-        return f"**{norm}**" in txt
+        from scripts.eval_runner import _extract_evolution_entry
+        return bool(_extract_evolution_entry(key, root))
     return True
 
 

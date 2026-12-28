@@ -128,10 +128,13 @@ if $BATCH_MODE; then
         OUT="${f%.md}.pdf"
         echo "── $(basename "$f") ──"
         # Re-invoke self for each file (inherits all options except --batch and files)
-        SELF_ARGS=()
+        SELF_ARGS=(--engine "$ENGINE")
         [[ -n "$PRESET" ]]          && SELF_ARGS+=(--preset "$PRESET")
         [[ "$STYLE" != "professional" ]] && SELF_ARGS+=(--style "$STYLE")
-        [[ -n "$TOC" && -z "$PRESET" ]] && SELF_ARGS+=(--toc)
+        [[ -n "$TOC" ]]             && SELF_ARGS+=(--toc)
+        $TITLE_SET                   && SELF_ARGS+=(--title "$TITLE")
+        [[ -n "$AUTHOR" ]]          && SELF_ARGS+=(--author "$AUTHOR")
+        [[ -n "$DATE" ]]            && SELF_ARGS+=(--date "$DATE")
         [[ "$PAGE_SIZE" != "a4" && -z "$PRESET" ]] && SELF_ARGS+=(--page "$PAGE_SIZE")
         $PREVIEW                     && SELF_ARGS+=(--preview)
         ! $SANITIZE                  && SELF_ARGS+=(--no-sanitize)
@@ -160,6 +163,7 @@ Options:
   --preset <name>    memo | default
   --toc              Include table of contents
   --page <size>      a4 (default), letter
+  --engine <name>    tectonic (default), weasyprint
   --title <title>    Document title (--title "" to suppress)
   --author <author>  Document author
   --date <date>      Document date
@@ -170,7 +174,7 @@ Options:
 Presets:
   memo        No TOC, minimal style, letter, compact
 
-Dependencies: pandoc, tectonic (brew install pandoc tectonic)
+Dependencies: pandoc, and the chosen engine (brew install tectonic / pip install weasyprint)
 Optional:     librsvg (SVG images), poppler (preview)
 USAGE
     exit 1
@@ -181,12 +185,22 @@ if [[ ! -f "$INPUT" ]]; then
     exit 1
 fi
 
-for cmd in pandoc tectonic; do
-    if ! command -v "$cmd" &>/dev/null; then
-        echo "Error: $cmd not found. Install: brew install $cmd" >&2
-        exit 1
-    fi
-done
+case "$ENGINE" in
+    tectonic)   INSTALL_ENGINE="brew install tectonic" ;;
+    weasyprint) INSTALL_ENGINE="pip install weasyprint" ;;
+    *)
+        echo "Error: Unknown engine '$ENGINE'. Available: tectonic, weasyprint" >&2
+        exit 1 ;;
+esac
+if ! command -v pandoc &>/dev/null; then
+    echo "Error: pandoc not found. Install: brew install pandoc" >&2
+    exit 1
+fi
+# only the chosen engine: the other one need not be installed
+if ! command -v "$ENGINE" &>/dev/null; then
+    echo "Error: $ENGINE not found. Install: $INSTALL_ENGINE" >&2
+    exit 1
+fi
 
 [[ -z "$OUTPUT" ]] && OUTPUT="${INPUT%.md}.pdf"
 

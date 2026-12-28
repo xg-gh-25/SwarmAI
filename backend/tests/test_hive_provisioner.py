@@ -1895,11 +1895,10 @@ class TestDeployFailureCleanup:
         p._create_security_group = AsyncMock(side_effect=RuntimeError("SG error"))
         with patch("hive.provisioner.aiosqlite.connect", return_value=mock_conn):
             await p.deploy("inst-deploy")
-        # _cleanup_resources should have been called with iam_role and instance_profile
-        if p._cleanup_resources.called:
-            cleanup_args = p._cleanup_resources.call_args
-            resources = cleanup_args[0][2] if len(cleanup_args[0]) > 2 else cleanup_args[1].get("resources", {})
-            assert "iam_role" in resources or True  # cleanup was attempted
+        p._cleanup_resources.assert_awaited_once()
+        resources = p._cleanup_resources.await_args.args[2]
+        assert resources == {"iam_role": "SwarmAI-Hive-deploy-test",
+                             "instance_profile": "SwarmAI-Hive-deploy-test"}
 
     @pytest.mark.asyncio
     async def test_deploy_fail_at_ec2_cleans_iam_sg(self):

@@ -14,7 +14,9 @@ last WINDOW_DAYS: success = 1 - corrections / invocations in the window (design
 MIN_INVOCATIONS_FOR_LOW_SUCCESS invocations in the window prevents low_success on no real
 signal.
 """
+import re
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -231,68 +233,46 @@ class TestHealthEndpointFailSafe:
 class TestCrossBoundaryContractBinding:
     """Layer-4 cross-boundary E2E (cross_boundary=true, frontend↔backend contract).
 
-    The seam: the backend status enum (SKILL_HEALTH_STATUSES) and the frontend dot map
-    (HEALTH_DOT in CapabilitiesOverlay.tsx) MUST stay in lockstep — a backend status with
-    no frontend dot (or vice-versa) is a silent contract break no unit test on either side
+    The seam: the backend status enum (SKILL_HEALTH_STATUSES) and the frontend status map
+    (HEALTH in capabilities/skillText.ts) MUST stay in lockstep — a backend status with
+    no frontend entry (or vice-versa) is a silent contract break no unit test on either side
     catches. This binds the frontend table to the backend SSOT so a divergence goes RED.
 
     Mutation-verified non-vacuous: add/remove a value on either side → this test fails.
     (This is the "frontend table DERIVED-FROM/BOUND-TO backend SSOT" Layer-4 pattern.)
     """
 
-    def _frontend_health_dot_keys(self) -> set[str]:
-        import re
-        from pathlib import Path
+    CAPABILITIES = Path(__file__).resolve().parents[2] / "desktop/src/components/layout/capabilities"
 
-        tsx = (
-            Path(__file__).resolve().parents[2]
-            / "desktop/src/components/layout/CapabilitiesOverlay.tsx"
-        ).read_text(encoding="utf-8")
-        # Extract the HEALTH_DOT object body and pull its top-level keys.
-        m = re.search(r"const HEALTH_DOT[^{]*\{(.*?)\n\};", tsx, re.DOTALL)
-        assert m, "HEALTH_DOT map not found in CapabilitiesOverlay.tsx (contract moved?)"
-        body = m.group(1)
+    def _frontend_health_keys(self) -> set[str]:
+        ts = (self.CAPABILITIES / "skillText.ts").read_text(encoding="utf-8")
+        m = re.search(r"export const HEALTH\b[^=]*= \{(.*?)\n\};", ts, re.DOTALL)
+        assert m, "HEALTH map not found in capabilities/skillText.ts (contract moved?)"
         # keys look like `  healthy: { ... }` — first identifier before ':' on each entry line.
-        return set(re.findall(r"^\s*([a-z_]+):\s*\{", body, re.MULTILINE))
+        return set(re.findall(r"^\s*([a-z_]+):\s*\{", m.group(1), re.MULTILINE))
 
-    def test_frontend_dot_map_matches_backend_status_enum(self):
+    def test_frontend_status_map_matches_backend_status_enum(self):
         from core.skill_health import SKILL_HEALTH_STATUSES
 
         backend = set(SKILL_HEALTH_STATUSES)
-        frontend = self._frontend_health_dot_keys()
+        frontend = self._frontend_health_keys()
         assert frontend == backend, (
             "Skill-health status contract DIVERGED between backend and frontend.\n"
-            f"  backend SKILL_HEALTH_STATUSES: {sorted(backend)}\n"
-            f"  frontend HEALTH_DOT keys:      {sorted(frontend)}\n"
-            f"  backend-only (no frontend dot): {sorted(backend - frontend)}\n"
+            f"  backend-only (the Skills view cannot show it): {sorted(backend - frontend)}\n"
             f"  frontend-only (no backend status): {sorted(frontend - backend)}"
         )
 
     def test_invocation_count_field_name_binds_backend_to_frontend(self):
-        # Layer-4 (run_ff4adc88): the Most-Used strip + within-group sort read the RAW
-        # frequency by field name. The backend build_health_map EMITS the key
-        # `invocation_count`; the frontend helper `freqOf` must READ that exact key. A
-        # rename on EITHER side (backend emits `invocations`, frontend reads `.count`)
-        # silently breaks sort/strip and no single-side unit test catches it — this binds
-        # them. Mutation-verified: change the key on either side → this goes RED.
-        import re
-        from pathlib import Path
-
-        # Backend: the exact key build_health_map writes into the returned dict.
+        # The most-used group is ordered by the raw count, read by field name. The backend
+        # build_health_map EMITS the key `invocation_count`; `uses` in skillGroups.ts must
+        # READ that exact key. A rename on EITHER side silently empties the group and no
+        # single-side unit test catches it.
         health_py = (
             Path(__file__).resolve().parents[1] / "core/skill_health.py"
         ).read_text(encoding="utf-8")
         assert '"invocation_count":' in health_py, (
-            "build_health_map no longer emits the 'invocation_count' key — the frontend "
-            "freqOf() reads it; a rename breaks the Most-Used strip + frequency sort."
-        )
-
-        # Frontend: freqOf must read that SAME key off the health entry.
-        tsx = (
-            Path(__file__).resolve().parents[2]
-            / "desktop/src/components/layout/CapabilitiesOverlay.tsx"
-        ).read_text(encoding="utf-8")
-        assert re.search(r"health\[[^\]]+\]\?\.invocation_count", tsx), (
-            "Frontend freqOf() no longer reads `.invocation_count` off the health map — "
-            "the field name DIVERGED from the backend build_health_map emit (contract break)."
-        )
+            "build_health_map no longer emits the 'invocation_count' key the frontend reads")
+        ts = (self.CAPABILITIES / "skillGroups.ts").read_text(encoding="utf-8")
+        assert re.search(r"health\[[^\]]+\]\?\.invocation_count", ts), (
+            "skillGroups.ts no longer reads `.invocation_count` off the health map — "
+            "the field name DIVERGED from what build_health_map emits")

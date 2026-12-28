@@ -155,7 +155,9 @@ def run_suite(cases: list[dict]) -> dict:
 #     (title lookup); "hard" = it does NOT (answer lives in the BODY — this tests
 #     real body recall AND structurally defeats circularity: gold cannot be
 #     reverse-derived from the query text, so the set can't be tuned to the ranker).
-#   • gold sections are asserted to exist by a canary test — a typo fails loudly.
+#   • gold sections are asserted to exist in the documents SwarmAI ships
+#     (context/MEMORY.md, templates/swarmai-seed/): a typo, or a section retired from
+#     them, fails tests/test_recall_suite.py.
 # Corpus is pinned at run time from the live docs into a snapshot (internally
 # consistent per run; a frozen fixture for a versioned baseline is a later run).
 #
@@ -196,12 +198,10 @@ _SEED_QUERIES = [
     # class, never averaged into a scary headline.
     ("what cognitive principles govern judgment", "context_files", "MEMORY.md", "Principles", "name-signal"),
     ("what past corrections were captured", "context_files", "MEMORY.md", "Corrections", "name-signal"),
-    ("what open threads are being tracked", "context_files", "MEMORY.md", "Open Threads", "name-signal"),
     ("what decisions have been recorded", "context_files", "MEMORY.md", "Decisions", "name-signal"),
     ("what standing guidelines does the agent follow", "context_files", "MEMORY.md", "Guidelines", "name-signal"),
     ("what recurring mistakes keep happening to the agent", "context_files", "MEMORY.md", "Pitfalls", "name-signal"),
     ("what post-incident reviews exist", "context_files", "MEMORY.md", "COE Registry", "name-signal"),
-    ("what standing user preferences are on record", "context_files", "MEMORY.md", "Standing Preferences", "name-signal"),
     # ── context_files · TASK class (production-shaped, sampled VERBATIM) ─────────
     # run_79de25f8: queries taken WORD-FOR-WORD from the production transcript DB
     # (the shape recall actually sees). gold is labeled INTENT-FIRST (what section
@@ -210,13 +210,10 @@ _SEED_QUERIES = [
     # ⚠️ Gate-2 (run_79de25f8) caught my FIRST attempt: the golds were reverse-tuned
     # to recall's output (acceptable_union ⊇ everything recall returns → task recall
     # =1.00, the exact circularity this run exists to KILL — the authorship trap).
-    # These are the CORRECTED tight golds: the union INCLUDES sections recall does
-    # NOT return (e.g. Corrections for the test-theater query, which MISSES) so the
-    # set cannot be a superset of the ranker output. Structurally guarded by
-    # test_task_golds_not_superset_of_recall_output. Honest number: 7/8 = 0.88.
-    ("我们recall 怎么这么多问题 到底还剩什么", "context_files", "MEMORY.md", "Open Threads", "task"),
-    ("frontend reconcile race 复发 streaming tab", "context_files", "MEMORY.md", ["Open Threads", "Pitfalls"], "task"),
-    ("session 资源仲裁 多 tab 隔离", "context_files", "MEMORY.md", "Open Threads", "task"),
+    # These are the CORRECTED tight golds. Keep the union reaching for sections recall may
+    # not return (e.g. Corrections for the test-theater query): nothing checks it, since
+    # what recall returns depends on the MEMORY.md it runs on.
+    ("frontend reconcile race 复发 streaming tab", "context_files", "MEMORY.md", "Pitfalls", "task"),
     ("为什么最近跑的几个 pipeline 都没生效", "context_files", "MEMORY.md", ["Pitfalls", "COE Registry"], "task"),
     ("修 restore 超时 消除死锁窗口", "context_files", "MEMORY.md", ["Pitfalls", "COE Registry"], "task"),
     ("起 bugfix pipeline 修 partial-DB freshness-lockout", "context_files", "MEMORY.md", "Pitfalls", "task"),

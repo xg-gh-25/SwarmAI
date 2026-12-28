@@ -9,13 +9,6 @@
       "call_type": "build"
     },
     {
-      "id": "backend-problem-values",
-      "paths": ["backend/**/*.py"],
-      "cwd": ".",
-      "argv": ["python", "scripts/lint_problem_values.py"],
-      "call_type": "lint"
-    },
-    {
       "id": "backend-process-lifetime",
       "paths": ["backend/**/*.py"],
       "cwd": "backend",

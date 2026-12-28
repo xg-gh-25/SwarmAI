@@ -389,14 +389,23 @@ cmd_status() {
 # ── Channel management ──────────────────────────────────────
 
 _api() {
-    # Helper: call daemon API, pretty-print JSON response
+    # Helper: call the daemon API through the backend's own client, pretty-print the JSON.
+    # The client adds the caller key a write needs (core/daemon_api.py), from the
+    # environment of the SwarmAI session this runs in. Errors go to stderr.
     local method="$1" path="$2"
-    local resp
-    resp=$(curl -sfL -X "$method" "${DAEMON_API}${path}" 2>&1) || {
-        _err "API call failed: $method $path"
-        _warn "Is daemon running? Try: ./dev.sh daemon status"
+    local resp rc=0
+    resp=$(SWARM_BACKEND_PORT="${SWARM_BACKEND_PORT:-$DAEMON_PORT}" \
+        "$BACKEND_DIR/bin/python-backend" api "$method" "$path") || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        _err "API call failed: $method $path" >&2
+        # the client has said why; 2 = nothing answered. ${..:+set}: `bash -x` prints no key.
+        if [ "$rc" -eq 2 ]; then
+            _warn "Is daemon running? Try: ./dev.sh daemon status" >&2
+        elif [ "$method" != GET ] && [ -z "${SWARM_CALLER_KEY:+set}" ]; then
+            _warn "The daemon needs a caller key for this (SWARM_CALLER_KEY): run it from a SwarmAI session" >&2
+        fi
         return 1
-    }
+    fi
     echo "$resp" | python3 -m json.tool 2>/dev/null || echo "$resp"
 }
 
@@ -407,14 +416,15 @@ cmd_channel() {
     case "$sub" in
         list)
             _log "Channels:"
-            _api GET /api/channels
+            _api GET /api/channels/
             ;;
         restart)
             if [ -z "$channel_id" ]; then
                 # Restart ALL channels
                 _log "Restarting all channels..."
-                local ids
-                ids=$(curl -sfL "${DAEMON_API}/api/channels/" | python3 -c "
+                local channels ids
+                channels=$(_api GET /api/channels/) || return 1
+                ids=$(echo "$channels" | python3 -c "
 import sys, json
 data = json.load(sys.stdin)
 channels = data if isinstance(data, list) else data.get('channels', [])
