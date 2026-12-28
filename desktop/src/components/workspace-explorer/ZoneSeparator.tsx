@@ -22,7 +22,8 @@
  * Requirements: 10.1, 10.2, 14.3
  */
 
-import React from 'react';
+import React, { useState } from 'react';
+import { hasFiles } from '../../hooks/useStrayDrops';
 
 /* ------------------------------------------------------------------ */
 /*  Props                                                              */
@@ -101,6 +102,8 @@ export interface SectionHeaderProps {
   dimmed?: boolean;
   onToggle: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** Files of the computer were dropped on it; absent: it takes none. */
+  onFiles?: (data: DataTransfer) => void;
   style: React.CSSProperties;
 }
 
@@ -111,10 +114,17 @@ export const SectionHeader: React.FC<SectionHeaderProps> = React.memo(function S
   dimmed,
   onToggle,
   onContextMenu,
+  onFiles,
   style,
 }) {
+  const [over, setOver] = useState(false);
+  const takes = (e: React.DragEvent) => !!onFiles && hasFiles(e.dataTransfer);
   return (
     <button type="button" data-testid="section-header" className="ou-section" data-dimmed={dimmed || undefined} aria-expanded={!isCollapsed}
+      data-drag-over={over || undefined}
+      onDragOver={(e) => { if (takes(e)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { setOver(false); if (takes(e)) { e.preventDefault(); e.stopPropagation(); onFiles!(e.dataTransfer); } }}
       onClick={onToggle} onContextMenu={onContextMenu} style={style}>
       {/* Chevron */}
       <svg

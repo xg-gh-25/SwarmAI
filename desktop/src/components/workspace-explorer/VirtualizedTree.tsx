@@ -42,15 +42,20 @@ import { ToastContext } from '../../contexts/ToastContext';
 import TreeNodeRow, { InlineRenameInput } from './TreeNodeRow';
 import ZoneSeparator, { SectionHeader } from './ZoneSeparator';
 import FileContextMenu from './FileContextMenu';
+import { hasFiles } from '../../hooks/useStrayDrops';
+import { takesFiles } from './takesFiles';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The backend's reason for a refused rename/move (e.g. a governed file, whose
- *  409 detail says why), not the generic status text. */
+/** The reason the backend gave (a governed file's 409, a full disk's 500), not the generic text
+ *  for that status. */
 export function failureReason(err: unknown): string {
-  if (isApiError(err)) return err.detail || err.message;
+  if (isApiError(err)) {
+    const said = (err.response.data as { detail?: unknown } | undefined)?.detail;
+    return typeof said === 'string' && said ? said : err.detail || err.message;
+  }
   return err instanceof Error ? err.message : i18next.t('ui.VirtualizedTree.unknownError');
 }
 
@@ -91,6 +96,9 @@ export const EXPLORER_SECTIONS: SectionConfig[] = [
   },
 ];
 
+/** The folder a section stands for; none for System, which is not one. */
+const sectionFolder = (id: string) => EXPLORER_SECTIONS.find((s) => s.id === id)?.paths[0];
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
@@ -119,6 +127,14 @@ export interface VirtualizedTreeProps {
   active?: boolean;
   /** The file open beside the page. */
   openPath?: string | null;
+  /** A file that was just added: its folders unfold and it is selected and brought into sight.
+   *  `onRevealed`: that is done, or the person went on. */
+  reveal?: { path: string } | null;
+  onRevealed?: () => void;
+  /** Ask for files of the computer and add them to a folder. */
+  onAddFiles?: (folder: string) => void;
+  /** Files of the computer were dropped on a folder. */
+  onDropFiles?: (folder: string, data: DataTransfer) => void;
   /** The files as they are listed now, each time that changes (↑ and ↓ walk them). */
   onFiles?: (paths: string[]) => void;
   /** The person asked for something that happens in the chat (ask about a file, a terminal). */
@@ -458,6 +474,7 @@ interface RowCustomProps {
   toggleExpand: (path: string) => void;
   onSectionToggle: (sectionId: string) => void;
   onSectionContextMenu: (e: React.MouseEvent, sectionId: string) => void;
+  onSectionFiles: (folder: string, data: DataTransfer) => void;
   setSelectedPath: (path: string | null) => void;
   onOpenFile?: (path: string) => void;
   openPath?: string | null;
@@ -484,7 +501,7 @@ function RowRenderer(props: {
   const {
     index, style, rows, selectedPath, renamingPath, dragOverPath,
     toggleExpand, setSelectedPath, onOpenFile, openPath, onContextMenu,
-    onSectionToggle, onSectionContextMenu,
+    onSectionToggle, onSectionContextMenu, onSectionFiles,
     onRenameSubmit, onRenameCancel, onDragOverPath, onDropOnFolder,
     onCreateSubmit, onCreateCancel,
   } = props;
@@ -507,6 +524,7 @@ function RowRenderer(props: {
         dimmed={row.dimmed}
         onToggle={() => onSectionToggle(row.id)}
         onContextMenu={(e) => onSectionContextMenu(e, row.id)}
+        onFiles={sectionFolder(row.id) ? (data) => onSectionFiles(sectionFolder(row.id)!, data) : undefined}
         style={style}
       />
     );
@@ -606,15 +624,20 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
     [onRenameSubmit, node.path],
   );
 
-  // Drag-over handlers for directory drop targets
+  // A folder takes a row of this tree (moved) and files of the computer (copied); a file's row
+  // takes files for the folder it is in, so a drop between two of them is not lost.
+  const isDir = node.type === 'directory';
+  const folder = isDir ? node.path : node.path.split('/').slice(0, -1).join('/');
   const handleDragOver = useCallback(
     (e: React.DragEvent) => {
+      const outside = hasFiles(e.dataTransfer);
+      if (outside ? !takesFiles(folder) : !isDir) return;      // left to the page, which refuses it
       e.preventDefault();
       e.stopPropagation();
-      e.dataTransfer.dropEffect = 'move';
-      onDragOverPath(node.path);
+      e.dataTransfer.dropEffect = outside ? 'copy' : 'move';
+      onDragOverPath(folder);
     },
-    [onDragOverPath, node.path],
+    [onDragOverPath, folder, isDir],
   );
 
   const handleDragLeave = useCallback(
@@ -628,12 +651,13 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
+      onDragOverPath(null);
+      if (hasFiles(e.dataTransfer) ? !takesFiles(folder) : !isDir) return;
       e.preventDefault();
       e.stopPropagation();
-      onDragOverPath(null);
-      onDropOnFolder(node.path, e);
+      onDropOnFolder(folder, e);
     },
-    [onDragOverPath, onDropOnFolder, node.path],
+    [onDragOverPath, onDropOnFolder, folder, isDir],
   );
 
   return (
@@ -664,7 +688,7 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
 // Component
 // ─────────────────────────────────────────────────────────────────────────────
 
-const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpenFile, onShowFile, onMoved, heldBy, active = true, openPath, onFiles, onLeave }) => {
+const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpenFile, onShowFile, onMoved, heldBy, active = true, openPath, reveal, onRevealed, onAddFiles, onDropFiles, onFiles, onLeave }) => {
   const { t } = useTranslation();
   const { treeData, refreshTree } = useTreeData();
   const { expandedPaths, matchedPaths, selectedPath, toggleExpand, setSelectedPath, sortMode } =
@@ -867,7 +891,10 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
   const handleDropOnFolder = useCallback(
     async (targetDirPath: string, e: React.DragEvent) => {
       const sourcePath = e.dataTransfer.getData('text/x-swarm-tree-path');
-      if (!sourcePath) return;
+      if (!sourcePath) {
+        if (hasFiles(e.dataTransfer)) onDropFiles?.(targetDirPath, e.dataTransfer);
+        return;
+      }
 
       // Guard: no self-drop, no drop on own parent, no circular move
       const sourceParent = sourcePath.includes('/') ? sourcePath.substring(0, sourcePath.lastIndexOf('/')) : '';
@@ -888,8 +915,10 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
         });
       }
     },
-    [refreshTree, onMoved, toastCtx, t],
+    [refreshTree, onMoved, free, onDropFiles, toastCtx, t],
   );
+
+  const handleSectionFiles = useCallback((folder: string, data: DataTransfer) => onDropFiles?.(folder, data), [onDropFiles]);
 
   // ── New file/folder handlers ───────────────────────────────────────────
 
@@ -1000,21 +1029,46 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
     take();
   }, [openPath, rows, setSelectedPath, active, height]);
 
+  // What was just added is shown: its section and its folders unfold, each once (a folder the
+  // person folds again stays folded; one that was not loaded reads its files then), and when its
+  // row is there it is selected and in sight. It ends then, or with the person's own next step
+  // in the tree.
+  const opened = useRef<{ of: object | null; paths: Set<string> }>({ of: null, paths: new Set() });
+  useEffect(() => {
+    if (!reveal) return;
+    const { path } = reveal;
+    const index = rows.findIndex((r) => r.kind === 'node' && r.node.path === path);
+    if (index >= 0) {
+      setSelectedPath(path);
+      listRef.current?.scrollToRow({ index, align: 'auto' });
+      onRevealed?.();
+      return;
+    }
+    if (opened.current.of !== reveal) opened.current = { of: reveal, paths: new Set() };
+    const done = opened.current.paths;
+    const [root, ...rest] = path.split('/').slice(0, -1);
+    if (sectionCollapsed[root] && !done.has(`section ${root}`)) { done.add(`section ${root}`); toggleSectionCollapse(root); return; }
+    const folders = rest.reduce<string[]>((all, p) => [...all, `${all[all.length - 1] ?? root}/${p}`], []);
+    const folded = [...(EXPLORER_SECTIONS.some((s) => s.paths.includes(root)) ? [] : [root]), ...folders].find((p) => !expandedPaths.has(p) && !done.has(p));
+    if (folded) { done.add(folded); toggleExpand(folded); }
+  }, [reveal, onRevealed, rows, sectionCollapsed, toggleSectionCollapse, expandedPaths, toggleExpand, setSelectedPath]);
+
   // Stable rowProps object for the row renderer
   const rowProps = useMemo<RowCustomProps>(
     () => ({
       rows, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath,
       onOpenFile, openPath, onContextMenu: handleContextMenu,
-      onSectionToggle: toggleSectionCollapse, onSectionContextMenu: handleSectionContextMenu,
+      onSectionToggle: toggleSectionCollapse, onSectionContextMenu: handleSectionContextMenu, onSectionFiles: handleSectionFiles,
       onRenameSubmit: handleRenameSubmit, onRenameCancel: handleRenameCancel,
       onDragOverPath: setDragOverPath, onDropOnFolder: handleDropOnFolder,
       onCreateSubmit: handleCreateSubmit, onCreateCancel: handleCreateCancel,
     }),
-    [rows, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath, onOpenFile, openPath, handleContextMenu, toggleSectionCollapse, handleSectionContextMenu, handleRenameSubmit, handleRenameCancel, handleDropOnFolder, handleCreateSubmit, handleCreateCancel],
+    [rows, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath, onOpenFile, openPath, handleContextMenu, toggleSectionCollapse, handleSectionContextMenu, handleSectionFiles, handleRenameSubmit, handleRenameCancel, handleDropOnFolder, handleCreateSubmit, handleCreateCancel],
   );
 
   return (
-    <>
+    // `contents`: the list is laid out as if this were not there
+    <div className="contents" onPointerDownCapture={reveal ? onRevealed : undefined} onKeyDownCapture={reveal ? onRevealed : undefined}>
       <List
         listRef={listRef}
         style={{ height, width, overflow: 'auto' }}
@@ -1038,13 +1092,14 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
           onDelete={handleDelete}
           onFileSystemChange={refreshTree}
           onAskAbout={handleAskAbout}
+          onAddFiles={onAddFiles && takesFiles(contextMenu.item.path) ? (item) => onAddFiles(item.path) : undefined}
           onNewFile={handleNewFile}
           onNewFolder={handleNewFolder}
           returnFocusRef={returnFocusRef}
         />,
         document.body,
       )}
-    </>
+    </div>
   );
 };
 

@@ -367,9 +367,9 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
       className={`tree-node-row text-small${isDragOver ? ' drag-over' : ''}`}
       draggable
       onDragStart={handleDragStart}
-      onDragOver={isDirectory ? onDragOver : undefined}
-      onDragLeave={isDirectory ? onDragLeave : undefined}
-      onDrop={isDirectory ? onDrop : undefined}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
       style={{
         ...style,
         paddingLeft,

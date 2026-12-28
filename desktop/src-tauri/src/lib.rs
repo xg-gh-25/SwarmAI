@@ -3478,6 +3478,10 @@ pub fn run() {
                     .fullscreen(false)
                     .center()
                     .zoom_hotkeys_enabled(false)
+                    // with the shell's own handler on, no drop ever reaches the page: neither a
+                    // file from the Finder nor a row dragged inside the page. A file dropped
+                    // where nothing takes it is a file: navigation, refused below
+                    .disable_drag_drop_handler()
                     // macOS suspends a minimized or hidden view after some minutes: the page
                     // then hears of no change of a chat, and has none to notify of (notify.rs)
                     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)

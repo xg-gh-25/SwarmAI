@@ -598,7 +598,7 @@ features:
   - id: outputs-file-beside-r7cp
     title: A file opens beside Outputs, and the page stays
     reach: Click Outputs in the left nav, then a card; then By folder and a file in the tree
-    expect: The file is shown beside the page, Down walks to the next card, Escape closes the file and the page is where it was; Decks and videos and By folder are views of the same page
+    expect: The file is shown beside the page, Down walks to the next card, Escape closes the file and the page is where it was; Decks and videos and By folder are views of the same page; By folder, files of the computer are added to the selected folder or dropped on one, and a taken name gets a number
     target: app
     owns:
       - backend/routers/pollinate.py

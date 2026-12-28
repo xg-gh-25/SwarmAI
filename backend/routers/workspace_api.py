@@ -12,6 +12,7 @@ Public endpoints:
 - ``GET  /workspace/tree``         — Return a location's filesystem tree as nested JSON
 - ``GET  /workspace/file/committed`` — Return last committed version of a file (git show HEAD:<path>)
 - ``POST /workspace/folders``      — Create a folder inside the workspace
+- ``POST /workspace/upload``       — Put a file from the person's computer into a folder
 - ``PUT  /workspace/rename``       — Rename / move an item
 
 Helper functions:
@@ -31,28 +32,33 @@ Helper models (request bodies):
 import base64
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import asyncio
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 from pathlib import Path
-from typing import Callable, Optional
+from typing import BinaryIO, Callable, Iterator, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 from send2trash import send2trash
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from core import executors
 from core import workspace_locations as wl
 from core.context_directory_loader import CONTEXT_FILES
 from core.swarm_workspace_manager import SYSTEM_MANAGED_FOLDERS, swarm_workspace_manager
 from database import db
+from utils.disk_spelling import on_disk
 from utils.newlines import keep_newlines, to_lf
 from utils.text_sniff import is_text_on_disk
 from utils.diff_parser import parse_unified_diff, format_human_summary
@@ -2091,6 +2097,132 @@ async def create_file(request: FolderCreateRequest, http: Request):
     _invalidate_tree_cache()
     logger.info("Created file: %s", request.path)
     return {"path": request.path}
+
+
+# what a file name cannot have on every system the workspace may be opened on; a name of one of
+# Windows' devices opens the device
+_UNFIT_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+_DEVICE_NAMES = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)", re.I)
+
+
+def _upload_name(sent: str) -> str:
+    """The name an added file gets: *sent* in one Unicode form (macOS sends decomposed names)
+    with what is unfit for a file replaced by ``_``. "" when nothing is left of it, or when it
+    would be a hidden file: nobody sees one in the tree, and git and the tools read theirs."""
+    name = _UNFIT_CHARS.sub("_", unicodedata.normalize("NFC", sent)).strip().rstrip(". ")
+    if not name or name.startswith("."):
+        return ""
+    return f"_{name}" if _DEVICE_NAMES.match(name) else name
+
+
+def _names_for(name: str) -> Iterator[str]:
+    """*name*, then ``stem-1.ext``, ``stem-2.ext``…: what is already there is never replaced."""
+    yield name
+    stem, ext = os.path.splitext(name)
+    for n in itertools.count(1):
+        yield f"{stem}-{n}{ext}"
+
+
+class _NotText(Exception):
+    pass
+
+
+def _store_upload(folder: Path, name: str, source: BinaryIO, actor: str) -> tuple[Path, bool]:
+    """Copy *source* into *folder* under the first free name; blocking. (the file, whether it was
+    stored other than it was sent). A governed place (the knowledge documents) takes it as one
+    journaled edit, like every write there, which leaves out secrets and invisible characters."""
+    from core.ingestion.api import apply_user_edit
+    for candidate in _names_for(name):
+        target = folder / candidate
+        if os.path.lexists(target):
+            continue
+        if _cdf_is_governed(target):
+            data = source.read()
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise _NotText
+            apply_user_edit(target, data, expected_revision="", actor=actor)
+            return target, target.read_bytes() != data
+        try:
+            out = open(target, "xb")
+        except FileExistsError:                  # another one took the name meanwhile
+            continue
+        try:
+            with out:
+                shutil.copyfileobj(source, out, 1024 * 1024)
+        except BaseException:                    # a full disk: half a file is not left behind
+            target.unlink(missing_ok=True)
+            raise
+        return target, False
+    raise AssertionError("unreachable")
+
+
+def _upload_folder(folder: str, workspace: str) -> tuple[Path, Path]:
+    """(workspace root, *folder* in it), both spelled as the disk has them: on a disk that takes
+    ``services`` for ``Services`` the checks below, and those of the write itself, would not
+    know the folder by its other name. Blocking."""
+    root = on_disk(workspace)
+    target = on_disk(_validate_relative_path(folder, workspace))
+    parts = target.relative_to(root).parts
+    if not parts:
+        raise HTTPException(status_code=400, detail="Choose a folder of the workspace")
+    # .context, .claude, .git: what is in them steers the app or runs; Services: the app runs it
+    if any(p.startswith(".") for p in parts) or parts[0] == "Services":
+        raise HTTPException(status_code=403, detail="Files cannot be added to this folder")
+    if not target.is_dir():
+        raise HTTPException(status_code=404, detail="Folder not found")
+    return root, target
+
+
+@router.post("/workspace/upload", status_code=201)
+async def upload_file(
+    http: Request,
+    folder: str = Query(..., max_length=4096, description="Workspace-relative folder"),
+    name: str = Query(..., max_length=1024, description="The file's name (a form field cannot carry every character)"),
+):
+    """Put one file from the person's computer (multipart field ``file``) into a folder of the
+    workspace. Only for the person: an agent has its own file tools, and their limits.
+
+    ``{"path", "renamed", "cleaned"}``. ``renamed``: ``taken`` (the name was, so it got a number;
+    nothing is ever overwritten), ``unfit`` (characters a file cannot have everywhere) or null.
+    ``cleaned``: a knowledge document was stored without what looked like a secret or cannot be
+    seen. Any kind and size: copied in pieces, but a knowledge document is read whole.
+
+    400 for the workspace itself or an unusable name, 403 for a folder whose content steers or
+    is run by the app (``_upload_folder``), 404 when the folder is not there."""
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(http), "adding files from the computer")
+    root, target_dir = await asyncio.to_thread(_upload_folder, folder, await _get_workspace_path())
+    kept = _upload_name(name)
+    if not kept:
+        raise HTTPException(status_code=400, detail="A file with this name cannot be added")
+    actor = await asyncio.to_thread(write_actor, http, target_dir / kept)
+
+    from core.ingestion.api import StaleRevision
+    from core.memory_guard import MemoryGuardError
+    form = None
+    try:
+        form = await http.form(max_files=1, max_fields=1)
+        sent = form.get("file")
+        if not isinstance(sent, StarletteUploadFile):
+            raise HTTPException(status_code=400, detail="'file' must be a file")
+        stored, cleaned = await asyncio.to_thread(_store_upload, target_dir, kept, sent.file, actor)
+    except StaleRevision:
+        raise HTTPException(status_code=409, detail="The folder changed meanwhile; try again")
+    except MemoryGuardError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except _NotText:
+        raise HTTPException(status_code=422, detail="A knowledge document must be UTF-8 text")
+    except OSError as exc:                       # also while it is received: a large one is spooled
+        logger.warning("adding a file to %s failed: %s", folder, exc)
+        raise HTTPException(status_code=500, detail=f"The file could not be written: {exc.strerror or 'disk error'}")
+    finally:
+        if form is not None:
+            await form.close()
+    _invalidate_tree_cache()
+    return {"path": stored.relative_to(root).as_posix(), "cleaned": cleaned,
+            "renamed": "taken" if stored.name != kept else "unfit" if kept != unicodedata.normalize("NFC", name) else None}
 
 
 @router.post("/workspace/folders")

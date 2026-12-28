@@ -17,6 +17,7 @@ import type { TreeNode } from '../../types';
 // ---------- Mocks ----------
 
 vi.mock('../../contexts/ExplorerContext', () => ({
+  useSelection: () => ({ selectedPath: null }),
   useTreeData: vi.fn(),
 }));
 

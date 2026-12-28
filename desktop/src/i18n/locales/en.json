@@ -3648,7 +3648,8 @@
       "hideHidden": "Hide hidden items",
       "showHidden": "Show hidden items",
       "collapseAll": "Collapse all folders",
-      "expandAll": "Expand all folders"
+      "expandAll": "Expand all folders",
+      "addTo": "Add files to {{folder}}"
     },
     "CanvasBeside": {
       "working": "working",
@@ -4086,7 +4087,8 @@
       "attachToChat": "Attach to Chat",
       "askSwarm": "Ask Swarm",
       "rename": "Rename",
-      "copyPath": "Copy Path"
+      "copyPath": "Copy Path",
+      "addFiles": "Add files here…"
     },
     "HtmlRenderer": {
       "noContent": "No HTML content available.",
@@ -6726,6 +6728,15 @@
       "openName": "Open {{name}} in the Canvas to mark it up",
       "openFailed": "This picture could not be opened.",
       "picture": "Picture"
+    },
+    "addFiles": {
+      "added_one": "Added {{count}} file to {{folder}}.",
+      "added_other": "Added {{count}} files to {{folder}}.",
+      "failed": "{{name}} was not added: {{reason}}.",
+      "isFolder": "A folder cannot be added whole ({{names}}): choose the files in it.",
+      "taken": "There was a {{name}} already: the new one is {{now}}.",
+      "unfit": "{{name}} is now called {{now}}: a file cannot have that name everywhere.",
+      "cleaned": "What looked like a secret, or could not be seen, was left out of {{name}}."
     }
   },
   "sessionRuns": {

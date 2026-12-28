@@ -117,7 +117,8 @@ interface TreeDataContextValue {
   treeData: TreeNode[];
   isLoading: boolean;
   error: string | null;
-  refreshTree: () => void;
+  /** Read the tree again; `first`: the folder that changed, read before the other open ones. */
+  refreshTree: (first?: string) => Promise<void>;
   /** Root dot folders (`.artifacts`, backups) are shown only when true. */
   showHidden: boolean;
   setShowHidden: (v: boolean) => void;
@@ -237,10 +238,8 @@ function collectAllDirectoryPaths(nodes: TreeNode[]): string[] {
  * previous tree had a non-null children array for the same path — i.e. we only
  * restore what the poll truncated, never overwrite children the server did send.
  *
- * Caveat: re-injected children carry the git_status they had at expand time
- * (the poll did not refetch them). This is inherent to lazy loading and is
- * strictly better than the alternative (the whole subtree vanishing); the next
- * manual expand or refresh refetches fresh status.
+ * Re-injected children are as they were when they were read; ``refreshTree`` then reads
+ * those folders again (``restoredFolders``).
  *
  * Pure function — no side effects. Returns a new tree; unaffected nodes are
  * referentially reused.
@@ -289,6 +288,33 @@ export function mergeExpandedChildren(
     });
 
   return walk(newTree);
+}
+
+/** *tree* with *children* as the rows of the folder at *targetPath*; the same rows when it is not there. */
+function injectChildren(tree: TreeNode[], targetPath: string, children: TreeNode[]): TreeNode[] {
+  return tree.map((node) => {
+    if (node.path === targetPath) return { ...node, children };
+    if (node.children && targetPath.startsWith(`${node.path}/`)) return { ...node, children: injectChildren(node.children, targetPath, children) };
+    return node;
+  });
+}
+
+/** The open folders whose rows a refresh took from before (`mergeExpandedChildren`), because the
+ *  fresh tree is not that deep, outer ones first: what `refreshTree` reads again. One read gives
+ *  a folder's rows and those of the folders in it, so a folder in one of these is left out. */
+export function restoredFolders(fresh: TreeNode[], merged: TreeNode[], expandedPaths: Set<string>): string[] {
+  const sent = new Set<string>();
+  const index = (nodes: TreeNode[]) => nodes.forEach((n) => { if (n.children) { sent.add(n.path); index(n.children); } });
+  index(fresh);
+  const out: string[] = [];
+  const read = new Set<string>();
+  const walk = (nodes: TreeNode[]) => nodes.forEach((n) => {
+    if (!n.children) return;
+    if (!sent.has(n.path) && expandedPaths.has(n.path) && !read.has(n.path.slice(0, n.path.lastIndexOf('/')))) { out.push(n.path); read.add(n.path); }
+    walk(n.children);
+  });
+  walk(merged);
+  return out;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -394,7 +420,7 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
   // function on every 200 poll (treeData gets a fresh array reference), which
   // churned SelectionContext identity → a full re-render of every visible tree
   // row every 30s. Reading via the ref keeps toggleExpand referentially stable
-  // (deps [injectChildren] only) while still finding nodes in the latest tree.
+  // (no deps) while still finding nodes in the latest tree.
   const treeDataRef = useRef<TreeNode[]>(treeData);
 
   // ── Fetch tree data on mount ───────────────────────────────────────────
@@ -416,23 +442,50 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
    
   }, []);
 
-  const refreshTree = useCallback(async () => {
+  /** Which refresh is the last: an earlier one that is still reading must not put its older
+   *  rows over what the later one read. */
+  const refreshes = useRef(0);
+  const refreshTree = useCallback(async (first?: string) => {
+    const mine = ++refreshes.current;
+    const over = () => mine !== refreshes.current;
     setError(null);
     try {
       const fresh = await workspaceService.refreshTree(SWARMWS_TREE_DEPTH);
+      if (over()) return;
       // keep the folders the user had loaded (absent ones stay gone: the walk is on
       // the fresh tree)
       const tree = mergeExpandedChildren(fresh, lastTreeRef.current, expandedPathsRef.current);
       lastTreeRef.current = tree;
       workspaceService.setCachedTree(tree);
       setTreeData(tree);
+      // what the walk does not reach is as it was before: read those open folders again, or a
+      // file just made in one would not show. Two at a time (a read is a git status and a walk,
+      // and every page of the app reads through the same two threads), the one asked for first.
+      // One that cannot be read keeps what it had
+      const todo = restoredFolders(fresh, tree, expandedPathsRef.current);
+      const holds = (p: string) => !!first && (p === first || first.startsWith(`${p}/`));
+      todo.sort((a, b) => Number(holds(b)) - Number(holds(a)));
+      const next = async (): Promise<void> => {
+        const path = todo.shift();
+        if (!path || over()) return;
+        const children = await workspaceService.expandDirectory(path).catch(() => null);
+        if (children && !over()) {
+          setTreeData((now) => {
+            const updated = injectChildren(now, path, mergeExpandedChildren(children, now, expandedPathsRef.current));
+            lastTreeRef.current = updated;
+            workspaceService.setCachedTree(updated);
+            return updated;
+          });
+        }
+        await next();
+      };
+      await Promise.all([next(), next()]);
     } catch (err: unknown) {
+      if (over()) return;
       const message =
         err instanceof Error ? err.message : 'Failed to load workspace tree';
       setError(message);
     }
-  // lastTreeRef is a stable ref — safe to omit from deps
-   
   }, []);
 
   useEffect(() => {
@@ -536,19 +589,6 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
 
   // ── Expand / collapse actions ──────────────────────────────────────────
 
-  /** Recursively find a node by path and inject children into a tree copy. */
-  const injectChildren = useCallback((tree: TreeNode[], targetPath: string, children: TreeNode[]): TreeNode[] => {
-    return tree.map((node) => {
-      if (node.path === targetPath) {
-        return { ...node, children };
-      }
-      if (node.children && targetPath.startsWith(node.path + '/')) {
-        return { ...node, children: injectChildren(node.children, targetPath, children) };
-      }
-      return node;
-    });
-  }, []);
-
   /** Set of paths currently being lazy-loaded (prevents duplicate fetches). */
   const loadingPaths = useRef<Set<string>>(new Set());
 
@@ -599,7 +639,7 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
         loadingPaths.current.delete(path);
       });
     }
-  }, [injectChildren]);
+  }, []);
 
   // An expanded folder whose children are not loaded (restored from the session, or
   // auto-expanded because it holds a change) loads by itself — bounded per pass.
@@ -630,7 +670,7 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
       }).catch(() => { /* stays collapsed-empty; a manual toggle retries */ })
         .finally(() => { loadingPaths.current.delete(path); });
     }
-  }, [treeData, expandedPaths, injectChildren]);
+  }, [treeData, expandedPaths]);
 
   const expandAll = useCallback(() => {
     const allPaths = collectAllDirectoryPaths(treeData);

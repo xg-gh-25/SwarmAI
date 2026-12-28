@@ -1,4 +1,4 @@
-import { useState, useCallback, ReactNode } from 'react';
+import { useState, useCallback, useEffect, ReactNode } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
@@ -23,16 +23,29 @@ interface ChatDropZoneProps {
  *   Path 2 – Native OS drop (Finder / Explorer / Nautilus): `DataTransfer.files`
  *            containing native File objects.  Routed to `addFiles`.
  *
- * A visual drop overlay is shown for both drag types.
+ * A visual drop overlay is shown for both drag types. Not for a drag over a page opened over
+ * the chat (`.page-stage`, which is inside this zone): the page takes its own files, and one that
+ * misses there must not end in a chat nobody sees.
  *
  * Requirements: 3.1, 4.1, 4.2, 4.3
  */
+const overPage = (e: React.DragEvent) => !!(e.target as Element).closest?.('.page-stage');
+
 export function ChatDropZone({ children, addFiles, addWorkspaceFiles }: ChatDropZoneProps) {
   const { t } = useTranslation();
   const [isDragOver, setIsDragOver] = useState(false);
 
+  // The drop can be taken by something inside, which is not heard of here
+  useEffect(() => {
+    const end = () => setIsDragOver(false);
+    window.addEventListener('drop', end, true);
+    window.addEventListener('dragend', end, true);
+    return () => { window.removeEventListener('drop', end, true); window.removeEventListener('dragend', end, true); };
+  }, []);
+
   // Handle drag enter - show visual feedback for workspace JSON or native files
   const handleDragEnter = useCallback((e: React.DragEvent) => {
+    if (overPage(e)) return;
     e.preventDefault();
     e.stopPropagation();
     
@@ -44,6 +57,7 @@ export function ChatDropZone({ children, addFiles, addWorkspaceFiles }: ChatDrop
 
   // Handle drag over - required to allow drop for both drag types
   const handleDragOver = useCallback((e: React.DragEvent) => {
+    if (overPage(e)) return;
     e.preventDefault();
     e.stopPropagation();
     
@@ -70,6 +84,7 @@ export function ChatDropZone({ children, addFiles, addWorkspaceFiles }: ChatDrop
 
   // Handle drop - route to unified attachment pipeline via props
   const handleDrop = useCallback((e: React.DragEvent) => {
+    if (overPage(e)) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);

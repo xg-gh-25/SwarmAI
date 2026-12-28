@@ -9,6 +9,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { defaultDataDir, joinDir } from './utils/platform';
 import { useZoom } from './hooks/useZoom';
+import { useStrayDrops } from './hooks/useStrayDrops';
 import { startUiLanguageSync } from './i18n/syncUiLanguage';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
@@ -94,6 +95,9 @@ export default function App() {
 
   // App-wide zoom: Cmd+Plus / Cmd+Minus / Cmd+0
   useZoom();
+
+  // a file dropped where nothing takes it
+  useStrayDrops();
 
   // Log mode on startup
   useEffect(() => {

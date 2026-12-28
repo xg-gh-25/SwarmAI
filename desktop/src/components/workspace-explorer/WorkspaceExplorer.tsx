@@ -7,9 +7,11 @@
  * pane is first shown, on refresh and after a write, never polled.
  */
 
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
-import { useTreeData } from '../../contexts/ExplorerContext';
+import { useSelection, useTreeData } from '../../contexts/ExplorerContext';
+import { folderFor, useAddFiles } from './addFiles';
 import ExplorerHeader from './ExplorerHeader';
 import VirtualizedTree, { type VirtualizedTreeProps } from './VirtualizedTree';
 import { OverlayError } from '../layout/OverlayState';
@@ -55,16 +57,26 @@ function TreeErrorState({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-export default function WorkspaceExplorer(tree: Omit<VirtualizedTreeProps, 'height' | 'width'>) {
+export default function WorkspaceExplorer(tree: Omit<VirtualizedTreeProps, 'height' | 'width' | 'reveal' | 'onRevealed' | 'onAddFiles' | 'onDropFiles'>) {
   const { t } = useTranslation();
   const { treeData, isLoading, error, refreshTree } = useTreeData();
+  const { selectedPath } = useSelection();
+  // what came in last: brought into sight once the tree has it
+  const [reveal, setReveal] = useState<{ path: string } | null>(null);
+  const onAdded = useCallback((paths: string[]) => {
+    setReveal({ path: paths[0] });
+    void refreshTree(paths[0].slice(0, paths[0].lastIndexOf('/')));
+  }, [refreshTree]);
+  const onRevealed = useCallback(() => setReveal(null), []);
+  const { pick, drop, busy, input } = useAddFiles(onAdded);
 
   return (
     <div
       className="relative h-full w-full flex flex-col"
       data-testid="workspace-explorer"
     >
-      <ExplorerHeader />
+      {input}
+      <ExplorerHeader addTo={folderFor(selectedPath, treeData)} onAdd={pick} adding={busy} />
 
       {/* Tree content area — fills remaining vertical space.
           min-h-0 is CRITICAL: without it, flex items default to min-height:auto
@@ -73,7 +85,7 @@ export default function WorkspaceExplorer(tree: Omit<VirtualizedTreeProps, 'heig
       <div className="flex-1 overflow-hidden min-h-0">
         {isLoading && <TreeSkeleton />}
 
-        {!isLoading && error && <TreeErrorState onRetry={refreshTree} />}
+        {!isLoading && error && <TreeErrorState onRetry={() => { void refreshTree(); }} />}
 
         {!isLoading && !error && treeData.length === 0 && (
           <div
@@ -87,7 +99,7 @@ export default function WorkspaceExplorer(tree: Omit<VirtualizedTreeProps, 'heig
         {!isLoading && !error && treeData.length > 0 && (
           // height 0 is drawn too: refusing it would leave the space at 0 for good
           <AutoSizer renderProp={({ height, width }) => (height === undefined || width === undefined ? null
-            : <VirtualizedTree {...tree} height={height} width={width} />)} />
+            : <VirtualizedTree {...tree} reveal={reveal} onRevealed={onRevealed} onAddFiles={pick} onDropFiles={drop} height={height} width={width} />)} />
         )}
       </div>
     </div>

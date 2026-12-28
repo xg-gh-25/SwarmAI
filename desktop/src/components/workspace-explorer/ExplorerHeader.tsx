@@ -1,7 +1,8 @@
 /**
  * ExplorerHeader — the tools of the SwarmWS tree, in one row: a filter over the names that are
  * loaded (ExplorerContext: setSearchQuery → matchedPaths, which VirtualizedTree marks; Escape
- * empties it), show hidden items, sort, fold and unfold all, open a file from the disk. The
+ * empties it), show hidden items, sort, fold and unfold all, open a file from the disk, and add files from the computer to the folder
+ * that is selected (its name is on the button; ./addFiles). The
  * location's name and refresh are in the row above (LocationHeader).
  *
  * Sort: cycles default → name-asc → name-desc → git-first → default. 'default'
@@ -50,7 +51,8 @@ function HeaderIconButton({
   );
 }
 
-export default function ExplorerHeader() {
+/** `onAdd`: add files to `addTo`, a folder's path. `adding`: some are on their way. */
+export default function ExplorerHeader({ addTo, onAdd, adding = false }: { addTo: string; onAdd: (folder: string) => void; adding?: boolean }) {
   const { t } = useTranslation();
   const { showHidden, setShowHidden } = useTreeData();
   const { searchQuery, setSearchQuery } = useSearch();
@@ -87,6 +89,11 @@ export default function ExplorerHeader() {
       <HeaderIconButton icon="unfold_less" title={t('ui.ExplorerHeader.collapseAll')} onClick={collapseAll} testId="explorer-collapse-all" />
       <HeaderIconButton icon="unfold_more" title={t('ui.ExplorerHeader.expandAll')} onClick={expandAll} testId="explorer-expand-all" />
       <OpenFileButton />
+      <button type="button" className="btn-sm btn-secondary ou-add" onClick={() => onAdd(addTo)} disabled={adding} aria-busy={adding || undefined}
+        title={addTo} data-testid="explorer-add-files">
+        <span className={`material-symbols-outlined icon-xs${adding ? ' animate-spin' : ''}`} aria-hidden>{adding ? 'progress_activity' : 'upload_file'}</span>
+        <span>{t('ui.ExplorerHeader.addTo', { folder: addTo.split('/').pop() })}</span>
+      </button>
     </div>
   );
 }

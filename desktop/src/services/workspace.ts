@@ -239,8 +239,10 @@ export const workspaceLocationsService = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Folder CRUD service (POST /api/workspace/folders, PUT /api/workspace/rename, POST /api/workspace/trash)
+// Folder CRUD service (POST /api/workspace/folders, POST /api/workspace/upload, PUT /api/workspace/rename, POST /api/workspace/trash)
 // ─────────────────────────────────────────────────────────────────────────────
+
+export interface AddedFile { path: string; renamed: 'taken' | 'unfit' | null; cleaned: boolean }
 
 export const folderService = {
   /** Create a folder at the given relative path within the workspace. */
@@ -256,6 +258,17 @@ export const folderService = {
   /** Create an empty file at the given relative path. Returns 409 if already exists. */
   async createFile(path: string): Promise<void> {
     await api.post('/workspace/file', { path });
+  },
+
+  /** Put a file from the person's computer into a folder. `renamed`: the name was taken, or has
+   *  characters a file cannot have everywhere. `cleaned`: a knowledge document was stored without
+   *  what looked like a secret or cannot be seen. No time limit: a large file takes what it takes.
+   *  The name goes on its own: a form writes some characters of it in another way. */
+  async addFile(folder: string, file: File): Promise<AddedFile> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const { data } = await api.post<AddedFile>('/workspace/upload', form, { params: { folder, name: file.name }, timeout: 0 });
+    return data;
   },
 
   /** Move an item to a new parent directory within the workspace. */

@@ -44,6 +44,8 @@ interface FileContextMenuProps {
   onTerminal?: () => void;
   /** Callback when "New File" is selected (directories only) */
   onNewFile?: (item: FileTreeItem) => void;
+  /** "Add files" was chosen: absent for a folder that takes none (directories only) */
+  onAddFiles?: (item: FileTreeItem) => void;
   /** Callback when "New Folder" is selected (directories only) */
   onNewFolder?: (item: FileTreeItem) => void;
   /** Ref to the element that should receive focus when the menu closes via Escape (Requirement 10.4) */
@@ -73,6 +75,7 @@ export default function FileContextMenu({
   onAskAbout,
   onTerminal,
   onNewFile,
+  onAddFiles,
   onNewFolder,
   returnFocusRef,
 }: FileContextMenuProps) {
@@ -276,6 +279,14 @@ export default function FileContextMenu({
 
   // New File / New Folder — only for directories
   if (item.type === 'directory') {
+    if (onAddFiles) {
+      menuItems.push({
+        id: 'add-files',
+        label: t('ui.FileContextMenu.addFiles'),
+        icon: 'upload_file',
+        action: () => { onAddFiles(item); onClose(); },
+      });
+    }
     menuItems.push({
       id: 'new-file',
       label: t('ui.FileContextMenu.newFile'),

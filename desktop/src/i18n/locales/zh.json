@@ -3648,7 +3648,8 @@
       "hideHidden": "隐藏隐藏项",
       "showHidden": "显示隐藏项",
       "collapseAll": "折叠所有文件夹",
-      "expandAll": "展开所有文件夹"
+      "expandAll": "展开所有文件夹",
+      "addTo": "添加文件到 {{folder}}"
     },
     "CanvasBeside": {
       "working": "正在做",
@@ -4086,7 +4087,8 @@
       "attachToChat": "附加到聊天",
       "askSwarm": "问 Swarm",
       "rename": "重命名",
-      "copyPath": "复制路径"
+      "copyPath": "复制路径",
+      "addFiles": "添加文件到这里…"
     },
     "HtmlRenderer": {
       "noContent": "没有可显示的 HTML 内容。",
@@ -6726,6 +6728,15 @@
       "openName": "在 Canvas 里打开 {{name}}，可以圈出来评论",
       "openFailed": "这张图打不开。",
       "picture": "图片"
+    },
+    "addFiles": {
+      "added_one": "{{count}} 个文件放进了 {{folder}}。",
+      "added_other": "{{count}} 个文件放进了 {{folder}}。",
+      "failed": "「{{name}}」没放进去：{{reason}}。",
+      "isFolder": "文件夹不能整个放进来（{{names}}），选里面的文件。",
+      "taken": "已经有一份「{{name}}」，新的叫「{{now}}」。",
+      "unfit": "「{{name}}」改叫「{{now}}」：原来的名字有些系统不能用。",
+      "cleaned": "「{{name}}」里像密钥的内容或看不见的字符没有存进去。"
     }
   },
   "sessionRuns": {

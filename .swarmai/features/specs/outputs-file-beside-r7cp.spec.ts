@@ -1,5 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Opening a file used to close the page it was opened from (docs/design/2026-12-27-places.md).
@@ -8,6 +8,12 @@ import { join } from 'node:path';
 const FILES = Array.from({ length: 24 }, (_, i) => ({ path: `Knowledge/Reports/walk-${i}.md`, title: `Walk report ${i}` }));
 /** the first row of its folder (newest first), so a short tree has it on screen */
 const IN_TREE = '2099-12-31-walk.md';
+
+/** A file of the computer dragged onto *to* and let go. */
+async function dropFile(page: Page, to: Locator, name: string) {
+  const dataTransfer = await page.evaluateHandle((n) => { const d = new DataTransfer(); d.items.add(new File(['dropped'], n, { type: 'text/plain' })); return d; }, name);
+  for (const type of ['dragenter', 'dragover', 'drop']) await to.dispatchEvent(type, { dataTransfer });
+}
 
 async function openOutputs(page: Page) {
   const ws = join(process.env.SWARM_DATA_DIR!, 'SwarmWS');
@@ -59,4 +65,43 @@ test('decks and videos, and by folder, are views of the page; a file of the tree
   await tree.getByText(IN_TREE, { exact: true }).click();
   await expect(page.getByTestId('page-file').getByRole('heading', { name: 'Found in the tree' })).toBeVisible();
   await expect(tree).toBeVisible();
+});
+
+test('files of the computer go into a folder, by the button and by dropping them on it', { tag: '@start:home' }, async ({ page }) => {
+  await openOutputs(page);
+  const folder = join(process.env.SWARM_DATA_DIR!, 'SwarmWS', 'Knowledge/Designs');
+  for (const n of ['0 added.pdf', '0 added-1.pdf', '0 dropped.txt']) rmSync(join(folder, n), { force: true });
+  await page.getByTestId('outputs-kind-folders').click();
+  const tree = page.getByTestId('outputs-folders');
+  const row = tree.getByTestId('tree-row').filter({ has: page.getByText('Designs', { exact: true }) });
+  await row.click();
+  const add = tree.getByTestId('explorer-add-files');
+  await expect(add).toHaveText(/Add files to Designs/);
+
+  const bytes = Buffer.from([37, 80, 68, 70, 0, 255, 13, 10, 1]);
+  for (const kept of ['0 added.pdf', '0 added-1.pdf']) {
+    const asked = page.waitForEvent('filechooser');
+    await add.click();
+    await (await asked).setFiles({ name: '0 added.pdf', mimeType: 'application/pdf', buffer: bytes });
+    await expect(tree.getByText(kept, { exact: true })).toBeInViewport();
+    expect(readFileSync(join(folder, kept)).equals(bytes)).toBe(true);
+    await expect(add).toHaveText(/Add files to Designs/);       // the new file is selected: the same folder
+  }
+
+  await dropFile(page, row, '0 dropped.txt');
+  await expect(tree.getByText('0 dropped.txt', { exact: true })).toBeInViewport();
+  expect(existsSync(join(folder, '0 dropped.txt'))).toBe(true);
+});
+
+test('a file dropped on the message box is attached once; one that misses on Outputs goes nowhere', { tag: '@start:home' }, async ({ page }) => {
+  await openOutputs(page);
+  await dropFile(page, page.getByTestId('place-title'), 'missed.txt');
+  await expect(page.getByTestId('drop-overlay')).toHaveCount(0);
+  await page.getByTestId('back-to-chats').click();
+  const box = page.getByTestId('chat-input');
+  await expect(box).toBeVisible();
+  await dropFile(page, box, 'given.txt');
+  await expect(page.getByText('given.txt')).toHaveCount(1);
+  await expect(page.getByText('missed.txt')).toHaveCount(0);
+  await expect(page.getByTestId('drop-overlay')).toHaveCount(0);
 });

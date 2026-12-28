@@ -732,6 +732,8 @@ body {
 .app-row[data-canvas-full] > :is(.app-sheet, .app-raised):not(.page-stage) { display: none; }
 /* A drag: nothing in the row takes the pointer from it. */
 .app-row[data-canvas-drag] > * { pointer-events: none; }
+/* a file of the computer is dragged over the app (hooks/useStrayDrops) */
+[data-file-drag] iframe { pointer-events: none; }
 /* A page beside a Canvas: the page is the window's colour, only the Canvas is a sheet. */
 .app-row[data-canvas-sheet] > .canvas-panel { border-radius: 20px; box-shadow: var(--shadow-sheet); overflow: hidden; }
 /* An open page (OverlayHost) covers the row. What is behind keeps its layout and its state,

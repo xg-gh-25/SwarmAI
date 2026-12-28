@@ -651,6 +651,7 @@ export function ChatInput({
       // 1. Existing file-drop behavior — unchanged
       const files = Array.from(e.dataTransfer.files);
       if (files.length > 0) {
+        e.stopPropagation();        // the chat around it takes files too: they came in twice
         onAddFiles(files);
         return;
       }
