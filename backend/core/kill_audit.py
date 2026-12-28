@@ -6,8 +6,8 @@
   *caller* is the first frames above the kill helpers (so the 20+ ``unit.kill()``
   call sites are told apart without each passing a reason) and *by* is this
   process's pid. Also kept in memory for ``killed_by_us``.
-- ``killed_session_recently(session_id, window_s)`` — True when this process
-  recorded a kill of that session's CLI in the last *window_s* seconds (the
+- ``killed_session_recently(session_id)`` — True when this process
+  recorded a kill of that session's CLI in the last 10 seconds (the
   stream reader then logs the CLI's exit -9 at INFO: it is our own doing).
 - ``killed_by_us(window_s)`` — True when this process recorded a kill in the last
   *window_s* seconds: a SIGKILL'd CLI with no such record was killed by someone
@@ -87,12 +87,12 @@ def killed_by_us(window_s: float = 30.0) -> bool:
         return any(now - t <= window_s for t in _recent)
 
 
-def killed_session_recently(session_id: str, window_s: float = 10.0) -> bool:
+def killed_session_recently(session_id: str) -> bool:
     if not session_id:
         return False
     tag, now = f"session {session_id}", time.monotonic()
     with _lock:
-        return any(now - t <= window_s and r == tag for t, r in _recent_reasons)
+        return any(now - t <= 10.0 and r == tag for t, r in _recent_reasons)
 
 
 def _reset_for_tests() -> None:

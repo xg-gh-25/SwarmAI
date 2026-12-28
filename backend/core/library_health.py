@@ -83,24 +83,16 @@ def _archivable(rel: str, mtime: float, now: float) -> bool:
 @dataclass
 class HealthFinding:
     """One health finding. `action` names what CAN be done; `paths` are the exact
-    files it applies to (validated at apply time). `count`/`bytes` size the action,
+    files it applies to (validated at apply time). `count` sizes the action,
     recomputed each scan."""
     kind: ActionKind
-    title: str                 # human one-liner, e.g. "60 old raw-logs (>90d)"
-    detail: str                # what the action does
-    action_label: str          # button text, e.g. "Archive to Archives/"
     count: int
-    total_bytes: int
     paths: list[str] = field(default_factory=list)  # Knowledge-relative paths
 
     def to_dict(self) -> dict:
         return {
             "kind": self.kind,
-            "title": self.title,
-            "detail": self.detail,
-            "action_label": self.action_label,
             "count": self.count,
-            "total_bytes": self.total_bytes,
             "paths": self.paths,
         }
 
@@ -122,18 +114,17 @@ def _safe_mtime(p: Path) -> float:
 def scan_library_health(knowledge_dir: Path, now: float | None = None) -> dict:
     """Scan Knowledge/ and return a health report (READ-ONLY, no mutation).
 
-    Returns {generated_at, root, findings: [HealthFinding.to_dict()], clean}.
+    Returns {findings: [HealthFinding.to_dict()], clean}.
     `clean` is True when there is nothing to act on — the UI shows "healthy".
     """
     now = now if now is not None else time.time()
     findings: list[HealthFinding] = []
 
     if not knowledge_dir.is_dir():
-        return {"generated_at": now, "root": "Knowledge/", "findings": [], "clean": True}
+        return {"findings": [], "clean": True}
 
     # ── 1. Archivable old raw-logs (JobResults >90d) ──
     old_paths: list[str] = []
-    old_bytes = 0
     for cat in RAW_LOG_CATEGORIES:
         cdir = knowledge_dir / cat
         if not cdir.is_dir():
@@ -143,20 +134,13 @@ def scan_library_health(knowledge_dir: Path, now: float | None = None) -> dict:
                 continue
             if _archivable(_rel(p, knowledge_dir), _safe_mtime(p), now):
                 old_paths.append(_rel(p, knowledge_dir))
-                old_bytes += _safe_size(p)
     if old_paths:
         findings.append(HealthFinding(
             kind="archive_old_logs",
-            title=f"{len(old_paths)} old raw-logs (>{OLD_LOG_DAYS}d)",
-            detail=f"Append-only logs in {', '.join(RAW_LOG_CATEGORIES)} older than "
-                   f"{OLD_LOG_DAYS} days — move to {ARCHIVE_DIR}/ (recoverable).",
-            action_label=f"Archive to {ARCHIVE_DIR}/",
-            count=len(old_paths), total_bytes=old_bytes, paths=sorted(old_paths),
+            count=len(old_paths), paths=sorted(old_paths),
         ))
 
     return {
-        "generated_at": now,
-        "root": "Knowledge/",
         "findings": [f.to_dict() for f in findings],
         "clean": len(findings) == 0,
     }

@@ -219,7 +219,6 @@ class TestKnowledgeStore:
             heading="## Test",
             content="Hello world",
             content_hash="abc123",
-            metadata={"date": "2026-04-01"},
         )
 
         rows = conn.execute("SELECT * FROM knowledge_chunks").fetchall()

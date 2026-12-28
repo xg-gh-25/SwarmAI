@@ -57,7 +57,7 @@ class TestNoPytestReap:
 
         calls = []
 
-        async def tracking_reap(pattern, label, known, require_orphaned=False):
+        async def tracking_reap(pattern, label, known):
             calls.append((pattern, label))
             return 0
 

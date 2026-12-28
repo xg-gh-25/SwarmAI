@@ -12,13 +12,11 @@ with a path-limited git discard; no claim command) — marked as not proven to b
 
 State: ``<worktree ledger>/<run id>/main-dirty-seen.json`` = {main: {path: [status,
 size, mtime_ns]}}, the dirty files of each main checkout as last seen, plus
-``REPORTED_KEY`` = {main: [path, ...]}: the paths already reported in full (the baseline
-counts: it was reported at worktree creation). A reported path that changes again goes
+``REPORTED_KEY`` = {main: [path, ...]}: the paths already reported in full. A reported path that changes again goes
 into one closing line ("still changing, reported before: ..."), not the full report
 (design 2026-10-26-pipeline-review-closure §5.2 point 4). It lives in the
 ledger, outside every repo: in the run dir (tracked in SwarmWS) the daemon would commit
-other sessions' paths. Worktree creation writes it (``record_baseline``, the moment
-those edits are reported) and the hook rewrites it after a scan finished within its
+other sessions' paths. The hook writes it after a scan finished within its
 wait (never from a scan that timed out), synchronously right before it returns the
 report, with no await in between: the chain's per-hook timeout cannot cancel the hook
 after the save and before the report, so a change is never marked seen without its
@@ -28,15 +26,14 @@ single worker thread, at most one in flight per session; a slow scan delays the 
 whose 3s wait then times out without a report (the change stays unseen and is reported
 by a later call). The remedy names no file: the agent acts only on those this
 session wrote. A main with no entry
-yet (a run created before this file existed) is baselined without a report. A run with
+yet (the run's first scan) is baselined without a report. A run with
 no active worktree (not isolated, landed, released) is not scanned; a session with no
 live run touched in the last 3 days returns after a stat-only scan
 (``_session_runs_light``). Bounded by
 ``_SCAN_TIMEOUT`` and fail-open: on any error the Bash result is returned unchanged and
 nothing is reported.
 
-Public: ``create_main_dirty_reporter``, ``signatures``, ``signatures_of``,
-``record_baseline``.
+Public: ``create_main_dirty_reporter``, ``signatures``, ``signatures_of``.
 """
 from __future__ import annotations
 
@@ -96,22 +93,6 @@ def _save_seen(run_dir: Path, seen: dict) -> None:
     p = _seen_path(run_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_json(p, seen)
-
-
-def record_baseline(run_dir: "str | Path", main: "str | Path", rows: "list[dict]") -> None:
-    """Set *main*'s entry in the run's seen-file to *rows* (run_worktree.main_dirty, the
-    list just reported when a worktree was created). Best effort."""
-    run_dir, m = Path(run_dir), os.path.realpath(str(main))
-    try:
-        seen = _load_seen(run_dir)
-        seen[m] = signatures_of(m, rows)
-        reported = seen.get(REPORTED_KEY) if isinstance(seen.get(REPORTED_KEY), dict) else {}
-        reported[m] = sorted(set(reported.get(m) or ()) | set(seen[m]))
-        seen[REPORTED_KEY] = reported
-        _save_seen(run_dir, seen)
-    except Exception:  # noqa: BLE001 — a missing baseline only costs one silent scan
-        logger.warning("main_dirty_scan: baseline not recorded for %s", m, exc_info=True)
-
 
 
 _POOL: "list" = []
@@ -181,8 +162,8 @@ def _without_siblings(changed: "list[str]", mains: "dict[str, bool]", own: "set[
     return kept, len(changed) - len(kept)
 
 
-def _session_runs_light(sid: str) -> "list[dict]":
-    """This session's live v1 runs touched in the last 3 days, newest first. Owner and
+def _session_runs_light(sid: str) -> "list[str]":
+    """The ids of this session's live v1 runs touched in the last 3 days, newest first. Owner and
     status are the logged ones (``run_worktree._iter_runs``), never run.json's."""
     from core.run_worktree import _LIVE, _iter_runs
     from core.security_hooks import _pipeline_runs_root
@@ -195,7 +176,7 @@ def _session_runs_light(sid: str) -> "list[dict]":
             continue
         if mtime < cutoff or d.get("session_id") != sid or d.get("status") not in _LIVE:
             continue
-        out.append((mtime, {"id": d["id"], "project": d["project"], "status": d.get("status")}))
+        out.append((mtime, d["id"]))
     return [r for _t, r in sorted(out, key=lambda x: x[0], reverse=True)]
 
 
@@ -212,7 +193,7 @@ def create_main_dirty_reporter(session_context: "dict[str, Any]"):
         from core.security_hooks import _pipeline_runs_root
         # no-op path (every Bash call of every session): a stat-only prefilter, so the
         # full run scan below runs only for a session with a live run
-        light = {r["id"] for r in _session_runs_light(sid)}
+        light = set(_session_runs_light(sid))
         if not light:
             return None, None, None
         root = _pipeline_runs_root()

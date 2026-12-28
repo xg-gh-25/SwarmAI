@@ -104,15 +104,13 @@ def _source(path: str, category: str, cdf: dict[str, int]) -> str:
     return "chat"
 
 
-def scan_recent(kdir: Path, days: int = 7, now: float | None = None,
-                cdf: dict[str, int] | None = None) -> dict:
+def scan_recent(kdir: Path, days: int = 7) -> dict:
     """The recent feed: this window's items newest first (capped at ITEM_CAP), and the
     counts this window / the window before / by source, taken before the cap."""
-    now = time.time() if now is None else now
+    now = time.time()
     span = days * 24 * 3600
     cutoff, prev_cutoff = now - span, now - 2 * span
-    if cdf is None:
-        cdf = cdf_writes_since(cutoff)
+    cdf = cdf_writes_since(cutoff)
     items: list[dict] = []
     last_week = 0
     for parts, p in _walk(kdir):

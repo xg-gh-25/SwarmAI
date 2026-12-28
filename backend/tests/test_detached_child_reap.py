@@ -82,7 +82,7 @@ async def test_a_dead_backends_build_child_is_reaped_and_a_live_ones_is_kept():
         mgr = _manager()
         killed = await mgr._reap_by_pattern(
             DETACHED_CHILD_PATTERN, "detached_child", mgr._snapshot_known_pids(),
-            require_orphaned=True, previous_instance_only=True)
+            previous_instance_only=True)
         assert killed == 1
         assert _wait_gone(orphan)
         assert _alive(mine)                    # still doing this backend's work
@@ -101,13 +101,13 @@ async def test_the_reaper_pass_includes_detached_children():
     mgr = _manager()
     calls = []
 
-    async def spy(pattern, label, known, require_orphaned=False, previous_instance_only=False):
-        calls.append((pattern, require_orphaned, previous_instance_only))
+    async def spy(pattern, label, known, previous_instance_only=False):
+        calls.append((pattern, previous_instance_only))
         return 0
     mgr._reap_by_pattern = spy
     mgr._get_mcp_server_patterns = lambda: []
     await mgr._reap_orphans_impl()
-    assert (DETACHED_CHILD_PATTERN, True, True) in calls
+    assert (DETACHED_CHILD_PATTERN, True) in calls
 
 
 def test_spawn_child_runs_only_a_listed_module():

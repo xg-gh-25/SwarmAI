@@ -122,8 +122,8 @@ def current_platform() -> str:
     return PLATFORM_NAMES.get(sys.platform, sys.platform)
 
 
-def platform_supported(entry: dict, platform: Optional[str] = None) -> bool:
-    """Whether *entry* runs on *platform* (default: this backend's). An entry without a
+def platform_supported(entry: dict) -> bool:
+    """Whether *entry* runs on this backend's platform. An entry without a
     ``platforms`` list runs everywhere; one with a list runs only on the platforms it names;
     a ``platforms`` that is not a list of names runs nowhere (fail closed)."""
     plats = entry.get("platforms")
@@ -131,7 +131,7 @@ def platform_supported(entry: dict, platform: Optional[str] = None) -> bool:
         return True
     if not isinstance(plats, list):
         return False
-    return (platform or current_platform()) in {str(p).strip().lower() for p in plats}
+    return current_platform() in {str(p).strip().lower() for p in plats}
 
 
 def merge_layers(
@@ -440,9 +440,6 @@ def inject_channel_mcp(
             "SLACK_BOT_TOKEN": channel_context.get("bot_token", ""),
             "SLACK_CHANNEL_ID": channel_context.get("chat_id", ""),
         })
-        reply_to = channel_context.get("reply_to_message_id")
-        if reply_to:
-            env_vars["REPLY_TO_MESSAGE_ID"] = reply_to
 
     mcp_script = Path(__file__).resolve().parent.parent / "mcp_servers" / "channel_file_sender.py"
     if mcp_script.exists():
@@ -464,22 +461,17 @@ def inject_channel_mcp(
 # ---------------------------------------------------------------------------
 
 
-def load_mcp_config(
-    workspace_path: Path,
-    enable_mcp: bool,
-) -> tuple[dict, list[str]]:
+def load_mcp_config(workspace_path: Path) -> tuple[dict, list[str]]:
     """Load MCP server configuration from the two-layer file system.
 
-    Synchronous entry point called by
-    ``PromptBuilder._build_mcp_config()``.  No DB access — only reads
-    two JSON files from ``.claude/mcps/``.
+    Synchronous.  No DB access — only reads two JSON files from
+    ``.claude/mcps/``.
 
     Steps:
-      1. If *enable_mcp* is ``False``, return empty results immediately.
-      2. Read catalog layer (``mcp-catalog.json``, default enabled=False).
-      3. Read dev layer (``mcp-dev.json``, default enabled=True).
-      4. Merge layers (dev overrides catalog by ``id``, filter disabled).
-      5. Convert each enabled entry via ``add_mcp_server_to_dict()``.
+      1. Read catalog layer (``mcp-catalog.json``, default enabled=False).
+      2. Read dev layer (``mcp-dev.json``, default enabled=True).
+      3. Merge layers (dev overrides catalog by ``id``, filter disabled).
+      4. Convert each enabled entry via ``add_mcp_server_to_dict()``.
 
     Returns:
         Tuple of ``(mcp_servers, disallowed_tools)`` in the format
@@ -487,9 +479,6 @@ def load_mcp_config(
     """
     mcp_servers: dict = {}
     disallowed_tools: list[str] = []
-
-    if not enable_mcp:
-        return mcp_servers, disallowed_tools
 
     catalog_path, dev_path = get_mcp_file_paths(workspace_path)
 
@@ -526,7 +515,7 @@ def load_mcp_config_for_cli(workspace_path: Path) -> dict:
     Returns an **empty dict** when no enabled MCPs are found (callers
     should skip ``--mcp-config`` entirely in that case).
     """
-    mcp_servers, _ = load_mcp_config(workspace_path, enable_mcp=True)
+    mcp_servers, _ = load_mcp_config(workspace_path)
     if not mcp_servers:
         return {}
     return {"mcpServers": mcp_servers}

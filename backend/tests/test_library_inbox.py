@@ -18,7 +18,7 @@ def test_single_file_is_submitted_in_full_without_copy(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr("core.ingestion.sources.s6_external.extract_external",
                         lambda *a, **k: calls.append((a, k)) or [object()])
-    result = library_inbox.copy_to_inbox(knowledge, source)
+    result = library_inbox.copy_to_inbox(source)
     assert len(result) == 1
     assert calls[0][0][1] == "complete external report"
     assert calls[0][1]["evidence_anchor"].startswith("doc:")
@@ -26,18 +26,16 @@ def test_single_file_is_submitted_in_full_without_copy(tmp_path, monkeypatch):
 
 
 def test_directory_and_missing_source_are_rejected(tmp_path):
-    knowledge = tmp_path / "Knowledge"; knowledge.mkdir()
     directory = tmp_path / "directory"; directory.mkdir()
     with pytest.raises(ValueError):
-        library_inbox.copy_to_inbox(knowledge, directory)
+        library_inbox.copy_to_inbox(directory)
     with pytest.raises(FileNotFoundError):
-        library_inbox.copy_to_inbox(knowledge, tmp_path / "missing")
+        library_inbox.copy_to_inbox(tmp_path / "missing")
 
 
 def test_system_path_source_refused(tmp_path):
     system_file = Path("/etc/hosts")
     if not system_file.exists():
         pytest.skip("/etc/hosts not present")
-    knowledge = tmp_path / "Knowledge"; knowledge.mkdir()
     with pytest.raises(ValueError):
-        library_inbox.copy_to_inbox(knowledge, system_file)
+        library_inbox.copy_to_inbox(system_file)

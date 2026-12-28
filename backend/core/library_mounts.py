@@ -51,12 +51,6 @@ VALID_KINDS = ("code", "docs", "url")
 # the register-scope('SwarmAI') vs recall-scope(active-project) divergence.
 GLOBAL_SCOPE = "GLOBAL"
 
-# Health is a source-exists signal, NOT a content-freshness claim: 'fresh' = the
-# pointer resolves to a live dir/file; 'missing' = the source is gone (dangling
-# reference). 'stale' (source mtime > index) is set by the freshness job, which
-# then re-indexes the mount.
-VALID_HEALTH = ("fresh", "stale", "missing")
-
 
 def _add_column(conn: sqlite3.Connection, name: str, decl: str) -> None:
     """Add column *name*; another process (the API, a sweep, a child) may have added it
@@ -445,8 +439,7 @@ class LibraryMounts:
         # every sweep and be re-indexed forever. Added to tables made before it.
         # index_version: the DOCS_INDEX_VERSION a docs index was written with.
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(library_mounts)")}
-        # enabled_changes: counts enable/disable changes, so an indexer can tell that
-        # its mount was disabled (and maybe enabled again) while it ran.
+        # enabled_changes: no longer read or written; the column stays as it was created.
         for name, decl in (("indexed_empty_at", "TEXT"), ("index_version", "INTEGER"),
                            ("enabled_changes", "INTEGER NOT NULL DEFAULT 0")):
             if name not in cols:
@@ -462,7 +455,6 @@ class LibraryMounts:
         path: str,
         kind: str,
         briefing: str = "",
-        index_ref: Optional[str] = None,
     ) -> str:
         """Register a mount. Returns its id. Rejects an unknown kind (fail-closed).
 
@@ -474,9 +466,9 @@ class LibraryMounts:
         mid = uuid.uuid4().hex
         health = self._probe_health(path)
         self._conn.execute(
-            "INSERT INTO library_mounts (id, scope, path, kind, briefing, index_ref, health) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (mid, scope, path, kind, briefing, index_ref, health),
+            "INSERT INTO library_mounts (id, scope, path, kind, briefing, health) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (mid, scope, path, kind, briefing, health),
         )
         self._conn.commit()
         return mid
@@ -622,19 +614,6 @@ class LibraryMounts:
         except OSError:
             return "missing"
 
-    def refresh(self, mount_id: str) -> Optional[str]:
-        """Alias for check_health — re-probe + persist one mount's health."""
-        return self.check_health(mount_id)
-
-
-
-def _norm_path(path: str) -> str:
-    """Canonical path form for registry equality (never a prefix match)."""
-    try:
-        return str(Path(path.rstrip("/")).expanduser().resolve())
-    except OSError:
-        return path.rstrip("/")
-
 
 def _parse_sqlite_utc(text: str) -> Optional[float]:
     """Parse SQLite ``datetime('now')`` text ('YYYY-MM-DD HH:MM:SS', UTC) → epoch
@@ -683,8 +662,7 @@ def _source_max_mtime(root: Path) -> float:
     return newest
 
 
-def refresh_all_mounts(store: "LibraryMounts", scope: Optional[str] = None, *,
-                       reindex: bool = False) -> dict:
+def refresh_all_mounts(store: "LibraryMounts", *, reindex: bool = False) -> dict:
     """The periodic freshness sweep: re-probe every mount's health, persist it, and
     return a {scanned, fresh, stale, missing[, reindexing, rejudged]} summary.
 
@@ -696,7 +674,7 @@ def refresh_all_mounts(store: "LibraryMounts", scope: Optional[str] = None, *,
     mount is counted, not fatal)."""
     summary = {"scanned": 0, "fresh": 0, "stale": 0, "missing": 0}
     try:
-        rows = store.list_mounts(scope=scope)
+        rows = store.list_mounts()
     except Exception as exc:  # noqa: BLE001
         logger.warning("refresh_all_mounts: list failed: %s", exc)
         return summary
@@ -967,8 +945,6 @@ def _remove_mount_knowledge_chunks(mount_id: str) -> int:
         from core.knowledge_store import KnowledgeStore
         from core.vec_db import open_vec_db
         with open_vec_db() as conn:
-            if conn is None:
-                return 0
             kstore = KnowledgeStore(conn)
             kstore.ensure_tables()
             return kstore.remove_mount_chunks(mount_id)
@@ -1025,7 +1001,6 @@ def index_code_mount(store: "LibraryMounts", mount_id: str) -> dict:
         if row is None or row["kind"] != "code":
             return {"status": "skipped_non_code"}
         started = _index_started_stamp()
-        toggles = row["enabled_changes"]
         graph = GraphStore(db_path)
         # The one full rebuild, without routes (a library's routes have no reader) and
         # without the indexed stamp (a mount's freshness is its own last_synced). An
@@ -1061,12 +1036,10 @@ def index_code_mount(store: "LibraryMounts", mount_id: str) -> dict:
         # chunks above behind. Checked last, so a change after it clears what was
         # written itself.
         now = store.get_mount(mount_id)
-        if (now is None or not now["enabled"] or now["kind"] != "code"
-                or now["enabled_changes"] != toggles):
+        if now is None or not now["enabled"] or now["kind"] != "code":
             _remove_mount_knowledge_chunks(mount_id)
             if now is not None:
                 store.forget_index(mount_id)
-            # (enabled again since: forget_index lets the next sweep rebuild it)
             return {"status": "unmounted" if now is None
                     else "skipped_non_code" if now["kind"] != "code" else "disabled",
                     "symbols": total, "chunks": 0}
@@ -1143,8 +1116,6 @@ def _index_code_mount_docs(src: Path, mount_id: str) -> Optional[dict]:
     from core.vec_db import open_vec_db
     try:
         with open_vec_db() as conn:
-            if conn is None:
-                return None
             kstore = KnowledgeStore(conn)
             kstore.ensure_tables()
             return index_text_items(kstore, f"{MOUNT_KEY_PREFIX}{mount_id}/",
@@ -1207,7 +1178,7 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
       the UI badge reads it as not-recall-reachable.
 
     Returns {status: indexed|indexed_empty|skipped_non_docs|unknown|source_missing|
-    already_indexing|store_unavailable, chunks}.
+    already_indexing, chunks}.
     """
     row = store.get_mount(mount_id)
     if row is None:
@@ -1275,7 +1246,6 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
         if row is None or row["kind"] != "docs":
             return {"status": "skipped_non_docs", "chunks": 0}
         started = _index_started_stamp()
-        toggles = row["enabled_changes"]
         # Each document is read in a process of its own (seconds each), so one read
         # before is not read again while its mtime is unchanged: documents.json holds
         # each one's mtime and whether it gave text. A different DOCS_INDEX_VERSION
@@ -1285,8 +1255,6 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
                  if row["index_version"] == DOCS_INDEX_VERSION else {})
         documents: dict = {}
         with open_vec_db() as conn:
-            if conn is None:  # nothing read, nothing recorded: the next sweep tries again
-                return {"status": "store_unavailable", "chunks": 0}
             kstore = KnowledgeStore(conn)
             kstore.ensure_tables()
             # Shared delta-sync (knowledge_store.index_text_items): only content-bearing
@@ -1299,8 +1267,7 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
         # Unmount and disable clear a mount's chunks without this lock: one that landed
         # while this index ran left the chunks above behind (index_code_mount's check).
         now = store.get_mount(mount_id)
-        if (now is None or not now["enabled"] or now["kind"] != "docs"
-                or now["enabled_changes"] != toggles):
+        if now is None or not now["enabled"] or now["kind"] != "docs":
             _remove_mount_knowledge_chunks(mount_id)
             if now is not None:
                 store.forget_index(mount_id)

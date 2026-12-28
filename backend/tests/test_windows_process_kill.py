@@ -282,7 +282,7 @@ async def test_reap_by_pattern_on_windows_matches_cmdline_with_psutil(windows):
     mgr = _manager()
     killed = await mgr._reap_by_pattern(
         "claude_agent_sdk/(_bundled/claude|-c.*from claude_agent_sdk)", "claude",
-        mgr._snapshot_known_pids(), require_orphaned=True)
+        mgr._snapshot_known_pids())
     assert killed == 1
     assert windows.killed == [CLI]
 
@@ -352,7 +352,7 @@ async def test_reap_by_pattern_on_windows_spares_a_cli_not_provably_ours(windows
     mgr = _manager()
     killed = await mgr._reap_by_pattern(
         "claude_agent_sdk/(_bundled/claude|-c.*from claude_agent_sdk)", "claude",
-        mgr._snapshot_known_pids(), require_orphaned=True)
+        mgr._snapshot_known_pids())
     assert killed == 0
     assert windows.killed == []
 

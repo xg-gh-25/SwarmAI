@@ -30,7 +30,6 @@ every other search excludes them.
 """
 
 import hashlib
-import json
 import logging
 import os
 import re
@@ -72,7 +71,6 @@ _SKIP_DIRS = {"__pycache__", ".git", ".artifacts"}
 # nested `Archives/JobResults-*` — because the part-walk below includes the
 # top-level subdir name. This top-level exclusion is INTENTIONAL (same noise
 # class, design §5.8 spirit), not an accident — adversarial-review-confirmed.
-_SKIP_NESTED_DIRS = {"JobResults-2026-May", "JobResults-2026Q1"}
 _SKIP_NESTED_PREFIXES = ("JobResults",)  # any JobResults* dir = flow log, skip
 
 # Heading regex: ## or ### (not #, which is the file title)
@@ -320,7 +318,7 @@ class KnowledgeStore:
     # (source column, segmented column) pairs this table maintains.
     _SEG_PAIRS = (('content', 'content_seg'), ('heading', 'heading_seg'), ('source_file', 'source_file_seg'))
 
-    def _populate_seg_columns(self, chunk_size: int = 500) -> int:
+    def _populate_seg_columns(self) -> None:
         """Fill any NULL/stale ``*_seg`` value from its source column.
 
         Called before a rebuild so the index has something to derive from. The
@@ -334,7 +332,7 @@ class KnowledgeStore:
         rebuild that follows sit in ONE transaction holding the write lock the
         daemon needs (measured 27.7s for 41K rows), and an interrupted upgrade
         discards every row. Per-chunk commits let a killed migration resume,
-        because the predicate skips rows already done. Returns rows written.
+        because the predicate skips rows already done.
         """
         from .cjk_index import expand_cjk
 
@@ -349,13 +347,14 @@ class KnowledgeStore:
             cursor = self._conn.execute(
                 f"SELECT rowid, {src_cols}, {seg_cols} FROM knowledge_chunks")
         except sqlite3.DatabaseError:
-            return 0  # columns not present yet — ensure_tables adds them first
+            return  # columns not present yet — ensure_tables adds them first
 
         pending = []
         for row in cursor:
             wanted = [expand_cjk(str(v or "")) for v in row[1:1 + n]]
             if list(row[1 + n:1 + 2 * n]) != wanted:
                 pending.append((wanted, row[0]))
+        chunk_size = 500
         for i in range(0, len(pending), chunk_size):
             self._conn.commit()  # per chunk — see the docstring
             for wanted, rowid in pending[i:i + chunk_size]:
@@ -365,7 +364,6 @@ class KnowledgeStore:
         if pending:
             logger.info("knowledge_chunks: populated %d segmentation column set(s)",
                         len(pending))
-        return len(pending)
 
     def _reconcile_fresh_index(self) -> None:
         """Reconcile the index with its content source ONCE per database.
@@ -497,12 +495,10 @@ class KnowledgeStore:
         heading: Optional[str],
         content: str,
         content_hash: str,
-        metadata: Optional[dict] = None,
         *,
         commit: bool = True,
     ) -> int:
         """Insert or update a chunk. Returns the chunk rowid."""
-        metadata_json = json.dumps(metadata) if metadata else None
 
         # Check if exists
         existing = self._conn.execute(
@@ -535,19 +531,19 @@ class KnowledgeStore:
             # Update the chunk
             self._conn.execute(
                 "UPDATE knowledge_chunks SET heading = ?, content = ?, content_hash = ?, "
-                "metadata = ?, content_seg = ?, heading_seg = ?, source_file_seg = ?, "
+                "metadata = NULL, content_seg = ?, heading_seg = ?, source_file_seg = ?, "
                 "updated_at = datetime('now') "
                 "WHERE id = ?",
-                (heading, content, content_hash, metadata_json,
+                (heading, content, content_hash,
                  expand_cjk(content), expand_cjk(heading or ""),
                  expand_cjk(source_file), rowid),
             )
         else:
             cursor = self._conn.execute(
                 "INSERT INTO knowledge_chunks (source_file, chunk_index, heading, content, "
-                "content_hash, metadata, content_seg, heading_seg, source_file_seg) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (source_file, chunk_index, heading, content, content_hash, metadata_json,
+                "content_hash, content_seg, heading_seg, source_file_seg) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (source_file, chunk_index, heading, content, content_hash,
                  expand_cjk(content), expand_cjk(heading or ""), expand_cjk(source_file)),
             )
             rowid = cursor.lastrowid
@@ -818,7 +814,7 @@ class KnowledgeStore:
         scope_sql, scope_args = self._scope_clause(bind_project)
         try:
             rows = self._conn.execute(
-                "SELECT kc.id, kc.source_file, kc.chunk_index, kc.heading, kc.content, "
+                "SELECT kc.id, kc.source_file, kc.heading, kc.content, "
                 "rank "
                 "FROM knowledge_fts fts "
                 "JOIN knowledge_chunks kc ON kc.id = fts.rowid "
@@ -837,10 +833,9 @@ class KnowledgeStore:
             {
                 "id": row[0],
                 "source_file": row[1],
-                "chunk_index": row[2],
-                "heading": row[3],
-                "content": row[4],
-                "fts_rank": row[5],
+                "heading": row[2],
+                "content": row[3],
+                "fts_rank": row[4],
             }
             for row in rows
         ]
@@ -860,7 +855,7 @@ class KnowledgeStore:
         scope_sql, scope_args = self._scope_clause(bind_project)
         try:
             rows = self._conn.execute(
-                "SELECT kc.id, kc.source_file, kc.chunk_index, kc.heading, kc.content, "
+                "SELECT kc.id, kc.source_file, kc.heading, kc.content, "
                 "rank "
                 "FROM knowledge_fts fts "
                 "JOIN knowledge_chunks kc ON kc.id = fts.rowid "
@@ -874,10 +869,9 @@ class KnowledgeStore:
                 {
                     "id": row[0],
                     "source_file": row[1],
-                    "chunk_index": row[2],
-                    "heading": row[3],
-                    "content": row[4],
-                    "fts_rank": row[5],
+                    "heading": row[2],
+                    "content": row[3],
+                    "fts_rank": row[4],
                 }
                 for row in rows
             ]
@@ -1024,10 +1018,7 @@ def sync_knowledge_index(
             # path part so e.g. Archives/JobResults-2026Q1/*.md is excluded.
             rel_to_sub = md_file.relative_to(subdir)
             parts = (subdir.name, *rel_to_sub.parts[:-1])
-            if any(
-                p in _SKIP_NESTED_DIRS or p.startswith(_SKIP_NESTED_PREFIXES)
-                for p in parts
-            ):
+            if any(p.startswith(_SKIP_NESTED_PREFIXES) for p in parts):
                 continue
             # files a Hive run brought back (core/hive_files): deliverables on disk,
             # not knowledge -- what a Hive wrote reaches recall only through CDF

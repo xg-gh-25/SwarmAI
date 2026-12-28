@@ -412,17 +412,6 @@ def test_index_docs_reads_the_kind_under_its_lock(tmp_path, store, monkeypatch):
     assert lm.index_docs_mount(store, mid)["status"] == "skipped_non_docs"
 
 
-def test_an_unavailable_store_records_nothing(tmp_path, store, monkeypatch):
-    import core.library_mounts as lm
-    import core.vec_db as vec_db
-    monkeypatch.setattr(lm, "_mounts_dir", lambda: tmp_path / "mounts")
-    monkeypatch.setattr(vec_db, "open_vec_db", lambda *a, **k: contextlib.nullcontext(None))
-    mid = store.add_mount(scope="S", path=str(_docs(tmp_path)), kind="docs")
-    assert lm.index_docs_mount(store, mid)["status"] == "store_unavailable"
-    row = store.get_mount(mid)
-    assert row["indexed_empty_at"] is None and row["last_synced"] is None
-
-
 def test_a_future_mtime_does_not_keep_a_mount_stale(tmp_path, store):
     d = _docs(tmp_path)
     mid = store.add_mount(scope="S", path=str(d), kind="docs"); store.mark_synced(mid)

@@ -1601,7 +1601,6 @@ def test_comparing_an_entry_with_its_pin_never_makes_the_install_key(tmp_path, m
     assert mcp_alignment.entry_digest(entry) is None
     assert mcp_alignment.aligned_started("x", ["x"], {"x": None}) is None
     assert mcp_alignment.aligned_started("x", ["x"], {}) is None
-    assert mcp_alignment.aligned_fingerprint("x", ["x"], {"x": None}) is None
     assert not key.exists()
     pins = mcp_alignment.snapshot(["x"])
     assert key.exists() and pins["x"] and mcp_alignment.aligned_started("x", ["x"], pins) is not None

@@ -39,7 +39,6 @@ from .session_unit import (
     subprocess_executor,
     rss_executor as _rss_executor,
 )
-from core.project_registry import DEFAULT_PROJECT_NAME
 from core.resource_monitor import ResourceMonitor
 from core.process_compat import find_pids_by_cmdline, is_windows, kill_pid
 
@@ -1739,10 +1738,12 @@ class LifecycleManager:
         pattern: str,
         label: str,
         known_pids: set[int],
-        require_orphaned: bool = False,
         previous_instance_only: bool = False,
     ) -> int:
-        """Find and kill processes matching *pattern* via ``pgrep -f``.
+        """Find and kill orphaned processes matching *pattern* via ``pgrep -f``.
+
+        Only a process confirmed as a SwarmAI orphan via its ownership tag
+        (SWARMAI_OWNER_PID) is killed; one without the tag never is.
 
         Windows has no ``pgrep``: there the command lines are matched through psutil
         (``process_compat.find_pids_by_cmdline``), and the kill is TerminateProcess.
@@ -1751,11 +1752,7 @@ class LifecycleManager:
             pattern: Regex passed to ``pgrep -f``.
             label: Human-readable name for log messages.
             known_pids: PIDs to skip (active session PIDs + self).
-            require_orphaned: If True, only kill processes confirmed as
-                SwarmAI orphans via ownership tag (SWARMAI_OWNER_PID).
-                Processes without the tag are never killed.
-            previous_instance_only: with *require_orphaned*, only a process whose
-                owning backend is dead (``_is_owned_orphan``).
+            previous_instance_only: only a process whose owning backend is dead (``_is_owned_orphan``).
 
         Returns:
             Number of processes killed.
@@ -1787,10 +1784,9 @@ class LifecycleManager:
             if pid == os.getpid() or pid in known_pids:
                 continue
 
-            if require_orphaned:
-                if not await self._is_owned_orphan(
-                        pid, previous_instance_only=previous_instance_only):
-                    continue
+            if not await self._is_owned_orphan(
+                    pid, previous_instance_only=previous_instance_only):
+                continue
 
             try:
                 from core import kill_audit
@@ -1834,7 +1830,6 @@ class LifecycleManager:
         Reads mcp-dev.json to extract command basenames dynamically. When the config
         cannot be read there is nothing to match: no process is reaped by a guessed name.
         """
-        _FALLBACK_PATTERNS: list[str] = []
         try:
             from config import get_swarmws
 
@@ -1842,7 +1837,7 @@ class LifecycleManager:
 
             mcp_config_path = Path(ws_path) / ".claude" / "mcps" / "mcp-dev.json"
             if not mcp_config_path.exists():
-                return _FALLBACK_PATTERNS
+                return []
 
             config = json.loads(mcp_config_path.read_text(encoding="utf-8"))
 
@@ -1865,10 +1860,10 @@ class LifecycleManager:
                         basename = Path(cmd).name
                         if basename and basename not in patterns:
                             patterns.append(basename)
-            return patterns if patterns else _FALLBACK_PATTERNS
+            return patterns
         except Exception as exc:
             logger.debug("Failed to read MCP config for reaper patterns: %s", exc)
-            return _FALLBACK_PATTERNS
+            return []
 
     async def _reap_orphans(self) -> None:
         """Find and kill orphaned SwarmAI processes via ownership tags.
@@ -1911,12 +1906,12 @@ class LifecycleManager:
 
             await self._reap_by_pattern(
                 "claude_agent_sdk/(_bundled/claude|-c.*from claude_agent_sdk)",
-                "claude", known, require_orphaned=True,
+                "claude", known,
             )
             from core.code_intel.build import DETACHED_CHILD_PATTERN
             await self._reap_by_pattern(
                 DETACHED_CHILD_PATTERN, "detached_child",
-                self._snapshot_known_pids(), require_orphaned=True,
+                self._snapshot_known_pids(),
                 previous_instance_only=True,
             )
 
@@ -1929,7 +1924,6 @@ class LifecycleManager:
                 await self._reap_by_pattern(
                     merged_pattern, "mcp",
                     self._snapshot_known_pids(),
-                    require_orphaned=True,
                 )
         except Exception as exc:
             logger.warning("Orphan reaper failed (non-fatal): %s", exc)

@@ -6,8 +6,7 @@ one file had it reported in full after every Bash call of this run.
 
 What is tested (a real repo and run worktree, as test_main_dirty_scan_v1): the second
 change of a reported path comes as one summary line naming it, not the full report; a
-path seen for the first time still gets the full report; a path dirty at worktree
-creation (the baseline, reported then) counts as reported.
+path seen for the first time still gets the full report.
 """
 from __future__ import annotations
 
@@ -34,15 +33,3 @@ def test_a_reported_path_changing_again_is_one_summary_line(tmp_path, monkeypatc
     (repo / "app.py").write_text("value = 444\n", encoding="utf-8")      # only the old one
     third = _context(_invoke(reporter))
     assert "still changing, reported before:" in third and V1_MAIN_EDIT_REMEDY not in third
-
-
-def test_a_baseline_path_counts_as_reported(tmp_path, monkeypatch):
-    from core import main_dirty_scan as mds
-    repo, engine = _start_v1_run(tmp_path, monkeypatch)
-    (repo / "app.py").write_text("value = 5\n", encoding="utf-8")
-    from core import run_worktree as rw
-    mds.record_baseline(engine.run_dir, repo, rw.main_dirty(str(repo)))   # as creation does
-    reporter = create_main_dirty_reporter({"sdk_session_id": "session-v1"})
-    (repo / "app.py").write_text("value = 6\n", encoding="utf-8")
-    out = _context(_invoke(reporter))
-    assert "still changing, reported before:" in out and V1_MAIN_EDIT_REMEDY not in out, out

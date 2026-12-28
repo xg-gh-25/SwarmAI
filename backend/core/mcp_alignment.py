@@ -23,12 +23,12 @@ Host's (another operating system's paths). What is the same on both sides is the
   http server that needs headers the list cannot carry, an environment value pointing at
   SwarmAI's database) is ``unusable`` with why. Nothing is guessed: no other file, no
   similar name, no install tool, no program or company is recognised.
-- **Remembered answers** (``aligned_fingerprint``): the person's "approve and remember"
+- **Remembered answers** (``aligned_started``): the person's "approve and remember"
   answers count for a server of the same fingerprint only (core/mcp_declarations). On such
   a Hive, an answer the Host synced for a tool of an aligned server counts for the
   entry the alignment writes from this machine's config, and only when the server a
   session started under that name is exactly that entry, environment included
-  (``aligned_started``: an entry of another layer or environment under the same name gets
+  (an entry of another layer or environment under the same name gets
   nothing, whoever wrote it, so no MCP list needs a deny rule of its own), and as long as
   that entry, its environment included (``entry_digest``), is the one the Host pinned for
   this machine at the name's first sync (core/host_sync ``pins_for``: the first hash the
@@ -50,7 +50,7 @@ nothing of it is logged but names. The Hive's dev layer is written atomically wi
 
 Public: ``SOURCE``, ``USER_CONFIG``, ``ERRORS``, ``CHANGED``, ``NOT_PINNED``, ``user_config_path``,
 ``host_servers``, ``machine_servers``, ``entry_for``, ``entry_digest``, ``snapshot``,
-``align``, ``status``, ``layer_error``, ``aligned_fingerprint``, ``aligned_started``.
+``align``, ``status``, ``layer_error``, ``aligned_started``.
 """
 from __future__ import annotations
 
@@ -116,13 +116,13 @@ def host_servers(workspace: Path) -> dict[str, Optional[str]]:
 _CACHE: dict[str, tuple[tuple, dict]] = {}
 
 
-def machine_servers(path: Optional[Path] = None, strict: bool = False) -> Optional[dict[str, Any]]:
+def machine_servers(strict: bool = False) -> Optional[dict[str, Any]]:
     """The top-level ``mcpServers`` of the machine user's Claude Code config (cached per
     mtime and size); ``{}`` when the file is missing, has no servers, or cannot be read
     (too large, being rewritten, not that format). With *strict*, None when it is missing
     or cannot be read: a config that is not there or could not be read is not a config
     without servers (the Host pins nothing from it, core/host_sync)."""
-    p = Path(path) if path is not None else user_config_path()
+    p = user_config_path()
     try:
         st = os.stat(p)
     except OSError:
@@ -208,15 +208,6 @@ CHANGED = "its entry on this machine changed since the last sync from the Host"
 NOT_PINNED = ("it was not on this machine at the last sync from the Host; it is aligned at the "
               "next sync that reads it here, without the person's remembered answers or "
               "overrides, as it was added after the name's first sync")
-
-
-def _fp_of(name: str, entry: dict) -> Optional[str]:
-    """The fingerprint of *entry* as a session starts it (core/mcp_declarations)."""
-    from core.mcp_config_loader import add_mcp_server_to_dict
-    from core.mcp_declarations import fingerprint
-    built: dict = {}
-    add_mcp_server_to_dict(entry, built, [], set())
-    return fingerprint(built.get(name))
 
 
 #: the per-install key ``entry_digest`` is keyed with, in the daemon's data dir (0600)
@@ -324,10 +315,10 @@ def _plan(names: Iterable[str], servers: Mapping[str, Any],
     return entries, missing, unusable
 
 
-def snapshot(names: Iterable[str], config_path: Optional[Path] = None) -> dict[str, Optional[str]]:
+def snapshot(names: Iterable[str]) -> dict[str, Optional[str]]:
     """``{name: entry_digest of the machine's usable entry, or None}`` for *names* now:
     what the Hive reports and the Host pins (core/host_sync ``machine_entries``)."""
-    servers = machine_servers(config_path)
+    servers = machine_servers()
     key = _make_secret()
     out: dict[str, Optional[str]] = {}
     for name in names:
@@ -371,7 +362,7 @@ def _write_layer(path: Path, entries: list) -> None:
         raise
 
 
-def align(workspace: Path, names: Iterable[str], config_path: Optional[Path] = None,
+def align(workspace: Path, names: Iterable[str],
           pinned: Optional[Mapping[str, Optional[str]]] = None) -> dict:
     """Write the machine's servers of *names* into *workspace*'s dev layer (module doc);
     ``{"aligned", "missing", "unusable", "kept"}`` (names; ``unusable``: name → why). With
@@ -379,7 +370,7 @@ def align(workspace: Path, names: Iterable[str], config_path: Optional[Path] = N
     a JSON list is left alone (``error``), so nothing of the Hive's own is lost."""
     from core.mcp_config_loader import get_mcp_file_paths
     names = list(dict.fromkeys(n for n in names if isinstance(n, str)))[:MAX_NAMES]
-    entries, missing, unusable = _plan(names, machine_servers(config_path), pinned)
+    entries, missing, unusable = _plan(names, machine_servers(), pinned)
     _catalog, dev = get_mcp_file_paths(Path(workspace))
     current: list = []
     if dev.exists():
@@ -404,21 +395,20 @@ def align(workspace: Path, names: Iterable[str], config_path: Optional[Path] = N
             "kept": kept}
 
 
-def status(names: Iterable[str], config_path: Optional[Path] = None,
+def status(names: Iterable[str],
            pinned: Optional[Mapping[str, Optional[str]]] = None) -> dict:
     """What ``align`` would find for *names* now, without writing anything:
     ``{"found", "missing", "unusable"}``."""
-    entries, missing, unusable = _plan(list(names), machine_servers(config_path), pinned)
+    entries, missing, unusable = _plan(list(names), machine_servers(), pinned)
     return {"found": sorted(entries), "missing": sorted(missing),
             "unusable": dict(sorted(unusable.items()))}
 
 
 def aligned_started(server: str, names: Iterable[str],
-                    pinned: Mapping[str, Optional[str]],
-                    config_path: Optional[Path] = None) -> Optional[tuple[str, str]]:
+                    pinned: Mapping[str, Optional[str]]) -> Optional[tuple[str, str]]:
     """(``fingerprint``, ``started_digest``) of the config a session starts from the
     aligned entry of the Host's name whose tool-name form is *server*, while that entry is
-    at its pin in *pinned* (``aligned_fingerprint``; the callers that credit answers pass
+    at its pin in *pinned* (the callers that credit answers pass
     the first pins only, core/host_sync ``credited``); None otherwise. A session's server under that
     name gets the person's synced answers only when its own pair is this one
     (core/mcp_declarations ``remembered``)."""
@@ -427,7 +417,7 @@ def aligned_started(server: str, names: Iterable[str],
     names = list(names)
     if sum(1 for n in names if isinstance(n, str) and normalize(n) == server) > 1:
         return None                     # two Host names share this form: neither is credited
-    servers = machine_servers(config_path)
+    servers = machine_servers()
     for name in names:
         if not isinstance(name, str) or normalize(name) != server or name not in servers:
             continue
@@ -438,23 +428,4 @@ def aligned_started(server: str, names: Iterable[str],
         add_mcp_server_to_dict(entry, built, [], set())
         fp, sd = fingerprint(built.get(name)), started_digest(built.get(name))
         return (fp, sd) if fp and sd else None
-    return None
-
-
-def aligned_fingerprint(server: str, names: Iterable[str],
-                        pinned: Mapping[str, Optional[str]],
-                        config_path: Optional[Path] = None) -> Optional[str]:
-    """The fingerprint of the server this machine's config gives the Host's name whose
-    tool-name form is *server* (core/mcp_declarations ``normalize``), as a session starts
-    it, when it is still the one the install pinned (*pinned*); None when *server* is not
-    one of *names*, the machine has no usable entry, or the entry changed since."""
-    from core.mcp_declarations import normalize
-    servers = machine_servers(config_path)
-    for name in names:
-        if not isinstance(name, str) or normalize(name) != server or name not in servers:
-            continue
-        entry, _why = entry_for(name, servers[name])
-        if entry is None or not _at_pin(name, entry, pinned):
-            return None
-        return _fp_of(name, entry)
     return None

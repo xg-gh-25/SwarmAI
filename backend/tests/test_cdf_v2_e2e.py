@@ -303,7 +303,7 @@ def test_s6_library_inbox_and_link_rejections(cdf_env, monkeypatch) -> None:
             }], raw="typed fixture")
 
     monkeypatch.setattr(extract_llm, "BedrockExtractor", LibraryExtractor)
-    outcomes = library_inbox.copy_to_inbox(cdf_env["workspace"] / "Knowledge", source)
+    outcomes = library_inbox.copy_to_inbox(source)
     assert len(outcomes) == 1
     link = {
         "kind": "reference", "reference_kind": "link", "scope": "world",

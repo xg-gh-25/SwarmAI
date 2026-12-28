@@ -567,14 +567,14 @@ class TestP9ErrorHandlingOnDeadProcess:
 # ---------------------------------------------------------------------------
 
 class TestP10ExistingReaperPatterns:
-    """P10: _reap_orphans calls correct patterns with correct require_orphaned flags.
+    """P10: _reap_orphans calls correct patterns.
 
     Validates: Requirements 3.11, 3.12
     """
 
     @pytest.mark.asyncio
-    async def test_reaper_patterns_and_flags(self):
-        """_reap_orphans calls patterns with require_orphaned=True, and none for a
+    async def test_reaper_patterns(self):
+        """_reap_orphans calls the claude pattern, and none for a
         program the person may run themselves (a dev server, pytest).
         """
         from core.lifecycle_manager import LifecycleManager
@@ -586,11 +586,10 @@ class TestP10ExistingReaperPatterns:
 
         calls_log = []
 
-        async def mock_reap_by_pattern(pattern, label, known_pids, require_orphaned=False):
+        async def mock_reap_by_pattern(pattern, label, known_pids):
             calls_log.append({
                 "pattern": pattern,
                 "label": label,
-                "require_orphaned": require_orphaned,
             })
             return 0
 
@@ -600,9 +599,6 @@ class TestP10ExistingReaperPatterns:
         # Find the claude pattern call
         claude_calls = [c for c in calls_log if "claude" in c["label"]]
         assert len(claude_calls) >= 1, "Should have at least one 'claude' pattern call"
-        assert claude_calls[0]["require_orphaned"] is True, (
-            "claude pattern should require orphaned to avoid killing active sessions"
-        )
 
         # every agent Bash inherits SWARMAI_OWNER_PID: a user's own `python main.py`
         # or pytest run is never a reaper target

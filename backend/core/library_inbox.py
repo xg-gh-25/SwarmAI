@@ -57,12 +57,11 @@ def _is_system_path(resolved: Path) -> bool:
     return False
 
 
-def copy_to_inbox(knowledge_dir: Path, source: Path) -> list:
+def copy_to_inbox(source: Path) -> list:
     """Validate one external file and submit its complete content through S6.
 
     The historical function name remains the endpoint entry point; no copy occurs.
     """
-    _ = knowledge_dir
     source = Path(source).expanduser()
     if not source.exists():
         raise FileNotFoundError(f"source does not exist: {source}")

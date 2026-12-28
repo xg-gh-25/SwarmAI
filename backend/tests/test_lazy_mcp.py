@@ -139,9 +139,7 @@ class TestTierBackwardCompat:
     def test_missing_tier_defaults_to_always(self, mcp_workspace_no_tiers):
         from core.mcp_config_loader import load_mcp_config
 
-        servers, disallowed = load_mcp_config(
-            mcp_workspace_no_tiers, enable_mcp=True,
-        )
+        servers, disallowed = load_mcp_config(mcp_workspace_no_tiers)
         # Both MCPs should load (no tier = always)
         assert len(servers) == 2
         assert "builder-mcp" in servers
@@ -164,7 +162,7 @@ class TestTierBackwardCompat:
 
         from core.mcp_config_loader import load_mcp_config
 
-        servers, _ = load_mcp_config(tmp_path, enable_mcp=True)
+        servers, _ = load_mcp_config(tmp_path)
         # Invalid tier should be treated as always — MCP loads
         assert "test-mcp" in servers
 
