@@ -39,7 +39,7 @@ export const detail = (id: string, over: Partial<BotDetail> = {}): BotDetail => 
   status_params: {}, summary: { ...PAGE.summary, open_escalations: [], open_items: [] }, proposals: [],
   open_loops: { promised: [], waiting: [] }, ...over });
 export const job = (id: string, over: Partial<JobRosterRow> = {}): JobRosterRow => ({ id, name: `Job ${id}`, consecutiveFailures: 0, enabled: true,
-  lastRun: '2026-12-25T01:00:00Z', lastError: null, schedule: '0 1 * * *', lastStatus: 'success', type: 'agent_task', category: 'user',
+  lastRun: '2026-12-25T01:00:00Z', lastError: null, schedule: '0 1 * * *', lastStatus: 'success', type: 'agent_task',
   source: 'user', totalRuns: 3, ...over });
 
 export interface World {
@@ -91,7 +91,7 @@ export function serve(over: Partial<World> = {}) {
   bots.reviewSources.mockResolvedValue([]);
   bots.templates.mockResolvedValue([]);
   jobs.fetchRoster.mockImplementation(async () => world.jobs);
-  jobs.fetchJobRuns.mockResolvedValue({ jobId: '', lastOutput: null, lastOutputDate: null, recent: [] });
+  jobs.fetchJobRuns.mockResolvedValue({ jobId: '', lastOutput: null, recent: [] });
   return { world, inbox, bots, jobs };
 }
 

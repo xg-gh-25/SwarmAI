@@ -56,7 +56,6 @@ from .executor import (
     _FAILURE_ALERT_THRESHOLD,
 )
 from .cron_utils import is_cron_due
-from .job_manager import save_yaml
 from .paths import (
     STATE_FILE, CONFIG_FILE, USER_JOBS_FILE,
 )
@@ -167,12 +166,14 @@ def load_jobs() -> list[Job]:
     if USER_JOBS_FILE.exists():
         try:
             with open(USER_JOBS_FILE) as f:
-                data = yaml.safe_load(f) or {}
+                user_jobs = (yaml.safe_load(f) or {}).get("jobs") or []
+            if not isinstance(user_jobs, list):
+                raise ValueError("'jobs' is not a list")
         except Exception as e:
             logger.warning(f"Failed to load user jobs: {e}")
             return all_jobs
 
-        for jd in data.get("jobs", []):
+        for jd in user_jobs:
             try:
                 job_id = jd["id"]
                 if job_id in seen_ids:
@@ -296,15 +297,16 @@ def _state_now() -> SchedulerState:
     return state
 
 
-def _is_deleted(job_id: str) -> bool:
+def is_deleted(job_id: str) -> bool:
     """Whether the job's definition is gone: neither loaded nor in the jobs file. A file that
     is unreadable or empty proves nothing (an editor may be writing it), so a record is then
-    kept rather than lost; no file at all means there are no user jobs."""
+    kept rather than lost; no file at all means there are no user jobs. On a worker Hive,
+    whose ``load_jobs`` is an allowlist, also True for a system job that does not run there."""
     if any(j.id == job_id for j in load_jobs()):
         return False
     try:
         data = yaml.safe_load(USER_JOBS_FILE.read_text())
-        return job_id not in {jd.get("id") for jd in data["jobs"]}
+        return job_id not in {jd.get("id") for jd in data.get("jobs") or []}
     except FileNotFoundError:
         return True
     except Exception:  # noqa: BLE001 — see above
@@ -332,12 +334,12 @@ def _record_end(job: Job, ran: SchedulerState, result: JobResult, *, seen: "JobS
 
     def change(disk: SchedulerState) -> None:
         for job_id in pruned:
-            if _is_deleted(job_id):
+            if is_deleted(job_id):
                 disk.jobs.pop(job_id, None)
         now = disk.jobs.get(job.id)
         later = (now is not None and now != seen and now.last_run and record and record.last_run
                  and now.last_run > record.last_run)
-        if record and not later and not _is_deleted(job.id):
+        if record and not later and not is_deleted(job.id):
             disk.jobs[job.id] = record.model_copy(deep=True)
         for event in disk.pending_events:
             if event.get("event_id") in consumed:
@@ -808,34 +810,8 @@ def list_jobs() -> None:
     print(json.dumps(result, indent=2, default=str))
 
 
-def toggle_job(job_id: str, enabled: bool) -> None:
-    """Enable or disable a user job in user-jobs.yaml. System jobs are defined in code
-    (system_jobs.py), not in a file, so they cannot be toggled here."""
-    action = "enable" if enabled else "disable"
-
-    if job_id in SYSTEM_JOB_IDS:
-        print(f"Job '{job_id}' is a system job (defined in code); it cannot be {action}d here",
-              file=sys.stderr)
-        sys.exit(1)
-
-    path = USER_JOBS_FILE
-    if path.exists():
-        with open(path) as f:
-            data = yaml.safe_load(f) or {}
-
-        for jd in data.get("jobs", []):
-            if jd.get("id") == job_id:
-                jd["enabled"] = enabled
-                save_yaml(path, data)
-                print(f"Job '{job_id}' {action}d in {path.name}")
-                return
-
-    print(f"Job '{job_id}' not found", file=sys.stderr)
-    sys.exit(1)
-
-
 def validate_config() -> None:
-    """Validate config.yaml and jobs.yaml for errors."""
+    """Validate config.yaml, the jobs and state.json for errors."""
     errors = []
 
     # Validate config
@@ -849,7 +825,7 @@ def validate_config() -> None:
     # Validate jobs
     try:
         jobs = load_jobs()
-        print(f"jobs.yaml + user-jobs.yaml: {len(jobs)} jobs loaded OK")
+        print(f"system jobs + user-jobs.yaml: {len(jobs)} jobs loaded OK")
 
         # Check for invalid cron expressions
         for job in jobs:
@@ -865,7 +841,7 @@ def validate_config() -> None:
                 except ValueError as e:
                     errors.append(f"Job '{job.id}': invalid cron: {e}")
     except Exception as e:
-        errors.append(f"jobs.yaml: {e}")
+        errors.append(f"user-jobs.yaml: {e}")
 
     # Validate state
     try:
@@ -913,8 +889,6 @@ def main():
     parser.add_argument("--run-now", type=str, metavar="JOB_ID", help="Force-run a specific job")
     parser.add_argument("--status", action="store_true", help="Show scheduler state")
     parser.add_argument("--list-jobs", action="store_true", help="List all jobs (JSON)")
-    parser.add_argument("--enable", type=str, metavar="JOB_ID", help="Enable a job")
-    parser.add_argument("--disable", type=str, metavar="JOB_ID", help="Disable a job")
     parser.add_argument("--validate", action="store_true", help="Validate config and jobs")
     args = parser.parse_args()
 
@@ -922,10 +896,6 @@ def main():
         show_status()
     elif args.list_jobs:
         list_jobs()
-    elif args.enable:
-        toggle_job(args.enable, True)
-    elif args.disable:
-        toggle_job(args.disable, False)
     elif args.validate:
         validate_config()
     else:

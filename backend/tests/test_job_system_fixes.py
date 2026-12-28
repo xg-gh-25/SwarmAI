@@ -221,7 +221,7 @@ class TestLastErrorPersistence:
         """A PERMANENT auth failure must not retry invisibly forever: past the threshold it
         surfaces as a BLOCKING item, distinct from a code failure. The person's sign-in works,
         so it is Swarm's to find out what failed, not theirs to sign in for."""
-        from jobs.models import SchedulerState, JobState, JobResult
+        from jobs.models import Job, SchedulerState, JobState, JobResult
         from jobs.executor import _update_job_state, _FAILURE_ALERT_THRESHOLD
         from core.attention_authority import _collect_jobs, TIER_BLOCKING
         from jobs import scheduler as sched
@@ -236,8 +236,9 @@ class TestLastErrorPersistence:
         assert state.jobs["stuck"].consecutive_auth_failures == _FAILURE_ALERT_THRESHOLD
         # It must now appear as a BLOCKING attention item (was structurally invisible
         # before the fix: _collect_jobs only checked consecutive_failures).
+        job = Job(id="stuck", name="Stuck", type="script", schedule="0 * * * *")
         with patch("jobs.scheduler.load_state", return_value=state), \
-             patch("jobs.scheduler.load_jobs", return_value=[]):
+             patch("jobs.scheduler.load_jobs", return_value=[job]):
             items = _collect_jobs()
         auth_items = [i for i in items if i.id == "job:stuck"]
         assert len(auth_items) == 1

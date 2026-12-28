@@ -161,7 +161,6 @@ class Job(BaseModel):
     schedule: str                  # cron expression OR "after:<job-id>"
     enabled: bool = True
     category: Literal["system", "user"] = "system"
-    created: datetime | None = None
     config: dict[str, Any] = {}
     safety: JobSafety = Field(default_factory=JobSafety)
     # May run for many minutes to hours. The scheduler runs such a job on a worker of its
@@ -203,7 +202,6 @@ class JobState(BaseModel):
     # so it can escalate to the BLOCKING Need-You queue past a threshold.
     consecutive_auth_failures: int = 0
     total_runs: int = 0
-    total_tokens: int = 0
 
 
 class SchedulerState(BaseModel):
@@ -211,4 +209,3 @@ class SchedulerState(BaseModel):
     ledger's (core/usage_report.month_spend), not a field here."""
     jobs: dict[str, JobState] = {}
     pending_events: list[dict[str, Any]] = []  # event queue for on:<event> jobs; done_by: the jobs that answered it
-    last_scheduler_run: datetime | None = None

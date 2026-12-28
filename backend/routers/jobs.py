@@ -162,7 +162,7 @@ async def unified_status():
     # 1. Scheduled jobs (cron + user)
     try:
         from jobs.scheduler import load_state, load_jobs
-        # load_state/load_jobs read state.json + jobs.yaml/user-jobs.yaml (blocking) —
+        # load_state/load_jobs read state.json + user-jobs.yaml (blocking) —
         # both off the event loop in one worker thread (run_b2d3ece0).
         def _load():
             return load_state(), load_jobs()
@@ -258,7 +258,6 @@ class JobRunEntry(BaseModel):
 class JobRunsResponse(BaseModel):
     job_id: str
     last_output: str | None = None
-    last_output_date: str | None = None
     recent: list[JobRunEntry] = []
 
 
@@ -294,7 +293,7 @@ async def job_runs(job_id: str):
     containment-checked with resolve()+is_relative_to — the raw param is never
     concatenated into a path without that guard.
     """
-    empty = JobRunsResponse(job_id=job_id, last_output=None, last_output_date=None, recent=[])
+    empty = JobRunsResponse(job_id=job_id, last_output=None, recent=[])
 
     # The whole history read (JOB_RESULTS_JSONL read + parse + per-run .md reads) is
     # blocking FS I/O — run it in ONE worker thread (run_b2d3ece0), not on the loop.
@@ -342,7 +341,6 @@ async def job_runs(job_id: str):
 
         # Full last-output body: the newest run that actually has a readable .md.
         last_output: str | None = None
-        last_output_date: str | None = None
         for rec in matches:
             date = (rec.get("run_at") or "")[:10]
             if not date:
@@ -353,13 +351,11 @@ async def job_runs(job_id: str):
             body = _read_output_body(candidate)
             if body:
                 last_output = body
-                last_output_date = date
                 break
 
         return JobRunsResponse(
             job_id=job_id,
             last_output=last_output,
-            last_output_date=last_output_date,
             recent=recent,
         )
 

@@ -171,8 +171,6 @@ scripts/probe_recall.py:_seed_projects  # exempt: probe writes into its own temp
 scripts/scenario_runner.py:run_scenario_raw  # exempt: temp scenario files
 scripts/swarm_select_tests.py:_write_json  # exempt: test selector cache
 scripts/update_convergence.py:append_to_convergence  # exempt: release tool; appends to docs/CONVERGENCE.md in the repo
-skills/s_loops-health/scripts/loops_health_check.py:SelfLoopsHealthEngine._record_history  # exempt: loops health history JSON
-skills/s_loops-health/scripts/loops_health_check.py:main  # exempt: loops health report output
 skills/s_pollinate/scripts/render_style_thumbnails.py:main  # exempt: style thumbnail output
 skills/s_project-manager/scripts/verify_ddd_complete.py:record_setup_state  # exempt: .artifacts/setup.json
 templates/ddd-skills/s_ddd-persist/scripts/locked_write.py:locked_read_modify_write  # exempt: runs only on hosts without SwarmAI; refuses when SWARM_BACKEND_BIN is set (CDF writes DDD docs there)

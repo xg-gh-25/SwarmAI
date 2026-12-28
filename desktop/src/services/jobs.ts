@@ -1,14 +1,13 @@
 /**
  * Scheduled-job status API service layer.
  *
- * Read access to the Swarm Job System's per-job status for the Radar sidebar's
- * attention queue (enabled jobs with consecutive_failures > 0 → 🔔). Surfaces
- * consecutive_failures, enabled, last_run, and last_error — the last so the
- * 🔔 card shows WHY a job failed, not just that it did (run_f1a9b1ab).
+ * What the Scheduled jobs page (components/bots/JobsPage) reads and starts: the roster, one
+ * job's runs, and "run now".
  *
  * Exports:
- * - jobsService  — object with fetchJobs()
- * - JobStatus    — camelCase frontend representation of one job's status
+ * - jobsService   — fetchRoster(), fetchJobRuns(), runJob()
+ * - JobRosterRow  — one job as the page shows it; jobToRosterRow maps the API's row to it
+ * - JobStatus     — the part of it that says how the job is doing (jobToCamelCase)
  */
 
 import api from './api';
@@ -69,10 +68,9 @@ export function jobToCamelCase(j: Record<string, unknown>): JobStatus {
 }
 
 /** Full roster row from GET /api/jobs/ — adds fields the Jobs & Runs overlay needs
- *  beyond the 🔔-queue JobStatus (type, category, source, totalRuns, lastError). */
+ *  beyond JobStatus (type, source, totalRuns). */
 export interface JobRosterRow extends JobStatus {
   type: string;
-  category: string;
   /** "system" (read-only, code-defined) or "user" (editable, user-jobs.yaml). */
   source: string;
   totalRuns: number;
@@ -91,7 +89,6 @@ export interface JobRun {
 export interface JobRunsResult {
   jobId: string;
   lastOutput: string | null;
-  lastOutputDate: string | null;
   recent: JobRun[];
 }
 
@@ -100,7 +97,6 @@ export function jobToRosterRow(j: Record<string, unknown>): JobRosterRow {
   return {
     ...jobToCamelCase(j),
     type: (j.type as string) ?? '',
-    category: (j.category as string) ?? '',
     source: (j.source as string) ?? 'user',
     totalRuns: (j.total_runs as number) ?? 0,
   };
@@ -133,7 +129,6 @@ export const jobsService = {
       return {
         jobId: (d.job_id as string) ?? jobId,
         lastOutput: (d.last_output as string) ?? null,
-        lastOutputDate: (d.last_output_date as string) ?? null,
         recent: recentRaw.map((r) => ({
           date: (r.date as string) ?? '',
           status: (r.status as string) ?? 'unknown',
@@ -143,7 +138,7 @@ export const jobsService = {
         })),
       };
     } catch {
-      return { jobId, lastOutput: null, lastOutputDate: null, recent: [] };
+      return { jobId, lastOutput: null, recent: [] };
     }
   },
 };

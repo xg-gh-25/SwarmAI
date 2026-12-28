@@ -79,13 +79,13 @@ describe('the list', () => {
 describe('one job', () => {
   let card: Awaited<ReturnType<typeof openJob>>;
   it('opens in place with its last output and runs; one that never printed says so', async () => {
-    s.jobs.fetchJobRuns.mockResolvedValue({ jobId: 'a', lastOutput: 'FULL REPORT\nline2', lastOutputDate: '', recent: [
+    s.jobs.fetchJobRuns.mockResolvedValue({ jobId: 'a', lastOutput: 'FULL REPORT\nline2', recent: [
       { date: '2026-07-31', status: 'success', tokens: 1, duration: 1, hasOutput: true }] });
     openBots({ startOn: 'jobs' });
     card = await openJob('a');
     expect((await screen.findByTestId('job-output')).textContent).toContain('FULL REPORT');
     expect(screen.getByTestId('job-runs').textContent).toContain('2026-07-31');
-    s.jobs.fetchJobRuns.mockResolvedValue({ jobId: 'off', lastOutput: null, lastOutputDate: null, recent: [] });
+    s.jobs.fetchJobRuns.mockResolvedValue({ jobId: 'off', lastOutput: null, recent: [] });
     card = await openJob('off');
     await waitFor(() => expect(screen.getByTestId('job-detail').textContent).toContain('No output'));
     expect((card.getByTestId('job-action-run-now') as HTMLButtonElement).disabled).toBe(true);

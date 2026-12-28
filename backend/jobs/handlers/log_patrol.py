@@ -11,7 +11,7 @@ State: ``~/.swarm-ai/logs/log_patrol.json`` — ``{"offsets": {path: [inode, off
 kept), plus the last report. The job runs on weekdays, so a run's counts are divided
 by the days since the previous run (Monday's covers the weekend).
 
-Public: ``run_log_patrol(dry_run=False, *, log_dir=None, notifier=None, today=None) -> dict``.
+Public: ``run_log_patrol(*, log_dir=None, notifier=None, today=None) -> dict``.
 Zero-LLM, deterministic.
 """
 from __future__ import annotations
@@ -53,7 +53,7 @@ def _default_notifier(**kwargs) -> dict:
     return send_notification(**kwargs)
 
 
-def run_log_patrol(dry_run: bool = False, *, log_dir: Optional[Path] = None,
+def run_log_patrol(*, log_dir: Optional[Path] = None,
                    notifier: Optional[Callable[..., dict]] = None,
                    today: Optional[str] = None) -> dict:
     from core.log_patrol import compare, count
@@ -96,7 +96,7 @@ def run_log_patrol(dry_run: bool = False, *, log_dir: Optional[Path] = None,
     report = [{"kind": f.kind, "signature": f.signature, "count": round(f.count, 1),
                "baseline": round(f.baseline, 1)} for f in findings]
     notified = False
-    if findings and not dry_run:
+    if findings:
         lines = [f"- [{f.kind}] {f.signature} — {f.count:g}/day" + (f" (≈{f.baseline:.0f}/day before)" if f.baseline else "")
                  for f in findings[:MAX_LISTED]]
         if len(findings) > MAX_LISTED:

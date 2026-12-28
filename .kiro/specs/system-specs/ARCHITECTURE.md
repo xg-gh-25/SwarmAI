@@ -308,7 +308,6 @@ backend/
 │   ├── tscc.py                    # TSCC state API
 │   ├── search.py                  # Global search
 │   ├── auth.py                    # Authentication
-│   ├── autonomous_jobs.py         # Background job management
 │   └── dev.py                     # Development-only endpoints
 ├── context/                       # Default context file templates (16 files)
 ├── database/
@@ -665,7 +664,6 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | GET/POST/PUT/DELETE | `/api/todos/*` | ToDo management |
 | GET | `/api/chat/{session_id}/system-prompt`, `/recall`, `/security-scan` | TSCC popover: prompt metadata, recall snapshot, security scan |
 | GET | `/api/search/sessions` | Search over what was said in the chats, with the sentence that matched (All Chats) |
-| GET | `/api/autonomous-jobs` | Autonomous jobs (placeholder, mock data) |
 
 ### SSE Event Types
 

@@ -274,7 +274,7 @@ def execute_job(
     Dispatch a job to its handler. Fully isolated — catches all exceptions.
 
     Args:
-        job: Job definition from jobs.yaml
+        job: Job definition (scheduler.load_jobs)
         state: The state read when the run started; the job's record in it is updated,
             and the scheduler writes that record (scheduler._record_end)
         known_job_ids: All valid job IDs (for maintenance orphan cleanup)
@@ -369,7 +369,7 @@ def execute_job(
 
         elif job.type == "brain_mistake_audit":
             from .handlers.brain_mistake_audit import run_brain_mistake_audit
-            audit = run_brain_mistake_audit(config=job.config)
+            audit = run_brain_mistake_audit()
             duration = (datetime.now(timezone.utc) - start).total_seconds()
             result = JobResult(
                 job_id=job.id, timestamp=datetime.now(timezone.utc),
@@ -436,7 +436,7 @@ def execute_job(
 
         elif job.type == "log_patrol":
             from .handlers.log_patrol import run_log_patrol
-            lp = run_log_patrol(dry_run=bool((job.config or {}).get("dry_run", False)))
+            lp = run_log_patrol()
             duration = (datetime.now(timezone.utc) - start).total_seconds()
             result = JobResult(
                 job_id=job.id, timestamp=datetime.now(timezone.utc),
@@ -471,9 +471,7 @@ def execute_job(
 
         elif job.type == "session_health_probe":
             from .handlers.session_health_probe import run_session_health_probe
-            probe_result = run_session_health_probe(
-                expected_commit=job.config.get("expected_commit") if job.config else None,
-            )
+            probe_result = run_session_health_probe()
             duration = (datetime.now(timezone.utc) - start).total_seconds()
             p_status = probe_result.get("probe_status", "unknown")
             result = JobResult(
@@ -492,9 +490,7 @@ def execute_job(
 
         elif job.type == "eval_scheduled":
             from .handlers.eval_scheduled import run_eval_scheduled, summary_line
-            eval_result = run_eval_scheduled(
-                dry_run=bool(job.config.get("dry_run", False)) if job.config else False,
-            )
+            eval_result = run_eval_scheduled()
             duration = (datetime.now(timezone.utc) - start).total_seconds()
             e_status = eval_result.get("status", "unknown")
             # Monitor verdict (DoD2 — THE flagship bug): healthy/regression both
@@ -514,10 +510,7 @@ def execute_job(
 
         elif job.type == "session_quality":
             from .handlers.session_quality import run_session_quality
-            sq_result = run_session_quality(
-                config=job.config or {},
-                dry_run=bool(job.config.get("dry_run", False)) if job.config else False,
-            )
+            sq_result = run_session_quality()
             duration = (datetime.now(timezone.utc) - start).total_seconds()
             # Map the handler's internal "degraded" (a broken sampler faulted, but
             # the job didn't crash) → the valid JobResult Literal "partial". Passing
@@ -2106,7 +2099,6 @@ def _update_job_state(state: SchedulerState, job_id: str, result: JobResult) -> 
         js.last_executed = result.timestamp
     js.last_status = result.status
     js.total_runs += 1
-    js.total_tokens += result.tokens_used or 0
 
     if result.status == "failed":
         js.consecutive_failures += 1

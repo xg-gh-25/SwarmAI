@@ -20,25 +20,18 @@ JOBS_DATA_DIR = SWARMWS / "Services" / "swarm-jobs"
 STATE_FILE = JOBS_DATA_DIR / "state.json"
 CONFIG_FILE = JOBS_DATA_DIR / "config.yaml"
 USER_JOBS_FILE = JOBS_DATA_DIR / "user-jobs.yaml"
-LOG_DIR = JOBS_DATA_DIR / "logs"
 
 # SwarmAI data
 DB_PATH = APP_DATA_DIR / "data.db"
-CONTEXT_DIR = SWARMWS / ".context"
-DAILY_DIR = SWARMWS / "Knowledge" / "DailyActivity"
 PROJECTS_DIR = SWARMWS / "Projects"
 JOB_RESULTS_DIR = SWARMWS / "Knowledge" / "JobResults"
 JOB_RESULTS_JSONL = JOB_RESULTS_DIR / ".job-results.jsonl"
-
-# MCP config
-MCPS_DIR = SWARMWS / ".claude" / "mcps"
-
 
 # Port discovery file
 PORT_FILE = APP_DATA_DIR / "backend.port"
 
 # Runtime state (ephemeral files: checkpoint, corrections log)
-# Distinct from CONTEXT_DIR (SwarmWS/.context/) which holds git-tracked context files.
+# Distinct from SwarmWS/.context/, which holds git-tracked context files.
 STATE_DIR = APP_DATA_DIR / "state"
 
 def is_protected_job_file(path) -> bool:

@@ -1112,7 +1112,7 @@ def _reroot_frozen_app_data_constants(sandbox, monkeypatch, *, basetemp=None) ->
 
     Generic by construction: EVERY Path attribute under either stale root is rewritten,
     so constants DERIVED from APP_DATA_DIR (jobs.paths.SWARMWS, DB_PATH, JOBS_DATA_DIR,
-    STATE_FILE, LOG_DIR, …) are covered without enumerating names — patching only
+    STATE_FILE, …) are covered without enumerating names — patching only
     APP_DATA_DIR would leave every derivative behind.
 
     KNOWN RESIDUAL (not fixable from here): main._BACKEND_JSON_DEFAULT is baked into

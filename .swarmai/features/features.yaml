@@ -69,7 +69,6 @@ features:
     target: app
     owns:
       - backend/jobs/handlers/
-      - backend/routers/autonomous_jobs.py
       - backend/routers/jobs.py
       - desktop/src/components/bots/JobsPage.tsx
       - desktop/src/components/bots/jobHealth.ts

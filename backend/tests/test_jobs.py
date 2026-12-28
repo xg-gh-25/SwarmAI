@@ -365,31 +365,32 @@ class TestScheduler:
         job = Job(id="digest", name="Digest", type="script", schedule="after:fetch")
         assert is_job_due(job, state) is False
 
-    def test_cli_enable_disable_toggles_a_user_job(self, monkeypatch, tmp_path, capsys):
-        """``python -m jobs.scheduler --disable/--enable <id>`` flips the user job's
-        ``enabled`` in user-jobs.yaml (it crashed with NameError: JOBS_FILE)."""
-        import jobs.scheduler as sch
+    def test_job_manager_pauses_and_resumes_a_user_job(self, monkeypatch, tmp_path):
+        """The one command that turns a user job off and on (the scheduler's own
+        ``--enable`` / ``--disable`` did the same and is gone)."""
+        from jobs import job_manager as jm
         path = tmp_path / "user-jobs.yaml"
         path.write_text(yaml.dump({"jobs": [{"id": "mine", "name": "Mine", "type": "script",
                                              "schedule": "0 9 * * *", "enabled": True}]}))
-        monkeypatch.setattr(sch, "USER_JOBS_FILE", path)
-        monkeypatch.setattr(sys, "argv", ["scheduler", "--disable", "mine"])
-        sch.main()
-        assert yaml.safe_load(path.read_text())["jobs"][0]["enabled"] is False
-        monkeypatch.setattr(sys, "argv", ["scheduler", "--enable", "mine"])
-        sch.main()
-        assert yaml.safe_load(path.read_text())["jobs"][0]["enabled"] is True
-        assert "Job 'mine' enabled in user-jobs.yaml" in capsys.readouterr().out
+        monkeypatch.setattr(jm, "USER_JOBS_FILE", path)
+        for command, enabled in (("pause", False), ("resume", True)):
+            monkeypatch.setattr(sys, "argv", ["job_manager", command, "mine"])
+            jm.main()
+            assert yaml.safe_load(path.read_text())["jobs"][0]["enabled"] is enabled
 
-    def test_cli_toggle_refuses_a_system_job_and_an_unknown_one(self, monkeypatch, tmp_path, capsys):
-        import jobs.scheduler as sch
-        monkeypatch.setattr(sch, "USER_JOBS_FILE", tmp_path / "user-jobs.yaml")
+    @pytest.mark.parametrize("command", ["pause", "edit", "delete"])
+    def test_job_manager_refuses_a_system_job_and_an_unknown_one(self, monkeypatch, tmp_path, capsys, command):
+        from jobs import job_manager as jm
+        monkeypatch.setattr(jm, "USER_JOBS_FILE", tmp_path / "user-jobs.yaml")
+        rest = ["--json", "{}"] if command == "edit" else []
         for job_id in ("weekly-maintenance", "nope"):
+            monkeypatch.setattr(sys, "argv", ["job_manager", command, job_id, *rest])
             with pytest.raises(SystemExit) as e:
-                sch.toggle_job(job_id, False)
+                jm.main()
             assert e.value.code == 1
-        err = capsys.readouterr().err
-        assert "'weekly-maintenance' is a system job" in err and "Job 'nope' not found" in err
+        out = capsys.readouterr().out
+        assert "system job 'weekly-maintenance'" in out and "'nope' not found" in out
+        assert "jobs.yaml" not in out       # there is no such file: system jobs are code
 
     def test_failing_job_runs_at_its_next_scheduled_time(self, monkeypatch):
         """A job that failed many runs in a row is not held back: it is due at its next
@@ -667,7 +668,6 @@ class TestJobRunsEndpoint:
         assert d["recent"][0]["has_output"] is True
         # last_output = the FULL .md body, not the 300-char jsonl summary
         assert "FULL ALPHA OUTPUT BODY" in d["last_output"]
-        assert d["last_output_date"] == "2026-07-31"
 
     def test_job_without_md_still_returns_recent(self, client):
         # beta has a jsonl record but no .md file → recent present, last_output null

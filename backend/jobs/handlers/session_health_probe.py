@@ -192,27 +192,14 @@ def _fetch_children() -> list[dict]:
     return out
 
 
-def _deployed_commit() -> Optional[str]:
-    try:
-        from utils.runtime_paths import current_backend_dir
-        vp = current_backend_dir() / ".version"
-        if vp.exists():
-            return vp.read_text(encoding="utf-8").strip()
-    except Exception:
-        pass
-    return None
-
-
 def run_session_health_probe(
     *,
-    expected_commit: Optional[str] = None,
     notifier: Optional[Callable[..., dict]] = None,
     probe_fn: Optional[Callable[..., object]] = None,
 ) -> dict:
     """Run the runtime probe; on RED, notify Slack. Returns a JobResult dict.
 
     Args:
-        expected_commit: if set, the probe checks deployed==expected.
         notifier: injected send fn (test seam); defaults to s_notify.
         probe_fn: injected probe (test seam); defaults to the real probe wired
             to the live daemon fetchers.
@@ -227,8 +214,6 @@ def run_session_health_probe(
             rss_fetcher=_fetch_rss,
             cpu_sampler=_cpu_sampler,
             log_reader=_read_log,
-            expected_commit=expected_commit,
-            deployed_commit_fetcher=_deployed_commit if expected_commit else None,
             children_fetcher=_fetch_children,
         ) if probe_fn is None else probe()
     except Exception as e:

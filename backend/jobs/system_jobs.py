@@ -15,11 +15,7 @@ its own short limit, a session that is only started) and runs on the tick, one a
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
-from config import get_swarmws
-from utils.backend_bin import bundled_path, py_command
+from utils.backend_bin import py_command
 
 from .models import Job, JobSafety
 
@@ -51,8 +47,7 @@ SYSTEM_JOBS: list[Job] = [
     ),
 
     # --- Runtime Session-Health Probe (zero-LLM daemon+session liveness) ---
-    # Distinct axis from loops-health (static self-cognition): this is the
-    # DYNAMIC runtime snapshot — daemon up, sessions progressing (not wedged,
+    # The runtime snapshot: daemon up, sessions progressing (not wedged,
     # RP41 double-signal), RSS under budget, no unrecovered failure events.
     # Red → Slack. (run_f646b175)
     Job(
@@ -262,28 +257,6 @@ SYSTEM_JOBS: list[Job] = [
     # incl. user manual ones (git-keyword + staleness layers had no source filter).
     # The ToDo card is now a pure user-planning surface: the user owns their todos'
     # lifecycle, the system neither writes nor auto-cancels them.)
-
-    # --- Loops Health (self-maintenance diagnostics) ---
-    # Scans context files, MEMORY.md, DailyActivity and Projects/, and writes a report
-    # of what it found with a health score (0-100). It changes nothing.
-    # Script uses Path.home()/.swarm-ai — works in daemon context without shell env.
-    # NOTE: directory has hyphen (s_loops-health) so `py -m` doesn't work;
-    # run the script file the program ships (bundled_path).
-    Job(
-        id="loops-health",
-        name="Self-Loops Health Monitor",
-        type="script",
-        schedule="0 10 * * 1",         # Monday UTC 10:00 = ICT 18:00 (staggered off weekly-maintenance)
-        enabled=True,
-        category="system",
-        config={
-            "command": _py(
-                str(bundled_path("skills", "s_loops-health", "scripts", "loops_health_check.py")),
-                "--output-dir", str(get_swarmws() / "Knowledge" / "JobResults"),
-            ),
-        },
-        safety=JobSafety(timeout_seconds=300),
-    ),
 
     # --- Code Intelligence refresh (every 30 minutes) ---
     # Every owned graph is brought to its repo's HEAD (core.code_intel.build.ensure_fresh):

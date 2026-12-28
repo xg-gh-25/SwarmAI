@@ -129,9 +129,6 @@ def test_skills_and_experts_carry_no_instance_examples():
     checklist = re.search(r"^### 1\. Shared Resource Enumeration.*?(?=^### )", concurrency,
                           re.MULTILINE | re.DOTALL).group(0)
     assert "18321" not in checklist and "max_tabs" not in checklist
-    loops = _read(SKILLS / "s_loops-health" / "SKILL.md")
-    assert "use health-check" not in loops
-    assert "USER.example" not in _read(SKILLS / "s_loops-health" / "scripts" / "loops_health_check.py")
     distribute = _read(SKILLS / "s_ddd-distribute" / "SKILL.md")
     assert "internal package manager (e.g. AIM)" in distribute
     description = re.search(r'^description: "(.*)"$', distribute, re.MULTILINE).group(1)

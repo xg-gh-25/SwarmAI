@@ -218,7 +218,7 @@ def test_a_job_sign_in_failure_is_swarms_only_when_the_sign_in_works(monkeypatch
     js = SimpleNamespace(consecutive_failures=0, consecutive_auth_failures=3, last_error="e", last_run=NOW,
                          last_status="auth_failed")
     monkeypatch.setattr(sch, "load_state", lambda: SimpleNamespace(jobs={"j": js}))
-    monkeypatch.setattr(sch, "load_jobs", lambda: [])
+    monkeypatch.setattr(sch, "load_jobs", lambda: [SimpleNamespace(id="j", name="J")])
     monkeypatch.setattr(aws_account, "sign_in_lost", lambda: lost)
     monkeypatch.setattr(aa, "_background_failures", lambda: failures)
     items = aa._collect_jobs()

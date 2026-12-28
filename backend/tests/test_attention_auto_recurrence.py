@@ -15,6 +15,7 @@ import json
 import os
 import sqlite3
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -70,7 +71,8 @@ def auto(tmp_path, monkeypatch):
     from jobs import scheduler
     state_file = tmp_path / "state.json"
     monkeypatch.setattr(scheduler, "STATE_FILE", state_file)
-    monkeypatch.setattr(scheduler, "load_jobs", lambda: [])
+    monkeypatch.setattr(scheduler, "USER_JOBS_FILE", tmp_path / "user-jobs.yaml")
+    monkeypatch.setattr(scheduler, "load_jobs", lambda: [SimpleNamespace(id="digest", name="digest")])
     monkeypatch.setattr(authority, "_background_failures", lambda: [], raising=False)
 
     def collect(_root):
@@ -305,6 +307,22 @@ def test_a_read_failure_does_not_reset_a_failed_job_record(auto, tmp_path):
     _job_state(auto, fails=3)
     asyncio.run(_pass_and_settle(tmp_path))
     assert auto["started"] == ["job:digest", "job:digest"]
+
+
+def test_a_deleted_job_starts_no_run_and_keeps_no_record(auto, tmp_path, monkeypatch):
+    """A failed run on a job an update then removes: its leftover state row is no item, and
+    the record of the run goes with the job."""
+    from jobs import scheduler
+
+    async def body():
+        _job_state(auto, fails=3)
+        await _pass_and_settle(tmp_path)
+        assert auto["started"] == ["job:digest"] and "job:digest" in aa.load_records()
+        monkeypatch.setattr(scheduler, "load_jobs", lambda: [])
+        _job_state(auto, fails=4)
+        await _pass_and_settle(tmp_path)
+        assert auto["started"] == ["job:digest"] and "job:digest" not in aa.load_records()
+    asyncio.run(body())
 
 
 def test_an_unreadable_records_file_does_not_reset_records(auto, tmp_path, monkeypatch):

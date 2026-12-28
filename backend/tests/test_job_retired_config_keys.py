@@ -148,3 +148,30 @@ def test_notify_signal_digest_source_formats_nothing():
         result = ex._handle_notify(_notify_job({"source": "signal_digest"}), SchedulerState())
     send.assert_not_called()
     assert result.status == "skipped"
+
+
+@pytest.mark.parametrize("text", ["jobs:\n", "- id: a\n", "jobs: 3\n", "just text\n"])
+def test_a_jobs_file_of_another_shape_stops_no_system_job(tmp_path, monkeypatch, caplog, text):
+    """Valid YAML that holds no list of jobs (the last job deleted by hand leaves ``jobs:``)
+    means no user jobs; it must not stop SwarmAI's own."""
+    from jobs.system_jobs import SYSTEM_JOB_IDS
+    path = tmp_path / "user-jobs.yaml"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(sch, "USER_JOBS_FILE", path)
+    monkeypatch.setattr("core.app_role.is_worker", lambda: False)
+    with caplog.at_level(logging.WARNING, logger="swarm.jobs.scheduler"):
+        assert {j.id for j in sch.load_jobs()} == SYSTEM_JOB_IDS
+    assert bool(caplog.records) is (text != "jobs:\n")      # an empty list is nothing wrong
+
+
+@pytest.mark.parametrize("text, deleted", [
+    ("jobs:\n", True), ("jobs: []\n", True), ("{}\n", True), (None, True),
+    ("", False), ("jobs: [", False), ("- id: a\n", False), ("jobs: [{id: gone}]\n", False)])
+def test_a_job_counts_as_deleted_only_when_the_file_shows_it(tmp_path, monkeypatch, text, deleted):
+    """An empty or broken file proves nothing: the job's record is kept."""
+    path = tmp_path / "user-jobs.yaml"
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(sch, "USER_JOBS_FILE", path)
+    monkeypatch.setattr("core.app_role.is_worker", lambda: False)
+    assert sch.is_deleted("gone") is deleted

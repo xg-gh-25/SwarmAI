@@ -622,6 +622,29 @@ def test_a_failing_job_is_fixed_and_says_when_it_last_ran(monkeypatch):
     assert aa.handler_of(it) == aa.HANDLER_AGENT
 
 
+def test_a_deleted_jobs_leftover_record_is_no_failing_job(tmp_path, monkeypatch):
+    """An update that removes a job leaves its record in state.json until the weekly
+    maintenance drops it: nobody is asked to fix a job that no longer exists. A record whose
+    job may still be there (the jobs file is half written) is not taken for one."""
+    import jobs.scheduler as sch
+    from jobs.models import JobState, SchedulerState
+
+    monkeypatch.setattr("core.app_role.is_worker", lambda: False)
+    monkeypatch.setattr(aa, "_sign_in_works", lambda: True)
+    monkeypatch.setattr(sch, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(sch, "USER_JOBS_FILE", tmp_path / "user-jobs.yaml")
+    failing = {"last_status": "failed", "consecutive_failures": 5, "last_error": "boom"}
+    sch.save_state(SchedulerState(jobs={
+        "removed-system-job": JobState(**failing),
+        "removed-signed-out": JobState(last_status="auth_failed", consecutive_auth_failures=5),
+        "mine": JobState(**failing), "weekly-maintenance": JobState(**failing)}))
+    sch.USER_JOBS_FILE.write_text(
+        "jobs:\n- {id: mine, name: Mine, type: script, schedule: '0 1 * * *', config: {command: 'true'}}\n")
+    assert {i.id for i in aa._collect_jobs()} == {"job:mine", "job:weekly-maintenance"}
+    sch.USER_JOBS_FILE.write_text("jobs: [")
+    assert "job:mine" in {i.id for i in aa._collect_jobs()}
+
+
 @pytest.mark.parametrize("value,expected", [
     (None, None), ("", None), ("not a time", None),
     ("2026-11-23T12:00:00Z", "2026-11-23T12:00:00+00:00"),

@@ -2,12 +2,11 @@
 
 A ZERO-LLM, deterministic snapshot of "is the daemon + its live sessions
 healthy RIGHT NOW". This is the RUNTIME / dynamic-liveness axis — distinct from:
-  - s_loops-health      → static self-cognition / memory / infrastructure
   - the SwarmAI DDD's s_health-check / s_chat-brain-check → SwarmAI's own build
     and chat-contract checks (developer tooling, not shipped)
 This probe answers only: daemon up? sessions progressing (not wedged)? RAM under
-budget? deployed binary == expected? any unrecovered failure events in the window?
-any detached background child stuck at full CPU?
+budget? any unrecovered failure events in the window? any detached background child
+stuck at full CPU?
 
 Wedged-detection reuses the PRODUCTION-TESTED interval CPU-delta primitive
 (`resource_monitor.tree_cpu_seconds`, the same signal `SessionUnit._tool_free_hang_verdict`
@@ -213,8 +212,6 @@ def session_health_probe(
     rss_fetcher: Callable[[], float],
     cpu_sampler: Callable[[int], Optional[float]],
     log_reader: Callable[[], str],
-    expected_commit: Optional[str] = None,
-    deployed_commit_fetcher: Optional[Callable[[], Optional[str]]] = None,
     rss_threshold_mb: float = DEFAULT_RSS_THRESHOLD_MB,
     sleep_fn: Callable[[float], None] = time.sleep,
     children_fetcher: Optional[Callable[[], list[dict]]] = None,
@@ -237,16 +234,7 @@ def session_health_probe(
     except Exception as e:
         checks.append(Check("daemon_health", False, f"/health unreachable: {type(e).__name__}: {e}"))
 
-    # 2. Deployed commit == expected (catch "half-branch" regressions).
-    if expected_commit and deployed_commit_fetcher:
-        try:
-            dep = deployed_commit_fetcher()
-            ok = dep is not None and dep.startswith(expected_commit[:12])
-            checks.append(Check("deployed_commit", ok, f"deployed={dep} expected={expected_commit[:12]}"))
-        except Exception as e:
-            checks.append(Check("deployed_commit", False, f"commit read failed: {e}"))
-
-    # 3. Total RSS under budget.
+    # 2. Total RSS under budget.
     try:
         rss = rss_fetcher()
         checks.append(Check("total_rss", rss < rss_threshold_mb,
@@ -254,7 +242,7 @@ def session_health_probe(
     except Exception as e:
         checks.append(Check("total_rss", True, f"RSS unreadable (fail-safe pass): {e}"))
 
-    # 4. Per-STREAMING-session wedged check (double-signal, fail-safe).
+    # 3. Per-STREAMING-session wedged check (double-signal, fail-safe).
     try:
         sessions = streaming_fetcher()
         streaming = [s for s in sessions if s.get("state") in ("streaming", "STREAMING") or s.get("streaming")]
@@ -276,7 +264,7 @@ def session_health_probe(
     except Exception as e:
         checks.append(Check("no_wedged_sessions", True, f"session scan unreadable (fail-safe): {e}"))
 
-    # 5. No UNRECOVERED failure events in the window.
+    # 4. No UNRECOVERED failure events in the window.
     try:
         unrec = scan_unrecovered_events(log_reader())
         checks.append(Check("no_unrecovered_events", not unrec,
@@ -284,7 +272,7 @@ def session_health_probe(
     except Exception as e:
         checks.append(Check("no_unrecovered_events", True, f"log unreadable (fail-safe): {e}"))
 
-    # 6. No detached background child stuck at full CPU (``children_fetcher``: one
+    # 5. No detached background child stuck at full CPU (``children_fetcher``: one
     #    ``{pid, cmd, cpu_s, age_s}`` per live child).
     if children_fetcher is not None:
         try:

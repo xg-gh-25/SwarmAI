@@ -211,10 +211,7 @@ _BINARY_SUFFIXES = frozenset({
 # parse or write entries of that exact shape, so the literal in its comment IS the
 # contract. Rewriting it would make the comment disagree with the format the code
 # actually matches — the lying-comment failure this project already has a rule for.
-BODY_ALLOWLIST: dict[str, set[str]] = {
-    # Comments quoting the on-disk entry shapes this checker parses.
-    "backend/skills/s_loops-health/scripts/loops_health_check.py": {"DEC01"},
-}
+BODY_ALLOWLIST: dict[str, set[str]] = {}
 
 
 def _allow_key(path: Path) -> str:

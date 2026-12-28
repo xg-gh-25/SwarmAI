@@ -29,7 +29,6 @@ from routers.ingestion import router as ingestion_router
 from routers.aws_account import router as aws_account_router
 from routers.ingestion_redact import router as ingestion_redact_router
 from routers.cognition_health import router as cognition_health_router, level_router as cognition_level_router
-from routers.autonomous_jobs import router as autonomous_jobs_router
 from routers.pipelines import router as pipelines_router
 from routers.pollinate import router as pollinate_router
 from routers.jobs import router as jobs_router
@@ -2312,7 +2311,6 @@ app.include_router(search_router, prefix="/api/search", tags=["search"])
 app.include_router(workspace_api_router, prefix="/api", tags=["workspace-api"])
 app.include_router(projects_router, prefix="/api", tags=["projects"])
 app.include_router(tscc_router, prefix="/api", tags=["tscc"])
-app.include_router(autonomous_jobs_router, prefix="/api/autonomous-jobs", tags=["autonomous-jobs"])
 app.include_router(pipelines_router, prefix="/api/pipelines", tags=["pipelines"])
 app.include_router(pollinate_router, prefix="/api/pollinate", tags=["pollinate"])
 app.include_router(jobs_router, tags=["jobs"])  # prefix already set in router

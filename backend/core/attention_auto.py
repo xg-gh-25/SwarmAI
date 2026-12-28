@@ -478,14 +478,17 @@ _UNIT_DONE = ("merged", "written", "reinforced", "rejected")
 _UNIT_THROUGH = frozenset({*_UNIT_DONE, "expired_unprocessed"})
 
 
-def _job_ran_well(job_id: str) -> bool:
-    """The job's last run succeeded. Its record was made after a failed run, so this is
-    a good run since. A state file that cannot be read raises, and the caller takes that for
-    not shown fixed."""
-    from jobs.scheduler import load_state
-    js = load_state().jobs.get(job_id) if job_id else None
-    return js is not None and js.last_status in ("success", "partial") \
-        and not js.consecutive_failures
+def _job_done_with(job_id: str) -> bool:
+    """The job's last run succeeded, or the job is deleted. Its record was made after a failed
+    run, so a success is a good run since. A state file that cannot be read raises, and the
+    caller takes that for not shown fixed."""
+    from jobs.scheduler import is_deleted, load_state
+    if not job_id:
+        return False
+    js = load_state().jobs.get(job_id)
+    if js is not None and js.last_status in ("success", "partial") and not js.consecutive_failures:
+        return True
+    return is_deleted(job_id)
 
 
 def _unit_through(unit_id: str) -> bool:
@@ -554,7 +557,7 @@ def _cleared(key: str, rec: dict, now: Optional[datetime] = None) -> bool:
     kind = ctx.get("kind")
     try:
         if kind == "job":
-            return _job_ran_well(str(ctx.get("job_id") or ""))
+            return _job_done_with(str(ctx.get("job_id") or ""))
         if kind == "poison":
             return _unit_through(str(ctx.get("unit_id") or ""))
         if kind == "stalled":

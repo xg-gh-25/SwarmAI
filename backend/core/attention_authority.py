@@ -404,7 +404,6 @@ _TEXT_EN = {
     "cred_detail": "{why} Failed: {failed}. {last}",
     "caller_session_summaries": "session summaries",
     "caller_session_scoring": "session scoring",
-    "caller_memory_health": "the memory health job",
     "caller_eval_judges": "OS Eval judges",
     "caller_chat_titles": "short titles for chats",
     "caller_cdf_batch": "the CDF batch evaluation",
@@ -556,7 +555,6 @@ _TEXT_ZH = {
     "cred_detail": "{why}失败的：{failed}。{last}",
     "caller_session_summaries": "会话摘要",
     "caller_session_scoring": "会话评分",
-    "caller_memory_health": "记忆健康检查任务",
     "caller_eval_judges": "OS Eval 评审",
     "caller_chat_titles": "会话短标题",
     "caller_cdf_batch": "CDF 批量评估",
@@ -922,7 +920,7 @@ def _collect_jobs() -> list[AttentionItem]:
     """
     items: list[AttentionItem] = []
     try:
-        from jobs.scheduler import load_jobs, load_state, signed_in_since
+        from jobs.scheduler import is_deleted, load_jobs, load_state, signed_in_since
 
         state = load_state()
         jobs_by_id = {j.id: j for j in load_jobs()}
@@ -931,6 +929,9 @@ def _collect_jobs() -> list[AttentionItem]:
             name = getattr(job, "name", None) or job_id
             fails = js.consecutive_failures or 0
             auth_fails = getattr(js, "consecutive_auth_failures", 0) or 0
+            if (job is None and max(fails, auth_fails) >= _JOB_FAILURE_STREAK_THRESHOLD
+                    and is_deleted(job_id)):
+                continue    # its record stays until the weekly maintenance drops it
 
             if fails >= _JOB_FAILURE_STREAK_THRESHOLD:
                 items.append(AttentionItem(
@@ -1677,7 +1678,6 @@ def _background_failures() -> list[dict]:
 _CALLER_LABELS = {
     "summarize.session": "caller_session_summaries",
     "eval.session_score": "caller_session_scoring",
-    "job.memory_health": "caller_memory_health",
     "eval.judge": "caller_eval_judges",
     "eval.cdf_batch": "caller_cdf_batch",
     "background.chat_title": "caller_chat_titles",

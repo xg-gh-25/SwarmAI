@@ -155,7 +155,7 @@ Examples for a user at UTC+8:
 
 ## Safety Rules
 
-- System jobs (`weekly-maintenance`, `ddd-refresh`, `loops-health`, ...) are **read-only** from this skill
+- System jobs (`weekly-maintenance`, `ddd-refresh`, `log-patrol`, ...) are **read-only** from this skill
 - Watched feeds (RSS, Hacker News, GitHub releases/trending, ...) are not jobs: the Inbox pulls them
   (its feed settings, or `feeds:` in `Services/swarm-jobs/config.yaml`)
 - The time limit (`safety.timeout_seconds`) only catches a hang: it defaults to two hours.

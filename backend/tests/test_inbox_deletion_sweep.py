@@ -144,8 +144,3 @@ def test_skill_docs_name_the_inbox():
     assert "signal_digest" not in trending and "signal pipeline" not in trending
     manager = (BACKEND / "skills" / "s_job-manager" / "INSTRUCTIONS.md").read_text(encoding="utf-8")
     assert not re.search(r"signal[-_](fetch|digest)", manager)
-
-
-def test_loops_health_prints_no_radar_todos():
-    script = (BACKEND / "skills" / "s_loops-health" / "scripts" / "loops_health_check.py")
-    assert "RADAR_TODOS" not in script.read_text(encoding="utf-8")

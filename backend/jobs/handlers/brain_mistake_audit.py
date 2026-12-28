@@ -153,13 +153,10 @@ def _context_files() -> tuple[list[str], list[str]]:
 
 # ── window ──────────────────────────────────────────────────────────────────
 
-def _month_window(month: str | None, now: datetime) -> tuple[str, str, str]:
-    """(YYYY-MM, start ISO, end ISO) of *month*, default the previous calendar month."""
-    if month:
-        first = datetime.strptime(month + "-01", "%Y-%m-%d").replace(tzinfo=timezone.utc)
-    else:
-        this_first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        first = (this_first - timedelta(days=1)).replace(day=1)
+def _month_window(now: datetime) -> tuple[str, str, str]:
+    """(YYYY-MM, start ISO, end ISO) of the calendar month before *now*."""
+    this_first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    first = (this_first - timedelta(days=1)).replace(day=1)
     nxt = (first + timedelta(days=32)).replace(day=1)
     return first.strftime("%Y-%m"), first.isoformat(), nxt.isoformat()
 
@@ -759,15 +756,15 @@ def _render(month: str, rows: list[dict], table: dict, prev_month: Optional[str]
     return "\n".join(lines) + "\n"
 
 
-def run_brain_mistake_audit(config: dict | None = None, *, ask: Callable[[str, dict], dict] | None = None,
+def run_brain_mistake_audit(*, workspace: Path | None = None,
+                            ask: Callable[[str, dict], dict] | None = None,
                             now: datetime | None = None) -> dict[str, Any]:
-    """Audit one month (config ``month`` = YYYY-MM, default the previous one) and write
-    the report. *ask* is the model call (tests pass a stub)."""
-    config = config or {}
+    """Audit the month before *now* and write the report. *ask* is the model call (tests
+    pass a stub)."""
     now = now or datetime.now(timezone.utc)
     ask = _Tracked(ask or _ask)
-    month, start, end = _month_window(config.get("month"), now)
-    ws = Path(config.get("workspace") or SWARMWS)
+    month, start, end = _month_window(now)
+    ws = workspace or SWARMWS
     out_dir = ws / "Knowledge" / "JobResults"
     from core.ingestion.store import connect_ro
     from core.ingestion.queries import brain_change_summary, brain_changes

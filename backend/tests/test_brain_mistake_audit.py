@@ -96,7 +96,7 @@ def test_each_outcome_comes_from_the_records(cdf_env):
     delivered = next(i for t, i in ids.items() if "Relay filter" in t)
     _setup(cdf_env, knowledge_ids=[delivered])
     before = _hashes(ws)
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=_ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=_ask, now=NOW)
     assert res["status"] == "success"
     data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
     got = {r["id"]: r["outcome"] for r in data["rows"]}
@@ -121,7 +121,7 @@ def test_the_report_compares_with_the_baseline_and_counts_the_month(cdf_env):
     base["A"]["事先没有"] = 10
     (out / f"2026-10-30-brain-mistake-audit.json").write_text(json.dumps(
         {"baseline": "2026-10-30 基线", "table": base}, ensure_ascii=False), encoding="utf-8")
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=_ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=_ask, now=NOW)
     md = Path(res["output_path"]).read_text(encoding="utf-8")
     assert " (baseline 10)" in md and "Compared with: 2026-10-30 基线" in md
     assert "## 2. Changes to the brain this month" in md and "## 3. Open conflicts" in md
@@ -142,7 +142,7 @@ def test_a_failed_model_call_fails_the_audit_and_keeps_the_last_report(cdf_env):
 
     def broken(prompt, schema):
         raise RuntimeError("model down")
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=broken, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=broken, now=NOW)
     assert res["status"] == "failed" and res["output_path"] is None
     assert "model down" in res["error"]
     assert kept.read_text(encoding="utf-8") == '{"month": "2026-11", "table": {}, "rows": []}'
@@ -158,7 +158,7 @@ def test_an_expired_sign_in_is_an_auth_failure_the_scheduler_retries(cdf_env):
 
     def expired(prompt, schema):
         raise NeedsLogin("Midway has expired: run `mwinit -f`")
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=expired, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=expired, now=NOW)
     assert res["status"] == "auth_failed" and res["output_path"] is None
 
 
@@ -177,7 +177,7 @@ def test_one_unusable_reply_leaves_its_mistake_unjudged_and_the_report_is_writte
         if prompt.startswith("Needed knowledge: needed for CF-2\n"):
             raise cut
         return _ask(prompt, schema)
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=one_cut, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=one_cut, now=NOW)
     assert res["status"] == "success"
     data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
     assert data["unjudged"] == 1 and "CF-2" not in {r["id"] for r in data["rows"]}
@@ -193,7 +193,7 @@ def test_no_usable_reply_at_all_fails_the_audit_and_is_no_sign_in_failure(cdf_en
 
     def cut(prompt, schema):
         raise StructuredOutputError("truncated", "", "reply reached max_tokens=4000")
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=cut, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=cut, now=NOW)
     assert res["status"] == "failed" and res["output_path"] is None
 
 
@@ -206,7 +206,7 @@ def test_a_model_answer_without_an_item_is_still_unjudged(cdf_env):
 
     def silent(prompt, schema):
         return {"items": []} if "items" in schema["properties"] else {"match": -1, "stale": False}
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=silent, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=silent, now=NOW)
     data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
     assert res["status"] == "success" and data["unjudged"] == len(FINDINGS)
 
@@ -240,10 +240,10 @@ def test_a_month_before_the_records_is_skipped_and_reports_are_named_by_month(cd
     connect_rw().close()
     ws = cdf_env["workspace"]
     (cdf_env["ddd"] / "TECH.md").write_text(TECH, encoding="utf-8")
-    early = run_brain_mistake_audit({"workspace": str(ws)}, ask=_ask, now=NOW)
+    early = run_brain_mistake_audit(workspace=ws, ask=_ask, now=NOW)
     assert early["status"] == "skipped" and early["output_path"] is None
     _setup(cdf_env)
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=_ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=_ask, now=NOW)
     assert Path(res["output_path"]).name == "2026-11-brain-mistake-audit.md"
 
 
@@ -308,7 +308,7 @@ def test_open_conflicts_are_only_those_whose_two_entries_are_both_in_force(cdf_e
                      "'2026-11-10T00:00:00+00:00','2026-11-10T00:00:00+00:00')", ("w-" + uid, uid + ".unit"))
     conn.commit()
     conn.close()
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=_ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=_ask, now=NOW)
     md = Path(res["output_path"]).read_text(encoding="utf-8")
     section = md.split("## 3. Open conflicts", 1)[1]
     assert "Open pair new side" in section and "Settled pair new side" not in section
@@ -365,7 +365,7 @@ def _chat_ask(heads: dict, knowable: dict | None = None, first: dict | None = No
 
 def _run(ws, ask):
     from jobs.handlers.brain_mistake_audit import run_brain_mistake_audit
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=ask, now=NOW)
     assert res["status"] == "success", res
     return json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
 
@@ -460,7 +460,7 @@ def test_a_defect_only_in_the_new_code_is_not_counted_as_missing_knowledge(cdf_e
         for row in out.get("items") or []:
             row["knowable"] = row["id"] != "CF-6"
         return out
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=ask, now=NOW)
     data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
     assert "CF-6" not in {r["id"] for r in data["rows"]}
     assert [r["id"] for r in data["new_code"]] == ["CF-6"]
@@ -608,7 +608,7 @@ def test_a_model_not_reached_ends_the_run_at_once(cdf_env, monkeypatch):
         if "items" not in schema["properties"]:
             raise NeedsLogin("expired")
         return _ask(prompt, schema)
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=ask, now=NOW)
     assert res["status"] == "auth_failed" and len(calls) == 2 and len(searched) == 1
     assert res["error"].startswith("NeedsLogin") and res["unreached"] is True
 
@@ -619,7 +619,7 @@ def test_words_of_a_sign_in_in_an_error_are_no_sign_in_failure(cdf_env):
 
     def ask(prompt, schema):
         raise ValueError("max_tokens exceeded: security token budget expired")
-    assert run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)["status"] == "failed"
+    assert run_brain_mistake_audit(workspace=ws, ask=ask, now=NOW)["status"] == "failed"
 
 
 def test_an_entry_whose_write_record_is_gone_is_dated_by_git_or_by_the_oldest_record(cdf_env, tmp_path):
@@ -774,7 +774,7 @@ def test_a_stale_entry_counts_without_being_one_that_would_have_helped(cdf_env):
         if out.get("stale"):
             out["matches"] = []
         return out
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=ask, now=NOW)
     data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
     assert {r["id"]: r["outcome"] for r in data["rows"]}["CF-4"] == "DDD 内容过时"
 
@@ -791,7 +791,7 @@ def test_a_report_says_when_the_earlier_one_counted_with_another_rule(cdf_env):
     for counting, said in ((None, True), (COUNTING, False)):
         october.write_text(json.dumps({"month": "2026-10", "table": table, "rows": [],
                                        **({"counting": counting} if counting else {})}), encoding="utf-8")
-        res = run_brain_mistake_audit({"workspace": str(ws)}, ask=_ask, now=NOW)
+        res = run_brain_mistake_audit(workspace=ws, ask=_ask, now=NOW)
         assert ("not comparable" in Path(res["output_path"]).read_text(encoding="utf-8")) is said
     data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
     assert data["counting"] == COUNTING
@@ -813,7 +813,7 @@ def test_a_mistake_whose_words_are_gone_is_unjudged(cdf_env):
     def ask(prompt, schema):
         asked.append(prompt)
         return _ask(prompt, schema)
-    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
+    res = run_brain_mistake_audit(workspace=ws, ask=ask, now=NOW)
     data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
     assert data["unjudged"] == 1 and "CF-9" not in {r["id"] for r in data["rows"]}
     assert not any("CF-9" in p for p in asked)

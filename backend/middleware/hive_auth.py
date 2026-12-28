@@ -2,8 +2,8 @@
 
 WHY THIS EXISTS
 ---------------
-The backend's privileged route groups (``/api/workspace/*``, ``/api/jobs/*``,
-``/api/autonomous-jobs/*`` — and in fact every ``/api/*`` route) historically had
+The backend's privileged route groups (``/api/workspace/*``, ``/api/jobs/*`` — and
+in fact every ``/api/*`` route) historically had
 ZERO application-layer authentication. In a Hive (EC2) deployment the ONLY thing
 protecting them was a single network-edge gate: ``basic_auth @protected`` in
 ``hive/Caddyfile``. That is one layer of defense — if Caddy is bypassed

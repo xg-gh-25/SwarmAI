@@ -51,7 +51,7 @@ def _build_app() -> Starlette:
         routes=[
             Route("/api/jobs/run", _plain, methods=["POST"]),
             Route("/api/workspace/file", _plain, methods=["GET"]),
-            Route("/api/autonomous-jobs", _plain, methods=["GET"]),
+            Route("/api/pipelines", _plain, methods=["GET"]),
             Route("/api/chat/stream", _stream, methods=["GET"]),
             Route("/health", _plain, methods=["GET"]),
         ]
@@ -85,7 +85,7 @@ def desktop_env(monkeypatch):
     [
         ("post", "/api/jobs/run"),
         ("get", "/api/workspace/file"),
-        ("get", "/api/autonomous-jobs"),
+        ("get", "/api/pipelines"),
     ],
 )
 def test_hive_no_credential_returns_401(hive_env, method, path):
@@ -125,7 +125,7 @@ def test_hive_valid_credential_passes(hive_env):
 
 
 # ── AC4: desktop/daemon mode → privileged routes reachable with NO credential ───
-@pytest.mark.parametrize("path", ["/api/jobs/run", "/api/workspace/file", "/api/autonomous-jobs"])
+@pytest.mark.parametrize("path", ["/api/jobs/run", "/api/workspace/file", "/api/pipelines"])
 def test_desktop_mode_passthrough_no_credential(desktop_env, path):
     client = TestClient(_build_app())
     method = "post" if path == "/api/jobs/run" else "get"

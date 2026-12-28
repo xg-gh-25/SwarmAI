@@ -3,7 +3,7 @@
 Job Manager — CLI tool for CRUD operations on user jobs.
 
 Used by the s_job-manager skill to create, list, edit, pause, resume,
-and delete user-scheduled jobs. System jobs (jobs.yaml) are read-only.
+and delete user-scheduled jobs. System jobs (system_jobs.py) are read-only.
 
 Usage:
     python job_manager.py list                          # List all jobs with status
@@ -219,7 +219,7 @@ def cmd_create(job_json: str) -> None:
 def cmd_edit(job_id: str, job_json: str) -> None:
     """Edit an existing user job."""
     if job_id in _get_all_system_job_ids():
-        print(json.dumps({"error": f"Cannot edit system job '{job_id}'. System jobs are managed in jobs.yaml."}))
+        print(json.dumps({"error": f"Cannot edit system job '{job_id}'. System jobs are part of SwarmAI."}))
         sys.exit(1)
 
     try:
@@ -273,7 +273,7 @@ def cmd_resume(job_id: str) -> None:
 def _set_enabled(job_id: str, enabled: bool) -> None:
     """Toggle enabled state for a user job."""
     if job_id in _get_all_system_job_ids():
-        print(json.dumps({"error": f"Cannot modify system job '{job_id}'. Edit jobs.yaml directly."}))
+        print(json.dumps({"error": f"Cannot modify system job '{job_id}'. System jobs are part of SwarmAI."}))
         sys.exit(1)
 
     user_jobs = _get_user_jobs()
@@ -292,7 +292,7 @@ def _set_enabled(job_id: str, enabled: bool) -> None:
 def cmd_delete(job_id: str) -> None:
     """Delete a user job."""
     if job_id in _get_all_system_job_ids():
-        print(json.dumps({"error": f"Cannot delete system job '{job_id}'. Edit jobs.yaml directly."}))
+        print(json.dumps({"error": f"Cannot delete system job '{job_id}'. System jobs are part of SwarmAI."}))
         sys.exit(1)
 
     user_jobs = _get_user_jobs()
@@ -369,7 +369,6 @@ def main():
     p_validate = sub.add_parser("validate-cron", help="Validate a cron expression")
     p_validate.add_argument("expression")
 
-    # Pipeline convenience command (v3)
     args = parser.parse_args()
 
     if args.command == "list":

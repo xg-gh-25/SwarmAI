@@ -242,14 +242,6 @@ def test_ac1_rss_over_budget_degraded():
     assert any(c.name == "total_rss" and not c.ok for c in r.checks)
 
 
-def test_ac1_deployed_commit_mismatch_degraded():
-    r = shp.session_health_probe(**_healthy_kwargs(
-        expected_commit="abc123def456",
-        deployed_commit_fetcher=lambda: "999999999999"))
-    assert r.red
-    assert any(c.name == "deployed_commit" and not c.ok for c in r.checks)
-
-
 def test_ac1_unrecovered_event_degraded():
     r = shp.session_health_probe(**_healthy_kwargs(
         log_reader=lambda: "ERROR - SIGKILL session foo\n(no recovery after)"))

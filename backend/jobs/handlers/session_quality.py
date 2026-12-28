@@ -446,9 +446,7 @@ def _read_state(path: Path) -> dict | None:
 
 
 def run_session_quality(
-    config: Optional[dict] = None,
     *,
-    dry_run: bool = False,
     sampler: Optional[Callable[[str], dict]] = None,
     scorer: Optional[Callable[..., dict]] = None,
     corrections_reader: Optional[Callable[[], tuple]] = None,
@@ -464,7 +462,7 @@ def run_session_quality(
     ``consume(sid, session)`` for every session with a user message since then
     (the weekly backfill). With an injected ``sampler`` and no ``history`` /
     ``cost_reader``, those parts are off (tests never reach the real database).
-    Writes the state file unless ``dry_run``; returns it."""
+    Writes the state file; returns it."""
     from config import get_swarmws
 
     now = now or datetime.now(timezone.utc)
@@ -531,12 +529,11 @@ def run_session_quality(
     if not recounted:       # it failed, or no session was read: the next run tries again
         state["version"] = stored.get("version")
     state["trend"] = trend
-    if not dry_run:
-        try:
-            _write_state(state_path, state)
-        except OSError as exc:
-            logger.error("session_quality: state write failed: %s", exc)
-            state["sampler_error"] = sampler_error or f"state write failed: {type(exc).__name__}"
+    try:
+        _write_state(state_path, state)
+    except OSError as exc:
+        logger.error("session_quality: state write failed: %s", exc)
+        state["sampler_error"] = sampler_error or f"state write failed: {type(exc).__name__}"
     return state
 
 

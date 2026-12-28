@@ -340,10 +340,10 @@ Background automation runs inside the backend service (the daemon on macOS, or a
 | Job Type | Handler | Examples | Token Cost |
 |----------|---------|----------|------------|
 | agent_task | Headless Claude CLI + MCP | Custom tasks | Variable |
-| script | Subprocess (deterministic) | Loops health, code-graph reindex | Zero (no LLM) |
-| maintenance and built-in handlers | Python handlers | Weekly maintenance, DDD refresh (the weekly commit reader), skill proposer, scheduled eval | Low |
+| script | Subprocess (deterministic) | Code-graph reindex | Zero (no LLM) |
+| maintenance and built-in handlers | Python handlers | Weekly maintenance, DDD refresh (the weekly commit reader), scheduled eval | Low |
 
-System jobs (weekly-maintenance, memory-health, ddd-refresh, code-intel-reindex, eval-scheduled, ...) are defined in code and read-only. Watched feeds are not jobs: the Inbox pulls them. User jobs live in `user-jobs.yaml` with full CRUD via `job_manager.py`.
+System jobs (weekly-maintenance, ddd-refresh, code-intel-reindex, eval-scheduled, ...) are defined in code and read-only. Watched feeds are not jobs: the Inbox pulls them. User jobs live in `user-jobs.yaml` with full CRUD via `job_manager.py`.
 
 ### 7.3 Inbox
 
