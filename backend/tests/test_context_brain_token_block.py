@@ -1,19 +1,18 @@
 """Tests for the C&M Global Brain overlay's context token-block builder.
 
 The overlay's Context tab + overview rail need a LIVE, calibrated view of the
-assembled context files: total prompt tokens, per-file token size, composition %,
+assembled context files: total prompt tokens, per-file token size,
 ownership (system/user/agent/auto), priority, and lock (P0-P2 non-truncatable).
 
 `build_context_token_block(context_dir)` is the single source of that data. It
 joins ContextDirectoryLoader.CONTEXT_FILES (the SoT for filename/priority/
 section_name/truncatable) with the CANONICAL ContextDirectoryLoader.estimate_tokens
 (the same estimator prompt assembly uses — NOT byte-size, which diverges ~2.2x on
-CJK) and the real 133K/172K budget thresholds.
+CJK) and the real 133K budget.
 
 Each row's `tokens` is what the file puts in the prompt (the loader's own
 render_section), `disk_tokens` the whole file: TIMELINE.md, for one, injects only its
-month summaries. The total, the warning line, the share and the health tag use the
-injected tokens.
+month summaries. The total and the warning line use the injected tokens.
 
 Ownership is derived by an explicit filename→owner map (Gate-1 finding: ContextFileSpec
 has NO owner field — only user_customized; the 4-way owner category system/user/
@@ -45,9 +44,7 @@ def fake_context_dir(tmp_path: Path) -> Path:
 def test_token_block_has_total_and_budget(fake_context_dir: Path):
     block = build_context_token_block(fake_context_dir)
     assert block["total_tokens"] > 0
-    assert block["budget"] > 0
-    assert block["warning_threshold"] == 133_000
-    assert block["emergency_threshold"] == 172_000
+    assert block["budget"] == 133_000
     # total must equal the sum of per-file tokens (no double count, no drop)
     assert block["total_tokens"] == sum(f["tokens"] for f in block["per_file"])
 
@@ -56,9 +53,8 @@ def test_per_file_rows_have_required_shape(fake_context_dir: Path):
     block = build_context_token_block(fake_context_dir)
     assert len(block["per_file"]) == 4  # only the 4 files that exist on disk
     for row in block["per_file"]:
-        assert set(row) >= {"name", "tokens", "pct", "owner", "priority", "locked"}
+        assert set(row) >= {"name", "tokens", "owner", "priority", "locked"}
         assert row["tokens"] > 0
-        assert 0 <= row["pct"] <= 100
         assert row["owner"] in {"system", "user", "agent", "auto"}
 
 
@@ -82,13 +78,6 @@ def test_rows_sorted_by_priority(fake_context_dir: Path):
     block = build_context_token_block(fake_context_dir)
     priorities = [row["priority"] for row in block["per_file"]]
     assert priorities == sorted(priorities)
-
-
-def test_composition_pct_sums_to_about_100(fake_context_dir: Path):
-    block = build_context_token_block(fake_context_dir)
-    total_pct = sum(f["pct"] for f in block["per_file"])
-    # rounding tolerance — each pct is rounded to 1 decimal
-    assert 99.0 <= total_pct <= 101.0
 
 
 def test_missing_context_dir_returns_empty_not_crash(tmp_path: Path):
@@ -163,11 +152,9 @@ def test_total_tokens_is_the_sole_size_headline(big_memory_context_dir: Path):
 
 
 def test_total_tokens_is_injected_and_disk_is_kept(fake_context_dir: Path):
-    """total_tokens is the INJECTED sum; the disk sum is kept beside it, never
-    dropped (both per row and in total)."""
+    """total_tokens is the INJECTED sum; each row keeps its disk size beside it."""
     block = build_context_token_block(fake_context_dir)
     assert block["total_tokens"] == sum(f["tokens"] for f in block["per_file"])
-    assert block["disk_tokens"] == sum(f["disk_tokens"] for f in block["per_file"])
     for row in block["per_file"]:
         path = fake_context_dir / row["name"]
         assert row["disk_tokens"] == ContextDirectoryLoader.estimate_tokens(
@@ -224,16 +211,14 @@ def test_timeline_injected_is_the_summary_disk_is_the_file(tmp_path: Path):
     # summary + "## Timeline" header + "(300 events are in …)" line: a few dozen tokens
     assert summary <= row["tokens"] <= summary + 40
     assert row["tokens"] < disk / 100
-    # the total and the share are on the injected figure
+    # the total is on the injected figure
     assert block["total_tokens"] == sum(r["tokens"] for r in block["per_file"])
     assert block["total_tokens"] < disk
-    assert row["pct"] == round(row["tokens"] / block["total_tokens"] * 100, 1)
-    assert row["health"] == "fresh"
 
 
 def test_over_budget_does_not_fire_when_only_disk_is_over(tmp_path: Path):
     """A TIMELINE far over the warning line ON DISK, whose injected form is small:
-    over_budget stays False and the file is not tagged oversized."""
+    over_budget stays False."""
     ctx = tmp_path / ".context"
     ctx.mkdir()
     (ctx / "SWARMAI.md").write_text("core identity " * 50, encoding="utf-8")
@@ -241,10 +226,9 @@ def test_over_budget_does_not_fire_when_only_disk_is_over(tmp_path: Path):
 
     block = build_context_token_block(ctx)
     row = next(r for r in block["per_file"] if r["name"] == "TIMELINE.md")
-    assert block["disk_tokens"] > block["warning_threshold"]
-    assert block["total_tokens"] < block["warning_threshold"]
+    assert row["disk_tokens"] > block["budget"]
+    assert block["total_tokens"] < block["budget"]
     assert block["over_budget"] is False
-    assert row["health"] not in {"oversized", "growing"}
 
 
 def test_over_budget_fires_on_injected_tokens(tmp_path: Path):
@@ -255,10 +239,8 @@ def test_over_budget_fires_on_injected_tokens(tmp_path: Path):
     words = 70_000  # ~2.2 tokens per word → ~154K tokens
     (ctx / "MEMORY.md").write_text("## Principles\n" + "memoryword " * words, encoding="utf-8")
     block = build_context_token_block(ctx)
-    assert block["total_tokens"] > block["warning_threshold"]
+    assert block["total_tokens"] > block["budget"]
     assert block["over_budget"] is True
-    mem = next(r for r in block["per_file"] if r["name"] == "MEMORY.md")
-    assert mem["health"] == "oversized"
 
 
 def test_unfilled_template_injects_nothing(tmp_path: Path):
@@ -288,11 +270,11 @@ def test_total_matches_what_assembly_carries(tmp_path: Path):
     _write_big_timeline(ctx, events=50)
 
     block = build_context_token_block(ctx)
-    assembled = ContextDirectoryLoader(ctx)._assemble_from_sources(1_000_000)
+    assembled = ContextDirectoryLoader(ctx)._assemble_from_sources()
     whole = ContextDirectoryLoader.estimate_tokens(assembled)
     # the estimator rounds down per text, so per-section sums may differ by < 1 each
     assert abs(block["total_tokens"] - whole) <= len(block["per_file"])
-    assert block["total_tokens"] < block["disk_tokens"]
+    assert block["total_tokens"] < sum(r["disk_tokens"] for r in block["per_file"])
 
 
 def test_health_counts_present_for_lifecycle_files_none_for_prose(tmp_path: Path):

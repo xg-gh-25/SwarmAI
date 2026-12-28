@@ -198,8 +198,8 @@ Key behaviors:
   freshness check.
 - In USER / STEERING / TOOLS, user-written text keeps its normal priority; CDF-extracted
   rules render from `## 系统追加（自动提取）` with priority below SWARMAI / IDENTITY / SOUL / AGENT.
-- The `truncatable`/`direction` fields on `ContextFileSpec` are legacy metadata and inert.
-  They never slice content; MEMORY, EVOLUTION, and TIMELINE use explicit whole-unit selectors.
+- `truncatable` on `ContextFileSpec` only marks the core files the memory page shows locked.
+  It never slices content; MEMORY, EVOLUTION, and TIMELINE use explicit whole-unit selectors.
 - DailyActivity: today/yesterday inject complete session rows; days 3–7 inject complete
   day-summary blocks. Whole units are admitted into a 4K-token budget, resolved Next IDs
   are excluded, and omitted sessions are counted.

@@ -284,11 +284,11 @@ class ContextFileSpec:
 
     Attributes:
         filename:        Filename in the context directory (e.g. ``"SWARMAI.md"``).
-        priority:        Assembly order and truncation priority
-                         (0 = highest priority, 9 = lowest).
+        priority:        Assembly order (0 = first).
         section_name:    Header used in assembled output (e.g. ``"SwarmAI"``).
-        truncatable:     Whether this file can be truncated during budget
-                         enforcement.  Priorities 0–2 are non-truncatable.
+        truncatable:     ``False`` for the core files (priorities 0–2): the overlay
+                         shows them locked (``core.context_brain``). Assembly never
+                         cuts a file, whatever its value.
         user_customized: ``True`` for user-owned files (copy-only-if-missing,
                          ``0o644``); ``False`` for system defaults
                          (always-overwrite, ``0o444``).
@@ -336,8 +336,8 @@ CONTEXT_FILES: list[ContextFileSpec] = [
     ContextFileSpec("SWARMAI.md",           0,  "SwarmAI",            False, False),
     ContextFileSpec("IDENTITY.md",          1,  "Identity",           False, False),
     ContextFileSpec("SOUL.md",              2,  "Soul",               False, False),
-    # SELF.md — resident self-portrait (self-knowledge-loop M3). Non-truncatable,
-    # always injected (priority 2 tier = strong attention). Runtime-owned, so the
+    # SELF.md — resident self-portrait (self-knowledge-loop M3). Always injected
+    # (priority 2 tier = strong attention). Runtime-owned, so the
     # LIVE `.context/SELF.md` is authoritative: the template is copied only when
     # that file is ABSENT and never overwrites it afterwards. A later edit of the
     # template reaches an existing install only through the person: the startup
@@ -353,13 +353,10 @@ CONTEXT_FILES: list[ContextFileSpec] = [
     ContextFileSpec("STEERING.md",          5,  "Steering",           True,  True),
     ContextFileSpec("TOOLS.md",             6,  "Tools",              True,  True),
     # ── Agent-owned (agent writes via hooks, never overwritten) ──────
-    # NOTE: `truncatable`/`direction` remain LEGACY metadata. Generic budget
-    # enforcement never slices a section. MEMORY is injected whole through the CDF
-    # selector (private metadata comments removed; no budget, no score: design
-    # 2026-10-30-cdf-agent-decides D11), and so is the rule of each kind of mistake in
-    # EVOLUTION, whose repeats stay in the file (design 2026-12-28-evolution-prompt-form).
-    # `truncatable` is not flipped to False
-    # because core_section_names() uses that flag for conceptual-core classification.
+    # MEMORY is injected whole through the CDF selector (private metadata comments removed;
+    # no budget, no score: design 2026-10-30-cdf-agent-decides D11), and so is the rule of
+    # each kind of mistake in EVOLUTION, whose repeats stay in the file (design
+    # 2026-12-28-evolution-prompt-form).
     ContextFileSpec("MEMORY.md",            7,  "Memory",             True,  True,
                     selector="cdf"),
     ContextFileSpec("EVOLUTION.md",         8,  "Evolution Registry", True,  True,
@@ -386,31 +383,6 @@ slots (SOUL.md and SELF.md share priority 2; priority 9 is unused since KNOWLEDG
 was retired)."""
 
 
-def core_section_names() -> list[str]:
-    """Section names of the CORE (system-critical) context files — the conceptual
-    core set: files whose absence means the agent boots without its identity/
-    directives.
-
-      - ``user_customized is False`` → system-owned (SWARMAI/IDENTITY/SOUL/AGENT),
-        always overwritten from template; these ARE the agent's constitution.
-      - ``truncatable is False``     → priority 0-2 non-truncatable (adds SELF.md,
-        which is user_customized=True but P2 non-truncatable core).
-
-    The union is exactly {SwarmAI, Identity, Soul, Self-Portrait, Agent Directives}.
-
-    NOTE: this is the CONCEPTUAL core. The completeness GATE uses the narrower
-    ``required_prompt_sections()`` — SELF.md is conceptual-core but runtime-owned
-    and can be legitimately empty (fresh workspace, before the self-knowledge loop
-    populates it), in which case the loader correctly omits it. Demanding it in the
-    gate would false-fire on a clean install. See ``required_prompt_sections``.
-    """
-    return [
-        spec.section_name
-        for spec in CONTEXT_FILES
-        if (spec.user_customized is False) or (spec.truncatable is False)
-    ]
-
-
 def required_prompt_sections() -> list[str]:
     """Section names the completeness gate REQUIRES present in every full-context
     (non-channel) system prompt — the SSOT for prompt_builder.assert_core_sections.
@@ -420,9 +392,8 @@ def required_prompt_sections() -> list[str]:
     startup, and never skippable as "empty/stub". These are the agent's
     constitution: SWARMAI / IDENTITY / SOUL / AGENT.
 
-    Deliberately NARROWER than ``core_section_names()``: it EXCLUDES SELF.md
-    (Self-Portrait). SELF is priority-2 non-truncatable *when present*, but it is
-    runtime-owned (human/distill-written) and the loader legitimately skips it when
+    It EXCLUDES SELF.md (Self-Portrait): SELF is runtime-owned
+    (human/distill-written) and the loader legitimately skips it when
     it is empty or a header-only stub (``_assemble_from_sources``: empty-content and
     empty-stub skips). A completeness gate that demanded Self-Portrait would fire a
     LOUD false ERROR on a fresh workspace where SELF.md has not been cultivated yet.
@@ -546,7 +517,6 @@ class ContextDirectoryLoader:
     def __init__(
         self,
         context_dir: Path,
-        token_budget: int = DEFAULT_TOKEN_BUDGET,
         templates_dir: Optional[Path] = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
@@ -554,12 +524,10 @@ class ContextDirectoryLoader:
 
         Args:
             context_dir:   Path to ``~/.swarm-ai/.context/``.
-            token_budget:  Max tokens for assembled output (default 30,000).
             templates_dir: Path to ``backend/context/`` for initialization.
                            If *None*, template copying is skipped.
         """
         self.context_dir = context_dir
-        self.token_budget = token_budget
         self.templates_dir = templates_dir
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
@@ -738,7 +706,7 @@ class ContextDirectoryLoader:
                         # chmod 0444 establishes the perm directly (run_6a7e5a2f, Gate-1).
                         _atomic_write_bytes(dest, src_bytes, 0o444)
                         refreshed.append(spec.filename)
-                    elif dest.exists():
+                    else:
                         # No content change — still ensure the readonly perm (a prior
                         # run may have left it 0644). Cheap chmod, no rewrite.
                         try:
@@ -753,8 +721,6 @@ class ContextDirectoryLoader:
         # Always-overwrite from template, like system-owned context files.
         _SYSTEM_REFERENCE_FILES = ["SECURITY-BASELINE.md"]
         for filename in _SYSTEM_REFERENCE_FILES:
-            if self.templates_dir is None:
-                break
             src = self.templates_dir / filename
             if not src.is_file():
                 continue
@@ -777,15 +743,14 @@ class ContextDirectoryLoader:
             dest = self.context_dir / filename
             if dest.exists():
                 continue
-            if self.templates_dir is not None:
-                src = self.templates_dir / filename
-                if src.is_file():
-                    try:
-                        _atomic_write_bytes(dest, src.read_bytes(), 0o644)  # agent-managed, public
-                        created.append(filename)
-                    except OSError as exc:
-                        logger.warning("Failed to copy %s → %s: %s", src, dest, exc)
-                    continue
+            src = self.templates_dir / filename
+            if src.is_file():
+                try:
+                    _atomic_write_bytes(dest, src.read_bytes(), 0o644)  # agent-managed, public
+                    created.append(filename)
+                except OSError as exc:
+                    logger.warning("Failed to copy %s → %s: %s", src, dest, exc)
+                continue
             # No template available — create an empty seed so the agent can
             # append to it without a file-not-found error.
             try:
@@ -1107,11 +1072,10 @@ class ContextDirectoryLoader:
 
     def _assemble_from_sources(
         self,
-        model_context_window: int = 200_000,
-        token_budget: int | None = None,
+        token_budget: int = DEFAULT_TOKEN_BUDGET,
         exclude_filenames: set[str] | None = None,
     ) -> str:
-        """Read all source files, enforce token budget, and assemble.
+        """Read all source files, check the token budget, and assemble.
 
         Reads the 11 source files from the context directory in ascending
         priority order (0 first, 10 last).  Each non-empty file gets a
@@ -1122,15 +1086,11 @@ class ContextDirectoryLoader:
         group channels to suppress MEMORY.md and USER.md).
 
         After reading, the sections are passed through
-        ``_enforce_token_budget()`` to ensure the assembled output fits
-        within the computed budget.
+        ``_enforce_token_budget()``, which warns on an overshoot.
 
         Args:
-            model_context_window: The model's context window size in tokens.
-                Used to decide whether to exclude low-priority files.
             token_budget: Dynamic token budget computed by
-                ``compute_token_budget()``.  Falls back to
-                ``self.token_budget`` when ``None``.
+                ``compute_token_budget()``.
             exclude_filenames: Set of filenames to skip entirely (e.g.
                 ``{"MEMORY.md", "USER.md"}`` for group channels).
 
@@ -1140,11 +1100,10 @@ class ContextDirectoryLoader:
 
         Validates: Requirements 2.1, 2.2, 2.3, 2.4, 6.4, 11.6, 11.7
         """
-        effective_budget = token_budget if token_budget is not None else self.token_budget
         skip_filenames: set[str] = set(exclude_filenames or ())
 
-        # Build section tuples: (priority, section_name, content, truncatable)
-        section_tuples: list[tuple[int, str, str, bool]] = []
+        # Build section tuples: (section_name, content), in priority order
+        section_tuples: list[tuple[str, str]] = []
         for spec in CONTEXT_FILES:
             if spec.filename in skip_filenames:
                 continue
@@ -1153,51 +1112,42 @@ class ContextDirectoryLoader:
             if not content:
                 continue
 
-            section_tuples.append(
-                (spec.priority, spec.section_name, content, spec.truncatable)
-            )
+            section_tuples.append((spec.section_name, content))
 
         if not section_tuples:
             return ""
 
-        # Enforce token budget (truncates from lowest priority upward)
-        section_tuples = self._enforce_token_budget(section_tuples, effective_budget)
+        # Budget check (a warning on an overshoot; nothing is cut)
+        section_tuples = self._enforce_token_budget(section_tuples, token_budget)
 
         # Join into final assembled string
         parts: list[str] = []
-        for _, section_name, content, _ in section_tuples:
+        for section_name, content in section_tuples:
             parts.append(self.section_text(section_name, content))
 
         return "\n\n".join(parts)
 
     def _enforce_token_budget(
         self,
-        sections: list[tuple[int, str, str, bool]],
-        budget: int | None = None,
-    ) -> list[tuple[int, str, str, bool]]:
+        sections: list[tuple[str, str]],
+        budget: int,
+    ) -> list[tuple[str, str]]:
         """Budget CHECK — read-line does NOT truncate (2026-06-28 directive).
 
-        Processes a list of
-        ``(priority, section_name, content, truncatable)``
-        tuples. On budget overshoot it emits a WARNING and returns the sections
+        Processes a list of ``(section_name, content)`` tuples. On budget overshoot it emits a WARNING and returns the sections
         UNTRUNCATED — the assembly line's only job is to assemble; size governance
         is the write side's job (CDF's same / adds / overrides declarations,
-        AGENT R22). The ``truncatable`` field is
-        retained as budget metadata + conceptual-core classification, NOT as a live
-        truncation trigger (the former ``_truncate_section`` was deleted 2026-08-14).
+        AGENT R22).
 
         Args:
             sections: List of section tuples in ascending priority order.
-            budget: Token budget to enforce.  Falls back to
-                ``self.token_budget`` when ``None``.
+            budget: Token budget to check against.
 
         Returns:
             The same list structure, UNCHANGED (never truncated).
         """
         if not sections:
             return sections
-
-        effective_budget = budget if budget is not None else self.token_budget
 
         def _section_tokens(section_name: str, content: str) -> int:
             """Estimate tokens for a full section including header."""
@@ -1207,7 +1157,7 @@ class ContextDirectoryLoader:
         separator_tokens = self.estimate_tokens("\n\n") if len(sections) > 1 else 0
 
         # Calculate total tokens
-        per_section = [(name, _section_tokens(name, content)) for _, name, content, _ in sections]
+        per_section = [(name, _section_tokens(name, content)) for name, content in sections]
         total = sum(tok for _, tok in per_section)
         total += separator_tokens * max(0, len(sections) - 1)
         # the every-turn files' size, measured when the live workspace's prompt is
@@ -1222,7 +1172,7 @@ class ContextDirectoryLoader:
         except Exception:  # noqa: BLE001 — a measurement never fails the assembly
             logger.debug("prompt metrics not recorded", exc_info=True)
 
-        if total <= effective_budget:
+        if total <= budget:
             return sections
 
         # ── Read-line does NOT truncate (XG directive 2026-06-28, pure-filesystem
@@ -1239,7 +1189,7 @@ class ContextDirectoryLoader:
             "(%d sections) — injecting FULL content untruncated (read-line does "
             "not arbitrate by size; size governance is the write-side management "
             "line's job, see pure-filesystem recall design §3.5)",
-            total, effective_budget, len(sections),
+            total, budget, len(sections),
         )
         return sections
 
@@ -1247,10 +1197,7 @@ class ContextDirectoryLoader:
     # 2026-08-14 — it was dead code. Since the 2026-06-28 directive (see
     # `_enforce_token_budget` above) the read-line NEVER truncates; size governance
     # is entirely the write side's job (CDF's declarations, AGENT R22).
-    # Do NOT re-add a read-line truncator:
-    # ContextFileSpec.truncatable is retained ONLY as budget-overflow
-    # metadata + the conceptual-core classification (see the field docstring), not as
-    # a live truncation trigger.
+    # Do NOT re-add a read-line truncator.
 
     # ── L1 Cache ───────────────────────────────────────────────────────
 
@@ -1338,7 +1285,7 @@ class ContextDirectoryLoader:
             )
             if result.stdout.strip():
                 return False
-        except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        except (FileNotFoundError, subprocess.TimeoutExpired):
             pass  # git unavailable → rely on the mtime leg above (already passed).
 
         return True
@@ -1499,7 +1446,6 @@ class ContextDirectoryLoader:
 
             # Assemble from sources (with exclusions if any)
             assembled = self._assemble_from_sources(
-                model_context_window=model_context_window,
                 token_budget=dynamic_budget,
                 exclude_filenames=exclude_filenames,
             )

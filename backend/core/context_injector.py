@@ -628,9 +628,7 @@ async def _extract_uncommitted_state(working_dir: str | None) -> str:
             ["git", "diff", "--stat"], working_dir, 3.0,
         )
 
-        parts: list[str] = []
-        if status:
-            parts.append(f"```\n{status}\n```")
+        parts = [f"```\n{status}\n```"]
         if diff_stat:
             parts.append(f"Diff stat:\n```\n{diff_stat}\n```")
         return "\n".join(parts)
@@ -1060,7 +1058,6 @@ _resume_cache: OrderedDict[str, tuple[int, str]] = OrderedDict()
 async def build_resume_context(
     app_session_id: str,
     model_context_window: int = 200_000,
-    db_fetch_limit: int | None = None,
     token_budget: int | None = None,
     is_channel: bool = False,
     working_directory: str | None = None,
@@ -1087,18 +1084,16 @@ async def build_resume_context(
     Args:
         app_session_id: The stable tab-level session ID to query.
         model_context_window: Model's context window in tokens.
-        db_fetch_limit: Messages to fetch from DB.
         token_budget: Token budget of the whole block.
         is_channel: Channel session (tighter budget).
 
     Returns:
         Formatted context string, or ``""`` on error/no messages.
     """
-    auto_budget, auto_fetch = _compute_resume_budget(
+    auto_budget, db_fetch_limit = _compute_resume_budget(
         model_context_window, is_channel=is_channel
     )
     token_budget = token_budget if token_budget is not None else auto_budget
-    db_fetch_limit = db_fetch_limit if db_fetch_limit is not None else auto_fetch
     if app_session_id is None:
         return ""
 

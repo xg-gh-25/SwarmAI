@@ -497,22 +497,22 @@ def load_profiles(directory: Optional[Path] = None) -> list[Profile]:
             *PUBLIC_PROFILES]
 
 
-def for_origin(origin: Optional[str], directory: Optional[Path] = None) -> Optional[Profile]:
+def for_origin(origin: Optional[str]) -> Optional[Profile]:
     """The deployment profile (one of ``internal_profiles_dir()``'s) the origin URL *origin*
     matches, else None: no origin, a local path, or a host only a shipped profile covers.
     Raises ``ProfileError`` as ``load_profiles`` does."""
     if not origin:
         return None
-    p = match(origin, directory)
+    p = match(origin)
     return None if any(p is q for q in PUBLIC_PROFILES) else p
 
 
-def match(clone: str, directory: Optional[Path] = None) -> Profile:
+def match(clone: str) -> Profile:
     """The profile of the clone address *clone* (a URL, an scp-style address or a path)."""
     from core.task_spec import _clone_host, _private_host
     local_path = not clone or clone.startswith(("/", "~", ".", "\\")) or re.match(r"[A-Za-z]:[\\/]", clone)
     host = None if local_path else _clone_host(clone)
-    for p in load_profiles(directory):
+    for p in load_profiles():
         if not p.hosts:
             return p
         if host and _private_host(host, p.hosts):
@@ -520,12 +520,12 @@ def match(clone: str, directory: Optional[Path] = None) -> Profile:
     return PUBLIC_PROFILES[-1]  # pragma: no cover — the default has no hosts and matches above
 
 
-def remote_clis(directory: Optional[Path] = None) -> "list[RemoteCli]":
+def remote_clis() -> "list[RemoteCli]":
     """Every loaded profile's ``remote_cli``, in match order (a deployment's first). A
     deployment profile file that cannot be used is left out (logged), so the shipped
     declarations always apply."""
     try:
-        profiles = load_profiles(directory)
+        profiles = load_profiles()
     except ProfileError as exc:
         logger.warning("code host profiles unreadable for the approval list (%s); "
                        "using the shipped ones", exc)

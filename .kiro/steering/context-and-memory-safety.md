@@ -36,15 +36,13 @@ These rules are the user trust model. Violating them destroys user customization
   <64K → instance default (L0 compact path). Below 32K, KNOWLEDGE.md is skipped.
 - The read-line NEVER truncates. Over budget, `_enforce_token_budget` logs an
   `over_budget` warning and returns full content. `_truncate_section` was deleted on
-  2026-08-14; the `truncatable`/`direction` fields are legacy and inert.
+  2026-08-14; `truncatable` only marks the core files the memory page shows locked.
 - Size is bounded by whole-entry SELECTION, not by trimming files: over budget,
   `core/memory_injection.select_context_file` injects the highest-scoring whole MEMORY /
   EVOLUTION entries (24K / 8K tokens), query-free and stable between file edits and day
   boundaries; recall reaches the rest. No job archives or evicts entries (the size valves
   were removed at the CDF cutover). If the prompt is too big, tune the selector budget,
   never the loader, and never add a write-side trimmer.
-- Don't flip `truncatable` to False on MEMORY/EVOLUTION: `core_section_names()` treats
-  `truncatable is False` as "conceptual core".
 
 ## L0/L1 Cache Correctness
 

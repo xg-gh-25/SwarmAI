@@ -305,15 +305,6 @@ def test_gh_garbage_is_wait(monkeypatch, repo, out):
     assert res.state == "wait" and res.problems
 
 
-def test_as_dict_shape(monkeypatch, repo):
-    res, _ = _read(monkeypatch, repo, [_run("CI", "success", id=7)])
-    assert res.as_dict() == {
-        "state": "success", "required": ["CI"], "problems": [],
-        "runs": [{"id": 7, "workflow": "CI", "conclusion": "success", "status": "completed",
-                  "url": "https://github.com/acme/widgets/actions/runs/7"}]}
-    json.dumps(res.as_dict())
-
-
 # ── the command reader ──────────────────────────────────────────────────────────────
 
 def _cmd_repo(tmp_path, body):

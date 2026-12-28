@@ -38,13 +38,10 @@ class TestEnumsAndConstants:
     def test_tool_record_fields(self):
         rec = ToolRecord(
             tool_name="Bash",
-            input_hash="abc123",
             input_detail='{"command": "pytest"}',
         )
         assert rec.tool_name == "Bash"
-        assert rec.input_hash == "abc123"
         assert rec.input_detail == '{"command": "pytest"}'
-        assert isinstance(rec.timestamp, float)
 
 
 # ── 1.2: Init and Properties ────────────────────────────────────
@@ -83,7 +80,6 @@ class TestRecordToolCall:
         assert len(guard._tool_records) == 1
         rec = guard._tool_records[0]
         assert rec.tool_name == "Bash"
-        assert isinstance(rec.input_hash, str)
         assert isinstance(rec.input_detail, str)
 
     def test_input_detail_truncated_to_200(self):
@@ -236,8 +232,6 @@ class TestBuildGuardEvent:
         assert event["type"] == "compaction_guard"
         assert event["subtype"] == "soft_warn"
         assert "context_pct" not in event
-        assert isinstance(event["message"], str)
-        assert "pattern_description" in event
 
     def test_hard_warn_event_structure(self):
         guard = CompactionGuard()
@@ -252,24 +246,6 @@ class TestBuildGuardEvent:
         assert event is not None
         assert event["type"] == "compaction_guard"
         assert event["subtype"] == "kill"
-        assert "❌" in event["message"]
-
-    def test_event_messages_differ_by_level(self):
-        guard = CompactionGuard()
-        soft = guard.build_guard_event(EscalationLevel.SOFT_WARN)
-        hard = guard.build_guard_event(EscalationLevel.HARD_WARN)
-        kill = guard.build_guard_event(EscalationLevel.KILL)
-        assert soft["message"] != hard["message"]
-        assert hard["message"] != kill["message"]
-
-    def test_pattern_description_of_a_detection(self):
-        guard = CompactionGuard()
-        for _ in range(3):
-            guard.record_tool_call("Bash", {"command": "pytest"})
-        assert guard.check() == EscalationLevel.SOFT_WARN
-        event = guard.build_guard_event(EscalationLevel.SOFT_WARN)
-        assert event is not None
-        assert "times" in event["pattern_description"]
 
 
 # ── 1.10: reset() and reset_all() ───────────────────────────────
@@ -537,15 +513,6 @@ class TestConsecutiveRepeatDetection:
         guard.record_tool_call("Bash", {"command": "pytest"})
         guard.record_tool_call("Bash", {"command": "pytest"})
         assert guard.check() == EscalationLevel.KILL
-
-    def test_pattern_description_set(self):
-        """Pattern description includes tool name and count."""
-        guard = CompactionGuard()
-        for _ in range(3):
-            guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.check()
-        assert "Bash" in guard._last_pattern_desc
-        assert "3" in guard._last_pattern_desc
 
     def test_reset_all_clears_consecutive(self):
         guard = CompactionGuard()

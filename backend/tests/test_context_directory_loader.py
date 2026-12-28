@@ -337,11 +337,10 @@ class TestComputeTokenBudget:
     Validates: Requirements 11.1, 11.2, 11.3, 11.4, 11.5, 14.6
     """
 
-    def _make_loader(self, tmp_dirs, token_budget=DEFAULT_TOKEN_BUDGET):
+    def _make_loader(self, tmp_dirs):
         context_dir, templates_dir = tmp_dirs
         return ContextDirectoryLoader(
             context_dir=context_dir,
-            token_budget=token_budget,
             templates_dir=templates_dir,
         )
 
@@ -384,7 +383,7 @@ class TestComputeTokenBudget:
 
     def test_a_small_window_gets_the_default_budget(self, tmp_dirs):
         """There is no small-window path: below 200K is DEFAULT_TOKEN_BUDGET."""
-        loader = self._make_loader(tmp_dirs, token_budget=15_000)
+        loader = self._make_loader(tmp_dirs)
         assert loader.compute_token_budget(32_000) == DEFAULT_TOKEN_BUDGET
 
     def test_none_falls_back_to_default(self, tmp_dirs):
@@ -528,26 +527,25 @@ class TestEnforceTokenBudgetNoTruncate:
     Validates: pure-filesystem recall design §3.5 (read-line does not truncate).
     """
 
-    def _make_loader(self, tmp_dirs, token_budget=DEFAULT_TOKEN_BUDGET):
+    def _make_loader(self, tmp_dirs):
         context_dir, templates_dir = tmp_dirs
         return ContextDirectoryLoader(
             context_dir=context_dir,
-            token_budget=token_budget,
             templates_dir=templates_dir,
         )
 
     def test_overshoot_returns_full_content_untruncated(self, tmp_dirs):
         """When total exceeds budget, content is returned FULL — no truncation."""
-        loader = self._make_loader(tmp_dirs, token_budget=50)
+        loader = self._make_loader(tmp_dirs)
         long_content = " ".join(f"word{i}" for i in range(200))
         sections = [
-            (0, "Fixed", "small", False),
-            (5, "Big", long_content, True),
+            ("Fixed", "small"),
+            ("Big", long_content),
         ]
         result = loader._enforce_token_budget(sections, budget=50)
         # Identical to input — every word preserved, no truncation indicator.
         assert result == sections
-        _, _, content, _ = result[1]
+        _, content = result[1]
         assert content.startswith("word0")
         assert content.rstrip().endswith("word199")
         assert "[Truncated:" not in content
@@ -555,11 +553,11 @@ class TestEnforceTokenBudgetNoTruncate:
     def test_overshoot_emits_warning_log(self, tmp_dirs, caplog):
         """Overshoot emits a WARNING (the signal for the write-side line)."""
         import logging
-        loader = self._make_loader(tmp_dirs, token_budget=10)
+        loader = self._make_loader(tmp_dirs)
         long_content = " ".join(f"word{i}" for i in range(500))
         sections = [
-            (0, "Fixed", "small", False),
-            (5, "Big", long_content, True),
+            ("Fixed", "small"),
+            ("Big", long_content),
         ]
         with caplog.at_level(logging.WARNING):
             loader._enforce_token_budget(sections, budget=10)
@@ -569,10 +567,10 @@ class TestEnforceTokenBudgetNoTruncate:
 
     def test_no_truncation_when_under_budget(self, tmp_dirs):
         """Sections under budget are returned unchanged (unchanged behavior)."""
-        loader = self._make_loader(tmp_dirs, token_budget=100_000)
+        loader = self._make_loader(tmp_dirs)
         sections = [
-            (0, "A", "hello world", False),
-            (5, "B", "foo bar", True),
+            ("A", "hello world"),
+            ("B", "foo bar"),
         ]
         result = loader._enforce_token_budget(sections, budget=100_000)
         assert result == sections
@@ -580,30 +578,13 @@ class TestEnforceTokenBudgetNoTruncate:
     def test_under_budget_emits_no_warning(self, tmp_dirs, caplog):
         """No warning when content fits — warning is overshoot-only."""
         import logging
-        loader = self._make_loader(tmp_dirs, token_budget=100_000)
-        sections = [(0, "A", "hello world", False)]
+        loader = self._make_loader(tmp_dirs)
+        sections = [("A", "hello world")]
         with caplog.at_level(logging.WARNING):
             loader._enforce_token_budget(sections, budget=100_000)
         assert not any(
             "exceeds token budget" in r.message for r in caplog.records
         )
-
-    def test_truncatable_flag_no_longer_causes_truncation(self, tmp_dirs):
-        """Even truncatable=True sections survive intact on overshoot.
-
-        Mutation guard: if someone re-introduces truncation, the truncatable
-        section would shrink and this assertion would catch it.
-        """
-        loader = self._make_loader(tmp_dirs, token_budget=30)
-        long_content = " ".join(f"w{i}" for i in range(500))
-        sections = [
-            (0, "Fixed", "small", False),
-            (5, "Big", long_content, True),
-        ]
-        result = loader._enforce_token_budget(sections, budget=30)
-        _, _, content, truncatable = result[1]
-        assert truncatable is True
-        assert content == long_content  # byte-identical, fully preserved
 
 
 # ── L1 Cache Budget-Tier Tests ─────────────────────────────────────────
@@ -612,12 +593,11 @@ class TestEnforceTokenBudgetNoTruncate:
 class TestWriteL1Cache:
     """Tests for _write_l1_cache() budget header writing."""
 
-    def _make_loader(self, tmp_dirs, token_budget=DEFAULT_TOKEN_BUDGET):
+    def _make_loader(self, tmp_dirs):
         context_dir, templates_dir = tmp_dirs
         return ContextDirectoryLoader(
             context_dir=context_dir,
             templates_dir=templates_dir,
-            token_budget=token_budget,
             clock=lambda: datetime(2026, 10, 28, tzinfo=timezone.utc),
         )
 
@@ -786,12 +766,11 @@ class TestWriteL1Cache:
 class TestLoadL1IfFresh:
     """Tests for _load_l1_if_fresh() budget-tier validation."""
 
-    def _make_loader(self, tmp_dirs, token_budget=DEFAULT_TOKEN_BUDGET):
+    def _make_loader(self, tmp_dirs):
         context_dir, templates_dir = tmp_dirs
         return ContextDirectoryLoader(
             context_dir=context_dir,
             templates_dir=templates_dir,
-            token_budget=token_budget,
             clock=lambda: datetime(2026, 10, 28, tzinfo=timezone.utc),
         )
 
@@ -1452,36 +1431,6 @@ class TestWholeUnitDailyBudget:
         assert result.omitted > 0
         for i in range(3):
             assert (f"complete-row-{i}" in result.text) == (f"Title {i}" in result.text)
-
-
-class TestCoreSectionNames:
-    """core_section_names(): the SSOT-derived set for the completeness gate.
-
-    Root-fix run_e47c1cfb: the completeness gate must key off CONTEXT_FILES
-    programmatically, NOT a hand-typed literal (Gate-1 CHECK2 — a literal already
-    drifted and dropped SELF). Core = system-owned (user_customized=False) OR
-    non-truncatable P0-2 (truncatable=False). This is exactly {SWARMAI, IDENTITY,
-    SOUL, SELF, AGENT} — SELF is user_customized=True but truncatable=False, so a
-    single-predicate key misses it.
-    """
-
-    def test_core_set_is_the_five_system_critical_sections(self):
-        from core.context_directory_loader import core_section_names
-        assert set(core_section_names()) == {
-            "SwarmAI", "Identity", "Soul", "Self-Portrait", "Agent Directives"
-        }
-
-    def test_core_set_derived_from_context_files_not_literal(self):
-        from core.context_directory_loader import CONTEXT_FILES, core_section_names
-        expected = {
-            s.section_name for s in CONTEXT_FILES
-            if (s.user_customized is False) or (s.truncatable is False)
-        }
-        assert set(core_section_names()) == expected
-
-    def test_self_portrait_included_despite_user_customized(self):
-        from core.context_directory_loader import core_section_names
-        assert "Self-Portrait" in core_section_names()
 
 
 def test_the_daily_activity_selection_and_the_reserved_headroom_use_one_budget():

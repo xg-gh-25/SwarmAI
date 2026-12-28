@@ -117,10 +117,6 @@ class CiRun:
     status: str
     url: str
 
-    def as_dict(self) -> dict:
-        return {"id": self.id, "workflow": self.workflow, "conclusion": self.conclusion,
-                "status": self.status, "url": self.url}
-
 
 @dataclass(frozen=True)
 class CiJob:
@@ -150,10 +146,6 @@ class CiResult:
     runs: list = field(default_factory=list)          # list[CiRun]
     required: list = field(default_factory=list)      # list[str]
     problems: list = field(default_factory=list)      # list[str]
-
-    def as_dict(self) -> dict:
-        return {"state": self.state, "runs": [r.as_dict() for r in self.runs],
-                "required": list(self.required), "problems": list(self.problems)}
 
 
 # ── the mapping (§4.2) ──────────────────────────────────────────────────────────────
@@ -414,9 +406,9 @@ def _read_command(repo, sha: str, command: str) -> CiResult:
 MAX_JOBS = 100
 
 
-def _api(repo: Union[str, Path], route: str) -> "tuple[bytes, str]":
-    """``gh api`` of *route* (after ``repos/<owner>/<name>/``) on *repo*'s origin: (its
-    stdout, ``<owner>/<name>``). Raises CiReadError when gh cannot answer."""
+def _api(repo: Union[str, Path], route: str) -> bytes:
+    """``gh api`` of *route* (after ``repos/<owner>/<name>/``) on *repo*'s origin: its
+    stdout. Raises CiReadError when gh cannot answer."""
     slug, problem = _gh_repo(repo)
     if slug is None:
         raise CiReadError(problem)
@@ -434,14 +426,14 @@ def _api(repo: Union[str, Path], route: str) -> "tuple[bytes, str]":
         raise CiReadError(f"gh could not run ({type(exc).__name__})") from None
     if p.returncode != 0:
         raise CiReadError(f"gh api exited {p.returncode}: {_first_line(p.stderr)}")
-    return p.stdout or b"", owner_name
+    return p.stdout or b""
 
 
 def run_workflow(repo: Union[str, Path], run_id) -> CiWorkflow:
     """Which workflow file run *run_id* ran (``CiWorkflow``). Raises CiReadError when gh
     cannot answer or the answer is not the expected JSON; ValueError for a run id that is
     not a positive integer."""
-    raw, _owner_name = _api(repo, f"actions/runs/{_run_id(run_id)}")
+    raw = _api(repo, f"actions/runs/{_run_id(run_id)}")
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeError, ValueError):
@@ -457,7 +449,7 @@ def run_jobs(repo: Union[str, Path], run_id) -> list:
     CiReadError when gh cannot answer, the answer is not the expected JSON, or it is not
     the whole list (more jobs than one page holds); ValueError for a run id that is not a
     positive integer."""
-    raw, _owner_name = _api(repo, f"actions/runs/{_run_id(run_id)}/jobs?filter=all&per_page={MAX_JOBS}")
+    raw = _api(repo, f"actions/runs/{_run_id(run_id)}/jobs?filter=all&per_page={MAX_JOBS}")
     jobs = _parse_jobs(raw)
     if jobs is None:
         raise CiReadError("gh api did not answer with the expected jobs JSON")

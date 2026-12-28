@@ -291,7 +291,7 @@ def worker_library(rows: list) -> list:
     return [r for r in rows if str(r.get("source") or "").startswith("Library/")]
 
 
-def stores_for(where: str, project: Optional[str]) -> tuple[list[str], dict[str, str]]:
+def stores_for(where: str) -> tuple[list[str], dict[str, str]]:
     """(the stores to search, {store: why it is not searched}) for ``--in``."""
     names = list(STORES) if where == "all" else [w.strip() for w in where.split(",") if w.strip()]
     chosen: list[str] = []
@@ -311,7 +311,7 @@ def find(where: str, query: str, *, project: Optional[str] = None, doc: Optional
          top: Optional[int] = None) -> tuple[list[Hits], dict[str, str]]:
     """Every chosen store's hits, in ``STORES`` order. In an ``all`` search the General
     Brain is always searched, and a project's DDD too when *project* is given."""
-    chosen, notes = stores_for(where, project)
+    chosen, notes = stores_for(where)
     multi = len(chosen) > 1 or where == "all"
     general_searched = multi and "ddd" in chosen
     out: list[Hits] = []

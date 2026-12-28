@@ -39,7 +39,7 @@ Public symbols:
 
 - ``CompactionGuard``   — Per-session guard, created once per SessionUnit.
 - ``EscalationLevel``   — Enum: MONITORING, SOFT_WARN, HARD_WARN, KILL.
-- ``ToolRecord``        — Dataclass: tool_name, input_hash, input_detail, timestamp.
+- ``ToolRecord``        — Dataclass: tool_name, input_detail.
 """
 from __future__ import annotations
 
@@ -47,9 +47,8 @@ import hashlib
 import json
 import logging
 import re
-import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
@@ -75,9 +74,7 @@ class EscalationLevel(Enum):
 class ToolRecord:
     """A single recorded tool call with full input for work summary."""
     tool_name: str
-    input_hash: str
     input_detail: str   # First 200 chars of JSON-serialized input
-    timestamp: float = field(default_factory=time.time)
 
 
 # ── Constants ─────────────────────────────────────────────────────
@@ -197,9 +194,6 @@ class CompactionGuard:
 
         # Full records for work summary (all phases)
         self._tool_records: list[ToolRecord] = []
-
-        # Description of the last detection (Layer 0 / 1)
-        self._last_pattern_desc: str = ""
 
         # Diversity-based stall detection — sliding window of recent calls
         self._recent_calls: list[tuple[str, str]] = []
@@ -350,7 +344,6 @@ class CompactionGuard:
 
             record = ToolRecord(
                 tool_name=tool_name,
-                input_hash=input_hash,
                 input_detail=detail,
             )
 
@@ -549,10 +542,6 @@ class CompactionGuard:
                     )
                     self._escalation = consec_level
                     self._grace_calls_remaining = _GRACE_WINDOW
-                    self._last_pattern_desc = (
-                        f"Same {tool_name} command with the same result repeated "
-                        f"{self._consec_count} consecutive times"
-                    )
                     return consec_level
 
             # ── Layer 1: Diversity-based stall detection ──
@@ -574,11 +563,6 @@ class CompactionGuard:
                         )
                         self._escalation = new_level
                         self._grace_calls_remaining = _GRACE_WINDOW
-                        self._last_pattern_desc = (
-                            f"Low call diversity: {unique_ct} unique operations "
-                            f"in last {_STALL_ESCALATION_WINDOW} calls — "
-                            f"agent is repeating the same operations"
-                        )
                         return new_level
                 else:
                     # 20+ calls with low diversity — early warning
@@ -593,11 +577,6 @@ class CompactionGuard:
                         )
                         self._escalation = new_level
                         self._grace_calls_remaining = _GRACE_WINDOW
-                        self._last_pattern_desc = (
-                            f"Low call diversity: {unique_ct} unique operations "
-                            f"in last {window_sz} calls — "
-                            f"agent may be repeating operations"
-                        )
                         return new_level
 
             # No loop detected
@@ -667,61 +646,20 @@ class CompactionGuard:
     # ── build_guard_event() ──────────────────────────────────────
 
     def build_guard_event(self, level: EscalationLevel) -> dict | None:
-        """Build SSE event dict for a given escalation level.
-
-        Returns None for MONITORING (caller skips). For SOFT_WARN,
-        HARD_WARN, KILL: returns dict with type="compaction_guard",
-        subtype, message, and pattern_description.
-        """
-        try:
-            if level == EscalationLevel.MONITORING:
-                return None
-
-            # Build pattern description from detection state
-            pattern_desc = self._build_pattern_description()
-
-            messages = {
-                EscalationLevel.SOFT_WARN: (
-                    "⚠️ Loop pattern detected. Review completed work before continuing."
-                ),
-                EscalationLevel.HARD_WARN: (
-                    "🛑 Loop pattern persists. "
-                    "Summarize your work and stop — do not start new tool calls."
-                ),
-                EscalationLevel.KILL: (
-                    "❌ Loop confirmed. "
-                    "Session will be interrupted to prevent further resource waste."
-                ),
-            }
-
-            return {
-                "type": "compaction_guard",
-                "subtype": level.value,
-                "message": messages.get(level, "Guard event"),
-                "pattern_description": pattern_desc,
-            }
-
-        except Exception:
-            logger.exception("compaction_guard.build_guard_event failed")
+        """The SSE event of an escalation level (``type`` compaction_guard, ``subtype`` the
+        level), or None for MONITORING (caller skips)."""
+        if level == EscalationLevel.MONITORING:
             return None
-
-    def _build_pattern_description(self) -> str:
-        """Return the description of the last detection."""
-        return self._last_pattern_desc
+        return {"type": "compaction_guard", "subtype": level.value}
 
     # ── reset() and reset_all() ──────────────────────────────────
 
     def reset(self) -> None:
         """Reset per-turn tracking for a new user message.
 
-        Clears the pattern description and grace counter but preserves
-        escalation level and tool_records.
+        Clears the grace counter but preserves escalation level and tool_records.
         """
-        try:
-            self._last_pattern_desc = ""
-            self._grace_calls_remaining = 0
-        except Exception:
-            logger.exception("compaction_guard.reset failed")
+        self._grace_calls_remaining = 0
 
     def reset_all(self) -> None:
         """Full reset (subprocess respawn): clear everything.

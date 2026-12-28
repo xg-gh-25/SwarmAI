@@ -53,7 +53,7 @@ def test_context_assembly_records_the_every_turn_sections(tmp_path, monkeypatch)
     ctx.mkdir(parents=True)
     (ctx / "TOOLS.md").write_text("# Tools\n\nuse the knowledge cli for recall\n", encoding="utf-8")
     loader = ContextDirectoryLoader(context_dir=ctx, templates_dir=tmp_path / "none")
-    assert "knowledge cli" in loader._assemble_from_sources(200_000)
+    assert "knowledge cli" in loader._assemble_from_sources()
     pm.flush()
     (day,) = pm.daily(1)
     assert day["files"]["Tools"]["last"] > 0
@@ -69,7 +69,7 @@ def test_a_prompt_assembled_from_another_workspace_is_not_recorded(tmp_path, mon
     sample.mkdir(parents=True)
     (sample / "TOOLS.md").write_text("# Tools\n\nsample\n", encoding="utf-8")
     loader = ContextDirectoryLoader(context_dir=sample, templates_dir=tmp_path / "none")
-    assert "sample" in loader._assemble_from_sources(200_000)
+    assert "sample" in loader._assemble_from_sources()
     pm.flush()
     assert pm.daily(1) == [] or "Tools" not in (pm.daily(1)[0].get("files") or {})
 

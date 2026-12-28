@@ -794,7 +794,7 @@ Any tab mutation → renderCounter bumps → debounced save (500ms) → `PUT /ap
 ChatThreads provide project-scoped conversation binding:
 
 - `chat_threads` table: id, workspace_id, agent_id, project_id, mode
-- `ChatThreadManager`: CRUD, project-filtered listing, mid-session binding
+- `ChatThreadManager`: project-filtered and global listing, mid-session binding
 - Thread summaries: per-thread AI-generated summaries stored in DB
 - Global threads: conversations not bound to any project
 

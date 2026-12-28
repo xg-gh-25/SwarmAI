@@ -182,10 +182,9 @@ def assert_core_sections(prompt_text: str) -> list[str]:
     that are ABSENT from ``prompt_text``. An empty list means the prompt is complete.
 
     Uses ``required_prompt_sections()`` (the always-materialized system-owned
-    constitution: SWARMAI/IDENTITY/SOUL/AGENT), NOT the broader
-    ``core_section_names()`` — SELF.md is conceptual-core but runtime-owned and can
-    be legitimately empty on a fresh workspace, so the loader may omit it; demanding
-    it here would false-fire. The gate catches the agent booting WITHOUT its
+    constitution: SWARMAI/IDENTITY/SOUL/AGENT). SELF.md is not among them: it is
+    runtime-owned and can be legitimately empty on a fresh workspace, so the loader
+    may omit it; demanding it here would false-fire. The gate catches the agent booting WITHOUT its
     constitution (the run_e47c1cfb NameError dropped all of them), not optional
     self-portrait content.
 
@@ -1474,7 +1473,6 @@ class PromptBuilder:
             live_templates_dir,
             GROUP_CHANNEL_EXCLUDE,
             CHANNEL_LIGHT_EXCLUDE,
-            DEFAULT_TOKEN_BUDGET,
         )
         from .system_prompt import SystemPromptBuilder
 
@@ -1510,16 +1508,8 @@ class PromptBuilder:
         _t_total_start = time.perf_counter()
         try:
             context_dir = Path(working_directory) / ".context"
-            # EPHEMERAL_HEADROOM (imported from context_directory_loader, the budget
-            # SoT) reserves room for ephemeral injections (DailyActivity, Bootstrap,
-            # resume context) appended after the token-budgeted assembly. It only
-            # ensures context files don't over-allocate within their own budget tier;
-            # resume context itself is appended to system_prompt (accommodated
-            # directly by the 1M model) and enforced in build_resume_context.
             loader = ContextDirectoryLoader(
                 context_dir=context_dir,
-                token_budget=max(DEFAULT_TOKEN_BUDGET - EPHEMERAL_HEADROOM,
-                                 DEFAULT_TOKEN_BUDGET // 2),
                 templates_dir=live_templates_dir(),
             )
             # OFF-LOOP (run_cc397b0d): ensure_directory() does blocking filesystem

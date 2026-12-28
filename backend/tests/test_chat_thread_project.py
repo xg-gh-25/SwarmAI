@@ -54,6 +54,7 @@ async def _create_thread(
     task_id: str = None,
     todo_id: str = None,
     title: str = "Test Thread",
+    mode: str = "explore",
 ) -> dict:
     """Create a chat thread with optional project_id and return its dict."""
     now = now_iso()
@@ -64,7 +65,7 @@ async def _create_thread(
         "project_id": project_id,
         "task_id": task_id,
         "todo_id": todo_id,
-        "mode": "explore",
+        "mode": mode,
         "title": title,
         "created_at": now,
         "updated_at": now,
@@ -493,7 +494,7 @@ from hypothesis import given
 import hypothesis.strategies as st
 
 from core.chat_thread_manager import chat_thread_manager
-from schemas.chat_thread import ChatThreadCreate, ChatMode
+from schemas.chat_thread import ChatMode
 from tests.helpers import PROPERTY_SETTINGS
 
 
@@ -511,8 +512,6 @@ _title_strategy = st.text(
 ).filter(lambda x: x.strip())
 
 _mode_strategy = st.sampled_from(list(ChatMode))
-
-_optional_project_id_strategy = st.one_of(st.none(), _uuid_strategy)
 
 
 async def _setup_agent_for_property() -> dict:
@@ -534,141 +533,13 @@ async def _setup_agent_for_property() -> dict:
 class TestPropertyChatThreadProjectIdSemantics:
     """Property 6: Chat thread project_id semantics.
 
-    *For any* chat thread record in the database, the ``project_id`` field
-    SHALL be either a valid project UUID or NULL. Threads created with a
-    project context SHALL have a non-null ``project_id``, and threads
-    created without a project context SHALL have ``project_id = NULL``.
+    *For any* chat thread record in the database, a thread with a ``project_id``
+    is listed under that project only, and one without is listed as global only.
 
     Feature: swarmws-intelligence, Property 6: Chat thread project_id semantics
 
     **Validates: Requirements 26.4, 26.5**
     """
-
-    @given(
-        project_id=_uuid_strategy,
-        title=_title_strategy,
-        mode=_mode_strategy,
-    )
-    @PROPERTY_SETTINGS
-    @pytest.mark.asyncio
-    async def test_thread_with_project_has_non_null_project_id(
-        self,
-        project_id: str,
-        title: str,
-        mode: ChatMode,
-    ):
-        """Threads created with a project context have non-null project_id
-        matching the provided UUID.
-
-        **Validates: Requirements 26.5**
-        """
-        ws = await create_workspace()
-        agent = await _setup_agent_for_property()
-
-        thread = await chat_thread_manager.create_thread(
-            ChatThreadCreate(
-                workspace_id=ws["id"],
-                agent_id=agent["id"],
-                project_id=project_id,
-                mode=mode,
-                title=title,
-            )
-        )
-
-        # Property: project_id must be non-null and match the provided UUID
-        assert thread.project_id is not None, (
-            "Thread created with project context must have non-null project_id"
-        )
-        assert thread.project_id == project_id, (
-            f"Expected project_id={project_id}, got {thread.project_id}"
-        )
-
-        # Verify persisted correctly in the database
-        stored = await db.chat_threads.get(thread.id)
-        assert stored is not None
-        assert stored["project_id"] == project_id
-
-    @given(
-        title=_title_strategy,
-        mode=_mode_strategy,
-    )
-    @PROPERTY_SETTINGS
-    @pytest.mark.asyncio
-    async def test_thread_without_project_has_null_project_id(
-        self,
-        title: str,
-        mode: ChatMode,
-    ):
-        """Threads created without a project context have project_id = NULL.
-
-        **Validates: Requirements 26.4**
-        """
-        ws = await create_workspace()
-        agent = await _setup_agent_for_property()
-
-        thread = await chat_thread_manager.create_thread(
-            ChatThreadCreate(
-                workspace_id=ws["id"],
-                agent_id=agent["id"],
-                project_id=None,
-                mode=mode,
-                title=title,
-            )
-        )
-
-        # Property: project_id must be NULL for global threads
-        assert thread.project_id is None, (
-            f"Thread created without project context must have project_id=NULL, "
-            f"got {thread.project_id}"
-        )
-
-        # Verify persisted correctly in the database
-        stored = await db.chat_threads.get(thread.id)
-        assert stored is not None
-        assert stored["project_id"] is None
-
-    @given(
-        project_id=_optional_project_id_strategy,
-        title=_title_strategy,
-        mode=_mode_strategy,
-    )
-    @PROPERTY_SETTINGS
-    @pytest.mark.asyncio
-    async def test_project_id_round_trips_through_db(
-        self,
-        project_id,
-        title: str,
-        mode: ChatMode,
-    ):
-        """For any thread creation (with or without project_id), the stored
-        value round-trips correctly through the database.
-
-        **Validates: Requirements 26.4, 26.5**
-        """
-        ws = await create_workspace()
-        agent = await _setup_agent_for_property()
-
-        thread = await chat_thread_manager.create_thread(
-            ChatThreadCreate(
-                workspace_id=ws["id"],
-                agent_id=agent["id"],
-                project_id=project_id,
-                mode=mode,
-                title=title,
-            )
-        )
-
-        stored = await db.chat_threads.get(thread.id)
-        assert stored is not None
-
-        if project_id is not None:
-            # With project context: stored value matches the UUID
-            assert stored["project_id"] == project_id
-            assert thread.project_id == project_id
-        else:
-            # Without project context: stored value is NULL
-            assert stored["project_id"] is None
-            assert thread.project_id is None
 
     @given(
         project_id=_uuid_strategy,
@@ -691,14 +562,8 @@ class TestPropertyChatThreadProjectIdSemantics:
         ws = await create_workspace()
         agent = await _setup_agent_for_property()
 
-        thread = await chat_thread_manager.create_thread(
-            ChatThreadCreate(
-                workspace_id=ws["id"],
-                agent_id=agent["id"],
-                project_id=project_id,
-                mode=mode,
-                title=title,
-            )
+        thread = await _create_thread(
+            ws["id"], agent["id"], project_id=project_id, title=title, mode=mode.value,
         )
 
         by_project = await chat_thread_manager.list_threads_by_project(project_id)
@@ -707,10 +572,10 @@ class TestPropertyChatThreadProjectIdSemantics:
         by_project_ids = {t.id for t in by_project}
         global_ids = {t.id for t in global_threads}
 
-        assert thread.id in by_project_ids, (
+        assert thread["id"] in by_project_ids, (
             "Thread with project_id must appear in list_by_project results"
         )
-        assert thread.id not in global_ids, (
+        assert thread["id"] not in global_ids, (
             "Thread with project_id must NOT appear in list_global_threads results"
         )
 
@@ -733,14 +598,8 @@ class TestPropertyChatThreadProjectIdSemantics:
         ws = await create_workspace()
         agent = await _setup_agent_for_property()
 
-        thread = await chat_thread_manager.create_thread(
-            ChatThreadCreate(
-                workspace_id=ws["id"],
-                agent_id=agent["id"],
-                project_id=None,
-                mode=mode,
-                title=title,
-            )
+        thread = await _create_thread(
+            ws["id"], agent["id"], project_id=None, title=title, mode=mode.value,
         )
 
         global_threads = await chat_thread_manager.list_global_threads()
@@ -751,10 +610,10 @@ class TestPropertyChatThreadProjectIdSemantics:
         global_ids = {t.id for t in global_threads}
         by_project_ids = {t.id for t in by_project}
 
-        assert thread.id in global_ids, (
+        assert thread["id"] in global_ids, (
             "Thread without project_id must appear in list_global_threads results"
         )
-        assert thread.id not in by_project_ids, (
+        assert thread["id"] not in by_project_ids, (
             "Thread without project_id must NOT appear in list_by_project results"
         )
 

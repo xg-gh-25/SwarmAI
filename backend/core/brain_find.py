@@ -318,7 +318,7 @@ def search(workspace: Path, q: str, brain: Optional[str] = None) -> dict[str, An
         if not addressing.is_general(brain):
             leg("repository", lambda: [("repository", brain, r) for r in _repo_docs(q, brain)])
     else:
-        chosen, _why = cognition.stores_for("ddd,library,memory,evolution", None)
+        chosen, _why = cognition.stores_for("ddd,library,memory,evolution")
         for name in _names() if "ddd" in chosen else []:
             leg("brain", lambda name=name: [("brain", name, u) for u in _brain_units(name)])
         if "memory" in chosen:

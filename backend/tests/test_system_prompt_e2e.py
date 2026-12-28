@@ -199,11 +199,7 @@ def _simulate_build(
         (final_prompt, prompt_metadata)
     """
     context_dir = workspace / ".context"
-    base_budget = DEFAULT_TOKEN_BUDGET
-    loader = ContextDirectoryLoader(
-        context_dir=context_dir,
-        token_budget=max(base_budget - EPHEMERAL_HEADROOM, base_budget // 2),
-    )
+    loader = ContextDirectoryLoader(context_dir=context_dir)
 
     # ── Exclude private files for non-owner sessions ──
     # MIRRORS prompt_builder.py:704-711 exactly (group → GROUP_CHANNEL_EXCLUDE;
@@ -706,9 +702,8 @@ class TestE2ETruncationDetection:
         (ctx / "IDENTITY.md").write_text("Identity info.")
         (ctx / "SOUL.md").write_text("Personality.")
 
-        loader = ContextDirectoryLoader(context_dir=ctx, token_budget=500)
+        loader = ContextDirectoryLoader(context_dir=ctx)
         assembled = loader._assemble_from_sources(
-            model_context_window=200_000,
             token_budget=500,
         )
 
@@ -749,7 +744,7 @@ class TestE2EL1CacheInteraction:
         # Cache isn't written by _simulate_build (it uses load_all which
         # writes cache internally). Let's check via the loader directly.
         ctx = workspace / ".context"
-        loader = ContextDirectoryLoader(context_dir=ctx, token_budget=21000)
+        loader = ContextDirectoryLoader(context_dir=ctx)
         assembled = loader.load_all(model_context_window=200_000)
         assert l1.exists(), "L1 cache should be written after assembly"
         cached = l1.read_text(encoding="utf-8")
@@ -763,7 +758,7 @@ class TestE2EL1CacheInteraction:
         if l1.exists():
             os.remove(l1)
 
-        loader = ContextDirectoryLoader(context_dir=ctx, token_budget=21000)
+        loader = ContextDirectoryLoader(context_dir=ctx)
         loader.load_all(
             model_context_window=200_000,
             exclude_filenames=set(GROUP_CHANNEL_EXCLUDE),
@@ -773,7 +768,7 @@ class TestE2EL1CacheInteraction:
     def test_cache_bypassed_for_group_channel(self, workspace):
         """Group channel does not use existing L1 cache (may contain MEMORY)."""
         ctx = workspace / ".context"
-        loader = ContextDirectoryLoader(context_dir=ctx, token_budget=21000)
+        loader = ContextDirectoryLoader(context_dir=ctx)
 
         # First: build full cache (includes MEMORY)
         full = loader.load_all(model_context_window=200_000)
