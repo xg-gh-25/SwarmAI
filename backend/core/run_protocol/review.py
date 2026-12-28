@@ -140,18 +140,28 @@ def r2_redispatch_targets(events: Sequence[Mapping[str, Any]]
     return out
 
 
-# ── one REVIEW visit: two rounds, a third only for HIGH (design 2026-10-31-pipeline-
-# review-close-and-landing-route §3 change 1) ─────────────────────────────────────
+# ── a run's review: two rounds, then it is over (design 2026-10-31-pipeline-review-
+# close-and-landing-route, note of 2026-12-28) ────────────────────────────────────
 USABLE_ANSWER = ("parsed", "partial")
-RESIDUAL = ("residual: listed in the REPORT as a remaining risk; this review's fixing "
-            "passes are done, so no code change")
-RESIDUAL_HIGH = ("this review's fixing passes are done: it stays an open HIGH in the "
-                 "REPORT and the audit (a person may accept it with accept-finding)")
+RESIDUAL = ("left open: this run has no fixing pass left, and a MEDIUM / LOW finding is not "
+            "fixed after the review rounds; change no code for it, the REPORT lists it")
+RESIDUAL_HIGH = ("an open HIGH and no review round left: you may still fix it. Change the code "
+                 "(or the test R2 found inadequate), run a test that "
+                 "shows the fix, record it with report-tests, then review-proof with a "
+                 "reported_test proof (its mutation_check result); no expert looks again. Not "
+                 "fixed, it lands as an open HIGH the REPORT names")
+RESIDUAL_HIGH_PERSON = ("an open HIGH and no review round left, and no test closes it ({why}): "
+                        "you may still fix it, with the test that shows it in your TEST "
+                        "report. It stays an open HIGH the REPORT names unless a person "
+                        "accepts it (accept-finding)")
+ROUNDS_DONE = ("this run's review is over (at most two rounds: the review and one recheck of "
+               "its fixes)")
 
 
 def visit_start(events: Sequence[Mapping[str, Any]]) -> int:
-    """Index of the first event of the current REVIEW visit: just after the latest
-    ``review_reopen`` (TEST or DELIVER sent the run back), 0 for the first visit."""
+    """Where the log's review visit starts: 0, or just after the latest ``review_reopen``
+    of a log written before 2026-12-28 (TEST or DELIVER then sent the run back). It only
+    tells that visit's first-round handouts from the first review's."""
     start = 0
     for index, event in enumerate(events):
         if event.get("kind") == "review_reopen":
@@ -165,7 +175,7 @@ def _trees_key(payload: Mapping[str, Any]) -> str:
 
 def first_round_series(events: Sequence[Mapping[str, Any]], start: int
                        ) -> dict[tuple[str, str], list[Mapping[str, Any]]]:
-    """The visit's first-round reviews: round-1 REVIEW handouts from *start*, per
+    """The first-round reviews: round-1 REVIEW handouts from *start*, per
     (expert, reviewed code trees). A handout of the same expert on the same trees is a
     re-ask of the same review, never a new one."""
     out: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
@@ -187,7 +197,7 @@ def answer_of(events: Sequence[Mapping[str, Any]], handout_id: Any
 
 
 def unusable_reasks(events: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """Latest handouts of this visit's first-round reviews whose answer could not be
+    """Latest handouts of the first-round reviews whose answer could not be
     used and that were not asked again yet: each gets one more dispatch."""
     out = []
     for series in first_round_series(events, visit_start(events)).values():
@@ -198,72 +208,38 @@ def unusable_reasks(events: Sequence[Mapping[str, Any]]) -> list[Mapping[str, An
     return out
 
 
-def _in_visit(events: Sequence[Mapping[str, Any]], start: int) -> set[Any]:
-    return {event.get("event_id") for event in events[start:]}
-
-
-def _visit_rows(events: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]],
-                start: int) -> list[Mapping[str, Any]]:
-    """The findings the visit from *start* answers for: the ones it raised, and the ones
-    an earlier visit left open that a fixing pass can address. A visit TEST or DELIVER
-    reopened reviews a change that may fix an earlier visit's residual finding (the
-    design's way to change code after a closed review is TEST); its fixing pass may then
-    address it, so its R2 can close it. Left out: a finding no pass closes (Gate-0's, one
-    whose next step is a person's or R2's word: ``plan_fix_handoff`` takes only open,
-    invalid_test and not-yet-confirmed closed_proven ones), and every earlier finding in
-    a visit a doc-only change opened (those reopens are not counted against
-    lifecycle.REVIEW_REOPEN_CAP, which is what bounds the counted visits)."""
-    here = _in_visit(events, start)
-    reopen = (events[start - 1].get("payload") or {}) if 0 < start <= len(events) else {}
-    carry = start > 0 and not reopen.get("doc_paths")
-    return [row for row in rows if row.get("answer_event_id") in here
-            or (carry and not fd.is_closed(row) and row.get("expert") != fd.GATE0_EXPERT
-                and row.get("status") in _ADDRESSABLE)]
-
-
-#: the statuses a fixing pass can address (``plan_fix_handoff``)
-_ADDRESSABLE = frozenset({"open", "invalid_test", "closed_proven"})
-
-
 def review_phase(events: Sequence[Mapping[str, Any]],
                  rows: Sequence[Mapping[str, Any]]) -> str:
-    """Where the current visit's review stands: ``fix`` (its first round, or its first
-    fixing pass, is still to come), ``wait`` (the first pass is made and its R2 has not
-    answered yet), ``high`` (that R2 answered and a HIGH / CRITICAL raised in this visit,
-    or left open by an earlier one that a pass can address (``_visit_rows``), is still
-    open: one more pass, for those only) or ``closed`` (no more fixing passes in this
-    visit). A fixing pass is counted when its R2 is handed out: one batch of R2
-    handouts (one review-address writes them with one ``at``), never an R2 re-dispatch
-    of a wrong word; an address no R2 covers yet (a pass that stopped half way) is not
-    a pass, and the next one completes it. Its R2 is still out while one is pending, an
-    address of this visit has none, or a line waits to be asked again; only this
-    visit's addresses are looked at."""
+    """Where the run's review stands: ``fix`` (its first round, or the one fixing pass, is
+    still to come), ``wait`` (the pass is made and its R2 has not answered yet) or
+    ``closed``: the run's review is over, whatever is open and whatever changes later.
+    It is over once that R2 answered, once a first round found nothing to fix, and once
+    REVIEW completed. The pass is counted when its R2 is handed out, never by an R2
+    re-dispatch of a wrong word; an address no R2 covers yet (a pass that stopped half
+    way) is not a pass, and the next one completes it. A visit an older version reopened
+    gets no round of its own: what it already handed out is waited for, then it is over."""
     start = visit_start(events)
-    passes: list[Any] = []
-    for event in events[start:]:
-        if event.get("kind") == "handout" and event.get("stage") == "review" \
-                and event.get("round") == 2 \
-                and not (event.get("payload") or {}).get("redispatch_of") \
-                and event.get("at") not in passes:
-            passes.append(event.get("at"))
-    mine = _visit_rows(events, rows, start)
-    if len(passes) >= 2:
+    if any(event.get("kind") == "stage_complete" and event.get("stage") == "review"
+           for event in events[start:]):
         return "closed"
-    if len(passes) == 1:
-        if _r2_out(events, start):
-            return "wait"
-        return "high" if any(_open_high(row) for row in mine) else "closed"
+    passes = any(event.get("kind") == "handout" and event.get("stage") == "review"
+                 and event.get("round") == 2
+                 and not (event.get("payload") or {}).get("redispatch_of")
+                 for event in events[start:])
+    if start or passes:
+        return "wait" if _r2_out(events, start) else "closed"
     series = first_round_series(events, start)
     answered = bool(series) and all(answer_of(events, s[-1]["event_id"]) is not None
                                     for s in series.values())
     if answered and not unusable_reasks(events) \
-            and not any(not fd.is_closed(row) for row in mine):
+            and not any(not fd.is_closed(row) for row in rows
+                        if row.get("expert") != fd.GATE0_EXPERT):
         return "closed"             # the first round found nothing to fix
     return "fix"
 
 
 def _r2_out(events: Sequence[Mapping[str, Any]], start: int) -> bool:
-    """Whether an R2 of this visit's addresses is still out (pending, missing, or a
+    """Whether an R2 of the addresses from *start* is still out (pending, missing, or a
     line to ask again)."""
     addressed = {(event.get("payload") or {}).get("canonical_id") for event in events[start:]
                  if event.get("kind") == "address"}
@@ -274,70 +250,68 @@ def _r2_out(events: Sequence[Mapping[str, Any]], start: int) -> bool:
     return bool(addressed & waiting)
 
 
+def late_proof_refusal(events: Sequence[Mapping[str, Any]],
+                       row: Mapping[str, Any]) -> str | None:
+    """Why *row* cannot be closed by a test alone once the run's review is over, or None:
+    only an open HIGH / CRITICAL code finding whose review round was used. ``close_with``
+    and the engine's ``review-proof`` both read this, so what ``findings`` offers is what
+    is accepted."""
+    if row.get("expert") == fd.GATE0_EXPERT:
+        return GATE0_CLOSES
+    if not _open_high(row):
+        return RESIDUAL
+    if fd.CLOSURE[row["kind"]]["evidence"] != "reported_test":
+        return RESIDUAL_HIGH_PERSON.format(why=f"it is a {row['kind']} finding")
+    # the last round judged it, or raised it: a HIGH that REVIEW completed over without the
+    # fixing pass never had the recheck a round was there for
+    by_id = {event.get("event_id"): event for event in events}
+    raised = by_id.get(row.get("answer_event_id")) or {}
+    judged = any(event.get("kind") == "handout" and event.get("stage") == "review"
+                 and event.get("round") == 2
+                 and row["canonical_id"] in ((event.get("payload") or {}).get("finding_ids") or ())
+                 for event in events)
+    if judged or (raised.get("payload") or {}).get("round") == 2:
+        return None
+    return RESIDUAL_HIGH_PERSON.format(why="the fixing pass left it out, so R2 never judged "
+                                           "its fix")
+
+
 def _open_high(row: Mapping[str, Any]) -> bool:
     return fd.normalize_severity(str(row.get("severity") or "LOW")) in ("HIGH", "CRITICAL") \
         and not fd.is_closed(row)
 
 
-def fixable(events: Sequence[Mapping[str, Any]],
-            rows: Sequence[Mapping[str, Any]]) -> tuple[str, set[str]]:
-    """(the visit's phase, the findings a fixing pass may still address): in ``fix``
-    every finding this visit raised and every one an earlier visit left open
-    (``_visit_rows``), in ``wait`` / ``high`` the open HIGH / CRITICAL ones among them (a
-    pass on them is refused until that R2 answers), in ``closed`` none, each widened by its ±10-line cluster, which a pass fixes as one
-    (plan_fix_handoff) whatever review raised the mates. ``address_refusal`` and
-    ``close_with`` both read this, so what ``findings`` says to fix is what a pass
-    accepts."""
-    phase = review_phase(events, rows)
-    if phase == "closed":
-        return phase, set()
-    by_id = {row["canonical_id"]: row for row in rows}
-    mine = {row["canonical_id"] for row in _visit_rows(events, rows, visit_start(events))}
-    # while the first pass's R2 is out, what may follow it is the HIGH pass
-    base = mine if phase == "fix" else {cid for cid in mine if _open_high(by_id[cid])}
-    allowed = set(base)
-    for cluster in cluster_findings([row for row in rows if row["status"] != "refuted"]):
-        if base & set(cluster["findings"]):
-            allowed |= set(cluster["findings"])
-    return phase, allowed
-
-
 def address_refusal(events: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]],
                     finding_ids: Sequence[str]) -> str | None:
-    """Why a fixing pass on *finding_ids* is refused in the current visit, or None."""
+    """Why a fixing pass on *finding_ids* is refused now, or None. ``close_with`` reads the
+    same phase, so what ``findings`` says to fix is what a pass accepts."""
     if not finding_ids:
         return None
-    phase, allowed = fixable(events, rows)
+    phase = review_phase(events, rows)
     if phase == "closed":
-        return ("this review's fixing passes are done (one pass and its R2, and no HIGH "
-                "left open): the open findings are residual risks in the REPORT; complete "
-                "REVIEW (stage-complete)")
+        return (f"{ROUNDS_DONE}: no fixing pass is left. The open findings are listed in the "
+                "REPORT; a HIGH may still be fixed with a test (`findings` says how). Go on "
+                "with the stage")
     if phase == "wait":
-        return ("this review's fixing pass is made and its R2 has not answered yet: spawn "
-                "it (next lists it); a second pass is only for a HIGH that R2 leaves open")
-    by_id = {row["canonical_id"]: row for row in rows}
-    outside = sorted(cid for cid in finding_ids if cid in by_id and cid not in allowed)
-    if not outside:
-        return None
-    if phase == "fix":            # every open finding is fixable now: these are closed
-        return "already closed or refuted: " + ", ".join(outside)
-    return ("the second fixing pass is for open HIGH / CRITICAL findings (and their "
-            "cluster) only; these are residual risks: " + ", ".join(outside))
+        return ("this run's fixing pass is made and its R2 has not answered yet: spawn it "
+                "(next lists it); there is no second pass")
+    return None
 
 
 def close_with(row: Mapping[str, Any], ledger: Mapping[str, Any] | None, *,
-               uncovered: bool, redispatch: bool, may_fix: bool = True) -> str:
+               uncovered: bool, redispatch: bool, may_fix: bool = True,
+               events: Sequence[Mapping[str, Any]] = ()) -> str:
     """What closes *row* now, from the closure table and the R2 ledger (design 2026-10-
-    26-pipeline-review-closure §3.2). ``""`` when it is closed. When no fixing pass of
-    this visit may address it (*may_fix*: ``fixable``), a step that needs a code change
-    or another pass reads as a residual risk instead (design 2026-10-31 §3 change 1);
-    steps that change no code are kept."""
+    26-pipeline-review-closure §3.2). ``""`` when it is closed. When no fixing pass is
+    left (*may_fix* False: the phase is not ``fix``), a step that needs one reads as left
+    open instead, for a HIGH with the one way still there: a test; steps that change no
+    code are kept."""
     if fd.is_closed(row):
         return ""
     step = _close_step(row, ledger, uncovered=uncovered, redispatch=redispatch)
     needs_pass = step.startswith(("fix it", "R2 has not judged the test ADEQUATE"))
     if needs_pass and not may_fix:
-        return RESIDUAL_HIGH if _open_high(row) else RESIDUAL
+        return late_proof_refusal(events, row) or RESIDUAL_HIGH
     return step
 
 
@@ -381,7 +355,7 @@ def closure_view(rows: Sequence[Mapping[str, Any]],
     ledger = r2_ledger(events)
     uncovered = set(uncovered_addresses(events))
     redo = {cid for _answer, wrong in r2_redispatch_targets(events).values() for cid in wrong}
-    _phase, may_fix = fixable(events, rows)
+    may_fix = review_phase(events, rows) == "fix"
     out = []
     for row in rows:
         cid = row["canonical_id"]
@@ -391,7 +365,7 @@ def closure_view(rows: Sequence[Mapping[str, Any]],
                     "closed": fd.is_closed(row),
                     "close_with": close_with(row, ledger.get(cid), uncovered=cid in uncovered,
                                              redispatch=cid in redo,
-                                             may_fix=cid in may_fix)})
+                                             may_fix=may_fix, events=events)})
     return out
 
 
@@ -931,10 +905,8 @@ class ReviewOrchestrator:
             if row is not None and row.get("expert") == fd.GATE0_EXPERT:
                 raise ReviewError(f"handoff item {index} ({finding_id}) is a Gate-0 finding: "
                                   + GATE0_CLOSES)
-            # which findings a pass may address is ``fixable``'s answer, which the engine
-            # asks first (``address_refusal``): every finding of the visit's first pass,
-            # then its open HIGH / CRITICAL ones whichever round raised them (an R2 can),
-            # each with its cluster. Here only that the finding exists and is not closed.
+            # whether a pass is left is ``address_refusal``'s answer, which the engine asks
+            # first. Here only that the finding exists and is not closed.
             if row is None or occurrence is None \
                     or row.get("status") not in {"open", "invalid_test", "closed_proven"}:
                 raise ReviewError(f"handoff item {index} is not an addressable finding of this review")
@@ -1049,7 +1021,8 @@ class ReviewOrchestrator:
             finding_id, evidence_type = proof.get("finding_id"), proof.get("evidence_type")
             if finding_id not in findings:
                 raise ReviewError(f"proof {index} references an unknown finding")
-            if evidence_type not in {"diff_assertion", "refuted"}:
+            if evidence_type not in {"diff_assertion", "refuted"} \
+                    and proof.get("after_rounds") is not True:
                 raise ReviewError(f"proof {index} has unsupported evidence_type")
             payload = {key: item for key, item in proof.items() if key != "finding_id"}
             payload.update({"canonical_id": finding_id, "pass": pass_number})

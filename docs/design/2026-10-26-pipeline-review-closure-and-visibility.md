@@ -1,12 +1,14 @@
 ---
 title: Pipeline 审核收口 — finding 关闭协议、run 可观察性、没跑过的测试、落地摩擦、度量
 created: 2026-10-26
-updated: 2026-10-29
+updated: 2026-12-28
 project: SwarmAI
 status: r4 — 并入第二个 run（run_85e81059）的问题，审查一轮已并入；未实施
 ---
 
 # Pipeline 审核收口
+
+> **2026-12-28 更新：** 一个 run 最多两轮评审，之后不再重新打开（见 [2026-10-31 设计](2026-10-31-pipeline-review-close-and-landing-route.md) 开头的更新）。本文里受影响的两处：§5.2 第 1 点，只改文档时不再有 `review_reopen`，也不用引擎代为完成 REVIEW，文档直接落地并在报告里列出；§2.3 的关闭表多一条路，最后一轮之后仍开着的 HIGH 可以只凭测试关闭，报告写明没有专家判断过这个测试。
 
 ## 0. 主旨和约束
 

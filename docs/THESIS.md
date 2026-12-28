@@ -115,7 +115,7 @@ Mistake happens
 - L0 fix (skill text): "remember to test" — lasted 0 sessions
 - L1 fix (rule): "independent review mandatory" — caught 60% of cases
 - L2 fix (principle): "Authorship creates confidence that is INVERSELY correlated with verification need. The code I just wrote is the code I'm LEAST qualified to judge." — changed how the agent _relates_ to its own output
-- L3 structural fix: in a pipeline run the engine dispatches independent expert sub-agents for review, and a run cannot land code no review saw. The wrong decision path physically doesn't exist.
+- L3 structural fix: in a pipeline run the engine dispatches independent expert sub-agents for review, and a run that no review completed cannot land; code changed after its last review round is named, file by file, in the report. Skipping the review physically isn't a path.
 
 **Three-Level Hardening — from belief to invariant:**
 

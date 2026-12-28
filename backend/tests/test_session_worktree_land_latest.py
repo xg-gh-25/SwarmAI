@@ -21,6 +21,8 @@ clone pushes) and a second clone that pushes. One question per test:
 8. A branch with nothing of its own: nothing lands, nothing moves, ``remove`` agrees?
 9. A branch that started from the upstream's tip and has nothing of its own, while the
    person's main is still behind: do ``remove`` and the sweep count it landed?
+10. Where SHIP pushes the landing, does ``land`` say who watches CI, and say nothing where
+   it does not, where nothing landed, or when the grant cannot be read?
 """
 from __future__ import annotations
 
@@ -328,3 +330,23 @@ def test_a_branch_from_the_upstream_tip_with_nothing_of_its_own_counts_landed(wo
     assert sw.landed_on(person, c, "refs/heads/main") == "ancestor"
     assert sw.remove(str(wt))["branch_deleted"] == branch
     assert _head(person) == world["a"]                       # the person's checkout untouched
+
+
+@pytest.mark.parametrize("grant", ["auto", "off", "unreadable"])
+def test_land_says_who_watches_ci_only_where_ship_pushes(world, monkeypatch, grant):
+    from core import ship_policy
+
+    def grants(repo, branch):
+        assert (Path(repo).resolve(), branch) == (world["person"].resolve(), "main")
+        if grant == "unreadable":
+            raise OSError("no")
+        return grant == "auto"
+    monkeypatch.setattr(ship_policy, "grants_push", grants)
+    assert "ci" not in sw.land(str(world["wt"]))           # nothing of its own yet
+    _write_commit(world["wt"], "mine.txt", "mine\n")
+    out = sw.land(str(world["wt"]))
+    assert out["landed"] is True
+    if grant == "auto":
+        assert "end the turn" in out["ci"] and "Do not poll CI" in out["ci"], out
+    else:
+        assert "ci" not in out, out

@@ -209,6 +209,38 @@ def test_a_pipeline_run_carries_its_five_rows():
     assert p["audit"][1]["verdict"] is None and r["kinds"] == ["pipeline"]
 
 
+def test_a_pipeline_run_says_what_no_reviewer_saw_and_what_stayed_open():
+    s = {"type": "pipeline_summary", "runId": "run_abc12345", "profile": "direct",
+         "status": "completed", "landing": "landed", "audit": [],
+         "unreviewed": [{"repo": "app", "path": "src/a.py", "lines": ["3-5"], "added": 3,
+                         "deleted": 1, "dropped": 0}], "unreviewedTotal": 70,
+         "closedUnjudged": [{"severity": "HIGH", "kind": "contract", "file": "src/b.py",
+                             "line": 9, "claim": "swapped too"}],
+         "openFindings": [{"severity": "HIGH", "kind": "behavior", "file": "src/a.py", "line": 4,
+                           "claim": "swapped"}, {"severity": "odd"}], "openFindingsTotal": 1}
+    full = summarize([U(), A(s, out())])
+    p = full["pipeline"]
+    assert p["unreviewed"] == s["unreviewed"] and p["unreviewed_total"] == 70
+    assert p["open_findings"] == s["openFindings"][:1] and p["open_findings_total"] == 1
+    assert p["closed_unjudged"] == s["closedUnjudged"]
+    # the list view gets the counts, never the Hive's words
+    pub = res.public({"result": full})
+    assert (pub["pipeline"]["unreviewed_total"], pub["pipeline"]["open_findings_total"],
+            pub["pipeline"]["open_high"], pub["pipeline"]["closed_unjudged_total"]) == (70, 1, 1, 1)
+    assert "swapped" not in json.dumps(pub) and "src/a.py" not in json.dumps(pub)
+    assert pub["pipeline"]["unreviewed_unknown"] is False
+    # no review round saw the code: the count is unknown, never 0
+    none = summarize([U(), A({**s, "unreviewed": [], "unreviewedTotal": 0,
+                              "unreviewedUnknown": "no review round saw its code"}, out())])
+    left = res.public({"result": none})["pipeline"]
+    assert left["unreviewed_total"] is None and left["unreviewed_unknown"] is True
+    # a Hive whose version does not say: unknown, never "nothing"
+    old = summarize([U(), A({k: v for k, v in s.items() if "nreviewed" not in k
+                             and "Findings" not in k}, out())])
+    assert "open_findings" not in old["pipeline"]
+    assert "unreviewed_total" not in res.public({"result": old})["pipeline"]
+
+
 def test_a_run_that_changed_code_and_wrote_docs_lists_both():
     tc = {"type": "turn_changes", "files": [{"path": "a.py", "added": 1, "deleted": 0, "gitRoot": "/w/r"}]}
     d = {"type": "turn_deliverables", "files": [{"path": "docs/x.md", "kind": "content"}]}

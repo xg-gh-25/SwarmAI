@@ -34,7 +34,7 @@ say "done" when it is not.
 
 | # | Objective | How Measured |
 |---|-----------|--------------|
-| O1 | What lands is the code that was reviewed and tested | Landing checks: review saw this exact code tree, the TEST report is on this tree, the commit's tree is exactly the reviewed code (the REPORT stays in the run's records) |
+| O1 | What lands is the code that was tested, and anything no reviewer saw is named | Landing checks: the TEST report is on this exact code tree, the commit's tree is exactly that code, and whatever changed after the last review round is listed with its lines in the REPORT (which stays in the run's records) |
 | O2 | Model output never decides on its own whether work advances | Every stage exit and the landing are deterministic checks in `core/run_protocol/`; an expert's opinion never blocks landing |
 | O3 | A run always ends in a known state | Every loop is capped; a run ends landed, not landed with its reason, or abandoned, never silently half-done |
 | O4 | Each run leaves the system smarter than the last | REFLECT sends the run's report to CDF: delivered work, decisions, corrections, practices, gaps |
@@ -82,7 +82,7 @@ skipped stage.
 
 - **Decision**, EVALUATE → THINK → PLAN. EVALUATE writes requirements with checkable acceptance criteria and reads the project's PRODUCT and PROJECT recall; THINK and PLAN read TECH and IMPROVEMENT recall and search the DDD further with `cognition find`. PLAN writes the design spec: tasks, exit criteria, alternatives and the chosen one.
 - **Execution**, BUILD → REVIEW → TEST. BUILD writes and tests the change in the run's worktree with the repo's own commands and ends with a validation report. It may hand self-contained parts to the person's Hives as child runs and judge what comes back. REVIEW dispatches independent experts. TEST runs the change's tests and the repo's checks on the reviewed code.
-- **Delivery**, DELIVER → REFLECT. DELIVER renders the REPORT into the run's records (`.artifacts/runs/<run>/REPORT.md`, never into a repository) and lands one local commit of the reviewed code (a fast-forward of local main). REFLECT runs inside landing and sends the run's report to CDF (source S3).
+- **Delivery**, DELIVER → REFLECT. DELIVER renders the REPORT into the run's records (`.artifacts/runs/<run>/REPORT.md`, never into a repository) and lands one local commit of the tested code (a fast-forward of local main). REFLECT runs inside landing and sends the run's report to CDF (source S3).
 
 Cross-cutting, the **DDD** is read on the way in (recall into `knowledge.md` and
 `knowledge_design.md`) and fed on the way out by REFLECT: delivered work → TIMELINE,
@@ -98,8 +98,8 @@ and the earlier it fires the cheaper the failure it catches.
 |-------|----------------------|-------|---------|
 | **Gate-0** | the framing | inside EVALUATE (bugfix, or a request with 2+ readings) | wrong problem, a fix that is already a no-op, unstated ambiguity, unverifiable acceptance criteria. A skeptic expert, 2 rounds max; can end the run before code |
 | **Stage checks** | each stage's document | every stage exit | missing or invalid requirements, design spec or validation report; the whole roster runs and returns every failure together |
-| **REVIEW** | the code | after BUILD, and again for any later change | correctness (always) and security (when the change is declared security-relevant); a second round rechecks every fix, a fix to behavior is proven by a test plus a mutation check |
-| **Landing checks** | what lands | inside DELIVER | review saw this exact code; fixed findings were rechecked; tests pass on this code; the commit's tree is exactly the reviewed code, with no REPORT or other run file in it; main has not moved (else sync and test again) |
+| **REVIEW** | the code | after BUILD, once per run | correctness (always) and security (when the change is declared security-relevant); a second round rechecks every fix, a fix to behavior is proven by a test plus a mutation check |
+| **Landing checks** | what lands | inside DELIVER | a review of the run completed, and what differs from the code it last saw is named with its lines; tests pass on this exact code; the commit's tree is exactly the tested code, with no REPORT or other run file in it; main has not moved (else sync and test again) |
 
 An expert's opinion never blocks landing: an open HIGH finding is listed as a residual risk
 in the REPORT. A failed check is never a question for the person: it is fixed, or the run
@@ -121,9 +121,9 @@ written by CDF.
 | # | Decision | Alternatives considered | Rationale | One-way door? |
 |---|----------|-------------------------|-----------|:-------------:|
 | D1 | **One orchestrator owns the judgment**, not multi-agent orchestration | N agents communicating by message | Role-switching keeps full context at zero transfer cost. Sub-agents appear only where independence is the point (review experts, Gate-0) or for self-contained parts handed to Hives, whose results the orchestrator judges. | No |
-| D2 | **Deterministic checks decide, experts only find** | Let the reviewer's verdict block or pass | A model's verdict is not reproducible, and a blocking opinion makes runs stall on taste. Code checks facts (review saw this tree, tests pass on it); findings the experts raise are fixed or listed as residual risk. | No |
+| D2 | **Deterministic checks decide, experts only find** | Let the reviewer's verdict block or pass | A model's verdict is not reproducible, and a blocking opinion makes runs stall on taste. Code checks facts (a review completed, tests pass on this tree, what changed since the review is named); findings the experts raise are fixed or listed as residual risk. | No |
 | D3 | **Land one local commit, never push** | Open a PR, auto-merge | The run must be completable offline, and crossing to a remote is the person's decision. The person reads the REPORT and pushes. | No, reversible policy choice |
-| D4 | **Every loop is capped** | Iterate until quality converges | An uncapped loop turns a hard problem into an endless run. Gate-0 has 2 rounds, REVIEW one fixing pass + recheck (one more for an open HIGH), TEST sends the run back to REVIEW at most twice, landing fails at most three times. After that the run ends with its reason. | No |
+| D4 | **Every loop is capped** | Iterate until quality converges | An uncapped loop turns a hard problem into an endless run. Gate-0 has 2 rounds, REVIEW two rounds per run (the review, then one recheck of its fixes; no later change opens another, and the REPORT names what no reviewer saw), landing fails at most three times. After that the run ends with its reason. | No |
 | D5 | **Ask the person only for a real decision** | Ask whenever unsure, or whenever a check fails | A question for a failed check hands the agent's work back. Only a requirement with 2+ readings, or an irreversible or high-risk trade-off, becomes a question: 2–3 options each, at most 2 per run. | No |
 | D6 | **Each run in its own worktree** | Edit the shared checkout | Other sessions edit the same repo at the same time. A worktree makes the run's change exactly what it reviewed and tested. | No |
 

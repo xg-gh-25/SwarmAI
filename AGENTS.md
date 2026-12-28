@@ -783,7 +783,11 @@ the push) and the pushed range is clean of secrets and internal terms
 (`python scripts/security_scan.py`, `python scripts/lint_terms.py --diff origin/main`); never
 force. **A change is done only when CI on the pushed commit is green**: a red belongs to whoever
 landed the change — fix forward, rerun the failed jobs once, or revert — until it is green
-(design `docs/design/2026-12-01-ship-loop.md`). Packaging, deploying and seeing the change run
+(design `docs/design/2026-12-01-ship-loop.md`). **Nobody waits for it by watching:** where SHIP
+(the SwarmAI daemon) pushes, report the landing and end the turn; SHIP watches CI and wakes you
+when it is red. Never watch or poll CI (`gh run watch`, a sleep loop, a scheduled check): the
+wake reaches a session only once it is idle. A person who pushes without SHIP checks CI
+themselves. Packaging, deploying and seeing the change run
 live is the **release** gate, not the push gate.
 
 1. **Build** — the dev build of what the change touches (below); the production build

@@ -53,7 +53,9 @@ When another session has uncommitted edits in the same checkout
   docs/design/2026-10-25-turn-result-card.md §3), ``<commit>`` being what the branch's
   own commits sit on (the rebase target; for a branch not rebased, its fork on the
   upstream when that holds the target), so ``onto..new`` is the landing's commits only;
-  "Already up to date" lands nothing (``landed: false``).
+  "Already up to date" lands nothing (``landed: false``). Where SHIP pushes the landing
+  (core/ship_policy ``grants_push``), ``ci`` says who watches CI on it: SHIP does, so the
+  session reports the landing and ends its turn.
   A branch whose content is already in the main checkout's branch (``_content_in_base``:
   a squash landing such as a Hive run's return-land put it there as a new commit) is not
   rebased: land answers ``landed: false, already_landed: true`` and moves nothing (one
@@ -294,9 +296,27 @@ def land(path: str) -> dict:
             raise
         # a refused landing leaves the branch where it was, not on a target it never landed on
         raise Refused(f"{exc}{_put_back(wt, old_tip, head)}") from None
-    if out["landed"] and rebased:
-        out.update(_rebuild_hint(main, wt, old_tip, target))
+    if out["landed"]:
+        if rebased:
+            out.update(_rebuild_hint(main, wt, old_tip, target))
+        out.update(_who_watches_ci(main, base))
     return out
+
+
+def _who_watches_ci(main: Path, base: str) -> dict:
+    """``{"ci"}``: SHIP pushes this landing and watches its CI, so nobody waits for it;
+    {} where SHIP does not push the branch (whoever pushes checks CI). Information only:
+    a grant that cannot be read never fails a landing that is already made."""
+    try:
+        from core import ship_policy
+        from core.ship_cli import WATCHES_CI
+        if not ship_policy.grants_push(main, base):
+            return {}
+    except Exception as exc:  # noqa: BLE001 — a line about the landing, never its failure
+        print(f"session_worktree: the ship grant of {main.name} could not be read "
+              f"({type(exc).__name__})", file=sys.stderr)
+        return {}
+    return {"ci": f"SHIP delivers this landing. {WATCHES_CI}"}
 
 
 def _merge(main: Path, wt: Path, branch: str, base: str, local: str, target: str, where: str,

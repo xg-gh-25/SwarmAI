@@ -147,7 +147,7 @@ What supports "reliable autonomy" is a few mechanisms, none optional:
 - **The methodology stack:** DDD+SDD+TDD — requirements with checkable acceptance criteria, a design spec, tests that prove the change.
 - **Gate 0 Framing:** a skeptic expert challenges "is the problem framed right?" before any code is written (for bugfixes and ambiguous requests).
 - **Independent review:** expert sub-agents see the diff, never the builder's reasoning — correctness always, security when the change is security-relevant — and recheck every fix.
-- **Deterministic landing:** the run lands only when code checks pass — review saw this exact code, tests pass on it, main has not moved. An expert's opinion never blocks; an open finding is listed as residual risk. Every loop is capped.
+- **Deterministic landing:** the run lands only when code checks pass — a review of the run completed, tests pass on this exact code, main has not moved. Whatever changed after the last review round is named with its lines in the report. An expert's opinion never blocks; an open finding is listed as residual risk. Every loop is capped.
 - **Ask only what a human must decide:** autonomous ≠ out of control — a requirement with two readings, or an irreversible design trade-off, goes to the person as 2–3 options. A failed check is never a question. The person reads the report and pushes.
 
 There's also a deliberate choice underneath: **one agent with role-switching owns the judgment, no multi-agent orchestration.** More agents = worse judgment, context lost between agents, orchestration overhead eating the gains. Splitting judgment just creates cracks. Sub-agents appear only where independence is the point (review), or for self-contained parts the one agent hands out and then judges.

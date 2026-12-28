@@ -4,6 +4,7 @@ Methodology: synthetic validated facts; audit is a projection and performs no I/
 """
 from __future__ import annotations
 
+from core.run_protocol import audit
 from core.run_protocol.audit import build, render
 
 
@@ -16,7 +17,7 @@ MEASURED = [_metric("input_tokens", 100), _metric("output_tokens", 20),
             _metric("accounted_calls", 3)]
 
 
-def _facts(events=None, landing="landed", push=True):
+def _facts(events=None, landing="landed", push=True, findings=()):
     projection = {"run_id": "run_x", "status": "completed", "landing": landing,
                   "reason": None, "human_decisions": 0}
     contract = {"run_id": "run_x", "mode": "isolated", "expected_repos": ["repo"],
@@ -32,7 +33,7 @@ def _facts(events=None, landing="landed", push=True):
               *events, report, {"kind": "land", "at": "2026-10-22T00:00:30+00:00", "payload": {}}]
     return build(run_id="run_x", projection=projection, events=events, 
                  repos_isolated=1,
-                 findings=[], contract=contract,
+                 findings=list(findings), contract=contract,
                  open_checks={} if push else {"RV-2": "open"},
                  audit_through="COMPLETED", commits={"repo": "a" * 40})
 
@@ -185,3 +186,21 @@ def test_3b_card_rows_are_the_rows_the_card_prints():
                                             "Token Cost"]
         printed = audit["card"].splitlines()[3:8]
         assert printed == [f"{r['dim']:<14} {r['verdict']} · {r['detail']}" for r in rows]
+
+
+def test_a_landing_s_own_records_are_not_token_measurements():
+    rows = [{"kind": "metric", "producer": "cli", "payload": {"name": name, "value": 3}}
+            for name in ("landed_unreviewed", "delivery_untracked")]
+    assert audit._token_metrics(rows)[0] == {}
+
+
+def test_a_high_closed_after_the_rounds_is_a_warn_on_its_own():
+    """Nothing else is open: the closure no expert judged alone keeps Quality from PASS."""
+    assert _facts()["summary"]["quality"]["verdict"] == "PASS"
+    late = _facts(findings=[{
+        "canonical_id": "CF-1", "expert": "correctness", "severity": "HIGH", "kind": "behavior",
+        "file": "a.py", "line": 1, "claim": "c", "status": "closed_proven",
+        "r2_status": "TEST_INADEQUATE", "after_rounds": True}])
+    quality = late["summary"]["quality"]
+    assert quality["verdict"] == "WARN", quality
+    assert quality["open"] == ["1 HIGH closed by a test no expert judged"], quality

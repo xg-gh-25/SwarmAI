@@ -30,7 +30,7 @@ def _ensure_change(r: Rig) -> None:
         r._edited = True
 
 
-def _run(r: Rig, sub: list[str], stage: str, step: int) -> dict:
+def _run(r: Rig, sub: list[str], stage: str, step: int, gate0_answers: list[str]) -> dict:
     name = sub[0]
     docs = r.documents()
     if name == "stage-complete" and "--artifact" in sub:
@@ -41,7 +41,14 @@ def _run(r: Rig, sub: list[str], stage: str, step: int) -> dict:
             return r.v1("stage-complete", "--artifact", r.artifact("design", docs["plan"]))
         return r.v1("stage-complete", "--artifact", r.artifact("report", r.report()))
     if name == "gate0-start":
-        return r.v1("gate0-start", "--artifact", r.artifact("requirements", docs["evaluate"]))
+        # the call hands the skeptic out itself: answer it here, as an agent dispatches it
+        # (a skeptic that never answers holds nothing, so `next` would not wait for it)
+        out = r.v1("gate0-start", "--artifact", r.artifact("requirements", docs["evaluate"]))
+        if out.get("handout"):
+            verdict = gate0_answers.pop(0) if gate0_answers else "SUPPORTED"
+            r.spawn_reviewer(out["handout"]["prompt"],
+                             f"VERDICT: {verdict}\nEvidence: backend/core/mod.py", f"gate0-{step}")
+        return out
     if name == "reflect-prepare":
         return r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     if name == "report-tests":
@@ -69,17 +76,14 @@ def follow(r: Rig, limit: int = 40, before=None, gate0_answers=None) -> tuple[di
             return state, trail
         if nxt["action"] == "wait":
             for i, h in enumerate(nxt.get("handouts") or []):
-                verdict = gate0_answers.pop(0) if gate0_answers else "SUPPORTED"
-                answer = (f"VERDICT: {verdict}\nEvidence: backend/core/mod.py"
-                          if state["stage"] == "evaluate" else "NO FINDINGS")
-                r.spawn_reviewer(h.get("spawn_prompt") or h["prompt"], answer,
+                r.spawn_reviewer(h.get("spawn_prompt") or h["prompt"], "NO FINDINGS",
                                  f"{state['stage']}-{step}-{i}")
             trail.append(f"{state['stage']}:wait")
         else:
             assert nxt["command"], nxt
             sub = _sub(nxt["command"])
             trail.append(f"{state['stage']}:{' '.join(sub)}")
-            out = _run(r, sub, state["stage"], step)
+            out = _run(r, sub, state["stage"], step, gate0_answers)
             if out.get("ok") is False:
                 trail.append(f"  !{str(out.get('error') or out.get('gate0') or out.get('code'))[:80]}")
         if len(trail) >= 6 and len(set(trail[-6:])) <= 2:

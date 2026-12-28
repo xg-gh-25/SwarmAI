@@ -221,7 +221,8 @@ def test_report_checks_bind_every_repo_to_its_current_tree():
                           run={**run, "reviewed_patches": [{**patches, "web": "c" * 40}]})
     assert checks.evaluate("TS-1", unreviewed)[0]
     ok, detail = checks.evaluate("LG-1", unreviewed)
-    assert not ok and "never reviewed" in detail
+    # REVIEW completed other code: it lands, named (a run has two review rounds, no more)
+    assert ok and checks.UNREVIEWED_MARK in detail
     build = _context(events=[_report("api", "build", trees["api"])], expected_repos={"api"},
                      run={"code_trees": {"api": trees["api"]}, "changed_paths": ["x.py"]})
     assert checks.evaluate("BX-3", build)[0]

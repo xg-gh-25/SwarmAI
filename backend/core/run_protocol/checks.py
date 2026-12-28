@@ -145,7 +145,8 @@ _SPECS = [
     _c("RV-1a", "review", "audit", "review", "review", CODE),
     _c("DC-2", "decision", "audit", "evaluate think plan", "decision", DOCS),
     _c("RV-2", "review", "audit", "review", "review", CODE),
-    # S6-2: REVIEW completes only on code a review round saw
+    # S6-2: while a review round is still to come, REVIEW completes only on code a round
+    # saw; once the review is over, what changed since is named, never held back
     _c("RV-4", "review", "stage", "review", "review", CODE),
     # every addressed finding went to an R2 handout (review-closure §2.3 point 7)
     _c("RV-5", "review", "stage", "review", "review", CODE),
@@ -365,8 +366,9 @@ def _document_check(check_id: str, context: CheckContext) -> Result:
 # LG-1's detail when a TEST report stood across a main move (design 2026-11-01-
 # pipeline-delivery-friction E2); the audit lists those landings in the REPORT
 CARRIED_MARK = "tests carried over a main move:"
-# LG-1's detail when the change at landing differs from the reviewed one after the run's
-# one DELIVER reopen (design 2026-11-01-pipeline-delivery-friction N1)
+# LG-1's detail when the change at landing differs from the one the last review round saw:
+# it lands, named (a run has at most two review rounds; the audit lists every file with
+# its lines, core/run_protocol/unreviewed.py)
 UNREVIEWED_MARK = "landed without review of:"
 
 
@@ -415,9 +417,10 @@ def _report_check(check_id: str, context: CheckContext) -> Result:
     LG-1 also refuse a TEST report with a failed command (the agent reported a failure,
     so the change is not delivered). LG-1 also accepts the report a landing carried over
     a main move (``run["carried_test_trees"]``, set by the engine only when main's new
-    commits change none of the run's files and the rebase kept the run's patch), and,
-    after the run's one DELIVER reopen, a change that differs from the reviewed one
-    (named in its detail; the REPORT says no review saw it)."""
+    commits change none of the run's files and the rebase kept the run's patch), and a
+    change that differs from the reviewed one, whatever changed it (named in its detail
+    and in the REPORT; SOUL P5: a review that did not run is noted, never what stops the
+    landing). It refuses a change no REVIEW of the run ever completed."""
     from core.run_protocol.validation_report import latest
     stage = "test" if check_id in ("TS-1", "LG-1") else (
         "build")
@@ -446,45 +449,56 @@ def _report_check(check_id: str, context: CheckContext) -> Result:
             problems.append(f"{repo}: the TEST report has {payload['n_fail']} failed "
                             "command(s); fix them and report again")
     if check_id == "LG-1" and not problems:
-        unreviewed = _unreviewed_landing(context, expected)
-        from core.run_protocol.lifecycle import DELIVER_REOPEN_CAP
-        if unreviewed and unreviewed[0].startswith(NEVER_REVIEWED) \
-                and int(context.run.get("deliver_reopens") or 0) >= DELIVER_REOPEN_CAP:
-            # the run already went back to REVIEW once from DELIVER: what differs since
-            # lands, said in the REPORT (design 2026-11-01-pipeline-delivery-friction N1;
-            # SOUL P5: a review that did not run is noted, never what stops the landing).
-            # A change TEST made past its own cap reaches this DELIVER reopen first.
-            changed = context.run.get("changed_since_review") or {}
-            files = [f"{repo}:{path}" for repo, paths in sorted(changed.items())
-                     for path in paths or ()] if isinstance(changed, Mapping) else []
-            shown = ", ".join(files[:20]) + (f" (+{len(files) - 20} more)"
-                                             if len(files) > 20 else "")
-            return True, (f"{stage} reports bind the current code; {UNREVIEWED_MARK} "
-                          f"{shown or 'the change'} (changed in DELIVER after the run's "
-                          "one incremental review from DELIVER)")
-        problems += unreviewed
+        problem, differs = _reviewed_change(context, expected)
+        if problem:
+            problems.append(problem)
+        elif differs:
+            return True, f"{stage} reports bind the current code; {_not_reviewed(context)}"
     return _result(not problems, f"{stage} reports bind the current code" if not problems
                    else "; ".join(problems))
 
 
-def _unreviewed_landing(context: CheckContext, expected: list[str]) -> list[str]:
-    """LG-1 (S6-2): the change that lands is one REVIEW completed. Compared by patch id,
-    so a clean rebase onto a moved main keeps the binding and any edit breaks it."""
+def _reviewed_change(context: CheckContext, expected: list[str]) -> tuple[str | None, bool]:
+    """(why the change cannot land at all or None, whether it differs from the one a REVIEW
+    completion recorded). Compared by patch id, so a clean rebase onto a moved main keeps
+    the binding and any edit breaks it."""
     current = context.run.get("patch_ids")
-    reviewed = context.run.get("reviewed_patches") or []
+    reviewed = [row for row in context.run.get("reviewed_patches") or []
+                if isinstance(row, Mapping)]
     if not isinstance(current, Mapping) or any(repo not in current for repo in expected):
-        return ["the run's patch is unknown"]
-    if any(all(row.get(repo) == current[repo] for repo in expected)
-           for row in reviewed if isinstance(row, Mapping)):
-        return []
-    if not any(isinstance(row, Mapping) for row in reviewed):
-        # no REVIEW of this run ever completed (its run ended before REVIEW)
-        return [NEVER_REVIEWED + ": no REVIEW of this run completed; it cannot land"]
-    return [NEVER_REVIEWED + ": REVIEW completed on other code (the code changed after "
-            "REVIEW); it cannot land"]
+        return "the run's patch is unknown", False
+    if not reviewed:
+        # its run ended before REVIEW
+        return ("this change was never reviewed: no REVIEW of this run completed; it "
+                "cannot land"), False
+    return None, not any(all(row.get(repo) == current[repo] for repo in expected)
+                         for row in reviewed)
 
 
-NEVER_REVIEWED = "this change was never reviewed"
+# how much of the file list LG-1's detail carries: a longer detail leaves the event line
+# for a blob, where the audit cannot read the mark
+_NAMED_BYTES = 500
+
+
+def _not_reviewed(context: CheckContext) -> str:
+    """What changed after the last reviewed tree, for LG-1's detail: UNREVIEWED_MARK and
+    the files, or a plain note when only documents changed (they need no review)."""
+    changed = context.run.get("changed_since_review") or {}
+    code = context.run.get("unreviewed") or {}
+    docs_only = bool(changed) and not code
+    files = [f"{repo}:{path}" for repo, paths in sorted((changed if docs_only else code).items())
+             for path in paths or ()]
+    named, size = [], 0
+    for name in files:
+        size += len(name.encode("utf-8")) + 2
+        if size > _NAMED_BYTES:
+            break
+        named.append(name)
+    more = len(files) - len(named)
+    text = ", ".join(named) + ((" and " if named else "") + f"{more} more file(s)" if more else "")
+    if docs_only:
+        return f"only documents changed after REVIEW: {text}"
+    return f"{UNREVIEWED_MARK} {text or 'the change'} (changed after the run's review)"
 
 
 def _answers(context: CheckContext, expert: str | None = None) -> list[Mapping[str, Any]]:
@@ -548,9 +562,11 @@ def _evaluate_check(check_id: str, context: CheckContext) -> Result:
             return False, "what the last review saw is unknown"
         rows = [f"{repo}: {', '.join(paths[:8])}" + (" …" if len(paths) > 8 else "")
                 for repo, paths in sorted(unreviewed.items()) if paths]
+        if rows and context.run.get("review_over"):
+            return True, "changed after the run's review was over: " + "; ".join(rows)
         return _result(not rows, "the code is what the last review saw" if not rows
-                       else "changed since the last review (run review-start for an "
-                            "incremental review): " + "; ".join(rows))
+                       else "changed since the last review round (next says what to do): "
+                            + "; ".join(rows))
     if check_id == "DC-2":
         return _result(not context.run.get("agent_after_cap"),
                        "no agent-after-cap choice" if not context.run.get("agent_after_cap")

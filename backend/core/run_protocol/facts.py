@@ -129,8 +129,8 @@ def stale_closures(rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[s
     those files alone keeps the closure; any doubt (unreadable) is stale.
 
     ``closed_proven`` is not here: its evidence is a passing test, which the TEST report
-    on the landing tree re-establishes (LG-1), and code changed after it goes through
-    an incremental review (RV-4)."""
+    on the landing tree re-establishes (LG-1), and code changed after the review is named
+    at the landing (core/run_protocol/unreviewed.py)."""
     by_id = {event.get("event_id"): event for event in events}
     only = next(iter(code_trees)) if len(code_trees) == 1 else None
     out: set[str] = set()

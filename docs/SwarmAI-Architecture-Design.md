@@ -325,7 +325,7 @@ Pipeline v1 (`s_autonomous-pipeline` + `backend/core/run_protocol/`) takes one r
 | BUILD | Code + tests in the run's own worktree, a validation report | A change exists; a report on its code tree |
 | REVIEW | Findings from independent experts (correctness always, security when declared) | Every fix rechecked in a second round |
 | TEST | The change's tests + the repo's checks on the reviewed code | No failed command |
-| DELIVER | REPORT in the run's records + one local commit of the reviewed code (fast-forward of local main; the REPORT is never committed) | Landing checks: review saw this exact code, tests pass on it, main has not moved |
+| DELIVER | REPORT in the run's records + one local commit of the tested code (fast-forward of local main; the REPORT is never committed) | Landing checks: a review of the run completed, tests pass on this exact code, main has not moved; what changed after the last review round is named in the REPORT |
 | REFLECT | The run's report to CDF (delivered, decisions, corrections, practices, gaps) | Never blocks landing |
 
 Profiles: full and bugfix run all eight stages; trivial skips THINK; direct runs BUILD → REFLECT; research runs EVALUATE, THINK, DELIVER, REFLECT and lands no code. An expert's opinion never blocks landing (an open HIGH is listed as residual risk), every loop is capped, and the pipeline never pushes: the person reads the REPORT and pushes.

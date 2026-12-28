@@ -90,7 +90,9 @@ def test_a_fix_away_from_the_reported_line_closes(rig):
                            {"backend/core/mod.py": MOD.replace("the old note", "the new note")})
     out = _prove(rig, finding_id)
     assert out.get("ok") is True, out
-    assert _status(rig, finding_id) == "closed_asserted"
+    # a docs fix in a file that can change what runs closes as reviewed, not as asserted
+    # (no language is read for its comments)
+    assert _status(rig, finding_id) == "closed_unproven"
 
 
 def test_a_change_after_r2_is_refused_and_nothing_is_written(rig):

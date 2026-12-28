@@ -16,7 +16,6 @@ import re
 import logging
 import os
 import secrets
-import shlex
 import subprocess
 import time
 import uuid
@@ -29,7 +28,8 @@ if TYPE_CHECKING:  # the annotation only; core.caller_identity is imported where
 
 from core import run_worktree
 from core.doc_paths import is_doc_path, is_test_path
-from core.run_protocol import checks, git_tree, lifecycle, review, validation_report
+from core.run_protocol import (checks, git_tree, lifecycle, review, unreviewed,
+                               validation_report)
 from core.run_protocol.tree import reserved_dir as _reserved_dir
 from core.run_protocol import answers as answer_protocol
 from core.run_protocol import findings as finding_protocol
@@ -998,11 +998,13 @@ class RunEngine:
         req_variant = "lite" if lifecycle.caps(profile).requirements == "words" else "full"
         design_variant = lifecycle.caps(profile).design
         flat_changed = sorted({p for paths in changed.values() for p in paths})
+        findings = finding_protocol.fold(list(events), self.authority)
         run = {**self.projection(),
                "code_trees": code_trees, "run_bases": bases, "changed_paths": flat_changed,
                **self._review_facts(events, repos, code_trees, bases),
+               "review_over": review.review_phase(events, findings) == "closed",
                "stale_closures": sorted(facts.stale_closures(
-                   finding_protocol.fold(list(events), self.authority), events, code_trees,
+                   findings, events, code_trees,
                    blob_of=lambda repo, tree, path: _blob_id(repos.get(repo), tree, path))),
                "reflect_report": self.read_reflect_report(),
                "agent_after_cap": _agent_after_cap(requirements, design)}
@@ -1021,7 +1023,7 @@ class RunEngine:
         - ``reviewed_patches``: the patch ids every REVIEW completion recorded;
         - ``unreviewed``: per repo, the non-doc paths that differ between the last tree
           a review round saw (a review handout or a REVIEW completion) and the current
-          tree; unknown -> every changed path (fails closed). When the run base moved
+          tree. When the run base moved
           since that review (and the review recorded its base), the paths whose own
           patch differs (``_patch_paths_changed``), so main's commits are not counted;
         - ``changed_since_review``: the same, doc-class paths included."""
@@ -1044,16 +1046,23 @@ class RunEngine:
             payload = event.get("payload") or {}
             if event.get("stage") != "review":
                 continue
-            # a re-ask reviews its original's trees, which already counted when handed out
+            # a re-ask reviews its original's trees, which already counted when handed
+            # out; an R2 asked again for a wrong word rechecks no new code either
             if event.get("kind") in ("stage_complete", "handout") \
                     and isinstance(payload.get("code_trees"), dict) \
-                    and not payload.get("reask_of"):
+                    and not payload.get("reask_of") and not payload.get("redispatch_of"):
                 last = payload["code_trees"]
                 last_bases = payload.get("bases") if isinstance(payload.get("bases"), dict) \
                     else {}
                 if event.get("kind") == "stage_complete" \
                         and isinstance(payload.get("patch_ids"), dict):
                     reviewed.append(payload["patch_ids"])
+        for name in roots if last is not None else ():
+            # reviews ran and none recorded this repo's tree: no review saw its change, all
+            # of it (its base stands for what a review saw)
+            if code_trees.get(name) and bases.get(name) and not last.get(name):
+                last = {**last, name: _git(roots[name], "rev-parse", f"{bases[name]}^{{tree}}")}
+                last_bases = {**last_bases, name: bases[name]}
         unreviewed: dict[str, list[str]] = {}
         since: dict[str, list[str]] = {}
         for name, root in roots.items():
@@ -1071,8 +1080,8 @@ class RunEngine:
                                                          now_base, now)
                     else:
                         memo[key] = sorted(p for p in _git(
-                            root, "diff", "--name-only", "--no-renames", before,
-                            now).splitlines() if p)
+                            root, "diff", "-z", "--name-only", "--no-renames", before,
+                            now).split("\0") if p)
                 except EngineError:
                     memo[key] = ["(the last reviewed tree is unreadable)"]
             if memo[key]:
@@ -1085,10 +1094,51 @@ class RunEngine:
                 "last_reviewed_trees": dict(last or {}),
                 "last_reviewed_bases": dict(last_bases or {})}
 
-    @staticmethod
-    def _patch_reviewed(context: checks.CheckContext) -> bool:
-        """The run's current change is one a REVIEW completion recorded (S6-2)."""
-        return not checks._unreviewed_landing(context, sorted(context.expected_repos))
+    def _reviewed_code(self, context: checks.CheckContext) -> dict[str, Any]:
+        """What a REVIEW completion signs off on: each repo's code as the last review
+        round saw it. That is the current code, except for a repo whose code changed after
+        the review was over: its last reviewed tree is recorded, so the landing still names
+        what no reviewer saw. (A document changed since needs no review.)"""
+        run = context.run
+        trees = {name: tree for name, tree in run["code_trees"].items() if tree}
+        bases = {name: base for name, base in (run.get("run_bases") or {}).items()
+                 if base and name in trees}
+        patches = dict(run["patch_ids"])
+        for name in run.get("unreviewed") or {}:
+            patches.pop(name, None)
+            trees[name] = run["last_reviewed_trees"][name]
+            then_base = (run.get("last_reviewed_bases") or {}).get(name) or bases.get(name)
+            if not then_base:
+                continue
+            bases[name] = then_base
+            try:
+                patches[name] = run_worktree.change_patch_id(
+                    self.effective_repos()[name], then_base, trees[name])
+            except (KeyError, run_worktree.WorktreeError) as exc:
+                logger.warning("run %s: the reviewed patch of %s is unknown: %s",
+                               self.run_id, name, exc)   # the landing then names the change
+        return {"code_trees": trees, "bases": bases, "patch_ids": patches}
+
+    def _record_unreviewed(self, landing: str) -> None:
+        """Log every file changed after the last reviewed tree, with its lines, for this
+        landing's REPORT, audit and the result a dispatching agent reads. A list that
+        cannot be made is said with its reason; it never stops the landing."""
+        rows: list[dict[str, Any]] = []
+        reason = None
+        try:
+            run = self.check_context().run
+            repos = self.effective_repos()
+            for name, paths in sorted((run.get("changed_since_review") or {}).items()):
+                rows += [{"repo": name, **row} for row in unreviewed.changed_rows(
+                    repos[name], (run.get("last_reviewed_bases") or {}).get(name),
+                    run["last_reviewed_trees"][name], (run.get("run_bases") or {}).get(name),
+                    run["code_trees"][name], paths)]
+            if not run["last_reviewed_trees"] and run.get("changed_paths"):
+                reason = "no review round of this run saw its code: all of the change is unreviewed"
+        except (EngineError, git_tree.GitTreeError, run_worktree.WorktreeError, KeyError) as exc:
+            rows, reason = [], f"what changed after the review could not be listed: {exc}"
+            logger.warning("run %s: %s", self.run_id, reason)
+        unreviewed.record(self.store, rows, at=_now(), landing=landing, reason=reason)
 
     def decision_refs(self, events: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
         """What a decision may cite (DC-1): this run's events, REQUIREMENTS analysis
@@ -1433,8 +1483,8 @@ class RunEngine:
         orchestrator = self._review_orchestrator()
         events = self.store.read_events()
         attempt = sum(1 for event in events if event.get("kind") == "address") + 1
-        # one fixing pass per visit, a second only for open HIGHs (design 2026-10-31 §3
-        # change 1); a pass with no items (an R2 re-dispatch) is never refused here
+        # one fixing pass per run; a pass with no items (an R2 re-dispatch) is never
+        # refused here
         items = artifact.get("items") if isinstance(artifact, Mapping) else None
         ids = [item.get("finding_id") for item in items or ()
                if isinstance(item, Mapping) and isinstance(item.get("finding_id"), str)]
@@ -1495,7 +1545,7 @@ class RunEngine:
                                       addressed=handoff["addressed"]))
             if callers:
                 review_input = callers + "\n\n" + review_input
-            # an R2 per address pass: after a reopen the expert rechecks again (S6-2)
+            # numbered after the expert's earlier R2 handouts (a re-dispatch)
             previous_r2 = [e for e in events if e.get("kind") == "handout"
                            and e.get("stage") == "review" and e.get("round") == 2
                            and e["payload"].get("expert_id") == expert]
@@ -1830,9 +1880,13 @@ class RunEngine:
 
     @_one_operation
     def review_proof(self, artifact: Mapping[str, Any]) -> dict[str, Any]:
+        """Close findings with evidence the engine checks: after R2, a ``diff_assertion`` or
+        ``refuted`` proof; once the run's review is over, a ``reported_test`` proof of a
+        HIGH / CRITICAL finding still open (``_late_proof``). In REVIEW, TEST and DELIVER:
+        nothing sends the run back to REVIEW, so what R2 settled can still be closed."""
         state = self.projection()
-        if state["status"] != "active" or state["stage"] != "review":
-            raise EngineError("review-proof requires active REVIEW")
+        if state["status"] != "active" or state["stage"] not in ("review", "test", "deliver"):
+            raise EngineError("review-proof requires active REVIEW, TEST or DELIVER")
         if not isinstance(artifact, Mapping) or set(artifact) != {"pass", "proofs"} \
                 or not isinstance(artifact.get("proofs"), list):
             raise EngineError("review-proof artifact must contain pass and proofs")
@@ -1849,6 +1903,9 @@ class RunEngine:
             finding_id = supplied.get("finding_id")
             evidence_type = supplied.get("evidence_type")
             row = findings.get(finding_id)
+            if row is not None and evidence_type == "reported_test":
+                derived.append(self._late_proof(orchestrator, row, supplied, all_events))
+                continue
             if row is None or evidence_type not in {"diff_assertion", "refuted"}:
                 raise EngineError(f"review proof {index} has unknown finding/evidence type")
             allowed = ({"finding_id", "evidence_type"} if evidence_type == "diff_assertion"
@@ -1913,6 +1970,36 @@ class RunEngine:
                             for event in self.store.read_events()))
         self._write_review_documents()
         return {"proofs": events, "findings": orchestrator.findings()}
+
+    def _late_proof(self, orchestrator, row: Mapping[str, Any], supplied: Mapping[str, Any],
+                    events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """The ``reported_test`` proof of a HIGH / CRITICAL finding the run's last review
+        round left open: the same test evidence a fixing pass takes (a passing command of
+        a report on the current code, with its mutation result), judged by no expert, since
+        no round is left. Raises EngineError, before anything is written, when it does not
+        hold: a finding only a person or no one closes now (``review.late_proof_refusal``),
+        and a repo where nothing but documents changed in the run's own patch since the
+        last round (main's commits do not count): nothing was fixed."""
+        finding_id = row["canonical_id"]
+        if review.review_phase(events, orchestrator.findings()) != "closed":
+            raise EngineError(f"{finding_id}: a review round is still to come: prove the fix "
+                              "with review-address, so R2 judges its test")
+        if finding_protocol.is_closed(row):
+            raise EngineError(f"{finding_id} is already closed")
+        refusal = review.late_proof_refusal(events, row)
+        if refusal:
+            raise EngineError(f"{finding_id} ({row['severity']} {row['kind']}): {refusal}")
+        _artifact, tested, problems = self._resolve_reported_tests(orchestrator, {"items": [
+            {"finding_id": finding_id,
+             "proof": {k: v for k, v in supplied.items() if k != "finding_id"}}]})
+        if problems:
+            raise EngineError("review-proof wrote nothing: " + "; ".join(problems))
+        proof = tested[finding_id]
+        if not self.check_context().run["unreviewed"].get(proof["repo"]):
+            raise EngineError(f"{finding_id}: the code and its tests are still what the last "
+                              "review round saw, and it left this finding open: change them "
+                              "first (a stronger test counts), report-tests, then prove it")
+        return {"finding_id": finding_id, "after_rounds": True, **proof}
 
     @_one_operation
     def request_decision(self, value: Mapping[str, Any], *, document: str) -> dict[str, Any]:
@@ -2273,6 +2360,7 @@ class RunEngine:
                     + ": run the tests and submit them with `report-tests --artifact -`, "
                     "then --prepare again; or --skip-tests to land untested")
         self._record_usage("deliver")           # the REPORT rendered below: tokens so far
+        self._record_unreviewed(request_id)
         context = self.check_context()
         open_checks = self.open_checks()["open"]
         def render(_request_id, _results):
@@ -2627,51 +2715,16 @@ class RunEngine:
                     self.write_projection()
                     return {"ok": False, "gate0": disposition, "state": self.projection()}
         context = self.check_context()
-        forced = None
-        if stage == "test" and "review" in lifecycle.PROFILE_STAGES[profile] \
-                and not self._patch_reviewed(context):
-            # TEST changed the code (S6-2, §3.3.3): back to REVIEW for an incremental
-            # review of what changed; past the cap TEST goes on and the landing names
-            # what no review saw (LG-1, UNREVIEWED_MARK; SOUL P5: the counter ends the
-            # rounds, not the work)
-            # only doc-class files changed since the last reviewed tree: the incremental
-            # review would hand out nothing, so the engine completes REVIEW itself and
-            # TEST goes on with the report it was given (design 2026-10-26-pipeline-
-            # review-closure §5.2 point 1; LG-1 is unchanged). Not one of the capped
-            # code reopens.
-            doc_paths = (self._doc_paths_since_review(context)
-                         if not context.run.get("unreviewed") else None)
-            if doc_paths or state.get("review_reopens", 0) < lifecycle.REVIEW_REOPEN_CAP:
-                payload: dict[str, Any] = {"reason": "the code changed in TEST"}
-                if doc_paths:
-                    payload = {"reason": "only doc-class files changed in TEST",
-                               "doc_paths": doc_paths}
-                self.store.append_new(
-                    writer=self.authority.writer("cli"), kind="review_reopen", at=_now(),
-                    ordinal=NEXT, payload=payload)
-                self._settle()
-                if not doc_paths or not self._complete_review_without_experts():
-                    self.write_projection()
-                    return {"ok": False, "reopened": "review", "state": self.projection(),
-                            "error": "the code changed after REVIEW: the run is back in "
-                                     "REVIEW; run review-start for an incremental review"}
-                context = self.check_context()      # REVIEW done; TEST goes on
-            else:
-                self.record_cap_exceeded("review_reopen", stage="test",
-                                         attempt=self._next_attempt(stage))
         result = complete_stage(self.store, profile=profile, stage=stage,
                                 variant=variant, context=context, at=_now(),
-                                attempt=self._next_attempt(stage), forced=forced)
+                                attempt=self._next_attempt(stage))
         self._settle()
         if not result["passed"]:
             self.write_projection()
             return self._refused_out(stage, {"ok": False, **result, "state": self.projection()})
         payload = {"stage_attempt_event_id": result["stage_attempt_event_id"]}
-        if stage == "review":       # the code REVIEW signed off on (S6-2: LG-1, RV-4)
-            payload.update(bases={k: v for k, v in (context.run.get("run_bases") or {}).items()
-                                  if v and context.run["code_trees"].get(k)},
-                           code_trees={k: v for k, v in context.run["code_trees"].items() if v},
-                           patch_ids=dict(context.run["patch_ids"]))
+        if stage == "review":       # the code REVIEW signed off on (S6-2: LG-1)
+            payload.update(self._reviewed_code(context))
         self.store.append_new(writer=self.authority.writer("cli"), kind="stage_complete",
                               at=_now(), stage=stage, attempt=result["attempt"], payload=payload)
         self._settle()
@@ -2696,57 +2749,6 @@ class RunEngine:
                            f"{out['state']['stage'].upper()} without its document; REVIEW "
                            "and TEST still decide, and the audit says it was refused")
         return out
-
-    def _doc_paths_since_review(self, context: checks.CheckContext) -> dict[str, list[str]]:
-        """repo -> the paths changed since the last tree a review saw, every one
-        doc-class (the incremental review's own rule left nothing to review). The same
-        facts as ``unreviewed`` (``_review_facts``: the run's own patch when main moved)."""
-        out: dict[str, list[str]] = {}
-        last = context.run.get("last_reviewed_trees") or {}
-        since = context.run.get("changed_since_review") or {}
-        for name in self.effective_repos():
-            before, now = last.get(name), context.run["code_trees"].get(name)
-            if now and not before:
-                return {}      # a repo no review saw a tree of: not doc-only (fail closed)
-            if since.get(name):
-                if any(not is_doc_path(p) for p in since[name]):
-                    return {}
-                out[name] = list(since[name])
-        return out
-
-    def _complete_review_without_experts(self) -> bool:
-        """Complete the REVIEW a doc-only TEST change reopened, with the normal checks
-        (RV-4 passes: nothing to review), recording the new patch id. False when a
-        check does not pass: the agent then runs REVIEW as usual."""
-        context = self.check_context()
-        profile = self.contract["profile"]
-        variant = lifecycle.document_variant(profile, "review")
-        # judged first, recording nothing: a check that does not pass leaves REVIEW to
-        # the agent without using one of its 3 attempts
-        try:
-            if not all(checks.evaluate(spec.check_id, context)[0]
-                       for spec in checks.stage_checks(profile, "review", variant)):
-                return False
-            result = complete_stage(self.store, profile=profile, stage="review",
-                                    variant=variant, context=context,
-                                    at=_now(), attempt=self._next_attempt("review"))
-        except (EngineError, checks.CheckError, lifecycle.LifecycleError) as exc:
-            logger.warning("run %s: REVIEW not completed by the engine: %s", self.run_id, exc)
-            return False
-        self._settle()
-        if not result["passed"]:
-            return False
-        self.store.append_new(
-            writer=self.authority.writer("cli"), kind="stage_complete", at=_now(),
-            stage="review", attempt=result["attempt"],
-            payload={"stage_attempt_event_id": result["stage_attempt_event_id"],
-                     "code_trees": {k: v for k, v in context.run["code_trees"].items() if v},
-                     "bases": {k: v for k, v in (context.run.get("run_bases") or {}).items()
-                               if v and context.run["code_trees"].get(k)},
-                     "patch_ids": dict(context.run["patch_ids"])})
-        self._settle()
-        self._write_review_documents()
-        return True
 
     @_one_operation
     def report_tests(self, artifact: Mapping[str, Any]) -> dict[str, Any]:
@@ -3145,6 +3147,8 @@ class RunEngine:
         if cap is not None:
             self.record_cap_exceeded(cap, stage="deliver")
         self._record_usage("deliver")
+        if lifecycle.caps(state["profile"]).lands_code:
+            self._record_unreviewed("not_landed")
         value = self.build_audit(through="DELIVER", persist=True,
                                  commits=self.landed_commits() or None)
         report = audit_protocol.render(value, fmt="report")
@@ -3224,8 +3228,12 @@ class RunEngine:
         reasks = review.unusable_reasks(self.store.read_events())
         if reasks:
             return self._reask_reviews(reasks)
+        if context.run["review_over"]:
+            return {"reviewers": [], "handouts": [],
+                    "note": f"{review.ROUNDS_DONE}: no expert is spawned; complete the stage"}
         if context.run.get("unreviewed"):
-            return self._incremental_review(context)
+            return {"ok": False, "reviewers": [], "handouts": [],
+                    "error": self._edit_after_review()}
         repos = self.effective_repos()
         trees = {name: tree for name, tree in context.run["code_trees"].items() if tree}
         changed = []
@@ -3284,8 +3292,8 @@ class RunEngine:
                 review_input = contract_block + "\n\n" + review_input
             if item.get("high_risk"):
                 review_input = review.high_risk_notice(item["reason"]) + review_input
-            # this visit's review of the same code by this expert (a re-ask, never a
-            # new review: design 2026-10-31 §3 change 2)
+            # this expert's review was handed out already (a re-ask, never a new review:
+            # design 2026-10-31 §3 change 2)
             mine = [h for (expert, _trees), hs in series.items() if expert == item["id"]
                     for h in hs]
             expert_attempt = max((int(e["attempt"]) for e in events
@@ -3449,7 +3457,7 @@ class RunEngine:
         """Each time REVIEW completes (D5): how many findings name a file a callers
         report of this run listed — matched per repo, the files in common (they came
         from the report) and counts; never a finding's text. A run whose REVIEW
-        completes again (an incremental review) logs again: a reader keeps the last line
+        completes again (a visit an older version reopened) logs again: a reader keeps the last line
         per run. Best effort."""
         folder = self._callers_dir()
         if not folder.is_dir():
@@ -3530,116 +3538,6 @@ class RunEngine:
             reasons.append("the design names security boundaries")
         return reasons
 
-    def _incremental_review(self, context: checks.CheckContext) -> dict[str, Any]:
-        """S6-2 (§3.3.3): the code changed since the last tree a review saw. Review
-        exactly diff(last reviewed tree, current tree): correctness, plus each earlier R1
-        expert the roster would pick for this diff. R1-format handouts (new findings go
-        through address / R2). It is only ever the FIRST round of a visit TEST or DELIVER
-        reopened (design 2026-10-31 §3 change 1): an edit after this visit's first round
-        is either a fixing pass (review-address) or, once the passes are done, code no
-        review will see, which the run must restore."""
-        last = context.run["last_reviewed_trees"]
-        trees = {name: tree for name, tree in context.run["code_trees"].items() if tree}
-        repos = self.effective_repos()
-        events = self.store.read_events()
-        series = review.first_round_series(events, review.visit_start(events))
-        now_key = json.dumps(trees, sort_keys=True)
-        if any(key != now_key for _expert, key in series):
-            return {"ok": False, "reviewers": [], "handouts": [],
-                    "error": self._edit_after_review(context, events)}
-        changed, diffs = [], []
-        per_repo: dict[str, dict[str, Any]] = {}
-        then_bases = context.run.get("last_reviewed_bases") or {}
-        run_bases = context.run.get("run_bases") or {}
-        for name in sorted(context.run["unreviewed"]):
-            root = repos[name]
-            moved = bool(then_bases.get(name) and run_bases.get(name)
-                         and then_bases[name] != run_bases[name])
-            # main moved under the run (a landing's sync): the paths whose own patch
-            # changed, shown as the run's patch now and as it was reviewed, never
-            # main's new commits (design 2026-10-31 §3 change 3)
-            span = ([run_bases[name], trees[name], "--"]
-                    + (context.run.get("changed_since_review") or {}).get(name, [])
-                    if moved else [last[name], trees[name]])
-            mine = []
-            for line in _git(root, "--literal-pathspecs", "diff", "--numstat", "--no-renames",
-                             *span).splitlines():
-                ins, delete, path = line.split("\t", 2)
-                mine.append({"path": path, "insertions": int(ins) if ins.isdigit() else 0,
-                             "deletions": int(delete) if delete.isdigit() else 0,
-                             "is_test": is_test_path(path)})
-            changed += mine
-            diff = _git(root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-renames",
-                        *span)
-            if moved:
-                before = _git(root, "--literal-pathspecs", "diff", "--no-ext-diff",
-                              "--no-renames", then_bases[name], last[name], "--", *span[3:])
-                diffs.append(f"## {name}: main moved under the run and its own patch changed "
-                             "in these files (a conflict resolution, or an edit)\n### the "
-                             "run's patch of them now\n" + diff + "\n### the same files as "
-                             "the last review saw them\n" + before)
-            else:
-                diffs.append(f"## {name} (changed since the last review)\n" + diff)
-            # the guidance is the run's base version, as for R1 (§3.5.2)
-            per_repo[name] = {"root": root, "base": self._fork_base(name, root), "diff": diff,
-                              # main moved: callers of the run's own change, not main's
-                              "callers_base": run_bases[name] if moved else None,
-                              "paths": [row["path"] for row in mine if not row["is_test"]
-                                        and not is_doc_path(row["path"])]}
-        r1 = [e for e in events if e.get("kind") == "handout" and e.get("stage") == "review"
-              and e.get("round") == 1]
-        earlier = {e["payload"]["expert_id"] for e in r1}
-        guided = review.review_patterns(self._repo_guidance(per_repo))
-        picked_rows = {row["id"]: row for row in review.reviewers(
-            profile=self.contract["profile"], changed=changed, patterns=[],
-            security=guided["security"] + self._declared_security())}
-        picked = set(picked_rows)
-        roster = ["correctness"] + sorted((picked & earlier) - {"correctness"})
-        orchestrator = self._review_orchestrator()
-        handouts = []
-        knowledge = self._expert_knowledge(changed)
-        left_out = self._left_out_block({name: repos[name] for name in per_repo})
-        callers = self._callers_block({name: {"root": item["root"],
-                                              "base": item.get("callers_base") or last[name],
-                                              "tree": trees[name]}
-                                       for name, item in per_repo.items()})
-        for expert in roster:
-            same = series.get((expert, now_key), [])
-            if same:
-                # handed out, answered, or asked twice already (_reask_reviews writes
-                # the one re-ask): never a third dispatch (§A3.2, F18)
-                latest = review.answer_of(events, same[-1]["event_id"])
-                if latest is not None and len(same) >= 2 \
-                        and latest["payload"].get("state") not in review.USABLE_ANSWER:
-                    self.record_cap_exceeded("dispatch", stage="review",
-                                             attempt=int(same[-1]["attempt"]))
-                continue
-            mine = [e for e in r1 if e["payload"]["expert_id"] == expert]
-            attempt = max((int(e["attempt"]) for e in mine), default=0) + 1
-            block = knowledge[0] if expert == "correctness" and knowledge[0] else ""
-            ddd_map = self._expert_map(expert)
-            if ddd_map:
-                block = (block + "\n\n" + ddd_map) if block else ddd_map
-            contract_block = self._brain_contract_block()
-            if contract_block:
-                block = (contract_block + "\n\n" + block) if block else contract_block
-            handouts.append(orchestrator.handout(
-                expert_id=expert, stage="review", round=1, attempt=attempt, at=_now(),
-                expert_instructions=review.expert_prompt(expert),
-                review_input=(review.high_risk_notice(picked_rows[expert]["reason"])
-                              if picked_rows.get(expert, {}).get("high_risk") else "")
-                             + (block + "\n\n" if block else "")
-                             + "INCREMENTAL REVIEW: only the change since the last review.\n\n"
-                             + (callers + "\n\n" if callers else "")
-                             + "\n\n".join(diffs)
-                             + ("\n\n" + left_out if left_out else ""),
-                code_trees=trees, incremental_from={k: last[k] for k in trees if k in last},
-                bases=context.run.get("run_bases"),
-                knowledge_items=knowledge[1] if knowledge[0] and expert == "correctness" else (),
-                knowledge_project=self._knowledge_project()))
-        return {"reviewers": [{"id": e, "reason": "incremental review"} for e in roster],
-                "handouts": handouts, "incremental": True}
-
     def _reask_reviews(self, reasks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """Ask each first-round review whose answer could not be read once more: the
         same review input, headed by the parser's reasons (design 2026-10-31 §3 change
@@ -3697,36 +3595,15 @@ class RunEngine:
                 "(or NO FINDINGS); a status row is only for R2, so if an earlier finding "
                 "is broken again, write it as a new finding.\n\n")
 
-    def _edit_after_review(self, context: checks.CheckContext,
-                           events: Sequence[Mapping[str, Any]]) -> str:
-        """What to do about code changed after this visit's first review round: address
-        the findings it fixes while a fixing pass is left, else restore the reviewed
-        code (design 2026-10-31 §3 change 1)."""
-        rows = review.ReviewOrchestrator(self.store, self.run_dir).findings(events)
-        phase = review.review_phase(events, rows)
-        if phase == "wait":
-            return ("the code changed while this review's R2 is out: wait for it (next "
-                    "lists the handout); after it, a second pass is only for an open HIGH")
-        if phase != "closed":
-            return ("the code changed after this review's first round: review-address the "
-                    "findings the change fixes, so R2 reviews it (" + ("open HIGH / "
-                    "CRITICAL findings only" if phase == "high" else "one fixing pass")
-                    + "); an incremental review is only the first round of a review TEST "
-                    "or DELIVER reopened")
-        last = context.run.get("last_reviewed_trees") or {}
-        repos = self.effective_repos()
-        steps = []
-        for name, paths in sorted((context.run.get("unreviewed") or {}).items()):
-            if name in repos and last.get(name):
-                steps.append(f"git -C {shlex.quote(str(repos[name]))} --literal-pathspecs "
-                             f"restore --source={last[name]} --worktree -- "
-                             + " ".join(shlex.quote(path) for path in paths[:20]))
-        return ("this review's fixing passes are done and the code changed after it; no "
-                "review will see that change, so it cannot land. Restore the reviewed code ("
-                + ("; ".join(steps) or "the files changed since the last review")
-                + "; delete a file the review did not see), then stage-complete. To change "
-                "code after REVIEW, complete REVIEW and change it in TEST: that opens a new "
-                "review of the change")
+    def _edit_after_review(self) -> str:
+        """What to do about code changed while a review round is still to come."""
+        rows = review.ReviewOrchestrator(self.store, self.run_dir).findings()
+        if review.review_phase(self.store.read_events(), rows) == "wait":
+            return ("the code changed while this run's R2 is out: wait for its answer (next "
+                    "lists the handout). The review is over then, and the REPORT names what "
+                    "changed after it")
+        return ("the code changed after the first review round: review-address the findings "
+                "the change fixes, so R2 rechecks it (this run's one fixing pass)")
 
     def _audit_facts(self) -> dict[str, Any]:
         """Measured inputs the audit cannot read from events (§E9.3, D5): how many repos
@@ -3757,6 +3634,7 @@ class RunEngine:
         untracked = audit_protocol.select_untracked(rows, self.store.read_blob)
         return {"repos_isolated": isolated, "manual": manual, "title": self._run_title(),
                 "untracked": untracked,
+                "unreviewed": audit_protocol.select_unreviewed(rows, self.store.read_blob),
                 # declared checks the run's own Bash calls ran, by their exit status
                 "observed_checks": self._observed_checks(rows),
                 "design": design if isinstance(design, Mapping) else None,
@@ -4225,10 +4103,11 @@ class RunEngine:
         code tree then changes, so LG-1 asks for a TEST report on the new tree
         (``report-tests``), unless the new commits change none of the run's files (E2,
         ``_carried_test_trees``). A sync that changed the run's own patch (a conflict
-        resolution) is new code no review saw: ``patch_changed`` (LG-4 fails with it,
-        or, after the run's one DELIVER reopen, LG-1 lets it land and says so).
+        resolution) is new code no review saw: ``_patch_changed`` (LG-1 lets it land once
+        it is tested, and names it).
         ``_synced_repos``: the repos this call rebased onto a moved main or upstream."""
         self._synced_repos: set[str] = set()
+        self._patch_changed: set[str] = set()
         for entry in self._active_entries():
             name = entry["repo_name"]
             main = self.contract["repo_roots"][name]
@@ -4261,9 +4140,7 @@ class RunEngine:
             if sync.get("status") == "rebased":
                 self._synced_repos.add(name)    # this landing moved the run onto main / upstream
             if sync.get("patch_changed"):
-                raise IntegrationRequired(
-                    "patch_changed", f"{name}: rebasing onto the moved main or upstream changed "
-                    "the run's own patch; that code was not reviewed")
+                self._patch_changed.add(name)
 
     def _before_sync(self) -> dict[str, dict[str, Any]]:
         """Per repo, before a landing's sync: the run base, the code tree and the tree of
@@ -4475,22 +4352,13 @@ class RunEngine:
                 self._sync_moved_bases()
             except IntegrationRequired as exc:
                 carry_error = exc
-            # the run already went back to REVIEW once from DELIVER: a later conflict
-            # resolution lands without another review, and the REPORT says no review saw
-            # that difference (design 2026-11-01-pipeline-delivery-friction N1; SOUL P5:
-            # a review that did not run is noted, never what stops the landing)
-            past_reopen = (state.get("deliver_reopens", 0) >= lifecycle.DELIVER_REOPEN_CAP
-                           and "review" in lifecycle.PROFILE_STAGES[self.contract["profile"]])
-            patch_changed = carry_error is not None and carry_error.code == "patch_changed"
-            if patch_changed and past_reopen:
-                carry_error = None      # LG-1 lets that difference land, and says so
             repos = self.effective_repos()
             code_trees = tree.build_code_trees(
                 repos, self.run_id, git_tree.write_tree, git_tree.list_reserved)
             context = self.check_context()
             # a sync that changed the run's own patch never carries the old report
             moves = self._main_moves(before_sync) \
-                if carry_error is None and not patch_changed else None
+                if carry_error is None and not self._patch_changed else None
             carried = self._carried_test_trees(moves)
             branches, trusted = self._recorded_branches(), self._trusted_bases()
             run_bases = context.run.get("run_bases") or {}
@@ -4507,18 +4375,6 @@ class RunEngine:
                                           events=tuple(self.store.read_events()))
             lg1_passed, lg1_detail = checks.evaluate("LG-1", context)
             lg1_cause = None
-            if not lg1_passed and self._lands_unreviewed(state, context, carry_error):
-                # the change at landing is not the one REVIEW completed on (a conflict
-                # resolution, an edit in DELIVER): back to REVIEW for that difference,
-                # whether or not the TEST report is fresh (design 2026-10-31 §3 change 3)
-                record("LG-1", False, ("the change at landing is not the one REVIEW "
-                                       "completed on: back to REVIEW | " + lg1_detail)[:1500],
-                       "review_reopened")
-                if carry_error is not None:
-                    record("LG-4", False, str(carry_error), "review_reopened")
-                close("the run goes back to REVIEW")
-                self._settle()
-                return self._reopen_review_from_deliver()
             if not lg1_passed and carry_error is None:
                 moved = self._base_moved_note(before_sync)
                 if moved:
@@ -4563,6 +4419,7 @@ class RunEngine:
             # REPORT below is built from the events read after this record
             landing.record_untracked(self.store, repos, self.run_id, at=_now(),
                                      landing=opened["event_id"])
+            self._record_unreviewed(opened["event_id"])
             open_checks = self.open_checks()["open"]
             report_events = self.store.read_events()
             self.store.append_new(
@@ -4612,49 +4469,6 @@ class RunEngine:
         self._copy_report(text=report.decode("utf-8"))
         self._settle(); self.write_projection()
         return {"ok": True, "commits": commits, "state": self.projection()}
-
-    def _lands_unreviewed(self, state: Mapping[str, Any], context: checks.CheckContext,
-                          carry_error: "IntegrationRequired | None") -> bool:
-        """Whether this landing goes back to REVIEW: the run's patch (known for every
-        repo) is not one a REVIEW completion recorded, no rebase is left to resolve
-        (a sync that only changed the patch is fine), and DELIVER has not sent the run
-        back before (``lifecycle.DELIVER_REOPEN_CAP``)."""
-        if "review" not in lifecycle.PROFILE_STAGES[self.contract["profile"]]:
-            return False
-        if carry_error is not None and carry_error.code != "patch_changed":
-            return False
-        if state.get("deliver_reopens", 0) >= lifecycle.DELIVER_REOPEN_CAP:
-            return False
-        patch_ids = context.run.get("patch_ids") or {}
-        if any(name not in patch_ids for name in self.contract["expected_repos"]):
-            return False
-        return not self._patch_reviewed(context)
-
-    def _reopen_review_from_deliver(self) -> dict[str, Any]:
-        """DELIVER's half of the review reopen (design 2026-10-31 §3 change 3): the same
-        route as TEST's. Only doc-class files differ: the engine completes that REVIEW
-        itself and the run goes on in TEST; otherwise the agent runs review-start."""
-        context = self.check_context()
-        doc_paths = (self._doc_paths_since_review(context)
-                     if not context.run.get("unreviewed") else {})
-        payload: dict[str, Any] = {"reason": "the change at landing is not the one REVIEW "
-                                             "completed on", "from": "deliver"}
-        if doc_paths:
-            payload["doc_paths"] = doc_paths
-        self.store.append_new(writer=self.authority.writer("cli"), kind="review_reopen",
-                              at=_now(), ordinal=NEXT, payload=payload)
-        self._settle()
-        if not context.run.get("unreviewed") and self._complete_review_without_experts():
-            self.write_projection()
-            return {"ok": False, "reopened": "test", "state": self.projection(),
-                    "error": "the change at landing differs from the reviewed one only in "
-                             "doc-class files: REVIEW is complete again; run the tests on "
-                             "this tree, complete TEST, then land"}
-        self.write_projection()
-        return {"ok": False, "reopened": "review", "state": self.projection(),
-                "error": "the change at landing is not the one REVIEW completed on (a "
-                         "conflict resolution or an edit): the run is back in REVIEW; run "
-                         "review-start for an incremental review of what changed"}
 
     def _commit_normal(self, *, bases: Mapping[str, str], bindings: Mapping[str, Any],
                        message: str, attempt: int, attempt_event_id: str

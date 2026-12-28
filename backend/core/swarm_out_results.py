@@ -106,6 +106,45 @@ def _blocks(row: Any) -> list[dict]:
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
+#: how many changed files / open findings of a run's review a result keeps
+MAX_REVIEW_ROWS = 60
+
+
+def _review_left(summary: dict, d: _Drops) -> dict[str, Any]:
+    """What the run's end block says no reviewer saw or closed (core/pipeline_stage_events
+    ``_review_left``): ``unreviewed`` (each file changed after the last reviewed tree, with
+    its lines), ``open_findings`` (each finding left open, with its severity), how many
+    there are of each, and ``closed_unjudged`` (each HIGH closed by a test no expert
+    judged). Keys absent for a Hive whose version does not say."""
+    if not isinstance(summary.get("openFindings"), list):
+        return {}
+    def findings(rows: Any) -> list[dict[str, Any]]:
+        return [{"severity": row["severity"], "kind": d.s(row.get("kind"), 30),
+                 "file": d.s(row.get("file"), 400), "line": d.i(row.get("line")),
+                 "claim": d.s(row.get("claim"), 2000)}
+                for row in (rows if isinstance(rows, list) else [])
+                if isinstance(row, dict) and row.get("severity") in _SEVERITIES]
+    changed, found = [], findings(summary["openFindings"])
+    for row in summary.get("unreviewed") if isinstance(summary.get("unreviewed"), list) else []:
+        if isinstance(row, dict) and isinstance(row.get("path"), str):
+            lines = [x[:24] for x in row.get("lines") or [] if isinstance(x, str)] \
+                if isinstance(row.get("lines"), list) else []
+            changed.append({"repo": d.s(row.get("repo"), 100), "path": d.s(row["path"], 400),
+                            "lines": lines, "added": d.i(row.get("added")),
+                            "deleted": d.i(row.get("deleted")), "dropped": d.i(row.get("dropped"))})
+    out = {"unreviewed": changed[:MAX_REVIEW_ROWS],
+           "unreviewed_total": max(d.i(summary.get("unreviewedTotal")) or 0, len(changed)),
+           "open_findings": found[:MAX_REVIEW_ROWS],
+           "open_findings_total": max(d.i(summary.get("openFindingsTotal")) or 0, len(found)),
+           "closed_unjudged": findings(summary.get("closedUnjudged"))[:MAX_REVIEW_ROWS]}
+    if summary.get("unreviewedUnknown"):
+        out["unreviewed_unknown"] = d.s(summary["unreviewedUnknown"], 300)
+    return out
+
+
+_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+
+
 def _repo_fact(f: Any, d: _Drops) -> Optional[dict]:
     if not isinstance(f, dict):
         d.n += 1
@@ -620,7 +659,7 @@ def summarize(messages: Any, has_more: bool = False, agent: Optional[dict] = Non
         pipeline = {"run_id": d.s(s.get("runId"), 64), "profile": d.s(s.get("profile"), 20),
                     "status": d.s(s.get("status"), 20), "landing": d.s(s.get("landing"), 20),
                     "landed_sha": landed[:12] if isinstance(landed, str) and _SHA_RE.fullmatch(landed) else None,
-                    "audit": audit[:5]}
+                    "audit": audit[:5], **_review_left(s, d)}
 
     # a file written inside a declared repository is that repository's change (its
     # line in ``repos``), not a document of its own
@@ -1583,6 +1622,16 @@ def public(record: Optional[dict], declared: Any = None, agent: Any = None,
                     "status": _one_of(p.get("status"), RUN_END_STATUSES),
                     "landing": _one_of(p.get("landing"), _LANDINGS),
                     "landed_sha": _match(_SHA_RE, p.get("landed_sha")), "audit": audit[:5]}
+        if isinstance(p.get("open_findings"), list):
+            # counts only: the files and the findings' words are the Hive's (``read`` has them)
+            # code no review saw at all has no list: unknown, never 0
+            unknown = bool(p.get("unreviewed_unknown"))
+            pipeline["unreviewed_unknown"] = unknown
+            pipeline["unreviewed_total"] = None if unknown else _int(p.get("unreviewed_total"))
+            pipeline["open_findings_total"] = _int(p.get("open_findings_total"))
+            pipeline["closed_unjudged_total"] = len(p.get("closed_unjudged") or [])
+            pipeline["open_high"] = sum(1 for f in p["open_findings"] if isinstance(f, dict)
+                                        and f.get("severity") in ("CRITICAL", "HIGH"))
     repos = work.get("repos")
     names = {d.rsplit("/", 1)[-1] for d in hosts}
     return {

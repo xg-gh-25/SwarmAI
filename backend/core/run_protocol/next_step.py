@@ -19,13 +19,12 @@ import logging
 from pathlib import Path
 from typing import Any, Mapping
 
-from core.run_protocol import checks, lifecycle
+from core.run_protocol import checks, findings as fd, lifecycle
 
 logger = logging.getLogger(__name__)
 
 _CARDS = Path(__file__).resolve().parents[2] / "skills" / "s_autonomous-pipeline" / "stages"
 _ARTIFACT_STAGES = {"evaluate", "plan"}
-_CODE_STAGES = {"build"}     # the agent writes and tests the change its own way
 # a plan this wide gets the split hint (design 2026-11-01-pipeline-delivery-friction D3)
 SPLIT_HINT_FILES = 40
 SPLIT_HINT_TOP_DIRS = 3
@@ -144,20 +143,8 @@ def _review_action(engine, events: list[dict[str, Any]], state: dict[str, Any],
             "an expert answer could not be read: review-start asks it once more, with " \
             "the parser's reasons"
     if any(row.get("check") == "RV-4" for row in blocking):
-        series = review_protocol.first_round_series(events,
-                                                    review_protocol.visit_start(events))
-        if series:
-            # an edit after this visit's first round: a fixing pass, or code to restore
-            # (design 2026-10-31 §3 change 1)
-            why = engine._edit_after_review(engine.check_context(), events)
-            closed = why.startswith("this review's fixing passes are done")
-            return "fix", _cmd(engine, "stage-complete" if closed
-                               else "review-address --artifact -"), why
-        # S6-2: the code changed since a review saw it (TEST or DELIVER sent the run
-        # back): this visit's first round reviews only the change since then
-        return "run", _cmd(engine, "review-start"), \
-            "the code changed since the last review: review-start hands out an " \
-            "incremental review of that change only"
+        # an edit while a round is still to come (once the review is over RV-4 passes)
+        return "fix", _cmd(engine, "review-address --artifact -"), engine._edit_after_review()
     if any(len(hs) >= 2 and (review_protocol.answer_of(events, hs[-1]["event_id"]) or {})
            .get("payload", {}).get("state") not in review_protocol.USABLE_ANSWER
            for hs in review_protocol.first_round_series(
@@ -165,17 +152,33 @@ def _review_action(engine, events: list[dict[str, Any]], state: dict[str, Any],
         return "run", _cmd(engine, "stage-complete"), \
             "an expert gave no usable answer twice: the review checks decide the stage"
     if not blocking and (latest or dispatched == 0):
-        # every answer is in (or this change needs no expert) and the checks pass
+        # every answer is in (or this change needs no expert) and the checks pass. What
+        # `findings` says of an open finding and this step read one phase, so they agree
+        rows = review_protocol.ReviewOrchestrator(engine.store, engine.run_dir).findings(events)
+        still = [row for row in rows if not fd.is_closed(row)
+                 and row.get("expert") != fd.GATE0_EXPERT]
+        if not still:
+            return "run", _cmd(engine, "stage-complete"), "every review check passes"
+        if review_protocol.review_phase(events, rows) == "fix":
+            return "fix", _cmd(engine, "review-address --artifact -"), \
+                ("answer the open findings in this run's one fixing pass (cluster by file "
+                 "±10 lines; findings lists how each closes): its R2 is the last review round")
+        settled = [row["id"] for row in review_protocol.closure_view(still, events)
+                   if row["close_with"].startswith("review-proof")]
         return "run", _cmd(engine, "stage-complete"), \
-            "every review check passes"
+            (f"{review_protocol.ROUNDS_DONE}: "
+             + (f"R2 settled {', '.join(settled)}: close them with review-proof first (their "
+                "close_with names the proof; no code changes), then " if settled else "")
+             + "complete the stage. The findings still open are "
+             "listed in the REPORT; MEDIUM / LOW ones are not fixed in this run, a HIGH may be, "
+             "with a test (its close_with says how)")
     if not latest:
         return "run", _cmd(engine, "review-start"), \
             "start the review: deterministic checks, then the expert handouts (if it " \
             "dispatches none, complete the stage)"
     return "fix", _cmd(engine, "review-address --artifact -"), \
-        ("address the open findings once (cluster by file ±10 lines), prove each "
-         "(review-proof, or the test that shows the fix in your next report), then "
-         "review-start for R2")
+        ("the review checks in blocking do not pass: address the open findings once "
+         "(cluster by file ±10 lines); the pass's R2 is the last review round")
 
 
 _CODE_STAGES = frozenset({"build", "review", "test", "deliver"})
@@ -380,15 +383,7 @@ def _next_step(engine, *, previous_stage: str | None = None,
             # is for the old tree; test the new one before landing again
             context = engine.check_context()
             passed, detail = checks.evaluate("LG-1", context)
-            if not passed and engine._lands_unreviewed(state, context, None):
-                # the change is not the reviewed one (a conflict resolution, an edit):
-                # land sends the run back to REVIEW first, no test run needed before
-                out.update(action="run", command=_cmd(engine,
-                                                      'land --message "<commit message>"'),
-                           why="the change differs from the one REVIEW completed on: land "
-                               "sends the run back to REVIEW for an incremental review of "
-                               "that difference (then TEST, then land)")
-            elif not passed:
+            if not passed:
                 out.update(action="write_artifact",
                            command=_cmd(engine, "report-tests --artifact -"),
                            why="the code changed since the TEST report (" + str(detail)[:200]
@@ -417,7 +412,7 @@ def _next_step(engine, *, previous_stage: str | None = None,
             out["handouts"] = waiting_handouts(events, "review")
         _note_main_overlap(engine, out)
         return out
-    if stage in _CODE_STAGES or stage == "test":
+    if stage in ("build", "test"):
         # S6-1: the agent tests natively and ends the stage with its validation report
         out.update(action="write_artifact",
                    command=_cmd(engine, "stage-complete --artifact -"),
@@ -430,10 +425,13 @@ def _next_step(engine, *, previous_stage: str | None = None,
                         "(a refusal, a validation, a permission, a lock, a limit) out once with "
                         "scripts/mutation_check and give what it printed; no such check: "
                         'no_mutation with the reason'
-                        if stage in _CODE_STAGES else
-                        "run the final verification on this tree yourself (do not change "
-                        "code in TEST), then pass the report on stdin in the same shape"))
+                        if stage == "build" else
+                        "run the final verification on this tree yourself, then pass the "
+                        "report on stdin in the same shape. The run's review is over: change "
+                        "code only for a check that fails or a HIGH still open, and prove it "
+                        "with a test; the REPORT names every file changed since the review"))
         if stage == "test":
+            _note_open_high(engine, out)
             _note_test_checks(engine, out)
             _note_feature_map(engine, out)
         _note_main_overlap(engine, out)
@@ -452,6 +450,17 @@ def _next_step(engine, *, previous_stage: str | None = None,
         _note_split_at_evaluate(engine, out)
     _note_children(engine, out)        # a research run's THINK fans out too
     return out
+
+
+def _note_open_high(engine, out: dict[str, Any]) -> None:
+    """At TEST, the HIGH / CRITICAL findings the review left open, each with how it still
+    closes: the only findings a change after the review may answer."""
+    from core.run_protocol import review as review_protocol
+    events = engine.store.read_events()
+    rows = [row for row in review_protocol.ReviewOrchestrator(
+        engine.store, engine.run_dir).findings(events) if fd.push_effect(row)]
+    if rows:
+        out["findings"] = review_protocol.closure_view(rows, events)
 
 
 def _note_feature_map(engine, out: dict[str, Any]) -> None:

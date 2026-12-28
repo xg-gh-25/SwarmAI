@@ -139,9 +139,11 @@ def _call(method: str, path: str, body: Optional[dict], query: Optional[dict],
 #: what ``now`` says after its answer: who watches CI on the push. A session that polls CI
 #: itself (a sleep loop, a scheduled check) holds the person's tab and is never idle, which
 #: is when the red wake reaches it.
-AFTER_NOW = ("ship: SHIP watches CI on what it pushes. A red wakes each live owner of the "
-             "landings it covers once that session is idle (a job no runner picked up is not a "
-             "red). Do not poll CI or schedule a check of it: report and end the turn.\n")
+#: ``scripts.session_worktree land`` says the same of a landing SHIP will push.
+WATCHES_CI = ("SHIP watches CI on what it pushes. A red wakes each live owner of the landings it "
+              "covers once that session is idle (a job no runner picked up is not a red). Do not "
+              "poll CI or schedule a check of it: report and end the turn.")
+AFTER_NOW = f"ship: {WATCHES_CI}\n"
 
 
 def main(argv: "list[str]") -> int:

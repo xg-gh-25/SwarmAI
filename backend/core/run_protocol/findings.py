@@ -81,12 +81,14 @@ def is_closed(row: Mapping[str, Any]) -> bool:
     """Whether a projected finding counts as closed (one answer for the audit, RV-2,
     ``next`` and ``findings``): asserted, refuted, accepted, ``closed_gate0`` (a MEDIUM /
     LOW Gate-0 finding a later Gate-0 round passed over); ``closed_proven`` only after R2
-    judged its test ADEQUATE; ``closed_unproven`` (reviewed, no test) only below HIGH."""
+    judged its test ADEQUATE, or when the test closed a HIGH the last review round left
+    open (``after_rounds``: no round is left to judge it, and the REPORT says so);
+    ``closed_unproven`` (reviewed, no test) only below HIGH."""
     status = row.get("status")
     if status in ("closed_asserted", "refuted", "accepted", "closed_gate0"):
         return True
     if status == "closed_proven":
-        return row.get("r2_status") == "ADEQUATE"
+        return row.get("r2_status") == "ADEQUATE" or row.get("after_rounds") is True
     if status == "closed_unproven":
         return normalize_severity(str(row.get("severity") or "")) not in ("HIGH", "CRITICAL")
     return False
@@ -214,7 +216,16 @@ def _proof(row: dict[str, Any], event: Mapping[str, Any],
         raise FindingError("proof code_tree must be a git tree id")
     if etype in ("diff_assertion", "refuted") and event["producer"] != "cli":
         raise FindingError(f"{etype} proof must come from cli")
-    if row["status"] not in ("open", "invalid_test"):
+    # a HIGH the last review round left open, closed by its test alone (engine.
+    # review_proof); also one whose earlier test no R2 line ever judged
+    late = payload.get("after_rounds") is True
+    if late and (etype != "reported_test" or row["expert"] == GATE0_EXPERT
+                 or row["severity"] not in ("HIGH", "CRITICAL") or is_closed(row)):
+        raise FindingError("a proof after the review rounds is a reported_test of an open "
+                           f"HIGH / CRITICAL finding: {row['canonical_id']} is "
+                           f"{row['severity']} {row['status']} with a {etype} proof")
+    if row["status"] not in ("open", "invalid_test") \
+            and not (late and row["status"] == "closed_proven"):
         raise FindingError(f"proof cannot replace a terminal finding state: "
                            f"{row['canonical_id']} is {row['status']} (a proof closes only "
                            "open / invalid_test findings)")
@@ -243,6 +254,8 @@ def _proof(row: dict[str, Any], event: Mapping[str, Any],
         mutation, reason = payload.get("mutation"), payload.get("no_mutation")
         row["mutation"] = copy.deepcopy(dict(mutation)) if isinstance(mutation, Mapping) else None
         row["no_mutation"] = reason if isinstance(reason, str) and reason.strip() else None
+        if late:
+            row["after_rounds"] = True
     elif etype == "diff_assertion":
         if row["r2_status"] != "RESOLVED" or result != "asserted" \
                 or payload.get("touches_finding") is not True:

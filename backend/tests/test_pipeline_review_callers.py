@@ -243,24 +243,6 @@ def test_review_completion_runs_the_join(run, monkeypatch):
     assert joined == [1]
 
 
-def test_the_incremental_review_carries_the_callers_of_what_changed_since(run):
-    from types import SimpleNamespace
-    from core.run_protocol import git_tree
-    engine, wt, data = run
-    reserved = (f".aidlc/deliverables/{engine.run_id}/",)
-    last = git_tree.write_tree(str(wt), reserved, {})
-    (wt / "store.py").write_text("def save(x, *, strict=False):\n    return x\n")
-    now = git_tree.write_tree(str(wt), reserved, {})
-    # the reviewed tree is what counts, not the working tree as it is now
-    (wt / "store.py").write_text(_STORE)
-    context = SimpleNamespace(run={"last_reviewed_trees": {"repo": last},
-                                   "code_trees": {"repo": now}, "unreviewed": ["repo"]})
-    out = engine._incremental_review(context)
-    assert out["incremental"] and out["handouts"], out
-    text = _handout_text(out["handouts"][0])
-    assert "INCREMENTAL REVIEW" in text and "store.py::save" in text and "api.py: post" in text
-
-
 # ── design 2026-10-29-code-intel-e2e: R2, run start, the outside-callers join ──
 
 def test_an_r2_gets_the_callers_of_the_fixes_since_its_r1(run):

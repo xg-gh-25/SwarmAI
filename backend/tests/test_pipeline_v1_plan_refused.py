@@ -82,15 +82,13 @@ def test_no_other_stage_may_carry_the_rule():
 
 # ── LG-1: a change no REVIEW saw ───────────────────────────────────────────
 
-def test_lg1_says_no_review_completed_when_none_did():
+def test_lg1_refuses_only_a_change_of_a_run_no_review_completed():
     context = SimpleNamespace(run={"patch_ids": {"repo": "p1"}, "reviewed_patches": []})
-    problems = checks._unreviewed_landing(context, ["repo"])
-    assert problems == [checks.NEVER_REVIEWED + ": no REVIEW of this run completed; "
-                        "it cannot land"]
-    assert "changed after REVIEW" not in problems[0]
+    problem, _differs = checks._reviewed_change(context, ["repo"])
+    assert "no REVIEW of this run completed; it cannot land" in problem
     context = SimpleNamespace(run={"patch_ids": {"repo": "p2"},
                                    "reviewed_patches": [{"repo": "p1"}]})
-    assert "changed after REVIEW" in checks._unreviewed_landing(context, ["repo"])[0]
+    assert checks._reviewed_change(context, ["repo"]) == (None, True)
 
 
 # ── end to end: the run lands only through REVIEW and TEST ─────────────────

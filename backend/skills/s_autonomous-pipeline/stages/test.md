@@ -1,6 +1,6 @@
 # TEST
 
-Run the final verification on the reviewed tree yourself. This is where the wider checks run, once, when the work is done; while you build or fix, run only the tests of what you change and of its direct callers. Run it from the worktree's own source directory (an editable install from the main checkout can load main's code instead). Do not change code in TEST. If a fix is needed, make it (testing what it changes) and end TEST as usual: the run goes back to REVIEW for an incremental review of that change, then returns to TEST, which runs the checks again on the fixed tree (at most twice; after that TEST goes on and the landing names in the REPORT what no review saw).
+Run the final verification on the reviewed tree yourself. This is where the wider checks run, once, when the work is done; while you build or fix, run only the tests of what you change and of its direct callers. Run it from the worktree's own source directory (an editable install from the main checkout can load main's code instead). The run's review is over: change code here for two reasons only, a check that fails or a HIGH / CRITICAL finding still open (`next` lists it and how a test closes it: the REVIEW card). Prove the change with a test, run the checks again on the fixed tree and end TEST as usual; no review follows, and the REPORT names every file changed since the last review round, with its lines. A LOW or MEDIUM finding left open is not fixed in this run.
 
 What the final verification is depends on whether the run is a dispatched task's:
 

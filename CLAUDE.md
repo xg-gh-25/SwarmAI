@@ -15,7 +15,9 @@ in `.kiro/steering/swarmai-dev-rules.md`.
 The three rules people get wrong most often (full detail in AGENTS.md):
 
 1. **No push unless build and tests are green, and done means CI green on the pushed
-   commit** (fix, rerun once or revert a red).
+   commit** (fix, rerun once or revert a red). Where SHIP pushes, report the landing and
+   end the turn: SHIP wakes you when CI is red; never watch or poll CI. Whoever pushes
+   without SHIP checks CI themselves.
    Commits land on `main`; never push a branch. Edit in your own git worktree, never in
    the shared main checkout (AGENTS.md "Code changes outside a pipeline run").
 2. **pytest needs a wall-clock cap:**

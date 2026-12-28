@@ -36,7 +36,7 @@ For every stage:
 2. `"$SWARM_BACKEND_BIN" pipeline-v1 stage-complete --project <P> --run-id <R> --artifact -` with the artifact JSON on stdin when the card requires one; omit `--artifact` otherwise. BUILD and TEST end with your validation report as the artifact.
 3. Continue immediately with the returned `next`. Stop only for a DC-1 human decision, user stop, or terminal state.
 
-Token usage is measured from the run's transcripts; there is no measuring command.
+Token usage is measured from the transcripts; no command does it.
 
 Profiles and exact stage order come from `core/run_protocol/lifecycle.py`: full/bugfix, trivial, direct, research (no goal profile: a large requirement is one full run whose PLAN lists every part; EVALUATE says when to make separate runs). There is no skipped stage.
 
@@ -52,7 +52,7 @@ direct is for a small, unambiguous change: `create --profile direct --requiremen
 
 ## Expert handouts
 
-REVIEW and Gate-0 return handouts. Dispatch exactly the returned handouts in one parallel message, foreground, each `prompt` unchanged. A `prompt` is four lines: its `PIPELINE-HANDOUT` line binds the expert's answer to the run, and the expert reads its full instructions and the diff from `PROMPT-FILE`. An answer counts only from an expert spawned with exactly those lines that read the file; when a spawn or answer is rejected, `next` (or the Gate-0 `stage-complete` output) lists each waiting handout with its state, reason and `spawn_prompt`. Who is dispatched, R1/R2 and proofs: the REVIEW card.
+REVIEW and Gate-0 return handouts. Dispatch exactly the returned handouts in one parallel message, foreground, each `prompt` unchanged. A `prompt` is four lines: its `PIPELINE-HANDOUT` line binds the answer to the run, and the expert reads its instructions and the diff from `PROMPT-FILE`. An answer counts only from an expert spawned with exactly those lines that read the file; when a spawn or answer is rejected, `next` (or the Gate-0 `stage-complete` output) lists each waiting handout with its state, reason and `spawn_prompt`. Two review rounds per run at most. Who is dispatched, R1/R2 and proofs: the REVIEW card.
 
 ## Tests and landing
 

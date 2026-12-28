@@ -239,39 +239,6 @@ def test_a_pinned_pipeline_run_records_the_pins_policies(monkeypatch):
     assert seen["brain_policies"] == []
 
 
-def test_an_incremental_review_starts_with_the_contract_too(tmp_path, monkeypatch):
-    import subprocess
-    from core.run_protocol import git_tree
-    from core.run_protocol.engine import RunEngine
-    data, workspace = tmp_path / "data", tmp_path / "workspace"
-    (workspace / "Projects/P").mkdir(parents=True)
-    monkeypatch.setenv("SWARM_DATA_DIR", str(data))
-    monkeypatch.setenv("SWARM_WORKTREE_ROOT", str(tmp_path / "worktrees"))
-    monkeypatch.setenv("SWARM_WORKTREE_LEDGER", str(tmp_path / "ledger"))
-    monkeypatch.setattr("config.get_swarmws", lambda: workspace)
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin"}
-    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "base"]):
-        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
-    engine = RunEngine.create(data_dir=data, workspace=workspace, project="P", profile="direct",
-                              requirement="change it", session_id="s", repos={"repo": str(repo)},
-                              run_id="run_inc", project_agent={"policies": [RULE]})
-    wt = Path(engine.ensure_stage_worktrees()["repo"])
-    reserved = (f".aidlc/deliverables/{engine.run_id}/",)
-    last = git_tree.write_tree(str(wt), reserved, {})
-    (wt / "mod.py").write_text("".join(f"V{i} = {i}\n" for i in range(60)))
-    now = git_tree.write_tree(str(wt), reserved, {})
-    context = SimpleNamespace(run={"last_reviewed_trees": {"repo": last},
-                                   "code_trees": {"repo": now}, "unreviewed": ["repo"]})
-    out = engine._incremental_review(context)
-    assert out["handouts"], out
-    for h in out["handouts"]:
-        text = Path(h["path"]).read_text(encoding="utf-8")
-        assert "THE BRAIN'S CONTRACT (P)" in text and f"- {RULE}" in text
-
-
 def test_text_with_a_newline_reaches_every_prompt_as_one_line(ws, monkeypatch):
     from core import task_spec
     from core.project_agent import render_contract

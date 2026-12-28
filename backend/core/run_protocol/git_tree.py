@@ -7,6 +7,7 @@ Public symbols:
 - ``added_secrets`` — credentials on lines a tree diff adds (the landing refuses them).
 - ``list_reserved`` — list every existing item below a delivery-reserved prefix.
 - ``diff_trees`` — exact status/path/content digest for LG-3.
+- ``diff_text`` — one path's diff between two trees, without context lines.
 """
 from __future__ import annotations
 
@@ -51,6 +52,12 @@ def _run(root: str | Path, *args: str, env: Mapping[str, str] | None = None,
             raise GitObjectWriteError(message) from exc
         raise GitTreeError(message) from exc
     return result.stdout
+
+
+def diff_text(root: str | Path, old: str, new: str, path: str) -> str:
+    """One path's patch from *old* to *new* (trees or commits), hunks without context."""
+    return _run(root, "--literal-pathspecs", "diff-tree", "-p", "-U0", "--no-renames",
+                "--no-ext-diff", old, new, "--", path).decode("utf-8", "replace")
 
 
 def _safe(path: str, *, prefix: bool = False) -> str:

@@ -336,8 +336,11 @@ def test_r3_gate0_ending_at_its_cap_is_recognised(rig):
     r.create()
     engine = r.engine()
     def answers(*states):
-        return [{"kind": "answer", "payload": {"expert_id": "gate0-skeptic", **s}}
-                for s in states]
+        # both rounds were handed out (a cap is two handouts, answered or not)
+        return [{"kind": "handout", "stage": "evaluate",
+                 "payload": {"expert_id": "gate0-skeptic"}} for _s in states] + [
+            {"kind": "answer", "payload": {"expert_id": "gate0-skeptic", **s}}
+            for s in states]
     engine._since_last_answer = lambda: answers({"state": "unparsed"}, {"state": "unparsed"})
     assert engine._gate0_ended_at_cap() is True
     engine._since_last_answer = lambda: answers({"state": "unparsed"},

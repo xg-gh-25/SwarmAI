@@ -244,7 +244,7 @@ def test_main_moving_three_times_then_the_run_lands(rig):
     assert out.get("ok") is True or r.state().get("landing") == "landed", out
 
 
-def test_a_report_stale_before_the_sync_gets_no_prefix(rig):
+def test_an_edit_after_test_and_a_moved_main_is_tested_again(rig):
     r = rig
     r.create()
     r.drive(until="deliver")
@@ -252,12 +252,12 @@ def test_a_report_stale_before_the_sync_gets_no_prefix(rig):
     r.edit({"backend/core/other.py": "def other():\n    return 2\n"})   # after TEST
     r.commit_on_main({"elsewhere.py": "y = 1\n"})
     out = _land(r)
-    # an edit no review saw: back to REVIEW (design 2026-10-31 §3 change 3), never a
-    # base_moved failure
+    # the landing rebased the run, so the synced tree needs its tests either way: it counts
+    # with main's moves (N1), and the edit no review saw does not send the run back
     lg1 = [e["payload"] for e in r.events() if e["kind"] == "check"
            and e["payload"].get("check_id") == "LG-1"][-1]
-    assert out.get("ok") is False and out.get("reopened") == "review", out
-    assert lg1.get("cause") == "review_reopened", lg1
+    assert out.get("ok") is False and "test the synced tree again" in str(lg1["detail"]), out
+    assert lg1.get("cause") == "base_moved" and r.state()["stage"] == "deliver", lg1
 
 
 def test_a_failing_report_before_the_sync_gets_no_prefix(rig):

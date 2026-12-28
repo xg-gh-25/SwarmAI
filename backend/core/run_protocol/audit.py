@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from core.run_protocol import trace as trace_protocol
-from core.run_protocol.findings import cluster_counts, push_effect
+from core.run_protocol.findings import cluster_counts, is_closed, push_effect
+from core.run_protocol.unreviewed import UNREVIEWED_METRIC, shown as _shown_change
 
 
 class AuditError(ValueError):
@@ -47,7 +48,7 @@ def _token_metrics(event_rows):
             unavailable = event["payload"].get("reason") or "not measured"
             continue
         if not isinstance(name, str) or not isinstance(value, (int, float)) \
-                or name in ("required_approval", UNTRACKED_METRIC) \
+                or name in ("required_approval", UNTRACKED_METRIC, UNREVIEWED_METRIC) \
                 or name.startswith("cap_exceeded."):
             continue
         if event.get("producer") == "cli":
@@ -265,7 +266,9 @@ def _merged_into_carry(open_checks: Mapping[str, Any], carried: "str | None") ->
 
 
 def _landed_unreviewed(event_rows) -> "str | None":
-    """The landing's LG-1 let a change no review saw land (N1): its note."""
+    """The landing's LG-1 let a change no review saw land: its note. The files with their
+    lines are the landing's own record (``select_unreviewed``); a log written before that
+    record has only this note."""
     from core.run_protocol.checks import UNREVIEWED_MARK
     return _marked(event_rows, UNREVIEWED_MARK)
 
@@ -275,9 +278,14 @@ def _review_coverage(event_rows) -> list[dict[str, Any]]:
     return coverage_rows(list(event_rows))
 
 
-def _doc_paths_not_reviewed(event_rows) -> dict[str, list[str]]:
-    """repo -> the paths of every review_reopen the engine closed itself (cli only)."""
+def _doc_paths_not_reviewed(event_rows, unreviewed=None) -> dict[str, list[str]]:
+    """repo -> the documents changed after REVIEW: the landing's own list
+    (*unreviewed*), and in a log written before 2026-12-28 the paths of every
+    review_reopen the engine closed itself (cli only)."""
     out: dict[str, set[str]] = {}
+    for row in (unreviewed or {}).get("rows") or ():
+        if row.get("doc"):
+            out.setdefault(str(row.get("repo")), set()).add(str(row.get("path")))
     for event in event_rows:
         payload = event.get("payload") or {}
         if event.get("kind") == "review_reopen" and event.get("producer", "cli") == "cli" \
@@ -285,6 +293,12 @@ def _doc_paths_not_reviewed(event_rows) -> dict[str, list[str]]:
             for repo, paths in payload["doc_paths"].items():
                 out.setdefault(str(repo), set()).update(str(p) for p in paths or ())
     return {repo: sorted(paths) for repo, paths in sorted(out.items())}
+
+
+def _finding_line(row: Mapping[str, Any]) -> dict[str, Any]:
+    """A finding as the REPORT's lists and a dispatching agent's result carry it."""
+    return {"id": row.get("canonical_id"), **{key: row.get(key) for key in (
+        "severity", "kind", "file", "line", "claim", "status", "r2_status", "expert")}}
 
 
 def _feature_check_lines(feature_checks: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -364,17 +378,15 @@ def _decisions(design: Mapping[str, Any] | None, requirements: Mapping[str, Any]
     return out
 
 
-def select_untracked(event_rows, read_blob) -> dict[str, Any] | None:
-    """``{files: repo -> paths, reason}`` of the landing's metric(delivery_untracked),
-    or None when no landing recorded one. Only the landing's own (cli) records count,
-    and once a land event exists, only the record of the landing it names (its
-    request_id through auth_consumed, or its stage_attempt_event_id): a later prepare or
-    a failed attempt records a list of its own. Before landing, the latest record. The
-    list is read from its blob (*read_blob*: digest -> bytes), never from the worktree,
-    which is gone by the COMPLETED rebuild."""
+def _landing_record(event_rows, metric: str) -> dict[str, Any] | None:
+    """The payload of the landing's *metric* event, or None when no landing recorded one.
+    Only the landing's own (cli) records count, and once a land event exists, only the
+    record of the landing it names (its request_id through auth_consumed, or its
+    stage_attempt_event_id): a later prepare or a failed attempt records a list of its
+    own. Before landing, the latest record."""
     rows = [event for event in event_rows if event.get("kind") == "metric"
             and event.get("producer") == "cli"
-            and (event.get("payload") or {}).get("name") == UNTRACKED_METRIC]
+            and (event.get("payload") or {}).get("name") == metric]
     if not rows:
         return None
     chosen = rows[-1]
@@ -388,7 +400,32 @@ def select_untracked(event_rows, read_blob) -> dict[str, Any] | None:
                         and event.get("event_id") == consumed_id), None)
         chosen = next((row for row in reversed(rows)
                        if (row.get("payload") or {}).get("landing") == key), chosen)
-    payload = chosen.get("payload") or {}
+    return chosen.get("payload") or {}
+
+
+def select_unreviewed(event_rows, read_blob) -> dict[str, Any] | None:
+    """``{rows, reason}``: every file changed after the last reviewed tree, as the landing
+    recorded it (``core.run_protocol.unreviewed``), or None when no landing did."""
+    payload = _landing_record(event_rows, UNREVIEWED_METRIC)
+    if payload is None:
+        return None
+    reason, raw = payload.get("reason"), None
+    try:
+        raw = json.loads(read_blob(payload["files_blob"]).decode("utf-8")).get("rows")
+    except (OSError, ValueError, AttributeError, KeyError) as exc:
+        reason = reason or f"the recorded list could not be read: {type(exc).__name__}"
+    return {"rows": [dict(row) for row in raw or () if isinstance(row, Mapping)],
+            "reason": reason}
+
+
+def select_untracked(event_rows, read_blob) -> dict[str, Any] | None:
+    """``{files: repo -> paths, reason}`` of the landing's metric(delivery_untracked)
+    (``_landing_record``), or None when no landing recorded one. The list is read from its
+    blob (*read_blob*: digest -> bytes), never from the worktree, which is gone by the
+    COMPLETED rebuild."""
+    payload = _landing_record(event_rows, UNTRACKED_METRIC)
+    if payload is None:
+        return None
     reason = payload.get("reason")
     raw: Any = {}
     if payload.get("files_blob"):
@@ -459,6 +496,7 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
           lessons: Sequence[Mapping[str, Any]] = (),
           knowledge: Mapping[str, Any] | None = None,
           untracked: Mapping[str, Any] | None = None,
+          unreviewed: Mapping[str, Any] | None = None,
           children: Sequence[Mapping[str, Any]] = (),
           requirements: Mapping[str, Any] | None = None,
           answered: Sequence[Mapping[str, Any]] = (),
@@ -472,7 +510,8 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
     cited}`` of the run's knowledge.md (run-knowledge §3.5), None for a run created
     before it -- REPORT gets one line, never the recalled text; *untracked*: the
     landing's untracked files from ``select_untracked`` (REPORT lists them; no verdict
-    reads them); *children*: a Swarm Run's children and what the lead run did with each
+    reads them); *unreviewed*: what changed after the last reviewed tree, from
+    ``select_unreviewed`` (REPORT lists every file with its lines; a WARN, never a block); *children*: a Swarm Run's children and what the lead run did with each
     (core/swarm_run.child_report; listed, never judged); *requirements*: the REQUIREMENTS
     document (its analysis and answered clarifications), None for a run without one;
     *answered*: the run's recorded answers to its decision requests (the engine's
@@ -535,7 +574,12 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                           .get("n_pre_existing") or 0) for name in expected)
     # the landing kept a TEST report across a main move, or let an unreviewed
     # difference land (E2 / N1): said in the Quality cell, never a PASS
-    carried, unreviewed = _tests_carried(event_rows), _landed_unreviewed(event_rows)
+    carried = _tests_carried(event_rows)
+    changed_after = [row for row in (unreviewed or {}).get("rows") or () if not row.get("doc")]
+    # a HIGH its test alone closed, once no review round was left: said, never a PASS
+    late = sum(bool(row.get("after_rounds")) for row in findings)
+    not_reviewed = bool(_landed_unreviewed(event_rows) or changed_after
+                        or (unreviewed or {}).get("reason"))
     shown = _merged_into_carry(open_checks, carried)
     # findings are counted by cluster (findings.cluster_counts: one file, within 10 lines,
     # across experts), so two experts reporting one problem count once; a cluster is
@@ -576,7 +620,7 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
     elif landing in {"no_code", "not_landed"}:
         quality_verdict = "N/A"
     elif landing == "human_override" or passed < required or closed < total \
-            or open_checks or not_run or red_at_base or carried or unreviewed \
+            or open_checks or not_run or red_at_base or carried or not_reviewed or late \
             or no_fail_to_pass or refused or new_checks:
         quality_verdict = "WARN"
     else:
@@ -591,7 +635,8 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                "open": _open_lines(shown, [row["canonical_id"] for row in findings
                                                  if push_effect(row)])
                + (["tests not run again after main moved"] if carried else [])
-               + (["landed a difference no review saw"] if unreviewed else [])
+               + (["landed a difference no review saw"] if not_reviewed else [])
+               + ([f"{late} HIGH closed by a test no expert judged"] if late else [])
                + ([NO_FAIL_TO_PASS] if no_fail_to_pass else [])
                + new_checks + refused + no_mutation}
 
@@ -690,8 +735,14 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                "review_coverage": _review_coverage(event_rows),
                # a TEST report that stood across a main move at landing (E2)
                "tests_carried": _tests_carried(event_rows),
-               # a change no review saw that landed after the DELIVER reopen (N1)
+               # a change no review saw that landed: LG-1's note, and the landing's own
+               # list of every file changed after the last reviewed tree, with its lines
                "landed_unreviewed": _landed_unreviewed(event_rows),
+               "changed_after_review": dict(unreviewed) if unreviewed else None,
+               # what the review left open, and a HIGH closed by a test no expert judged
+               "open_findings": [_finding_line(row) for row in findings if not is_closed(row)],
+               "closed_after_rounds": [_finding_line(row) for row in findings
+                                       if row.get("after_rounds")],
                "waits": waits,
                # S6-1: the agent's own validation reports (counts per stage and repo)
                "validation": _validation_lines(event_rows, contract),
@@ -710,9 +761,8 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                # untracked files the landing's code tree left out (never added to git
                # in the worktree; shown in REPORT; no verdict reads it)
                "untracked_in_delivery": dict(untracked) if untracked else None,
-               # doc-class paths a TEST change touched that no review was sent (the
-               # engine completed that REVIEW itself, review-closure §5.2 point 1)
-               "doc_paths_not_reviewed": _doc_paths_not_reviewed(event_rows),
+               # doc-class paths changed after REVIEW (they need no review)
+               "doc_paths_not_reviewed": _doc_paths_not_reviewed(event_rows, unreviewed),
                "kept_lessons": [{"id": row.get("id"), "statement": row.get("statement")}
                                 for row in lessons if isinstance(row, Mapping)
                                 and (row.get("outcome") or {}).get("status") == "kept_in_run"],
@@ -991,6 +1041,48 @@ def _evidence_lines(details: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+# entries a REPORT section below lists; run_audit.json keeps every one
+AFTER_REVIEW_SHOWN = 100
+_SEVERITY_FIRST = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+
+
+def _after_review_lines(details: Mapping[str, Any]) -> list[str]:
+    """What no reviewer saw or closed, named: the files changed after the last reviewed
+    tree, the findings left open with their severity, and a HIGH closed by its test alone."""
+    lines: list[str] = []
+
+    def section(head: str, entries: Sequence[str]) -> None:
+        lines.extend(["", head, "", *[f"- {entry}" for entry in entries[:AFTER_REVIEW_SHOWN]]])
+        if len(entries) > AFTER_REVIEW_SHOWN:
+            lines.append(f"- {len(entries) - AFTER_REVIEW_SHOWN} more in run_audit.json")
+    after = details.get("changed_after_review") or {}
+    code = [row for row in after.get("rows") or () if not row.get("doc")]
+    if code:
+        section("## Changed after the last review round: no review saw it",
+                [_text(_shown_change(row), None) for row in code])
+    elif details.get("landed_unreviewed"):
+        lines += ["", "Landed with a difference no review saw: "
+                  + _text(details["landed_unreviewed"], 600)]
+    if after.get("reason"):
+        lines += ["", f"Not reviewed: {_text(after['reason'], 300)}"]
+
+    def finding(row: Mapping[str, Any]) -> str:
+        judged = f", R2: {_text(row['r2_status'], 20)}" if row.get("r2_status") else ""
+        return (f"{_text(row.get('severity'), 10)} · {_text(row.get('kind'), 20)} · "
+                f"{_text(row.get('file'), 300)}:{row.get('line')} · {_text(row.get('id'), 20)} "
+                f"({_text(row.get('status'), 20)}{judged}): {_text(row.get('claim'), None)}")
+    opened = sorted((row for row in details.get("open_findings") or () if isinstance(row, Mapping)),
+                    key=lambda row: (_SEVERITY_FIRST.get(str(row.get("severity")), 9),
+                                     str(row.get("file")), str(row.get("id"))))
+    if opened:
+        section("## Findings left open", [finding(row) for row in opened])
+    late = [row for row in details.get("closed_after_rounds") or () if isinstance(row, Mapping)]
+    if late:
+        section("## Closed by a test after the last review round (no expert judged the test)",
+                [finding(row) for row in late])
+    return lines
+
+
 def render(audit: Mapping[str, Any], *, fmt: str) -> str:
     """One renderer for REPORT and the chat card (§B8, §E9.5): the same five numbers."""
     if fmt not in {"report", "card"}:
@@ -1064,9 +1156,7 @@ def render(audit: Mapping[str, Any], *, fmt: str) -> str:
                       for cmd in commands[:10]]
             if len(commands) > 10:
                 lines.append(f"- {len(commands) - 10} more in run_audit.json")
-    if details.get("landed_unreviewed"):
-        lines += ["", "Landed with a difference no review saw: "
-                  + _text(details["landed_unreviewed"], 600)]
+    lines += _after_review_lines(details)
     if details.get("tests_carried"):
         lines += ["", "Tests were not run again after main moved: "
                   + _text(details["tests_carried"], 600)]

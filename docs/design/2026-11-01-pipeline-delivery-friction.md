@@ -1,12 +1,14 @@
 ---
 title: Pipeline 交付摩擦 — 审查预算随规模、覆盖可见、单一输出契约、文档分类统一
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-28
 project: SwarmAI
 status: r3 — XG 定稿（native 实施，「DELIVER / REFLECT 别整太严」）；已实施，见 §6
 ---
 
 # Pipeline 交付摩擦
+
+> **2026-12-28 更新：** N1 里「DELIVER 退回 REVIEW 一次，之后才直接落地」改为一次也不退（见 [2026-10-31 设计](2026-10-31-pipeline-review-close-and-landing-route.md) 开头的更新）：解过冲突的改动重新测试后落地，报告按文件和行号写明哪些没有评审看过。冲突不计入 run 自己的三次落地失败，这一点不变。
 
 ## 0. 一句话
 

@@ -92,7 +92,8 @@ EVENT_SPECS: dict[str, EventSpec] = {
                      "payload.expert_id", {"expert_id": str},
                      # prompt: the full text, always moved into an audit blob (F-4);
                      # code_trees: the trees whose diff the expert was given (S6-2);
-                     # incremental_from: an incremental review's previous reviewed trees
+                     # incremental_from: the previous reviewed trees of an incremental
+                     # review (a visit reopened before 2026-12-28)
                      # nonce: the spawn identity in the prompt's PIPELINE-HANDOUT line
                      # spawn_prompt / spawn_sha: the four lines the expert is spawned
                      # with (PROMPT-FILE = the prompt blob); absent on older handouts
@@ -182,6 +183,9 @@ EVENT_SPECS: dict[str, EventSpec] = {
                     # (findings.mutation_summary); no_mutation: why none could be
                     # written (the audit lists it). A behavior / contract proof has one
                     "mutation": dict, "no_mutation": str,
+                    # after_rounds: the fix of a HIGH left open by the last review round,
+                    # closed by its test alone: no expert judged it (findings._proof)
+                    "after_rounds": bool,
                     # basis: "file" when a diff_assertion was judged on the file (the R1
                     # and R2 handout trees, design 2026-10-26-pipeline-review-closure §2.3
                     # point 4); absent: the reported line was touched (older runs)
@@ -334,17 +338,16 @@ EVENT_SPECS: dict[str, EventSpec] = {
     "frozen_spec": _spec("cli", ("payload.brain_digest",), None,
                          {"brain": str, "brain_digest": str, "revision": str},
                          {"model": str}),
-    # REVIEW's completion records the code it signed off on (S6-2): LG-1 lands only a
-    # change whose patch one of these recorded
+    # REVIEW's completion records the code its last round saw (S6-2): what the landing
+    # changed since is named (LG-1, core/run_protocol/unreviewed.py)
     "stage_complete": _spec("cli", ("stage", "attempt"), "stage",
                             {"stage_attempt_event_id": str},
                             {"degraded": bool, "code_trees": dict, "patch_ids": dict,
                              "bases": dict}),
-    # TEST changed the code: the run goes back to REVIEW for an incremental review
-    # (S6-2, design usable-by-anyone §3.3.3); the engine appends it, never the agent
-    # doc_paths: repo -> the doc-class paths (``core.doc_paths``: .md / .rst) changed since the last
-    # reviewed tree when ONLY those changed: the engine completed that REVIEW itself
-    # (design 2026-10-26-pipeline-review-closure §5.2 point 1)
+    # only in logs written before 2026-12-28, read as they were (lifecycle._review_reopen):
+    # TEST or a landing sent the run back to REVIEW for the change since its last review.
+    # doc_paths: repo -> the doc-class paths when ONLY those changed (the engine then
+    # completed that REVIEW itself). No current writer appends one.
     "review_reopen": _spec("cli", ("ordinal",), None, {"reason": str},
                            {"doc_paths": dict, "from": str}),
     "gate0_exhausted": _spec("cli", ("ordinal",), None, {"reason": str}),

@@ -498,11 +498,54 @@ def _test_commands(run_dir: Optional[str]) -> list[dict[str, str]]:
     return out[:MAX_SUMMARY_TESTS]
 
 
+#: the changed files and the open findings a summary lists; the REPORT has every one, and
+#: ``unreviewedTotal`` / ``openFindingsTotal`` say how many there are
+MAX_SUMMARY_REVIEW_ROWS = 60
+
+
+def _review_left(run_dir: Optional[str]) -> dict[str, Any]:
+    """What no reviewer saw or closed, as the run's audit keeps it (``run_audit.json``
+    ``details.changed_after_review`` / ``open_findings`` / ``closed_after_rounds``, the record the REPORT's sections
+    are rendered from): ``unreviewed`` ``[{repo, path, lines, added, deleted, dropped}]``, the
+    files changed after the last reviewed tree, documents left out; ``openFindings``
+    ``[{severity, kind, file, line, claim}]``, a HIGH first; how many of each; and
+    ``closedUnjudged``, the HIGHs closed by a test no expert judged. {} when
+    the audit is missing or unreadable, or an older version wrote it without them."""
+    if not run_dir:
+        return {}
+    try:
+        path = Path(run_dir) / "run_audit.json"
+        if path.stat().st_size > 4 * 1024 * 1024:
+            return {}
+        details = json.loads(path.read_text(encoding="utf-8")).get("details") or {}
+        if "open_findings" not in details:
+            return {}
+        after = details.get("changed_after_review") or {}
+        changed = [{key: row.get(key) for key in ("repo", "path", "lines", "added", "deleted",
+                                                   "dropped")}
+                   for row in after.get("rows") or [] if not row.get("doc")]
+        first = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+        def findings(rows: Any) -> list[dict[str, Any]]:
+            return [{key: row.get(key) for key in ("severity", "kind", "file", "line", "claim")}
+                    for row in sorted(rows or [],
+                                      key=lambda row: first.get(str(row.get("severity")), 9))]
+        found = findings(details["open_findings"])
+        out = {"unreviewed": changed[:MAX_SUMMARY_REVIEW_ROWS], "unreviewedTotal": len(changed),
+               "openFindings": found[:MAX_SUMMARY_REVIEW_ROWS], "openFindingsTotal": len(found),
+               "closedUnjudged": findings(details.get("closed_after_rounds"))[:MAX_SUMMARY_REVIEW_ROWS]}
+        if after.get("reason"):
+            out["unreviewedUnknown"] = str(after["reason"])[:300]
+        return out
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
 def summary_block(run_id: str, state: Optional[dict], at: str) -> Optional[dict[str, Any]]:
     """The run's execution summary, written once when it ends: how it ended, whether it
-    landed / is push-ready, its audit card, its documents, and the commands of its TEST
+    landed / is push-ready, its audit card, its documents, the commands of its TEST
     report (``tests``: what the Swarm Out checks grid reads, the same record the REPORT
-    shows)."""
+    shows), and what no reviewer saw or closed (``_review_left``: a Hive's dispatching
+    agent judges the result by it)."""
     if not state or state.get("status") not in RUN_END_STATUSES:
         return None
     run_dir = state.get("run_dir")
@@ -526,4 +569,5 @@ def summary_block(run_id: str, state: Optional[dict], at: str) -> Optional[dict[
             "notLandedReason": _clip(state.get("reason"), 200) if not_landed else None,
             "stagesDone": sum(1 for s in order if _status(state, s) == "completed"),
             "docs": docs, "at": at, "auditCard": state.get("audit_card"),
-            "audit": state.get("audit_rows"), "tests": _test_commands(run_dir)}
+            "audit": state.get("audit_rows"), "tests": _test_commands(run_dir),
+            **_review_left(run_dir)}

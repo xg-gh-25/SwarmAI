@@ -12,9 +12,11 @@ tier: lazy
 > **Landing stays on this machine.** Where the repository's ship grant is `auto`, SHIP (the
 > daemon) pushes the landed work: do not `git push` that branch yourself; when it must go out
 > now, run `"$SWARM_BACKEND_BIN" ship now` (`ship status` shows the grant and what is not on
-> origin yet). Done then means CI green on the pushed commit, and a red belongs to the
-> landing's owner: `"$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship status|fixed|rerun|reverted`.
-> Where the grant is `off`, pushing stays the person's.
+> origin yet). Done then means CI green on the pushed commit, and SHIP is who waits for it:
+> report the landing and end the turn; SHIP wakes you when CI is red. Never watch or poll CI.
+> A red belongs to the landing's owner:
+> `"$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship status|fixed|rerun|reverted`.
+> Where the grant is `off`, pushing stays the person's, who then checks CI themselves.
 
 > This skill loads full instructions on activation. Read INSTRUCTIONS.md before proceeding.
 
