@@ -2,9 +2,14 @@
 
 Execution is the time of a chat's shell commands and of its sub-agents, the ones that only read
 included. A command is judged by the seconds it took, never by its name or language, so short ones
-add up; the CLI's ``duration_ms`` leaves out approval prompts and hooks. Not counted: a command that conducts work elsewhere (``_conducts``: the Swarm Out,
-ship and session-worktree CLIs), a sub-agent's own commands (its whole time counts), and the time
-a sub-agent itself waited for the person's approval. Parallel work adds up, as runs on Hives do.
+add up; the CLI's ``duration_ms`` leaves out approval prompts and hooks. Not counted: a command
+that conducts work elsewhere (``_conducts``: the Swarm Out, ship and session-worktree CLIs), a
+sub-agent's own commands (its whole time counts), and the time a sub-agent itself waited for the
+person's approval. Parallel work adds up, as runs on Hives do.
+
+A line that has a command run on a Hive (``swarm_out exec``) never counts, whatever else is on it,
+and a sub-agent's time is without such lines of its own: that time is the Hive's
+(core/placement_measure), and only the whole line's is known here.
 
 Whose: a session the person's Hives may be named in (``AUDIENCE_KEY``, set by the router for each
 send: core/session_router ``_placement_audience``), so never another person's channel session, a
@@ -21,9 +26,11 @@ Two uses, from the same seconds:
 
 Memory only on the event loop; the row is written on a pool thread. Known gaps: a command moved to
 the background counts until it was moved; one that ran while the machine slept counts at most the
-awake time of its turn.
+awake time of its turn; what a sub-agent's own sub-agent ran on a Hive counts here too; a
+sub-agent whose command on a Hive went on while the machine slept counts too little.
 
-Public: ``AUDIENCE_KEY``, ``Count``, ``of``, ``call_ended``, ``agent_changed``, ``stayed``, ``record``.
+Public: ``AUDIENCE_KEY``, ``Count``, ``of``, ``call_ended``, ``agent_named``, ``agent_changed``, ``stayed``,
+``record``.
 """
 from __future__ import annotations
 
@@ -42,6 +49,8 @@ logger = logging.getLogger(__name__)
 AUDIENCE_KEY = "_placement_audience"
 _COUNT = "_placement_count"
 _AGENTS = "_placement_agents"       # background sub-agents running: tool use id -> awake clock at launch
+_ON_HIVES = "_placement_on_hives"   # sub-agents running: agent id -> seconds of its lines with a command on a Hive
+_NAMED = "_placement_agent_ids"     # Agent calls running: tool use id -> the sub-agent's id
 #: seconds that make one row of the record
 ROW_S = 60
 #: the most characters of a command shown for it
@@ -57,6 +66,8 @@ _WAITS = frozenset({"sleep", "wait"})
 _BESIDE = frozenset({"git", "cat", "ls", "head", "tail", "grep", "rg", "sed", "awk", "jq", "wc", "sort", "cut", "tr",
                      "mkdir", "rm", "cp", "mv", "pwd", "date", "diff"})
 _SEPARATOR = re.compile(r"&&|\|\||;|\n")
+#: the ``swarm_out exec`` options that wait for no command
+_NO_WAIT = frozenset({"--stop", "--help", "-h"})
 
 _unwritten = 0.0
 
@@ -95,16 +106,38 @@ def _conducts(words: list[str]) -> bool:
     return module is not None and module[0] in _CONDUCTING
 
 
+def _parts(command: str) -> list[list[list[str]]]:
+    """The commands of each part of a line, a pipe being one part."""
+    from core.command_wrappers import MAX_LINE_CHARS, commands_in
+    from core.rerun_nudge import _HEREDOC, _split_unquoted
+    text = _HEREDOC.sub(lambda m: m.group(2), command)[:MAX_LINE_CHARS]     # a heredoc's body is data
+    text = text.replace("\\\n", " ")                    # a line continued on the next
+    return [commands_in(part) for part in _split_unquoted(text, _SEPARATOR)]
+
+
+def _runs_on_hive(command: str) -> bool:
+    """Whether the line has a ``swarm_out exec`` that waits for its command."""
+    from core.command_wrappers import _python_module
+    if "scripts.swarm_out" not in command:
+        return False
+    for words in _parts(command):
+        for w in words:
+            module = _python_module(w)
+            if module is None or module[0] != "scripts.swarm_out" or w[module[1]:module[1] + 1] != ["exec"]:
+                continue
+            own = w[module[1] + 1:]
+            if not _NO_WAIT.intersection(own[:own.index("--")] if "--" in own else own):
+                return True
+    return False
+
+
 def _shell_label(command: str) -> Optional[str]:
     """The first words of the command a line is for, or None when it executes nothing: it only
     waits or conducts, with nothing beside that but bookkeeping (``_BESIDE``). Each part of the
     line is judged by the command at the head of its pipe, so what reads a conducting
     command's output is no work of its own. Tests on the same line as a landing are, and then the
     whole line counts, since only its whole time is known."""
-    from core.command_wrappers import MAX_LINE_CHARS, commands_in
-    from core.rerun_nudge import _HEREDOC, _split_unquoted
-    text = _HEREDOC.sub(lambda m: m.group(2), command)[:MAX_LINE_CHARS]     # a heredoc's body is data
-    parts = [commands_in(part) for part in _split_unquoted(text, _SEPARATOR)]
+    parts = _parts(command)
     heads = [head for words in parts if (head := next((w for w in words if w[0] not in _GLUE), None))]
     work = [h for h in heads if not _conducts(h)]
     if len(work) < len(heads) or any(w[0] in _WAITS for words in parts for w in words):
@@ -127,9 +160,17 @@ def _agent_label(description: Any) -> str:
 def call_ended(ctx: dict, call: dict) -> None:
     """A tool call of the session ended (PostToolUse or PostToolUseFailure input): count it."""
     tool, took = call.get("tool_name"), call.get("duration_ms")
-    if call.get("agent_id") or not isinstance(took, (int, float)) or took <= 0:
+    named = ctx.get(_NAMED, {}).pop(call.get("tool_use_id"), None)
+    if not isinstance(took, (int, float)) or took <= 0:
         return
-    said = call.get("tool_input") or {}
+    seconds = took / 1000
+    said, agent = call.get("tool_input") or {}, call.get("agent_id")
+    on_hive = tool in _SHELLS and _runs_on_hive(str(said.get("command") or ""))
+    if agent and on_hive:
+        waits = ctx.setdefault(_ON_HIVES, {})   # whole: it may have begun turns ago
+        waits[agent] = waits.get(agent, 0.0) + seconds
+    if agent or on_hive:
+        return
     if tool in _SHELLS:
         label = _shell_label(str(said.get("command") or ""))
     elif tool in ("Agent", "Task"):
@@ -138,14 +179,20 @@ def call_ended(ctx: dict, call: dict) -> None:
         return
     if label is None:
         return
-    seconds = took / 1000
     began = ctx.get("_turn_started_at")
     if isinstance(began, (int, float)):     # the machine's sleep is not work
         seconds = min(seconds, max(0.0, awake_time() - began))
     if tool not in _SHELLS:
         answer = call.get("tool_response")
-        seconds -= _waited(ctx, answer.get("agentId") if isinstance(answer, dict) else None, seconds)
+        # one that failed has no answer
+        seconds -= _waited(ctx, (answer.get("agentId") if isinstance(answer, dict) else None) or named, seconds)
     _add(ctx, seconds, label)
+
+
+def agent_named(ctx: Any, tool_use_id: Optional[str], agent_id: Optional[str]) -> None:
+    """The sub-agent an Agent call of the session started has the id *agent_id* in its own calls."""
+    if isinstance(ctx, dict) and tool_use_id and agent_id:
+        ctx.setdefault(_NAMED, {})[tool_use_id] = agent_id
 
 
 def agent_changed(ctx: Any, entry: dict, agent_id: Optional[str] = None) -> None:
@@ -169,10 +216,12 @@ def agent_changed(ctx: Any, entry: dict, agent_id: Optional[str] = None) -> None
 
 
 def _waited(ctx: dict, agent_id: Optional[str], seconds: float) -> float:
-    """How much of the last *seconds* that sub-agent waited for the person's approval."""
+    """How much of the last *seconds* that sub-agent waited for the person's approval or for a
+    command on a Hive."""
     from core.permission_manager import permission_manager
     now = time.time()
-    return permission_manager.waited(ctx.get("sdk_session_id") or "", agent_id, now - seconds, now)
+    return (permission_manager.waited(ctx.get("sdk_session_id") or "", agent_id, now - seconds, now)
+            + ctx.get(_ON_HIVES, {}).pop(agent_id, 0.0))
 
 
 def _add(ctx: dict, seconds: float, label: str) -> None:

@@ -6,7 +6,10 @@ Two sides, each a sum of seconds by the time they ended:
 - **in chats**: the ``executed`` rows of the record (core/placement_record), written as a chat's
   shell commands and sub-agents end (core/placement_count);
 - **on Hives**: the rounds of every run in the dispatch log, from its kept result
-  (``turn_spans``: ``end`` and ``active_s``, core/swarm_out_results).
+  (``turn_spans``: ``end`` and ``active_s``, core/swarm_out_results), and the single commands a
+  chat ran there (``swarm_out exec``: ``ended_at`` and ``seconds``, core/swarm_exec). The detail
+  says how much of it the commands were. The chat's wait for one is on neither side,
+  nor is what else its command line did (core/placement_count).
 
 A span is compared from the first ``executed`` row on: before it only one side is known. The line
 says so, and a week that ended before it reads "not recorded".
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
 from core import placement_record
@@ -37,8 +40,11 @@ WEEKS = 4
 FOLLOWED_FOR = timedelta(hours=1)
 NOT_COVERED = (
     "a chat's side is its shell commands and sub-agents, not its own thinking and edits, a Hive's side is its "
-    "whole turns; left out: commands moved to the background, scheduled jobs and Bots, channel sessions with "
-    "other people, runs whose result has not come back")
+    "whole turns and the single commands run there; left out: commands moved to the background, scheduled jobs and "
+    "Bots, channel sessions with other people, runs whose result has not come back, single commands whose Hive "
+    "never said how long they ran, local work on the same command line as one")
+#: a longer time than this is a broken row, not a measurement
+_MOST_S = 366 * 24 * 3600
 #: a run or a plan as ``rest`` names it (ASCII word edges: text in Chinese puts no space around it)
 _SENT_ID = re.compile(r"\b(?:so_[0-9a-f]{12}|pl_[0-9a-f]{8})\b", re.ASCII)
 
@@ -47,7 +53,9 @@ _Spent = tuple[datetime, float]
 
 
 def _seconds(value: Any) -> float:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0.0
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= _MOST_S:
+        return 0.0
+    return float(value)
 
 
 def _in_chats(rows: list[dict[str, Any]]) -> list[_Spent]:
@@ -66,6 +74,18 @@ def _on_hives(log: list[dict[str, Any]]) -> list[_Spent]:
         rounds = ([(s.get("end"), s.get("active_s")) for s in spans]
                   or [(result.get("ended_at"), result.get("active_s"))])
         out += [(at, _seconds(s)) for end, s in rounds if (at := when(end)) is not None]
+    return out
+
+
+def _commands() -> list[_Spent]:
+    """Each single command that ended on a Hive."""
+    from core.swarm_exec import ended_rows
+    out: list[_Spent] = []
+    for r in ended_rows():
+        try:
+            out.append((datetime.fromtimestamp(r["ended_at"], timezone.utc), _seconds(r.get("seconds"))))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue                                  # no time it ended at
     return out
 
 
@@ -115,18 +135,20 @@ def report(now: datetime) -> Optional[dict[str, Any]]:
     here, reminders = _in_chats(rows), _reminders(rows, log)
     stays = [s for s in _stays(rows, log) if s[0] >= spans[0][1]]
     first = min((at for at, _s in here), default=None)
-    hives = _on_hives(log) if first is not None else []
+    commands = _commands() if first is not None else []
+    hives = _on_hives(log) + commands if first is not None else []
 
     def total(spent: Iterable[_Spent], start: datetime, end: datetime) -> int:
         return round(sum(s for at, s in spent if start <= at < end))
 
     def within(start: datetime, end: datetime) -> dict[str, Any]:
         told = [followed for at, followed in reminders if start <= at < end]
-        out: dict[str, Any] = {"here_s": None, "hives_s": None, "since": None,
+        out: dict[str, Any] = {"here_s": None, "hives_s": None, "commands_s": None, "since": None,
                                "reminded": len(told), "sent_out": sum(told)}
         if first is not None and first < end:
             begin = max(start, first)
             out.update(here_s=total(here, begin, end), hives_s=total(hives, begin, end),
+                       commands_s=total(commands, begin, end),
                        since=first.isoformat() if first > start else None)
         return out
     by_week = [{"week": label, **within(start, end)} for label, start, end in spans]
@@ -144,14 +166,16 @@ def _hours(seconds: int) -> str:
     return f"{hours:.1f} h" if hours < 9.95 else f"{hours:.0f} h"
 
 
-def _line(r: dict[str, Any]) -> str:
+def _line(r: dict[str, Any], commands: bool = False) -> str:
+    """*commands*: say how much of the Hives' time was single commands."""
     if r["here_s"] is None:
         ran = "not recorded"
     else:
         both = r["here_s"] + r["hives_s"]
         share = f" ({100 * r['here_s'] / both:.0f}% here)" if both else ""
         since = f", recorded since {when(r['since']).astimezone():%m-%d %H:%M}" if r["since"] else ""
-        ran = f"{_hours(r['here_s'])} in chats, {_hours(r['hives_s'])} on Hives{share}{since}"
+        single = f", of which {_hours(r['commands_s'])} single commands" if commands and r["commands_s"] else ""
+        ran = f"{_hours(r['here_s'])} in chats, {_hours(r['hives_s'])} on Hives{single}{share}{since}"
     n = r["reminded"]
     return f"{ran}; reminded {n} {'time' if n == 1 else 'times'}, {r['sent_out']} then sent work out"
 
@@ -165,7 +189,7 @@ def headline(r: dict[str, Any]) -> str:
 
 def detail(r: dict[str, Any]) -> list[str]:
     out = ["Where execution ran (by the time it ended):"]
-    out += [f"  {w['week']}: {_line(w)}" for w in r["weeks"]]
+    out += [f"  {w['week']}: {_line(w, commands=True)}" for w in r["weeks"]]
     if r["stays"]:
         n = r["stays"]
         out.append(f"  why work stayed ({len(r['weeks'])} weeks): "

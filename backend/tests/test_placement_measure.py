@@ -1,19 +1,21 @@
 """Where execution ran each week (core/placement_measure, core/placement_record, north star).
 
-Questions: are both sides summed by the time they ended, from the first row of the record on; is a
-reminder counted as followed only by a dispatch of its own session, soon and before the next one; do
-rows of before still read; does the north star say it on a fourth line only when there is something to
+Questions: are both sides summed by the time they ended, from the first row of the record on, with
+the single commands run on a Hive, whatever else their file holds; is a reminder counted as
+followed only by a dispatch of its own session, soon and before the next one; do rows of before
+still read; does the north star say it on a fourth line only when there is something to
 say; and does the record stay bounded?
 """
 from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
-from core import north_star as N, placement_measure as pm, placement_record as rec, swarm_out
-from core import swarm_out_results as results
+from core import exec_wire as wire, north_star as N, placement_measure as pm, placement_record as rec, swarm_out
+from core import swarm_exec, swarm_out_results as results
 from tests.test_north_star import parts  # noqa: F401 — the other parts of the snapshot, stubbed
 
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)     # a Friday
@@ -84,6 +86,62 @@ def test_the_sides_are_compared_from_the_first_row_on(log):
     assert (r["here_s"], r["hives_s"]) == (600, 1800)
     assert "10 min in chats, 30 min on Hives (25% here), recorded since 12-2" in pm.headline(r)
     assert "2026-W51: not recorded; reminded 0 times" in "\n".join(pm.detail(r))
+
+
+@pytest.fixture
+def commanded(monkeypatch):
+    """Single commands that ended on a Hive: ``commanded(ended minutes ago, seconds)``, written
+    by what follows them (core/swarm_exec)."""
+    def ended(ago_min, seconds):
+        at = (NOW - timedelta(minutes=ago_min)).timestamp()
+        row = dict.fromkeys(("alias", "hive", "location_id", "carrier", "repo", "command", "session", "exit_code"))
+        row.update(id=wire.new_id(), at=at - 9 * DAY * 60, outcome="exited", seconds=seconds)    # began long before
+        swarm_exec._dir(row["id"]).mkdir(parents=True)
+        monkeypatch.setattr(swarm_exec, "time", SimpleNamespace(time=lambda: at))
+        swarm_exec._ended(row)
+    return ended
+
+
+def test_single_commands_count_on_the_hives_side(log, commanded):
+    _ran(8 * DAY, 60)
+    _ran(10, 7200)
+    log("a", 60, [(30, 3600)])
+    commanded(9 * DAY, 9999)                                    # before the record began
+    commanded(6 * DAY, 1200)
+    commanded(20, 2400)
+    commanded(15, None)                                         # its Hive never said
+    r = pm.report(NOW)
+    assert (r["here_s"], r["hives_s"], r["commands_s"]) == (7200, 7200, 3600)
+    assert pm.headline(r) == ("Where execution ran (7 days): 2.0 h in chats, 2.0 h on Hives (50% here); "
+                              "reminded 0 times, 0 then sent work out.")
+    assert [(w["hives_s"], w["commands_s"]) for w in r["weeks"]] == [
+        (None, None), (None, None), (1200, 1200), (6000, 2400)]
+    text = "\n".join(pm.detail(r))
+    assert "2026-W51: 1 min in chats, 20 min on Hives, of which 20 min single commands (5% here)" in text
+    assert "2026-W52: 2.0 h in chats, 1.7 h on Hives, of which 40 min single commands (55% here)" in text
+
+
+def test_a_command_row_that_does_not_read_changes_nothing(log, commanded):
+    _ran(8 * DAY, 60)
+    log("a", 60, [(30, 600)])
+    assert not swarm_exec._ended_path().exists()
+    without = pm.report(NOW)
+    assert (without["hives_s"], without["commands_s"]) == (600, 0)
+    assert "of which" not in "\n".join(pm.detail(without))
+    now = NOW.timestamp() - 60
+    broken = [{"at": now, "seconds": 50}, {"ended_at": "yesterday", "seconds": 50}, {"ended_at": None, "seconds": 50},
+              {"ended_at": now}, [], 7, None]
+    broken += [{"ended_at": now, "seconds": s} for s in ("50", True, -5, float("inf"), float("nan"), 10**400)]
+    broken += [{"ended_at": t, "seconds": 50} for t in (float("nan"), float("inf"), 10**400, 1e18)]
+    lines = [*(json.dumps(b).encode() for b in broken), b"\xe5\xad", b"", b"[" * 200_000, b'{"torn": ']
+    swarm_exec._ended_path().write_bytes(b"\n".join(lines))
+    assert len(swarm_exec.ended_rows()) == len(broken) - 3        # what is no row is not handed on
+    assert pm.report(NOW) == without
+    commanded(5, 60)
+    assert pm.report(NOW)["commands_s"] == 60                   # the row after a torn one counts
+    swarm_exec._ended_path().unlink()
+    swarm_exec._ended_path().mkdir()                            # not to be read at all
+    assert pm.report(NOW) == without
 
 
 # ── reminders ────────────────────────────────────────────────────────────────

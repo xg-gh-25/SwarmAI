@@ -81,9 +81,11 @@ def create_placement_nudge_hook(ctx: dict, event: str = "PostToolUse") -> Any:
 
     async def remind(input_data: Any, tool_use_id: Any, context: Any) -> dict:
         try:
-            if ctx.get(AUDIENCE_KEY) is not True or input_data.get("agent_id"):
+            if ctx.get(AUDIENCE_KEY) is not True:
                 return {}
             placement_count.call_ended(ctx, input_data)
+            if input_data.get("agent_id"):
+                return {}
             count = placement_count.of(ctx)
             if count.seconds < (REMIND_S if count.due is None else count.due):
                 return {}

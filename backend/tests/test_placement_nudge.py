@@ -283,6 +283,47 @@ async def test_a_background_sub_agents_own_waits_are_found_by_its_id():
 
 
 @pytest.mark.asyncio
+async def test_a_sub_agents_commands_on_a_hive_are_no_execution_here():
+    """Of its own commands only the ones run on a Hive are taken off its time, once."""
+    remote = '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec -- npm test | tail -5'
+    c = Chat()
+    for minutes, command, agent in ((9, remote, "a1"), (6, remote, "a1"), (3, TESTS, "a1"), (8, remote, "a2")):
+        assert await c.ran(minutes, command, agent_id=agent) is None
+    said = {"description": "x"}
+    assert await c.ran(20, tool="Agent", said=said, tool_response={"agentId": "a1"}) is None
+    assert pc.of(c.ctx).seconds == 5 * 60
+    unit = _unit(c.ctx)
+    unit._emit_cli_event = lambda *a: None
+    unit.background_agents.launch("bg2", "y")
+    unit.background_agents.task_started("a2", "bg2")
+    c.ctx[pc._AGENTS]["bg2"] -= 10 * 60
+    unit.background_agents.task_finished("a2", "completed", tool_use_id="bg2", usage={"duration_ms": 10 * 60_000})
+    assert round(pc.of(c.ctx).by["sub-agent y"]) == 2 * 60 and c.ctx[pc._ON_HIVES] == {}
+
+
+@pytest.mark.asyncio
+async def test_a_sub_agent_that_failed_is_known_by_its_call():
+    """A failed call brings no answer, so no agent id: the frame that started it named it."""
+    c = Chat()
+    unit = _unit(c.ctx)
+    unit._on_reader_task("task_started", SimpleNamespace(task_id="a1", tool_use_id="u2"))
+    unit._on_reader_task("task_started", SimpleNamespace(data={}))      # names nothing
+    await c.ran(9, '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec -- npm test', agent_id="a1")
+    assert await c.ran(10, tool="Agent", said={"description": "x"}, event="PostToolUseFailure") is None
+    assert c.n == 2 and pc.of(c.ctx).seconds == 60 and c.ctx[pc._NAMED] == {} == c.ctx[pc._ON_HIVES]
+
+
+@pytest.mark.asyncio
+async def test_a_background_sub_agents_command_on_a_hive_goes_on_into_the_next_turn():
+    c = Chat()
+    c.ctx[pc._AGENTS] = {"bg1": awake_time() - 20 * 60}
+    c.begin("t2", minutes=1)
+    await c.ran(15, '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec -- npm test', agent_id="a1")
+    pc.agent_changed(c.ctx, {"toolUseId": "bg1", "status": "completed", "durationMs": 20 * 60_000}, "a1")
+    assert round(pc.of(c.ctx).seconds) == 5 * 60
+
+
+@pytest.mark.asyncio
 async def test_a_sub_agents_wait_for_a_decision_is_kept_with_its_id(tmp_path):
     from core.permission_manager import PermissionManager
     pm = PermissionManager(tmp_path / "pending.json")
@@ -344,6 +385,14 @@ async def test_the_machines_sleep_is_no_execution():
     'cat > /tmp/t <<EOF\nnpm test\nEOF\n"$SWARM_BACKEND_BIN" ship now',
     "cat > t <<'E' && \"$SWARM_BACKEND_BIN\" py -m scripts.swarm_out dispatch --task-file t\nmake; make\nE",
     '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --task-file - <<EOF\nnpm test\nEOF',
+    '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec -- npm test',
+    'cd /repo && "$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec --minutes 30 --fetch a.png -- '
+    'sh -c "make build && make check; npm test" > log 2>&1; echo exit=$?; tail -5 log',
+    '"$SWARM_BACKEND_BIN" py -m scripts.capped 100 -- "$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec -- go test ./...',
+    '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec --attach ex_0123456789ab',
+    '"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec -- npm test > log; python3 parse.py log && make check',
+    'out=$("$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec -- npm test); python3 parse.py "$out"',
+    'source env/activate && "$SWARM_BACKEND_BIN" py -m scripts.swarm_out \\\n  exec --minutes 5 \\\n  -- tool --help',
 ])
 async def test_conducting_and_waiting_do_not_count(command):
     c = Chat()
@@ -360,6 +409,9 @@ async def test_conducting_and_waiting_do_not_count(command):
     ("run " + "word " * 40, "run" + " word" * 11),
     ("pytest 'open", "pytest 'open"), ("cat a | sort", "cat a"), ("git fetch origin", "git fetch origin"),
     ('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs; npm test', "npm test"),
+    ('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out watch exec; npm test', "npm test"),
+    ('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec --stop ex_0123456789ab; npm test', "npm test"),
+    ('grep "scripts.swarm_out exec" log; make check', "grep scripts.swarm_out exec log"),
     ("sleep 5; npm test", "npm test"), ("sleep 5 <<E\nx\nE\nnpm test", "npm test"),
     ("npm test <<< yes; ls", "npm test"), ("python3 - <<E\nsleep 5\nE", "python3 -"),
     ('git add -A && make check\n"$SWARM_BACKEND_BIN" ship now', "make check"),

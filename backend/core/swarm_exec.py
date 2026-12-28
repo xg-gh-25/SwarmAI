@@ -14,14 +14,16 @@ ended it copies the files asked for, has the Hive drop its record, and writes on
 
 State, under ``swarm_out``'s state directory: ``exec/<id>/`` (``state.json``, ``output.log``,
 ``files/``; kept KEEP_S after the end) and ``execs.jsonl``, one line per exec: ``id``, ``at``,
-``hive``, ``location_id``, ``carrier``, ``repo``, ``command`` (its first words), ``session``,
-``outcome``, ``exit_code``, ``seconds`` (what the command ran).
+``ended_at``, ``hive``, ``location_id``, ``carrier``, ``repo``, ``command`` (its first words),
+``session``, ``outcome``, ``exit_code``, ``seconds`` (what the command ran). Read by
+core/placement_measure.
 
 What the Hive answers is data: its numbers and names are checked, its files are matched to the
 paths asked for by their place in the list, never by a path it names.
 
 - ``start(...)`` / ``output(id, offset, wait)`` / ``stop(id)`` / ``resume()``
 - ``running_at(location_id, name)`` — how many run there now (``swarm_out.in_flight_at``)
+- ``ended_rows()`` — the rows of ``execs.jsonl``
 """
 from __future__ import annotations
 
@@ -557,8 +559,34 @@ def _ended(row: dict[str, Any]) -> None:
     _save(row)
     kept = {k: row[k] for k in ("id", "at", "ended_at", "hive", "location_id", "carrier", "repo", "command",
                                 "session", "outcome", "exit_code", "seconds")}
-    with open(swarm_out._state_dir() / "execs.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(kept, ensure_ascii=False) + "\n")
+    line = json.dumps(kept, ensure_ascii=False) + "\n"
+    with open(_ended_path(), "a+b") as f:
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":                    # a write cut short: its line stays its own
+                line = "\n" + line
+        f.write(line.encode("utf-8"))
+
+
+def _ended_path() -> Path:
+    return swarm_out._state_dir() / "execs.jsonl"
+
+
+def ended_rows() -> list[dict[str, Any]]:
+    """Every readable row of ``execs.jsonl``, its fields unchecked; [] when it cannot be read."""
+    try:
+        lines = _ended_path().read_text(encoding="utf-8", errors="replace").split("\n")
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
 
 
 # ── what the CLI asks ────────────────────────────────────────────────────────────────

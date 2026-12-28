@@ -1413,6 +1413,8 @@ class SessionUnit:
         tool_use_id = getattr(msg, "tool_use_id", None) or data.get("tool_use_id")
         if sub == "task_started":
             self.background_agents.task_started(task_id, tool_use_id)
+            from core import placement_count
+            placement_count.agent_named(self._hook_session_context, tool_use_id, task_id)
             return
         if sub == "task_notification":
             status = getattr(msg, "status", None) or data.get("status")
