@@ -649,7 +649,7 @@ describe('Unit Tests — Edge Cases', () => {
   });
 
   // Validates: Requirement 2.8
-  it('selectTab updates activeTabId and derived activeTab', async () => {
+  it('selectTab updates activeTabId', async () => {
     const { result } = await renderWithMaxTabs();
 
     act(() => { result.current.addTab('agent-2'); });
@@ -664,7 +664,6 @@ describe('Unit Tests — Edge Cases', () => {
     act(() => { result.current.selectTab(firstId); });
 
     expect(result.current.activeTabId).toBe(firstId);
-    expect(result.current.activeTab?.id).toBe(firstId);
   });
 
   // Validates: Requirement 6.6

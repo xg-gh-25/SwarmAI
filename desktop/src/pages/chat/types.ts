@@ -1,4 +1,4 @@
-import type { AskUserQuestion as AskUserQuestionType, PermissionRequest } from '../../types';
+import type { AskUserQuestion as AskUserQuestionType } from '../../types';
 
 // Pending question state for user interaction
 export interface PendingQuestion {
@@ -14,6 +14,3 @@ export interface OpenTab {
   agentId: string;      // Associated agent
   isNew: boolean;       // True if no messages sent yet
 }
-
-// Re-export PermissionRequest for convenience
-export type { PermissionRequest };

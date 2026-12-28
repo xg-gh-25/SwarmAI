@@ -2,151 +2,126 @@
   {
     "name": "Bash",
     "category": "bash",
-    "summary": "Running: cd /Users/x/repo && grep -n \"needle\" src/a.ts",
-    "expectedVerb": "search"
+    "summary": "Running: cd /Users/x/repo && grep -n \"needle\" src/a.ts"
   },
   {
     "name": "Bash",
     "category": "bash",
-    "summary": "Running: cat desktop/src/pages/chat/turnView.ts | head -40",
-    "expectedVerb": "read"
+    "summary": "Running: cat desktop/src/pages/chat/turnView.ts | head -40"
   },
   {
     "name": "Bash",
     "category": "bash",
-    "summary": "Running: ls -la desktop/src",
-    "expectedVerb": "list"
+    "summary": "Running: ls -la desktop/src"
   },
   {
     "name": "Bash",
     "category": "bash",
-    "summary": "Running: git log --oneline -5",
-    "expectedVerb": "run"
+    "summary": "Running: git log --oneline -5"
   },
   {
     "name": "Read",
     "category": "read",
-    "summary": "Reading /Users/x/repo/backend/core/tool_summarizer.py",
-    "expectedVerb": "read"
+    "summary": "Reading /Users/x/repo/backend/core/tool_summarizer.py"
   },
   {
     "name": "Write",
     "category": "write",
-    "summary": "Writing to /Users/x/repo/desktop/src/a.ts",
-    "expectedVerb": "edit"
+    "summary": "Writing to /Users/x/repo/desktop/src/a.ts"
   },
   {
     "name": "Edit",
     "category": "write",
-    "summary": "Writing to /Users/x/repo/desktop/src/b.ts",
-    "expectedVerb": "edit"
+    "summary": "Writing to /Users/x/repo/desktop/src/b.ts"
   },
   {
     "name": "Grep",
     "category": "search",
-    "summary": "Searching for useState",
-    "expectedVerb": "search"
+    "summary": "Searching for useState"
   },
   {
     "name": "Glob",
     "category": "search",
-    "summary": "Searching for **/*.tsx",
-    "expectedVerb": "search"
+    "summary": "Searching for **/*.tsx"
   },
   {
     "name": "WebFetch",
     "category": "web_fetch",
-    "summary": "Fetching https://example.com/docs/page",
-    "expectedVerb": "fetch"
+    "summary": "Fetching https://example.com/docs/page"
   },
   {
     "name": "WebSearch",
     "category": "web_search",
-    "summary": "Searching web for claude opus release notes",
-    "expectedVerb": "websearch"
+    "summary": "Searching web for claude opus release notes"
   },
   {
     "name": "ToolSearch",
     "category": "tool_search",
-    "summary": "Loading tools: Bash, Read",
-    "expectedVerb": "loadTools"
+    "summary": "Loading tools: Bash, Read"
   },
   {
     "name": "Skill",
     "category": "skill",
-    "summary": "Using skill: s_pdf",
-    "expectedVerb": "skill"
+    "summary": "Using skill: s_pdf"
   },
   {
     "name": "LS",
     "category": "list_dir",
-    "summary": "Listing /Users/x/repo/desktop",
-    "expectedVerb": "list"
+    "summary": "Listing /Users/x/repo/desktop"
   },
   {
     "name": "TodoWrite",
     "category": "todowrite",
-    "summary": "Writing 2 todos",
-    "expectedVerb": "todo"
+    "summary": "Writing 2 todos"
   },
   {
     "name": "Agent",
     "category": "agent",
-    "summary": "Agent: inventory streaming surfaces",
-    "expectedVerb": "agent"
+    "summary": "Agent: inventory streaming surfaces"
   },
   {
     "name": "Task",
     "category": "agent",
-    "summary": "Agent (reviewer): review the diff for correctness",
-    "expectedVerb": "agent"
+    "summary": "Agent (reviewer): review the diff for correctness"
   },
   {
     "name": "mcp__coe__search_coe",
     "category": "fallback",
-    "summary": "MCP: search_coe — lambda timeout",
-    "expectedVerb": "mcp"
+    "summary": "MCP: search_coe — lambda timeout"
   },
   {
     "name": "SomethingNew",
     "category": "fallback",
-    "summary": "SomethingNew: x",
-    "expectedVerb": "tool"
+    "summary": "SomethingNew: x"
   },
   {
     "name": "Bash",
     "category": "bash",
-    "summary": "Using Bash",
-    "expectedVerb": "tool"
+    "summary": "Using Bash"
   },
   {
     "name": "TodoWrite",
     "category": "todowrite",
-    "summary": "Writing 1 todos → tasks.md",
-    "expectedVerb": "todo"
+    "summary": "Writing 1 todos → tasks.md"
   },
   {
     "name": "Agent",
     "category": "agent",
-    "summary": "Agent: reviewer",
-    "expectedVerb": "agent"
+    "summary": "Agent: reviewer"
   },
   {
     "name": "mcp__coe__search_coe",
     "category": "fallback",
-    "summary": "MCP: search_coe",
-    "expectedVerb": "mcp"
+    "summary": "MCP: search_coe"
   },
   {
     "name": "mcp__fs__read_file",
     "category": "fallback",
-    "summary": "MCP: read_file — /x/a.md",
-    "expectedVerb": "mcp"
+    "summary": "MCP: read_file — /x/a.md"
   },
   {
     "name": "Read",
     "category": "read",
-    "summary": "Reading /x/ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-    "expectedVerb": "read"
+    "summary": "Reading /x/ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
   }
 ]

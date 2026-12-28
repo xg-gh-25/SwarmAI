@@ -2,7 +2,7 @@
  * readOnly (History preview) render tests.
  *
  * The History overlay renders historical messages read-only. Interactive blocks
- * (permission / ask_user_question / escalation) gate their interactivity on
+ * (permission / ask_user_question) gate their interactivity on
  * the pending/status signals, NOT on callback presence — so omitting callbacks
  * alone would still render live-looking controls. `readOnly` must force inert.
  *

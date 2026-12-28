@@ -26,7 +26,7 @@ describe('deriveTurnView × real backend pipeline_stage blocks', () => {
     const view = deriveTurnView([tool, b as ContentBlock, tool], false);
     const unit = view.units.find((u) => u.kind === 'stage');
     expect(unit && unit.kind === 'stage' && unit.block).toBe(b);
-    // the fields the row and the live label read must be present with the promised types
+    // the fields of the block must be present with the promised types
     expect(typeof b.stage).toBe('string');
     expect(['completed', 'skipped']).toContain(b.status);
     expect(b.ordinal === null || typeof b.ordinal === 'number').toBe(true);
@@ -34,12 +34,5 @@ describe('deriveTurnView × real backend pipeline_stage blocks', () => {
     expect(typeof b.total).toBe('number');
     expect(b.next === null || typeof b.next === 'string').toBe(true);
     expect(b.gate === null || (typeof b.gate.name === 'string' && typeof b.gate.verdict === 'string')).toBe(true);
-  });
-
-  it('a streaming turn after a real block names its next stage', () => {
-    const withNext = blocks.find((b) => b.next);
-    expect(withNext).toBeTruthy();
-    const view = deriveTurnView([withNext as ContentBlock], true);
-    expect(view.liveStage?.stage).toBe(withNext!.next);
   });
 });

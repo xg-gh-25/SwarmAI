@@ -89,8 +89,8 @@ export function activationLanding(
   return unread ? { kind: 'reply', replyId: lastReplyId } : { kind: 'bottom' };
 }
 
-/** Optimistic user messages: `local-…` (send) and `queued-…` (sent while busy). */
-const SENT_ID = /^(local|queued)-/;
+/** Optimistic user messages: `local-…` (services/clientId). */
+const SENT_ID = /^local-/;
 
 /**
  * The id of a message the user just sent in this tab, if one sits at the tail

@@ -32,9 +32,9 @@ export interface TSCCPopoverButtonProps {
   metadata: SystemPromptMetadata | null;
 }
 
-// Safe-bound constants — mirror LayoutContext (LEFT_SIDEBAR_WIDTH=160,
-// CHAT_CONTENT_TOP=74, which includes the 6px sheet inset). Kept as local consts
-// to avoid a cross-module import; if the layout constants change, update here.
+// Safe-bound constants: LayoutContext's LEFT_SIDEBAR_WIDTH (160), and the chat's top
+// edge = TopBar (28px) + sheet inset (6px) + ChatHeader (40px). Kept as local consts;
+// if the layout changes, update here.
 const LEFT_NAV_RIGHT = 160;
 const CHAT_TOP = 74;
 const MARGIN = 12; // breathing room from each chrome edge

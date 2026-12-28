@@ -11,9 +11,6 @@ Three escalation levels:
 - **L2 BLOCK** — "I need your input."  Pipeline pauses until human responds; one
   Needs You item (core/attention_authority).
 
-Escalation data is delivered to the frontend via SSE ``escalation`` events
-and rendered by ``EscalationBlock.tsx``.
-
 At L0 (no project), escalations are ephemeral (in-chat only).
 At L1+ (project exists), escalations are persisted to ``.artifacts/escalations/``.
 
@@ -259,8 +256,6 @@ def build_sse_event(esc: Escalation) -> dict:
 
     Returns a dict suitable for ``json.dumps()`` and delivery via the
     SSE streaming pipeline (``sse_with_heartbeat``).
-
-    The frontend renders this via ``EscalationBlock.tsx``.
     """
     return {
         "type": "escalation",

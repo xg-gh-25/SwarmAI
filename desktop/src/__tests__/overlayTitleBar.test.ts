@@ -29,7 +29,6 @@ const EXEMPT: Record<string, { count: number; why: string }> = {
   'App.tsx': { count: 1, why: 'opaque full-window "backend unreachable" screen, not a dialog' },
   'components/common/BackendStartupOverlay.tsx': { count: 1, why: 'opaque full-window startup screen' },
   'components/common/ShutdownOverlay.tsx': { count: 1, why: 'spinner + one line, no controls' },
-  'components/code-intel/CodeGraph.tsx': { count: 1, why: 'fullscreen branch has no caller; the Brain page renders it inline' },
 };
 
 /** Known bypasses per file. Must stay empty. */

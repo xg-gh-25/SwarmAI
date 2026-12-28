@@ -65,7 +65,6 @@ function tabProps(tabId: string) {
     onLoadOlder: noop,
     onAnswerQuestion: noop,
     onPermissionDecision: noop,
-    onEscalationSelect: noop,
     onCancelQueued: noop,
     onContinue: noop,
     onRetryQueueTimeout: noop,

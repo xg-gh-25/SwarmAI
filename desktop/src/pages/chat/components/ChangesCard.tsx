@@ -229,9 +229,8 @@ function title(t: Parameters<typeof tf>[0], files: number, commits: number): str
   return tf(t, 'chat.turn.changes.titleNone', 'Changes');
 }
 
-/** `bare`: a section of the turn's output card (TurnCards OutputCard), no frame of its own.
- *  `sessionId`: the session of the message the card is on. */
-export function ChangesCard({ block, bare, sessionId }: { block: TurnChangesContent; bare?: boolean; sessionId?: string }) {
+/** `sessionId`: the session of the message the card is on. */
+export function ChangesCard({ block, sessionId }: { block: TurnChangesContent; sessionId?: string }) {
   const { t } = useTranslation();
   const files = block.files ?? [];
   const landed = block.landed ?? [];
@@ -248,7 +247,7 @@ export function ChangesCard({ block, bare, sessionId }: { block: TurnChangesCont
   ];
   return (
     <CardSessionContext.Provider value={sessionId}>
-    <section data-testid="turn-changes" className={bare ? '' : 'rounded-lg border border-[var(--color-border)] overflow-hidden'}>
+    <section data-testid="turn-changes" className="rounded-lg border border-[var(--color-border)] overflow-hidden">
       <header className="flex items-center gap-2 px-3 py-2 border-b border-[var(--color-border)]">
         <span aria-hidden="true" className="material-symbols-outlined icon-sm leading-none text-[var(--color-text-muted)]">difference</span>
         <span className="font-mono text-[13px] text-[var(--color-text)]">{title(t, count, commits)}</span>

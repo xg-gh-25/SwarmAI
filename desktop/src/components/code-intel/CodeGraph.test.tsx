@@ -1,12 +1,6 @@
 /**
- * CodeGraph — `inline` variant prop contract (run_a75197d9).
- *
- * The graph is fullscreen by default (`fixed inset-0 z-50`) — BottomBar and the
- * old Brain-Hub "View code graph" both mount it that way and MUST stay unchanged.
- * The Brain-Hub detail refactor needs it embeddable in a content pane, so an
- * ADDITIVE `inline` prop swaps the outer container to `relative h-full w-full`
- * WITHOUT touching the default. These tests pin BOTH branches (default byte-shape
- * + inline) so a future edit can't silently break the shared fullscreen callers.
+ * CodeGraph fills the pane it is embedded in (`relative h-full w-full`), in every state:
+ * never a fullscreen (`fixed`) container.
  *
  * react-force-graph-2d is canvas-based (jsdom has no canvas), so we mock it at the
  * boundary — the test is about the OUTER container class, not the graph render.
@@ -38,18 +32,9 @@ function outerClass(container: HTMLElement): string {
   return (container.firstElementChild as HTMLElement)?.className ?? '';
 }
 
-describe('CodeGraph — inline variant prop', () => {
-  it('DEFAULT (no inline prop) keeps the fullscreen container — BottomBar/legacy callers unaffected', async () => {
+describe('CodeGraph container', () => {
+  it('is a relative, parent-filling container (not fixed)', async () => {
     const { container } = render(<CodeGraph project="SwarmAI" />);
-    await waitFor(() => expect(screen.getByTestId('force-graph')).toBeInTheDocument());
-    const cls = outerClass(container);
-    expect(cls).toContain('fixed');
-    expect(cls).toContain('inset-0');
-    expect(cls).not.toContain('relative');
-  });
-
-  it('inline=true swaps to a relative, parent-filling container (not fixed) — embeddable in a pane', async () => {
-    const { container } = render(<CodeGraph project="SwarmAI" inline />);
     await waitFor(() => expect(screen.getByTestId('force-graph')).toBeInTheDocument());
     const cls = outerClass(container);
     expect(cls).toContain('relative');
@@ -57,10 +42,10 @@ describe('CodeGraph — inline variant prop', () => {
     expect(cls).not.toContain('fixed');
   });
 
-  it('inline loading state is also non-fixed (no fullscreen flash inside a pane)', async () => {
+  it('the loading state is also non-fixed (no fullscreen flash inside a pane)', async () => {
     // Never resolves → stays in loading branch.
     (getCodeIntelGraph as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {}));
-    const { container } = render(<CodeGraph project="SwarmAI" inline />);
+    const { container } = render(<CodeGraph project="SwarmAI" />);
     const cls = outerClass(container);
     expect(cls).toContain('relative');
     expect(cls).not.toContain('fixed');

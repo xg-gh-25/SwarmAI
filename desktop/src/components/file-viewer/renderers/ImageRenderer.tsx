@@ -4,7 +4,7 @@
  * with zoom/pan controls ported from BinaryPreviewModal.
  *
  * Features:
- *   - Renders from base64 data-URI
+ *   - Streams from the raw endpoint
  *   - Mouse-wheel zoom (0.1x -- 10x, step 0.1)
  *   - Click-drag panning when zoomed > 1x
  *   - Fit / 100% / zoom out / zoom in, in the file's bar (ViewerBar)
@@ -40,11 +40,8 @@ import {
 interface RendererProps {
   filePath: string;
   fileName: string;
-  content: string | null;
-  encoding: 'utf-8' | 'base64';
   mimeType: string;
-  fileSize: number;
-  onStatusInfo?: (info: { dimensions?: string; pageInfo?: string; rowColCount?: string; customInfo?: string }) => void;
+  onStatusInfo?: (info: { dimensions?: string }) => void;
   /** The image could not be decoded here (e.g. HEIC/TIFF outside WebKit). */
   onUnsupported?: () => void;
   /** Changes when the file was written again: the picture is read again, and what is typed or
@@ -78,7 +75,6 @@ const ZOOM_STEP = 0.1;
 export default function ImageRenderer({
   filePath,
   fileName,
-  content,
   mimeType,
   onStatusInfo,
   onUnsupported,
@@ -174,13 +170,10 @@ export default function ImageRenderer({
     [onStatusInfo],
   );
 
-  /* Reset zoom/pan on file switch. Keyed on filePath (NOT content): the
-   * streaming path (Cycle C) makes content always '' , so a [content] dep would
-   * never fire on an image→image switch, carrying the prior image's zoom over
-   * (Gate-2 HIGH). filePath is the real "which image" signal. */
+  /* Reset zoom/pan on file switch. */
   useEffect(() => {
     resetToFit();
-  }, [filePath, content, resetToFit]);
+  }, [filePath, resetToFit]);
 
   /* ------------------------------------------------------------------ */
   /*  Comments on a box                                                  */
@@ -346,13 +339,12 @@ export default function ImageRenderer({
 
   // Stream from the raw endpoint (Cycle C, run_b454ce39) — same pattern as
   // Video/AudioRenderer. Avoids the +33% base64 bloat + a decoded copy pinned in
-  // the JS content cache until tab close. Falls back to a base64 data-URI only if
-  // a caller still passes `content` (backward-compat; FileViewer no longer does).
+  // the JS content cache until tab close.
   const rawUrl = src ?? rawFileUrl(filePath);
   // an address of its own for every read: for one it has seen, the webview may show the picture
   // it still holds, also after the file was written again
   const read = useMemo(() => `${Date.now()}-${++reads}`, [filePath, reload]); // eslint-disable-line react-hooks/exhaustive-deps -- a new read, not its value
-  const imgSrc = content ? `data:${mimeType};base64,${content}` : src ? rawUrl : `${rawUrl}&v=${read}`;
+  const imgSrc = src ? rawUrl : `${rawUrl}&v=${read}`;
   const showCheckerboard = /png|webp|avif|gif|svg/i.test(mimeType);
   const canPan = scale > 1 || !fitMode;
 

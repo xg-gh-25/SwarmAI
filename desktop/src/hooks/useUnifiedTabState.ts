@@ -27,7 +27,6 @@ import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import type { Message, UnifiedAttachment, SystemPromptMetadata, TurnPhase, SessionActivity } from '../types/index';
 import type { PendingQuestion, OpenTab } from '../pages/chat/types';
 import type { ContextWarning } from './useChatStreamingLifecycle';
-import { INITIAL_STATE, type StreamingState } from './streaming-machine';
 import {
   tabPersistenceService,
   type OpenTabsFileData,
@@ -66,11 +65,9 @@ export const MAX_OPEN_TABS_FALLBACK = 3;
 
 /** Response shape from `GET /api/system/max-tabs`. */
 export interface MaxTabsInfo {
-  maxTabs: number;
-  /** Chat slots (maxTabs - 1, reserving 1 slot for channels). One of them is the
-   *  Swarm Out tab, so the user's own chat tabs are capped at normalChatMax(chatMax). */
+  /** Chat slots (the backend's max tabs - 1: one slot is reserved for channels). One of
+   *  them is the Swarm Out tab, so the user's own chat tabs are capped at normalChatMax(chatMax). */
   chatMax: number;
-  memoryPressure: 'ok' | 'warning' | 'critical';
 }
 
 // ---------------------------------------------------------------------------
@@ -255,8 +252,6 @@ export interface UnifiedTab {
   /** The newest transcript rev this tab has seen (feed envelopes, since_rev reads);
    *  a resync asks the server what changed after it (hooks/transcriptFeed). */
   transcriptRev?: number;
-  /** Timestamp of last sessionStorage checkpoint write (throttle: max 1 per 10s). */
-  _lastCheckpointTime?: number;
   /** True when backend returned SESSION_BUSY — the message is pending on the
    *  server. Send button is disabled, "Waiting..." indicator shown. Cleared when
    *  the drained turn completes (session subscription) or the reconcile's drain
@@ -318,8 +313,6 @@ export interface UnifiedTab {
     postComplete?: () => void;
     subRender?: (event: import('../types').StreamEvent) => void;
     subComplete?: () => void;
-    /** id of the synthetic queued bubble a drained subscription turn delivers */
-    drainSyntheticId?: string;
     /** A CLI-initiated turn rendered INTO the previous assistant bubble: which
      *  turn, which bubble, and how many blocks it had before (a replay of the
      *  same turn truncates back to that before re-rendering). Runtime-only. */
@@ -367,13 +360,6 @@ export interface UnifiedTab {
    *  Capped (RESEND_MAX_ATTEMPTS) so a flapping backend can't drive a resend loop.
    *  Reset on the next manual send. */
   _pendingResendAttempts?: number;
-
-  // ── Per-tab Streaming State Machine (P5) ──────────────────────────
-  /** Explicit state machine tracking this tab's streaming mode.
-   *  Authoritative for mode queries (streamState.mode === 'streaming').
-   *  Boolean flags (isStreaming, isReconnecting, etc.) coexist for backward
-   *  compat — future P6 will remove them once all consumers migrate. */
-  streamState: StreamingState;
 }
 
 /** Hook return interface. */
@@ -381,7 +367,6 @@ export interface UseUnifiedTabStateReturn {
   // --- Derived views (stable between mutations) ---
   openTabs: OpenTab[];
   activeTabId: string | null;
-  activeTab: UnifiedTab | undefined;
   tabStatuses: Record<string, TabStatus>;
 
   // --- Tab CRUD ---
@@ -410,7 +395,6 @@ export interface UseUnifiedTabStateReturn {
   // --- Lifecycle ---
   restoreTab: (tabId: string) => boolean;
   initTabState: (tabId: string, initialMessages?: Message[]) => void;
-  cleanupTabState: (tabId: string) => void;
 
   // --- Cleanup ---
   removeInvalidTabs: (validSessionIds: Set<string>) => void;
@@ -458,7 +442,6 @@ function createDefaultTab(agentId: string): UnifiedTab {
     isResuming: false,
     reconnectionAttempt: 0,
     attachments: [],
-    streamState: { ...INITIAL_STATE },
   };
 }
 
@@ -508,7 +491,6 @@ function hydrateTab(s: PersistedTab): UnifiedTab {
     isResuming: false,
     reconnectionAttempt: 0,
     attachments: [],
-    streamState: { ...INITIAL_STATE },
   };
 }
 
@@ -560,14 +542,10 @@ export function useUnifiedTabState(
   // Cached max tabs value from the last successful API fetch. Initialized to
   // the fallback so addTab() works before the first fetch completes.
   const maxTabsRef = useRef<MaxTabsInfo>({
-    maxTabs: MAX_OPEN_TABS_FALLBACK,
     chatMax: Math.max(1, MAX_OPEN_TABS_FALLBACK - 1),
-    memoryPressure: 'ok',
   });
   const [maxTabsInfo, setMaxTabsInfo] = useState<MaxTabsInfo>({
-    maxTabs: MAX_OPEN_TABS_FALLBACK,
     chatMax: Math.max(1, MAX_OPEN_TABS_FALLBACK - 1),
-    memoryPressure: 'ok',
   });
 
   /**
@@ -582,11 +560,7 @@ export function useUnifiedTabState(
       const maxTabs = typeof data.max_tabs === 'number' ? data.max_tabs : MAX_OPEN_TABS_FALLBACK;
       const chatMax = typeof data.chat_max === 'number' ? data.chat_max : Math.max(1, maxTabs - 1);
       const info: MaxTabsInfo = {
-        maxTabs,
         chatMax,
-        memoryPressure: (['ok', 'warning', 'critical'].includes(data.memory_pressure)
-          ? data.memory_pressure
-          : 'ok') as MaxTabsInfo['memoryPressure'],
       };
       maxTabsRef.current = info;
       setMaxTabsInfo(info);
@@ -625,12 +599,6 @@ export function useUnifiedTabState(
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [renderCounter]);
-
-  const activeTab: UnifiedTab | undefined = useMemo(() => {
-    if (!activeTabId) return undefined;
-    return tabMapRef.current.get(activeTabId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [renderCounter, activeTabId]);
 
   // ---- Tab CRUD -----------------------------------------------------------
 
@@ -844,53 +812,20 @@ export function useUnifiedTabState(
         messages: initialMessages ?? [],
         pendingQuestion: null,
         isStreaming: false,
-    activity: 'idle',
-    activitySeq: 0,
-    localSending: false,
+        activity: 'idle',
+        activitySeq: 0,
+        localSending: false,
         abortController: null,
         streamGen: 0,
         status: 'idle',
         contextWarning: null,
         promptMetadata: null,
         attachments: [],
-        streamState: { ...INITIAL_STATE },
       };
       tabMapRef.current.set(tabId, tab);
       bump();
     },
     [bump, defaultAgentId],
-  );
-
-  const cleanupTabState = useCallback(
-    (tabId: string) => {
-      const tab = tabMapRef.current.get(tabId);
-      if (!tab) return;
-      if (isSwarmOutTab(tabId)) return; // pinned: never removed from the map
-
-      // Abort streaming if active
-      if (tab.abortController) {
-        try {
-          tab.abortController.abort();
-        } catch {
-          // already aborted — safe to ignore
-        }
-      }
-
-      // Clear the H2 turn-end reconcile debounce so it can't fire after close.
-      // (Defensive — the timer body also no-ops when the store is destroyed.)
-      if (tab._turnEndReconcileTimer) {
-        clearTimeout(tab._turnEndReconcileTimer);
-        tab._turnEndReconcileTimer = undefined;
-      }
-
-      // Destroy the MessageStore for this tab (cleanup timers, listeners)
-      messageStoreRegistry.destroy(tabId);
-
-      tabMapRef.current.delete(tabId);
-      if (isHiveTab(tabId)) setRemote(null);
-      bump();
-    },
-    [bump],
   );
 
   // ---- File-based tab restore -----------------------------------------------
@@ -1020,7 +955,6 @@ export function useUnifiedTabState(
     // Derived views
     openTabs,
     activeTabId,
-    activeTab,
     tabStatuses,
 
     // Tab CRUD
@@ -1042,7 +976,6 @@ export function useUnifiedTabState(
     // Lifecycle
     restoreTab,
     initTabState,
-    cleanupTabState,
 
     // Cleanup
     removeInvalidTabs,

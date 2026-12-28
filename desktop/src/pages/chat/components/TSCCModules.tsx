@@ -40,7 +40,7 @@ import {
 // ---------------------------------------------------------------------------
 
 export interface SystemPromptModuleProps {
-  sessionId: string | null;
+  sessionId: string;
   metadata: SystemPromptMetadata | null;
 }
 
@@ -644,7 +644,6 @@ export function SystemPromptModule({ sessionId, metadata: metadataProp }: System
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!sessionId) return;
     if (metadataProp) { setFetched(null); return; } // prop is fresher; don't shadow it
     let alive = true;
     setLoading(true);
@@ -669,7 +668,6 @@ export function SystemPromptModule({ sessionId, metadata: metadataProp }: System
   // Recall is an eager fetch: the endpoint returns a snapshot that was already
   // stashed during the turn, so it is a cheap dict read with no recall re-run.
   useEffect(() => {
-    if (!sessionId) return;
     let alive = true;
     setRecallState('loading');
     getRecallSnapshot(sessionId)
@@ -694,7 +692,6 @@ export function SystemPromptModule({ sessionId, metadata: metadataProp }: System
   useEffect(() => () => { mountedRef.current = false; }, []);
 
   useEffect(() => {
-    if (!sessionId) return;
     // A new session invalidates any previous scan and its displayed grade.
     if (scannedForRef.current !== null && scannedForRef.current !== sessionId) {
       scannedForRef.current = null;
@@ -716,10 +713,6 @@ export function SystemPromptModule({ sessionId, metadata: metadataProp }: System
         setSecurityState('error');
       });
   }, [sessionId, tab]);
-
-  if (!sessionId) {
-    return <p className="text-sm text-[var(--color-text-muted)] italic">{t('ui.TSCCModules.noSession')}</p>;
-  }
 
   return (
     <div className="flex flex-col h-full">

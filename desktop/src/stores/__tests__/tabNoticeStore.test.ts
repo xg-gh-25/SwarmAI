@@ -72,13 +72,6 @@ describe('tabNoticeStore race cases', () => {
     expect(visibleNotices(s.getSnapshot('A'), 's2')).toHaveLength(0);
   });
 
-  it('renameSession carries notices across an SDK compaction id change', () => {
-    const s = createTabNoticeStore(fakeTimers().timers);
-    s.post({ id: 'A', sessionId: 'old' }, 'old', { id: 'x', severity: 'warning', message: 'm' });
-    s.renameSession('A', 'old', 'new');
-    expect(visibleNotices(s.getSnapshot('A'), 'new')).toHaveLength(1);
-  });
-
   it('clearTab drops notices and timers; another tab is untouched', () => {
     const t = fakeTimers();
     const s = createTabNoticeStore(t.timers);

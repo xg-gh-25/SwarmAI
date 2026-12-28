@@ -8,16 +8,13 @@
  *
  * @exports StageResult
  */
-import type { ReactNode } from 'react';
 import type { PipelineDocRef } from '../../../types';
 import { FileItemRow, ItemBox } from './ItemRows';
 
-type RenderText = (text: string, key: string) => ReactNode;
-
 /** A completed stage's summary line and the documents it wrote, as the shared file
- *  rows in one box (nothing when it has neither). *renderText* is kept for callers. */
+ *  rows in one box (nothing when it has neither). */
 export function StageResult({ summary, docs }: {
-  summary?: string | null; docs?: PipelineDocRef[]; renderText?: RenderText;
+  summary?: string | null; docs?: PipelineDocRef[];
 }) {
   if (!summary && !docs?.length) return null;
   return (

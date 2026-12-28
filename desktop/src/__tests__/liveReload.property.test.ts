@@ -268,7 +268,7 @@ async function replay(s: Scenario, renderLifecycle: () => { current: Lifecycle }
       const deps = {
         tabs: () => testTabMap,
         agentId: () => 'default',
-        composer: { text: () => '', attachments: () => [], clear: () => {}, clearText: () => {}, restore: () => {} },
+        composer: { text: () => '', attachments: () => [], clear: () => {}, restore: () => {} },
         buildContent: async () => [{ type: 'text', text: st_.text }] as ContentBlock[],
         stores: {
           get: (id: string) => messageStoreRegistry.get(id),

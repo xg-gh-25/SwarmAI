@@ -23,7 +23,6 @@ let mockFiles: ReferencedFile[] = [];
 vi.mock('../../../hooks/useReferencedFiles', () => ({
   useReferencedFiles: () => ({
     files: { written: mockFiles },
-    totalCount: mockFiles.length,
     clear: () => {},
   }),
 }));

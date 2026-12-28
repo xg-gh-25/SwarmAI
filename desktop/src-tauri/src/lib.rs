@@ -3529,9 +3529,8 @@ pub fn run() {
                     if let tauri::WindowEvent::Destroyed = event {
                         // Best-effort: emit before block_on freezes event loop
                         let _ = app_handle.emit("shutdown-started", ());
-                        // Reap any live integrated-terminal PTY children (AC6 backstop
-                        // for a hard window close where the frontend beforeunload
-                        // closeAll didn't run). Runs before the backend shutdown.
+                        // Reap any live integrated-terminal PTY children (the frontend
+                        // does not on a window close). Runs before the backend shutdown.
                         let term_state = app_handle.state::<TerminalState>();
                         tauri::async_runtime::block_on(terminal::reap_all_ptys(
                             term_state.inner(),

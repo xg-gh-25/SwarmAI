@@ -206,11 +206,6 @@ describe('Layout viewport lock — MUST NOT CHANGE (preserved behaviors)', () =>
     expect(chatPage).toMatch(/className="[^"]*\bchat-panel [^"]*flex-1/);
   });
 
-  it('rate-limit row sits on the shared chat column', () => {
-    const chatPage = readFileSync(resolve(PROJECT_ROOT, 'src/pages/ChatPage.tsx'), 'utf-8');
-    expect(chatPage).toMatch(/<div className="chat-gutter py-2">\s*<div className="chat-column [^"]*text-yellow-400/);
-  });
-
   it('TopBar must remain fixed height and unshrinkable', () => {
     const layoutFile = readFileSync(
       resolve(PROJECT_ROOT, 'src/components/layout/ThreeColumnLayout.tsx'), 'utf-8'

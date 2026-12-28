@@ -1,7 +1,7 @@
 """GET /workspace/{agent_id}/file-meta returns absolute_path (run_a3292e2f).
 
-The agent-scoped, base_path-aware metadata endpoint that powers FilePreviewModal's
-unsupported-file card (Open in Default App / Reveal in Finder / Copy Path). Unlike
+The agent-scoped, base_path-aware metadata endpoint read when a workspace file is
+attached to a chat (useUnifiedAttachments: real size and absolute path). Unlike
 the global /workspace/file/meta, this one honors the "work in a folder" base_path,
 so the absolute path is resolved against the RIGHT root. Content is never read.
 """

@@ -16,7 +16,7 @@ import type { FileViewerProps } from '../file-viewer/FileViewer';
 
 type Opened = NonNullable<FileViewerProps['initialFile']>;
 
-export interface PageFile extends Pick<Opened, 'gitStatus' | 'workspaceId' | 'autoDiff' | 'baseRef'> {
+export interface PageFile extends Pick<Opened, 'baseRef'> {
   /** as GET /workspace/file takes it */
   path: string;
   /** what the person knows it by; the file's name when absent */

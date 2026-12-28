@@ -96,7 +96,7 @@ describe('stop shortcut lifecycle', () => {
     expect(shell.setStopShortcut).toHaveBeenLastCalledWith(false, 'K');
   });
 
-  it('a failed register is reported and retried on the next lease event', async () => {
+  it('a failed register is retried on the next lease event', async () => {
     let fail = true;
     const shell = {
       setStopShortcut: vi.fn(async (activeNow: boolean) => {
@@ -106,11 +106,9 @@ describe('stop shortcut lifecycle', () => {
     const lc = createStopShortcutLifecycle(shell, 'K');
     await lc.apply(active('a'));
     expect(lc.isRegistered()).toBe(false);
-    expect(lc.lastError()).toBe('taken by another app');
     fail = false;
     await lc.apply(active('b'));
     expect(lc.isRegistered()).toBe(true);
-    expect(lc.lastError()).toBeNull();
   });
 
   it('a new accelerator re-registers at once only while a lease is active', async () => {

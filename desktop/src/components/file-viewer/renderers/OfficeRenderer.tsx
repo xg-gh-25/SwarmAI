@@ -71,8 +71,7 @@ function SheetsView({ p, fileName }: { p: Extract<Preview, { kind: 'sheets' }>; 
           ? <div className="p-4 text-[12px] text-[var(--color-text-muted)]">{t('ui.OfficeRenderer.emptySheet')}</div>
           : (
             <Suspense fallback={null}>
-              <CsvRenderer key={i} filePath={fileName} fileName={`${sheet.name}.csv`} content={Papa.unparse(sheet.rows)}
-                encoding="utf-8" mimeType="text/csv" fileSize={0} />
+              <CsvRenderer key={i} filePath={fileName} fileName={`${sheet.name}.csv`} content={Papa.unparse(sheet.rows)} />
             </Suspense>
           )}
       </div>
@@ -124,8 +123,8 @@ export default function OfficeRenderer(props: Props) {
         <div className="px-3 py-1.5 text-[11.5px] text-[var(--color-text-muted)]" data-testid="office-error">{t('ui.OfficeRenderer.previewUnavailable', { reason: state.error || t('ui.OfficeRenderer.couldNotPreview') })}</div>
         <div className="flex-1 min-h-0">
           <Suspense fallback={null}>
-            <UnsupportedRenderer filePath={filePath} fileName={fileName} content={null} encoding="base64"
-              mimeType="application/octet-stream" fileSize={props.fileSize} absolutePath={props.absolutePath}
+            <UnsupportedRenderer filePath={filePath} fileName={fileName}
+              fileSize={props.fileSize} absolutePath={props.absolutePath}
               onAttachToChat={props.onAttachToChat} />
           </Suspense>
         </div>

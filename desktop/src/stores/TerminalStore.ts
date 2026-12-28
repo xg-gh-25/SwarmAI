@@ -77,12 +77,6 @@ export function sendTerminalTextToChat(text: string, cwd?: string): boolean {
 /** Options for opening a terminal. */
 export interface OpenTerminalOptions {
   cwd?: string;
-  /** Shell program. Defaults to the user's shell (see defaultShell). */
-  file?: string;
-  /** Shell args. Defaults to ['-l'] (login, so the profile's PATH loads); none on Windows. */
-  args?: string[];
-  cols?: number;
-  rows?: number;
   /** Tab title; default the shell's name ("zsh" / "zsh N") by its number within the location. */
   title?: string;
 }
@@ -216,10 +210,10 @@ class TerminalStore {
   /** Open a new terminal: spawn a PTY and register the tab. */
   openTerminal(opts: OpenTerminalOptions): TerminalTab {
     const id = nextId();
-    const forkOpts = { cols: opts.cols ?? 80, rows: opts.rows ?? 24, cwd: opts.cwd };
-    const args = opts.args ?? shellArgs();
+    const forkOpts = { cols: 80, rows: 24, cwd: opts.cwd };
+    const args = shellArgs();
     // The shell, and so the title: known now, or once the default shell is.
-    const file = opts.file ?? _shell;
+    const file = _shell;
     const pty: IPty = file
       ? spawn(file, args, forkOpts)
       : new DeferredPty(loadShell(), args, forkOpts, (known) => {
@@ -314,15 +308,6 @@ class TerminalStore {
     if (!tab) return;
     tab.pty.kill();
     this.tabs.delete(id);
-    this.notify();
-  }
-
-  /** Kill every PTY and empty the registry (window close / app teardown). */
-  closeAll(): void {
-    for (const tab of this.tabs.values()) {
-      tab.pty.kill();
-    }
-    this.tabs.clear();
     this.notify();
   }
 

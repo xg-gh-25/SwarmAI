@@ -2,7 +2,6 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fileManagerName } from '../../utils/platform';
 import type { FileTreeItem } from './FileTreeNode';
-import SwarmWorkspaceWarningDialog from '../common/SwarmWorkspaceWarningDialog';
 import { copyToClipboard } from '../../utils/clipboard';
 import api from '../../services/api';
 import { EXPLORER_OPEN_TERMINAL } from '../../constants/explorerEvents';
@@ -14,9 +13,6 @@ import { useEscape } from '../../hooks/useLayer';
  * Requirements:
  * - 3.11: Support right-click context menu for file operations (rename, delete, copy path)
  * - 6.1: Show "Attach to Chat" option when right-clicking a file
- * - 4.1: Swarm Workspace cannot be deleted by user
- * - 4.4: Display error message when user attempts to delete Swarm Workspace
- * - 10.3: Swarm Workspace always exists and cannot be removed
  */
 
 interface FileContextMenuProps {
@@ -85,7 +81,6 @@ export default function FileContextMenu({
   const [isDeleting, setIsDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [showSwarmWorkspaceWarning, setShowSwarmWorkspaceWarning] = useState(false);
 
   // Resolve workspace root once for absolute path copy
   useEffect(() => {
@@ -234,15 +229,10 @@ export default function FileContextMenu({
   }, [item, onNewFolder, onClose]);
 
   // Handle delete with confirmation
-  // For Swarm Workspace items, show warning dialog instead (Requirements 4.1, 4.4, 10.3)
   const handleDeleteClick = useCallback(() => {
-    if (item.isSwarmWorkspace) {
-      setShowSwarmWorkspaceWarning(true);
-    } else {
-      setShowDeleteConfirm(true);
-      setDeleteError(null);
-    }
-  }, [item.isSwarmWorkspace]);
+    setShowDeleteConfirm(true);
+    setDeleteError(null);
+  }, []);
 
   // Confirm delete — delegates to parent handler (trash via backend)
   const handleDeleteConfirm = useCallback(async () => {
@@ -267,12 +257,6 @@ export default function FileContextMenu({
     setShowDeleteConfirm(false);
     setDeleteError(null);
   }, []);
-
-  // Close Swarm Workspace warning dialog (Requirements 4.1, 4.4)
-  const handleSwarmWorkspaceWarningClose = useCallback(() => {
-    setShowSwarmWorkspaceWarning(false);
-    onClose();
-  }, [onClose]);
 
   // Build menu items based on item type
   const menuItems: MenuItem[] = [];
@@ -343,11 +327,9 @@ export default function FileContextMenu({
     label: t('ui.FileContextMenu.rename'),
     icon: 'edit',
     action: handleRename,
-    // Disable rename for Swarm Workspace root
-    disabled: item.isSwarmWorkspace && item.path === item.workspaceId,
   });
 
-  // Move to Trash - enabled for all items, but Swarm Workspace items show warning dialog
+  // Move to Trash
   menuItems.push({
     id: 'delete',
     label: t('ui.FileContextMenu.trashConfirm'),
@@ -412,19 +394,6 @@ export default function FileContextMenu({
           </button>
         </div>
       </div>
-    );
-  }
-
-  // Swarm Workspace deletion prevention dialog (Requirements 4.1, 4.4, 10.3)
-  if (showSwarmWorkspaceWarning) {
-    return (
-      <SwarmWorkspaceWarningDialog
-        isOpen={true}
-        action="delete"
-        fileName={item.name}
-        onConfirm={handleSwarmWorkspaceWarningClose}
-        onCancel={handleSwarmWorkspaceWarningClose}
-      />
     );
   }
 

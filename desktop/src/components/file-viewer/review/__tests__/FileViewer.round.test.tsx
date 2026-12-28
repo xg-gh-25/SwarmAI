@@ -94,7 +94,7 @@ afterEach(() => { cleanup(); resetCanvasComments(); vi.unstubAllGlobals(); });
 const settle = (ms = 0) => act(async () => { await new Promise((r) => { setTimeout(r, ms); }); });
 const ui = (path: string, turnRunning = false, sessionId: string | null = SID, extra = {}) => (
   <CanvasChat.Provider value={{ sessionId, tabId: 't1' }}>
-    <FileViewer initialFile={{ filePath: path, fileName: path.split('/').pop()! }} onClose={vi.fn()} variant="panel" turnRunning={turnRunning} tabScopeKey="t1" {...extra} />
+    <FileViewer initialFile={{ filePath: path, fileName: path.split('/').pop()! }} onClose={vi.fn()} turnRunning={turnRunning} tabScopeKey="t1" {...extra} />
   </CanvasChat.Provider>
 );
 const DOC = '# Notes\n\nFirst paragraph is long.\n\n- one\n- two\n\nLast paragraph stays.\n';

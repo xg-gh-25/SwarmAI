@@ -174,7 +174,6 @@ function detectUnsupportedLabel(ext: string): string {
     exe: 'Executable', dll: 'Dynamic Library', so: 'Shared Library', dylib: 'Dynamic Library',
     sqlite: 'SQLite Database', db: 'Database',
     ttf: 'TrueType Font', otf: 'OpenType Font', woff: 'Web Font', woff2: 'Web Font',
-    tiff: 'TIFF Image', tif: 'TIFF Image', heic: 'HEIC Image', heif: 'HEIF Image',
     mkv: 'MKV Video', avi: 'AVI Video', wmv: 'WMV Video', flv: 'FLV Video',
     pages: 'Pages Document', numbers: 'Numbers Spreadsheet', key: 'Keynote Presentation',
     parquet: 'Parquet Data', feather: 'Feather Data', arrow: 'Arrow Data',
@@ -191,7 +190,7 @@ function detectUnsupportedIcon(ext: string): string {
   const archiveExts = new Set(['zip', 'tar', 'gz', 'bz2', 'xz', 'rar', '7z', 'dmg', 'iso']);
   const fontExts = new Set(['ttf', 'otf', 'woff', 'woff2']);
   const dbExts = new Set(['sqlite', 'db', 'mdb']);
-  const imgExts = new Set(['tiff', 'tif', 'heic', 'heif', 'raw', 'cr2', 'nef']);
+  const imgExts = new Set(['raw', 'cr2', 'nef']);
 
   if (docExts.has(ext)) return 'article';
   if (archiveExts.has(ext)) return 'folder_zip';

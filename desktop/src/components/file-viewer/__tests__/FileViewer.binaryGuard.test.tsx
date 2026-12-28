@@ -35,7 +35,7 @@ beforeEach(() => {
 
 describe('binary behind a text route', () => {
   it('asks text_only and shows the info card on 415 — no editor', async () => {
-    render(<FileViewer variant="panel" onClose={vi.fn()} initialFile={{ filePath: '/ws/blob.weird', fileName: 'blob.weird' }} />);
+    render(<FileViewer onClose={vi.fn()} initialFile={{ filePath: '/ws/blob.weird', fileName: 'blob.weird' }} />);
     expect(await screen.findByText('Binary file')).toBeTruthy();
     expect(get.mock.calls.find((c) => c[0] === '/workspace/file')?.[1]?.params?.text_only).toBe(1);
     expect(screen.queryByTestId('file-editor-textarea')).toBeNull();
@@ -46,7 +46,7 @@ describe('binary behind a text route', () => {
     get.mockImplementation(async (url: string) => (url === '/workspace/file'
       ? { data: { content: 'print(1)\n', encoding: 'utf-8', size: 9, name: 'a.py', path: 'p' } }
       : { data: { content: '' } }));
-    render(<FileViewer variant="panel" onClose={vi.fn()} initialFile={{ filePath: '/ws/a.py', fileName: 'a.py' }} />);
+    render(<FileViewer onClose={vi.fn()} initialFile={{ filePath: '/ws/a.py', fileName: 'a.py' }} />);
     await waitFor(() => expect(screen.getByTestId('file-editor-textarea')).toBeTruthy());
   });
 });

@@ -35,8 +35,6 @@ interface UseVoiceRecorderOptions {
 interface UseVoiceRecorderReturn {
   /** Current state of the voice recorder */
   voiceState: VoiceState;
-  /** Toggle recording: idle→recording or recording→stop+process */
-  toggleRecording: () => void;
   /** Start recording programmatically (for voice conversation mode) */
   startRecording: () => void;
   /** Stop recording programmatically (for voice conversation mode) */
@@ -358,14 +356,5 @@ export function useVoiceRecorder({
     stopRecordingRef.current = stopRecording;
   }, [stopRecording]);
 
-  const toggleRecording = useCallback(() => {
-    if (voiceState === 'idle') {
-      startRecording();
-    } else if (voiceState === 'recording') {
-      stopRecording();
-    }
-    // If processing, do nothing (wait for result)
-  }, [voiceState, startRecording, stopRecording]);
-
-  return { voiceState, toggleRecording, startRecording, stopRecording, isSupported };
+  return { voiceState, startRecording, stopRecording, isSupported };
 }

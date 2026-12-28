@@ -33,7 +33,7 @@ describe('resetTabToNewSession', () => {
 
   it('resets the background tab, leaves the active tab alone', () => {
     const r = resetTabToNewSession(map, 'B', 'A', update);
-    expect(r).toEqual({ reset: true, isActive: false });
+    expect(r).toEqual({ isActive: false });
     expect(map.get('B')!.sessionId).toBeUndefined();
     expect(messageStoreRegistry.get('B')!.messages).toHaveLength(0);
     expect(tabNoticeStore.getSnapshot('B')).toHaveLength(0);
@@ -54,7 +54,7 @@ describe('resetTabToNewSession', () => {
   });
 
   it('does nothing for a closed tab', () => {
-    expect(resetTabToNewSession(map, 'gone', 'A', update)).toEqual({ reset: false, isActive: false });
+    expect(resetTabToNewSession(map, 'gone', 'A', update)).toEqual({ isActive: false });
     expect(map.get('A')!.sessionId).toBe('sA');
   });
 });

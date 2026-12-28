@@ -40,7 +40,7 @@ describe('activationLanding', () => {
 describe('sentMessageId', () => {
   it('the user bubble a send just appended (with its placeholder)', () => {
     expect(sentMessageId([m('a', 'assistant'), m('local-1', 'user'), m('local-1-asst', 'assistant')])).toBe('local-1');
-    expect(sentMessageId([m('a', 'assistant'), m('queued-x', 'user')])).toBe('queued-x');
+    expect(sentMessageId([m('a', 'assistant'), m('local-x', 'user')])).toBe('local-x');
   });
   it('not a placeholder alone, not a persisted id, not an older send', () => {
     expect(sentMessageId([m('u', 'user'), m('local-2-asst', 'assistant')])).toBeNull();

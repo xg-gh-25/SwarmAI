@@ -26,7 +26,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 function setAuth(auth?: AuthStatus) {
-  const health: HealthState = { status: 'connected', auth, lastCheckedAt: Date.now(), consecutiveFailures: 0 };
+  const health: HealthState = { status: 'connected', auth, consecutiveFailures: 0 };
   (useHealth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ health, triggerHealthCheck: vi.fn() });
 }
 

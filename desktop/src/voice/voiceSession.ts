@@ -31,8 +31,6 @@ export async function recordVoiceSessionId(sessionId: string): Promise<void> {
 export interface VoiceSendHandlers {
   /** the session the turn runs in (its id from `session_start`) */
   onSession(sessionId: string): void;
-  /** the session was busy: the message waits in its queue and runs when the session is free */
-  onQueued(): void;
   /** the message joined the turn already running (a steer): that turn's answer is its answer */
   onSteered(): void;
   /** the send failed */
@@ -65,12 +63,9 @@ export function sendToVoiceSession(text: string, sessionId: string | null, clien
         handlers.onSession(ev.sessionId);
       } else if (ev.type === 'accepted' && (ev as { steer?: boolean }).steer) {
         handlers.onSteered();
-      } else if (ev.type === 'accepted' && (ev as { queued?: boolean }).queued) {
-        handlers.onQueued();
       } else if (ev.type === 'error') {
         // a busy session keeps the message server-side and runs it later: not a failure
-        if (typeof ev.pendingSeq === 'number') handlers.onQueued();
-        else handlers.onError(ev.message || ev.error || ev.code || 'voice.overlay.failed');
+        if (typeof ev.pendingSeq !== 'number') handlers.onError(ev.message || ev.error || ev.code || 'voice.overlay.failed');
       }
     },
     (err: Error) => handlers.onError(err.message),

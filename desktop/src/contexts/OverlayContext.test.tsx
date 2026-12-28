@@ -7,7 +7,7 @@
  * Methodology: drive the real provider via its hook (no mocks — the bridge IS the
  * behavior under test), assert `activeOverlay` transitions on real window events.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, act, cleanup } from '@testing-library/react';
 import { OverlayProvider, useOverlay } from './OverlayContext';
 import { BACK_TO_CHAT_EVENT, ALL_SHOW_EVENTS } from '../components/layout/useExclusiveOverlay';
@@ -98,23 +98,5 @@ describe('OverlayContext — show-event bridge + mutual exclusion', () => {
     act(() => screen.getByTestId('set-agent-b').click());
     expect(screen.getByTestId('agent').textContent).toBe('agent-b'); // NOT stale 'agent-a'
     expect(active()).toBe('todo'); // still open — agent switch does not close it
-  });
-
-  it('EFFERENT: opening a new-host overlay broadcasts back-to-chat (closes legacy) WITHOUT closing itself', () => {
-    // The self-broadcast guard: our own open() fires BACK_TO_CHAT to close legacy
-    // overlays, but the afferent listener must NOT null the overlay we just opened.
-    let backToChatSeen = 0;
-    const spy = () => { backToChatSeen += 1; };
-    window.addEventListener(BACK_TO_CHAT_EVENT, spy);
-    try {
-      renderProbe();
-      act(() => screen.getByTestId('open-todo').click());
-      // legacy-closing broadcast WAS fired…
-      expect(backToChatSeen).toBe(1);
-      // …but the overlay we opened is still open (self-broadcast did not null it).
-      expect(active()).toBe('todo');
-    } finally {
-      window.removeEventListener(BACK_TO_CHAT_EVENT, spy);
-    }
   });
 });

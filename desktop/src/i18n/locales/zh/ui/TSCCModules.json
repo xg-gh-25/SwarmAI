@@ -72,7 +72,6 @@
   "tab_recall": "查到的",
   "tab_security": "安全",
   "tab_prompt": "Prompt",
-  "noSession": "没有活动会话",
   "degraded": "Swarm 需要的内容缺了一部分",
   "owner_sys": "自带",
   "owner_user": "用户",

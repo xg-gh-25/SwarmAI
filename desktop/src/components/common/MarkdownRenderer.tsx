@@ -5,7 +5,7 @@
  * Workspace file paths in `<a>` links and inline `<code>` spans are clickable and
  * dispatch OPEN_FILE_EVENT (`swarm:open-file`) on `document`. A link/path may carry a
  * `#base=<sha>[^]` fragment: the fragment is stripped before path detection, and a
- * valid sha ref is passed as `baseRef` (with the OUTPUTS-rail `autoDiff:false` shape)
+ * valid sha ref is passed as `baseRef` (the OUTPUTS rail's shape)
  * so Canvas diffs the file against that baseline. Any other fragment is dropped.
  * A link `[<name>](#swarm-bot=<id>)` renders as the Bot draft card (BotDraftLink); in a
  * Hive session's content, as its text.
@@ -813,17 +813,17 @@ export function parseOpenFileTarget(raw: string): { path: string; baseRef?: stri
  * Build the OPEN_FILE_EVENT detail for an already-detected workspace file target
  * (fragment-stripped by parseOpenFileTarget, leading `./` removed). Without a valid
  * baseRef the detail is exactly `{ path }` (unchanged legacy shape). With one it
- * mirrors CanvasOutputRail.outputRowOpenDetail — `{ path, autoDiff: false, baseRef }`
+ * mirrors CanvasOutputRail.outputRowOpenDetail — `{ path, baseRef }`
  * — so Canvas opens it like an OUTPUTS row: content view, with Show Changes diffing
  * against `baseRef` instead of HEAD. (Mirrored, not imported: CanvasOutputRail
  * imports this module, so importing back would be circular.)
  */
 export function buildOpenFileDetail(
   rawTarget: string,
-): { path: string; autoDiff?: boolean; baseRef?: string } {
+): { path: string; baseRef?: string } {
   const { path, baseRef } = parseOpenFileTarget(rawTarget);
   const cleanPath = path.startsWith('./') ? path.slice(2) : path;
-  return baseRef ? { path: cleanPath, autoDiff: false, baseRef } : { path: cleanPath };
+  return baseRef ? { path: cleanPath, baseRef } : { path: cleanPath };
 }
 
 // Inline code component (supports multiline with whitespace-pre-wrap)

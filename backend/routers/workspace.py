@@ -362,9 +362,9 @@ async def read_file_meta(
     """Return lightweight file metadata (size, mime, PHYSICAL absolute path) without
     reading content — the agent-scoped, base_path-aware counterpart of ``/read``.
 
-    Used by FilePreviewModal's unsupported-file card (Office/binary): it needs the
-    absolute path for OS-level actions (Open in Default App / Reveal in Finder /
-    Copy Path) but must NOT fetch a potentially large binary just to show a card.
+    Used when a workspace file is attached to a chat (useUnifiedAttachments): it needs
+    the real size and the absolute path, but must NOT fetch a potentially large binary
+    just to show its chip.
     Mirrors the global ``/workspace/file/meta`` (workspace_api.py) but resolves
     through ``get_workspace_root(agent_id, base_path)`` so the "work in a folder"
     base is honored (the global endpoint is base_path-unaware). Named ``file-meta``

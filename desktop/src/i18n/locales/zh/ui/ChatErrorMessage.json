@@ -1,5 +1,4 @@
 {
-  "aiServiceTimeout": "AI 服务超时",
   "responseTimeout": "回复超时",
   "rateLimited": "请求太频繁",
   "serviceUnavailable": "服务不可用",

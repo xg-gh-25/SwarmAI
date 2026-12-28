@@ -14,7 +14,7 @@
  *   selection) dispatches
  */
 
-import type { ChangeStatus, GroupedReferencedFiles, ReferencedFile, ReviewKind } from './useReferencedFiles';
+import type { GroupedReferencedFiles, ReferencedFile, ReviewKind } from './useReferencedFiles';
 
 /**
  * Does a review-verdict kind belong in the OUTPUTS rail?
@@ -51,7 +51,7 @@ export function railOrder(grouped: GroupedReferencedFiles | undefined): Referenc
  * Build the swarm:open-file event detail for an output row. Pure — unit-tested.
  *
  * CONTENT-DEFAULT (run_d3cc1f2c, XG directive): a row (and the pipeline-finish
- * auto-open) renders the file's CONTENT — `autoDiff:false`; the diff is a per-file
+ * auto-open) renders the file's CONTENT; the diff is a per-file
  * "Show Changes" toggle inside FileEditorCore. The ABSOLUTE path is the resolve
  * anchor when present (a source-final row's display `path` is repo-relative and would
  * 404 at /workspace/file/resolve). `baseRef` (run_030dc98e) is a source-final row's
@@ -60,10 +60,9 @@ export function railOrder(grouped: GroupedReferencedFiles | undefined): Referenc
  */
 export function outputRowOpenDetail(
   path: string,
-  _badge: ChangeStatus | undefined,
   absolutePath?: string,
   baseRef?: string,
   sessionId?: string,
-): { path: string; autoDiff: boolean; baseRef?: string; sessionId?: string } {
-  return { path: absolutePath || path, autoDiff: false, baseRef, sessionId };
+): { path: string; baseRef?: string; sessionId?: string } {
+  return { path: absolutePath || path, baseRef, sessionId };
 }

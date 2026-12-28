@@ -34,7 +34,6 @@ export interface MessageBubbleProps {
   viewKey?: string;
   onAnswerQuestion?: (toolUseId: string, answers: Record<string, string>) => void;
   onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
-  onEscalationSelect?: (escalationId: string, optionLabel: string) => void;
   pendingToolUseId?: string;
   pendingPermissionRequestId?: string;
   isStreaming?: boolean;
@@ -58,7 +57,7 @@ export interface MessageBubbleProps {
   /** Called by the assistant's local terminal-error card when retry is available. */
   onRetryError?: () => void;
   /** Read-only render (History preview): force all interactive blocks
-   *  (AskUserQuestion / permission / escalation) to a non-actionable state,
+   *  (AskUserQuestion / permission) to a non-actionable state,
    *  regardless of their historical pending status. */
   readOnly?: boolean;
 }
@@ -67,7 +66,6 @@ function MessageBubbleImpl({
   message,
   onAnswerQuestion,
   onPermissionDecision,
-  onEscalationSelect,
   pendingToolUseId,
   pendingPermissionRequestId,
   isStreaming,
@@ -106,7 +104,6 @@ function MessageBubbleImpl({
       viewKey={viewKey}
       onAnswerQuestion={onAnswerQuestion}
       onPermissionDecision={onPermissionDecision}
-      onEscalationSelect={onEscalationSelect}
       pendingToolUseId={pendingToolUseId}
       pendingPermissionRequestId={pendingPermissionRequestId}
       isStreaming={isStreaming}

@@ -5,10 +5,6 @@
  * gives the foreground back. Every session's turn events reach this window through the session
  * events hub (services/sessionEvents), whichever tab (or none) shows the session.
  *
- * The design names "the existing SSE / ui_command channel" as the carrier, so both forms are read:
- * an event of type `computer_lease`, or a `ui_command` whose `cmd` is `computer_lease` (fields at
- * the top level or under `target`). Nothing else is a lease event.
- *
  * @module voice/computerLease
  */
 
@@ -29,21 +25,12 @@ function str(v: unknown): string | null {
 export function parseComputerLease(ev: unknown): ComputerLeaseEvent | null {
   if (!ev || typeof ev !== 'object') return null;
   const e = ev as Record<string, unknown>;
-  let body: Record<string, unknown> | null = null;
-  if (e.type === 'computer_lease') {
-    body = e;
-  } else if (e.type === 'ui_command' && e.cmd === 'computer_lease') {
-    const target = e.target;
-    body = target && typeof target === 'object' && 'state' in (target as object)
-      ? (target as Record<string, unknown>)
-      : e;
-  }
-  if (!body) return null;
-  const state = body.state;
+  if (e.type !== 'computer_lease') return null;
+  const state = e.state;
   if (state !== 'active' && state !== 'ended') return null;
   return {
     state,
-    app: str(body.app),
-    sessionId: str(body.session_id) ?? str(body.sessionId) ?? str(e.sessionId),
+    app: str(e.app),
+    sessionId: str(e.session_id) ?? str(e.sessionId),
   };
 }

@@ -148,17 +148,6 @@ describe('TerminalStore', () => {
     expect(terminalStore.count()).toBe(0);
   });
 
-  it('AC6: closeAll kills every pty and empties the registry', () => {
-    const a = terminalStore.openTerminal({});
-    const b = terminalStore.openTerminal({});
-    const killA = a.pty.kill as ReturnType<typeof vi.fn>;
-    const killB = b.pty.kill as ReturnType<typeof vi.fn>;
-    terminalStore.closeAll();
-    expect(killA).toHaveBeenCalledTimes(1);
-    expect(killB).toHaveBeenCalledTimes(1);
-    expect(terminalStore.count()).toBe(0);
-  });
-
   it('C1: each openTerminal gets a distinct id + distinct pty (no collision)', () => {
     const a = terminalStore.openTerminal({});
     const b = terminalStore.openTerminal({});

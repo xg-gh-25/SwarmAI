@@ -9,7 +9,7 @@
  * locks the LOGIC: which rows receive the fresh class.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 import type { ReferencedFile } from '../../../hooks/useReferencedFiles';
 
 // Control the two data hooks so we own firstSeen + badges.
@@ -17,7 +17,6 @@ let mockFiles: ReferencedFile[] = [];
 vi.mock('../../../hooks/useReferencedFiles', () => ({
   useReferencedFiles: () => ({
     files: { written: mockFiles },
-    totalCount: mockFiles.length,
     clear: () => {},
   }),
 }));

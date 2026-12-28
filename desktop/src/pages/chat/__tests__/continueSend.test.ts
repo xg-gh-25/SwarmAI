@@ -7,7 +7,7 @@ import { sendMessage, withComposerText, type TurnControlDeps } from '../turnCont
 
 describe('withComposerText', () => {
   it('sends the given text alone; the composer is neither read nor written', async () => {
-    const composer = { text: vi.fn(() => 'a draft'), attachments: vi.fn(() => [{ name: 'f' }]), clear: vi.fn(), clearText: vi.fn(), restore: vi.fn() };
+    const composer = { text: vi.fn(() => 'a draft'), attachments: vi.fn(() => [{ name: 'f' }]), clear: vi.fn(), restore: vi.fn() };
     const buildContent = vi.fn(async () => []);       // nothing to send: the send gives up and would restore
     const tab = { id: 'A', sessionId: 's', localSending: false, activity: 'idle', isStreaming: false };
     const d = { composer, buildContent, agentId: () => 'agent', activeTabId: () => 'A', tabs: () => new Map([['A', tab]]),

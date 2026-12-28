@@ -106,7 +106,7 @@ function GraphBody({ name }: { name: string }) {
         </label>
       )}
       <GraphStatus key={`status-${repo ?? ''}`} name={name} repo={repo} />
-      <div className="br-graph" data-testid="codegraph-panel"><CodeGraph key={`graph-${repo ?? ''}`} project={name} repo={repo} inline /></div>
+      <div className="br-graph" data-testid="codegraph-panel"><CodeGraph key={`graph-${repo ?? ''}`} project={name} repo={repo} /></div>
     </>
   );
 }

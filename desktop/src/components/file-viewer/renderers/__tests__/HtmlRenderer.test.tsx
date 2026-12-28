@@ -89,8 +89,6 @@ vi.mock('../../../../services/tauri', () => ({
 const PROPS = {
   filePath: 'Knowledge/Reports/my report.html', // space → must be encoded
   fileName: 'my report.html',
-  encoding: 'utf-8' as const,
-  mimeType: 'text/html',
 };
 
 const origRO = globalThis.ResizeObserver;

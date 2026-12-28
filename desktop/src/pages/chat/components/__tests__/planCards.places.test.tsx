@@ -33,7 +33,7 @@ describe('which plan card is the newest', () => {
     messageStoreRegistry.getOrCreate('T').replace([msg('a1', 'a')]);
     render(<TabView tabId="T" isActive messages={[]} isStreaming={false} pendingQuestion={null} activeTabPendingQuestion={null} pendingPermissionRequestId={null}
       contextWarning={null} isWaitingForBusy={false} hasMoreMessages={false} isLoadingOlderMessages={false} onLoadOlder={noop} onAnswerQuestion={noop}
-      onPermissionDecision={noop} onEscalationSelect={noop} onCancelQueued={noop} onContinue={noop} onRetryQueueTimeout={noop} />);
+      onPermissionDecision={noop} onCancelQueued={noop} onContinue={noop} onRetryQueueTimeout={noop} />);
     expect(said()).toEqual(['a open']);
     act(() => { messageStoreRegistry.getOrCreate('T').append(msg('a2', 'b')); });
     await waitFor(() => expect(said()).toEqual(['a before', 'b open']));

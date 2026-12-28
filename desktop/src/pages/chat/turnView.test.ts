@@ -1,9 +1,8 @@
 /**
  * turnView — the single display projection of an assistant turn.
  *
- * What is tested: `deriveTurnView` (units + done rule), `stepLabel` (summary
- * string → human verb/object), `extractNextSteps` (trailing ```next-steps block),
- * `isLandmarkText` (pipeline landmark detection).
+ * What is tested: `deriveTurnView` (units + done rule), `toolCall` (summary string →
+ * tool, text, path), `extractNextSteps` (trailing ```next-steps block).
  *
  * Fixtures mirror the REAL persisted shape: the backend never persists
  * tool_result blocks, so a reloaded turn is tool_use + text only (verified
@@ -13,8 +12,8 @@
 import { describe, it, expect } from 'vitest';
 import type { ContentBlock } from '../../types';
 import {
-  deriveTurnView, stepLabel, extractNextSteps, extractLeft, splitLeft, copyTextOf, cutLine, isSelfContainedNextStep,
-  isLandmarkText, isGateBlock, toolCall,
+  deriveTurnView, extractNextSteps, extractLeft, splitLeft, copyTextOf, cutLine, isSelfContainedNextStep,
+  toolCall,
 } from './turnView';
 import type { ToolUseContent } from '../../types';
 
@@ -46,7 +45,7 @@ describe('deriveTurnView — history (no tool_result persisted)', () => {
 });
 
 describe('deriveTurnView — streaming / outcome / interim notes', () => {
-  it('while streaming only the last tool is pending and it is the live step', () => {
+  it('while streaming only the last tool is pending', () => {
     // Real live shape: each finished tool already has its tool_result in memory.
     const live = bashRun(38).flatMap((b, i) => (i < 37 ? [b, tr(`t${i}`)] : [b]));
     const view = deriveTurnView(live, true);
@@ -56,8 +55,6 @@ describe('deriveTurnView — streaming / outcome / interim notes', () => {
     const tools = p.steps.filter((s) => s.kind === 'tool');
     expect(tools.filter((s) => s.kind === 'tool' && s.status === 'pending')).toHaveLength(1);
     expect(tools[37].kind === 'tool' && tools[37].status).toBe('pending');
-    expect(p.isLive).toBe(true);
-    expect(p.live?.step?.block.id).toBe('t37');
   });
 
   it('text after the last tool is the OUTCOME, rendered outside the process', () => {
@@ -87,13 +84,13 @@ describe('deriveTurnView — streaming / outcome / interim notes', () => {
   });
 });
 
-describe('deriveTurnView — landmarks, interrupts, live states, failures', () => {
-  it('a pipeline landmark stays in the main stream and splits the process (AC8)', () => {
+describe('deriveTurnView — notes, interrupts, live thoughts, failures', () => {
+  it('a gate verdict the model wrote stays in the main stream and splits the process (AC8)', () => {
     const view = deriveTurnView(
       [tu('a', 'Reading /r/a.ts', 'Read', 'read'), tx('## ★ GATE 1: SKEPTIC + SSA\n→ PASS'), tu('b', 'Running: ls'), tu('c', 'Running: ls -la'), tx('done')],
       false,
     );
-    expect(view.units.map((u) => u.kind)).toEqual(['process', 'landmark', 'process', 'outcome']);
+    expect(view.units.map((u) => u.kind)).toEqual(['process', 'note', 'process', 'outcome']);
     expect(view.units[2].kind === 'process' && view.units[2].id).toBe('seg-1');
   });
 
@@ -124,27 +121,15 @@ describe('deriveTurnView — landmarks, interrupts, live states, failures', () =
     const t = v.units[1];
     expect(t.kind === 'thought' && [t.text, t.live]).toEqual([
       'First I read the config.\n\nThen compare the two thresholds.\n', false]);
-    const live = v.units[2];
-    expect(live.kind === 'process' && live.isLive && live.live?.step?.block.id).toBe('b');
   });
 
   it('only the NEWEST thought is live; earlier thoughts and notes stay in the stream', () => {
     const th = (t: string) => ({ type: 'thinking', thinking: t }) as ContentBlock;
     const v = deriveTurnView([th('old thought'), tx('checking logs'), tu('a', 'Running: ls'), tr('a'), th('new thought')], true);
     expect(v.units.map((u) => u.kind)).toEqual(['thought', 'note', 'process', 'thought']);
-    const [first, , work, last] = v.units;
+    const [first, , , last] = v.units;
     expect(first.kind === 'thought' && first.live).toBe(false);
-    expect(work.kind === 'process' && work.isLive).toBe(false);
     expect(last.kind === 'thought' && [last.live, last.ordinal]).toEqual([true, 1]);
-  });
-
-  it('live row keeps the newest FINISHED step next to the current one', () => {
-    const p = deriveTurnView([tu('a', 'Running: ls'), tr('a'), tu('b', 'Running: pwd'), tr('b'), tu('c', 'Running: make')], true).units[0];
-    expect(p.kind === 'process' && p.live?.step?.block.id).toBe('c');
-    expect(p.kind === 'process' && p.live?.recent?.block.id).toBe('b');
-    const between = deriveTurnView([tu('a', 'Running: ls'), tr('a')], true).units[0];
-    expect(between.kind === 'process' && between.live?.step).toBeUndefined();
-    expect(between.kind === 'process' && between.live?.recent?.block.id).toBe('a');
   });
 
   it('a finished turn has no live thought', () => {
@@ -154,15 +139,11 @@ describe('deriveTurnView — landmarks, interrupts, live states, failures', () =
     expect(v.units.some((u) => u.kind === 'thought' && u.live)).toBe(false);
   });
 
-  it('a note written between tools sits between the segments; the NEXT segment is live', () => {
+  it('a note written between tools sits between the segments', () => {
     const view = deriveTurnView([tu('a', 'Running: ls'), tx('checking the config next'), tu('b', 'Reading /r/c.json', 'Read', 'read')], true);
     expect(view.units.map((u) => u.kind)).toEqual(['process', 'note', 'process']);
-    const [first, note, live] = view.units;
-    expect(first.kind === 'process' && first.isLive).toBe(false);
+    const note = view.units[1];
     expect(note.kind === 'note' && note.text).toBe('checking the config next');
-    if (live.kind !== 'process') throw new Error('expected process');
-    expect(live.isLive).toBe(true);
-    expect(live.live?.step?.block.id).toBe('b');
   });
 
   it('an errored result is status=error; a final unrecovered failure is flagged (AC4)', () => {
@@ -185,60 +166,6 @@ describe('deriveTurnView — landmarks, interrupts, live states, failures', () =
     if (p.kind !== 'process') throw new Error('expected process');
     expect(p.steps.some((s) => s.kind === 'tool' && s.status === 'error')).toBe(false);
     expect(p.unrecoveredFailure).toBeUndefined();
-  });
-});
-
-describe('stepLabel — backend summary string → verb + object (AC5)', () => {
-  const lab = (summary: string, name = 'Bash', category = 'bash') =>
-    stepLabel({ type: 'tool_use', id: 'x', name, summary, category } as never);
-
-  it.each([
-    ['Running: cd /Users/x/repo && grep -n "foo" a.ts', 'search', '"foo"'],
-    ['Running: cd /Users/x/repo; grep -rn toolContext --include=*.ts .', 'search', '"toolContext"'],
-    ['Running: cd /a/b; sed -n 1,200p backend/core/tool_summarizer.py', 'read', 'tool_summarizer.py'],
-    ['Running: cat components/ContentBlockRenderer.tsx | sed -n 1,306p', 'read', 'ContentBlockRenderer.tsx'],
-    ['Running: ls -la desktop/src/pages/chat/components', 'list', 'components'],
-    ['Running: cd /a/b && git log --oneline -5 -- desktop/', 'run', 'git log --oneline'],
-    ["Running: perl -e 'alarm 90; exec @ARGV' python3 -I /tmp/x/turns.py", 'run', 'turns.py'],
-    ['Running: export FOO=1; npx vitest run src/a.test.ts', 'run', 'npx vitest run'],
-  ])('bash %s → %s %s', (summary, verb, object) => {
-    const l = lab(summary);
-    expect(l.verb).toBe(verb);
-    expect(l.object).toBe(object);
-    expect(l.object).not.toContain('/Users/x');
-  });
-
-  it('Read keeps the full path for click-to-open, shows the basename', () => {
-    const l = lab('Reading /a/b/c.tsx', 'Read', 'read');
-    expect(l).toMatchObject({ verb: 'read', object: 'c.tsx', path: '/a/b/c.tsx' });
-  });
-
-  it.each([
-    ['Writing to /a/b/d.ts', 'Edit', 'write', 'edit', 'd.ts'],
-    ['Searching for useState', 'Grep', 'search', 'search', 'useState'],
-    ['Fetching https://example.com/docs/page', 'WebFetch', 'web_fetch', 'fetch', 'example.com/docs/page'],
-    ['Searching web for claude opus', 'WebSearch', 'web_search', 'websearch', 'claude opus'],
-    ['Loading tools: Bash, Read', 'ToolSearch', 'tool_search', 'loadTools', 'Bash, Read'],
-    ['Using skill: s_pdf', 'Skill', 'skill', 'skill', 's_pdf'],
-    ['Listing /a/b', 'LS', 'list_dir', 'list', 'b'],
-    ['Writing 7 todos → tasks.md', 'TodoWrite', 'todowrite', 'todo', '7 todos'],
-    ['Agent: inventory streaming surfaces', 'Agent', 'agent', 'agent', 'inventory streaming surfaces'],
-    ['MCP: search_coe — lambda timeout', 'mcp__coe__search_coe', 'fallback', 'mcp', 'search_coe — lambda timeout'],
-  ])('%s → %s', (summary, name, category, verb, object) => {
-    const l = lab(summary, name, category);
-    expect(l.verb).toBe(verb);
-    expect(l.object).toBe(object);
-  });
-
-  it('an unrecognised summary falls back to the raw text (never loses information)', () => {
-    const l = lab('SomeTool: weird context', 'SomeTool', 'fallback');
-    expect(l.verb).toBe('tool');
-    expect(l.object).toBe('SomeTool: weird context');
-  });
-
-  it('raw is always the original summary (third disclosure layer)', () => {
-    const s = 'Running: cd /Users/x/repo; grep -n "a" b.ts';
-    expect(lab(s).raw).toBe(s);
   });
 });
 
@@ -443,15 +370,6 @@ describe('extractLeft: the ```left block that ends an answer', () => {
   });
 });
 
-describe('isLandmarkText', () => {
-  it.each([
-    ['## ✦ ① EVALUATE\n→ GO', true],
-    ['## ★ GATE 2: ADVERSARIAL', true],
-    ['---\n**PHASE B: EXECUTION**\n---', true],
-    ['checking the config next', false],
-  ])('%s → %s', (t, v) => expect(isLandmarkText(t)).toBe(v));
-});
-
 describe('deriveTurnView — next steps + copy text', () => {
   it('lifts the trailing next-steps block off the final outcome', () => {
     const view = deriveTurnView([tu('a', 'Running: ls'), tx('All good.\n\n```next-steps\nship it\n```')], false);
@@ -525,12 +443,6 @@ describe('deriveTurnView — next steps + copy text', () => {
   });
 });
 
-describe('isLandmarkText — no false landmarks from ordinary words (REVIEW fix)', () => {
-  it.each(['aggregate 1 more result', 'delegate 2 tasks', 'investigate 0 errors', 'the gate 1 check passed'])(
-    '%s is NOT a landmark', (t) => expect(isLandmarkText(t)).toBe(false));
-  it('a plain-text gate verdict line still is', () => expect(isLandmarkText('★ GATE 2: ADVERSARIAL → PASS')).toBe(true));
-});
-
 describe('REVIEW round 2 — id stability + next-step hygiene', () => {
   it('a segment keeps its id as tools arrive after a thought (expansion survives)', () => {
     const th = { type: 'thinking', thinking: 'planning' } as ContentBlock;
@@ -545,26 +457,6 @@ describe('REVIEW round 2 — id stability + next-step hygiene', () => {
     const r = extractNextSteps(`a\n\`\`\`next-steps\nrun\u202Etxt.exe\u200B ok\n${long}\n\`\`\``, false);
     expect(r.steps[0]).toBe('runtxt.exe ok');
     expect(r.steps[1].length).toBeLessThanOrEqual(120);
-  });
-});
-
-describe('stepLabel — real-world setup prefixes (Layer-4 replay found these)', () => {
-  const lab = (summary: string) => stepLabel({ type: 'tool_use', id: 'x', name: 'Bash', summary, category: 'bash' } as never);
-  it.each([
-    ['Running: cd /a/repo 2>/dev/null && source backend/.venv/bin/activate 2>/dev/null; python backend/scripts/x.py --run', 'run', 'x.py'],
-    ['Running: cd ~/.app/logs 2>/dev/null || cd ~/.app\nLOG=$(ls -t ~/.app/logs/b.log | head -1)', 'list', 'b.log'],
-    ['Running: cd /a/b 2>/dev/null\nls -la 2>/dev/null', 'list', '.'],
-    ['Running: cd /a/logs 2>/dev/null || cd $HOME/x/logs; pwd; ls -la', 'list', '.'],
-    ['Running: cd /a/p 2>/dev/null && git log --oneline -5 2>/dev/null', 'run', 'git log --oneline'],
-    ['Running: cd /a/repo || exit\ngrep -n "needs_review" core/x.py', 'search', '"needs_review"'],
-    ['Running: cd ~/.c/projects 2>/dev/null || { echo "none"; exit 0; }\nls -d *ws*', 'list', '*ws*'],
-    ['Running: export PATH="/a/node/bin:$PATH"\nsource /a/repo/.venv/bin/activate\nnpx vitest run x', 'run', 'npx vitest run'],
-    ['Running: cd /Users/someone/Deskt', 'run', '…'],
-  ])('%s', (summary, verb, object) => {
-    const l = lab(summary);
-    expect(l.object).not.toMatch(/^cd\s/);
-    expect(l.verb).toBe(verb);
-    expect(l.object).toBe(object);
   });
 });
 
@@ -591,23 +483,11 @@ describe('Gate-2 fixes', () => {
     expect(p.steps.map((s) => s.kind === 'tool' && s.status)).toEqual(['done', 'pending']);
   });
 
-  it('streaming after a trailing landmark adds a live row (work is still going on)', () => {
-    const view = deriveTurnView([tu('a', 'Running: ls'), tr('a'), tx('## ✦ ② THINK\n→ 3 alternatives')], true);
-    expect(view.units.map((u) => u.kind)).toEqual(['process', 'outcome']);
-    const view2 = deriveTurnView([tu('a', 'Running: ls'), tr('a'), tx('## ✦ ② THINK'), tu('b', 'Running: pwd'), tr('b'), tx('## ✦ ③ PLAN')], true);
-    expect(view2.units.map((u) => u.kind)).toEqual(['process', 'landmark', 'process', 'outcome']);
-  });
-
   it('a summary truncated by the backend (200 chars) never yields a clickable path', () => {
     const long = `Reading /a/${'d'.repeat(200)}/file.ts`.slice(0, 200);
-    const l = stepLabel({ type: 'tool_use', id: 'x', name: 'Read', summary: long, category: 'read' } as never);
+    const l = toolCall({ type: 'tool_use', id: 'x', name: 'Read', summary: long, category: 'read' } as never);
     expect(l.path).toBeUndefined();
-    expect(l.verb).toBe('read');
-  });
-
-  it('quoted separators do not cut the command head', () => {
-    const l = stepLabel({ type: 'tool_use', id: 'x', name: 'Bash', summary: 'Running: grep -n "a && b" src/x.ts', category: 'bash' } as never);
-    expect(l).toMatchObject({ verb: 'search', object: '"a && b"' });
+    expect(l.tool).toBe('Read');
   });
 
   it('Unicode tag characters, variation selectors and C1 controls are stripped from next steps', () => {
@@ -631,7 +511,7 @@ describe('Red-team fixes', () => {
     expect(p2.kind === 'process' && p2.steps[0].kind === 'tool' && p2.steps[0].status).toBe('done');
   });
 
-  it('thinking before a landmark stays BEFORE it (stream order); reconcile cannot shift ordinals', () => {
+  it('thinking before a text stays BEFORE it (stream order); reconcile cannot shift ordinals', () => {
     // Non-empty thinking is persisted with the turn; the reload reconcile only drops
     // live tool_result blocks — so the live and stored views give the same ids.
     const th = { type: 'thinking', thinking: 'plan' } as ContentBlock;
@@ -640,7 +520,7 @@ describe('Red-team fixes', () => {
     const ids = (c: ContentBlock[], s: boolean) => deriveTurnView(c, s).units.filter((u) => u.kind === 'process').map((u) => (u as { id: string }).id);
     expect(ids(live, false)).toEqual(ids(db, false));
     expect(ids(live, true)).toEqual(['seg-0', 'seg-1']);
-    expect(deriveTurnView(live, false).units.map((u) => u.kind)).toEqual(['thought', 'landmark', 'process', 'landmark', 'process', 'outcome']);
+    expect(deriveTurnView(live, false).units.map((u) => u.kind)).toEqual(['thought', 'note', 'process', 'note', 'process', 'outcome']);
   });
 
   it('a thought at the tail while streaming is the live item', () => {
@@ -669,53 +549,8 @@ describe('turn that ended inside a tool call', () => {
   });
 });
 
-describe('stepLabel — a Bash step is relabelled only when ALL of it only reads', () => {
-  const label = (cmd: string) => stepLabel(tu('x', `Running: ${cmd}`) as ToolUseContent);
-  it.each([
-    ['grep -n foo src/a.ts | head -5', 'search', '"foo"'],
-    ['cd /r && cat a.ts 2>/dev/null', 'read', 'a.ts'],
-    ['sed -n 1,40p src/b.py', 'read', 'b.py'],
-    ['ls -la /r/docs; wc -l /r/docs/x.md', 'list', 'docs'],
-  ])('%s → %s %s', (cmd, verb, object) => {
-    expect(label(cmd)).toMatchObject({ verb, object });
-  });
-  it.each([
-    'grep -l foo src | xargs rm',
-    'find . -name "*.tmp" -delete',
-    'sort -o out.txt in.txt',
-    'cat $(ls -t logs | head -1)',
-  ])('%s → Run with the command itself', (cmd) => {
-    const l = label(cmd);
-    expect(l.verb).toBe('run');
-    expect(l.object).toBe(cmd.length > 60 ? `${cmd.slice(0, 57)}…` : cmd);
-  });
-  it.each([
-    ['cat a.ts > b.ts', 'b.ts'],
-    ['echo hi >> notes.md', 'notes.md'],
-  ])('%s writes a file: an edit of %s (counted as changed)', (cmd, object) => {
-    expect(label(cmd)).toMatchObject({ verb: 'edit', object });
-  });
-  it('an in-place sed of one file is an edit of that file (turnView.codexVerbs)', () => {
-    expect(label('sed -i s/a/b/ f.ts')).toMatchObject({ verb: 'edit', object: 'f.ts' });
-  });
-  it('a script behind a writing pipeline keeps its short name', () => {
-    expect(label('python3 scripts/x.py --run > out.log')).toMatchObject({ verb: 'run', object: 'x.py' });
-    // the backend program: its subcommand and the next word say what ran (design §3.2)
-    expect(label('"$SWARM_BACKEND_BIN" pipeline-v1 land --project P --run-id run_1')).toMatchObject({ verb: 'run', object: 'pipeline-v1 land' });
-    expect(label('/x/runtime/2.4.0/python-backend py /a/b/tool.py --x')).toMatchObject({ verb: 'run', object: 'py tool.py' });
-    // the executable's name since the rename, and in any case with .exe (Windows)
-    expect(label('/x/runtime/active/SwarmAI-Agent py /a/b/tool.py --x')).toMatchObject({ verb: 'run', object: 'py tool.py' });
-    expect(label('C:/x/SwarmAI-Agent.exe pipeline-v1 status --run-id run_1')).toMatchObject({ verb: 'run', object: 'pipeline-v1 status' });
-    expect(label('/x/swarmai-agent cognition find --query q')).toMatchObject({ verb: 'run', object: 'cognition find' });
-  });
-});
-
 describe('reads and thoughts — a thought splits the process', () => {
   const rd = (id: string, path = '/r/a.ts') => tu(id, `Reading ${path}`, 'Read', 'read');
-  const stepsOf = (c: ContentBlock[]) => {
-    const p = deriveTurnView(c, true).units[0];
-    return p.kind === 'process' ? p.steps : [];
-  };
   it('a thought splits the reads into two segments (it is not a step)', () => {
     const th = { type: 'thinking', thinking: 'hm' } as ContentBlock;
     const v = deriveTurnView([rd('a'), tr('a'), th, rd('b'), tr('b'), tx('x')], false);
@@ -750,7 +585,6 @@ describe('deriveTurnView — sub-agent steps nest under their Agent step', () =>
     const a = live.kind === 'process' ? live.steps[0] : undefined;
     expect(a?.kind === 'tool' && a.status).toBe('pending');
     expect(a?.kind === 'tool' && a.children?.map((c) => c.status)).toEqual(['error', 'pending']);
-    expect(live.kind === 'process' && live.live?.step?.block.id).toBe('ag');
     const cut = deriveTurnView([agent(), sub('s1')], false).units[0];
     const b = cut.kind === 'process' ? cut.steps[0] : undefined;
     expect(b?.kind === 'tool' && [b.status, b.children?.[0].status]).toEqual(['unknown', 'unknown']);
@@ -773,25 +607,6 @@ describe('deriveTurnView — sub-agent steps nest under their Agent step', () =>
   });
 });
 
-describe('v7.1 — clickable Bash paths', () => {
-  it.each([
-    ['cd /a/repo && cat src/x.ts', '/a/repo/src/x.ts'],
-    ['sed -n 1,40p /abs/b.py', '/abs/b.py'],
-    ['cat ./src/c.md', undefined],             // relative with no known cd: no link
-    ['cd /a && cat ../up.ts', undefined],      // escaping the cd: no guess
-    ['cd /a && cat ~/x.md', undefined],
-    ['cd $HOME && cat x.md', undefined],
-  ])('Bash read %s → path %s', (cmd, path) => {
-    expect(stepLabel(tu('x', `Running: ${cmd}`) as ToolUseContent).path).toBe(path);
-  });
-
-  it('a summary cut at the cap gives no Bash path (it may be cut through the path)', () => {
-    const long = `cd /a/repo && cat ${'d/'.repeat(100)}x.ts`;
-    const label = stepLabel(tu('x', `Running: ${long}`.slice(0, 200)) as ToolUseContent);
-    expect(label.path).toBeUndefined();
-  });
-});
-
 describe('toolCall — the real tool and the real command (chat display v7.12)', () => {
   const call = (summary: string, name = 'Bash') => toolCall({ type: 'tool_use', id: `x-${summary}`, name, summary } as ToolUseContent);
 
@@ -802,6 +617,12 @@ describe('toolCall — the real tool and the real command (chat display v7.12)',
     ['Running: timeout 30 curl -s localhost:18321/health', 'curl -s localhost:18321/health'],
     ['Running: R=run_x; python3 -c "import json"', 'R=run_x; python3 -c "import json"'],
     ["Running: cat > /tmp/x/c1.py <<'PYEOF'", "cat > /tmp/x/c1.py <<'PYEOF'"],
+    // setup shapes seen in real summaries: redirections, `|| cd`, `|| exit`, several lines
+    ['Running: cd /a/repo 2>/dev/null && source backend/.venv/bin/activate 2>/dev/null; python x.py --run', 'python x.py --run'],
+    ['Running: cd ~/.app/logs 2>/dev/null || cd ~/.app\nls -t b.log', 'ls -t b.log'],
+    ['Running: cd /a/b 2>/dev/null\nls -la 2>/dev/null', 'ls -la 2>/dev/null'],
+    ['Running: cd /a/repo || exit\ngrep -n "x" core/x.py', 'grep -n "x" core/x.py'],
+    ['Running: export PATH="/a/node/bin:$PATH"\nsource /a/repo/.venv/bin/activate\nnpx vitest run x', 'npx vitest run x'],
   ])('Bash %s → the command itself, setup and wrapper stripped', (summary, text) => {
     const c = call(summary);
     expect(c.tool).toBe('Bash');
@@ -867,40 +688,13 @@ describe('toolCall — the real tool and the real command (chat display v7.12)',
   });
 });
 
-describe('isGateBlock — only a gate verdict of BLOCK', () => {
-  it.each([
-    ['★ GATE 1: BLOCK — back to PLAN', true],
-    ['**Gate 2:** BLOCK', true],
-    ['## ★ GATE 1 · Skeptic → BLOCK', true],
-    ['Gate 1 BLOCK', true],
-    ['gate 0: block', true],
-    ['Gate 1：BLOCK', true],
-    ['GATE 1 判定：BLOCK', true],
-    ['Gate 1 · BLOCK', true],
-    ['Gate 1 ⛔ BLOCK', true],
-    ['Gate 1 → PASS; Skeptic: BLOCK resolved', false],
-    ['Gate 1 → 0 BLOCK', false],
-    ['Gate 1 non-blocking note', false],
-    ['★ GATE 0 PASS · 0 BLOCK', false],
-    ['Gate 2 → PASS (2 BLOCK findings fixed)', false],
-    ['## ✦ ⑦ TEST\n→ BLOCK list unchanged', false],
-  ])('%s → %s', (text, blocks) => {
-    expect(isGateBlock(text)).toBe(blocks);
-  });
-
+describe('turnView.ts', () => {
   it('the module has no regex lookbehind (the macOS 10.15 webview cannot parse one)', async () => {
     const { readFileSync } = await import('fs');
     const { join, dirname } = await import('path');
     const { fileURLToPath } = await import('url');
     const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'turnView.ts'), 'utf-8');
     expect(src).not.toMatch(/\(\?<[!=]/);
-  });
-
-  it('a PASS gate with a zero BLOCK count keeps the running stage', () => {
-    const st = { type: 'pipeline_stage', runId: 'r', stage: 'plan', status: 'completed', ordinal: 3, position: 3, total: 8,
-      profile: 'full', next: 'build', nextOrdinal: 4, gate: null, summary: 'ok', at: 'T' } as ContentBlock;
-    const v = deriveTurnView([tu('a', 'Running: ls'), tr('a'), st, tx('★ GATE 1 PASS · 0 BLOCK'), tu('b', 'Running: make')], true);
-    expect(v.liveStage?.stage).toBe('build');
   });
 });
 
@@ -909,33 +703,6 @@ describe('midWork — a compacted / resumed tail', () => {
     const tail = deriveTurnView([tr('a'), { type: 'thinking', thinking: 'continuing the fix' } as ContentBlock, tu('b', 'Running: ls'), tx('done')], false);
     expect(tail.midWork).toBe(true);
     expect(deriveTurnView([tu('b', 'Running: ls'), tx('done')], false).midWork).toBe(false);
-  });
-});
-
-describe('the running stage row survives the pipeline\'s own stage landmark', () => {
-  const st = (stage: string, next: string | null): ContentBlock => ({
-    type: 'pipeline_stage', runId: 'r', stage, status: 'completed', ordinal: 7, position: 6, total: 8, profile: 'full',
-    next, nextOrdinal: 9, gate: null, summary: 'ok', at: '2026-10-18T00:00:00Z',
-  }) as ContentBlock;
-
-  it('"✦ ⑦ TEST" after the TEST row keeps DELIVER as the running stage', () => {
-    const v = deriveTurnView([tu('a', 'Running: ls'), tr('a'), st('test', 'deliver'), tx('## ✦ ⑦ TEST\n→ 137 passed'), tu('b', 'Running: make')], true);
-    expect(v.liveStage?.stage).toBe('deliver');
-  });
-
-  it('a Gate BLOCK after the row still hides it (the run goes back a stage)', () => {
-    const v = deriveTurnView([tu('a', 'Running: ls'), tr('a'), st('plan', 'build'), tx('★ GATE 1: BLOCK — back to PLAN'), tu('b', 'Running: make')], true);
-    expect(v.liveStage).toBeUndefined();
-  });
-});
-
-describe('a Bash write-only command counts as a changed file', () => {
-  it('cat > file <<EOF and tee file are edits of that file', () => {
-    const w = (summary: string) => stepLabel({ type: 'tool_use', id: `w-${summary}`, name: 'Bash', summary } as ToolUseContent);
-    expect(w("Running: cat > /tmp/x/c1.py <<'PYEOF'")).toMatchObject({ verb: 'edit', object: 'c1.py', path: '/tmp/x/c1.py' });
-    expect(w('Running: tee /tmp/x/a.md').verb).toBe('edit');
-    // an assignment in front does not hide the write
-    expect(w('Running: R=run_x; cat > /tmp/x/c2.py <<EOF')).toMatchObject({ verb: 'edit', object: 'c2.py' });
   });
 });
 

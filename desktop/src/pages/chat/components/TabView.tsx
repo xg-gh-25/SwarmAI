@@ -103,7 +103,7 @@ function asstChars(m: Message | undefined): number {
 
 /** A "plain" answer is text/thinking only — branch (b)'s content-swap is
  *  restricted to these so it can NEVER drop a tool_use / tool_result / interactive
- *  (ask_user_question / cmd_permission_request / escalation) block the store
+ *  (ask_user_question / cmd_permission_request) block the store
  *  carries (asstChars counts text only, and the prop mirror isn't guaranteed to
  *  include those blocks). A truncated answer to rescue is text, so this loses no
  *  real coverage. */
@@ -225,7 +225,6 @@ export interface TabViewProps {
   /** Stable callbacks threaded into MessageBubble (keep memo intact). */
   onAnswerQuestion: (toolUseId: string, answers: Record<string, string>) => void;
   onPermissionDecision: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
-  onEscalationSelect: (escalationId: string, optionLabel: string) => void;
   onCancelQueued: (tabId: string, messageId: string) => void | Promise<void>;
   /** Re-send a user message the backend never accepted (by its id). */
   onRetrySend?: (tabId: string, messageId: string) => void;
@@ -279,7 +278,6 @@ function TabViewImpl({
   onLoadOlder,
   onAnswerQuestion,
   onPermissionDecision,
-  onEscalationSelect,
   onCancelQueued,
   onRetrySend,
   onContinue,
@@ -334,8 +332,8 @@ function TabViewImpl({
   //       are the SAME id but the store loaded a shorter copy with NO interactive
   //       block → swap in the prop's fuller content for that one message only.
   // The same-id / isPlainAnswer guards keep a longer OLDER/different prop turn
-  // from clobbering a newer store turn and never drop a live question/permission/
-  // escalation block. Symmetric with MessageStore._mergePreservingInteractive.
+  // from clobbering a newer store turn and never drop a live question/permission
+  // block. Symmetric with MessageStore._mergePreservingInteractive.
   //
   // Memoized on [liveMsgs, messagesProp, isStreaming]: getSnapshot() returns a
   // new array identity ONLY on a store content change, so this whole derivation
@@ -857,7 +855,6 @@ function TabViewImpl({
                   viewKey={keys.get(msg.id)}
                   onAnswerQuestion={onAnswerQuestion}
                   onPermissionDecision={onPermissionDecision}
-                  onEscalationSelect={onEscalationSelect}
                   pendingToolUseId={resolvedPendingToolUseId}
                   pendingPermissionRequestId={pendingPermissionRequestId ?? undefined}
                   isStreaming={isLastAssistantForStreaming}

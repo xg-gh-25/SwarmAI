@@ -2,7 +2,7 @@
 /**
  * ContextUsageRing — shared SVG circular progress ring for context window usage.
  *
- * Rendered in ChatInput bottom row (size=18, showLabel).
+ * Rendered in ChatInput bottom row, 18px with the percentage beside it.
  * Colour follows the BACKEND's level for the snapshot (the backend owns the
  * warn/critical thresholds — PromptBuilder._CONTEXT_WARN_PCT / _CONTEXT_CRITICAL_PCT):
  *   green (#22c55e) ok, yellow (#eab308) warn, red (#ef4444) critical, gray for no data.
@@ -26,17 +26,14 @@ export interface ContextUsageRingProps {
   pct: number | null;
   /** The backend's level for this snapshot; drives the colour. */
   level?: 'ok' | 'warn' | 'critical' | null;
-  /** Size in pixels (default: 18). */
-  size?: number;
-  /** Show percentage label beside the ring (default: false). */
-  showLabel?: boolean;
 }
 
-export function ContextUsageRing({ pct, level = null, size = 18, showLabel = false }: ContextUsageRingProps) {
+export function ContextUsageRing({ pct, level = null }: ContextUsageRingProps) {
   const { t } = useTranslation();
   const ringLabel = pct !== null
     ? t('ui.ContextUsageRing.used', { pct: Math.round(pct) })
     : t('ui.ContextUsageRing.noData');
+  const size = 18;
   const strokeWidth = 2.5;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -61,11 +58,9 @@ export function ContextUsageRing({ pct, level = null, size = 18, showLabel = fal
             strokeLinecap="round" className="transition-all duration-500" />
         </svg>
       </div>
-      {showLabel && (
-        <span className="text-[11px] font-medium text-[var(--color-text-muted)]" style={{ lineHeight: 1 }}>
-          {pct !== null ? `${Math.round(pct)}%` : '—'}
-        </span>
-      )}
+      <span className="text-[11px] font-medium text-[var(--color-text-muted)]" style={{ lineHeight: 1 }}>
+        {pct !== null ? `${Math.round(pct)}%` : '—'}
+      </span>
     </div>
   );
 }

@@ -12,7 +12,7 @@
  * All text in these blocks is model-written: rendered plain, never as markdown.
  *
  * @exports RunLine, AssumptionsDisclosure, isVerificationAttentionItem,
- *          OutputCard, ProductList, remoteProducts, shortFolder
+ *          OutputCard, ProductList, remoteProducts
  */
 import { useContext, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -26,9 +26,7 @@ import { tf } from '../tf';
 import { ReadOnlyContext } from '../readOnlyContext';
 import { PageLooks, type LookFacts } from '../../../components/common/PageLooks';
 import { ChangesCard } from './ChangesCard';
-import { FileItemRow, ItemBox, ItemRow, ITEM_ACTION, shortFolder } from './ItemRows';
-
-export { shortFolder };
+import { FileItemRow, ItemBox, ItemRow, ITEM_ACTION } from './ItemRows';
 
 
 /** Secondary audit context, not an action blocker. */

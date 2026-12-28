@@ -6,7 +6,7 @@
  * turn reads in: THOUGHTS → restatement → WORKED → … → RESULT, with a pipeline part
  * (`pipelineStart` divider + one zone per started stage / gate) when the turn ran a
  * pipeline. ONE rule decides the first level, for a chat turn and for the work before a
- * run alike: a question / permission / escalation, an unrecovered final failure and the
+ * run alike: a question / permission, an unrecovered final failure and the
  * pipeline divider close the current phase. The text the agent wrote between calls
  * stays in the phase, in stream order, as written; so does a thought.
  *
@@ -17,7 +17,7 @@
  *                     the final answer of a turn that had calls, once it has ended.
  * - `phase`         — one WORKING / WORKED group: calls, thoughts and the text between
  *                     them, in stream order.
- * - `needs`         — a question / permission / escalation, in place.
+ * - `needs`         — a question / permission, in place.
  * - `failure`       — the turn's final call failed and nothing followed it.
  * - `pipelineStart` — `Pipeline started · <profile>`; everything after it is stage zones.
  * - `stage`         — one per started stage (a re-run is the same zone, `rounds` > 1);
@@ -36,7 +36,7 @@
  * end (while streaming it cannot be told from a note the next stage follows).
  *
  * RESULT marks one text: the first text after the turn's last call, once the turn has
- * ended — not when a question / permission / escalation still waits after it, and not
+ * ended — not when a question / permission still waits after it, and not
  * in a turn that stopped.
  *
  * Strips: `stripView` is what one call's strip says (the tool's own name and its object,
@@ -146,7 +146,6 @@ function layOut(units: TurnUnit[], hasCalls: boolean, resultOrdinal: number | nu
   const close = () => { phase = null; };
   for (const u of units) {
     if (u.kind === 'process') {
-      if (!u.steps.length) continue; // deriveTurnView's empty live row: never an empty WORKING
       seenCall = true;
       if (!phase) { phase = { kind: 'phase', id: `ph-${memberKey(u)}`, members: [], live: false }; out.push(phase); }
       phase.members.push(u);
@@ -194,7 +193,7 @@ function layOut(units: TurnUnit[], hasCalls: boolean, resultOrdinal: number | nu
       out.push({ kind: 'text', id: `tx-${u.textOrdinal}`, text: '', role: 'note', result: false, resumed: true });
       continue;
     }
-    // note / landmark / outcome. Text written after a call stays in the open phase.
+    // note / outcome. Text written after a call stays in the open phase.
     if (phase && seenCall && (u.kind !== 'outcome' || isStreaming)) {
       (phase as Extract<Zone, { kind: 'phase' }>).members.push({ kind: 'text', text: u.text, textOrdinal: u.textOrdinal });
       continue;
@@ -323,7 +322,7 @@ function pipelineZones(units: TurnUnit[], view: TurnView, hasCalls: boolean, isS
   const gates = new Map<string, Extract<Zone, { kind: 'gate' }>>();
   const plan = (view.run?.stages ?? []).filter((s) => !isGateStage(s));
   let current: StageZone | null = null;
-  let bodyUnits = new Map<StageZone, TurnUnit[]>();
+  const bodyUnits = new Map<StageZone, TurnUnit[]>();
   // The work before the first stage row. A resumed run announces its stage in progress
   // (pipelineStart.current): that work is the stage's, so the stage opens at once. A
   // fresh run's work stands below the divider, before the first stage, for good.
@@ -348,7 +347,7 @@ function pipelineZones(units: TurnUnit[], view: TurnView, hasCalls: boolean, isS
     if (row) {
       if (row.status === 'in_progress') { z.status = 'running'; z.startedAt = row.at; }
       else {
-        z.status = row.status === 'skipped' ? 'skipped' : 'done'; z.endedAt = row.at; z.startedAt ??= undefined;
+        z.status = row.status === 'skipped' ? 'skipped' : 'done'; z.endedAt = row.at;
         z.summary = row.summary ?? null;
         z.docs = stageDocs(row);
       }
@@ -407,7 +406,6 @@ function pipelineZones(units: TurnUnit[], view: TurnView, hasCalls: boolean, isS
     }
     if (!z.live) z.next = null;
   }
-  bodyUnits = new Map();
   return out;
 }
 

@@ -24,15 +24,11 @@ import { fileManagerName } from '../../../utils/platform';
 interface RendererProps {
   filePath: string;
   fileName: string;
-  content: string | null;
-  encoding: 'utf-8' | 'base64';
-  mimeType: string;
   fileSize: number;
   /** PHYSICAL absolute path (run_405d221c) — required for OS-level open/reveal/copy.
    *  A workspace-relative filePath is meaningless to the OS opener. Falls back to
    *  filePath only when the meta fetch couldn't resolve it (fail-safe). */
   absolutePath?: string;
-  onStatusInfo?: (info: { dimensions?: string; pageInfo?: string; rowColCount?: string; customInfo?: string }) => void;
 }
 
 interface UnsupportedRendererProps extends RendererProps {

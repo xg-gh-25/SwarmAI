@@ -82,7 +82,7 @@ describe('locale keys', () => {
     const all = sources().join('\n');
     // zone.verb: TurnZones' `chat.turn.zone.verb.${kind}` (turnZones VERBS); run.status:
     // RunLine's `chat.turn.run.status.${status}` (pipeline_stage_events.RUN_END_STATUSES)
-    const dynamic = /^chat\.turn\.(subAgentStatus|zone\.verb|run\.status)\./;
+    const dynamic = /^chat\.turn\.(zone\.verb|run\.status)\./;
     const dead = [...new Set(Object.keys(EN).map((k) => k.replace(/_(one|other)$/, '')))]
       .filter((k) => /^chat\.(turn|file)\./.test(k) && !dynamic.test(k))
       .filter((k) => !all.includes(`'${k}'`) && !all.includes(`"${k}"`) && !all.includes(`\`${k}\``));
@@ -90,12 +90,9 @@ describe('locale keys', () => {
   });
 
   it('dynamic families are complete', () => {
-    for (const s of ['failed', 'stopped']) expect(EN).toHaveProperty([`chat.turn.subAgentStatus.${s}`]);
     for (const k of ['explore', 'edit', 'run']) expect(EN).toHaveProperty([`chat.turn.zone.verb.${k}`]);
-    // a run's end status (backend pipeline_stage_events.RUN_END_STATUSES) and an
-    // escalation's severity (EscalationBlock's severity union)
+    // a run's end status (backend pipeline_stage_events.RUN_END_STATUSES)
     for (const k of ['completed', 'abandoned', 'failed']) expect(EN).toHaveProperty([`chat.turn.run.status.${k}`]);
-    for (const k of ['low', 'medium', 'high', 'critical']) expect(EN).toHaveProperty([`chat.escalation.severity.${k}`]);
   });
 
   it('no object in a locale file names a key twice (JSON keeps the last one silently)', () => {

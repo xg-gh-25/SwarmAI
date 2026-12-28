@@ -69,7 +69,7 @@ function baseProps(tabId: string, isActive: boolean) {
     pendingPermissionRequestId: null, contextWarning: null, isWaitingForBusy: false,
     onCancelBusyWait: noop, hasMoreMessages: false, isLoadingOlderMessages: false,
     onLoadOlder: noop, onAnswerQuestion: noop, onPermissionDecision: noop,
-    onEscalationSelect: noop, onCancelQueued: noop, onContinue: noop,
+    onCancelQueued: noop, onContinue: noop,
     onRetryQueueTimeout: noop,
   };
 }

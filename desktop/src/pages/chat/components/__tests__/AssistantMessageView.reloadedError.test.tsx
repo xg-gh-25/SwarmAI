@@ -17,7 +17,7 @@ import type { Message, ContentBlock } from '../../../../types';
 const healthCheck = vi.hoisted(() => vi.fn());
 vi.mock('../../../../contexts/HealthContext', () => ({
   useHealth: () => ({
-    health: { status: 'connected', lastCheckedAt: null, consecutiveFailures: 0 },
+    health: { status: 'connected', consecutiveFailures: 0 },
     triggerHealthCheck: healthCheck,
   }),
 }));

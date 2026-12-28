@@ -62,10 +62,10 @@ export function PageFileViewers({ shown }: { shown: PlaceId | null }) {
 
 function Viewer({ place, shown }: { place: PlaceId; shown: boolean }) {
   const { file, side } = usePageFile(place);
-  const { path = '', sessionId, gitStatus, workspaceId, autoDiff, baseRef } = file ?? {};
+  const { path = '', sessionId, baseRef } = file ?? {};
   // one object per file: the viewer opens a file when this changes
-  const initialFile = useMemo(() => ({ filePath: path, fileName: nameOf(path), sessionId, gitStatus, workspaceId, autoDiff, baseRef }),
-    [path, sessionId, gitStatus, workspaceId, autoDiff, baseRef]);
+  const initialFile = useMemo(() => ({ filePath: path, fileName: nameOf(path), sessionId, baseRef }),
+    [path, sessionId, baseRef]);
   const onClose = useCallback(() => pageFiles.closed(place), [place]);
   const onDirty = useCallback((d: boolean) => pageFiles.setDirty(place, d), [place]);
   // Escape in the editor itself: the same order as anywhere on the page, not the editor's own
@@ -75,7 +75,7 @@ function Viewer({ place, shown }: { place: PlaceId; shown: boolean }) {
     <ErrorBoundary key={path} variant="region">
       {/* folded, or its page left: it takes no key and draws nothing over the window */}
       <CanvasShown.Provider value={shown && side !== 'folded'}><Suspense fallback={<OverlayLoading />}>
-        <FileViewer variant="panel" noChat initialFile={initialFile} onClose={onClose} onDirtyChange={onDirty} onEscape={onEscape} />
+        <FileViewer noChat initialFile={initialFile} onClose={onClose} onDirtyChange={onDirty} onEscape={onEscape} />
       </Suspense></CanvasShown.Provider>
     </ErrorBoundary>, nodeOf(place), place);
 }
@@ -152,7 +152,7 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
       const d = (e as CustomEvent<Partial<PageFile> & { tabId?: string; auto?: boolean; by?: string; cmdId?: string; page?: true } | null>).detail;
       if (!d?.path || d.tabId || d.auto || d.by || d.cmdId) return;
       d.page = true;
-      const { path: wanted, sessionId: own, gitStatus, workspaceId, autoDiff, baseRef } = d as PageFile;
+      const { path: wanted, sessionId: own, baseRef } = d as PageFile;
       const sid = own ?? session.current ?? undefined;
       // a chat on another machine names that machine's files (useCanvasHost says the same)
       if (isRemote(sid)) { toast(t('swarmOut.hiveTab.noLocalOpen')); return; }
@@ -163,7 +163,7 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
         .then(({ data }) => {
           if (late()) return;
           const sessionId = own ?? (data.session_product ? sid : undefined);
-          pageFiles.open(place, { path: data.resolved_path, gitStatus, workspaceId, autoDiff, baseRef, ...(sessionId && { sessionId }) });
+          pageFiles.open(place, { path: data.resolved_path, baseRef, ...(sessionId && { sessionId }) });
         }, (err: unknown) => {
           if (late()) return;
           toast(!isApiError(err) || err.statusCode === 404 ? t('ui.useCanvasHost.fileNotFound', { path: wanted }) : err.message);

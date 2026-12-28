@@ -143,12 +143,6 @@ describe('MessageStore', () => {
       expect(store.messages).toHaveLength(1);
       expect(store.messages[0].id).toBe('1');
     });
-
-    it('sets initialLoadComplete', () => {
-      expect(store.initialLoadComplete).toBe(false);
-      store.replace([makeMsg('1')]);
-      expect(store.initialLoadComplete).toBe(true);
-    });
   });
 });
 
@@ -165,7 +159,7 @@ describe('MessageStore phase gate', () => {
     store.destroy();
   });
 
-  it('reconcile during streaming is queued', () => {
+  it('reconcile during streaming is a no-op', () => {
     store.append(makeMsg('local-1', 'user', 'my message'));
     store.startStreaming('stream-1');
 
@@ -175,24 +169,6 @@ describe('MessageStore phase gate', () => {
     // Local message should still be there (not replaced)
     expect(store.messages).toHaveLength(1);
     expect(store.messages[0].id).toBe('local-1');
-  });
-
-  it('pending reconcile thunk fires on endStreaming', async () => {
-    const fetchMock = vi.fn().mockResolvedValue([
-      makeChatMsg('db-1', 'user', 'from db'),
-    ]);
-    store = new MessageStore({ sessionId: 'sess-1', fetchMessages: fetchMock });
-    store.append(makeMsg('local-1', 'user'));
-    store.startStreaming('stream-1');
-
-    // Queue reconcile during streaming
-    store.reconcile([]);
-
-    // End streaming — should trigger fetch
-    store.endStreaming();
-
-    // Wait for async fetch to complete
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 
   it('replace is blocked during streaming', () => {
@@ -581,81 +557,6 @@ describe('MessageStore single-writer behavior', () => {
     expect((store.messages[0].content[0] as any).text).toBe('live stream');
 
     store.endStreaming();
-    store.destroy();
-  });
-
-  it('replace() invalidates in-flight reconcile via _reconcileGen', async () => {
-    let fetchResolve: (msgs: ChatMessage[]) => void;
-    const fetchPromise = new Promise<ChatMessage[]>((resolve) => { fetchResolve = resolve; });
-    const store = new MessageStore({
-      sessionId: 'sess-1',
-      fetchMessages: () => fetchPromise,
-    });
-    store.append(makeMsg('a1', 'assistant', 'original'));
-    store.startStreaming('a1');
-
-    // Queue a reconcile thunk (NO-OP during streaming)
-    store.reconcile([makeChatMsg('a1', 'assistant', 'db version')]);
-
-    // endStreaming flushes the thunk (starts async fetch)
-    store.endStreaming();
-
-    // replace() immediately sets new content + increments reconcileGen
-    store.replace([makeMsg('a1', 'assistant', 'error annotated')]);
-
-    // Now the fetch resolves with stale data — should be discarded
-    fetchResolve!([makeChatMsg('a1', 'assistant', 'stale db')]);
-    await vi.waitFor(() => {}); // flush microtasks
-
-    // Store still has the replace'd content, not the stale fetch
-    expect((store.messages[0].content[0] as any).text).toBe('error annotated');
-    store.destroy();
-  });
-
-  // ─── Regression: turn-end reconcile races in-flight fetch → tail lost ───
-  // Bug: a clean turn-end runs endStreaming() (flushes the queued thunk, which
-  // starts an async _fetchAndReconcile → _reconcileInFlight=1), then ~200ms
-  // later scheduleTurnEndReconcile calls reconcile(freshFullDb). That reconcile
-  // hits _reconcileInFlight>0 → NO-OPs and re-queues the thunk. The in-flight
-  // fetch then resolves with the OLD (truncated) snapshot, decrements inFlight,
-  // but NEVER drains the re-queued thunk (no further endStreaming on a finished
-  // turn). Result: the complete tail in fresh DB is dropped permanently — the
-  // user sees a truncated reply until tab-switch. Fix: drain the pending thunk
-  // in _fetchAndReconcile's finally when inFlight hits 0 at idle.
-  it('turn-end reconcile is not lost when it races an in-flight fetch (drains re-queued thunk)', async () => {
-    // First fetch (started by endStreaming flush) returns the TRUNCATED tail —
-    // simulates the stale in-flight read. Second fetch (the drained re-run)
-    // returns the FULL content from DB.
-    let call = 0;
-    let firstResolve: (m: ChatMessage[]) => void;
-    const firstFetch = new Promise<ChatMessage[]>((r) => { firstResolve = r; });
-    const fetchMock = vi.fn(() => {
-      call += 1;
-      if (call === 1) return firstFetch;
-      // Subsequent drained fetch sees the full DB content.
-      return Promise.resolve([makeChatMsg('a1', 'assistant', 'FULL complete reply tail')]);
-    });
-    const store = new MessageStore({ sessionId: 'sess-1', fetchMessages: fetchMock });
-    store.append(makeMsg('a1', 'assistant', 'FULL complete'));
-    store.startStreaming('a1');
-
-    // During streaming, a reconcile is requested → queued as thunk.
-    store.reconcile([makeChatMsg('a1', 'assistant', 'queued')]);
-
-    // Clean turn-end: flushes the thunk → starts async _fetchAndReconcile (inFlight=1).
-    store.endStreaming();
-
-    // The turn-end reconcile fires ~200ms later with fresh full DB data, but
-    // hits inFlight>0 → NO-OP + re-queue.
-    store.reconcile([makeChatMsg('a1', 'assistant', 'FULL complete reply tail')]);
-
-    // Now the in-flight fetch resolves with the stale/truncated read.
-    firstResolve!([makeChatMsg('a1', 'assistant', 'truncated')]);
-    await vi.waitFor(() => {
-      // The drained re-run must eventually land the full content.
-      expect((store.messages[0].content[0] as any).text).toBe('FULL complete reply tail');
-    });
-    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2); // proves drain re-ran
     store.destroy();
   });
 

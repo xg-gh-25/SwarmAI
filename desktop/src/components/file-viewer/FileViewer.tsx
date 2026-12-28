@@ -1,12 +1,10 @@
 /**
  * FileViewer — Unified file viewer orchestrator for SwarmAI.
  *
- * Replaces the old FileEditorPanel + BinaryPreviewModal split with a single
- * tabbed surface that routes to the correct renderer based on file type.
+ * Shows one file and routes it to the correct renderer based on file type.
  *
  * Architecture:
  *   FileViewer
- *     FileViewerTabBar        — horizontal tab strip (top)
  *     Renderer Area           — flex-1 middle area
  *       text/markdown/svg     -> FileEditorCore (existing, strangler-fig wrap)
  *       image/pdf/html/...    -> lazy-loaded per-type renderers
@@ -30,13 +28,11 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { GitStatus } from '../../types';
 import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
 import { isEditableType, isBinaryType } from './utils/fileViewTypes';
 import { useFileViewerTabs } from './hooks/useFileViewerTabs';
 import type { FileTab } from './hooks/useFileViewerTabs';
 import type { CanvasFileViewReport } from '../../utils/uiContext';
-import FileViewerTabBar from './FileViewerTabBar';
 import { BarButton, ViewerBarHost } from './ViewerBar';
 import { SendOut, SendOutView } from './SendOut';
 import FileEditorCore from '../common/FileEditorCore';
@@ -76,10 +72,6 @@ export interface FileViewerProps {
   initialFile?: {
     filePath: string;
     fileName: string;
-    gitStatus?: GitStatus;
-    workspaceId?: string;
-    /** Open directly on the diff view (Radar ✍ Changes click). */
-    autoDiff?: boolean;
     /** Git ref to diff AGAINST (run_030dc98e): a source-final row's `<sha>^`, so a
      *  just-committed file's diff baseline is its pre-run parent, not HEAD (== working
      *  tree → empty). Passed to /workspace/file/committed?ref=. Absent → HEAD. */
@@ -89,14 +81,8 @@ export interface FileViewerProps {
     sessionId?: string;
   };
   onClose: () => void;
-  onAttachToChat?: (item: FileTreeItem) => void;
-  onSaveWithDiff?: (diffSummary: string, fileName?: string) => void;
-  /** Whether this viewer is mounted as a resizable side panel or fullscreen overlay. */
-  variant: 'panel' | 'modal';
-  /** Toggle between panel and modal mode. */
-  onToggleMode?: () => void;
-  /** Chat-tab scope identity. When it CHANGES, FileViewer clears its internal
-   *  tab list so one chat tab's open files don't bleed into another — WITHOUT a
+  /** Chat-tab scope identity. When it CHANGES, FileViewer drops the file
+   *  it holds so one chat tab's file doesn't bleed into another — WITHOUT a
    *  remount (a `key` remount would replay the panel's width-reveal animation and
    *  discard the content cache on every tab switch, run_0fb40bbc). Undefined =
    *  no scoping (single-instance callers). */
@@ -115,9 +101,6 @@ export interface FileViewerProps {
   /** Escape reached the editor's own surface: true when the caller used it (it left the full
    *  row), so the editor does not also close the file. Referentially stable. */
   onEscape?: () => boolean;
-  /** A place to look at the file, not to work on it (the Outputs page): no edits, and its
-   *  bar has the view's own controls and what sends the file out without a chat. */
-  readOnly?: boolean;
   /** No chat belongs to this view: nothing in it writes to one (comments, review, attach). */
   noChat?: boolean;
   /** The owning chat tab runs a turn (FileEditorCore's prop of the same name). */
@@ -134,12 +117,7 @@ function formatFileSize(bytes: number): string {
 /** Response shape from GET /workspace/file. */
 interface FileResponse {
   content: string;
-  encoding?: string;
-  mime_type?: string;
-  mimeType?: string;
   size?: number;
-  name: string;
-  path: string;
   readonly?: boolean;
   revision?: string;
 }
@@ -182,35 +160,18 @@ const FILE_GONE_MESSAGE = 'This file is no longer available — it may have been
 function FileViewerImpl({
   initialFile,
   onClose,
-  onAttachToChat,
-  onSaveWithDiff,
-  variant,
-  onToggleMode,
   tabScopeKey,
   closeRequest,
   onDirtyChange,
   onViewChange,
   onEscape,
-  readOnly = false,
   noChat = false,
   turnRunning,
 }: FileViewerProps) {
   const { t } = useTranslation();
-  const {
-    tabs,
-    activeTab,
-    openTab,
-    closeTab,
-    closeAllTabs,
-    showOnly,
-    clearAll,
-    switchTab,
-    markDirty,
-  } = useFileViewerTabs();
-  // The panel shows exactly one file — the Canvas slice's — so it keeps exactly
-  // one (super-canvas-fixing.md C1); the modal keeps its tab list.
-  const single = variant === 'panel';
-  const dropAll = single ? clearAll : closeAllTabs;
+  // Exactly one file is shown — the Canvas slice's — so exactly one is kept
+  // (super-canvas-fixing.md C1).
+  const { activeTab, closeTab, showOnly, clearAll, markDirty } = useFileViewerTabs();
 
   /* ---- Per-tab content cache ---- */
   // Keeps fetched content keyed by filePath so we don't re-fetch on tab switch.
@@ -219,7 +180,6 @@ function FileViewerImpl({
       string,
       {
         content: string;
-        encoding?: string;
         size: number;
         mimeType?: string;
         readonly?: boolean;
@@ -266,7 +226,7 @@ function FileViewerImpl({
   // ALL viewTypes. For editor types (text/md/svg → FileEditorCore) the close MUST go
   // through FileEditorCore's existing unsaved-changes guard (handleCloseAttempt) — so
   // instead of calling handleCloseActive directly (which would silently no-op a dirty
-  // tab, useFileViewerTabs:107), we bump this counter, passed to FileEditorCore, whose
+  // tab, useFileViewerTabs), we bump this counter, passed to FileEditorCore, whose
   // effect runs its guarded close. For non-editor types (read-only, never dirty) the
   // header calls handleCloseActive directly. Gate-1 amendment 1: FileEditorCore is
   // rendered with key={filePath} (below), so a tab switch REMOUNTS it fresh — a stale
@@ -274,20 +234,14 @@ function FileViewerImpl({
   // value as its mount baseline and the >0/skip-mount guard in FileEditorCore ignores it).
   const [closeSignal, setCloseSignal] = useState(0);
 
-  /* ---- workspaceId placeholder (FileEditorCore needs it) ---- */
-  // The unified viewer does not depend on workspaceId for routing, but
-  // FileEditorCore requires it for attach-to-chat. We pass '' as a
-  // default; the parent can enrich initialFile if needed.
-  const workspaceIdRef = useRef<string>('');
-
   /* -------------------------------------------------------------- */
   /*  Open initial file when prop changes                            */
   /* -------------------------------------------------------------- */
 
   const prevInitialFileRef = useRef<string | undefined>(undefined);
 
-  // Chat-tab scope change → clear the internal tab list so tab A's open files
-  // don't linger as tabs in tab B (the bleed the old key={activeTabId} remount
+  // Chat-tab scope change → drop the file it holds so tab A's file
+  // doesn't stay on screen in tab B (the bleed the old key={activeTabId} remount
   // guarded). Done WITHOUT a remount, so the panel's width-reveal animation +
   // the content cache survive a tab switch (run_0fb40bbc). Reset
   // prevInitialFileRef too, so the incoming tab's initialFile re-opens even if
@@ -296,11 +250,11 @@ function FileViewerImpl({
   const prevScopeRef = useRef<string | undefined>(tabScopeKey);
   useEffect(() => {
     if (prevScopeRef.current !== undefined && tabScopeKey !== prevScopeRef.current) {
-      dropAll();
+      clearAll();
       prevInitialFileRef.current = undefined;
     }
     prevScopeRef.current = tabScopeKey;
-  }, [tabScopeKey, dropAll]);
+  }, [tabScopeKey, clearAll]);
 
   useEffect(() => {
     if (!initialFile) {
@@ -310,28 +264,22 @@ function FileViewerImpl({
       // clear on the null TRANSITION, not on every render while already empty.
       if (prevInitialFileRef.current !== undefined) {
         prevInitialFileRef.current = undefined;
-        dropAll();
+        clearAll();
       }
       // Read again when it comes back, as after another file: the editor that just went may
       // still be saving into this entry, and a new editor's text would not be the entry's.
-      if (single) for (const p of Object.keys(contentCache.current)) delete contentCache.current[p];
+      for (const p of Object.keys(contentCache.current)) delete contentCache.current[p];
       return;
     }
     if (prevInitialFileRef.current === initialFile.filePath) return;
     prevInitialFileRef.current = initialFile.filePath;
-    // Capture workspaceId for FileEditorCore's attach-to-chat
-    if (initialFile.workspaceId) {
-      workspaceIdRef.current = initialFile.workspaceId;
+    // One file shown, one file cached: a file opened again later is re-read
+    // (~10 ms), which also picks up an outside edit made meanwhile.
+    for (const p of Object.keys(contentCache.current)) {
+      if (p !== initialFile.filePath) delete contentCache.current[p];
     }
-    if (single) {
-      // One file shown, one file cached: a file opened again later is re-read
-      // (~10 ms), which also picks up an outside edit made meanwhile.
-      for (const p of Object.keys(contentCache.current)) {
-        if (p !== initialFile.filePath) delete contentCache.current[p];
-      }
-    }
-    (single ? showOnly : openTab)(initialFile.filePath, initialFile.fileName, initialFile.gitStatus);
-  }, [initialFile, openTab, showOnly, single, dropAll]);
+    showOnly(initialFile.filePath, initialFile.fileName);
+  }, [initialFile, showOnly, clearAll]);
 
   /* -------------------------------------------------------------- */
   /*  Fetch content for active tab                                   */
@@ -456,21 +404,14 @@ function FileViewerImpl({
           if (cancelled) return;
 
           const d = resp.data;
-          // A file opened ON its diff (autoDiff) needs the baseline to show anything,
-          // so it waits for it; every other open renders now.
-          const waitForBaseline = isOpened && !!initialFile!.autoDiff && isEditableType(tab.viewType);
-          const committedContent = waitForBaseline ? await baseline : undefined;
-          if (cancelled) return;
           contentCache.current[tab.filePath] = {
             content: d.content,
-            encoding: d.encoding ?? 'utf-8',
             size: d.size ?? new TextEncoder().encode(d.content).length,
             readonly: d.readonly,
             revision: d.revision,
-            committedContent,
-            baselinePending: !waitForBaseline && isEditableType(tab.viewType),
+            baselinePending: isEditableType(tab.viewType),
           };
-          if (!waitForBaseline && isEditableType(tab.viewType)) {
+          if (isEditableType(tab.viewType)) {
             const path = tab.filePath;
             void baseline.then((c) => {
               const entry = contentCache.current[path];
@@ -557,7 +498,7 @@ function FileViewerImpl({
   /* -------------------------------------------------------------- */
   // When the agent RE-WRITES a file already open here, the per-filePath
   // contentCache would otherwise serve STALE content forever (the fetch effect's
-  // deps don't change on a re-open, and openTab dedups a same-path re-open). We
+  // deps don't change on a re-open of the same path). We
   // listen for the unified swarm:file-changed and invalidate the matching cache
   // entr(y|ies), then bump refetchNonce to re-run the fetch for the active tab.
   //
@@ -721,26 +662,6 @@ function FileViewerImpl({
     cached.conflictRevision = undefined;
   }, [activePath]);
 
-  /* -------------------------------------------------------------- */
-  /*  Close handler (called by tab bar and editor)                   */
-  /* -------------------------------------------------------------- */
-
-  const handleCloseTab = useCallback(
-    (tabId: string) => {
-      closeTab(tabId);
-      // Remove cached content
-      const tab = tabs.find((t) => t.id === tabId);
-      if (tab) {
-        delete contentCache.current[tab.filePath];
-      }
-      // If no tabs remain, close the viewer entirely
-      if (tabs.length <= 1) {
-        onClose();
-      }
-    },
-    [closeTab, tabs, onClose],
-  );
-
   /** Manual refresh (bug #2): re-load the active file from disk. Non-editor
    *  renderers (pdf/html/image/video/audio/csv/unsupported) build their src/file
    *  from the STABLE filePath, so bumping refetchNonce alone only re-runs the /meta
@@ -809,35 +730,33 @@ function FileViewerImpl({
   // the editor asks here before it closes the file; for the rest see useReviewEscape
   const escapeHere = useCallback(() => leaveVersion() || (reviewRef.current?.escape.current?.() ?? false) || (onEscape?.() ?? false), [leaveVersion, onEscape]);
 
-  /** Attach a file to the chat: the caller's handler when given (modal / single-
-   *  instance), else the decoupled swarm:attach-file window event ChatPage listens
-   *  to (the Canvas passes no handler). One builder for the editor, the bar
-   *  and the unsupported renderer (super-canvas-fixing.md C3). */
+  /** Attach a file to the chat: the decoupled swarm:attach-file window event ChatPage
+   *  listens to. One builder for the editor, the bar and the unsupported renderer
+   *  (super-canvas-fixing.md C3). */
   const attachFile = useCallback((path: string, name: string) => {
     const item: FileTreeItem = {
       id: path,
       name,
       type: 'file',
       path,
-      workspaceId: workspaceIdRef.current,
+      workspaceId: '',
       workspaceName: '',
     };
-    if (onAttachToChat) onAttachToChat(item);
-    else window.dispatchEvent(new CustomEvent('swarm:attach-file', { detail: item }));
-  }, [onAttachToChat]);
+    window.dispatchEvent(new CustomEvent('swarm:attach-file', { detail: item }));
+  }, []);
   const attachForEditor = useCallback(
     (item: FileTreeItem) => attachFile(item.path, item.name),
     [attachFile],
   );
 
-  /** Close the active tab (used by FileEditorCore's onClose). */
+  /** Close the file and with it the viewer (used by FileEditorCore's onClose). */
   const handleCloseActive = useCallback(() => {
     if (activeTab) {
-      handleCloseTab(activeTab.id);
-    } else {
-      onClose();
+      closeTab(activeTab.id);
+      delete contentCache.current[activeTab.filePath];
     }
-  }, [activeTab, handleCloseTab, onClose]);
+    onClose();
+  }, [activeTab, closeTab, onClose]);
 
   /* -------------------------------------------------------------- */
   /*  Dirty tracking: the editor reports it (marks tab dirty)        */
@@ -877,7 +796,7 @@ function FileViewerImpl({
       viewType={contentCache.current[activeTab.filePath]?.asCard ? 'unsupported' : activeTab.viewType}
       fileName={activeTab.fileName}
       unsaved={!!activeTab.isDirty}
-      readOnly={readOnly || !!shown?.readonly}
+      readOnly={!!shown?.readonly}
       onRestored={() => { review.see(null); review.endRound(); handleRefreshActive(); review.reread(); }}
     />
   ) : null;
@@ -907,7 +826,7 @@ function FileViewerImpl({
     const cached = contentCache.current[activeTab.filePath];
     if (!cached) return <LoadingFallback />;
 
-    const { filePath, fileName, gitStatus } = activeTab;
+    const { filePath, fileName } = activeTab;
     // A file whose renderer cannot show it (binary behind a text route, an image
     // this system cannot decode) is shown as the info card.
     const viewType = cached.asCard ? 'unsupported' : activeTab.viewType;
@@ -919,32 +838,19 @@ function FileViewerImpl({
           key={filePath}
           filePath={filePath}
           fileName={fileName}
-          workspaceId={workspaceIdRef.current}
+          workspaceId=""
           initialContent={cached.content}
           committedContent={cached.committedContent}
           baselinePending={cached.baselinePending}
           onSave={handleSave}
           onDiskRead={handleDiskRead}
           onClose={handleCloseActive}
-          gitStatus={gitStatus}
           onAttachToChat={noChat ? undefined : attachForEditor}
           noChat={noChat}
-          readonly={cached.readonly || readOnly}
-          // Auto-show the diff on open ONLY when we actually have a committed
-          // (HEAD) baseline to diff against. Without one — an untracked file, or
-          // a path git couldn't resolve — forcing the diff view would render an
-          // empty/misleading "no changes" panel (originalContent === content).
-          // Fail-soft to the normal edit view instead. (#6 fix)
-          initialShowDiff={
-            !!initialFile?.autoDiff &&
-            initialFile.filePath === filePath &&
-            !!cached.committedContent
-          }
-          variant={variant}
-          onToggleMode={onToggleMode}
-          onSaveWithDiff={onSaveWithDiff}
+          readonly={cached.readonly}
+          variant="panel"
           onDirtyChange={handleEditorDirty}
-          // R2: the unified file-chrome header (panel) owns close. In panel variant
+          // R2: the unified file-chrome header (panel) owns close.
           // FileEditorCore suppresses its OWN filename+close (keeps its control cluster),
           // and the header's close bumps closeSignal → FileEditorCore runs its existing
           // guarded close (handleCloseAttempt), so the unsaved-changes dialog is preserved.
@@ -964,7 +870,6 @@ function FileViewerImpl({
       filePath,
       fileName,
       content: cached.content,
-      encoding: (cached.encoding ?? 'base64') as 'utf-8' | 'base64',
       mimeType: cached.mimeType ?? 'application/octet-stream',
       fileSize: cached.size,
       onStatusInfo: handleStatusInfo,
@@ -1005,7 +910,7 @@ function FileViewerImpl({
             reload={refetchNonce}
             onEscape={escapeHere}
             onViewChange={onViewChange}
-            onSave={readOnly || noChat ? undefined : savePage}
+            onSave={noChat ? undefined : savePage}
             turnRunning={turnRunning}
             {...rendererProps}
             sessionId={initialFile && initialFile.filePath === filePath ? initialFile.sessionId : undefined}
@@ -1052,7 +957,7 @@ function FileViewerImpl({
   // must run FileEditorCore's unsaved-guard. Non-editor renderers are read-only.
   const isEditorType = hasOwnBar;
 
-  // The ONE close affordance (run_f49d3ff3 R2, panel variant). Editor type → delegate
+  // The ONE close affordance (run_f49d3ff3 R2). Editor type → delegate
   // to FileEditorCore's guarded close via closeSignal; non-editor → close directly.
   const handleUnifiedClose = useCallback(() => {
     // Editor types delegate to FileEditorCore's guarded close via closeSignal —
@@ -1078,9 +983,8 @@ function FileViewerImpl({
   const activeDirty = !!activeTab?.isDirty;
   useEffect(() => { onDirtyChange?.(activeDirty); }, [activeDirty, onDirtyChange]);
 
-  // The Outputs page is no chat either: its message box is behind it.
   const sentFrom = initialFile?.filePath === activePath ? initialFile?.sessionId : undefined;
-  const sendOutView = useMemo(() => ({ sessionId: sentFrom, noChat: noChat || readOnly, attach: attachFile }), [sentFrom, noChat, readOnly, attachFile]);
+  const sendOutView = useMemo(() => ({ sessionId: sentFrom, noChat, attach: attachFile }), [sentFrom, noChat, attachFile]);
 
   // Every type has the one bar; the text editor draws it itself (its Save, its comments).
   const withBar = (content: ReactNode) => {
@@ -1089,11 +993,11 @@ function FileViewerImpl({
     return (
       <ViewerBarHost
         info={versionView ? '' : [found?.path === activePath && found?.about, fileInfo.size > 0 && formatFileSize(fileInfo.size)].filter(Boolean).join(' · ')}
-        comments={readOnly || noChat ? undefined : <SessionCommentsTray className="canvas-bar-comments editor-float-group" />}
+        comments={noChat ? undefined : <SessionCommentsTray className="canvas-bar-comments editor-float-group" />}
         common={
           <>
             {/* a renderer reloads on an agent write, not on an edit made elsewhere */}
-            {!readOnly && !versionView && <BarButton icon="refresh" title={t('ui.FileEditorCore.reloadFromDisk')} onClick={handleRefreshActive} testId="bar-refresh" />}
+            {!versionView && <BarButton icon="refresh" title={t('ui.FileEditorCore.reloadFromDisk')} onClick={handleRefreshActive} testId="bar-refresh" />}
             <VersionsMenu />
             {!versionView && <SendOut key={filePath} filePath={filePath} fileName={fileName} />}
           </>
@@ -1107,19 +1011,7 @@ function FileViewerImpl({
 
   return (
     <div className="flex flex-col h-full bg-[var(--color-bg)] text-[var(--color-text)]">
-      {/* Tab bar — the Canvas OUTPUTS list is the file selector in panel variant,
-          so the redundant horizontal tab strip is only for the modal variant.
-          (v6 Canvas redesign, run_09431085.) */}
-      {variant === 'modal' && (
-        <FileViewerTabBar
-          tabs={tabs}
-          activeTabId={activeTab?.id ?? null}
-          onSwitch={switchTab}
-          onClose={handleCloseTab}
-        />
-      )}
-
-      {/* Panel: no file header (Super Canvas, docs/design/super-canvas.md). The
+      {/* No file header (Super Canvas, docs/design/super-canvas.md). The
           Canvas list says which file is shown, the editor's own controls float at
           its bottom, and a non-editor file's refresh / send out are in its bar. */}
 
@@ -1144,7 +1036,7 @@ function FileViewerImpl({
 // visible drag jank with a large file / HTML artifact open. All props from the
 // FileViewerPanel call site are referentially stable across a width-only re-render
 // (initialFile = useCanvasHost slice.file — a stable ref during a drag, only patch()
-// mutates it; onClose = useCallback; tabScopeKey primitive; variant literal), so the
+// mutates it; onClose = useCallback; tabScopeKey primitive), so the
 // default shallow compare correctly skips the subtree. Do NOT remove without
 // eliminating the per-frame width re-render at its source.
 export default memo(FileViewerImpl);

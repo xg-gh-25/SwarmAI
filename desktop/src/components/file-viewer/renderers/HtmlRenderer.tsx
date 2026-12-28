@@ -105,8 +105,6 @@ const LOGICAL_WIDTH = 1200;
 interface RendererProps {
   filePath: string;
   fileName: string;
-  encoding: 'utf-8' | 'base64';
-  mimeType: string;
   /** The chat session a file outside home was surfaced in (it is readable through it). */
   sessionId?: string;
   /** Changes when the file was written again: the page is loaded again, and stays in place. */

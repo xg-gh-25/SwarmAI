@@ -25,7 +25,6 @@ import FileViewer from '../FileViewer';
 vi.mock('../../common/FileEditorCore', () => ({
   default: () => <div data-testid="file-editor-core-stub" />,
 }));
-vi.mock('../FileViewerTabBar', () => ({ default: () => <div /> }));
 vi.mock('../renderers/CsvRenderer', () => ({ default: () => <div data-testid="csv-renderer-stub" /> }));
 vi.mock('../renderers/ImageRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/PdfRenderer', () => ({ default: () => <div /> }));
@@ -58,7 +57,7 @@ beforeEach(() => { getMock.mockClear(); });
 describe('FileViewer — swarm:file-changed cache invalidation', () => {
   it('re-fetches a csv (contentCache renderer) when its file is rewritten', async () => {
     const { container } = render(
-      <FileViewer initialFile={{ filePath: '/ws/data.csv', fileName: 'data.csv' }} onClose={vi.fn()} variant="panel" />,
+      <FileViewer initialFile={{ filePath: '/ws/data.csv', fileName: 'data.csv' }} onClose={vi.fn()} />,
     );
     await waitFor(() => expect(container.querySelector('[data-testid="csv-renderer-stub"]')).toBeTruthy());
     const before = contentFetchCount('/ws/data.csv');
@@ -68,7 +67,7 @@ describe('FileViewer — swarm:file-changed cache invalidation', () => {
 
   it('an HTML page stays up when it is rewritten or refreshed: the same element, told to load again', async () => {
     const { container } = render(
-      <FileViewer initialFile={{ filePath: '/ws/a.html', fileName: 'a.html' }} onClose={vi.fn()} variant="panel" />,
+      <FileViewer initialFile={{ filePath: '/ws/a.html', fileName: 'a.html' }} onClose={vi.fn()} />,
     );
     const page = () => container.querySelector<HTMLElement>('[data-testid="html-renderer-stub"]');
     await waitFor(() => expect(page()).toBeTruthy());
@@ -89,7 +88,7 @@ describe('FileViewer — swarm:file-changed cache invalidation', () => {
 
   it('does NOT re-fetch a text file on file-changed (FileEditorCore owns that refresh)', async () => {
     const { container } = render(
-      <FileViewer initialFile={{ filePath: '/ws/notes.txt', fileName: 'notes.txt' }} onClose={vi.fn()} variant="panel" />,
+      <FileViewer initialFile={{ filePath: '/ws/notes.txt', fileName: 'notes.txt' }} onClose={vi.fn()} />,
     );
     await waitFor(() => expect(container.querySelector('[data-testid="file-editor-core-stub"]')).toBeTruthy());
     const before = contentFetchCount('/ws/notes.txt');
@@ -101,7 +100,7 @@ describe('FileViewer — swarm:file-changed cache invalidation', () => {
 
   it('ignores a file-changed for a DIFFERENT path', async () => {
     const { container } = render(
-      <FileViewer initialFile={{ filePath: '/ws/data.csv', fileName: 'data.csv' }} onClose={vi.fn()} variant="panel" />,
+      <FileViewer initialFile={{ filePath: '/ws/data.csv', fileName: 'data.csv' }} onClose={vi.fn()} />,
     );
     await waitFor(() => expect(container.querySelector('[data-testid="csv-renderer-stub"]')).toBeTruthy());
     const before = contentFetchCount('/ws/data.csv');
@@ -116,7 +115,7 @@ describe('FileViewer — swarm:file-changed cache invalidation', () => {
     // cached path counts, not the reverse) — else an unrelated file rewrite would
     // wrongly refetch this one.
     const { container } = render(
-      <FileViewer initialFile={{ filePath: '/ws/deep/foo.csv', fileName: 'foo.csv' }} onClose={vi.fn()} variant="panel" />,
+      <FileViewer initialFile={{ filePath: '/ws/deep/foo.csv', fileName: 'foo.csv' }} onClose={vi.fn()} />,
     );
     await waitFor(() => expect(container.querySelector('[data-testid="csv-renderer-stub"]')).toBeTruthy());
     const before = contentFetchCount('x');
@@ -127,7 +126,7 @@ describe('FileViewer — swarm:file-changed cache invalidation', () => {
 
   it('manual refresh button re-fetches a non-editor (csv) file (bug #2)', async () => {
     const { container, getByTestId } = render(
-      <FileViewer initialFile={{ filePath: '/ws/data.csv', fileName: 'data.csv' }} onClose={vi.fn()} variant="panel" />,
+      <FileViewer initialFile={{ filePath: '/ws/data.csv', fileName: 'data.csv' }} onClose={vi.fn()} />,
     );
     await waitFor(() => expect(container.querySelector('[data-testid="csv-renderer-stub"]')).toBeTruthy());
     const before = contentFetchCount('/ws/data.csv');
@@ -141,7 +140,7 @@ describe('FileViewer — swarm:file-changed cache invalidation', () => {
       throw { response: { status: 413, data: { detail: 'File too large to preview (72 MB). Maximum is 50 MB.' } } };
     });
     const { findByText } = render(
-      <FileViewer initialFile={{ filePath: '/ws/huge.pdf', fileName: 'huge.pdf' }} onClose={vi.fn()} variant="panel" />,
+      <FileViewer initialFile={{ filePath: '/ws/huge.pdf', fileName: 'huge.pdf' }} onClose={vi.fn()} />,
     );
     expect(await findByText(/too large/i)).toBeTruthy();
   });

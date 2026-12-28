@@ -22,7 +22,7 @@ vi.mock('../../services/api', () => ({ default: { get: vi.fn(), put: vi.fn() } }
 import { sendToVoiceSession, type VoiceSendHandlers } from '../voiceSession';
 
 function handlers(): VoiceSendHandlers & Record<string, ReturnType<typeof vi.fn>> {
-  return { onSession: vi.fn(), onQueued: vi.fn(), onSteered: vi.fn(), onError: vi.fn(), onDone: vi.fn() };
+  return { onSession: vi.fn(), onSteered: vi.fn(), onError: vi.fn(), onDone: vi.fn() };
 }
 
 describe('sendToVoiceSession', () => {
@@ -58,7 +58,7 @@ describe('sendToVoiceSession', () => {
     onError(new Error('network down'));
     expect(h.onSession).toHaveBeenCalledWith('s9');
     expect(h.onSteered).toHaveBeenCalledTimes(1);
-    expect(h.onQueued).toHaveBeenCalledTimes(2);                 // accepted+queued, and a busy send kept server-side
+    // a queued send, and a busy one the server keeps, are not failures
     expect(h.onError.mock.calls.map((c) => c[0])).toEqual(['Agent execution failed', 'network down']);
   });
 });

@@ -38,7 +38,6 @@ import api from '../services/api';
 import { useCanvasAutoSurface, type CanvasSuppression } from './useCanvasAutoSurface';
 import { useReferencedFiles, outputRows, outputKey, storedOutputRows, type GroupedReferencedFiles, type ReferencedFile } from './useReferencedFiles';
 import { refreshCanvasArtifacts, refreshCanvasSession, setActiveCanvasSession, setCanvasStreaming } from '../services/canvasSession';
-import type { GitStatus } from '../types';
 import { MAX_SNAPSHOT_COMMANDS, MAX_SNAPSHOT_OUTPUTS, type CanvasFileViewReport, type CanvasSnapshot, type UiCommandResult } from '../utils/uiContext';
 import { UI_COMMAND_RESULT_EVENT, type UiCommandResultDetail } from '../utils/uiCommands';
 import { isHiveTab } from '../pages/chat/swarmOut';
@@ -52,9 +51,6 @@ import i18n from '../i18n';
 export interface CanvasFile {
   filePath: string;
   fileName: string;
-  gitStatus?: GitStatus;
-  workspaceId?: string;
-  autoDiff?: boolean;
   /** The git ref to diff the file AGAINST instead of the default HEAD (run_b8ea6d5c
    *  reserved it; run_030dc98e WIRED it). A source-final row carries `<sha>^` (the
    *  pre-run parent of the commit that introduced this run's change), so a
@@ -742,7 +738,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   useEffect(() => {
     let mounted = true;
     const handleOpenFile = async (e: Event) => {
-      const { path: filePath, autoDiff, gitStatus, workspaceId, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page, unfold } = (e as CustomEvent<{ page?: true; unfold?: true; path: string; autoDiff?: boolean; gitStatus?: GitStatus; workspaceId?: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
+      const { path: filePath, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page, unfold } = (e as CustomEvent<{ page?: true; unfold?: true; path: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
       // a page is open and shows it beside itself (places/PageCanvas): no chat's Canvas changes
       if (!filePath || page) return;
       // Landing tab = the event's STAMPED origin tab if present, else the live active
@@ -889,7 +885,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       // so a restored railed tab is never un-railed. Only un-rail when the file actually
       // CHANGES (a re-open of the same path must not fight a deliberate manual re-rail).
       const fileChanged = cur.file?.filePath !== resolvedPath;
-      const opened: CanvasFile = { filePath: resolvedPath, fileName, autoDiff: autoDiff || undefined, gitStatus, workspaceId, baseRef, sessionId: openSessionId ?? productSid, auto: auto || undefined };
+      const opened: CanvasFile = { filePath: resolvedPath, fileName, baseRef, sessionId: openSessionId ?? productSid, auto: auto || undefined };
       if (by === 'agent') {
         // §4: shown and unfolded like the user's own open, but never over unsaved
         // edits and without the "discard?" prompt (the agent must not interrupt).

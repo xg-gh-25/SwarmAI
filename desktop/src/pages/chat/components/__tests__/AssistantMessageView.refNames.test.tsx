@@ -26,7 +26,7 @@ vi.mock('../../../../services/api', () => ({ default: { post, get: vi.fn().mockR
 const copied = vi.hoisted(() => vi.fn());
 vi.mock('../../../../utils/clipboard', () => ({ copyToClipboard: copied }));
 vi.mock('../../../../contexts/HealthContext', () => ({
-  useHealth: () => ({ health: { status: 'connected', lastCheckedAt: null, consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+  useHealth: () => ({ health: { status: 'connected', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
 }));
 const card = vi.hoisted(() => ({ onShown: (() => {}) as () => void }));
 vi.mock('../RefRunCard', () => ({

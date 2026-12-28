@@ -72,8 +72,6 @@ export interface BoundTurn {
   completed: boolean;
   /** the POST of this turn delivered [DONE] */
   postDone: boolean;
-  /** the POST of this turn was lost before [DONE] (the turn may still be running) */
-  postLost?: boolean;
 }
 
 export interface TabTurnState {
@@ -303,7 +301,6 @@ export function onPostLost(
   st: TabTurnState,
   subConnected: boolean,
 ): { verdict: 'detach' | 'fallback'; actions: TurnAction[] } {
-  if (st.bound && st.bound.origin === 'post') st.bound.postLost = true;
   const unbound = st.postPending;
   st.postPending = false;
   if (!subConnected) return { verdict: 'fallback', actions: [] };

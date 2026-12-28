@@ -5,6 +5,5 @@
   "empty": "The code has not been read yet. Choose Re-index first.",
   "title": "Code Graph",
   "counts": "{{nodes}} nodes / {{edges}} edges",
-  "escKey": "ESC",
   "modules": "Modules"
 }

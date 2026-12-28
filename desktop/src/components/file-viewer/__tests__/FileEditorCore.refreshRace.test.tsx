@@ -47,7 +47,7 @@ beforeEach(() => { reads = 0; pending = []; });
 
 describe('FileEditorCore disk refresh vs typing', () => {
   it('an edit typed while the refresh read is in flight is kept', async () => {
-    render(<FileViewer initialFile={{ filePath: '/ws/app.ts', fileName: 'app.ts' }} onClose={() => {}} variant="panel" />);
+    render(<FileViewer initialFile={{ filePath: '/ws/app.ts', fileName: 'app.ts' }} onClose={() => {}} />);
     const ta = await screen.findByTestId('file-editor-textarea') as HTMLTextAreaElement;
     // re-sent until the editor's subscription (a mount effect) has picked one up
     await waitFor(() => { fileChanged(); expect(reads).toBeGreaterThanOrEqual(2); });   // a read is in flight
@@ -57,7 +57,7 @@ describe('FileEditorCore disk refresh vs typing', () => {
   });
 
   it('with no edit, the disk copy is applied', async () => {
-    render(<FileViewer initialFile={{ filePath: '/ws/app.ts', fileName: 'app.ts' }} onClose={() => {}} variant="panel" />);
+    render(<FileViewer initialFile={{ filePath: '/ws/app.ts', fileName: 'app.ts' }} onClose={() => {}} />);
     await screen.findByTestId('file-editor-textarea');
     await waitFor(() => { fileChanged(); expect(reads).toBeGreaterThanOrEqual(2); });
     await act(async () => { release('changed on disk'); });

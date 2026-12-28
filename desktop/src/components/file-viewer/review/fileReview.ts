@@ -26,7 +26,7 @@ export interface Round {
   /** Its text; undefined while it is read, null when it is not text or not there any more. */
   text?: string | null;
 }
-export interface GoTo { comment: CanvasComment; n: number }
+export interface GoTo { comment: CanvasComment }
 
 /** Words that are gone from a page; `show`: goes to what stands in their place. */
 export interface GoneFromPage { text: string; show?: () => void }
@@ -140,12 +140,11 @@ export function useFileReview({ session, path, running, open }: {
   const endRound = useCallback(() => patch((s) => (s.round ? { round: null } : {})), [patch]);
 
   const [goTo, setGoTo] = useState<GoTo | null>(null);
-  const goes = useRef(0);
   const openRef = useRef(open);
   openRef.current = open;
   const go = useCallback((comment: CanvasComment) => {
     see(null);
-    setGoTo({ comment, n: ++goes.current });
+    setGoTo({ comment });
     openRef.current(comment.path);
   }, [see]);
   const went = useCallback(() => setGoTo(null), []);

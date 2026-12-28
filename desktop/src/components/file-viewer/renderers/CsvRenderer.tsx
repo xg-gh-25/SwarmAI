@@ -18,10 +18,7 @@ interface RendererProps {
   filePath: string;
   fileName: string;
   content: string | null;
-  encoding: 'utf-8' | 'base64';
-  mimeType: string;
-  fileSize: number;
-  onStatusInfo?: (info: { pageInfo?: string; rowColCount?: string; customInfo?: string }) => void;
+  onStatusInfo?: (info: { rowColCount?: string }) => void;
 }
 
 /** Maximum rows to display before truncating. */

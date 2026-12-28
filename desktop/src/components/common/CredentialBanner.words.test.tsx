@@ -7,7 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import CredentialBanner from './CredentialBanner';
 
 vi.mock('../../contexts/HealthContext', () => ({
-  useHealth: () => ({ health: { status: 'connected', auth: 'expired', lastCheckedAt: 0, consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+  useHealth: () => ({ health: { status: 'connected', auth: 'expired', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
 }));
 vi.mock('../../services/awsAccount', () => ({
   awsAccountService: {

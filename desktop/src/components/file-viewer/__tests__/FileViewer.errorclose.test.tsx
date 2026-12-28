@@ -57,7 +57,6 @@ vi.mock('../../../services/api', async () => {
 const base = (fileName: string) => ({
   initialFile: { filePath: `/ws/${fileName}`, fileName },
   onClose: vi.fn(),
-  variant: 'panel' as const,
 });
 
 beforeEach(() => vi.clearAllMocks());

@@ -18,13 +18,6 @@ describe('parseComputerLease', () => {
       .toEqual({ state: 'ended', app: null, sessionId: 'hub-s' });
   });
 
-  it('reads the ui_command carrier, fields at the top or under target', () => {
-    expect(parseComputerLease({ type: 'ui_command', cmd: 'computer_lease', state: 'active', app: 'Slack', session_id: 's2' }))
-      .toEqual({ state: 'active', app: 'Slack', sessionId: 's2' });
-    expect(parseComputerLease({ type: 'ui_command', cmd: 'computer_lease', target: { state: 'ended', session_id: 's2' } }))
-      .toEqual({ state: 'ended', app: null, sessionId: 's2' });
-  });
-
   it('is null for everything else', () => {
     expect(parseComputerLease({ type: 'ui_command', cmd: 'open_canvas', state: 'active' })).toBeNull();
     expect(parseComputerLease({ type: 'computer_lease', state: 'paused' })).toBeNull();

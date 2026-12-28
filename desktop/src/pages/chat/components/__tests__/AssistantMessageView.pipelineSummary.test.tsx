@@ -33,7 +33,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('../../../../services/api', () => ({ default: { get: vi.fn() } }));
 vi.mock('../../../../contexts/HealthContext', () => ({
   useHealth: () => ({
-    health: { status: 'connected', lastCheckedAt: null, consecutiveFailures: 0 },
+    health: { status: 'connected', consecutiveFailures: 0 },
     triggerHealthCheck: vi.fn(),
   }),
 }));

@@ -1,7 +1,7 @@
 /**
  * ActCard — the ONE look of every card that waits on the user (design
- * docs/design/2026-10-26-turn-cards-unified.md §1 D): AskUserQuestion, the permission
- * request and the escalation.
+ * docs/design/2026-10-26-turn-cards-unified.md §1 D): AskUserQuestion and the
+ * permission request.
  *
  * - `ActFrame`: the chat column's width (no fixed width: it follows the window),
  *   border, radius, a primary left bar; a header line (icon, title that

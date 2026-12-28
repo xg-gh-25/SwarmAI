@@ -11,31 +11,16 @@
  * an empty DiffView) WITHOUT adding a DiffView empty-state layer — the wrong-layer
  * patch XG explicitly rejected. `baseRef` is STILL threaded end-to-end so the Show
  * Changes toggle diffs against the correct pre-run baseline; only the OPEN default
- * changed (autoDiff:false).
+ * changed.
  */
 import { describe, it, expect } from 'vitest';
-import { outputRowOpenDetail } from '../CanvasOutputRail';
+import { outputRowOpenDetail } from '../../../hooks/railSsot';
 
 describe('outputRowOpenDetail (content-default — diff is a toggle, not the open default)', () => {
-  it('opens a MODIFIED (upd) output on its CONTENT, not a diff', () => {
-    const d = outputRowOpenDetail('src/pages/index.tsx', 'upd');
-    expect(d.path).toBe('src/pages/index.tsx');
-    // XG directive: rows render content; the diff is the Show Changes toggle.
-    expect(d.autoDiff).toBe(false);
-  });
-
-  it('opens a NEW output on content (never a blank/empty diff)', () => {
-    expect(outputRowOpenDetail('src/hooks/useLayout.ts', 'new').autoDiff).toBe(false);
-  });
-
-  it('opens an unbadged output on content', () => {
-    expect(outputRowOpenDetail('a/b.md', undefined).autoDiff).toBe(false);
-  });
-
   it('omits baseRef when none is given (content/knowledge rows → HEAD baseline)', () => {
     // A row with no baseRef arg diffs against HEAD (correct for uncommitted immediate
     // rows). Only source-final rows pass a <sha>^ (see the carry test below).
-    const d = outputRowOpenDetail('src/x.ts', 'upd');
+    const d = outputRowOpenDetail('src/x.ts');
     expect(d.baseRef).toBeUndefined();
   });
 
@@ -43,21 +28,21 @@ describe('outputRowOpenDetail (content-default — diff is a toggle, not the ope
     // A source-final row's display path is repo-relative (repo ≠ workspace) → the bare
     // path 404s at /workspace/file/resolve. The absolutePath resolves for both workspace
     // and source-repo files, so it is the anchor the click must send (run_b8ea6d5c MED).
-    const d = outputRowOpenDetail('backend/core/foo.py', 'upd', '/repo/backend/core/foo.py');
+    const d = outputRowOpenDetail('backend/core/foo.py', '/repo/backend/core/foo.py');
     expect(d.path).toBe('/repo/backend/core/foo.py');
   });
 
   it('carries baseRef through (run_030dc98e — the this-run diff baseline)', () => {
     // A source-final row's <sha>^ must reach the open-file detail so FileViewer diffs
     // against the pre-run parent, not HEAD (which is empty for a committed file).
-    const d = outputRowOpenDetail('backend/foo.py', 'upd', '/repo/backend/foo.py', 'abc1234^');
+    const d = outputRowOpenDetail('backend/foo.py', '/repo/backend/foo.py', 'abc1234^');
     expect(d.baseRef).toBe('abc1234^');
     // content/knowledge rows pass no baseRef → undefined → FileViewer defaults to HEAD.
-    expect(outputRowOpenDetail('Knowledge/x.md', 'new').baseRef).toBeUndefined();
+    expect(outputRowOpenDetail('Knowledge/x.md').baseRef).toBeUndefined();
   });
 
   it('falls back to the display path when no absolutePath (content/knowledge rows)', () => {
-    const d = outputRowOpenDetail('Knowledge/foo.md', 'new');
+    const d = outputRowOpenDetail('Knowledge/foo.md');
     expect(d.path).toBe('Knowledge/foo.md');
   });
 
@@ -67,8 +52,8 @@ describe('outputRowOpenDetail (content-default — diff is a toggle, not the ope
     // path read-only. Internal rows pass no sessionId → undefined → home-only guard.
     // Fixture is a real user location, not /private/tmp: canvas_noise now denies OS
     // temp, so a temp path can no longer produce an external row at all.
-    const d = outputRowOpenDetail('extrepo/hello.py', 'new', '/Users/x/Desktop/extrepo/hello.py', undefined, 'sess-xyz');
+    const d = outputRowOpenDetail('extrepo/hello.py', '/Users/x/Desktop/extrepo/hello.py', undefined, 'sess-xyz');
     expect(d.sessionId).toBe('sess-xyz');
-    expect(outputRowOpenDetail('Knowledge/x.md', 'new').sessionId).toBeUndefined();
+    expect(outputRowOpenDetail('Knowledge/x.md').sessionId).toBeUndefined();
   });
 });

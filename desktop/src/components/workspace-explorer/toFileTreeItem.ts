@@ -12,7 +12,6 @@
  *   model does not use these fields.
  * - `isSwarmWorkspace` is intentionally omitted (defaults to undefined/falsy);
  *   the SwarmWorkspace warning is handled at the ThreeColumnLayout level.
- * - `children` are recursively mapped via optional chaining.
  */
 
 import type { TreeNode } from '../../types';
@@ -26,7 +25,6 @@ export function toFileTreeItem(node: TreeNode): FileTreeItem {
     path: node.path,
     workspaceId: '',
     workspaceName: '',
-    children: node.children?.map(toFileTreeItem),
     gitStatus: node.gitStatus,
   };
 }

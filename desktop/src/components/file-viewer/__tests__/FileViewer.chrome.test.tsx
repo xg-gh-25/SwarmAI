@@ -2,8 +2,6 @@
  * FileViewer chrome de-duplication (v6 Canvas redesign, run_09431085).
  *
  * Business rules under test:
- *  - PANEL variant does NOT render the horizontal FileViewerTabBar (the OUTPUTS
- *    list is the file selector); MODAL variant still renders it.
  *  - The one bar (ViewerBar) is not added for view types that delegate to
  *    FileEditorCore (text/markdown/svg): those draw it themselves, and a second one
  *    would sit under it. Every other type gets it (csv → CsvRenderer, image, etc).
@@ -22,9 +20,6 @@ import FileViewer from '../FileViewer';
 // Stub the heavy editor + renderers to leaf nodes.
 vi.mock('../../common/FileEditorCore', () => ({
   default: () => <div data-testid="file-editor-core-stub" />,
-}));
-vi.mock('../FileViewerTabBar', () => ({
-  default: () => <div data-testid="file-viewer-tabbar-stub" />,
 }));
 // Reports its size as the real one does, from an effect.
 const { CsvStub } = vi.hoisted(() => ({
@@ -57,22 +52,11 @@ vi.mock('../../../services/api', () => ({
 const base = (fileName: string) => ({
   initialFile: { filePath: `/ws/${fileName}`, fileName },
   onClose: vi.fn(),
-  variant: 'panel' as const,
 });
 
 beforeEach(() => vi.clearAllMocks());
 
 describe('FileViewer — chrome dedup (v6)', () => {
-  it('panel variant does NOT render the horizontal tab bar', () => {
-    render(<FileViewer {...base('notes.md')} />);
-    expect(screen.queryByTestId('file-viewer-tabbar-stub')).toBeNull();
-  });
-
-  it('modal variant DOES render the tab bar', () => {
-    render(<FileViewer {...base('notes.md')} variant="modal" />);
-    expect(screen.getByTestId('file-viewer-tabbar-stub')).toBeTruthy();
-  });
-
   it('adds no second bar for markdown (FileEditorCore draws its own)', async () => {
     render(<FileViewer {...base('notes.md')} />);
     await waitFor(() => expect(screen.getByTestId('file-editor-core-stub')).toBeTruthy());

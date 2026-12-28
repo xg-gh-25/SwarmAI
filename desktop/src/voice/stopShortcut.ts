@@ -30,8 +30,6 @@ export interface StopShortcutLifecycle {
   activeSessions(): string[];
   /** a new accelerator (Settings): re-registered at once while a lease is active */
   setAccelerator(accelerator: string): Promise<void>;
-  /** the last registration error, or null */
-  lastError(): string | null;
 }
 
 /** the key of a lease event that names no session */
@@ -44,7 +42,6 @@ export function createStopShortcutLifecycle(
   const leases = new Set<string>();
   let accelerator = initialAccelerator;
   let registered = false;
-  let error: string | null = null;
   let chain: Promise<void> = Promise.resolve();
 
   const sync = (): Promise<void> => {
@@ -54,10 +51,8 @@ export function createStopShortcutLifecycle(
       try {
         await shell.setStopShortcut(want, accelerator);
         registered = want;
-        error = null;
-      } catch (e) {
+      } catch {
         // the shell kept what it had: a failed register holds none, a failed unregister still holds it
-        error = e instanceof Error ? e.message : String(e);
       }
     });
     return chain;
@@ -82,9 +77,8 @@ export function createStopShortcutLifecycle(
         try {
           await shell.setStopShortcut(false, accelerator);
           registered = false;
-          error = null;
-        } catch (e) {
-          error = e instanceof Error ? e.message : String(e);
+        } catch {
+          // still registered, as the shell reported
         }
       });
       return chain;
@@ -99,14 +93,11 @@ export function createStopShortcutLifecycle(
       chain = chain.then(async () => {
         try {
           await shell.setStopShortcut(true, accelerator);
-          error = null;
-        } catch (e) {
-          error = e instanceof Error ? e.message : String(e);
+        } catch {
           registered = false;
         }
       });
       return chain;
     },
-    lastError: () => error,
   };
 }

@@ -20,13 +20,12 @@
  * module singleton are deleted, the event NAMES survive as the command vocabulary and
  * this bridge remains their only consumer).
  *   • agent/card dispatch `swarm:show-<id>` → openOverlay(<id>)  [afferent OPEN]
- *   • openOverlay itself dispatches BACK_TO_CHAT_EVENT           [efferent close-legacy]
- *   • BACK_TO_CHAT_EVENT (not our own) → null activeOverlay      [close]
+ *   • BACK_TO_CHAT_EVENT → null activeOverlay                    [close]
  * Net: exactly one fullscreen surface open at any time; the agent can open every
  * non-Library surface by its show-event (Library is deliberately absent from
  * ALL_SHOW_EVENTS — nav-card-only, banned from the agent allowlist).
  */
-import { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef, ReactNode } from 'react';
+import { createContext, useContext, useState, useCallback, useMemo, useEffect, ReactNode } from 'react';
 import { BACK_TO_CHAT_EVENT, ALL_SHOW_EVENTS } from '../components/layout/useExclusiveOverlay';
 import type { OverlayId } from '../components/layout/overlayIds';
 import { goSwarmOut } from '../stores/mainPlaceStore';
@@ -46,7 +45,7 @@ export type { OverlayId };
 interface OverlayContextValue {
   /** The single currently-open surface, or null. At most one — the whole point. */
   activeOverlay: OverlayId | null;
-  /** Open a surface. Closes any legacy overlay first (hybrid bridge). Idempotent. */
+  /** Open a surface. Idempotent. */
   openOverlay: (id: OverlayId) => void;
   /** Close the active surface (if any). */
   closeOverlay: () => void;
@@ -73,24 +72,7 @@ export function OverlayProvider({ children }: OverlayProviderProps) {
   const [activeOverlay, setActiveOverlay] = useState<OverlayId | null>(null);
   const [agentId, setAgentId] = useState<string | null>(null);
 
-  // A guard so the BACK_TO_CHAT_EVENT we dispatch when opening a new-host overlay
-  // does not immediately null the very overlay we are opening (our own broadcast
-  // must close LEGACY overlays, not this context). Ref, not state — read/written
-  // synchronously within one open() call, never triggers a render.
-  const openingSelf = useRef(false);
-
   const openOverlay = useCallback((id: OverlayId) => {
-    // Close any still-mounted legacy overlay (SwarmWSOverlay/BrainHubDemoOverlay etc.,
-    // pending M5 deletion) before we open. Our OWN show-event/back-to-chat listeners
-    // below would otherwise re-enter — guard them for this synchronous tick.
-    // No try/finally needed: per the DOM spec, dispatchEvent does NOT rethrow a
-    // listener's exception to the caller (it reports to window.onerror and continues),
-    // so `= false` always runs. Verified by mutation test (run_fdeaead8): behavior is
-    // byte-identical with/without a guard, and a throwing legacy listener does not
-    // wedge the flag — so a guard would be defensive code for an impossible state.
-    openingSelf.current = true;
-    window.dispatchEvent(new CustomEvent(BACK_TO_CHAT_EVENT));
-    openingSelf.current = false;
     // the pipelines are a view of the Swarm Out tab (overlayIds.ROUTED_IDS), not a page
     // over the chat: every link that opens them goes there
     if (id === 'pipeline') {
@@ -107,8 +89,7 @@ export function OverlayProvider({ children }: OverlayProviderProps) {
 
   // Show-event bridge: a `swarm:show-<id>` window event (from a nav card OR the agent's
   // ui_action) OPENS the mapped surface — this context is the sole opener now that every
-  // ALL_SHOW_EVENTS surface is registered. BACK_TO_CHAT closes. `openingSelf` filters
-  // the BACK_TO_CHAT that openOverlay itself fires (targets legacy overlays only).
+  // ALL_SHOW_EVENTS surface is registered. BACK_TO_CHAT closes.
   useEffect(() => {
     const openFromShow = (e: Event) => {
       // 'swarm:show-todo' → 'todo'. The cast is sound WITHOUT a runtime guard: these
@@ -117,14 +98,9 @@ export function OverlayProvider({ children }: OverlayProviderProps) {
       // a registered OverlayId. A runtime isOverlayId() here would be dead code for an
       // impossible state (PIT77); the test is the guard.
       const id = e.type.slice(SHOW_EVENT_PREFIX.length) as OverlayId;
-      // Reuse openOverlay so the efferent close-legacy broadcast + guard run uniformly.
       openOverlay(id);
     };
-    const closeFromBackToChat = () => {
-      // Ignore the broadcast our OWN openOverlay just fired (it targets legacy only).
-      if (openingSelf.current) return;
-      setActiveOverlay(null);
-    };
+    const closeFromBackToChat = () => setActiveOverlay(null);
     ALL_SHOW_EVENTS.forEach((ev) => window.addEventListener(ev, openFromShow));
     window.addEventListener(BACK_TO_CHAT_EVENT, closeFromBackToChat);
     return () => {

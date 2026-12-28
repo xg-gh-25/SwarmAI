@@ -945,7 +945,7 @@ export function StageGroup({ zone, ctx, mustOpen }: { zone: StageZone; ctx: Zone
       {zone.status === 'done' && (zone.summary || zone.docs?.length) ? (
         // what the stage produced stays visible when its work is folded
         <div className={`${INNER_GAP} ${GROUP_BODY}`}>
-          <StageResult summary={zone.summary} docs={zone.docs} renderText={ctx.renderText} />
+          <StageResult summary={zone.summary} docs={zone.docs} />
         </div>
       ) : null}
       {open && zone.body.length > 0 && (
@@ -965,14 +965,14 @@ function BodyZone({ zone, ctx }: { zone: Zone; ctx: ZoneContext }) {
   // a card and a stage-result row are positioned by kind, not by the stage body they
   // are in: back out to the first-level columns (card at 0, mark in the gutter)
   if (zone.kind === 'needs' || zone.kind === 'failure') return <div data-testid="card-slot" data-attn={zoneAttention(zone)} className={HANG}>{ctx.renderNeeds(zone)}</div>;
-  if (zone.kind === 'stageResult') return <div data-attn={zoneAttention(zone)} className={HANG}><StageResultRow zone={zone} ctx={ctx} /></div>;
+  if (zone.kind === 'stageResult') return <div data-attn={zoneAttention(zone)} className={HANG}><StageResultRow zone={zone} /></div>;
   if (zone.kind === 'products') return <div data-testid="zone-products" data-attn={zoneAttention(zone)} {...ANCHOR_PROPS}>{ctx.renderProducts?.(zone)}</div>;
   if (zone.kind === 'dispatch') return <div data-testid="zone-dispatch" data-attn={zoneAttention(zone)} {...ANCHOR_PROPS}>{ctx.renderDispatch?.(zone)}</div>;
   return null;
 }
 
 /** A direct run's completed stage (no stage groups there): its name, summary, documents. */
-function StageResultRow({ zone, ctx }: { zone: Extract<Zone, { kind: 'stageResult' }>; ctx: ZoneContext }) {
+function StageResultRow({ zone }: { zone: Extract<Zone, { kind: 'stageResult' }> }) {
   const b = zone.block;
   const docs = b.docs?.length ? b.docs : b.doc ? [b.doc] : [];
   return (
@@ -982,7 +982,7 @@ function StageResultRow({ zone, ctx }: { zone: Extract<Zone, { kind: 'stageResul
         <span className={`${TAG} text-[var(--color-text-secondary)]`}>{stageName(b.stage)}</span>
       </div>
       <div className={`${INNER_GAP} ${GROUP_BODY}`}>
-        <StageResult summary={b.summary} docs={docs} renderText={ctx.renderText} />
+        <StageResult summary={b.summary} docs={docs} />
       </div>
     </div>
   );
@@ -1042,7 +1042,7 @@ export function TurnZoneList({ zones, ctx, hasOpenQuestionIn }: {
             );
             break;
           case 'stage': el = <StageGroup zone={z} ctx={ctx} mustOpen={hasOpenQuestionIn(z)} />; break;
-          case 'stageResult': el = <StageResultRow zone={z} ctx={ctx} />; break;
+          case 'stageResult': el = <StageResultRow zone={z} />; break;
           case 'gate': el = <GateRow zone={z} />; break;
           case 'stopped':
             el = z.byUser && z.receipt && (z.receipt.calls.length || z.receipt.agents.length)

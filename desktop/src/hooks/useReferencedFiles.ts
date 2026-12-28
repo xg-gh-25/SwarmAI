@@ -67,12 +67,8 @@ export interface ReferencedFile {
   absolutePath: string;
   /** Basename for display */
   fileName: string;
-  /** How this file was referenced */
-  operation: FileOperation;
   /** When first seen (ms since epoch) */
   firstSeen: number;
-  /** Number of times referenced */
-  count: number;
   /** Unified review verdict kind (undefined from an older backend). */
   kind?: ReviewKind;
   /** Git ref to diff this file AGAINST (run_030dc98e): a source-final row carries
@@ -133,9 +129,7 @@ export function toReferencedFile(a: SessionArtifact, sessionId?: string): Refere
     path: a.path,
     absolutePath: a.absolutePath,
     fileName: basename(a.path),
-    operation: 'written',
     firstSeen: Number.isNaN(t) ? 0 : t,
-    count: a.writes,
     kind: a.kind as ReviewKind | undefined,
     baseRef: a.baseRef,
     sessionId,
@@ -175,5 +169,5 @@ export function useReferencedFiles(sessionId: string | null | undefined) {
   const sid = sessionId ?? null;
   const artifacts = useCanvasSessionArtifacts(sid);
   const files = useMemo(() => groupArtifacts(artifacts, sid ?? undefined), [artifacts, sid]);
-  return { files, totalCount: files.written.length };
+  return { files };
 }

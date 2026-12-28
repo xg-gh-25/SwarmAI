@@ -10,7 +10,6 @@ interface ScreenshotButtonProps {
   onError: (message: string) => void;
   disabled?: boolean;
   canAddMore?: boolean;
-  className?: string;
   /**
    * Capture function — defaults to the real Tauri command. Injectable so the
    * component's orchestration (click → capture → onCaptured/onError) is unit
@@ -33,7 +32,6 @@ export function ScreenshotButton({
   onError,
   disabled = false,
   canAddMore = true,
-  className,
   capture = captureCurrentScreen,
 }: ScreenshotButtonProps) {
   const { t } = useTranslation();
@@ -78,8 +76,7 @@ export function ScreenshotButton({
         'icon-btn transition-colors',
         isDisabled
           ? 'text-[var(--color-text-muted)]/50 cursor-not-allowed'
-          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]',
-        className
+          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]'
       )}
       title={
         !canAddMore

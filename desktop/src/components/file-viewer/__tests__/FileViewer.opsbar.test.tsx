@@ -44,7 +44,6 @@ vi.mock('../../../services/api', () => ({
 const base = (fileName: string) => ({
   initialFile: { filePath: `/ws/out/${fileName}`, fileName },
   onClose: vi.fn(),
-  variant: 'panel' as const,
 });
 
 beforeEach(() => vi.clearAllMocks());
@@ -93,33 +92,15 @@ describe('FileViewer — non-text file-op cluster', () => {
     expect(screen.queryByTestId('viewer-bar')).toBeNull();
   });
 
-  it('when onAttachToChat prop IS provided, attach calls it instead of dispatching the event', async () => {
-    const onAttachToChat = vi.fn();
-    const events: CustomEvent[] = [];
-    const listener = (e: Event) => events.push(e as CustomEvent);
-    window.addEventListener('swarm:attach-file', listener);
-    try {
-      render(<FileViewer {...base('deck.html')} onAttachToChat={onAttachToChat} />);
-      await waitFor(() => expect(screen.getByTestId('send-out')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('send-out'));
-      fireEvent.click(screen.getByTestId('send-out-attach'));
-      expect(onAttachToChat).toHaveBeenCalledTimes(1);
-      expect(events).toHaveLength(0); // prop wins, no event fallback
-    } finally {
-      window.removeEventListener('swarm:attach-file', listener);
-    }
-  });
-
-  it('a view that is only looked at (the Outputs page) sends out without a chat, and has no refresh', async () => {
-    render(<FileViewer {...base('deck.html')} readOnly />);
+  it('a file beside a page (noChat) sends out without a chat', async () => {
+    render(<FileViewer {...base('deck.html')} noChat />);
     await waitFor(() => expect(screen.getByTestId('send-out')).toBeTruthy());
-    expect(screen.queryByTestId('bar-refresh')).toBeNull();
     fireEvent.click(screen.getByTestId('send-out'));
     expect(screen.getByTestId('send-out-copy')).toBeTruthy();
     for (const id of ['send-out-attach', 'send-out-word', 'send-out-mail', 'send-out-add']) expect(screen.queryByTestId(id)).toBeNull();
   });
 
-  it('text file (panel, no onAttachToChat): the editor still gets attach, which dispatches swarm:attach-file (C3)', async () => {
+  it('text file: the editor gets attach, which dispatches swarm:attach-file (C3)', async () => {
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('swarm:attach-file', listener);

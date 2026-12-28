@@ -20,14 +20,12 @@ import { tf } from '../tf';
 
 const ICON: Record<TabNoticeSeverity, string> = {
   info: 'info',
-  success: 'check_circle',
   warning: 'warning',
   error: 'error',
 };
 
 const TONE: Record<TabNoticeSeverity, string> = {
   info: 'text-[var(--color-text-muted)]',
-  success: 'text-[var(--color-success,#22c55e)]',
   warning: 'text-[var(--color-warning,#f59e0b)]',
   error: 'text-[var(--color-error,#ef4444)]',
 };

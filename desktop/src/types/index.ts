@@ -230,22 +230,6 @@ export interface CmdPermissionContent {
   decision?: 'approve' | 'deny' | 'expired';
 }
 
-export interface EscalationOption {
-  label: string;
-  description: string;
-  recommended?: boolean;
-}
-
-export interface EscalationContent {
-  type: 'escalation';
-  id: string;
-  severity: 'low' | 'medium' | 'high' | 'critical';
-  reason: string;
-  options: EscalationOption[];
-  status: 'pending' | 'resolved';
-  resolution?: string;
-}
-
 /**
  * A pipeline stage that run.json records as finished — written by the BACKEND
  * (backend/core/pipeline_stage_events.py) when an artifact_cli call returns, never
@@ -345,10 +329,6 @@ export interface PipelineRunContent {
   requirement: string;
   /** The stage in progress when the run was announced (a resumed run, mid-way). */
   current?: string | null;
-  /** The run's plan as the chat lists it: every stage and every gate the profile
-   *  runs, in order (backend pipeline_stage_events.checklist). Empty until EVALUATE
-   *  sets the profile; a later block of the same run then carries it. */
-  checklist?: Array<{ stage: string; gate: boolean }>;
   at: string;
 }
 
@@ -628,7 +608,7 @@ export interface SwarmOutPlanContent {
   text?: string;
 }
 
-export type ContentBlock = TextContent | ToolUseContent | ToolResultContent | AskUserQuestionContent | CmdPermissionContent | ThinkingContent | EscalationContent | PipelineStageContent
+export type ContentBlock = TextContent | ToolUseContent | ToolResultContent | AskUserQuestionContent | CmdPermissionContent | ThinkingContent | PipelineStageContent
   | PipelineRunContent | PipelineAttentionContent | PipelineSummaryContent | TurnDeliverablesContent | TurnChangesContent | TurnLookContent
   | TurnNoticeContent | BackgroundFinishedContent | TurnStopContent | TurnProductContent
   | TurnOutcomeContent | SwarmOutDispatchContent | SwarmRunContent | SwarmOutPlanContent;
@@ -783,7 +763,7 @@ export type SessionActivity =
   | 'idle' | 'preparing' | 'starting' | 'waiting' | 'streaming' | 'waiting_input' | 'stopping';
 
 export interface StreamEvent {
-  type: 'assistant' | 'tool_use' | 'tool_result' | 'result' | 'error' | 'reconnecting' | 'session_resuming' | 'ask_user_question' | 'session_start' | 'session_cleared' | 'accepted' | 'cmd_permission_request' | 'cmd_permission_decision' | 'cmd_permission_acknowledged' | 'heartbeat' | 'agent_activity' | 'tool_invocation' | 'capability_activated' | 'sources_updated' | 'summary_updated' | 'context_warning' | 'context_compacting' | 'context_compacted' | 'compaction_guard' | 'mcp_health_warning' | 'recovery_exhausted' | 'still_working' | 'turn_phase' | (string & {});
+  type: 'assistant' | 'tool_use' | 'tool_result' | 'result' | 'error' | 'reconnecting' | 'session_resuming' | 'ask_user_question' | 'session_start' | 'accepted' | 'cmd_permission_request' | 'heartbeat' | 'context_warning' | 'context_compacting' | 'context_compacted' | 'compaction_guard' | 'mcp_health_warning' | 'recovery_exhausted' | 'still_working' | 'turn_phase' | (string & {});
   content?: ContentBlock[];
   model?: string;
   sessionId?: string;
@@ -800,11 +780,6 @@ export interface StreamEvent {
   toolInput?: Record<string, unknown>;
   reason?: string;
   options?: string[];
-  // CmdPermissionDecision fields (response to cmd_permission_request)
-  decision?: 'approve' | 'deny';
-  // SessionCleared fields (for /clear command)
-  oldSessionId?: string;
-  newSessionId?: string;
   // Heartbeat fields
   timestamp?: number;
   // Long-turn "still_working" notice fields
@@ -887,31 +862,16 @@ export interface StreamEvent {
     cache_read_input_tokens?: number;
     cache_creation_input_tokens?: number;
   };
-  // TSCC telemetry fields
-  threadId?: string;
   agentName?: string;
   description?: string;
-  capabilityType?: string;
-  capabilityName?: string;
   label?: string;
-  sourcePath?: string;
   origin?: string;
-  keySummary?: string[];
   // Streaming delta fields (partial message updates)
   text?: string;         // text_delta: incremental text chunk
   thinking?: string;     // thinking_delta: incremental thinking chunk
   index?: number;        // content block index for deltas
   /** the streamed block a start/delta belongs to ("<message>:<index>", backend) */
   block?: string;
-}
-
-// Human-in-the-Loop Permission Types
-export interface PermissionRequest {
-  requestId: string;
-  toolName: string;
-  toolInput: Record<string, unknown>;
-  reason: string;
-  options: string[];
 }
 
 export interface PermissionResponse {
@@ -942,17 +902,6 @@ export interface RateLimitErrorResponse extends ErrorResponse {
 export const ErrorCodes = {
   // Validation (400)
   VALIDATION_FAILED: 'VALIDATION_FAILED',
-  // Authentication (401)
-  AUTH_TOKEN_MISSING: 'AUTH_TOKEN_MISSING',
-  AUTH_TOKEN_INVALID: 'AUTH_TOKEN_INVALID',
-  AUTH_TOKEN_EXPIRED: 'AUTH_TOKEN_EXPIRED',
-  // Authorization (403)
-  FORBIDDEN: 'FORBIDDEN',
-  // Not Found (404)
-  AGENT_NOT_FOUND: 'AGENT_NOT_FOUND',
-  SKILL_NOT_FOUND: 'SKILL_NOT_FOUND',
-  MCP_SERVER_NOT_FOUND: 'MCP_SERVER_NOT_FOUND',
-  SESSION_NOT_FOUND: 'SESSION_NOT_FOUND',
   // Conflict (409)
   DUPLICATE_RESOURCE: 'DUPLICATE_RESOURCE',
   POLICY_VIOLATION: 'POLICY_VIOLATION',
@@ -960,11 +909,8 @@ export const ErrorCodes = {
   RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED',
   // Server (500)
   SERVER_ERROR: 'SERVER_ERROR',
-  AGENT_EXECUTION_ERROR: 'AGENT_EXECUTION_ERROR',
-  AGENT_TIMEOUT: 'AGENT_TIMEOUT',
   // Service (503)
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
-  DATABASE_UNAVAILABLE: 'DATABASE_UNAVAILABLE',
 } as const;
 
 export interface WorkspaceFileContent {
@@ -1296,21 +1242,11 @@ export interface HealthState {
   /** Credential status from /health. Undefined until the first poll that
    *  carried an auth field; treated as 'unknown' (no banner) when absent. */
   auth?: AuthStatus;
-  lastCheckedAt: number | null;
   consecutiveFailures: number;
   /** Why it is not 'connected' (hooks/backendIssue.ts): a short label for the
    *  header and a sentence for the toast / tooltip. Absent when connected. */
   issue?: { kind: string; cause: string; short: string; detail: string };
 }
-
-// ============== Rate Limit Types ==============
-
-export interface RateLimitEntry {
-  endpoint: string;
-  expiresAt: number;
-  retryAfterSec: number;
-}
-
 
 // ============== Todo Types (canonical Todo entity) ==============
 

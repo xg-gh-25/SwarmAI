@@ -12,7 +12,7 @@
  * driving a genuine chat-tab switch, so the leak on the render path is exercised.
  *
  * Mocks ONLY the leaves: `api` (file content fetch) + FileEditorCore (the heavy
- * editor). The tab-strip renders `tab.fileName` (FileViewerTabBar) — that visible
+ * editor). The viewer shows the file it was given — that visible
  * label is the bleed assertion handle.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

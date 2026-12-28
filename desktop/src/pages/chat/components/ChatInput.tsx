@@ -11,9 +11,6 @@ import { ContextUsageRing } from './ContextUsageRing';
 import { SYSTEM_COMMANDS } from '../constants';
 import type { SlashCommand } from '../constants';
 import type { Skill } from '../../../types';
-import type { DropPayload } from './RightSidebar/types';
-import { todosService } from '../../../services/todos';
-import { useVoiceRecorder } from '../../../hooks/useVoiceRecorder';
 import { VoiceConversationIndicator } from '../../../components/chat/VoiceConversationIndicator';
 import type { VoiceConversationState } from '../../../hooks/useVoiceConversation';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../injectChatInput';
@@ -136,19 +133,17 @@ interface ChatInputProps {
   onExpandedChange: (expanded: boolean) => void;
   /** External disabled flag (e.g. backend disconnected). Disables input and action buttons. */
   disabled?: boolean;
-  /** Ref to the currently active tab ID — read synchronously at drop time for tab-scoped isolation. */
+  /** Ref to the currently active tab ID — read synchronously for tab-scoped isolation. */
   activeTabIdRef?: React.RefObject<string | null>;
-  /** Per-tab draft text storage — drop operations write to the entry keyed by active tab ID. */
+  /** Per-tab draft text storage, keyed by tab ID: an injected text is written there too. */
   inputValueMapRef?: React.MutableRefObject<Map<string, string>>;
-  /** Callback to propagate draft text changes to the per-tab storage layer. */
-  onInputValueChange?: (tabId: string, value: string) => void;
   /** Callback to trigger context refresh (same-tab restart with resume) */
   onRefreshContext?: () => void;
   /** Available skills for slash command picker */
   skills?: Skill[];
   /** Voice conversation mode state (off = normal text mode) */
   voiceConversationState?: VoiceConversationState;
-  /** Toggle voice conversation mode on/off */
+  /** Toggle voice conversation mode on/off; absent where the microphone is not supported */
   onVoiceConversationToggle?: () => void;
   /** Interrupt TTS playback and return to listening */
   onVoiceConversationInterrupt?: () => void;
@@ -197,7 +192,6 @@ export function ChatInput({
   disabled = false,
   activeTabIdRef,
   inputValueMapRef,
-  onInputValueChange,
   onRefreshContext,
   skills = [],
   voiceConversationState = 'off',
@@ -212,40 +206,11 @@ export function ChatInput({
   const [isDragging, setIsDragging] = useState(false);
   const [lineCount, setLineCount] = useState(1);
   const [modeAnnouncement, setModeAnnouncement] = useState('');
-  const [voiceError, setVoiceError] = useState<string | null>(null);
-  const voiceErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Ref to always have the latest inputValue inside callbacks (avoids stale closure)
   const inputValueRef = useRef(inputValue);
   inputValueRef.current = inputValue;
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
-
-  // Cleanup voice error timer on unmount
-  useEffect(() => {
-    return () => {
-      if (voiceErrorTimerRef.current) clearTimeout(voiceErrorTimerRef.current);
-    };
-  }, []);
-
-  // Stable callbacks for voice recorder (avoids unnecessary hook re-creation)
-  const handleVoiceTranscript = useCallback((text: string) => {
-    const current = inputValueRef.current;
-    const separator = current && !current.endsWith(' ') ? ' ' : '';
-    onInputChange(current + separator + text);
-    setVoiceError(null);
-  }, [onInputChange]);
-
-  const handleVoiceError = useCallback((err: string) => {
-    setVoiceError(err);
-    if (voiceErrorTimerRef.current) clearTimeout(voiceErrorTimerRef.current);
-    voiceErrorTimerRef.current = setTimeout(() => setVoiceError(null), 4000);
-  }, []);
-
-  // Voice recording — append transcribed text to current input
-  const { voiceState, toggleRecording, isSupported: voiceSupported } = useVoiceRecorder({
-    onTranscript: handleVoiceTranscript,
-    onError: handleVoiceError,
-  });
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const maxHeightRef = useRef<number>(400); // fallback: 20 * 20px
@@ -648,88 +613,13 @@ export function ChatInput({
       e.preventDefault();
       setIsDragging(false);
 
-      // 1. Existing file-drop behavior — unchanged
       const files = Array.from(e.dataTransfer.files);
       if (files.length > 0) {
         e.stopPropagation();        // the chat around it takes files too: they came in twice
         onAddFiles(files);
-        return;
       }
-
-      // 2. Radar DropPayload (application/json) processing
-      const jsonData = e.dataTransfer.getData('application/json');
-      if (!jsonData) return;
-
-      let payload: DropPayload;
-      try {
-        const parsed = JSON.parse(jsonData);
-        // Validate discriminator and required fields before casting
-        if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
-          console.warn('[ChatInput] Drop payload missing type discriminator');
-          return;
-        }
-        payload = parsed as DropPayload;
-      } catch {
-        console.warn('[ChatInput] Invalid JSON in drop payload');
-        return;
-      }
-
-      if (payload.type !== 'radar-todo' && payload.type !== 'radar-artifact') return;
-
-      // Build the text to insert based on payload type
-      let text: string;
-      if (payload.type === 'radar-todo') {
-        // Include todo ID so agent can retrieve full work packet via todo_db.py get <id>
-        const idPrefix = payload.id.slice(0, 8);
-        text = `[ToDo:${idPrefix}] ${payload.title}`;
-        if (payload.context) {
-          text += `\n${payload.context}`;
-        }
-
-        // Bind todo to session for lifecycle auto-completion
-        const tabId = activeTabIdRef?.current;
-        if (tabId && payload.id) {
-          todosService.bindToSession(tabId, payload.id).catch((err: unknown) =>
-            console.warn('[ChatInput] Failed to bind todo to session:', err)
-          );
-        }
-      } else {
-        text = `[Artifact] ${payload.title} (${payload.path})`;
-      }
-
-      // --- SYNCHRONOUS read-and-write: no await, no setTimeout, no setState callback ---
-      // Read active tab ID from ref at drop time (Principle 2 & 13: never from React state)
-      const activeTabId = activeTabIdRef?.current ?? null;
-
-      if (activeTabId && inputValueMapRef && onInputValueChange) {
-        // Read existing draft for this tab, initialize if missing
-        const existing = inputValueMapRef.current.get(activeTabId) ?? '';
-        const newValue = existing ? `${existing}\n${text}` : text;
-        // Write to per-tab draft storage keyed by active tab ID
-        inputValueMapRef.current.set(activeTabId, newValue);
-        // Notify parent of the change for this specific tab
-        onInputValueChange(activeTabId, newValue);
-      }
-
-      // Only update the visible textarea if the drop-time tab matches the currently rendered tab
-      // (inputValue is the display mirror for the active tab, so we update it directly)
-      if (activeTabId && activeTabIdRef?.current === activeTabId) {
-        const existing = inputValue;
-        const newValue = existing ? `${existing}\n${text}` : text;
-        onInputChange(newValue);
-      }
-
-      // Focus the input cursor after population
-      requestAnimationFrame(() => {
-        textareaRef.current?.focus();
-        const el = textareaRef.current;
-        if (el) {
-          el.selectionStart = el.value.length;
-          el.selectionEnd = el.value.length;
-        }
-      });
     },
-    [onAddFiles, activeTabIdRef, inputValueMapRef, onInputValueChange, inputValue, onInputChange]
+    [onAddFiles]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -1035,8 +925,8 @@ export function ChatInput({
                 disabled={isProcessingFiles || disabled}
                 canAddMore={canAddMore}
               />
-              {/* Voice mode toggle: conversation mode (if handler provided) or fallback to single-shot mic */}
-              {voiceSupported && onVoiceConversationToggle && (
+              {/* Voice conversation mode toggle */}
+              {onVoiceConversationToggle && (
                 <button
                   onClick={onVoiceConversationToggle}
                   disabled={disabled}
@@ -1056,40 +946,6 @@ export function ChatInput({
                   </span>
                 </button>
               )}
-              {/* Fallback: single-shot mic when no conversation handler */}
-              {voiceSupported && !onVoiceConversationToggle && (
-                <button
-                  onClick={toggleRecording}
-                  disabled={voiceState === 'processing' || disabled}
-                  aria-pressed={voiceState === 'recording'}
-                  aria-label={voiceState === 'recording' ? t('ui.ChatInput.stopRecording') : t('ui.ChatInput.startVoiceInput')}
-                  className={clsx(
-                    'icon-btn transition-all',
-                    voiceState === 'recording'
-                      ? 'text-red-500 bg-red-500/10 animate-pulse'
-                      : voiceState === 'processing'
-                        ? 'text-[var(--color-text-muted)] opacity-60 cursor-wait'
-                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]',
-                    disabled && 'opacity-50 cursor-not-allowed',
-                  )}
-                  title={
-                    voiceState === 'recording'
-                      ? t('ui.ChatInput.stopRecording')
-                      : voiceState === 'processing'
-                        ? t('ui.ChatInput.transcribing')
-                        : t('ui.ChatInput.startVoiceInput')
-                  }
-                >
-                  <span className="material-symbols-outlined icon-sm">
-                    {voiceState === 'processing' ? 'hourglass_top' : 'mic'}
-                  </span>
-                </button>
-              )}
-              {voiceError && (
-                <span className="text-xs text-red-400 max-w-[200px] truncate" title={voiceError}>
-                  {voiceError}
-                </span>
-              )}
               {/* Voice conversation indicator */}
               {voiceConversationState !== 'off' && (
                 <VoiceConversationIndicator
@@ -1108,7 +964,7 @@ export function ChatInput({
             <div className="flex items-center gap-2">
               <ProjectAgentChip fact={promptMetadata?.projectAgent} />
               <TSCCPopoverButton sessionId={sessionId ?? null} metadata={promptMetadata ?? null} />
-              <ContextUsageRing pct={contextPct ?? null} level={contextLevel ?? null} size={18} showLabel />
+              <ContextUsageRing pct={contextPct ?? null} level={contextLevel ?? null} />
               {onRefreshContext && (
                 <button
                   type="button"

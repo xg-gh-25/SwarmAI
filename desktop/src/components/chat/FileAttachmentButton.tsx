@@ -6,7 +6,6 @@ interface FileAttachmentButtonProps {
   onFilesSelected: (files: File[]) => void;
   disabled?: boolean;
   canAddMore?: boolean;
-  className?: string;
 }
 
 // Accepted file types for the file input
@@ -38,7 +37,6 @@ export function FileAttachmentButton({
   onFilesSelected,
   disabled = false,
   canAddMore = true,
-  className,
 }: FileAttachmentButtonProps) {
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -71,8 +69,7 @@ export function FileAttachmentButton({
           'icon-btn transition-colors',
           disabled || !canAddMore
             ? 'text-[var(--color-text-muted)]/50 cursor-not-allowed'
-            : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]',
-          className
+            : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]'
         )}
         title={
           !canAddMore

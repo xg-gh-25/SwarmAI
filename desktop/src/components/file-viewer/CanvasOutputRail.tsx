@@ -18,7 +18,7 @@
  * its path is on hover and in Copy path, and `data-file` holds the file name.
  *
  * Click → dispatch swarm:open-file so the file opens in the same Canvas panel.
- * Rows open on the file's CONTENT (autoDiff:false, run_d3cc1f2c); the diff is a
+ * Rows open on the file's CONTENT (run_d3cc1f2c); the diff is a
  * per-file "Show Changes" toggle in FileEditorCore, not the open default.
  *
  * Browsing row (run_5b330415): Canvas is also used to BROWSE a file opened from a
@@ -31,16 +31,11 @@
  * @exports hoverText — a row's hover text: its name, then its path
  * @exports clockOf — a row's first-seen time as shown (HH:MM today, M/D before)
  * @exports onOutputListKey — ↑/↓ on the focused list opens the previous / next row
- * @exports outputRowOpenDetail, railOrder — re-exported from hooks/railSsot (the
- *   pure open-detail builder and the rail's display order live there, so a test
- *   that stubs this component still gets them)
  */
 import { memo, useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type ChangeStatus, type ReferencedFile, type GroupedReferencedFiles } from '../../hooks/useReferencedFiles';
 import { orderOutputs, outputRowOpenDetail } from '../../hooks/railSsot';
-
-export { outputRowOpenDetail, railOrder } from '../../hooks/railSsot';
 import { OPEN_FILE_EVENT } from '../common/MarkdownRenderer';
 import { CopyPathButton } from '../common/CopyPathButton';
 import { FileTypeIcon } from '../common/FileTypeIcon';
@@ -103,13 +98,13 @@ const OutputRow = memo(function OutputRow({
     // A DELETED row (run_5d9178bf) has no file on disk → opening would 404. The row
     // persists to show WHAT was deleted, but it is not clickable-to-open.
     if (file.deleted) return;
-    // Open the row on its CONTENT (run_d3cc1f2c — autoDiff:false; diff is a toggle).
+    // Open the row on its CONTENT (run_d3cc1f2c; the diff is a toggle).
     // Pass absolutePath as the resolve anchor so a source-final row (repo-relative
     // display path, repo ≠ workspace) still resolves + opens.
     document.dispatchEvent(
-      new CustomEvent(OPEN_FILE_EVENT, { detail: outputRowOpenDetail(file.path, badge, file.absolutePath, file.baseRef, file.sessionId) }),
+      new CustomEvent(OPEN_FILE_EVENT, { detail: outputRowOpenDetail(file.path, file.absolutePath, file.baseRef, file.sessionId) }),
     );
-  }, [file.path, file.absolutePath, file.baseRef, file.sessionId, badge, file.deleted]);
+  }, [file.path, file.absolutePath, file.baseRef, file.sessionId, file.deleted]);
 
   const style = badge ? BADGE_STYLE[badge] : null;
 
@@ -372,7 +367,7 @@ const BrowsingRow = memo(function BrowsingRow({
   const { t } = useTranslation();
   const handleClick = useCallback(() => {
     document.dispatchEvent(
-      new CustomEvent(OPEN_FILE_EVENT, { detail: outputRowOpenDetail(path, undefined) }),
+      new CustomEvent(OPEN_FILE_EVENT, { detail: outputRowOpenDetail(path) }),
     );
   }, [path]);
 

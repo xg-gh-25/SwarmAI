@@ -4,7 +4,7 @@
  * Acceptance Criteria from EVALUATE:
  * 1. Knowledge section as primary section header (name, count) — no duplicate "Knowledge" folder row
  * 2. Projects section as primary section header (name, count) — no duplicate "Projects" folder row
- * 3. System section dimmed (opacity 0.5, hover 0.7), collapsed by default
+ * 3. System section collapsed by default
  * 4. Attachments and Services as secondary plain tree dirs under "Other" label
  * 5. Section dividers 2px solid #222036 (mapped to CSS var) between all tiers
  * 6. Left nav emoji icons replaced with SVG stroke icons
@@ -147,8 +147,8 @@ describe('AC2: Projects section-header', () => {
   });
 });
 
-describe('AC3: System section dimmed and collapsed by default', () => {
-  it('emits a section-header for System with dimmed:true and defaultCollapsed:true', () => {
+describe('AC3: System section collapsed by default', () => {
+  it('emits a section-header for System, collapsed', () => {
     const tree = makeWorkspaceTree();
     const rows = flattenTree(tree, new Set());
 
@@ -157,8 +157,7 @@ describe('AC3: System section dimmed and collapsed by default', () => {
     );
     expect(systemHeader).toBeDefined();
     if (systemHeader && systemHeader.kind === 'section-header') {
-      expect(systemHeader.dimmed).toBe(true);
-      expect(systemHeader.defaultCollapsed).toBe(true);
+      expect(systemHeader.isCollapsed).toBe(true);
     }
   });
 
@@ -190,7 +189,7 @@ describe('AC4: Attachments and Services under "Other" label', () => {
     const rows = flattenTree(tree, new Set());
 
     const otherLabel = rows.find(
-      (r) => r.kind === 'secondary-label' && r.labelKey === 'ui.VirtualizedTree.other',
+      (r) => r.kind === 'secondary-label',
     );
     expect(otherLabel).toBeDefined();
 
@@ -235,7 +234,7 @@ describe('AC5: Section ordering and dividers', () => {
       (r) => r.kind === 'section-header' && r.id === 'Projects',
     );
     const otherIdx = rows.findIndex(
-      (r) => r.kind === 'secondary-label' && r.labelKey === 'ui.VirtualizedTree.other',
+      (r) => r.kind === 'secondary-label',
     );
     const systemIdx = rows.findIndex(
       (r) => r.kind === 'section-header' && r.id === 'System',
@@ -277,8 +276,8 @@ describe('AC8: Existing interactions preserved', () => {
   });
 });
 
-describe('AC9: FlattenedRow type includes section-header and secondary-label', () => {
-  it('section-header rows have required fields: kind, label, childCount, isCollapsed, dimmed, defaultCollapsed', () => {
+describe('AC9: FlattenedRow type includes section-header', () => {
+  it('section-header rows have required fields: kind, label, childCount, isCollapsed', () => {
     const tree = makeWorkspaceTree();
     const rows = flattenTree(tree, new Set());
 
@@ -291,18 +290,6 @@ describe('AC9: FlattenedRow type includes section-header and secondary-label', (
     expect(header.labelKey).toBeDefined();
     expect(typeof header.childCount).toBe('number');
     expect(typeof header.isCollapsed).toBe('boolean');
-  });
-
-  it('secondary-label rows have required fields: kind, label', () => {
-    const tree = makeWorkspaceTree();
-    const rows = flattenTree(tree, new Set());
-
-    const label = rows.find((r) => r.kind === 'secondary-label') as Extract<
-      FlattenedRow,
-      { kind: 'secondary-label' }
-    >;
-    expect(label).toBeDefined();
-    expect(label.labelKey).toBe('ui.VirtualizedTree.other');
   });
 });
 

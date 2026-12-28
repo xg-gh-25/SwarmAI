@@ -11,7 +11,7 @@
  *   spec.md): THOUGHTS → restatement → WORKED → note → WORKED → … → RESULT; a pipeline
  *   turn keeps the work before its run above `Pipeline started · <profile>`, then one
  *   group per started stage. A direct run (profile `direct`) is a chat turn.
- * - Needs-you cards (question / permission / escalation, a final failure) in place
+ * - Needs-you cards (question / permission, a final failure) in place
  * - The ending: RESULT → compact machine run status → immediate action → ONE output
  *   card → folded assumptions beside Next steps. Terminal errors append one local
  *   structured notice without replacing or recoloring the streamed turn above it.
@@ -193,8 +193,6 @@ export interface AssistantMessageViewProps {
   onAnswerQuestion?: (toolUseId: string, answers: Record<string, string>) => void;
   /** Callback when the user approves/denies a permission request */
   onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
-  /** Callback when user clicks an escalation option — sends choice as chat message */
-  onEscalationSelect?: (escalationId: string, optionLabel: string) => void;
   /** The tool_use ID currently awaiting a user answer */
   pendingToolUseId?: string;
   /** The request ID of the currently pending permission */
@@ -235,7 +233,6 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   viewKey,
   onAnswerQuestion,
   onPermissionDecision,
-  onEscalationSelect,
   pendingToolUseId,
   pendingPermissionRequestId,
   isStreaming,
@@ -279,9 +276,9 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   }, []);
   // Result of this message's own actions (Compact / Save), shown under the
   // message — it belongs to this chat, not to the app-wide toast stack.
-  const [actionNote, setActionNote] = useState<{ severity: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [actionNote, setActionNote] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
   const noteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showNote = useCallback((severity: 'success' | 'error' | 'info', text: string) => {
+  const showNote = useCallback((severity: 'success' | 'error', text: string) => {
     if (noteTimerRef.current) clearTimeout(noteTimerRef.current);
     setActionNote({ severity, text });
     noteTimerRef.current = setTimeout(() => setActionNote(null), 4000);
@@ -318,7 +315,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   }, [message.content, message.isError]);
 
   // The ONE display projection of this turn (pages/chat/turnView.ts): ordered
-  // units (process segments / landmarks / outcome / interrupts), the single
+  // units (process segments / notes / outcome / interrupts), the single
   // done rule, the lifted left / next-steps blocks and what Copy copies.
   const view = useMemo(
     () => deriveTurnView(turnContent, !!isStreaming, message.subAgentProgress),
@@ -386,7 +383,6 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
       growing={growing}
       onAnswerQuestion={onAnswerQuestion}
       onPermissionDecision={onPermissionDecision}
-      onEscalationSelect={onEscalationSelect}
       pendingToolUseId={pendingToolUseId}
       pendingPermissionRequestId={pendingPermissionRequestId}
       isStreaming={isStreaming}

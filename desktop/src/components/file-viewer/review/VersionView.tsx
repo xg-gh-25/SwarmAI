@@ -57,7 +57,7 @@ function Body({ version, review, viewType, fileName, onGone }: {
   }, [asText, version, session, tries, onGone]);
 
   const say = (words: string) => <p className="p-6 text-center text-sm text-[var(--color-text-muted)]" role="status" data-testid="version-note">{words}</p>;
-  const about = { filePath: path, fileName, content: null, encoding: 'base64' as const, mimeType: '', fileSize: version.size };
+  const about = { filePath: path, fileName };
   if (BY_ADDRESS[viewType]) {
     if (text?.of === version.id && text.not) return say(t('ui.CanvasReview.noView'));
     const src = versionUrl(version.id, session);
@@ -65,7 +65,7 @@ function Body({ version, review, viewType, fileName, onGone }: {
       // no chat and no round: an older version is only looked at
       <CanvasChat.Provider value={null}><ReviewContext.Provider value={null}>
       <Suspense fallback={say(t('common.loading'))}>
-        {viewType === 'image' && <ImageRenderer key={version.id} {...about} src={src} onUnsupported={() => setText({ of: version.id, not: 'noView' })} />}
+        {viewType === 'image' && <ImageRenderer key={version.id} {...about} mimeType="" src={src} onUnsupported={() => setText({ of: version.id, not: 'noView' })} />}
         {viewType === 'pdf' && <PdfRenderer key={version.id} {...about} src={src} />}
         {viewType === 'html-preview' && <HtmlRenderer key={version.id} {...about} src={src} />}
       </Suspense>
@@ -84,7 +84,7 @@ function Body({ version, review, viewType, fileName, onGone }: {
   }
   if (text.is === undefined) return say(t(text.not === 'gone' ? 'ui.CanvasReview.versionGone' : 'ui.CanvasReview.noView'));
   if (text.is.length > MAX_TEXT) return say(t('ui.CanvasReview.noView'));
-  if (viewType === 'csv') return <Suspense fallback={say(t('common.loading'))}><CsvRenderer key={version.id} {...about} content={text.is} encoding="utf-8" /></Suspense>;
+  if (viewType === 'csv') return <Suspense fallback={say(t('common.loading'))}><CsvRenderer key={version.id} {...about} content={text.is} /></Suspense>;
   const kind = previewKindOf(fileName);
   return (
     <div className="h-full overflow-auto p-6 pb-14" tabIndex={0} role="document" aria-label={t('ui.CanvasReview.version', { n: version.n })}>

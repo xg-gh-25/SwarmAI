@@ -71,7 +71,7 @@ const file = { filePath: '/ws/a.md', fileName: 'a.md' };
 const ui = (shown = true) => (
   <ThemeProvider>
     <CanvasShown.Provider value={shown}>
-      <FileViewer initialFile={file} variant="panel" onClose={vi.fn()} onDirtyChange={vi.fn()} />
+      <FileViewer initialFile={file} onClose={vi.fn()} onDirtyChange={vi.fn()} />
     </CanvasShown.Provider>
   </ThemeProvider>
 );
@@ -395,7 +395,7 @@ describe('find in the preview', () => {
   });
 
   it('the bar of Edit does not stand over a picture', async () => {
-    render(<FileViewer initialFile={{ filePath: '/ws/a.svg', fileName: 'a.svg' }} variant="panel" onClose={vi.fn()} />);
+    render(<FileViewer initialFile={{ filePath: '/ws/a.svg', fileName: 'a.svg' }} onClose={vi.fn()} />);
     fireEvent.click(await screen.findByTestId('editor-view-source'));
     cmdF();
     expect(screen.getByTestId('search-bar')).toBeTruthy();

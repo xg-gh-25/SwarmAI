@@ -56,7 +56,6 @@ function props(tabId: string, messagesProp: Message[]) {
     onLoadOlder: noop,
     onAnswerQuestion: noop,
     onPermissionDecision: noop,
-    onEscalationSelect: noop,
     onCancelQueued: noop,
     onContinue: noop,
     onRetryQueueTimeout: noop,

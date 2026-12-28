@@ -82,10 +82,7 @@ function setupMocks(overrides: {
     agentName?: string;
   } | null;
 } = {}) {
-  mockUseLayout.mockReturnValue({
-    selectedWorkspaceScope: 'all',
-    setSelectedWorkspaceScope: vi.fn(),
-  });
+  mockUseLayout.mockReturnValue({});
 
   const meta = overrides.sessionMeta === undefined
     ? null
@@ -176,7 +173,6 @@ function renderBottomBarWithHealth(
   const healthValue: HealthContextValue = {
     health: {
       status,
-      lastCheckedAt: Date.now(),
       consecutiveFailures: status === 'connected' ? 0 : 3,
     },
     triggerHealthCheck: vi.fn(),

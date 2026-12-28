@@ -20,16 +20,13 @@
  *                 adjacent thinking blocks are one passage.
  * - `note`      — text the agent wrote BETWEEN tool calls; it stays in its WORKED phase,
  *                 where it was written, and does not close it (turnZones).
- * - `landmark`  — a pipeline landmark / gate verdict line. Splits the process into
- *                 segments; like a note it stays in the open phase as text (turnZones).
- *                 `blocks` marks a gate BLOCK verdict (isGateBlock).
  * - `stage`     — a `pipeline_stage` block: a stage the BACKEND saw start or finish
  *                 in run.json (not model text). Splits the process; `turnZones`
  *                 (turnZones.ts) makes one stage zone per started stage.
  * - `outcome`   — text AFTER the last tool call: the answer. Rendered in full, first
  *                 level (a note and the answer are both text zones keyed by
  *                 textOrdinal, so text that turns from answer into note never moves).
- * - `interrupt` — a block that needs the user (question / permission / escalation).
+ * - `interrupt` — a block that needs the user (question / permission).
  *                 Never folded; also splits the process.
  * - `dispatch`  — a `swarm_out_dispatch` block (the card of a Swarm Out dispatch), a
  *                 `swarm_run` block or a `swarm_out_plan` block (a dispatch plan's card)
@@ -37,8 +34,8 @@
  *
  * The first level of the turn (THOUGHTS · restatement · WORKED · note · … · pipeline ·
  * RESULT) is laid out by `turnZones` (turnZones.ts, chat turn spec v6) from these
- * units. `toolCall` is a call's real tool name and command; `stepLabel` reads the
- * backend summary (the path a file tool touched).
+ * units. `toolCall` is a call's real tool name and command (and the path a file tool
+ * touched).
  *
  * Not units: the backend's display blocks (`pipeline_run`, `pipeline_attention`,
  * `pipeline_summary`, `turn_deliverables`, `turn_changes`, `turn_look`) are lifted into
@@ -48,7 +45,7 @@
  * The done rule (single source): a tool_use is DONE iff it has a tool_result, OR
  * a later TEXT / thinking block follows it (the model only writes again after its
  * tool calls returned), OR the message is no longer streaming — UNLESS an
- * unanswered permission request / question / escalation follows it, in which
+ * unanswered permission request / question follows it, in which
  * case it is WAITING (it has not run; an interrupt is appended after the very
  * call it gates).
  * A later tool_use alone does NOT prove completion — the model may issue several
@@ -62,10 +59,10 @@
  * and ignored by everything else here, so a sub-agent's 40 reads never look
  * like the main agent's steps.
  *
- * @exports deriveTurnView, hasTurnChanges, toolCall, stepLabel, displayCommand, extractNextSteps, extractLeft, splitLeft, cutLine, copyTextOf,
- *          isLandmarkText, isGateStage, isGateBlock, isUnanswered, stripStageHeading,
+ * @exports deriveTurnView, hasTurnChanges, toolCall, displayCommand, extractNextSteps, extractLeft, splitLeft, cutLine, copyTextOf,
+ *          isGateStage, isUnanswered, stripStageHeading,
  *          and the TurnView / TurnUnit / ProcessUnit / ThoughtUnit / Step / ToolStep /
- *          ToolStatus / StepLabel / StepVerb / ToolCallView / NextStepsResult types
+ *          ToolStatus / ToolCallView / NextStepsResult types
  */
 import { stripWrappers } from './commandWrappers';
 import type {
@@ -75,7 +72,6 @@ import type {
   ToolUseContent,
   AskUserQuestionContent,
   CmdPermissionContent,
-  EscalationContent,
   PipelineStageContent,
   PipelineRunContent,
   PipelineAttentionContent,
@@ -127,7 +123,7 @@ export interface ToolStep {
 /** A segment step. Thinking is not a step: it is a `thought` unit of its own. */
 export type Step = ToolStep;
 
-export type InterruptBlock = AskUserQuestionContent | CmdPermissionContent | EscalationContent;
+export type InterruptBlock = AskUserQuestionContent | CmdPermissionContent;
 
 export interface ProcessUnit {
   kind: 'process';
@@ -138,23 +134,17 @@ export interface ProcessUnit {
   id: string;
   /** ADJACENT tool calls, in stream order. */
   steps: Step[];
-  /** True only for the last unit of a streaming message — the work in progress. */
-  isLive: boolean;
-  /** What the live row shows: the pending tool (if any) and the newest finished step. */
-  live?: { step?: ToolStep; recent?: ToolStep };
   /** The turn's final tool failed and nothing followed it — shown outside the fold. */
   unrecoveredFailure?: ToolStep;
 }
 
 export type TurnUnit =
   | ProcessUnit
-  /** Text units (landmark / note / outcome) carry `textOrdinal`: their place among
-   *  the turn's text blocks. Unlike `index` it survives the stream-end reconcile
-   *  (which drops tool_result and thinking blocks), and one text block keeps it while
-   *  it turns from outcome into note or landmark — a stable key.
-   *  `blocks`: it states a Gate BLOCK (the run goes back a stage). */
-  | { kind: 'landmark'; text: string; index: number; textOrdinal: number; blocks?: boolean; left?: string[] }
-  /** Text the model wrote between tool calls — shown in the stream, in order. */
+  /** Text the model wrote between tool calls — shown in the stream, in order.
+   *  Text units (note / outcome) carry `textOrdinal`: their place among the turn's text
+   *  blocks. Unlike `index` it survives the stream-end reconcile (which drops tool_result
+   *  and thinking blocks), and one text block keeps it while it turns from outcome into
+   *  note — a stable key. */
   | { kind: 'note'; text: string; index: number; textOrdinal: number;
     /** no text of the model's: here a turn could not reach the model, and the reply went
      *  on after it (backend core/model_wait). Worded where it is drawn. */
@@ -190,9 +180,6 @@ export interface ThoughtUnit {
   ms?: number;
 }
 
-/** The pipeline stage now running. */
-export interface LiveStage { stage: string; ordinal: number | null }
-
 export interface TurnView {
   units: TurnUnit[];
   /** The message's last turn ended in an error and only its persisted `turn_outcome`
@@ -202,9 +189,6 @@ export interface TurnView {
   failure?: { code?: string; message: string; suggestedAction?: string;
     /** the raw API error, and when the turn ended: a model that could not be reached */
     detail?: string; at?: string };
-  /** While streaming a pipeline turn: the stage now running — the `next` of the
-   *  latest stage row, or the plan's first stage before any row has arrived. */
-  liveStage?: LiveStage;
   /** The pipeline run's alignment (the first `pipeline_run` block), if any. */
   run?: PipelineRunContent;
   /** What the run needs the user to look at (the latest `pipeline_attention`). */
@@ -254,63 +238,14 @@ export interface TurnView {
   backgroundFinished?: BackgroundFinishedContent['agents'];
 }
 
-const INTERRUPT_TYPES = new Set(['ask_user_question', 'cmd_permission_request', 'escalation']);
+const INTERRUPT_TYPES = new Set(['ask_user_question', 'cmd_permission_request']);
 /** The text block ChatPage appends to the live message when the user presses Stop. */
 export const STOP_MARKER_RE = /^\s*---\s*\n\s*\*Stopped\*\s*$/;
 
 /** An interrupt the user has not answered yet (so the call before it has not run). */
 export function isUnanswered(b: InterruptBlock): boolean {
   if (b.type === 'cmd_permission_request') return !b.decision;
-  if (b.type === 'ask_user_question') return !b.answers || Object.keys(b.answers).length === 0;
-  return b.status === 'pending';
-}
-
-/**
- * Pipeline landmark / gate-verdict syntax (s_autonomous-pipeline Progress Display:
- * `## ✦ ① STAGE`, `## ★ GATE N`, `**PHASE A**`). These are the only mid-turn text
- * the pipeline is allowed to emit, so they stay visible. Derived from the Gate-0
- * probe (Knowledge/Designs/2026-10-17-streaming-audit/interim.py), then tightened
- * at REVIEW (see the comment on the regex) — the probe's loose form over-counts.
- */
-// Case-sensitive and word-bounded on purpose: an unanchored /GATE\s*[012]/i also
-// matched ordinary prose ("aggregate 1", "delegate 2") and split the fold. The
-// mixed-case `Gate N` form the model actually writes ("Gate 1: **PASS**") counts only
-// at a LINE START, so a mid-sentence mention ("the Gate 1 skeptic") stays prose; no
-// global `i` flag, which would widen the uppercase mid-line branch too.
-const LANDMARK_RE = /(^|\n)\s*(## [✦★]|\*\*PHASE [ABC]|🚀 Pipeline|Pipeline (RESUMED|PAUSED)|━━━|(\*\*)?(★\s*)?[Gg]ate [012]\b)|\bGATE [012]\b/;
-// A line that LEADS with a circled stage number is a progress line only when it
-// carries a second circled number or a stage name ("③ ④ ⑤ 都已完成，进 ⑦ TEST",
-// "⑤ BUILD → …"); a lone "① 第一点…" is an ordinary numbered list.
-const CIRCLED_LINE_RE = /(^|\n)\s*[①-⑩](?=[^\n]*([①-⑩]|\b(EVALUATE|THINK|PLAN|BUILD|REVIEW|TEST|ADVERSARIAL|DELIVER|REFLECT)\b))/;
-
-/** Is there a gate VERDICT of BLOCK, in the same clause as `gate N` — `Gate 1: BLOCK`,
- *  `**Gate 2:** BLOCK`, `★ GATE 1 · Skeptic → BLOCK`, `Gate 1：BLOCK`, `GATE 1 判定 BLOCK`.
- *  Never a count (`Gate 0 PASS · 0 BLOCK`), never after a PASS in that clause, never a
- *  later clause (`Gate 1 → PASS; Skeptic: BLOCK resolved`). */
-// No lookbehind: the macOS 10.15 WKWebView (Safari 15) cannot parse one, and a regex
-// literal it cannot parse fails the whole module. The "not a count" check is in code.
-const GATE_BLOCK_SPAN_RE = /\bgate\s*[012]\b((?:(?!pass)[^\n;,，；]){0,40}?)\bBLOCK(?:ED)?\b/gi;
-export function isGateBlock(text: string): boolean {
-  for (const m of text.matchAll(GATE_BLOCK_SPAN_RE)) {
-    if (!/\d\s*$/.test(m[1])) return true; // `… 0 BLOCK` is a count
-  }
-  return false;
-}
-
-export function isLandmarkText(text: string): boolean {
-  return LANDMARK_RE.test(text) || CIRCLED_LINE_RE.test(text);
-}
-
-/** Per-block memo: past text blocks keep their identity while a turn streams, so
- *  the landmark scan runs once per block instead of once per token. */
-const landmarkCache = new WeakMap<object, boolean>();
-function isLandmarkBlock(block: object, text: string): boolean {
-  let v = landmarkCache.get(block);
-  if (v === undefined) {
-    v = isLandmarkText(text);
-    landmarkCache.set(block, v);
-  }
-  return v;
+  return !b.answers || Object.keys(b.answers).length === 0;
 }
 
 function buildResultMap(content: ContentBlock[]): Map<string, ToolResultContent> {
@@ -420,7 +355,7 @@ export function deriveTurnView(
   // tool calls; any text, thought, stage row or interrupt closes it.
   const openSeg = (): ProcessUnit => {
     if (!seg) {
-      seg = { kind: 'process', id: `seg-${ordinal}`, steps: [], isLive: false };
+      seg = { kind: 'process', id: `seg-${ordinal}`, steps: [] };
       ordinal += 1;
       units.push(seg);
     }
@@ -482,7 +417,7 @@ export function deriveTurnView(
   const liftEnding = (streaming: boolean) => {
     const lastText = () => {
       const u = units[units.length - 1];
-      return u && (u.kind === 'outcome' || u.kind === 'note' || u.kind === 'landmark') && u.index >= turnFrom ? u : undefined;
+      return u && (u.kind === 'outcome' || u.kind === 'note') && u.index >= turnFrom ? u : undefined;
     };
     let u = lastText();
     if (!u) return;
@@ -594,14 +529,13 @@ export function deriveTurnView(
         } });
       }
       // The first block of the run is its alignment; a later one of the same run (the
-      // profile was set or changed) brings the plan: its checklist, profile, stages.
+      // profile was set or changed) brings the plan: its profile, stages.
       if (!run) run = block;
       else if (run.runId === block.runId) {
         run = {
           ...run,
           profile: block.profile ?? run.profile,
           stages: stages.length ? stages : run.stages,
-          checklist: block.checklist?.length ? block.checklist : run.checklist,
         };
       }
       return;
@@ -701,10 +635,6 @@ export function deriveTurnView(
       seg = null;
       if (index > lastToolIdx) {
         units.push({ kind: 'outcome', text, index, textOrdinal });
-      } else if (isLandmarkBlock(block, text)) {
-        const unit: TurnUnit = { kind: 'landmark', text, index, textOrdinal };
-        if (isGateBlock(text)) unit.blocks = true;
-        units.push(unit);
       } else {
         // What the model says between tool calls stays in the stream, in order.
         units.push({ kind: 'note', text, index, textOrdinal });
@@ -770,59 +700,17 @@ export function deriveTurnView(
   // resumed one: its opening thought is mid-work, not how the ask was read.
   const midWork = content[0]?.type === 'tool_result';
 
-  let liveStage: LiveStage | undefined;
   if (isStreaming) {
-    let last = units[units.length - 1];
     // A thought still streaming is itself the live item (it carries the spinner).
-    // Nothing yet: no live row — the streaming bee is the turn's one spinner, and the
-    // first thing on screen is what the agent says, never an empty "Working" card.
-    if (last?.kind === 'thought') {
-      last.live = true;
-    } else if (last && (last.kind === 'stage' || last.kind === 'note')) {
-      // A stage just finished (or the model just wrote a note) and nothing has
-      // run yet: still show a live row, so the user sees work continuing and the
-      // stage now running is named immediately.
-      last = { kind: 'process', id: `seg-${ordinal}`, steps: [], isLive: true, live: {} };
-      units.push(last);
-    }
-    if (last && last.kind === 'process') {
-      last.isLive = true;
-      const pending = [...last.steps].reverse().find(
-        (s): s is ToolStep => s.kind === 'tool' && s.status === 'pending',
-      );
-      // The newest step that already finished, so the row always says what was
-      // just done — not only a bare spinner between two tool calls.
-      const recent = [...last.steps].reverse().find(
-        (s): s is ToolStep => s.kind === 'tool' && s.status !== 'pending',
-      );
-      last.live = { step: pending, recent };
-    }
-    const stageAt = units.map((u) => u.kind).lastIndexOf('stage');
-    const prevStage = stageAt >= 0 ? (units[stageAt] as Extract<TurnUnit, { kind: 'stage' }>) : undefined;
-    // A Gate BLOCK after the latest stage row ("Gate 1: BLOCK" → back to plan) means
-    // that row's `next` no longer holds — show no stage rather than a stale one. Any
-    // other landmark (the "✦ ⑦ TEST" line the pipeline writes after each row) keeps it.
-    const landmarkAfter = units.slice(stageAt + 1).some((u) => u.kind === 'landmark' && !!u.blocks);
-    // The latest stage (not gate) row that started and has not ended is the one
-    // running: its stage zone is live (turnZones).
-    const open = [...units].reverse().find((u): u is Extract<TurnUnit, { kind: 'stage' }> =>
-      u.kind === 'stage' && !isGateStage(u.block.stage));
-    if (open && open.block.status === 'in_progress') {
-      liveStage = { stage: open.block.stage, ordinal: open.block.ordinal };
-    } else if (prevStage?.block.next && !landmarkAfter) {
-      liveStage = { stage: prevStage.block.next, ordinal: prevStage.block.nextOrdinal };
-    } else if (!prevStage && run?.stages?.length && !landmarkAfter) {
-      // Before the first stage row: the run's current stage (a resumed run), else the
-      // plan's first stage, is running, so its work sits under that stage from the
-      // start and folds in place when the row lands.
-      liveStage = { stage: run.current ?? run.stages[0], ordinal: null };
-    }
+    // Otherwise no live row — the streaming bee is the turn's one spinner.
+    const last = units[units.length - 1];
+    if (last?.kind === 'thought') last.live = true;
   }
 
   const final = units[units.length - 1];
   const left = (final?.kind === 'outcome' && final.left) || [];
   const copyText = copyTextOf(units, () => '');
-  return { units, nextSteps, left, copyText, run, attention, summary, deliverables, deliverablesOmitted, products, changes, look, liveStage, midWork, pipelineStart,
+  return { units, nextSteps, left, copyText, run, attention, summary, deliverables, deliverablesOmitted, products, changes, look, midWork, pipelineStart,
     ...(failure ? { failure } : {}),
     // a receipt for background agents only (no turn ran) does not stop this turn
     stoppedMarker: stoppedMarker || (!!stopReceipt && stopReceipt.turn !== false),
@@ -832,39 +720,15 @@ export function deriveTurnView(
 /** The answer as Copy takes it: each outcome text, then what it leaves undone as ``list``
  *  words it. No next steps, and no process notes unless ``notes``. */
 export function copyTextOf(units: TurnUnit[], list: (left: string[]) => string, notes = false): string {
-  return units.flatMap((u) => (u.kind === 'outcome' || (notes && (u.kind === 'note' || u.kind === 'landmark'))
+  return units.flatMap((u) => (u.kind === 'outcome' || (notes && u.kind === 'note')
     ? [u.text, u.left ? list(u.left) : ''] : [])).filter(Boolean).join('\n\n');
 }
 
-// ── Step labels ─────────────────────────────────────────────────────────────
+// ── Tool calls ──────────────────────────────────────────────────────────────
 //
 // The backend `summary` is a prose string (backend/core/tool_summarizer.py,
 // e.g. `Running: <cmd>`, `Reading <path>`). Other code parses it by prefix too,
-// so it is NOT changed here — this is a read-only adapter that turns it into a
-// verb + object for display. An unrecognised shape falls back to the raw text.
-
-export type StepVerb =
-  | 'read' | 'edit' | 'search' | 'run' | 'list' | 'fetch' | 'websearch'
-  | 'loadTools' | 'skill' | 'todo' | 'agent' | 'mcp' | 'tool';
-
-export interface StepLabel {
-  verb: StepVerb;
-  /** Short human object: a basename, a quoted pattern, a command head. */
-  object: string;
-  /** Full file path when the step targets a file (click-to-open). */
-  path?: string;
-  /** The original summary — the third disclosure layer. */
-  raw: string;
-  /** An `edit` that created / replaced the whole file (`cat > f`, `tee f`), not an
-   *  in-place edit: the row says Wrote, not Edited. */
-  created?: boolean;
-}
-
-const basename = (p: string): string => {
-  const clean = p.replace(/[/\\]+$/, '');
-  const i = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
-  return i >= 0 ? clean.slice(i + 1) || clean : clean;
-};
+// so it is NOT changed here — this is a read-only adapter for display.
 
 /** Leading shell setup that says nothing about what the command does. */
 // Each setup segment may carry redirections (`2>/dev/null`) and `|| cd <fallback>`
@@ -872,247 +736,29 @@ const basename = (p: string): string => {
 const SETUP_RE = /^\s*(?:cd|export\s+[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*')?|source|set\s+-)[^\n;&|]*(?:\|\|\s*(?:cd[^\n;&|]*|exit\b[^\n;&|]*|true\b|\{[^}]*\}))*\s*(?:&&|;|\n)\s*/;
 /** What is left when the (200-char-truncated) summary held nothing but setup. */
 const SETUP_ONLY_RE = /^\s*(?:cd|export|source|set)\b/;
-/** A bare assignment (`R=run_x;`) or an env prefix (`FOO=1 cmd`): never the subject. */
-const ASSIGN_RE = /^\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]*)(?:\s*(?:&&|;|\n)\s*|\s+)/;
-/** `LOG=$(ls -t … | head -1)`: the command inside the substitution is the subject. */
-const ASSIGN_SUBST_RE = /^\s*[A-Za-z_][A-Za-z0-9_]*=\$\(/;
 /** Code inside a setup segment: substitution, process substitution, a brace block. */
 const SETUP_CODE_RE = /\$\(|`|<\(|>\(|\{/;
-/** A probe that runs before the real command (`uptime; …`) and says nothing about it. */
-const PROBE_RE = /^\s*(?:uptime|date|pwd|true|clear|sleep\s+\d+)\b[^\n;&|]*(?:&&|;|\n)\s*/;
-
-/** The command without its leading setup and wrappers — ONE loop for display and
- *  detection. Display (`toolCall`) strips only cd / export / source / set and the
- *  wall-clock cap in front of the command (commandWrappers' display form: timeout,
- *  the perl alarm cap, scripts.capped), so the row is still the real command. Detection
- *  (`labelBash`: what a step counts as) also drops assignments and probes, so
- *  `R=x; cat > a.py` counts as an edit. */
-function stripBashSetup(cmd: string, detect: boolean): string {
+/** A Bash command as a strip shows it, so the row is still the real command: leading cd /
+ *  export / source / set setup and the wall-clock cap in front of it removed
+ *  (commandWrappers' display form: timeout, the perl alarm cap, scripts.capped). */
+export function displayCommand(cmd: string): string {
   let rest = cmd;
   for (let guard = 0; guard < 8; guard += 1) {
     const setup = SETUP_RE.exec(rest);
-    // Display: a "setup" segment that runs code (`source <(curl …)`, `export X=$(…)`,
+    // A "setup" segment that runs code (`source <(curl …)`, `export X=$(…)`,
     // `cd x || { curl …; }`) is part of what ran — the row keeps it.
-    if (!detect && setup && SETUP_CODE_RE.test(setup[0])) break;
-    let next = rest.replace(SETUP_RE, '');
-    if (detect) next = next.replace(ASSIGN_SUBST_RE, '').replace(ASSIGN_RE, '').replace(PROBE_RE, '');
-    next = stripWrappers(next, true);
+    if (setup && SETUP_CODE_RE.test(setup[0])) break;
+    const next = stripWrappers(rest.replace(SETUP_RE, ''), true);
     if (next === rest) break;
     rest = next;
   }
   return rest;
 }
-/** A Bash command as a strip shows it: leading cd / export / source / set setup and the
- *  wall-clock cap in front of it removed (the display mode of stripBashSetup). */
-export function displayCommand(cmd: string): string {
-  return stripBashSetup(cmd, false);
-}
-
-/** The command split at every UNQUOTED `&&` / `||` / `|` / `;` / newline. */
-function splitSegments(cmd: string): string[] {
-  const out: string[] = [];
-  let quote: string | null = null;
-  let start = 0;
-  for (let i = 0; i < cmd.length; i += 1) {
-    const c = cmd[i];
-    if (quote) {
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "'") { quote = c; continue; }
-    const two = (c === '&' && cmd[i + 1] === '&') || (c === '|' && cmd[i + 1] === '|');
-    if (c === '\n' || c === ';' || c === '|' || two) {
-      out.push(cmd.slice(start, i).trim());
-      if (two) i += 1;
-      start = i + 1;
-    }
-  }
-  out.push(cmd.slice(start).trim());
-  return out.filter(Boolean);
-}
-
-/** Commands that only read. A Bash step is relabelled (Read / Search / List) ONLY
- *  when every segment of it is one of these, so `grep -l x | xargs rm` stays "Run". */
-const READ_ONLY_HEADS = new Set([
-  'cat', 'head', 'tail', 'less', 'sed', 'wc', 'grep', 'rg', 'ugrep', 'egrep', 'fgrep',
-  'ls', 'tree', 'find', 'sort', 'uniq', 'cut', 'tr', 'jq', 'nl', 'diff', 'stat', 'file',
-  'echo', 'printf', 'basename', 'dirname', 'column', 'true', 'pwd', 'which', 'realpath',
-]);
-const FIND_WRITES = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprintf', '-fls']);
-
-/** The segment with every quoted string blanked, so shell operators inside quotes
- *  (`grep ">" a`) are not read as operators. */
-const unquoted = (segment: string): string => segment.replace(/"[^"]*"|'[^']*'/g, '""');
-
-function isReadOnlySegment(segment: string): boolean {
-  if (/`|\$\(/.test(segment)) return false; // command substitution runs anything
-  const bare = unquoted(segment);
-  // Process substitution (`<(…)`, `>(…)`) runs a command; a lone `&` starts another
-  // one in the background (`cat a & rm -rf b`). Fail closed: not a read.
-  if (/[<>]\(/.test(bare)) return false;
-  if (/&/.test(bare.replace(/&&|\d?>&\d?|&>>?/g, ''))) return false;
-  // Every redirection, attached or not (`a>b`, `> b`, `2>> log`), writes unless it is
-  // `/dev/null` or a descriptor copy (`2>&1`).
-  for (const m of bare.matchAll(/(?:\d|&)?>>?\s*(&?)(\S*)/g)) {
-    if (m[1] === '&') continue;
-    if (m[2] !== '/dev/null') return false;
-  }
-  const tokens = tokenize(segment);
-  const head = (tokens[0] ?? '').replace(/^.*\//, '');
-  if (!READ_ONLY_HEADS.has(head)) return false;
-  if (head === 'sed' && tokens.some((t) => /^-[a-zA-Z]*i/.test(t) || t.startsWith('--in-place'))) return false;
-  // sed's own write / execute commands (`w file`, `W file`, `e cmd`, `s///w file`).
-  if (head === 'sed' && tokens.slice(1).some((t) => !t.startsWith('-')
-    && (/(?:^|[;}\s/])[wWe](?:\s|$)/.test(t) || /^s(.).*?\1.*?\1[gpiImM0-9]*[wWe]/.test(t)))) return false;
-  if (head === 'sort' && tokens.some((t) => t === '-o' || t.startsWith('--output'))) return false;
-  if (head === 'tree' && tokens.some((t) => t === '-o' || t.startsWith('--output'))) return false;
-  if ((head === 'rg' || head === 'ugrep') && tokens.some((t) => t === '--pre' || t.startsWith('--pre='))) return false;
-  if (head === 'find' && tokens.some((t) => FIND_WRITES.has(t))) return false;
-  return true;
-}
-
-function tokenize(segment: string): string[] {
-  return shellTokens(segment).map((t) => t.text);
-}
-
-/** Tokens with whether each was quoted: a quoted `>` is an argument, not a redirection. */
-function shellTokens(segment: string): Array<{ text: string; quoted: boolean }> {
-  const out: Array<{ text: string; quoted: boolean }> = [];
-  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(segment))) out.push({ text: m[1] ?? m[2] ?? m[3], quoted: m[3] === undefined });
-  return out;
-}
-
-const looksLikePath = (t: string): boolean => !t.startsWith('-') && /[./]/.test(t) && !/^\d+(,\d+)?p?$/.test(t);
-
-/** The absolute directory a command `cd`s into first, if it says so plainly. */
-function leadingCd(cmd: string): string | undefined {
-  const m = /^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/.exec(cmd);
-  const dir = m ? (m[1] ?? m[2] ?? m[3]) : undefined;
-  return dir && dir.startsWith('/') ? dir.replace(/\/+$/, '') : undefined;
-}
-
-/** A file argument as a full path: absolute as is, relative only under a known
- *  absolute `cd`. Anything else (`~`, `$VAR`, `..`, no cd) gets no link — never a guess. */
-function resolveBashPath(file: string, cwd: string | undefined): string | undefined {
-  if (/[$`*?]/.test(file) || file.startsWith('~')) return undefined;
-  if (file.startsWith('/')) return file;
-  if (!cwd || file.split('/').includes('..')) return undefined;
-  return `${cwd}/${file.replace(/^\.\//, '')}`;
-}
-
-/** The backend program's executable names, lower case: SwarmAI-Agent, and python-backend from
- *  a build before the rename (a session whose SWARM_BACKEND_BIN still names it, the dev shim).
- *  `.exe` optional, any case (macOS and Windows file systems ignore case). */
-const BACKEND_PROGRAMS = new Set(['swarmai-agent', 'python-backend']);
-const isBackendProgram = (base: string): boolean =>
-  BACKEND_PROGRAMS.has(base.toLowerCase().replace(/\.exe$/, ''));
-
-function labelBash(cmd: string): Pick<StepLabel, 'verb' | 'object' | 'path' | 'created'> {
-  const rest = stripBashSetup(cmd, true);
-  if (SETUP_ONLY_RE.test(rest)) return { verb: 'run', object: '…' };
-  const segments = splitSegments(rest);
-  const segment = segments[0] ?? '';
-  // Redirections (`2>/dev/null`, `>out`, `2>&1`) are not arguments — unquoted ones.
-  const tokens = shellTokens(segment).filter((tok) => tok.quoted || (!/^\d?>/.test(tok.text) && !/^&?>/.test(tok.text))).map((tok) => tok.text);
-  const head = (tokens[0] ?? '').replace(/^.*\//, '');
-  const args = tokens.slice(1);
-  const nonFlag = args.filter((a) => !a.startsWith('-'));
-
-  if (!segments.every(isReadOnlySegment)) {
-    // A write-only command (`cat > a.py <<EOF`, `tee a.md`) changed that file: count it.
-    const write = /^(?:cat|tee|printf|echo)$/.test(head) ? writeTarget(segment) : undefined;
-    if (write) {
-      const full = resolveBashPath(write, leadingCd(cmd));
-      return full ? { verb: 'edit', object: basename(write), path: full, created: true } : { verb: 'edit', object: basename(write), created: true };
-    }
-    // An in-place edit (`sed -i … f`, `perl -pi -e … f`) of ONE file, in a command of
-    // one segment: that file changed. Anything else that may write stays a run.
-    const inPlace = (head === 'sed' && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place')))
-      || (head === 'perl' && args.some((a) => /^-(?![MmI])[a-zA-Z]*i/.test(a)) && args.some((a) => /^-(?![MmI])[a-zA-Z]*p/.test(a)));
-    if (inPlace && segments.length === 1) {
-      // The files are the arguments after the script: sed's script is the first
-      // non-flag argument unless it came with -e / -f; perl's comes with -e. Exactly
-      // one file → that file was edited; none or several → a run (never a guessed name).
-      const scripted = args.some((a) => a === '-e' || a === '-f' || /^-[a-zA-Z]*e$/.test(a));
-      // (`-i ''` — the BSD form — gives an empty argument: not a file.)
-      const operands = args.filter((a, k) => a !== '' && !a.startsWith('-') && !(k > 0 && /^(?:-e|-f|-[a-zA-Z]*e)$/.test(args[k - 1])));
-      const files = head === 'sed' && !scripted ? operands.slice(1) : operands;
-      if (files.length === 1) {
-        const full = resolveBashPath(files[0], leadingCd(cmd));
-        return full ? { verb: 'edit', object: basename(files[0]), path: full } : { verb: 'edit', object: basename(files[0]) };
-      }
-    }
-    // Something in it may write: never dress it up as a read. Scripts and known
-    // tools keep their short name; anything else shows the command itself.
-    // The backend program and its subcommand (`"$SWARM_BACKEND_BIN" <subcommand> <verb>`,
-    // `SwarmAI-Agent py x.py`): the subcommand and the word after it say what ran.
-    if (head === '$SWARM_BACKEND_BIN' || head === '${SWARM_BACKEND_BIN}' || isBackendProgram(head)) {
-      const [sub, next] = args;
-      if (sub) {
-        const second = next && !next.startsWith('-') ? ` ${looksLikePath(next) ? basename(next) : next}` : '';
-        return { verb: 'run', object: `${sub}${second}` };
-      }
-    }
-    if (['python', 'python3', 'node', 'bash', 'sh', 'perl', 'ruby', 'deno'].includes(head)) {
-      const script = nonFlag.find((a) => /\.[a-z]{1,4}$/i.test(a));
-      if (script) {
-        // A subcommand right after the script (`tool.py land`) says what ran.
-        const sub = args[args.indexOf(script) + 1];
-        const subcommand = sub && /^[a-z][\w:-]*$/i.test(sub) && !looksLikePath(sub) ? ` ${sub}` : '';
-        return { verb: 'run', object: `${basename(script)}${subcommand}` };
-      }
-    }
-    if (['git', 'npm', 'npx', 'pnpm', 'yarn', 'uv', 'cargo', 'go', 'gh'].includes(head)) {
-      return { verb: 'run', object: [head, ...args.slice(0, 2)].join(' ') };
-    }
-    const whole = rest.replace(/\s+/g, ' ').trim();
-    return { verb: 'run', object: whole.length > 60 ? `${whole.slice(0, 57)}…` : whole || cmd.slice(0, 60) };
-  }
-
-  if (['cat', 'head', 'tail', 'less', 'sed', 'wc'].includes(head)) {
-    const file = [...args].reverse().find(looksLikePath);
-    if (file) {
-      const full = resolveBashPath(file, leadingCd(cmd));
-      return full ? { verb: 'read', object: basename(file), path: full } : { verb: 'read', object: basename(file) };
-    }
-  }
-  if (['grep', 'rg', 'ugrep', 'egrep', 'fgrep'].includes(head)) {
-    const pattern = nonFlag.find((a) => !a.startsWith('--')) ?? nonFlag[0];
-    if (pattern) return { verb: 'search', object: `"${pattern}"` };
-  }
-  if (head === 'find') {
-    // `find <dir> -name <pattern>` searches for files: the pattern is the object.
-    const at = args.findIndex((a) => a === '-name' || a === '-iname' || a === '-path');
-    const pattern = at >= 0 ? args[at + 1] : undefined;
-    // The start directory is find's FIRST argument when it is not an expression.
-    const dir = args[0] && !args[0].startsWith('-') ? args[0] : '.';
-    return { verb: 'search', object: pattern ? `"${pattern}"` : basename(dir) };
-  }
-  if (['ls', 'tree'].includes(head)) {
-    const dir = nonFlag.find(looksLikePath) ?? nonFlag[0] ?? '.';
-    return { verb: 'list', object: basename(dir) };
-  }
-  const shown = segment.length > 60 ? `${segment.slice(0, 57)}…` : segment;
-  return { verb: 'run', object: shown || cmd.slice(0, 60) };
-}
-
-/** `cat > a.py <<EOF` / `tee a.md`: the file a write-only command creates. */
-function writeTarget(segment: string): string | undefined {
-  const tokens = tokenize(segment);
-  for (let i = 1; i < tokens.length; i += 1) {
-    const m = /^>>?(.*)$/.exec(tokens[i]);
-    if (m) { const t = m[1] || tokens[i + 1]; return t && looksLikePath(t) ? t : undefined; }
-  }
-  if (tokens[0] === 'tee') return tokens.slice(1).find((t) => !t.startsWith('-') && looksLikePath(t));
-  return undefined;
-}
 
 /** The real call, for display (chat display v7.12): the tool's own name and its own
  *  command / arguments — never a translated verb or kind. A Bash command loses only
  *  what never says what it does: leading cd / export / source / set setup and the
- *  wall-clock cap in front of it (the same stripBashSetup loop labelBash uses).
+ *  wall-clock cap in front of it (displayCommand).
  *  File tools name their path (`path` makes it a link). Pure; cached per block. */
 export interface ToolCallView {
   tool: string;
@@ -1128,6 +774,16 @@ export interface ToolCallView {
 const SUMMARY_VERB_RE = /^(?:Reading|Writing to|Searching web for|Searching for|Fetching|Listing|Loading tools:|Using skill:|Writing(?= \d+ todos?\b)|Agent(?: \([^)]*\))?:|MCP:)\s*/;
 const HOME_RE = /^\/(?:Users|home)\/[^/\s]+\//;
 
+/** backend tool_summarizer MAX_SUMMARY_LENGTH — a summary this long was cut. */
+const SUMMARY_CAP = 200;
+/** The file a `Reading p` / `Writing to p` summary names, unless the backend truncated
+ *  the summary through the path. */
+function summaryPath(raw: string): string | undefined {
+  const prefix = ['Reading ', 'Writing to '].find((p) => raw.startsWith(p));
+  const path = prefix ? raw.slice(prefix.length).trim() : '';
+  return path && raw.length < SUMMARY_CAP ? path : undefined;
+}
+
 const callCache = new WeakMap<object, ToolCallView>();
 
 export function toolCall(block: ToolUseContent): ToolCallView {
@@ -1137,7 +793,7 @@ export function toolCall(block: ToolUseContent): ToolCallView {
   const summary = (block.summary || '').trim();
   let view: ToolCallView;
   if (tool === 'Bash') {
-    const rest = stripBashSetup(summary.replace(/^Running:\s*/, ''), false);
+    const rest = displayCommand(summary.replace(/^Running:\s*/, ''));
     // A summary cut inside its setup leaves only the setup: say so, do not show it. (A
     // setup kept because it runs code still ends in a separator: it is shown.)
     const cut = SETUP_ONLY_RE.test(rest) && !SETUP_RE.test(rest);
@@ -1145,7 +801,6 @@ export function toolCall(block: ToolUseContent): ToolCallView {
     // No command at all (an empty or bare "Running:" summary): the tool name alone.
     view = { tool, text: text || tool };
   } else {
-    const label = stepLabel(block);
     // `Using <name>` says nothing but the name; `<name>: ctx` is the generic form.
     let text = summary === `Using ${tool}` ? ''
       : summary.startsWith(`${tool}: `) ? summary.slice(tool.length + 2)
@@ -1159,62 +814,11 @@ export function toolCall(block: ToolUseContent): ToolCallView {
       else if (text.trim() === short) text = '';
     }
     text = text.trim().replace(HOME_RE, '~/') || tool;
-    view = label.path ? { tool, text, path: label.path } : { tool, text };
+    const path = summaryPath(block.summary || block.name || '');
+    view = path ? { tool, text, path } : { tool, text };
   }
   callCache.set(block, view);
   return view;
-}
-
-/** backend tool_summarizer MAX_SUMMARY_LENGTH — a summary this long was cut. */
-const SUMMARY_CAP = 200;
-/** A file target, unless the backend truncated the summary through the path. */
-const fileTarget = (raw: string) => (v: string): Partial<StepLabel> =>
-  raw.length >= SUMMARY_CAP ? { object: `${basename(v)}…` } : { object: basename(v), path: v };
-
-const PREFIXES: Array<[string, StepVerb, (v: string, raw: string) => Partial<StepLabel>]> = [
-  ['Reading ', 'read', (v, raw) => fileTarget(raw)(v)],
-  ['Writing to ', 'edit', (v, raw) => fileTarget(raw)(v)],
-  ['Searching web for ', 'websearch', (v) => ({ object: v })],
-  ['Searching for ', 'search', (v) => ({ object: v })],
-  ['Fetching ', 'fetch', (v) => ({ object: v.replace(/^https?:\/\//, '').replace(/\/$/, '') })],
-  ['Loading tools: ', 'loadTools', (v) => ({ object: v })],
-  ['Using skill: ', 'skill', (v) => ({ object: v })],
-  ['Listing ', 'list', (v) => ({ object: basename(v) })],
-  ['MCP: ', 'mcp', (v) => ({ object: v })],
-];
-
-/** Per-block memo: a tool_use block never changes after it streams in, so its
- *  label is computed once, not on every render of a long turn. */
-const labelCache = new WeakMap<object, StepLabel>();
-
-/** Turn a tool_use's backend summary into a display verb + object. Pure. */
-export function stepLabel(block: ToolUseContent): StepLabel {
-  const hit = labelCache.get(block);
-  if (hit && hit.raw === (block.summary || block.name || '')) return hit;
-  const label = computeStepLabel(block);
-  labelCache.set(block, label);
-  return label;
-}
-
-function computeStepLabel(block: ToolUseContent): StepLabel {
-  const raw = block.summary || block.name || '';
-  if (raw.startsWith('Running: ')) {
-    const bash = labelBash(raw.slice('Running: '.length));
-    // A summary cut at the cap may have cut through the path: no link then.
-    if (raw.length >= SUMMARY_CAP) delete bash.path;
-    return { ...bash, raw };
-  }
-  for (const [prefix, verb, build] of PREFIXES) {
-    if (raw.startsWith(prefix)) {
-      const value = raw.slice(prefix.length).trim();
-      if (value) return { verb, object: value, raw, ...build(value, raw) };
-    }
-  }
-  const todo = /^Writing (\d+) todos/.exec(raw);
-  if (todo) return { verb: 'todo', object: `${todo[1]} todos`, raw };
-  const agent = /^Agent(?: \([^)]*\))?: (.+)$/s.exec(raw);
-  if (agent) return { verb: 'agent', object: agent[1], raw };
-  return { verb: 'tool', object: raw, raw };
 }
 
 // ── Next steps ──────────────────────────────────────────────────────────────

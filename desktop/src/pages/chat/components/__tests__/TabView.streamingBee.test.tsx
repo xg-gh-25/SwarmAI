@@ -41,7 +41,7 @@ function props(tabId: string, isStreaming: boolean, extra: Record<string, unknow
     pendingQuestion: null, activeTabPendingQuestion: null, pendingPermissionRequestId: null,
     contextWarning: null, isWaitingForBusy: false, onCancelBusyWait: noop,
     hasMoreMessages: false, isLoadingOlderMessages: false, onLoadOlder: noop,
-    onAnswerQuestion: noop, onPermissionDecision: noop, onEscalationSelect: noop,
+    onAnswerQuestion: noop, onPermissionDecision: noop,
     onCancelQueued: noop, onContinue: noop, onRetryQueueTimeout: noop, ...extra,
   };
 }

@@ -38,11 +38,10 @@ import { BACK_TO_CHAT_EVENT } from '../components/layout/useExclusiveOverlay';
 import { useOverlay } from '../contexts/OverlayContext';
 import type { UiContextSnapshot } from '../utils/uiContext';
 import { ChatDropZone } from '../components/chat/ChatDropZone';
-import { FilePreviewModal } from '../components/workspace/FilePreviewModal';
 import FileViewerPanel from '../components/file-viewer/FileViewerPanel';
 import { CanvasShown } from '../components/file-viewer/CanvasBeside';
 import { useCanvasHost } from '../hooks/useCanvasHost';
-import { useRateLimiter, useRateLimitCountdown } from '../hooks';
+import { useRateLimiter } from '../hooks';
 import { useUnifiedAttachments } from '../hooks/useUnifiedAttachments';
 import { useUnifiedTabState } from '../hooks/useUnifiedTabState';
 import { retrySend } from './chat/retrySend';
@@ -186,8 +185,7 @@ export default function ChatPage() {
   const systemToasts = useSystemToasts();
   const { health } = useHealth();
   const { setActiveSessionMeta } = useSessionMeta();
-  const { isLimited, getRemainingSeconds } = useRateLimiter();
-  const chatRateLimitCountdown = useRateLimitCountdown({ getRemainingSeconds, endpoint: '/chat' });
+  useRateLimiter();
 
   // Core chat state — streaming lifecycle delegated to extracted hook
   const [inputValue, setInputValue] = useState('');
@@ -276,7 +274,6 @@ export default function ChatPage() {
   const closingRef = useRef(false);
 
   // File preview state
-  const [previewFile, setPreviewFile] = useState<{ path: string; name: string } | null>(null);
   const [showRefreshModal, setShowRefreshModal] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   // The Hive session opened read-only (an accepted Swarm Out run: the Host proxy refuses
@@ -426,17 +423,12 @@ export default function ChatPage() {
     createErrorHandler,
     contextWarning,
     setContextWarning,
-    clearContextWarning: _clearContextWarning,
     refreshContextUsage,
     promptMetadata,
     setPromptMetadata,
     isWaitingForBusy,
     cancelBusyWait,
   } = useChatStreamingLifecycle({
-    queryClient,
-    getSession: (sid: string) => chatService.getSession(sid),
-    getTabState,
-    updateTabState,
     updateTabStatus,
     tabMapRef,
     activeTabIdRef,
@@ -492,7 +484,6 @@ export default function ChatPage() {
       setInputValue(text);
       handleSendMessageRef.current();
     }, [setInputValue]),
-    isStreaming,
     latestTextContent,
     isResponseComplete: !isStreaming,
   });
@@ -737,7 +728,7 @@ export default function ChatPage() {
       // Re-guard: tab gone, session changed, or streaming restarted during fetch.
       if (!tabNow || tabNow.sessionId !== sid || (tabNow.isStreaming && !force)) return;
       const store = messageStoreRegistry.getOrCreate(tabId);
-      // reconcile() is a no-op (queues a thunk) while phase==='streaming'. On the
+      // reconcile() is a no-op while phase==='streaming'. On the
       // force path the store may still be stuck in 'streaming' (the App-Nap bug),
       // so end it first — the backend is confirmed idle, the turn is over.
       if (force) store.endStreaming();
@@ -1268,9 +1259,9 @@ export default function ChatPage() {
     // the backend turn keeps running to its own end (a disconnect no longer
     // stops it), so an unforced release below skips the still-active unit; once
     // idle it is freed by slot eviction or the idle TTL (Gate-1 finding #5a).
-    // Do NOT call cleanupTabState before closeTab — it deletes the tab
-    // from the map, causing closeTab to early-return and skip the
-    // "auto-create new tab when last one is closed" logic.
+    // Do NOT delete the tab from the map before closeTab: closeTab would
+    // early-return and skip the "auto-create new tab when last one is
+    // closed" logic.
     closeTab(tabId);
 
     // A Hive tab holds no local slot (its session runs on the Hive): there is nothing
@@ -2039,7 +2030,8 @@ export default function ChatPage() {
         // Task 2 fix: preload messages for non-active restored tabs.
         // Routes through MessageStore.reconcile() which respects streaming
         // phase gate — if a tab starts streaming before preload resolves,
-        // reconcile queues the data for post-stream flush instead of overwriting.
+        // reconcile does nothing instead of overwriting; the turn's own end
+        // reads the rows again.
         if (mounted) {
           const preloadPromises: Promise<void>[] = [];
           for (const [tabId, tab] of tabMapRef.current.entries()) {
@@ -2054,13 +2046,10 @@ export default function ChatPage() {
                   if (!mounted) return;
                   const tabRef = tabMapRef.current.get(tabId);
                   if (tabRef && tabRef.sessionId === sid) {
-                    // Phase-gated via store: reconcile() is NO-OP during streaming,
-                    // queues a thunk for execution on endStreaming().
+                    // Phase-gated via store: reconcile() is NO-OP during streaming.
                     const store = messageStoreRegistry.getOrCreate(tabId, { sessionId: sid });
                     store.reconcile(msgs);
-                    // Only sync back if reconcile actually executed (not queued).
-                    // During streaming, store.messages may not reflect the reconcile
-                    // result — the deferred thunk will update after endStreaming().
+                    // Only sync back if reconcile actually executed.
                     if (store.phase === 'idle') {
                       tabRef.messages = store.messages;
                     }
@@ -2712,7 +2701,6 @@ export default function ChatPage() {
       text: () => inputValueRef.current,
       attachments: () => attachmentsRef.current,
       clear: () => { setInputValue(''); clearAttachments(); },
-      clearText: () => setInputValue(''),
       restore: restoreDraft,
     },
     buildContent: buildContentArray,
@@ -2882,40 +2870,6 @@ export default function ChatPage() {
       retryStreamFn: timeoutSend,
     });
   }, [selectedAgentId, enableSkills, enableMCP, incrementStreamGen, setLocalSending, setMessages, updateTabStatus, noteSend, createStreamHandler, createErrorHandler, createCompleteHandler, createDisconnectHandler, activeTabIdRef, tabMapRef]);
-
-  // Handle escalation option click — sends the chosen option as a chat message.
-  // Marks the escalation block as resolved optimistically, then sends.
-  const handleEscalationSelect = useCallback((escalationId: string, optionLabel: string) => {
-    // Optimistic UI: mark escalation as resolved — in the active tab's STORE
-    // (the display source for the keep-mounted TabView) and the shared mirror.
-    const escTabId = activeTabIdRef.current;
-    const escStore = escTabId ? messageStoreRegistry.get(escTabId) : null;
-    if (escStore) {
-      const target = escStore.messages.find((m) =>
-        m.content.some((b) => b.type === 'escalation' && (b as { id: string }).id === escalationId));
-      if (target) {
-        escStore.updateById(target.id, (msg) => ({
-          ...msg,
-          content: msg.content.map((block) =>
-            block.type === 'escalation' && (block as { id: string }).id === escalationId
-              ? { ...block, status: 'resolved', resolution: optionLabel }
-              : block,
-          ),
-        }));
-      }
-    }
-    setMessages((prev) => prev.map((msg) => ({
-      ...msg,
-      content: msg.content.map((block) =>
-        block.type === 'escalation' && (block as { id: string }).id === escalationId
-          ? { ...block, status: 'resolved', resolution: optionLabel }
-          : block,
-      ),
-    })));
-    // Send the choice as a user message (direct ref mutation, synchronous send)
-    inputValueRef.current = optionLabel;
-    handleSendMessage();
-  }, [handleSendMessage, setMessages, activeTabIdRef]);
 
   // Handle Continue — sends "continue" as user message when model stopped prematurely.
   // Matches Claude Code terminal /continue behavior.
@@ -3088,7 +3042,7 @@ export default function ChatPage() {
   const dispatchState: StripState = swarmOutWaits ? 'waiting' : taskStates[SWARM_OUT_TAB_ID]?.state.kind === 'running' ? 'working' : 'idle';
   /** An accepted run says so even when its machine closed: nothing more is done to it. */
   const readOnlyLine = hiveOff && hiveOff.why !== 'ended' ? hiveOff.why : readOnlyHiveSid === sessionId ? 'readOnly' : 'ended';
-  const inputDisabled = health.status === 'disconnected' || isLimited('/chat') || isWaitingForBusy || isRefreshing;
+  const inputDisabled = health.status === 'disconnected' || isWaitingForBusy || isRefreshing;
 
   // Render
   return (
@@ -3297,7 +3251,6 @@ export default function ChatPage() {
                     onLoadOlder={loadOlderMessages}
                     onAnswerQuestion={stableHandleAnswerQuestion}
                     onPermissionDecision={stableHandlePermissionDecision}
-                    onEscalationSelect={handleEscalationSelect}
                     onCancelQueued={handleCancelQueued}
                     onRetrySend={handleRetrySend}
                     onContinue={handleContinue}
@@ -3315,15 +3268,6 @@ export default function ChatPage() {
                   tab's session from tabMapRef itself. */}
               <TabNoticeBar tabId={activeTabId} getTab={getNoticeTarget} />
 
-              {/* Rate limit countdown indicator */}
-              {isLimited('/chat') && chatRateLimitCountdown > 0 && (
-                <div className="chat-gutter py-2">
-                  <div className="chat-column text-sm text-yellow-400 flex items-center gap-2">
-                    <span className="material-symbols-outlined icon-xs">schedule</span>
-                    {t('ui.ChatPage.rateLimitedResuming', { seconds: chatRateLimitCountdown })}
-                  </div>
-                </div>
-              )}
 
               {/* Is the work finished? Not where nothing can be sent (a read-only Hive tab) */}
               {!inputReadOnly && (
@@ -3371,13 +3315,10 @@ export default function ChatPage() {
                 disabled={inputDisabled}
                 activeTabIdRef={activeTabIdRef}
                 inputValueMapRef={inputValueMapRef}
-                onInputValueChange={(tabId: string, value: string) => {
-                  inputValueMapRef.current.set(tabId, value);
-                }}
                 onRefreshContext={() => setShowRefreshModal(true)}
                 skills={skills}
                 voiceConversationState={voiceConversation.state}
-                onVoiceConversationToggle={voiceConversation.toggle}
+                onVoiceConversationToggle={voiceConversation.isSupported ? voiceConversation.toggle : undefined}
                 onVoiceConversationInterrupt={voiceConversation.interrupt}
                 placeholder={swarmOutActive ? t('swarmOut.fresh.placeholder') : isHiveTab(activeTabId) ? t('swarmOut.runPage.write') : undefined}
               />}
@@ -3407,10 +3348,10 @@ export default function ChatPage() {
         {/* behind an open page the Canvas keeps its state and takes no keys */}
         <CanvasShown.Provider value={!activeOverlay}>
           <FileViewerPanel
-            // tabScopeKey (NOT a React `key`): FileViewer keeps its OWN internal
-            // tab list (useFileViewerTabs, append-only) that must clear on chat-tab
-            // switch so tab A's files don't bleed into tab B. Passing activeTabId
-            // as tabScopeKey clears that list WITHOUT remounting — a `key` remount
+            // tabScopeKey (NOT a React `key`): FileViewer keeps the file
+            // it holds (useFileViewerTabs), which must clear on a chat-tab switch
+            // so tab A's file doesn't bleed into tab B. Passing activeTabId
+            // as tabScopeKey clears it WITHOUT remounting — a `key` remount
             // (the first cut) replayed the 220ms width-reveal AND dropped the
             // content cache on every switch (E2E finding, run_0fb40bbc).
             tabScopeKey={activeTabId ?? undefined}
@@ -3467,7 +3408,6 @@ export default function ChatPage() {
       </div>
 
       {/* Modals */}
-      <FilePreviewModal isOpen={!!previewFile} onClose={() => setPreviewFile(null)} agentId={selectedAgentId || ''} file={previewFile} basePath={effectiveBasePath} />
       <RefreshContextModal
         isOpen={showRefreshModal}
         onClose={() => setShowRefreshModal(false)}

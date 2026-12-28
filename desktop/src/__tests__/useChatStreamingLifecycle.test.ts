@@ -24,13 +24,6 @@
  *   - Fix 3: Error handling — error event stops streaming, sets isError flag,
  *     error content visible,
  *     increments streamGen so stale completeHandler is no-op
- *   - Fix 5: sessionStorage persistence — persistPendingState writes correct
- *     key format, restorePendingState reads/validates/discards corrupted entries,
- *     removePendingState cleanup, prepareMessagesForStorage truncation for large
- *     sessions, isSessionStorageAvailable guard, cleanupStalePendingEntries
- *     removes 404 sessions and keeps network errors, graceful degradation on
- *     quota exceeded
- *
  *   - Fix 7: MAX_TABS_HARD_CEILING guard — unified hook enforces the 8-tab ceiling,
  *     tab creation re-enabled after close
  *   - Fix 8: Tab status indicators — updateTabStatus syncs unified Tab_Map
@@ -50,14 +43,6 @@ import { renderHook, act, render } from '@testing-library/react';
 import {
   useChatStreamingLifecycle,
   HEAL_GRACE_PERIOD_MS,
-  persistPendingState,
-  restorePendingState,
-  removePendingState,
-  prepareMessagesForStorage,
-  isSessionStorageAvailable,
-  cleanupStalePendingEntries,
-  STORAGE_KEY_PREFIX,
-  PERSISTED_STATE_VERSION,
   RECONCILE_TAIL,
   RECOVERY_EXHAUSTED_NOTICE_ID,
 } from '../hooks/useChatStreamingLifecycle';
@@ -66,14 +51,11 @@ import { MAX_TABS_HARD_CEILING } from '../hooks/useUnifiedTabState';
 // UnifiedTab type removed — not directly referenced in tests
 import type { TabStatus } from '../hooks/useUnifiedTabState';
 import type { TaskState } from '../pages/chat/taskState';
-import type {
-  PersistedPendingState,
-} from '../hooks/useChatStreamingLifecycle';
 import { TabStatusIndicator } from '../pages/chat/components/TabStatusIndicator';
 import React from 'react';
 import type { StreamEvent } from '../types';
 import type { PendingQuestion } from '../pages/chat/types';
-import type { Message, ContentBlock } from '../types';
+import type { Message } from '../types';
 import { messageStoreRegistry } from '../stores/MessageStore';
 import { chatService } from '../services/chat';
 import {
@@ -83,29 +65,8 @@ import {
   createMockDeps,
   initTestTab,
   makeMessage,
-  makeToolUse,
   resetTestState,
 } from './helpers/streamingTestUtils';
-
-// The session's activity, as the backend pushes it (docs/design/chat-turn-liveness.md
-// S3): the only thing that turns the bee on or off. A turn here = the tab's request
-// opens and its session goes streaming; it ends when the session goes idle.
-let turnSeq = 0;
-function turnTab(tabId?: string): string {
-  const id = tabId ?? testActiveTabIdRef.current ?? 'tab-turn';
-  if (!testTabMap.has(id)) initTestTab(id);
-  return id;
-}
-function startTurn(r: { current: ReturnType<typeof useChatStreamingLifecycle> }, tabId?: string): void {
-  const id = turnTab(tabId);
-  r.current.setLocalSending(true, id);
-  r.current.applyActivity(id, 'streaming', ++turnSeq);
-}
-function endTurn(r: { current: ReturnType<typeof useChatStreamingLifecycle> }, tabId?: string): void {
-  const id = turnTab(tabId);
-  r.current.setLocalSending(false, id);
-  r.current.applyActivity(id, 'idle', ++turnSeq);
-}
 
 // ---------------------------------------------------------------------------
 // Mock useToast — the hook now calls useToast() for reconnection toasts.
@@ -630,7 +591,6 @@ describe('useChatStreamingLifecycle', () => {
           id: 'tab-bg-perm', title: 'BG', agentId: 'default', isNew: false,
           messages: [bgMsg], sessionId: 'sess-bg-perm', pendingQuestion: null,
           abortController: null, isStreaming: false,
-          streamState: { mode: 'idle', streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
           streamGen: 0, status: 'streaming',
         });
         initTestTab('tab-fg-perm');
@@ -685,14 +645,12 @@ describe('useChatStreamingLifecycle', () => {
           id: 'tab-bg-retry', title: 'BG', agentId: 'default', isNew: false,
           messages: [bgMsg], sessionId: 'sess-bg-retry', pendingQuestion: null,
           abortController: null, isStreaming: true,
-          streamState: { mode: 'streaming', streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
           streamGen: 0, status: 'streaming',
         });
         testTabMap.set('tab-fg-active', {
           id: 'tab-fg-active', title: 'FG', agentId: 'default', isNew: false,
           messages: [fgMsg], sessionId: 'sess-fg-active', pendingQuestion: null,
           abortController: null, isStreaming: true,
-          streamState: { mode: 'streaming', streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
           streamGen: 0, status: 'streaming',
         });
         // Active tab is the FOREGROUND one — the background tab is mid-reconnect.
@@ -1265,7 +1223,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-a',
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 3,
           status: 'idle',
         });
@@ -1275,7 +1233,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-b',
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 1,
           status: 'idle',
         });
@@ -1333,7 +1291,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-a',
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'idle',
         });
@@ -1343,7 +1301,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-b',
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'idle',
         });
@@ -1388,7 +1346,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-a',
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -1437,7 +1395,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: undefined,
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'idle',
         });
@@ -1483,7 +1441,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-bg',
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -1769,7 +1727,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: undefined,
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'idle',
         });
@@ -1813,7 +1771,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-a',
           pendingQuestion: null,
           abortController: controllerA,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -1823,7 +1781,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-b',
           pendingQuestion: null,
           abortController: controllerB,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -1850,7 +1808,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-a',
           pendingQuestion: null,
           abortController: controllerA,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -1860,7 +1818,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-b',
           pendingQuestion: null,
           abortController: controllerB,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -1889,7 +1847,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: undefined,
           pendingQuestion: null,
           abortController: null,
-          isStreaming: true, streamState: { mode: "streaming", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: true,
           streamGen: 0,
           status: 'streaming',
         });
@@ -1899,7 +1857,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: undefined,
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'idle',
         });
@@ -1942,7 +1900,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-a',
           pendingQuestion: questionA,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'waiting_input',
         });
@@ -1952,7 +1910,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-b',
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'idle',
         });
@@ -2009,7 +1967,7 @@ describe('Fix 6: Per-tab state isolation', () => {
           sessionId: 'sess-abort',
           pendingQuestion: null,
           abortController: controller,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -2100,7 +2058,7 @@ describe('Fix 3: Error handling and visibility', () => {
           sessionId: undefined,
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -2137,7 +2095,7 @@ describe('Fix 3: Error handling and visibility', () => {
           sessionId: undefined,
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -2179,7 +2137,7 @@ describe('Fix 3: Error handling and visibility', () => {
           sessionId: undefined,
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });
@@ -2211,7 +2169,7 @@ describe('Fix 3: Error handling and visibility', () => {
           sessionId: undefined,
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'idle',
         });
@@ -2258,346 +2216,6 @@ describe('Fix 3: Error handling and visibility', () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// Fix 5: sessionStorage persistence tests
-// ---------------------------------------------------------------------------
-
-describe('Fix 5: isSessionStorageAvailable', () => {
-  it('returns true in test environment', () => {
-    expect(isSessionStorageAvailable()).toBe(true);
-  });
-});
-
-describe('Fix 5: persistPendingState', () => {
-  beforeEach(() => {
-    window.sessionStorage.clear();
-  });
-
-  it('writes to sessionStorage with correct key format', () => {
-    const question: PendingQuestion = {
-      toolUseId: 'tool-persist',
-      questions: [{
-        question: 'Continue?',
-        header: 'Confirm',
-        options: [{ label: 'Yes', description: 'Proceed' }],
-        multiSelect: false,
-      }],
-    };
-    const msgs = [makeMessage({ role: 'assistant', content: [] })];
-
-    persistPendingState('sess-123', msgs, question);
-
-    const key = `${STORAGE_KEY_PREFIX}sess-123`;
-    const stored = window.sessionStorage.getItem(key);
-    expect(stored).not.toBeNull();
-
-    const parsed = JSON.parse(stored!);
-    expect(parsed.sessionId).toBe('sess-123');
-    expect(parsed.pendingQuestion.toolUseId).toBe('tool-persist');
-    expect(parsed.messages).toHaveLength(1);
-  });
-
-  it('gracefully handles quota exceeded error', () => {
-    const question: PendingQuestion = {
-      toolUseId: 'tool-quota',
-      questions: [{
-        question: 'Q?',
-        header: 'H',
-        options: [{ label: 'A', description: 'a' }],
-        multiSelect: false,
-      }],
-    };
-    const msgs = [makeMessage({ role: 'assistant', content: [] })];
-
-    // Mock setItem to throw quota exceeded
-    const spy = vi.spyOn(window.sessionStorage, 'setItem').mockImplementation(() => {
-      throw new DOMException('QuotaExceededError', 'QuotaExceededError');
-    });
-
-    // Should not throw
-    expect(() => persistPendingState('sess-quota', msgs, question)).not.toThrow();
-
-    spy.mockRestore();
-  });
-});
-
-describe('Fix 5: restorePendingState', () => {
-  beforeEach(() => {
-    window.sessionStorage.clear();
-  });
-
-  it('reads from sessionStorage and returns valid state', () => {
-    const state: PersistedPendingState = {
-      version: PERSISTED_STATE_VERSION,
-      messages: [makeMessage({ role: 'assistant', content: [] })],
-      pendingQuestion: {
-        toolUseId: 'tool-restore',
-        questions: [{
-          question: 'Pick',
-          header: 'H',
-          options: [{ label: 'X', description: 'x' }],
-          multiSelect: false,
-        }],
-      },
-      sessionId: 'sess-restore',
-    };
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-restore`,
-      JSON.stringify(state),
-    );
-
-    const restored = restorePendingState('sess-restore');
-    expect(restored).not.toBeNull();
-    expect(restored!.sessionId).toBe('sess-restore');
-    expect(restored!.pendingQuestion.toolUseId).toBe('tool-restore');
-    expect(restored!.messages).toHaveLength(1);
-  });
-
-  it('returns null for missing entry', () => {
-    expect(restorePendingState('nonexistent')).toBeNull();
-  });
-
-  it('returns null and discards corrupted JSON', () => {
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-corrupt`,
-      '{not valid json!!!',
-    );
-
-    const result = restorePendingState('sess-corrupt');
-    expect(result).toBeNull();
-
-    // Entry should be cleaned up
-    expect(
-      window.sessionStorage.getItem(`${STORAGE_KEY_PREFIX}sess-corrupt`),
-    ).toBeNull();
-  });
-
-  it('returns null and discards schema-mismatch entries', () => {
-    // Missing pendingQuestion.toolUseId
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-schema`,
-      JSON.stringify({
-        messages: [],
-        pendingQuestion: { noToolUseId: true },
-        sessionId: 'sess-schema',
-      }),
-    );
-
-    const result = restorePendingState('sess-schema');
-    expect(result).toBeNull();
-
-    // Entry should be cleaned up
-    expect(
-      window.sessionStorage.getItem(`${STORAGE_KEY_PREFIX}sess-schema`),
-    ).toBeNull();
-  });
-
-  it('returns null when entry has no messages array', () => {
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-nomsg`,
-      JSON.stringify({
-        pendingQuestion: { toolUseId: 'x', questions: [] },
-        sessionId: 'sess-nomsg',
-      }),
-    );
-    expect(restorePendingState('sess-nomsg')).toBeNull();
-  });
-});
-
-describe('Fix 5: removePendingState', () => {
-  beforeEach(() => {
-    window.sessionStorage.clear();
-  });
-
-  it('removes entry from sessionStorage', () => {
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-rm`,
-      JSON.stringify({ messages: [], pendingQuestion: { toolUseId: 'x', questions: [] }, sessionId: 'sess-rm' }),
-    );
-
-    removePendingState('sess-rm');
-
-    expect(
-      window.sessionStorage.getItem(`${STORAGE_KEY_PREFIX}sess-rm`),
-    ).toBeNull();
-  });
-
-  it('does not throw when entry does not exist', () => {
-    expect(() => removePendingState('nonexistent')).not.toThrow();
-  });
-});
-
-describe('Fix 5: prepareMessagesForStorage', () => {
-  it('returns messages unchanged for small sessions (< 80 tool_use blocks)', () => {
-    const msgs = [
-      makeMessage({
-        role: 'assistant',
-        content: [
-          makeToolUse('Bash'),
-          { type: 'tool_result' as const, toolUseId: 'tr-1', content: 'long result text here', isError: false, truncated: false },
-        ],
-      }),
-    ];
-
-    const result = prepareMessagesForStorage(msgs);
-    expect(result).toEqual(msgs);
-  });
-
-  it('truncates tool_result content for large sessions (80+ tool_use blocks)', () => {
-    // Build a message with 85 tool_use blocks
-    const content: ContentBlock[] = [];
-    for (let i = 0; i < 85; i++) {
-      content.push({
-        type: 'tool_use' as const,
-        id: `tu-${i}`,
-        name: 'Bash',
-        summary: 'Using tool',
-      });
-      content.push({
-        type: 'tool_result' as const,
-        toolUseId: `tu-${i}`,
-        content: 'x'.repeat(500), // 500 chars — should be truncated to 200
-        isError: false,
-        truncated: false,
-      });
-    }
-
-    const msgs = [makeMessage({ role: 'assistant', content })];
-    const result = prepareMessagesForStorage(msgs);
-
-    // Original should not be mutated
-    const origToolResult = msgs[0].content.find(
-      (b) => b.type === 'tool_result' && 'content' in b,
-    ) as unknown as { content: string };
-    expect(origToolResult.content.length).toBe(500);
-
-    // Result tool_result blocks should be truncated
-    const truncatedBlock = result[0].content.find(
-      (b) => b.type === 'tool_result' && 'content' in b,
-    ) as unknown as { content: string };
-    expect(truncatedBlock.content.length).toBeLessThanOrEqual(201); // 200 + ellipsis char
-  });
-
-  it('does not truncate non-tool_result blocks in large sessions', () => {
-    const content: ContentBlock[] = [];
-    for (let i = 0; i < 85; i++) {
-      content.push({
-        type: 'tool_use' as const,
-        id: `tu-${i}`,
-        name: 'Read',
-        summary: 'Using tool',
-      });
-    }
-    content.push({ type: 'text', text: 'x'.repeat(500) });
-
-    const msgs = [makeMessage({ role: 'assistant', content })];
-    const result = prepareMessagesForStorage(msgs);
-
-    const textBlock = result[0].content.find((b) => b.type === 'text') as { text: string };
-    expect(textBlock.text.length).toBe(500);
-  });
-});
-
-describe('Fix 5: STORAGE_KEY_PREFIX', () => {
-  it('has the expected prefix value', () => {
-    expect(STORAGE_KEY_PREFIX).toBe('swarm_chat_pending_');
-  });
-});
-
-describe('Fix 5: cleanupStalePendingEntries', () => {
-  beforeEach(() => {
-    window.sessionStorage.clear();
-  });
-
-  it('removes entries for 404 sessions', async () => {
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-404`,
-      JSON.stringify({ version: PERSISTED_STATE_VERSION, messages: [], pendingQuestion: { toolUseId: 'x', questions: [] }, sessionId: 'sess-404' }),
-    );
-
-    // Use a structured 404 error (Req 4: isNotFoundError checks status, not message)
-    const getSession = vi.fn().mockRejectedValue({ status: 404, message: 'Not Found' });
-
-    await cleanupStalePendingEntries(getSession);
-
-    expect(
-      window.sessionStorage.getItem(`${STORAGE_KEY_PREFIX}sess-404`),
-    ).toBeNull();
-  });
-
-  it('keeps entries when getSession throws a network error', async () => {
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-net`,
-      JSON.stringify({ messages: [], pendingQuestion: { toolUseId: 'x', questions: [] }, sessionId: 'sess-net' }),
-    );
-
-    const getSession = vi.fn().mockRejectedValue(new Error('Network timeout'));
-
-    await cleanupStalePendingEntries(getSession);
-
-    // Network error — entry should be kept for next cleanup cycle
-    expect(
-      window.sessionStorage.getItem(`${STORAGE_KEY_PREFIX}sess-net`),
-    ).not.toBeNull();
-  });
-
-  it('keeps entries when session exists (getSession resolves)', async () => {
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-ok`,
-      JSON.stringify({ messages: [], pendingQuestion: { toolUseId: 'x', questions: [] }, sessionId: 'sess-ok' }),
-    );
-
-    const getSession = vi.fn().mockResolvedValue({ id: 'sess-ok' });
-
-    await cleanupStalePendingEntries(getSession);
-
-    expect(
-      window.sessionStorage.getItem(`${STORAGE_KEY_PREFIX}sess-ok`),
-    ).not.toBeNull();
-  });
-
-  it('processes at most 5 entries per invocation', async () => {
-    // Add 8 stale entries
-    for (let i = 0; i < 8; i++) {
-      window.sessionStorage.setItem(
-        `${STORAGE_KEY_PREFIX}sess-stale-${i}`,
-        JSON.stringify({ messages: [], pendingQuestion: { toolUseId: 'x', questions: [] }, sessionId: `sess-stale-${i}` }),
-      );
-    }
-
-    const getSession = vi.fn().mockRejectedValue(new Error('404 not found'));
-
-    await cleanupStalePendingEntries(getSession);
-
-    // Should have called getSession at most 5 times
-    expect(getSession).toHaveBeenCalledTimes(5);
-  });
-
-  it('does not throw when sessionStorage is empty', async () => {
-    const getSession = vi.fn();
-    await expect(cleanupStalePendingEntries(getSession)).resolves.not.toThrow();
-    expect(getSession).not.toHaveBeenCalled();
-  });
-
-  it('ignores non-matching keys in sessionStorage', async () => {
-    window.sessionStorage.setItem('other_key', 'value');
-    window.sessionStorage.setItem(
-      `${STORAGE_KEY_PREFIX}sess-check`,
-      JSON.stringify({ messages: [], pendingQuestion: { toolUseId: 'x', questions: [] }, sessionId: 'sess-check' }),
-    );
-
-    const getSession = vi.fn().mockResolvedValue({ id: 'sess-check' });
-
-    await cleanupStalePendingEntries(getSession);
-
-    // Only called for the matching key
-    expect(getSession).toHaveBeenCalledTimes(1);
-    // Non-matching key should still exist
-    expect(window.sessionStorage.getItem('other_key')).toBe('value');
-  });
-});
-
 
 // ---------------------------------------------------------------------------
 // Fix 7: Tab limit enforcement (MAX_TABS_HARD_CEILING guard)
@@ -3091,7 +2709,7 @@ describe('Fix 8: Tab status indicators', () => {
           sessionId: 'sess-bg',
           pendingQuestion: null,
           abortController: null,
-          isStreaming: false, streamState: { mode: "idle", streamGen: 0, reconnectAttempt: 0, maxReconnectAttempts: 3, isStalled: false, toolExecuting: false, error: null, sessionId: null },
+          isStreaming: false,
           streamGen: 0,
           status: 'streaming',
         });

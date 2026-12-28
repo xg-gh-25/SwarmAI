@@ -49,7 +49,7 @@ describe('FileViewerPanel — default selection', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rerender(<FileViewerPanel {...base} referencedFiles={files as any} isOpen />);
     expect(opens).toHaveLength(1);
-    expect(opens[0]).toMatchObject({ path: '/ws/new.md', auto: true, tabId: 'tab-1', autoDiff: false });
+    expect(opens[0]).toMatchObject({ path: '/ws/new.md', auto: true, tabId: 'tab-1' });
   });
 
   it('does not fire on a tab switch, even into an open Canvas with no file', () => {

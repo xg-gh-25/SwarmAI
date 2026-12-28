@@ -29,7 +29,7 @@
  */
 import { useSyncExternalStore } from 'react';
 
-export type TabNoticeSeverity = 'info' | 'success' | 'warning' | 'error';
+export type TabNoticeSeverity = 'info' | 'warning' | 'error';
 
 export interface TabNoticeAction {
   label: string;
@@ -141,15 +141,6 @@ export function createTabNoticeStore(timers: Timers = realTimers) {
     if (changed) publish(tabId, next);
   };
 
-  /** The tab's conversation continues under a new session id (SDK compaction):
-   *  re-tag its `from` notices as `to` so they are not dropped as another
-   *  session's. Notices of any other session are untouched. */
-  const renameSession = (tabId: string, from: string | undefined, to: string): void => {
-    const cur = lists.get(tabId);
-    if (!cur || from === to || !cur.some((n) => n.sessionId === from)) return;
-    publish(tabId, cur.map((n) => (n.sessionId === from ? { ...n, sessionId: to } : n)));
-  };
-
   const dismiss = (tabId: string, id: string, token?: number): void => {
     const cur = lists.get(tabId);
     const n = cur?.find((x) => x.id === id);
@@ -220,7 +211,7 @@ export function createTabNoticeStore(timers: Timers = realTimers) {
     return n;
   };
 
-  return { post, dismiss, syncSession, renameSession, clearTab, getSnapshot, subscribe, timerCount };
+  return { post, dismiss, syncSession, clearTab, getSnapshot, subscribe, timerCount };
 }
 
 export type TabNoticeStore = ReturnType<typeof createTabNoticeStore>;

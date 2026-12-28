@@ -51,10 +51,7 @@ describe('streaming renderers build an ABSOLUTE /raw URL (getApiBaseUrl-prefixed
       <ImageRenderer
         filePath="Knowledge/Signals/chart.png"
         fileName="chart.png"
-        content={null}
-        encoding="base64"
         mimeType="image/png"
-        fileSize={1234}
       />,
     );
     const img = container.querySelector('img');
@@ -73,10 +70,6 @@ describe('streaming renderers build an ABSOLUTE /raw URL (getApiBaseUrl-prefixed
       <PdfRenderer
         filePath="Reports/deck.pdf"
         fileName="deck.pdf"
-        content={null}
-        encoding="base64"
-        mimeType="application/pdf"
-        fileSize={9999}
       />,
     );
     const fileAttr = getByTestId('pdf-document').getAttribute('data-file') ?? '';
@@ -90,10 +83,6 @@ describe('streaming renderers build an ABSOLUTE /raw URL (getApiBaseUrl-prefixed
       <VideoRenderer
         filePath="Media/clip.mp4"
         fileName="clip.mp4"
-        content={null}
-        encoding="base64"
-        mimeType="video/mp4"
-        fileSize={5000}
       />,
     );
     // src is on the <source> child element, not <video> directly.
@@ -108,10 +97,6 @@ describe('streaming renderers build an ABSOLUTE /raw URL (getApiBaseUrl-prefixed
       <AudioRenderer
         filePath="Media/track.mp3"
         fileName="track.mp3"
-        content={null}
-        encoding="base64"
-        mimeType="audio/mpeg"
-        fileSize={5000}
       />,
     );
     const source = container.querySelector('audio source');
@@ -122,7 +107,7 @@ describe('streaming renderers build an ABSOLUTE /raw URL (getApiBaseUrl-prefixed
   it('ImageRenderer resets zoom on file switch (Gate-2 HIGH: filePath dep, not content)', () => {
     const show = (name: string) => (
       <ViewerBarHost>
-        <ImageRenderer filePath={name} fileName={name} content={null} encoding="base64" mimeType="image/png" fileSize={1} />
+        <ImageRenderer filePath={name} fileName={name} mimeType="image/png" />
       </ViewerBarHost>
     );
     const { container, rerender, getByTitle } = render(show('a/one.png'));

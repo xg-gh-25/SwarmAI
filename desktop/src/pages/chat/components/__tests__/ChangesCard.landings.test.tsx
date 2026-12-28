@@ -27,7 +27,7 @@ vi.mock('../../../../services/chat', async (orig) => ({
 }));
 vi.mock('../../../../contexts/HealthContext', () => ({
   useHealth: () => ({
-    health: { status: 'connected', lastCheckedAt: null, consecutiveFailures: 0 },
+    health: { status: 'connected', consecutiveFailures: 0 },
     triggerHealthCheck: vi.fn(),
   }),
 }));

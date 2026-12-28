@@ -92,14 +92,6 @@ describe('Hive tab — add and close', () => {
     expect(result.current.activeTabId).toBe(active);
   });
 
-  it('cleanupTabState of the Hive tab clears the registration too', () => {
-    const { result } = renderHook(() => useUnifiedTabState(AGENT));
-    act(() => { result.current.addHiveTab('s1', 't', AGENT); });
-    act(() => { result.current.cleanupTabState(hiveTabId('s1')); });
-    expect(hiveCount(result.current.openTabs)).toBe(0);
-    expect(isRemote('s1')).toBe(false);
-  });
-
   it('after a close a new Hive session can be added and is the one registered', () => {
     const { result } = renderHook(() => useUnifiedTabState(AGENT));
     act(() => { result.current.addHiveTab('s1', 't', AGENT); });

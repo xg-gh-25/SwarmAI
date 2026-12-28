@@ -66,7 +66,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); window.getSelection()?.removeAllRanges(); });
 
-const props = { onClose: vi.fn(), variant: 'panel' as const, onDirtyChange: vi.fn() };
+const props = { onClose: vi.fn(), onDirtyChange: vi.fn() };
 const file = { filePath: '/ws/a.md', fileName: 'a.md' };
 async function open(extra: Partial<React.ComponentProps<typeof FileViewer>> = {}) {
   props.onClose.mockClear(); props.onDirtyChange.mockClear();

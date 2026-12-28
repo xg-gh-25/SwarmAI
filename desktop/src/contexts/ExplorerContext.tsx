@@ -7,8 +7,7 @@
  * sub-contexts for render performance:
  *
  * - ``TreeDataContext``   — treeData, isLoading, error, refreshTree
- * - ``SelectionContext``  — expandedPaths, selectedPath, matchedPaths,
- *                           highlightedPaths
+ * - ``SelectionContext``  — expandedPaths, selectedPath, matchedPaths
  * - ``SearchContext``     — searchQuery, setSearchQuery
  *
  * Key exports:
@@ -140,7 +139,6 @@ interface SelectionContextValue {
   sortMode: SortMode;
   setSortMode: (mode: SortMode) => void;
   matchedPaths: Set<string>;
-  highlightedPaths: Set<string>;
 }
 
 const SelectionContext = createContext<SelectionContextValue | undefined>(undefined);
@@ -401,7 +399,6 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
   // once per keystroke. Snapshot/restore logic still keys off the immediate query.
   const deferredQuery = useDeferredValue(searchQuery);
   const [matchedPaths, setMatchedPaths] = useState<Set<string>>(() => new Set());
-  const [highlightedPaths, setHighlightedPaths] = useState<Set<string>>(() => new Set());
 
   /** Snapshot of expandedPaths taken before the first search keystroke.
    *  Restored when the search query is cleared. */
@@ -536,7 +533,7 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
     });
   }, [expandedPaths]);
 
-  // ── Search: compute matchedPaths & highlightedPaths on query change ────
+  // ── Search: compute matchedPaths on query change ──────────────────────
   useEffect(() => {
     if (!searchQuery) {
       // Query cleared — restore pre-search snapshot if we have one
@@ -545,7 +542,6 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
         preSearchExpandedPaths.current = null;
       }
       setMatchedPaths(new Set());
-      setHighlightedPaths(new Set());
       return;
     }
 
@@ -570,16 +566,12 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
 
       if (matched.size === 0) {
         // No matches — keep current expandedPaths, no auto-expand changes
-        setHighlightedPaths(new Set());
         return;
       }
 
-      // highlightedPaths = matchedPaths ∪ ancestors
+      // Temporarily override expandedPaths with matchedPaths ∪ ancestors
       const highlighted = new Set(matched);
       for (const a of ancestors) highlighted.add(a);
-      setHighlightedPaths(highlighted);
-
-      // Temporarily override expandedPaths with highlightedPaths
       setExpandedPaths(highlighted);
     });
   // expandedPaths is intentionally omitted — we only snapshot it on the first
@@ -703,7 +695,6 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
       sortMode,
       setSortMode,
       matchedPaths,
-      highlightedPaths,
     }),
     [
       expandedPaths,
@@ -713,7 +704,6 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
       selectedPath,
       sortMode,
       matchedPaths,
-      highlightedPaths,
     ]
   );
 

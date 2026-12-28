@@ -44,7 +44,6 @@ const COUNTDOWN_THRESHOLD_MS = 300_000;
 
 interface InlinePermissionRequestProps {
   requestId: string;
-  toolName: string;
   toolInput: Record<string, unknown>;
   reason: string;
   /** The backend's options for this card; 'remember' (an MCP tool that declares nothing
@@ -65,7 +64,6 @@ interface InlinePermissionRequestProps {
 
 export function InlinePermissionRequest({
   requestId,
-  toolName: _toolName,
   toolInput,
   reason,
   options,

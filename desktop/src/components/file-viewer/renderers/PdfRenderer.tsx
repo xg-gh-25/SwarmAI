@@ -1,12 +1,12 @@
 /**
  * PdfRenderer — Renders PDF documents within the FileViewer.
  *
- * Uses react-pdf v10 to display PDF pages from base64-encoded content.
+ * Uses react-pdf v10 to display PDF pages streamed from the file's address.
  * Supports page navigation, zoom controls (fit-width, fit-page, manual),
  * drawn in the file's bar (ViewerBar).
  */
 
-import { useState, useCallback, useMemo, useRef, memo } from 'react';
+import { useState, useCallback, useRef, memo } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { useTranslation } from 'react-i18next';
 import { BarButton, BarControls, BarRule } from '../ViewerBar';
@@ -23,10 +23,6 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 interface RendererProps {
   filePath: string;
   fileName: string;
-  content: string | null;
-  encoding: 'utf-8' | 'base64';
-  mimeType: string;
-  fileSize: number;
   /** Another address than the file's: an older version of it. */
   src?: string;
 }
@@ -40,13 +36,12 @@ const DEFAULT_ZOOM_PCT = 100;
 type ZoomMode = 'fit-width' | 'fit-page' | 'manual';
 
 /**
- * PdfRenderer displays a PDF from base64-encoded content with page navigation
+ * PdfRenderer displays a PDF with page navigation
  * and zoom controls. It renders the current page plus one buffer page for
  * smoother scrolling.
  */
 const PdfRenderer = memo(function PdfRenderer({
   filePath,
-  content,
   fileName,
   src,
 }: RendererProps) {
@@ -60,30 +55,10 @@ const PdfRenderer = memo(function PdfRenderer({
   const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Decode base64 content to Uint8Array for react-pdf (memoized to prevent re-load on every render)
-  const pdfData = useMemo(() => {
-    if (!content) return null;
-    try {
-      const binaryString = atob(content);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-      return bytes;
-    } catch {
-      return null;
-    }
-  }, [content]);
-
   // Stream from the raw endpoint (Cycle C, run_b454ce39) — react-pdf v10 accepts
   // a URL string as `file`; avoids decoding a whole base64 PDF into a Uint8Array
-  // held in memory. Falls back to the in-memory bytes only if a caller still
-  // passes base64 `content` (backward-compat; FileViewer no longer does).
-  const fileSource = useMemo(
-    () => (content ? (pdfData ? { data: pdfData } : null)
-                   : src ?? rawFileUrl(filePath)),
-    [content, pdfData, filePath, src],
-  );
+  // held in memory.
+  const fileSource = src ?? rawFileUrl(filePath);
 
   /** Calculate pixel width for current zoom mode. */
   const getPageWidth = useCallback((): number | undefined => {
@@ -165,18 +140,6 @@ const PdfRenderer = memo(function PdfRenderer({
     e.preventDefault();
     if (e.key === 'ArrowLeft') prevPage(); else nextPage();
   }, [prevPage, nextPage]);
-
-  // --- No content ---
-  // fileSource is the /raw URL string (streaming path) OR {data} (base64 fallback).
-  // Only truly absent when neither content nor filePath produced a source.
-  if (!fileSource) {
-    return (
-      <div className="flex flex-col items-center justify-center h-full text-[var(--color-text-muted)]">
-        <span className="material-symbols-outlined icon-xl mb-2">picture_as_pdf</span>
-        <p className="text-sm">{t('ui.PdfRenderer.noContent')}</p>
-      </div>
-    );
-  }
 
   // --- Error state ---
   if (error) {

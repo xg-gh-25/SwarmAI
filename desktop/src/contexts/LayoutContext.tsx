@@ -1,9 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useState, useMemo, ReactNode } from 'react';
 
-// Workspace scope - 'all' for all workspaces or a specific workspace ID
-export type WorkspaceScope = 'all' | string;
-
 // Session metadata displayed in the TopBar context bar
 export interface ActiveSessionMeta {
   topic: string;
@@ -40,11 +37,6 @@ export function useSessionMeta(): SessionMetaContextValue {
 
 // Layout context value interface
 export interface LayoutContextValue {
-  // Workspace scope
-  selectedWorkspaceScope: WorkspaceScope;
-  setSelectedWorkspaceScope: (scope: WorkspaceScope) => void;
-
-
   // The settings page to show (settings/settingsPages: a page, or an older id that opens a
   // part of one), and how many times one was asked for: the same link followed again goes
   // to its part again
@@ -71,10 +63,6 @@ interface LayoutProviderProps {
 }
 
 export function LayoutProvider({ children }: LayoutProviderProps) {
-  // Workspace scope state: starts at 'all' (a `lastWorkspaceScope` an older version
-  // stored is not read; nothing ever set it again)
-  const [selectedWorkspaceScope, setSelectedWorkspaceScope] = useState<WorkspaceScope>('all');
-
   const [{ settingsTab, settingsAsked }, setSettings] = useState<{ settingsTab?: string; settingsAsked: number }>({ settingsAsked: 0 });
   const setSettingsTab = useCallback((tab: string | undefined) =>
     setSettings((was) => ({ settingsTab: tab, settingsAsked: was.settingsAsked + 1 })), []);
@@ -91,16 +79,12 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
 
 
   const value: LayoutContextValue = useMemo(() => ({
-    selectedWorkspaceScope,
-    setSelectedWorkspaceScope,
     settingsTab,
     setSettingsTab,
     settingsAsked,
     botsTarget,
     setBotsTarget,
   }), [
-    selectedWorkspaceScope,
-    setSelectedWorkspaceScope,
     settingsTab,
     setSettingsTab,
     settingsAsked,
@@ -134,10 +118,4 @@ export const LAYOUT_CONSTANTS = {
   // The chat column is a raised sheet (.app-sheet in index.css) inset this many px
   // from the top, right and bottom of its row. Keep in lockstep with that rule.
   SHEET_INSET: 6,
-  // Card-detail panel (A11, run_a4ea7a83): the fullscreen overlay floats INSIDE
-  // the chat area, so it must clear the chat content's top edge. That edge is a
-  // constant: TopBar (h-7 = 28px) + sheet inset (6px) + ChatHeader/SessionTabBar
-  // (h-10 = 40px) = 74. The tab bar is fixed-height (overflow-x-auto, never wraps),
-  // so this does NOT vary with tab count. If any of these change, update in lockstep.
-  CHAT_CONTENT_TOP: 74,
 } as const;

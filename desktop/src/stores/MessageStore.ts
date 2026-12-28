@@ -6,7 +6,7 @@
  * phase-gated operations.
  *
  * Key invariants:
- * - reconcile() and replace() are NO-OP during streaming (queued for later)
+ * - reconcile() and replace() are NO-OP during streaming
  * - append() and updateLast() always succeed (hot path, no gate)
  * - Notifications are rAF-gated (max 1 React render per frame)
  * - Watchdog timer after DEFAULT_WATCHDOG_MS (90s) of no updates: force-ends streaming,
@@ -30,14 +30,10 @@ import { collapseAdjacentDuplicateBlocks } from '../utils/duplicateBlocks';
 export type StorePhase = 'idle' | 'streaming';
 
 export interface MessageStoreOptions {
-  /** Session ID for DB fetches during reconcile */
+  /** Session ID, named in the clobber probe's log line */
   sessionId?: string;
   /** Watchdog timeout in ms (default: DEFAULT_WATCHDOG_MS, 90s) */
   watchdogTimeoutMs?: number;
-  /** Fetch function for reconcile thunk (injected for testability) */
-  fetchMessages?: (sessionId: string) => Promise<ChatMessage[]>;
-  /** Convert backend ChatMessage to frontend Message (injected for testability) */
-  toDisplayMessage?: (msg: ChatMessage) => Message;
   /** Loop-independent backend-liveness verdict (A2, run_d2f25153). When provided,
    *  the watchdog becomes a TRIGGER that never force-ends a live stream — it
    *  consults this via the shared {@link decideStallAction} policy, exactly like
@@ -67,7 +63,6 @@ export class MessageStore {
   // ─── State ───
   private _messages: Message[] = [];
   private _phase: StorePhase = 'idle';
-  private _initialLoadComplete = false;
   private _streamingMessageId: string | null = null;
   private _sessionId: string | undefined;
 
@@ -86,10 +81,6 @@ export class MessageStore {
   // heartbeats not delivered during a cold --resume → the fix is inert, look at
   // the backend/transport, not the watchdog).
   private _touchCount = 0;
-  private _pendingReconcileThunk: (() => void) | null = null;
-  private _reconcileGen = 0;
-  private _initializeGen = 0;
-  private _reconcileInFlight = 0;
   private _destroyed = false;
   private _snapshot: Message[] | null = null;
   private _snapshotSource: Message[] | null = null;
@@ -103,16 +94,7 @@ export class MessageStore {
   private _version = 0;
   private _snapshotVersion = -1;
 
-  // ─── Resume boundary tracking ───
-  // Index of the last resume_boundary system message in _messages.
-  // Messages at indices <= this are from a prior session and should NOT be
-  // treated as "new" content during reconcile. Prevents the resume message
-  // leakage bug where old messages appear as fresh after cold resume.
-  private _resumeBoundaryIdx = -1;
-
   // ─── Injected dependencies ───
-  private _fetchMessages: ((sessionId: string) => Promise<ChatMessage[]>) | undefined;
-  private _toDisplayMessage: ((msg: ChatMessage) => Message) | undefined;
   // A2 (run_d2f25153): loop-independent backend-liveness verdict + affordance cb.
   // Nullable + late-settable (setLiveness) because the verdict source is a live
   // React ref that outlives the store's construction.
@@ -127,8 +109,6 @@ export class MessageStore {
   constructor(options?: MessageStoreOptions) {
     this._sessionId = options?.sessionId;
     this._watchdogTimeoutMs = options?.watchdogTimeoutMs ?? DEFAULT_WATCHDOG_MS;
-    this._fetchMessages = options?.fetchMessages;
-    this._toDisplayMessage = options?.toDisplayMessage;
     this._isBackendLive = options?.isBackendLive;
     this._onAffordance = options?.onAffordance;
   }
@@ -152,22 +132,6 @@ export class MessageStore {
     return this._phase;
   }
 
-  get initialLoadComplete(): boolean {
-    return this._initialLoadComplete;
-  }
-
-  get streamingMessageId(): string | null {
-    return this._streamingMessageId;
-  }
-
-  get sessionId(): string | undefined {
-    return this._sessionId;
-  }
-
-  set sessionId(id: string | undefined) {
-    this._sessionId = id;
-  }
-
   // ─── Write Operations ───
 
   /**
@@ -178,25 +142,13 @@ export class MessageStore {
     if (this._destroyed) return;
     this._messages = [...this._messages, msg];
     this._touchVersion();
-    // Track resume boundary position for filtering
-    if (msg.role === 'system' && msg.id?.startsWith('resume-boundary')) {
-      this._resumeBoundaryIdx = this._messages.length - 1;
-    }
     // Reset watchdog on append during streaming — prevents premature
-    // endStreaming() when session_cleared/boundary appends arrive during
+    // endStreaming() when boundary appends arrive during
     // long tool execution gaps (adversarial finding #7).
     if (this._phase === 'streaming') {
       this._resetWatchdog();
     }
     this._notify();
-  }
-
-  /**
-   * Index of the last resume boundary marker (-1 if none).
-   * Messages at or before this index are from a prior session.
-   */
-  get resumeBoundaryIdx(): number {
-    return this._resumeBoundaryIdx;
   }
 
   /**
@@ -246,7 +198,6 @@ export class MessageStore {
     const idx = this._messages.findIndex(m => m.id === anchorId);
     if (idx < 0) { this.append(msg); return; }
     this._messages = [...this._messages.slice(0, idx), msg, ...this._messages.slice(idx)];
-    if (this._resumeBoundaryIdx >= idx) this._resumeBoundaryIdx += 1;
     this._touchVersion();
     if (this._phase === 'streaming') this._resetWatchdog();
     this._notify();
@@ -269,7 +220,7 @@ export class MessageStore {
 
   /**
    * Reconcile with DB messages — merge by ID, preserving local-only messages.
-   * PHASE-GATED: if streaming, queues a thunk for execution on endStreaming().
+   * PHASE-GATED: NO-OP during streaming.
    *
    * Merge strategy:
    * - Messages matched by ID: keep local version (streaming msg always wins)
@@ -279,11 +230,7 @@ export class MessageStore {
   reconcile(dbMessages: ChatMessage[]): void {
     if (this._destroyed) return;
 
-    if (this._phase === 'streaming' || this._reconcileInFlight > 0) {
-      // Queue a thunk that re-fetches fresh data on drain (not stale data)
-      this._pendingReconcileThunk = () => this._fetchAndReconcile();
-      return;
-    }
+    if (this._phase === 'streaming') return;
 
     this._applyMerge(dbMessages);
   }
@@ -300,24 +247,17 @@ export class MessageStore {
       return;
     }
 
-    // Invalidate any in-flight reconcile fetch — prevents stale DB data
-    // from overwriting these messages when the fetch resolves.
-    // Critical for error handlers: endStreaming() flushes reconcile thunk,
-    // then replace() sets error content. Without this, the flushed thunk's
-    // async result could overwrite the error content (adversarial finding).
-    this._reconcileGen++;
     const _prevClobber = this._lastAsstChars(this._messages);
     this._messages = messages;
     this._touchVersion();
-    this._initialLoadComplete = true;
     this._probeClobber(_prevClobber, 'replace');
     this._notify();
   }
 
   /**
    * Guarded INITIAL-LOAD seed from a paginated DB fetch (OT01 rescue b, Scope B,
-   * run_2aea0237). Like replace() — a full Message[] initial load, phase-gated,
-   * invalidates in-flight reconciles — EXCEPT it applies the SAME persist-lag
+   * run_2aea0237). Like replace() — a full Message[] initial load, phase-gated —
+   * EXCEPT it applies the SAME persist-lag
    * "more-complete-wins" rule the reconcile path uses: if the store already holds
    * a SAME-ID last-assistant that is FULLER than the loaded one (a just-streamed
    * answer the backend hasn't finished persisting → a shorter paginated row), the
@@ -390,10 +330,6 @@ export class MessageStore {
    */
   startStreaming(messageId: string): void {
     if (this._destroyed) return;
-    // Re-entrant call (reconnection retry) — old stream's queued reconcile is stale
-    if (this._phase === 'streaming') {
-      this._pendingReconcileThunk = null;
-    }
     this._streamingMessageId = messageId;
     this._phase = 'streaming';
     this._touchCount = 0;  // diagnostic: count liveness touches this session
@@ -403,21 +339,13 @@ export class MessageStore {
   }
 
   /**
-   * Exit streaming phase. Flushes pending reconcile thunk.
-   * Clears watchdog timer.
+   * Exit streaming phase. Clears watchdog timer.
    */
   endStreaming(): void {
     if (this._destroyed) return;
     this._phase = 'idle';
     this._streamingMessageId = null;
     this._clearWatchdog();
-
-    // Flush pending reconcile (as thunk — re-fetches fresh)
-    if (this._pendingReconcileThunk) {
-      const thunk = this._pendingReconcileThunk;
-      this._pendingReconcileThunk = null;
-      thunk();
-    }
 
     // run_1a264fd1: notify subscribers of the streaming→idle transition. Without
     // this, a watchdog-fire (or any silent endStreaming) flipped _phase to idle
@@ -485,39 +413,6 @@ export class MessageStore {
   }
 
   // ─── Lifecycle ───
-
-  /**
-   * Initial DB load for a session. Sets initialLoadComplete on success.
-   */
-  async initialize(sessionId: string): Promise<void> {
-    if (this._destroyed) return;
-    this._sessionId = sessionId;
-
-    if (!this._fetchMessages) {
-      console.warn('[MessageStore] No fetchMessages function — cannot initialize');
-      return;
-    }
-
-    const gen = ++this._initializeGen;
-    try {
-      const dbMessages = await this._fetchMessages(sessionId);
-      // Guard: discard if another initialize was called, or streaming started during fetch
-      if (gen !== this._initializeGen || this._destroyed) return;
-      if (this._phase === 'streaming') {
-        this._pendingReconcileThunk = () => this._fetchAndReconcile();
-        return;
-      }
-      const convert = this._toDisplayMessage || this._defaultToDisplay;
-      const _prevInitClobber = this._lastAsstChars(this._messages);
-      this._messages = dbMessages.map(convert);
-      this._touchVersion();
-      this._initialLoadComplete = true;
-      this._probeClobber(_prevInitClobber, 'initialize');
-      this._notify();
-    } catch (err) {
-      console.error('[MessageStore] initialize failed:', err);
-    }
-  }
 
   /**
    * Destroy the store. Clears timers, listeners, and prevents further mutations.
@@ -733,54 +628,6 @@ export class MessageStore {
   }
 
   /**
-   * Fetch fresh messages from DB and apply merge.
-   * Uses generation ticket (R1) to detect phase changes during async fetch.
-   */
-  private async _fetchAndReconcile(): Promise<void> {
-    if (!this._fetchMessages || !this._sessionId) return;
-
-    this._reconcileInFlight++;
-    const gen = ++this._reconcileGen;
-    try {
-      const dbMessages = await this._fetchMessages(this._sessionId);
-      // Generation ticket: discard if phase changed during fetch
-      if (gen !== this._reconcileGen || this._phase === 'streaming' || this._destroyed) {
-        // Re-queue if we're streaming again
-        if (this._phase === 'streaming') {
-          this._pendingReconcileThunk = () => this._fetchAndReconcile();
-        }
-        return;
-      }
-      this._applyMerge(dbMessages);
-    } catch (err) {
-      console.error('[MessageStore] fetchAndReconcile failed:', err);
-    } finally {
-      this._reconcileInFlight--;
-      // Drain a reconcile that was re-queued because it raced THIS in-flight
-      // fetch. Without this, a turn-end reconcile (scheduleTurnEndReconcile) that
-      // arrived with fresh full DB data while inFlight>0 would NO-OP + re-queue
-      // (reconcile():209), and the thunk would never run again — no further
-      // endStreaming() flushes it on a finished turn — leaving the truncated
-      // streamed buffer permanently. Only drain at idle (a re-queue during
-      // streaming is owned by the next endStreaming flush) and when no other
-      // fetch is in flight, so the drained thunk's own inFlight++/-- can't
-      // recurse here. The drained thunk re-runs _fetchAndReconcile, which at
-      // idle applies the merge and does not re-queue (it only re-queues when
-      // phase==='streaming', :448) → terminates.
-      if (
-        this._reconcileInFlight === 0 &&
-        this._phase === 'idle' &&
-        this._pendingReconcileThunk &&
-        !this._destroyed
-      ) {
-        const thunk = this._pendingReconcileThunk;
-        this._pendingReconcileThunk = null;
-        thunk();
-      }
-    }
-  }
-
-  /**
    * Core merge algorithm — merge DB messages with local state by ID.
    *
    * Strategy:
@@ -792,23 +639,15 @@ export class MessageStore {
    */
   /**
    * Interactive content block types that the FRONTEND synthesizes from their
-   * own SSE event types (ask_user_question / cmd_permission_request / escalation).
+   * own SSE event types (ask_user_question / cmd_permission_request).
    * They are NEVER inside an `assistant` event, so the backend never persists
    * them. A client_id-matched DB row therefore lacks them — and a blind replace
-   * would erase the live question/permission/escalation form. _applyMerge carries
+   * would erase the live question/permission form. _applyMerge carries
    * these forward when the DB version of a matched assistant message omits them.
-   *
-   * Note on `escalation`: unlike question/permission, an escalation does NOT have
-   * its own turn-end schedule call — it is raised via the compaction_guard flow,
-   * which triggers a backend interrupt() and thus a SUBSEQUENT `result` event.
-   * So escalation blocks are protected here against the RESULT-path reconcile
-   * (the result handler schedules a reconcile that would otherwise drop the
-   * synthesized escalation block). It is load-bearing, not dead.
    */
   private static readonly _INTERACTIVE_BLOCK_TYPES = new Set([
     'ask_user_question',
     'cmd_permission_request',
-    'escalation',
   ]);
 
   /**
@@ -846,7 +685,7 @@ export class MessageStore {
   /** Evidence (docs/design/2026-10-24-chat-stream-structure.md A0): the record
    *  lost to a longer local copy. Logged once per (message, lengths), no content.
    *  `where` names the path (load / reconcile-id / reconcile-cid); both paths run
-   *  only at idle (seedFromLoad refuses, reconcile defers while streaming). */
+   *  only at idle (seedFromLoad and reconcile do nothing while streaming). */
   private static _divergedSeen = new Set<string>();
 
   private static _logLiveDiverged(dbMsg: Message, localMsg: Message, where: string): void {
@@ -959,24 +798,10 @@ export class MessageStore {
 
   private _applyMerge(dbMessages: ChatMessage[]): void {
     const _prevMergeClobber = this._lastAsstChars(this._messages);
-    const convert = this._toDisplayMessage || this._defaultToDisplay;
-    const dbConverted = dbMessages.map(convert);
+    const dbConverted = dbMessages.map(this._defaultToDisplay);
 
     // Note: clientId matching uses dbMessages[dbIdx] directly in the loop
     // (indices are 1:1 with dbConverted since map() preserves order).
-
-    // Boundary-aware filtering: if we have a resume boundary, identify
-    // which local messages are "before boundary" (prior session content).
-    // DB messages matching those IDs should not appear as "new" — they're
-    // old content that the backend persisted but the user shouldn't re-see.
-    const preBoundaryIds = new Set<string>();
-    if (this._resumeBoundaryIdx >= 0) {
-      for (let i = 0; i < this._resumeBoundaryIdx; i++) {
-        if (this._messages[i]?.id) {
-          preBoundaryIds.add(this._messages[i].id);
-        }
-      }
-    }
 
     const localById = new Map(this._messages.map(m => [m.id, m]));
     const dbIds = new Set(dbConverted.map(m => m.id));
@@ -1040,7 +865,7 @@ export class MessageStore {
         } else {
           // DB is source of truth for completed messages (server-side edits propagate),
           // but carry forward local-only interactive blocks the DB never persisted
-          // (ask_user_question / cmd_permission_request / escalation).
+          // (ask_user_question / cmd_permission_request).
           merged.push(carryCid(MessageStore._mergePreservingInteractive(dbMsg, localMatch, 'reconcile-id')));
           mergedOfLocal.set(localIndex.get(localMatch.id)!, merged[merged.length - 1]);
         }
@@ -1058,11 +883,7 @@ export class MessageStore {
           merged.push(carryCid(MessageStore._mergePreservingInteractive(dbMsg, this._messages[localIdx], 'reconcile-cid')));
           mergedOfLocal.set(localIdx, merged[merged.length - 1]);
         } else {
-          // New from DB — but skip if it belongs to pre-boundary content
-          // (prevents old messages from "leaking" into current view after resume)
-          if (preBoundaryIds.has(dbMsg.id)) {
-            continue; // Skip — this is prior session content
-          }
+          // New from DB
           merged.push(dbMsg);
         }
       }
@@ -1162,12 +983,11 @@ export class MessageStore {
 
     this._messages = merged;
     this._touchVersion();
-    this._initialLoadComplete = true;
     this._probeClobber(_prevMergeClobber, 'reconcile/_applyMerge');
     this._notify();
   }
 
-  /** Default conversion for ChatMessage → Message (minimal, for testing). */
+  /** ChatMessage → Message. */
   private _defaultToDisplay(msg: ChatMessage): Message {
     return {
       id: msg.id,
@@ -1175,12 +995,7 @@ export class MessageStore {
       content: msg.content as ContentBlock[],
       timestamp: msg.createdAt,
       model: msg.model,
-      // Preserve the client_id correlation key — mirrors toDisplayMessage (the
-      // production converter). Harmless today (prod never injects this fallback,
-      // and reconcile reads client_id from the RAW dbMessages), but keeping the
-      // two converters in lockstep removes a latent trap: if this fallback is
-      // ever wired as the local-bubble converter, a stripped key would silently
-      // re-open the mid-turn-cut duplicate (run_03d6ee38).
+      // Preserve the client_id correlation key — mirrors toDisplayMessage (pages/chat/utils)
       ...(msg.metadata ? { metadata: msg.metadata } : {}),
       ...(msg.rowRevs ? { rowRevs: msg.rowRevs } : {}),
     };
@@ -1194,143 +1009,6 @@ export class MessageStore {
     return -1;
   }
 
-  // ─── Persistence (crash recovery) ───
-
-  /** Storage key prefix for crash recovery state. */
-  private static readonly _PERSIST_PREFIX = 'swarm_store_';
-  /** Schema version for persisted data. Bump on breaking changes. */
-  private static readonly _PERSIST_VERSION = 1;
-  /** Max tool_use blocks before truncating tool_result content. */
-  private static readonly _LARGE_SESSION_TOOL_THRESHOLD = 80;
-  /** Max chars for truncated tool_result content blocks. */
-  private static readonly _TRUNCATED_CONTENT_LENGTH = 200;
-
-  /**
-   * Persist current messages to sessionStorage for crash recovery.
-   * Gracefully degrades on quota exceeded. Truncates large tool_result
-   * content blocks for sessions with 80+ tool calls.
-   */
-  persist(sessionId: string): void {
-    if (this._destroyed || this._messages.length === 0) return;
-    if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') return;
-
-    const key = `${MessageStore._PERSIST_PREFIX}${sessionId}`;
-    const msgs = MessageStore._prepareForStorage(this._messages);
-    const payload = {
-      version: MessageStore._PERSIST_VERSION,
-      messages: msgs,
-      phase: this._phase,
-      resumeBoundaryIdx: this._resumeBoundaryIdx,
-      persistedAt: Date.now(),
-    };
-
-    try {
-      window.sessionStorage.setItem(key, JSON.stringify(payload));
-    } catch {
-      // Quota exceeded — graceful degradation
-      console.warn('[MessageStore] persist failed (quota exceeded)');
-    }
-  }
-
-  /**
-   * Restore messages from sessionStorage. Returns null if no valid entry.
-   * Does NOT modify this store — caller decides what to do with the data.
-   */
-  static restore(sessionId: string): { messages: Message[]; resumeBoundaryIdx: number } | null {
-    if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') return null;
-
-    const key = `${MessageStore._PERSIST_PREFIX}${sessionId}`;
-    try {
-      const raw = window.sessionStorage.getItem(key);
-      if (!raw) return null;
-
-      const parsed = JSON.parse(raw);
-      if (
-        !parsed ||
-        parsed.version !== MessageStore._PERSIST_VERSION ||
-        !Array.isArray(parsed.messages)
-      ) {
-        window.sessionStorage.removeItem(key);
-        return null;
-      }
-
-      return {
-        messages: parsed.messages,
-        resumeBoundaryIdx: parsed.resumeBoundaryIdx ?? -1,
-      };
-    } catch {
-      // Corrupted — discard
-      try { window.sessionStorage.removeItem(key); } catch { /* ignore */ }
-      return null;
-    }
-  }
-
-  /**
-   * Remove persisted state for a session (called on normal result).
-   */
-  static removePersisted(sessionId: string): void {
-    if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') return;
-    try {
-      window.sessionStorage.removeItem(`${MessageStore._PERSIST_PREFIX}${sessionId}`);
-    } catch { /* ignore */ }
-  }
-
-  /**
-   * Clean up stale persisted entries older than maxAgeMs.
-   * Called on app startup to prevent sessionStorage bloat.
-   */
-  static cleanup(maxAgeMs: number = 24 * 60 * 60 * 1000): void {
-    if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') return;
-
-    const now = Date.now();
-    const keysToRemove: string[] = [];
-
-    try {
-      for (let i = 0; i < window.sessionStorage.length; i++) {
-        const key = window.sessionStorage.key(i);
-        if (!key?.startsWith(MessageStore._PERSIST_PREFIX)) continue;
-
-        try {
-          const raw = window.sessionStorage.getItem(key);
-          if (!raw) continue;
-          const parsed = JSON.parse(raw);
-          if (parsed.persistedAt && (now - parsed.persistedAt) > maxAgeMs) {
-            keysToRemove.push(key);
-          }
-        } catch {
-          keysToRemove.push(key); // Corrupted — remove
-        }
-      }
-
-      for (const key of keysToRemove) {
-        window.sessionStorage.removeItem(key);
-      }
-    } catch { /* iteration failed — skip cleanup */ }
-  }
-
-  /** Truncate tool_result content for large sessions. */
-  private static _prepareForStorage(messages: Message[]): Message[] {
-    let toolUseCount = 0;
-    for (const msg of messages) {
-      for (const block of msg.content) {
-        if (block.type === 'tool_use') toolUseCount++;
-      }
-    }
-
-    if (toolUseCount < MessageStore._LARGE_SESSION_TOOL_THRESHOLD) return messages;
-
-    return messages.map(msg => ({
-      ...msg,
-      content: msg.content.map(block => {
-        if (block.type !== 'tool_result') return block;
-        const raw = block as unknown as Record<string, unknown>;
-        if (typeof raw.content === 'string' && raw.content.length > MessageStore._TRUNCATED_CONTENT_LENGTH) {
-          return { ...block, content: (raw.content as string).slice(0, MessageStore._TRUNCATED_CONTENT_LENGTH) + '…' } as typeof block;
-        }
-        return block;
-      }),
-    }));
-  }
 }
 
 // ---------------------------------------------------------------------------

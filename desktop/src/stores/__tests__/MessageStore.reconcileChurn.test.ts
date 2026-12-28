@@ -2,8 +2,7 @@
 /**
  * MessageStore — rapid-reconcile-CHURN guard (#1 recurring "答到一半/白屏" class).
  *
- * THE GAP THIS CLOSES: MessageStore.test.ts covers a SINGLE queued reconcile and
- * the single in-flight-fetch-race drain. It does NOT cover the persist-lag guard
+ * THE GAP THIS CLOSES: MessageStore.test.ts does NOT cover the persist-lag guard
  * (`_mergePreservingInteractive` "MORE-COMPLETE CONTENT WINS", MessageStore.ts:647)
  * firing under MULTIPLE rapidly-arriving reconciles — which is the real shape of
  * the reconcile race: the 200ms turn-end reconcile, a tab-switch reconcile, and a
@@ -16,10 +15,9 @@
  * content. This is the structural defense (94b87db8) that ended a 33-patch class.
  *
  * Drives the REAL merge: every reconcile goes through the real reconcile() →
- * _applyMerge → _mergePreservingInteractive. The ONLY seam is the fetchMessages
- * function (the DB boundary). No mock of the merge logic itself (GUI32/PIT13).
+ * _applyMerge → _mergePreservingInteractive. No mock of the merge logic (GUI32/PIT13).
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { MessageStore } from '../MessageStore';
 import { toDisplayMessage } from '../../pages/chat/utils';
 import type { Message, ChatMessage } from '../../types';
@@ -243,37 +241,6 @@ describe('MessageStore — rapid reconcile churn (persist-lag / more-complete-wi
     store.reconcile([withCid('B1', 'full turn')]);   // #2 id-match no-op (must keep client_id)
     store.reconcile([withCid('B4', 'turn tail')]);   // #3 mid-turn cut
     expect(store.messages.filter((m) => m.role === 'assistant')).toHaveLength(1);
-  });
-
-  it('churn across an async in-flight fetch: stale read loses, drained re-run with full DB lands (drive real _fetchAndReconcile)', async () => {
-    // Couples the churn with the async fetch path: the first (in-flight) fetch
-    // returns a STALE shorter row; a reconcile re-queues behind it; the drained
-    // re-run sees the FULL DB content. The complete local content must survive the
-    // whole sequence regardless of resolution order.
-    const COMPLETE = 'FULL streamed reply that must never truncate mid-churn';
-    let call = 0;
-    let firstResolve!: (m: ChatMessage[]) => void;
-    const firstFetch = new Promise<ChatMessage[]>((r) => { firstResolve = r; });
-    const fetchMessages = () => {
-      call += 1;
-      if (call === 1) return firstFetch;                       // in-flight: stale
-      return Promise.resolve([makeChatMsg('a1', 'assistant', COMPLETE + ' [db-final]')]);
-    };
-    store = new MessageStore({ sessionId: 'sess-1', fetchMessages });
-    store.append(makeMsg('a1', 'assistant', COMPLETE));
-    store.startStreaming('a1');
-    store.reconcile([makeChatMsg('a1', 'assistant', 'queued')]); // queued thunk
-    store.endStreaming();                                         // flush → inFlight=1
-    store.reconcile([makeChatMsg('a1', 'assistant', COMPLETE + ' [db-final]')]); // inFlight>0 → re-queue
-    firstResolve([makeChatMsg('a1', 'assistant', 'trunc')]);      // stale in-flight resolves
-
-    await vi.waitFor(() => {
-      // drained re-run lands the strictly-longer DB content
-      expect(asstText(store, 'a1')).toBe(COMPLETE + ' [db-final]');
-    });
-    // at no point did the truncated 'trunc' row win
-    expect(asstText(store, 'a1')).not.toBe('trunc');
-    expect(call).toBeGreaterThanOrEqual(2); // proves the re-queued thunk drained
   });
 
   // run_cba89e65: the DRAIN-PATH user-row duplicate (Gate-2 item 4 from run_7263ff67).

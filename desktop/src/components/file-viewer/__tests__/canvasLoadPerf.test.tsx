@@ -3,7 +3,7 @@
  *
  * 7. FileViewer renders a text file as soon as the file arrives; the committed
  *    baseline (git show, ~120 ms on the daemon) loads in parallel and reaches the
- *    editor when it lands. A file opened ON its diff (autoDiff) still waits for it.
+ *    editor when it lands.
  * 8. FileEditorCore coalesces swarm:file-changed for its file: a burst inside the
  *    window is one read; while a read is in flight a newer event schedules exactly
  *    one more, and only the newest read is applied.
@@ -45,7 +45,7 @@ beforeEach(() => { get.mockClear(); for (const k of Object.keys(held)) delete he
 
 describe('7 — first paint does not wait for the committed baseline', () => {
   it('renders the content while /committed is still pending, then enables Changes when it lands', async () => {
-    render(<FileViewer variant="panel" onClose={vi.fn()} initialFile={{ filePath: '/ws/a.ts', fileName: 'a.ts' }} />);
+    render(<FileViewer onClose={vi.fn()} initialFile={{ filePath: '/ws/a.ts', fileName: 'a.ts' }} />);
     const ta = await screen.findByTestId('file-editor-textarea') as HTMLTextAreaElement;
     expect(ta.value).toBe('one\ntwo\n');
     expect(held['/workspace/file/committed']).toHaveLength(1); // still pending
@@ -53,14 +53,6 @@ describe('7 — first paint does not wait for the committed baseline', () => {
     await act(async () => { held['/workspace/file/committed'][0]({ data: { content: 'base\n' } }); });
     await waitFor(() => expect((screen.getByTestId('editor-view-changes') as HTMLButtonElement).disabled).toBe(false));
     expect(ta.value).toBe('one\ntwo\n'); // the baseline never resets the text
-  });
-
-  it('a file opened on its diff waits for the baseline (it has nothing to show without it)', async () => {
-    render(<FileViewer variant="panel" onClose={vi.fn()} initialFile={{ filePath: '/ws/a.ts', fileName: 'a.ts', autoDiff: true }} />);
-    await waitFor(() => expect(held['/workspace/file/committed']).toHaveLength(1));
-    expect(screen.queryByTestId('file-editor-core')).toBeNull();
-    await act(async () => { held['/workspace/file/committed'][0]({ data: { content: 'base\n' } }); });
-    expect(await screen.findByTestId('diff-view')).toBeTruthy();
   });
 });
 

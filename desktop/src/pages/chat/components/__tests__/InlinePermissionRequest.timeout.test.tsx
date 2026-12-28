@@ -19,7 +19,6 @@ vi.mock('react-i18next', () => ({
 
 const props = {
   requestId: 'perm_1',
-  toolName: 'Bash',
   toolInput: { command: 'git commit --amend -m x' },
   reason: 'Matches dangerous command pattern',
   isPending: true,

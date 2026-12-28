@@ -169,8 +169,7 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
   // Components that cannot reach the layout context (the credential banner, Need-You
   // rows, the account pages) dispatch OPEN_SETTINGS_EVENT (common/settingsEvents), which
   // we handle here, inside the providers that own the settings surface.
-  // Settings is now a host overlay (M3-tail): set the deep-link tab, then openOverlay
-  // (which fires the efferent BACK_TO_CHAT so any legacy overlay closes too).
+  // Settings is now a host overlay (M3-tail): set the deep-link tab, then openOverlay.
   useEffect(() => {
     const onOpenSettings = (e: Event) => {
       const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;

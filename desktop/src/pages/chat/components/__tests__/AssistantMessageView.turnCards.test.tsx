@@ -14,7 +14,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { AssistantMessageView } from '../AssistantMessageView';
-import { shortFolder } from '../TurnCards';
+import { shortFolder } from '../ItemRows';
 import { deriveTurnView } from '../../turnView';
 import { ToastProvider } from '../../../../contexts/ToastContext';
 import { OPEN_FILE_EVENT } from '../../../../components/common/MarkdownRenderer';
@@ -23,7 +23,7 @@ import type { Message, ContentBlock } from '../../../../types';
 // react-i18next is not mocked: the app's i18n (test-setup) renders the real English text.
 vi.mock('../../../../contexts/HealthContext', () => ({
   useHealth: () => ({
-    health: { status: 'connected', lastCheckedAt: null, consecutiveFailures: 0 },
+    health: { status: 'connected', consecutiveFailures: 0 },
     triggerHealthCheck: vi.fn(),
   }),
 }));

@@ -52,7 +52,6 @@ describe('FileViewer — disk reload does not mark the tab dirty', () => {
       <FileViewer
         initialFile={{ filePath: '/ws/notes.txt', fileName: 'notes.txt' }}
         onClose={vi.fn()}
-        variant="panel"
         onDirtyChange={onDirtyChange}
       />,
     );
@@ -75,7 +74,6 @@ describe('FileViewer — disk reload does not mark the tab dirty', () => {
       <FileViewer
         initialFile={{ filePath: '/ws/notes.txt', fileName: 'notes.txt' }}
         onClose={vi.fn()}
-        variant="panel"
         onDirtyChange={onDirtyChange}
       />,
     );

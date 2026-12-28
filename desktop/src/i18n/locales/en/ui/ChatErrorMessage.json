@@ -1,5 +1,4 @@
 {
-  "aiServiceTimeout": "AI Service Timeout",
   "responseTimeout": "Response Timeout",
   "rateLimited": "Rate Limited",
   "serviceUnavailable": "Service Unavailable",

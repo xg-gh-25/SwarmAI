@@ -8,7 +8,7 @@
  * - Any `#...` fragment is stripped before path detection; the dispatched `path`
  *   never carries it (and the link is still treated as a workspace file).
  * - `#base=<sha>[^]` with a 7-40 hex sha (URL-decoded, `%5E` → `^`) adds
- *   `baseRef` + `autoDiff:false` — the CanvasOutputRail.outputRowOpenDetail shape.
+ *   `baseRef` — the CanvasOutputRail.outputRowOpenDetail shape.
  * - Invalid refs (`../x`, `HEAD`, `;rm`) and non-base fragments → plain `{ path }`.
  * - Links without a fragment and external URLs behave exactly as before.
  * - The path is URL-decoded (spaces / non-ASCII open); a malformed escape keeps the
@@ -30,7 +30,7 @@ import MarkdownRenderer, {
   buildOpenFileDetail,
   isWorkspaceFilePath,
 } from '../MarkdownRenderer';
-import { outputRowOpenDetail } from '../../file-viewer/CanvasOutputRail';
+import { outputRowOpenDetail } from '../../../hooks/railSsot';
 import { openExternal } from '../../../utils/openExternal';
 
 const ABS = '/Users/me/repo/backend/core/x.py';
@@ -67,11 +67,11 @@ function clickCode(md: string) {
 }
 
 describe('markdown link with #base=<ref>', () => {
-  it('valid #base=sha^ → path without fragment + baseRef + rail autoDiff flag', () => {
+  it('valid #base=sha^ → path without fragment + baseRef', () => {
     const { a } = clickLink(`[backend/core/x.py](${ABS}#base=${SHA}^)`);
-    expect(details).toEqual([{ path: ABS, autoDiff: false, baseRef: `${SHA}^` }]);
+    expect(details).toEqual([{ path: ABS, baseRef: `${SHA}^` }]);
     // Same shape the OUTPUTS rail builds for a source-final row.
-    expect(details[0]).toEqual(outputRowOpenDetail(ABS, 'upd', ABS, `${SHA}^`));
+    expect(details[0]).toEqual(outputRowOpenDetail(ABS, ABS, `${SHA}^`));
     // Still rendered as a workspace link (href kept), not an external link.
     expect(a.getAttribute('href')).not.toBeNull();
     expect(a.getAttribute('role')).toBeNull();
@@ -80,13 +80,13 @@ describe('markdown link with #base=<ref>', () => {
 
   it('decodes %5E to ^ (explicit encoded href)', () => {
     clickLink(`[x](${ABS}#base=${SHA}%5E)`);
-    expect(details).toEqual([{ path: ABS, autoDiff: false, baseRef: `${SHA}^` }]);
+    expect(details).toEqual([{ path: ABS, baseRef: `${SHA}^` }]);
   });
 
   it('accepts a full 40-char sha without ^', () => {
     const full = 'a'.repeat(40);
     clickLink(`[x](${ABS}#base=${full})`);
-    expect(details).toEqual([{ path: ABS, autoDiff: false, baseRef: full }]);
+    expect(details).toEqual([{ path: ABS, baseRef: full }]);
   });
 
   it.each(['../x', 'HEAD', ';rm', 'abc12', `${'a'.repeat(41)}`, `${SHA}^^`, '%E0%A4%A'])(
@@ -105,7 +105,7 @@ describe('markdown link with #base=<ref>', () => {
 
   it('relative ./ path with fragment → ./ and fragment both stripped', () => {
     clickLink(`[x](./backend/core/x.py#base=${SHA}^)`);
-    expect(details).toEqual([{ path: 'backend/core/x.py', autoDiff: false, baseRef: `${SHA}^` }]);
+    expect(details).toEqual([{ path: 'backend/core/x.py', baseRef: `${SHA}^` }]);
   });
 
   it('link without fragment → unchanged legacy { path } detail', () => {
@@ -125,15 +125,15 @@ describe('markdown link with #base=<ref>', () => {
 });
 
 describe('inline code path with #base=<ref>', () => {
-  it('valid fragment → clickable, path stripped + baseRef + autoDiff:false', () => {
+  it('valid fragment → clickable, path stripped + baseRef', () => {
     const { code } = clickCode(`see \`${ABS}#base=${SHA}^\``);
     expect(code.getAttribute('role')).toBe('button');
-    expect(details).toEqual([{ path: ABS, autoDiff: false, baseRef: `${SHA}^` }]);
+    expect(details).toEqual([{ path: ABS, baseRef: `${SHA}^` }]);
   });
 
   it('%5E in inline code is decoded', () => {
     clickCode(`\`backend/core/x.py#base=${SHA}%5E\``);
-    expect(details).toEqual([{ path: 'backend/core/x.py', autoDiff: false, baseRef: `${SHA}^` }]);
+    expect(details).toEqual([{ path: 'backend/core/x.py', baseRef: `${SHA}^` }]);
   });
 
   it.each(['../x', 'HEAD', ';rm'])('invalid ref #base=%s → plain { path }', (ref) => {
@@ -149,7 +149,7 @@ describe('inline code path with #base=<ref>', () => {
   it('Enter key dispatches the same detail', () => {
     const { container } = render(<MarkdownRenderer content={`\`${ABS}#base=${SHA}^\``} />);
     fireEvent.keyDown(container.querySelector('code')!, { key: 'Enter' });
-    expect(details).toEqual([{ path: ABS, autoDiff: false, baseRef: `${SHA}^` }]);
+    expect(details).toEqual([{ path: ABS, baseRef: `${SHA}^` }]);
   });
 });
 
@@ -196,6 +196,6 @@ describe('links with spaces / non-ASCII open the decoded path', () => {
   });
   it('non-ASCII filename with #base is decoded and keeps baseRef', () => {
     clickLink(`[报告.md](/Users/me/repo/报告.md#base=${SHA}^)`);
-    expect(details).toEqual([{ path: '/Users/me/repo/报告.md', autoDiff: false, baseRef: `${SHA}^` }]);
+    expect(details).toEqual([{ path: '/Users/me/repo/报告.md', baseRef: `${SHA}^` }]);
   });
 });

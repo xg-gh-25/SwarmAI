@@ -27,7 +27,6 @@ export interface BackendStall {
   memPercent?: number;
   memPressure?: 'normal' | 'warn' | 'critical' | string;
   battery?: number;
-  discharging?: boolean;
   busyWith?: string;
   topCpu?: Array<{ name: string; cpu: number }>;
 }

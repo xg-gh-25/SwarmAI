@@ -17,7 +17,7 @@
  * then the oldest lines of what remains.
  *
  * Exports: TERMINAL_CONTEXT_MAX, isTerminalAttachment, addTerminalText,
- * mergeTerminalAttachments, terminalContextOf, terminalLabel.
+ * terminalContextOf, terminalLabel.
  */
 import type { UnifiedAttachment } from '../types';
 

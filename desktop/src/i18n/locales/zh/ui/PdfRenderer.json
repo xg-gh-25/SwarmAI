@@ -1,5 +1,4 @@
 {
-  "noContent": "没有可显示的 PDF 内容",
   "renderFailed": "PDF 显示失败",
   "previousPage": "上一页 (←)",
   "pageOf": "第 {{page}} / {{total}} 页",

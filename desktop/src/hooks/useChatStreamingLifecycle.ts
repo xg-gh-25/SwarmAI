@@ -6,7 +6,7 @@
  *
  * - **State**: ``messages``, ``sessionId``, ``pendingQuestion``, ``isStreaming``,
  *   ``pendingStreamTabs`` (per-tab pending tracking)
- * - **Refs**: ``sessionIdRef``, ``messagesRef`` (scrolling lives in each TabView,
+ * - **Refs**: ``messagesRef`` (scrolling lives in each TabView,
  *   pages/chat/scrollFocus.ts)
  * - **Factories**: ``createStreamHandler``, ``createCompleteHandler``,
  *   ``createErrorHandler`` (with SSE reconnection logic)
@@ -34,10 +34,7 @@
 import i18next from 'i18next';
 import { collapseAdjacentDuplicateBlocks } from '../utils/duplicateBlocks';
 import { planTranscriptChange, type TranscriptChange } from './transcriptFeed';
-import React, { useState, useReducer, useRef, useCallback, useEffect } from 'react';
-import { streamingReducer, INITIAL_STATE, type StreamingEvent } from './streaming-machine';
-// Re-export state machine utilities for consumers
-export { type StreamingMode, type StreamingState, type StreamingEvent } from './streaming-machine';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import type {
   Message,
   SteerReadEvent,
@@ -490,247 +487,6 @@ function applyToMessage(list: Message[], id: string, fn: (m: Message) => Message
 }
 
 // ---------------------------------------------------------------------------
-// Fix 5: sessionStorage persistence helpers (exported for testability)
-// ---------------------------------------------------------------------------
-
-/** Storage key prefix for pending chat state. */
-export const STORAGE_KEY_PREFIX = 'swarm_chat_pending_';
-
-/** Maximum number of stale entries to clean per mount cycle. */
-const MAX_STALE_CLEANUP = 5;
-
-/** Delay (ms) before stale entry cleanup runs after mount. */
-const STALE_CLEANUP_DELAY_MS = 2000;
-
-/** Tool count threshold above which tool_result content is truncated before serializing. */
-const LARGE_SESSION_TOOL_THRESHOLD = 80;
-
-/** Max chars for truncated tool_result content blocks. */
-const TRUNCATED_CONTENT_LENGTH = 200;
-
-/** Current schema version for PersistedPendingState. Bump on breaking changes. */
-export const PERSISTED_STATE_VERSION = 1;
-
-/** Shape of the persisted pending state in sessionStorage. */
-export interface PersistedPendingState {
-  version: number;
-  messages: Message[];
-  pendingQuestion: PendingQuestion;
-  sessionId: string;
-}
-
-/**
- * Check whether sessionStorage is available in the current environment.
- *
- * Guards against SSR, private browsing restrictions, and Tauri webview
- * edge cases where ``sessionStorage`` may be undefined.
- */
-export function isSessionStorageAvailable(): boolean {
-  return typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined';
-}
-
-/**
- * Truncate ``tool_result`` content blocks for large sessions before
- * serializing to sessionStorage. Only applies when the message array
- * contains 80+ tool_use blocks (indicating a large session).
- *
- * Returns a shallow copy with truncated tool_result text — the original
- * messages array is NOT mutated.
- */
-export function prepareMessagesForStorage(messages: Message[]): Message[] {
-  // Count total tool_use blocks across all messages
-  let toolUseCount = 0;
-  for (const msg of messages) {
-    for (const block of msg.content) {
-      if (block.type === 'tool_use') toolUseCount++;
-    }
-  }
-
-  if (toolUseCount < LARGE_SESSION_TOOL_THRESHOLD) return messages;
-
-  // Truncate tool_result content blocks
-  return messages.map((msg) => ({
-    ...msg,
-    content: msg.content.map((block) => {
-      if (block.type !== 'tool_result') return block;
-      // tool_result blocks may have a nested content array or a text field
-      const raw = block as unknown as Record<string, unknown>;
-      if (typeof raw.content === 'string' && raw.content.length > TRUNCATED_CONTENT_LENGTH) {
-        return { ...block, content: (raw.content as string).slice(0, TRUNCATED_CONTENT_LENGTH) + '…' } as typeof block;
-      }
-      return block;
-    }),
-  }));
-}
-
-/**
- * Persist pending chat state to sessionStorage.
- *
- * Called when ``ask_user_question`` arrives. Writes from the per-tab map
- * (authoritative source) rather than useState. Gracefully degrades on
- * quota exceeded — logs a warning and continues.
- */
-export function persistPendingState(
-  sessionId: string,
-  messages: Message[],
-  pendingQuestion: PendingQuestion,
-): void {
-  if (!isSessionStorageAvailable()) return;
-
-  const key = `${STORAGE_KEY_PREFIX}${sessionId}`;
-  const payload: PersistedPendingState = {
-    version: PERSISTED_STATE_VERSION,
-    messages: prepareMessagesForStorage(messages),
-    pendingQuestion,
-    sessionId,
-  };
-
-  try {
-    window.sessionStorage.setItem(key, JSON.stringify(payload));
-  } catch (err) {
-    // Quota exceeded or other storage error — graceful degradation
-    console.warn('[useChatStreamingLifecycle] Failed to persist pending state:', err);
-  }
-}
-
-/**
- * Restore pending chat state from sessionStorage for a given sessionId.
- *
- * Returns ``null`` if no entry exists, the entry is corrupted, or the
- * schema doesn't match. Discards invalid entries automatically.
- */
-export function restorePendingState(sessionId: string): PersistedPendingState | null {
-  if (!isSessionStorageAvailable()) return null;
-
-  const key = `${STORAGE_KEY_PREFIX}${sessionId}`;
-  try {
-    const raw = window.sessionStorage.getItem(key);
-    if (!raw) return null;
-
-    const parsed = JSON.parse(raw);
-
-    // Schema validation — must have messages array, pendingQuestion with toolUseId, and sessionId
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      !Array.isArray(parsed.messages) ||
-      !parsed.pendingQuestion ||
-      typeof parsed.pendingQuestion.toolUseId !== 'string' ||
-      typeof parsed.sessionId !== 'string'
-    ) {
-      // Schema mismatch — discard
-      window.sessionStorage.removeItem(key);
-      return null;
-    }
-
-    // Version mismatch — discard stale entry
-    if (parsed.version !== PERSISTED_STATE_VERSION) {
-      window.sessionStorage.removeItem(key);
-      return null;
-    }
-
-    return parsed as PersistedPendingState;
-  } catch {
-    // Corrupted JSON or other parse error — discard entry
-    try {
-      window.sessionStorage.removeItem(`${STORAGE_KEY_PREFIX}${sessionId}`);
-    } catch { /* ignore cleanup failure */ }
-    return null;
-  }
-}
-
-/**
- * Remove the persisted pending state for a session.
- *
- * Called on ``result`` event or successful answer submission.
- */
-export function removePendingState(sessionId: string): void {
-  if (!isSessionStorageAvailable()) return;
-
-  try {
-    window.sessionStorage.removeItem(`${STORAGE_KEY_PREFIX}${sessionId}`);
-  } catch {
-    // Ignore removal failure
-  }
-}
-
-/**
- * Detect whether an error represents a 404 Not Found response using
- * structured error properties only.
- *
- * Checks Axios-style ``err.response.status`` first, then a top-level
- * ``err.status`` property (custom API errors). Returns ``false`` for
- * errors without a structured numeric status — these are treated as
- * indeterminate and should not trigger cleanup.
- *
- * Exported for testability.
- */
-export function isNotFoundError(err: unknown): boolean {
-  // Axios-style error with response.status
-  if (typeof err === 'object' && err !== null && 'response' in err) {
-    const resp = (err as { response?: { status?: number } }).response;
-    if (resp && typeof resp.status === 'number') {
-      return resp.status === 404;
-    }
-  }
-  // Error with a status property (e.g., custom API errors)
-  if (typeof err === 'object' && err !== null && 'status' in err) {
-    const status = (err as { status: unknown }).status;
-    return typeof status === 'number' && status === 404;
-  }
-  // No structured status — treat as indeterminate, skip cleanup
-  return false;
-}
-
-/**
- * Clean up stale ``swarm_chat_pending_*`` entries from sessionStorage.
- *
- * Scans at most ``MAX_STALE_CLEANUP`` entries per invocation. For each,
- * checks session status via the provided ``getSession`` callback. Removes
- * entries for completed or 404 sessions.
- *
- * Designed to be called via ``setTimeout`` on mount so it doesn't block
- * initial render.
- */
-export async function cleanupStalePendingEntries(
-  getSession: (sessionId: string) => Promise<{ id: string } | null>,
-): Promise<void> {
-  if (!isSessionStorageAvailable()) return;
-
-  const keysToCheck: string[] = [];
-  try {
-    for (let i = 0; i < window.sessionStorage.length; i++) {
-      const key = window.sessionStorage.key(i);
-      if (key?.startsWith(STORAGE_KEY_PREFIX)) {
-        keysToCheck.push(key);
-      }
-      if (keysToCheck.length >= MAX_STALE_CLEANUP) break;
-    }
-  } catch {
-    return; // sessionStorage iteration failed
-  }
-
-  for (const key of keysToCheck) {
-    const sessionId = key.slice(STORAGE_KEY_PREFIX.length);
-    if (!sessionId) continue;
-
-    try {
-      await getSession(sessionId);
-      // Session exists and is not completed — keep the entry
-    } catch (err: unknown) {
-      // Only remove if the error is a structured 404 (session not found).
-      // Network errors and errors without a status property are treated
-      // as indeterminate — keep the entry for the next cleanup cycle.
-      if (isNotFoundError(err)) {
-        try {
-          window.sessionStorage.removeItem(key);
-        } catch { /* ignore */ }
-      }
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Return type interface
 // ---------------------------------------------------------------------------
 
@@ -762,8 +518,6 @@ export interface ChatStreamingLifecycle {
   /** The backend's activity for a tab's session (seq-ordered); the only writer of
    *  isStreaming. The subscription and the poll call it. */
   applyActivity: (tabId: string, activity: SessionActivity, seq: number | undefined) => void;
-  /** The tab now shows another session: its activity starts over (idle, seq 0). */
-  rebindActivity: (tabId: string) => void;
   /** The POST the tab opens sends this request (kept for Retry until `accepted`). */
   noteSend: (tabId: string, request: ChatRequest) => ChatRequest;
   /** The server's queue for a tab's session (session_state `pending`, read at ``at``). */
@@ -790,17 +544,11 @@ export interface ChatStreamingLifecycle {
   createDisconnectHandler: (tabId?: string) => () => void;
   createErrorHandler: (assistantMessageId: string, tabId?: string) => (error: Error) => void;
 
-  // Fix 5: sessionStorage persistence
-  /** Remove persisted pending state for a session (call on successful answer submission). */
-  removePendingStateForSession: (sessionId: string) => void;
-
   // Context window monitoring
   /** Non-null when the backend emits a context_warning SSE event (level: warn | critical). */
   contextWarning: ContextWarning | null;
   /** Set the context warning display mirror (used by tab switch restore). */
   setContextWarning: React.Dispatch<React.SetStateAction<ContextWarning | null>>;
-  /** Dismiss the context warning banner/toast. */
-  clearContextWarning: () => void;
   /** Read the backend's context-usage snapshot for a tab (non-blocking). */
   refreshContextUsage: (tabId: string) => Promise<void>;
 
@@ -818,10 +566,6 @@ export interface ChatStreamingLifecycle {
   isWaitingForBusy: boolean;
   /** Manually cancel a tab's SESSION_BUSY recovery wait (local clear, offline-safe). */
   cancelBusyWait: (tabId: string) => void;
-  // NOTE: Global streamState/dispatch intentionally NOT exposed here.
-  // The global reducer is single-tab (tracks active tab only) — exposing it
-  // would let consumers introduce cross-tab state bleed. Per-tab state lives
-  // on tabState.streamState (accessible via tabMapRef) which is tab-safe.
 }
 
 /** Display value of the backend context-usage snapshot (``hooks/contextUsage``).
@@ -839,18 +583,7 @@ export interface ContextWarning {
 // ---------------------------------------------------------------------------
 
 export interface ChatStreamingLifecycleDeps {
-  /** react-query client for cache invalidation on result/session_cleared */
-  queryClient: {
-    invalidateQueries: (opts: { queryKey: string[] }) => void;
-  };
-  /** Session lookup for stale entry cleanup (Fix 5). Returns null/throws on 404. */
-  getSession?: (sessionId: string) => Promise<{ id: string } | null>;
-
   // --- Unified tab state methods (injected from useUnifiedTabState) ---
-  /** Read a tab's full state from the unified Tab_Map. */
-  getTabState: (tabId: string) => UnifiedTab | undefined;
-  /** Patch a tab's state in the unified Tab_Map. */
-  updateTabState: (tabId: string, patch: Partial<Omit<UnifiedTab, 'id'>>) => void;
   /** Update a tab's lifecycle status in the unified Tab_Map. */
   updateTabStatus: (tabId: string, status: TabStatus) => void;
   /** Direct ref to the unified Tab_Map for synchronous reads in stream handlers. */
@@ -883,8 +616,6 @@ export function useChatStreamingLifecycle(
   deps: ChatStreamingLifecycleDeps,
 ): ChatStreamingLifecycle {
   const {
-    queryClient,
-    getSession,
     updateTabStatus,
     tabMapRef,
     activeTabIdRef,
@@ -917,9 +648,6 @@ export function useChatStreamingLifecycle(
   // tabState is absent makes that orphan structurally unable to hang the UI.
   const activeTabIdCurrent = activeTabIdRef.current;
   const activeTabState = activeTabIdCurrent ? tabMapRef.current.get(activeTabIdCurrent) : undefined;
-  // isStreaming derivation: boolean flags remain authoritative (per-tab state is
-  // multi-tab aware; state machine is currently single-tab). The state machine
-  // provides streamState.mode for consumers that want explicit mode checks.
   const isStreaming = activeTabState
     ? activeTabState.isStreaming
     : pendingStreamTabs.has(activeTabIdCurrent ?? '');
@@ -933,29 +661,8 @@ export function useChatStreamingLifecycle(
   // Tab state refs (tabMapRef, activeTabIdRef) are now injected via deps
   // from the unified hook — see ChatStreamingLifecycleDeps.
   const streamGenRef = useRef<number>(0);
-  const sessionIdRef = useRef<string | undefined>(sessionId);
   const messagesRef = useRef<Message[]>(messages);
 
-
-  // ── Streaming State Machine (shadow mode — coexists with boolean flags) ──
-  // Phase 2 integration: reducer dispatches at lifecycle boundaries.
-  // Consumers can opt into `streamState.mode` checks instead of boolean combos.
-  // Boolean flags remain authoritative until P3/P4 completes full migration.
-  const [streamState, dispatch] = useReducer(streamingReducer, INITIAL_STATE);
-  const streamStateRef = useRef(streamState);
-  streamStateRef.current = streamState;
-
-  // ── Dev-mode divergence detector: state machine vs boolean flags ──
-  // Logs when the two sources disagree. Once this never fires in production
-  // use, we can safely remove the boolean flags (future P5).
-  if (process.env.NODE_ENV === 'development') {
-    const machineThinks = streamState.mode !== 'idle' && streamState.mode !== 'error'
-      && streamState.mode !== 'waiting_input' && streamState.mode !== 'permission_needed';
-    if (isStreaming !== machineThinks) {
-      // Expected during: multi-tab (machine is single-tab), brief dispatch window.
-      // Uncomment to debug: console.debug('[StreamMachine] divergence:', { isStreaming, mode: streamState.mode });
-    }
-  }
 
   // ── MessageStore subscription: store → React state bridge ──────────────
   // When the active tab has a store, subscribe to it. On notify (rAF-gated),
@@ -1302,10 +1009,7 @@ export function useChatStreamingLifecycle(
               // surface for server-owned drains (no local re-send → no double-send).
               const drainSid = tabState.sessionId;
               const observedSeqs = mirrorState.lastDrainedSeqs;
-              // The synthetic 'queued-<uuid>' optimistic bubble (if the local
-              // queue path created one) must be REMOVED, not merely un-badged:
-              // the DB reconcile below brings the canonical coalesced user row, so
-              // keeping the synthetic bubble would duplicate the user's text.
+              // The DB reconcile below brings the canonical coalesced user row.
               const routedTurn = tabState._turnRoute?.bound;
               if (routedTurn && !routedTurn.completed) {
                 // A turn is rendering in this tab (the drained one, via the
@@ -1476,15 +1180,6 @@ export function useChatStreamingLifecycle(
     }
   }), [tabMapRef, refreshContextUsage]);
 
-  const clearContextWarning = useCallback(() => {
-    const tabId = activeTabIdRef.current;
-    if (tabId) {
-      const tabState = tabMapRef.current.get(tabId);
-      if (tabState) tabState.contextWarning = null;
-    }
-    setContextWarning(null);
-  }, [activeTabIdRef, tabMapRef]);
-
   // --- Fix 8: Tab status indicators ---
   // Tab statuses are now managed by the unified hook (useUnifiedTabState)
   // and injected via deps.updateTabStatus. No local state needed.
@@ -1492,8 +1187,7 @@ export function useChatStreamingLifecycle(
   // --- Consolidated ref sync (single useEffect for performance) ---
   useEffect(() => {
     messagesRef.current = messages;
-    sessionIdRef.current = sessionId;
-  }, [messages, sessionId, pendingQuestion]);
+  }, [messages]);
 
   /**
    * This tab's own POST to /chat/stream opened (true) or ended (false). Only the
@@ -1506,15 +1200,6 @@ export function useChatStreamingLifecycle(
       const targetTabId = tabId ?? activeTabIdRef.current;
       const tabState = targetTabId ? tabMapRef.current.get(targetTabId) : undefined;
       if (!tabState) return;
-      // ── Per-tab state machine dispatch (P5) ── follows the tab's request:
-      // SEND_MESSAGE when one opens, USER_STOP when it ends early.
-      const tabMode = tabState.streamState.mode;
-      if (sending && tabMode === 'idle') {
-        tabState.streamState = streamingReducer(tabState.streamState, { type: 'SEND_MESSAGE' });
-      } else if (!sending && tabMode !== 'idle' && tabMode !== 'error'
-        && tabMode !== 'waiting_input' && tabMode !== 'permission_needed') {
-        tabState.streamState = streamingReducer(tabState.streamState, { type: 'USER_STOP' });
-      }
       if (!sending && tabState._openSendCid && !opts?.keepSend) {
         // The request is over. Its message was never accepted (no `accepted`
         // receipt): its bubble says "Not sent" and offers Retry (S3, T7). A
@@ -1818,8 +1503,8 @@ export function useChatStreamingLifecycle(
           if (!s) return;
           s.reconcile(msgs);
           // Only sync React/cache if reconcile actually executed (phase=idle).
-          // If a new stream restarted in the 200ms window, reconcile() queued a
-          // thunk (NO-OP now) and the snapshot is mid-stream — pushing it would
+          // If a new stream restarted in the 200ms window, reconcile() was a
+          // NO-OP and the snapshot is mid-stream — pushing it would
           // be a stale render. Matches the phase-gate used at every other
           // reconcile sync site in this file.
           if (s.phase === 'idle') {
@@ -1876,16 +1561,14 @@ export function useChatStreamingLifecycle(
    * happen together, so the lost-SSE re-surface must do exactly what the live
    * path does — not just set `pendingQuestion`.
    *
-   * The 6 parts (each load-bearing):
-   *  1. state-machine transition STREAMING→WAITING_INPUT (global + per-tab)
-   *  2. append the `ask_user_question` content block to the assistant message
+   * The 4 parts (each load-bearing):
+   *  1. append the `ask_user_question` content block to the assistant message
    *     (ContentBlockRenderer renders the form FROM this block — it is NOT in
    *     the DB, so a reconcile from getSessionMessages will not restore it)
-   *  3. ref write `tabState.pendingQuestion` (per-tab source of truth)
-   *  4. active-tab ONLY: `setPendingQuestion` (React render) — PIT76: never for
+   *  2. ref write `tabState.pendingQuestion` (per-tab source of truth)
+   *  3. active-tab ONLY: `setPendingQuestion` (React render) — PIT76: never for
    *     a background tab, or its question leaks into the active tab's state
-   *  5. end streaming phase + status → waiting_input
-   *  6. background tab → "go answer" toast; persist pending state to sessionStorage
+   *  4. end streaming phase + status → waiting_input
    */
   const surfacePendingQuestion = useCallback(
     (
@@ -1897,13 +1580,7 @@ export function useChatStreamingLifecycle(
       const { isActive } = opts;
       const tabState = tabMapRef.current.get(tabId);
 
-      // (1) State-machine transition (global only when active; per-tab always)
-      if (isActive) dispatch({ type: 'ASK_USER_QUESTION' });
-      if (tabState) {
-        tabState.streamState = streamingReducer(tabState.streamState, { type: 'ASK_USER_QUESTION' });
-      }
-
-      // (2) Append the ask_user_question block to the assistant message via the
+      // (1) Append the ask_user_question block to the assistant message via the
       // store (single-writer). The block is what ContentBlockRenderer renders.
       const auqBlock = {
         type: 'ask_user_question' as const,
@@ -1923,14 +1600,8 @@ export function useChatStreamingLifecycle(
             (msg) => ({ ...msg, content: [...msg.content, auqBlock] }),
             (msg) => msg.id === assistantMessageId,
           );
-          // Parallel-write: mirror the block into tabState.messages too. Post
-          // reconcile-gap fix (run_9db9f987) the STORE is the single render
-          // source and switch-back no longer clobbers a populated store, so this
-          // mirror is NO LONGER needed to survive a reverse-flow replace. It is
-          // retained because persistPendingState below serializes
-          // tabState.messages — the mount-restore (and the cold-restore seed)
-          // needs the block present in the tabState snapshot. Keeping store and
-          // tabState in sync is belt-and-suspenders, not a clobber-guard.
+          // Mirror the block into tabState.messages too: the cold-restore seed needs it in
+          // the tabState snapshot (the store is the single render source).
           if (tabState) tabState.messages = store.messages;
         }
       } else if (tabState) {
@@ -1947,40 +1618,36 @@ export function useChatStreamingLifecycle(
         }
       }
 
-      // (3) Per-tab ref write (always — even background tabs, so a later switch shows it)
+      // (2) Per-tab ref write (always — even background tabs, so a later switch shows it)
       if (tabState) {
         tabState.pendingQuestion = pq;
         if (opts.sessionId) tabState.sessionId = opts.sessionId;
       }
 
-      // (4) Active-tab ONLY React render (PIT76: never setPendingQuestion for bg tab)
+      // (3) Active-tab ONLY React render (PIT76: never setPendingQuestion for bg tab)
       if (isActive) {
         setPendingQuestion(pq);
         if (opts.sessionId) setSessionId(opts.sessionId);
       }
 
-      // (5) End streaming phase + status → waiting_input
+      // (4) End streaming phase + status → waiting_input
       if (store) store.endStreaming();
       setLocalSending(false, tabId);
       incrementStreamGen();
       updateTabStatus(tabId, 'waiting_input');
 
-      // (5b) Turn-end DB reconcile (reconcile-gap): this terminal path emits NO
+      // (4b) Turn-end DB reconcile (reconcile-gap): this terminal path emits NO
       // `result` event, so without this the streamed buffer (possibly missing a
       // tail block) is never corrected against the complete DB rows. The
-      // synthesized ask_user_question block appended in (2) survives reconcile —
+      // synthesized ask_user_question block appended in (1) survives reconcile —
       // _applyMerge carries forward local-only interactive blocks (PART 1).
       scheduleTurnEndReconcile(tabState?.sessionId ?? opts.sessionId, tabId);
 
-      // (6) Background tab: the tab header's waiting_input indicator is the
-      //     signal (no top-right toast — that would float over another tab).
-      const persistSessionId = tabState?.sessionId ?? opts.sessionId;
-      if (persistSessionId && tabState) {
-        persistPendingState(persistSessionId, tabState.messages, pq);
-      }
+      // Background tab: the tab header's waiting_input indicator is the
+      // signal (no top-right toast — that would float over another tab).
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refs + stable setters
-    [dispatch, setMessages, setPendingQuestion, setSessionId, setLocalSending, incrementStreamGen, updateTabStatus, scheduleTurnEndReconcile],
+    [setMessages, setPendingQuestion, setSessionId, setLocalSending, incrementStreamGen, updateTabStatus, scheduleTurnEndReconcile],
   );
 
   /**
@@ -2054,111 +1721,9 @@ export function useChatStreamingLifecycle(
   // 120s toast false-alarmed on normal multi-tool workflows (deep-research,
   // code analysis, etc.) and trained users to ignore it.
 
-  // --- Fix 5: Mount-time restore from sessionStorage ---
-  // On mount, check if there's a persisted pending state for the current
-  // sessionId. If found, restore messages and pendingQuestion so the user
-  // sees the conversation + question form instead of a blank welcome screen.
-  useEffect(() => {
-    const currentSessionId = sessionIdRef.current;
-    if (!currentSessionId) return;
-
-    const restored = restorePendingState(currentSessionId);
-    if (restored) {
-      // Restore via store (single-writer) or fallback
-      const tabId = activeTabIdRef.current;
-      const restoreStore = tabId ? messageStoreRegistry.get(tabId) : null;
-      if (restoreStore) {
-        restoreStore.replace(restored.messages);
-      } else {
-        setMessages(restored.messages);
-      }
-      setPendingQuestion(restored.pendingQuestion);
-      if (tabId) {
-        const tabState = tabMapRef.current.get(tabId);
-        if (tabState) {
-          tabState.messages = restoreStore ? restoreStore.messages : restored.messages;
-          tabState.pendingQuestion = restored.pendingQuestion;
-        }
-      }
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- mount-only
-
-  // --- Stream checkpoint recovery ---
-  // If a stream checkpoint exists for the current session (persisted during
-  // long streaming runs), and current messages are empty or shorter than the
-  // checkpoint, restore from checkpoint. This recovers from the P0 "18 min
-  // content disappeared" bug where React state gets cleared but sessionStorage
-  // retains the accumulated content.
-  //
-  // IMPORTANT: This runs AFTER the pendingState restore (declared above).
-  // Both are mount-only useEffects that fire in declaration order.
-  // We use a setTimeout(0) to defer to the NEXT microtask — ensuring
-  // the first useEffect's setMessages has flushed to messagesRef before
-  // we compare lengths. This prevents stale checkpoint from overwriting
-  // fresher pendingState data.
-  useEffect(() => {
-    setTimeout(() => {
-      const currentSessionId = sessionIdRef.current;
-      if (!currentSessionId) return;
-      const key = `swarm_stream_checkpoint_${currentSessionId}`;
-      try {
-        const raw = window.sessionStorage.getItem(key);
-        if (!raw) return;
-        const { messages: checkpointMessages, timestamp } = JSON.parse(raw);
-        // Only restore if checkpoint is recent (< 30 min) and has more content
-        const age = Date.now() - (timestamp || 0);
-        if (age > 30 * 60 * 1000) {
-          window.sessionStorage.removeItem(key);
-          return;
-        }
-        // Compare against CURRENT state (after pendingState restore has flushed)
-        const currentMessages = messagesRef.current;
-        if (checkpointMessages && checkpointMessages.length > currentMessages.length) {
-          console.warn('[StreamCheckpoint] Restoring from checkpoint:', {
-            checkpointLen: checkpointMessages.length,
-            currentLen: currentMessages.length,
-            ageSeconds: Math.round(age / 1000),
-          });
-          // Restore via store (single-writer) or fallback
-          const tabId = activeTabIdRef.current;
-          const cpStore = tabId ? messageStoreRegistry.get(tabId) : null;
-          if (cpStore) {
-            cpStore.replace(checkpointMessages);
-          } else {
-            setMessages(checkpointMessages);
-            if (tabId) {
-              const tabState = tabMapRef.current.get(tabId);
-              if (tabState) tabState.messages = checkpointMessages;
-            }
-          }
-        }
-        // Clean up after restore attempt (whether restored or not — stale data)
-        window.sessionStorage.removeItem(key);
-      } catch {
-        // Non-fatal — checkpoint recovery is best-effort
-      }
-    }, 0);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- mount-only
-
-  // --- Fix 5: Deferred stale entry cleanup ---
-  // Scan sessionStorage for stale swarm_chat_pending_* entries on mount.
-  // Deferred via setTimeout so it doesn't block initial render.
-  useEffect(() => {
-    if (!getSession) return;
-
-    const getSessionFn = getSession;
-    const timerId = setTimeout(() => {
-      cleanupStalePendingEntries(getSessionFn).catch(() => {
-        // Cleanup is best-effort — swallow errors
-      });
-    }, STALE_CLEANUP_DELAY_MS);
-
-    return () => clearTimeout(timerId);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- mount-only
-
   // --- Fix 6: Per-tab state management ---
-  // Tab lifecycle methods (saveTabState, restoreTabState, initTabState,
-  // cleanupTabState) are now owned by the unified hook (useUnifiedTabState).
+  // Tab lifecycle methods (saveTabState, restoreTabState,
+  // initTabState) are owned by the unified hook (useUnifiedTabState).
   // Stream handlers access tab state via deps.tabMapRef and deps.activeTabIdRef.
 
   // --- Stream handler factories (tab-aware — Fix 6) ---
@@ -2860,12 +2425,6 @@ export function useChatStreamingLifecycle(
         }
 
         if (event.type === 'session_start' && event.sessionId) {
-          // ── State machine dispatch: PENDING → STREAMING (global + per-tab) ──
-          dispatch({ type: 'SESSION_START', sessionId: event.sessionId });
-          if (tabState) {
-            tabState.streamState = streamingReducer(tabState.streamState, { type: 'SESSION_START', sessionId: event.sessionId });
-          }
-
           // The tab's session (usually already bound at `accepted`); the bee follows
           // that session's activity (docs/design/chat-turn-liveness.md S3).
           if (tabState) {
@@ -2903,49 +2462,6 @@ export function useChatStreamingLifecycle(
             // toast for this tab is now obsolete. Clear it even if the user
             // recovered by some path other than the notice's own action.
             if (capturedTabId) tabNoticeStore.dismiss(capturedTabId, RECOVERY_EXHAUSTED_NOTICE_ID);
-          }
-        } else if (event.type === 'session_cleared' && event.newSessionId) {
-          // SDK compaction: session ID changed but conversation continues.
-          // CRITICAL: Do NOT clear messages — only append placeholder if needed.
-          if (tabState) {
-            // Same conversation under a new id: carry this tab's notices over
-            // (otherwise the session filter would drop them as another session's).
-            if (capturedTabId) tabNoticeStore.renameSession(capturedTabId, tabState.sessionId, event.newSessionId);
-            tabState.sessionId = event.newSessionId;
-          }
-
-          const clearStore = capturedTabId ? messageStoreRegistry.get(capturedTabId) : null;
-          if (clearStore) {
-            // Append placeholder only if not already present
-            const hasPlaceholder = clearStore.messages.some(m => m.id === assistantMessageId);
-            if (!hasPlaceholder) {
-              clearStore.append({
-                id: assistantMessageId,
-                role: 'assistant' as const,
-                content: [],
-                timestamp: new Date().toISOString(),
-              } as Message);
-            }
-          } else {
-            // Fallback: no store
-            if (tabState) {
-              const hasPlaceholder = tabState.messages.some(m => m.id === assistantMessageId);
-              if (!hasPlaceholder) {
-                tabState.messages = [...tabState.messages, {
-                  id: assistantMessageId, role: 'assistant' as const, content: [], timestamp: new Date().toISOString(),
-                }];
-              }
-            }
-            if (isActiveTab) {
-              setMessages((prev) => {
-                if (prev.some(m => m.id === assistantMessageId)) return prev;
-                return [...prev, { id: assistantMessageId, role: 'assistant' as const, content: [], timestamp: new Date().toISOString() }];
-              });
-            }
-          }
-          if (isActiveTab) {
-            setSessionId(event.newSessionId);
-            queryClient.invalidateQueries({ queryKey: ['chat-sessions'] });
           }
         } else if (event.type === 'text_delta' && event.text) {
           // --- Streaming text delta: append token incrementally ---
@@ -3068,7 +2584,6 @@ export function useChatStreamingLifecycle(
           } else {
             // Edge case: no tab id yet (very first message before a tab exists).
             // The helper requires a tabId; replicate the minimal no-store path.
-            dispatch({ type: 'ASK_USER_QUESTION' });
             const auqBlock = {
               type: 'ask_user_question' as const,
               toolUseId: event.toolUseId,
@@ -3096,12 +2611,6 @@ export function useChatStreamingLifecycle(
             options: event.options || ['approve', 'deny'],
           }, { isActive: !!isActiveTab, sessionId: sid });
         } else if (event.type === 'result') {
-          // ── State machine dispatch: STREAMING → IDLE (global + per-tab) ──
-          dispatch({ type: 'RESULT' });
-          if (tabState) {
-            tabState.streamState = streamingReducer(tabState.streamState, { type: 'RESULT' });
-          }
-
           const sid =
             event.sessionId ||
             ((event as unknown as Record<string, unknown>)
@@ -3112,8 +2621,7 @@ export function useChatStreamingLifecycle(
           }
 
           // Result is the definitive signal that the conversation turn is
-          // complete. Transition store to idle — unblocks reconcile/replace
-          // and flushes any pending reconcile thunk.
+          // complete. Transition store to idle — unblocks reconcile/replace.
           const resultStore = capturedTabId ? messageStoreRegistry.get(capturedTabId) : null;
           if (resultStore) {
             resultStore.endStreaming();
@@ -3149,35 +2657,6 @@ export function useChatStreamingLifecycle(
               setMessages(() => [...tabState.messages]);
             }
           }
-          queryClient.invalidateQueries({ queryKey: ['radar', 'wipTasks'] });
-          queryClient.invalidateQueries({ queryKey: ['radar', 'completedTasks'] });
-
-          // ── Streaming content checkpoint (P0 content loss protection) ──
-          // Persist messages to sessionStorage so that even if React state is
-          // lost (SSE disconnect, error handler race, or undiagnosed clearing),
-          // the content survives and can be recovered on mount.
-          // Throttled: write at most every 10 seconds to avoid main-thread jank
-          // from JSON.stringify + synchronous sessionStorage.setItem on large
-          // message arrays (100+ tool results = 50-100KB per write).
-          const checkpointSid = sid ?? tabState?.sessionId;
-          if (checkpointSid && tabState && tabState.messages.length > 2) {
-            const now = Date.now();
-            const lastCheckpoint = tabState._lastCheckpointTime ?? 0;
-            if (now - lastCheckpoint > 10_000) {  // 10s throttle
-              tabState._lastCheckpointTime = now;
-              try {
-                const key = `swarm_stream_checkpoint_${checkpointSid}`;
-                const payload = JSON.stringify({
-                  messages: prepareMessagesForStorage(tabState.messages),
-                  timestamp: now,
-                });
-                window.sessionStorage.setItem(key, payload);
-              } catch {
-                // Quota exceeded — non-fatal
-              }
-            }
-          }
-
           // ── DIAGNOSTIC: spinner-hang root cause ──
           // Gated behind localStorage flag to avoid noise in production.
           // Enable: localStorage.setItem('swarm_diag_result', '1')
@@ -3198,15 +2677,6 @@ export function useChatStreamingLifecycle(
           setLocalSending(false, capturedTabId ?? undefined);
           // Always bump generation so the old completeHandler no-ops.
           incrementStreamGen();
-
-          // Fix 5: Remove persisted pending state — session completed successfully
-          const resultSessionId = sid ?? tabState?.sessionId;
-          if (resultSessionId) {
-            removePendingState(resultSessionId);
-            // Also clean up streaming checkpoint (written during long runs).
-            // Without this, sessionStorage fills with stale blobs over time.
-            try { window.sessionStorage.removeItem(`swarm_stream_checkpoint_${resultSessionId}`); } catch { /* best-effort cleanup */ }
-          }
 
           // Fix 8: Update tab status — background tabs get 'complete_unread', foreground gets 'idle'
           if (capturedTabId) {
@@ -3643,14 +3113,12 @@ export function useChatStreamingLifecycle(
             });
           }
         }
-        // Telemetry events (agent_activity, tool_invocation, etc.) are no
-        // longer processed — TSCC fetches metadata from the endpoint instead.
       };
       // A POST send's handler goes through the turn router; a subscription
       // turn's handler is called by the router directly.
       return source === 'post' ? wrapPostHandler(capturedTabId, inner, hostMessageId) : inner;
     },
-    [queryClient, setLocalSending, incrementStreamGen, updateTabStatus, applyContextUsage], // eslint-disable-line react-hooks/exhaustive-deps -- refs are stable
+    [setLocalSending, incrementStreamGen, updateTabStatus, applyContextUsage], // eslint-disable-line react-hooks/exhaustive-deps -- refs are stable
   );
 
   const createErrorHandlerInner = useCallback(
@@ -3675,19 +3143,6 @@ export function useChatStreamingLifecycle(
         }
 
         console.error('Stream error:', error);
-        // ── State machine dispatch: → ERROR or RECONNECTING (global + per-tab) ──
-        const errorTabState = capturedTabId ? tabMapRef.current.get(capturedTabId) : undefined;
-        const hasData = errorTabState?.hasReceivedData ?? false;
-        const errorEvent: StreamingEvent = {
-          type: 'ERROR',
-          phase: hasData ? 'mid_stream' : 'connection',
-          message: error.message,
-        };
-        dispatch(errorEvent);
-        if (errorTabState) {
-          errorTabState.streamState = streamingReducer(errorTabState.streamState, errorEvent);
-        }
-
         const tabState = capturedTabId
           ? tabMapRef.current.get(capturedTabId)
           : undefined;
@@ -4016,11 +3471,6 @@ export function useChatStreamingLifecycle(
         setLocalSending(false, capturedTabId ?? undefined);
         incrementStreamGen();
 
-        // Clean up sessionStorage pending state on stream error
-        if (tabState?.sessionId) {
-          removePendingState(tabState.sessionId);
-        }
-
         // Fix 8: Update tab status to 'error'
         if (capturedTabId) {
           updateTabStatus(capturedTabId, 'error');
@@ -4120,7 +3570,7 @@ export function useChatStreamingLifecycle(
           return;
         }
 
-        // Clear resume indicator + sessionStorage (not part of streaming flag).
+        // Clear resume indicator (not part of streaming flag).
         tabState.isResuming = false;
         if (tabState._resumeTimeoutId) { clearTimeout(tabState._resumeTimeoutId); tabState._resumeTimeoutId = undefined; }
         // The turn is over: retract ITS "still working" notice. Token-checked,
@@ -4130,16 +3580,12 @@ export function useChatStreamingLifecycle(
           tabNoticeStore.dismiss(capturedTabId, STILL_WORKING_NOTICE_ID, tabState._stillWorkingNoticeToken);
           tabState._stillWorkingNoticeToken = undefined;
         }
-        if (tabState.sessionId) {
-          removePendingState(tabState.sessionId);
-        }
       } else if (streamGenRef.current !== capturedGen) {
         // Legacy null-tab path: fall back to the global generation check.
         return; // stale — no-op
       }
 
-      // End store streaming phase — unblocks reconcile/replace, flushes
-      // pending reconcile thunk. Must happen before setLocalSending(false)
+      // End store streaming phase — unblocks reconcile/replace. Must happen before setLocalSending(false)
       // so that the store is in idle state when any post-stream DB fetch fires.
       if (capturedTabId) {
         const completeStore = messageStoreRegistry.get(capturedTabId);
@@ -4647,7 +4093,6 @@ export function useChatStreamingLifecycle(
     isSending,
     setLocalSending,
     applyActivity,
-    rebindActivity,
     noteSend,
     applyServerQueue,
     syncQueuedBadges,
@@ -4661,10 +4106,8 @@ export function useChatStreamingLifecycle(
     createCompleteHandler,
     createDisconnectHandler,
     createErrorHandler,
-    removePendingStateForSession: removePendingState,
     contextWarning,
     setContextWarning,
-    clearContextWarning,
     refreshContextUsage,
     promptMetadata,
     setPromptMetadata,

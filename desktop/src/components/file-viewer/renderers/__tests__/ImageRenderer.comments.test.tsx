@@ -33,7 +33,7 @@ const FILE = 'Reports/home.png';
 const ROOM = { w: 800, h: 400 };
 
 function ui({ sessionId = 's1' as string | null, chat = true, reload = 0 } = {}) {
-  const view = <ViewerBarHost><ImageRenderer filePath={FILE} fileName="home.png" content={null} encoding="base64" mimeType="image/png" fileSize={1} reload={reload} /></ViewerBarHost>;
+  const view = <ViewerBarHost><ImageRenderer filePath={FILE} fileName="home.png" mimeType="image/png" reload={reload} /></ViewerBarHost>;
   return chat ? <CanvasChat.Provider value={{ sessionId, tabId: 't1' }}>{view}</CanvasChat.Provider> : view;
 }
 const img = () => document.querySelector('img')!;

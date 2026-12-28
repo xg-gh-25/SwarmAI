@@ -114,7 +114,7 @@ export function useCanvasSearch({ files, tabId, canvasTab, visible, sessionId }:
   const onOpen = useCallback((hit: OutputHit) => {
     const row = rows.find((f) => `own:${f.path}` === hit.key);
     document.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: {
-      ...(row ? outputRowOpenDetail(row.path, row.change, row.absolutePath, row.baseRef, row.sessionId) : outputRowOpenDetail(hit.path, undefined)),
+      ...(row ? outputRowOpenDetail(row.path, row.absolutePath, row.baseRef, row.sessionId) : outputRowOpenDetail(hit.path)),
       tabId,
     } }));
     close();

@@ -82,7 +82,6 @@ function setup(opts: { tabs?: UnifiedTab[]; active?: string; text?: string; atta
       text: () => text,
       attachments: () => attachments,
       clear: vi.fn(() => { calls.push('composer.clear'); text = ''; attachments = []; }),
-      clearText: vi.fn(() => { calls.push('composer.clearText'); text = ''; }),
       restore: vi.fn(),
     },
     buildContent: vi.fn(() => { calls.push('buildContent'); return content.promise; }),
@@ -589,7 +588,6 @@ describe('sendMessage to a Hive session', () => {
       await sendMessage(h.d);
       expect(toasts).toHaveLength(1);
       expect(h.d.composer.clear).not.toHaveBeenCalled();
-      expect(h.d.composer.clearText).not.toHaveBeenCalled();
       expect(h.d.setLocalSending).not.toHaveBeenCalled();
       expect(h.posts).toHaveLength(0);
     } finally {

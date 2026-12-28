@@ -12,7 +12,7 @@ import { tf } from './tf';
 /** An error's cause in plain words, by the error card's codes; any other is "an error". */
 const ERROR_KEY = new Map([
   ['CREDENTIALS_EXPIRED', 'signIn'], ['ACCOUNT_NOT_CONNECTED', 'noAccount'], ['RATE_LIMIT_EXCEEDED', 'rateLimit'],
-  ['SERVICE_UNAVAILABLE', 'unavailable'], ['AGENT_TIMEOUT', 'timeout'], ['SDK_SUBPROCESS_TIMEOUT', 'timeout'],
+  ['SERVICE_UNAVAILABLE', 'unavailable'], ['AGENT_TIMEOUT', 'timeout'],
   ['QUEUE_TIMEOUT', 'slots'], ['CONTEXT_TOO_LARGE', 'tooLong'], ['MODEL_REGION_BLOCKED', 'unreachable'],
   ['MODEL_UNREACHABLE', 'unreachable'], ['MODEL_CREDENTIALS_MISSING', 'noSignIn'],
 ]);

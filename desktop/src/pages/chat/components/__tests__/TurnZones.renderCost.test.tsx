@@ -19,7 +19,7 @@ describe('streaming render cost', () => {
     const counter = { n: 0 };
     vi.doMock('react-i18next', () => ({ useTranslation: () => ({ t: (_k: string, f: unknown) => f, i18n: { language: 'en' } }) }));
     vi.doMock('../../../../contexts/HealthContext', () => ({
-      useHealth: () => ({ health: { status: 'connected', lastCheckedAt: null, consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+      useHealth: () => ({ health: { status: 'connected', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
     }));
     vi.doMock('../../../../hooks/usePendingToolElapsed', async (orig) => {
       const m = await orig<typeof import('../../../../hooks/usePendingToolElapsed')>();

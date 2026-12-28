@@ -1,15 +1,4 @@
 export { ChatHeader } from './ChatHeader';
 export { ChatInput } from './ChatInput';
-export { ContentBlockRenderer } from './ContentBlockRenderer';
-export { MessageBubble } from './MessageBubble';
-export { SessionTab } from './SessionTab';
-export { SessionTabBar } from './SessionTabBar';
 export { AlertsPill } from './AlertsPill';
-export { TabStatusIndicator } from './TabStatusIndicator';
-export { UserMessageView } from './UserMessageView';
-export { AssistantMessageView } from './AssistantMessageView';
-export { AssistantHeader } from './AssistantHeader';
-export { InlinePermissionRequest } from './InlinePermissionRequest';
-export { WelcomeScreen } from './WelcomeScreen';
 export { TabView } from './TabView';
-export type { TabViewProps } from './TabView';

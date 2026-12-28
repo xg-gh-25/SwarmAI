@@ -8,7 +8,6 @@
  *
  * Error-code-specific behaviors:
  * - `AGENT_TIMEOUT`         — informational (user can send a message to resume)
- * - `SDK_SUBPROCESS_TIMEOUT` — informational (user can send a message to resume)
  * - `RATE_LIMIT_EXCEEDED`   — countdown timer, auto-re-enables on expiry
  * - `SERVICE_UNAVAILABLE`   — triggers immediate health check
  * - `CREDENTIALS_EXPIRED`   — a "fix the sign-in" button: the chat's sign-in line
@@ -63,7 +62,7 @@ export interface ChatErrorMessageProps {
 
 /** Not a failure of the call: amber, less alarming (no code: an interrupted turn). */
 const INFORMATIONAL_CODES = new Set([
-  'SDK_SUBPROCESS_TIMEOUT', 'AGENT_TIMEOUT', 'QUEUE_TIMEOUT', 'ACCOUNT_NOT_CONNECTED', 'DAEMON_STOPPED',
+  'AGENT_TIMEOUT', 'QUEUE_TIMEOUT', 'ACCOUNT_NOT_CONNECTED', 'DAEMON_STOPPED',
 ]);
 
 /** Codes whose card already carries the one action that fixes it: no Continue. */
@@ -119,7 +118,7 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, session
             ? 'text-amber-400'
             : 'text-red-400'
         }`}>
-          {error.code === 'SDK_SUBPROCESS_TIMEOUT' || error.code === 'AGENT_TIMEOUT'
+          {error.code === 'AGENT_TIMEOUT'
             ? 'schedule'
             : error.code === 'QUEUE_TIMEOUT'
               ? 'hourglass_top'
@@ -134,9 +133,7 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, session
             ? 'text-amber-400'
             : 'text-red-400'
         }`}>
-          {error.code === 'SDK_SUBPROCESS_TIMEOUT'
-            ? t('ui.ChatErrorMessage.aiServiceTimeout')
-            : error.code === 'AGENT_TIMEOUT'
+          {error.code === 'AGENT_TIMEOUT'
               ? t('ui.ChatErrorMessage.responseTimeout')
               : error.code === 'RATE_LIMIT_EXCEEDED'
                 ? t('ui.ChatErrorMessage.rateLimited')

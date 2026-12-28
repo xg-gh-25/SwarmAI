@@ -52,7 +52,6 @@ const HEALTH_DISCONNECTED_TOAST_ID = 'health-disconnected';
 /** Initial health state before the first poll completes. */
 const INITIAL_HEALTH_STATE: HealthState = {
   status: 'initializing',
-  lastCheckedAt: null,
   consecutiveFailures: 0,
 };
 
@@ -188,7 +187,7 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
   // ------------------------------------------------------------------
 
   const handleSuccess = useCallback(
-    (now: number, backendStatus: BackendStatus, auth?: AuthStatus) => {
+    (backendStatus: BackendStatus, auth?: AuthStatus) => {
       if (!mountedRef.current) return;
 
       const previousStatus = currentStatusRef.current;
@@ -227,7 +226,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
       setHealthState({
         status: backendStatus,
         auth,
-        lastCheckedAt: now,
         consecutiveFailures: 0,
       });
     },
@@ -289,7 +287,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
         // it. Preserve auth while still 'connected'/'initializing'.
         auth: currentStatusRef.current === 'disconnected' ? undefined : prev.auth,
         issue: issueRef.current ?? prev.issue,
-        lastCheckedAt: now,
         consecutiveFailures: failures,
       }));
     },
@@ -331,7 +328,7 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
         // If JSON parsing fails, treat as connected (response was 2xx).
       }
 
-      handleSuccess(now, backendStatus, auth);
+      handleSuccess(backendStatus, auth);
     } catch {
       // Network error, timeout, or any other fetch failure.
       handleFailure(now);
@@ -405,7 +402,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
           issue,
           // Lost backend → no fresh auth signal; clear it (Gate-2 M2).
           auth: undefined,
-          lastCheckedAt: Date.now(),
           consecutiveFailures: DEFAULT_FAILURE_THRESHOLD,
         }));
       }),
@@ -455,7 +451,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
           ...prev,
           status: 'degraded',
           issue,
-          lastCheckedAt: Date.now(),
         }));
       }),
     );
@@ -522,7 +517,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
           issue: slowIssue,
           // Lost backend → no fresh auth signal; clear it (Gate-2 M2).
           auth: undefined,
-          lastCheckedAt: Date.now(),
           consecutiveFailures: DEFAULT_FAILURE_THRESHOLD,
         }));
       }),

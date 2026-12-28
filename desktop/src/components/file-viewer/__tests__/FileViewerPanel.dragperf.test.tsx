@@ -42,7 +42,6 @@ vi.mock('../../common/FileEditorCore', () => ({
     return <div data-testid="editor-core-stub" />;
   },
 }));
-vi.mock('../FileViewerTabBar', () => ({ default: () => <div /> }));
 vi.mock('../renderers/CsvRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/ImageRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/PdfRenderer', () => ({ default: () => <div /> }));

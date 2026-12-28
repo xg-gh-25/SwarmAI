@@ -5,6 +5,5 @@
   "empty": "还没有读过代码。请先点「重新索引」。",
   "title": "代码图",
   "counts": "{{nodes}} 个节点 / {{edges}} 条边",
-  "escKey": "ESC",
   "modules": "模块"
 }

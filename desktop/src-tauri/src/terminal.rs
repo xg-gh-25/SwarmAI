@@ -419,8 +419,7 @@ pub async fn pty_get_all_pids(
 }
 
 /// Kill every live PTY child and clear the registry. Called from the window
-/// close handler in lib.rs as the Rust-side backstop to the frontend's
-/// beforeunload closeAll (defense-in-depth for orphan reaping).
+/// close handler in lib.rs (the frontend does not close its shells then).
 pub async fn reap_all_ptys(state: &TerminalState) {
     let handlers: Vec<PtyHandler> = {
         let sessions = state.sessions.read().await;

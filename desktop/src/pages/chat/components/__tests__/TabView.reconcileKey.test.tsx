@@ -27,7 +27,7 @@ const props = {
   pendingQuestion: null, activeTabPendingQuestion: null, pendingPermissionRequestId: null,
   contextWarning: null, isWaitingForBusy: false, onCancelBusyWait: noop,
   hasMoreMessages: false, isLoadingOlderMessages: false, onLoadOlder: noop,
-  onAnswerQuestion: noop, onPermissionDecision: noop, onEscalationSelect: noop,
+  onAnswerQuestion: noop, onPermissionDecision: noop,
   onCancelQueued: noop, onContinue: noop, onRetryQueueTimeout: noop,
 };
 const asst = (id: string, metadata?: Message['metadata']): Message =>

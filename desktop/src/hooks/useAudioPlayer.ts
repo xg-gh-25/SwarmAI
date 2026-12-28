@@ -2,8 +2,7 @@
  * Audio playback hook using Web Audio API.
  *
  * Provides queued MP3 playback with GainNode routing for click-free
- * interruption. Supports enqueue (sequential play), stop (instant silence
- * via gain fade), and drain (stop after current).
+ * interruption: enqueue (sequential play) and stop (instant silence via gain fade).
  *
  * Based on VoiceBox lessons: GainNode routing for seek-pop prevention,
  * precise scheduling for gapless playback.
@@ -14,16 +13,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface UseAudioPlayerReturn {
-  /** Play MP3 audio bytes. Resolves when playback completes. */
-  play: (audioData: ArrayBuffer) => Promise<void>;
   /** Stop current playback immediately (gain fade-out) */
   stop: () => void;
   /** Queue audio to play after current finishes */
   enqueue: (audioData: ArrayBuffer) => void;
   /** Whether audio is currently playing */
   isPlaying: boolean;
-  /** Drain the queue (stop after current, don't play more) */
-  drain: () => void;
   /** Clear everything and reset state */
   reset: () => void;
 }
@@ -109,12 +104,6 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
   }, [playBuffer]);
 
   // Public API
-  const play = useCallback(async (audioData: ArrayBuffer): Promise<void> => {
-    drainingRef.current = false;
-    queueRef.current = [audioData];
-    await processQueue();
-  }, [processQueue]);
-
   const enqueue = useCallback((audioData: ArrayBuffer) => {
     queueRef.current.push(audioData);
     if (!playingRef.current) {
@@ -152,12 +141,6 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
     setIsPlaying(false);
   }, []);
 
-  const drain = useCallback(() => {
-    // Stop after current audio finishes — don't play more from queue
-    drainingRef.current = true;
-    queueRef.current = [];
-  }, []);
-
   const reset = useCallback(() => {
     stop();
     if (ctxRef.current && ctxRef.current.state !== 'closed') {
@@ -182,5 +165,5 @@ export function useAudioPlayer(): UseAudioPlayerReturn {
     };
   }, []);
 
-  return { play, stop, enqueue, isPlaying, drain, reset };
+  return { stop, enqueue, isPlaying, reset };
 }

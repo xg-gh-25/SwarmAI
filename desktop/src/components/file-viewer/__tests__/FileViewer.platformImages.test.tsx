@@ -22,7 +22,7 @@ describe('routing', () => {
 
 describe('an image this system cannot decode', () => {
   it('falls back to the info card with its own label', async () => {
-    const { container } = render(<FileViewer variant="panel" onClose={vi.fn()} initialFile={{ filePath: '/ws/p.heic', fileName: 'p.heic' }} />);
+    const { container } = render(<FileViewer onClose={vi.fn()} initialFile={{ filePath: '/ws/p.heic', fileName: 'p.heic' }} />);
     const img = await waitFor(() => {
       const el = container.querySelector('img[alt="p.heic"]');
       expect(el).toBeTruthy();

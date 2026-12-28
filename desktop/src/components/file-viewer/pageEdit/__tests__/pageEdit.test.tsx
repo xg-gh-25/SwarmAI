@@ -70,7 +70,7 @@ const toast = { addToast: (x: { message: string }) => { toasts.push(x.message); 
 const file = { filePath: '/ws/a.html', fileName: 'a.html' };
 type Extra = Partial<React.ComponentProps<typeof FileViewer>> & { chat?: string | null | false };
 const ui = ({ chat = 's1', ...extra }: Extra = {}) => {
-  const viewer = <FileViewer initialFile={file} onClose={() => {}} variant="panel" {...extra} />;
+  const viewer = <FileViewer initialFile={file} onClose={() => {}} {...extra} />;
   return <ToastContext.Provider value={toast}>{chat === false ? viewer : <CanvasChat.Provider value={{ sessionId: chat, tabId: 't1' }}>{viewer}</CanvasChat.Provider>}</ToastContext.Provider>;
 };
 
@@ -344,20 +344,15 @@ describe('not now, not here', () => {
     expect(screen.queryByTestId('block-edit-undo')).toBeNull();
   });
 
-  it('a read-only file, and a view that is only to look at', async () => {
+  it('a read-only file', async () => {
     readonly = true;                                       // also what the backend says of a file outside the workspace
-    const { unmount } = await open();
+    await open();
     await page('edit', said());
     noBox();
     expect(screen.getByTestId('block-edit-why')).toHaveTextContent('read-only');
     expect(screen.getByTestId('selection-comment-btn')).toBeInTheDocument();
     await page('edit', said());
     expect(reads).toBe(1);                                  // once is enough
-    unmount();
-    readonly = false;
-    await open({ readOnly: true });
-    await page('edit', said());
-    noBox();
   });
 
   it.each([['no chat', false], ['a session on a Hive', 's-hive']] as const)('%s', async (_n, chat) => {

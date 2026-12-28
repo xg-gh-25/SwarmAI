@@ -39,8 +39,6 @@ export interface UseVoiceConversationOptions {
    * race conditions with setTimeout-based state propagation.
    */
   onSendMessage: (text: string) => void;
-  /** Whether streaming is currently in progress */
-  isStreaming: boolean;
   /** Latest accumulated text content from SSE stream */
   latestTextContent: string;
   /** Whether the response stream is complete */
@@ -75,14 +73,9 @@ function detectLanguage(text: string): string {
 export function useVoiceConversation({
   sessionId,
   onSendMessage,
-  isStreaming,
   latestTextContent,
   isResponseComplete,
 }: UseVoiceConversationOptions): UseVoiceConversationReturn {
-  // isStreaming is passed but unused directly — isResponseComplete (derived from
-  // !isStreaming in ChatPage) drives the flush + re-listen effects instead.
-  void isStreaming;
-
   const [state, setState] = useState<VoiceConversationState>('off');
   const stateRef = useRef<VoiceConversationState>('off');
   const sentenceBufferRef = useRef<string>('');

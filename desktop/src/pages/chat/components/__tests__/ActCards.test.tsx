@@ -3,13 +3,13 @@
  * docs/design/2026-10-26-turn-cards-unified.md §1 D, acceptance test 4).
  *
  * What is tested (ContentBlockRenderer with each block, as the chat renders it):
- * - AskUserQuestion, the permission request and the escalation, while waiting: the
- *   one ActFrame (`data-act-frame`, a primary left bar), a header that names Swarm
- *   (never Claude), buttons in the footer on the right; a pending permission keeps
- *   its timeout in the header meta; a recommended escalation option says so
+ * - AskUserQuestion and the permission request, while waiting: the one ActFrame
+ *   (`data-act-frame`, a primary left bar), a header that names Swarm (never Claude),
+ *   buttons in the footer on the right; a pending permission keeps its timeout in the
+ *   header meta
  * - once answered each is ONE grey line (`data-act-done`, no frame) that still carries
  *   the decision: each question with its choice (multi-select and custom answers),
- *   the command with Approved / Denied / Timed out, the escalation's resolution
+ *   the command with Approved / Denied / Timed out
  * - History (read-only): an undecided permission shows no buttons
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -36,22 +36,16 @@ const PERM = (decision?: string): ContentBlock => ({
   toolInput: { command: 'git push origin main' }, reason: 'push to a protected branch',
   ...(decision ? { decision } : {}),
 }) as ContentBlock;
-const ESC = (status: 'pending' | 'resolved'): ContentBlock => ({
-  type: 'escalation', id: 'e1', severity: 'high', reason: 'The migration rewrites 1.2M rows',
-  options: [{ label: 'Run it now', description: 'about 4 min', recommended: true }, { label: 'Skip it', description: '' }],
-  status, ...(status === 'resolved' ? { resolution: 'Run it now' } : {}),
-}) as unknown as ContentBlock;
 
 const show = (block: ContentBlock, extra: Record<string, unknown> = {}) => render(
   <ContentBlockRenderer block={block} isStreaming={false} onAnswerQuestion={vi.fn()} onPermissionDecision={vi.fn()}
-    onEscalationSelect={vi.fn()} {...extra} />,
+    {...extra} />,
 );
 
 describe('one frame for every card that waits on the user (test 4)', () => {
   it.each([
     ['question', () => show(ASK(), { pendingToolUseId: 'tu-1' }), 'Swarm needs your decision'],
     ['permission', () => show(PERM(), { pendingPermissionRequestId: 'p1' }), 'Swarm needs your approval'],
-    ['escalation', () => show(ESC('pending')), 'Swarm needs your call'],
   ])('%s: the ActFrame, a Swarm header, buttons on the right', (_n, draw, title) => {
     const { container } = draw();
     const frame = container.querySelector('[data-act-frame]') as HTMLElement;
@@ -74,11 +68,6 @@ describe('one frame for every card that waits on the user (test 4)', () => {
     expect(pf.getByText('git push origin main')).toBeTruthy();
   });
 
-  it('a recommended escalation option says so', () => {
-    const { container } = show(ESC('pending'));
-    const opt = within(container).getByText('Run it now').closest('button')!;
-    expect(opt.textContent).toContain('Recommended');
-  });
 });
 
 describe('answered: one grey line that keeps the decision (test 4)', () => {
@@ -114,13 +103,6 @@ describe('answered: one grey line that keeps the decision (test 4)', () => {
     expect(within(hist.container).queryByText('Approve')).toBeNull();
   });
 
-  it('an escalation: what was asked and how it was settled', () => {
-    const { container } = show(ESC('resolved'));
-    expect(container.querySelector('[data-act-frame]')).toBeNull();
-    const line = container.querySelector('[data-act-done]')!;
-    expect(line.textContent).toContain('The migration rewrites 1.2M rows');
-    expect(line.textContent).toContain('Run it now');
-  });
 });
 
 

@@ -7,10 +7,9 @@
  * - `ItemBox`: a bordered box the width of the content column (`w-full`), an
  *   optional title line inside it, rows separated by a hairline. When one name alone
  *   is wider than the column the box scrolls sideways; the name is never cut.
- * - `ItemRow`: [lead] · badge · name · grey folder · [tail] · [actions], then an
- *   optional panel below (a diff). The name never wraps and never shrinks
- *   (`whitespace-nowrap shrink-0`) unless `nameCanCut` (a commit subject, which is not
- *   a file name); only the grey folder truncates, with the full path on hover.
+ * - `ItemRow`: badge · name · grey folder · [actions]. The name never wraps and never
+ *   shrinks (`whitespace-nowrap shrink-0`); only the grey folder truncates, with the full
+ *   path on hover.
  *
  * - `FileItemRow`: a file as that row — the name a link, the row opens it in the
  *   Canvas, Copy path right after the folder (products, run documents).
@@ -34,8 +33,8 @@ const TITLE = 'flex items-baseline gap-2 px-3 py-1.5 text-[11px] font-semibold u
 /** An icon button that sits right after the folder, dim until the row is hovered. */
 export const ITEM_ACTION = 'icon-btn shrink-0 -ml-1 text-[var(--color-text-dim)] group-hover:text-[var(--color-text-secondary)]';
 
-export function ItemBox({ title, tail, children, footer, testId }: {
-  title?: ReactNode; tail?: ReactNode; children: ReactNode; footer?: ReactNode; testId?: string;
+export function ItemBox({ title, tail, children, testId }: {
+  title?: ReactNode; tail?: ReactNode; children: ReactNode; testId?: string;
 }) {
   return (
     <div data-testid={testId} data-item-box="" className={BOX}>
@@ -46,7 +45,6 @@ export function ItemBox({ title, tail, children, footer, testId }: {
         </div>
       )}
       <ul className={LIST}>{children}</ul>
-      {footer}
     </div>
   );
 }
@@ -54,30 +52,25 @@ export function ItemBox({ title, tail, children, footer, testId }: {
 export interface ItemRowProps {
   testId: string;
   data?: Record<string, string>;
-  /** Before the badge (the ▸ that opens a diff), or a spacer of its width. */
-  lead?: ReactNode;
   badge: ReactNode;
   name: string;
   nameTestId?: string;
   /** The name is a link (primary colour). */
   link?: boolean;
-  nameCanCut?: boolean;
   folder?: string;
   folderTitle?: string;
   folderTestId?: string;
-  tail?: ReactNode;
   actions?: ReactNode;
   /** Opens the item: the name is a button; with `rowOpens` the whole row is too. */
   onOpen?: () => void;
   rowOpens?: boolean;
   openTitle?: string;
-  below?: ReactNode;
 }
 
 export function ItemRow(p: ItemRowProps) {
   const open = p.onOpen;
   const rowClick = open && p.rowOpens ? open : undefined;
-  const nameCls = `${p.nameCanCut ? 'min-w-0 truncate' : 'whitespace-nowrap shrink-0'} text-[13px] ${
+  const nameCls = `whitespace-nowrap shrink-0 text-[13px] ${
     p.link ? `text-primary ${open ? 'group-hover:underline' : ''}` : 'text-[var(--color-text)]'}`;
   const inner = (
     <>
@@ -97,15 +90,12 @@ export function ItemRow(p: ItemRowProps) {
       {...Object.fromEntries(Object.entries(p.data ?? {}).map(([k, v]) => [`data-${k}`, v]))}>
       <div
         className={`group flex items-center gap-2.5 min-w-0 px-3 py-1.5 transition-colors ${rowClick ? 'cursor-pointer hover:bg-[var(--color-hover)]' : ''}`}>
-        {p.lead}
         {open ? (
           <button type="button" title={p.openTitle} className={headCls}
             onClick={(e: MouseEvent) => { e.stopPropagation(); open(); }}>{inner}</button>
         ) : <span title={p.openTitle} className={headCls}>{inner}</span>}
-        {p.tail}
         {p.actions}
       </div>
-      {p.below && <div onClick={(e) => e.stopPropagation()}>{p.below}</div>}
     </li>
   );
 }

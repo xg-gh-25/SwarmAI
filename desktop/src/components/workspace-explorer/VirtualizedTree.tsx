@@ -12,7 +12,7 @@
  * moving by dragging, files of the computer dropped on a folder, following the file that is open
  * beside the page, showing what was just added, and unfolding what git says has changed.
  *
- * @exports VirtualizedTree, flattenTree, partsOf, sortSiblings, failureReason, ROOT_FILES,
+ * @exports VirtualizedTree, flattenTree, partsOf, sortSiblings, failureReason,
  * SYSTEM_NAMES, EXPLORER_SECTIONS, FlattenedRow
  */
 
@@ -53,9 +53,6 @@ export function failureReason(err: unknown): string {
   return err instanceof Error ? err.message : i18next.t('ui.VirtualizedTree.unknownError');
 }
 
-/** Root-level files displayed above the first zone separator. */
-export const ROOT_FILES: string[] = [];
-
 /** What SwarmAI itself uses: under the quiet tile at the end. */
 export const SYSTEM_NAMES = new Set(['.context', '.claude', 'config.json', 'proactive_state.json']);
 
@@ -66,7 +63,7 @@ const MAX_UNFOLD = 40;
 // 3-Tier Section Configuration
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Configuration for a primary or system section in the explorer. */
+/** Configuration for a primary section in the explorer. */
 export interface SectionConfig {
   /** Stable identity (collapse state, localStorage key `explorer-section-<id>`). */
   id: string;
@@ -75,8 +72,6 @@ export interface SectionConfig {
   paths: string[];
   icon?: string;
   hue?: Hue;
-  dimmed?: boolean;
-  defaultCollapsed?: boolean;
 }
 
 /** The primary sections: Knowledge and Projects. */
@@ -105,10 +100,10 @@ const sectionFolder = (id: string) => EXPLORER_SECTIONS.find((s) => s.id === id)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type FlattenedRow =
-  | { kind: 'section-header'; id: string; labelKey: string; childCount: number; isCollapsed: boolean; dimmed?: boolean; defaultCollapsed?: boolean }
-  | { kind: 'secondary-label'; labelKey: string }
+  | { kind: 'section-header'; id: string; labelKey: string; childCount: number; isCollapsed: boolean }
+  | { kind: 'secondary-label' }
   | { kind: 'node'; node: TreeNode; depth: number; isMatched: boolean; isExpanded: boolean }
-  | { kind: 'creating'; parentPath: string; itemType: 'file' | 'directory'; depth: number };
+  | { kind: 'creating'; itemType: 'file' | 'directory'; depth: number };
 
 export interface VirtualizedTreeProps {
   /** A file was clicked or entered: open, or closed again when it is the open one. */
@@ -264,17 +259,16 @@ function flattenChildren(
  * Flatten a workspace tree into a list of rows with 3-tier visual hierarchy.
  *
  * Ordering:
- * 1. Root-level files matching ROOT_FILES (in ROOT_FILES order)
- * 2. Any other root-level files not in ROOT_FILES and not section folders
- * 3. Dot-directories (non-system) before primary sections
- * 4. For each PRIMARY section (Knowledge, Projects):
+ * 1. Root-level files that are not section folders
+ * 2. Dot-directories (non-system) before primary sections
+ * 3. For each PRIMARY section (Knowledge, Projects):
  *    a. section-header row (label, childCount, isCollapsed)
  *    b. If not collapsed: root dir's CHILDREN at depth 0 (skip root dir row itself)
  *    c. Expanded children recursively at depth+1
- * 5. secondary-label "Other" (only if there are secondary dirs)
- * 6. Remaining dirs as normal tree items (Attachments, Services, etc.)
- * 7. section-header for System { dimmed: true, defaultCollapsed: true }
- * 8. System items (.context, .claude, config.json, proactive_state.json)
+ * 4. secondary-label (only if there are secondary dirs)
+ * 5. Remaining dirs as normal tree items (Attachments, Services, etc.)
+ * 6. section-header for System (collapsed by default)
+ * 7. System items (.context, .claude, config.json, proactive_state.json)
  *
  * @param treeData          — Top-level nodes from the workspace tree API
  * @param expandedPaths     — Set of directory paths currently expanded
@@ -306,27 +300,11 @@ export function flattenTree(
   }
   // Also keep the old zone names set for backward compat
   const zoneFolderNames = sectionFolderNames;
-  const rootFileNames = new Set(ROOT_FILES);
 
-  // 1. Root-level files in ROOT_FILES order
-  for (const fileName of ROOT_FILES) {
-    const node = topLevelByName.get(fileName);
-    if (node && node.type === 'file') {
-      rows.push({
-        kind: 'node',
-        node,
-        depth: 0,
-        isMatched: matchedPaths.has(node.path),
-        isExpanded: false,
-      });
-    }
-  }
-
-  // 2. Other root-level files not in ROOT_FILES, not section folders, not system
+  // 1. Root-level files, not section folders, not system
   for (const node of treeData) {
     if (
       node.type === 'file' &&
-      !rootFileNames.has(node.name) &&
       !zoneFolderNames.has(node.name) &&
       !SYSTEM_NAMES.has(node.name)
     ) {
@@ -340,7 +318,7 @@ export function flattenTree(
     }
   }
 
-  // 2b. Dot-directories (non-system) — shown before sections
+  // 2. Dot-directories (non-system) — shown before sections
   for (const node of treeData) {
     if (
       node.type === 'directory' &&
@@ -378,8 +356,6 @@ export function flattenTree(
       labelKey: section.labelKey,
       childCount,
       isCollapsed,
-      dimmed: section.dimmed,
-      defaultCollapsed: section.defaultCollapsed,
     });
 
     // If not collapsed and root node exists, emit its CHILDREN at depth 1
@@ -403,7 +379,7 @@ export function flattenTree(
   }
 
   if (secondaryDirs.length > 0) {
-    rows.push({ kind: 'secondary-label', labelKey: 'ui.VirtualizedTree.other' });
+    rows.push({ kind: 'secondary-label' });
 
     for (const node of secondaryDirs) {
       const isExpanded = expandedPaths.has(node.path);
@@ -420,27 +396,18 @@ export function flattenTree(
     }
   }
 
-  // 5. System section — pinned at the bottom (dimmed, collapsed by default)
-  const systemConfig: SectionConfig = {
-    id: 'System',
-    labelKey: 'ui.VirtualizedTree.system',
-    paths: [],
-    dimmed: true,
-    defaultCollapsed: true,
-  };
+  // 5. System section — pinned at the bottom (collapsed by default)
   const hasSystemItems = treeData.some((n) => SYSTEM_NAMES.has(n.name));
   if (hasSystemItems) {
     const systemNodes = treeData.filter((n) => SYSTEM_NAMES.has(n.name));
-    const isSystemCollapsed = sectionCollapsed['System'] ?? systemConfig.defaultCollapsed ?? true;
+    const isSystemCollapsed = sectionCollapsed['System'] ?? true;
 
     rows.push({
       kind: 'section-header',
-      id: systemConfig.id,
-      labelKey: systemConfig.labelKey,
+      id: 'System',
+      labelKey: 'ui.VirtualizedTree.system',
       childCount: systemNodes.length,
       isCollapsed: isSystemCollapsed,
-      dimmed: true,
-      defaultCollapsed: true,
     });
 
     if (!isSystemCollapsed) {
@@ -701,7 +668,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
       for (const section of EXPLORER_SECTIONS) {
         const key = `explorer-section-${section.id}`;
         const val = localStorage.getItem(key);
-        stored[section.id] = val !== null ? val === 'true' : (section.defaultCollapsed ?? false);
+        stored[section.id] = val === 'true';
       }
       // System section
       const sysKey = 'explorer-section-System';
@@ -985,7 +952,6 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
     const parentDepth = parentRow.kind === 'node' ? parentRow.depth : 0;
     const phantomRow: FlattenedRow = {
       kind: 'creating',
-      parentPath: creatingItem.parentPath,
       itemType: creatingItem.itemType,
       depth: parentDepth + 1,
     };

@@ -1,5 +1,4 @@
 {
-  "rateLimitedResuming": "Rate limited — resuming in {{seconds}}s",
   "stillWorking": "Still working: SwarmAI is running, but this reply has been quiet for a while. Press Stop if it looks stuck.",
   "refreshBusy": "Cannot refresh while the AI is busy. Stop or answer first.",
   "refreshFailed": "Refresh failed: {{msg}}",

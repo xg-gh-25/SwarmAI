@@ -41,7 +41,7 @@ const box = () => screen.getByTestId('file-editor-textarea') as HTMLTextAreaElem
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const save = () => fireEvent.click(screen.getByTestId('file-editor-save'));
 async function open(name = 'a.txt', onDirtyChange = vi.fn()) {
-  render(<FileViewer initialFile={{ filePath: `/ws/${name}`, fileName: name }} onClose={vi.fn()} variant="panel" onDirtyChange={onDirtyChange} />);
+  render(<FileViewer initialFile={{ filePath: `/ws/${name}`, fileName: name }} onClose={vi.fn()} onDirtyChange={onDirtyChange} />);
   await screen.findByTestId('editor-panel-bar');
   return onDirtyChange;
 }
@@ -133,7 +133,7 @@ describe('a save that fails for another reason', () => {
     const addToast = vi.fn();
     render(
       <ToastContext.Provider value={{ addToast } as never}>
-        <FileViewer initialFile={{ filePath: '/ws/a.txt', fileName: 'a.txt' }} onClose={vi.fn()} variant="panel" />
+        <FileViewer initialFile={{ filePath: '/ws/a.txt', fileName: 'a.txt' }} onClose={vi.fn()} />
       </ToastContext.Provider>,
     );
     await screen.findByTestId('editor-panel-bar');

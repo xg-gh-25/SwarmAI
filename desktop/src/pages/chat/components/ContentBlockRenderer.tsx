@@ -1,25 +1,21 @@
 /**
  * Routes content blocks to type-specific renderers.
  *
- * Markdown text and the interactive interrupts (question / permission /
- * escalation). Tool calls never come here: they render as TurnZones strips
- * from the turn projection (turnView), so a tool_use / tool_result block
- * renders nothing.
+ * Markdown text and the interactive interrupts (question / permission). Tool calls
+ * and thoughts never come here: they render in TurnZones from the turn projection
+ * (turnView), so a tool_use / tool_result / thinking block renders nothing.
  *
  * @exports ContentBlockRenderer — The routing component
  */
 
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
-import { tf } from '../tf';
-import type { ContentBlock, EscalationContent } from '../../../types';
+import type { ContentBlock } from '../../../types';
 import { MarkdownRenderer, AskUserQuestion } from '../../../components/common';
 import { MarkdownLiveContext } from '../../../components/common/markdownLive';
 import { MarkdownExtensionContext, type MarkdownExtension } from '../../../components/common/markdownExtension';
 import { REF_TAG, rehypeRefNames } from '../refNames';
 import { RefName } from './RefName';
 import { InlinePermissionRequest } from './InlinePermissionRequest';
-import { EscalationBlock } from './EscalationBlock';
 
 /**
  * Re-render budget while streaming. On each throttled fire MarkdownRenderer
@@ -111,66 +107,17 @@ function StreamingMarkdownText({ text, live = true, growing = live }: { text: st
   );
 }
 
-/**
- * Thinking block — a quiet collapsible panel (streaming-simplification Run 1).
- *
- * A separate component (not an inline branch) so its hooks obey the Rules of
- * Hooks — ContentBlockRenderer early-returns per block type and cannot host
- * hooks itself (same reason as StreamingMarkdownText above).
- *
- * Default OPEN while actively streaming (a user watching the model reason sees
- * the thinking land live), then auto-collapses once the turn becomes historical
- * (the quiet default the whole Run 1 is about). Genuinely CONTROLLED: a user
- * toggle during streaming STICKS (we don't force it back open on every render),
- * and only the stream→historical transition auto-collapses — avoiding the
- * uncontrolled-`<details>` footgun where a prop-driven `open` silently reopens a
- * panel the user closed, or force-closes one they're still reading.
- */
-function ThinkingBlock({ text, isStreaming }: { text: string; isStreaming: boolean }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState<boolean>(isStreaming);
-  // When the turn finishes streaming, collapse to the quiet resting state. This
-  // fires ONLY on the streaming→historical edge, so a user's manual toggle while
-  // streaming is preserved until that single transition.
-  const wasStreamingRef = useRef<boolean>(isStreaming);
-  useEffect(() => {
-    if (wasStreamingRef.current && !isStreaming) {
-      setOpen(false);
-    }
-    wasStreamingRef.current = isStreaming;
-  }, [isStreaming]);
-
-  return (
-    <details
-      open={open}
-      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
-      className="group border border-[var(--color-border)] rounded-lg overflow-hidden text-sm"
-    >
-      <summary className="px-3 py-2 cursor-pointer bg-[var(--color-card)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] select-none flex items-center gap-1.5">
-        <span className="text-xs">💭</span>
-        <span>{tf(t, 'chat.turn.thinking', 'Thinking')}</span>
-        <span className="ml-auto text-xs opacity-60">{text.length > 200 ? t('ui.ContentBlockRenderer.approxTokens', { n: Math.ceil(text.length / 4) }) : ''}</span>
-      </summary>
-      <div className="px-3 py-2 border-t border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-muted)] italic text-xs leading-relaxed whitespace-pre-wrap max-h-64 overflow-y-auto">
-        {text}
-      </div>
-    </details>
-  );
-}
-
 interface ContentBlockRendererProps {
   block: ContentBlock;
   onAnswerQuestion?: (toolUseId: string, answers: Record<string, string>) => void;
   /** Callback when user approves/denies a permission request. */
   onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
-  /** Callback when user clicks an escalation option — sends as chat response. */
-  onEscalationSelect?: (escalationId: string, optionLabel: string) => void;
   pendingToolUseId?: string;
   /** The request ID of the currently pending permission (buttons enabled for this one). */
   pendingPermissionRequestId?: string;
   isStreaming?: boolean;
   /** Read-only render (History preview): interactive blocks (question /
-   *  permission / escalation) must be inert regardless of historical pending
+   *  permission) must be inert regardless of historical pending
    *  status — interactivity is gated on the pending/status signals, NOT on
    *  callback presence, so omitting callbacks alone would still render
    *  live-looking controls. */
@@ -184,7 +131,6 @@ export function ContentBlockRenderer({
   block,
   onAnswerQuestion,
   onPermissionDecision,
-  onEscalationSelect,
   pendingToolUseId,
   pendingPermissionRequestId,
   isStreaming,
@@ -243,7 +189,6 @@ export function ContentBlockRenderer({
     return (
       <InlinePermissionRequest
         requestId={block.requestId}
-        toolName={block.toolName}
         toolInput={block.toolInput}
         reason={block.reason}
         options={block.options}
@@ -253,27 +198,6 @@ export function ContentBlockRenderer({
         readOnly={readOnly}
       />
     );
-  }
-
-  if (block.type === 'escalation') {
-    const esc = block as EscalationContent;
-    return (
-      <EscalationBlock
-        id={esc.id}
-        severity={esc.severity}
-        reason={esc.reason}
-        options={esc.options || []}
-        status={esc.status}
-        resolution={esc.resolution}
-        onSelectOption={(!readOnly && esc.status === 'pending') ? onEscalationSelect : undefined}
-      />
-    );
-  }
-
-  if (block.type === 'thinking') {
-    const thinkingText = (block as { thinking?: string }).thinking || '';
-    if (!thinkingText) return null;
-    return <ThinkingBlock text={thinkingText} isStreaming={!!isStreaming} />;
   }
 
   return null;

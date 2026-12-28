@@ -22,7 +22,7 @@ vi.mock('react-pdf', () => ({
 const show = () => render(
   <>
     <textarea data-testid="chat" />
-    <ViewerBarHost><PdfRenderer filePath="a.pdf" fileName="a.pdf" content={null} encoding="base64" mimeType="application/pdf" fileSize={1} /></ViewerBarHost>
+    <ViewerBarHost><PdfRenderer filePath="a.pdf" fileName="a.pdf" /></ViewerBarHost>
   </>,
 );
 

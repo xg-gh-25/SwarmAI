@@ -72,15 +72,7 @@
     "errorFallback": "An error occurred"
   },
   "escalation": {
-    "title": "Escalation",
-    "decided": "Decided",
-    "recommended": "Recommended",
-    "severity": {
-      "low": "low",
-      "medium": "medium",
-      "high": "high",
-      "critical": "critical"
-    }
+    "recommended": "Recommended"
   },
   "permission": {
     "title": "Permission Required",
@@ -88,7 +80,6 @@
     "noLongerPending": "No longer pending",
     "timedOut": "Timed out",
     "timesOutIn": "Times out in",
-    "flagged": "Flagged:",
     "approve": "Approve",
     "approveRemember": "Approve and remember for this tool",
     "approved": "Approved",
@@ -184,11 +175,6 @@
     "title": "{{n}} item(s) need you — open Need You"
   },
   "turn": {
-    "thinking": "Thinking",
-    "subAgentStatus": {
-      "failed": "failed",
-      "stopped": "stopped"
-    },
     "result": "Result",
     "attention": {
       "more": "+{{count}} more in the run report",

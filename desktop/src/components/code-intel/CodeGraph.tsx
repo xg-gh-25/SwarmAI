@@ -55,21 +55,11 @@ interface CodeGraphProps {
   project: string;
   /** One of the project's repos (``GET …/graphs``); omitted = the first graph. */
   repo?: string;
-  limit?: number;
-  onClose?: () => void;
-  /** inline=true → embed in a parent pane (`relative h-full w-full`) instead of the
-   *  default fullscreen overlay (`fixed inset-0 z-50`). ADDITIVE: omitting it keeps
-   *  the byte-identical fullscreen shape the shared callers (BottomBar, legacy
-   *  "View code graph") depend on. The Brain-Hub detail pane passes inline. */
-  inline?: boolean;
 }
 
 interface ForceGraphNode extends GraphNode {
   x?: number;
   y?: number;
-  vx?: number;
-  vy?: number;
-  __indexColor?: string;
 }
 
 interface ForceGraphLink {
@@ -78,13 +68,14 @@ interface ForceGraphLink {
   type: string;
 }
 
-export function CodeGraph({ project, repo, limit = 300, onClose, inline = false }: CodeGraphProps) {
+/** How many symbols are drawn: the most connected ones. */
+const NODE_LIMIT = 300;
+
+export function CodeGraph({ project, repo }: CodeGraphProps) {
   const { t } = useTranslation();
-  // Outer container: fullscreen overlay by default; parent-filling when embedded.
-  // The `bg-[#0d1117]` is shared; only the positioning differs (Gate-1 B1: the
-  // inline parent — the Brain page's code graph frame — has a definite height, so
-  // h-full + the ResizeObserver measure non-zero).
-  const outerCls = inline ? 'relative h-full w-full bg-[#0d1117]' : 'fixed inset-0 z-50 bg-[#0d1117]';
+  // The parent (the Brain page's code graph frame) has a definite height, so h-full + the
+  // ResizeObserver measure non-zero.
+  const outerCls = 'relative h-full w-full bg-[#0d1117]';
   const centerCls = `${outerCls} flex items-center justify-center`;
   const [graphData, setGraphData] = useState<{ nodes: ForceGraphNode[]; links: ForceGraphLink[] } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,7 +93,7 @@ export function CodeGraph({ project, repo, limit = 300, onClose, inline = false 
     setLoading(true);
     setError(null);
 
-    getCodeIntelGraph(project, limit, repo)
+    getCodeIntelGraph(project, NODE_LIMIT, repo)
       .then((data) => {
         if (cancelled) return;
         if (!data) {
@@ -123,7 +114,7 @@ export function CodeGraph({ project, repo, limit = 300, onClose, inline = false 
       });
 
     return () => { cancelled = true; };
-  }, [project, limit, repo]);
+  }, [project, repo]);
 
   // Responsive sizing
   useEffect(() => {
@@ -201,7 +192,6 @@ export function CodeGraph({ project, repo, limit = 300, onClose, inline = false 
     return (
       <div className={centerCls}>
         <div className="text-red-400 text-sm">{error}</div>
-        {onClose && <button onClick={onClose} className="absolute top-4 right-4 text-gray-400 hover:text-white">{t('common.button.close')}</button>}
       </div>
     );
   }
@@ -210,7 +200,6 @@ export function CodeGraph({ project, repo, limit = 300, onClose, inline = false 
     return (
       <div className={centerCls}>
         <div className="text-gray-400 text-sm">{t('ui.CodeGraph.empty')}</div>
-        {onClose && <button onClick={onClose} className="absolute top-4 right-4 text-gray-400 hover:text-white text-sm">{t('common.button.close')}</button>}
       </div>
     );
   }
@@ -224,14 +213,6 @@ export function CodeGraph({ project, repo, limit = 300, onClose, inline = false 
           <span className="text-xs text-gray-500">{project}</span>
           <span className="text-xs text-gray-600">{t('ui.CodeGraph.counts', { nodes: graphData.nodes.length, edges: graphData.links.length })}</span>
         </div>
-        {onClose && (
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white text-sm px-2 py-1 rounded hover:bg-gray-800"
-          >
-            {t('ui.CodeGraph.escKey')}
-          </button>
-        )}
       </div>
 
       {/* Legend */}

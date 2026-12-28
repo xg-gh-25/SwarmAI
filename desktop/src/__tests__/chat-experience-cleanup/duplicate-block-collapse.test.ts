@@ -70,7 +70,7 @@ describe('MessageStore DB merge', () => {
       id: 'db-1', role: 'assistant', content: [th(TH)], createdAt: '2026-10-20T00:00:00Z',
       metadata: { client_id: 'local-1-asst' },
     } as unknown as ChatMessage;
-    const store = new MessageStore({ sessionId: 's', fetchMessages: async () => [db] } as never);
+    const store = new MessageStore({ sessionId: 's' });
     store.replace([local]);
     store.reconcile([db]);
     const content = store.messages[0].content;

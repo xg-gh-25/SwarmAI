@@ -43,9 +43,6 @@ const ABS_PATH = '/Users/you/.swarm-ai/SwarmWS/Projects/AIDLC/assets/deck.pptx';
 const PROPS = {
   filePath: REL_PATH,
   fileName: 'deck.pptx',
-  content: null,
-  encoding: 'base64' as const,
-  mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   fileSize: 20480,
   absolutePath: ABS_PATH,
 };

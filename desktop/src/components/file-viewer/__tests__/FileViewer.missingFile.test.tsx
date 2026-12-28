@@ -20,7 +20,7 @@ describe('a file gone from its path', () => {
     ['an image', 'Knowledge/Reports/gone.png', 'gone.png'],
     ['an info-card type', 'Knowledge/Reports/gone.zip', 'gone.zip'],
   ])('%s shows "no longer available", not "type not supported"', async (_label, filePath, fileName) => {
-    const { container } = render(<FileViewer variant="panel" onClose={vi.fn()} initialFile={{ filePath, fileName }} />);
+    const { container } = render(<FileViewer onClose={vi.fn()} initialFile={{ filePath, fileName }} />);
     expect(await screen.findByText(/no longer available/)).toBeTruthy();
     expect(screen.queryByText(/doesn't preview this file type/)).toBeNull();
     expect(container.querySelector(`img[alt="${fileName}"]`)).toBeNull();

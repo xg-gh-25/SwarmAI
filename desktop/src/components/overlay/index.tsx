@@ -5,52 +5,28 @@
  * colours only from theme variables (index.css).
  *
  * Exports:
- * - `Stat`          a metric: uppercase label, display number, optional hint line
  * - `SectionLabel`  a block heading: meta, 600, uppercase, muted
  * - `Tabs`          underline tabs, optional count per tab
  * - `ViewSwitch`    a few views of one thing in a bar (a page's tabs, a surface's views)
  * - `StatusBadge`   dot + text in one of five tones
  * - `Hint`          one line of muted explanatory text, no box
  * - `TableHead`     a table header row cell style (`tableHeadClass`)
- * - `ROW_1` / `ROW_2` the two row heights (36 / 48 px)
  */
 import { createContext, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import clsx from 'clsx';
 
-export const ROW_1 = 'min-h-[36px]';
-export const ROW_2 = 'min-h-[48px]';
-
 const TINT = (v: string, pct: number) => `color-mix(in srgb, var(${v}) ${pct}%, transparent)`;
 
-export function Stat({ label, value, hint, tone, testid }: {
-  label: string; value: ReactNode; hint?: ReactNode; tone?: Tone; testid?: string;
-}) {
+export function SectionLabel({ children }: { children: ReactNode }) {
   return (
-    <div data-testid={testid}
-      className="flex flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2.5 min-w-0">
-      <span className="text-meta font-semibold uppercase tracking-[0.06em] text-[var(--color-text-muted)] truncate">{label}</span>
-      <span className="text-display font-semibold tabular-nums"
-        style={{ color: tone ? `var(${TONE_VAR[tone]})` : 'var(--color-text)' }}>{value}</span>
-      {hint != null && <span className="text-meta text-[var(--color-text-muted)] truncate">{hint}</span>}
-    </div>
-  );
-}
-
-export function SectionLabel({ children, right, testid }: {
-  children: ReactNode; right?: ReactNode; testid?: string;
-}) {
-  return (
-    <div data-testid={testid} className="flex items-center gap-2">
+    <div className="flex items-center gap-2">
       <span className="text-meta font-semibold uppercase tracking-[0.06em] text-[var(--color-text-muted)]">{children}</span>
-      {right != null && <span className="ml-auto text-meta text-[var(--color-text-muted)]">{right}</span>}
     </div>
   );
 }
 
-/** One tab. ``tone: 'alert'`` colours its count as something waiting on the person;
- *  ``icon`` is a Material Symbols name; ``hint`` is a short faint note after the label. */
 export interface TabItem<K extends string> {
-  key: K; label: string; count?: number; testid?: string; tone?: 'alert'; icon?: string; hint?: string;
+  key: K; label: string; count?: number; testid?: string;
   /** the button's id, for a panel that names its tab (aria-labelledby) */
   id?: string;
 }
@@ -59,9 +35,8 @@ export interface TabItem<K extends string> {
  *  hover, so it reads as a set of switchable views. Arrow keys, Home and
  *  End move the choice; only the selected tab is in the Tab order. ``controls`` names
  *  the panel the tabs switch (aria-controls). */
-export function Tabs<K extends string>({ items, value, onChange, label, testid, controls }: {
-  items: TabItem<K>[]; value: K; onChange: (k: K) => void; label?: string; testid?: string;
-  controls?: string;
+export function Tabs<K extends string>({ items, value, onChange, label, controls }: {
+  items: TabItem<K>[]; value: K; onChange: (k: K) => void; label?: string; controls?: string;
 }) {
   const keys = items.map((t) => t.key);
   function onKey(e: ReactKeyboardEvent<HTMLButtonElement>) {
@@ -77,7 +52,7 @@ export function Tabs<K extends string>({ items, value, onChange, label, testid, 
   return (
     // flex-wrap: in an overlay too narrow for every tab the row wraps, so no tab is cut
     // off behind a scroll the person cannot see
-    <div role="tablist" aria-label={label} data-testid={testid}
+    <div role="tablist" aria-label={label}
       className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-2xl p-[3px]"
       style={{ background: TINT('--color-text', 6) }}>
       {items.map((t) => {
@@ -92,15 +67,11 @@ export function Tabs<K extends string>({ items, value, onChange, label, testid, 
               on ? 'font-semibold text-[var(--color-text)]'
                  : 'text-[var(--color-text-muted)] hover:bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)] hover:text-[var(--color-text)]')}
             style={on ? { background: TINT('--color-text', 13) } : undefined}>
-            {t.icon && <span className="material-symbols-outlined icon-xs" aria-hidden>{t.icon}</span>}
             {t.label}
-            {t.hint && <span className="text-meta font-normal text-[var(--color-text-faint)]">{t.hint}</span>}
             {t.count != null && (
               <span data-testid={t.testid ? `${t.testid}-count` : undefined}
                 className="rounded-full px-1.5 text-meta font-semibold leading-[18px] tabular-nums"
-                style={t.tone === 'alert'
-                  ? { background: TINT('--color-status-error', 18), color: 'var(--color-status-error)' }
-                  : { background: TINT('--color-text', 10) }}>
+                style={{ background: TINT('--color-text', 10) }}>
                 {t.count}
               </span>
             )}
@@ -116,8 +87,8 @@ export function Tabs<K extends string>({ items, value, onChange, label, testid, 
 export const HeaderSlotContext = createContext<HTMLElement | null>(null);
 
 /** A few views of one thing, in a bar: one track, the shown view a fill (`.view-switch`). */
-export function ViewSwitch<K extends string>({ items, value, onChange, label, testid, controls }: {
-  items: TabItem<K>[]; value: K; onChange: (k: K) => void; label?: string; testid?: string; controls?: string;
+export function ViewSwitch<K extends string>({ items, value, onChange, label, testid }: {
+  items: Array<Pick<TabItem<K>, 'key' | 'label' | 'testid'>>; value: K; onChange: (k: K) => void; label?: string; testid?: string;
 }) {
   // the arrows move along the switch, Enter or Space chooses: choosing a page moves the
   // focus into it, so a choice made by an arrow would end the walk along the switch
@@ -133,16 +104,9 @@ export function ViewSwitch<K extends string>({ items, value, onChange, label, te
   return (
     <div role="tablist" aria-label={label} data-testid={testid} className="view-switch">
       {items.map((i) => (
-        <button key={i.key} type="button" role="tab" id={i.id} aria-selected={i.key === value} aria-controls={controls}
+        <button key={i.key} type="button" role="tab" aria-selected={i.key === value}
           tabIndex={i.key === value ? 0 : -1} onKeyDown={move} data-testid={i.testid} onClick={() => onChange(i.key)}>
           {i.label}
-          {i.count != null && (
-            <span data-testid={i.testid ? `${i.testid}-count` : undefined}
-              className="ml-1.5 rounded-full px-1.5 text-meta font-semibold tabular-nums"
-              style={i.tone === 'alert' ? { background: 'var(--color-waits)', color: 'var(--color-waits-ink)' } : { background: TINT('--color-text', 10) }}>
-              {i.count}
-            </span>
-          )}
         </button>
       ))}
     </div>
@@ -172,8 +136,8 @@ export function StatusBadge({ tone = 'neutral', children, testid }: {
   );
 }
 
-export function Hint({ children, testid }: { children: ReactNode; testid?: string }) {
-  return <p data-testid={testid} className="text-small text-[var(--color-text-muted)]">{children}</p>;
+export function Hint({ children }: { children: ReactNode }) {
+  return <p className="text-small text-[var(--color-text-muted)]">{children}</p>;
 }
 
 /** A table header cell: meta, 600, uppercase, muted. A sorted column adds an arrow only. */

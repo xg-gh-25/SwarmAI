@@ -255,7 +255,6 @@ export function createVoiceEntryController(deps: VoiceEntryDeps, shortcuts: Voic
         if (sid === null) creatorClientId = clientId;
         abortSend = deps.voice.send(said, sid, clientId, {
           onSession: (id) => sessionMade(id),
-          onQueued: () => {},
           onSteered: () => { outstanding = Math.max(0, outstanding - 1); },
           onError: (message) => {
             if (creatorClientId === clientId) settleCreation(null);

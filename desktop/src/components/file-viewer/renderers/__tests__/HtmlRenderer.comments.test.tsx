@@ -31,7 +31,7 @@ let said: Record<string, unknown>[];
 let onEscape: ReturnType<typeof vi.fn>;
 
 function ui(reload = 0, sessionId: string | null = 's1', chat = true) {
-  const view = <ViewerBarHost><HtmlRenderer filePath={FILE} fileName="a.html" encoding="utf-8" mimeType="text/html" reload={reload} onEscape={onEscape as () => boolean} /></ViewerBarHost>;
+  const view = <ViewerBarHost><HtmlRenderer filePath={FILE} fileName="a.html" reload={reload} onEscape={onEscape as () => boolean} /></ViewerBarHost>;
   return chat ? <CanvasChat.Provider value={{ sessionId, tabId: 't1' }}>{view}</CanvasChat.Provider> : view;
 }
 const frame = () => screen.getByTestId('html-preview-iframe') as HTMLIFrameElement;

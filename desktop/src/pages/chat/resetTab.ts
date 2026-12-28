@@ -18,8 +18,8 @@ export function resetTabToNewSession(
   tabId: string,
   activeTabId: string | null,
   updateTabState: (tabId: string, patch: Partial<Omit<UnifiedTab, 'id' | 'isStreaming'>>) => void,
-): { reset: boolean; isActive: boolean } {
-  if (!tabMap.has(tabId)) return { reset: false, isActive: false };
+): { isActive: boolean } {
+  if (!tabMap.has(tabId)) return { isActive: false };
   const store = messageStoreRegistry.get(tabId);
   if (store) {
     if (store.phase === 'streaming') store.endStreaming();
@@ -33,5 +33,5 @@ export function resetTabToNewSession(
     _sentDrafts: undefined, _cancelledCids: undefined,
     _preparingSend: undefined, _sendToken: undefined });
   tabNoticeStore.syncSession(tabId, undefined);
-  return { reset: true, isActive: activeTabId === tabId };
+  return { isActive: activeTabId === tabId };
 }

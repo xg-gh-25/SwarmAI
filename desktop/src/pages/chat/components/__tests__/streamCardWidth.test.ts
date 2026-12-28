@@ -6,7 +6,7 @@
  * stream renders fails, unless the line is in DESIGNED (a deliberate size: a chip, a
  * bubble share of the row).
  *
- * Before: ActFrame (the permission request, AskUserQuestion and the escalation card)
+ * Before: ActFrame (the permission request and AskUserQuestion)
  * had `max-w-[640px]` and stayed 640px wide in a wide chat window.
  */
 import { readFileSync } from 'node:fs';
@@ -24,7 +24,6 @@ const STREAM = [
   'pages/chat/components/ChangesCard.tsx',
   'pages/chat/components/CompactNotice.tsx',
   'pages/chat/components/ContentBlockRenderer.tsx',
-  'pages/chat/components/EscalationBlock.tsx',
   'pages/chat/components/InlinePermissionRequest.tsx',
   'pages/chat/components/ItemRows.tsx',
   'pages/chat/components/LeftList.tsx',

@@ -18,7 +18,6 @@ import { vi } from 'vitest';
 import type { UnifiedTab, TabStatus } from '../../hooks/useUnifiedTabState';
 import type { ChatStreamingLifecycleDeps } from '../../hooks/useChatStreamingLifecycle';
 import type { Message, ContentBlock } from '../../types';
-import { INITIAL_STATE } from '../../hooks/streaming-machine';
 import { messageStoreRegistry } from '../../stores/MessageStore';
 import React from 'react';
 
@@ -38,12 +37,6 @@ export const testActiveTabIdRef = { current: null as string | null };
 /** Create mock deps for the streaming lifecycle hook. */
 export function createMockDeps(): ChatStreamingLifecycleDeps {
   return {
-    queryClient: { invalidateQueries: vi.fn() },
-    getTabState: (tabId: string) => testTabMap.get(tabId),
-    updateTabState: vi.fn((tabId: string, patch: Partial<Omit<UnifiedTab, 'id'>>) => {
-      const tab = testTabMap.get(tabId);
-      if (tab) Object.assign(tab, patch);
-    }),
     updateTabStatus: vi.fn((tabId: string, status: TabStatus) => {
       const tab = testTabMap.get(tabId);
       if (tab) tab.status = status;
@@ -81,7 +74,6 @@ export function initTestTab(tabId: string, initialMessages?: Message[]): void {
     reconnectionAttempt: 0,
     hasReceivedData: false,
     attachments: [],
-    streamState: { ...INITIAL_STATE },
   });
   testActiveTabIdRef.current = tabId;
 }

@@ -12,8 +12,8 @@ afterEach(cleanup);
 function Bar() {
   const [v, setV] = useState<'a' | 'b' | 'c'>('a');
   return <Tabs value={v} onChange={setV} label="Views" controls="panel"
-    items={[{ key: 'a', label: 'A', testid: 't-a', icon: 'home', hint: 'first' },
-            { key: 'b', label: 'B', testid: 't-b', count: 3, tone: 'alert' },
+    items={[{ key: 'a', label: 'A', testid: 't-a' },
+            { key: 'b', label: 'B', testid: 't-b', count: 3 },
             { key: 'c', label: 'C', testid: 't-c', id: 'tab-c' }]} />;
 }
 
@@ -27,7 +27,6 @@ describe('Tabs', () => {
     expect(screen.getByTestId('t-b').getAttribute('aria-controls')).toBe('panel');
     expect(screen.getByTestId('t-c').id).toBe('tab-c');
     expect(screen.getByTestId('t-b-count').textContent).toBe('3');
-    expect(screen.getByTestId('t-a').textContent).toContain('first');
   });
 
   it('arrow keys, Home and End move the choice and the focus', () => {

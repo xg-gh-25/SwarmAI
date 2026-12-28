@@ -46,7 +46,7 @@ export function canvasCountTitle(neu: number, upd: number): string {
   return parts.join(i18n.t('ui.FileViewerPanel.listSeparator'));
 }
 
-type FileViewerPanelProps = Omit<FileViewerProps, 'variant' | 'onEscape'> & {
+type FileViewerPanelProps = Omit<FileViewerProps, 'onEscape'> & {
   /** What the chat is doing, for its strip while the Canvas has the row. */
   chatState?: LeftState;
   /** The least width of what is left of the Canvas, when it is more than a chat. */
@@ -111,7 +111,7 @@ function FileViewerPanelImpl({
   ...props
 }: FileViewerPanelProps) {
   // Rail scope key = the owning TAB id (run_26aa6caa). props.tabScopeKey (the same
-  // activeTabId ChatPage already passes to clear FileViewer's internal tab list) is
+  // activeTabId ChatPage already passes to drop FileViewer's file) is
   // stable from tab creation — it has NO unresolved window — so the former
   // `lastDefinedSessionIdRef` stable-hack (which existed ONLY to paper over
   // sessionId's undefined flicker, BUG1/run_26981f66) is now dead code and DELETED.
@@ -232,7 +232,7 @@ function FileViewerPanelImpl({
     if (!f || openedFileRef.current || pinnedRef.current) return;
     document.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, {
       detail: {
-        ...outputRowOpenDetail(f.path, f.change, f.absolutePath, f.baseRef, f.sessionId),
+        ...outputRowOpenDetail(f.path, f.absolutePath, f.baseRef, f.sessionId),
         auto: true,
         ...(railTabId ? { tabId: railTabId } : {}),
       },
@@ -263,7 +263,7 @@ function FileViewerPanelImpl({
     if (!f) { setCloseRequest((n) => n + 1); return; }
     document.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, {
       detail: {
-        ...outputRowOpenDetail(f.path, f.change, f.absolutePath, f.baseRef, f.sessionId),
+        ...outputRowOpenDetail(f.path, f.absolutePath, f.baseRef, f.sessionId),
         ...(railTabId ? { tabId: railTabId } : {}),
       },
     }));
@@ -482,7 +482,6 @@ function FileViewerPanelImpl({
             <CanvasChat.Provider value={chat}>
             <FileViewer
               {...props}
-              variant="panel"
               closeRequest={closeRequest}
               onDirtyChange={reportDirty}
               onEscape={leaveFullRow}

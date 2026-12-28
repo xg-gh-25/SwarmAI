@@ -6,20 +6,14 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import { Stat, SectionLabel, Tabs, StatusBadge, Hint } from './index';
+import { SectionLabel, Tabs, StatusBadge, Hint } from './index';
 
 afterEach(cleanup);
 
 describe('overlay parts', () => {
-  it('Stat shows label, value and hint', () => {
-    render(<Stat label="Open" value={3} hint="last 30 days" testid="s" />);
-    expect(screen.getByTestId('s').textContent).toBe('Open3last 30 days');
-  });
-
-  it('SectionLabel shows its text and the right slot', () => {
-    render(<SectionLabel right="2">Health</SectionLabel>);
+  it('SectionLabel shows its text', () => {
+    render(<SectionLabel>Health</SectionLabel>);
     expect(screen.getByText('Health')).toBeTruthy();
-    expect(screen.getByText('2')).toBeTruthy();
   });
 
   it('Tabs mark the selected tab and report a click', () => {
@@ -42,7 +36,7 @@ describe('overlay parts', () => {
   });
 
   it('Hint is plain text, no box', () => {
-    render(<Hint testid="h">Ask Swarm in chat.</Hint>);
-    expect(screen.getByTestId('h').className).not.toMatch(/border|bg-/);
+    render(<Hint>Ask Swarm in chat.</Hint>);
+    expect(screen.getByText('Ask Swarm in chat.').className).not.toMatch(/border|bg-/);
   });
 });

@@ -25,7 +25,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import * as fc from 'fast-check';
-import { flattenTree, ROOT_FILES } from './VirtualizedTree';
+import { flattenTree } from './VirtualizedTree';
 import type { FlattenedRow } from './VirtualizedTree';
 import type { TreeNode } from '../../types';
 
@@ -90,27 +90,14 @@ const arbProjectsNode: fc.Arbitrary<TreeNode> = fc
     }),
   );
 
-/** Generates random root-level files (some from ROOT_FILES, some extra). */
+/** Generates random root-level files. */
 const arbRootFiles: fc.Arbitrary<TreeNode[]> = fc
-  .tuple(
-    // Subset of known ROOT_FILES
-    fc.subarray([...ROOT_FILES]),
-    // Extra random root files
-    fc.array(arbName, { minLength: 0, maxLength: 2 }),
-  )
-  .map(([knownFiles, extraNames]) => {
-    const known: TreeNode[] = knownFiles.map((name) => ({
-      name,
-      path: name,
-      type: 'file' as const,
-    }));
-    const extra: TreeNode[] = extraNames.map((name, i) => ({
-      name: `extra-${name}${i}.md`,
-      path: `extra-${name}${i}.md`,
-      type: 'file' as const,
-    }));
-    return [...known, ...extra];
-  });
+  .array(arbName, { minLength: 0, maxLength: 2 })
+  .map((names) => names.map((name, i) => ({
+    name: `extra-${name}${i}.md`,
+    path: `extra-${name}${i}.md`,
+    type: 'file' as const,
+  })));
 
 /**
  * Generates a complete workspace tree with Knowledge/, Projects/, and
@@ -360,14 +347,7 @@ const arbLargeWorkspaceTree: fc.Arbitrary<{
       children: projectChildren,
     };
 
-    // Root files
-    const rootFiles: TreeNode[] = ROOT_FILES.map((name) => ({
-      name,
-      path: name,
-      type: 'file' as const,
-    }));
-
-    const tree: TreeNode[] = [...rootFiles, knowledge, projects];
+    const tree: TreeNode[] = [knowledge, projects];
 
     // Expand all directories so the flattened list is large
     const expandedPaths = new Set<string>();
@@ -420,7 +400,6 @@ describe('Property 11: Virtualization Renders Fewer DOM Nodes', () => {
           expandedPaths,
           selectedPath: null,
           matchedPaths: new Set<string>(),
-          highlightedPaths: new Set<string>(),
           toggleExpand: vi.fn(),
           expandAll: vi.fn(),
           collapseAll: vi.fn(),

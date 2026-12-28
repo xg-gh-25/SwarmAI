@@ -116,11 +116,11 @@ describe('voice entry controller', () => {
   it('a lease from a typed tab registers the stop key too, and only during the lease', async () => {
     const { c, shell } = setup();
     await c.start();
-    c.onEnvelope({ type: 'ui_command', cmd: 'computer_lease', state: 'active', app: 'Slack', session_id: 'tab-1' });
+    c.onEnvelope({ type: 'computer_lease', state: 'active', app: 'Slack', session_id: 'tab-1' });
     await flush();
     expect(c.stopShortcut().isRegistered()).toBe(true);
     expect(shell.showOverlay).toHaveBeenCalled();
-    c.onEnvelope({ type: 'ui_command', cmd: 'computer_lease', state: 'ended', session_id: 'tab-1' });
+    c.onEnvelope({ type: 'computer_lease', state: 'ended', session_id: 'tab-1' });
     await flush();
     expect(c.stopShortcut().isRegistered()).toBe(false);
     expect(shell.hideOverlay).toHaveBeenCalled();

@@ -28,7 +28,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../../../../contexts/HealthContext', () => ({
-  useHealth: () => ({ health: { status: 'connected', lastCheckedAt: null, consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+  useHealth: () => ({ health: { status: 'connected', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
 }));
 
 const SID = '0a7e6d08-f227-4795-b07d-75eb60f64450';

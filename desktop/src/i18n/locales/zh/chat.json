@@ -72,15 +72,7 @@
     "errorFallback": "出错了"
   },
   "escalation": {
-    "title": "待你确认",
-    "decided": "已决定",
-    "recommended": "建议",
-    "severity": {
-      "low": "低",
-      "medium": "中",
-      "high": "高",
-      "critical": "严重"
-    }
+    "recommended": "建议"
   },
   "permission": {
     "title": "需要你批准",
@@ -88,7 +80,6 @@
     "noLongerPending": "已失效",
     "timedOut": "已超时",
     "timesOutIn": "剩余",
-    "flagged": "原因：",
     "approve": "批准",
     "approveRemember": "批准，并记住这个工具",
     "approved": "已批准",
@@ -184,11 +175,6 @@
     "title": "{{n}} 项需要你处理，点击打开"
   },
   "turn": {
-    "thinking": "思考中",
-    "subAgentStatus": {
-      "failed": "失败",
-      "stopped": "停了"
-    },
     "result": "结果",
     "attention": {
       "more": "其余 {{count}} 项见 run 报告",

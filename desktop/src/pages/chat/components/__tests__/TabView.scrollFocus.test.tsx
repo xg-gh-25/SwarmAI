@@ -65,7 +65,7 @@ function props(tabId: string, isActive: boolean, isStreaming = false) {
     pendingQuestion: null, activeTabPendingQuestion: null, pendingPermissionRequestId: null,
     contextWarning: null, isWaitingForBusy: false, onCancelBusyWait: noop, hasMoreMessages: false,
     isLoadingOlderMessages: false, onLoadOlder: noop, onAnswerQuestion: noop, onPermissionDecision: noop,
-    onEscalationSelect: noop, onCancelQueued: noop, onContinue: noop, onRetryQueueTimeout: noop,
+    onCancelQueued: noop, onContinue: noop, onRetryQueueTimeout: noop,
   };
 }
 const scrollerOf = (c: HTMLElement) => c.querySelector('.chat-scroll-gutter') as HTMLElement;
@@ -94,7 +94,7 @@ describe('a send brings the view back', () => {
   it('a queued send lands at the bottom too', async () => {
     const { s } = await mounted('S2', [msg('u0', 'user'), msg('a0')], true);
     s.userScroll(1000);
-    act(() => { messageStoreRegistry.getOrCreate('S2').append(msg('queued-x', 'user')); });
+    act(() => { messageStoreRegistry.getOrCreate('S2').append(msg('local-x', 'user')); });
     await afterActivation(); // the store notifies React on the next frame
     expect(s.top).toBe(s.bottom);
   });
@@ -195,10 +195,10 @@ describe('only the user leaves the bottom (XG 2026-10-19)', () => {
   });
 
   it('a second send merged into the queued bubble brings a reading user back', async () => {
-    const { s } = await mounted('F5', [msg('u0', 'user'), msg('a0'), msg('queued-q', 'user')], true);
+    const { s } = await mounted('F5', [msg('u0', 'user'), msg('a0'), msg('local-q', 'user')], true);
     s.userScroll(1000);
     act(() => {
-      messageStoreRegistry.getOrCreate('F5').updateById('queued-q', (m) => ({ ...m, timestamp: 'T2' }));
+      messageStoreRegistry.getOrCreate('F5').updateById('local-q', (m) => ({ ...m, timestamp: 'T2' }));
     });
     await afterActivation();
     expect(s.top).toBe(s.bottom);

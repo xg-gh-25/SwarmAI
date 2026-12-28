@@ -60,7 +60,6 @@ function props(tabId: string, isActive: boolean) {
     onLoadOlder: noop,
     onAnswerQuestion: noop,
     onPermissionDecision: noop,
-    onEscalationSelect: noop,
     onCancelQueued: noop,
     onContinue: noop,
     onRetryQueueTimeout: noop,
