@@ -82,6 +82,7 @@ directory its link names, ``Outputs/<work_id>/`` and the order's files).
 - ``order_dir(workspace, work_id)`` / ``work_path(workspace, rel)`` / ``wire_rel(workspace, path)``
                                          — where an order's files really are (above).
 - ``latest_worktree(workspace, url)``    — the newest order's clone of a repository.
+- ``forget_incoming(url, sha)``           — drop the mirror's ref to one command's commit.
 - ``release(workspace, work_id, busy, end_runs)`` — end the session's pipeline runs, then
                                          remove the workspace (logged, with how many files
                                          its outputs directory held), then the Hive's
@@ -749,22 +750,24 @@ def _plain_rel(rel: str) -> bool:
     return all(part not in ("", ".", "..") for part in rel.split("/"))
 
 
-def prepare(workspace: Path, work_id: str, repos: Any, checks: Any = None) -> dict[str, Any]:
+def prepare(workspace: Path, work_id: str, repos: Any, checks: Any = None,
+            for_exec: bool = False) -> dict[str, Any]:
     """Make the work order real (module doc); the order as recorded. ``checks``: the
     task's setup and checks by id (``_parse_checks``), kept in the order for
-    scripts/task_checks. A clear of the Hive's scratch that runs is waited for, and none
+    scripts/task_checks. ``for_exec``: the order is one command's (core/hive_exec), marked
+    ``exec``: it is no task's workspace (``latest_worktree`` passes over it). A clear of the Hive's scratch that runs is waited for, and none
     starts while this runs (``clear_scratch``): an order opening is never raced by one."""
     global _PREPARING
     with _CLEAR_LOCK:                              # waits for a clear that runs (``clear_scratch``)
         _PREPARING += 1
     try:
-        return _prepare(workspace, work_id, repos, checks)
+        return _prepare(workspace, work_id, repos, checks, for_exec)
     finally:
         with _CLEAR_LOCK:
             _PREPARING -= 1
 
 
-def _prepare(workspace: Path, work_id: str, repos: Any, checks: Any) -> dict[str, Any]:
+def _prepare(workspace: Path, work_id: str, repos: Any, checks: Any, for_exec: bool) -> dict[str, Any]:
     ws = Path(workspace)
     items = _parse(work_id, repos)
     order_checks = _parse_checks(checks, {r["name"] for r in items})
@@ -800,7 +803,8 @@ def _prepare(workspace: Path, work_id: str, repos: Any, checks: Any) -> dict[str
                            "branch": branch(work_id) if r["access"] == "write" else None})
         order = {"work_id": work_id, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                  "prepared_at": time.time(), "session_id": None, "repos": listed,
-                 "outputs": outputs_rel(work_id), "upstream_command": True}
+                 "outputs": outputs_rel(work_id), "upstream_command": True,
+                 **({"exec": True} if for_exec else {})}
         if order_checks is not None:
             order["checks"] = order_checks
         if real is not None:
@@ -1246,15 +1250,18 @@ def _orders() -> list[str]:
     return sorted(f.stem for f in root.glob("so_*.json") if WORK_ID_RE.fullmatch(f.stem))
 
 
-def latest_worktree(workspace: Path, url: str) -> Optional[str]:
+def latest_worktree(workspace: Path, url: str, only: Optional[Callable[[str], bool]] = None) -> Optional[str]:
     """The workspace-relative clone of *url* in the newest prepared order that has one
     (the code a Hive's review reads, core/code_intel/local_roots), or None. Ties go to
-    the larger work id."""
+    the larger work id. An order of one command (``prepare`` ``for_exec``) is no task's and
+    is passed over, as is one whose id *only* refuses."""
     from core import task_repos
     ws = Path(workspace)
     best: tuple[float, str, str] = (0.0, "", "")
     for wid in _orders():
         order = load(ws, wid) or {}
+        if order.get("exec") or (only is not None and not only(wid)):
+            continue
         at = order.get("prepared_at")
         for r in order.get("repos") or []:
             if (isinstance(r, dict) and isinstance(r.get("dir"), str) and isinstance(at, (int, float))
@@ -1317,6 +1324,17 @@ def order_of_session(workspace: Path, session_id: str) -> Optional[str]:
         if order is not None and order.get("session_id") == session_id:
             return wid
     return None
+
+
+def forget_incoming(url: str, sha: str) -> None:
+    """Drop the mirror's ref to a commit only one command ran on (``_ensure_mirror_from``
+    keeps one per commit the Host sent). Blocking (git); a failure leaves the ref."""
+    if not _SHA_RE.fullmatch(sha or ""):
+        return
+    with _MirrorLock(url):
+        m = _state() / "mirrors" / _mirror_rel(url)
+        if m.is_dir() and _mirror_sound(m):
+            _git(m, "update-ref", "-d", f"refs/swarm/incoming/{sha}")
 
 
 def outputs_files(workspace: Path, work_id: str) -> list[Path]:

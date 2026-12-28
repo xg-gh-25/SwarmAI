@@ -27,6 +27,10 @@ no ref and no write.
 - ``contains(checkout, sha, branch)`` — whether the commit is in the branch's history
 - ``pack(checkout, url, branch, sha, pinned=False)`` — (bundle path or None,
   base or None, bytes)
+
+``pack`` also bundles a commit that is not in the checkout's store: ``objects`` names the
+object directory that holds it, ``parent`` the commit of the checkout it was made on, whose
+tracking base the bundle starts from (core/checkout_snapshot: ``swarm_out exec``).
 """
 from __future__ import annotations
 
@@ -111,9 +115,9 @@ def contains(checkout: Path, sha: str, branch: str) -> bool:
     return p.returncode == 0
 
 
-def _pinned_repo(checkout: Path, sha: str, left) -> Path:
-    """A temporary bare repository whose HEAD is *sha*, borrowing *checkout*'s objects.
-    The caller removes it."""
+def _pinned_repo(checkout: Path, sha: str, left, objects: Optional[Path] = None) -> Path:
+    """A temporary bare repository whose HEAD is *sha*, borrowing *checkout*'s objects (and
+    those in *objects*). The caller removes it."""
     fmt = _git(checkout, "rev-parse", "--show-object-format", timeout=left()).strip() or "sha1"
     common = Path(_git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir",
                        timeout=left()).strip())
@@ -121,7 +125,8 @@ def _pinned_repo(checkout: Path, sha: str, left) -> Path:
     try:
         _git(tmp, "init", "-q", "--bare", f"--object-format={fmt}", str(tmp / "r.git"), timeout=left())
         repo = tmp / "r.git"
-        (repo / "objects" / "info" / "alternates").write_text(str(common / "objects") + "\n")
+        (repo / "objects" / "info" / "alternates").write_text(
+            "".join(f"{d}\n" for d in (common / "objects", *([objects] if objects else []))))
         (repo / "HEAD").write_text(sha + "\n")
         return repo
     except BaseException:
@@ -160,19 +165,21 @@ def _tracking_base(checkout: Path, url: str, branch: str, sha: str,
 
 
 def pack(checkout: Path, url: str, branch: str, sha: str,
-         timeout: float = GIT_TIMEOUT_S,
-         pinned: bool = False) -> tuple[Optional[Path], Optional[str], int]:
+         timeout: float = GIT_TIMEOUT_S, pinned: bool = False, objects: Optional[Path] = None,
+         parent: Optional[str] = None) -> tuple[Optional[Path], Optional[str], int]:
     """A bundle whose ``HEAD`` is ``sha``: thin (``base..sha``) unless there is no base. ``(None, sha, 0)`` when the remote has ``sha`` already (nothing to send). The
     caller removes the file. Raises ShipError, also when HEAD moved off ``sha`` (unless
     ``pinned``: then ``sha`` is the commit asked for, whatever HEAD is; see the module doc).
     ``timeout``: how long its git calls may run in all (a dispatch passes what is left
-    of its deadline, core/swarm_out); each also keeps its own cap."""
+    of its deadline, core/swarm_out); each also keeps its own cap. ``objects``, ``parent``:
+    for a commit outside the checkout's store (module doc); implies ``pinned``."""
     checkout = Path(checkout)
+    pinned = pinned or objects is not None
     end = time.monotonic() + timeout
 
     def left(cap: float = 60.0) -> float:
         return max(0.001, min(cap, end - time.monotonic()))
-    base = _tracking_base(checkout, url, branch, sha, left)
+    base = _tracking_base(checkout, url, branch, parent or sha, left)
     if base == sha:
         return None, sha, 0
     fd, name = tempfile.mkstemp(prefix="swarm-repo-", suffix=".bundle")
@@ -183,7 +190,7 @@ def pack(checkout: Path, url: str, branch: str, sha: str,
         # HEAD, not a ref written for the purpose: the checkout is never changed. The
         # bundle is checked to hold exactly ``sha`` (HEAD may have moved since ``state``).
         if pinned:
-            pin = _pinned_repo(checkout, sha, left)
+            pin = _pinned_repo(checkout, sha, left, objects)
         src = pin or checkout
         _git(src, "bundle", "create", str(path), "HEAD", *([f"^{base}"] if base else []),
              timeout=left(GIT_TIMEOUT_S))

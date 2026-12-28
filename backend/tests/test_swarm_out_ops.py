@@ -110,6 +110,8 @@ _AGENT_IRREVERSIBLE = {"task.dispatch", "task.dispatch_batch", "run.accept", "ru
                        # the ship loop: rerunning a red's failed jobs once (a counter),
                        # given by the owner of a landing in the red or its steward
                        "ship.rerun",
+                       # one command on a Hive (core/swarm_exec): what a dispatch may do, less
+                       "exec.start",
                        # a standby round of the elastic Hive (turn on, update, repair): the
                        # Host's own standby, which never passes the person's turn-off
                        "hive.elastic.standby_round"}
@@ -160,7 +162,7 @@ def test_only_restart_widens_the_agents_hive_rights():
     assert d is not None and "scripts.swarm_out restart-hive --hive" in d["hookSpecificOutput"]["permissionDecisionReason"]
 
 
-_SAMPLE = {"dispatch_id": "so_0123456789ab", "run_id": "run_0123456789ab", "sid": "s-abc123", "hive_id": "hv1",
+_SAMPLE = {"dispatch_id": "so_0123456789ab", "exec_id": "ex_0123456789ab", "run_id": "run_0123456789ab", "sid": "s-abc123", "hive_id": "hv1",
            "session_id": "s-abc123", "request_id": "req1", "account_id": "acc1",
            "instance_id": "inst1", "location_id": "loc1", "machine_id": "m1", "brain": "SwarmAI", "work_id": "w1", "key": "k1",
            "seq": "3", "client_id": "c1", "task_id": "t1", "user": "alice", "bot_id": "inbox-bot",
@@ -314,6 +316,8 @@ _CLI_ARGS = {
     "ship": ["status"],
     # a scheduled job's command, not an agent's: test_job_message_is_a_jobs_call_not_an_agents
     "job-message": ["--job", "j", "--text-file", __file__],
+    # a command of its own (scripts/swarm_exec_cli): test_exec_calls_only_owner_agent_ops
+    "exec": ["--", "true"],
 }
 #: the CLI commands a scheduled job gives, never the owner agent
 _JOB_CLI = {"job-message"}
@@ -326,6 +330,21 @@ def test_job_message_is_a_jobs_call_not_an_agents():
     assert op.name == "hub.job_message"
     assert op.callers == {PERSON, swarm_out_ops.JOB}
     assert {o.name for o in swarm_out_ops.ops() if swarm_out_ops.JOB in o.callers} == {"hub.job_message"}
+
+
+def test_exec_calls_only_owner_agent_ops(monkeypatch, tmp_path):
+    from core.knowledge_cli import RESTRICTED_ENV
+    from scripts import swarm_exec_cli, swarm_out as cli
+    monkeypatch.delenv(RESTRICTED_ENV, raising=False)
+    calls: list = []
+    row = {"id": "ex_0123456789ab", "hive": "h1", "log": "/l", "state": "ended", "outcome": "exited", "exit_code": 0,
+           "seconds": 1.0, "cap_s": 60, "data": "", "size": 0}
+    monkeypatch.setattr(swarm_exec_cli, "_ask", lambda m, path, *a, **k: calls.append((m, path)) or row)
+    for args in (["--", "true"], ["--attach", row["id"]], ["--stop", row["id"]]):
+        assert cli.main(["exec", *args]) == 0
+    ops = [swarm_out_ops.match(m, "/api/swarm-out" + path.split("?")[0]) for m, path in calls]
+    assert [op.name for op in ops] == ["exec.start", "exec.output", "exec.output", "exec.stop"]
+    assert all(OWNER in op.callers for op in ops)
 
 
 def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
@@ -365,7 +384,7 @@ def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
         return {"plans": []}
     monkeypatch.setattr(cli, "_json", plans_only)
     for name, args in _CLI_ARGS.items():
-        if name == "dispatch-many" or name in _JOB_CLI:
+        if name in ("dispatch-many", "exec") or name in _JOB_CLI:
             continue
         fleet_status["now"] = "running" if name == "restart-hive" else "stopped"
         before = len(calls)

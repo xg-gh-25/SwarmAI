@@ -7041,6 +7041,85 @@ def knowledge_command_denial(command: str) -> "str | None":
     return None
 
 
+#: words before a program (wrappers, their options, assignments) that are read: each costs a
+#: look at all before it
+_MAX_BEFORE_PROGRAM = 40
+
+
+def _forms_of(command: str) -> "tuple[list[str], str | None]":
+    """(*command* and each command in it as written from where a program stands: every part of a
+    chain, and what each wrapper in front of it (``timeout 9``, ``env A=1``) runs, one wrapper
+    taken off at a time; why it is refused whatever it runs, or None).
+
+    A word stands where a program does when only wrappers are before it, which the shared
+    reader decides (``_command_words`` of what is before it and one more word is that word).
+    Refused outright: ``sudo`` / ``doas`` there, and ``env -S``, which splits a text into a
+    command by rules of its own that no reader here follows."""
+    forms = [command]
+    for seg in _gate_shell_segments(command) or []:
+        runs = _command_words(seg)
+        # nothing stands there after the program that runs in the end (all is looked at when
+        # what runs is not a tail of the words: ``env -S`` made it)
+        last = len(seg) - len(runs) if runs and seg[len(seg) - len(runs):] == runs else len(seg) - 1
+        if last > _MAX_BEFORE_PROGRAM:
+            return forms, f"more than {_MAX_BEFORE_PROGRAM} words stand before its program"
+        env = False
+        for i, word in enumerate(seg[:last + 1]):
+            if _command_words([*seg[:i], "x"]) != ["x"]:
+                continue
+            name = os.path.basename(word)
+            if name in ("sudo", "doas"):
+                return forms, f"it runs as administrator ({name})"
+            if env and (re.match(r"-[iv0]*S", word) or (
+                    len(word) > 2 and "--split-string".startswith(word.split("=", 1)[0]))):
+                return forms, "`env -S` splits a text into a command: write the command out"
+            env = env or name == "env"
+            forms.append(shlex.join(seg[i:]))
+    return list(dict.fromkeys(forms)), None
+
+
+async def unattended_refusal(command: str, cwd: str, *, shims: bool) -> "str | None":
+    """Why *command* may not run where nobody can be asked, or None: what a dispatched
+    task's Bash is refused on a Hive, for a command no session runs (core/hive_exec). The
+    gates themselves decide, with nobody to ask, so there is one set of rules; before them,
+    the actions the product reserves for the person and starting a pipeline run, which the
+    dangerous command gate reads from a session's pin. *shims*: the command runs with the
+    exec-time ``git`` / ``rm`` shims first on its PATH, so they judge those when it runs.
+    Judged are the command, each part of it (``_forms_of``) and, the same way, a script it
+    hands to a shell (``sh -c``: no shell reads an exec's argv, so that is how a pipe or a
+    chain is written there), at most three such shells deep. An error propagates: the caller
+    runs nothing then."""
+    from core import exec_shims
+    from core.disk_scan_guard import disk_scan_guard
+    from core.permission_manager import permission_manager
+    from core.project_agent import RESERVED_ACTIONS
+    gates = (disk_scan_guard,
+             create_dangerous_command_gate({exec_shims.CONTEXT_KEY: shims}, "exec", permission_manager,
+                                           enable_human_approval=False))
+    level = [command]
+    for _depth in range(4):
+        for one in level:
+            forms, why = _forms_of(one)
+            if why:
+                return why
+            for form in forms:
+                reserved = _is_reserved_action(_command_as_run(form), RESERVED_ACTIONS)
+                if reserved:
+                    return f"'{reserved}' is reserved for the person"
+                if _creates_run(form):
+                    return "it starts a pipeline run"
+                call = {"tool_name": "Bash", "tool_input": {"command": form}, "cwd": cwd}
+                for gate in gates:
+                    said = (await gate(call, None, None)).get("hookSpecificOutput") or {}
+                    if said.get("permissionDecision") == "deny":
+                        return str(said.get("permissionDecisionReason") or "the command policy refuses it")
+        level = [s for one in level for s in _inner_shell_scripts(one, _gate_shell_segments(one) or [])
+                 if s.strip()]
+        if not level:
+            return None
+    return "it hands scripts to shells inside shells deeper than is judged"
+
+
 def create_file_access_permission_handler(
     allowed_directories: list[str],
     readonly_files: list[str] | None = None,

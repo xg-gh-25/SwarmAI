@@ -45,6 +45,12 @@ machine's disk is nearly full. Answers what each provider freed, and ``scratch``
 task's workspace before its session starts, and remove it when the Host settled the
 task (core/hive_workspace).
 
+``GET /api/hive/exec`` · ``POST /api/hive/exec`` · ``GET|DELETE /api/hive/exec/{id}`` ·
+``POST /api/hive/exec/{id}/stop`` · ``GET /api/hive/exec/{id}/files/{n}``: one command of the
+Host's (``swarm_out exec``) in a worktree of its own (core/hive_exec): whether this daemon
+runs one, start, state and output past an offset, stop, a file it left, drop its record. Not
+on an AgentCore Hive (404): a microVM belongs to its one run.
+
 ``GET /api/hive/usage?after_id=``: this Hive's usage ledger rows after an id, the
 accounting columns only (core/usage_accounting.rows_after), for the host's ledger.
 
@@ -60,6 +66,7 @@ key, core/hive_bundle) and ``GET /api/hive/lessons/{session}`` (core/hive_lesson
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
 from pathlib import Path
@@ -70,7 +77,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from core.caller_policy import ops_guard
 from pydantic import BaseModel, Field
 
-from core import brain_sync, brain_use, brain_versions, task_repos
+from core import brain_sync, brain_use, brain_versions, exec_wire, task_repos
 
 logger = logging.getLogger(__name__)
 # who may call each route: core/swarm_out_ops, checked from the caller credential
@@ -395,6 +402,101 @@ async def work_checks(work_id: str) -> dict:
         raise HTTPException(status_code=404, detail="no such work order")
     lines = await asyncio.to_thread(hive_workspace.checks_record, _workspace(), work_id)
     return {"work_id": work_id, "checks": lines}
+
+
+class ExecBody(BaseModel):
+    """One command; every value is checked by core/hive_exec ``start``."""
+    id: str = Field(max_length=40)
+    repo: dict
+    argv: list[str] = Field(max_length=exec_wire.MAX_ARGS)
+    cwd: str = Field(default="", max_length=1000)
+    seconds: int
+    fetch: list[str] = Field(default_factory=list, max_length=exec_wire.MAX_FETCH)
+
+
+def _exec_here() -> None:
+    _hive_only()
+    from core import hive_agentcore
+    if hive_agentcore.active():
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+async def _exec_call(coro):
+    from core import hive_exec
+    try:
+        return await coro
+    except hive_exec.ExecRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+
+
+@router.get("/exec")
+async def exec_known() -> dict:
+    """This daemon runs one command for its Host. Hive only."""
+    _exec_here()
+    from core import hive_exec
+    return {"exec": True, "running": hive_exec.running()}
+
+
+@router.post("/exec")
+async def start_exec(body: ExecBody) -> dict:
+    """Run one argv on the Host's commit (core/hive_exec); answers before it runs. Hive only."""
+    _exec_here()
+    from core import hive_exec
+    return await _exec_call(hive_exec.start(body.id, body.repo, body.argv, body.cwd, body.seconds, body.fetch))
+
+
+@router.get("/exec/{exec_id}")
+async def exec_output(exec_id: str, offset: int = 0, wait: float = 0) -> dict:
+    """The exec's state and its output past ``offset`` (``data``: base64), waiting up to
+    ``wait`` seconds for more. Hive only."""
+    _exec_here()
+    from core import hive_exec
+    row, data, size = await _exec_call(hive_exec.output(exec_id, offset, wait))
+    return {**row, "data": base64.b64encode(data).decode("ascii"), "size": size}
+
+
+@router.post("/exec/{exec_id}/stop")
+async def stop_exec(exec_id: str) -> dict:
+    """End the command and everything it started. Hive only."""
+    _exec_here()
+    from core import hive_exec
+    return await _exec_call(hive_exec.stop(exec_id))
+
+
+@router.get("/exec/{exec_id}/files/{n}")
+async def exec_file(exec_id: str, n: int):
+    """The n-th file asked for, copied out of the worktree when the command ended. Hive only."""
+    _exec_here()
+    from core import hive_exec
+    try:
+        fd, size = await asyncio.to_thread(hive_exec.open_file, exec_id, n)
+    except (OSError, exec_wire.ExecError):
+        raise HTTPException(status_code=404, detail="no such file") from None
+    return _stream_fd(fd, size)
+
+
+@router.delete("/exec/{exec_id}")
+async def forget_exec(exec_id: str) -> dict:
+    """The Host has the output and the files: drop them here. Hive only."""
+    _exec_here()
+    from core import hive_exec
+    return {"removed": await _exec_call(hive_exec.forget(exec_id))}
+
+
+def _stream_fd(fd: int, size: int):
+    from fastapi.responses import StreamingResponse
+
+    def chunks():
+        try:
+            while True:
+                b = os.read(fd, 1 << 20)
+                if not b:
+                    return
+                yield b
+        finally:
+            os.close(fd)
+    return StreamingResponse(chunks(), media_type="application/octet-stream",
+                             headers={"Content-Length": str(size)})
 
 
 @router.get("/bundles/{session_id}/{key}")

@@ -328,8 +328,11 @@ def dispatch_in_flight(hive_id: str, name: Optional[str] = None) -> bool:
 
 def in_flight_at(location_id: str, name: Optional[str] = None) -> int:
     """Dispatches in progress to one location: by its id, and by its name when that is
-    another key (``_IN_FLIGHT``)."""
-    return sum(_IN_FLIGHT.get(str(k), 0) for k in {location_id, name} if k)
+    another key (``_IN_FLIGHT``), and the single commands running there (core/swarm_exec):
+    each is load, and holds the machine's idle stop and update back."""
+    from core import swarm_exec
+    return sum(_IN_FLIGHT.get(str(k), 0) for k in {location_id, name} if k) \
+        + swarm_exec.running_at(str(location_id), name)
 
 
 class _Placed:
@@ -1826,7 +1829,7 @@ async def _offers(needs: Needs) -> tuple[list[Any], list[str]]:
     return offers, unread
 
 
-async def _place(needs: Needs, deadline: "_Deadline"):
+async def _place(needs: Needs, deadline: "_Deadline", leave_out: Optional[Callable[[Any], Optional[str]]] = None):
     """The placement of the task (``core.carriers.placement.place``). The offers are read
     first (the Hives probed at once, each within PROBE_TIMEOUT_S; a named location is not
     looked for, so that is no step of its own); each offer's in-flight count is read again
@@ -1834,7 +1837,9 @@ async def _place(needs: Needs, deadline: "_Deadline"):
     choose on the same load (R1.4). An offer with a capacity (core/carriers/capacity) also
     has its open runs read again once the probes are done: a dispatch whose row was written
     while they ran (its in-flight mark gone with it, ``_Deadline.row_written``) is then in
-    the log that was read, so it is counted once, not missed against the capacity."""
+    the log that was read, so it is counted once, not missed against the capacity.
+    *leave_out*: why an offer does not fit this caller, or None (core/swarm_exec takes only a
+    machine that runs now); such an offer is skipped with that reason."""
     import dataclasses
 
     from core.carriers.placement import place
@@ -1847,7 +1852,11 @@ async def _place(needs: Needs, deadline: "_Deadline"):
         offers = [dataclasses.replace(o, open_runs=fresh.get(o.name, 0)) if o.capacity is not None else o
                   for o in offers]
     offers = [dataclasses.replace(o, in_flight=in_flight_at(o.location_id, o.name)) for o in offers]
-    placement = place(needs, offers)
+    unfit = {o.location_id: why for o in offers if leave_out is not None and (why := leave_out(o))}
+    placement = place(needs, [o for o in offers if o.location_id not in unfit])
+    if unfit:
+        placement = dataclasses.replace(placement, skipped=tuple(sorted((
+            *placement.skipped, *((o.name, unfit[o.location_id]) for o in offers if o.location_id in unfit)))))
     if unread:
         placement = dataclasses.replace(placement, skipped=tuple(sorted((*placement.skipped,
                                                                          *((u.split(": ", 1)[0], u.split(": ", 1)[1])
@@ -3216,7 +3225,10 @@ async def _channel_sessions() -> list[str]:
 async def run_refresh_loop() -> None:
     """Refresh the runs every REFRESH_EVERY_S while this Host has dispatched anything,
     and, each pass, which machines have room (core/placement_state) and the bound repos' ship
-    ledgers (core/ship_ledger). Never raises."""
+    ledgers (core/ship_ledger). Never raises. First, the single commands an earlier process
+    was following are followed again (core/swarm_exec)."""
+    from core import swarm_exec
+    swarm_exec.resume()
     while True:
         try:
             if await asyncio.to_thread(lambda: _log_path().exists()):

@@ -100,6 +100,29 @@ included; `swarm_out`, `ship` and `session_worktree` commands do not count. Afte
 while a Hive has room, and after each further 20, a `[Placement]` note says how long and on what:
 send the rest of the work out then. A dispatch starts the count again; a `stay` does not stop it.
 
+## Run one check on a Hive
+
+For the tests, the build or a page replay of a change you have here, and nothing else: no
+dispatch. `exec` runs one command on a Hive, on this checkout as it is now (uncommitted and
+new files go, ignored ones never), and gives back its output and its exit code. Run it from
+the directory the command belongs in, with a Bash `timeout` of 600000 ms:
+
+```bash
+# exec [--hive <name>] [--repo <checkout>] [--minutes N] [--fetch <path> ...] -- <command> [<argument> ...]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec -- npx vitest run src/page.test.tsx
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out exec --fetch shots/page.png -- node replay.mjs shots/page.png
+```
+
+- Nothing here changes: files named with `--fetch` land in the exec's own folder, whose path
+  is printed. The whole output is in the log file it names.
+- No shell reads the command: write a pipe or a chain as `-- bash -c "<script>"`.
+- Installed dependencies are there when a task on this repository was set up on that Hive; a
+  `note:` line says when they are not. Then install them in the same command.
+- Codes 122 to 125 are exec's own when its last line, on stderr, does not read `exit <n>`: 122
+  still running (`--attach <id>` shows all of it), 123 stopped, 124 its cap (`--minutes`,
+  20 unless given, at most 60), 125 it could not run it (the line says why; run it here then).
+- It takes a machine that already runs: never Elastic Workers, never a stopped Hive.
+
 ## A dispatched ToDo
 
 A message that begins `Dispatched ToDo <id>:` names who handed you that ToDo to solve:

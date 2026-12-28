@@ -111,6 +111,12 @@ command reaching outside the Hive, an off-machine call, a reserved action), so t
 answers every wait it sees. A wait of the person's class comes only from an older Hive
 (``who: person``); the person answers it in the Swarm Out panel or Needs You.
 
+``exec [--hive <name>] [--repo <checkout>] [--minutes N] [--fetch <path> ...] -- <argv...>``
+runs one command on a Hive, on this checkout as it is now, uncommitted and untracked files
+included, with no task and no agent session: its output comes back as it is written and its
+exit code is this command's (scripts/swarm_exec_cli; core/swarm_exec). ``exec --attach <id>``
+goes on with one, ``exec --stop <id>`` ends one.
+
 A machine may carry an ``alias``, the short name the person gave it (core/hive_alias):
 ``hives`` and ``runs`` print it next to the name (``"alias"`` on each machine,
 ``"hive_alias"`` on each run), and ``--hive`` on dispatch, start-hive, restart-hive,
@@ -1064,6 +1070,8 @@ def _parser() -> argparse.ArgumentParser:
                                    "with the same two)")
     st.add_argument("--note", help=f"at most {placement_record.NOTE_MAX} characters")
     sub.add_parser("runs")
+    sub.add_parser("exec", help="run one command on a Hive, on this checkout as it is now "
+                                "(exec --help)", add_help=False)
     sub.add_parser("hives")
     sub.add_parser("elastic-standby", help="run one round of Elastic Workers' standby now "
                    "(turn it on, update or repair it); refused when the person turned it off")
@@ -1512,6 +1520,11 @@ def _job_message(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["exec"]:
+        # its own parser: what follows ``--`` is another program's command line
+        from scripts import swarm_exec_cli
+        return swarm_exec_cli.main(argv[1:])
     args = _parser().parse_args(argv)
     from core.knowledge_cli import RESTRICTED_ENV
     if os.environ.get(RESTRICTED_ENV):

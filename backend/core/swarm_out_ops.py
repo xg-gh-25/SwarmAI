@@ -103,6 +103,11 @@ _STATIC: "tuple[Op, ...]" = (
     _op("task.dispatch", "POST", f"{_SO}/dispatch", _POC, "off_machine"),
     # several dispatches at once (``dispatch-many``), each item what /dispatch takes
     _op("task.dispatch_batch", "POST", f"{_SO}/dispatch/batch", _POC, "off_machine"),
+    # one command on a Hive (core/swarm_exec, ``swarm_out exec``): the callers of a dispatch
+    # (the routes refuse a job); reading and stopping one is theirs too
+    _op("exec.start", "POST", f"{_SO}/exec", _PO, "off_machine"),
+    _op("exec.output", "GET", f"{_SO}/exec/{{exec_id}}", _PO, "read"),
+    _op("exec.stop", "POST", f"{_SO}/exec/{{exec_id}}/stop", _PO, "change"),
     # a session's dispatch plan (core/swarm_out_plans): written by the daemon on the owner
     # agent's request (``swarm_out plan write``), read by the person's Canvas Runs tab and
     # Swarm Run card and by the agent (``plan show``). A plan's packages go out through
@@ -315,6 +320,13 @@ _STATIC: "tuple[Op, ...]" = (
     # checks' statuses
     _op("hive.serve.work_checks", "GET", f"{_HV}/work/{{work_id}}/checks", (HOST,), "read"),
     _op("hive.serve.work_release", "POST", f"{_HV}/work/{{work_id}}/release", (HOST,), "irreversible"),
+    # one command of the Host's in a worktree of its own (core/hive_exec)
+    _op("hive.serve.exec_known", "GET", f"{_HV}/exec", (HOST,), "read"),
+    _op("hive.serve.exec_start", "POST", f"{_HV}/exec", (HOST,), "change"),
+    _op("hive.serve.exec_output", "GET", f"{_HV}/exec/{{exec_id}}", (HOST,), "read"),
+    _op("hive.serve.exec_stop", "POST", f"{_HV}/exec/{{exec_id}}/stop", (HOST,), "change"),
+    _op("hive.serve.exec_file", "GET", f"{_HV}/exec/{{exec_id}}/files/{{n}}", (HOST,), "read"),
+    _op("hive.serve.exec_forget", "DELETE", f"{_HV}/exec/{{exec_id}}", (HOST,), "irreversible"),
     _op("hive.serve.bundle", "GET", f"{_HV}/bundles/{{session_id}}/{{key}}", (HOST,), "read"),
     _op("hive.serve.usage", "GET", f"{_HV}/usage", (HOST,), "read"),
     # an AgentCore Hive's own busy answer (core/hive_agentcore.busy; 404 on any other)

@@ -19,7 +19,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from core import caller_identity, job_message, placement_nudge, placement_record, swarm_out, task_repos
+from core import (caller_identity, exec_wire, job_message, placement_nudge, placement_record, swarm_exec,
+                  swarm_out, task_repos)
 from core import source_ref as source_ref_mod
 from core.caller_policy import ops_guard
 
@@ -177,6 +178,46 @@ async def dispatch(body: DispatchBody, request: Request) -> dict[str, Any]:
     args = _dispatch_args(body, request)
     with swarm_out.sending(args["dispatched_from"]):
         return await _call(swarm_out.dispatch_spec(**args))
+
+
+class ExecBody(BaseModel):
+    """One command on a Hive (core/swarm_exec ``start`` checks each value)."""
+    repo: str = Field(min_length=1, max_length=4096)
+    argv: list[str] = Field(min_length=1, max_length=exec_wire.MAX_ARGS)
+    hive: Optional[str] = Field(default=None, max_length=128)
+    minutes: int = Field(default=exec_wire.DEFAULT_MINUTES, ge=1, le=exec_wire.MAX_MINUTES)
+    fetch: list[str] = Field(default_factory=list, max_length=exec_wire.MAX_FETCH)
+    session: Optional[str] = Field(default=None, max_length=80)
+
+
+def _exec_caller(request: Request) -> None:
+    """Who may run one command on a Hive: who may dispatch (the person or their agent),
+    never a job: it runs code on another machine with nobody following it."""
+    _require_desktop()
+    caller = caller_identity.of_request(request)
+    if not (caller_identity.speaks_for_person(caller) or caller.kind == "agent"):
+        raise HTTPException(status_code=403, detail="only the person or their agent runs a command on a Hive")
+
+
+@router.post("/exec")
+async def start_exec(body: ExecBody, request: Request) -> dict[str, Any]:
+    """Run one argv on a Hive, on the checkout ``repo`` is in as it is now (core/swarm_exec)."""
+    _exec_caller(request)
+    return await _call(swarm_exec.start(body.repo, body.argv, body.hive or None, body.minutes * 60, body.fetch,
+                                        _session_of(request, body.session)))
+
+
+@router.get("/exec/{exec_id}")
+async def exec_output(exec_id: str, request: Request, offset: int = 0, wait: float = 0) -> dict[str, Any]:
+    """An exec's state and its output past ``offset``, waiting up to ``wait`` seconds for more."""
+    _exec_caller(request)
+    return await _call(swarm_exec.output(exec_id, offset, wait))
+
+
+@router.post("/exec/{exec_id}/stop")
+async def stop_exec(exec_id: str, request: Request) -> dict[str, Any]:
+    _exec_caller(request)
+    return await _call(swarm_exec.stop(exec_id))
 
 
 class BatchBody(BaseModel):

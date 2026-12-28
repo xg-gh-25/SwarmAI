@@ -1557,6 +1557,14 @@ async def lifespan(app: FastAPI):
                                _pg_ended)
         except Exception as exc:  # pragma: no cover - non-fatal startup guard
             logger.warning("process-group ledger not started (non-fatal): %s", exc)
+    if _detect_run_mode() == "hive":
+        # after the groups above ended: the Host's single commands that an earlier process of
+        # this daemon was running are recorded as interrupted, their worktrees removed
+        try:
+            from core import hive_exec as _hive_exec
+            await asyncio.to_thread(_hive_exec.recover)
+        except Exception as exc:  # pragma: no cover - non-fatal startup guard
+            logger.warning("hive_exec.recover failed (non-fatal): %s", exc)
 
     # Kill ALL leftover claude CLI processes from previous instance.
     # At startup, no claude processes should be running — any that exist are
