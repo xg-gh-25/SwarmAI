@@ -505,7 +505,7 @@ async def _look_at_ssh_machines() -> list[str]:
         return []
 
 
-async def _recycle_degraded(now: Optional[float] = None) -> list[str]:
+async def _recycle_degraded() -> list[str]:
     """Restart each running Hive whose process table is heading for PID exhaustion
     (core/hive_pids ``reason``) once it is idle (``busy_reasons`` empty: no open run, no active
     session, no lessons to pull, no dispatch in flight), at most hive_pids.RECYCLES times in
@@ -525,7 +525,7 @@ async def _recycle_degraded(now: Optional[float] = None) -> list[str]:
                  if r.get("status") == "running"]
         await asyncio.gather(*(swarm_out._admission(r["id"]) for r in rows if r["carrier"] == "ec2"),
                              return_exceptions=True)
-        now = time.time() if now is None else now
+        now = time.time()
         degraded = [r for r in rows if hive_pids.reason(r["id"], now) is not None]
         if not degraded:
             return []
@@ -651,7 +651,6 @@ async def check_once(now: Optional[float] = None) -> list[str]:
         since = max(_LAST_BUSY.get(h["id"], 0.0), _db_time(h.get("active_at")), _HOST_UP_AT["at"])
         if now - since < idle_s:
             continue
-        prov = prov or _provisioner()
         if not await _claim(prov, h):
             # a dispatch that began meanwhile is use; a Hive that left 'running' first (an
             # update, a person's stop or restart) is not, and keeps its last real activity
@@ -699,19 +698,19 @@ _STARTS: dict[str, asyncio.Task] = {}
 WAKES_FROM = ("stopped", "stopping")
 
 
-async def hive_row(ref: str) -> dict[str, Any]:
-    """id, name, status, error_message and version of the Hive with this id or name."""
+async def hive_row(hive_id: str) -> dict[str, Any]:
+    """id, name, status, error_message and version of the Hive with this id."""
     import aiosqlite
     from core import swarm_out
     async with aiosqlite.connect(swarm_out._db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         cur = await conn.execute(
             "SELECT id, name, status, error_message, version FROM hive_instances "
-            "WHERE id = ? OR name = ?",
-            (ref, ref))
+            "WHERE id = ?",
+            (hive_id,))
         rows = await cur.fetchall()
     if len(rows) != 1:
-        raise WakeError(f"no single Hive named {ref!r}")
+        raise WakeError(f"no Hive with the id {hive_id!r}")
     r = rows[0]
     return {"id": r[0], "name": r[1], "status": r[2], "error_message": r[3], "version": r[4]}
 

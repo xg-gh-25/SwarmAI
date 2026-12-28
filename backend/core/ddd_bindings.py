@@ -634,8 +634,6 @@ def bind_repo(binding: Binding, worktree_root: str | Path | None = None) -> Bind
     Idempotent: an existing CLEAN worktree is removed before re-clone (Gate-1
     blocker 1); one with uncommitted or unpushed work is renamed aside and kept
     (``_clear_worktree_for_reclone``).
-    A fresh ``GitSyncEngine`` is used per call (git_clone mutates ``self.workspace_dir`` —
-    Gate-1 blocker 2).
 
     A ``kind: internal`` binding is never cloned here → raises ``NotImplementedError``
     (only git-clonable external targets are bound). ``kind`` alone decides: the
@@ -670,7 +668,6 @@ def _bind_locked(binding: Binding, worktree: Path, db_path: Path) -> BindResult:
     # old checkout has to go — deleted when clean, renamed aside when it holds work.
     _clear_worktree_for_reclone(worktree)
 
-    # Fresh engine per call — git_clone mutates self.workspace_dir (Gate-1 blocker 2).
     from core.git_sync_engine import GitSyncEngine
 
     engine = GitSyncEngine(workspace_dir=worktree)

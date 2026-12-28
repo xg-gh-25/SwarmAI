@@ -83,19 +83,17 @@ def fallback_identity_args(cwd: str | os.PathLike[str]) -> list[str]:
     return args
 
 
-def drop_index_if_unborn(cwd: str | os.PathLike[str]) -> bool:
+def drop_index_if_unborn(cwd: str | os.PathLike[str]) -> None:
     """Empty the index of the repository at *cwd* when its HEAD has no commit, so
-    the next ``git add -A`` stages under the current ``.gitignore``. Returns True
-    when HEAD is unborn (whether or not the index could be emptied)."""
+    the next ``git add -A`` stages under the current ``.gitignore``."""
     cwd = str(cwd)
     head = _git(["rev-parse", "--verify", "-q", "HEAD"], cwd)
     if head is None or head.returncode != 1:
-        return False
+        return
     r = _git(["read-tree", "--empty"], cwd)
     if r is None or r.returncode != 0:
         logger.warning("could not empty the index of unborn %s: %s", cwd,
                        r.stderr.strip() if r else "git did not run")
-    return True
 
 
 def checkout_identity(checkout: str | os.PathLike[str]) -> dict[str, str] | None:

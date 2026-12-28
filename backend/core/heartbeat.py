@@ -242,7 +242,7 @@ def _is_idle_frame(frame) -> bool:
     return frame.f_code.co_name in _IDLE_LEAF_FUNCS or _pending_c_wait(frame)
 
 
-def _format_starvation_stacks(frames: dict | None = None) -> str:
+def _format_starvation_stacks() -> str:
     """Where the loop thread is while the loop is starved, plus busy threads.
 
     Called from the heartbeat writer thread only (never the loop). The loop
@@ -250,11 +250,10 @@ def _format_starvation_stacks(frames: dict | None = None) -> str:
     from scheduling. Other threads are listed only when they are not waiting
     (:func:`_is_idle_frame`), since a thread holding the GIL (pure-Python CPU
     work in a pool) starves the loop as surely as a blocking call on it.
-    ``frames`` is injectable for tests; defaults to ``sys._current_frames()``.
     Never raises.
     """
     try:
-        frames = sys._current_frames() if frames is None else frames
+        frames = sys._current_frames()
         names = {t.ident: t.name for t in threading.enumerate()}
         me = threading.get_ident()
         parts: list[str] = []

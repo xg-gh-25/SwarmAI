@@ -724,7 +724,6 @@ class TestRestoreAtomicityAndRecovery:
 
         # Second attempt: import works again → must NOT be refused, must complete.
         monkeypatch.undo()  # restore the real GitSyncEngine.import_db_tables
-        # engine.workspace_dir may have been mutated by the failed clone — rebuild mgr.
         mgr2, _ = self._fresh_mgr(backup_env)
         events2 = []
         async for e in mgr2.restore(repo_url=str(backup_env["remote"])):

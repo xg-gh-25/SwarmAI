@@ -24,14 +24,14 @@ logger = logging.getLogger(__name__)
 GIT_TIMEOUT = 30  # seconds
 
 
-def _run_git(args: list[str], cwd: Path, timeout: int = GIT_TIMEOUT) -> subprocess.CompletedProcess:
+def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
     """Run a git command with timeout. Returns CompletedProcess."""
     return process_group.run(
         ["git"] + args,
         cwd=str(cwd),
         capture_output=True,
         text=True,
-        timeout=timeout,
+        timeout=GIT_TIMEOUT,
     )
 
 
@@ -335,7 +335,7 @@ class GitSyncEngine:
 
     # -- Git Clone ----------------------------------------------------------
 
-    def git_clone(self, repo_url: str, target_dir: Path | None = None) -> bool:
+    def git_clone(self, repo_url: str, target_dir: Path) -> bool:
         """Clone a repo. Returns True on success.
 
         The clone source comes from a user's bindings.yaml, so it is untrusted input:
@@ -344,15 +344,12 @@ class GitSyncEngine:
         to https, ssh and local paths — no ``ext::`` remote helpers that run commands,
         no cleartext ``git://`` / ``http://``.
         """
-        target = str(target_dir or self.workspace_dir)
         try:
             result = process_group.run(
-                ["git", "clone", "--", repo_url, target],
+                ["git", "clone", "--", repo_url, str(target_dir)],
                 capture_output=True, text=True, timeout=120,
                 env={**os.environ, "GIT_ALLOW_PROTOCOL": "https:ssh:file"},
             )
-            if result.returncode == 0:
-                self.workspace_dir = Path(target)
             return result.returncode == 0
         except subprocess.TimeoutExpired:
             logger.warning("git clone timed out after 120s")

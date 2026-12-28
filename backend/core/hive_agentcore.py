@@ -522,11 +522,8 @@ def live_conditions(router: Any = None, pm: Any = None) -> dict[str, Any]:
     board = _pm(pm)
     waiting = any(board.open_prompts(s) for s in board.prompt_session_ids()) \
         or any(u.state == SessionState.WAITING_INPUT for u in units)
-    try:
-        from core.session_router import _SEAL_TASKS
-        sealing = any(not t.done() for t in list(_SEAL_TASKS))
-    except ImportError:
-        sealing = False
+    from core.session_router import _SEAL_TASKS
+    sealing = any(not t.done() for t in list(_SEAL_TASKS))
     # a turn still open counts: its unit is IDLE once the result arrived, while the turn
     # still writes its outcome, seals its bundles and spawns its record seal
     from core import session_events

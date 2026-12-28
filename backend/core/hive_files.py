@@ -525,7 +525,7 @@ def _place_one(ws: Path, row: dict, src: Path, rel: str) -> str:
     return str((root / folder / rel).relative_to(ws))
 
 
-def place_pending(row: dict, record_dir: Path) -> dict[str, dict]:
+def place_pending(row: dict, record_dir: Path) -> None:
     """Place every kept ``file`` entry not placed yet (a failure is tried again on the
     next pull) and remove the kept copy of each one placed. ``placed.json`` =
     ``{seq: {path, listed, local, error}}``, written under the record's lock. Never raises."""
@@ -564,10 +564,8 @@ def place_pending(row: dict, record_dir: Path) -> dict[str, dict]:
                     swarm_out_record.append_quietly(row["dispatch_id"], "product", "place_files",
                                                     f"{len(fresh)} file(s) placed in the Brain")
         list_outputs(row)
-        return done
     except Exception as exc:  # noqa: BLE001 — the record's state never breaks the pull
         logger.warning("hive_files: placing for %s failed (%s)", row.get("dispatch_id"), type(exc).__name__)
-        return {}
 
 
 def _save_placed(d: Path, done: dict[str, dict]) -> None:
@@ -670,7 +668,7 @@ def _load_not_sealed(d: Path) -> tuple[int, dict[str, dict]]:
                      and v.get("why") in NOT_SEALED and type(v.get("seq")) is int}
 
 
-def note_not_sealed(record_dir: Path) -> dict[str, dict]:
+def note_not_sealed(record_dir: Path) -> None:
     """Keep the reasons the kept turn entries not read yet give for their listed files not
     sealed: ``not-sealed.json`` = ``{through: the last seq read, why: {listed: {why, seq,
     path?}}}``, ``seq`` the turn entry's, a later turn's reason replacing an earlier one's.
@@ -702,15 +700,13 @@ def note_not_sealed(record_dir: Path) -> dict[str, dict]:
                                             **({"path": x["path"]} if "path" in x else {})}
                 read_to = e["seq"]
             if read_to == through:
-                return why
+                return
             tmp = d / f".{NOT_SEALED_FILE}.{secrets.token_hex(6)}.tmp"
             tmp.write_text(json.dumps({"through": read_to, "why": why}, ensure_ascii=False,
                                       sort_keys=True), encoding="utf-8")
             os.replace(tmp, d / NOT_SEALED_FILE)
-            return why
     except Exception as exc:  # noqa: BLE001 — the record's state never breaks the pull
         logger.warning("hive_files: reasons of %s not kept (%s)", d.name, type(exc).__name__)
-        return {}
 
 
 def not_sealed(dispatch_id: str) -> dict[str, str]:

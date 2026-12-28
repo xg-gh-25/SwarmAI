@@ -524,7 +524,7 @@ def _with_block(rows: list[dict], block: Optional[dict]) -> list[dict]:
 
 
 def seal_turn(workspace: Path, session_id: str, rows: Optional[list[dict]],
-              error: Optional[str] = None, *, until: Optional[str] = None) -> Optional[dict]:
+              *, until: Optional[str] = None) -> Optional[dict]:
     """Seal the turn that just ended (``turn_slice``) and move ``SEALED_TURNS`` to its last
     row, then the files it lists (core/hive_files): read before the turn's entry, so the
     entry says which were not and why (``not_sealed``), sealed after it. Rows that could
@@ -537,7 +537,7 @@ def seal_turn(workspace: Path, session_id: str, rows: Optional[list[dict]],
         with _Lock(d, ".turn.lock"):      # not the entry lock: append takes that one inside
             if rows is None:
                 return append(workspace, session_id, "turn",
-                              data=json.dumps({"rows": [], "error": error or "rows unreadable"}).encode())
+                              data=json.dumps({"rows": [], "error": "rows unreadable"}).encode())
             marker = _sealed_through(d)
             sliced, first = turn_slice(rows, after_id=marker, until=until)
             ids = [r.get("id") if isinstance(r, dict) else None for r in rows]
@@ -1048,28 +1048,25 @@ def _referenced(d: Path, es: list[dict]) -> Optional[tuple[int, set]]:
     return None
 
 
-def _prune_bundles(d: Path) -> int:
+def _prune_bundles(d: Path) -> None:
     """Delete kept bundles no reader needs. Each bundle holds its repository's whole branch,
     and code is taken back from the bundles the newest outcome with repos refers to
     (core/hive_return), so a bundle sealed before that outcome's turn and not referred to
     by it is superseded. Bundles sealed after it stay (a later turn refers to them). The
-    manifest lines stay. Returns how many files were deleted."""
+    manifest lines stay."""
     es = _read_manifest(d)
     got = _referenced(d, es)
     if got is None:
-        return 0
+        return
     turn_seq, keep = got
-    gone = 0
     for e in es:
         if e.get("kind") == "bundle" and e["seq"] < turn_seq and e["seq"] not in keep:
             p = _entry_path(d, e)
             try:
                 if p is not None and p.is_file() and not p.is_symlink():
                     p.unlink()
-                    gone += 1
             except OSError as exc:
                 logger.warning("hive_records: pruning %s failed (%s)", p.name, type(exc).__name__)
-    return gone
 
 
 _UNSUPPORTED = {"supported": False, "seq": 0, "closed": False, "last_at": None, "error": None}
@@ -1174,10 +1171,10 @@ def sweep_host(now: Optional[float] = None) -> dict:
     return _sweep_dirs(_host_root(), DISPATCH_RE, time.time() if now is None else now)
 
 
-def backstop_passed(last_at: Any, days: int = 14) -> bool:
-    """No new entry for ``days``: stop asking even without a ``closed``."""
+def backstop_passed(last_at: Any) -> bool:
+    """No new entry for 14 days: stop asking even without a ``closed``."""
     try:
         t = datetime.strptime(str(last_at), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
         return False
-    return datetime.now(timezone.utc) - t > timedelta(days=days)
+    return datetime.now(timezone.utc) - t > timedelta(days=14)

@@ -65,7 +65,6 @@ logger = logging.getLogger(__name__)
 # at 50 units of 8 KB, so this is a transport guard, never what is kept
 MAX_BODY_BYTES = 512 * 1024
 INGEST_BUDGET_S = 20.0      # one check's queueing; the rest waits for the next check
-SOURCES = ("S2", "S3", "S7")
 KINDS = ("cognition",)
 MAX_RUNS = 500              # newest S3 runs whose contracts are read per request
 # enqueue_unit refusals that are about the unit itself (retrying cannot change them);
