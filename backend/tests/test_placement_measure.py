@@ -1,8 +1,9 @@
-"""How the long turns were decided (core/placement_measure, core/placement_record, north star).
+"""Where execution ran each week (core/placement_measure, core/placement_record, north star).
 
-Questions: is each reminded turn counted once as sent out, stayed or not decided, by its own
-session and its own span; is a turn that may still run left out; does the north star say it on a
-fourth line only when there is such a turn; and does the record stay bounded?
+Questions: are both sides summed by the time they ended, from the first row of the record on; is a
+reminder counted as followed only by a dispatch of its own session, soon and before the next one; do
+rows of before still read; does the north star say it on a fourth line only when there is something to
+say; and does the record stay bounded?
 """
 from __future__ import annotations
 
@@ -12,19 +13,29 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from core import north_star as N, placement_measure as pm, placement_record as rec, swarm_out
+from core import swarm_out_results as results
 from tests.test_north_star import parts  # noqa: F401 — the other parts of the snapshot, stubbed
 
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)     # a Friday
+HOUR, DAY = 60, 24 * 60
 
 
 @pytest.fixture
 def log(monkeypatch):
+    """Runs in the dispatch log: ``log(session, sent minutes ago, rounds)`` with each round's
+    (ended minutes ago, active seconds) in the result kept on disk."""
     rows: list[dict] = []
     monkeypatch.setattr(swarm_out, "_read_log", lambda: list(rows))
 
-    def sent(session, ago_min):
-        rows.append({"dispatch_id": f"so_{len(rows):012x}", "dispatched_from": session,
+    def sent(session, ago_min, rounds=None, **result):
+        did = f"so_{len(rows):012x}"
+        rows.append({"dispatch_id": did, "dispatched_from": session,
                      "sent_at": rec.stamp(NOW - timedelta(minutes=ago_min))})
+        if rounds is not None or result:
+            spans = [{"start": None, "end": end and (NOW - timedelta(minutes=end)).isoformat(), "active_s": s, "by": None}
+                     for end, s in rounds or []]
+            results._path(did).write_text(json.dumps({"dispatch_id": did, "result": {"turn_spans": spans, **result}}))
+        return did
     return sent
 
 
@@ -32,68 +43,74 @@ def _row(event, session, turn, ago_min, **fields):
     rec.append(event, session, turn, rec.stamp(NOW - timedelta(minutes=ago_min)), **fields)
 
 
-def _turn(session, turn, start, end):
-    _row("reminded", session, turn, start, trigger="long", machines=["elastic"])
-    if end is not None:
-        _row("ended", session, turn, end)
+def _ran(ago_min, seconds):
+    _row("executed", None, None, ago_min, seconds=seconds)
 
 
-def _counts(r):
-    return (r["turns"], r["sent_out"], r["stayed"], r["not_decided"])
+def _reminded(session, ago_min):
+    _row("reminded", session, "t", ago_min, minutes=11, machines=["elastic"])
 
 
-def test_each_turn_is_counted_by_how_it_was_decided(log):
-    _turn("a", "a1", 100, 60)
-    log("a", 80)                                                # sent out
-    _turn("b", "b1", 100, 60)
-    _row("stayed", "b", "b1", 90, why="local")                  # stayed
-    _turn("c", "c1", 100, 60)
-    _row("stayed", "c", "c1", 90, why="small")
-    log("c", 70)                                                # stayed, then dispatched: sent out
-    _turn("d", "d1", 100, 60)                                   # neither
-    log("d", 30)                                                # a dispatch in a later turn
-    _turn("e", "e1", 100, None)                                 # still running
-    log("e", 50)
+# ── the two sides ────────────────────────────────────────────────────────────
+
+def test_both_sides_are_summed_by_when_they_ended(log):
+    _ran(8 * DAY, 60)                                           # the record began before the seven days
+    _ran(3 * DAY, 3600)
+    _ran(10, 3960)
+    log("a", 9 * DAY, [(8 * DAY + 5, 9999), (6 * DAY, 36000), (5, 75600)])      # one round before the record began
+    log(None, 60, [(None, None)])                               # running: nothing yet
+    log("b", 60)                                                # no result here
     r = pm.report(NOW)
-    assert _counts(r) == (4, 2, 1, 1)
-    assert r["reasons"] == {"local": 1}
+    assert (r["here_s"], r["hives_s"], r["since"]) == (7560, 111600, None)
+    assert pm.headline(r) == ("Where execution ran (7 days): 2.1 h in chats, 31 h on Hives (6% here); "
+                              "reminded 0 times, 0 then sent work out.")
+    assert [(w["week"], w["here_s"], w["hives_s"]) for w in r["weeks"]] == [
+        ("2026-W49", None, None), ("2026-W50", None, None), ("2026-W51", 60, 36000), ("2026-W52", 7560, 75600)]
 
 
-def test_two_sessions_interleaved_are_told_apart(log):
-    _row("reminded", "a", "a1", 100, trigger="long", machines=[])
-    _row("reminded", "b", "b1", 99, trigger="long", machines=[])
-    _row("stayed", "b", "b1", 95, why="person")
-    log("a", 90)
-    _row("ended", "b", "b1", 80)
-    _row("ended", "a", "a1", 70)
-    _row("reminded", "a", "a2", 60, trigger="long", machines=[])
-    _row("stayed", "b", "b2", 55, why="other")                  # another session, another turn
-    _row("ended", "a", "a2", 50)
-    assert _counts(pm.report(NOW)) == (3, 1, 1, 1)
+def test_a_result_without_rounds_counts_whole_and_a_broken_one_not_at_all(log):
+    _ran(8 * DAY, 60)
+    log("a", 60, ended_at=(NOW - timedelta(minutes=30)).isoformat(), active_s=600)
+    log("a", 60, ended_at="?", active_s=600)
+    log("a", 60, [(20, "9"), (20, True), (20, -4)])
+    results._path(log("a", 60, [(20, 5)])).write_text("{torn")
+    assert pm.report(NOW)["hives_s"] == 600
 
 
-def test_a_turn_whose_end_was_never_written_is_closed_after_a_day(log):
-    day = 24 * 60
-    _turn("a", "a1", 3 * day, None)
-    _turn("a", "a2", 3 * day - 60, 3 * day - 90)                # the session's next row, an hour on
-    log("a", 3 * day - 70)                                      # in a2, not in a1
-    _turn("b", "b1", 3 * day, None)
-    log("b", 3 * day - 300)                                     # within its day
-    _turn("c", "c1", 3 * day, None)
-    log("c", day)                                               # past it
-    assert _counts(pm.report(NOW)) == (4, 2, 0, 2)
-
-
-def test_only_the_week_is_on_the_headline_and_four_weeks_in_the_detail(log):
-    day = 24 * 60
-    _turn("a", "a1", 10 * day, 10 * day - 5)
-    _row("stayed", "a", "a1", 10 * day - 1, why="private")
-    _turn("a", "a2", 40 * day, 40 * day - 5)                    # older than four weeks
+def test_the_sides_are_compared_from_the_first_row_on(log):
+    log("a", 6 * DAY, [(5 * DAY, 36000), (30, 1800)])           # its first round: before anything was recorded
+    _ran(60, 600)
     r = pm.report(NOW)
-    assert _counts(r) == (0, 0, 0, 0)
-    assert [(w["week"], w["turns"]) for w in r["weeks"]] == [
-        ("2026-W49", 0), ("2026-W50", 0), ("2026-W51", 1), ("2026-W52", 0)]
-    assert r["reasons"] == {"private": 1}
+    assert (r["here_s"], r["hives_s"]) == (600, 1800)
+    assert "10 min in chats, 30 min on Hives (25% here), recorded since 12-2" in pm.headline(r)
+    assert "2026-W51: not recorded; reminded 0 times" in "\n".join(pm.detail(r))
+
+
+# ── reminders ────────────────────────────────────────────────────────────────
+
+def test_a_reminder_is_followed_by_its_own_sessions_next_dispatch(log):
+    _reminded("a", 300)                                         # followed
+    _reminded("a", 280)                                         # the dispatch comes after the next reminder
+    _reminded("a", 260)                                         # followed
+    log("a", 290)
+    log("a", 250)
+    _reminded("b", 300)                                         # another session's dispatch
+    _reminded("c", 300)
+    log("c", 230)                                               # over an hour later
+    r = pm.report(NOW)
+    assert (r["reminded"], r["sent_out"]) == (5, 2)
+    assert pm.headline(r) == "Where execution ran (7 days): not recorded; reminded 5 times, 2 then sent work out."
+
+
+def test_rows_of_before_still_read(log):
+    _row("reminded", "a", "a1", 100, trigger="long", machines=["elastic"])
+    _row("stayed", "a", "a1", 90, why="finishing")
+    _row("ended", "a", "a1", 60)
+    _row("stayed", "b", "b1", 60, why="local")                  # from before --here and --rest
+    _row("executed", None, None, 50)                            # no seconds in it
+    r = pm.report(NOW)
+    assert (r["reminded"], r["sent_out"], r["here_s"]) == (1, 0, 0)
+    assert r["reasons"] == {"finishing": 1, "local": 1} and "finishing 1, local 1" in "\n".join(pm.detail(r))
 
 
 def test_a_stay_counts_as_split_only_when_its_rest_was_sent(log):
@@ -102,40 +119,36 @@ def test_a_stay_counts_as_split_only_when_its_rest_was_sent(log):
     _row("stayed", "a", "a1", 60, why="local", here="the look", rest="so_000000000000, so_000000000001 write it")
     _row("stayed", "a", "a1", 50, why="person", here="the choice", rest="nothing else stands alone")   # one turn
     _row("stayed", "b", "b1", 60, why="local", here="all", rest="so_ffffffffffff")        # no such run
-    _row("stayed", "c", "c1", 60, why="local", here="all", rest="nothing else stands alone")
-    _row("stayed", "d", "d1", 60, why="local")                  # a row from before --rest
-    _row("stayed", "e", "e1", 60 * 24 * 10, why="small")        # last week's
     _row("stayed", "f", "f1", 60, why="local", here="看结果", rest="其余由so_000000000001做")
+    _row("stayed", "g", "g1", 40 * DAY, why="small")            # older than four weeks
     r = pm.report(NOW)
-    assert _counts(r) == (0, 0, 0, 0) and (r["stays"], r["stays_split"]) == (5, 2)
-    assert [(w["stays"], w["stays_split"]) for w in r["weeks"]] == [(0, 0), (0, 0), (1, 0), (5, 2)]
-    assert pm.headline(r) == ("Where work ran (7 days): 5 turns recorded a stay, 2 naming a part that was sent out.")
+    assert (r["stays"], r["stays_split"], r["reasons"]) == (3, 2, {"local": 2, "person": 1})
+    assert pm.headline(r) == ""
+    assert "3 turns recorded a stay, 2 naming a part that was sent out" in "\n".join(pm.detail(r))
 
 
 # ── the north star ───────────────────────────────────────────────────────────
 
-def test_the_north_star_has_a_fourth_line_when_the_week_has_such_a_turn(parts, log):  # noqa: F811
-    _turn("a", "a1", 100, 60)
-    log("a", 80)
-    _turn("b", "b1", 100, 60)
-    _row("stayed", "b", "b1", 90, why="local")
+def test_the_north_star_says_it_on_a_fourth_line(parts, log):  # noqa: F811
+    _ran(8 * DAY, 60)
+    _ran(60, 7200)
+    _reminded("a", 100)
+    log("a", 80, [(10, 21600)])
     snap = N.compute(NOW)
     assert snap["headline"][3:] == [
-        "Where work ran (7 days): 2 turns were reminded (long or fanned out, a Hive had room, "
-        "nothing decided yet): 1 then sent work out, "
-        "1 stayed with a reason, 0 not decided; 1 turn recorded a stay, 0 naming a part that was sent out."]
-    assert snap["measures"]["placement"]["sent_out"] == 1
+        "Where execution ran (7 days): 2.0 h in chats, 6.0 h on Hives (25% here); reminded 1 time, 1 then sent work out."]
+    assert snap["measures"]["placement"]["hives_s"] == 21600
     text = "\n".join(snap["detail"])
-    assert "2026-W52: 2; 1 sent work out, 1 stayed with a reason, 0 not decided; 1 turn recorded a stay, 0 naming" in text
-    assert "why work stayed (4 weeks): local 1" in text
+    assert "2026-W52: 2.0 h in chats, 6.0 h on Hives (25% here); reminded 1 time, 1 then sent work out" in text
+    assert pm.NOT_COVERED in text
 
 
-def test_the_north_star_is_what_it_was_without_such_a_turn(parts, log, monkeypatch):  # noqa: F811
+def test_the_north_star_is_what_it_was_without_any(parts, log, monkeypatch):  # noqa: F811
     with_part = N.compute(NOW)
     assert len(with_part["headline"]) == 3 and "placement" not in with_part["measures"]
     monkeypatch.setattr(pm, "report", lambda now: None)
     assert N.compute(NOW) == with_part
-    assert not rec.path().exists() and not rec.path().parent.exists()      # reading leaves nothing behind
+    assert not rec.path().exists()                              # reading leaves nothing behind
 
     def boom(now):
         raise OSError("unreadable")
@@ -143,10 +156,10 @@ def test_the_north_star_is_what_it_was_without_such_a_turn(parts, log, monkeypat
     assert N.compute(NOW) == with_part
 
 
-def test_an_older_turn_is_detail_only(parts, log):  # noqa: F811
-    _turn("a", "a1", 10 * 24 * 60, 10 * 24 * 60 - 5)
+def test_an_older_week_is_detail_only(parts, log):  # noqa: F811
+    _reminded("a", 10 * DAY)
     snap = N.compute(NOW)
-    assert len(snap["headline"]) == 3 and any("2026-W51: 1;" in ln for ln in snap["detail"])
+    assert len(snap["headline"]) == 3 and any("2026-W51: not recorded; reminded 1 time," in ln for ln in snap["detail"])
 
 
 # ── the record ───────────────────────────────────────────────────────────────

@@ -1,15 +1,22 @@
-"""placement_record — how the long turns of this machine were decided, one line per event.
+"""placement_record — what the chats of this machine executed, and how they were asked to send it
+out, one line per event.
 
 ``<data dir>/state/swarm-out/placement.jsonl``, written by the Host's daemon only, one writer at
 a time. Each line is ``{at, session, turn, event}`` and:
 
-- ``reminded``: the turn grew long or fanned out while a Hive had room (core/placement_nudge),
-  with ``trigger`` (``subagents`` / ``long``) and ``machines``;
+- ``executed``: ``seconds`` that chats spent on shell commands and sub-agents, all chats together
+  (no ``session``, no ``turn``), written once a minute of it has come together
+  (core/placement_count); the reader sums them by day;
+- ``reminded``: the count of a session passed its mark while a Hive had room
+  (core/placement_nudge), with ``minutes`` and ``machines``;
 - ``stayed``: the agent recorded why the work stays here (``swarm_out stay``), with ``why``
   (``WHY``) and, when given, ``note``, ``here`` (the part that needs this machine or the person)
   and ``rest`` (where the rest goes: run ids, or why nothing else stands alone). ``person`` and
-  ``local`` need both (``split_missing``); a row from before 2026-12-28 has neither;
-- ``ended``: a reminded turn ended.
+  ``local`` need both (``split_missing``).
+
+Older rows read as well: a ``reminded`` row has ``trigger`` (``subagents`` /
+``long``) and no ``minutes``, an ``ended`` row closed a reminded turn, ``why`` may be
+``finishing``, and a ``stayed`` row may have neither ``here`` nor ``rest``.
 
 A dispatch has no line here: the dispatch log holds it (``dispatched_from``, ``sent_at``).
 ``at`` is UTC to the second, as ``sent_at`` is, so the two files compare. Rows older than
@@ -31,8 +38,8 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 #: why work stays on this machine: it needs the person along the way; this machine's data, build
-#: or daemon; internal access no machine has now; a small change; about to finish; anything else
-WHY = ("person", "local", "private", "small", "finishing", "other")
+#: or daemon; internal access no machine has now; a small change; anything else
+WHY = ("person", "local", "private", "small", "other")
 #: the reasons that hold for a part of the work, seldom for all of it: they say what was split
 SPLIT_WHY = ("person", "local")
 #: the most characters of ``note``, ``here`` and ``rest`` each
@@ -77,7 +84,7 @@ def when(value: Any) -> Optional[datetime]:
     return got if got.tzinfo else got.replace(tzinfo=timezone.utc)
 
 
-def append(event: str, session: Any, turn: str, at: Optional[str] = None, **fields: Any) -> None:
+def append(event: str, session: Any, turn: Optional[str], at: Optional[str] = None, **fields: Any) -> None:
     """Write one row (blocking: call it off the event loop)."""
     global _PRUNED_ON
     line = json.dumps({"at": at or stamp(), "session": session, "turn": turn, "event": event, **fields},

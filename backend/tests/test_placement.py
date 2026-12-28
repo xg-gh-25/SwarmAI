@@ -587,12 +587,12 @@ def test_stay_records_the_calling_sessions_turn(monkeypatch):
         with pytest.raises(HTTPException) as e:
             asyncio.run(routes.stay(routes.StayBody(why=why, **more), _as("sess-a")))
         assert e.value.status_code == 400 and missing in e.value.detail and "sample of real data" in e.value.detail
-    for bad in ({"why": "lazy"}, {"why": "other", "note": "x" * 201}, {"why": "local", "here": "x" * 201},
+    for bad in ({"why": "lazy"}, {"why": "finishing"}, {"why": "other", "note": "x" * 201}, {"why": "local", "here": "x" * 201},
                 {"why": "local", "rest": "x" * 201}):
         with pytest.raises(ValueError):
             routes.StayBody(**bad)
     assert len(placement_record.rows()) == 1
-    for why in ("private", "small", "finishing", "other"):               # the others need neither
+    for why in ("private", "small", "other"):               # the others need neither
         assert asyncio.run(routes.stay(routes.StayBody(why=why), _as("sess-a")))["ok"]
     assert not {"here", "rest"} & set(placement_record.rows()[-1])
 
@@ -630,5 +630,6 @@ def test_the_stay_command_sends_its_reason(monkeypatch, capsys):
         ("POST", "/stay", {"session": "sess-a", "why": "person", "note": "design talk", "here": "the design",
                            "rest": "so_0123456789ab builds it"}),
         ("POST", "/stay", {"session": "sess-a", "why": "small", "note": None, "here": None, "rest": None})]
-    with pytest.raises(SystemExit):
-        cli.main(["stay", "--why", "lazy"])
+    for bad in ("lazy", "finishing"):
+        with pytest.raises(SystemExit):
+            cli.main(["stay", "--why", bad])

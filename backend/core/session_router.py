@@ -435,7 +435,8 @@ def _placement_audience(unit: Any, channel_context: Optional[dict], agent_config
     """Whether this send may tell its session the person's Hives and what their other tabs are
     on: a desktop tab, or a message of the owner's own DM (``_channel_recall_allowed``), never a
     worker or a session nobody watches. The one judgment for the Hive line, the tabs' topics
-    (prompt_builder) and the mid-turn reminder (core/placement_nudge).
+    (prompt_builder), and what a session executes here and its reminder (core/placement_count,
+    core/placement_nudge).
 
     What is told stays in the session's transcript, so a message that names no channel (a wake,
     a drained message, the person typing in the app) is judged by its session: one a channel
@@ -4076,7 +4077,6 @@ class SessionRouter:
         turn_id = opener.turn_id if opener is not None else uuid4().hex[:12]
         sid = session_id
         started = False
-        turn_of_unit: Optional[str] = None   # the unit's own ``_turn_id`` for it
         outcome = OutcomeRecorder()   # how the turn ended: written at its end
         outcome_written = False
         produced = False              # the model wrote something (core/model_wait)
@@ -4116,7 +4116,6 @@ class SessionRouter:
                             yield ev
                             continue
                         started = True
-                        turn_of_unit = (getattr(unit_of(sid), "_hook_session_context", None) or {}).get("_turn_id")
                         writer.begin(sid)
                         writer.outcome = outcome
                         yield publish({"type": "turn_start", "source": source})
@@ -4185,8 +4184,6 @@ class SessionRouter:
                             # read: scheduled, never raises, nothing waits for it
                             from . import canvas_turn
                             canvas_turn.turn_ended(sid, wrote=produced, after=self._STEER_TASKS)
-                            from . import placement_nudge
-                            placement_nudge.turn_ended(getattr(unit, "_hook_session_context", None), turn_of_unit)
                     if opener is not None and opener.opened and opener.session_id not in ended:
                         # claimed, never started (queued, rejected, cancelled)
                         hub.release_claim(opener.session_id, turn_id)
@@ -5237,7 +5234,7 @@ class SessionRouter:
         # its words say the language to reply in only when typed (runtime_hooks)
         unit._hook_session_context["_turn_typed"] = (
             persons_turn or bool(channel_context) or input_origin not in ("system", "host"))
-        from .placement_nudge import AUDIENCE_KEY
+        from .placement_count import AUDIENCE_KEY
         _tell_hives = _placement_audience(unit, channel_context, agent_config)
         unit._hook_session_context[AUDIENCE_KEY] = agent_config[TELL_HIVES_KEY] = _tell_hives
         await _resolve_task_env(unit._hook_session_context, session_id, work_id)

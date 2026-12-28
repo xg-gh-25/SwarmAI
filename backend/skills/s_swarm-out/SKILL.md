@@ -52,7 +52,7 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out idle-stop --hive <name> --minutes always|default|<30-480>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out alias --hive <name> --alias "<short name>" | --clear
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out elastic-standby
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why person|local|private|small|finishing|other [--here "<the part that needs this machine or the person>" --rest "<where the rest goes>"] [--note "<text>"]   # record why work stays here; person and local need --here and --rest
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why person|local|private|small|other [--here "<the part that needs this machine or the person>" --rest "<where the rest goes>"] [--note "<text>"]   # record why work stays here; person and local need --here and --rest
 ```
 
 A machine may have an alias, the short name the person gave it (`"alias"` on each machine in
@@ -86,14 +86,19 @@ synced from here, and its results still come back here. A pull request, a releas
 message outside still need the person.
 
 **Split first, before the first line is written.** `session_worktree create` answers with
-`placement` when a Hive has room and this turn has not said where its work runs (a
-`[Placement]` note asks the same later in the turn): name the parts of the work, send out now
-what stands alone, and record what stays with `stay`. `person` and `local` seldom hold for all of
-it, so they need both `--here` (the part that needs this machine or the person) and `--rest`
-(where the rest goes: the run ids, or why nothing else stands alone); without them `stay` is
-refused. Work that has to be seen here is split the same way: a mockup, screenshots or a sample
+`placement` when a Hive has room and this turn has not said where its work runs: name the parts
+of the work, send it out now, whatever its size, and record the part that has to stay with
+`stay`. That it is nearly finished is no reason to keep it. `person` and `local` seldom hold for
+all of it, so they need both `--here` (the part that needs this machine or the person) and
+`--rest` (where the rest goes: the run ids, or why nothing else stands alone); without them
+`stay` is refused. Work that has to be seen here is split the same way: a mockup, screenshots or a sample
 of real data go with the task as files in the Brain, the writing goes out, and what stays is the
 look at the result on real data.
+
+**What this chat executes is counted.** Its shell commands and sub-agents add up, reviewers
+included; `swarm_out`, `ship` and `session_worktree` commands do not count. After 10 minutes
+while a Hive has room, and after each further 20, a `[Placement]` note says how long and on what:
+send the rest of the work out then. A dispatch starts the count again; a `stay` does not stop it.
 
 ## A dispatched ToDo
 

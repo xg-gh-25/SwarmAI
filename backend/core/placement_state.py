@@ -2,7 +2,7 @@
 
 One fact source for everything that tells a session where work can run: the Hive line on a
 query (core/session_router ``_decide_hive_block``), the tabs' topics in ``## Active Sessions``
-(core/prompt_builder) and the mid-turn reminder (core/placement_nudge). The Host's daemon fills
+(core/prompt_builder) and the execution reminder (core/placement_nudge). The Host's daemon fills
 it once a minute (core/swarm_out ``run_refresh_loop``) from ``swarm_out.hives``. Readers read
 memory only: no database, file or network while a turn or a prompt is built. Before the first
 read, and once the last one is older than ``FRESH_S``, ``current`` is None and nothing is said.

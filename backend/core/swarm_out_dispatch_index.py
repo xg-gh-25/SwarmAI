@@ -26,6 +26,7 @@ gets two cards, also when two parallel calls' windows both hold its row.
   dict lookup, no lock, no I/O (the streaming path's skip)
 - ``sent_since(session_id, since)`` — whether the session sent a run at or after that time
   (core/placement_nudge)
+- ``last_sent(session_id)`` — when the session last sent a run (core/placement_count)
 - ``claim(session_id, since, until, title=None, plan=None)`` — the rows of the session
   sent within ``[since - SKEW_S, until]`` that nothing claimed yet, claimed now, after
   whatever an earlier draw left undrawn: ``(dispatch_ids, runs, plans)`` in sent order,
@@ -108,6 +109,13 @@ def sent_since(session_id: Optional[str], since: float) -> bool:
     the second, so *since* is too). Memory only."""
     with _LOCK:
         return any(r.sent_at >= int(since) for r in _BY_SESSION.get(session_id or "", ()))
+
+
+def last_sent(session_id: Optional[str]) -> Optional[float]:
+    """When *session_id* last sent a run (epoch seconds, ``sent_at``), None when it sent none.
+    Memory only."""
+    with _LOCK:
+        return max((r.sent_at for r in _BY_SESSION.get(session_id or "", ())), default=None)
 
 
 def claim(session_id: Optional[str], since: float, until: float, title: Optional[str] = None,

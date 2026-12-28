@@ -5,8 +5,8 @@ The measures of whether Swarm is getting better — the cognition level
 it (``core.ingestion.health.overview``) and what waits on the person
 (``core.attention_authority.collect``) — are computed here into one snapshot:
 
-- ``headline``: three short lines, and a fourth on where long turns' work ran when the week
-  has such a turn or a recorded stay (``core.placement_measure``), injected into every desktop prompt (the prompt reads
+- ``headline``: three short lines, and a fourth on where execution ran, in chats or on Hives,
+  when the week has any (``core.placement_measure``), injected into every desktop prompt (the prompt reads
   the file only; it never reads a database: SwarmAI TECH, system-prompt purity). The CDF
   line ends with the sizes of MEMORY and EVOLUTION, injected whole with no budget, so the
   agent sees a rise and consolidates by declaration (``_every_turn_sizes``);
@@ -339,8 +339,8 @@ def compute(now: datetime | None = None) -> dict:
                 lines.append(line)
             detail += placement_measure.detail(placed) + [""]
             measures["placement"] = placed
-    except Exception:  # noqa: BLE001 -- where work ran is an extra, never fatal
-        logger.warning("north star: where work ran unreadable", exc_info=True)
+    except Exception:  # noqa: BLE001 -- where execution ran is an extra, never fatal
+        logger.warning("north star: where execution ran unreadable", exc_info=True)
     try:
         detail += _class_lines(now)
     except Exception:  # noqa: BLE001 -- the class view is detail only, never fatal

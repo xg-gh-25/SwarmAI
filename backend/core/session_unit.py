@@ -1430,6 +1430,9 @@ class SessionUnit:
         if self._bg_progress_timer is not None:
             self._bg_progress_timer.cancel()
             self._bg_progress_timer = None
+        from core import placement_count
+        placement_count.agent_changed(self._hook_session_context, entry,
+                                      self.background_agents.task_id_of(entry["toolUseId"]))
         self._bg_agent_changes.append(entry)
         self._emit_cli_event("background_agent")
 
@@ -1586,10 +1589,8 @@ class SessionUnit:
         ctx = getattr(self, "_hook_session_context", None)
         if isinstance(ctx, dict):
             import uuid
-            from core import placement_nudge
-            placement_nudge.turn_ended(ctx)     # one stopped while it waited for an answer
             ctx["_turn_id"] = uuid.uuid4().hex
-            # when this turn began, for placement_nudge: on the clock that stops while the
+            # when this turn began, for placement_count and placement_nudge: on the clock that stops while the
             # machine sleeps, and on the wall clock the dispatch log uses. Not
             # _streaming_start_time, which starts again after an answered question.
             ctx["_turn_started_at"] = awake_time()

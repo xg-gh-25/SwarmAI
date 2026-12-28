@@ -4294,6 +4294,7 @@ def create_dangerous_command_gate(
             decision = await permission_mgr.request_decision(actual_session_id, {
                 "sessionId": actual_session_id,
                 "requestId": request_id,
+                **({"subAgentId": input_data["agent_id"]} if input_data.get("agent_id") else {}),
                 "toolUseId": tool_use_id,
                 "toolName": "Bash",
                 "toolInput": tool_input_data,
@@ -4586,6 +4587,7 @@ def create_external_approval_gate(
             decision = await permission_mgr.request_decision(actual_session_id, {
                 "sessionId": actual_session_id,
                 "requestId": request_id,
+                **({"subAgentId": input_data["agent_id"]} if input_data.get("agent_id") else {}),
                 "toolUseId": tool_use_id,
                 "toolName": tool_name,
                 "toolInput": tool_input_data,

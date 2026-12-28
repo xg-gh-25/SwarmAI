@@ -28,6 +28,8 @@ import logging
 import os
 import tempfile
 import threading
+import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -53,6 +55,9 @@ def _default_persist_path() -> Path:
 # the ultimate backstop against a truly-stuck slot). MUST stay < that watchdog.
 PERMISSION_ANSWER_TIMEOUT_SECONDS = 14400  # 4 hours
 
+#: sub-agents' waits for a decision kept per session (``PermissionManager.waited``)
+_WAITS_KEPT = 50
+
 
 class PermissionManager:
     """Manages command approval tracking and permission request/response flow.
@@ -76,6 +81,8 @@ class PermissionManager:
         # Read once by the gate that waited (pop_decided_by); a decision with no entry
         # is the person's.
         self._decided_by: dict[str, str] = {}
+        # session id -> (began, ended, agent id) of its sub-agents' latest waits (``waited``)
+        self._waits: dict[str, "deque[tuple[float, float, str]]"] = {}
         # The prompt board: session id → prompt key (requestId, or tool_use_id
         # for an AskUserQuestion) → the prompt as streamed to the frontend.
         self._prompts: dict[str, dict[str, dict[str, Any]]] = {}
@@ -448,14 +455,31 @@ class PermissionManager:
         decided, times out, or this wait is cancelled."""
         key = self._prompt_key(item)
         self.publish_prompt(session_id, item)
+        began = time.time()
         try:
             return await self.wait_for_permission_decision(key, timeout=timeout)
         finally:
             self._drop_prompt(key)
+            if item.get("subAgentId"):
+                self._waits.setdefault(session_id, deque(maxlen=_WAITS_KEPT)).append(
+                    (began, time.time(), item["subAgentId"]))
+
+    def waited(self, session_id: str, agent_id: Optional[str], since: float, until: float) -> float:
+        """Seconds within ``[since, until]`` in which the session's sub-agent *agent_id* waited for a
+        decision: its prompts that ended (among the session's newest ``_WAITS_KEPT``), time two of
+        them share counted once."""
+        total, reached = 0.0, since
+        for began, ended in sorted((b, e) for b, e, who in self._waits.get(session_id, ()) if who == agent_id):
+            began, ended = max(began, reached), min(ended, until)
+            if ended > began:
+                total += ended - began
+                reached = ended
+        return total
 
     def clear_session(self, session_id: str) -> None:
         """Drop the session's board and its readers' futures (session end)."""
         self._prompts.pop(session_id, None)
+        self._waits.pop(session_id, None)
         for fut in self._board_waiters.pop(session_id, []):
             if not fut.done():
                 fut.cancel()
