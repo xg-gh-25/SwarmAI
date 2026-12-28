@@ -18,10 +18,8 @@ Cache invalidated on: eval run completion, manual reload.
 import copy
 import json
 import logging
-import subprocess
 import tempfile
 import threading
-import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,7 +36,6 @@ except ImportError:
     yaml = None  # type: ignore
 
 from utils.file_lock import flock_exclusive, flock_unlock
-from core.project_registry import DEFAULT_PROJECT_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -488,8 +485,6 @@ class EvalService:
         """A JSON state file under .context/ as written, or None when absent / unreadable."""
         import json as _json
 
-        if not self._workspace_root:
-            return None
         path = self._workspace_root / ".context" / name
         try:
             data = _json.loads(path.read_text(encoding="utf-8"))
@@ -513,7 +508,6 @@ class EvalService:
                 return {}
             return {"session_id": e.get("session_id"),
                     "title": str(e.get("title") or "")[:80],
-                    "snippet": str(e.get("snippet") or "")[:160],
                     "reason": str(e.get("reason") or "")[:240]}
 
         checks = {}
@@ -524,12 +518,6 @@ class EvalService:
                            "rate": c.get("rate"), **({"weeks": c["weeks"]} if c.get("weeks") else {}),
                            "examples": [_example(e) for e in (c.get("examples") or [])[:3]]}
         sampler_error = data.get("sampler_error")
-        summaries: dict[str, bool] = {}
-
-        def calibrated(sha: str) -> bool:
-            if sha not in summaries:
-                summaries[sha] = self._calibration_summary(sha)["calibrated"]
-            return summaries[sha]
 
         return {
             "last_run": data.get("last_run"),
@@ -556,16 +544,10 @@ class EvalService:
             # after-session review's own declaration); None when the record does not
             # cover the window
             "repeat_corrections": self._project_repeats(data.get("repeat_corrections")),
-            "trend": [{"week": str(t.get("week") or "")[:10], "at": t.get("at"),
+            "trend": [{"week": str(t.get("week") or "")[:10],
                        "rates": {k: v for k, v in (t.get("rates") or {}).items()
                                  if k in ONLINE_CHECK_NAMES and isinstance(v, (int, float))},
-                       "metrics": self._project_metrics(t.get("metrics")),
-                       "repeat_rate": t.get("repeat_rate") if isinstance(t.get("repeat_rate"), (int, float)) else None,
-                       "backfilled": bool(t.get("backfilled")),
-                       # whether the judge prompt that scored this week's O4/O5 is
-                       # calibrated (None: no judge on that week, or before it was recorded)
-                       "judge_calibrated": (calibrated(str(t["judge_prompt_sha"]))
-                                            if t.get("judge_prompt_sha") else None)}
+                       "metrics": self._project_metrics(t.get("metrics"))}
                       for t in (data.get("trend") or []) if isinstance(t, dict)][-12:],
             "calibration": self._calibration_view(data),
         }
@@ -606,8 +588,6 @@ class EvalService:
     CALIBRATION_MIN_LABELS = 20
 
     def _calibration_path(self) -> Path:
-        if not self._workspace_root:
-            raise RuntimeError("no workspace: calibration labels are not stored")
         return self._workspace_root / ".context" / self._CALIBRATION_FILE
 
     def _calibration_entries(self, prompt_sha: str) -> dict:
@@ -620,7 +600,7 @@ class EvalService:
         entries: dict[str, dict] = {}
         try:
             lines = self._calibration_path().read_text(encoding="utf-8").splitlines()
-        except (OSError, RuntimeError):
+        except OSError:
             return entries
         for line in lines:
             try:
@@ -693,24 +673,23 @@ class EvalService:
             fh.write(_json.dumps(line) + "\n")
         return self._calibration_summary()
 
-    def _calibration_summary(self, prompt_sha: str | None = None) -> dict:
-        """How the judge prompt (the current one by default) agrees with the owner, both
+    def _calibration_summary(self) -> dict:
+        """How the current judge prompt agrees with the owner, both
         ways: ``low`` — of its low scores labelled, how many the owner agreed had a problem
         (``rate``); ``normal`` — of the randomly drawn sessions it scored normal and the
         owner labelled, how many the owner said had a problem (``rate``, its miss rate).
         ``calibrated`` once there are ``CALIBRATION_MIN_LABELS`` labels with both outcomes
-        among them; until then its trend is shown as not calibrated. ``agree`` /
+        among them. ``agree`` /
         ``agreement`` count every label where the owner agreed with the judge."""
         from core.session_scorer import JUDGE_PROMPT_SHA
 
-        sha = prompt_sha or JUDGE_PROMPT_SHA
-        entries = list(self._calibration_entries(sha).values())
+        entries = list(self._calibration_entries(JUDGE_PROMPT_SHA).values())
         low = [e for e in entries if e["judge"] == "low"]
         normal = [e for e in entries if e["judge"] == "normal"]
         low_agree = sum(1 for e in low if e["human"] == "agree")
         problems = sum(1 for e in normal if e["human"] == "disagree")
         agree = sum(1 for e in entries if e["human"] == "agree")
-        return {"prompt_sha": sha, "labels": len(entries), "agree": agree,
+        return {"prompt_sha": JUDGE_PROMPT_SHA, "labels": len(entries), "agree": agree,
                 "agreement": round(agree / len(entries), 3) if entries else None,
                 "low": {"labels": len(low), "agree": low_agree,
                         "rate": round(low_agree / len(low), 3) if low else None},
@@ -761,7 +740,7 @@ class EvalService:
                  "prompt": _shown(ss.JUDGE_PROMPT), "system": ss.JUDGE_SYSTEM,
                  "schema": ss.JUDGE_SCHEMA,
                  "temperature": ss.JUDGE_TEMPERATURE, "max_tokens": ss.JUDGE_MAX_TOKENS,
-                 "sample_cap": sq._SAMPLE_CAP, "random_slots": sq._RANDOM_SLOTS,
+                 "sample_cap": sq._SAMPLE_CAP,
                  "low_threshold": sq._LOW_SCORE_THRESHOLD,
                  "prompt_sha": ss.JUDGE_PROMPT_SHA,
                  "calibration": self._calibration_summary()},
@@ -777,23 +756,15 @@ class EvalService:
             cases = [c for c in cases if c.get("category") == category]
 
         return {
-            "version": self._golden_set.get("version", 2),
             "total_cases": len(self._cases),
-            "filtered_count": len(cases),
-            "categories": self._golden_set.get("categories", []),
-            "dimensions": self._golden_set.get("dimensions", []),
             "cases": [
                 {
                     "id": c.get("id"),
                     "category": c.get("category"),
                     "dimension": c.get("dimension"),
-                    "level": c.get("level"),
                     "title": c.get("title"),
                     # what the case protects, in plain words (shown in the list)
                     "purpose": c.get("purpose") if isinstance(c.get("purpose"), dict) else None,
-                    # `source` (e.g. "STEERING R1 + C011") is instance-identifying
-                    # governance state — expose only for product cases (Gate-2 leak).
-                    "source": c.get("source") if c.get("_origin") != "private" else None,
                     "tier": c.get("tier", "active"),
                     # red | gate | watch: how much say the case has in a release
                     # (core/eval_release.tier_of — the run uses the same function)
@@ -1439,15 +1410,15 @@ class EvalService:
                     }
         return None
 
-    def _get_case_history(self, case_id: str, limit: int = 10) -> list[dict]:
-        """This case's ``limit`` most recent results, newest first (``self._runs`` is
-        newest first). Every run is scanned, not only the newest ``limit``: quick checks
+    def _get_case_history(self, case_id: str) -> list[dict]:
+        """This case's ten most recent results, newest first (``self._runs`` is
+        newest first). Every run is scanned, not only the newest ten: quick checks
         and single-case runs come often, so a case's last full-run result is usually
         older than ten runs, and stopping there made the case page say "not run yet"
         for a case that ``_get_case_last_result`` (which scans every run) shows."""
         history = []
         for run in self._runs:
-            if len(history) >= limit:
+            if len(history) >= 10:
                 break
             for case_result in run.get("cases", []):
                 if case_result.get("id") == case_id:
@@ -1527,12 +1498,8 @@ class EvalService:
             # The row changed between reading the list and writing the verdict
             # (decided elsewhere, edited or deleted): report it, write nothing.
             return {"status": "not_found", "proposal_id": proposal_id}
-        result = {"status": "rejected" if decision == "reject" else "accepted",
-                  "proposal_id": proposal_id, "action_taken": "marked"}
-        if decision == "accept":
-            result["next_step"] = ("Write the rule into AGENT/STEERING/SOUL with "
-                                   "s_self-evolution — accepting records the verdict only.")
-        return result
+        return {"status": "rejected" if decision == "reject" else "accepted",
+                "proposal_id": proposal_id}
 
 
 # Module-level singleton (initialized lazily, thread-safe)

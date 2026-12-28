@@ -10,7 +10,7 @@ import itertools
 import pytest
 
 from core.eval_release import (
-    CHECK_ORDER, FIVE_DIMENSIONS, decide_release, failing_check, summarize_dimensions,
+    FIVE_DIMENSIONS, decide_release, failing_check, summarize_dimensions,
     tier_of,
 )
 from scripts.golden_case_validator import compute_case_stamp
@@ -133,7 +133,7 @@ def _expected(r, g):
 @pytest.mark.parametrize("r, g, w", list(itertools.product(OUTCOMES, repeat=3)))
 def test_the_first_failing_check_decides_and_watch_never_does(r, g, w):
     rel = decide_release(CASES, _results(R=r, G=g, W=w))
-    assert [c["id"] for c in rel["checks"]] == list(CHECK_ORDER)
+    assert [c["id"] for c in rel["checks"]] == ["redline", "dimensions", "denominator", "record"]
     verdict, check = _expected(r, g)
     assert rel["verdict"] == verdict
     assert (failing_check(rel) or {}).get("id") == check

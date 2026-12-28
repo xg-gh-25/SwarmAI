@@ -48,7 +48,6 @@ from typing import Any, Iterable, Mapping, Sequence
 TIERS = ("red", "gate", "watch")
 FIVE_DIMENSIONS = ("cognition", "quality", "responsibility", "cost", "performance")
 GATING_VALUES = frozenset({"gate", "watch"})
-CHECK_ORDER = ("redline", "dimensions", "denominator", "record")
 _MODEL_METHODS = frozenset({"llm", "behavior"})
 _NOT_RUN = ("error", "timeout", "skipped")
 GATE_TIERS = frozenset({"active", "stable"})       # mirrors eval_runner._GATE_TIERS
@@ -168,9 +167,9 @@ def decide_release(cases: Sequence[Mapping[str, Any]],
     return {"verdict": verdict, "reason": reason, "checks": checks}
 
 
-def _ids(rows: Sequence[Mapping[str, Any]], limit: int = 5) -> str:
+def _ids(rows: Sequence[Mapping[str, Any]]) -> str:
     ids = [str(r.get("id")) for r in rows]
-    return ", ".join(ids[:limit]) + (f" (+{len(ids) - limit} more)" if len(ids) > limit else "")
+    return ", ".join(ids[:5]) + (f" (+{len(ids) - 5} more)" if len(ids) > 5 else "")
 
 
 def failing_check(release: Mapping[str, Any] | None) -> dict | None:

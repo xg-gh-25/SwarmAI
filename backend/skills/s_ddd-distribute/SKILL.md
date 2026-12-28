@@ -45,7 +45,7 @@ not read.
    destination's publish).
 4. **Return the path(s)** — report the built package dir(s) + any scan warnings +
    which skills were included (class-B domain) vs excluded (class-A enablement /
-   unclassified). With `--with-enablement` the declared native skills (`s_ddd-manager`,
+   internal toolchain). With `--with-enablement` the declared native skills (`s_ddd-manager`,
    `s_ddd-persist`) come from SwarmAI's current templates, not from the Brain: relay any
    warning that a Brain's own copy was not shipped or a declared skill has no source
    (a retired template such as `s_ddd-pipeline` is no longer shipped). Point the human at the install command:

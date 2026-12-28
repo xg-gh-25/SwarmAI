@@ -183,7 +183,6 @@ def test_the_state_file_is_written_and_the_dashboard_reads_the_same_numbers(tmp_
     assert shown["checks"]["O1_LANGUAGE"]["rate"] == result["checks"]["O1_LANGUAGE"]["rate"]
     assert shown["checks"]["O1_LANGUAGE"]["examples"][0]["title"] == "Wrong language"
     assert shown["repeat_corrections"] == {"corrections": 1, "repeats": 1, "rate": 1.0}
-    assert shown["trend"][-1]["repeat_rate"] == 1.0
 
 
 def test_a_stored_state_with_the_retired_check_loads_without_it(tmp_path, monkeypatch):

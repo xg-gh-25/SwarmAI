@@ -55,7 +55,7 @@ KNOWN_TARGETS: frozenset[str] = frozenset({TARGET_AIM, TARGET_OPEN_PLUGIN})
 
 # --- Content-safety patterns (Gate-1 H2/H3; reuse the spirit of security_hooks) ---
 # Home-machine path literals: break on ANY foreign host, so rewritten/aborted on ALL
-# targets (not just external). Portable replacement is the workspace env var.
+# targets (not just external).
 _HOST_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\.swarm-ai/SwarmWS"),            # ~/.swarm-ai/SwarmWS, /home/x/.swarm-ai/…, bare
     re.compile(r"/(?:Users|home)/[^/\s\"']+/\.swarm-ai"),
@@ -65,18 +65,8 @@ _HOST_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
 # path in a shipped doc is a source-repo dev command that has no meaning on a consumer
 # machine (there is no backend/ tree). Anchored to these two SwarmAI-internal subtrees so
 # a consumer's own generic `backend/` (e.g. a web app dir) is NOT false-flagged.
-#
-# scan_context (run_03c40277, G5): UNLIKE the 4 host-path patterns above — which are
-# host-specific literals that leak on ANY destination — this pattern is a leak ONLY when
-# the destination LACKS a backend/ tree (a shipped PACKAGE). When the destination IS the
-# SwarmAI source repo (a REPORT-B committed by a run landing), `backend/skills/` is correct
-# repo-relative content, NOT a leak. So `_scan_text` fires this pattern UNLESS
-# scan_context == "source-repo" (fail-closed: default/typo/unknown all scan strictly;
-# only the one known-safe value suppresses). Kept a SEPARATE module-level constant (not inside
-# _HOST_PATH_PATTERNS) precisely so the context gate applies to it ALONE and can never
-# weaken a real host-path pattern. Finding kind stays "host-path" (no ScanFinding.kind churn).
+# Finding kind: "host-path".
 _DEV_COMMAND_PATH_PATTERN: re.Pattern[str] = re.compile(r"\bbackend/(?:skills|scripts)/")
-_PORTABLE_WORKSPACE_VAR = "${SWARM_WORKSPACE}"
 
 # Internal-org strings: forbidden in an EXTERNAL (public) package only. The internal code
 # hosts and the 12-digit account number are the shared built-in exposure rules
@@ -151,7 +141,6 @@ class ScanFinding:
 class PackageResult:
     target: str
     out_dir: Path
-    files: list[str] = field(default_factory=list)          # sorted, relative
     skills_included: list[str] = field(default_factory=list)
     skills_excluded: list[str] = field(default_factory=list)  # loud (Gate-1 H5)
     warnings: list[str] = field(default_factory=list)
@@ -185,8 +174,8 @@ def normalize_name(ddd_name: str, prefix: str = "swarmai-") -> str:
 # ---------------------------------------------------------------------------
 # Skill classification — DELEGATES to ddd_skill_registry (Gate-1 C3)
 # ---------------------------------------------------------------------------
-def split_skills(ddd_dir: Path) -> tuple[list[str], list[str], list[str]]:
-    """Return (domain_included, enablement_excluded, unclassified_excluded).
+def split_skills(ddd_dir: Path) -> tuple[list[str], list[str]]:
+    """Return (domain_included, enablement_excluded).
 
     FOLDER-AS-SOURCE (unified with ddd_skill_registry — design
     ``2026-07-23-steal-from-agentrock-distribution-evaluate.md``): domain membership
@@ -199,11 +188,8 @@ def split_skills(ddd_dir: Path) -> tuple[list[str], list[str], list[str]]:
     - domain_included: on-disk skill dirs that are NOT enablement (the folder scan).
     - enablement_excluded: on-disk dirs that ARE enablement (native_skills OR
       ``s_ddd-*``/``s_repo-to-ddd``) — never shipped as domain.
-    - unclassified_excluded: EMPTY under folder-as-source (a dir with SKILL.md that
-      is not enablement IS a domain skill by definition). Retained in the return
-      tuple for caller compatibility (emit_target_* unpack 3 values); the loud
-      undeclared-skill warning it used to carry is now the registry's declared-but-
-      absent cross-check (the inverse direction: declared∖on-disk, not on-disk∖declared).
+    A dir with SKILL.md that is not enablement IS a domain skill by definition; a
+    declared-but-absent skill is the registry's cross-check.
     All lists sorted (determinism).
     """
     from core.ddd_skill_registry import _read_native_skills, scan_domain_skill_dirs
@@ -223,8 +209,7 @@ def split_skills(ddd_dir: Path) -> tuple[list[str], list[str], list[str]]:
                 if child.name in declared_native or _is_enablement(child.name):
                     enablement_excluded.append(child.name)
 
-    unclassified: list[str] = []  # folder-as-source: no undeclared-but-on-disk class
-    return domain_included, sorted(enablement_excluded), unclassified
+    return domain_included, sorted(enablement_excluded)
 
 
 def enablement_sources(ddd_dir: Path, enablement_on_disk: list[str]) -> tuple[dict[str, Path], list[str], list[str]]:
@@ -278,14 +263,7 @@ def _without_internal(domain: list[str]) -> tuple[list[str], list[str]]:
 # ---------------------------------------------------------------------------
 # Content-safety scan — over the EMITTED tree (Gate-1 H2). scan ≠ rewrite (M2).
 # ---------------------------------------------------------------------------
-def _scan_text(rel: str, text: str, *, external: bool, scan_context: str = "package") -> list[ScanFinding]:
-    # scan_context ∈ {"package", "source-repo"} (default "package" = fail-safe: a caller
-    # that forgets the arg gets the STRICTEST scan — over-flag the dev-command path, never
-    # miss a leak). The dev-command gate is FAIL-CLOSED: only an explicit "source-repo"
-    # suppresses it; the default, a typo, or any unknown value all run the strict scan.
-    # Only the dev-command pattern (_DEV_COMMAND_PATH_PATTERN) is gated by it;
-    # the 4 real host-path patterns + secrets + internal-strings are destination-independent
-    # and fire regardless. See _DEV_COMMAND_PATH_PATTERN's definition for the rationale.
+def _scan_text(rel: str, text: str, *, external: bool) -> list[ScanFinding]:
     findings: list[ScanFinding] = []
     # Prose files (.md/.rst/.txt) suppress the all-letter unquoted-secret false positive,
     # but NARROWLY (Gate-2 run_6e4bced6): the real FP is a SENTENCE — "a shared token =
@@ -330,18 +308,10 @@ def _scan_text(rel: str, text: str, *, external: bool, scan_context: str = "pack
             m = pat.search(line)
             if m:
                 findings.append(ScanFinding(rel, "host-path", m.group(0)[:60], i))
-        # dev-command path (backend/skills|scripts/) — a leak ONLY for a shipped PACKAGE
-        # (consumer has no backend/ tree); correct repo-relative content for a source-repo
-        # destination. Gated by scan_context so a landed REPORT-B is not false-flagged.
-        # FAIL-CLOSED (Gate-2 run_03c40277): suppress ONLY for the single known-safe value
-        # "source-repo"; EVERY other value (default "package", a typo, an unknown future
-        # context) runs the STRICT dev-command scan. An == "package" allowlist would
-        # silently fail-OPEN on a typo'd/unknown value (RP46/RP49) — the inverse of the
-        # fail-safe default this scan promises. Only an explicit "source-repo" suppresses.
-        if scan_context != "source-repo":
-            m = _DEV_COMMAND_PATH_PATTERN.search(line)
-            if m:
-                findings.append(ScanFinding(rel, "host-path", m.group(0)[:60], i))
+        # dev-command path (backend/skills|scripts/): the consumer has no backend/ tree
+        m = _DEV_COMMAND_PATH_PATTERN.search(line)
+        if m:
+            findings.append(ScanFinding(rel, "host-path", m.group(0)[:60], i))
         if external:
             for pat in _INTERNAL_STRING_PATTERNS:
                 m = pat.search(line)
@@ -350,18 +320,12 @@ def _scan_text(rel: str, text: str, *, external: bool, scan_context: str = "pack
     return findings
 
 
-def content_safety_scan(tree: Path, *, external: bool, scan_context: str = "package") -> list[ScanFinding]:
+def content_safety_scan(tree: Path, *, external: bool) -> list[ScanFinding]:
     """Walk the ENTIRE emitted tree, return findings. Pure — does not mutate (M2).
 
     ``external=True`` also flags internal-org strings (forbidden in a public package);
     secrets + host-paths are flagged on ANY target (a host-path breaks even a private
     install; a secret must never ship).
-
-    ``scan_context`` ∈ {"package", "source-repo"} (default "package", fail-safe) selects
-    whether the dev-command path pattern (backend/skills|scripts/) fires — a leak for a
-    shipped PACKAGE, legit content for a REPORT committed into the SwarmAI SOURCE repo.
-    See _DEV_COMMAND_PATH_PATTERN. The 4 real host-path patterns + secrets are
-    destination-independent and unaffected by this flag.
     """
     findings: list[ScanFinding] = []
     for path in sorted(tree.rglob("*")):
@@ -378,7 +342,7 @@ def content_safety_scan(tree: Path, *, external: bool, scan_context: str = "pack
             # Truly unreadable → fail LOUD: surface as a finding, never silent-skip.
             findings.append(ScanFinding(rel, "unreadable", "could not read file for scan", 0))
             continue
-        findings.extend(_scan_text(rel, text, external=external, scan_context=scan_context))
+        findings.extend(_scan_text(rel, text, external=external))
     return sorted(findings, key=lambda f: (f.file, f.line, f.kind))
 
 
@@ -778,14 +742,12 @@ def _compliant_skill_map(skills: list[str]) -> dict[str, str]:
 
 
 def _copy_skill_dirs(ddd_dir: Path, out_skills: Path, skills: list[str],
-                     sources: dict[str, Path] | None = None) -> list[str]:
+                     sources: dict[str, Path] | None = None) -> None:
     """Copy each included skill dir into the package under its AIM-COMPLIANT name,
     and set the emitted SKILL.md `name` to that same compliant value (name==dirname
     AND character-set-legal). Emit-layer only — the source dir/SKILL.md are untouched.
     A skill is read from the Brain's capabilities dir unless *sources* names another
-    dir for it (an enablement skill's product template, ``enablement_sources``).
-    Returns sorted relative files."""
-    copied: list[str] = []
+    dir for it (an enablement skill's product template, ``enablement_sources``)."""
     caps_root = ddd_path(ddd_dir, "capabilities")
     sources = sources or {}
     name_map = _compliant_skill_map(skills)  # raises on collision (fail-loud)
@@ -804,10 +766,6 @@ def _copy_skill_dirs(ddd_dir: Path, out_skills: Path, skills: list[str],
         shutil.copytree(src, dst, dirs_exist_ok=True, ignore=_ignore_build_noise)
         _rewrite_skill_name(dst / "SKILL.md", compliant)
         _rewrite_skill_body_refs(dst / "SKILL.md", name_map)
-        for f in sorted(dst.rglob("*")):
-            if f.is_file():
-                copied.append(str(f.relative_to(out_skills.parent)))
-    return sorted(copied)
 
 
 # Matches a top-level YAML frontmatter `name:` line (`re.MULTILINE` anchors to line
@@ -1284,7 +1242,7 @@ def _copy_understanding_orphans(ddd_dir: Path, dest: Path) -> list[str]:
     return written
 
 
-def _prune_empty_dirs(out_dir: Path, keep: frozenset[str] = frozenset()) -> list[str]:
+def _prune_empty_dirs(out_dir: Path, keep: frozenset[str] = frozenset()) -> None:
     """Fresh-clone integrity (AIM standard §10.4): git does NOT track empty directories,
     so an empty dir VANISHES on a fresh clone anyway — and an empty dir holds no file that
     could be referenced, so its disappearance breaks nothing. The correct handling is to
@@ -1299,15 +1257,12 @@ def _prune_empty_dirs(out_dir: Path, keep: frozenset[str] = frozenset()) -> list
     produce one, so it is fixed ONCE here over the whole emitted tree rather than patched
     per-helper (P8). A stray ``.gitkeep`` inside such a dir is itself scaffold noise (never
     real content), so a dir whose ONLY file is ``.gitkeep`` counts as empty and is pruned.
-    Run at the END of each emit target, before the ``res.files`` rebuild, so the manifest
-    reflects the pruned tree.
+    Run at the END of each emit target.
 
     ``keep`` is the set of top-level dir names that a manifest/plugin.json DECLARES and so
     must survive even when empty (e.g. open-plugin's ``hooks`` stub — the plugin.json points
     at it, so pruning it would dangle the declared path). A declared-but-empty dir is the ONE
-    legitimate empty dir; everything else is noise. Deterministic, sorted return of pruned
-    relative paths."""
-    pruned: list[str] = []
+    legitimate empty dir; everything else is noise."""
     # Deepest-first so pruning a child can then make its parent empty and prunable too
     # (a nested pure-placeholder chain collapses fully in one pass).
     for d in sorted((p for p in out_dir.rglob("*") if p.is_dir()),
@@ -1327,15 +1282,12 @@ def _prune_empty_dirs(out_dir: Path, keep: frozenset[str] = frozenset()) -> list
         real = [c for c in d.rglob("*") if c.is_file() and c.name != ".gitkeep"]
         if real:
             continue
-        rel = str(d.relative_to(out_dir))
         shutil.rmtree(d)
-        pruned.append(rel)
-    return sorted(pruned)
 
 
-def _copy_deliverables(ddd_dir: Path, out_dir: Path) -> list[str]:
+def _copy_deliverables(ddd_dir: Path, out_dir: Path) -> None:
     """Copy the DDD's ``deliverables/`` tree WHOLE (recursively, incl. binaries) into
-    ``out_dir/deliverables/`` as human-facing artifacts. Absent → no-op, returns [].
+    ``out_dir/deliverables/`` as human-facing artifacts. Absent → no-op.
 
     Payload boundary (run_eb45c28d): copy ONLY ``deliverables/`` — never sweep in
     ``.artifacts/`` / derived projections / decay-archives (live-tree noise). This
@@ -1350,7 +1302,7 @@ def _copy_deliverables(ddd_dir: Path, out_dir: Path) -> list[str]:
     """
     src = ddd_dir / _DELIVERABLES_DIR
     if not src.is_dir():
-        return []
+        return
     dst = out_dir / _DELIVERABLES_DIR
 
     def _ignore_escaping_links(dir_path: str, names: list[str]) -> set[str]:
@@ -1364,7 +1316,6 @@ def _copy_deliverables(ddd_dir: Path, out_dir: Path) -> list[str]:
         return drop
 
     shutil.copytree(src, dst, dirs_exist_ok=True, symlinks=True, ignore=_ignore_escaping_links)
-    return sorted(str(p.relative_to(out_dir)) for p in dst.rglob("*") if p.is_file())
 
 
 # Build-noise names that must NEVER ship inside a copied section (a live DDD's
@@ -1374,7 +1325,7 @@ _GATES_EXCLUDE_DIRS = frozenset({"__pycache__"})
 _GATES_EXCLUDE_SUFFIXES = frozenset({".pyc", ".pyo"})
 
 
-def _copy_gates(ddd_dir: Path, dst: Path) -> list[str]:
+def _copy_gates(ddd_dir: Path, dst: Path) -> None:
     """Copy the DDD's ③ ``3-gates/`` section WHOLE (recursively) into ``dst``.
 
     The gate section is MIXED — it holds ``.md`` standards (e.g. a security-coding
@@ -1386,7 +1337,7 @@ def _copy_gates(ddd_dir: Path, dst: Path) -> list[str]:
     - EXCLUDES ``__pycache__``/``*.pyc`` build noise (a live 3-gates has it next to
       its gate scripts; the deliverables zone does not) — run_f4d1489b payload boundary.
     - No-op when the section is absent OR contains only a ``.gitkeep`` (a freshly
-      scaffolded 3-gates ships nothing) — returns ``[]``.
+      scaffolded 3-gates ships nothing).
 
     Exfil guard (parity with ``_copy_corpus``/``_copy_deliverables``, Gate-2
     run_6e4bced6): ``symlinks=True`` preserves a link (never dereferences the target's
@@ -1394,7 +1345,7 @@ def _copy_gates(ddd_dir: Path, dst: Path) -> list[str]:
     """
     src = ddd_path(ddd_dir, "gates")
     if not src.is_dir():
-        return []
+        return
     # No-op if the section carries no real SHIPPABLE payload (only .gitkeep / empty /
     # excluded build-noise / an escaping symlink the copy stage would drop). The
     # escaping-symlink clause keeps this pre-check in lockstep with the _ignore closure
@@ -1409,7 +1360,7 @@ def _copy_gates(ddd_dir: Path, dst: Path) -> list[str]:
         and not (p.is_symlink() and _escapes_ddd(p, ddd_dir))
     ]
     if not real:
-        return []
+        return
 
     def _ignore(dir_path: str, names: list[str]) -> set[str]:
         drop: set[str] = set()
@@ -1426,7 +1377,6 @@ def _copy_gates(ddd_dir: Path, dst: Path) -> list[str]:
         return drop
 
     shutil.copytree(src, dst, dirs_exist_ok=True, symlinks=True, ignore=_ignore)
-    return sorted(str(p.relative_to(dst.parent)) for p in dst.rglob("*") if p.is_file())
 
 
 # CONTRACT-DRIVEN tool defaults — the FALLBACK when a DDD's aim.json declares no
@@ -1512,7 +1462,7 @@ def _build_claude_client_config(ddd_dir: Path) -> dict[str, Any]:
     return {"tools": tools}
 
 
-def _emit_gate_sops(ddd_dir: Path, sops_dir: Path) -> list[str]:
+def _emit_gate_sops(ddd_dir: Path, sops_dir: Path) -> None:
     """Emit each TOP-LEVEL ``.md`` gate STANDARD as ``agent-sops/<stem>.sop.md`` so the
     AIM runtime DISCOVERS it as a SOP (it recognizes ``agent-sops/*.sop.md`` only — a
     nested ``agent-sops/gates/foo.md`` ships but is undiscoverable; verified against the
@@ -1530,11 +1480,8 @@ def _emit_gate_sops(ddd_dir: Path, sops_dir: Path) -> list[str]:
     fail-loud-on-collision rather than a silent last-writer-wins overwrite."""
     gates_src = ddd_path(ddd_dir, "gates")
     if not gates_src.is_dir():
-        return []
-    emitted: list[str] = []
+        return
     for md in sorted(gates_src.glob("*.md")):  # TOP-LEVEL only (not context/includes/)
-        if md.name == ".gitkeep":
-            continue
         # Exfil guard parity with _copy_gates (line ~861): a gate .md that is a symlink
         # escaping the DDD must NOT be dereferenced into a .sop.md — else this new path
         # would leak the exact out-of-tree secret _copy_gates already drops (P8: the
@@ -1551,7 +1498,6 @@ def _emit_gate_sops(ddd_dir: Path, sops_dir: Path) -> list[str]:
                 f"clobber it) — rename the gate at the source"
             )
         target.write_text(md.read_text(encoding="utf-8"), encoding="utf-8")
-        emitted.append(target.name)
         # Remove the byte-duplicate original _copy_gates placed under gates/<stem>.md —
         # the discoverable .sop.md is now the single source for this standard.
         dup = sops_dir / "gates" / md.name
@@ -1559,7 +1505,6 @@ def _emit_gate_sops(ddd_dir: Path, sops_dir: Path) -> list[str]:
             dup.unlink()
     # A gates/ dir left empty by sopification (every gate was a top-level .md, no scripts /
     # includes) is pruned by _prune_empty_dirs at emit-end (§10.4) — no special-case here.
-    return emitted
 
 
 # ---------------------------------------------------------------------------
@@ -1571,13 +1516,12 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
     leaves the internal toolchain skills out, as the open plugin always does."""
     ddd_name = ddd_dir.name
     aim = _read_aim(ddd_dir)
-    domain, enablement_excl, unclassified = split_skills(ddd_dir)
+    domain, enablement_excl = split_skills(ddd_dir)
     domain, internal_excl = _without_internal(domain) if external else (domain, [])
     # with_enablement (opt-in, bare-host variant): ship the class-A enablement engine
     # as a portable copy so a host lacking SwarmAI/AIM built-ins can still USE the
     # capability — the declared native skills from the product templates, any other
-    # enablement dir from the Brain (enablement_sources). Unclassified is NEVER shipped
-    # (author-error guard). Default (False) is byte-identical to the lean package.
+    # enablement dir from the Brain (enablement_sources). Default (False) is byte-identical to the lean package.
     sources, from_templates, engine_warnings = (
         enablement_sources(ddd_dir, enablement_excl) if with_enablement else ({}, [], []))
     engine_skills = sorted(sources)
@@ -1585,14 +1529,11 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
     res = PackageResult(target=TARGET_AIM, out_dir=out_dir,
                         skills_included=skills_to_copy,
                         skills_excluded=sorted(
-                            ([] if with_enablement else enablement_excl) + unclassified
-                            + internal_excl),
+                            ([] if with_enablement else enablement_excl) + internal_excl),
                         warnings=list(engine_warnings),
                         enablement_templates=from_templates)
     for s in internal_excl:
         res.warnings.append(f"skill '{s}' is an internal toolchain skill → excluded (external destination)")
-    for s in unclassified:
-        res.warnings.append(f"skill '{s}' on disk but in NEITHER native_skills nor domain_skills → excluded (unclassified)")
     if with_enablement and engine_skills:
         res.warnings.append(f"with-enablement: shipping portable copy of enablement skill(s) {engine_skills} for bare foreign hosts")
 
@@ -1637,7 +1578,7 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
     # usage, AIM standard §7) is carried by the package README.md; the agent runtime
     # persona by context/SYSTEM_PROMPT.md. AGENTS.md is not an aim-build-scanned file (§2)
     # and has no machine consumer, so omitting it breaks nothing.
-    res.files += _copy_skill_dirs(ddd_dir, out_dir / "skills", skills_to_copy, sources)
+    _copy_skill_dirs(ddd_dir, out_dir / "skills", skills_to_copy, sources)
     res.warnings += _materialize_shared(ddd_dir, out_dir / "skills", skills_to_copy)
     ctx = out_dir / "context"
     ctx.mkdir(parents=True, exist_ok=True)
@@ -1659,7 +1600,7 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
     # Sedimented recall corpus → context/knowledge/ ; ③ gate section → agent-sops/gates/
     # (always-apply standards, co-located with the refresher SOP + covered by the
     # agentSops:["*"] dependency) ; human deliverables → deliverables/. ALL before the
-    # res.files rebuild + the orchestrator's content-safety scan, so gates are scanned too.
+    # orchestrator's content-safety scan, so gates are scanned too.
     corpus_files = _copy_corpus(ddd_dir, ctx / "knowledge")
     corpus_files += _copy_understanding_orphans(ddd_dir, ctx / "knowledge")
     _copy_gates(ddd_dir, sops / "gates")
@@ -1732,16 +1673,15 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
     _write_json(out_dir / "agents" / f"{normalize_name(ddd_name, prefix='')}.agent-spec.json", agent_spec)
 
     # Top-level README (authored-copy or generated fallback) — written BEFORE the
-    # res.files rebuild so it lands in the manifest AND is content-safety-scanned.
+    # orchestrator's scan so it is content-safety-scanned.
     (out_dir / "README.md").write_text(_render_readme(ddd_dir, skills_to_copy, sources),
                                        encoding="utf-8")
 
-    # Fresh-clone integrity (§10.4): PRUNE any empty / pure-.gitkeep-placeholder dir before
-    # the manifest rebuild — an empty dir holds no referenceable file, so shipping it is
+    # Fresh-clone integrity (§10.4): PRUNE any empty / pure-.gitkeep-placeholder dir
+    # — an empty dir holds no referenceable file, so shipping it is
     # pointless noise (production AIM packages ship 0 empty dirs).
     _prune_empty_dirs(out_dir)
 
-    res.files = sorted({str(p.relative_to(out_dir)) for p in out_dir.rglob("*") if p.is_file()})
     return res
 
 
@@ -1751,7 +1691,7 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
 def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = False) -> PackageResult:
     ddd_name = ddd_dir.name
     aim = _read_aim(ddd_dir)
-    domain, enablement_excl, unclassified = split_skills(ddd_dir)
+    domain, enablement_excl = split_skills(ddd_dir)
     domain, internal_excl = _without_internal(domain)
     # with_enablement (opt-in, bare-host variant): ship the class-A enablement engine
     # as a portable copy (enablement_sources: declared native skills from the product
@@ -1763,14 +1703,11 @@ def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bo
     res = PackageResult(target=TARGET_OPEN_PLUGIN, out_dir=out_dir,
                         skills_included=skills_to_copy,
                         skills_excluded=sorted(
-                            ([] if with_enablement else enablement_excl) + unclassified
-                            + internal_excl),
+                            ([] if with_enablement else enablement_excl) + internal_excl),
                         warnings=list(engine_warnings),
                         enablement_templates=from_templates)
     for s in internal_excl:
         res.warnings.append(f"skill '{s}' is an internal toolchain skill → excluded (never leaves the machine in an open plugin)")
-    for s in unclassified:
-        res.warnings.append(f"skill '{s}' on disk but in NEITHER native_skills nor domain_skills → excluded (unclassified)")
     if with_enablement and engine_skills:
         res.warnings.append(f"with-enablement: shipping portable copy of enablement skill(s) {engine_skills} for bare foreign hosts")
 
@@ -1793,7 +1730,7 @@ def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bo
     _write_json(out_dir / ".plugin" / "plugin.json", plugin_json)
 
     # skills/
-    res.files += _copy_skill_dirs(ddd_dir, out_dir / "skills", skills_to_copy, sources)
+    _copy_skill_dirs(ddd_dir, out_dir / "skills", skills_to_copy, sources)
     res.warnings += _materialize_shared(ddd_dir, out_dir / "skills", skills_to_copy)
 
     # agents/<ddd>.md — system prompt as a sub-agent markdown. Body = the DDD's authored
@@ -1834,16 +1771,15 @@ def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bo
     _copy_deliverables(ddd_dir, out_dir)
 
     # Top-level README (authored-copy or generated fallback) — same content as the AIM
-    # target; written BEFORE the res.files rebuild so it's in the manifest + scanned.
+    # target; written BEFORE the orchestrator's scan.
     (out_dir / "README.md").write_text(_render_readme(ddd_dir, skills_to_copy, sources),
                                        encoding="utf-8")
 
-    # Fresh-clone integrity (§10.4): PRUNE any empty / pure-.gitkeep-placeholder dir before
-    # the manifest rebuild — EXCEPT the dirs plugin.json declares (skills/agents/rules/hooks),
+    # Fresh-clone integrity (§10.4): PRUNE any empty / pure-.gitkeep-placeholder dir
+    # — EXCEPT the dirs plugin.json declares (skills/agents/rules/hooks),
     # which must survive even when empty (an empty hooks/ stub is a declared, valid path).
     _prune_empty_dirs(out_dir, keep=frozenset({"skills", "agents", "rules", "hooks"}))
 
-    res.files = sorted({str(p.relative_to(out_dir)) for p in out_dir.rglob("*") if p.is_file()})
     return res
 
 
@@ -1892,7 +1828,7 @@ def _extract_tools(ddd_dir: Path) -> tuple[list[str] | None, list[str] | None]:
 # ---------------------------------------------------------------------------
 # install.sh emitter — defensive by construction (Gate-1 M3)
 # ---------------------------------------------------------------------------
-def emit_install_script(out_dir: Path, plugin_name: str, *, is_aim_target: bool) -> Path:
+def emit_install_script(out_dir: Path, plugin_name: str) -> Path:
     """Emit a defensive install.sh. set -euo pipefail, quoted expansions,
     no-TTY-conservative, idempotent, guards fetched content. Passes bash -n."""
     lines = [
@@ -1989,15 +1925,12 @@ def package_ddd(
                                   external=external)
         elif target == TARGET_OPEN_PLUGIN:
             res = emit_target_open_plugin(ddd_dir, out_dir, with_enablement=with_enablement)
-            emit_install_script(out_dir, normalize_name(ddd_dir.name), is_aim_target=False)
+            emit_install_script(out_dir, normalize_name(ddd_dir.name))
         else:  # pragma: no cover - targets is checked against KNOWN_TARGETS above
             continue
 
-        # Content-safety scan over the EMITTED tree. scan_context="package": the output
-        # is a SHIPPED package (consumer has no backend/ tree), so the dev-command path
-        # pattern IS a leak here and must fire (run_aaa50c56 preserved). Explicit, not the
-        # default, so the destination contract is on record (run_03c40277).
-        findings = content_safety_scan(out_dir, external=external, scan_context="package")
+        # Content-safety scan over the EMITTED tree.
+        findings = content_safety_scan(out_dir, external=external)
         # Zone policy (XG decision A): the deliverables/ zone holds human-facing artifacts
         # (decks, diagrams), NOT agent-consumed context. A host-path in a deliverable does
         # not "break the package" the way it breaks recall corpus — so it is DOWNGRADED to a
@@ -2099,10 +2032,5 @@ def package_ddd(
             stamp["enablement_templates"] = res.enablement_templates
             stamp["enablement_hash"] = native.template_hash(res.enablement_templates)
         _write_json(res.out_dir / _SOURCE_STAMP_FILE, stamp)
-        # res.files was finalized by the emit_target_* call; refresh so the shipped-file
-        # manifest includes the stamp itself (otherwise res.files under-reports).
-        res.files = sorted(
-            {str(p.relative_to(res.out_dir)) for p in res.out_dir.rglob("*") if p.is_file()}
-        )
 
     return results

@@ -1,6 +1,6 @@
 """Tests for the Escalation Protocol v2 (core/escalation.py).
 
-Covers: data model, L0 INFORM, L1 CONSULT, L2 BLOCK, SSE event builder,
+Covers: data model, SSE event builder,
 persistence (save/load/list), resolution flow, Radar todo integration,
 timeout resolution, and REST API endpoints.
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import pytest
 
@@ -17,11 +18,8 @@ from core.escalation import (
     Escalation,
     Level,
     Option,
-    block,
     build_sse_event,
-    consult,
     get_open_escalations,
-    inform,
     load_escalation,
     resolve,
     resolve_expired,
@@ -30,81 +28,24 @@ from core.escalation import (
 
 
 # ---------------------------------------------------------------------------
-# L0 INFORM
+# Escalations as they are stored on disk
 # ---------------------------------------------------------------------------
 
-class TestInform:
-    def test_inform_creates_l0(self):
-        esc = inform(
-            title="Chose approach 2",
-            situation="PRODUCT.md aligns with caching strategy.",
-            trigger="CLEAR_EVALUATION",
-            pipeline_stage="evaluate",
-            project="TestProject",
-        )
-        assert esc.level == Level.INFORM
-        assert esc.status == "resolved"
-        assert esc.resolved_by == "swarm"
-        assert esc.title == "Chose approach 2"
-        assert esc.id.startswith("esc_")
-
-    def test_inform_no_options(self):
-        esc = inform(title="FYI", situation="All good.")
-        assert esc.options == []
-        assert esc.recommendation is None
-
-    def test_inform_with_evidence(self):
-        esc = inform(
-            title="Test",
-            situation="Context",
-            evidence=["PRODUCT.md: caching is priority #1"],
-        )
-        assert len(esc.evidence) == 1
+def _stored(level: Level, title: str, situation: str, options=(), **fields) -> Escalation:
+    return Escalation(**{
+        "id": f"esc_{uuid4().hex[:8]}", "level": level, "trigger": "AMBIGUOUS_SCOPE",
+        "title": title, "situation": situation, "options": list(options),
+        "created_at": datetime.now(timezone.utc).isoformat(), **fields})
 
 
-# ---------------------------------------------------------------------------
-# L2 BLOCK
-# ---------------------------------------------------------------------------
+def block(title: str, situation: str, options=(), **fields) -> Escalation:
+    return _stored(Level.BLOCK, title, situation, options, **fields)
 
-class TestBlock:
-    def test_block_creates_l2_open(self):
-        esc = block(
-            title="Ambiguous scope: improve performance",
-            situation="Cannot determine what to optimize.",
-            options=[
-                Option(label="API latency", description="Focus on backend response times"),
-                Option(label="UI render", description="Focus on frontend paint time"),
-                Option(label="Discuss", description="Let me explain more"),
-            ],
-            trigger="AMBIGUOUS_SCOPE",
-            pipeline_stage="evaluate",
-            project="ClientApp",
-        )
-        assert esc.level == Level.BLOCK
-        assert esc.status == "open"
-        assert len(esc.options) == 3
-        assert esc.resolved_at is None
 
-    def test_block_with_recommendation(self):
-        esc = block(
-            title="Architecture choice",
-            situation="Monolith vs microservice.",
-            options=[
-                Option(label="Monolith", description="Keep it simple", is_recommendation=True),
-                Option(label="Microservice", description="Scale later"),
-            ],
-            recommendation="Monolith — team of 1, not worth the overhead.",
-        )
-        assert esc.recommendation is not None
-        assert esc.options[0].is_recommendation is True
-
-    def test_block_without_project_is_ephemeral(self):
-        esc = block(
-            title="What to focus on?",
-            situation="Multiple priorities.",
-            options=[Option(label="A", description="Option A")],
-        )
-        assert esc.project is None
+def consult(title: str, situation: str, options=(), **fields) -> Escalation:
+    """An L1 question whose override window ends in a day."""
+    end = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+    return _stored(Level.CONSULT, title, situation, options, **{"timeout_at": end, **fields})
 
 
 # ---------------------------------------------------------------------------
@@ -166,17 +107,11 @@ class TestSSEEvent:
         assert event["options"][0]["risk"] == "low"
 
     def test_event_is_json_serializable(self):
-        esc = inform(title="T", situation="S", evidence=["e1"])
+        esc = block(title="T", situation="S", evidence=["e1"])
         event = build_sse_event(esc)
         # Must not raise
         serialized = json.dumps(event)
         assert '"type": "escalation"' in serialized
-
-    def test_inform_event_has_level_0(self):
-        esc = inform(title="T", situation="S")
-        event = build_sse_event(esc)
-        assert event["level"] == 0
-        assert event["levelName"] == "INFORM"
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +142,7 @@ class TestPersistence:
         assert loaded.options[0].label == "A"
 
     def test_save_noop_without_project(self, workspace):
-        esc = inform(title="T", situation="S")
+        esc = block(title="T", situation="S")
         # Should not raise
         save_escalation(workspace, esc)
         # Nothing was written
@@ -268,29 +203,6 @@ def _sample_options() -> list[Option]:
 # ---------------------------------------------------------------------------
 
 class TestConsult:
-    def test_creates_open_with_timeout(self):
-        esc = consult(
-            "Architecture choice", "Two approaches possible",
-            _sample_options(), recommendation="Option A", timeout_hours=24,
-        )
-        assert esc.level == Level.CONSULT
-        assert esc.status == "open"
-        assert esc.timeout_at is not None
-        assert esc.recommendation == "Option A"
-        timeout = datetime.fromisoformat(esc.timeout_at)
-        delta = timeout - datetime.now(timezone.utc)
-        assert 23 < delta.total_seconds() / 3600 < 25
-
-    def test_zero_timeout_disables_auto_accept(self):
-        esc = consult("Q", "S", _sample_options(), timeout_hours=0)
-        assert esc.timeout_at is None
-
-    def test_custom_timeout(self):
-        esc = consult("Q", "S", _sample_options(), timeout_hours=4)
-        timeout = datetime.fromisoformat(esc.timeout_at)
-        delta = timeout - datetime.now(timezone.utc)
-        assert 3 < delta.total_seconds() / 3600 < 5
-
     def test_consult_sse_event(self):
         esc = consult("Q", "S", _sample_options(), recommendation="A")
         evt = build_sse_event(esc)
@@ -309,7 +221,7 @@ class TestConsult:
         (ws / "Projects" / "P" / ".artifacts" / "escalations").mkdir(parents=True)
         esc = consult(
             "Q", "S", _sample_options(),
-            project="P", recommendation="A", timeout_hours=12,
+            project="P", recommendation="A",
         )
         save_escalation(ws, esc)
         loaded = load_escalation(ws, "P", esc.id)
@@ -329,19 +241,14 @@ class TestTimeoutResolution:
 
     def _make_expired_consult(self, **kwargs) -> Escalation:
         """Create an L1 CONSULT with timeout in the past."""
-        esc = consult(
+        return consult(
             kwargs.get("title", "Expired Q"),
             kwargs.get("situation", "Sit"),
             kwargs.get("options", _sample_options()),
             project=kwargs.get("project", "P"),
             recommendation=kwargs.get("recommendation", "Option A"),
-            timeout_hours=1,
+            timeout_at=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
         )
-        # Overwrite timeout to the past
-        return Escalation(**{
-            **esc.__dict__,
-            "timeout_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
-        })
 
     def test_resolves_expired_l1(self, workspace):
         esc = self._make_expired_consult()
@@ -357,7 +264,7 @@ class TestTimeoutResolution:
         assert loaded.status == "resolved"
 
     def test_skips_non_expired(self, workspace):
-        esc = consult("Future", "S", _sample_options(), project="P", timeout_hours=24)
+        esc = consult("Future", "S", _sample_options(), project="P")
         save_escalation(workspace, esc)
         assert resolve_expired(workspace, "P") == []
 

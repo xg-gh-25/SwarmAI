@@ -98,11 +98,12 @@ def esc_ws(tmp_path, monkeypatch):
 
 
 def _esc(ws):
-    from core.escalation import Option, block, save_escalation
-    esc = block("Which store?", "Two stores fit.", [
-        Option(label="SQLite", description="local file, no server"),
-        Option(label="Postgres", description="a server", is_recommendation=True)],
-        project="P", recommendation="Postgres")
+    from core.escalation import Escalation, Level, Option, save_escalation
+    esc = Escalation(id="esc_00000001", level=Level.BLOCK, trigger="AMBIGUOUS_SCOPE",
+                     title="Which store?", situation="Two stores fit.", options=[
+                         Option(label="SQLite", description="local file, no server"),
+                         Option(label="Postgres", description="a server", is_recommendation=True)],
+                     project="P", recommendation="Postgres", created_at="2026-12-01T00:00:00+00:00")
     save_escalation(ws, esc)
     return esc
 

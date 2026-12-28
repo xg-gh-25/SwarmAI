@@ -1,7 +1,8 @@
-"""Escalation Protocol — human-in-the-loop for the autonomous pipeline.
+"""Escalation Protocol — questions for the person, stored per project.
 
-Provides structured escalation from any pipeline stage when Swarm needs
-human judgment.
+Reads, resolves and lists the escalations stored under a project. Nothing in the
+product raises a new one (the skill snippets that did were removed with s_evaluate's
+rewrite); the stored ones stay readable and answerable.
 
 Three escalation levels:
 
@@ -15,9 +16,6 @@ At L0 (no project), escalations are ephemeral (in-chat only).
 At L1+ (project exists), escalations are persisted to ``.artifacts/escalations/``.
 
 Public API:
-  - ``inform()``            — L0: emit FYI annotation (no action needed)
-  - ``consult()``           — L1: emit override-window question (pipeline continues)
-  - ``block()``             — L2: emit blocking question (pipeline pauses)
   - ``resolve()``           — Resolve an open escalation
   - ``resolve_expired()``   — Auto-resolve expired L1 CONSULTs
   - ``build_sse_event()``   — Build SSE event dict from an Escalation
@@ -29,10 +27,9 @@ import json
 import logging
 import tempfile
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from enum import IntEnum
 from pathlib import Path
-from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +45,7 @@ class Level(IntEnum):
     BLOCK = 2     # Paused — pipeline waits for human decision
 
 
-# An escalation's ``trigger`` is a free short name its caller gives (s_evaluate uses, e.g.,
-# AMBIGUOUS_SCOPE, CONFLICTING_PRIORITIES, MISSING_INFORMATION). Only a question the
+# An escalation's ``trigger`` is a free short name (e.g. AMBIGUOUS_SCOPE). Only a question the
 # person alone can answer blocks (AGENT.md § Escalation, Needs You admission): what "done"
 # means, which of their priorities wins, facts only they have. A cost, a queue, a design
 # choice inside the work, a review finding or a failing test is Swarm's to decide, never a
@@ -100,133 +96,8 @@ class Escalation:
     resolution: str | None = None
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Factory functions
-# ─────────────────────────────────────────────────────────────────────────────
-
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _make_id() -> str:
-    return f"esc_{uuid4().hex[:8]}"
-
-
-def inform(
-    title: str,
-    situation: str,
-    *,
-    trigger: str = "CLEAR_EVALUATION",
-    pipeline_stage: str = "",
-    project: str | None = None,
-    evidence: list[str] | None = None,
-) -> Escalation:
-    """Create an L0 INFORM escalation — FYI, no action needed.
-
-    The pipeline continues immediately.  This is an annotation, not a gate.
-    """
-    return Escalation(
-        id=_make_id(),
-        level=Level.INFORM,
-        trigger=trigger,
-        title=title,
-        situation=situation,
-        evidence=evidence or [],
-        project=project,
-        pipeline_stage=pipeline_stage,
-        status="resolved",       # L0 is auto-resolved on creation
-        created_at=_now_iso(),
-        resolved_at=_now_iso(),
-        resolved_by="swarm",
-    )
-
-
-def block(
-    title: str,
-    situation: str,
-    options: list[Option],
-    *,
-    trigger: str = "AMBIGUOUS_SCOPE",
-    recommendation: str | None = None,
-    pipeline_stage: str = "",
-    project: str | None = None,
-    evidence: list[str] | None = None,
-    upstream_artifacts: list[str] | None = None,
-) -> Escalation:
-    """Create an L2 BLOCK escalation — pipeline pauses until human decides.
-
-    Args:
-        title: One-line summary (e.g. "Ambiguous scope: improve performance")
-        situation: Full context (2-3 sentences)
-        options: Choices for the human. Include a "Discuss" option if helpful.
-        trigger: A short machine-readable name of what raised it (free string).
-        recommendation: Swarm's pick, or None if genuinely unsure.
-        pipeline_stage: Current pipeline stage (evaluate/think/plan/etc.)
-        project: Project name, or None for L0 sessions.
-        evidence: DDD doc excerpts, artifact references, data points.
-        upstream_artifacts: IDs of artifacts consumed in this pipeline run.
-    """
-    return Escalation(
-        id=_make_id(),
-        level=Level.BLOCK,
-        trigger=trigger,
-        title=title,
-        situation=situation,
-        options=options,
-        recommendation=recommendation,
-        evidence=evidence or [],
-        project=project,
-        pipeline_stage=pipeline_stage,
-        upstream_artifacts=upstream_artifacts or [],
-        status="open",
-        created_at=_now_iso(),
-    )
-
-
-def consult(
-    title: str,
-    situation: str,
-    options: list[Option],
-    *,
-    trigger: str = "NON_OBVIOUS_CHOICE",
-    recommendation: str | None = None,
-    pipeline_stage: str = "",
-    project: str | None = None,
-    evidence: list[str] | None = None,
-    upstream_artifacts: list[str] | None = None,
-    timeout_hours: int = 24,
-) -> Escalation:
-    """Create an L1 CONSULT escalation — pipeline continues, override window.
-
-    Swarm acts on its ``recommendation`` immediately.  The human has
-    ``timeout_hours`` to override.  If no response, the recommendation
-    is auto-accepted.
-
-    Args:
-        timeout_hours: Hours before auto-accepting the recommendation.
-            Default 24h.  Set to 0 to disable timeout (acts like BLOCK).
-    """
-    now = datetime.now(timezone.utc)
-    timeout_at = (
-        (now + timedelta(hours=timeout_hours)).isoformat()
-        if timeout_hours > 0 else None
-    )
-    return Escalation(
-        id=_make_id(),
-        level=Level.CONSULT,
-        trigger=trigger,
-        title=title,
-        situation=situation,
-        options=options,
-        recommendation=recommendation,
-        evidence=evidence or [],
-        project=project,
-        pipeline_stage=pipeline_stage,
-        upstream_artifacts=upstream_artifacts or [],
-        status="open",
-        created_at=now.isoformat(),
-        timeout_at=timeout_at,
-    )
 
 
 def resolve(esc: Escalation, resolution: str, *, resolved_by: str) -> Escalation:

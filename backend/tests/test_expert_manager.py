@@ -13,7 +13,7 @@ RP47 (test-theater) defense is explicit here:
 from pathlib import Path
 
 
-from core.expert_manager import REQUIRED_FIELDS, ExpertManager, scan_experts
+from core.expert_manager import REQUIRED_FIELDS, ExpertManager
 
 # INDEPENDENT statement of intent — the 9 code experts after the S6-4 merge. Sourced
 # from the design roster (2026-10-24 usable-by-anyone §3.5.1), NOT from scan_experts() — so this list
@@ -28,7 +28,7 @@ _EXPERTS_ROOT = Path(__file__).resolve().parents[1] / "experts"
 
 def test_real_tree_enumerates_exactly_the_12_code_experts():
     """scan_experts() over the real tree returns exactly the 12 expected code experts."""
-    registry = scan_experts()
+    registry = ExpertManager().scan_experts()
     code_ids = {eid for eid, info in registry.items() if info.domain == "code"}
     assert code_ids == EXPECTED_CODE_EXPERTS, (
         f"registry code experts != expected roster.\n"
@@ -39,7 +39,7 @@ def test_real_tree_enumerates_exactly_the_12_code_experts():
 
 def test_every_code_expert_has_all_7_fields_nonempty():
     """Each code expert carries all 7 REQUIRED_FIELDS, non-empty (AC3)."""
-    registry = scan_experts()
+    registry = ExpertManager().scan_experts()
     for eid in EXPECTED_CODE_EXPERTS:
         info = registry.get(eid)
         assert info is not None, f"expert '{eid}' absent from registry"
@@ -64,7 +64,7 @@ def test_every_code_expert_has_all_7_fields_nonempty():
 
 def test_core_stance_is_excluded_from_registry():
     """The _core adversarial-stance skeleton is NOT a dispatchable expert."""
-    registry = scan_experts()
+    registry = ExpertManager().scan_experts()
     assert not any(info.domain == "_core" for info in registry.values()), (
         "a domain=_core file leaked into the dispatchable registry"
     )

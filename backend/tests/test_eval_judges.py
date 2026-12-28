@@ -139,9 +139,9 @@ def _labels(ws, sha, *pairs):
 def test_both_rates_and_the_not_calibrated_mark(ws):
     """Both rates: of the low scores labelled, the share the owner agreed with; of the
     random normal-scored ones, the share the owner said had a problem. Calibrated only
-    with 20 labels and both outcomes among them; the Online view and its trend say so."""
+    with 20 labels and both outcomes among them; the Online view says so."""
     sha = ss.JUDGE_PROMPT_SHA
-    _state(ws, trend=[{"week": "2026-W43", "judge_prompt_sha": sha, "rates": {}}, {"week": "2026-W42", "rates": {}}])
+    _state(ws, trend=[{"week": "2026-W43", "judge_prompt_sha": sha, "rates": {}}])
     svc = EvalService(workspace_root=ws)
     _labels(ws, sha, *([("low", "agree")] * 9 + [("low", "disagree")] * 3 + [("normal", "agree")] * 6
                        + [("normal", "disagree")] * 1))
@@ -151,16 +151,13 @@ def test_both_rates_and_the_not_calibrated_mark(ws):
     assert summary["labels"] == 19 and summary["calibrated"] is False          # 19: not yet
     view = svc.get_session_quality()
     assert view["calibration"]["calibrated"] is False
-    assert [t["judge_calibrated"] for t in view["trend"]] == [False, None]
     _labels(ws, sha, *([("low", "agree")] * 9 + [("low", "disagree")] * 3 + [("normal", "agree")] * 7
                        + [("normal", "disagree")] * 1))
     assert svc._calibration_summary()["calibrated"] is True                     # 20, both ways
-    assert [t["judge_calibrated"] for t in svc.get_session_quality()["trend"]] == [True, None]
     _labels(ws, sha, *([("low", "agree")] * 25))
     one_way = svc._calibration_summary()
     assert one_way["calibrated"] is False and one_way["normal"]["rate"] is None   # never checked for misses
-    old = svc._calibration_summary("old000000000")
-    assert old["labels"] == 0 and old["calibrated"] is False
+    assert svc._calibration_entries("old000000000") == {}      # another prompt's labels do not count
 
 
 def test_labels_for_an_older_prompt_do_not_count(ws):

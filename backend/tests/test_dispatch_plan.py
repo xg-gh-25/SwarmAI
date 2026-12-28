@@ -92,9 +92,9 @@ def test_p3_three_per_package_and_the_plans_total_in_flight_included(flights):
     # a lead run's total is given (max_plan): 39 in the log and one in flight (another
     # plan's rows do not count)
     log = [{"plan": "pl_0000bbbb", "wp": f"X{i}"} for i in range(39)] + [{"plan": "pl_ffff0000", "wp": "Y"}]
-    _reserve(log, "Z1", key="pl_0000bbbb", max_plan=40)
-    with pytest.raises(dp.CountRefused, match="has dispatched 40 packages"):
-        _reserve(log, "Z2", key="pl_0000bbbb", max_plan=40)
+    _reserve(log, "Z1", key="pl_0000bbbb", max_plan=40, kind="child")
+    with pytest.raises(dp.CountRefused, match="has dispatched 40 children"):
+        _reserve(log, "Z2", key="pl_0000bbbb", max_plan=40, kind="child")
     assert dp.MAX_WP_DISPATCHES == 3
 
 

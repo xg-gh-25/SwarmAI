@@ -643,15 +643,13 @@ _WORDS = {
         "again_cmd": "(`swarm_out rerun`, or `swarm_out plan dispatch --again <wp> --note-file F`)",
         "open": "still has an open dispatch: accept or discard it first",
         "self": "do it yourself, or leave it out and tell the person",
-        "total": "packages", "rest": "do the rest yourself, leave it out and tell the person, or start a new "
-                                     "plan for the rest with --new",
     },
 }
 
 
 def reserve(key: str, wp: str, rows: "Iterable[dict] | Callable[[], Iterable[dict]]", *,
             belongs: Callable[[dict], bool], again: bool, is_open: Callable[[dict], bool],
-            max_wp: int = MAX_WP_DISPATCHES, max_plan: Optional[int] = None,
+            max_plan: Optional[int] = None,
             kind: str = "plan") -> None:
     """Count one dispatch of work package *wp* of the plan *key* (a session plan's id or a
     lead run's id) and hold its place, or raise CountRefused naming the rule. *rows*: the
@@ -659,7 +657,7 @@ def reserve(key: str, wp: str, rows: "Iterable[dict] | Callable[[], Iterable[dic
     count's lock); *belongs*: whether a row is one of this plan's. Without *again* a
     package that went out, or is going out now, is refused (a new attempt says it is
     one); with it, one that never went out, is going out now or still has an open dispatch
-    (*is_open*). At most *max_wp* dispatches of one package and, when given, *max_plan*
+    (*is_open*). At most ``MAX_WP_DISPATCHES`` dispatches of one package and, when given, *max_plan*
     of the plan (a lead run's total), in flight included. Each one let through is ``release``d when its dispatch ends."""
     w = _WORDS[kind]
     with _DISPATCH_LOCK:
@@ -680,8 +678,8 @@ def reserve(key: str, wp: str, rows: "Iterable[dict] | Callable[[], Iterable[dic
             raise CountRefused(f"{wp} never went out: dispatch it, not again")
         if again and any(is_open(r) for r in mine):
             raise CountRefused(f"{wp} {w['open']}")
-        if sent >= max_wp:
-            raise CountRefused(f"{wp} was dispatched {sent} times already (at most {max_wp}): {w['self']}")
+        if sent >= MAX_WP_DISPATCHES:
+            raise CountRefused(f"{wp} was dispatched {sent} times already (at most {MAX_WP_DISPATCHES}): {w['self']}")
         total = len(log) + sum(n for (k, _), n in inflight.items() if k == key)
         if max_plan is not None and total >= max_plan:
             raise CountRefused(f"{key} has dispatched {total} {w['total']} (at most {max_plan}): {w['rest']}")

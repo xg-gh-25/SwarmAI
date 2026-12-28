@@ -74,9 +74,9 @@ def _ts(value: Any) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def _first_line(text: Any, limit: int = 200) -> str:
+def _first_line(text: Any) -> str:
     line = str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
-    return line[:limit]
+    return line[:200]
 
 
 def _label(case: Mapping[str, Any] | None, cid: str, lang: str) -> str:
@@ -194,7 +194,7 @@ def _bvt_failures(latest: Mapping[str, Any] | None, by_id) -> list[dict]:
     return out
 
 
-def _not_measured(runs: Sequence[Mapping[str, Any]], by_id) -> list[dict]:
+def _not_measured(runs: Sequence[Mapping[str, Any]]) -> list[dict]:
     if not runs:
         return []
     from scripts.eval_runner import retired_check_result
@@ -438,7 +438,7 @@ def _overdue(runs, full_runs, state, now: datetime) -> list[dict]:
     return out
 
 
-def _always_failing(full_runs: Sequence[Mapping[str, Any]], by_id) -> list[dict]:
+def _always_failing(full_runs: Sequence[Mapping[str, Any]]) -> list[dict]:
     from scripts.eval_runner import retired_check_result
 
     if len(full_runs) < _BROKEN_RUNS:
@@ -523,9 +523,9 @@ def build_follow_ups(history: Sequence[Mapping[str, Any]], cases: Sequence[Mappi
     # case is neither, and must not hide what the last real run found.
     measured = [r for r in runs if run_line(r) != "probe"]
     bvt_run = next((r for r in measured if (r.get("bvt") or {}).get("total")), None)
-    items = (_bvt_failures(bvt_run, by_id) + _not_measured(measured, by_id)
+    items = (_bvt_failures(bvt_run, by_id) + _not_measured(measured)
              + _offline_regressions(full_runs, by_id) + _online(online_state, include_session_text)
-             + _overdue(runs, full_runs, online_state, now) + _always_failing(full_runs, by_id)
+             + _overdue(runs, full_runs, online_state, now) + _always_failing(full_runs)
              + _golden_set(cases, shadowed))
     return sorted(items, key=lambda i: (_SEVERITY[i["severity"]], i["rule"]))
 

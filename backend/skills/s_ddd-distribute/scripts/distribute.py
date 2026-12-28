@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     for r in results:
         print(f"\n✓ {r.target} → {r.out_dir}")
         print(f"   skills included (class-B domain): {r.skills_included}")
-        print(f"   skills excluded (class-A / unclassified): {r.skills_excluded}")
+        print(f"   skills excluded (class-A enablement / internal): {r.skills_excluded}")
         for w in r.warnings:
             print(f"   ⚠ {w}")
     return 0

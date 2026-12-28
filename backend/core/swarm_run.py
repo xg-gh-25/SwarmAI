@@ -52,9 +52,8 @@ from typing import Any, Callable, Iterable, Optional
 
 logger = logging.getLogger(__name__)
 
-#: dispatches of one work package, corrections and replacements included (design §6.4;
-#: counted by core/dispatch_plan.reserve, the counters every plan shares)
-from core.dispatch_plan import MAX_WP_DISPATCHES, WP_RE  # noqa: E402  (one definition each)
+# the counters every plan shares are in core/dispatch_plan.reserve (MAX_WP_DISPATCHES)
+from core.dispatch_plan import WP_RE  # noqa: E402  (one definition)
 #: dispatches of one Swarm Run in all: its plan's packages and their corrections; a work
 #: package renamed in the plan does not reset its count here
 MAX_RUN_DISPATCHES = 40
@@ -340,7 +339,7 @@ def check_child_dispatch(parent_run: str, wp: str, session: Optional[str],
     from core import dispatch_plan
     try:
         dispatch_plan.reserve(parent_run, wp, rows, belongs=lambda r: r.get("parent_run") == parent_run,
-                              again=again, is_open=dispatch_plan.is_open, max_wp=MAX_WP_DISPATCHES,
+                              again=again, is_open=dispatch_plan.is_open,
                               max_plan=MAX_RUN_DISPATCHES, kind="child")
     except dispatch_plan.CountRefused as exc:
         raise ChildRefused(str(exc)) from None

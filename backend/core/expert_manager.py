@@ -14,7 +14,7 @@ be read differently here than anywhere else (no second YAML parser to drift,
 avoids the C042 "build a mechanism that already exists" trap).
 
 Consumers:
-    * ``GET /api/experts`` (R2 UI) aggregates ``scan_experts()`` by domain.
+    * ``GET /api/experts`` (R2 UI) aggregates ``ExpertManager.scan_experts()`` by domain.
     * ``scripts/lint_experts.py`` is the fail-closed ADMISSION gate; this module is
       the read-side registry. They are independent on purpose (defense-in-depth):
       the registry enumerates what IS valid, the linter rejects what is NOT.
@@ -27,7 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core.skill_manager import SkillParseError, parse_frontmatter
+from core.skill_manager import parse_frontmatter
 
 # Repo-relative anchor: this file is backend/core/expert_manager.py, so parents[1]
 # is backend/. The experts tree is backend/experts/.
@@ -61,7 +61,6 @@ class ExpertInfo:
     domain: str
     scope: str
     visibility: str
-    path: Path
     missing_fields: tuple[str, ...] = field(default=())
 
     @property
@@ -107,7 +106,7 @@ class ExpertManager:
                 registry[md.stem] = ExpertInfo(
                     expert_id=md.stem, display_name_zh="", display_name_en="",
                     domain="", scope="", visibility="",
-                    path=md, missing_fields=REQUIRED_FIELDS,
+                    missing_fields=REQUIRED_FIELDS,
                 )
                 continue
 
@@ -127,7 +126,6 @@ class ExpertManager:
                 domain=domain,
                 scope=str(meta.get("scope", "") or ""),
                 visibility=str(meta.get("visibility", "") or ""),
-                path=md,
                 missing_fields=missing,
             )
         return registry
@@ -142,19 +140,8 @@ class ExpertManager:
         return grouped
 
 
-# Module-level convenience singleton (mirrors skill_manager's module-level fns).
-_default_manager = ExpertManager()
-
-
-def scan_experts() -> dict[str, ExpertInfo]:
-    """Enumerate the default experts tree. See ``ExpertManager.scan_experts``."""
-    return _default_manager.scan_experts()
-
-
 __all__ = [
     "ExpertManager",
     "ExpertInfo",
-    "scan_experts",
     "REQUIRED_FIELDS",
-    "SkillParseError",
 ]

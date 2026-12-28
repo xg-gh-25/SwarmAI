@@ -124,7 +124,7 @@ def test_each_rule_refuses_with_its_reason(brain: Path, entry, reason) -> None:
 def test_only_a_newborn_brain_is_written(brain: Path) -> None:
     write_setup_state(brain, "ready")
     assert _run(brain, GOOD)["status"] == "refused"
-    assert sk.is_skeleton("PRODUCT.md", ddd_path(brain, "PRODUCT.md").read_text(), "Acme")
+    assert ddd_path(brain, "PRODUCT.md").read_text().rstrip() == sk.render_skeleton("PRODUCT.md", "Acme").rstrip()
 
 
 def test_a_doc_someone_else_changed_is_left_alone(brain: Path) -> None:

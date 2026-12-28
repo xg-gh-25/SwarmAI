@@ -765,7 +765,7 @@ class TestSharedMaterialization:
         # emit WITHOUT _shared
         ddd = build_fixture_ddd(tmp_path, name="NoShared_A")
         [res] = pk.package_ddd(ddd, tmp_path / "out_a", targets=["aim-capabilities"])
-        files_no_shared = sorted(res.files)
+        files_no_shared = [p for p in res.out_dir.rglob("*") if p.is_file()]
         # no client.py should appear anywhere in the emitted skills
         for skill in res.skills_included:
             assert not (res.out_dir / "skills" / skill / "scripts" / "client.py").exists()
@@ -1274,11 +1274,10 @@ class TestReadme:
             assert r.read_text(encoding="utf-8") == authored
 
     def test_readme_in_manifest_and_scanned(self, tmp_path):
-        """AC4: README is written BEFORE res.files rebuild → it lands in the manifest
-        (res.files) and is therefore covered by the content-safety scan."""
+        """AC4: README is part of the emitted tree the content-safety scan walks."""
         ddd = build_fixture_ddd(tmp_path)
         [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
-        assert "README.md" in res.files, "README must be in the emitted manifest (res.files)"
+        assert (res.out_dir / "README.md").is_file()
 
     def test_authored_readme_with_host_path_blocks(self, tmp_path):
         """AC4 (teeth): README is agent-consumed context, NOT a deliverable — a host-path
@@ -2231,7 +2230,7 @@ class TestGate2ProvenanceHardening:
         cache.mkdir(parents=True, exist_ok=True)
         (cache / "run.cpython-312.pyc").write_bytes(b"\x00compiled\x01")
         [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
-        shipped = [f for f in res.files if "__pycache__" in f or f.endswith(".pyc")]
+        shipped = [str(p) for p in res.out_dir.rglob("*") if "__pycache__" in p.parts or p.suffix == ".pyc"]
         assert shipped == [], f"build noise shipped into the package: {shipped}"
 
     def test_source_hash_is_collision_safe_against_nul_bytes(self, tmp_path):
@@ -2250,49 +2249,19 @@ class TestGate2ProvenanceHardening:
 
 
 # ---------------------------------------------------------------------------
-# Run B (G5): scan_context — the backend/(skills|scripts)/ dev-command pattern
-# is a leak for a shipped PACKAGE (consumer has no backend/ tree, run_aaa50c56)
-# but a FALSE POSITIVE for a REPORT committed into the SwarmAI SOURCE repo (where
-# backend/skills/ IS the real tree). scan_context distinguishes the two; the 4
-# real host-path patterns fire in BOTH contexts (fail-safe).
+# The backend/(skills|scripts)/ dev-command pattern: a leak in a shipped package
+# (the consumer has no backend/ tree, run_aaa50c56).
 # ---------------------------------------------------------------------------
-class TestScanContext:
-    def test_dev_command_path_flagged_in_package_context(self):
-        # backend/skills/foo in a shipped package = dev-command leak → flagged.
-        findings = pk._scan_text("doc.md", "see backend/skills/s_foo/SKILL.md",
-                                 external=False, scan_context="package")
-        kinds = {(f.kind) for f in findings}
-        assert "host-path" in kinds, f"backend/skills/ must flag in package context: {findings}"
+class TestDevCommandPath:
+    def test_dev_command_path_is_flagged(self):
+        for line in ("see backend/skills/s_foo/SKILL.md", "backend/scripts/foo.py"):
+            findings = pk._scan_text("doc.md", line, external=False)
+            assert any(f.kind == "host-path" for f in findings), findings
 
-    def test_dev_command_path_allowed_in_source_repo_context(self):
-        # The SAME path in a REPORT committed into the source repo = legit content → NOT flagged.
-        findings = pk._scan_text("REPORT.md", "see backend/skills/s_foo/SKILL.md",
-                                 external=True, scan_context="source-repo")
-        assert findings == [], f"backend/skills/ must NOT flag in source-repo context: {findings}"
-
-    def test_real_host_path_flagged_in_BOTH_contexts(self):
-        # The 4 real host-path patterns are destination-independent → flag everywhere.
+    def test_real_host_path_is_flagged(self):
         line = "path /Us" + "ers/jsmith/.swarm-ai/SwarmWS and SwarmAI-Workspace/x"
-        for ctx in ("package", "source-repo"):
-            findings = pk._scan_text("f.md", line, external=True, scan_context=ctx)
-            kinds = [f.kind for f in findings]
-            assert kinds.count("host-path") >= 2, (
-                f"real host-path must flag in {ctx} context (dest-independent): {findings}")
-
-    def test_default_context_is_package_failsafe(self):
-        # A caller that forgets scan_context gets the STRICTEST behavior (over-flag,
-        # never miss a leak). backend/skills/ flags under the default.
-        findings = pk._scan_text("doc.md", "backend/scripts/foo.py", external=False)
-        assert any(f.kind == "host-path" for f in findings), (
-            f"default scan_context must be 'package' (fail-safe over-flag): {findings}")
-
-    def test_content_safety_scan_threads_context(self, tmp_path):
-        # content_safety_scan must pass scan_context through to _scan_text.
-        (tmp_path / "REPORT.md").write_text("refs backend/skills/s_foo/SKILL.md\n")
-        pkg = pk.content_safety_scan(tmp_path, external=True, scan_context="package")
-        src = pk.content_safety_scan(tmp_path, external=True, scan_context="source-repo")
-        assert any(f.kind == "host-path" for f in pkg), "package context must flag"
-        assert not any(f.kind == "host-path" for f in src), "source-repo context must not flag the dev-command path"
+        kinds = [f.kind for f in pk._scan_text("f.md", line, external=True)]
+        assert kinds.count("host-path") >= 2, kinds
 
     def test_package_leak_catch_preserved_in_package_ddd(self, tmp_path):
         # run_aaa50c56 regression guard: a real DDD package carrying a backend/skills/
@@ -2306,21 +2275,6 @@ class TestScanContext:
         with pytest.raises(pk.PackagingError, match="content-safety"):
             pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
-    def test_unknown_scan_context_fails_closed(self):
-        # Gate-2 run_03c40277: the gate is fail-CLOSED — ONLY the known-safe value
-        # "source-repo" suppresses the dev-command scan. A typo'd/unknown value must
-        # run the STRICT scan (over-flag), never silently skip it (RP46/RP49 fail-open).
-        for bad_ctx in ("packages", "souce-repo", "repo", "", "SOURCE-REPO"):
-            findings = pk._scan_text("doc.md", "backend/skills/s_foo/SKILL.md",
-                                     external=False, scan_context=bad_ctx)
-            assert any(f.kind == "host-path" for f in findings), (
-                f"unknown scan_context {bad_ctx!r} must fail-CLOSED (strict scan), "
-                f"not silently skip the dev-command pattern: {findings}")
-
-
-# fixing-spec 2026-11-02-new-brain-setup G7b: the persona stub the product writes at
-# create is a placeholder, not a persona; packaging it ships "Rewrite this file" as the
-# installed agent's system prompt
 def test_the_untouched_persona_stub_refuses_to_package(tmp_path):
     from core.swarm_workspace_manager import SECTION_SCAFFOLD
     stub = SECTION_SCAFFOLD["SYSTEM_PROMPT.md"].format(project_name="Acme")

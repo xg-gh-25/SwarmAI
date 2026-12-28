@@ -126,7 +126,7 @@ def test_install_script_writes_package_provenance_marker(tmp_path: Path) -> None
     package = tmp_path / "package"
     package.mkdir()
     (package / "PRODUCT.md").write_text("# Product\n")
-    script = emit_install_script(package, "demo-brain", is_aim_target=False)
+    script = emit_install_script(package, "demo-brain")
     install_root = tmp_path / "installed"
     environment = dict(os.environ, SWARM_WORKSPACE=str(install_root), PATH="/usr/bin:/bin")
     result = subprocess.run(["bash", str(script)], env=environment,

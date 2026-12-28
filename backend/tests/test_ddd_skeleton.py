@@ -41,7 +41,7 @@ def test_provisioning_writes_the_skeleton(tmp_path):
     for doc in DDD_CANONICAL_DOCS:
         p = ddd_path(proj, doc)
         assert p.exists(), doc
-        assert sk.is_skeleton(doc, p.read_text(encoding="utf-8"), "Acme"), doc
+        assert p.read_text(encoding="utf-8").rstrip() == sk.render_skeleton(doc, "Acme").rstrip(), doc
 
 
 def test_missing_and_near_matches():

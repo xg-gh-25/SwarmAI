@@ -97,11 +97,6 @@ def near_matches(filename: str, text: str) -> dict[str, str]:
     return out
 
 
-def is_skeleton(filename: str, text: str, project_name: str) -> bool:
-    """True when *text* is the untouched skeleton (ignoring trailing whitespace)."""
-    return text.rstrip() == render_skeleton(filename, project_name).rstrip()
-
-
 def align(filename: str, text: str) -> tuple[list[str], dict[str, str], str]:
     """``(added, near, new_text)``: append every missing section that has no near match
     as ``## <section>`` at the end of *text*. Existing bytes are never changed."""

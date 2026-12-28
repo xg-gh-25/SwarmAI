@@ -243,8 +243,8 @@ def _last_change(project_dir: Path) -> float:
     return newest
 
 
-def stalled(projects_dir: Path, now: Optional[float] = None, idle_s: float = STALL_S) -> list[Path]:
-    """The Brains still ``setting-up`` whose setup files have not changed for *idle_s*
+def stalled(projects_dir: Path, now: Optional[float] = None) -> list[Path]:
+    """The Brains still ``setting-up`` whose setup files have not changed for ``STALL_S``
     (the session that set them up ended), not continued in the last ``RESUME_GAP_S`` and
     fewer than ``MAX_RESUMES`` times. Oldest first. A folder whose name a New Brain could
     not have (``swarm_workspace_manager._PROJECT_NAME_RE``) is skipped: its name goes into
@@ -264,7 +264,7 @@ def stalled(projects_dir: Path, now: Optional[float] = None, idle_s: float = STA
         resumes = _resumes(d)
         if len(resumes) >= MAX_RESUMES or (resumes and now - resumes[-1] < RESUME_GAP_S):
             continue
-        if last and now - last >= idle_s:
+        if last and now - last >= STALL_S:
             out.append((last, d))
     return [d for _last, d in sorted(out)]
 
