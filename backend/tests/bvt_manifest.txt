@@ -164,3 +164,4 @@ test_prod_backend_tests_step.py  # prod.sh release and preflight stop on a faili
 test_swarm_select_tests.py  # the test selector; every test that scans *.py is registered (repo files, throwaway git repos)
 test_skill_data_dir_resolver.py  # skill scripts resolve the data dir one way (repo files only)
 test_skill_health.py  # skill health folding, and the frontend maps bound to the backend's names
+test_md2pdf_engine.py  # md2pdf.sh needs only the chosen engine (stand-in programs on PATH)
