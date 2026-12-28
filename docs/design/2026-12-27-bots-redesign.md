@@ -116,7 +116,7 @@ Nobody resolves a comment after the merge, so the review site calls it open for 
   cannot tell. It reads with the calls the source already has, a few per round, only for the
   days the page shows, and not while the Bot is paused.
 - The model is asked once per text of the file: never when the file is what the review read,
-  nor when it is what the last look read; at most forty times a day for a Bot. A look comes at
+  nor when it is what the last look read. A look comes at
   once when a change that touched the file was merged or someone replied, else every two hours.
   It judges the comment and the file only: a reply, which anyone can write, names changes and
   no more.

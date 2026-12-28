@@ -523,16 +523,6 @@ def test_no_usable_answer_is_unsure_and_not_asked_again(client, model):
     assert _look(_now() + timedelta(days=1)) == 2 and len(model.asked) == 2
 
 
-def test_the_model_is_asked_at_most_so_often_a_day(client, model, monkeypatch):
-    monkeypatch.setattr(after, "MAX_ASKS_A_DAY", 2)
-    inputs.register_review_source("crux", Code(text=NEW))
-    for n in range(1, 4):
-        _reviewed(f"CR-{n}", at=_now(), files=_files())
-    assert _look() == 2 and len(model.asked) == 2
-    assert _look(_now() + timedelta(seconds=after.RETRY_S + 1)) == 0 and len(model.asked) == 2
-    assert after._asked(review_live.load(BOT), {}, (_now() + timedelta(days=2)).isoformat()) == 0
-
-
 def test_what_the_person_does_during_a_round_is_seen_before_the_next_look(client, model):
     src = Code(text=NEW)
     inputs.register_review_source("crux", src)

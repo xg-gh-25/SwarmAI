@@ -20,8 +20,8 @@ text it was at the last verdict, nor the text the comment was written on (the re
 record's sha256 of it: untouched since, so the problem is ``there``). So one verdict per
 text of the file. A file that cannot be read, is not at that place any more, or is longer
 than ``FILE_CHARS`` is ``unsure``, with no call; so is a text the model gave no usable
-answer about (it is not asked again for that text). At most ``MAX_ASKS_A_DAY`` calls a Bot
-in 24 hours (``asked``: when each was made), one at a time in this process. While the model
+answer about (it is not asked again for that text). Nothing counts the calls: the text has to
+change first. One at a time in this process. While the model
 cannot be reached (``model_gate``, which a call that fails tells), or while the Bot is
 paused, nothing is looked at.
 
@@ -49,10 +49,10 @@ model: they only name changes, which the source then has to confirm.
 
 A check (stored per comment, ``review_live.put_checks``): ``verdict``, ``at`` (when that
 verdict was reached), ``looked_at`` (the last look), ``why``, ``by``, ``sha`` (of the file),
-``seen``, ``told_at`` (when it was stored), ``asked``, ``ruled``; ``tried_at`` after a look
+``seen``, ``told_at`` (when it was stored), ``ruled``; ``tried_at`` after a look
 that failed.
 
-Public: ``run``, ``start``, ``cancel_all``, ``VERDICTS``, ``MAX_PER_ROUND``, ``MAX_ASKS_A_DAY``,
+Public: ``run``, ``start``, ``cancel_all``, ``VERDICTS``, ``MAX_PER_ROUND``,
 ``LOOK_EVERY_S``, ``RETRY_S``, ``RULING_S``, ``READS_S``, ``FILE_CHARS``, ``MAX_BY``.
 """
 from __future__ import annotations
@@ -61,7 +61,7 @@ import asyncio
 import functools
 import hashlib
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -69,7 +69,6 @@ logger = logging.getLogger(__name__)
 FEATURE = "bots.review_after_merge"      # the usage ledger's name for these calls
 VERDICTS = ("gone", "there", "unsure")
 MAX_PER_ROUND = 5
-MAX_ASKS_A_DAY = 40
 #: how long after the person's "not fixed" a look takes the file for the one they meant
 RULING_S = 3600
 #: how long the source reads of one look may take
@@ -78,7 +77,8 @@ READS_S = 90.0
 MAX_TRIED = 6
 LOOK_EVERY_S = 2 * 3600
 RETRY_S = 30 * 60
-FILE_CHARS = 200_000
+#: what the model reads at once with room to answer; real files of one module reach half of it
+FILE_CHARS = 1_000_000
 MAX_BY = 3
 WHY_CHARS = 300
 MAX_TOKENS = 3000
@@ -111,10 +111,6 @@ _one_ask = asyncio.Semaphore(1)
 
 class _ModelFailed(RuntimeError):
     """The model did not answer: the next look would meet the same."""
-
-
-class _EnoughToday(RuntimeError):
-    """The Bot asked the model ``MAX_ASKS_A_DAY`` times in 24 hours."""
 
 
 def _ask(prompt: str) -> dict:
@@ -271,8 +267,8 @@ async def _fixed_by(thread: Any, row: dict, finding: dict, check: dict, later: l
 
 async def _look(row: dict, finding: dict, check: dict, later: list[dict], records: list[dict],
                 kept: dict, now: str) -> dict:
-    """The new check of *finding* (module docstring); a call made is noted in *check*'s
-    ``asked``. Raises what the reads raise, ``_ModelFailed`` or ``_EnoughToday``."""
+    """The new check of *finding* (module docstring). Raises what the reads raise, or
+    ``_ModelFailed``."""
     from core.bots.inputs import REVIEW_SOURCES, BotThread
     from core.bots.review import record_ref
     # the newest review of that revision which read the change's files
@@ -288,8 +284,7 @@ async def _look(row: dict, finding: dict, check: dict, later: list[dict], record
     when = review_table._when(ruled)
     meant = bool(when) and check.get("ruled") != ruled and not any(c["at"] > when for c in later) \
         and (review_table._when(now) - when).total_seconds() <= RULING_S
-    same = {"looked_at": now, "sha": sha, "seen": _marks(finding, later), "tried_at": None, "ruled": ruled,
-            "asked": check.get("asked") or []}
+    same = {"looked_at": now, "sha": sha, "seen": _marks(finding, later), "tried_at": None, "ruled": ruled}
     # the same text, or the one the person just said it is not fixed in
     if check.get("verdict") and (check.get("sha") == sha or meant):
         return {**check, **same}
@@ -298,28 +293,12 @@ async def _look(row: dict, finding: dict, check: dict, later: list[dict], record
         return {**new, "verdict": "unsure"}
     if _file_sha(wrote, finding["file"]) == sha:
         return {**new, "verdict": "there"}
-    if _asked(kept, check, now) >= MAX_ASKS_A_DAY:
-        raise _EnoughToday()
-    check["asked"] = same["asked"] = new["asked"] = [*_recent(check, now), now]
     answer = await _answer(finding, text)
     verdict = answer.get("verdict") if answer.get("verdict") in VERDICTS else "unsure"
     new.update(verdict=verdict, why=" ".join(str(answer.get("why") or "").split())[:WHY_CHARS])
     if verdict == "gone":
         new["by"] = await _fixed_by(thread, row, finding, check, later, kept[row["key"]].get("state") or {})
     return new
-
-
-def _recent(check: dict, now: str) -> list[str]:
-    """When the model was asked about a comment in the 24 hours before *now*."""
-    from core.bots import review_table
-    since = review_table._when(now) - timedelta(days=1)
-    return [t for t in check.get("asked") or [] if (review_table._when(t) or since) > since]
-
-
-def _asked(kept: dict, check: dict, now: str) -> int:
-    """How often this Bot asked the model in the 24 hours before *now*."""
-    return sum(len(_recent(c, now)) for e in kept.values() for c in (e.get("checks") or {}).values()
-               if isinstance(c, dict))
 
 
 async def _answer(finding: dict, text: str) -> dict:
@@ -371,8 +350,6 @@ async def run(bot_id: str, *, now: Optional[datetime] = None) -> int:
                        row["key"], type(exc).__name__, str(exc)[:200])
             new = {**check, "tried_at": at}
         new["told_at"] = datetime.now(timezone.utc).isoformat()
-        # what this round counts of the calls made (``_asked``) is what the store will hold
-        kept[row["key"]].setdefault("checks", {})[str(finding["ref"])] = new
         await executors.run_in("io", review_live.put_checks, bot_id, {row["key"]: {str(finding["ref"]): new}})
         if stop:
             break
