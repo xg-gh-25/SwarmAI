@@ -1,4 +1,4 @@
-/** The AWS regions offered as the main region (Settings → Swarm AWS Account, Hive-mode
+/** The AWS regions offered as the main region (Settings, Account and model; Hive-mode
  *  sign-in). A region set elsewhere that is not listed is shown as itself. */
 export const AWS_REGION_OPTIONS = [
   { id: 'us-east-1', name: 'US East (N. Virginia)', description: 'us-east-1' },

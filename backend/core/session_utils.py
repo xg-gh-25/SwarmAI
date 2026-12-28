@@ -317,11 +317,11 @@ _SIGN_IN = "__sign_in__"
 _BEDROCK_KEY_TEXT = (
     "Your Bedrock API key (bearer token) has expired or isn't working.",
     "Bedrock bearer tokens are short-lived (max 12h). Generate a new one and update it "
-    "in Settings → LLM Models, then send your message again.",
+    "in Settings → Account and model, then send your message again.",
 )
 _AWS_SIGN_IN_TEXT = (
     "Your AWS sign-in isn't working (it may have expired).",
-    "Sign in again in Settings → Swarm AWS Account, then send your message again.",
+    "Sign in again in Settings → Account and model, then send your message again.",
 )
 
 

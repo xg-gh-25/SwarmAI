@@ -41,17 +41,11 @@
       "status": "状态",
       "actions": "操作",
       "type": "类型",
-      "system": "系统",
       "updated": "更新时间",
       "optional": "可选"
     },
-    "message": {
-      "saveFailed": "保存失败",
-      "saveSuccess": "保存成功"
-    },
     "placeholder": {
-      "search": "搜索...",
-      "select": "请选择..."
+      "search": "搜索..."
     },
     "loading": "加载中...",
     "copy": {
@@ -62,7 +56,6 @@
   },
   "nav": {
     "swarmcore": "SwarmCore",
-    "channels": "渠道管理",
     "shellsOpen_one": "{{count}} 个终端开着",
     "shellsOpen_other": "{{count}} 个终端开着",
     "terminalShortcut": "终端（{{mod}}`）",
@@ -602,11 +595,6 @@
       "stopFailed": "没停掉，再试一次"
     }
   },
-  "tasks": {
-    "status": {
-      "failed": "失败"
-    }
-  },
   "skills": {
     "source": {
       "builtIn": "内置"
@@ -621,37 +609,14 @@
     }
   },
   "channels": {
-    "title": "渠道管理",
-    "form": {
-      "configuration": "配置"
-    }
+    "title": "渠道管理"
   },
   "settings": {
     "title": "设置",
-    "language": {
-      "title": "语言 / Language",
-      "description": "选择界面显示语言",
-      "zh": "中文",
-      "en": "English"
-    },
     "theme": {
-      "title": "主题 / Theme",
-      "description": "选择界面显示主题",
       "light": "浅色",
       "dark": "深色",
       "system": "跟随系统"
-    },
-    "modelConfig": {
-      "title": "模型配置",
-      "defaultModel": "默认模型",
-      "availableModels": "可用模型",
-      "addModel": "添加",
-      "addModelPlaceholder": "输入模型 ID...",
-      "defaultLabel": "默认"
-    },
-    "systemDependencies": {
-      "title": "系统依赖",
-      "checking": "检查中..."
     },
     "gitBashWarning": {
       "title": "需要 Git Bash",
@@ -661,51 +626,17 @@
       "example": "示例（默认安装路径）：",
       "afterSetting": "设置环境变量后，重启 SwarmAI 使其生效，再点「重新检查」。"
     },
-    "backendService": {
-      "title": "后台服务",
-      "status": "状态",
-      "running": "运行中",
-      "stopped": "已停止",
-      "port": "端口"
-    },
-    "storage": {
-      "title": "存储",
-      "dataDirectory": "数据目录",
-      "database": "数据库",
-      "logs": "日志"
-    },
-    "about": {
-      "title": "关于",
-      "version": "版本",
-      "platform": "平台",
-      "checkForUpdates": "检查更新",
-      "downloadInstall": "下载并安装",
-      "downloading": "下载中...",
-      "restartNow": "立即重启",
-      "dataTitle": "数据"
-    },
     "backup": {
-      "title": "工作区备份",
-      "active": "已启用",
       "disabled": "已禁用",
-      "lastBackup": "上次备份",
       "never": "从未",
-      "repository": "仓库",
-      "notConfigured": "未配置",
       "backupNow": "立即备份",
       "backingUp": "备份中...",
-      "configure": "配置",
-      "loading": "正在加载备份状态...",
-      "configTitle": "备份配置",
       "repoUrlLabel": "GitHub 仓库地址",
       "tokenLabel": "GitHub Token（存于钥匙串）",
       "tokenHint": "Token 存储在 macOS 钥匙串中，绝不以明文写入文件。",
-      "saveConfig": "保存配置",
-      "restoreTitle": "从备份恢复",
       "restoreDesc": "克隆备份仓库并恢复工作区、配置和数据库。仅在全新安装（无现有数据）时可用。",
       "restore": "从备份恢复",
       "retryRestore": "重试恢复",
-      "info": "工作区备份会把你的记忆、知识、项目、配置和对话历史导出到一个私有 GitHub 仓库。搜索索引不在备份里，恢复时会重新建立。",
       "toast": {
         "ok": "备份完成（提交 {{commit}}）",
         "failed": "备份已存在本机，但没能传到 GitHub。请检查网络。",
@@ -713,7 +644,7 @@
         "disabled": "备份已禁用。请在设置中启用后再运行备份。",
         "configSaved": "备份配置已保存。",
         "configFailed": "保存配置失败。",
-        "enterRepoFirst": "请先在上方“配置”中填写仓库地址。",
+        "enterRepoFirst": "请先填写仓库地址。",
         "backupFailed": "备份失败：{{error}}",
         "restoreFailed": "恢复失败：{{error}}",
         "refused": {
@@ -725,13 +656,7 @@
       }
     },
     "awsAccount": {
-      "title": "Swarm AWS Account",
-      "lead": "SwarmAI 用这一个 AWS 账号调用 Bedrock、建 Hive、存文件、做语音。",
-      "loading": "加载中…",
       "loadFailed": "账号信息加载失败。",
-      "state": {
-        "connected": "已连接"
-      },
       "source": {
         "ada": "ADA",
         "sso": "AWS SSO",
@@ -741,17 +666,14 @@
         "instance_role": "实例角色"
       },
       "remedy": {
-        "needs_login_ada": "Midway 已过期。在终端运行 mwinit -f，然后重新核实。",
-        "needs_login": "登录已过期。重新登录后再核实。",
+        "needs_login_ada": "Midway 已过期。在终端运行 mwinit -f，然后再验证一次。",
+        "needs_login": "登录已过期。重新登录，然后再验证一次。",
         "account_mismatch": "凭证属于另一个账号。修好登录，或者更换账号。",
         "unverified": "SwarmAI 还没能确认这个账号。",
-        "unconnected": "还没有连接 AWS 账号。只有用 key 的对话能用。",
         "expired_ada": "Midway 登录已过期：重新登录之前，对话、Hive 和语音都用不了。",
         "expired": "AWS 登录已过期：重新登录之前，对话、Hive 和语音都用不了。"
       },
       "unsupported": "这种登录方式在后续版本支持；账号先显示在这里，暂不使用。",
-      "capabilities": "能力",
-      "allReady": "Bedrock、Hive、云存储、语音都可用。",
       "notChecked": "还没检查。",
       "cap": {
         "bedrock": "Bedrock",
@@ -766,9 +688,6 @@
         "not_applicable": "不使用"
       },
       "checkedAt": "检查于 {{time}}",
-      "verify": "重新核实",
-      "check": "检查能力",
-      "details": "详情",
       "callerArn": "登录身份",
       "verifiedAt": "核实时间",
       "chatVia": "对话使用",
@@ -782,64 +701,15 @@
       "signInAgain": "重新登录",
       "change": "更换账号",
       "connect": "连接 AWS 账号",
-      "chatNotOnAccount": "对话现在用{{via}}，不用这个账号。",
-      "chatUseAccount": "对话改用这个账号",
       "giveTemplate": "把权限模板交给账号管理员。",
-      "retry": "重试",
-      "mainRegion": "主区域",
-      "mainRegionLead": "Bedrock、云存储、语音和新 Hive 的默认区域。",
-      "terminalHint": "在终端里按回车运行 {{command}}，按提示完成登录（输 PIN、碰安全钥匙，或在浏览器里确认），然后点「重新核实」。",
+      "terminalHint": "在终端里按回车运行 {{command}}，按提示完成登录（输 PIN、碰安全钥匙，或在浏览器里确认），然后点「再验证一次」。",
       "stateDetail": "原因",
       "otherHives": "别的账号里的 Hive",
       "hiveAccounts": "Hive 账号",
       "addHiveAccount": "添加账号",
-      "noHiveAccounts": "还没有 Hive 账号。",
-      "checking": "正在这个区域检查账号…"
-    },
-    "modelProvider": {
-      "heading": "LLM Models",
-      "title": "从哪里调用模型",
-      "aws": "Bedrock，经 Swarm AWS Account",
-      "key": "Bedrock API key",
-      "keyLead": "只用于对话；Hive、云存储、语音仍需要 Swarm AWS Account。",
-      "signInIsThere": "AWS 登录和主区域在 {{page}} 里改。",
-      "cancel": "取消",
-      "awsLocal": "Bedrock，用本机的 AWS 凭证",
-      "awsLocalLead": "还没连接 Swarm AWS 账号；Hive、云存储、语音要先连接。",
-      "connect": "连接账号"
-    },
-    "notifications": {
-      "title": "系统通知",
-      "description": "你在用其他应用时：对话需要你处理、没做完就停了或连不上模型，或者 2 分钟以上的工作完成了，就会通知你。",
-      "denied": "系统屏蔽了 SwarmAI 的通知，所以不会显示。要允许通知，请打开：{{where}}。",
-      "where": {
-        "mac": "系统设置 > 通知 > SwarmAI",
-        "windows": "设置 > 系统 > 通知，打开“通知”和列表中的 SwarmAI",
-        "linux": "桌面环境的通知设置"
-      }
-    },
-    "reposDir": {
-      "title": "仓库工作区",
-      "description": "给 Brain 一个仓库链接时，代码克隆到这个目录。每个都是普通的 checkout，你可以直接打开、在里面工作；Hive 交回的代码也落在这里。",
-      "save": "保存",
-      "saved": "已保存",
-      "error": "目录没能保存"
-    },
-    "worktreeBase": {
-      "title": "仓库副本目录",
-      "description": "SwarmAI 把它自己用的仓库副本放在这里，这样它干活时不会动到你的。它不能在隐藏目录里，因为有些工具会跳过隐藏目录下仓库的全部文件。",
-      "save": "保存",
-      "saved": "已保存，SwarmAI 下次启动时生效。",
-      "error": "目录没能保存",
-      "inEffect": "现在使用：{{folder}}",
-      "problem": "你设的目录没有启用：{{reason}}",
-      "pending": "等旧目录里这 {{count}} 个仓库副本都收掉后，SwarmAI 下次启动时换到新目录：",
-      "nextStart": "新目录在 SwarmAI 下次启动时生效。"
+      "noHiveAccounts": "还没有 Hive 账号。"
     },
     "human": {
-      "title": "只有你能改",
-      "intro": "这些只有你能改。SwarmAI 的 agent 能读，但永远改不了：它们决定 SwarmAI 能替你做什么。",
-      "loading": "正在读取你的设置…",
       "loadError": "没能读取你的设置。",
       "isDefault": "默认",
       "fromToolkit": "来自你的内部工具包",
@@ -849,14 +719,6 @@
         "delivery": {
           "title": "交付和推送",
           "description": "SwarmAI 是否自己把仓库落地的改动发出去：多数仓库遵循的规则，以及与之不同的仓库。"
-        },
-        "hives": {
-          "title": "Hive",
-          "description": "接活的机器：Elastic Workers、常驻 Hive 和 SSH 机器。"
-        },
-        "aws": {
-          "title": "AWS 账号",
-          "description": "SwarmAI 登录的账号。"
         },
         "bots": {
           "title": "Bot",
@@ -869,11 +731,6 @@
       },
       "row": {
         "ship_grant": "自己发出",
-        "hive_elastic_standby": "Elastic Workers 待命",
-        "hive_elastic_account": "Elastic Workers 账号",
-        "hive_fleet": "常驻 Hive",
-        "ssh_machine": "接的活",
-        "aws_account": "账号",
         "bot_paused": "状态",
         "inbox_source": "读取"
       },
@@ -886,6 +743,7 @@
         "rule_other": "{{count}} 个仓库：{{grant}}",
         "ruleAuto": "SwarmAI 自己交付",
         "ruleOff": "SwarmAI 不自己交付",
+        "ruleBy": "{{what}}，{{by}}",
         "byToolkit": "由你的内部工具包设定",
         "byPerson": "由你设定",
         "byDefault": "默认",
@@ -900,59 +758,16 @@
         "differ_other": "{{count}} 个仓库与此不同："
       },
       "on": {
-        "hive_elastic_standby": "开",
         "bot_paused": "已暂停",
         "inbox_source": "是"
       },
       "off": {
-        "hive_elastic_standby": "关",
         "bot_paused": "运行中",
         "inbox_source": "否"
       },
-      "elastic": {
-        "noAccount": "已连接的账号"
-      },
-      "fleet": {
-        "none": "默认规格和区域"
-      },
-      "ssh": {
-        "anyTask": "任何任务",
-        "onlyNamed": "只接需要内网或点名它的任务",
-        "private": "能访问内网"
-      },
-      "aws": {
-        "none": "未连接"
-      },
       "open": {
-        "swarm-out-settings": "在 Swarm Out 里打开",
-        "aws-account": "打开 AWS 账号",
         "bot-settings": "打开 Bot 的设置"
       }
-    },
-    "accent": {
-      "title": "强调色",
-      "description": "设置按钮、链接和高亮使用的主色调。"
-    },
-    "voiceEntry": {
-      "title": "语音入口",
-      "description": "在任何 app 里按住「按住说话」快捷键，说出要做的事。说的话都送进一个「语音」会话，每个语音任务都留在那里可以回看；一个小浮条显示 SwarmAI 听到了什么、正在做什么。",
-      "engine": "转写引擎",
-      "engines": {
-        "transcribe": "Amazon Transcribe（你的 AWS 账号）",
-        "sensevoice": "在本机（SenseVoice）"
-      },
-      "engineHints": {
-        "transcribe": "录音会送到你 AWS 账号里的 Amazon Transcribe。",
-        "sensevoice": "录音不离开本机。第一次说话时会下载模型（约 240 MB）。"
-      },
-      "ptt": "按住说话",
-      "stop": "操作中停止",
-      "shortcutHint": "用 + 连接按键，例如 Alt+Shift+Space。停止快捷键只在 SwarmAI 操作 app 时占用。",
-      "save": "保存",
-      "saved": "已保存",
-      "error": "语音设置没能保存",
-      "errorWithReason": "没能保存：{{reason}}",
-      "unregistered": "没有保存：快捷键没能注册：{{reason}}"
     }
   },
   "canvas": {
@@ -3405,7 +3220,7 @@
     "remedy": {
       "ada": {
         "message": "你的 AWS 凭证不能用了。",
-        "fix": "刷新 Amazon 凭证：在终端运行 `mwinit -f`，再到 设置 → Swarm AWS Account 重新核实。"
+        "fix": "刷新 Amazon 凭证：在终端运行 `mwinit -f`，再到 设置 → 账号和模型 重新核实。"
       },
       "ada_account": {
         "message": "Midway 登录已过期。",
@@ -3413,31 +3228,31 @@
       },
       "profile": {
         "message": "AWS profile 的登录已过期。",
-        "fix": "为 SwarmAI 用的 AWS profile 重新登录（SSO profile：`aws sso login --profile <名字>`，名字在 设置 → Swarm AWS Account 里），然后重新发送消息。"
+        "fix": "为 SwarmAI 用的 AWS profile 重新登录（SSO profile：`aws sso login --profile <名字>`，名字在 设置 → 账号和模型 里），然后重新发送消息。"
       },
       "sso_app": {
         "message": "AWS SSO 登录已过期。",
-        "fix": "在 设置 → Swarm AWS Account 点「重新登录」，然后重新发送消息。"
+        "fix": "在 设置 → 账号和模型 点「重新登录」，然后重新发送消息。"
       },
       "aws_login": {
         "message": "AWS 登录会话已结束。",
-        "fix": "在 设置 → Swarm AWS Account 重新登录（AWS 登录会话最长 12 小时），然后重新发送消息。"
+        "fix": "在 设置 → 账号和模型 重新登录（AWS 登录会话最长 12 小时），然后重新发送消息。"
       },
       "access_keys": {
         "message": "你的 AWS 访问密钥不能用了。",
-        "fix": "访问密钥已被停用或删除。在 设置 → Swarm AWS Account（更换账号）填入新的，然后重新发送消息。"
+        "fix": "访问密钥已被停用或删除。在 设置 → 账号和模型（更换账号）填入新的，然后重新发送消息。"
       },
       "account_broken": {
         "message": "SwarmAI 登不上它的 AWS 账号。",
-        "fix": "当初设置的登录方式已经不能用了（原因见 设置 → Swarm AWS Account）。在那里或在 LLM Models 里修好，然后重新发送消息。"
+        "fix": "当初设置的登录方式已经不能用了（原因见 设置 → 账号和模型）。在那里修好，然后重新发送消息。"
       },
       "account_mismatch": {
         "message": "你的 AWS 凭证属于另一个账号，不是 SwarmAI 的账号。",
-        "fix": "改好登录，让它进到 SwarmAI 的账号，或到 设置 → Swarm AWS Account 检查账号。"
+        "fix": "改好登录，让它进到 SwarmAI 的账号，或到 设置 → 账号和模型 检查账号。"
       },
       "sso": {
         "message": "你的 AWS 凭证不能用了。",
-        "fix": "刷新 AWS SSO 会话：在终端运行 `aws sso login`，再到 设置 → Swarm AWS Account 重新核实。"
+        "fix": "刷新 AWS SSO 会话：在终端运行 `aws sso login`，再到 设置 → 账号和模型 重新核实。"
       },
       "iam_role": {
         "message": "实例的 IAM 角色用不了 Bedrock。",
@@ -3445,15 +3260,15 @@
       },
       "bedrock_api_key": {
         "message": "你的 Bedrock API key 不能用了。",
-        "fix": "Bedrock key（bearer token）已过期或无效。生成一个新的短期 key（最长 12 小时），填到 设置 → LLM Models，然后重新发送消息。"
+        "fix": "Bedrock key（bearer token）已过期或无效。生成一个新的短期 key（最长 12 小时），填到 设置 → 账号和模型，然后重新发送消息。"
       },
       "not_connected": {
         "message": "还没连接 AWS 账号。",
-        "fix": "到 设置 → Swarm AWS Account 连接一个（或在 设置 → LLM Models 填一个 Bedrock API key），然后重新发送消息。"
+        "fix": "到 设置 → 账号和模型 连接一个（或在那里填一个 Bedrock API key），然后重新发送消息。"
       },
       "fallback": {
         "message": "凭证不能用了。",
-        "fix": "到 设置 → Swarm AWS Account 连接 AWS 账号（或在 设置 → LLM Models 填一个 Bedrock API key），然后重新发送消息。"
+        "fix": "到 设置 → 账号和模型 连接 AWS 账号（或在那里填一个 Bedrock API key），然后重新发送消息。"
       }
     },
     "chat": {
@@ -3493,10 +3308,6 @@
     "UserMessageView": {
       "showLess": "收起",
       "showMore": "展开"
-    },
-    "SettingsTabs": {
-      "general": "通用",
-      "backup": "备份"
     },
     "VoiceConversationIndicator": {
       "listening": "正在聆听...",
@@ -3636,17 +3447,6 @@
       "commentOnLine": "评论第 {{line}} 行",
       "openCommentOnLine": "打开第 {{line}} 行的评论",
       "linesHint": "改动的行。上下键在行号之间移动，按 Enter 评论这一行"
-    },
-    "AboutTab": {
-      "checking": "检查中...",
-      "versionAvailable": "有新版本 {{version}}",
-      "dataDirContents": "记忆、知识、项目、会话、设置",
-      "appBinary": "应用程序（更新时替换）",
-      "updatesSafe": "更新只替换应用，不会动你的数据。",
-      "setupTitle": "设置向导",
-      "setupBody": "重新运行初始设置向导，可重新配置认证、渠道或排查问题。",
-      "rerunSetup": "重新运行设置向导",
-      "failed": "失败"
     },
     "App": {
       "backendUnreachable": "连不上 SwarmAI 的后台服务",
@@ -4120,22 +3920,6 @@
       "laneWaits": "等你",
       "laneGoing": "运行中"
     },
-    "ChannelsTab": {
-      "disconnected": "渠道已断开。",
-      "disconnectFailed": "断开失败：{{error}}",
-      "unknownError": "未知错误",
-      "reconnecting": "渠道正在重新连接...",
-      "reconnectFailed": "重新连接失败：{{error}}",
-      "loading": "正在加载渠道...",
-      "statusDisconnected": "已断开",
-      "notSetUp": "未设置",
-      "disconnect": "断开连接",
-      "reconnect": "重新连接",
-      "remove": "移除",
-      "errorPrefix": "错误：{{error}}",
-      "botToken": "Bot 令牌",
-      "appToken": "App 令牌"
-    },
     "ChatInput": {
       "commands": "命令",
       "skillsCount": "Skills（{{count}}）",
@@ -4405,26 +4189,6 @@
       "conflictUseDisk": "用磁盘上的版本",
       "discardAndReload": "放弃并重新加载",
       "discardChanges": "放弃更改"
-    },
-    "AIModelsTab": {
-      "thinking": "思考",
-      "thinkingMode": "思考模式",
-      "modeNotInEffect": "你保存的设置“{{stored}}”默认模型不支持，所以现在按 {{shown}} 运行。换成支持它的模型后会重新生效；也可以选择 {{shown}} 把它保存下来。",
-      "thinkingEffort": "思考深度",
-      "refreshTitle": "列出你的 Bedrock 账号可用的 Claude 模型",
-      "refreshing": "正在刷新…",
-      "refreshFromBedrock": "从 Bedrock 刷新",
-      "availableOnBedrock": "你的 Bedrock 账号可用：",
-      "newBadge": "新",
-      "added": "已添加",
-      "modeAdaptiveDesc": "由模型决定何时深入思考",
-      "modeEnabledDesc": "始终使用扩展思考",
-      "modeDisabledDesc": "从不使用扩展思考",
-      "effortLowDesc": "最少思考——响应最快",
-      "effortMediumDesc": "兼顾速度与深度",
-      "effortHighDesc": "深入思考（默认）",
-      "effortXhighDesc": "非常透彻的分析",
-      "effortMaxDesc": "最深入的推理——最慢"
     },
     "AttachmentPreviewCard": {
       "hideTerminal": "隐藏终端输出",
@@ -4798,8 +4562,8 @@
       "rotateHostKeyGo": "更换",
       "rotateHostKeyDone": "Host 密钥已更换",
       "confirmDeleteAccount": "删除这个账号和它所有的 Hive？每个 Hive 的实例和上面的所有内容（工作区、记忆、聊天记录）都会被删除，无法撤销。",
-      "roleSwarmai": "新 Hive 会创建在这里 · 在 设置 > Swarm AWS Account 中更改",
-      "roleDisconnected": "SwarmAI 账号未连接 · 在 设置 > Swarm AWS Account 中连接后才能管理这些 Hive",
+      "roleSwarmai": "新 Hive 会创建在这里 · 在 设置 > 账号和模型 中更改",
+      "roleDisconnected": "SwarmAI 账号未连接 · 在 设置 > 账号和模型 中连接后才能管理这些 Hive",
       "roleOther_one": "另一个 AWS 账号：它的 {{count}} 个 Hive 只能停止或删除。如果它就是 SwarmAI 账号，请验证。",
       "roleOther_other": "另一个 AWS 账号：它的 {{count}} 个 Hive 只能停止或删除。如果它就是 SwarmAI 账号，请验证。",
       "verified": "已验证",
@@ -4881,11 +4645,6 @@
       "downloadFailed": "下载失败",
       "restartFailed": "重启失败"
     },
-    "SystemTab": {
-      "mode": "运行方式",
-      "daemon": "一直运行，关掉应用也不停",
-      "subprocess": "只在应用打开时运行"
-    },
     "StarterMaterial": {
       "inputPlaceholder": "粘贴 repo URL、链接或本地路径",
       "chooseFiles": "选择文件",
@@ -4938,9 +4697,6 @@
       "locations": "工作区位置",
       "locationsError": "无法加载工作区位置。",
       "moreLocations": "另外 {{count}} 个"
-    },
-    "BackupTab": {
-      "tokenPlaceholder": "ghp_..."
     },
     "ContextUsageRing": {
       "used": "已用 {{pct}}% 上下文",
@@ -5739,13 +5495,6 @@
       "dayShort_4": "周四",
       "dayShort_5": "周五",
       "dayShort_6": "周六"
-    },
-    "SettingsRail": {
-      "you": "你",
-      "swarm": "Swarm",
-      "app": "这个应用",
-      "models": "LLM Models",
-      "awsAccount": "Swarm AWS Account"
     },
     "JobsPane": {
       "empty": "还没有任务。在聊天里告诉 Swarm 就能安排，比如“每个工作日早上 9 点帮我……”。"
@@ -6829,6 +6578,271 @@
       "taken": "已经有一份「{{name}}」，新的叫「{{now}}」。",
       "unfit": "「{{name}}」改叫「{{now}}」：原来的名字有些系统不能用。",
       "cleaned": "「{{name}}」里像密钥的内容或看不见的字符没有存进去。"
+    },
+    "Settings": {
+      "groupYou": "你",
+      "groupSwarm": "Swarm",
+      "groupApp": "应用",
+      "general": "常用",
+      "allow": "谁能做什么",
+      "channels": "渠道",
+      "account": "账号和模型",
+      "app": "这个应用",
+      "fold": "收起名单",
+      "unfold": "展开名单",
+      "lineYou": "要你处理",
+      "lineConnected": "已连上",
+      "lineKey": "Bedrock 密钥",
+      "lineNone": "还没连接",
+      "lineRelease": "可以放行",
+      "lineBlocked": "不放行",
+      "lineUsage": "7 天 {{cost}}",
+      "lineNewest": "已是最新",
+      "lineUpdate": "有新版 {{version}}",
+      "capabilitiesSub": "Swarm 会用的应用、技能、专家和连接",
+      "qualitySub": "Swarm、Pipeline 和 Pollinate 做得好不好",
+      "usageSub": "花了多少，花在哪",
+      "saving": "正在保存…",
+      "saved": "已保存",
+      "notSaved": "没有保存：{{why}}",
+      "reading": "正在读取…",
+      "checking": "正在验证…",
+      "checkAgain": "再验证一次",
+      "openIn": "在{{app}}里显示",
+      "openFailed": "没能打开，再试一次",
+      "configFailed": "没能读到你的设置，有的没有显示。",
+      "generalSub": "改了就生效",
+      "language": "语言",
+      "language_zh": "中文",
+      "language_en": "English",
+      "theme": "主题",
+      "theme_light": "浅色",
+      "theme_dark": "深色",
+      "theme_system": "跟随系统",
+      "accent": "强调色",
+      "accentNote": "按钮、链接和高亮的颜色",
+      "notifications": "通知",
+      "notificationsNote": "你在用别的应用时：会话要你处理、没做完就停了或连不上模型，或者 2 分钟以上的活做完了，就用系统通知叫你。",
+      "notificationsDenied": "系统屏蔽了 SwarmAI 的通知，所以不会显示。要允许，请打开：{{where}}。",
+      "notificationsWhere_mac": "系统设置 > 通知 > SwarmAI",
+      "notificationsWhere_windows": "设置 > 系统 > 通知，打开“通知”和列表中的 SwarmAI",
+      "notificationsWhere_linux": "桌面环境的通知设置",
+      "voice": "语音",
+      "ptt": "按住说话",
+      "pttNote": "在任何应用里按住这几个键，说要做的事。用 + 连接按键，例如 Alt+Shift+Space。说过的都留在“语音”会话里。",
+      "stop": "让它停下",
+      "stopNote": "只在 Swarm 操作应用时占用",
+      "shortcutTaken": "系统没有接受这几个键：{{reason}}",
+      "shortcutIsStop": "这几个键已经用来让它停下：先改那一个",
+      "shortcutIsPtt": "这几个键已经用来说话：先改那一个",
+      "engine": "谁来转成文字",
+      "engine_transcribe": "AWS",
+      "engine_sensevoice": "这台电脑",
+      "engine_sensevoiceWeb": "SwarmAI 所在的机器",
+      "engineNote_transcribe": "录音会传到你 AWS 账号里的 Amazon Transcribe",
+      "engineNote_sensevoice": "录音不离开这台电脑。第一次说话时会下载约 240 MB",
+      "engineNote_sensevoiceWeb": "录音不离开 SwarmAI 所在的机器。第一次说话时会下载约 240 MB",
+      "folders": "文件夹",
+      "reposDir": "仓库放哪",
+      "reposDirNote": "给 Brain 一个仓库链接时，代码下载到这里。是普通的仓库，你可以直接在里面工作；Hive 交回的代码也落在这里。留空就用默认的。",
+      "copies": "Swarm 干活用的副本",
+      "copiesNote": "它改代码时用自己的一份，不动你的。不能放在隐藏文件夹里：有些工具会跳过它。",
+      "copiesSaved": "已保存，SwarmAI 下次启动时生效",
+      "copiesFailed": "没能读到现在用的是哪个文件夹。",
+      "copiesInUse": "现在用的：{{folder}}",
+      "copiesProblem": "你设的文件夹没有启用：{{reason}}",
+      "copiesPending": "等旧文件夹里这 {{count}} 份副本都收掉后，SwarmAI 下次启动时换到新的：",
+      "copiesNextStart": "新文件夹在 SwarmAI 下次启动时生效。",
+      "allowSub": "只有你能改这一页，Swarm 只能看",
+      "allowElsewhere": "AWS 账号在<account>账号和模型</account>里，机器在 <machines>Swarm Out 的设置</machines>里。",
+      "channelsSub": "别人能从哪里找到 Swarm",
+      "channelsFailed": "没能读到你的渠道。",
+      "channelConnected": "已连上",
+      "channelError": "出了问题",
+      "channelOff": "已断开",
+      "channelStarting": "正在连接…",
+      "channelNone": "还没有接",
+      "channelBotToken": "Bot token",
+      "channelAppToken": "App token",
+      "channelSetUp": "接上",
+      "channelReconnect": "重新连接",
+      "channelDisconnect": "断开",
+      "channelDisconnected": "已断开，token 也删掉了。",
+      "channelDisconnectFailed": "没有断开：{{error}}",
+      "channelReconnecting": "正在重新连接…",
+      "channelReconnectFailed": "没有连上：{{error}}",
+      "accountSub": "Swarm 用这一个账号想事情、开机器、存文件、听语音",
+      "stateOk": "连着，都能用",
+      "stateConnected": "连着",
+      "stateGaps": "连着，有的还用不了",
+      "stateSignIn": "要你重新登录一次",
+      "stateOther": "登录进的是另一个账号",
+      "stateUnsure": "还没有确认",
+      "stateNone": "还没有连接 AWS 账号",
+      "stateNoneLine": "会话先用这台电脑自己的 AWS 登录。Hive、存文件和语音要先连接账号。",
+      "stateKeyOnly": "会话用着 Bedrock 密钥，还没有连接 AWS 账号",
+      "stateKeyOnlyLine": "Hive、存文件和语音要先连接账号。",
+      "way": "怎么登录",
+      "wayAccount": "AWS 账号",
+      "wayLocal": "这台电脑的 AWS 登录",
+      "wayKey": "Bedrock 密钥",
+      "wayKeyNote": "只用于会话。Hive、存文件和语音仍然用 AWS 账号。",
+      "wayLocalNote": "只用于会话，直到你连接账号。",
+      "wayNewKey": "换一个密钥",
+      "accountId": "账号",
+      "accountRole": "角色 {{role}}",
+      "accountChange": "换一个",
+      "region": "区域",
+      "regionNote": "模型、存储、语音和新机器都默认在这里",
+      "region_us-east-1": "美国东部（弗吉尼亚北部）",
+      "region_us-west-2": "美国西部（俄勒冈）",
+      "region_eu-west-1": "欧洲（爱尔兰）",
+      "region_eu-central-1": "欧洲（法兰克福）",
+      "region_ap-northeast-1": "亚太（东京）",
+      "region_ap-southeast-1": "亚太（新加坡）",
+      "models": "模型",
+      "defaultModel": "平时用哪个",
+      "defaultModelNote": "单个会话里可以临时换",
+      "modelsMore": "＋ 更多",
+      "modelsLess": "收起",
+      "modelsOnBedrock": "你的 Bedrock 账号里有、名单里还没有的",
+      "modelsLooking": "正在从 Bedrock 读…",
+      "modelsLookFailed": "没能从 Bedrock 读到，名单保持原样。{{why}}",
+      "modelsNoneNew": "没有新的，名单里都有了。",
+      "modelsLookAgain": "再读一次",
+      "modelById": "用 ID 加一个",
+      "modelAdd": "加上",
+      "modelAddNamed": "加上 {{name}}",
+      "modelsListed": "名单里的",
+      "modelDefault": "平时用的",
+      "modelRemove": "去掉",
+      "modelRemoveNamed": "从名单里去掉 {{name}}",
+      "modelIsDefault": "它现在是平时用的那个，先换一个",
+      "modelsNewChats": "模型和想多深，对之后开始的会话生效。",
+      "effort": "想多深",
+      "effortNote": "想得越深越准，也越慢越贵",
+      "effortUnused": "只在它会先想的时候有用",
+      "effort_low": "快",
+      "effort_medium": "平衡",
+      "effort_high": "深",
+      "effort_xhigh": "更深",
+      "effort_max": "最深",
+      "mode": "什么时候先想",
+      "mode_adaptive": "它自己定",
+      "mode_enabled": "每次都想",
+      "mode_disabled": "从不",
+      "modeNote_adaptive": "简单的问题直接答",
+      "modeNote_enabled": "简单的问题也先想",
+      "modeNote_disabled": "不管问什么都直接答",
+      "modeNotInEffect": "你选的“{{stored}}”平时用的模型不支持，所以现在按“{{shown}}”来。换成支持它的模型，你选的就重新生效。",
+      "modeKeep": "就用“{{shown}}”",
+      "admin": "给管理员看的：身份、权限模板",
+      "adminHide": "收起给管理员看的",
+      "template": "权限模板",
+      "appLooking": "正在看…",
+      "appWell": "一切正常",
+      "appStopped": "后台服务没在运行",
+      "appBackup": "最近一次每小时备份没有做成",
+      "appBackupUnread": "没能读到每小时的备份",
+      "appBackupOff": "现在没有做每小时备份",
+      "appUpdate": "有新版本 {{version}}",
+      "appRestart": "重启一下，更新就完成了",
+      "appNewest": "SwarmAI {{version}}，已是最新",
+      "appVersion": "SwarmAI {{version}}",
+      "update": "更新",
+      "updateNote": "更新只换应用，不动你的数据",
+      "updateCheck": "检查更新",
+      "updateChecking": "正在检查…",
+      "updateNewest": "已是最新。",
+      "updateFound": "有新版本 {{version}}。",
+      "updateDownload": "下载并安装",
+      "updateDownloading": "正在下载，已有 {{size}}",
+      "updateReady": "装好了，重启后生效。",
+      "updateRestart": "现在重启",
+      "updateFailed": "没有成功",
+      "data": "你的数据",
+      "hourly": "在这台电脑上的备份",
+      "hourlyWeb": "在 SwarmAI 所在机器上的备份",
+      "hourlyNote": "每小时一份，记忆、Brain 和资料库都在内；误删能找回来。",
+      "hourlyUnread": "没能读到备份。",
+      "hourlyLast_one": "最近一次 {{time}}，留着 {{count}} 份",
+      "hourlyLast_other": "最近一次 {{time}}，留着 {{count}} 份，最早到 {{since}}",
+      "hourlyNoneYet": "还没有：启动几分钟后做第一份。",
+      "hourlyNone": "一份也没有。",
+      "hourlyOff": "这个 SwarmAI 现在不做备份。",
+      "hourlyError_low_disk": "最近一次没有做成：磁盘快满了，请腾一点空间。",
+      "hourlyError_failed": "最近一次没有做成，一小时内会再试。",
+      "getBack": "找回",
+      "getBackClose": "收起",
+      "getBackNamed": "找回 {{name}}",
+      "getBackEnter": "打开 {{name}}",
+      "getBackWhen": "要哪个时候的？",
+      "getBackWhat": "找回 {{time}} 的哪一个？",
+      "getBackWay": "文件夹",
+      "getBackOther": "换个时间",
+      "getBackTop": "全部",
+      "storeContext": "记忆和规则",
+      "storeProjects": "Brain",
+      "storeLibrary": "资料库",
+      "getBackEmpty": "在这份备份里，这个文件夹是空的。",
+      "getBackCut": "只列出 {{total}} 个里的 {{shown}} 个。",
+      "getBackGone": "现在没有了",
+      "getBackAsk": "把 {{name}} 恢复成 {{time}} 的样子？",
+      "getBackTo": "放回",
+      "getBackKeeps": "现在的那个不会丢，留在旁边，名字后面加上日期和时间：",
+      "getBackFree": "那里现在什么都没有。",
+      "getBackLeft": "备份里没有能重新生成的东西，例如 .git 和 node_modules；它们留在旁边那个文件夹里。",
+      "getBackGo": "恢复",
+      "getBackGoing": "正在恢复…",
+      "getBackDone": "恢复好了",
+      "getBackAt": "在",
+      "getBackKept": "原来的那个现在叫",
+      "getBackFinish": "好了",
+      "getBackMore": "再找回一个",
+      "getBackNo_no_backup": "这份备份已经不在了，换个时间。",
+      "getBackNo_not_in_backup": "它已经不在这份备份里了。回上一层，或者换个时间。",
+      "getBackNo_whole_store": "不能一次全部恢复，打开它再选要找回的。",
+      "getBackNo_in_the_way": "它原来所在的文件夹，现在是一个链接或文件。先把那个移开，再试一次。",
+      "getBackNo_no_space": "磁盘空间不够，腾一点再试。",
+      "getBackNo_set_aside": "没能放回去。原来在那里的东西还在：就在原处旁边，名字末尾多了 before-restore 和时间。把名字改回来就行。",
+      "getBackNo_failed": "没有成功，什么都没有改动。再试一次，或者换个时间。",
+      "github": "备份到 GitHub",
+      "githubNote": "存一份到私有仓库，换电脑时用：记忆、知识、Brain、设置和会话。搜索在恢复时重新建立。",
+      "githubLast": "最近一次：{{time}}，存到",
+      "githubNone": "还没有设置。",
+      "githubUnread": "没能读到它的状态。",
+      "githubSetUp": "设置",
+      "githubChange": "改",
+      "githubRestore": "从它恢复",
+      "githubRestored": "都恢复好了。",
+      "githubStep_clone": "从 GitHub 取回备份",
+      "githubStep_config": "放回设置和文件",
+      "githubStep_db_import": "放回会话",
+      "githubStep_schema_migrate": "调整到当前版本",
+      "githubStep_verify": "核对恢复的内容",
+      "where": "存在哪",
+      "whereNote": "记忆、知识、Brain、会话和设置；数据库是里面的 data.db",
+      "trouble": "出问题时",
+      "service": "后台服务",
+      "serviceAlways": "关掉窗口也在跑，定时任务才不会断",
+      "serviceWithApp": "只在应用打开时运行",
+      "serviceRuns": "在运行",
+      "serviceStopped": "没在运行",
+      "servicePort": "端口 {{port}}",
+      "tools": "它在这台电脑上要用的",
+      "toolsNote": "有的工具和连接靠它们启动",
+      "toolMissing": "没有安装",
+      "logs": "日志",
+      "logsNote": "发给我们看问题时用",
+      "setup": "重新走一遍设置向导",
+      "setupNote": "从登录和渠道开始",
+      "setupStart": "开始",
+      "setupFailed": "没能开始：{{why}}",
+      "about": "关于",
+      "version": "版本",
+      "platform": "系统",
+      "bundle": "应用本身",
+      "bundleNote": "更新时替换"
     }
   },
   "sessionRuns": {
@@ -6913,8 +6927,8 @@
     },
     "onState": "自动发布，检查通过之后",
     "fromToolkit": "作为代码评审发出（你的内部工具包）",
-    "decide": "在“只有你能改”里决定",
-    "change": "在“只有你能改”里修改",
+    "decide": "在 设置 › 谁能做什么 里决定",
+    "change": "在 设置 › 谁能做什么 里修改",
     "ciChange": "修改",
     "save": "保存",
     "cancel": "取消",

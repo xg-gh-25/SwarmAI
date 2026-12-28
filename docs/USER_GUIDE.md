@@ -167,7 +167,7 @@ sure Bedrock model access for Claude is enabled in that account:
 [AWS Bedrock Console](https://console.aws.amazon.com/bedrock/) → Model access.)
 
 On first launch SwarmAI asks you to connect it; you can also do it later in
-**Settings → Swarm AWS Account**. Choose one way to sign in:
+**Settings → Account and model**. Choose one way to sign in:
 
 - **AWS SSO** — your company's IAM Identity Center, signed in through the browser
 - **AWS login** — your AWS console account, signed in through the browser (good for a personal account)
@@ -178,23 +178,31 @@ voice still need a connected AWS account.
 
 #### Verify It Works
 
-Open Settings and confirm the backend is running (**System** tab) and your AWS account is
-connected (**Swarm AWS Account** tab). Then send a test message in the chat — any greeting like
+Open Settings and confirm that all is well (**This app**) and that your AWS account is
+connected (**Account and model**). Then send a test message in the chat — any greeting like
 "hello" will do. If you get a response, you're configured correctly.
 
 ### Settings Overview
 
-Open **Settings** (gear icon at the bottom of the left sidebar). It has 7 tabs:
+Open **Settings** (gear icon at the bottom of the left sidebar). Its eight pages are listed at
+the left; a change is saved when you make it.
 
-| Tab | What It Does |
-|-----|-------------|
-| **General** | Language, theme, accent color, system notifications (desktop), the repository workspace |
-| **Swarm AWS Account** | Your AWS account sign-in, main region, and what the account can use (Bedrock, cloud storage, voice) |
-| **LLM Models** | Where the model is called from, thinking, the model list and the default model |
-| **Channels** | Connected channels; add, edit or disconnect Slack |
-| **Backup** | Workspace backup status, schedule and manual backup |
-| **System** | Backend status, system dependencies, storage paths, a link to MCP servers |
-| **About** | Version, platform, update check, re-run the setup wizard |
+| Page | What It Does |
+|------|-------------|
+| **Everyday** | Language, theme, accent colour, notifications (desktop), voice, where repositories go |
+| **Who may do what** | What SwarmAI may do on your behalf: send finished work by itself, which Bots run, what the Inbox reads. Only you can change it |
+| **Channels** | Connect, edit or disconnect Slack |
+| **Account and model** | Whether your AWS account works, how to sign in, the region, the models and how hard they think |
+| **Capabilities** | The apps, skills, experts and connections SwarmAI uses |
+| **Quality** | How well SwarmAI does |
+| **Usage** | What was spent, and on what |
+| **This app** | Version and updates, the hourly backup on your computer and getting a file back from it, the backup to GitHub, the background service, logs, the setup wizard again |
+
+#### Get a File Back
+
+SwarmAI copies its memory, your Brains and the library every hour, on your own computer. If
+something was deleted or changed by mistake, open **Settings → This app**, choose **Get back**,
+then a time, then the file or folder. What is there now is kept beside it under another name.
 
 ---
 
@@ -398,10 +406,10 @@ SwarmAI can run as a Slack bot, giving you access to Swarm from any Slack conver
 **Common causes:**
 
 1. **AWS account not connected**
-   - Open **Settings → Swarm AWS Account** and connect your account (see [Connect Your AWS Account](#connect-your-aws-account))
+   - Open **Settings → Account and model** and connect your account (see [Connect Your AWS Account](#connect-your-aws-account))
 
 2. **AWS sign-in expired**
-   - Open **Settings → Swarm AWS Account** and sign in again
+   - Open **Settings → Account and model** and sign in again
 
 3. **No Bedrock model access**
    - Go to AWS Bedrock Console → Model access

@@ -3,7 +3,7 @@
 
 Questions answered:
 1. a sign-in that expired or reaches another account is one BLOCKING item that opens
-   Settings → SwarmAI Account; a connected account adds nothing.
+   Settings → Account and model; a connected account adds nothing.
 2. how many Hives the account has is never an item: not for any number of them, not
    when Hives cannot be created there, not from what an older version left in
    ``hive_fleet`` (a desired count, "later"); a Hive (cloud instance) adds nothing.

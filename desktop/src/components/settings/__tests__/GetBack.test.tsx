@@ -1,0 +1,133 @@
+/**
+ * HourlyBackup, GetBack (Settings, This app): what is said about the backups; and that a file is
+ * got back in three steps, saying first what stays beside it, with nothing written before the
+ * last click. Answers in the shape of backend core/store_restore.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import HourlyBackup from '../app/HourlyBackup';
+import { ApiError } from '../../../services/api';
+import type { BackupEntry, StoreBackup } from '../../../services/storeBackup';
+import { show } from './harness';
+
+const m = vi.hoisted(() => ({ overview: vi.fn(), files: vi.fn(), restore: vi.fn() }));
+vi.mock('../../../services/storeBackup', async (real) => ({ ...(await real<object>()), storeBackupService: m }));
+
+const at = (day: number, hour: number) => new Date(2026, 11, day, hour).toISOString();
+const SNAPS = [{ name: 's3', at: at(28, 10) }, { name: 's2', at: at(28, 9) }, { name: 's1', at: at(20, 23) }];
+const kept = (over: Partial<StoreBackup> = {}): StoreBackup => ({ enabled: true, last_at: SNAPS[0].at, last_ok: true, last_error: null, count: 3, oldest_at: SNAPS[2].at, path: '/data/backups/stores', snapshots: SNAPS, ...over });
+const e = (path: string, kind: BackupEntry['kind'], exists = true): BackupEntry => ({ name: path.split('/').pop()!, path, kind, size: kind === 'file' ? 10 : null, exists });
+const folder = (path: string, entries: BackupEntry[], total = entries.length) => ({ snapshot: 's2', path, entries, total, cut: total > entries.length });
+const click = async (id: string) => fireEvent.click(await screen.findByTestId(id));
+const refusal = (code: string) => new ApiError({ code: 'x', message: 'english', data: { detail: { code, message: 'english' } } }, 409);
+const toFile = async () => { await click('hourly-backup-open'); await click('backup-s2'); await click('backup-enter-.context'); await click('backup-choose-.context/MEMORY.md'); };
+
+beforeEach(() => {
+  for (const f of Object.values(m)) f.mockReset();
+  m.overview.mockResolvedValue(kept());
+  m.files.mockImplementation(async (_s: string, path: string) => (!path ? folder('', [e('.context', 'folder'), { ...e('Knowledge/Library', 'folder'), name: 'Knowledge/Library' }])
+    : path === '.context' ? folder(path, [e('.context/MEMORY.md', 'file'), e('.context/OLD.md', 'file', false)], 900) : folder(path, [])));
+  m.restore.mockResolvedValue({ snapshot: 's2', restored: '.context/MEMORY.md', kept_as: ['.context/MEMORY.md.before-restore-20261228T100000Z'] });
+});
+
+describe('what is said about them', () => {
+  const says = async (over: Partial<StoreBackup>) => { m.overview.mockResolvedValue(kept(over)); show(<HourlyBackup />); return (await screen.findByTestId('hourly-backup-kept')).textContent; };
+  const none = { last_at: null, oldest_at: null, count: 0, snapshots: [], last_ok: null };
+
+  it('the last one, how many, since when', async () => { expect(await says({})).toMatch(/3 are kept, since .*20/); });
+  it('none yet, and nothing to get back', async () => {
+    expect(await says(none)).toContain('None yet');
+    expect(screen.queryByTestId('hourly-backup-open')).toBeNull();
+  });
+  it('this SwarmAI makes none', async () => { expect(await says({ ...none, enabled: false })).toContain('This SwarmAI makes none now.'); });
+  it('the last run failed', async () => { expect(await says({ last_ok: false, last_error: 'low_disk' })).toContain('this disk is nearly full'); });
+  it('cannot be read: said, and tried again', async () => {
+    m.overview.mockRejectedValueOnce(new Error('down'));
+    show(<HourlyBackup />);
+    await click('hourly-backup-failed-retry');
+    expect(await screen.findByTestId('hourly-backup-kept')).toBeTruthy();
+  });
+});
+
+describe('getting one back', () => {
+  it('when, by day; what, by folder, with what is gone marked and a cut list said; then what stays beside it', async () => {
+    show(<HourlyBackup />);
+    await click('hourly-backup-open');
+    expect(screen.getAllByRole('group').map((d) => d.querySelectorAll('button').length)).toEqual([2, 1]);
+    await click('backup-s2');
+    await waitFor(() => expect(m.files).toHaveBeenCalledWith('s2', ''));
+    // a store as a whole is only opened
+    await screen.findByTestId('backup-enter-.context');
+    expect(screen.queryByTestId('backup-choose-.context')).toBeNull();
+    await click('backup-enter-.context');
+    expect((await screen.findByTestId('backup-files')).textContent).toContain('OLD.mdgone now');
+    expect(screen.getByTestId('backup-files-cut').textContent).toBe('2 of 900 are shown.');
+    await click('backup-choose-.context/MEMORY.md');
+    expect(screen.getByTestId('backup-confirm').textContent).toContain('MEMORY.md.before-restore-');
+    expect(m.restore).not.toHaveBeenCalled();
+    await click('backup-go');
+    const done = await screen.findByTestId('backup-done');
+    expect(m.restore.mock.calls).toEqual([['s2', '.context/MEMORY.md']]);
+    expect(done.textContent).toContain('.context/MEMORY.md.before-restore-20261228T100000Z');
+    expect(document.activeElement?.textContent).toBe('It is back');
+  });
+
+  it('one that is gone: nothing stays beside it, and that is said', async () => {
+    show(<HourlyBackup />);
+    await click('hourly-backup-open'); await click('backup-s2'); await click('backup-enter-.context'); await click('backup-choose-.context/OLD.md');
+    expect(screen.getByTestId('backup-confirm').textContent).toContain('Nothing is there now.');
+  });
+
+  it('refused: says what to do in the page\'s own words, and can be left', async () => {
+    m.restore.mockRejectedValue(refusal('in_the_way'));
+    show(<HourlyBackup />);
+    await toFile();
+    await click('backup-go');
+    expect((await screen.findByTestId('backup-refused')).textContent).toContain('Move that away first');
+    await click('backup-cancel');
+    expect(await screen.findByTestId('backup-files')).toBeTruthy();
+  });
+
+  it('a folder that cannot be listed says why and is read again', async () => {
+    m.files.mockRejectedValueOnce(refusal('no_backup'));
+    show(<HourlyBackup />);
+    await click('hourly-backup-open');
+    await click('backup-s2');
+    expect((await screen.findByTestId('backup-files-failed')).textContent).toContain('This backup is not there any more');
+    await click('backup-files-failed-retry');
+    expect(await screen.findByTestId('backup-files')).toBeTruthy();
+  });
+
+  it('Escape closes it, and the button that opened it has the focus', async () => {
+    show(<HourlyBackup />);
+    await click('hourly-backup-open');
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('get-back')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId('hourly-backup-open'));
+  });
+
+  it('while a file is on its way back it stays open, and says how it ended', async () => {
+    let done = (_v: unknown) => {};
+    m.restore.mockReturnValue(new Promise((r) => { done = r; }));
+    show(<HourlyBackup />);
+    await toFile();
+    screen.getByTestId('backup-go').focus();
+    await click('backup-go');
+    // the button pressed is disabled now: the keyboard went to what is open, not to the page
+    expect(screen.getByTestId('get-back').parentElement).toBe(document.activeElement);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect((screen.getByTestId('hourly-backup-open') as HTMLButtonElement).disabled).toBe(true);
+    done({ snapshot: 's2', restored: '.context/MEMORY.md', kept_as: [] });
+    expect(await screen.findByTestId('backup-done')).toBeTruthy();
+  });
+
+  it('afterwards the folder is read again: what came back is not called gone', async () => {
+    show(<HourlyBackup />);
+    await toFile();
+    const before = m.files.mock.calls.filter(([, path]) => path === '.context').length;
+    await click('backup-go');
+    await click('backup-more');
+    await screen.findByTestId('backup-choose-.context/MEMORY.md');
+    expect(m.files.mock.calls.filter(([, path]) => path === '.context').length).toBe(before + 1);
+  });
+});

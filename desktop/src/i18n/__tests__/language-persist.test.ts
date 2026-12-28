@@ -1,7 +1,7 @@
 /**
  * The UI language survives a restart, and a first launch follows the OS language.
  *
- * Settings > General writes localStorage 'language'; i18n/index.ts must read it at
+ * Settings, Everyday, writes localStorage 'language'; i18n/index.ts must read it at
  * startup. With nothing valid stored, the OS language decides: zh* -> 'zh', anything
  * else -> 'en'. Each case re-imports the real i18n module so its init runs again.
  */

@@ -1,11 +1,11 @@
 /**
  * GET /human-settings: the standing decisions only the person makes, with each value,
  * whether it is the default, where it comes from and how to change it (backend
- * core/human_settings.py). Read only: the Human settings tab changes a setting through the
+ * core/human_settings.py). Read only: the settings page Who may do what changes a setting through the
  * existing write route its row names (services/ship.ts, services/bots.ts), never through
  * this one.
  *
- * Read when the tab opens and after each change it makes; never polled.
+ * Read when the page opens and after each change it makes; never polled.
  */
 import api from './api';
 
@@ -43,7 +43,7 @@ export interface HumanSetting {
   id: string;
   key: HumanSettingKey | string;
   group: HumanGroup | string;
-  /** what it is, in one plain sentence (English; the tab shows its own translation) */
+  /** what it is, in one plain sentence (English; the page shows its own translation) */
   what: string;
   scope: HumanScope;
   value: unknown;

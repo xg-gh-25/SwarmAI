@@ -1,8 +1,8 @@
 /**
- * HumanSettingsTab: the standing decisions only the person makes, from one read
+ * AllowPage (Settings, Who may do what): the standing decisions only the person makes, from one read
  * (GET /human-settings), changed through the existing write routes.
  *
- * Questions these tests answer (the services are mocked at their boundary; the tab is the
+ * Questions these tests answer (the services are mocked at their boundary; the page is the
  * real one):
  *  - each group shows its rows with their values and a muted note for a default or a
  *    toolkit value; a group with no rows (its feature not in use) is not shown; a part the
@@ -11,8 +11,9 @@
  *    repositories that follow it are behind a disclosure, each still with its switch;
  *  - the grant switch calls the existing ship route, and the tab reads the settings again
  *    afterwards; a refusal shows the route's own text;
- *  - a row with a richer editor opens it (Swarm Out settings, the AWS account tab, the
- *    Bot's settings) instead of editing here.
+ *  - a row with a richer editor opens it (the Bot's settings) instead of editing here;
+ *  - the AWS account and the machines are not listed: one line leads to where they are;
+ *  - a read that failed can be tried again.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -27,7 +28,7 @@ vi.mock('../../../services/ship', () => ({
   shipService: { setGrant: (...a: unknown[]) => setGrant(...a) },
 }));
 
-import HumanSettingsTab from '../HumanSettingsTab';
+import AllowPage from '../AllowPage';
 
 const REPO = '/u/code/widget';
 const repoScope = (name: string) => ({ kind: 'repository' as const, path: name === 'widget' ? REPO : `/u/code/${name}`,
@@ -79,38 +80,23 @@ afterEach(() => {
 
 const value = (testId: string) => screen.getByTestId(`${testId}-value`).textContent;
 
-describe('HumanSettingsTab — what it shows', () => {
+describe('AllowPage — what it shows', () => {
   it('each group with its rows, values and notes; a group with no rows is not shown', async () => {
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     await screen.findByTestId('human-settings');
-    expect(screen.getByText('Only you can change these.', { exact: false })).toBeTruthy();
-    expect(screen.getAllByRole('heading').map((h) => h.textContent))
-      .toEqual(['Delivery and push', 'Hives', 'AWS account', 'Bots']);   // no inbox rows: no group
-    expect(value('human-row-hive_elastic_standby')).toBe('Off');
-    expect(value('human-row-aws_account')).toBe('123456789012 · us-west-2');
+    expect(screen.getByText('Only you can change this page', { exact: false })).toBeTruthy();
+    // no inbox rows: no group; the account and the machines are the last line's
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Delivery and push', 'Bots']);
+    expect(screen.queryByTestId('human-row-aws_account')).toBeNull();
+    expect(screen.queryByTestId('human-row-hive_elastic_standby')).toBeNull();
     expect(screen.getByTestId('human-row-bot_paused:inbox-bot').textContent).toContain('inbox-bot · State');
     expect(value('human-row-bot_paused:inbox-bot')).toBe('Running');
     expect(get).toHaveBeenCalledTimes(1);
     expect(setGrant).not.toHaveBeenCalled();
   });
 
-  it('the resident Hives row shows the size and region of a new one, never a count to keep', async () => {
-    const fleetRow = (value: Record<string, unknown>) => row({ id: 'hive_fleet', key: 'hive_fleet', group: 'hives', value,
-      change: editor('swarm-out-settings', '/api/aws-account/hive-fleet') });
-    get.mockResolvedValue(reply({ settings: [fleetRow({ instance_type: 't4g.large', region: 'eu-west-1' })] }));
-    const { unmount } = render(<HumanSettingsTab />);
-    await screen.findByTestId('human-row-hive_fleet');
-    expect(value('human-row-hive_fleet')).toBe('t4g.large · eu-west-1');
-    unmount();
-    // what an older backend sent (a count) is not shown as one
-    get.mockResolvedValue(reply({ settings: [fleetRow({ desired_count: 3 })] }));
-    render(<HumanSettingsTab />);
-    await screen.findByTestId('human-row-hive_fleet');
-    expect(value('human-row-hive_fleet')).toBe('Default size and region');
-  });
-
   it('none of the configuration rows is shown, and no file is named', async () => {
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     await screen.findByTestId('human-settings');
     expect(screen.queryByText('Running work')).toBeNull();
     expect(screen.queryByText(/CI reader|Delivered by|Internal toolkit|Edited in place|Elastic Workers image/)).toBeNull();
@@ -118,7 +104,7 @@ describe('HumanSettingsTab — what it shows', () => {
   });
 
   it('the ship grant: one rule line, then only the repositories that differ', async () => {
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     expect((await screen.findByTestId('human-grant-rule-text')).textContent)
       .toBe('2 repositories: SwarmAI delivers on its own, set by your internal toolkit');
     const differ = screen.getByTestId('human-grant-differ');
@@ -141,7 +127,7 @@ describe('HumanSettingsTab — what it shows', () => {
     r.rules = { ship_grant: { key: 'ship_grant', value: 'off', source: 'default', count: 2, total: 2 } };
     r.settings = r.settings.map((x) => (x.key === 'ship_grant' ? { ...x, value: 'off', source: 'default', is_default: true } : x));
     get.mockResolvedValue(r);
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     expect((await screen.findByTestId('human-grant-rule-text')).textContent)
       .toBe('2 repositories: SwarmAI does not deliver on its own, the default');
     expect(screen.queryByTestId('human-grant-differ')).toBeNull();
@@ -153,7 +139,7 @@ describe('HumanSettingsTab — what it shows', () => {
       ? { ...x, value: 'auto', source: 'person', ship_url: 'git@github.com:acme/widget.git' } : x));
     r.settings.push({ ...grant('gamma', 'auto', 'person', false), ship_url: null });
     get.mockResolvedValue(r);
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     expect((await screen.findByTestId('human-grant-url-widget')).textContent)
       .toBe('Sends to git@github.com:acme/widget.git');
     expect(screen.getByTestId('human-grant-url-gamma').textContent)
@@ -161,23 +147,27 @@ describe('HumanSettingsTab — what it shows', () => {
   });
 
   it('a part that could not be read is said in its group', async () => {
-    get.mockResolvedValue(reply({ problems: [{ group: 'hives', why: 'RuntimeError: no database' }] }));
-    render(<HumanSettingsTab />);
-    expect((await screen.findByTestId('human-group-hives')).querySelector('[role="alert"]')?.textContent)
+    get.mockResolvedValue(reply({ problems: [{ group: 'bots', why: 'RuntimeError: no database' }] }));
+    render(<AllowPage />);
+    expect((await screen.findByTestId('human-group-bots')).querySelector('[role="alert"]')?.textContent)
       .toBe('Part of this group could not be read: RuntimeError: no database');
   });
 
   it('a read that fails says so', async () => {
     get.mockRejectedValue(new Error('down'));
-    render(<HumanSettingsTab />);
-    expect((await screen.findByTestId('human-load-error')).textContent).toBe('Could not read your settings.');
+    render(<AllowPage />);
+    expect((await screen.findByTestId('human-load-error')).textContent).toContain('Could not read your settings.');
+    get.mockResolvedValue(reply());
+    fireEvent.click(screen.getByTestId('human-load-error-retry'));
+    await screen.findByTestId('human-settings');
+    expect(screen.queryByTestId('human-load-error')).toBeNull();
   });
 });
 
-describe('HumanSettingsTab — changing a setting', () => {
+describe('AllowPage — changing a setting', () => {
   it('the grant switch calls PUT /ship/grant and reads the settings again', async () => {
     setGrant.mockResolvedValue('auto');
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     const sw = await screen.findByTestId('human-grant-switch-widget');
     expect(sw.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(sw);
@@ -192,7 +182,7 @@ describe('HumanSettingsTab — changing a setting', () => {
       ? { ...x, ship_url: 'git@github.com:acme/widget.git' } : x));
     get.mockResolvedValue(r);
     setGrant.mockResolvedValue('auto');
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     expect((await screen.findByTestId('human-grant-url-widget')).textContent)
       .toBe('Would send to git@github.com:acme/widget.git');
     fireEvent.click(screen.getByTestId('human-grant-switch-widget'));
@@ -203,7 +193,7 @@ describe('HumanSettingsTab — changing a setting', () => {
     const r = reply();
     r.settings = r.settings.map((x) => (x.id === `ship_grant:${REPO}` ? { ...x, ship_url: null } : x));
     get.mockResolvedValue(r);
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     expect((await screen.findByTestId('human-grant-url-widget')).textContent)
       .toBe('SwarmAI cannot send to this repository\'s remote address');
     const sw = screen.getByTestId('human-grant-switch-widget') as HTMLButtonElement;
@@ -215,7 +205,7 @@ describe('HumanSettingsTab — changing a setting', () => {
   it('a refusal shows the route\'s text and keeps the value', async () => {
     setGrant.mockRejectedValue(new ApiError({ code: 'not_the_person',
       message: "granting automatic pushes is the person's decision (asked by: agent)" }, 403));
-    render(<HumanSettingsTab />);
+    render(<AllowPage />);
     fireEvent.click(await screen.findByTestId('human-grant-switch-widget'));
     expect((await screen.findByTestId('human-repo-error-widget')).textContent)
       .toBe("granting automatic pushes is the person's decision (asked by: agent)");
@@ -225,12 +215,13 @@ describe('HumanSettingsTab — changing a setting', () => {
   });
 
   it('a row with a richer editor opens it instead of editing here', async () => {
-    render(<HumanSettingsTab />);
-    fireEvent.click(await screen.findByTestId('human-open-hive_elastic_standby'));
-    fireEvent.click(screen.getByTestId('human-open-aws_account'));
+    render(<AllowPage />);
+    await screen.findByTestId('human-settings');
+    fireEvent.click(screen.getByTestId('human-open-machines'));
+    fireEvent.click(screen.getByTestId('human-open-account'));
     fireEvent.click(screen.getByTestId('human-open-bot_paused:inbox-bot'));
     expect(events.map((e) => e.type)).toContain(OPEN_SWARM_OUT_SETTINGS);
-    expect(events).toContainEqual({ type: OPEN_SETTINGS_EVENT, detail: { tab: 'aws-account' } });
+    expect(events).toContainEqual({ type: OPEN_SETTINGS_EVENT, detail: { tab: 'account' } });
     expect(events.find((e) => e.type === OPEN_BOT_EVENT)?.detail).toMatchObject({ bot: 'inbox-bot', tab: 'settings' });
   });
 });

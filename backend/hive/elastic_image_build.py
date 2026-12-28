@@ -215,8 +215,8 @@ def ensure_role(session: Any, account: str, region: str, bucket: str) -> tuple[s
                 raise NeedsBoundary(
                     f"the AWS account from Settings may not create the IAM role {name} ({_code(exc2)}), and the "
                     f"account has no {BOUNDARY_NAME}: SwarmAI's permission template creates roles only with "
-                    "it, so create that policy from the template's boundary document (Settings › AWS "
-                    "account › Details › Copy template); the next round builds it by itself") from None
+                    "it, so create that policy from the template's boundary document (Settings › "
+                    "Account and model › For an administrator › Copy template); the next round builds it by itself") from None
             if _code(exc2) != "EntityAlreadyExists":
                 raise
         role = iam.get_role(RoleName=name).get("Role") or {}

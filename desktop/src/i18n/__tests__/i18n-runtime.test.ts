@@ -23,10 +23,10 @@ describe('i18n runtime resources', () => {
 
   it('changeLanguage("zh") returns Chinese, not English fallback', async () => {
     await i18n.changeLanguage('zh');
-    const zhTitle = i18n.t('settings.backup.title');
-    expect(zhTitle).toBe('工作区备份');
+    const zhTitle = i18n.t('settings.backup.backupNow');
+    expect(zhTitle).toBe('立即备份');
     // guard against silent English fallback
-    expect(zhTitle).not.toBe('Workspace Backup');
+    expect(zhTitle).not.toBe('Back up now');
   });
 
   it('interpolates params under zh (ok toast)', async () => {

@@ -1690,8 +1690,8 @@ def _credentials_item(cdf_failure: str, others: list[dict]) -> Optional[Attentio
     """The ONE item for background cognition that cannot reach Bedrock for lack of
     credentials, whether CDF (*cdf_failure*) or another background caller (*others*)
     failed, or both. Worded, and pointed at the Settings tab, for how this install signs
-    in to Bedrock (``aws_account.get_chat_via``): a Bedrock API key is entered on LLM
-    Models, an AWS sign-in (the Swarm AWS account, a profile or SSO) on Swarm AWS Account."""
+    in to Bedrock (``aws_account.get_chat_via``): both are on
+    Account and model, a Bedrock API key at its form, an AWS sign-in at the account's state."""
     if not cdf_failure and not others:
         return None
     try:
@@ -1706,16 +1706,15 @@ def _credentials_item(cdf_failure: str, others: list[dict]) -> Optional[Attentio
     # credentials failure (core.background_credentials), so with one the item names both
     region = account_blocked(cdf_failure) == "region"
     title_key = "cred_title_region" if region and not others else "cred_title"
+    place = "Settings → Account and model"
     if via == "bedrock_key":
         why_key = "cred_why_key"
-        place = "Settings → LLM Models"
-        ask = ("Open Settings → LLM Models and enter a working Bedrock API key, so "
+        ask = ("Open Settings → Account and model and enter a working Bedrock API key, so "
                "background cognition can run again.")
         tab = "ai-models"
     else:
         why_key = "cred_why_aws"
-        place = "Settings → Swarm AWS Account"
-        ask = ("Open Settings → Swarm AWS Account and sign in again or connect an "
+        ask = ("Open Settings → Account and model and sign in again or connect an "
                "account, so background cognition can run again.")
         tab = "aws-account"
     why_keys = [why_key]
@@ -2006,7 +2005,7 @@ def _collect_cdf_health() -> list[AttentionItem]:
 def _collect_aws_account() -> list[AttentionItem]:
     """The SwarmAI AWS account (design 2026-10-31-swarmai-aws-account §7.1): a sign-in
     that expired or reaches another account is BLOCKING (chat, Hive and storage stop).
-    A click opens Settings → Swarm AWS Account (``context.kind`` aws_account). How many
+    A click opens Settings → Account and model (``context.kind`` aws_account). How many
     Hives the account has is no item: there is no count the person asked for (a Hive
     deleted outside SwarmAI is shown on its own row in Swarm Out settings). Reads the
     record only. Read-only; fail-soft."""
@@ -2031,7 +2030,7 @@ def _collect_aws_account() -> list[AttentionItem]:
             items.append(AttentionItem(
                 id=f"aws_account:{state}", source="aws_account", tier=TIER_BLOCKING, brain=None,
                 title=title, summary=acct, detail=_one_line(detail, 400),
-                dispatch={"message": _prompt("Open Settings → Swarm AWS Account: "
+                dispatch={"message": _prompt("Open Settings → Account and model: "
                                              + _en(title_key).lower() + "."),
                           "context": ctx}))
     except Exception as exc:

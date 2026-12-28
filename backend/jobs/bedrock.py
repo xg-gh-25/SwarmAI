@@ -215,7 +215,7 @@ def _resolve_credentials() -> dict[str, str]:
         logger.debug("boto3 credential resolution failed: %s", e)
 
     logger.warning("No AWS credentials from the default chain (connect the SwarmAI account "
-                   "in Settings → SwarmAI Account)")
+                   "in Settings → Account and model)")
     return {}
 
 

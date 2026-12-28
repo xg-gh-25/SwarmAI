@@ -4,7 +4,7 @@
  * overlay window to the controller (voice/voiceEntryController), which holds the flow.
  *
  * Desktop only (it talks to the shell). The shortcuts come from the person's settings
- * (`voice_ptt_shortcut`, `voice_stop_shortcut`); Settings → General → Voice entry changes them
+ * (`voice_ptt_shortcut`, `voice_stop_shortcut`); Settings, Everyday, Voice changes them
  * and sends `swarm:voice-shortcuts-changed`, which re-registers them here.
  *
  * @module voice/VoiceEntry

@@ -2,7 +2,7 @@
  * Shared auth configuration panel.
  *
  * Used where there is no Swarm AWS account wizard: a Hive's onboarding (mode="onboarding") and
- * a Hive's web Settings → LLM Models (mode="settings"). Handles auth method selection,
+ * a Hive's web Settings, Account and model (mode="settings"). Handles auth method selection,
  * credential status, and verify connection. Chat always runs on Bedrock: Anthropic-direct
  * keys are no longer supported (design 2026-11-01-settings-account-merge §3).
  */
@@ -17,15 +17,17 @@ type AuthMethod = 'sso' | 'ada' | 'bedrock_api_key';
 
 interface AuthConfigPanelProps {
   mode: 'onboarding' | 'settings';
+  /** the main region, from a page that shows and changes it itself; else it is read here */
+  region?: string;
   onVerifySuccess?: () => void;
   onVerifyFail?: () => void;
 }
 
 
-export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }: AuthConfigPanelProps) {
+export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySuccess, onVerifyFail }: AuthConfigPanelProps) {
   const { t } = useTranslation();
   const [method, setMethod] = useState<AuthMethod>('sso');
-  const [region, setRegion] = useState('us-east-1');
+  const [region, setRegion] = useState(mainRegion ?? 'us-east-1');
   const [accountId, setAccountId] = useState('');
   const [adaAccount, setAdaAccount] = useState('');
   const [adaRole, setAdaRole] = useState('');
@@ -58,7 +60,7 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
         // then Ada details (Amazon internal), so the user sees real values on load
         if (hint.iamDetails) {
           if (hint.iamDetails.accountId) setAccountId(hint.iamDetails.accountId);
-          if (hint.iamDetails.region) setRegion(hint.iamDetails.region);
+          if (hint.iamDetails.region && !mainRegion) setRegion(hint.iamDetails.region);
         } else if (hint.adaDetails) {
           if (hint.adaDetails.accountId) {
             setAccountId(hint.adaDetails.accountId);
@@ -70,8 +72,18 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
       .catch(() => { /* default sso is fine */ });
   }, []);
 
+  // changed on the page: verifying writes the region back, so it must be the one there now, and
+  // what was verified in another one is no longer said
+  useEffect(() => {
+    if (!mainRegion || mainRegion === region) return;
+    setRegion(mainRegion);
+    setVerifyState('idle');
+    setVerifyResult(null);
+  }, [mainRegion]);
+
   // Load current config from settings (region)
   useEffect(() => {
+    if (mainRegion) return;
     settingsService.getAPIConfiguration()
       .then((config) => {
         if (config.awsRegion) setRegion(config.awsRegion);
@@ -194,19 +206,19 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
       </button>
 
       {verifyState === 'success' && verifyResult && (
-        <div className="p-3 bg-green-500/10 border border-green-500/20 rounded-lg flex items-center gap-2">
-          <span className="material-symbols-outlined icon-md text-green-400">check_circle</span>
-          <span className="text-green-400 text-sm">
+        <div className="p-3 bg-[color-mix(in_srgb,var(--color-status-success)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-status-success)_20%,transparent)] rounded-lg flex items-center gap-2">
+          <span className="material-symbols-outlined icon-md text-[var(--color-status-success)]">check_circle</span>
+          <span className="text-[var(--color-status-success)] text-sm">
             {t('ui.AuthConfigPanel.responded', { model: verifyResult.model, ms: verifyResult.latencyMs })}
           </span>
         </div>
       )}
 
       {verifyState === 'error' && verifyResult && (
-        <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-lg">
+        <div className="p-3 bg-[color-mix(in_srgb,var(--color-status-error)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-status-error)_20%,transparent)] rounded-lg">
           <div className="flex items-center gap-2 mb-1">
-            <span className="material-symbols-outlined icon-xs text-red-400">error</span>
-            <span className="text-red-400 text-sm font-medium">
+            <span className="material-symbols-outlined icon-xs text-[var(--color-status-error)]">error</span>
+            <span className="text-[var(--color-status-error)] text-sm font-medium">
               {verifyResult.errorType === 'expired_credentials' ? t('ui.AuthConfigPanel.errExpired') :
                verifyResult.errorType === 'missing_key' ? t('ui.AuthConfigPanel.errMissingKey') :
                verifyResult.errorType === 'invalid_key' ? t('ui.AuthConfigPanel.errInvalidKey') :
@@ -234,8 +246,8 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
       <div className="space-y-4">
         <div className="p-4 bg-[var(--color-card)] rounded-lg space-y-3">
           <div className="flex items-center gap-2 mb-1">
-            <span className="w-2 h-2 bg-green-400 rounded-full" />
-            <span className="text-sm font-medium text-green-400">{t('ui.AuthConfigPanel.ec2Role')}</span>
+            <span className="w-2 h-2 bg-[var(--color-status-success)] rounded-full" />
+            <span className="text-sm font-medium text-[var(--color-status-success)]">{t('ui.AuthConfigPanel.ec2Role')}</span>
           </div>
 
           <div className="space-y-2 text-xs">
@@ -368,8 +380,8 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
               return authHint?.adaDetails?.configured ? (
                 <>
                   <div className="flex items-center gap-1.5 mb-2">
-                    <span className="w-1.5 h-1.5 bg-green-400 rounded-full" />
-                    <span className="text-green-400 font-medium">{t('ui.AuthConfigPanel.adaActive')}</span>
+                    <span className="w-1.5 h-1.5 bg-[var(--color-status-success)] rounded-full" />
+                    <span className="text-[var(--color-status-success)] font-medium">{t('ui.AuthConfigPanel.adaActive')}</span>
                   </div>
                   <div className="space-y-1 text-[var(--color-text-muted)]">
                     {authHint.adaDetails?.accountId && (
@@ -416,8 +428,8 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
               authHint?.awsProfiles && authHint.awsProfiles.length > 0 ? (
                 <>
                   <div className="flex items-center gap-1.5 mb-2">
-                    <span className="w-1.5 h-1.5 bg-green-400 rounded-full" />
-                    <span className="text-green-400 font-medium">{t('ui.AuthConfigPanel.ssoDetected')}</span>
+                    <span className="w-1.5 h-1.5 bg-[var(--color-status-success)] rounded-full" />
+                    <span className="text-[var(--color-status-success)] font-medium">{t('ui.AuthConfigPanel.ssoDetected')}</span>
                   </div>
                   <div className="text-[var(--color-text-muted)] mb-2">
                     {t('ui.AuthConfigPanel.profiles')} {authHint.awsProfiles.map(p => (
@@ -474,9 +486,9 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
             {t('ui.AuthConfigPanel.shortKeyBefore')}<strong>{t('ui.AuthConfigPanel.shortKey')}</strong>{t('ui.AuthConfigPanel.shortKeyAfter')}{' '}
             <code className="text-[var(--color-primary)]">aws bedrock create-api-key</code>{t('ui.AuthConfigPanel.shortKeyEnd')}
           </p>
-          <div className="p-2 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-            <p className="text-[11px] text-amber-500/90 leading-relaxed">
-              ⚠️ {t('ui.AuthConfigPanel.longKeyBefore')}<strong>{t('ui.AuthConfigPanel.longKey')}</strong>{t('ui.AuthConfigPanel.longKeyAfter')}
+          <div className="p-2 bg-[color-mix(in_srgb,var(--color-status-warning)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-status-warning)_20%,transparent)] rounded-lg">
+            <p className="text-[11px] text-[var(--color-status-warning)] leading-relaxed">
+              {t('ui.AuthConfigPanel.longKeyBefore')}<strong>{t('ui.AuthConfigPanel.longKey')}</strong>{t('ui.AuthConfigPanel.longKeyAfter')}
             </p>
           </div>
           <p className="text-[11px] text-[var(--color-text-muted)] opacity-60">

@@ -18,8 +18,8 @@
  * Both reads answer only the person or an agent session, so they carry the person's caller
  * key (``callerKeyOnRead``, services/callerKey.ts). They are read when a card opens, never
  * polled. The writes are the person's: call them only from a click, each from its one
- * editor. The grant is set in the Human settings tab (components/settings/
- * HumanSettingsTab.tsx), the CI reader command and clearing the delivery on the
+ * editor. The grant is set in the settings page Who may do what (components/settings/
+ * ShipGrants.tsx), the CI reader command and clearing the delivery on the
  * repository's ship line (components/ship/RepoShip.tsx): they are configuration, not one
  * of the decisions that tab lists.
  *

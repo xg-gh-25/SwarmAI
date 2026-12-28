@@ -41,17 +41,11 @@
       "status": "Status",
       "actions": "Actions",
       "type": "Type",
-      "system": "System",
       "updated": "Updated",
       "optional": "Optional"
     },
-    "message": {
-      "saveFailed": "Failed to save",
-      "saveSuccess": "Saved successfully"
-    },
     "placeholder": {
-      "search": "Search...",
-      "select": "Select..."
+      "search": "Search..."
     },
     "loading": "Loading...",
     "copy": {
@@ -62,7 +56,6 @@
   },
   "nav": {
     "swarmcore": "SwarmCore",
-    "channels": "Channels",
     "shellsOpen_one": "{{count}} shell open",
     "shellsOpen_other": "{{count}} shells open",
     "terminalShortcut": "Terminal ({{mod}}`)",
@@ -602,11 +595,6 @@
       "stopFailed": "Not stopped, try again"
     }
   },
-  "tasks": {
-    "status": {
-      "failed": "Failed"
-    }
-  },
   "skills": {
     "source": {
       "builtIn": "Built-in"
@@ -621,37 +609,14 @@
     }
   },
   "channels": {
-    "title": "Channel Management",
-    "form": {
-      "configuration": "Configuration"
-    }
+    "title": "Channel Management"
   },
   "settings": {
     "title": "Settings",
-    "language": {
-      "title": "Language / 语言",
-      "description": "Select display language",
-      "zh": "中文",
-      "en": "English"
-    },
     "theme": {
-      "title": "Theme / 主题",
-      "description": "Select display theme",
       "light": "Light",
       "dark": "Dark",
       "system": "System"
-    },
-    "modelConfig": {
-      "title": "Model Configuration",
-      "defaultModel": "Default Model",
-      "availableModels": "Available Models",
-      "addModel": "Add",
-      "addModelPlaceholder": "Enter model ID...",
-      "defaultLabel": "Default"
-    },
-    "systemDependencies": {
-      "title": "System Dependencies",
-      "checking": "Checking..."
     },
     "gitBashWarning": {
       "title": "Git Bash Required",
@@ -661,51 +626,17 @@
       "example": "Example (default installation path):",
       "afterSetting": "After setting the environment variable, restart SwarmAI so it takes effect, then click Recheck."
     },
-    "backendService": {
-      "title": "Background service",
-      "status": "Status",
-      "running": "Running",
-      "stopped": "Stopped",
-      "port": "Port"
-    },
-    "storage": {
-      "title": "Storage",
-      "dataDirectory": "Data Directory",
-      "database": "Database",
-      "logs": "Logs"
-    },
-    "about": {
-      "title": "About",
-      "version": "Version",
-      "platform": "Platform",
-      "checkForUpdates": "Check for Updates",
-      "downloadInstall": "Download & Install",
-      "downloading": "Downloading...",
-      "restartNow": "Restart Now",
-      "dataTitle": "Data"
-    },
     "backup": {
-      "title": "Workspace Backup",
-      "active": "Active",
       "disabled": "Disabled",
-      "lastBackup": "Last backup",
       "never": "Never",
-      "repository": "Repository",
-      "notConfigured": "Not configured",
-      "backupNow": "Backup Now",
-      "backingUp": "Backing up...",
-      "configure": "Configure",
-      "loading": "Loading backup status...",
-      "configTitle": "Backup Configuration",
+      "backupNow": "Back up now",
+      "backingUp": "Backing up…",
       "repoUrlLabel": "GitHub Repository URL",
       "tokenLabel": "GitHub Token (stored in Keychain)",
       "tokenHint": "Token is stored in macOS Keychain, never in plaintext files.",
-      "saveConfig": "Save Configuration",
-      "restoreTitle": "Restore from Backup",
       "restoreDesc": "Clone a backup repository and restore your workspace, config, and database. Only works on a fresh install (no existing data).",
       "restore": "Restore from Backup",
       "retryRestore": "Retry Restore",
-      "info": "Workspace backup exports your memory, knowledge, projects, config, and conversation history to a private GitHub repository. Search indexes are not included; they are rebuilt when you restore.",
       "toast": {
         "ok": "Backup complete (commit {{commit}})",
         "failed": "The backup was saved on this computer but could not be sent to GitHub. Check your network.",
@@ -713,7 +644,7 @@
         "disabled": "Backup is disabled. Enable it in Settings to run backups.",
         "configSaved": "Backup configuration saved.",
         "configFailed": "Failed to save config.",
-        "enterRepoFirst": "Enter a repo URL first (in Configure above).",
+        "enterRepoFirst": "Enter the address of the repository first.",
         "backupFailed": "Backup failed: {{error}}",
         "restoreFailed": "Restore failed: {{error}}",
         "refused": {
@@ -725,13 +656,7 @@
       }
     },
     "awsAccount": {
-      "title": "Swarm AWS Account",
-      "lead": "SwarmAI uses this one AWS account to call Bedrock, build Hives, store files and run voice.",
-      "loading": "Loading…",
       "loadFailed": "Could not load the account.",
-      "state": {
-        "connected": "Connected"
-      },
       "source": {
         "ada": "ADA",
         "sso": "AWS SSO",
@@ -741,17 +666,14 @@
         "instance_role": "Instance role"
       },
       "remedy": {
-        "needs_login_ada": "Midway has expired. Run mwinit -f in a terminal, then verify again.",
-        "needs_login": "The sign-in has expired. Sign in again, then verify again.",
+        "needs_login_ada": "Midway has expired. Run mwinit -f in a terminal, then check again.",
+        "needs_login": "The sign-in has expired. Sign in again, then check again.",
         "account_mismatch": "The credentials belong to another account. Fix the sign-in or change the account.",
         "unverified": "SwarmAI could not confirm this account yet.",
-        "unconnected": "No AWS account is connected. Chat runs only if it uses a key.",
         "expired_ada": "Your Midway sign-in has expired: chat, Hives and voice can't run until you sign in again.",
         "expired": "Your AWS sign-in has expired: chat, Hives and voice can't run until you sign in again."
       },
       "unsupported": "This sign-in method arrives in a later version; the account is shown but not used yet.",
-      "capabilities": "Capabilities",
-      "allReady": "Bedrock, Hive, cloud storage and voice are ready.",
       "notChecked": "Not checked yet.",
       "cap": {
         "bedrock": "Bedrock",
@@ -766,9 +688,6 @@
         "not_applicable": "not used"
       },
       "checkedAt": "Checked {{time}}",
-      "verify": "Verify again",
-      "check": "Check capabilities",
-      "details": "Details",
       "callerArn": "Signed in as",
       "verifiedAt": "Verified",
       "chatVia": "Chat uses",
@@ -782,64 +701,15 @@
       "signInAgain": "Sign in again",
       "change": "Change account",
       "connect": "Connect an AWS account",
-      "chatNotOnAccount": "Chat uses {{via}}, not this account.",
-      "chatUseAccount": "Use this account for chat",
       "giveTemplate": "Give the permission template to the account's administrator.",
-      "retry": "Try again",
-      "mainRegion": "Main region",
-      "mainRegionLead": "Bedrock, cloud storage, voice and the default for new Hives.",
-      "terminalHint": "In the terminal: press Enter to run {{command}}, follow its prompts (PIN and security key, or a browser page), then choose Verify again.",
+      "terminalHint": "In the terminal: press Enter to run {{command}}, follow its prompts (PIN and security key, or a browser page), then choose Check again.",
       "stateDetail": "Why",
       "otherHives": "Hives in other accounts",
       "hiveAccounts": "Hive accounts",
       "addHiveAccount": "Add account",
-      "noHiveAccounts": "No Hive accounts yet.",
-      "checking": "Checking the account in this region…"
-    },
-    "modelProvider": {
-      "heading": "LLM Models",
-      "title": "Where the model is called from",
-      "aws": "Bedrock, through the Swarm AWS account",
-      "key": "Bedrock API key",
-      "keyLead": "Chat only; Hives, cloud storage and voice still need the Swarm AWS account.",
-      "signInIsThere": "AWS sign-in and the main region are set on the {{page}} page.",
-      "cancel": "Cancel",
-      "awsLocal": "Bedrock, with this computer's AWS credentials",
-      "awsLocalLead": "No Swarm AWS account is connected yet; Hives, cloud storage and voice need one.",
-      "connect": "Connect an account"
-    },
-    "notifications": {
-      "title": "System notifications",
-      "description": "Notifies you in other apps when a chat needs you, stops early or can't reach the model, or when work of 2 minutes or more finishes.",
-      "denied": "Your system blocks notifications from SwarmAI, so none appear. To allow them: {{where}}.",
-      "where": {
-        "mac": "System Settings > Notifications > SwarmAI",
-        "windows": "Settings > System > Notifications, turn on Notifications and SwarmAI in the list",
-        "linux": "your desktop's notification settings"
-      }
-    },
-    "reposDir": {
-      "title": "Repository workspace",
-      "description": "Where a Brain's code repositories are cloned when you give a URL. Each one is a normal checkout you can open and work in; code a Hive sends back lands there.",
-      "save": "Save",
-      "saved": "Saved",
-      "error": "Could not save the folder"
-    },
-    "worktreeBase": {
-      "title": "Folder for working copies",
-      "description": "Where SwarmAI keeps its own working copies of your repositories, so its work does not touch yours. It must not be inside a hidden folder, because some tools skip every file of a repository below one.",
-      "save": "Save",
-      "saved": "Saved. It takes effect at the next start of SwarmAI.",
-      "error": "Could not save the folder",
-      "inEffect": "In use now: {{folder}}",
-      "problem": "The folder you set is not used: {{reason}}",
-      "pending": "The new folder takes effect at the next start of SwarmAI, once these {{count}} working copies in the old folder are gone:",
-      "nextStart": "The new folder takes effect at the next start of SwarmAI."
+      "noHiveAccounts": "No Hive accounts yet."
     },
     "human": {
-      "title": "Human settings",
-      "intro": "Only you can change these. SwarmAI's agents read them but can never change them: they decide what SwarmAI may do on your behalf.",
-      "loading": "Reading your settings…",
       "loadError": "Could not read your settings.",
       "isDefault": "Default",
       "fromToolkit": "From your internal toolkit",
@@ -849,14 +719,6 @@
         "delivery": {
           "title": "Delivery and push",
           "description": "Whether SwarmAI sends a repository's landed work on its own: the rule most repositories follow, and the ones that differ."
-        },
-        "hives": {
-          "title": "Hives",
-          "description": "The machines that take work: Elastic Workers, resident Hives and SSH machines."
-        },
-        "aws": {
-          "title": "AWS account",
-          "description": "The account SwarmAI signs in to."
         },
         "bots": {
           "title": "Bots",
@@ -869,11 +731,6 @@
       },
       "row": {
         "ship_grant": "Sends on its own",
-        "hive_elastic_standby": "Elastic Workers ready",
-        "hive_elastic_account": "Elastic Workers account",
-        "hive_fleet": "Resident Hives",
-        "ssh_machine": "Takes",
-        "aws_account": "Account",
         "bot_paused": "State",
         "inbox_source": "Read"
       },
@@ -886,6 +743,7 @@
         "rule_other": "{{count}} repositories: {{grant}}",
         "ruleAuto": "SwarmAI delivers on its own",
         "ruleOff": "SwarmAI does not deliver on its own",
+        "ruleBy": "{{what}}, {{by}}",
         "byToolkit": "set by your internal toolkit",
         "byPerson": "set by you",
         "byDefault": "the default",
@@ -900,59 +758,16 @@
         "differ_other": "{{count}} repositories differ from this:"
       },
       "on": {
-        "hive_elastic_standby": "On",
         "bot_paused": "Paused",
         "inbox_source": "Yes"
       },
       "off": {
-        "hive_elastic_standby": "Off",
         "bot_paused": "Running",
         "inbox_source": "No"
       },
-      "elastic": {
-        "noAccount": "The connected account"
-      },
-      "fleet": {
-        "none": "Default size and region"
-      },
-      "ssh": {
-        "anyTask": "Any task",
-        "onlyNamed": "Only tasks that need the private network or name it",
-        "private": "reaches the private network"
-      },
-      "aws": {
-        "none": "Not connected"
-      },
       "open": {
-        "swarm-out-settings": "Open in Swarm Out",
-        "aws-account": "Open the AWS account",
         "bot-settings": "Open the Bot's settings"
       }
-    },
-    "accent": {
-      "title": "Accent Color",
-      "description": "Personalize the primary color used across buttons, links, and highlights."
-    },
-    "voiceEntry": {
-      "title": "Voice entry",
-      "description": "Hold the push-to-talk shortcut in any app and say what to do. What you say goes to one Voice session, where every voice task stays to look at again; a small bar shows what SwarmAI hears and does.",
-      "engine": "Transcription engine",
-      "engines": {
-        "transcribe": "Amazon Transcribe (your AWS account)",
-        "sensevoice": "On this machine (SenseVoice)"
-      },
-      "engineHints": {
-        "transcribe": "Your recording is sent to Amazon Transcribe in your AWS account.",
-        "sensevoice": "Nothing leaves this machine. The model (about 240 MB) is downloaded the first time you speak."
-      },
-      "ptt": "Push to talk",
-      "stop": "Stop while operating",
-      "shortcutHint": "Keys joined by +, e.g. Alt+Shift+Space. The stop shortcut is held only while SwarmAI operates an app.",
-      "save": "Save",
-      "saved": "Saved",
-      "error": "Could not save the voice settings",
-      "errorWithReason": "Could not save: {{reason}}",
-      "unregistered": "Not saved: the shortcut could not be registered: {{reason}}"
     }
   },
   "canvas": {
@@ -3405,7 +3220,7 @@
     "remedy": {
       "ada": {
         "message": "Your AWS credentials aren't working.",
-        "fix": "Refresh your Amazon credentials: run `mwinit -f` in a terminal, then re-verify in Settings → Swarm AWS Account."
+        "fix": "Refresh your Amazon credentials: run `mwinit -f` in a terminal, then re-verify in Settings → Account and model."
       },
       "ada_account": {
         "message": "Your Midway sign-in has expired.",
@@ -3413,31 +3228,31 @@
       },
       "profile": {
         "message": "Your AWS profile's sign-in has expired.",
-        "fix": "Sign in again for the AWS profile SwarmAI uses (for an SSO profile: `aws sso login --profile <name>`; the name is in Settings → Swarm AWS Account), then send your message again."
+        "fix": "Sign in again for the AWS profile SwarmAI uses (for an SSO profile: `aws sso login --profile <name>`; the name is in Settings → Account and model), then send your message again."
       },
       "sso_app": {
         "message": "Your AWS SSO sign-in has expired.",
-        "fix": "Sign in again in Settings → Swarm AWS Account (Sign in again), then send your message again."
+        "fix": "Sign in again in Settings → Account and model (Sign in again), then send your message again."
       },
       "aws_login": {
         "message": "Your AWS login session has ended.",
-        "fix": "Sign in again in Settings → Swarm AWS Account (AWS login sessions last at most 12 hours), then send your message again."
+        "fix": "Sign in again in Settings → Account and model (AWS login sessions last at most 12 hours), then send your message again."
       },
       "access_keys": {
         "message": "Your AWS access keys aren't working.",
-        "fix": "The access keys were deactivated or deleted. Enter new ones in Settings → Swarm AWS Account (Change account), then send your message again."
+        "fix": "The access keys were deactivated or deleted. Enter new ones in Settings → Account and model (Change account), then send your message again."
       },
       "account_broken": {
         "message": "SwarmAI can't sign in to its AWS account.",
-        "fix": "The sign-in it was set up with no longer works (see Settings → Swarm AWS Account for the reason). Fix it there or in LLM Models, then send your message again."
+        "fix": "The sign-in it was set up with no longer works (see Settings → Account and model for the reason). Fix it there, then send your message again."
       },
       "account_mismatch": {
         "message": "Your AWS credentials belong to a different account than your SwarmAI account.",
-        "fix": "Fix the sign-in so it reaches the SwarmAI account, or check the account in Settings → Swarm AWS Account."
+        "fix": "Fix the sign-in so it reaches the SwarmAI account, or check the account in Settings → Account and model."
       },
       "sso": {
         "message": "Your AWS credentials aren't working.",
-        "fix": "Refresh your AWS SSO session: run `aws sso login` in a terminal, then re-verify in Settings → Swarm AWS Account."
+        "fix": "Refresh your AWS SSO session: run `aws sso login` in a terminal, then re-verify in Settings → Account and model."
       },
       "iam_role": {
         "message": "The instance IAM role can't access Bedrock.",
@@ -3445,15 +3260,15 @@
       },
       "bedrock_api_key": {
         "message": "Your Bedrock API key isn't working.",
-        "fix": "Your Bedrock bearer token has expired or is invalid. Generate a new short-term key (max 12h) and enter it in Settings → LLM Models, then send your message again."
+        "fix": "Your Bedrock bearer token has expired or is invalid. Generate a new short-term key (max 12h) and enter it in Settings → Account and model, then send your message again."
       },
       "not_connected": {
         "message": "No AWS account is connected yet.",
-        "fix": "Connect one in Settings → Swarm AWS Account (or enter a Bedrock API key in Settings → LLM Models), then send your message again."
+        "fix": "Connect one in Settings → Account and model (or enter a Bedrock API key there), then send your message again."
       },
       "fallback": {
         "message": "Your credentials aren't working.",
-        "fix": "Connect an AWS account in Settings → Swarm AWS Account (or enter a Bedrock API key in Settings → LLM Models), then send your message again."
+        "fix": "Connect an AWS account in Settings → Account and model (or enter a Bedrock API key there), then send your message again."
       }
     },
     "chat": {
@@ -3493,10 +3308,6 @@
     "UserMessageView": {
       "showLess": "Show less",
       "showMore": "Show more"
-    },
-    "SettingsTabs": {
-      "general": "General",
-      "backup": "Backup"
     },
     "VoiceConversationIndicator": {
       "listening": "Listening...",
@@ -3636,17 +3447,6 @@
       "commentOnLine": "Comment on line {{line}}",
       "openCommentOnLine": "Open the comment on line {{line}}",
       "linesHint": "Changed lines. Up and down go from number to number, Enter comments on a line"
-    },
-    "AboutTab": {
-      "checking": "Checking...",
-      "versionAvailable": "Version {{version}} available",
-      "dataDirContents": "Memory, knowledge, projects, sessions, settings",
-      "appBinary": "The app itself (replaced on update)",
-      "updatesSafe": "Updates replace the app. Your data is never touched.",
-      "setupTitle": "Setup",
-      "setupBody": "Re-run the initial setup wizard to reconfigure authentication, channels, or troubleshoot issues.",
-      "rerunSetup": "Re-run Setup Wizard",
-      "failed": "Failed"
     },
     "App": {
       "backendUnreachable": "Couldn’t reach SwarmAI's background service",
@@ -4120,22 +3920,6 @@
       "laneWaits": "waits for you",
       "laneGoing": "running"
     },
-    "ChannelsTab": {
-      "disconnected": "Channel disconnected.",
-      "disconnectFailed": "Failed to disconnect: {{error}}",
-      "unknownError": "Unknown error",
-      "reconnecting": "Channel reconnecting...",
-      "reconnectFailed": "Failed to reconnect: {{error}}",
-      "loading": "Loading channels...",
-      "statusDisconnected": "Disconnected",
-      "notSetUp": "Not set up",
-      "disconnect": "Disconnect",
-      "reconnect": "Reconnect",
-      "remove": "Remove",
-      "errorPrefix": "Error: {{error}}",
-      "botToken": "Bot Token",
-      "appToken": "App Token"
-    },
     "ChatInput": {
       "commands": "Commands",
       "skillsCount": "Skills ({{count}})",
@@ -4405,26 +4189,6 @@
       "conflictUseDisk": "Use Disk Version",
       "discardAndReload": "Discard & Reload",
       "discardChanges": "Discard Changes"
-    },
-    "AIModelsTab": {
-      "thinking": "Thinking",
-      "thinkingMode": "Thinking Mode",
-      "modeNotInEffect": "Your saved setting \"{{stored}}\" is not supported by the default model, so it runs as {{shown}}. It applies again if you switch to a model that supports it — or select {{shown}} to save that instead.",
-      "thinkingEffort": "Thinking Effort",
-      "refreshTitle": "List Claude models available on your Bedrock account",
-      "refreshing": "Refreshing…",
-      "refreshFromBedrock": "Refresh from Bedrock",
-      "availableOnBedrock": "Available on your Bedrock account:",
-      "newBadge": "NEW",
-      "added": "added",
-      "modeAdaptiveDesc": "Model decides when to think deeply",
-      "modeEnabledDesc": "Always use extended thinking",
-      "modeDisabledDesc": "Never use extended thinking",
-      "effortLowDesc": "Minimal thinking — fastest responses",
-      "effortMediumDesc": "Balanced speed and depth",
-      "effortHighDesc": "Deep thinking (default)",
-      "effortXhighDesc": "Very thorough analysis",
-      "effortMaxDesc": "Deepest reasoning — slowest"
     },
     "AttachmentPreviewCard": {
       "hideTerminal": "Hide terminal output",
@@ -4798,8 +4562,8 @@
       "rotateHostKeyGo": "Rotate",
       "rotateHostKeyDone": "Host key rotated",
       "confirmDeleteAccount": "Delete this account and all its Hives? Each Hive's instance and everything on it (workspace, memory, chat history) are deleted. This cannot be undone.",
-      "roleSwarmai": "New Hives are created here · change it in Settings > Swarm AWS Account",
-      "roleDisconnected": "The SwarmAI account is not connected · connect it in Settings > Swarm AWS Account to manage these Hives",
+      "roleSwarmai": "New Hives are created here · change it in Settings > Account and model",
+      "roleDisconnected": "The SwarmAI account is not connected · connect it in Settings > Account and model to manage these Hives",
       "roleOther_one": "Another AWS account: its {{count}} Hive can only be stopped or deleted. Verify if it is the SwarmAI account.",
       "roleOther_other": "Another AWS account: its {{count}} Hives can only be stopped or deleted. Verify if it is the SwarmAI account.",
       "verified": "verified",
@@ -4881,11 +4645,6 @@
       "downloadFailed": "Download failed",
       "restartFailed": "Restart failed"
     },
-    "SystemTab": {
-      "mode": "Runs",
-      "daemon": "Always, even when the app is closed",
-      "subprocess": "Only while the app is open"
-    },
     "StarterMaterial": {
       "inputPlaceholder": "Paste a repo URL, a link or a local path",
       "chooseFiles": "Choose files",
@@ -4938,9 +4697,6 @@
       "locations": "Workspace locations",
       "locationsError": "Couldn't load the workspace locations.",
       "moreLocations": "{{count}} more"
-    },
-    "BackupTab": {
-      "tokenPlaceholder": "ghp_..."
     },
     "ContextUsageRing": {
       "used": "{{pct}}% context used",
@@ -5739,13 +5495,6 @@
       "dayShort_4": "Thu",
       "dayShort_5": "Fri",
       "dayShort_6": "Sat"
-    },
-    "SettingsRail": {
-      "you": "You",
-      "swarm": "Swarm",
-      "app": "This app",
-      "models": "LLM Models",
-      "awsAccount": "Swarm AWS Account"
     },
     "JobsPane": {
       "empty": "No jobs yet. Ask Swarm in a chat to schedule one, for example “every weekday at 9, …”."
@@ -6829,6 +6578,271 @@
       "taken": "There was a {{name}} already: the new one is {{now}}.",
       "unfit": "{{name}} is now called {{now}}: a file cannot have that name everywhere.",
       "cleaned": "What looked like a secret, or could not be seen, was left out of {{name}}."
+    },
+    "Settings": {
+      "groupYou": "You",
+      "groupSwarm": "Swarm",
+      "groupApp": "App",
+      "general": "Everyday",
+      "allow": "Who may do what",
+      "channels": "Channels",
+      "account": "Account and model",
+      "app": "This app",
+      "fold": "Fold the list",
+      "unfold": "Unfold the list",
+      "lineYou": "Needs you",
+      "lineConnected": "Connected",
+      "lineKey": "Bedrock key",
+      "lineNone": "Not connected",
+      "lineRelease": "Can be released",
+      "lineBlocked": "Not to be released",
+      "lineUsage": "7 days {{cost}}",
+      "lineNewest": "newest",
+      "lineUpdate": "{{version}} is out",
+      "capabilitiesSub": "The apps, skills, experts and connections Swarm uses",
+      "qualitySub": "How well Swarm, its pipelines and its decks do",
+      "usageSub": "What was spent, and on what",
+      "saving": "Saving…",
+      "saved": "Saved",
+      "notSaved": "Not saved: {{why}}",
+      "reading": "Reading…",
+      "checking": "Checking…",
+      "checkAgain": "Check again",
+      "openIn": "Show in {{app}}",
+      "openFailed": "Could not open it. Try again",
+      "configFailed": "Your settings could not be read, so some are not shown.",
+      "generalSub": "A change is saved when you make it",
+      "language": "Language",
+      "language_zh": "中文",
+      "language_en": "English",
+      "theme": "Theme",
+      "theme_light": "Light",
+      "theme_dark": "Dark",
+      "theme_system": "As the system",
+      "accent": "Accent colour",
+      "accentNote": "For buttons, links and highlights",
+      "notifications": "Notifications",
+      "notificationsNote": "While you are in another app: a chat needs you, stopped early or cannot reach the model, or work of 2 minutes or more is done.",
+      "notificationsDenied": "Your system blocks notifications from SwarmAI, so none appear. To allow them: {{where}}.",
+      "notificationsWhere_mac": "System Settings > Notifications > SwarmAI",
+      "notificationsWhere_windows": "Settings > System > Notifications, turn on Notifications and SwarmAI in the list",
+      "notificationsWhere_linux": "your desktop's notification settings",
+      "voice": "Voice",
+      "ptt": "Hold to talk",
+      "pttNote": "Hold these keys in any app and say what to do. Keys are joined by +, such as Alt+Shift+Space. What you say stays in one chat, Voice.",
+      "stop": "Stop it while it works",
+      "stopNote": "Held only while Swarm operates an app",
+      "shortcutTaken": "the system did not take these keys: {{reason}}",
+      "shortcutIsStop": "these keys stop it already: change those first",
+      "shortcutIsPtt": "these keys are the ones to talk: change those first",
+      "engine": "Who turns speech into text",
+      "engine_transcribe": "AWS",
+      "engine_sensevoice": "This computer",
+      "engine_sensevoiceWeb": "SwarmAI's machine",
+      "engineNote_transcribe": "Your recording goes to Amazon Transcribe in your AWS account",
+      "engineNote_sensevoice": "Nothing leaves this computer. The first time you speak it downloads about 240 MB",
+      "engineNote_sensevoiceWeb": "Nothing leaves the machine SwarmAI runs on. The first time you speak it downloads about 240 MB",
+      "folders": "Folders",
+      "reposDir": "Where repositories go",
+      "reposDirNote": "When you give a Brain a repository's address, its code is downloaded here. It is an ordinary copy you can work in; what a Hive sends back lands there too. Empty: the usual folder.",
+      "copies": "Swarm's own working copies",
+      "copiesNote": "It changes code in copies of its own, so yours are not touched. Not inside a hidden folder: some tools skip those.",
+      "copiesSaved": "Saved. It counts from the next start of SwarmAI",
+      "copiesFailed": "Which folder is in use could not be read.",
+      "copiesInUse": "In use now: {{folder}}",
+      "copiesProblem": "The folder you set is not used: {{reason}}",
+      "copiesPending": "The new folder counts from the next start of SwarmAI, once these {{count}} copies in the old one are gone:",
+      "copiesNextStart": "The new folder counts from the next start of SwarmAI.",
+      "allowSub": "Only you can change this page; Swarm can only read it",
+      "allowElsewhere": "The AWS account is in <account>Account and model</account>, the machines in <machines>Swarm Out's settings</machines>.",
+      "channelsSub": "Where others can reach Swarm",
+      "channelsFailed": "Your channels could not be read.",
+      "channelConnected": "Connected",
+      "channelError": "Not working",
+      "channelOff": "Disconnected",
+      "channelStarting": "Connecting…",
+      "channelNone": "Not connected yet",
+      "channelBotToken": "Bot token",
+      "channelAppToken": "App token",
+      "channelSetUp": "Connect",
+      "channelReconnect": "Connect again",
+      "channelDisconnect": "Disconnect",
+      "channelDisconnected": "Disconnected. Its tokens are forgotten.",
+      "channelDisconnectFailed": "Not disconnected: {{error}}",
+      "channelReconnecting": "Connecting again…",
+      "channelReconnectFailed": "Not connected: {{error}}",
+      "accountSub": "Swarm thinks, runs machines, stores files and hears with this one account",
+      "stateOk": "Connected, and everything works",
+      "stateConnected": "Connected",
+      "stateGaps": "Connected, but not everything can be used",
+      "stateSignIn": "Sign in again",
+      "stateOther": "The sign-in leads to another account",
+      "stateUnsure": "Not confirmed yet",
+      "stateNone": "No AWS account is connected",
+      "stateNoneLine": "Chat tries this computer's own AWS sign-in. Hives, stored files and voice need an account.",
+      "stateKeyOnly": "Chat uses a Bedrock key; no AWS account is connected",
+      "stateKeyOnlyLine": "Hives, stored files and voice need an account.",
+      "way": "How to sign in",
+      "wayAccount": "AWS account",
+      "wayLocal": "This computer's AWS sign-in",
+      "wayKey": "Bedrock key",
+      "wayKeyNote": "For chat only. Hives, stored files and voice still use the AWS account.",
+      "wayLocalNote": "For chat only, until an account is connected.",
+      "wayNewKey": "Enter a new key",
+      "accountId": "Account",
+      "accountRole": "Role {{role}}",
+      "accountChange": "Use another one",
+      "region": "Region",
+      "regionNote": "Models, stored files, voice and new machines are here unless you say otherwise",
+      "region_us-east-1": "US East (N. Virginia)",
+      "region_us-west-2": "US West (Oregon)",
+      "region_eu-west-1": "EU (Ireland)",
+      "region_eu-central-1": "EU (Frankfurt)",
+      "region_ap-northeast-1": "Asia Pacific (Tokyo)",
+      "region_ap-southeast-1": "Asia Pacific (Singapore)",
+      "models": "Model",
+      "defaultModel": "The usual one",
+      "defaultModelNote": "A chat can use another one for itself",
+      "modelsMore": "+ More",
+      "modelsLess": "Fewer",
+      "modelsOnBedrock": "On your Bedrock account, not in the list yet",
+      "modelsLooking": "Looking on Bedrock…",
+      "modelsLookFailed": "Bedrock could not say which models there are, so the list stays as it is. {{why}}",
+      "modelsNoneNew": "Nothing new: the list has them all.",
+      "modelsLookAgain": "Look again",
+      "modelById": "Another one, by its id",
+      "modelAdd": "Add",
+      "modelAddNamed": "Add {{name}}",
+      "modelsListed": "In the list",
+      "modelDefault": "The usual one",
+      "modelRemove": "Take off",
+      "modelRemoveNamed": "Take {{name}} off the list",
+      "modelIsDefault": "it is the usual one now; choose another one first",
+      "modelsNewChats": "The model and how it thinks count for chats that start from now on.",
+      "effort": "How hard to think",
+      "effortNote": "The harder, the better, slower and dearer",
+      "effortUnused": "Counts only when it may think first",
+      "effort_low": "Quick",
+      "effort_medium": "Balanced",
+      "effort_high": "Hard",
+      "effort_xhigh": "Harder",
+      "effort_max": "Hardest",
+      "mode": "When to think first",
+      "mode_adaptive": "It decides",
+      "mode_enabled": "Always",
+      "mode_disabled": "Never",
+      "modeNote_adaptive": "Easy questions are answered at once",
+      "modeNote_enabled": "Also before an easy answer",
+      "modeNote_disabled": "Answers at once, whatever is asked",
+      "modeNotInEffect": "You chose \"{{stored}}\", which the usual model does not take, so it runs as \"{{shown}}\". With a model that takes it, your choice counts again.",
+      "modeKeep": "Keep \"{{shown}}\"",
+      "admin": "For an administrator: identity, permission template",
+      "adminHide": "Hide what is for an administrator",
+      "template": "Permission template",
+      "appLooking": "Looking…",
+      "appWell": "All is well",
+      "appStopped": "The background service is not running",
+      "appBackup": "The last hourly backup was not made",
+      "appBackupUnread": "The hourly backup could not be read",
+      "appBackupOff": "No hourly backup is being made",
+      "appUpdate": "Version {{version}} is out",
+      "appRestart": "A restart finishes the update",
+      "appNewest": "SwarmAI {{version}}, the newest",
+      "appVersion": "SwarmAI {{version}}",
+      "update": "Update",
+      "updateNote": "An update replaces the app and never touches your data",
+      "updateCheck": "Look for one",
+      "updateChecking": "Looking for a newer version…",
+      "updateNewest": "This is the newest version.",
+      "updateFound": "Version {{version}} is out.",
+      "updateDownload": "Download and install",
+      "updateDownloading": "Downloading, {{size}} so far",
+      "updateReady": "Installed. It counts after a restart.",
+      "updateRestart": "Restart now",
+      "updateFailed": "It did not work",
+      "data": "Your data",
+      "hourly": "Backup on this computer",
+      "hourlyWeb": "Backup on SwarmAI's machine",
+      "hourlyNote": "One every hour, with the memory, the Brains and the library. What was deleted by mistake can be brought back.",
+      "hourlyUnread": "The backups could not be read.",
+      "hourlyLast_one": "Last one {{time}}, {{count}} kept",
+      "hourlyLast_other": "Last one {{time}}. {{count}} are kept, since {{since}}",
+      "hourlyNoneYet": "None yet: the first is made a few minutes after the start.",
+      "hourlyNone": "There are none.",
+      "hourlyOff": "This SwarmAI makes none now.",
+      "hourlyError_low_disk": "The last one was not made: this disk is nearly full. Free some space.",
+      "hourlyError_failed": "The last one was not made. It tries again within the hour.",
+      "getBack": "Get back",
+      "getBackClose": "Close",
+      "getBackNamed": "Get {{name}} back",
+      "getBackEnter": "Open {{name}}",
+      "getBackWhen": "From when?",
+      "getBackWhat": "What, from {{time}}?",
+      "getBackWay": "Folder",
+      "getBackOther": "Another time",
+      "getBackTop": "Everything",
+      "storeContext": "Memory and rules",
+      "storeProjects": "Brains",
+      "storeLibrary": "Library",
+      "getBackEmpty": "This folder is empty in this backup.",
+      "getBackCut": "{{shown}} of {{total}} are shown.",
+      "getBackGone": "gone now",
+      "getBackAsk": "Get {{name}} back as it was {{time}}?",
+      "getBackTo": "It goes to",
+      "getBackKeeps": "What is there now is not lost. It stays beside it, with the date and time at the end of its name:",
+      "getBackFree": "Nothing is there now.",
+      "getBackLeft": "A backup leaves out what can be made again, such as .git and node_modules. Those stay in the folder that is kept.",
+      "getBackGo": "Get it back",
+      "getBackGoing": "Getting it back…",
+      "getBackDone": "It is back",
+      "getBackAt": "It is in",
+      "getBackKept": "What was there is now",
+      "getBackFinish": "Done",
+      "getBackMore": "Get something else back",
+      "getBackNo_no_backup": "This backup is not there any more. Choose another time.",
+      "getBackNo_not_in_backup": "It is not in this backup any more. Go up a folder, or choose another time.",
+      "getBackNo_whole_store": "All of it at once is not possible from here. Open it and choose what to get back.",
+      "getBackNo_in_the_way": "The folder it was in is now a link or a file. Move that away first, then try again.",
+      "getBackNo_no_space": "There is not enough free space on this disk. Free some, then try again.",
+      "getBackNo_set_aside": "It could not be put back. What was there is safe: it is beside its place, with \"before-restore\" and the time at the end of its name. Give it its old name again.",
+      "getBackNo_failed": "It did not work, and nothing was changed. Try again, or choose another time.",
+      "github": "Backup to GitHub",
+      "githubNote": "A copy in a private repository, for a new computer: memory, knowledge, Brains, settings and chats. Search is built again when it is brought back.",
+      "githubLast": "Last one: {{time}}, to",
+      "githubNone": "Not set up.",
+      "githubUnread": "Its state could not be read.",
+      "githubSetUp": "Set up",
+      "githubChange": "Change",
+      "githubRestore": "Bring back from it",
+      "githubRestored": "It is all back.",
+      "githubStep_clone": "Getting the copy from GitHub",
+      "githubStep_config": "Putting settings and files back",
+      "githubStep_db_import": "Putting chats back",
+      "githubStep_schema_migrate": "Fitting them to this version",
+      "githubStep_verify": "Checking what is back",
+      "where": "Where it is",
+      "whereNote": "Memory, knowledge, Brains, chats and settings; the database is data.db in it",
+      "trouble": "When something is wrong",
+      "service": "Background service",
+      "serviceAlways": "Runs with the window closed too, so what is scheduled still happens",
+      "serviceWithApp": "Runs only while the app is open",
+      "serviceRuns": "Running",
+      "serviceStopped": "Not running",
+      "servicePort": "Port {{port}}",
+      "tools": "What it needs on this computer",
+      "toolsNote": "Some tools and connections start with these",
+      "toolMissing": "is not installed",
+      "logs": "Logs",
+      "logsNote": "For when you ask us about a problem",
+      "setup": "Go through the setup again",
+      "setupNote": "Sign-in and channels, from the start",
+      "setupStart": "Start",
+      "setupFailed": "It did not start: {{why}}",
+      "about": "About",
+      "version": "Version",
+      "platform": "System",
+      "bundle": "The app itself",
+      "bundleNote": "Replaced by an update"
     }
   },
   "sessionRuns": {
@@ -6913,8 +6927,8 @@
     },
     "onState": "Ships automatically, after its checks",
     "fromToolkit": "sent as a code review (your internal toolkit)",
-    "decide": "Decide in Human settings",
-    "change": "Change in Human settings",
+    "decide": "Decide in Settings › Who may do what",
+    "change": "Change in Settings › Who may do what",
     "ciChange": "Change",
     "save": "Save",
     "cancel": "Cancel",

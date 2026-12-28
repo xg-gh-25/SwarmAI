@@ -62,7 +62,7 @@ def test_an_expired_aws_session_mid_turn_is_a_sign_in_not_a_key(monkeypatch):
                 "401 Unauthorized"):
         friendly, action = _sanitize_sdk_error(raw)
         assert "bedrock api key" not in friendly.lower() and "bearer" not in friendly.lower(), raw
-        assert "swarm aws account" in action.lower(), raw
+        assert "account and model" in action.lower(), raw
         assert sdk_error_code(raw) == "CREDENTIALS_EXPIRED", raw
 
 

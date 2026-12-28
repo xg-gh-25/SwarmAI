@@ -15,6 +15,7 @@ import { OVERLAY_CHUNK } from './overlayChunks';
 import { useLayout } from '../../contexts/LayoutContext';
 import { useBrainsWithPinned } from '../../services/ddd';
 import { useOverlay } from '../../contexts/OverlayContext';
+import { SurfaceFrame } from '../settings/SurfaceFrame';
 
 // Every overlay's content is its own chunk (design left-nav-overlay-single-source.md
 // S4; the G2 split of run_06c49540 did three). Each lazy component below is built on
@@ -36,13 +37,12 @@ const EvalOverlay = lazy(() => OVERLAY_CHUNK.eval());
 // The place a surface is in, its title and its tab live in navTable, not here: each entry
 // below is only an id + its content.
 
-/** Settings surface content — reads the deep-link tab from LayoutContext (settingsTab
- *  is still LayoutContext state: it's set by nav sub-cards / Capabilities / the
- *  swarm:open-settings deep-link before openOverlay('settings')). OverlayHost renders
+/** Settings surface content — the page to show is LayoutContext state: the list beside it or
+ *  a swarm:open-settings link sets it before openOverlay('settings'). OverlayHost renders
  *  inside LayoutProvider, so this hook is valid. */
 function SettingsSurface() {
-  const { settingsTab } = useLayout();
-  return <SettingsPage initialTab={settingsTab} />;
+  const { settingsTab, settingsAsked } = useLayout();
+  return <SettingsPage initialTab={settingsTab} asked={settingsAsked} />;
 }
 
 /** Bots surface content — takes the Bot, page and item to open from LayoutContext
@@ -177,7 +177,7 @@ registerOverlay({
 registerOverlay({
   id: 'capabilities',
   render: ({ close, dispatchPrompt }) => (
-    <CapabilitiesContent onDispatch={dispatchPrompt ?? (() => false)} close={close} />
+    <SurfaceFrame page="capabilities"><CapabilitiesContent onDispatch={dispatchPrompt ?? (() => false)} close={close} /></SurfaceFrame>
   ),
 });
 
@@ -202,15 +202,17 @@ registerOverlay({
 
 function EvalSurface(props: { close: () => void; dispatchPrompt?: DispatchPrompt; resumeSession?: (session: unknown) => boolean }) {
   const { openOverlay } = useOverlay();
-  return <EvalOverlay {...props} onOutputs={() => openOverlay('pollinate')} />;
+  return <SurfaceFrame page="eval"><EvalOverlay {...props} onOutputs={() => openOverlay('pollinate')} /></SurfaceFrame>;
 }
 
 // ── usage — the usage view; nav card + the top bar's token figures ─────────────────────
 registerOverlay({
   id: 'usage',
   render: ({ close, resumeSession }) => (
-    <div className="flex-1 overflow-hidden" data-testid="usage-overlay">
-      <UsageContent close={close} resumeSession={resumeSession} />
-    </div>
+    <SurfaceFrame page="usage">
+      <div className="flex-1 overflow-hidden" data-testid="usage-overlay">
+        <UsageContent close={close} resumeSession={resumeSession} />
+      </div>
+    </SurfaceFrame>
   ),
 });

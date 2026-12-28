@@ -65,6 +65,7 @@ def test_the_capability_checks_run_in_the_main_region(account, monkeypatch):
     monkeypatch.setattr(aa, "get_chat_via", lambda config=None: "bedrock_key")
     out = aa.run_capability_checks(AppConfigManager.instance())
     assert seen[0] == "eu-west-1" and out["hive"]["region"] == "eu-west-1"
+    assert out["main_region"] == "eu-west-1"      # the page drops what was found for another one
 
 
 def test_voice_and_the_eval_judges_use_the_main_region(account, monkeypatch):

@@ -3,7 +3,7 @@
   {
    "detail": "Run aws sso login.",
    "id": "aws_account:account_mismatch",
-   "message": "Open Settings → Swarm AWS Account: the swarmai aws sign-in reaches another account.",
+   "message": "Open Settings → Account and model: the swarmai aws sign-in reaches another account.",
    "summary": "123456789012",
    "title": "The SwarmAI AWS sign-in reaches another account"
   }
@@ -12,7 +12,7 @@
   {
    "detail": "Run aws sso login.",
    "id": "aws_account:needs_login",
-   "message": "Open Settings → Swarm AWS Account: sign in to the swarmai aws account again.",
+   "message": "Open Settings → Account and model: sign in to the swarmai aws account again.",
    "summary": "123456789012",
    "title": "Sign in to the SwarmAI AWS account again"
   }
@@ -236,7 +236,7 @@
   {
    "detail": "Background cognition calls Bedrock with your AWS sign-in (the Swarm AWS account, or this computer's AWS profile or SSO), and no working AWS credentials were found. Failed: Cognitive Distillation, session summaries, job.custom. NoCredentialsError: no AWS credentials",
    "id": "ingestion:needs_account",
-   "message": "Open Settings → Swarm AWS Account and sign in again or connect an account, so background cognition can run again.\n\nFailed: Cognitive Distillation, session summaries, job.custom\nLast error: NoCredentialsError: no AWS credentials",
+   "message": "Open Settings → Account and model and sign in again or connect an account, so background cognition can run again.\n\nFailed: Cognitive Distillation, session summaries, job.custom\nLast error: NoCredentialsError: no AWS credentials",
    "summary": "NoCredentialsError: no AWS credentials",
    "title": "Background cognition's Bedrock credentials are not working"
   }
@@ -245,7 +245,7 @@
   {
    "detail": "Background cognition calls Bedrock with your Bedrock API key, and Bedrock did not accept it (missing, expired or invalid). Failed: OS Eval judges, Cognitive Distillation. key expired",
    "id": "ingestion:needs_account",
-   "message": "Open Settings → LLM Models and enter a working Bedrock API key, so background cognition can run again.\n\nFailed: OS Eval judges, Cognitive Distillation\nLast error: key expired",
+   "message": "Open Settings → Account and model and enter a working Bedrock API key, so background cognition can run again.\n\nFailed: OS Eval judges, Cognitive Distillation\nLast error: key expired",
    "summary": "key expired",
    "title": "Background cognition's Bedrock credentials are not working"
   }

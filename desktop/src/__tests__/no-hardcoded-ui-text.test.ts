@@ -149,7 +149,7 @@ describe('CI wiring', () => {
   it('eslint.contract.config.js (npm run lint:contract) runs the rule on every component', async () => {
     const desktop = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
     const eslint = new ESLint({ cwd: desktop, overrideConfigFile: join(desktop, 'eslint.contract.config.js') });
-    const config = await eslint.calculateConfigForFile(join(desktop, 'src/components/settings/GeneralTab.tsx'));
+    const config = await eslint.calculateConfigForFile(join(desktop, 'src/components/settings/everyday/EverydayPage.tsx'));
     expect(config.rules['local/no-hardcoded-ui-text']).toEqual([2]);
   });
 

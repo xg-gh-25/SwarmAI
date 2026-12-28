@@ -6,7 +6,7 @@ import { modKeyLabel } from '../utils/platform';
 
 export type UiLanguage = 'en' | 'zh';
 
-/** localStorage key Settings > General writes the chosen UI language to. */
+/** localStorage key Settings, Everyday, writes the chosen UI language to. */
 export const LANGUAGE_STORAGE_KEY = 'language';
 
 /**

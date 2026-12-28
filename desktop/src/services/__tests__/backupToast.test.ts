@@ -111,16 +111,11 @@ describe('backupToast key-completeness (en + zh aligned)', () => {
     'settings.backup.toast.refused.noRemote',
     'settings.backup.toast.refused.fallback',
   ];
-  // UI/interaction keys BackupTab consumes (static labels + catch-block errors).
+  // UI/interaction keys GithubBackup consumes (static labels + catch-block errors).
   const uiKeys = [
-    'settings.backup.title', 'settings.backup.active', 'settings.backup.disabled',
-    'settings.backup.lastBackup', 'settings.backup.never',
-    'settings.backup.repository', 'settings.backup.notConfigured',
-    'settings.backup.backupNow', 'settings.backup.backingUp', 'settings.backup.configure',
-    'settings.backup.loading', 'settings.backup.configTitle', 'settings.backup.repoUrlLabel',
-    'settings.backup.tokenLabel', 'settings.backup.tokenHint', 'settings.backup.saveConfig',
-    'settings.backup.restoreTitle', 'settings.backup.restoreDesc', 'settings.backup.restore',
-    'settings.backup.retryRestore', 'settings.backup.info',
+    'settings.backup.disabled', 'settings.backup.never', 'settings.backup.backupNow', 'settings.backup.backingUp',
+    'settings.backup.repoUrlLabel', 'settings.backup.tokenLabel', 'settings.backup.tokenHint',
+    'settings.backup.restoreDesc', 'settings.backup.restore', 'settings.backup.retryRestore',
     'settings.backup.toast.configSaved', 'settings.backup.toast.configFailed',
     'settings.backup.toast.enterRepoFirst', 'settings.backup.toast.backupFailed',
     'settings.backup.toast.restoreFailed',

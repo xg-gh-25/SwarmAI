@@ -520,7 +520,7 @@ records where it is (`intake.placement`, one of `repos_dir:<name>`, `local`, `mi
 and each session's `[DDD:<project>]` note names the checkout.
 
 - **A URL:** `bind --url` (Step 0 below) clones it into the **repository workspace**
-  (Settings → General; `repos_dir`, default `~/SwarmAI-Repos`).
+  (Settings → Everyday; `repos_dir`, default `~/SwarmAI-Repos`).
 - **A checkout the person already has:** `bind --local` (Step 2b).
 - **`mirror`:** an older Brain whose repository was cloned into SwarmAI's managed
   `~/.swarm-ai/bindings/<repo>`. It is not a place to work (a re-bind replaces it), so a

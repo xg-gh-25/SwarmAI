@@ -7,7 +7,7 @@ any recording) into text. Two exist:
 - ``sensevoice`` — on this machine: sherpa-onnx running SenseVoice-Small, whose model is
   downloaded on first use at a pinned revision (``core.stt_models``).
 
-The person's setting ``voice_stt_engine`` (config.json, Settings → General → Voice entry) picks
+The person's setting ``voice_stt_engine`` (config.json, Settings → Everyday → Voice) picks
 one. Each engine lives in its own module, imported only when it is the one used: the engine not
 selected is never loaded (neither its module, nor its SDK, nor its model). The default stays
 ``transcribe`` until the person's own measurement (``scripts/stt_bakeoff.py``) decides otherwise.

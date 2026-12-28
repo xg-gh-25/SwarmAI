@@ -1,0 +1,191 @@
+/**
+ * GetBack (Settings, This app) — a file or folder out of the hourly backup, in three steps:
+ * when (the backups by day and hour), what (walking the folders of that one; what is gone from
+ * the workspace is marked), then what will happen: what is there now stays beside it, under
+ * which name. Afterwards it says where it went. Nothing is written before the last click, and
+ * nothing is ever overwritten (backend core/store_restore).
+ *
+ * Focus follows: each step starts at its own title.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { backupRefusal, storeBackupService, type BackupEntry, type GotBack, type StoreBackup } from '../../../services/storeBackup';
+import { formatBytes } from '../../../services/updater';
+import { Ic } from '../../bots/kit';
+import { OverlayLoading } from '../../layout/OverlayState';
+import { ReadFailed, reasonOf } from '../kit';
+import { dayOf, hourOf, momentOf } from './when';
+
+type Snapshot = StoreBackup['snapshots'][number];
+type Lang = { t: (key: string, values?: Record<string, unknown>) => string };
+
+const REFUSED = new Set(['no_backup', 'not_in_backup', 'whole_store', 'in_the_way', 'no_space', 'set_aside', 'failed']);
+function whyNot(e: unknown, { t }: Lang): string {
+  const code = backupRefusal(e);
+  return code && REFUSED.has(code) ? t(`ui.Settings.getBackNo_${code}`) : reasonOf(e);
+}
+
+const STORES: Record<string, string> = {
+  '.context': 'ui.Settings.storeContext', Projects: 'ui.Settings.storeProjects', 'Knowledge/Library': 'ui.Settings.storeLibrary',
+};
+/** A store is one step of the way, though the library is two folders deep. */
+function stepsOf(path: string): string[] {
+  const store = Object.keys(STORES).find((s) => path === s || path.startsWith(`${s}/`));
+  if (!store) return [];
+  const rest = path.slice(store.length + 1).split('/').filter(Boolean);
+  return [store, ...rest.map((_, i) => `${store}/${rest.slice(0, i + 1).join('/')}`)];
+}
+/** The file name the backend gives what is kept; the time in it is known only afterwards. */
+const keptAs = (name: string) => `${name}.before-restore-…`;
+const nameOf = (path: string, { t }: Lang) => (STORES[path] ? t(STORES[path]) : path.slice(path.lastIndexOf('/') + 1));
+
+export default function GetBack({ snapshots, onClose, onRunning }: { snapshots: Snapshot[]; onClose: () => void; onRunning: (yes: boolean) => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  // what is in the workspace has changed: the lists that say what is gone are read again
+  const finished = (got: GotBack) => { qc.removeQueries({ queryKey: ['store-backup-files'] }); setDone(got); };
+  const [from, setFrom] = useState<Snapshot | null>(null);
+  const [path, setPath] = useState('');
+  const [chosen, setChosen] = useState<BackupEntry | null>(null);
+  const [done, setDone] = useState<GotBack | null>(null);
+  const head = useRef<HTMLHeadingElement>(null);
+  const step = done ? 'done' : chosen ? 'confirm' : from ? `what:${path}` : 'when';
+  useEffect(() => { head.current?.focus({ preventScroll: true }); }, [step]);
+  const again = () => { setDone(null); setChosen(null); };
+  const title = (text: string) => <h4 ref={head} tabIndex={-1} className="st-quiet">{text}</h4>;
+  return (
+    <div data-testid="get-back" data-step={step.split(':')[0]}>
+      {done ? <Done got={done} title={title} onMore={again} onClose={onClose} />
+        : chosen && from ? <Confirm from={from} entry={chosen} title={title} onCancel={() => setChosen(null)} onRunning={onRunning} onDone={finished} />
+          : from ? <What from={from} path={path} title={title} onPath={setPath} onChoose={setChosen} onBack={() => { setFrom(null); setPath(''); }} />
+            : <When snapshots={snapshots} title={title(t('ui.Settings.getBackWhen'))} onPick={setFrom} />}
+    </div>
+  );
+}
+
+type Title = (text: string) => React.ReactNode;
+
+function When({ snapshots, title, onPick }: { snapshots: Snapshot[]; title: React.ReactNode; onPick: (s: Snapshot) => void }) {
+  const { i18n } = useTranslation();
+  const lang = i18n.language ?? 'en';
+  const days = useMemo(() => {
+    const by = new Map<string, Snapshot[]>();
+    for (const s of snapshots) {
+      const day = new Date(s.at).toDateString();
+      by.set(day, [...(by.get(day) ?? []), s]);
+    }
+    return [...by.values()];
+  }, [snapshots]);
+  return (
+    <>
+      {title}
+      {days.map((of) => (
+        <div key={of[0].name} className="st-day" role="group" aria-label={dayOf(of[0].at, lang)}>
+          <span>{dayOf(of[0].at, lang)}</span>
+          <span className="st-hours">
+            {of.map((s) => (
+              <button key={s.name} type="button" onClick={() => onPick(s)} aria-label={`${dayOf(s.at, lang)} ${hourOf(s.at, lang)}`} data-testid={`backup-${s.name}`}>{hourOf(s.at, lang)}</button>
+            ))}
+          </span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function What({ from, path, title, onPath, onChoose, onBack }: {
+  from: Snapshot; path: string; title: Title; onPath: (p: string) => void; onChoose: (e: BackupEntry) => void; onBack: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const { data, isError, error, refetch } = useQuery({
+    queryKey: ['store-backup-files', from.name, path], queryFn: () => storeBackupService.files(from.name, path), staleTime: 60_000, retry: false,
+  });
+  const steps = stepsOf(path);
+  return (
+    <>
+      {title(t('ui.Settings.getBackWhat', { time: momentOf(from.at, i18n.language ?? 'en') }))}
+      <nav className="st-path" aria-label={t('ui.Settings.getBackWay')}>
+        <button type="button" className="bt-link" onClick={onBack} data-testid="backup-back">{t('ui.Settings.getBackOther')}</button>
+        <span aria-hidden>·</span>
+        {path ? <button type="button" className="bt-link" onClick={() => onPath('')} data-testid="backup-top">{t('ui.Settings.getBackTop')}</button> : <span>{t('ui.Settings.getBackTop')}</span>}
+        {steps.map((p, i) => (
+          <span key={p}><span aria-hidden>› </span>{i < steps.length - 1
+            ? <button type="button" className="bt-link" onClick={() => onPath(p)}>{nameOf(p, { t })}</button> : nameOf(p, { t })}</span>
+        ))}
+      </nav>
+      {isError && !data && <ReadFailed onRetry={() => { void refetch(); }} testid="backup-files-failed">{whyNot(error, { t })}</ReadFailed>}
+      {!data && !isError && <OverlayLoading testid="backup-files-loading" />}
+      {data && !data.entries.length && <p className="st-quiet" data-testid="backup-files-empty">{t('ui.Settings.getBackEmpty')}</p>}
+      {data && data.entries.length > 0 && (
+        <ul className="st-list st-files" data-testid="backup-files">
+          {data.entries.map((e) => <Line key={e.path} e={e} onPath={onPath} onChoose={onChoose} />)}
+        </ul>
+      )}
+      {data?.cut && <p className="st-quiet" data-testid="backup-files-cut">{t('ui.Settings.getBackCut', { shown: data.entries.length, total: data.total })}</p>}
+    </>
+  );
+}
+
+function Line({ e, onPath, onChoose }: { e: BackupEntry; onPath: (p: string) => void; onChoose: (e: BackupEntry) => void }) {
+  const { t } = useTranslation();
+  const name = nameOf(e.path, { t });
+  const what = <><Ic n={e.kind === 'folder' ? 'folder' : e.kind === 'link' ? 'link' : 'description'} /><span>{name}</span></>;
+  return (
+    <li>
+      {e.kind === 'folder'
+        ? <button type="button" className="st-enter" data-folder onClick={() => onPath(e.path)} aria-label={t('ui.Settings.getBackEnter', { name })} data-testid={`backup-enter-${e.path}`}>{what}</button>
+        : <span className="st-enter">{what}</span>}
+      {!e.exists && <span className="st-warn st-quiet">{t('ui.Settings.getBackGone')}</span>}
+      {e.size != null && <small>{formatBytes(e.size)}</small>}
+      {!STORES[e.path] && (
+        <button type="button" className="bt-link" onClick={() => onChoose(e)} aria-label={t('ui.Settings.getBackNamed', { name })} data-testid={`backup-choose-${e.path}`}>{t('ui.Settings.getBack')}</button>
+      )}
+    </li>
+  );
+}
+
+function Confirm({ from, entry, title, onCancel, onRunning, onDone }: {
+  from: Snapshot; entry: BackupEntry; title: Title; onCancel: () => void; onRunning: (yes: boolean) => void; onDone: (got: GotBack) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const go = async () => {
+    setBusy(true); setError(''); onRunning(true);
+    try { onDone(await storeBackupService.restore(from.name, entry.path)); }
+    catch (e) { setError(whyNot(e, { t })); setBusy(false); } finally { onRunning(false); }
+  };
+  return (
+    <div className="st-form" data-testid="backup-confirm">
+      {title(t('ui.Settings.getBackAsk', { name: entry.name, time: momentOf(from.at, i18n.language ?? 'en') }))}
+      <p className="st-quiet">{t('ui.Settings.getBackTo')} <span className="st-code">{entry.path}</span></p>
+      <p className="st-quiet">
+        {entry.exists ? <>{t('ui.Settings.getBackKeeps')} <span className="st-code">{keptAs(entry.name)}</span></> : t('ui.Settings.getBackFree')}
+      </p>
+      {entry.kind === 'folder' && <p className="st-quiet">{t('ui.Settings.getBackLeft')}</p>}
+      {error && <p role="alert" className="st-failed" data-testid="backup-refused">{error}</p>}
+      <div className="st-state-acts">
+        <button type="button" className="btn-md btn-primary" disabled={busy} onClick={() => { void go(); }} data-testid="backup-go">{busy ? t('ui.Settings.getBackGoing') : t('ui.Settings.getBackGo')}</button>
+        <button type="button" className="btn-md btn-secondary" disabled={busy} onClick={onCancel} data-testid="backup-cancel">{t('common.button.cancel')}</button>
+      </div>
+    </div>
+  );
+}
+
+function Done({ got, title, onMore, onClose }: { got: GotBack; title: Title; onMore: () => void; onClose: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="st-form" data-testid="backup-done">
+      {title(t('ui.Settings.getBackDone'))}
+      <p className="st-quiet">{t('ui.Settings.getBackAt')} <span className="st-code">{got.restored}</span></p>
+      {got.kept_as.length > 0 && (
+        <p className="st-quiet">{t('ui.Settings.getBackKept')} {got.kept_as.map((k) => <span key={k} className="st-code">{k} </span>)}</p>
+      )}
+      <div className="st-state-acts">
+        <button type="button" className="btn-md btn-secondary" onClick={onClose} data-testid="backup-finish">{t('ui.Settings.getBackFinish')}</button>
+        <button type="button" className="bt-link" onClick={onMore} data-testid="backup-more">{t('ui.Settings.getBackMore')}</button>
+      </div>
+    </div>
+  );
+}

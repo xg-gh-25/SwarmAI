@@ -399,7 +399,7 @@ async def create_account(body: HiveAccountCreate):
     if hive_accounts.swarmai_account() is not None:
         raise HTTPException(status_code=409, detail=(
             "Hives use the SwarmAI account. To use another AWS account, change the SwarmAI "
-            "account in Settings > SwarmAI account."))
+            "account in Settings > Account and model."))
     if body.auth_method not in hive_accounts.CREATABLE_METHODS:   # an allowlist: a new
         raise HTTPException(status_code=422, detail="Invalid auth_method")  # method fails closed
     row = {
@@ -623,7 +623,7 @@ async def create_instance(body: HiveInstanceCreate):
         raise HTTPException(status_code=422, detail="account_ref is required")
     elif body.account_ref == hive_accounts.SWARMAI_ROW_ID:
         raise HTTPException(status_code=409, detail=(
-            "The SwarmAI account is not connected: connect it in Settings > SwarmAI account."))
+            "The SwarmAI account is not connected: connect it in Settings > Account and model."))
     else:
         account_ref = body.account_ref
 

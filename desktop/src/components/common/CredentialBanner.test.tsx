@@ -306,7 +306,7 @@ describe('CredentialBanner — words and the Bedrock-key case', () => {
     expect(await screen.findByTestId('credential-banner')).toHaveTextContent('Connect one…');
   });
 
-  it('chat on a Bedrock API key: the card button opens LLM Models, nothing is verified', async () => {
+  it('chat on a Bedrock API key: the card button opens Settings at the key, nothing is verified', async () => {
     setAuth('valid');
     mockGet.mockResolvedValue({ chat_via: 'bedrock_key', remediation: null });
     const { OPEN_SETTINGS_EVENT, fixSignIn } = await import('./settingsEvents');

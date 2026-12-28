@@ -35,9 +35,9 @@ class Remediation(TypedDict):
     id: str
 
 
-# Deep-link target for the model settings (Settings → LLM Models).
+# Deep-link target for the model settings (Settings → Account and model, at its models).
 _SETTINGS_TAB = "ai-models"
-# Settings → Swarm AWS Account (the one AWS account, core/aws_account.py).
+# Settings → Account and model (the one AWS account, core/aws_account.py).
 _ACCOUNT_TAB = "aws-account"
 
 _REMEDIATION: dict[str, Remediation] = {
@@ -47,7 +47,7 @@ _REMEDIATION: dict[str, Remediation] = {
         # person's default AWS profile
         "fix_text": (
             "Refresh your Amazon credentials: run `mwinit -f` in a terminal, then "
-            "re-verify in Settings → Swarm AWS Account."
+            "re-verify in Settings → Account and model."
         ),
         "settings_tab": _ACCOUNT_TAB,
         "action": {"kind": "terminal", "command": "mwinit -f", "title": "Midway sign-in"},
@@ -68,8 +68,8 @@ _REMEDIATION: dict[str, Remediation] = {
         "message": "Your AWS profile's sign-in has expired.",
         "fix_text": (
             "Sign in again for the AWS profile SwarmAI uses (for an SSO profile: "
-            "`aws sso login --profile <name>`; the name is in Settings → Swarm AWS "
-            "Account), then send your message again."
+            "`aws sso login --profile <name>`; the name is in Settings → "
+            "Account and model), then send your message again."
         ),
         "settings_tab": _ACCOUNT_TAB,
         "action": {"kind": "settings", "tab": _ACCOUNT_TAB},
@@ -78,7 +78,7 @@ _REMEDIATION: dict[str, Remediation] = {
     "sso_app": {
         "message": "Your AWS SSO sign-in has expired.",
         "fix_text": (
-            "Sign in again in Settings → Swarm AWS Account (Sign in again), then send "
+            "Sign in again in Settings → Account and model (Sign in again), then send "
             "your message again."
         ),
         "settings_tab": _ACCOUNT_TAB,
@@ -88,7 +88,7 @@ _REMEDIATION: dict[str, Remediation] = {
     "aws_login": {
         "message": "Your AWS login session has ended.",
         "fix_text": (
-            "Sign in again in Settings → Swarm AWS Account (AWS login sessions last at "
+            "Sign in again in Settings → Account and model (AWS login sessions last at "
             "most 12 hours), then send your message again."
         ),
         "settings_tab": _ACCOUNT_TAB,
@@ -98,7 +98,7 @@ _REMEDIATION: dict[str, Remediation] = {
         "message": "Your AWS access keys aren't working.",
         "fix_text": (
             "The access keys were deactivated or deleted. Enter new ones in Settings → "
-            "Swarm AWS Account (Change account), then send your message again."
+            "Account and model (Change account), then send your message again."
         ),
         "settings_tab": _ACCOUNT_TAB,
         "action": {"kind": "settings", "tab": _ACCOUNT_TAB},
@@ -108,9 +108,8 @@ _REMEDIATION: dict[str, Remediation] = {
     "account_broken": {
         "message": "SwarmAI can't sign in to its AWS account.",
         "fix_text": (
-            "The sign-in it was set up with no longer works (see Settings → Swarm AWS "
-            "Account for the reason). Fix it there or in LLM Models, then send your "
-            "message again."
+            "The sign-in it was set up with no longer works (see Settings → Account "
+            "and model for the reason). Fix it there, then send your message again."
         ),
         "settings_tab": _ACCOUNT_TAB,
         "action": {"kind": "settings", "tab": _ACCOUNT_TAB},
@@ -120,7 +119,7 @@ _REMEDIATION: dict[str, Remediation] = {
         "message": "Your AWS credentials belong to a different account than your SwarmAI account.",
         "fix_text": (
             "Fix the sign-in so it reaches the SwarmAI account, or check the account "
-            "in Settings → Swarm AWS Account."
+            "in Settings → Account and model."
         ),
         "settings_tab": _ACCOUNT_TAB,
         "action": {"kind": "settings", "tab": _ACCOUNT_TAB},
@@ -129,7 +128,7 @@ _REMEDIATION: dict[str, Remediation] = {
         "message": "Your AWS credentials aren't working.",
         "fix_text": (
             "Refresh your AWS SSO session: run `aws sso login` in a terminal, "
-            "then re-verify in Settings → Swarm AWS Account."
+            "then re-verify in Settings → Account and model."
         ),
         "settings_tab": _ACCOUNT_TAB,
         "action": {"kind": "terminal", "command": "aws sso login", "title": "AWS SSO sign-in"},
@@ -147,7 +146,7 @@ _REMEDIATION: dict[str, Remediation] = {
         "message": "Your Bedrock API key isn't working.",
         "fix_text": (
             "Your Bedrock bearer token has expired or is invalid. Generate a new "
-            "short-term key (max 12h) and enter it in Settings → LLM Models, then "
+            "short-term key (max 12h) and enter it in Settings → Account and model, then "
             "send your message again."
         ),
         "settings_tab": _SETTINGS_TAB,
@@ -163,8 +162,8 @@ _REMEDIATION: dict[str, Remediation] = {
 _REMEDIATION["not_connected"] = {
     "message": "No AWS account is connected yet.",
     "fix_text": (
-        "Connect one in Settings → Swarm AWS Account (or enter a Bedrock API key in "
-        "Settings → LLM Models), then send your message again."
+        "Connect one in Settings → Account and model (or enter a Bedrock API key "
+        "there), then send your message again."
     ),
     "settings_tab": _ACCOUNT_TAB,
     "action": {"kind": "settings", "tab": _ACCOUNT_TAB},
@@ -175,8 +174,8 @@ for _k, _v in _REMEDIATION.items():
 _FALLBACK: Remediation = {
     "message": "Your credentials aren't working.",
     "fix_text": (
-        "Connect an AWS account in Settings → Swarm AWS Account (or enter a Bedrock API "
-        "key in Settings → LLM Models), then send your message again."
+        "Connect an AWS account in Settings → Account and model (or enter a Bedrock API "
+        "key there), then send your message again."
     ),
     "settings_tab": _ACCOUNT_TAB,
     "action": {"kind": "settings", "tab": _ACCOUNT_TAB},

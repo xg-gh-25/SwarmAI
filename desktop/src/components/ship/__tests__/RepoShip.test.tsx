@@ -1,6 +1,6 @@
 /**
  * RepoShip: one bound repository's shipping under its Local repositories row (the grant is
- * changed in Settings > Human settings; the CI reader command and clearing the person's own
+ * changed in Settings, Who may do what; the CI reader command and clearing the person's own
  * delivery have their one editor here).
  *
  * Questions these tests answer, one per view state:
@@ -9,7 +9,7 @@
  *  - the grant as text, with the internal toolkit's default said as such; the state line
  *    (last pass, landings not pushed yet, those that left the branch counted apart); the
  *    CI reader (empty = GitHub Actions); the link
- *    "Change in Human settings" opens that tab;
+ *    "Change in Settings › Who may do what" opens that tab;
  *  - a stored delivery setting that cannot be used shows its why; scanners.ok = false says
  *    SwarmAI holds every push;
  *  - a repository the routes do not know, or a daemon without E4's fields, changes nothing;
@@ -59,14 +59,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen); });
 
 describe('RepoShip', () => {
-  it('an unanswered binding asks the question and links to Human settings to decide it', async () => {
+  it('an unanswered binding asks the question and links to Settings to decide it', async () => {
     status.mockResolvedValue(st());
     render(<RepoShip path="/u/code/SwarmAI" now={NOW} />);
     const q = await screen.findByTestId('ship-question');
     expect(q.textContent).toContain('Push SwarmAI automatically when a change lands?');
     expect(q.querySelectorAll('button')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('ship-change'));
-    expect(screen.getByTestId('ship-change').textContent).toBe('Decide in Human settings');
+    expect(screen.getByTestId('ship-change').textContent).toBe('Decide in Settings › Who may do what');
     expect(opened).toEqual(['human-settings']);
     expect(setGrant).not.toHaveBeenCalled();
   });
@@ -79,7 +79,7 @@ describe('RepoShip', () => {
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.getByTestId('ship-state').textContent).toBe('Off: SwarmAI does not push it');
     fireEvent.click(screen.getByTestId('ship-change'));
-    expect(screen.getByTestId('ship-change').textContent).toBe('Change in Human settings');
+    expect(screen.getByTestId('ship-change').textContent).toBe('Change in Settings › Who may do what');
     expect(opened).toEqual(['human-settings']);
   });
 

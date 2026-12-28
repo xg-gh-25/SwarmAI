@@ -815,8 +815,8 @@ def _aws_reason(exc: BaseException, doing: str) -> str:
     code = _code(exc)
     if code in _DENIED:
         return _Soon(f"the AWS account from Settings may not {doing} ({code}): add the permission from "
-                     "SwarmAI's current permission template (Settings › AWS account › Details › Copy "
-                     "template); the next round builds it by itself")
+                     "SwarmAI's current permission template (Settings › Account and model › For an "
+                     "administrator › Copy template); the next round builds it by itself")
     if _unreachable(exc):
         return _Soon(f"AWS could not be reached to {doing} ({type(exc).__name__})")
     if type(exc) is RuntimeError:                 # SwarmAI's own words (hive/provisioner)
@@ -842,8 +842,8 @@ def _permission_gap(session: Any, account: str, region: str) -> Optional[str]:
         return None
     return _Soon(f"the AWS account from Settings cannot build the Elastic image in {region}: it is missing "
                  f"{', '.join(verdict['missing'])}. Give the account's administrator SwarmAI's current "
-                 "permission template (Settings › AWS account › Details › Copy template); the next round "
-                 "builds it by itself")
+                 "permission template (Settings › Account and model › For an administrator › Copy "
+                 "template); the next round builds it by itself")
 
 
 def _db_path() -> Path:

@@ -155,7 +155,7 @@ export default function CredentialBanner({ hidden = false }: { hidden?: boolean 
   };
 
   // A chat error card's button: verify once, then the same action the line would run.
-  // Chat on a Bedrock API key has nothing to verify: the key is entered in LLM Models.
+  // Chat on a Bedrock API key has nothing to verify: the key is entered in Settings, Account and model.
   // A ref, so the listener (added once) always calls this render's act.
   const onFix = useRef<() => void>(() => {});
   onFix.current = () => {

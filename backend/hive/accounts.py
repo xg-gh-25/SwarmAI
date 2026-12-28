@@ -113,7 +113,7 @@ def session_for(row: dict, region: str, purpose: str = "manage"):
         if mode is None:
             raise aws_account.AccountError(
                 "unconnected", "The SwarmAI AWS account is not connected: connect it in "
-                               "Settings > SwarmAI account.")
+                               "Settings > Account and model.")
         if row.get("account_id") != mode["account_id"]:
             raise OtherAccountError(
                 f"This Hive is in AWS account {row.get('account_id')}, not the SwarmAI "

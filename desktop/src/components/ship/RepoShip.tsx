@@ -11,7 +11,7 @@
  * there). A repository the ship routes do not know (not bound, an older daemon) shows
  * nothing.
  *
- * The grant is changed in one place, Settings > Human settings (HumanSettingsTab), with the
+ * The grant is changed in one place, Settings, Who may do what (ShipGrants), with the
  * other decisions only the person makes: here a link opens it. Once, when the repository
  * has a push remote and the person has not answered yet, the line asks the question and the
  * link says to decide there.

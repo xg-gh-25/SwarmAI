@@ -1,37 +1,32 @@
 /**
- * SettingsTabs — the content of one settings page (settingsPages): General, Human settings
- * (every standing setting only the person may change), Channels, Models, the AWS account,
- * Backup, System, About. Which page is chosen comes from outside (`page`: the list beside it,
- * layout/SettingsRail, or a deep link); an id that moved opens where its content went.
+ * SettingsTabs — the content of one settings page (settingsPages): Everyday, Who may do what,
+ * Channels, Account and model, This app. Which page is chosen comes from outside (`page`: the
+ * list beside it, layout/SettingsRail, or a deep link); an older id opens the page that holds
+ * its content, at that part. `asked` counts the requests, so the same link clicked again goes
+ * to its part again.
  */
-import GeneralTab from './GeneralTab';
-import HumanSettingsTab from './HumanSettingsTab';
-import AIModelsTab from './AIModelsTab';
-import ChannelsTab from './ChannelsTab';
-import SystemTab from './SystemTab';
-import AboutTab from './AboutTab';
-import AwsAccountTab from './AwsAccountTab';
-import BackupTab from './BackupTab';
-import { resolveSettingsTab, type SettingsTabId } from './settingsPages';
+import { useMemo, type ComponentType } from 'react';
+import './settings.css';
+import EverydayPage from './everyday/EverydayPage';
+import AllowPage from './AllowPage';
+import ChannelsPage from './ChannelsPage';
+import AccountPage from './account/AccountPage';
+import AppPage from './app/AppPage';
+import { landingOf, type SettingsTabId } from './settingsPages';
+import type { Landing } from './kit';
 
-const PAGE: Record<SettingsTabId, React.ComponentType> = {
-  general: GeneralTab,
-  'human-settings': HumanSettingsTab,
-  channels: ChannelsTab,
-  'ai-models': AIModelsTab,
-  'aws-account': AwsAccountTab,
-  backup: BackupTab,
-  system: SystemTab,
-  about: AboutTab,
+const PAGE: Record<SettingsTabId, ComponentType<{ at?: Landing }>> = {
+  general: EverydayPage,
+  'human-settings': AllowPage,
+  channels: ChannelsPage,
+  account: AccountPage,
+  app: AppPage,
 };
 
-export default function SettingsTabs({ page }: { page?: string }) {
-  const id = resolveSettingsTab(page);
-  const Page = PAGE[id];
-  return (
-    // keyed by page: each opens at its top
-    <div key={id} className="h-full overflow-y-auto" data-testid="settings-page">
-      <div className="max-w-3xl px-8 py-6"><Page /></div>
-    </div>
-  );
+export default function SettingsTabs({ page, asked = 0 }: { page?: string; asked?: number }) {
+  const { tab, part } = landingOf(page);
+  const at = useMemo(() => ({ part, asked }), [part, asked]);
+  const Page = PAGE[tab];
+  // keyed by page: each opens at its top
+  return <div key={tab} className="st" data-testid="settings-page" data-page={tab}><Page at={at} /></div>;
 }

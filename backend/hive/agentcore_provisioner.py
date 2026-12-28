@@ -708,8 +708,8 @@ def _permission_gap(session, account: str, region: str) -> Optional[str]:
         return None
     reason = (f"This AWS identity cannot run Elastic Workers: it is missing "
               f"{', '.join(verdict['missing'])}. Give the account's administrator SwarmAI's current "
-              "permission template (Settings › AWS account › Details › Copy template); Elastic "
-              "Workers then turns on by itself.")
+              "permission template (Settings › Account and model › For an administrator › Copy "
+              "template); Elastic Workers then turns on by itself.")
     _PERMISSION_GAP[key] = reason
     return reason
 
@@ -1308,7 +1308,7 @@ class ElasticHive:
             await hive_accounts.ensure_swarmai_row(self.db_path)
             account_ref = hive_accounts.SWARMAI_ROW_ID
         elif account_ref == hive_accounts.SWARMAI_ROW_ID:
-            raise ElasticTargetError(409, "The SwarmAI account is not connected: connect it in Settings > SwarmAI account.")
+            raise ElasticTargetError(409, "The SwarmAI account is not connected: connect it in Settings > Account and model.")
         conn = await self._conn()
         try:
             if account_ref is None:

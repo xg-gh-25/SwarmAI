@@ -66,7 +66,7 @@ let signInRequested = false;
 
 /** The sign-in command was typed into a terminal now (the line or the page did it). */
 export function markTerminalRun(): void { terminalRunAt = Date.now(); }
-/** Whether that happened in the last 5 minutes: the page then offers "Verify again" first. */
+/** Whether that happened in the last 5 minutes: the page then offers "Check again" first. */
 export function terminalRunRecently(): boolean { return Date.now() - terminalRunAt < TERMINAL_FRESH_MS; }
 
 /** Open the account page straight into its in-app sign-in (design §4.2 `sign_in`). */

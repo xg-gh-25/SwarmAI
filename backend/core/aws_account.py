@@ -227,7 +227,7 @@ def get_chat_via(config: Any = None) -> str:
 def region(config: Any = None) -> str:
     """The main region (design §5.1): Bedrock, cloud storage, voice, eval judges, the
     default for new Hives. Written as ``aws_region`` (a connect writes it from the record,
-    the Swarm AWS Account page changes it), with the record's ``region`` only as the fall-back when it
+    the Account and model page changes it), with the record's ``region`` only as the fall-back when it
     is unset; every consumer reads it here, never either value itself, so no two can
     disagree."""
     config = config if config is not None else _cfg()
@@ -949,7 +949,8 @@ def run_capability_checks(config: Any, hive_region: Optional[str] = None) -> dic
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rec = get_record() or {}
     region = _main_region()
-    out: dict = {"checked_at": now}
+    # what was found counts for this main region only: the page drops it when that changed
+    out: dict = {"checked_at": now, "main_region": region}
     try:
         sess = session(region)
     except AccountError as exc:
@@ -1480,7 +1481,7 @@ def view() -> dict:
         "state_detail": (rec or {}).get("state_detail"),
         "account": public,
         "chat_via": get_chat_via(),
-        "region": region(),   # the main region (Settings → Swarm AWS Account writes aws_region)
+        "region": region(),   # the main region (Settings → Account and model writes aws_region)
         "capabilities": (rec or {}).get("capabilities"),
         "profile_file": str(profile_file()),
         "supported": rec is None or rec.get("source") in RESOLVABLE_SOURCES,

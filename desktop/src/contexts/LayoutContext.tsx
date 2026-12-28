@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState, useMemo, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useState, useMemo, ReactNode } from 'react';
 
 // Workspace scope - 'all' for all workspaces or a specific workspace ID
 export type WorkspaceScope = 'all' | string;
@@ -45,9 +45,12 @@ export interface LayoutContextValue {
   setSelectedWorkspaceScope: (scope: WorkspaceScope) => void;
 
 
-  // Settings tab deep-link (e.g., sidebar Skills icon → settings with skills tab)
+  // The settings page to show (settings/settingsPages: a page, or an older id that opens a
+  // part of one), and how many times one was asked for: the same link followed again goes
+  // to its part again
   settingsTab: string | undefined;
   setSettingsTab: (tab: string | undefined) => void;
+  settingsAsked: number;
 
   // Bots deep-link (a Need You row about a Bot → that Bot and tab); read once by the
   // Bots overlay when it opens, then cleared (common/settingsEvents OPEN_BOT_EVENT)
@@ -72,8 +75,9 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
   // stored is not read; nothing ever set it again)
   const [selectedWorkspaceScope, setSelectedWorkspaceScope] = useState<WorkspaceScope>('all');
 
-  // Settings tab deep-link (sidebar → specific settings tab)
-  const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
+  const [{ settingsTab, settingsAsked }, setSettings] = useState<{ settingsTab?: string; settingsAsked: number }>({ settingsAsked: 0 });
+  const setSettingsTab = useCallback((tab: string | undefined) =>
+    setSettings((was) => ({ settingsTab: tab, settingsAsked: was.settingsAsked + 1 })), []);
   const [botsTarget, setBotsTarget] = useState<BotsTarget | undefined>(undefined);
 
   // TopBar session context -- ChatPage writes, TopBar/BottomBar read.
@@ -91,6 +95,7 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
     setSelectedWorkspaceScope,
     settingsTab,
     setSettingsTab,
+    settingsAsked,
     botsTarget,
     setBotsTarget,
   }), [
@@ -98,6 +103,7 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
     setSelectedWorkspaceScope,
     settingsTab,
     setSettingsTab,
+    settingsAsked,
     botsTarget,
     setBotsTarget,
   ]);

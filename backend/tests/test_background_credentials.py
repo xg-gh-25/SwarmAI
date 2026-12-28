@@ -8,7 +8,7 @@
 - ``core.attention_authority`` shows ONE credentials item whether CDF, another caller or
   both failed; it is gone once a later call gets a reply (or CDF extracts again).
 - The item's words and Settings tab follow how the install signs in to Bedrock: the AWS
-  sign-in (Swarm AWS Account) or a Bedrock API key (LLM Models).
+  sign-in or a Bedrock API key (both in Account and model).
 
 Only the Converse call is faked (a fake client), so the real structured()/_call run.
 """
@@ -314,7 +314,7 @@ def test_wording_for_aws_sign_in(store, via):
     bc.note_failure("summarize.session", NoCredentialsError())
     item = _credential_items()[0]
     assert item.dispatch["context"] == {"kind": "aws_account", "settings_tab": "aws-account"}
-    assert "Settings → Swarm AWS Account" in item.dispatch["message"]
+    assert "Settings → Account and model" in item.dispatch["message"]
     assert "profile or SSO" in item.detail
     assert "API key" not in item.detail + item.dispatch["message"]
 
@@ -325,5 +325,5 @@ def test_wording_for_bedrock_api_key(store, via):
     item = _credential_items()[0]
     assert item.dispatch["context"] == {"kind": "aws_account", "settings_tab": "ai-models"}
     text = item.title + " " + item.detail + " " + item.dispatch["message"]
-    assert "Settings → LLM Models" in item.dispatch["message"] and "Bedrock API key" in text
+    assert "Settings → Account and model" in item.dispatch["message"] and "Bedrock API key" in text
     assert "sign in" not in text.lower() and "AWS account" not in text

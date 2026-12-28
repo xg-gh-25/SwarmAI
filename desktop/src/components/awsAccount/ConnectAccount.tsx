@@ -1,7 +1,7 @@
 /**
  * Connect (or change) the SwarmAI AWS account — wizard steps ② ③ ④ (design
  * docs/design/2026-10-31-swarmai-aws-account.md §6.1, §6.3, §6.3b, §7.5). Shared by the
- * setup wizard and Settings → SwarmAI Account ("Change account", "Sign in again").
+ * setup wizard and Settings, Account and model ("Change account", "Sign in again").
  *
  * ② The accounts this machine already reaches are listed at once (stage 1 reads only
  *    the configuration) and verified row by row in the background (stage 2, only the
@@ -924,16 +924,18 @@ function ChatOnly({ region, context, onDone, exits }: {
 
 /** Paste a Bedrock API key: verified with the not-yet-stored key first, stored (secret
  *  store) and made the chat path only after it worked. Used by the wizard's "chat only"
- *  and Settings → LLM Models. */
-export function BedrockKeyForm({ region, context, onDone, compact = false }: {
+ *  and Settings, Account and model. */
+export function BedrockKeyForm({ region, context, onDone, onBusy, compact = false }: {
   region: string; context: 'internal' | 'external'; onDone: () => void; compact?: boolean;
+  /** the key is being checked and stored: how it ends is said in the form */
+  onBusy?: (yes: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const run = async () => {
-    setBusy(true); setFailed(null);
+    setBusy(true); setFailed(null); onBusy?.(true);
     const update: Record<string, unknown> = { aws_region: region };
     try {
       const res = await systemService.verifyAuth({ ...update, auth_method: 'bedrock_api_key', aws_bearer_token_bedrock: key.trim() });
@@ -949,6 +951,7 @@ export function BedrockKeyForm({ region, context, onDone, compact = false }: {
       setFailed(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      onBusy?.(false);
     }
   };
   return (

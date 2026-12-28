@@ -752,21 +752,6 @@ body {
   animation: page-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 @keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
-/* A page's own list on its left (Settings, Bots): entries, the open one a fill. */
-.page-rail { flex: none; overflow-y: auto; padding: 14px 8px; }
-.page-rail-item {
-  display: block;
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: 12px;
-  font-size: 13.5px;
-  line-height: 18px;
-  text-align: left;
-  color: var(--color-text-secondary);
-}
-.page-rail-item:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
-.page-rail-item[aria-current] { color: var(--color-text); font-weight: 600; background: color-mix(in srgb, var(--color-text) 11%, transparent); }
-.page-rail-item:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
 
 /* The message box: a card on the chat, told apart by its fill and a soft shade. */
 .chat-composer { border-radius: 20px; }

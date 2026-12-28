@@ -95,7 +95,7 @@ def check_repos_dir() -> Path:
     why = repos_dir_refusal(str(workspace))
     if why:
         raise PlacementError(f"the repository workspace {workspace} cannot be used: {why}; "
-                             "change it in Settings > General")
+                             "change it in Settings > Everyday")
     return workspace
 
 

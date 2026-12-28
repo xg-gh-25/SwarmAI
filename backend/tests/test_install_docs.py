@@ -116,11 +116,11 @@ def test_user_guide_macos_covers_intel():
     assert mac and "Intel" in mac.group(1)
 
 
-def test_docs_name_the_aws_account_tab_as_the_app_does():
-    """The Settings tab is named by en.json's settings.awsAccount.title, not "SwarmAI Account"."""
+def test_docs_name_the_account_page_as_the_app_does():
+    """The Settings page is named by en.json's ui.Settings.account."""
     en = json.loads((ROOT / "desktop" / "src" / "i18n" / "locales" / "en.json").read_text("utf-8"))
-    label = en["settings"]["awsAccount"]["title"]
+    label = en["ui"]["Settings"]["account"]
     for doc in (QUICK_START, USER_GUIDE):
         t = _text(doc)
-        assert "SwarmAI Account" not in t, doc.name
+        assert "SwarmAI Account" not in t and "Swarm AWS Account" not in t, doc.name
         assert label in t, doc.name

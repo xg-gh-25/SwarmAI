@@ -249,4 +249,17 @@ describe('AuthConfigPanel — AC5 verify then persist', () => {
     const persisted = mockUpdateAPIConfiguration.mock.calls[0][0] as Record<string, unknown>;
     expect(Object.keys(persisted)).toEqual(['aws_region']);
   });
+
+  it('on a page that changes the region itself, verifying writes the region there is now', async () => {
+    mockGetAuthHint.mockResolvedValue({ suggestedMethod: 'iam_role', hasAdaDir: false, runMode: 'hive', iamDetails: { accountId: '123456789012', region: 'us-east-1' } });
+    const { rerender } = render(<AuthConfigPanel mode="settings" region="us-east-1" />);
+    await waitFor(() => screen.getByText('Verify Connection'));
+    rerender(<AuthConfigPanel mode="settings" region="eu-west-1" />);
+    await act(async () => { fireEvent.click(screen.getByText('Verify Connection').closest('button')!); });
+    await waitFor(() => expect(mockUpdateAPIConfiguration).toHaveBeenCalledWith({ aws_region: 'eu-west-1' }));
+    expect(mockGetAPIConfiguration).not.toHaveBeenCalled();
+    expect(await screen.findByText(/claude-opus-4-8/)).toBeInTheDocument();
+    rerender(<AuthConfigPanel mode="settings" region="us-west-2" />);
+    expect(screen.queryByText(/claude-opus-4-8/)).not.toBeInTheDocument();   // that was another region
+  });
 });

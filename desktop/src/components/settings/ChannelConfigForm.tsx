@@ -1,10 +1,10 @@
 /**
  * Shared channel configuration form.
  *
- * Used by both OnboardingPage (compact mode) and Settings Channels tab (full mode).
+ * Used by both OnboardingPage (compact mode) and Settings, Channels (full mode).
  * Handles token input, verify, and save for Slack channels.
  */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { channelsService } from '../../services/channels';
 import { openExternal } from '../../utils/openExternal';
@@ -16,6 +16,8 @@ interface ChannelConfigFormProps {
   compact?: boolean;   // true = onboarding (tokens only), false = settings (full config)
   onSave: () => void;
   onCancel: () => void;
+  /** it is being connected: how it ends is said in the form */
+  onBusy?: (yes: boolean) => void;
 }
 
 export default function ChannelConfigForm({
@@ -24,8 +26,10 @@ export default function ChannelConfigForm({
   compact: _compact = false,
   onSave,
   onCancel,
+  onBusy,
 }: ChannelConfigFormProps) {
   const { t } = useTranslation();
+  const id = useId();
   const [botToken, setBotToken] = useState(
     (existingConfig?.config as Record<string, string>)?.bot_token || ''
   );
@@ -38,6 +42,7 @@ export default function ChannelConfigForm({
 
   const handleSave = async () => {
     setSaving(true);
+    onBusy?.(true);
     setError(null);
 
     try {
@@ -63,6 +68,7 @@ export default function ChannelConfigForm({
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
+      onBusy?.(false);
     }
   };
 
@@ -71,8 +77,9 @@ export default function ChannelConfigForm({
   return (
     <div className="space-y-3">
       <div>
-        <label className="block text-xs text-[var(--color-text-muted)] mb-1">{t('ui.ChannelConfigForm.botToken')}</label>
+        <label htmlFor={`${id}-bot`} className="block text-xs text-[var(--color-text-muted)] mb-1">{t('ui.ChannelConfigForm.botToken')}</label>
         <input
+          id={`${id}-bot`}
           type="password"
           value={botToken}
           onChange={(e) => setBotToken(e.target.value)}
@@ -81,8 +88,9 @@ export default function ChannelConfigForm({
         />
       </div>
       <div>
-        <label className="block text-xs text-[var(--color-text-muted)] mb-1">{t('ui.ChannelConfigForm.appToken')}</label>
+        <label htmlFor={`${id}-app`} className="block text-xs text-[var(--color-text-muted)] mb-1">{t('ui.ChannelConfigForm.appToken')}</label>
         <input
+          id={`${id}-app`}
           type="password"
           value={appToken}
           onChange={(e) => setAppToken(e.target.value)}
@@ -102,7 +110,7 @@ export default function ChannelConfigForm({
       </a>
 
       {error && (
-        <div className="p-2 bg-red-500/10 border border-red-500/20 rounded text-xs text-red-400">
+        <div role="alert" className="p-2 rounded text-xs [overflow-wrap:anywhere] text-[var(--color-status-error)] bg-[color-mix(in_srgb,var(--color-status-error)_10%,transparent)]">
           {error}
         </div>
       )}
@@ -117,6 +125,7 @@ export default function ChannelConfigForm({
         </button>
         <button
           onClick={onCancel}
+          disabled={saving}
           className="px-4 py-1.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors"
         >
           {t('common.button.cancel')}

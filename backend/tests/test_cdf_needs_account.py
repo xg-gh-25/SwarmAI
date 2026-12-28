@@ -4,7 +4,7 @@
   because AWS rejects them, is recorded with the reason ``judge_unavailable:aws_credentials``
   (core/ingestion/llm.py); any other failure is recorded as before.
 - The attention overlay then shows ONE item, "Background cognition's Bedrock credentials
-  are not working", that opens Settings -> Swarm AWS Account (LLM Models for a Bedrock
+  are not working", that opens Settings -> Account and model (the key form for a Bedrock
   API key: tests/test_background_credentials.py), instead of a generic failure.
 - Once an extraction succeeds again the item is gone.
 """
@@ -114,7 +114,7 @@ def test_one_needs_account_item(store, monkeypatch):
     assert len(account) == 1
     item = account[0]
     assert item.dispatch["context"] == {"kind": "aws_account", "settings_tab": "aws-account"}
-    assert "Settings → Swarm AWS Account" in item.dispatch["message"]
+    assert "Settings → Account and model" in item.dispatch["message"]
     # the generic "repeatedly failed" item is not shown for the same cause
     assert not [i for i in items if i.dispatch["context"].get("kind") == "poison"]
 

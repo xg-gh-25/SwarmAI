@@ -59,7 +59,7 @@ export interface AwsAccountView {
   /** the main region: Bedrock, cloud storage, voice, the default for new Hives */
   region?: string;
   /** ``elastic``: can this identity run Elastic Workers (Swarm Out's settings show its reason); absent in a record checked before it existed */
-  capabilities: (Record<'bedrock' | 'hive' | 'storage' | 'voice', Capability> & { elastic?: Capability; checked_at?: string }) | null;
+  capabilities: (Record<'bedrock' | 'hive' | 'storage' | 'voice', Capability> & { elastic?: Capability; checked_at?: string; main_region?: string }) | null;
   profile_file: string;
   supported: boolean;
   /** what the credential banner says if the credentials stop working: for the account
@@ -225,10 +225,8 @@ export const awsAccountService = {
     return (await api.post<AwsAccountView>('/aws-account/default-vpc', { region })).data;
   },
   /** Chat goes through this account's Bedrock again (from a Bedrock API key). */
-  async useForChat(account: NonNullable<AwsAccountView['account']>): Promise<AwsAccountView> {
-    const method = account.source === 'ada' ? 'ada' : 'sso';
-    await systemService.setAuthMethod(method, account.context ?? undefined);
-    return this.get();
+  async useForChat(account: NonNullable<AwsAccountView['account']>): Promise<void> {
+    await systemService.setAuthMethod(account.source === 'ada' ? 'ada' : 'sso', account.context ?? undefined);
   },
   /** the defaults for new Hives (type, region): creates nothing */
   async setFleet(body: { instance_type?: string; region?: string }): Promise<AwsAccountView> {
