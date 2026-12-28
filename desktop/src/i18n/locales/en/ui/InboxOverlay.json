@@ -176,6 +176,7 @@
     "confirmDeleteSource": "Confirm delete source {{name}}",
     "confirm": "confirm?",
     "deleteSource": "Delete source {{name}}",
+    "typeRemoved": "no longer supported, fetches nothing; you can delete it",
     "editsNoteBefore": "Sources you edit are marked ",
     "editsNoteAfter": "-managed; SwarmAI never turns them off by itself.",
     "memberSaveError": "Could not save — try again (duplicate or removed?).",

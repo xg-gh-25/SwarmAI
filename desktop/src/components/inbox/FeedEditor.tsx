@@ -39,6 +39,10 @@ function SectionLabel({ children, className = '' }: { children: ReactNode; class
   );
 }
 
+// Must stay in sync with backend FeedType (jobs/models.py). A saved feed of any other type
+// was made before that type was removed: it is never fetched, and its row says so.
+const FEED_TYPES = ['rss', 'github-releases', 'hacker-news', 'trending', 'github-trending', 'github-community', 'github-people', 'weibo-trending'];
+
 export function FeedEditor() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -119,6 +123,7 @@ export function FeedEditor() {
               <div className="text-body text-[var(--color-text)] truncate">{s.name}</div>
               <div className="text-meta text-[var(--color-text-dim)] truncate">
                 {s.type}
+                {!FEED_TYPES.includes(s.type) && ` · ${t('ui.InboxOverlay.feeds.typeRemoved')}`}
                 {s.memberKind !== null && ` · ${s.memberCount} ${s.memberKind}`}
                 {` · ${s.managedBy}`}
               </div>
@@ -340,11 +345,7 @@ function AddSourceForm({ onAdded, busy }: { onAdded: () => void; busy: boolean }
       <div className="flex gap-2 items-center">
         <select data-testid="add-type" value={type} onChange={(e) => setType(e.target.value)}
           className="text-meta bg-transparent border border-[var(--color-border)] rounded px-1.5 py-1">
-          {/* Must stay in sync with backend FeedType (jobs/models.py). `github-people`
-              was MISSING here — the backend accepts it and it has editable `logins`
-              members (MEMBER_KEY), but users had no UI to create one (frontend
-              zero-wiring). Added next to its github-community sibling. */}
-          {['rss', 'github-releases', 'hacker-news', 'trending', 'github-trending', 'github-community', 'github-people', 'weibo-trending'].map((t) => (
+          {FEED_TYPES.map((t) => (
             <option key={t} value={t}>{t}</option>
           ))}
         </select>

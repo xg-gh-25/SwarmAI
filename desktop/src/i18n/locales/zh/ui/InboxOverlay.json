@@ -176,6 +176,7 @@
     "confirmDeleteSource": "确认删除信息源 {{name}}",
     "confirm": "确认？",
     "deleteSource": "删除信息源 {{name}}",
+    "typeRemoved": "已不再支持，不会抓取内容，可以删除",
     "editsNoteBefore": "你改过的信息源会标记为 ",
     "editsNoteAfter": " 管理，SwarmAI 不会自己停用它们。",
     "memberSaveError": "保存失败 — 请重试（是否重复或已删除？）。",
