@@ -92,7 +92,7 @@ an other-account purpose, `accounts.py:49`, so it must not be used here.)
   `[A-Za-z0-9][A-Za-z0-9_-]{7,79}` (stricter than `hive_records.SESSION_RE`, which allows
   a leading `-`) and is passed after `--` to `grep -F`. No command text is accepted.
 - The script prints its sections in this order, each with a line cap and the whole
-  under 20 KB (SSM returns at most 24,000 characters of standard output; both r1
+  under 22 KB (SSM returns at most 24,000 characters of standard output; both r1
   captures were cut there):
   1. `systemctl show swarmai-hive -p MemoryMax,MemoryCurrent,OOMPolicy,NRestarts` and
      `free -m`, `uptime`: the state now.
@@ -101,14 +101,16 @@ an other-account purpose, `accounts.py:49`, so it must not be used here.)
   3. kernel lines in the window matching the OOM killer.
   4. the daemon's service-level lines (`memory_sample`, `memory_warning`,
      `disconnect_all`, startup): the newest 40.
-  5. the daemon's lines naming this session id, without uvicorn access lines (they name
+  5. the lines in which SwarmAI itself ended this session (memory pressure, a timeout, a
+     Stop), apart so that later work does not push them out.
+  6. the daemon's lines naming this session id, without uvicorn access lines (they name
      the session on every records poll, about every 30 s): the newest 120.
   A section over its cap keeps its newest lines and says how many it left out. Lines are
   whole; none is cut.
 - `findings`: a deterministic list from those sections, no model: `oom_kill` (from 3:
   victim name, RSS, memcg, time), `service_stopped` (from 2: the result and the time, one
-  per stop, so a later restart does not hide an earlier one), `session_error` (the
-  session's own error lines, from 5), `none_seen`.
+  per stop, so a later restart does not hide an earlier one), `ended_by_swarmai` (from 5,
+  with its cause), `session_error` (the session's own error lines, from 6), `none_seen`.
 - Route `GET /api/swarm-out/runs/{dispatch_id}/diagnostics`; a row in `swarm_out_ops`
   with callers `(person, owner_agent)`, weight `read`; CLI `swarm_out diagnose
   <dispatch_id>` (and its entry in the CLI-ops test). One SSM call per run per minute: a
@@ -135,7 +137,7 @@ this read gives the agent nothing it could not already reach with the account's 
   and two `service_stopped` (06:23:43 and 06:28:20); from a quiet fixture `none_seen`.
 - Section 5 keeps this session's lines and drops another session's lines and every
   uvicorn access line; the whole output of a fixture with 2,000 journal lines stays under
-  20 KB and every section reports what it left out.
+  22 KB and every section reports what it left out.
 - A Hive whose account is not the SwarmAI account answers `not_reachable` without an
   SSM call; a second call within 60 s makes no SSM call.
 - The ops-registry test sees the new route, and the CLI test sees `diagnose`.

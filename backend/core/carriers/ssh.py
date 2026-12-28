@@ -75,6 +75,9 @@ sync. What differs, and lives here:
   last asked. The next look (within HEALTH_RETRY_S) sees the space it freed; the machine's
   health words say what the last reclaim freed, the scratch included (``health_words``),
   and how much of the Hive's part is that scratch (``usage_words``).
+- **Machine logs** (``run_script``, the ``diagnostics`` duty): why a run's session stopped is
+  read from the Hive's log files and its container over SSH (core/hive_diagnostics
+  ``MACHINE_SCRIPT``), so it can be read while the Hive does not answer.
 - **Updates itself when idle** (``follow_host``): the new image is built and swapped by
   hive/ssh_provisioner.
 """
@@ -91,7 +94,7 @@ import httpx
 
 from core import hive_pids
 from core.carriers import capacity, ssh_tunnel
-from core.carriers.base import (BRAIN_SYNC, FLEET, FOLLOW_HOST, SSH, TIER_WARM, USAGE_SYNC,
+from core.carriers.base import (BRAIN_SYNC, DIAGNOSTICS, FLEET, FOLLOW_HOST, SSH, TIER_WARM, USAGE_SYNC,
                                 LocationUnavailable, Needs, Offer, RunHandle)
 
 logger = logging.getLogger(__name__)
@@ -524,7 +527,7 @@ class SshCarrier:
     kind = SSH
     reaches_private = True                # per machine: each offer carries its own
     brain_lock_scope = "machine"
-    duties = frozenset({FLEET, BRAIN_SYNC, USAGE_SYNC, FOLLOW_HOST})
+    duties = frozenset({FLEET, BRAIN_SYNC, USAGE_SYNC, DIAGNOSTICS, FOLLOW_HOST})
 
     async def offers(self, needs: Needs) -> list[Offer]:
         """One warm offer per running SSH machine of an account the Host manages. Only a
@@ -635,6 +638,15 @@ class SshCarrier:
             resp = await c.post(f"/api/hive/work/{dispatch_id}/release")
         if resp.status_code not in (200, 404):
             raise swarm_out.SwarmOutError(f"the SSH machine did not release {dispatch_id} (HTTP {resp.status_code})")
+
+    async def run_script(self, handle: RunHandle, script: str, args: list[str], timeout: float) -> str:
+        """The output of a fixed, read-only bash *script* on the round's machine, over SSH (not
+        through its Hive, which may be down); each of *args* is quoted. SwarmOutError when the
+        machine's record cannot be used, SshInstallError when ssh or the script failed."""
+        from hive import ssh_provisioner
+        _row, _acct, cfg = await self.location(_ssh_handle(handle))._row()
+        return await ssh_provisioner._run(cfg["ssh_host"], ssh_provisioner._bash(script, *args),
+                                          timeout=timeout, step="diagnose", tries=2)
 
     async def follow_host(self) -> list[str]:
         """Update each running SSH machine that is idle and behind the Host's build, once per

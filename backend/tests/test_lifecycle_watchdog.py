@@ -3,7 +3,7 @@
 Covers:
 - periodic orphan reaping
 - the pytest orphan reaper section in _reap_orphans()
-- WAITING_INPUT timeouts, RSS kills and the dumb-spawn / resume watchdogs
+- WAITING_INPUT timeouts, the memory-pressure kill and the dumb-spawn / resume watchdogs
 
 Testing methodology: unit tests with mocked subprocess calls and os.kill.
 """
@@ -289,90 +289,21 @@ class TestWaitingInputTimeoutVsAskTimeout:
         assert LifecycleManager.WAITING_INPUT_TIMEOUT_SECONDS > ASK_ANSWER_TIMEOUT_SECONDS
 
 
-# ── R3b (M1): per-session-7GB RSS kill routes through RecoveryCoordinator ──
+# ── The memory-pressure kill is fleet arbitration, not single-unit recovery ──
 
 
-class TestStreamingRssRoutesCoordinator:
-    """FORCING TESTS (STEERING #11): the per-session-7GB RSS streaming kill must
-    route its DECISION through the unit's RecoveryCoordinator (BareThresholdPolicy),
-    not kill directly. These mock the RSS breach and assert the coordinator path
-    actually executes — a kill that bypasses decide_bare is a regression."""
-
-    def _make_streaming_unit(self, *, user_stopped: bool):
+class TestMemoryPressureKillIsNotCoordinated:
+    @pytest.mark.asyncio
+    async def test_system_pressure_kill_ignores_the_user_stop_guard(self):
+        """BOUNDARY INVARIANT (design §9): the last-resort kill (> 90%, no IDLE left, in
+        _check_memory_pressure → kill heaviest) is FLEET ARBITRATION, deliberately NOT
+        routed through the RecoveryCoordinator and deliberately IGNORING the
+        user_stopped guard. At >90% system memory a user Stop does not free memory, so
+        the heaviest STREAMING session must still be killed to avoid machine-wide OOM
+        (COE05). A future edit must not 'unify' it with the coordinated kills."""
+        from core.session_healing import HealingLoop, RecoveryCoordinator
         from core.session_unit import SessionState
 
-        unit = MagicMock()
-        unit.state = SessionState.STREAMING
-        unit.pid = 4242
-        unit.session_id = "sess_rss_forcing_0001"
-        unit._user_stopped_current_turn = user_stopped
-        unit._arm_recovery_checkpoint = AsyncMock()
-        unit.kill = AsyncMock()
-        # Real coordinator so decide_bare actually runs (forcing, not mock-through).
-        from core.session_healing import HealingLoop, RecoveryCoordinator
-        unit._recovery_coordinator = RecoveryCoordinator(HealingLoop())
-        # Spy on decide_bare to prove the path went through it.
-        unit._recovery_coordinator.decide_bare = MagicMock(
-            wraps=unit._recovery_coordinator.decide_bare
-        )
-        return unit
-
-    @staticmethod
-    def _rss_over():
-        from core.session_unit import SessionUnit
-        return SessionUnit.STREAMING_RSS_KILL_THRESHOLD + 1
-
-    @pytest.mark.asyncio
-    async def test_rss_breach_routes_through_decide_bare_and_kills(self):
-        unit = self._make_streaming_unit(user_stopped=False)
-        mgr = _make_manager()
-        mgr._router.list_units.return_value = [unit]
-
-        with patch("core.resource_monitor.resource_monitor") as rm:
-            rm.system_memory.return_value = SimpleNamespace(percent_used=20.0)
-            rm.process_tree_rss.return_value = self._rss_over()
-            await mgr._streaming_rss_check()
-
-        # FORCING assertion: the decision went through the coordinator...
-        unit._recovery_coordinator.decide_bare.assert_called_once()
-        kwargs = unit._recovery_coordinator.decide_bare.call_args.kwargs
-        assert kwargs["trigger"] == "rss_streaming"
-        # ...and the kill executed because the verdict was PROCEED_KILL.
-        unit._arm_recovery_checkpoint.assert_awaited_once()
-        unit.kill.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_user_stopped_turn_skips_kill_via_coordinator(self):
-        """If the user stopped this turn, the universal guard SKIPs — the bloated
-        session is NOT killed (parity with self-heal's user-stop guard)."""
-        unit = self._make_streaming_unit(user_stopped=True)
-        mgr = _make_manager()
-        mgr._router.list_units.return_value = [unit]
-
-        with patch("core.resource_monitor.resource_monitor") as rm:
-            rm.system_memory.return_value = SimpleNamespace(percent_used=20.0)
-            rm.process_tree_rss.return_value = self._rss_over()
-            await mgr._streaming_rss_check()
-
-        unit._recovery_coordinator.decide_bare.assert_called_once()
-        # SKIP verdict → NO kill.
-        unit.kill.assert_not_awaited()
-        unit._arm_recovery_checkpoint.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_system_pressure_kill_is_fleet_arbitration_not_coordinated(self):
-        """BOUNDARY INVARIANT (design §9): the system-pressure last-resort kill
-        (> 90%, no IDLE left, in _check_memory_pressure → kill heaviest) is FLEET ARBITRATION, deliberately NOT routed through the
-        coordinator and deliberately IGNORING the user_stopped guard. At >90%
-        system memory a user-Stop does not free the leaked RSS, so the heaviest
-        STREAMING session must still be killed to avoid machine-wide OOM (COE05).
-        This pins the intentional asymmetry vs Trigger 1 so a future edit can't
-        silently 'unify' it and re-introduce the OOM hazard."""
-        from core.session_unit import SessionState, SessionUnit
-        from core.session_healing import HealingLoop, RecoveryCoordinator
-
-        # user_stopped=True AND under-7GB (so Trigger 1 does NOT fire), but
-        # system memory is critical → Trigger 2 must kill the heaviest anyway.
         unit = MagicMock()
         unit.state = SessionState.STREAMING
         unit.pid = 7777
@@ -387,17 +318,12 @@ class TestStreamingRssRoutesCoordinator:
         mgr = _make_manager()
         mgr._router.list_units.return_value = [unit]
 
-        under_7gb = SessionUnit.STREAMING_RSS_KILL_THRESHOLD - 1
         with patch("core.resource_monitor.resource_monitor") as rm:
             rm.system_memory.return_value = SimpleNamespace(percent_used=95.0)
-            rm.process_tree_rss.return_value = under_7gb
-            await mgr._streaming_rss_check()
-            unit.kill.assert_not_awaited()  # the fleet kill runs after IDLE eviction
+            rm.process_tree_rss.return_value = 3 * 1024**3
             await mgr._check_memory_pressure()
 
-        # Trigger 1 never reached PROCEED_KILL territory (under threshold), so
-        # decide_bare may be skipped entirely; the fleet-pressure kill (in the
-        # memory-pressure pass, no IDLE unit left) fires regardless of user_stopped.
+        unit._recovery_coordinator.decide_bare.assert_not_called()
         unit.kill.assert_awaited_once()
 
 

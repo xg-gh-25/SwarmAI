@@ -126,6 +126,20 @@ async def test_agentcore_diagnose_reads_the_sessions_log_lines(diag, world):    
     assert (await hd.read(DID))["cached"] is True and len(logs.calls) == n
 
 
+async def test_agentcore_diagnose_tells_a_session_swarmai_ended(diag):
+    """A Stop of the round's chat session is told as such, another session's end is not."""
+    logs, make = diag
+    h = await make()
+    now = time.time()
+    stream = f"2026/11/24/[runtime-logs]{h.run_ref}"
+    logs.streams = [stream]
+    logs.events = [_ev(now - 900, "backend: lifecycle.streaming_pressure_kill session=deadbeef rss=9MB", stream=stream),
+                   _ev(now - 500, f"backend: Received stop request for session {CHAT}", stream=stream),
+                   _ev(now - 499, f"backend: session_unit.interrupt_recycle session_id={CHAT} — recycled", stream=stream)]
+    f = (await hd.read(DID))["findings"]
+    assert [(x["kind"], x["cause"]) for x in f] == [("ended_by_swarmai", "stopped")]
+
+
 async def test_agentcore_diagnose_with_no_error_lines_sees_none(diag):
     logs, make = diag
     h = await make()

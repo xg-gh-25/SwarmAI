@@ -300,12 +300,13 @@ Replaced a monolithic AgentManager (5,428 lines) with seven focused components d
 
 #### Key Invariants
 
-- Protected states (STREAMING, WAITING_INPUT) are never evicted
+- Protected states (STREAMING, WAITING_INPUT) are never evicted to make room for another session
 - Subprocess spawn serialized via module-level locks
 - Retry uses `--resume` to restore conversation context across crashes
 - Hooks fire via BackgroundHookExecutor — never block the request path
 - **Spawn admission is RAM-gated**: admission is gated by `ResourceMonitor.spawn_budget()` (real available RAM, with a concurrent-peak penalty) — not by a fixed tab-count ceiling. When RAM is exhausted, a request evicts an idle peer or queues until a slot frees. (`compute_max_tabs` sizes the frontend's tab limit.)
-- **Proactive restart**: when RSS exceeds 3.5GB, compact → kill → lazy resume (prevents jetsam OOM kills)
+- **Proactive restart**: when an IDLE session's RSS exceeds 3.5GB, compact → kill → lazy resume (prevents jetsam OOM kills)
+- **Memory pressure**: when the machine is over 90% used, IDLE sessions are evicted first; with none left, the heaviest STREAMING session is killed, one per maintenance cycle. A working session is never killed for its own size: its process tree holds the tests and builds it runs
 
 ---
 

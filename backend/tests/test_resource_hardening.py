@@ -1,7 +1,8 @@
 """Tests for resource management hardening (run_bc707066).
 
 Covers 3 fixes:
-- Fix 1: STREAMING sessions killed when RSS > 3GB or system pressure > 85%
+- Fix 1: a STREAMING session is killed for memory only when the machine itself is short
+  of it (> MEMORY_EVICT_PCT, no IDLE unit left), never for its own size
 - Fix 2: compute_max_tabs logs at DEBUG normally, INFO only on change or low headroom
 - Fix 3: Channel session rotation kills old SessionUnit subprocess
 
@@ -9,6 +10,7 @@ Testing methodology: unit tests with mocked resource_monitor and session state.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -39,56 +41,11 @@ def _set_streaming_with_pid(unit: SessionUnit, pid: int = 12345) -> None:
     unit._last_event_time = time.time()
 
 
-# ── Fix 1: STREAMING RSS Kill ───────────────────────────────────────────
+# ── Fix 1: STREAMING kill under memory pressure ─────────────────────────
 
 
-class TestStreamingRSSKill:
-    """STREAMING sessions with excessive RSS are killed."""
-
-    @pytest.mark.asyncio
-    async def test_streaming_rss_above_7gb_triggers_kill(self):
-        """AC1: STREAMING session with RSS > 7GB should be killed."""
-        from core.lifecycle_manager import LifecycleManager
-
-        unit = _make_unit("streaming-bloat")
-        _set_streaming_with_pid(unit, pid=99999)
-        unit.kill = AsyncMock()
-
-        router = MagicMock()
-        router.list_units.return_value = [unit]
-
-        mgr = LifecycleManager(router=router)
-
-        # Mock resource_monitor imported inside the method
-        mock_rm = MagicMock()
-        mock_rm.process_tree_rss.return_value = int(7.5 * 1024**3)  # 7.5GB > 7GB
-        mock_rm.system_memory.return_value = MagicMock(percent_used=70.0)
-        with patch("core.resource_monitor.resource_monitor", mock_rm):
-            await mgr._streaming_rss_check()
-
-        unit.kill.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_streaming_rss_below_threshold_not_killed(self):
-        """STREAMING session with RSS < 7GB should NOT be killed."""
-        from core.lifecycle_manager import LifecycleManager
-
-        unit = _make_unit("streaming-ok")
-        _set_streaming_with_pid(unit, pid=88888)
-        unit.kill = AsyncMock()
-
-        router = MagicMock()
-        router.list_units.return_value = [unit]
-
-        mgr = LifecycleManager(router=router)
-
-        mock_rm = MagicMock()
-        mock_rm.process_tree_rss.return_value = int(1.5 * 1024**3)
-        mock_rm.system_memory.return_value = MagicMock(percent_used=60.0)
-        with patch("core.resource_monitor.resource_monitor", mock_rm):
-            await mgr._streaming_rss_check()
-
-        unit.kill.assert_not_called()
+class TestStreamingMemoryKill:
+    """A working session's own size never ends it; a machine short of memory does."""
 
     @staticmethod
     def _pressure_manager(units, rss_by_pid, percent):
@@ -121,8 +78,6 @@ class TestStreamingRSSKill:
         orig = rm_mod.resource_monitor
         rm_mod.resource_monitor = mock_rm
         try:
-            await mgr._streaming_rss_check()   # Trigger 1 only: nobody above 7 GB
-            unit2.kill.assert_not_called()
             await mgr._check_memory_pressure()
         finally:
             rm_mod.resource_monitor = orig
@@ -176,27 +131,42 @@ class TestStreamingRSSKill:
         waiting.kill.assert_not_called()
         idle.kill.assert_called_once()
 
+    @classmethod
+    async def _one_maintenance_cycle(cls, units, rss_by_pid, percent, caplog):
+        """Run the real maintenance loop for exactly one cycle over ``units``: every
+        check runs, in its order; the state save that follows them ends the loop."""
+        mgr, mock_rm, rm_mod = cls._pressure_manager(units, rss_by_pid, percent)
+        mgr.LOOP_INTERVAL = 0
+        mgr._router.save_session_state.side_effect = asyncio.CancelledError
+        for u in units:
+            u.kill = AsyncMock()
+            u.health_check = AsyncMock(return_value=True)
+            u._arm_recovery_checkpoint = AsyncMock()
+        with patch.object(rm_mod, "resource_monitor", mock_rm), caplog.at_level(logging.INFO):
+            await asyncio.wait_for(mgr._maintenance_loop(), timeout=20)
+        mgr._router.save_session_state.assert_called_once()   # the cycle ran to its end
+        assert "Maintenance loop error" not in caplog.text
+
     @pytest.mark.asyncio
-    async def test_one_streaming_kill_per_cycle(self):
-        """Trigger 1 killed a session this cycle → the pressure pass kills no other."""
-        bloated = _make_unit("bloated")
-        _set_streaming_with_pid(bloated, pid=44444)
-        bloated.kill = AsyncMock()
-        bloated._arm_recovery_checkpoint = AsyncMock()
-        other = _make_unit("other")
-        _set_streaming_with_pid(other, pid=55555)
-        other.kill = AsyncMock()
-        mgr, mock_rm, rm_mod = self._pressure_manager(
-            [bloated, other], {44444: int(7.5 * 1024**3), 55555: int(6 * 1024**3)}, 95.0)
-        orig = rm_mod.resource_monitor
-        rm_mod.resource_monitor = mock_rm
-        try:
-            await mgr._streaming_rss_check()
-            await mgr._check_memory_pressure()
-        finally:
-            rm_mod.resource_monitor = orig
-        bloated.kill.assert_called_once()
-        other.kill.assert_not_called()
+    async def test_a_20gb_working_session_survives_a_cycle_on_a_machine_with_memory(self, caplog):
+        """A test run's workers are part of the session's process tree: 20 GB of them on
+        a machine at 20% is work, not a leak, and nothing in the cycle ends it."""
+        unit = _make_unit("heavy-tests")
+        _set_streaming_with_pid(unit, pid=20202)
+        await self._one_maintenance_cycle([unit], {20202: 20 * 1024**3}, 20.0, caplog)
+        unit.kill.assert_not_called()
+        assert unit.state == SessionState.STREAMING
+
+    @pytest.mark.asyncio
+    async def test_a_cycle_at_95_percent_kills_only_the_heaviest_working_session(self, caplog):
+        """The machine short of memory with no IDLE session left: one kill, the heaviest."""
+        big, small = _make_unit("big"), _make_unit("small")
+        _set_streaming_with_pid(big, pid=20202)
+        _set_streaming_with_pid(small, pid=30303)
+        await self._one_maintenance_cycle(
+            [small, big], {20202: 20 * 1024**3, 30303: 8 * 1024**3}, 95.0, caplog)
+        big.kill.assert_awaited_once()
+        small.kill.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_no_last_resort_kill_once_fresh_memory_is_below_threshold(self):
@@ -236,31 +206,6 @@ class TestStreamingRSSKill:
             rm_mod.resource_monitor = orig
         stream.kill.assert_not_called()
         assert stream._heal_checkpoint is None  # the stale checkpoint is dropped
-
-    @pytest.mark.asyncio
-    async def test_idle_sessions_not_affected_by_streaming_rss_check(self):
-        """Only STREAMING sessions are checked — IDLE has its own mechanism."""
-        from core.lifecycle_manager import LifecycleManager
-
-        unit = _make_unit("idle-heavy")
-        unit.state = SessionState.IDLE
-        unit._wrapper = MagicMock()
-        unit._wrapper.process = MagicMock()
-        unit._wrapper.process.pid = 77777
-        unit.kill = AsyncMock()
-
-        router = MagicMock()
-        router.list_units.return_value = [unit]
-
-        mgr = LifecycleManager(router=router)
-
-        mock_rm = MagicMock()
-        mock_rm.process_tree_rss.return_value = int(5.0 * 1024**3)
-        mock_rm.system_memory.return_value = MagicMock(percent_used=92.0)
-        with patch("core.resource_monitor.resource_monitor", mock_rm):
-            await mgr._streaming_rss_check()
-
-        unit.kill.assert_not_called()
 
 
 # ── Fix 2: compute_max_tabs Log Level ───────────────────────────────────

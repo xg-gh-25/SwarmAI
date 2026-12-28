@@ -5,7 +5,7 @@ WHAT IS TESTED
 ``SessionUnit._arm_recovery_checkpoint(trigger)`` — the shared
 helper that arms the SAME rich recovery checkpoint the voluntary gated self-heal path
 builds, so that INVOLUNTARY ``kill -> COLD (keep --resume)`` paths (RSS proactive
-restart, streaming RSS kill, stuck-STREAMING / stuck-WAITING_INPUT recovery, watchdog
+restart, memory-pressure kill, stuck-STREAMING / stuck-WAITING_INPUT recovery, watchdog
 death) hand the next ``send()`` structured "where I left off" context too. The helper
 adds NO new kill — it only enriches recovery on kills that already happen.
 

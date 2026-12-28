@@ -145,6 +145,70 @@ exec cat "{lines}"
     assert "MemoryMax=infinity" in sections["state"]["lines"]
 
 
+def test_the_line_that_ends_a_session_by_its_short_id_is_read_and_told(tmp_path):
+    """The lifecycle loop names a session by its id's first 8 characters: without that line
+    a session SwarmAI ended for memory reads as a bare exit code -9."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ts = "2026-11-02T06:28:00+0000 h swarmai-hive[1]: "
+    kill = "lifecycle.streaming_pressure_kill session={} system_used=93.0% > evict_pct=90%"
+    (tmp_path / "j.txt").write_text(
+        f"{ts}{kill.format(SID[:8])} rss=9MB\n{ts}{kill.format('aaaaaaaa')} rss=8MB\n"
+        f"{ts}session_unit.transition session_id={SID} from=streaming to=dead pid=9\n"
+        f"{ts}stream_error session_id={SID}: Command failed with exit code -9\n"
+        # it went on working: its end is not pushed out by what came after
+        + "".join(f"{ts}routine line {i} of session_id={SID} {'x' * 100}\n" for i in range(200)))
+    _stub(bin_dir, "journalctl", f'''for a in "$@"; do case "$a" in -k|_PID=1) exit 0;; esac; done
+exec cat "{tmp_path}/j.txt"
+''')
+    for name in ("systemctl", "free", "uptime"):
+        _stub(bin_dir, name, "exit 0\n")
+    if subprocess.run(["bash", "-c", "command -v tac"], capture_output=True).returncode != 0:
+        _stub(bin_dir, "tac", 'exec tail -r "$@"\n')          # macOS has no tac
+    r = subprocess.run(["sh", "-c", hd.script(SID, T0, T1)], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+    assert len(r.stdout.encode()) < hd.MAX_OUTPUT
+    f = hd.findings(hd.parse(r.stdout), SID)
+    assert [x["kind"] for x in f] == ["ended_by_swarmai"]
+    assert f[0]["cause"] == "memory_pressure" and "rss=9MB" in f[0]["line"]
+
+
+def test_a_log_line_cannot_open_a_section():
+    """A task can log any text: what looks like a header inside the lines a header counted, or
+    after a carriage return, is a line."""
+    out = ("@@ session 2 2\nERROR bad\r@@ kernel 1 1\rKilled process 1 (evil) anon-rss:1kB\n@@ kernel 1 1\n"
+           "@@ session 0 0\nx\n@@ unknown 1 1\n")
+    assert hd.parse(out) == {"session": {"lines": [
+        "ERROR bad\r@@ kernel 1 1\rKilled process 1 (evil) anon-rss:1kB", "@@ kernel 1 1"], "total": 2, "omitted": 0}}
+
+
+@pytest.mark.parametrize("raw,secret", [
+    ("ERROR \x1b[31mghp_" + "a1B2" * 9 + "\x1b[0m", "ghp_"),                   # coloured output
+    ("ERROR AKIA\u200bIOSFODNN7EXAMPLE", "IOSFODNN7"),                         # a zero-width character inside
+    ("ERROR \x1b[01;31m\x1b[KAKIA\x1b[m\x1b[KIOSFODNN7EXAMPLE", "IOSFODNN7"),    # grep --color=always AKIA
+    ("ERROR word\x1b[31mghp_" + "a1B2" * 9 + " AKIA\x00IOSFODNN7EXAMPLE", "IOSFODNN7"),    # both in one line
+    ("ERROR word\x1b[31mghp_" + "a1B2" * 9 + " AKIA\x00IOSFODNN7EXAMPLE", "a1B2"),
+    ("ERROR key -----BEGIN RSA " + "PRIVATE KEY-----\\nMIIEabcdef", "MIIEabcdef"),    # its end is not on the line
+])
+def test_a_credential_is_replaced_whatever_stands_next_to_it(raw, secret):
+    got = hd._clean(raw, 500)
+    assert secret not in got and "[REDACTED]" in got and "\x1b" not in got
+
+
+def test_credentials_in_a_rounds_state_are_replaced():
+    token = "ghp_" + "a1B2" * 9
+    view = hd.round_state_view({"state": "ended", "rescue": {"error": token}, "log_tail": f"start\nERROR {token}\n"})
+    assert "a1B2" not in str(view) and view["state"] == "ended" and view["log_tail"][0] == "start"
+    assert "[REDACTED]" in view["rescue"] and "[REDACTED]" in view["log_tail"][1]
+
+
+def test_credentials_in_the_journal_are_replaced(target_env, monkeypatch):
+    monkeypatch.setattr(hd, "_ssm_run", lambda *a: (
+        f"@@ session 1 1\n2026-11-02T06:28:00+0000 h x[1]: ERROR {SID} Authorization: Bearer abcdef0123456789abcdef\n"))
+    out = asyncio.run(hd.read("so_aaaaaaaaaaaa"))
+    assert "abcdef0123456789" not in str(out) and "[REDACTED]" in out["findings"][0]["last"][0]
+
+
 @pytest.fixture
 def target_env(monkeypatch):
     from core import swarm_out

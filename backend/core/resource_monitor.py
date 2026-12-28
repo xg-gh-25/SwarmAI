@@ -498,8 +498,8 @@ class ResourceMonitor:
             return 0  # expected: process gone / not ours — silence is correct here
         except Exception as exc:  # noqa: BLE001
             # Degrade-OBSERVABLE (GC19). 0 is a LOAD-BEARING LIE for RSS: it reads as
-            # "this process uses no memory", which is exactly the input the RSS kill
-            # thresholds (3.5GB proactive / 7GB streaming) act on. A silently-failing
+            # "this process uses no memory", which is exactly the input the proactive RSS
+            # restart (3.5GB, IDLE sessions) acts on. A silently-failing
             # reader therefore doesn't degrade to "unknown" — it degrades to "healthy",
             # permanently disabling the very guard it feeds. Log the unforeseen case;
             # the narrow handler above still covers the expected one.
@@ -525,8 +525,8 @@ class ResourceMonitor:
             return 0  # expected: process gone / not ours
         except Exception as exc:  # noqa: BLE001
             # Same load-bearing lie as process_rss, but worse: this is the TREE total,
-            # the number the streaming RSS check compares against 7GB. Silent 0 → the
-            # kill never fires.
+            # the number the proactive restart compares against 3.5GB and the memory-pressure
+            # kill ranks working sessions by. Silent 0 → neither ever picks this session.
             logger.warning("process_tree_rss(%s) failed, reporting 0: %s", pid, exc)
             return 0
 

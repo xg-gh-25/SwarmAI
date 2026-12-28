@@ -1125,7 +1125,8 @@ def _parser() -> argparse.ArgumentParser:
     rd = sub.add_parser("read", help="one run's whole result with the Hive's reply, framed as data")
     rd.add_argument("dispatch_id", type=_dispatch_id)
     dg = sub.add_parser("diagnose", help="why the run's Hive session stopped: OOM kills, service stops, "
-                                         "memory, the session's errors (read over SSM, framed as data)")
+                                         "SwarmAI ending it (memory, a timeout, a Stop), the session's "
+                                         "errors (read from the machine it ran on, framed as data)")
     dg.add_argument("dispatch_id", type=_dispatch_id)
     # the funnel's last gate (design 2026-11-02-hive-run-decision-record §1): only a result
     # already on this host goes to the person, with your judgment and why you cannot decide
@@ -1564,7 +1565,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "read":
         return _call("GET", f"/runs/{args.dispatch_id}/result", framed=True)
     if args.cmd == "diagnose":
-        # an SSM command on the Hive and its polling: up to about 90 s
+        # an SSM command on the Hive and its polling, or two tries over SSH: up to about 90 s
         return _call("GET", f"/runs/{args.dispatch_id}/diagnostics", timeout=150, framed=True)
     if args.cmd == "wait":
         return _call("GET", f"/runs/{args.dispatch_id}/waits/{args.request_id}", framed=True)

@@ -2,7 +2,7 @@
 
 The 8 recovery kill paths have FOUR distinct decision shapes (validated against
 code): attempt-breaker (self-heal), cooldown-gated-threshold (RSS-proactive, OOM),
-bare-threshold (RSS-streaming, stuck-WAITING, TTL), behavioral/graceful-escalation
+bare-threshold (stuck-WAITING, TTL), behavioral/graceful-escalation
 (tool-hang, streaming-timeout). R3 hardwired decide() to the attempt-breaker.
 
 R3a sets the correct template WITHOUT migrating all 8:
@@ -115,7 +115,7 @@ def test_cooldown_policy_never_escalates_or_graceful():
         assert v in (RecoveryVerdict.PROCEED_KILL, RecoveryVerdict.DEFER)
 
 
-# ─── R3b (M1): BareThresholdPolicy (RSS-streaming / stuck-WAITING shape) ──
+# ─── R3b: BareThresholdPolicy (stuck-WAITING shape) ──
 # Bare-threshold = no cooldown, no attempt-breaker, no escalation, no graceful.
 # The caller owns the threshold measurement; the policy answers only "given the
 # caller already decided the threshold is met, may I kill in THIS state?".
@@ -125,7 +125,7 @@ def test_bare_threshold_proceeds_when_eligible():
     """Caller has measured the threshold breach; policy says PROCEED_KILL."""
     pol = BareThresholdPolicy()
     ctx = RecoveryContext(
-        trigger="rss_streaming", user_stopped=False,
+        trigger="stuck_waiting", user_stopped=False,
         state="streaming",
     )
     assert pol.decide(ctx).verdict is RecoveryVerdict.PROCEED_KILL
@@ -136,7 +136,7 @@ def test_bare_threshold_no_cooldown_no_escalation():
     pol = BareThresholdPolicy()
     for i in range(10):
         ctx = RecoveryContext(
-            trigger="rss_streaming", user_stopped=False,
+            trigger="stuck_waiting", user_stopped=False,
             state="streaming", now=1000.0 + i * 5, last_recovery=999.0,
         )
         # Even back-to-back (now≈last_recovery), bare threshold never DEFERs.
@@ -147,7 +147,7 @@ def test_bare_threshold_respects_universal_guards():
     """user_stopped=True still SKIPs (shared guard)."""
     pol = BareThresholdPolicy()
     stopped = RecoveryContext(
-        trigger="rss_streaming", user_stopped=True,
+        trigger="stuck_waiting", user_stopped=True,
         state="streaming",
     )
     assert pol.decide(stopped).verdict is RecoveryVerdict.SKIP
@@ -155,16 +155,16 @@ def test_bare_threshold_respects_universal_guards():
 
 def test_bare_threshold_eligible_states_configurable():
     """A bare policy can RESTRICT to specific states (default: any non-guarded).
-    stuck-WAITING (M2) will use eligible_states={waiting_input}; RSS-streaming
-    (M1) targets streaming. A state outside the set → SKIP."""
-    pol = BareThresholdPolicy(eligible_states=frozenset({"streaming"}))
+    stuck-WAITING (M2) uses eligible_states={waiting_input}. A state outside the
+    set → SKIP."""
+    pol = BareThresholdPolicy(eligible_states=frozenset({"waiting_input"}))
     ok = RecoveryContext(
-        trigger="rss_streaming", user_stopped=False,
-        state="streaming",
+        trigger="stuck_waiting", user_stopped=False,
+        state="waiting_input",
     )
     assert pol.decide(ok).verdict is RecoveryVerdict.PROCEED_KILL
     wrong = RecoveryContext(
-        trigger="rss_streaming", user_stopped=False,
+        trigger="stuck_waiting", user_stopped=False,
         state="idle",
     )
     assert wrong.state not in pol._eligible_states
@@ -176,7 +176,7 @@ def test_bare_threshold_default_any_state():
     pol = BareThresholdPolicy()
     for st in ("streaming", "waiting_input", "idle"):
         ctx = RecoveryContext(
-            trigger="rss_streaming", user_stopped=False, state=st,
+            trigger="stuck_waiting", user_stopped=False, state=st,
         )
         assert pol.decide(ctx).verdict is RecoveryVerdict.PROCEED_KILL
 
@@ -185,13 +185,13 @@ def test_coordinator_routes_bare_threshold():
     """Coordinator.decide_bare dispatches to the bare policy."""
     coord = RecoveryCoordinator(HealingLoop())
     d = coord.decide_bare(
-        trigger="rss_streaming", user_stopped=False,
+        trigger="stuck_waiting", user_stopped=False,
         state="streaming",
     )
     assert d.verdict is RecoveryVerdict.PROCEED_KILL
     # guard still applies through the coordinator
     d2 = coord.decide_bare(
-        trigger="rss_streaming", user_stopped=True,
+        trigger="stuck_waiting", user_stopped=True,
         state="streaming",
     )
     assert d2.verdict is RecoveryVerdict.SKIP

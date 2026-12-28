@@ -1,7 +1,9 @@
 """LifecycleManager — background maintenance, TTL cleanup, and hook serialization.
 
 Single background loop responsible for:
-- Per-session memory sampling (CLI + MCP tree RSS, peak watermark, 1.5GB warning)
+- Per-session memory sampling (CLI + MCP tree RSS, peak watermark, 2.5GB warning)
+- Memory pressure relief (machine > 90% used: evict IDLE sessions, then kill the
+  heaviest STREAMING one; a working session is never killed for its own size)
 - Streaming timeout watchdog (no SDK events past the adaptive timeout and no CPU
   progress → force-unstick)
 - TTL-based session cleanup (24hr idle → kill)
@@ -101,9 +103,6 @@ class LifecycleManager:
         self._hook_executor = hook_executor
         self._loop_task: Optional[asyncio.Task] = None
         self._started = False
-        # Set by Trigger 1 of _streaming_rss_check, read by the system-pressure
-        # streaming kill in _check_memory_pressure: one STREAMING kill per cycle.
-        self._streaming_killed_this_cycle = False
 
     # ── Startup / Shutdown ────────────────────────────────────────
 
@@ -289,14 +288,10 @@ class LifecycleManager:
             while True:
                 await asyncio.sleep(self.LOOP_INTERVAL)
                 cycle += 1
-                # one STREAMING kill per cycle: Trigger 1 of _streaming_rss_check
-                # and the memory-pressure last resort share this flag
-                self._streaming_killed_this_cycle = False
                 try:
                     await self._health_check_all()
                     await self._sample_process_memory()
                     await self._proactive_rss_restart()
-                    await self._streaming_rss_check()
                     await self._check_streaming_timeout()
                     await self._check_waiting_input_timeout()
                     await self._fire_idle_hooks()
@@ -392,7 +387,7 @@ class LifecycleManager:
                 if isinstance(tree_rss, BaseException) or tree_rss <= 0:
                     continue
 
-                # Update peak watermark; warn on first 1.5GB crossing.
+                # Update peak watermark; warn on first 2.5GB crossing.
                 # On first sample (peak was 0), record the spawn cost
                 # for adaptive spawn budget estimation (G4 fix).
                 # Record MAIN PROCESS RSS only (not tree) — the tree includes
@@ -576,75 +571,6 @@ class LifecycleManager:
         )
         return {u: r for u, r in zip(units, results)
                 if not isinstance(r, BaseException) and r > 0}
-
-    async def _streaming_rss_check(self) -> None:
-        """Kill a STREAMING session whose own RSS is dangerously high.
-
-        Closes the blind spot where adaptive timeout (up to 900s) lets a
-        bloating STREAMING subprocess grow unchecked — proactive_rss_restart
-        only touches IDLE sessions.
-
-        Trigger 1 (per session): tree RSS > STREAMING_RSS_KILL_THRESHOLD (7GB).
-        The system-wide kill of the heaviest STREAMING session is not here: it runs
-        in _check_memory_pressure, after the IDLE sessions were evicted.
-
-        Non-fatal — failures logged and skipped.
-        """
-        try:
-            from .session_unit import SessionUnit
-
-            streaming_units = [
-                u for u in self._router.list_units()
-                if u.state == SessionState.STREAMING and u.pid
-            ]
-            if not streaming_units:
-                return
-            rss_map = await self._streaming_tree_rss(streaming_units)
-
-            # Trigger 1: Per-session threshold (7GB, STREAMING_RSS_KILL_THRESHOLD)
-            for unit, rss in rss_map.items():
-                if rss > SessionUnit.STREAMING_RSS_KILL_THRESHOLD:
-                    # Re-check state: session may have completed between
-                    # RSS sampling and now (TOCTOU mitigation).
-                    if unit.state != SessionState.STREAMING:
-                        continue
-                    # R3b (M1): the kill DECISION routes through the one recovery
-                    # authority (BareThresholdPolicy). The caller still owns the
-                    # RSS threshold measurement above; the Coordinator owns the
-                    # may-I-kill verdict (universal guard: enabled / user_stopped).
-                    # eligible_states=None — the STREAMING-only unit list already
-                    # gates state.
-                    from .session_healing import RecoveryVerdict
-                    _decision = unit._recovery_coordinator.decide_bare(
-                        trigger="rss_streaming",
-                        user_stopped=unit._user_stopped_current_turn,
-                        state=unit.state.value,
-                    )
-                    if _decision.verdict is not RecoveryVerdict.PROCEED_KILL:
-                        continue  # SKIP (user stopped this turn) — leave it alone
-                    logger.warning(
-                        "lifecycle.streaming_rss_kill session=%s "
-                        "rss=%dMB > threshold=%dMB — killing bloated STREAMING session",
-                        unit.session_id[:8],
-                        rss // (1024 * 1024),
-                        SessionUnit.STREAMING_RSS_KILL_THRESHOLD // (1024 * 1024),
-                    )
-                    self._streaming_killed_this_cycle = True  # before the await: a raise still counts
-                    await unit._arm_recovery_checkpoint("rss_streaming")
-                    await unit.kill()
-                    return  # One kill per cycle to avoid cascade
-
-        except Exception as exc:
-            # GC19: surface the failure type, not a bare swallow. This block now
-            # depends on unit._recovery_coordinator / _user_stopped_current_turn
-            # (R3b); if a future unit reaches STREAMING without them wired, the
-            # OOM-protection kill would silently no-op. Log at warning so a
-            # swallowed kill is observable (the loop must still not crash — the
-            # 7GB kill is best-effort, the next 60s tick retries).
-            logger.warning(
-                "_streaming_rss_check failed (non-fatal, kill skipped this tick): %s: %s",
-                type(exc).__name__, exc,
-            )
 
     async def _check_streaming_timeout(self) -> None:
         """Force-unstick sessions that have been STREAMING with no SDK
@@ -1440,8 +1366,9 @@ class LifecycleManager:
           drops below threshold or no IDLE units remain.  Previous behavior
           evicted only one per 60s cycle — too slow when memory spikes.
         Last resort (>90%, no IDLE unit was left to evict this cycle): kill the
-          heaviest STREAMING session (one per cycle, none if Trigger 1 of
-          _streaming_rss_check already killed one). It arms the recovery
+          heaviest STREAMING session, one per cycle. It is the only kill of a
+          working session for memory: a session's own size never ends it, since
+          its process tree holds the tests and builds it runs. It arms the recovery
           checkpoint and keeps the session id, so the next message resumes.
           It is fleet arbitration, not single-unit recovery, so it does not go
           through the RecoveryCoordinator and ignores a user Stop: at that
@@ -1526,38 +1453,36 @@ class LifecycleManager:
                 return  # IDLE first: the next cycle sees the freed memory
 
             # ── Last resort: kill the heaviest STREAMING session ────
-            if not self._streaming_killed_this_cycle:
-                streaming = [u for u in self._router.list_units()
-                             if u.state == SessionState.STREAMING and u.pid]
-                rss_map = await self._streaming_tree_rss(streaming) if streaming else {}
-                # Re-read memory uncached: IDLE kills earlier in this cycle (TTL,
-                # orphan, proactive RSS restart) or a router eviction during the RSS
-                # read may already have freed enough; system_memory() caches for 5s.
-                resource_monitor.invalidate_cache()
-                mem = resource_monitor.system_memory()
-                if rss_map and mem.percent_used >= self.MEMORY_EVICT_PCT:
-                    heaviest = max(rss_map, key=rss_map.get)
-                    pid, gen = heaviest.pid, getattr(heaviest, "_send_generation", None)
-                    if heaviest.state == SessionState.STREAMING:  # TOCTOU across the read
-                        logger.warning(
-                            "lifecycle.streaming_pressure_kill session=%s "
-                            "system_used=%.1f%% > evict_pct=%.0f%% rss=%dMB "
-                            "— no IDLE left, killing heaviest STREAMING session (last resort)",
-                            heaviest.session_id[:8], mem.percent_used,
-                            self.MEMORY_EVICT_PCT, rss_map[heaviest] // (1024 * 1024),
-                        )
-                        self._streaming_killed_this_cycle = True
-                        had_checkpoint = getattr(heaviest, "_heal_checkpoint", None) is not None
-                        await heaviest._arm_recovery_checkpoint("rss_streaming")
-                        # the turn may have ended (or a new one started on the same
-                        # subprocess) during the checkpoint's await: kill only the
-                        # turn that was measured, else drop the checkpoint this armed.
-                        if (heaviest.state == SessionState.STREAMING and heaviest.pid == pid
-                                and getattr(heaviest, "_send_generation", None) == gen):
-                            await heaviest.kill()
-                        elif had_checkpoint is False:
-                            heaviest._heal_checkpoint = None
-                        return
+            streaming = [u for u in self._router.list_units()
+                         if u.state == SessionState.STREAMING and u.pid]
+            rss_map = await self._streaming_tree_rss(streaming) if streaming else {}
+            # Re-read memory uncached: IDLE kills earlier in this cycle (TTL,
+            # orphan, proactive RSS restart) or a router eviction during the RSS
+            # read may already have freed enough; system_memory() caches for 5s.
+            resource_monitor.invalidate_cache()
+            mem = resource_monitor.system_memory()
+            if rss_map and mem.percent_used >= self.MEMORY_EVICT_PCT:
+                heaviest = max(rss_map, key=rss_map.get)
+                pid, gen = heaviest.pid, getattr(heaviest, "_send_generation", None)
+                if heaviest.state == SessionState.STREAMING:  # TOCTOU across the read
+                    logger.warning(
+                        "lifecycle.streaming_pressure_kill session=%s "
+                        "system_used=%.1f%% > evict_pct=%.0f%% rss=%dMB "
+                        "— no IDLE left, killing heaviest STREAMING session (last resort)",
+                        heaviest.session_id[:8], mem.percent_used,
+                        self.MEMORY_EVICT_PCT, rss_map[heaviest] // (1024 * 1024),
+                    )
+                    had_checkpoint = getattr(heaviest, "_heal_checkpoint", None) is not None
+                    await heaviest._arm_recovery_checkpoint("rss_streaming")
+                    # the turn may have ended (or a new one started on the same
+                    # subprocess) during the checkpoint's await: kill only the
+                    # turn that was measured, else drop the checkpoint this armed.
+                    if (heaviest.state == SessionState.STREAMING and heaviest.pid == pid
+                            and getattr(heaviest, "_send_generation", None) == gen):
+                        await heaviest.kill()
+                    elif had_checkpoint is False:
+                        heaviest._heal_checkpoint = None
+                    return
 
             # ── Tier 2: log critical memory ────
             if mem.percent_used >= self.MEMORY_CIRCUIT_BREAKER_PCT:

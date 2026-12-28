@@ -540,15 +540,15 @@ class CooldownThresholdPolicy(RecoveryPolicy):
 
 
 class BareThresholdPolicy(RecoveryPolicy):
-    """RSS-streaming (#3-T1) and stuck-WAITING (#7) shape: bare threshold.
+    """stuck-WAITING (#7) shape: bare threshold.
     No cooldown, no attempt-breaker, no escalation, no graceful. The CALLER
-    owns the threshold measurement (RSS>7GB / waited>timeout) and only invokes
+    owns the threshold measurement (waited>timeout) and only invokes
     the policy once the breach is already established; the policy answers the
     narrow question "given the breach, may I kill in THIS state?".
 
     State eligibility is policy-configured, NOT a coordinator constant — this is
-    the mechanism that lets RSS-streaming TARGET ``streaming`` while stuck-WAITING
-    TARGETS ``waiting_input`` (the exact opposite of self-heal, which PROTECTS it).
+    the mechanism that lets stuck-WAITING TARGET ``waiting_input`` (the exact
+    opposite of self-heal, which PROTECTS it).
     Default ``eligible_states=None`` → eligible in any non-guarded state.
     Stateless: holds no breaker/timestamp, so one instance is reusable across
     callers with differing thresholds."""
@@ -673,7 +673,7 @@ class RecoveryCoordinator:
         )
         return self._cooldown_policy.decide(ctx)
 
-    # ── bare-threshold decision (R3b/M1 + M2 — dispatches to the bare policy) ──
+    # ── bare-threshold decision (M2 — dispatches to the bare policy) ──
     def decide_bare(
         self,
         *,
@@ -683,13 +683,12 @@ class RecoveryCoordinator:
         eligible_states: "frozenset[str] | None" = None,
     ) -> RecoveryDecision:
         """Bare-threshold recovery decision: no cooldown, no breaker, no
-        escalation. The CALLER owns the threshold measurement (RSS>7GB for
-        RSS-streaming #3-T1, waited>timeout for stuck-WAITING #7); the
-        Coordinator owns only the may-I-kill-in-this-state verdict.
+        escalation. The CALLER owns the threshold measurement (waited>timeout
+        for stuck-WAITING #7); the Coordinator owns only the
+        may-I-kill-in-this-state verdict.
 
         ``eligible_states`` lets the caller TARGET a state (M2 stuck-WAITING
-        passes ``{"waiting_input"}``); None = any non-guarded state (M1
-        RSS-streaming, gated upstream by the STREAMING-only unit list)."""
+        passes ``{"waiting_input"}``); None = any non-guarded state."""
         ctx = RecoveryContext(
             trigger=trigger, user_stopped=user_stopped,
             state=state,

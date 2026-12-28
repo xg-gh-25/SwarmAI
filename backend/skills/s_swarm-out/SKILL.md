@@ -591,9 +591,21 @@ numbered text options ("reply with a number"). Only this question.
 
    **Before you re-run, take over or discard a run that ended in an error or was cut
    off** (`result.ended` not `completed`, or stage `stopped` · `no_record`), run
-   `diagnose <dispatch_id>`: it reads the Hive's own logs over SSM and lists `findings`
-   (`oom_kill` with the process killed and its memory, `service_stopped` with systemd's
-   reason, `session_error` with the session's last error lines, or `none_seen`). An
+   `diagnose <dispatch_id>`: it reads the Hive's own logs (an EC2 Hive's over SSM, an SSH
+   machine's over SSH, an Elastic Workers round's from CloudWatch) and lists `findings`
+   (`oom_kill` with the process killed and its memory, `service_stopped` with the reason,
+   `ended_by_swarmai` each time SwarmAI itself ended the session, `session_error` with the
+   session's last error lines, or `none_seen`). `ended_by_swarmai` is the reason to give, not
+   the `session_error` (exit code -9) that follows it; its `cause` says which:
+   `memory_pressure` (the machine was over 90% full), `timeout` (nothing came for too long),
+   `stopped` (somebody pressed Stop, or `swarm_out stop`), `interrupted` (SwarmAI cut the turn
+   itself, a repeating loop for one), `session_memory_limit` (a Hive from before that limit
+   was removed: once it is updated the same task runs through), and for a session with no turn
+   running `idle_memory_restart`, `idle_too_long` or `slot_needed`; `turn_open: false` closed
+   a session with no turn running: no turn was lost, only background tasks it still had. On an SSH machine `oom_kill` has a `count` `since` its
+   container started and no process name: when that is before the run, it may be another
+   run's, so check it against the session's lines. A `service_stopped` with
+   `no_shutdown_logged` is a backend that was killed or crashed. An
    `oom_kill` of another run's process means your run died with it: re-running it as it
    is is fine. An `oom_kill` of your own run's command means the task itself needs more
    memory than the Hive has: re-run it with a narrower command, or take it over. The

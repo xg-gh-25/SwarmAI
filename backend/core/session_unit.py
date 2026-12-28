@@ -258,7 +258,7 @@ def stream_admission_blocked(mem: "Any" = None) -> bool:
     endpoint's ``saturated`` can never disagree with what a turn actually does.
     Memory that cannot be read counts as not under pressure (system_memory()'s
     pessimistic stand-in is marked measured=False): the wait is a hedge (the
-    per-session RSS kill and the spawn gate stay the hard guards), and a broken
+    memory-pressure kill and the spawn gate stay the hard guards), and a broken
     reading must never queue every turn. ``mem``: a reading the caller already took
     (the endpoint reports it too, so both fields describe one snapshot).
     """
@@ -5172,37 +5172,17 @@ class SessionUnit:
     # │                                                             │
     # │ Safety layers (defense in depth):                           │
     # │   L1: This threshold — proactive compact+kill, IDLE only   │
-    # │   L2: STREAMING_RSS_KILL — emergency kill during streaming │
-    # │   L3: lifecycle_manager system pressure (>90%) — any state │
-    # │   L4: macOS jetsam — OS-level kill at memory crisis        │
+    # │   L2: lifecycle_manager system pressure (>90%) — IDLE       │
+    # │       sessions first, then the heaviest STREAMING one      │
+    # │   L3: macOS jetsam / Linux OOM killer — at memory crisis   │
+    # │ A STREAMING session has no size limit of its own: its tree │
+    # │ holds the tests and builds it runs (tens of GB is normal). │
     # │                                                             │
     # │ 36 GB machine: 3.5 GB = 10%. Two sessions at threshold =  │
     # │ 20%. macOS reclaims caches first; huge headroom.           │
     # └─────────────────────────────────────────────────────────────┘
     PROACTIVE_RSS_THRESHOLD: int = 3_500_000_000  # 3.5GB
     PROACTIVE_COOLDOWN: float = 180.0  # 3 minutes
-
-    # ┌─────────────────────────────────────────────────────────────┐
-    # │ STREAMING RSS KILL THRESHOLD (2026-06-17)                   │
-    # │                                                             │
-    # │ Purpose: kill STREAMING sessions that are truly leaking,    │
-    # │ NOT sessions doing normal large-context API calls.          │
-    # │                                                             │
-    # │ Why 7 GB:                                                   │
-    # │   - Normal peak during 800K-token API call: 3-4.5 GB       │
-    # │   - After call completes, drops back to ~750 MB            │
-    # │   - Pattern is SAWTOOTH (peak→drop), not MONOTONIC         │
-    # │   - 7 GB = ~1.5x worst normal peak = true leak signal      │
-    # │                                                             │
-    # │ Evidence (2026-06-17 backend-daemon.log):                   │
-    # │   22:52 764MB → 22:53 2739MB → 22:55 3322MB → 22:57 764MB │
-    # │   This is normal. Old 3GB threshold killed at 22:56.       │
-    # │   Session was interrupted 4x in 15 min = user-facing bug.  │
-    # │                                                             │
-    # │ On 36 GB: 7 GB = 19%. Even 2 sessions peaking = 38%.      │
-    # │ Still far below any memory-pressure crisis.                │
-    # └─────────────────────────────────────────────────────────────┘
-    STREAMING_RSS_KILL_THRESHOLD: int = 7_000_000_000  # 7GB
 
     # Streaming admission: how often a turn held by memory pressure re-checks
     # (stream_admission_blocked; the memory reading itself is cached 5 s). A class
@@ -5973,7 +5953,7 @@ class SessionUnit:
 
         Mirrors the voluntary self-heal checkpoint so that an involuntary kill
         of a session with work in flight or just finished (RSS proactive
-        restart, streaming RSS kill, stuck-STREAMING / stuck-WAITING_INPUT
+        restart, memory-pressure kill, stuck-STREAMING / stuck-WAITING_INPUT
         recovery, watchdog death, the interrupt / poison-guard / glitch
         recycles) gives the next ``send()`` the same structured "where I left
         off" context the gated self-heal already builds. Kills of a unit with
