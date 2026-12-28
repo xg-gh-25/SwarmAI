@@ -5,7 +5,7 @@
 .pc { --pc-card: color-mix(in srgb, var(--color-text) 3%, var(--color-card)); container: plan / inline-size; width: 100%; min-width: 0; overflow-wrap: anywhere; color: var(--color-text); }
 
 /* what the call did */
-.pc-bar { display: flex; align-items: flex-start; gap: 10px; padding: 8px 18px; border-radius: 18px 18px 0 0; font-size: 12.5px; line-height: 20px; color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 7%, var(--color-card)); }
+.pc-bar { display: flex; align-items: flex-start; gap: 10px; padding: 8px 18px; border-radius: 18px 18px 0 0; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 7%, var(--color-card)); }
 .pc-said { display: grid; flex: 1; min-width: 0; }
 .pc-said[data-brief] { display: flex; gap: 12px; }
 .pc-out { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -18,10 +18,10 @@
 .pc-out:is([data-kind="again"], [data-kind="wrote"], [data-kind="rewrote"], [data-kind="failed"], [data-kind="unsure"]) { --say: color-mix(in srgb, var(--tone) 60%, var(--color-text)); }
 .pc-out[data-kind="files"] { --tone: var(--color-text-dim); }
 .pc-names, .pc-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pc-when { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.pc-when { flex: none; font-size: var(--text-small); font-variant-numeric: tabular-nums; }
 
 /* an earlier call: one line */
-.pc-line { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 14px; border-radius: 12px; text-align: left; font-size: 13px; line-height: 20px; color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 4%, transparent); }
+.pc-line { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 14px; border-radius: 12px; text-align: left; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 4%, transparent); }
 button.pc-line:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 7%, transparent); }
 .pc-line .pc-out b { font-weight: 400; color: var(--say, inherit); }
 .pc-line .pc-out + .pc-out { flex: none; }
@@ -32,10 +32,10 @@ button.pc-line:hover { color: var(--color-text); background: color-mix(in srgb, 
 .pc-in { padding: 14px 20px 6px; background: var(--pc-card); }
 .pc-in:last-child, .pc > footer { border-radius: 0 0 18px 18px; }
 .pc-in header { display: flex; align-items: baseline; gap: 12px; }
-.pc-in h3 { flex: 1; min-width: 0; font-size: 15.5px; line-height: 23px; font-weight: 650; }
-.pc-in header small { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
-.pc-note { margin: 0 0 8px; font-size: 13px; line-height: 20px; color: var(--color-text-muted); }
-.pc-notes { margin: 2px 0 8px; font-size: 13px; line-height: 20px; color: var(--color-text-muted); }
+.pc-in h3 { flex: 1; min-width: 0; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; }
+.pc-in header small { flex: none; font-size: var(--text-small); font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.pc-note { margin: 0 0 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.pc-notes { margin: 2px 0 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .pc-notes li { display: flex; gap: 7px; }
 .pc-notes li > :last-child { min-width: 0; }
 .pc-notes .material-symbols-outlined { flex: none; line-height: 20px; color: var(--tone, var(--color-text-dim)); }

@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { freshTab, tabList, view } from './chat-helpers';
 
 // A dispatch-many of two packages draws ONE plan card in the chat, from the records the
@@ -35,6 +35,15 @@ async function stubRuns(page: Page, sid: () => string | null) {
   await page.route((url) => url.pathname.endsWith('/api/swarm-out/fleet'), (route) => json(route, { hives: [] }));
 }
 
+// The walk's other viewport discarded the two runs when it ended (one backend for both), so
+// here the plan may be over: its list is then on demand.
+async function openList(card: Locator) {
+  await expect(card.getByTestId('rl-tally')).toBeVisible();
+  const show = card.getByTestId('plan-card-runs');
+  if (await show.count()) await show.click();
+  await expect(card.getByTestId('rl-run')).toHaveCount(2);
+}
+
 // The scripted call leaves two real dispatch rows that no Hive will ever finish: discard
 // them, so the tab that sent them can be closed by the next walk (a session's open runs
 // hold its tab's close, pages/chat/closeTabWork; a discarded run holds nothing).
@@ -69,7 +78,7 @@ test('a dispatch-many of two packages is one plan card in the chat, its runs one
   const card = cards.first();
   await expect(card.getByTestId('plan-card-bar')).toContainText(`Sent 2: ${TITLES.W1}; ${TITLES.W2}`);
   await expect(card.getByTestId('plan-card-title')).toHaveText(TITLE);
-  await expect(card.getByTestId('rl-run')).toHaveCount(2);
+  await openList(card);
   await expect(card).not.toContainText(/\bW[12]\b|pl_|so_/);
   // the same card after a reload: the block is persisted, the list read live
   await page.reload();
@@ -77,7 +86,7 @@ test('a dispatch-many of two packages is one plan card in the chat, its runs one
   await mine.click();
   await expect(mine).toHaveAttribute('aria-selected', 'true');
   const again = view(page)('plan-card').first();
-  await expect(again.getByTestId('rl-run')).toHaveCount(2);
+  await openList(again);
   // a run opens in the pop-up; J walks to the other run of the plan
   await again.getByTestId('rl-row').first().click();
   const big = page.getByRole('dialog');
