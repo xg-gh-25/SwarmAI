@@ -4,10 +4,11 @@
     "clause": "，"
   },
   "alias": {
-    "edit": "给 {{name}} 起名",
+    "edit": "改名字：{{name}}",
     "label": "{{name}} 的简称",
     "placeholder": "一个简短的名字，比如 开发机 A",
-    "hint": "回车保存，Esc 取消；留空则恢复显示 {{name}}"
+    "hint": "回车保存，Esc 取消；留空则恢复显示 {{name}}",
+    "rename": "改名字"
   },
   "loading": "正在读…",
   "runsUnreadable": "读不到派发记录，稍后自动重试",
@@ -166,7 +167,10 @@
     "provisioning": "部署中",
     "error": "出错",
     "failed": "出错",
-    "restarting": "重启中"
+    "restarting": "重启中",
+    "pending": "等待开始",
+    "installing": "安装中",
+    "deleting": "删除中"
   },
   "error": {
     "questions": "读不到 {{sources}} 的问题：「等你」可能不全",
@@ -708,7 +712,8 @@
     "minutes_other": "{{count}} 分钟",
     "region": "区域",
     "idleDefaultPlain": "默认",
-    "idleUnread": "现在读不到"
+    "idleUnread": "现在读不到",
+    "restartOff": "没在运行，不能重启"
   },
   "pids": {
     "degraded": "进程名额快用完了",
@@ -853,7 +858,6 @@
   },
   "setup": {
     "region": "Region",
-    "copy": "复制",
     "copied": "已复制",
     "change": "换账户",
     "connect": "连接账户",
@@ -869,7 +873,7 @@
     "regionSame": "和账户主区域一致",
     "retryConfirm": "确认重试",
     "unreadable": "读不到账户，稍后自动重试",
-    "hivesUnreadable": "读不到常驻 Hive 列表，稍后再打开这里",
+    "hivesUnreadable": "现在读不到 EC2 上的 Hive",
     "dismiss": "知道了",
     "chooseFirst": "先在下面选 Elastic Workers 用哪个账户",
     "addConfirmNoCost": "在账户 {{account}} 建 1 台 Hive"
@@ -929,8 +933,11 @@
     "lineEven": "同类工作，{{who}} 和 {{other}} 每件接受的花得差不多",
     "linePer": "每件接受的 {{v}}（模型 + 机器）",
     "lineNone": "这段时间没有接受的，共花费 {{v}}",
-    "splitLabel": "模型 {{model}} · 机器 {{machine}}",
-    "splitIdle": "EC2 空闲 {{idle}}"
+    "part": {
+      "model": "模型",
+      "machine": "机器",
+      "idle": "其中 EC2 空闲"
+    }
   },
   "page": {
     "canRun": "可以派任务",
@@ -962,7 +969,7 @@
     "identity": "AWS 身份",
     "defaultsNever": "闲置不自动停",
     "done": "完成",
-    "unreadable": "读不到哪里可以跑任务，稍后自动重试",
+    "unreadable": "现在读不到哪里可以派任务",
     "keepRunning": "保持运行",
     "elasticSection": "弹性AgentCore Runtime",
     "create": "新建",
@@ -970,7 +977,6 @@
     "defaultsLine": "默认 {{what}}",
     "editDefaults": "修改默认",
     "access": "谁能登录",
-    "settingsOf": "{{name}} 的设置",
     "connectInTerminal": "在终端连上",
     "open": "打开",
     "factFree": "磁盘剩 {{n}} GB",
@@ -982,7 +988,19 @@
     "sshUnreachable": "连不上这台机器，暂不接任务。",
     "sshUnreachableWhy": "连不上这台机器，暂不接任务：{{why}}",
     "partUnread": "这里有一部分现在没读到",
-    "accountsUnread": "现在读不到别的账号里的 Hive。"
+    "accountsUnread": "现在读不到别的账号里的 Hive。",
+    "checking": "正在看哪里能派任务…",
+    "readsAgain": "稍后会自动再读一次",
+    "ready": "就绪",
+    "address": "地址",
+    "copyAddress": "复制地址",
+    "copyAccount": "复制账号",
+    "brains": "Brain",
+    "spec": "配置",
+    "ownName": "机器名",
+    "remove": "移除",
+    "elasticMore": "规格、费用和版本",
+    "copyCommand": "复制命令"
   },
   "plan": {
     "dropped": "不会再派",
@@ -1482,12 +1500,12 @@
       "look": "先看看它做到哪了",
       "answer": "看问题并回答",
       "localAsks": "这台电脑上的这个 Pipeline 有问题问你，回答后接着做。",
-      "localStopped": "你停下了这台电脑上的这个 Pipeline。接着做，还是不要了？"
+      "localStopped": "你停下了这台电脑上的这个 Pipeline。接着做，还是不要了？",
+      "since": "{{dur}}前"
     },
     "chats": {
-      "title": "在你的会话里跑",
-      "what": "Pipeline · 这台电脑",
-      "chat": "会话「{{title}}」",
+      "title": "会话里在跑的 Pipeline",
+      "chat": "来自「{{title}}」",
       "someChat": "在你的一个会话里",
       "go": "去这个会话",
       "at": "{{stage}}",
@@ -1545,7 +1563,9 @@
       "spent": "模型和机器共花 {{v}}",
       "dropGroup": "不只看 {{name}}，全部列出",
       "unread": "现在读不到",
-      "unreadRuns": "现在读不到 Hive 上跑过的。Pipeline 评估里有这台电脑上的。"
+      "unreadRuns": "现在读不到 Hive 上跑过的。Pipeline 评估里有这台电脑上的。",
+      "more": "看明细",
+      "less": "收起"
     },
     "done": {
       "show": "列哪些",
@@ -1557,7 +1577,8 @@
       "noMatch": "做过的里没有这个名字。",
       "earlier_one": "更早的 {{count}} 个",
       "earlier_other": "更早的 {{count}} 个",
-      "noMatchYet": "目前读到的里没有这个名字。"
+      "noMatchYet": "目前读到的里没有这个名字。",
+      "unknown": "目前读到的里还没有做完的。"
     },
     "rowsUnread": "读不到这台电脑上的 Pipeline，这里没有把它们算进去。",
     "rowsRefused": "后台在运行，但拒绝给出这台电脑上的 Pipeline（HTTP {{code}}），这里没有把它们算进去。",

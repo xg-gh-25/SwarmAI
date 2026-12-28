@@ -29,7 +29,7 @@ test('the pipelines are in Swarm Out: what runs in a chat, what was done, how th
   await expect(board.getByTestId('rl-done')).toContainText('Name every backup');
 
   await board.getByTestId('sh-week-line').click();
-  await board.getByRole('tab', { name: 'Pipeline evaluation' }).click();
+  await board.getByRole('button', { name: 'Pipeline evaluation' }).click();
   const evaluation = board.getByTestId('pipeline-eval');
   await expect(evaluation).toBeVisible();
   await evaluation.scrollIntoViewIfNeeded();

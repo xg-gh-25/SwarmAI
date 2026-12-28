@@ -232,20 +232,27 @@ describe('Swarm Out as the only place for Hives', () => {
     fireEvent.click(await screen.findByTestId('so-machine-add'));
     fireEvent.click(await screen.findByTestId('so-hive-add'));
     expect(screen.getByTestId('so-hive-cannot')).toHaveTextContent('ec2:RunInstances');
+    expect(screen.getByTestId('so-hive-cannot').parentElement).toBe(document.activeElement);   // "Create" is gone
     const go = screen.getByTestId('so-hive-add-go');
     fireEvent.click(go);
     fireEvent.click(go);                                               // a double click while in flight
     expect(go).toBeDisabled();
     finish(ACCOUNT());
     await waitFor(() => expect(screen.queryByTestId('so-hive-add-go')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('so-machine-add')));
     expect(mocks.addHive).toHaveBeenCalledTimes(1);
     const first = mocks.addHive.mock.calls[0][0] as string;
     expect(first).toMatch(/^[A-Za-z0-9_-]{8,64}$/);                   // the shape the backend accepts
     fireEvent.click(screen.getByTestId('so-machine-add'));
     fireEvent.click(screen.getByTestId('so-hive-add'));
     fireEvent.click(screen.getByTestId('so-hive-add-go'));
+    // gone on to something else meanwhile: the focus stays there
+    screen.getByTestId('so-elastic-toggle').focus();
     await waitFor(() => expect(mocks.addHive).toHaveBeenCalledTimes(2));
     expect(mocks.addHive.mock.calls[1][0]).not.toBe(first);
+    await waitFor(() => expect(screen.getByTestId('so-machine-add')).toBeEnabled());
+    expect(screen.queryByTestId('so-hive-add-go')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('so-elastic-toggle'));
   });
 
   it('the settings view: no "none" before the Hives are read, and an unreadable list says so', async () => {

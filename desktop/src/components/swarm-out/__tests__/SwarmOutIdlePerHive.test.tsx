@@ -97,7 +97,7 @@ describe('each Resident Hive has its own idle stop', () => {
     fireEvent.click(within(row).getByTestId('so-hive-toggle'));
     const sel = within(row).getByTestId('so-hive-idle') as HTMLSelectElement;
     // "Keep running", its choices in the words the closed rows use (never "stop when idle for: always on")
-    expect(within(row).getByTestId('so-hive-idle-row')).toHaveTextContent('Keep running');
+    expect(within(row).getByTestId('so-hive-idle-row').closest('.lk-fact')).toHaveTextContent('Keep running');
     expect(Array.from(sel.options).map((o) => [o.value, o.textContent])).toEqual([
       ['0', 'Always on'], ['30', 'Stops after 30 min idle'], ['60', 'Stops after 1 h idle'], ['120', 'Stops after 2 h idle'],
       ['240', 'Stops after 4 h idle'], ['480', 'Stops after 8 h idle'], ['default', 'Default (Stops after 2 h idle)']]);

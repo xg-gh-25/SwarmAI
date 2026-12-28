@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import { _resetSharedPolls } from './runsPoll';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { swarmOutService, type SwarmOutFleet, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
 import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { placeOf } from './places';
@@ -80,7 +80,7 @@ describe('the runs poll', () => {
     expect(result.current.data?.runs[0].dispatch_id).toBe('new');
   });
 
-  it('on a narrow panel the Settings view is narrow too, like the other views', async () => {
+  it('a narrow panel says so to the parts that lay themselves out by it', async () => {
     const Real = globalThis.ResizeObserver;
     class Narrow {
       constructor(private cb: ResizeObserverCallback) {}
@@ -93,8 +93,6 @@ describe('the runs poll', () => {
       mockAccount.mockReturnValue(new Promise(() => {}));
       render(<QueryClientProvider client={new QueryClient()}><SwarmOutDashboard now={NOW} /></QueryClientProvider>);
       expect(screen.getByTestId('swarm-out-dashboard').dataset.compact).toBe('true');
-      fireEvent.click(screen.getByRole('button', { name: i18n.t('swarmOut.view.settings') }));
-      expect((await screen.findByTestId('swarm-out-settings')).dataset.compact).toBe('true');
     } finally {
       globalThis.ResizeObserver = Real;
     }

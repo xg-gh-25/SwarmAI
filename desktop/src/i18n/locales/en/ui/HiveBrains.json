@@ -7,20 +7,16 @@
   "couldNotRead": "could not be read ({{error}})",
   "unsupported": "this Hive's version cannot receive Brains; update it once",
   "readyCount": "{{ready}} of {{total}} can be sent here",
-  "needSync_one": "{{count}} need a sync",
-  "needSync_other": "{{count}} need a sync",
-  "brainsLabel": "Brains:",
   "syncingDefaults": "syncing SwarmAI and General…",
   "syncing": "Syncing…",
-  "syncOne": "Sync {{brain}}",
   "syncMany": "Sync {{count}}",
   "hide": "Hide",
-  "details": "Details",
+  "details": "See which",
   "hiveChangedFiles_one": "the Hive changed {{count}} file",
   "hiveChangedFiles_other": "the Hive changed {{count}} files",
   "running_one": "{{count}} running",
   "running_other": "{{count}} running",
   "digestTitle": "this machine {{local}} · Hive {{hive}}",
   "syncedAt": " · synced {{time}}",
-  "summaryLine": "Brains {{ready}}/{{total}} ready"
+  "summaryLine": "{{ready}} of {{total}} ready"
 }

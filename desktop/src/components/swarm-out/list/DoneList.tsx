@@ -67,12 +67,16 @@ function DoneTaskRow({ x, order, open, onToggle, onOpenLocal, dated, ...rest }: 
   );
 }
 
-export function DoneList({ days, now, onOpen, onOpenLocal, onReload, headOf }: Common & { days: DoneDay[]; headOf?: (from: number) => string }) {
+export function DoneList({ days, now, onOpen, onOpenLocal, onReload, headOf, bare = false }: Common & {
+  days: DoneDay[]; headOf?: (from: number) => string;
+  /** it stands in a card of its place's own: it draws none */
+  bare?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState<string | null>(null);
   if (!days.length) return null;
   return (
-    <div className="lk-card lk-rows rl-days" data-testid="rl-days">
+    <div className={`${bare ? '' : 'lk-card '}lk-rows rl-days`} data-testid="rl-days">
       {days.map((d) => (
         <section key={d.day} data-testid="rl-day">
           <h4 className="rl-day">{headOf ? headOf(d.day) : dayName(t, d.day, now, i18n.language)}{' '}<span>{t('swarmOut.list.tasks', { count: d.n })}</span></h4>

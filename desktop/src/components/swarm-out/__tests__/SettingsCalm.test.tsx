@@ -1,7 +1,7 @@
 /**
  * Swarm Out › Settings, the calm layout (../home/SettingsView): the account id as AWS
- * writes it, the Elastic AgentCore Runtime row, one row per machine under "Remote Cloud EC2"
- * with one facts line, its command bar once opened, an attention strip only when the machine needs
+ * writes it, the Elastic AgentCore Runtime card, one row per machine under "Remote Cloud EC2"
+ * with one facts line, its address once opened, an attention strip only when the machine needs
  * something, the Brains summary and every setting in a closed drawer; the defaults for a new
  * machine only inside the add-machine flow.
  *
@@ -97,7 +97,8 @@ const loaded = async () => {
   await screen.findByTestId('so-hive-row');
   await waitFor(() => expect(screen.getByTestId('so-account-id-value')).toBeInTheDocument());
 };
-const sshCard = (name: string) => screen.getAllByTestId('so-ssh-row').find((r) => r.textContent?.includes(name))!;
+/** The row of the machine of that raw name: said when it has no alias, else on the name's hover. */
+const sshCard = (name: string) => screen.getAllByTestId('so-ssh-row').find((r) => { const n = within(r).getByTestId('so-machine-name'); return n.textContent === name || n.title === name; })!;
 
 describe('the calm Settings view', () => {
   it('shows the account id as AWS writes it: 12 digits, no spaces', async () => {
@@ -109,18 +110,19 @@ describe('the calm Settings view', () => {
   it('all fine: it says work can run, no strip, rows closed; opened, the command bars say and do exactly the command', async () => {
     render(<SettingsView />);
     await loaded();
-    await waitFor(() => expect(screen.getByTestId('so-verdict')).toHaveTextContent('Work can run · Elastic Workers and 3 machines are ready'));
+    await waitFor(() => expect(screen.getByTestId('so-verdict-parts')).toHaveTextContent('Elastic Workers and 3 machines are ready'));
+    expect(screen.getByTestId('place-title').textContent).toBe('Work can run');
     expect(screen.queryAllByTestId('so-attention')).toHaveLength(0);
     expect(screen.queryByTestId('so-ssh-detail')).toBeNull();
     expect(screen.queryByTestId('so-hive-detail')).toBeNull();
     for (const t of screen.getAllByTestId('so-ssh-toggle')) expect(t.getAttribute('aria-expanded')).toBe('false');
-    // the shown name is the alias, the raw name with its carrier under it
+    // the shown name is the alias, with its kind first in the line under it
     expect(within(sshCard('dev-box-1')).getByTestId('so-machine-name').textContent).toBe('Box 1');
-    expect(within(sshCard('dev-box-1')).getByTestId('so-machine-raw').textContent).toBe('dev-box-1');
-    expect(within(sshCard('dev-box-1')).getByTestId('so-machine-sub').textContent).toBe('dev-box-1 · SSH');
+    expect(within(sshCard('dev-box-1')).getByTestId('so-ssh-facts').textContent).toMatch(/^SSH/);
     expect(screen.queryByTestId('so-ssh-command')).toBeNull();
     for (const b of [...screen.getAllByTestId('so-ssh-toggle'), screen.getByTestId('so-hive-toggle')]) fireEvent.click(b);
     const card = sshCard('dev-box-1');
+    expect(within(card).getByTestId('so-machine-raw').textContent).toBe('dev-box-1');
     expect(within(card).getByTestId('so-ssh-command').textContent).toBe('ssh dev-box-1.example.com');
     const runs: Array<{ command: string; title: string }> = [];
     const onRun = (e: Event) => runs.push((e as CustomEvent).detail);
@@ -132,9 +134,9 @@ describe('the calm Settings view', () => {
     fireEvent.click(within(card).getByTestId('so-ssh-copy'));
     await waitFor(() => expect(copied).toHaveBeenCalledWith('ssh dev-box-1.example.com'));
     expect(within(sshCard('dev-box-2')).getByTestId('so-ssh-command').textContent).toBe('ssh dev-box-2.example.com');
-    // one facts line: CPU and memory, free disk, the certificate's end
+    expect(within(card).getByTestId('so-ssh-facts-spec').textContent).toBe('4 vCPU · 15 GB');
+    // one facts line: free disk, the certificate's end
     const facts = within(card).getByTestId('so-ssh-facts').textContent ?? '';
-    expect(facts).toContain('4 vCPU · 15 GB');
     expect(facts).toContain('40 GB free');
     // the time alone today, with its date once it ends after midnight (settings/machineState clock)
     expect(facts).toMatch(/SSH certificate until (\d\d?\/\d\d? )?\d\d:\d\d/);
@@ -153,10 +155,17 @@ describe('the calm Settings view', () => {
     render(<SettingsView />);
     await loaded();
     const soon = sshCard('dev-box-2');
+    // it still takes tasks: ready, in the colour of what is to be done soon
+    expect(within(soon).getByTestId('so-ssh-state')).toHaveTextContent('Ready');
+    expect(within(soon).getByTestId('so-ssh-state').dataset.hue).toBe('soon');
     const strip = within(soon).getByTestId('so-attention');
     expect(within(strip).getByTestId('so-ssh-renew-go')).toBeInTheDocument();
     expect(soon.dataset.attention).toBe('attention');
     expect(within(soon).getByTestId('so-ssh-facts-cert').dataset.warn).toBe('true');
+    // opened, what it needs stays first
+    fireEvent.click(within(soon).getByTestId('so-ssh-toggle'));
+    expect(within(soon).getAllByTestId('so-attention')).toHaveLength(1);
+    expect(within(soon).getByTestId('so-attention').compareDocumentPosition(within(soon).getByTestId('so-ssh-detail')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(sshCard('dev-box-1')).queryByTestId('so-attention')).toBeNull();
     expect(sshCard('dev-box-1').dataset.attention).toBeUndefined();
     expect(within(screen.getByTestId('so-hive-row')).queryByTestId('so-attention')).toBeNull();
@@ -170,6 +179,7 @@ describe('the calm Settings view', () => {
     const drawer = within(card).getByTestId('so-ssh-detail');
     const label = (id: string) => within(drawer).getByTestId(id).closest('label')!;
     expect(label('so-ssh-private')).toHaveTextContent(/^Private network tasks$/);
+    expect(within(drawer).getByRole('switch', { name: 'Private network tasks' })).toHaveAttribute('aria-checked', 'true');
     expect(label('so-ssh-general')).toHaveTextContent(/^Tasks without the private network$/);
     // the long explanation moved to the title
     expect(label('so-ssh-private').getAttribute('title')).toBe(i18n.t('swarmOut.ssh.reachesPrivate'));
@@ -177,9 +187,9 @@ describe('the calm Settings view', () => {
     await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m1', { reaches_private: false }));
     fireEvent.click(within(drawer).getByTestId('so-ssh-general'));
     await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m1', { general_tasks: false }));
-    expect(within(drawer).getAllByRole('checkbox')).toHaveLength(2);
+    expect(within(drawer).getAllByRole('switch')).toHaveLength(2);
     expect(within(drawer).getByTestId('so-ssh-version')).toHaveTextContent('2.6.0');
-    for (const id of ['so-ssh-aws-identity', 'so-ssh-mounts', 'so-ssh-spec', 'so-hive-pids-line']) {
+    for (const id of ['so-ssh-aws-identity', 'so-ssh-mounts', 'so-hive-pids-line']) {
       expect(within(drawer).queryByTestId(id)).toBeNull();
     }
     expect(within(drawer).getByTestId('so-ssh-delete')).toBeInTheDocument();
@@ -210,7 +220,9 @@ describe('the calm Settings view', () => {
     render(<SettingsView />);
     await loaded();
     const elastic = screen.getByTestId('so-set-elastic');
-    expect(within(elastic).getByRole('heading')).toHaveTextContent('Elastic AgentCore Runtime');
+    expect(within(elastic).getAllByRole('heading').map((h) => h.textContent)).toEqual(['Elastic AgentCore Runtime', 'Elastic Workers']);
+    // the view's one tinted card
+    expect([...document.querySelectorAll('.lk-focus')].map((e) => (e as HTMLElement).dataset.testid)).toEqual(['so-elastic-row']);
     expect(within(elastic).getByTestId('so-elastic-lead').textContent)
       .toBe('Each task runs in its own AgentCore Runtime microVM, released when it ends · pay per use');
     expect(within(screen.getByTestId('so-set-hives')).getByRole('heading')).toHaveTextContent('Remote Cloud EC2');
@@ -218,10 +230,10 @@ describe('the calm Settings view', () => {
     await waitFor(() => expect(within(screen.getByTestId('so-set-elastic')).getByTestId('so-elastic-lead').textContent)
       .toBe('每个任务起一个 AgentCore Runtime microVM，跑完即释放 · 按用量计费'));
     expect(within(screen.getByTestId('so-set-hives')).getByRole('heading')).toHaveTextContent('Remote Cloud EC2');
-    expect(within(screen.getByTestId('so-set-elastic')).getByRole('heading')).toHaveTextContent('弹性AgentCore Runtime');
+    expect(within(screen.getByTestId('so-set-elastic')).getAllByRole('heading')[0]).toHaveTextContent('弹性AgentCore Runtime');
   });
 
-  it('the Hive web build offers only copy on the command bar', async () => {
+  it('the Hive web build offers only copy beside the command', async () => {
     desktop.on = false;
     render(<SettingsView />);
     await loaded();
@@ -231,7 +243,7 @@ describe('the calm Settings view', () => {
     expect(within(card).queryByTestId('so-ssh-connect')).toBeNull();
   });
 
-  it('a machine with no host shows no command bar', async () => {
+  it('a machine with no host shows no command', async () => {
     mocks.ssh.mockResolvedValue([{ ...BOX1, config: { ...BOX1.config, ssh_host: null } }, BOX2]);
     render(<SettingsView />);
     await loaded();

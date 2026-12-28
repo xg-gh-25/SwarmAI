@@ -8,7 +8,7 @@ import { render, screen } from '@testing-library/react';
 import i18n from '../../../../i18n';
 import { FirstLine } from '../FirstLine';
 import type { HomeCounts } from '../homeModel';
-import { fleet, machine } from './homeRuns';
+import { fleet, machine, words } from './homeRuns';
 
 const NO_COUNTS: HomeCounts = { waiting: 0, running: 0, onHive: 0, inChats: 0, review: 0, swarm: 0, stopped: 0, others: 0 };
 
@@ -17,7 +17,7 @@ beforeAll(async () => { await i18n.changeLanguage('en'); });
 const said = (counts: Partial<HomeCounts>, known = true, stale = false) => {
   const { unmount } = render(<FirstLine counts={{ ...NO_COUNTS, ...counts }} known={known} failed={stale} stale={stale} fleet={null} guided={false} onChats={() => {}} />);
   const title = screen.getByRole('heading').textContent;
-  const parts = [...document.querySelectorAll('.sh-parts > span')].map((e) => e.textContent);
+  const parts = [...document.querySelectorAll('.sh-parts > span')].map(words);
   unmount();
   return [title, ...parts];
 };

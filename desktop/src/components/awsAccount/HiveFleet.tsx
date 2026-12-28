@@ -25,7 +25,6 @@ import {
 const MAX = 8;   // the backend's MAX_HIVES, until a status says its own
 const REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d$/;
 const DEFAULT_TYPE = 'm7g.xlarge';
-const smallBtn = 'btn-md btn-secondary disabled:opacity-50';
 const inputCls = 'w-full px-3 py-2 text-sm rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)]';
 
 export function price(h: FleetStatus | null | undefined, type: string): number | null {
@@ -47,7 +46,7 @@ export function CopyTemplate() {
   const { t } = useTranslation();
   const [done, setDone] = useState<'copied' | 'failed' | null>(null);
   return (
-    <Act small icon="content_copy" data-testid="copy-permission-template"
+    <Act small icon={done === 'copied' ? 'check' : 'content_copy'} data-testid="copy-permission-template"
       onClick={async () => {
         try {
           const tpl = await awsAccountService.permissionTemplate();
@@ -68,44 +67,37 @@ function DefaultVpcButton({ region, onView }: { region: string; onView: (v: AwsA
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   return (
-    <span className="block mt-1">
-      <button type="button" className={smallBtn} disabled={busy} data-testid="create-default-vpc"
-        onClick={async () => {
+    <>
+      <Act small icon="lan" disabled={busy} data-testid="create-default-vpc"
+        onClick={() => {
           setBusy(true); setFailed(null);
-          try { onView(await awsAccountService.createDefaultVpc(region)); } catch (e) {
-            setFailed(problemOf(e).message);
-          } finally { setBusy(false); }
+          void awsAccountService.createDefaultVpc(region).then(onView, (e) => setFailed(problemOf(e).message)).finally(() => setBusy(false));
         }}>
         {busy ? t('hiveFleet.creating') : t('hiveFleet.createDefaultVpc', { region })}
-      </button>
-      {failed && <span className="block text-xs text-[var(--color-error)]" data-testid="create-default-vpc-failed">{failed}</span>}
-    </span>
+      </Act>
+      {failed && <span className="basis-full text-[var(--h)]" data-hue="error" role="alert" data-testid="create-default-vpc-failed">{failed}</span>}
+    </>
   );
 }
 
+/** Whether this account can build a Hive, and what is missing when it cannot. */
 export function CapabilityLine({ cap, checking, onView }: {
   cap: Capability | null | undefined; checking: boolean; onView?: (v: AwsAccountView) => void;
 }) {
   const { t } = useTranslation();
-  if (checking) return <p className="text-sm text-[var(--color-text-muted)]" data-testid="hive-cap">{t('hiveFleet.checking')}</p>;
+  if (checking) return <p className="text-body text-[var(--color-text-muted)]" data-testid="hive-cap">{t('hiveFleet.checking')}</p>;
   if (!cap) return null;
-  if (cap.status === 'ok') return <p className="text-sm text-green-500" data-testid="hive-cap">{t('hiveFleet.canCreate')}</p>;
+  if (cap.status === 'ok') return <p className="text-body text-[var(--h)]" data-hue="good" data-testid="hive-cap">{t('hiveFleet.canCreate')}</p>;
   return (
-    <div className="text-sm" data-testid="hive-cap">
-      <p className="text-[var(--color-warning)]">
-        {cap.status === 'missing' ? t('hiveFleet.cannotCreate') : t('hiveFleet.unknown')}
-      </p>
-      {cap.missing && cap.missing.length > 0 && (
-        <p className="text-xs text-[var(--color-text-muted)] break-words">{t('hiveFleet.missing', { actions: cap.missing.join(', ') })}</p>
-      )}
+    <div className="flex flex-col gap-1 text-small text-[var(--color-text-muted)] break-words" data-testid="hive-cap">
+      <p className="text-body text-[var(--h)]" data-hue="soon">{cap.status === 'missing' ? t('hiveFleet.cannotCreate') : t('hiveFleet.unknown')}</p>
+      {cap.missing && cap.missing.length > 0 && <p>{t('hiveFleet.missing', { actions: cap.missing.join(', ') })}</p>}
       {cap.no_default_vpc && (
-        <div className="text-xs text-[var(--color-text-muted)]">
-          {t('hiveFleet.noDefaultVpc')}
-          {onView && cap.region && <DefaultVpcButton region={cap.region} onView={onView} />}
-        </div>
+        <div className="flex flex-wrap items-center gap-2"><span>{t('hiveFleet.noDefaultVpc')}</span>
+          {onView && cap.region && <DefaultVpcButton region={cap.region} onView={onView} />}</div>
       )}
-      {!cap.missing?.length && cap.detail && <p className="text-xs text-[var(--color-text-muted)] break-words">{cap.detail}</p>}
-      <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{t('hiveFleet.giveTemplate')} <CopyTemplate /></p>
+      {!cap.missing?.length && cap.detail && <p>{cap.detail}</p>}
+      <div className="flex flex-wrap items-center gap-2"><span>{t('hiveFleet.giveTemplate')}</span><CopyTemplate /></div>
     </div>
   );
 }
@@ -279,6 +271,3 @@ export function HiveSetupStep({ onDone, onBack }: { onDone: () => void; onBack?:
     </div>
   );
 }
-
-// ── the settings row ─────────────────────────────────────────────────────────
-

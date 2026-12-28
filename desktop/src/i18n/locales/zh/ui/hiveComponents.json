@@ -20,7 +20,6 @@
   "accessCopyAll": "全部复制",
   "accessDone": "完成",
   "accessShareText": "你的 SwarmAI Hive：\nURL：{{url}}\n用户：{{user}}\n密码：{{password}}\n\n打开 URL 并登录。这个密钥只属于你，请不要转给别人。",
-  "rotateHostKey": "更换 Host 密钥",
   "rotateHostKeyNote": "只会更换本应用自己连接 Hive 用的密钥，其他人的浏览器密钥不受影响。",
   "rotateHostKeyGo": "更换",
   "rotateHostKeyDone": "Host 密钥已更换",
@@ -32,8 +31,8 @@
   "verified": "已验证",
   "verify": "验证",
   "deleteAccount": "删除这个账号和它的 Hive",
-  "merged": "✓ 这就是 SwarmAI 账号：它的 Hive 已移到那里",
-  "allPassed": "✓ 全部检查通过",
+  "merged": "这就是 SwarmAI 账号：它的 Hive 已移到那里",
+  "allPassed": "全部检查通过",
   "failed": "失败",
   "accountIdInvalid": "账号 ID 必须是 12 位数字",
   "addAccountTitle": "添加 AWS 账号",
@@ -70,5 +69,7 @@
   "accessReading": "正在读取谁可以登录…",
   "accessLegacyRevoke": "撤销它",
   "accessAdded": "{{date}} 添加",
-  "accessUnreadable": "读不到谁可以登录。"
+  "accessUnreadable": "读不到谁可以登录。",
+  "verifying": "正在验证…",
+  "signInWith": "用什么登录"
 }

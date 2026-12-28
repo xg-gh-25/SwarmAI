@@ -1,18 +1,18 @@
 /**
- * HistoryView — what the Runs view's "last 7 days" line opens to (./home/Week): the runs of
- * one stretch of time, the person's to choose. The line above says the numbers of that
- * stretch; here is what is behind them, top down:
- *  - how it compares with the same length of time before, and the runs per day (per week past
- *    a month), accepted and discarded (a stopped run counts as discarded);
- *  - two panels: the cost in one sentence with its split, its whole table (./CostSection)
- *    behind 明细; the five largest groups by Brain, Project Agent or where they ran (a click
- *    filters the full list and opens it);
+ * HistoryView — what the Runs view's "last 7 days" opens to (./home/Week): the runs of one
+ * stretch of time, the person's to choose. The numbers above are those of that stretch; here is
+ * what is behind them, top down:
+ *  - the runs per day (per week past a month), accepted and discarded (a stopped run counts as
+ *    discarded), and how the stretch compares with the same length of time before;
+ *  - side by side the cost in one sentence with its parts, its whole table (./CostSection)
+ *    behind "Details", and the five largest groups by Brain, Project Agent or where they ran (a
+ *    group filters the full list and opens it);
  *  - the runs that need a look (discarded, stopped or stepped into), newest first, at most
  *    five; "see all" opens every run with its filters and paging.
  * A run opens as its page (./run); previous and next walk the list it was opened from.
  */
-import { Act } from '../look';
-import { useEffect, useRef, useState } from 'react';
+import { Act, Go } from '../look';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutFleet, SwarmOutRuns } from '../../services/swarmOut';
 import { openRunPage } from './run/openRunPage';
@@ -31,7 +31,7 @@ const costOf = (r: { result?: { cost_usd: number | null; cost_partial?: boolean 
   return v == null ? null : `${r.result?.cost_partial ? '≥ ' : ''}$${v < 0.1 ? v.toFixed(2) : v.toFixed(1)}`;
 };
 
-/** The change against the same length of time before, in one line. */
+/** The change against the same length of time before, beside what the bars mean. */
 function Compared({ w }: { w: WeekStats }) {
   const { t } = useTranslation();
   const { prev, share, totals } = w;
@@ -39,7 +39,7 @@ function Compared({ w }: { w: WeekStats }) {
   const d = share == null || before == null ? null : pct(share) - pct(before);
   const dir = d == null ? 'none' : d > 0 ? 'up' : d < 0 ? 'down' : 'flat';
   return (
-    <p className="sh-compared">
+    <>
       {prev && (d != null || before == null) && (
         <span data-testid="history-hero-change" data-dir={dir}>
           {d == null ? t('swarmOut.hist.prevNone') : t(`swarmOut.hist.${dir as 'up' | 'down' | 'flat'}`, { d: Math.abs(d), pct: pct(before as number), un: prev.unattended, n: prev.n - prev.by.open })}</span>
@@ -47,11 +47,11 @@ function Compared({ w }: { w: WeekStats }) {
       {prev && <span data-testid="history-prev-tasks">{t('swarmOut.home.week.prevRuns', { count: prev.n })}</span>}
       {!totals.none && <span data-testid="history-spend" data-usd={totals.total.toFixed(2)}>
         {t('swarmOut.home.week.spent', { v: `${totals.atLeast ? '≥ ' : ''}${shortMoney(totals.total)}` })}</span>}
-    </p>
+    </>
   );
 }
 
-function Bars({ w, grown }: { w: WeekStats; grown: boolean }) {
+function Bars({ w, grown, children }: { w: WeekStats; grown: boolean; children: ReactNode }) {
   const { t } = useTranslation();
   const { chart, sum } = w;
   const max = Math.max(1, ...chart.bars.map((b) => b.by.ok + discardedOf(b.by)));
@@ -75,11 +75,11 @@ function Bars({ w, grown }: { w: WeekStats; grown: boolean }) {
         })}
       </div>
       <p className="sh-bar-ends"><span>{chart.from}</span>{chart.weekly && <span>{t('swarmOut.hist.perWeek')}</span>}<span>{chart.to}</span></p>
-      <p className="sh-legend" data-testid="history-legend">
+      <div className="sh-legend"><span data-testid="history-legend">
         <span><i aria-hidden style={{ background: 'var(--so-data-ok)' }} />{t('swarmOut.hist.ok')} <b>{sum.by.ok}</b></span>
         <span><i aria-hidden style={{ background: 'var(--so-data-off)' }} />{t('swarmOut.hist.off')} <b>{discardedOf(sum.by)}</b></span>
         {sum.by.open > 0 && <span>{t('swarmOut.hist.running')} <b>{sum.by.open}</b></span>}
-      </p>
+      </span>{children}</div>
     </>
   );
 }
@@ -109,7 +109,7 @@ export function HistoryView({ w, data, now, compact = false, fleet = null }: {
   // the bars grow again when the range changes; the groups' also on a new dimension
   const grown = useGrown(`${days}`);
   const groupsGrown = useGrown(`${days}|${dimKey}`);
-  const look = ranged.filter(needsLook).slice(0, LOOK);
+  const needing = ranged.filter(needsLook), look = needing.slice(0, LOOK);
   // the last press takes the button away: focus goes to the first run it brought
   const [brought, setBrought] = useState<number | null>(null);
   const more = () => { setBrought(shown); setShown(shown + PAGE); };
@@ -124,46 +124,42 @@ export function HistoryView({ w, data, now, compact = false, fleet = null }: {
     <div data-testid="swarm-out-history">
       {ranged.length === 0 ? <p className="sh-note" data-testid="history-empty">{t('swarmOut.hist.empty')}</p> : (
         <>
-          <Compared w={w} />
-          <Bars w={w} grown={grown} />
+          <Bars w={w} grown={grown}><Compared w={w} /></Bars>
           <div className="sh-pair">
             <CostCard view={w.cost} totals={w.totals} open={costOpen} onToggle={() => setCostOpen((o) => !o)} grown={grown} />
             <Groups key={String(days)} runs={ranged} fleet={fleet} dimKey={dimKey} setDim={setDim} selected={group} grown={groupsGrown}
               onSelect={(k) => { setGroup(k); setShown(PAGE); if (k != null) setListOpen(true); }} />
           </div>
-          {costOpen && <div className="so-view-in mt-4"><CostSection runs={ranged} machines={data.machines} from={w.from} to={now} grown={grown} compact={compact} /></div>}
-          <section className="sh-look" data-testid="history-look">
-            <h4>{t('swarmOut.hist.look')}</h4>
+          {costOpen && <div className="so-view-in"><CostSection runs={ranged} machines={data.machines} from={w.from} to={now} grown={grown} compact={compact} /></div>}
+          <section data-testid="history-look">
+            <div className="lk-sec sh-sub"><h4>{t('swarmOut.hist.look')}</h4>{needing.length > 0 && <span className="lk-count">{needing.length}</span>}
+              <Go down aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)} data-testid="history-show-all">
+                {listOpen ? t('swarmOut.hist.hideAll') : t('swarmOut.hist.showAll', { count: ranged.length })}</Go></div>
             {look.length === 0 ? <p className="sh-note" data-testid="history-look-none">{t('swarmOut.hist.lookNone')}</p>
-              : look.map((r) => <LookRow key={r.dispatch_id} r={r} fleet={fleet} onOpen={() => openRun(r.dispatch_id, look.map((x) => x.dispatch_id))} />)}
-            <button type="button" className="bt-link inline-flex items-center gap-0.5" aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)} data-testid="history-show-all">
-              {listOpen ? t('swarmOut.hist.hideAll') : t('swarmOut.hist.showAll', { count: ranged.length })}
-              <span className="material-symbols-outlined icon-sm" aria-hidden>{listOpen ? 'expand_less' : 'expand_more'}</span>
-            </button>
+              : <div className="sh-list">{look.map((r) => <LookRow key={r.dispatch_id} r={r} fleet={fleet} onOpen={() => openRun(r.dispatch_id, look.map((x) => x.dispatch_id))} />)}</div>}
           </section>
           {listOpen && (
             <section ref={records} className="so-view-in sh-records" data-testid="history-records">
-              <h4>{t('swarmOut.hist.records')} <span data-testid="history-record-count">{rows.length}</span></h4>
+              <div className="lk-sec sh-sub"><h4>{t('swarmOut.hist.records')}</h4><span className="lk-count" data-testid="history-record-count">{rows.length}</span></div>
               <div className="sh-filters">
                 <div className="lk-seg">{RECORD_FILTERS.map((f) => (
                   <button key={f} type="button" aria-pressed={filter === f} onClick={() => { setFilter(f); setShown(PAGE); }}
                     data-testid="history-filter" data-filter={f}>
                     {t(`swarmOut.hist.filter.${f}`)}<b>{inGroup.filter((r) => matches(r, f)).length}</b></button>
                 ))}</div>
-                {group != null && <Act small icon="close" aria-pressed onClick={() => { setGroup(null); records.current?.querySelector<HTMLElement>('[data-filter]')?.focus({ preventScroll: true }); }} data-testid="history-group-chip"
+                {group != null && <Act small icon="close" onClick={() => { setGroup(null); records.current?.querySelector<HTMLElement>('[data-filter]')?.focus({ preventScroll: true }); }} data-testid="history-group-chip"
                   aria-label={t('swarmOut.home.week.dropGroup', { name: group })}>{group}</Act>}
               </div>
               {rows.length === 0 ? <p className="sh-note">{t('swarmOut.hist.none')}</p> : (
-                <div key={`${days}|${filter}|${group}`} className="so-view-in flex flex-col divide-y divide-[var(--color-border)]">
+                <div key={`${days}|${filter}|${group}`} className="so-view-in sh-list">
                   {rows.slice(0, shown).map((r) => (
-                    <DoneRow key={r.dispatch_id} r={r} fleet={fleet} now={now} compact={compact} cost={costOf(r)}
+                    <DoneRow key={r.dispatch_id} r={r} fleet={fleet} now={now} cost={costOf(r)}
                       onOpen={() => openRun(r.dispatch_id, rows.slice(0, shown).map((x) => x.dispatch_id))} />
                   ))}
                 </div>
               )}
               {rows.length > shown && (
-                <button type="button" className="bt-link" onClick={more} data-testid="history-more">
-                  {t('swarmOut.hist.more', { count: Math.min(PAGE, rows.length - shown) })}</button>
+                <Go down onClick={more} data-testid="history-more">{t('swarmOut.hist.more', { count: Math.min(PAGE, rows.length - shown) })}</Go>
               )}
             </section>
           )}

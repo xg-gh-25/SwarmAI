@@ -23,7 +23,7 @@ export function PipesBar({ of, value, onChange }: {
       <Segs value={value.where} onChange={(where) => onChange({ where, brain: null })} label={t('ui.PipelineOverlay.whereLabel')} testId="pipeline-where"
         options={[{ value: 'all', label: t('ui.PipelineOverlay.whereAll') }, { value: 'local', label: t('ui.PipelineOverlay.local') }, { value: 'hive', label: 'Hive' }]} />
       {brains.length > 1 || value.brain ? (
-        <select className="sh-select" value={value.brain ?? ''} onChange={(e) => onChange({ ...value, brain: e.target.value || null })}
+        <select className="sh-input" value={value.brain ?? ''} onChange={(e) => onChange({ ...value, brain: e.target.value || null })}
           aria-label={t('ui.PipelineOverlay.brainFilter')} data-testid="pipeline-brain-filter">
           <option value="">{t('ui.PipelineOverlay.brainAll')}</option>
           {brains.map((c) => <option key={c.brain} value={c.brain}>{c.brain} ({c.count})</option>)}

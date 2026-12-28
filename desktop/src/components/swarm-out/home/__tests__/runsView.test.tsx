@@ -26,7 +26,7 @@ import { resetRunPage } from '../../run/openRunPage';
 import { _resetSharedPolls } from '../../runsPoll';
 import { SwarmOutDashboard } from '../../SwarmOutDashboard';
 import { AGAIN_MS } from '../ReadNote';
-import { analytics, answer, ask, asking, ended, fleet, local, localAsks, localDone, localStopped, machine, one, result } from './homeRuns';
+import { analytics, answer, ask, asking, ended, fleet, local, localAsks, localDone, localStopped, machine, one, result, words } from './homeRuns';
 
 const get = vi.hoisted(() => ({ analytics: vi.fn(), account: vi.fn(), going: vi.fn() }));
 vi.mock('../../../../services/swarmOut', () => {
@@ -68,7 +68,7 @@ async function show(data: SwarmOutRuns | Error | null, rows: ReturnType<typeof a
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   return wrapper;
 }
-const first = () => screen.getByTestId('sh-first').textContent ?? '';
+const first = () => words(screen.getByTestId('sh-first'));
 const waits = () => screen.queryAllByTestId('sh-wait').map((e) => `${e.dataset.kind}:${e.dataset.key}`);
 const rows = (el: HTMLElement = document.body) => within(el).queryAllByTestId('rl-run').map((e) => e.dataset.id ?? `#${e.dataset.n}`);
 const done = () => screen.queryAllByTestId('rl-done').map((e) => e.dataset.id);
@@ -155,8 +155,8 @@ describe('the first line', () => {
     again.focus();
     // it says it reads, also when that fails again
     await act(async () => { fireEvent.click(again); });
-    expect([again.textContent, again.getAttribute('aria-busy')]).toEqual(['Loading…', 'true']);
-    await waitFor(() => expect(again.textContent).toBe('Try again'), { timeout: AGAIN_MS + 1000 });
+    expect([words(again), again.getAttribute('aria-busy')]).toEqual(['Loading…', 'true']);
+    await waitFor(() => expect(words(again)).toBe('Try again'), { timeout: AGAIN_MS + 1000 });
     get.analytics.mockResolvedValue(analytics({ P: [local('l1')] }));
     await act(async () => { fireEvent.click(again); });
     expect(await screen.findByTestId('sh-chat-run')).toBeTruthy();
@@ -165,7 +165,46 @@ describe('the first line', () => {
   });
 });
 
+describe('the one tinted card', () => {
+  const tinted = () => [...document.querySelectorAll<HTMLElement>('.lk-focus')].map((e) => [e.dataset.testid, e.dataset.hue]);
+
+  it('is what waits first; else the task shown whole; else the machines; never two', async () => {
+    const r = asking('a');
+    await show(answer([r, one('b', 'running'), asking('c')], [ask(r)]), analytics({ P: [localAsks('q')] }));
+    expect(tinted()).toEqual([['sh-wait', 'soon']]);
+    cleanup(); _resetSharedPolls();
+    await show(answer([one('back', 'awaiting'), one('go', 'running')]));
+    expect(tinted()).toEqual([['rl-card', 'run']]);
+    expect(document.querySelector('.lk-focus')!.textContent).toContain('job go');
+    cleanup(); _resetSharedPolls();
+    await show(answer([ended('e', 20)]));
+    expect(tinted()).toEqual([['so-idle-hero', 'good']]);
+    cleanup(); _resetSharedPolls();
+    // Swarm Out's own chat asks while nothing runs: what waits, not the machines beside it
+    publishSwarmOutAsks(true);
+    await show(answer([ended('e', 20)]));
+    expect(screen.getByTestId('so-idle-hero')).toBeTruthy();
+    expect(tinted()).toEqual([['sh-wait', 'soon']]);
+  });
+
+  it('without an AWS account it is the setup guide', async () => {
+    get.account.mockResolvedValue({ state: 'unconnected' });
+    const r = asking('a');
+    await show(answer([r, one('b', 'running')], [ask(r)]), analytics({ P: [localAsks('q')] }), fleet());
+    expect(waits()).toEqual(['run:a', 'local:q']);
+    expect(tinted()).toEqual([['swarm-out-hive-guide', '0']]);
+  });
+});
+
 describe('what waits on the person', () => {
+  it('says of which Brain, on which machine and since when', async () => {
+    const r = asking('a', { hive: 'dev-1' });
+    await show(answer([r], [ask(r)]), analytics({ P: [localAsks('q')] }), fleet(machine('dev-1', { alias: 'CloudDesk-1' })));
+    const top = screen.getAllByTestId('sh-wait').map((c) => words(c.querySelector('.sh-wait-top')!));
+    expect(top).toEqual(['Asks youBCloudDesk-110 min ago', 'Asks youPThis machine2 min ago']);
+    expect(document.querySelector('[title="dev-1"]')).toBeTruthy();
+  });
+
   it('is first and large, with its question, which is on the page once; an answer goes to its Hive', async () => {
     const r = asking('a'), q = ask(r);
     await show(answer([r, one('b', 'running'), asking('c')], [q]));
@@ -340,6 +379,10 @@ describe('while nothing runs', () => {
     svc.runs.mockResolvedValue(answer([]));
     render(<SwarmOutDashboard now={NOW} />, { wrapper: ({ children }) => <QueryClientProvider client={client()}>{children}</QueryClientProvider> });
     expect((await screen.findByTestId('so-fleet-failed')).textContent).toContain("Can't read");
+    // with a way to ask again
+    svc.fleet.mockResolvedValue(fleet(machine('m1')));
+    await act(async () => { fireEvent.click(within(screen.getByTestId('so-fleet-failed')).getByRole('button', { name: 'Try again' })); });
+    await waitFor(() => expect(screen.queryByTestId('so-fleet-failed')).toBeNull());
   });
 });
 
@@ -357,6 +400,8 @@ describe('what was done', () => {
     // the button is gone: focus is on the first of what it brought
     expect((document.activeElement as HTMLElement).dataset.id).toBe('w');
     // the search looks through everything, whatever its age
+    // the days stand in the section's one card, not in a card inside it
+    expect(screen.getByTestId('sh-done').querySelectorAll('.lk-card')).toHaveLength(1);
     fireEvent.change(within(screen.getByTestId('sh-done')).getByRole('searchbox'), { target: { value: 'OLD parser' } });
     expect(done()).toEqual(['v', 'm']);
     fireEvent.change(within(screen.getByTestId('sh-done')).getByRole('searchbox'), { target: { value: 'nope' } });
@@ -445,7 +490,8 @@ describe('the ways in', () => {
   it('focus is where the person was led, never lost with the control they pressed', async () => {
     await show(answer([pipe]), analytics({}), fleet(machine('m1')));
     fireEvent.click(screen.getAllByTestId('so-hex')[0]);
-    expect(document.activeElement?.textContent).toBe('Settings');
+    expect(document.activeElement).toBe(screen.getByTestId('place-title'));
+    expect(screen.getByTestId('swarm-out-view').dataset.view).toBe('settings');
     const seen: unknown[] = [];
     Element.prototype.scrollIntoView = function into(this: Element) { seen.push(this.getAttribute('data-testid')); };
     await go('settings');

@@ -21,17 +21,14 @@ import { isDesktop } from '../../../../services/tauri';
 import { copyToClipboard } from '../../../../utils/clipboard';
 import { runInTerminal } from '../../../common/settingsEvents';
 import { PanelHiddenContext } from '../../openSession';
-import { TONE_VAR } from '../../tone';
+import { Act } from '../../../look';
 import { machineName } from '../../where';
 import { last } from './data';
 import { CHANGING, sshCommand } from './machineState';
-import { box, dim, link, muted, primaryBtn } from './parts';
 import { SshMachineRow } from './SshMachineRow';
 
 /** How long the rows are read again every few seconds after a renewal was started here. */
 const RENEW_WATCH_MS = 10 * 60_000;
-
-const input = 'w-full border border-[var(--color-border)] rounded-md px-2 py-1 bg-[var(--color-card)] text-body';
 
 export function SshMachinesSection({ onError, onMachines, fleet = null, adding = false, onAddingChange, again = 0 }: {
   onError: (message: string | null) => void;
@@ -118,21 +115,18 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
     <div className="contents" data-testid="so-set-ssh">
       {/* an empty or loading part says nothing (the list says it once); what cannot be read is
           said here */}
-      {list.length === 0 && failed && <p className={`text-body ${muted}`} data-testid="so-ssh-none">{t('swarmOut.ssh.unreadable')}</p>}
+      {list.length === 0 && failed && <p className="sh-row-note" data-testid="so-ssh-none">{t('swarmOut.ssh.unreadable')}</p>}
       {list.map((m) => <SshMachineRow key={m.id} m={m} c={c} />)}
       {adding && (
-        <div className={`${box} text-body`}>
-          <div className="flex flex-col gap-2.5 max-w-[520px]" data-testid="so-ssh-form">
-            <label className="flex flex-col gap-1"><span className={`text-small ${muted}`}>{t('swarmOut.ssh.host')}</span>
-              <input className={input} value={host} placeholder={t('swarmOut.ssh.hostPlaceholder')} data-testid="so-ssh-host" autoFocus
-                onChange={(ev) => setHost(ev.target.value)} />
-              <span className={`text-small ${dim}`} data-testid="so-ssh-found-note">{t('swarmOut.ssh.foundNote')}</span></label>
-            <p className="m-0 text-small" style={{ color: TONE_VAR.attention }} data-testid="so-ssh-identity">{t('swarmOut.ssh.identityNote')}</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className={primaryBtn} data-testid="so-ssh-add-go"
-                disabled={busy || !host.trim()} onClick={() => void add()}>{t('swarmOut.ssh.addConfirm')}</button>
-              <button type="button" className={link} onClick={() => setAdding(false)}>{t('swarmOut.setup.cancel')}</button>
-            </div>
+        <div className="sh-form" data-testid="so-ssh-form">
+          <label><span>{t('swarmOut.ssh.host')}</span>
+            <input className="sh-input" value={host} placeholder={t('swarmOut.ssh.hostPlaceholder')} data-testid="so-ssh-host" autoFocus
+              onChange={(ev) => setHost(ev.target.value)} />
+            <small data-testid="so-ssh-found-note">{t('swarmOut.ssh.foundNote')}</small></label>
+          <p data-tone="soon" data-testid="so-ssh-identity">{t('swarmOut.ssh.identityNote')}</p>
+          <div className="lk-acts">
+            <Act main icon="link" data-testid="so-ssh-add-go" disabled={busy || !host.trim()} onClick={() => void add()}>{t('swarmOut.ssh.addConfirm')}</Act>
+            <Act onClick={() => setAdding(false)}>{t('swarmOut.setup.cancel')}</Act>
           </div>
         </div>
       )}

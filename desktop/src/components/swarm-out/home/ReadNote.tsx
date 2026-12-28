@@ -9,6 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Act } from '../../look';
 
 export const AGAIN_MS = 1500;
 
@@ -32,7 +33,7 @@ export function ReadNote({ text, onAgain, testid }: { text: string; onAgain: () 
   }, []);
   return (
     <p ref={line} className="sh-note" role="status" data-testid={testid}>{text}{' '}
-      <button type="button" className="bt-link" aria-busy={busy || undefined} onClick={() => { if (busy) return; setBusy(true); onAgain(); }}>
-        {t(busy ? 'swarmOut.loading' : 'swarmOut.hiveTab.tryAgain')}</button></p>
+      <Act small icon="refresh" aria-busy={busy || undefined} onClick={() => { if (busy) return; setBusy(true); onAgain(); }}>
+        {t(busy ? 'swarmOut.loading' : 'swarmOut.hiveTab.tryAgain')}</Act></p>
   );
 }

@@ -8,9 +8,10 @@
  * request failed, does its section say it could not be read (never Loading for good) without
  * locking that button; (3) does a reopened tab show the data read last time at once, before
  * any request answers again, including a default the person just changed (in the add-machine
- * flow); (4) is the tab as wide as the panel like the other views, and on a narrow panel does each
- * drawer row put its label above its value instead of keeping a fixed label column?
+ * flow); (4) does each fact of an opened row put its label above its value where the page is narrow?
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import i18n from '../../../i18n';
@@ -156,7 +157,7 @@ describe('the Settings tab shows what it has at once', () => {
       expect(mocks.elastic.mock.calls.length).toBe(n + 1);
       mocks.elastic.mockResolvedValue(ELASTIC);
       fireEvent.click(await screen.findByTestId('so-settings-again'));
-      await waitFor(() => expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('on standby'));
+      await waitFor(() => expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('On standby'));
       expect(screen.queryByTestId('so-settings-again')).toBeNull();
       unmount();
       forgetSettingsForTests();
@@ -171,7 +172,7 @@ describe('the Settings tab shows what it has at once', () => {
 
   it('a reopened tab shows its last data at once', async () => {
     const first = render(<SettingsView />);
-    await waitFor(() => expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('on standby'));
+    await waitFor(() => expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('On standby'));
     await screen.findAllByTestId('so-hive-row');
     first.unmount();
     for (const m of [mocks.get, mocks.elastic, mocks.instances, mocks.accounts, mocks.cfg]) m.mockImplementation(never);
@@ -179,7 +180,7 @@ describe('the Settings tab shows what it has at once', () => {
     // no wait: the last data is there before anything answers again
     expect(screen.getAllByTestId('so-hive-row')).toHaveLength(1);
     expect(within(screen.getByTestId('so-set-account')).getByTestId('so-account-id-value')).toHaveTextContent('4444');
-    expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('on standby');
+    expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('On standby');
     expect(mocks.elastic).toHaveBeenCalledTimes(2);             // and it is read again underneath
   });
 
@@ -202,22 +203,14 @@ describe('the Settings tab shows what it has at once', () => {
     expect((screen.getByTestId('so-idle') as HTMLSelectElement).value).toBe('30');
   });
 
-  it('fills the panel, and on a narrow panel each row stacks its label above its value', async () => {
-    // an opened drawer's rows: label beside value when wide, above it when narrow
-    const field = async () => {
-      fireEvent.click(within((await screen.findAllByTestId('so-hive-row'))[0]).getByTestId('so-hive-toggle'));
-      return screen.getByTestId('so-hive-login');
-    };
-    const { unmount } = render(<SettingsView />);
-    const wide = await field();
-    expect(screen.getByTestId('swarm-out-settings').className).not.toMatch(/max-w-/);
-    expect(wide.dataset.compact).toBeUndefined();
-    expect(wide.firstElementChild!.className).toMatch(/w-\[96px\]/);
-    unmount();
-    render(<SettingsView compact />);
-    const narrow = await field();
-    expect(narrow.dataset.compact).toBe('true');
-    expect(narrow.className).toMatch(/flex-col/);
-    expect(narrow.firstElementChild!.className).not.toMatch(/w-\[96px\]/);
+  it('an opened row is facts with their labels, which stand above the values in a narrow page', async () => {
+    render(<SettingsView />);
+    fireEvent.click(within((await screen.findAllByTestId('so-hive-row'))[0]).getByTestId('so-hive-toggle'));
+    const facts = [...screen.getByTestId('so-hive-detail').querySelectorAll('dl > .lk-fact')];
+    expect(facts.map((f) => f.querySelector('dt')!.textContent)).toEqual(['Address', 'Keep running', 'Who signs in', 'Version']);
+    // jsdom lays nothing out: the rule that stacks them is read
+    const css = readFileSync(join(__dirname, '..', 'home', 'home.css'), 'utf8');
+    const narrow = css.slice(css.indexOf('@container place (max-width: 460px)'));
+    expect(narrow).toMatch(/\.sh-settings \.lk-fact \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   });
 });

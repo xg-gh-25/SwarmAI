@@ -1,5 +1,6 @@
 /**
- * Tests for HiveBrains — the Brains line of a running Hive card (project-agent-flow §6).
+ * Tests for HiveBrains — the Brains of a running machine in Swarm Out's settings
+ * (project-agent-flow §6).
  * hiveService is mocked at the boundary.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
@@ -56,8 +57,9 @@ describe('HiveBrains', () => {
     ]));
     renderQ();
     const summary = await screen.findByTestId('hive-brains-summary');
-    expect(summary.textContent).toContain('1 of 3 can be sent here');
-    expect(summary.textContent).toContain('1 need a sync');
+    expect(summary.textContent).toBe('1 of 3 ready');
+    expect(summary.title).toBe('1 of 3 can be sent here');
+    expect(screen.getByRole('button', { name: 'Sync 1' })).toBeTruthy();
     expect(screen.queryByTestId('hive-brains-rows')).toBeNull();
     fireEvent.click(screen.getByTestId('hive-brains-toggle'));
     expect(screen.getByTestId('hive-brain-Lib').textContent).toContain('Out of date');
@@ -97,8 +99,8 @@ describe('HiveBrains', () => {
     ]));
     renderQ();
     const summary = await screen.findByTestId('hive-brains-summary');
-    expect(summary.textContent).toContain('2 of 3 can be sent here');   // Sales goes with its first task
-    expect(summary.textContent).toContain('1 need a sync');
+    expect(summary.title).toBe('2 of 3 can be sent here');              // Sales goes with its first task
+    expect(screen.getByRole('button', { name: 'Sync 1' })).toBeTruthy();
     fireEvent.click(screen.getByTestId('hive-brains-sync-all'));
     await waitFor(() => expect(syncBrain).toHaveBeenCalledWith('i1', 'Old'));
     expect(syncBrain).not.toHaveBeenCalledWith('i1', 'Sales');
@@ -134,32 +136,25 @@ describe('HiveBrains', () => {
   });
 });
 
-describe('HiveBrains summary (a machine card footer in Swarm Out settings)', () => {
-  const renderSummary = () =>
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <HiveBrains instanceId="i1" summary />
-      </QueryClientProvider>,
-    );
-
-  it('one line: how many are in place, an amber sync only when some need it, details on demand', async () => {
+describe('HiveBrains line', () => {
+  it('one line: how many are in place, a sync only when some need it, details on demand', async () => {
     brainStatus.mockResolvedValueOnce(status([
       row({ brain: 'SwarmAI', isDefault: true }),
       row({ brain: 'Lib', synced: false, hiveDigest: 'b'.repeat(64), dispatchable: false, reasons: ['out of date'] }),
       row({ brain: 'Docs', synced: false, hiveDigest: 'b'.repeat(64), dispatchable: false, reasons: ['out of date'] }),
     ])).mockResolvedValue(status([row({ brain: 'SwarmAI', isDefault: true }), row({ brain: 'Lib' }), row({ brain: 'Docs' })]));
-    renderSummary();
+    renderQ();
     const line = await screen.findByTestId('hive-brains-summary');
-    expect(line.textContent).toBe('Brains 1/3 ready');
+    expect(line.textContent).toBe('1 of 3 ready');
     const sync = screen.getByTestId('hive-brains-sync-all');
-    expect(sync.textContent).toBe('Sync 2');
+    expect(sync).toHaveAccessibleName('Sync 2');
     expect(screen.queryByTestId('hive-brains-rows')).toBeNull();
     fireEvent.click(screen.getByTestId('hive-brains-toggle'));
     expect(screen.getByTestId('hive-brains-rows')).toBeInTheDocument();
     fireEvent.click(sync);
     await waitFor(() => expect(syncBrain).toHaveBeenCalledWith('i1', 'Lib'));
     await waitFor(() => expect(syncBrain).toHaveBeenCalledWith('i1', 'Docs'));
-    await waitFor(() => expect(screen.getByTestId('hive-brains-summary').textContent).toBe('Brains 3/3 ready'));
+    await waitFor(() => expect(screen.getByTestId('hive-brains-summary').textContent).toBe('3 of 3 ready'));
     expect(screen.queryByTestId('hive-brains-sync-all')).toBeNull();
   });
 });

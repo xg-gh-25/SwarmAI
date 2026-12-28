@@ -137,7 +137,7 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, session = NO_
   const covered = page.open !== null;
   useEffect(() => { scrolled.current = 0; }, [view]);
   useLayoutEffect(() => { if (!covered && scroller.current) scroller.current.scrollTop = scrolled.current; }, [covered]);
-  const { data: fleet, failed: fleetFailed } = useFleet(hidden);
+  const { data: fleet, failed: fleetFailed, reload: fleetAgain } = useFleet(hidden);
   const head = (
     <div className="view-switch" role="group" aria-label={t('ui.SwarmOutDashboard.views')} data-testid="swarm-out-views">
       {SHOWN.map((v) => (
@@ -169,11 +169,11 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, session = NO_
         <div key={view} ref={scroller} tabIndex={-1} className="pl-work so-view-in outline-none" data-testid="swarm-out-view" data-view={view}
           onScroll={(e) => { if (e.target === e.currentTarget && !covered) scrolled.current = e.currentTarget.scrollTop; }}>
           <div className="pl-in">
-            {view === 'settings' ? <SettingsView fleet={fleet} compact={compact} onConnected={(v) => setConnected(v.state !== 'unconnected')} /> : (
+            {view === 'settings' ? <SettingsView fleet={fleet} onConnected={(v) => setConnected(v.state !== 'unconnected')} /> : (
               <>
                 {connected === false && <HiveGuide onConnected={(v) => setConnected(v.state !== 'unconnected')} />}
                 <OpensPageContext.Provider value>
-                <RunBoard hidden={hidden || covered} fleet={fleet} fleetFailed={fleetFailed} now={now} compact={compact} way={way} guided={connected === false} />
+                <RunBoard hidden={hidden || covered} fleet={fleet} fleetFailed={fleetFailed} onFleetAgain={fleetAgain} now={now} compact={compact} way={way} guided={connected === false} />
                 </OpensPageContext.Provider>
               </>
             )}

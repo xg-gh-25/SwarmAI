@@ -127,6 +127,7 @@ export function stateLabel(r: SwarmOutRun): string {
 
 /** The Hive statuses the locale names (core/hive_manager's states); any other is shown as is. */
 export const HIVE_STATUSES = ['running', 'stopped', 'starting', 'stopping', 'updating', 'deploying', 'provisioning', 'error', 'failed',
+  'pending', 'installing', 'deleting',
   // an SSH machine whose stopped Hive the Host is starting again (hive/ssh_provisioner.restart)
   'restarting'];
 

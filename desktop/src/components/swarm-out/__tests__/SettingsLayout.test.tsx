@@ -76,20 +76,22 @@ const loaded = async () => {
   await waitFor(() => expect(screen.getAllByTestId('so-hive-row').length).toBeGreaterThan(0));
 };
 
+/** The view's first line, and each part of what is under it. */
+const verdict = () => [screen.getByTestId('place-title').textContent, ...[...(screen.queryByTestId('so-verdict-parts')?.children ?? [])].map((e) => e.textContent)];
+
 describe('the Settings tab answers first, then lists what runs work', () => {
   it('the sentence counts what can take work, and what needs the person', async () => {
     mocks.ssh.mockResolvedValue([SSH, { ...SSH, id: 'm2', name: 'broken-box', status: 'error', reachable: null, error_message: 'boom' }]);
     const first = render(<SettingsView />);
     await loaded();
     // a running EC2 Hive and a reachable SSH machine are ready; a stopped Hive is off
-    expect(await screen.findByTestId('so-verdict'))
-      .toHaveTextContent('Work can run · Elastic Workers and 2 machines are ready · 1 machine is off · 1 machine needs you');
+    await waitFor(() => expect(verdict()).toEqual(['Work can run', 'Elastic Workers and 2 machines are ready', '1 machine is off', '1 machine needs you']));
     first.unmount();
     forgetSettingsForTests();
     mocks.ssh.mockResolvedValue([SSH]);
     render(<SettingsView />);
     await loaded();
-    await waitFor(() => expect(screen.getByTestId('so-verdict')).toHaveTextContent(/^Work can run · Elastic Workers and 2 machines are ready · 1 machine is off$/));
+    await waitFor(() => expect(verdict()).toEqual(['Work can run', 'Elastic Workers and 2 machines are ready', '1 machine is off']));
   });
 
   it('a broken machine is counted as needing the person; nothing at all says what to do', async () => {
@@ -98,7 +100,7 @@ describe('the Settings tab answers first, then lists what runs work', () => {
     mocks.elastic.mockResolvedValue(ELASTIC(null));
     render(<SettingsView />);
     await waitFor(() => expect(screen.getByTestId('so-verdict').dataset.state).toBe('none'));
-    expect(screen.getByTestId('so-verdict')).toHaveTextContent('Nothing can take work now · 1 machine needs you');
+    expect(verdict()).toEqual(['Nothing can take work now', '1 machine needs you']);
   });
 
   it('never "nothing can run" on a guess: an unread SSH list is checking, a failed read says so', async () => {
@@ -139,7 +141,7 @@ describe('the Settings tab answers first, then lists what runs work', () => {
   });
 
   it('Elastic Workers is its own block above the machine list; EC2 and SSH share the list', async () => {
-    render(<SettingsView />);
+    const { rerender } = render(<SettingsView />);
     await loaded();
     const elastic = screen.getByTestId('so-set-elastic');
     const machines = screen.getByTestId('so-set-hives');
@@ -154,11 +156,47 @@ describe('the Settings tab answers first, then lists what runs work', () => {
     const row = within(list).getAllByTestId('so-hive-row')[0];
     expect(row).toHaveTextContent('demo');
     expect(row).toHaveTextContent('EC2');
+    // ready is said once it answered; before that, what its record says
     expect(within(row).getByTestId('so-hive-state')).toHaveTextContent('Running');
+    rerender(<SettingsView fleet={{ hives: [{ name: 'demo', status: 'running', reachable: true }] } as never} />);
+    expect(within(row).getByTestId('so-hive-state')).toHaveTextContent('Ready');
     expect(within(row).getByTestId('so-hive-facts')).toHaveTextContent('m7g.xlarge');
     expect(within(row).queryByTestId('so-hive-detail')).toBeNull();
     fireEvent.click(within(row).getByTestId('so-hive-toggle'));
     expect(within(row).getByTestId('so-hive-url')).toHaveTextContent('https://demo.cloudfront.net');
+  });
+
+  it('a question open under a closed row stays, with its way back, while the row is opened; Escape leaves it', async () => {
+    mocks.instances.mockResolvedValue([hive('demo', 'error', { ec2InstanceId: null, errorMessage: 'boom' })]);
+    render(<SettingsView />);
+    await loaded();
+    const row = screen.getByTestId('so-hive-row');
+    within(row).getByTestId('so-hive-retry').focus();
+    fireEvent.click(within(row).getByTestId('so-hive-retry'));
+    const asked = within(row).getByTestId('so-hive-retry-confirm');
+    expect(document.activeElement).toBe(asked);
+    expect(asked).toHaveAccessibleName(/^Retry cleans up what the failed deploy of demo left/);
+    within(row).getByTestId('so-hive-toggle').focus();
+    fireEvent.click(within(row).getByTestId('so-hive-toggle'));
+    expect(within(row).getByTestId('so-hive-detail')).toBeInTheDocument();
+    expect(within(row).getByTestId('so-hive-retry-confirm')).toBe(asked);
+    expect(document.activeElement).toBe(within(row).getByTestId('so-hive-toggle'));
+    fireEvent.click(within(row).getByTestId('so-hive-toggle'));
+    expect(within(row).queryByTestId('so-hive-detail')).toBeNull();
+    expect(within(row).getByTestId('so-hive-retry-confirm')).toBe(asked);
+    asked.focus();
+    fireEvent.keyDown(asked, { key: 'Escape' });
+    expect(within(row).queryByTestId('so-hive-retry-confirm')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(within(row).getByTestId('so-hive-retry')));
+  });
+
+  it('a Hive that is off cannot be restarted, and says why', async () => {
+    render(<SettingsView />);
+    await loaded();
+    const row = screen.getAllByTestId('so-hive-row')[1];
+    fireEvent.click(within(row).getByTestId('so-hive-toggle'));
+    expect(within(row).getByTestId('so-hive-restart')).toBeDisabled();
+    expect(within(row).getByTestId('so-hive-restart').title).toBe('It is not running, so it cannot be restarted');
   });
 
   it('"Add a machine" offers the two kinds, and the SSH form opens inside the list', async () => {
@@ -186,7 +224,9 @@ describe('the Settings tab answers first, then lists what runs work', () => {
     for (const id of ['so-hive-version', 'hive-access-rotate', 'so-hive-delete']) {
       expect(within(detail).getByTestId(id)).toBeInTheDocument();
     }
-    // the address is the card's command bar, not a drawer row
-    expect(detail.contains(within(row).getByTestId('so-hive-url'))).toBe(false);
+    // what acts is a button with its own name; what cannot be undone says so by its colour
+    expect(within(detail).getByRole('button', { name: 'Delete this Hive' })).toHaveAttribute('data-danger');
+    expect(within(detail).getByRole('button', { name: 'Restart' })).toBeEnabled();
+    expect(row.querySelector('button button')).toBeNull();
   });
 });

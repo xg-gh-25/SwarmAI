@@ -228,7 +228,7 @@ describe('a language switch reaches a panel already on screen', () => {
     try {
       expect(screen.getByRole('button', { name: '运行' })).toBeTruthy();
       expect(screen.getByTestId('sh-first').textContent).toContain('等你');
-      expect(screen.getByTestId('sh-week-line').textContent).toContain('近 7 天');
+      expect(screen.getByTestId('sh-week').textContent).toContain('近 7 天');
     } finally {
       await act(async () => { await i18n.changeLanguage('en'); });
     }

@@ -2183,18 +2183,10 @@ body {
 .so-view-in { animation: so-view-in .22s ease; }
 .so-grow { transform-origin: bottom; transition: transform .5s cubic-bezier(.2, .8, .2, 1); }
 .so-width { transition: width .5s cubic-bezier(.2, .8, .2, 1); }
-.so-expand { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .26s ease; }
-.so-expand[data-open="true"] { grid-template-rows: 1fr; }
-.so-expand > * { overflow: hidden; min-height: 0; }
-.so-switch { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--color-border); transition: background .2s ease; flex: none; }
-.so-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .2); transition: transform .22s cubic-bezier(.3, 1.4, .5, 1); }
-.so-switch[aria-checked="true"] { background: var(--color-status-success); }
-.so-switch[aria-checked="true"]::after { transform: translateX(16px); }
-.so-switch:disabled { opacity: .5; }
 .so-wp { font-size: var(--text-meta); font-weight: 600; line-height: 17px; padding: 0 5px; border-radius: 5px; color: var(--color-text-secondary); background: var(--color-bg-chrome); box-shadow: inset 0 0 0 1px var(--color-border); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .so-live, .so-view-in { animation: none; }
-  .so-card, .so-grow, .so-width, .so-expand, .so-switch, .so-switch::after { transition: none; transform: none; }
+  .so-card, .so-grow, .so-width { transition: none; transform: none; }
 }
 
 /* Run card overlay (RunOverlay, PipelineRunCard). Three layers: the page behind is

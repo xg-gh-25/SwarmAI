@@ -93,10 +93,28 @@ describe('HiveAccess', () => {
     expect(document.body.textContent).not.toContain(SECRET);
 
     // (4) revoke asks first, then calls revokeAccess
-    fireEvent.click(within(panel).getByTestId('hive-access-revoke-bob'));
+    const revoke = within(panel).getByTestId('hive-access-revoke-bob');
+    revoke.focus();
+    fireEvent.click(revoke);
+    // the question has the focus, and the button pressed is not the one that answers it: the
+    // second click of a double click, or a held key, revokes nobody
+    expect(document.activeElement).toBe(within(panel).getByTestId('hive-access-revoke-confirm'));
+    expect(within(panel).getByTestId('hive-access-revoke-go')).not.toBe(revoke);
+    fireEvent.click(revoke);
+    // nor does the second click of a double click that lands on the answer
+    fireEvent.click(within(panel).getByTestId('hive-access-revoke-go'), { detail: 2 });
     expect(mocks.revoke).not.toHaveBeenCalled();
+    let done!: (v: unknown) => void;
+    mocks.revoke.mockReturnValue(new Promise((r) => { done = r; }));
+    mocks.list.mockResolvedValue([]);
     fireEvent.click(within(panel).getByTestId('hive-access-revoke-go'));
     await waitFor(() => expect(mocks.revoke).toHaveBeenCalledWith('h1', 'bob'));
+    // on its way it is not to be called off: Escape leaves the question where it is
+    fireEvent.keyDown(within(panel).getByTestId('hive-access-revoke-confirm'), { key: 'Escape' });
+    expect(within(panel).getByTestId('hive-access-revoke-confirm')).toBeInTheDocument();
+    done({ ok: true });
+    await waitFor(() => expect(within(panel).queryByTestId('hive-access-revoke-confirm')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(within(panel).getByTestId('hive-access-add')));
   });
 
   it('a backend refusal is shown inline, and a stopped Hive lists nothing', async () => {

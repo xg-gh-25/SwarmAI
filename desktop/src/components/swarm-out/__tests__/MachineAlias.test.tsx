@@ -9,8 +9,9 @@
  *    hover, and the raw name alone once it is cleared?
  * 3. does History's "where" grouping name the machine by its alias, with the raw name in the
  *    group's hover text?
- * 4. does a settings row (EC2 and SSH) show the alias with the raw name under it, and does its
- *    edit control save on Enter (empty clears), cancel on Esc, and show a refusal inline?
+ * 4. does a settings row (EC2 and SSH) show the alias, the raw name on hover and among its facts
+ *    once opened, and does its Rename save on Enter or by its button (empty clears), cancel on
+ *    Esc, and show a refusal under the field?
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -103,7 +104,7 @@ describe('the display rule (where.machineName)', () => {
 
 describe('the Runs view and the where tag', () => {
   it('the machine that cannot take work is named by its alias, the raw name on hover, and by its raw name once cleared', () => {
-    const at = (over: Partial<SwarmOutFleetHive>) => <Machines failed={false} fleet={{ running: 1, hives: [fh(RAW, { blocked: 'pid_exhaustion', ...over })] }} />;
+    const at = (over: Partial<SwarmOutFleetHive>) => <Machines failed={false} onAgain={() => {}} fleet={{ running: 1, hives: [fh(RAW, { blocked: 'pid_exhaustion', ...over })] }} />;
     const { rerender } = render(at({ alias: 'Dev B' }));
     const name = () => screen.getByTestId('sh-blocked-place').querySelector('b')!;
     expect(name().textContent).toBe('Dev B');
@@ -151,11 +152,12 @@ const ssh = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('the settings rows', () => {
-  it('an EC2 row shows the alias, the raw name under it, and saves a new one on Enter', async () => {
+  it('an EC2 row shows the alias, opened the raw name too, and saves a new one on Enter', async () => {
     mocks.instances.mockResolvedValueOnce([ec2({ alias: '构建机' })]).mockResolvedValue([ec2({ alias: 'Build' })]);
     mocks.setAlias.mockResolvedValue('Build');
     render(<SettingsView />);
     const row = await screen.findByTestId('so-hive-row');
+    fireEvent.click(within(row).getByTestId('so-hive-toggle'));
     expect(within(row).getByTestId('so-machine-name').textContent).toBe('构建机');
     expect(within(row).getByTestId('so-machine-name').getAttribute('title')).toBe('hive-11d9');
     expect(within(row).getByTestId('so-machine-raw').textContent).toBe('hive-11d9');
@@ -173,6 +175,7 @@ describe('the settings rows', () => {
     mocks.instances.mockResolvedValueOnce([ec2({ alias: 'Build' })]).mockResolvedValue([ec2()]);
     render(<SettingsView />);
     const row = await screen.findByTestId('so-hive-row');
+    fireEvent.click(within(row).getByTestId('so-hive-toggle'));
     fireEvent.click(within(row).getByTestId('so-alias-edit'));
     fireEvent.change(within(row).getByTestId('so-alias-input'), { target: { value: 'Other' } });
     fireEvent.keyDown(within(row).getByTestId('so-alias-input'), { key: 'Escape' });
@@ -201,10 +204,11 @@ describe('the settings rows', () => {
     mocks.setAlias.mockResolvedValue('Dev B');
     render(<SettingsView />);
     const row = await screen.findByTestId('so-ssh-row');
+    fireEvent.click(within(row).getByTestId('so-ssh-toggle'));
     expect(within(row).getByTestId('so-machine-name').textContent).toBe(RAW);
     fireEvent.click(within(row).getByTestId('so-alias-edit'));
     fireEvent.change(within(row).getByTestId('so-alias-input'), { target: { value: 'Dev B' } });
-    fireEvent.keyDown(within(row).getByTestId('so-alias-input'), { key: 'Enter' });
+    fireEvent.click(within(row).getByTestId('so-alias-save'));
     await waitFor(() => expect(mocks.setAlias).toHaveBeenCalledWith('s1', 'Dev B'));
     await waitFor(() => expect(within(row).getByTestId('so-machine-name').textContent).toBe('Dev B'));
     expect(within(row).getByTestId('so-machine-raw').textContent).toBe(RAW);
@@ -216,6 +220,7 @@ describe('the settings rows', () => {
     mocks.setAlias.mockReturnValue(new Promise((r) => { saved = r; }));
     render(<SettingsView />);
     const row = await screen.findByTestId('so-ssh-row');
+    fireEvent.click(within(row).getByTestId('so-ssh-toggle'));
     fireEvent.click(within(row).getByTestId('so-alias-edit'));
     const field = within(row).getByTestId('so-alias-input') as HTMLInputElement;
     fireEvent.change(field, { target: { value: 'Dev B' } });

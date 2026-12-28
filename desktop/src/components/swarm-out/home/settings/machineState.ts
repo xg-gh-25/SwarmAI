@@ -24,7 +24,9 @@ export function residentTone(h: HiveInstance, fleet: SwarmOutFleet | null, t: (k
   // up but not answering: its word is "cannot be reached" (null here, said by the caller)
   if (f && f.reachable === false) return { tone: 'error', word: null };
   if (f?.blocked === 'pid_exhaustion') return { tone: 'error', word: t('swarmOut.pids.degraded') };
-  return { tone: f?.saturated ? 'attention' : 'ok', word: hiveStatusLabel(h.status) };
+  if (f?.saturated) return { tone: 'attention', word: hiveStatusLabel(h.status) };
+  // ready is said of one that answered; until the poll has asked it, its record's own word
+  return { tone: 'ok', word: f?.reachable ? t('swarmOut.page.ready') : hiveStatusLabel(h.status) };
 }
 
 type T = (k: string, o?: Record<string, unknown>) => string;
@@ -105,8 +107,8 @@ export function sshTone(m: SshMachine, now: number, t: (k: string, o?: Record<st
   if (hostCertEnded(m, now)) return { tone: 'error', word: t('swarmOut.ssh.hostCertExpired') };
   if (m.reachable === false) return { tone: 'error', word: t('swarmOut.fleet.unreachable') };
   // its certificate ends within a few hours (CERT_SOON_S): still taking tasks, to be renewed soon
-  if (m.reachable && certEndsSoon(m, now)) return { tone: 'attention', word: hiveStatusLabel(m.status) };
-  return { tone: m.reachable ? 'ok' : 'unknown', word: hiveStatusLabel(m.status) };
+  if (m.reachable && certEndsSoon(m, now)) return { tone: 'attention', word: t('swarmOut.page.ready') };
+  return m.reachable ? { tone: 'ok', word: t('swarmOut.page.ready') } : { tone: 'unknown', word: hiveStatusLabel(m.status) };
 }
 
 /** "13:33", or "11/25 13:33" when not today, local time. */
@@ -157,11 +159,11 @@ export function machineCounts(ec2: HiveInstance[], ssh: SshMachine[], fleet: Swa
 }
 
 /** What runs on a machine now, as the fleet's last look at it said ("2 running · Memory in use
- *  40%", or that a new task queues); null while it is off, silent or not read. */
+ *  40%", its memory alone while nothing runs, or that a new task queues); null while it is off, silent or not read. */
 export function loadText(name: string, fleet: SwarmOutFleet | null, t: T): string | null {
   const f = fleet?.hives.find((x) => x.name === name);
   if (!f || f.status !== 'running' || !f.reachable) return null;
   const count = { count: f.streaming ?? 0 };
   if (f.saturated) return t(f.memory_percent == null ? 'swarmOut.fleet.busy' : 'swarmOut.fleet.full', count);
-  return [t('swarmOut.fleet.used', count), f.memory_percent != null ? t('swarmOut.fleet.memory', { percent: Math.round(f.memory_percent) }) : null].filter(Boolean).join(' · ');
+  return [f.streaming || f.memory_percent == null ? t('swarmOut.fleet.used', count) : null, f.memory_percent != null ? t('swarmOut.fleet.memory', { percent: Math.round(f.memory_percent) }) : null].filter(Boolean).join(' · ');
 }

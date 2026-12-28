@@ -20,7 +20,6 @@
   "accessCopyAll": "Copy all",
   "accessDone": "Done",
   "accessShareText": "Your SwarmAI Hive:\nURL: {{url}}\nUser: {{user}}\nPassword: {{password}}\n\nOpen the URL and sign in. This key is yours alone; please don't pass it on.",
-  "rotateHostKey": "Rotate Host key",
   "rotateHostKeyNote": "Only this app's own connection to the Hive gets a new key. Everyone's browser keys keep working.",
   "rotateHostKeyGo": "Rotate",
   "rotateHostKeyDone": "Host key rotated",
@@ -32,8 +31,8 @@
   "verified": "verified",
   "verify": "Verify",
   "deleteAccount": "Delete this account and its Hives",
-  "merged": "✓ This is the SwarmAI account: its Hives were moved there",
-  "allPassed": "✓ All checks passed",
+  "merged": "This is the SwarmAI account: its Hives were moved there",
+  "allPassed": "All checks passed",
   "failed": "Failed",
   "accountIdInvalid": "Account ID must be 12 digits",
   "addAccountTitle": "Add AWS Account",
@@ -70,5 +69,7 @@
   "accessReading": "Reading who can sign in…",
   "accessLegacyRevoke": "Revoke it",
   "accessAdded": "added {{date}}",
-  "accessUnreadable": "Could not read who can sign in."
+  "accessUnreadable": "Could not read who can sign in.",
+  "verifying": "Checking…",
+  "signInWith": "Sign in with"
 }

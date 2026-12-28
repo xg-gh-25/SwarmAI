@@ -1,18 +1,20 @@
 /**
  * DoneSection — what was done: by day for the last 72 hours, older ones by week once asked for
- * (../list/DoneList, a task per row that opens to its runs), with a search over names and
- * "pipelines only". A search looks through everything, whatever its age.
+ * (../list/DoneList, a task per row that opens to its runs), in one card. Its heading carries
+ * "pipelines only" and the search over names, which looks through everything, whatever its age.
  *
  * Exports: DoneSection
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Kinds, PlaceSearch } from '../../places/kit';
+import { clearOnEscape } from '../../bots/kit';
+import { Find, Go, Section } from '../../look';
 import type { SwarmOutRun } from '../../../services/swarmOut';
 import { DoneList } from '../list/DoneList';
 import { doneDays, type DonePiece } from '../runGroups';
 import { RECENT_MS } from '../runReview';
 import { named, weekOf } from './doneModel';
+import { Segs } from './Segs';
 
 /** the pieces one more press brings, in whole weeks */
 const MORE = 40;
@@ -31,13 +33,14 @@ export function DoneSection({ done, known, now, pipes, onPipes, bar, onOpenRun, 
   known: boolean;
   now: number;
   pipes: boolean; onPipes: (only: boolean) => void;
-  /** what narrows the pipelines, under the tools */
+  /** what narrows the pipelines, under the heading */
   bar?: ReactNode;
   onOpenRun: (r: SwarmOutRun, order?: string[]) => void; onOpenLocal: (id: string) => void; onReload: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const [words, setWords] = useState('');
   const [asked, setAsked] = useState(0);
+  const find = (w: string) => { setWords(w); setAsked(0); };
   const found = useMemo(() => named(done, words), [done, words]);
   const isOld = (p: DonePiece) => p.endAt > 0 && now - p.endAt >= RECENT_MS;
   const recent = found.filter((p) => !isOld(p)), old = found.filter(isOld);
@@ -49,13 +52,13 @@ export function DoneSection({ done, known, now, pipes, onPipes, bar, onOpenRun, 
   // the last press takes the button away: focus goes to the first of what it brought
   const section = useRef<HTMLElement>(null);
   const [brought, setBrought] = useState<number | null>(null);
-  const more = () => { setBrought(section.current?.querySelectorAll('.rl-done').length ?? null); setAsked(listed.length + MORE); };
+  const more = () => { setBrought(section.current?.querySelectorAll('[data-testid="rl-done"]').length ?? null); setAsked(listed.length + MORE); };
   useEffect(() => {
     if (brought === null) return;
-    if (left === 0) section.current?.querySelectorAll<HTMLElement>('.rl-done')[brought]?.focus({ preventScroll: true });
+    if (left === 0) section.current?.querySelectorAll<HTMLElement>('[data-testid="rl-done"]')[brought]?.focus({ preventScroll: true });
     setBrought(null);
   }, [brought, left]);
-  const list = { now, onOpen: onOpenRun, onOpenLocal, onReload };
+  const list = { bare: true, now, onOpen: onOpenRun, onOpenLocal, onReload };
   const week = (from: number) => {
     const d = (x: number) => new Date(x).toLocaleDateString(i18n.language, { month: 'short', day: 'numeric' });
     const end = new Date(from); end.setDate(end.getDate() + 6);
@@ -63,19 +66,24 @@ export function DoneSection({ done, known, now, pipes, onPipes, bar, onOpenRun, 
   };
   return (
     <section ref={section} data-testid="sh-done" aria-label={t('swarmOut.home.done.all')}>
-      <div className="sh-tools">
-        <Kinds value={pipes ? 'pipes' : 'all'} onChange={(k) => onPipes(k === 'pipes')} label={t('swarmOut.home.done.show')} testid="sh-kind"
-          items={[{ key: 'all', label: t('swarmOut.home.done.all') }, { key: 'pipes', label: t('swarmOut.home.done.pipes') }]} />
-        <PlaceSearch value={words} onChange={(w) => { setWords(w); setAsked(0); }} label={t('swarmOut.home.done.find')} testid="sh-find" />
-      </div>
+      <Section icon="done_all" hue="good" title={t('swarmOut.home.done.all')}>
+        <div className="sh-tools">
+          <Segs value={pipes ? 'pipes' : 'all'} onChange={(k) => onPipes(k === 'pipes')} label={t('swarmOut.home.done.show')} testId="sh-kind"
+            options={[{ value: 'all', label: t('swarmOut.hist.all') }, { value: 'pipes', label: t('swarmOut.home.done.pipes') }]} />
+          <Find type="search" value={words} placeholder={t('swarmOut.home.done.find')} aria-label={t('swarmOut.home.done.find')} data-testid="sh-find"
+            onChange={(e) => find(e.target.value)} onKeyDown={clearOnEscape(words, find)} />
+        </div>
+      </Section>
       {bar}
-      <DoneList days={doneDays(recent, now)} {...list} />
-      {listed.length > 0 && <div data-testid="sh-weeks"><DoneList days={doneDays(listed, now, weekOf)} headOf={week} {...list} /></div>}
-      {found.length === 0 && (known || searching) && <p className="rl-note sh-none" data-testid="sh-done-none">
-        {t(searching ? (known ? 'swarmOut.home.done.noMatch' : 'swarmOut.home.done.noMatchYet') : pipes ? 'swarmOut.home.done.noPipes' : 'swarmOut.home.done.none')}</p>}
-      {found.length > 0 && !recent.length && !listed.length && <p className="rl-note sh-none">{t('swarmOut.board.emptyRecent')}</p>}
-      {left > 0 && <button type="button" className="bt-link sh-earlier" onClick={more} data-testid="sh-earlier">
-        {t('swarmOut.home.done.earlier', { count: left })}</button>}
+      <div className="lk-card sh-done">
+        <DoneList days={doneDays(recent, now)} {...list} />
+        {listed.length > 0 && <div data-testid="sh-weeks"><DoneList days={doneDays(listed, now, weekOf)} headOf={week} {...list} /></div>}
+        {found.length === 0 && (known || searching) && <p className="sh-none" data-testid="sh-done-none">
+          {t(searching ? (known ? 'swarmOut.home.done.noMatch' : 'swarmOut.home.done.noMatchYet') : pipes ? 'swarmOut.home.done.noPipes' : 'swarmOut.home.done.none')}</p>}
+        {found.length === 0 && !known && !searching && <p className="sh-none">{t('swarmOut.home.done.unknown')}</p>}
+        {found.length > 0 && !recent.length && !listed.length && <p className="sh-none">{t('swarmOut.board.emptyRecent')}</p>}
+        {left > 0 && <div className="sh-earlier"><Go down onClick={more} data-testid="sh-earlier">{t('swarmOut.home.done.earlier', { count: left })}</Go></div>}
+      </div>
     </section>
   );
 }

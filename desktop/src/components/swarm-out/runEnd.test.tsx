@@ -81,7 +81,7 @@ describe('in English', () => {
 
   it('the done row and the run card carry how it ended and what holds it', () => {
     const r = run({ stage: 'accepted', settle: { code: 'none', why_not: ['lessons'], settled: null } });
-    const { unmount } = render(<DoneRow r={r} fleet={null} now={NOW} compact={false} onOpen={vi.fn()} />);
+    const { unmount } = render(<DoneRow r={r} fleet={null} now={NOW} onOpen={vi.fn()} />);
     expect(screen.getByTestId('so-done-end').textContent).toContain('completed');
     expect(screen.getByTestId('so-done-why-not').textContent).toMatch(/lessons/i);
     unmount();
@@ -144,7 +144,7 @@ describe('a discarded run', () => {
   it('says Discarded and never "Ended: completed" on its done row', () => {
     const r = run({ stage: 'closed', why: 'discarded', end: { reason: 'completed', at: '2026-12-01T10:00:00Z' },
       settle: { code: 'none', why_not: [], settled: { at: 'x', outcome: 'abandoned', released: true } } });
-    render(<DoneRow r={r} fleet={null} now={NOW} compact={false} onOpen={() => undefined} />);
+    render(<DoneRow r={r} fleet={null} now={NOW} onOpen={() => undefined} />);
     const row = screen.getByTestId('so-done-row');
     expect(row.textContent).toContain('Discarded');
     expect(row.textContent).not.toMatch(/completed/i);
@@ -153,7 +153,7 @@ describe('a discarded run', () => {
 
   it('only a discarded run loses its end line: an expired one keeps it', () => {
     const r = run({ stage: 'closed', why: 'expired', end: { reason: 'completed', at: '2026-12-01T10:00:00Z' } });
-    render(<DoneRow r={r} fleet={null} now={NOW} compact={false} onOpen={() => undefined} />);
+    render(<DoneRow r={r} fleet={null} now={NOW} onOpen={() => undefined} />);
     expect(screen.getByTestId('so-done-end').textContent).toMatch(/completed/i);
   });
 });

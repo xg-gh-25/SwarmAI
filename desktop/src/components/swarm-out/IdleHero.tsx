@@ -2,7 +2,7 @@
  * IdleHero — what the Runs view shows while nothing runs: the machines as a honeycomb, each
  * saying in words whether it is free, stopped or cannot take work (a cell opens the Settings
  * view), beside the task that finished last: its name, how its runs ended, when, and its list
- * on demand.
+ * on demand. It is the page's tinted card then: nothing waits and nothing moves.
  *
  * A cell is a real button cut to a hexagon; two per row, the next row offset by half a cell.
  * Past MAX_CELLS machines the last cell counts the rest. The fill breathes, still under
@@ -14,6 +14,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutFleet, SwarmOutFleetHive, SwarmOutRun } from '../../services/swarmOut';
 import { openSwarmOutSettings } from '../common/settingsEvents';
+import { Act } from '../look';
 import { TaskList, TaskTally } from './list/TaskCard';
 import { taskOfDone } from './list/taskModel';
 import { useTaskTitle } from './list/useTaskTitle';
@@ -70,16 +71,18 @@ function Honeycomb({ fleet }: { fleet: SwarmOutFleet }) {
   );
 }
 
-export function IdleHero({ fleet, last, now, onOpenRun, onOpenLocal, onReload }: {
+export function IdleHero({ fleet, last, now, tinted = true, onOpenRun, onOpenLocal, onReload }: {
   fleet: SwarmOutFleet | null;
   /** what finished last; null: nothing ever did, or it is not read yet */
   last: DonePiece | null;
   now: number;
+  /** false while something waits for the person: that card is the page's tinted one */
+  tinted?: boolean;
   onOpenRun: (r: SwarmOutRun, order?: string[]) => void; onOpenLocal: (id: string) => void; onReload: () => void;
 }) {
   if (!last && !fleet?.hives.length) return null;
   return (
-    <article className="sh-card sh-idle" data-testid="so-idle-hero">
+    <article className={`${tinted ? 'lk-focus' : 'lk-card'} sh-idle`} data-hue="good" data-testid="so-idle-hero">
       {fleet && fleet.hives.length > 0 && <Honeycomb fleet={fleet} />}
       {last && <Last key={last.key} last={last} now={now} onOpenRun={onOpenRun} onOpenLocal={onOpenLocal} onReload={onReload} />}
     </article>
@@ -103,11 +106,9 @@ function Last({ last, now, onOpenRun, onOpenLocal, onReload }: {
         <small>{t('swarmOut.home.last.when', { at })}</small>
         <h3 title={title}>{title}</h3>
         <TaskTally task={task} />
-        <div className="bt-acts">
-          {only ? go && <button type="button" className="btn-md btn-secondary" onClick={go} data-testid="so-idle-open">{t('swarmOut.home.last.open')}</button>
-            : <button type="button" className="btn-md btn-secondary" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="so-idle-open">
-              {open ? t('swarmOut.list.less') : t('swarmOut.home.last.list', { count: task.rows.length })}</button>}
-        </div>
+        {only ? go && <Act icon="visibility" onClick={go} data-testid="so-idle-open">{t('swarmOut.home.last.open')}</Act>
+          : <Act icon="format_list_numbered" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="so-idle-open">
+            {open ? t('swarmOut.list.less') : t('swarmOut.home.last.list', { count: task.rows.length })}</Act>}
       </div>
       {open && <div className="sh-last-list"><TaskList task={task} now={now} onOpen={(r) => onOpenRun(r, order)} onReload={onReload} /></div>}
     </>

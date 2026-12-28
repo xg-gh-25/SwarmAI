@@ -7,7 +7,8 @@
     "edit": "Rename {{name}}",
     "label": "Short name for {{name}}",
     "placeholder": "A short name, e.g. Dev A",
-    "hint": "Enter saves, Esc cancels; leave it empty to show {{name}} again"
+    "hint": "Enter saves, Esc cancels; leave it empty to show {{name}} again",
+    "rename": "Rename"
   },
   "loading": "Loading…",
   "runsUnreadable": "Can't read the dispatch log, retrying shortly",
@@ -166,7 +167,10 @@
     "provisioning": "Deploying",
     "error": "Error",
     "failed": "Error",
-    "restarting": "Restarting"
+    "restarting": "Restarting",
+    "pending": "Waiting to start",
+    "installing": "Installing",
+    "deleting": "Deleting"
   },
   "error": {
     "questions": "Can't read the questions of {{sources}}: \"Waiting for you\" may be incomplete",
@@ -677,13 +681,13 @@
     "elasticCost": "by use only · from about $0.30 an hour, billed by the CPU and memory used",
     "version": "Version",
     "followsVersion": "follows this SwarmAI by itself",
-    "preparing": "getting ready (about 6 minutes)",
+    "preparing": "Getting ready (about 6 minutes)",
     "elasticStatus": {
-      "ready": "on standby",
-      "enabling": "getting ready (about 6 minutes)",
-      "upgrading": "updating",
-      "disabling": "turning off",
-      "failed": "error"
+      "ready": "On standby",
+      "enabling": "Getting ready (about 6 minutes)",
+      "upgrading": "Updating",
+      "disabling": "Turning off",
+      "failed": "Error"
     },
     "resident": "Resident Hives",
     "autoUpdate": "updates by itself",
@@ -708,7 +712,8 @@
     "minutes_other": "{{count}} minutes",
     "region": "Region",
     "idleDefaultPlain": "Default",
-    "idleUnread": "can't be read now"
+    "idleUnread": "can't be read now",
+    "restartOff": "It is not running, so it cannot be restarted"
   },
   "pids": {
     "degraded": "running out of process slots",
@@ -853,7 +858,6 @@
   },
   "setup": {
     "region": "Region",
-    "copy": "Copy",
     "copied": "Copied",
     "change": "Change account",
     "connect": "Connect account",
@@ -869,7 +873,7 @@
     "regionSame": "the account's main region",
     "retryConfirm": "Confirm retry",
     "unreadable": "Could not read the account; trying again shortly",
-    "hivesUnreadable": "Could not read the resident Hives; open this view again shortly",
+    "hivesUnreadable": "Can't read the Hives on EC2 now",
     "dismiss": "Dismiss",
     "chooseFirst": "Choose the account for Elastic Workers below first",
     "addConfirmNoCost": "Build 1 Hive in account {{account}}"
@@ -929,8 +933,11 @@
     "lineEven": "Same kind of work: {{who}} and {{other}} cost about the same per accepted run",
     "linePer": "{{v}} per accepted run (model + machine)",
     "lineNone": "No run was accepted in this range; spend {{v}}",
-    "splitLabel": "Model {{model}} · machine {{machine}}",
-    "splitIdle": "EC2 idle {{idle}}"
+    "part": {
+      "model": "Model",
+      "machine": "Machines",
+      "idle": "incl. EC2 idle"
+    }
   },
   "page": {
     "canRun": "Work can run",
@@ -947,7 +954,7 @@
     "broken_other": "{{count}} machines need you",
     "awsAccount": "AWS account",
     "noAccount": "No AWS account connected",
-    "change": "change account",
+    "change": "Change account",
     "elasticLead": "Each task runs in its own AgentCore Runtime microVM, released when it ends · pay per use",
     "machines": "Remote Cloud EC2",
     "noMachines": "No machine yet. With Elastic Workers on you need none.",
@@ -962,15 +969,14 @@
     "identity": "AWS identity",
     "defaultsNever": "never stop when idle",
     "done": "Done",
-    "unreadable": "Could not read where work can run; trying again shortly",
+    "unreadable": "Can't read where work can run now",
     "keepRunning": "Keep running",
     "elasticSection": "Elastic AgentCore Runtime",
     "create": "Create",
     "connect": "Connect",
     "defaultsLine": "Defaults: {{what}}",
-    "editDefaults": "change defaults",
+    "editDefaults": "Change defaults",
     "access": "Who signs in",
-    "settingsOf": "Settings of {{name}}",
     "connectInTerminal": "Connect in terminal",
     "open": "Open",
     "factFree": "{{n}} GB free",
@@ -982,7 +988,19 @@
     "sshUnreachable": "This machine cannot be reached, so it takes no task.",
     "sshUnreachableWhy": "This machine cannot be reached, so it takes no task: {{why}}",
     "partUnread": "part of this could not be read now",
-    "accountsUnread": "The Hives in other accounts can't be read now."
+    "accountsUnread": "The Hives in other accounts can't be read now.",
+    "checking": "Reading what can take work…",
+    "readsAgain": "it is read again by itself shortly",
+    "ready": "Ready",
+    "address": "Address",
+    "copyAddress": "Copy the address",
+    "copyAccount": "Copy the account ID",
+    "brains": "Brains",
+    "spec": "Size",
+    "ownName": "Machine name",
+    "remove": "Remove",
+    "elasticMore": "Size, cost and version",
+    "copyCommand": "Copy the command"
   },
   "plan": {
     "dropped": "Will not go out",
@@ -1482,11 +1500,11 @@
       "look": "See how far it is",
       "answer": "See the question and answer",
       "localAsks": "This pipeline on this machine has a question for you. It goes on once you answer.",
-      "localStopped": "You stopped this pipeline on this machine. Resume it or drop it."
+      "localStopped": "You stopped this pipeline on this machine. Resume it or drop it.",
+      "since": "{{dur}} ago"
     },
     "chats": {
-      "title": "In your chats",
-      "what": "Pipeline · this machine",
+      "title": "Pipelines in your chats",
       "chat": "In the chat “{{title}}”",
       "someChat": "In one of your chats",
       "go": "Go to this chat",
@@ -1545,7 +1563,9 @@
       "spent": "{{v}} spent, model and machines",
       "dropGroup": "Show every group again, not only {{name}}",
       "unread": "can't be read now",
-      "unreadRuns": "The runs on Hives can't be read now. The pipeline evaluation has this machine's."
+      "unreadRuns": "The runs on Hives can't be read now. The pipeline evaluation has this machine's.",
+      "more": "See the details",
+      "less": "Show less"
     },
     "done": {
       "show": "What to list",
@@ -1557,7 +1577,8 @@
       "noMatch": "Nothing done has that name.",
       "earlier_one": "{{count}} earlier",
       "earlier_other": "{{count}} earlier",
-      "noMatchYet": "Nothing with that name in what could be read so far."
+      "noMatchYet": "Nothing with that name in what could be read so far.",
+      "unknown": "Nothing done in what could be read so far."
     },
     "rowsUnread": "Can't read the pipelines of this machine, so they are not counted here.",
     "rowsRefused": "SwarmAI's backend is up but refused to list the pipelines of this machine (HTTP {{code}}), so they are not counted here.",

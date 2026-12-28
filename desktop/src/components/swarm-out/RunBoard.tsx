@@ -9,9 +9,13 @@
  *     work whole, the others only what moves; nothing runs: the machines and the task that
  *     finished last (IdleHero);
  *  4. the pipelines this machine's chats drive (home/InChats);
- *  5. the last 7 days in one line that opens to the history and the pipeline evaluation
+ *  5. the last 7 days in four numbers that open to the history and the pipeline evaluation
  *     (home/Week);
  *  6. what was done, by day, with a search and "pipelines only" (home/DoneSection).
+ *
+ * One card is tinted (docs/design/2026-12-28-page-look.md): what waits first; else the task shown
+ * whole; else, with nothing at work, the machines. Without an AWS account it is the setup guide
+ * above (``guided``).
  *
  * What is counted and what is listed come from one function (home/homeModel), which the nav's
  * key reads too. "Pipelines only" (the old Pipelines view's way in, a Brain's runs) keeps the
@@ -47,6 +51,7 @@ import { UnsentLine } from './list/DoneList';
 import { TaskCard, TaskFrame } from './list/TaskCard';
 import { MOVES } from './list/taskModel';
 import { errorLabel } from './live';
+import { Act } from '../look';
 import { usePlansRead } from './PlanView';
 import { openRunPage } from './run/openRunPage';
 import { useHomeReads } from './useSwarmOutActivity';
@@ -56,8 +61,8 @@ const PipelineRunCard = lazy(() => import('../layout/PipelineRunCard').then((m) 
 /** how often the clocks on the page move without an answer */
 const TICK_MS = 30_000;
 
-export function RunBoard({ hidden = false, fleet = null, fleetFailed = false, now, compact = false, way, guided = false }: {
-  hidden?: boolean; fleet?: SwarmOutFleet | null; fleetFailed?: boolean; now?: number; compact?: boolean;
+export function RunBoard({ hidden = false, fleet = null, fleetFailed = false, onFleetAgain = () => {}, now, compact = false, way, guided = false }: {
+  hidden?: boolean; fleet?: SwarmOutFleet | null; fleetFailed?: boolean; onFleetAgain?: () => void; now?: number; compact?: boolean;
   /** the view a link asked for, and how many were followed (the same one again is news) */
   way?: { to: SwarmOutView; n: number };
   /** no AWS account: the setup guide is above, and only what needs no Hive is said here */
@@ -109,7 +114,7 @@ export function RunBoard({ hidden = false, fleet = null, fleetFailed = false, no
   const read = data !== null || rows !== null;
   useEffect(() => {
     if (!toWeek || !read) return;
-    weekLine.current?.scrollIntoView?.({ block: 'start' });
+    weekLine.current?.closest('section')?.scrollIntoView?.({ block: 'start' });
     weekLine.current?.focus({ preventScroll: true });
     setToWeek(0);
   }, [toWeek, read]);
@@ -152,33 +157,31 @@ export function RunBoard({ hidden = false, fleet = null, fleetFailed = false, no
   const bar = <PipesBar of={pipes ? pipesOf(rows, data?.runs ?? []) : pipelines} value={shown} onChange={pipes ? setPipes : setJudged} />;
   // no AWS account and nothing of this machine: the setup guide says it all
   if (guided && home.known && !stale && !rows?.length && !data?.runs.length && !home.waits.length && !home.refused.length && !home.answered.length && !card) return null;
-  const inChats = <InChats runs={chats} still={still} now={at} onOpen={openLocal} cardRef={chatsRef}
-    onGo={(r) => { void continueInSession(r.ownerSessionId as string, '', getOverlayCtxBridge().resumeSession).then((ok) => { if (!ok) openLocal(r.key); }); }} />;
   return (
     <TaskFrame className="sh-runs" testid="so-run-board" frameRef={root}>
       <FirstLine counts={home.counts} known={home.known && !stale} failed={stale} stale={home.known && stale} fleet={fleet} guided={guided} onChats={toChats} />
-      <Machines fleet={fleet} failed={fleetFailed} />
+      <Machines fleet={fleet} failed={fleetFailed} onAgain={onFleetAgain} />
       {runsFailed && <ReadNote testid="sh-runs-failed" text={t('swarmOut.runsUnreadable')} onAgain={reload} />}
       {!!rowsError && <ReadNote testid="sh-rows-failed" onAgain={reload}
         text={!rows && isApiError(rowsError) && rowsError.statusCode < 500 ? t('swarmOut.home.rowsRefused', { code: rowsError.statusCode }) : t(rows ? 'swarmOut.home.rowsStale' : 'swarmOut.home.rowsUnread')} />}
       {plansFailed && <ReadNote testid="sh-plans-failed" text={t(plans ? 'swarmOut.home.plansStale' : 'swarmOut.home.plansUnread')} onAgain={reloadPlans} />}
       {(data?.errors ?? []).map((e) => <p key={e} className="sh-note">{errorLabel(e)}</p>)}
 
-      <Waits home={home} fleet={fleet} now={at} onOpenRun={onOpen} onOpenLocal={openLocal} onReload={reload} />
+      <Waits home={home} fleet={fleet} now={at} tinted={!guided} onOpenRun={onOpen} onOpenLocal={openLocal} onReload={reload} />
 
       {pipes && (
         <p className="sh-note sh-only" data-testid="sh-only" ref={onlyLine} tabIndex={-1}>{t(pipes.brain ? 'swarmOut.home.onlyOf' : 'swarmOut.home.only', { brain: pipes.brain })}
           {hiddenByPipes > 0 && ` ${t('swarmOut.home.onlyHides', { count: hiddenByPipes })}`}{' '}
-          <button type="button" className="bt-link" onClick={showAll}>{t('swarmOut.home.showAll')}</button></p>
+          <Act small icon="filter_alt_off" onClick={showAll}>{t('swarmOut.home.showAll')}</Act></p>
       )}
-      {idle && !guided && <IdleHero fleet={fleet} last={done[0] ?? null} now={at} onOpenRun={onOpen} onOpenLocal={openLocal} onReload={reload} />}
-      {tasks.map((x, i) => (
+      {idle && !guided && <IdleHero fleet={fleet} last={done[0] ?? null} now={at} tinted={!home.waits.length} onOpenRun={onOpen} onOpenLocal={openLocal} onReload={reload} />}
+      {tasks.map((x) => (
         <div key={x.key} className="sh-task">
-          <TaskCard task={x} brief={x !== whole} from={x.plan?.owner_title} settling={plans === null} {...list} />
-          {i === 0 && inChats}
+          <TaskCard task={x} brief={x !== whole} focus={x === whole && !guided && !home.waits.length} from={x.plan?.owner_title} settling={plans === null} {...list} />
         </div>
       ))}
-      {tasks.length === 0 && inChats}
+      <InChats runs={chats} still={still} now={at} onOpen={openLocal} cardRef={chatsRef}
+        onGo={(r) => { void continueInSession(r.ownerSessionId as string, '', getOverlayCtxBridge().resumeSession).then((ok) => { if (!ok) openLocal(r.key); }); }} />
       <UnsentLine plans={home.pieces.unsent} runs={data?.runs ?? []} asks={data?.asks ?? []} {...list} />
 
       {(data || rows) && <Week data={data} now={at} compact={compact} fleet={fleet} open={week} onOpen={setWeek} lineRef={weekLine}

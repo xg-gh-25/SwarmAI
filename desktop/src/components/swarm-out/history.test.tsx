@@ -4,11 +4,11 @@
  *
  * Questions, one per invariant: (1) is a run "accepted with no one stepping in" only when
  * it was accepted and nobody stepped in, a discarded one never; (2) does one time range,
- * 7 days by default, drive every number (the line, the split, bars, groups, records); (3) past
+ * 7 days by default, drive every number (the four, the split, bars, groups, records); (3) past
  * a month are the bars weeks; (4) is the share next to the same length of time before;
  * (5) does a group row filter the records, and the group's button undo it; (6) does a record open the
  * run's big card, J walking the list; (7) does a group by "where it ran" name EC2 or
- * AgentCore; (8) one screen: the line (the unattended share as a percentage) with its change
+ * AgentCore; (8) one screen: the numbers (the unattended share as a percentage) with its change
  * in points, a cost card whose table is behind 明细, the top five groups with their
  * accepted share, at most five runs that need a look, one spend total everywhere, and every
  * chart in the quiet --so-data-* colours.
@@ -36,7 +36,7 @@ vi.mock('../../services/swarmOut', () => ({
 
 const NOW = new Date(2026, 9, 29, 22, 0).getTime();
 beforeEach(() => { _resetSharedPolls(); });
-/** The line of the Runs view, opened (``shut``: as it is before a click). */
+/** The 7 days of the Runs view, opened (``shut``: as they are before a click). */
 function Page({ shut = false }: { shut?: boolean }) {
   const { data } = useRuns(false);
   const [open, setOpen] = useState(!shut);
@@ -123,6 +123,7 @@ const MACHINES = {
   ec2: [{ hive_id: 'h1', name: 'explorer', instance_type: 'm7g.xlarge', hourly_usd: 0.2, recorded_since: ago(24 * 100), on: [[ago(24 * 100), ago(0)]] as [string, string][] }],
   agentcore: { vcpu: 2, memory_gib: 8, idle_timeout_s: 900, usd_per_vcpu_hour: 0.0895, usd_per_gib_hour: 0.00945 }, estimate: true,
 };
+const costParts = () => screen.getAllByTestId('cost-part').map((e) => e.textContent);
 const showAll = () => fireEvent.click(screen.getByTestId('history-show-all'));
 
 describe('the view', () => {
@@ -134,7 +135,7 @@ describe('the view', () => {
       fetch_error: null, checked_at: ago(0), fetched_at: ago(0) } });
   });
 
-  it('is one line of numbers until it is opened, and says the 7 days again once closed', async () => {
+  it('is four numbers until it is opened, and says the 7 days again once closed', async () => {
     render(<Page shut />);
     const line = await screen.findByTestId('sh-week-line');
     expect(line.getAttribute('aria-expanded')).toBe('false');
@@ -153,7 +154,7 @@ describe('the view', () => {
     // 1 of the 4 runs that ended was accepted with no one stepping in (ve still runs)
     expect(v.getAttribute('data-value')).toBe('1');
     expect(v.textContent).toBe('25% 接受了、没人插手');
-    expect(screen.getByTestId('sh-week-line').textContent).toContain('近 7 天');
+    expect(screen.getByTestId('sh-week').textContent).toContain('近 7 天');
     expect(v.getAttribute('title')).toBe('1 / 4');
     expect(screen.getByTestId('history-window').querySelector('[aria-pressed="true"]')!.textContent).toBe('7 天');
     expect(screen.getByTestId('sh-week-runs').textContent).toBe('5 件');
@@ -169,7 +170,7 @@ describe('the view', () => {
     fireEvent.click(within(screen.getByTestId('history-window')).getByText('30 天'));
     expect(screen.getByTestId('sh-week-share').getAttribute('data-value')).toBe('3');
     expect(screen.getByTestId('sh-week-share').title).toBe('3 / 6');
-    expect(screen.getByTestId('sh-week-line').textContent).toContain('近 30 天');
+    expect(screen.getByTestId('sh-week').textContent).toContain('近 30 天');
     expect(screen.getAllByTestId('history-bar')).toHaveLength(30);
     expect(screen.getAllByTestId('so-done-row')).toHaveLength(7);
     fireEvent.click(within(screen.getByTestId('history-window')).getByText('90 天'));
@@ -216,7 +217,7 @@ describe('the view', () => {
     expect(hero.textContent).toContain('≥');
     expect(screen.getByTestId('sh-week-each').textContent).toMatch(/^≥ \$/);
     // the parts of the same total say "at least" too
-    expect(screen.getByTestId('cost-split-labels').textContent).toMatch(/^模型 ≥ \$[\d.,]+ · 机器 ≥ \$/);
+    expect(costParts().slice(0, 2)).toEqual([expect.stringMatching(/^模型≥ \$[\d.,]+$/), expect.stringMatching(/^机器≥ \$[\d.,]+$/)]);
     expect(detail.textContent).toContain('总花费 ≥ $');
   });
 
@@ -291,7 +292,9 @@ describe('the view', () => {
     for (const id of ['history-look-row', 'so-done-row']) {
       expect(screen.getByTestId(id).textContent).toContain('Read the store');
       expect(screen.getByTestId(id).innerHTML.replace(/data-title="[^"]*"/, '')).not.toContain('W7');
-      expect(within(screen.getByTestId(id)).getByRole('button', { name: 'Read the store' })).toBeTruthy();
+      // the row is the button, named by the run (the list of all says first how it ended)
+      expect(screen.getByTestId(id)).toHaveAccessibleName(id === 'so-done-row' ? '已丢弃 Read the store' : 'Read the store');
+      expect(screen.getByTestId(id).querySelector('button, a')).toBeNull();
     }
   });
 
@@ -344,7 +347,7 @@ describe('the cost card', () => {
     expect(s.querySelector('[data-figure]')!.getAttribute('style')).toContain('--so-data-ok-ink');
     const split = screen.getByTestId('cost-split');
     expect(split.querySelectorAll('[data-seg]').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByTestId('cost-split-labels').textContent).toMatch(/^模型 \$[\d.,]+ · 机器 \$[\d.,]+ · EC2 空闲 \$[\d.,]+$/);
+    expect(costParts()).toEqual([expect.stringMatching(/^模型\$[\d.,]+$/), expect.stringMatching(/^机器\$[\d.,]+$/), expect.stringMatching(/^其中 EC2 空闲\$[\d.,]+$/)]);
     // the table is behind 明细
     expect(screen.queryByTestId('history-cost')).toBeNull();
     expect(screen.queryByTestId('cost-busy')).toBeNull();
@@ -408,6 +411,13 @@ describe('需要看一眼的', () => {
     // a row opens the run's page
     fireEvent.click(rows[0]);
     expect(readRunPage().open?.id).toBe(rs[1].dispatch_id);
+  });
+
+  it('its count is of all that need a look, also while only five are listed', async () => {
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: Array.from({ length: 7 }, (_, i) => run(`x${i}`, result(), { stage: 'closed', why: 'discarded', sent_at: at(0, 1 + i) })), asks: [], errors: [] });
+    render(<Page />);
+    expect(await screen.findAllByTestId('history-look-row')).toHaveLength(5);
+    expect(screen.getByTestId('history-look').querySelector('.lk-count')!.textContent).toBe('7');
   });
 
   it('with nothing to look at: one muted line and the same link', async () => {

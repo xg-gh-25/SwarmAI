@@ -4,6 +4,13 @@ import type { SwarmOutAsk, SwarmOutFleet, SwarmOutFleetHive, SwarmOutRun, SwarmO
 import type { PipelineAnalytics, PipelineRunSummary } from '../../../../services/pipelines';
 import { at, run } from '../../list/__tests__/testRuns';
 
+/** What a person reads of *el*: its text without the names of its icons (hidden from a reader). */
+export function words(el: Element): string {
+  const own = el.cloneNode(true) as Element;
+  own.querySelectorAll('.material-symbols-outlined').forEach((x) => x.remove());
+  return own.textContent ?? '';
+}
+
 /** One run of no plan. */
 export const one = (id: string, stage: NonNullable<SwarmOutRun['stage']>, over: Partial<SwarmOutRun> = {}): SwarmOutRun =>
   run(id, stage, { dispatch_id: id, title: `job ${id}`, plan: null, wp: null, hive: 'explorer', ...over } as Partial<SwarmOutRun>);
