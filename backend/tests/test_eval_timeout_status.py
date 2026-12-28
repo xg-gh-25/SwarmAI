@@ -38,7 +38,7 @@ def test_a_timeout_is_not_scored_but_keeps_the_bvt_and_a_red_line_red():
     a, b = _case("A"), dict(_case("B"), redline=True)
     b["validated_by_4gate"] = compute_case_stamp(b)
     results = [{"id": "A", "status": "passed"}, {"id": "B", "status": "timeout"}]
-    assert er.compute_scores([a, b], results)["scored_count"] == 1   # the timeout is not definite
+    assert er.compute_scores(results)["scored_count"] == 1   # the timeout is not definite
     bvt = er.compute_bvt([a, b], results)
     assert bvt["timeout"] == 1 and bvt["green"] is False
     assert er.compute_redline([a, b], results)["violated"] is True

@@ -4,9 +4,7 @@ Covers the eval-gate hardening (run_5edf2cc0, gaps G1/G3/G8):
 - compute_case_stamp is CANONICAL — invariant to dict key ordering and to the
   _origin tag eval_service injects on load (Gate-1 BLOCK-A: a naive sha256(dict)
   mismatches after a yaml round-trip → BVT empties → gate RED forever).
-- gate_teeth requires a negative_command on gate-eligible programmatic cases,
-  but ONLY on non-grandfathered ones (Gate-1 BLOCK-D: enforcing it on the legacy
-  corpus, which has zero negatives, would fail-all → can't stamp → BVT empties).
+- gate_teeth requires a negative_command on gate-eligible programmatic cases.
 """
 import sys
 from pathlib import Path
@@ -86,11 +84,11 @@ def test_excluded_fields_are_the_expected_set():
     )
 
 
-# ── G3: gate_teeth (new-cases-only) ───────────────────────────────────
+# ── G3: gate_teeth ───────────────────────────────────
 
 def test_teeth_fails_new_gate_eligible_without_negative():
     """A NEW gate-eligible programmatic case with no negative_command FAILS."""
-    ok, errs = gate_teeth(_case(), grandfathered=False)
+    ok, errs = gate_teeth(_case())
     assert not ok
     assert any("negative" in e.lower() for e in errs)
 
@@ -98,19 +96,12 @@ def test_teeth_fails_new_gate_eligible_without_negative():
 def test_teeth_passes_with_negative_command():
     c = _case(verification={"file": "README.md", "expected_contains": "Swarm",
                             "negative_command": "false"})
-    ok, errs = gate_teeth(c, grandfathered=False)
-    assert ok, errs
-
-
-def test_teeth_grandfathers_legacy():
-    """Legacy cases (grandfathered=True) pass even without a negative — Gate-1
-    BLOCK-D: enforcing teeth on the legacy corpus would empty the BVT."""
-    ok, errs = gate_teeth(_case(), grandfathered=True)
+    ok, errs = gate_teeth(c)
     assert ok, errs
 
 
 def test_teeth_ignores_non_gate_eligible():
     """An llm case is never gate-eligible → teeth does not apply."""
     c = _case(eval_method="llm", evaluators=["llm_judge"])
-    ok, errs = gate_teeth(c, grandfathered=False)
+    ok, errs = gate_teeth(c)
     assert ok, errs

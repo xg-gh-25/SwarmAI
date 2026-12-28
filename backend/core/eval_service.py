@@ -869,7 +869,7 @@ class EvalService:
         from scripts.golden_case_validator import _is_gate_eligible, validate_case
 
         others = [c for c in self._cases if c.get("id") != case.get("id")]
-        ok, report = validate_case(case, others, for_public=False, grandfathered=False,
+        ok, report = validate_case(case, others, for_public=False,
                                    root=self._workspace_root)
         stamp = report.pop("stamp", None)
         checks = [{"name": n, "ok": r[0], "errors": list(r[1])} for n, r in report.items()]

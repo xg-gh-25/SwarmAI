@@ -6,17 +6,6 @@ categories:
 - recall
 - loop_active
 - ddd_informed
-evaluator_types:
-  programmatic:
-  - canary_pass
-  - file_contains
-  - keyword_match
-  - trajectory_exact
-  - trajectory_in_order
-  - trajectory_any_order
-  llm_judge:
-  - goal_success
-  - quality_score
 dimensions:
 - factual_accuracy
 - judgment_quality

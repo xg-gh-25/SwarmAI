@@ -272,9 +272,9 @@ def test_cli_main_exits_zero_on_clean_public_pass(tmp_path):
         "affected_by": ["backend/core/context_injector.py"],
         "evaluators": ["canary_pass"],
         "verification": {
-            "command": "python backend/scripts/recall_chain_probe.py resume_fill",
-            "expected_contains": "RESUME_FILL_OK",
-            "negative_command": "python backend/scripts/recall_chain_probe.py resume_fill negative",
+            "command": "python backend/scripts/recall_chain_probe.py entry_recall",
+            "expected_contains": "ENTRY_RECALL_OK",
+            "negative_command": "python backend/scripts/recall_chain_probe.py entry_recall negative",
         },
     }
     cf = tmp_path / "case.json"
@@ -441,8 +441,7 @@ def test_gate_gating(case, ok):
 def test_validate_case_runs_gate_gating():
     from scripts.golden_case_validator import validate_case
 
-    ok, report = validate_case(_gq(gating="gate", eval_method="llm"), [], for_public=False,
-                               grandfathered=True)
+    ok, report = validate_case(_gq(gating="gate", eval_method="llm"), [], for_public=False)
     assert ok is False and report["gating"][0] is False
 
 

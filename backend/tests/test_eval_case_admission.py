@@ -38,10 +38,9 @@ def test_gate_purpose(purpose, both, ok):
     assert gate_purpose(case, require_both=both)[0] is ok
 
 
-def test_validator_needs_purpose_for_new_cases_only():
+def test_validator_needs_purpose():
     no_purpose = {k: v for k, v in _case("N", assertions=["x"]).items() if k != "purpose"}
     assert validate_case(no_purpose, [], for_public=False)[1]["purpose"][0] is False
-    assert "purpose" not in validate_case(no_purpose, [], for_public=False, grandfathered=True)[1]
 
 
 @pytest.fixture

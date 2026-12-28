@@ -48,7 +48,7 @@ class TestEvalRecallAtK:
             "query": "where is the sqlite graph store architecture",
             "gold": ["TECH.md", "Architecture"], "k": 3, "corpus": _DDD_CORPUS,
         }}
-        r = eval_recall_at_k(case, None)
+        r = eval_recall_at_k(case)
         assert r["status"] == "passed", f"(TECH.md, Architecture) should rank in top-3: {r}"
         assert r["recall_at_k"] == 1
 
@@ -60,12 +60,12 @@ class TestEvalRecallAtK:
             "query": "the sqlite graph store architecture",
             "gold": ["PRODUCT.md", "Architecture"], "k": 3, "corpus": _DDD_CORPUS,
         }}
-        r = eval_recall_at_k(case, None)
+        r = eval_recall_at_k(case)
         # "Architecture" exists only in TECH.md; PRODUCT.md/Architecture is not a real hit
         assert r["recall_at_k"] == 0, "wrong-doc section must not match (doc,section key)"
 
     def test_misconfigured_case_errors_not_fails(self):
-        r = eval_recall_at_k({"verification": {"domain": "ddd"}}, None)  # no query/gold/corpus
+        r = eval_recall_at_k({"verification": {"domain": "ddd"}})  # no query/gold/corpus
         assert r["status"] == "error", "a misconfigured case is error, not a recall failure"
 
 
@@ -98,7 +98,7 @@ class TestRealCorpus:
             "domain": "context_files", "file": "MEMORY.md",
             "query": query, "gold": acceptable, "k": 5, "corpus": content,
         }}
-        r = eval_recall_at_k(case, None)
+        r = eval_recall_at_k(case)
         assert r["status"] == "passed", f"context_files must surface an intent-acceptable section: {r}"
         assert r["recall_at_k"] == 1
 

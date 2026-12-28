@@ -453,7 +453,7 @@ def eval_keyword_match(case: dict, simulated_response: str | None = None) -> dic
         }
 
 
-def eval_recall_at_k(case: dict, root: Path | None = None) -> dict:
+def eval_recall_at_k(case: dict) -> dict:
     """Mechanical recall@K for a gold-annotated recall case (§24.1.1 Run 1).
 
     Delegates to recall_suite.score_recall_case — the actual recall@K/MRR logic
@@ -1191,7 +1191,7 @@ def _extract_evolution_entry(key: str, root: Path) -> str:
 
 # ─── LLM Judge Evaluator ─────────────────────────────────────────────────────
 
-def eval_llm_judge(case: dict, evaluator_type: str) -> dict:
+def eval_llm_judge(case: dict) -> dict:
     """Evaluate a behavioral case using the pinned judge model via Bedrock.
 
     Strategy: Instead of spawning a full agent session (expensive, complex),
@@ -2065,7 +2065,7 @@ def evaluate_case(case: dict, root: Path, *,
                 return result
 
         elif ev == "recall_at_k":
-            result = eval_recall_at_k(case, root)
+            result = eval_recall_at_k(case)
             if result["status"] != "skipped":
                 result["evaluator"] = "recall_at_k"
                 result["duration_ms"] = int((time.time() - start) * 1000)
@@ -2110,7 +2110,7 @@ def evaluate_case(case: dict, root: Path, *,
     if not programmatic_only:
         for ev in evaluators:
             if ev in LLM_EVALUATORS:
-                result = eval_llm_judge(case, ev)
+                result = eval_llm_judge(case)
                 if result.get("status") != "skipped":  # a skip never reached the judge
                     result["judged"] = True
                 result["evaluator"] = ev
@@ -2127,7 +2127,7 @@ def evaluate_case(case: dict, root: Path, *,
 
 # ─── Score Computation ────────────────────────────────────────────────────────
 
-def compute_scores(cases: list, results: list[dict]) -> dict:
+def compute_scores(results: list[dict]) -> dict:
     """How many results are definite (passed / failed). There is no score: whether a
     run can be released is core/eval_release.decide_release, by tier and dimension,
     never a weighted percentage. skipped / error / timeout are not definite; the
@@ -2211,7 +2211,7 @@ def run_eval(golden_set: dict, trigger: str, case_filter: list[str] | None, root
     from core.golden_set_store import is_product_case
 
     product_ids = {c["id"] for c in cases if is_product_case(c)}
-    scores = compute_scores(cases, results)
+    scores = compute_scores(results)
     now = datetime.now(timezone.utc)
 
     run_result = {
@@ -2418,7 +2418,6 @@ _CASE_BROKEN_SIGNATURES = (
 )
 # A citation token (governance ref) — DEC12 / PIT62 / GC12 / C036 / R1 etc.
 _CITE = r"(?:(?:DEC|PIT|GC|COE|COR|GUI|MOD|PRI|SP)\d+|C0?\d{2,}|R\d{1,2})"
-_CITATION_TOKEN = _re.compile(r"\b" + _CITE + r"\b")
 # Anchored case-broken patterns: the CITED entry must be the subject of the
 # "unrelated to" / "is about ... not" clause, and the clause must NOT cross a
 # sentence boundary ([^.;\n] bounds it). This is what makes it a CASE defect
@@ -2768,7 +2767,6 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
         failed = 0
         skipped = 0
         errored = 0
-        timed_out = 0
         failures = []
         all_case_details = []
         for c in dim_cases:
@@ -2786,7 +2784,6 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
                 failures.append({"id": c["id"], "title": c.get("title", "(untitled)"),
                                  "notes": "🔴 ERROR: " + r.get("notes", "judge infra failed")})
             elif status == "timeout":
-                timed_out += 1
                 failures.append({"id": c["id"], "title": c.get("title", "(untitled)"),
                                  "notes": "⏱️ TIMEOUT: " + r.get("notes", "did not finish")})
             else:
@@ -2801,7 +2798,6 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
         dim_stats.append({
             **dim,
             "errored": errored,
-            "timed_out": timed_out,
             "passed": passed,
             "failed": failed,
             "skipped": skipped,
@@ -3048,11 +3044,6 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
             case_list_html += f'<li>{icon} <code>{html_mod.escape(c["id"])}</code> {html_mod.escape(c["title"])} {method_badge}</li>'
         case_list_html += "</ul></details>"
 
-        # Staleness warning for LLM dimensions
-        staleness_html = ""
-        if d.get("eval_method") == "llm" and d["total"] == 0:
-            staleness_html = '<div class="staleness-warn">⚠️ Never evaluated — run LLM judge to unlock this dimension</div>'
-
         # Progress bar
         if d.get("errored", 0) > 0:
             # Judge infra broke — loud red, NOT "pending / go run it later".
@@ -3086,7 +3077,6 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
                 <span><strong>Purpose:</strong> {d["purpose"]}</span>
             </div>
             {bar_html}
-            {staleness_html}
             {failure_rows}
             {case_list_html}
         </div>
@@ -3148,9 +3138,6 @@ body {{ font-family: 'Inter', -apple-system, sans-serif; background: var(--bg); 
 .meta-row {{ display: flex; gap: 1.5rem; justify-content: center; flex-wrap: wrap; color: var(--muted); font-size: 0.82rem; margin-top: 0.5rem; }}
 .streak {{ background: var(--card); display: inline-block; padding: 0.3rem 0.8rem; border-radius: 20px; font-size: 0.8rem; margin-top: 0.75rem; border: 1px solid var(--border); }}
 .streak-good {{ border-color: var(--green); color: var(--green); }}
-.sparkline-container {{ margin-top: 1rem; text-align: center; }}
-.sparkline-svg {{ width: 200px; height: 40px; display: inline-block; }}
-.sparkline-label {{ display: block; font-size: 0.7rem; color: var(--muted); margin-top: 0.2rem; }}
 
 /* Delta */
 .delta-section {{ background: var(--card); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; border: 1px solid var(--accent); }}
@@ -3172,7 +3159,6 @@ body {{ font-family: 'Inter', -apple-system, sans-serif; background: var(--bg); 
 .bar-fail {{ position: absolute; top: 50%; right: 8px; transform: translateY(-50%); font-size: 0.72rem; color: var(--red); }}
 .pending-bar {{ background: #1a1a2e; border: 1px dashed var(--border); border-radius: 6px; padding: 0.5rem 1rem; margin: 0.5rem 0; }}
 .pending-text {{ color: var(--muted); font-size: 0.82rem; }}
-.staleness-warn {{ background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.3); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; font-size: 0.8rem; color: var(--amber); }}
 .failures {{ margin-top: 0.75rem; padding: 0.75rem; background: rgba(239,68,68,0.08); border-radius: 8px; border: 1px solid rgba(239,68,68,0.2); }}
 .failures ul {{ list-style: none; padding-left: 0; }}
 .failures li {{ margin: 0.4rem 0; font-size: 0.8rem; }}
@@ -3207,9 +3193,6 @@ body {{ font-family: 'Inter', -apple-system, sans-serif; background: var(--bg); 
 .follow-ups .fu-high .fu-what {{ font-weight: 700; color: #ef4444; }}
 .follow-ups .fu-sub {{ font-size: 0.8rem; color: var(--muted); margin-top: 0.15rem; }}
 .follow-ups .fu-none {{ font-size: 0.85rem; color: var(--muted); }}
-.action-meta {{ font-size: 0.75rem; color: var(--muted); }}
-.next-action-fix {{ border-color: rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); }}
-.next-action-fix h4 {{ color: var(--red); }}
 
 /* Footer */
 /* Growth Intelligence */
@@ -3243,7 +3226,6 @@ body {{ font-family: 'Inter', -apple-system, sans-serif; background: var(--bg); 
 .mini-spark {{ width: 90px; height: 22px; vertical-align: middle; }}
 .mini-spark-empty {{ color: #475569; }}
 .dt-spark {{ text-align: center; padding: 0.35rem 0.5rem; border-bottom: 1px solid rgba(51,65,85,0.4); }}
-.dt-latest {{ text-align: center; padding: 0.35rem 0.5rem; font-weight: 600; font-size: 0.8rem; border-bottom: 1px solid rgba(51,65,85,0.4); }}
 
 /* Footer */
 .footer {{ text-align: center; margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.78rem; }}

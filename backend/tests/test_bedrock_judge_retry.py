@@ -187,7 +187,7 @@ def test_eval_llm_judge_self_heals_on_transient_auth_error():
          patch.object(bedrock, "get_client", return_value=client), \
          patch.object(bedrock, "evict_client"), \
          patch.object(eval_runner, "_get_judge_model", return_value="us.anthropic.claude-opus-4-6-v1"):
-        result = eval_runner.eval_llm_judge(case, "goal_success")
+        result = eval_runner.eval_llm_judge(case)
 
     assert result["status"] != "error", f"judge should self-heal, got: {result}"
     assert result["status"] == "passed"
@@ -361,7 +361,7 @@ def test_eval_llm_judge_uses_failfast_timeout_and_keeps_throttle_retry():
 
     with patch.object(bedrock, "converse_with_retry", side_effect=_capturing_converse), \
          patch.object(eval_runner, "_get_judge_model", return_value="us.anthropic.claude-opus-4-6-v1"):
-        result = eval_runner.eval_llm_judge(case, "goal_success")
+        result = eval_runner.eval_llm_judge(case)
 
     assert result["status"] == "passed"
     assert captured.get("read_timeout") == 60, "judge must use the 60s fail-fast read timeout"

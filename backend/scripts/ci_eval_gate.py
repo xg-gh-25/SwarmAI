@@ -162,8 +162,7 @@ def check_gate(root: Path) -> tuple[int, str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Git-bound eval gate (pure check).")
-    ap.add_argument("--project", default="SwarmAI")  # reserved; single-project today
-    args = ap.parse_args()
+    ap.parse_args()
     try:
         root = _find_workspace_root()
     except Exception as e:

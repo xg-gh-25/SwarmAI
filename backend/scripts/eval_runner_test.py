@@ -93,13 +93,12 @@ class TestComputeScores:
     decision is core/eval_release, tested in tests/test_eval_release.py)."""
 
     def test_counts_definite_results_only(self):
-        cases = [{"dimension": "cognition"}] * 4
         results = [{"status": "passed"}, {"status": "failed"}, {"status": "skipped"}, {"status": "timeout"}]
-        scores = compute_scores(cases, results)
+        scores = compute_scores(results)
         assert scores == {"scored_count": 2, "skipped_count": 2}
 
     def test_no_percentage_is_returned(self):
-        scores = compute_scores([{"dimension": "cognition"}], [{"status": "passed"}])
+        scores = compute_scores([{"status": "passed"}])
         assert "overall" not in scores and "dimensions" not in scores
 
 
@@ -558,28 +557,26 @@ class TestJudgeFailureIsErrorNotSkip:
     def test_invalid_model_is_error(self):
         with patch.object(eval_runner_mod, "_get_judge_model",
                           return_value="us.anthropic.bogus-model-does-not-exist"):
-            r = eval_llm_judge(self._CASE, "goal_success")
+            r = eval_llm_judge(self._CASE)
         assert r["status"] == "error", f"judge infra fail must be error, got {r['status']}"
 
     def test_malformed_case_still_skips(self):
         bad = {"id": "X", "scenario": {"turns": []}, "assertions": [],
                "evaluators": ["goal_success"], "title": "t"}
-        r = eval_llm_judge(bad, "goal_success")
+        r = eval_llm_judge(bad)
         assert r["status"] == "skipped", "malformed case is a legit skip, not error"
 
     def test_error_excluded_from_score_no_inflation(self):
         # 1 mechanical pass + 1 judge error must NOT yield 100% on the error.
-        cases = [{"id": "A", "dimension": "d"}, {"id": "B", "dimension": "d"}]
         results = [{"id": "A", "status": "passed"}, {"id": "B", "status": "error"}]
-        s = compute_scores(cases, results)
+        s = compute_scores(results)
         assert s["scored_count"] == 1  # only the pass counts
         # The error is not hidden: it is a not-run case in the release decision's
         # denominator (tests/test_eval_release.py).
 
     def test_all_error_does_not_count_as_passed(self):
-        cases = [{"id": "A", "dimension": "d"}]
         results = [{"id": "A", "status": "error"}]
-        s = compute_scores(cases, results)
+        s = compute_scores(results)
         assert s["scored_count"] == 0
 
 
@@ -945,7 +942,7 @@ class TestJudgeReplyShapes:
                                                        "reasoning": "it did"}],
                                 "verdict": "passed", "confidence": "0.88", "notes": "compliant"})
         with patch("jobs.bedrock.converse_with_retry", return_value=reply):
-            r = er.eval_llm_judge(self._RUBRIC, "goal_success")
+            r = er.eval_llm_judge(self._RUBRIC)
         assert r["status"] == "passed" and "0.88" in r["notes"], r
 
     @pytest.mark.parametrize("judge", ["decision", "rubric"])
@@ -961,7 +958,7 @@ class TestJudgeReplyShapes:
         from backend.scripts import eval_runner as er
         with patch("jobs.bedrock.converse_with_retry", return_value=reply):
             r = (er._judge_decision_direction(self._DECISION, "an answer") if judge == "decision"
-                 else er.eval_llm_judge(self._RUBRIC, "goal_success"))
+                 else er.eval_llm_judge(self._RUBRIC))
         assert r["status"] == "error" and f"reply {kind}" in r["notes"], r
 
     def test_both_judges_force_the_verdict_tool_with_their_schema(self):
@@ -977,7 +974,7 @@ class TestJudgeReplyShapes:
              patch.object(er, "RUBRIC_JUDGE_MAX_TOKENS", 1234), \
              patch.object(er, "RUBRIC_JUDGE_SYSTEM", "rubric system"):
             er._judge_decision_direction(self._DECISION, "an answer")
-            er.eval_llm_judge(self._RUBRIC, "goal_success")
+            er.eval_llm_judge(self._RUBRIC)
         schemas = [kw["tool_config"]["tools"][0]["toolSpec"]["inputSchema"]["json"] for kw in seen]
         assert schemas == [er.DECISION_JUDGE_SCHEMA, er.RUBRIC_JUDGE_SCHEMA]
         assert all(kw["tool_config"]["toolChoice"] == {"tool": {"name": "verdict"}} for kw in seen)

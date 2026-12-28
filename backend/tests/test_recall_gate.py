@@ -86,14 +86,14 @@ def test_missing_corpus_and_source_is_error_not_silent_pass():
     """No corpus AND no corpus_source → fail-loud error, never a silent pass."""
     case = _stamped_recall_case(gold=["TECH.md", "Architecture"])
     del case["verification"]["corpus_source"]
-    res = eval_recall_at_k(case, _REPO)
+    res = eval_recall_at_k(case)
     assert res["status"] == "error"
 
 
 def test_corpus_source_missing_doc_is_error():
     """corpus_source pointing at a nonexistent doc → error (fail-loud)."""
     case = _stamped_recall_case(gold=["NOPE.md", "Architecture"], doc="NOPE.md")
-    res = eval_recall_at_k(case, _REPO)
+    res = eval_recall_at_k(case)
     assert res["status"] == "error"
 
 
@@ -102,7 +102,7 @@ def test_corpus_source_wrong_type_is_error_not_crash():
     → fail-LOUD error, NEVER an uncaught AttributeError (Gate-2 adversarial BUG#1)."""
     case = _stamped_recall_case(gold=["TECH.md", "Architecture"])
     case["verification"]["corpus_source"] = "invalid-not-a-dict"
-    res = eval_recall_at_k(case, _REPO)  # must not raise
+    res = eval_recall_at_k(case)  # must not raise
     assert res["status"] == "error"
     assert "corpus_source must be a dict" in res["notes"]
 

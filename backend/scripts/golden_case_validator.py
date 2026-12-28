@@ -12,12 +12,12 @@ Gates:
   G2 duplicate    — structural similarity vs existing (same verification target)
   G3 non-vacuous  — assertion isn't trivially true (no echo-its-own-literal,
                     no match-anything grep)  [design's G4]
-  gate_teeth      — (new gate-eligible only) declares verification.negative_command
-  gate_refs       — (non-grandfathered) dotted refs resolve non-empty (anti-drift)
+  gate_teeth      — (gate-eligible only) declares verification.negative_command
+  gate_refs       — dotted refs resolve non-empty (anti-drift)
   gate_redline    — if `redline` present it must be bool; if true it must carry a
                     RUNNABLE evaluator (else it always-skips = always-passes = an
                     unenforceable red-line). run_21490939.
-  gate_dimension  — (non-grandfathered) dimension is cognition / quality /
+  gate_dimension  — dimension is cognition / quality /
                     responsibility (cost and performance are read online, no case)
   gate_offline    — an offline (behavior) case has a prompt, expected tool steps, and
                     a rubric that says when it passes and when it fails
@@ -119,16 +119,12 @@ def _is_gate_eligible(case: dict) -> bool:
             and bool(set(case.get("evaluators", [])) & _GATE_ELIGIBLE_EVALUATORS))
 
 
-def gate_teeth(case: dict, grandfathered: bool = False) -> tuple[bool, list[str]]:
+def gate_teeth(case: dict) -> tuple[bool, list[str]]:
     """G3 teeth — a gate-eligible programmatic case must declare a negative check
     (verification.negative_command) so it can be proven to go RED on broken input.
 
-    Only enforced on NEW (non-grandfathered) gate-eligible cases. Legacy cases
-    predate this requirement and have zero negatives; enforcing it on them would
-    fail-all → can't stamp → BVT empties (Gate-1 BLOCK-D). They are grandfathered
-    until retrofitted. Non-gate-eligible cases (llm/behavior) never gate, so teeth
-    does not apply."""
-    if grandfathered or not _is_gate_eligible(case):
+    Non-gate-eligible cases (llm/behavior) never gate, so teeth does not apply."""
+    if not _is_gate_eligible(case):
         return True, []
     v = case.get("verification", {}) or {}
     if not (v.get("negative_command") or "").strip():
@@ -474,33 +470,28 @@ def gate_refs(case: dict, root: Path | None = None) -> tuple[bool, list[str]]:
 
 
 def validate_case(case: dict, existing: list[dict], for_public: bool,
-                  grandfathered: bool = False, root: Path | None = None) -> tuple[bool, dict]:
-    """Run all gates. privacy_scan runs ONLY for_public (PROMOTE). gate_teeth +
-    gate_refs are skipped for grandfathered (legacy) cases (so the pre-existing
-    drifted corpus doesn't all fail at once — same containment as gate_teeth). New/
-    edited cases MUST pass gate_refs. Returns (ok, report) where report maps gate
-    name → (ok, errors). On a clean pass, report["stamp"] carries the content-bound
-    validated_by_4gate value for the caller to persist."""
+                  root: Path | None = None) -> tuple[bool, dict]:
+    """Run all gates. privacy_scan runs ONLY for_public (PROMOTE). Returns (ok, report)
+    where report maps gate name → (ok, errors). On a clean pass, report["stamp"] carries
+    the content-bound validated_by_4gate value for the caller to persist."""
     report = {}
     g1 = gate_schema(case); report["schema"] = g1
     g2 = gate_duplicate(case, existing); report["duplicate"] = g2
     g3 = gate_non_vacuous(case); report["non_vacuous"] = g3
-    g4 = gate_teeth(case, grandfathered=grandfathered); report["teeth"] = g4
-    # gate_redline runs for ALL cases (incl. grandfathered): the marker is opt-in,
-    # so a legacy case without `redline` passes vacuously — but if any case (new or
-    # old) IS marked redline, the marker must be valid + enforceable.
+    g4 = gate_teeth(case); report["teeth"] = g4
+    # the redline marker is opt-in: a case without it passes; a marked one must be
+    # valid + enforceable.
     g_rl = gate_redline(case); report["redline"] = g_rl
     g_gt = gate_gating(case); report["gating"] = g_gt
     gates = [g1, g2, g3, g4, g_rl, g_gt]
-    if not grandfathered:
-        g5 = gate_refs(case, root=root); report["refs"] = g5
-        gates.append(g5)
-        g6 = gate_purpose(case, require_both=for_public); report["purpose"] = g6
-        gates.append(g6)
-        g7 = gate_dimension(case); report["dimension"] = g7
-        gates.append(g7)
-        g8 = gate_offline(case); report["offline"] = g8
-        gates.append(g8)
+    g5 = gate_refs(case, root=root); report["refs"] = g5
+    gates.append(g5)
+    g6 = gate_purpose(case, require_both=for_public); report["purpose"] = g6
+    gates.append(g6)
+    g7 = gate_dimension(case); report["dimension"] = g7
+    gates.append(g7)
+    g8 = gate_offline(case); report["offline"] = g8
+    gates.append(g8)
     if for_public:
         gp = privacy_scan(case); report["privacy"] = gp
         gates.append(gp)
