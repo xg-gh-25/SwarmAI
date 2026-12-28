@@ -218,8 +218,4 @@ desktop_main.py:run_pipeline_v1  # exempt: via run_protocol cli_main: pipeline r
 desktop_main.py:write_startup_log  # exempt: startup.log in the log dir (marker only in the module docstring)
 scripts/meta_shape_migrate.py:_identities  # exempt: writes a copy into a TemporaryDirectory to parse it (marker only in the module docstring)
 scripts/meta_shape_migrate.py:main  # exempt: one-time; governed files go through governed_edit.apply_user_edit, os.replace only for non-governed deep-reference files, copy2 for the backup
-scripts/migrate_gaps_out_of_ddd.py:_append  # exempt: the migration's record JSONL (a path the caller names, app data by default)
-scripts/migrate_gaps_out_of_ddd.py:_tar_backup  # exempt: tar.gz backup of the files before the migration; they are only read
-scripts/migrate_gaps_out_of_ddd.py:_write_archive  # exempt: the retired-gaps archive under Knowledge/Archives (not a governed root; written before any withdrawal)
-scripts/migrate_gaps_out_of_ddd.py:_write_report  # exempt: the dry-run report into the --out directory
 routers/attention.py:report_attempt  # exempt: records the Swarm Out session's report on an attempt in attention_auto.json in the app data dir (core.attention_auto.report); the module names Knowledge/ only in its design reference

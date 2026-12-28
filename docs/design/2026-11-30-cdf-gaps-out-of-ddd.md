@@ -1,15 +1,15 @@
 ---
 title: CDF：gap 移出 DDD（方案 A）
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-28
 project: SwarmAI
-status: 已实现（P1–P5、P7；P6 迁移留待 Host 上与 XG 一起运行）。设计 r2，XG 于 2026-11-30 对 §8 两项做了决定
+status: 已实现（P1–P5、P7；P6 于 2026-12-28 按 XG 的话改为直接删除现存条目，不归档不备份，迁移脚本已删）。设计 r2，XG 于 2026-11-30 对 §8 两项做了决定
 follows: 2026-10-30-cdf-gap-lifecycle.md（gap 的关闭，本设计取代它）· 2026-10-31-continue-lookback-todo.md（D2 的一部分被推翻，见 §2.7）
 ---
 
 # CDF：gap 移出 DDD（方案 A）
 
-状态：已实现（§5 的 P1–P5 和 P7；P6 迁移要在 Host 上由 XG 本人授权后运行，脚本带 dry run）。实现与设计不同的几处见 §9。
+状态：已实现（§5 的 P1–P5 和 P7；P6 见文首的状态）。实现与设计不同的几处见 §9。
 以下是实现前的设计正文。文中关于代码的每一句都是当时读代码得来的，
 行号以 `c35a3aceb` 为准，路径不带前缀的都在 `backend/` 下。数据取自同步到 Hive 的 SwarmAI Brain 的
 `IMPROVEMENT.md`；只有 Host 上才有的数字（近 7 天写入量、关闭数、召回率）沿用任务里给的 Host 实测值，已注明。

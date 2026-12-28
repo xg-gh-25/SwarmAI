@@ -120,8 +120,6 @@ def test_the_gap_close_code_is_gone() -> None:
     hits = []
     for path in [*BACKEND.glob("core/**/*.py"), *BACKEND.glob("routers/**/*.py"),
                  *BACKEND.glob("scripts/*.py")]:
-        if path.name == "migrate_gaps_out_of_ddd.py":
-            continue            # the migration reads the old shape on purpose
         if "brain_bootstrap" in path.parts:
             continue            # a new Brain's "no evidence yet" entries: no CDF gap (W11)
         text = path.read_text(encoding="utf-8")
