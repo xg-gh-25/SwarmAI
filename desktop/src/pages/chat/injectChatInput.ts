@@ -52,9 +52,9 @@ export interface InjectChatInputDetail {
   attachments?: UnifiedAttachment[];
   /** The chat tab it is for, when it was not dispatched in the click itself: nothing happens
    *  once another tab is the active one, or the tab shows another session than `sessionId`
-   *  (outcome 'elsewhere'). */
+   *  (null: any session) (outcome 'elsewhere'). */
   tabId?: string;
-  sessionId?: string;
+  sessionId?: string | null;
   /** Written back by the listener (ChatInput) while the event is dispatched: what it did
    *  with the text. Absent when no chat input is listening (e.g. a read-only tab). */
   outcome?: InjectOutcome;

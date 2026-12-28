@@ -242,6 +242,10 @@ POST /api/canvas/pictures {name, sha256} | {name, data, media_type} → {path}
   until it left (`sent`) or is gone (pending again), also after a restart; until then its
   comments are in no other message. Comments put behind a draft stay pending until a message
   with that text leaves. What the backend did not take yet is kept in the app's local storage.
+- Before a chat's first message there is no session, so the list is the tab's and is kept whole in
+  the app's local storage. When the tab shows its session, the list becomes the session's: the
+  comments are saved there, and a message that left meanwhile is told then. Closing the tab
+  before that drops them.
 - A receipt can be taken back: all chat slots stay busy, the message goes to the queue and is
   cancelled there, or is handed back to the app. The backend then makes its comments pending
   again (`canvas_turn.taken_back`); `sent` for a message that is not there answers 409, and the

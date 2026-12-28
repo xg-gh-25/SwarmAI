@@ -23,8 +23,7 @@ import type { CanvasCollapse, CanvasTabId } from '../../hooks/useCanvasHost';
 import { CanvasRuns, CanvasRunsTab } from './CanvasRuns';
 import { CanvasBeside, CanvasShown, type LeftState } from './CanvasBeside';
 import { CanvasChat } from './canvasChat';
-import { loadCanvasComments } from '../../services/canvasComments';
-import { moveTabComments } from '../../hooks/useReviewMode';
+import { adoptTabList, loadCanvasComments, tabList } from '../../services/canvasComments';
 import { isRemote } from '../../services/remoteSession';
 import type { CanvasSide } from './canvasSplit';
 import { useCanvasSearch } from './useCanvasSearch';
@@ -143,13 +142,14 @@ function FileViewerPanelImpl({
     if (openedFile && !controlledTab) setLocalCanvasTab('artifacts');
   }, [openedFile, controlledTab]);
 
-  // The chat its files belong to: their comments are kept with its session.
+  // The chat its files belong to: their comments are kept with its session, and with its tab
+  // before the first message.
   const chatSession = props.runsSessionId ?? null;
-  const chat = useMemo(() => ({ sessionId: chatSession, tabId: railTabId }), [chatSession, railTabId]);
+  const chat = useMemo(() => (chatSession || railTabId ? { sessionId: chatSession, tabId: railTabId } : null), [chatSession, railTabId]);
   useEffect(() => {
-    if (!chatSession || isRemote(chatSession)) return;
-    void loadCanvasComments(chatSession);
-    if (railTabId) moveTabComments(chatSession, railTabId);
+    if (chatSession ? isRemote(chatSession) : !railTabId) return;
+    void loadCanvasComments(chatSession ?? tabList(railTabId!));
+    if (chatSession && railTabId) adoptTabList(chatSession, railTabId);
   }, [chatSession, railTabId]);
   // What the turn that read them made of its comments: asked once, when it is over (a session
   // shown later is read above).

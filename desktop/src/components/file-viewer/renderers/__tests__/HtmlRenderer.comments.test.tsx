@@ -208,16 +208,25 @@ describe('a comment on the page', () => {
     expect(commentPosts()[0][1]).toMatchObject({ comment: { anchor: { kind: 'file' } } });
   });
 
-  it('no chat, or no session yet: no comments, and the page still stays in place', async () => {
+  it('no chat: no comments, and the page still stays in place', async () => {
     await open([0, 's1', false]);
     await page('select', spot());
     expect(screen.queryByTestId('selection-toolbar')).toBeNull();
     expect(screen.queryByTestId('html-comment-mode')).toBeNull();
-    cleanup();
-    await open([0, null]);
-    expect(screen.queryByTestId('html-comment-mode')).toBeNull();
-    expect(screen.getByTestId('html-comment-off')).toBeDisabled();
-    expect(screen.getByTestId('html-comment-off').title).toBe("Comments start with this chat's first message");
+  });
+
+  it('before the chat\'s first message: a comment as ever, and the open one stays when the chat gets its session', async () => {
+    const { rerender } = await open([0, null]);
+    fireEvent.click(modeButton());
+    await page('block', spot());
+    type('which market');
+    fireEvent.click(screen.getByTestId('html-comment-add'));
+    expect(commentPosts()).toHaveLength(0);
+    expect(saidOf('marks').at(-1)!.items).toMatchObject([{ path: 'body > p', quote: 'Revenue grew' }]);
+    await page('block', spot({ text: 'Costs', path: 'body > h2' }));
+    type('half ty');
+    rerender(ui(0, 's1'));
+    expect((screen.getByTestId('html-comment-input') as HTMLTextAreaElement).value).toBe('half ty');
   });
 });
 

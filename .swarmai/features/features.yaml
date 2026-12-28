@@ -506,6 +506,16 @@ features:
       - desktop/src/services/pictureCrop.ts
       - desktop/src/utils/pictureBox.ts
     spec: specs/canvas-picture-comment-n4xs.spec.ts
+  - id: canvas-comment-first-message-r8wd
+    title: A box drawn on a pasted screenshot goes with a new chat's first message
+    reach: In a new chat, paste a picture into the message box, open it in the Canvas, turn on Comment, drag a box, write, press Send in the bar and then Enter in the message box
+    expect: The comment is taken before the chat has said anything and is counted in the bar; Send puts it behind the picture in the message box; the first message carries the words, the picture and the cut-out part, the bar is empty then, and the chat's list says it was sent
+    target: app
+    owns:
+      - desktop/src/components/file-viewer/canvasChat.ts
+      - desktop/src/services/canvasComments.ts
+      - desktop/src/services/chatSends.ts
+    spec: specs/canvas-comment-first-message-r8wd.spec.ts
   - id: canvas-after-round-q5nx
     title: After a round of comments the Canvas says what became of each, shows the changes, takes one back and restores an earlier version
     reach: Comment on two places of a Markdown output, send them, and when the turn is over open the round's words in the bar; then the versions menu

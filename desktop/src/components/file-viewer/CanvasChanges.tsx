@@ -48,7 +48,7 @@ import {
 } from '../../services/canvasComments';
 import { rectToCssScale } from '../../utils/layoutViewport';
 import { cutText } from '../../utils/wellFormed';
-import { CanvasChat, useCommentSession } from './canvasChat';
+import { CanvasChat, useCommentList } from './canvasChat';
 
 export type ChangesSelection =
   | { kind: 'file'; turn: string; root: string; path: string }   // root: a turn spans repos
@@ -395,7 +395,7 @@ function PatchLines({ diff, truncated, path }: { diff: string; truncated: boolea
   const { t } = useTranslation();
   const rows = useMemo(() => diffRows(diff), [diff]);
   const chat = useContext(CanvasChat);
-  const session = useCommentSession();
+  const session = useCommentList();
   const send = useSendComments(session);
   const { pending } = useCanvasComments(session);
   const mine = useMemo(() => pending.filter((c) => c.anchor.diff && sameFile(c.path, path)), [pending, path]);
@@ -455,7 +455,7 @@ function PatchLines({ diff, truncated, path }: { diff: string; truncated: boolea
     };
     return addCanvasComment(session, path, text, anchor).id;
   };
-  const why = chat && !session ? t(chat.sessionId ? 'ui.HtmlRenderer.noCommentHiveTitle' : 'ui.HtmlRenderer.noCommentYetTitle') : undefined;
+  const why = chat && !session ? t('ui.HtmlRenderer.noCommentHiveTitle') : undefined;
   const row = open && rows[open.i];
   return (
     <div ref={box} data-testid="changes-patch" {...(session && { role: 'group', 'aria-label': t('ui.CanvasChanges.linesHint') })} onClick={pick} onKeyDown={step} onMouseDown={keepWords}
@@ -489,7 +489,7 @@ function PatchLines({ diff, truncated, path }: { diff: string; truncated: boolea
 
 /** The comments that wait, and Send: the same as in a file's bar. */
 function ChangesBar() {
-  const session = useCommentSession();
+  const session = useCommentList();
   const { pending, going } = useCanvasComments(session);
   if (!session || pending.length + going.length === 0) return null;
   return (

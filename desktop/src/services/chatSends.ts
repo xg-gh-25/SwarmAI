@@ -18,7 +18,8 @@
 import type { ChatRequest } from '../types';
 
 export type ChatSend =
-  | { kind: 'sending'; clientId: string; sessionId?: string; text: string; files?: string[] }
+  /** `tabId`: the chat tab it is sent from; the first message of one has no `sessionId`. */
+  | { kind: 'sending'; clientId: string; sessionId?: string; tabId?: string; text: string; files?: string[] }
   | { kind: 'accepted'; clientId: string; waiting: boolean }
   | { kind: 'failed' | 'cancelled'; clientId: string };
 
@@ -36,10 +37,10 @@ export function noteChatSend(e: ChatSend): void {
 }
 
 /** The `sending` report of a request: its text, and the names of the files that go with it. */
-export function noteRequest(request: ChatRequest): void {
+export function noteRequest(request: ChatRequest, tabId?: string): void {
   if (!request.clientId) return;
   const text = request.message
     ?? (request.content ?? []).map((b) => (b.type === 'text' ? (b as { text: string }).text : '')).join('\n');
   const files = (request.content ?? []).map((b) => (b as { _filename?: string })._filename).filter((n) => n !== undefined);
-  noteChatSend({ kind: 'sending', clientId: request.clientId, sessionId: request.sessionId, text, ...(files.length && { files }) });
+  noteChatSend({ kind: 'sending', clientId: request.clientId, sessionId: request.sessionId, tabId, text, ...(files.length && { files }) });
 }

@@ -68,7 +68,7 @@ import api from '../../../services/api';
 import { BarButton, BarControls, BarRule } from '../ViewerBar';
 import { CanvasShown } from '../CanvasBeside';
 import { ToastContext } from '../../../contexts/ToastContext';
-import { CanvasChat, useCommentSession } from '../canvasChat';
+import { CanvasChat, useCommentList } from '../canvasChat';
 import { pageNonce, useHtmlPage, type PageAct, type PageRect, type PageSpot } from '../htmlPage';
 import { CommentBox, GAP, type PopoverTarget } from '../../common/CommentPopover';
 import SelectionToolbar from '../../common/SelectionToolbar';
@@ -256,7 +256,7 @@ export default function HtmlRenderer({
   /* ---- the page, its place and its comments ---- */
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [load, setLoad] = useState(() => ({ reload, nonce: pageNonce(), hash: '' }));
-  const session = useCommentSession();
+  const session = useCommentList();
   const chat = useContext(CanvasChat);
   const toast = useContext(ToastContext);
   const shown = useContext(CanvasShown);
@@ -530,7 +530,7 @@ export default function HtmlRenderer({
             {edit.bar.canUndo && !editing && <BarButton icon="undo" title={t('ui.PageEdit.undoTitle')} onClick={edit.bar.onUndo} testId="html-undo" />}
             {!session ? (
               <BarButton icon="add_comment" label={t('ui.FileEditorCore.comment')} disabled onClick={() => {}} testId="html-comment-off"
-                title={t(chat.sessionId ? 'ui.HtmlRenderer.noCommentHiveTitle' : 'ui.HtmlRenderer.noCommentYetTitle')} />
+                title={t('ui.HtmlRenderer.noCommentHiveTitle')} />
             ) : link === 'mute' ? (
               <BarButton icon="add_comment" label={t('ui.FileEditorCore.comment')} title={t('ui.HtmlRenderer.commentOnFileTitle')}
                 onClick={() => openBox({ spot: null, kind: 'file' })} testId="html-comment-file" />

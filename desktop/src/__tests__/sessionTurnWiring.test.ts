@@ -48,6 +48,7 @@ vi.mock('../contexts/ToastContext', () => ({
 
 import { useChatStreamingLifecycle } from '../hooks/useChatStreamingLifecycle';
 import { messageStoreRegistry } from '../stores/MessageStore';
+import { addCanvasComment, resetCanvasComments, tabList, useCanvasComments } from '../services/canvasComments';
 import { chatService } from '../services/chat';
 import {
   testTabMap, createMockDeps, initTestTab, makeMessage, resetTestState,
@@ -250,6 +251,22 @@ describe('session turn wiring', () => {
     });
     expect(store.messages.map((m) => m.id)).toEqual(['local-k']);   // the server delivers it
     expect(testTabMap.get('t7')!.isWaitingForBusy).toBe(true);
+  });
+
+  it('the first message of a tab that is not shown: its Canvas comments are the session\'s from then on', () => {
+    resetCanvasComments();
+    const { result } = renderHook(() => useChatStreamingLifecycle(createMockDeps()));
+    const list = (id: string) => renderHook(() => useCanvasComments(id)).result.current.pending.map((c) => c.text);
+    const FILE = { kind: 'file' as const };
+    act(() => { initTestTab('t9'); initTestTab('t10'); initTestTab('other'); });
+    act(() => { addCanvasComment(tabList('t9'), 'a.md', 'by its receipt', FILE); addCanvasComment(tabList('t10'), 'a.md', 'by its start', FILE); });
+    const [nine, ten] = [result.current.createStreamHandler('local-1-asst', 't9'), result.current.createStreamHandler('local-2-asst', 't10')];
+    act(() => {
+      nine({ type: 'accepted', clientId: 'local-1', sessionId: 'S9', userMessageId: 'm1', duplicate: false } as StreamEvent);
+      ten({ type: 'session_start', sessionId: 'S10' } as StreamEvent);
+    });
+    expect([list('S9'), list('S10'), list(tabList('t9')), list(tabList('t10'))]).toEqual([['by its receipt'], ['by its start'], [], []]);
+    resetCanvasComments();
   });
 
   it('SESSION_BUSY without a kept row (retryPayload): the message is "Not sent · Retry"', () => {

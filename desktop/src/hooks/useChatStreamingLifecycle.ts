@@ -61,6 +61,7 @@ import { shouldResurfaceQuestion, shouldResurfacePermission, queuedBehindApprova
 import { errorFieldsFromEvent, liveErrorText } from './errorFields';
 import { chatService } from '../services/chat';
 import { noteChatSend, noteRequest } from '../services/chatSends';
+import { adoptTabList } from '../services/canvasComments';
 import { sessionEvents } from '../services/sessionEvents';
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
 import { modelWaitStore } from '../stores/modelWaitStore';
@@ -1570,7 +1571,7 @@ export function useChatStreamingLifecycle(
       tabState._unsentRequests.set(cid, request);
       tabState._openSendCid = cid;
     }
-    noteRequest(request);
+    noteRequest(request, tabId);
     return request;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- reads from refs
 
@@ -2401,6 +2402,7 @@ export function useChatStreamingLifecycle(
             const tab = tabMapRef.current.get(capturedTabId);
             if (tab && !tab.sessionId) {
               tab.sessionId = event.sessionId;
+              adoptTabList(event.sessionId, capturedTabId);          // its Canvas comments, shown or not
               watchOpenTabs();
             }
           }
@@ -2867,6 +2869,7 @@ export function useChatStreamingLifecycle(
           // The tab's session (usually already bound at `accepted`); the bee follows
           // that session's activity (docs/design/chat-turn-liveness.md S3).
           if (tabState) {
+            if (capturedTabId && !tabState.sessionId) adoptTabList(event.sessionId, capturedTabId);
             tabState.sessionId = event.sessionId;
             watchOpenTabs();
           }

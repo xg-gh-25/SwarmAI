@@ -29,6 +29,10 @@
  * What the backend does not know yet (what is going out, what is in a draft, a comment it did
  * not take) is kept in localStorage, so a restart loses none of it.
  *
+ * **Before a chat's first message** there is no session, and the backend knows nothing of it:
+ * the list is the tab's (`tabList`), whole in localStorage. Once the tab gets a session, shown
+ * or not, the list becomes the session's (`adoptTabList`), and a message that left is told then.
+ *
  * **After the round** (§4): the turn that read them settles the comments. Those of the last
  * round (`useCanvasRound`) stay until the person is done with them, or the next batch leaves; one that was
  * not answered can be put back into the list, once (`againCanvasComment`).
@@ -38,7 +42,7 @@
  *
  * @exports useCanvasComments, useCanvasRound, loadCanvasComments, addCanvasComment, updateCanvasComment,
  *   removeCanvasComment, clearCanvasComments, sendCanvasComments, canvasComment, byFile, onPage,
- *   againCanvasComment, placeCanvasComment, doneCanvasRound, forgetCanvasComments, sameFile, toReview, toAnchor, resetCanvasComments, ASK_EVERY_MS, and the types
+ *   againCanvasComment, placeCanvasComment, doneCanvasRound, forgetCanvasComments, tabList, adoptTabList, tabHasComments, sameFile, toReview, toAnchor, resetCanvasComments, ASK_EVERY_MS, and the types
  */
 import { useSyncExternalStore } from 'react';
 import api from './api';
@@ -152,6 +156,50 @@ const statusOf = (e: unknown) => (e as { statusCode?: number })?.statusCode
  *  slow" (408) or "too many" (429), which say nothing about it. */
 const isRefusal = (e: unknown) => [400, 403, 404, 409, 413, 422].includes(statusOf(e) ?? 0);
 
+// ── before the first message ─────────────────────────────────────────────────
+const TAB = 'tab:';
+/** The list of a chat tab that has no session yet, wherever a session's id is asked for. */
+export const tabList = (tabId: string) => TAB + tabId;
+const isTab = (sid: string) => sid.startsWith(TAB);
+
+/** Whether comments wait in the tab `tabId`, which has no session. */
+export function tabHasComments(tabId: string): boolean {
+  const { all, unsaved } = sessions.get(tabList(tabId)) ?? { all: [], unsaved: kept(tabList(tabId)).unsaved };
+  return all.length > 0 || [...unsaved.values()].some((c) => c !== null);
+}
+
+/** What another window put into a tab's list: only the browser's store has it. */
+function rejoin(tab: string, s: Session) {
+  const there = kept(tab);
+  for (const [id, c] of there.unsaved) {
+    if (s.held.has(id) || s.unsaved.has(id)) continue;
+    s.unsaved.set(id, c);
+    if (c) s.all = [...s.all, c];
+  }
+  s.batches = [...s.batches, ...there.batches.filter((b) => !s.held.has(b.clientId) && !s.batches.some((x) => x.clientId === b.clientId))];
+  s.drafts = [...s.drafts, ...there.drafts.filter((d) => !s.held.has(d.text) && !s.drafts.some((x) => x.text === d.text))];
+}
+
+/** The tab got a session: what its list holds is the session's from now on. */
+export function adoptTabList(sid: string, tabId: string): void {
+  const tab = tabList(tabId);
+  if (!sessions.has(tab) && localStorage.getItem(KEY + tab) === null) return;
+  const from = session(tab);
+  // a Send is being made of it: it is still about this list
+  if (from.cutting) { void from.cutting.catch(() => undefined).finally(() => adoptTabList(sid, tabId)); return; }
+  rejoin(tab, from);
+  forgetCanvasComments(tab);
+  const to = session(sid);
+  to.all = [...to.all, ...from.all.filter((c) => !to.all.some((x) => x.id === c.id))];
+  from.unsaved.forEach((c, id) => to.unsaved.set(id, c));
+  // "not sent" was all that could be said without a session: now the backend is asked
+  to.batches = [...to.batches, ...from.batches.map((b) => (b.phase === 'failed' ? { ...b, phase: 'going' as const, at: 0 } : b))];
+  to.drafts = [...to.drafts, ...from.drafts].slice(-MAX_DRAFTS);
+  to.edits++;
+  changed(sid);
+  void settle(sid);
+}
+
 // ── over a restart ───────────────────────────────────────────────────────────
 const KEY = 'swarm:canvas-comments:';
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? v : []);
@@ -186,6 +234,8 @@ function session(sid: string): Session {
       ...k, all: [...k.unsaved.values()].filter((c) => c !== null), loaded: false, edits: 0,
       refused: new Set(), saving: new Map(), held: new Set(), snap: NONE, round: NO_ROUND,
     };
+    // what left before the app ended and its tab got no session: nobody will say so any more
+    if (isTab(sid)) s.batches = s.batches.map((b) => ({ ...b, phase: 'going', at: 0 }));
     sessions.set(sid, s);
   }
   return s;
@@ -208,13 +258,14 @@ function changed(sid: string) {
 
 // ── asking again ─────────────────────────────────────────────────────────────
 const toSave = (s: Session, ids: Iterable<string> = s.unsaved.keys()) => [...ids].filter((id) => s.unsaved.has(id) && !s.refused.has(id));
-const asks = (s: Session) => !s.loaded || toSave(s).length > 0 || s.batches.some((b) => b.phase !== 'failed');
+const asks = (sid: string, s: Session) => (isTab(sid) ? s.batches.some((b) => b.phase === 'going')
+  : !s.loaded || toSave(s).length > 0 || s.batches.some((b) => b.phase !== 'failed'));
 function schedule() {
-  if (timer !== undefined || ![...sessions.values()].some(asks)) return;
+  if (timer !== undefined || ![...sessions].some(([sid, s]) => asks(sid, s))) return;
   timer = setTimeout(() => {
     timer = undefined;
     const mine = gen;
-    void Promise.all([...sessions].filter(([, s]) => asks(s)).map(([sid]) => settle(sid)))
+    void Promise.all([...sessions].filter(([sid, s]) => asks(sid, s)).map(([sid]) => settle(sid)))
       .finally(() => { if (mine === gen) schedule(); });
   }, ASK_EVERY_MS);
 }
@@ -237,6 +288,7 @@ async function settle(sid: string): Promise<void> {
 const isLate = (b: Batch) => b.phase === 'going' && Date.now() - b.at > (open.has(b.clientId) ? OPEN_LATE_MS : LATE_MS);
 
 async function ask(sid: string, b: Batch): Promise<void> {
+  if (isTab(sid)) { if (b.phase === 'going') notSent(sid, b); return; }
   const mine = gen;
   const { at, phase } = b;
   let state: string | undefined;
@@ -335,6 +387,7 @@ async function reload(sid: string): Promise<void> {
 // ── the list ─────────────────────────────────────────────────────────────────
 /** Read the list. False: not reached. */
 async function load(sid: string): Promise<boolean> {
+  if (isTab(sid)) { rejoin(sid, session(sid)); return true; }      // all there is of it is here
   const s = session(sid);
   const mine = gen;
   for (let tries = 0; tries < 3; tries++) {
@@ -368,7 +421,7 @@ async function load(sid: string): Promise<boolean> {
   return false;
 }
 
-/** Read the session's list (the Canvas shows this session). */
+/** Read the list (the Canvas shows this session, or this tab without one). */
 export async function loadCanvasComments(sid: string): Promise<void> {
   const mine = gen;
   await load(sid);
@@ -378,8 +431,10 @@ export async function loadCanvasComments(sid: string): Promise<void> {
   for (const b of [...session(sid).batches]) if (b.phase === 'waiting' || isLate(b)) await ask(sid, b);
 }
 
-/** Save what `unsaved` holds for this comment: one request at a time, the newest text last. */
+/** Save what `unsaved` holds for this comment: one request at a time, the newest text last. A
+ *  tab's stay there until its list is a session's, and so nothing of them is `sent` before. */
 function save(sid: string, id: string): Promise<void> {
+  if (isTab(sid)) return Promise.resolve();
   const s = session(sid);
   const running = s.saving.get(id);
   if (running) return running;
@@ -548,13 +603,13 @@ export function sendCanvasComments(sid: string, ids?: string[], tabId?: string):
     await before?.catch(() => undefined);
     // what the Send before took is not sent again; the words of the rest may have changed since
     const wanted = pick(chosen.map((c) => c.id));
-    const crops = await makeCrops(sid, toCut(wanted));
+    const crops = await makeCrops(isTab(sid) ? undefined : sid, toCut(wanted));
     if (mine !== gen || sessions.get(sid) !== s) return 'none';
     const now = pick(wanted.map((c) => c.id));
     if (!now.length) return 'sent';
     // the person may write somewhere else by now: the keys stay there
     const writing = !!document.activeElement?.closest('textarea, input, [contenteditable="true"]');
-    const outcome = put(sid, now, { crops, tabId, sessionId: sid, focus: !writing });
+    const outcome = put(sid, now, { crops, tabId, sessionId: isTab(sid) ? null : sid, focus: !writing });
     // the message box still holds this one until its request opens: the next Send waits for that
     if (outcome === 'sent') await handedOver(s.batches[s.batches.length - 1].clientId);
     return outcome;
@@ -572,7 +627,7 @@ const handedOver = (clientId: string) => new Promise<void>((done) => {
   handing.set(clientId, () => { clearTimeout(t); handing.delete(clientId); done(); });
 });
 
-type Late = { crops: Map<string, Crop>; tabId?: string; sessionId: string; focus: boolean };
+type Late = { crops: Map<string, Crop>; tabId?: string; sessionId?: string | null; focus: boolean };
 function put(sid: string, chosen: CanvasComment[], { crops, ...late }: Partial<Late> = {}): InjectOutcome {
   const s = session(sid);
   const text = messageOf(chosen, crops);
@@ -612,7 +667,8 @@ function onChatSend(e: ChatSend) {
   const [sid, b] = [...sessions].map(([id, s]) => [id, s.batches.find((x) => x.clientId === e.clientId)] as const)
     .find(([, x]) => x) ?? [];
   if (!sid || !b) {
-    if (e.kind === 'sending' && e.sessionId) carried(e.sessionId, e.clientId, e.text, e.files);
+    const list = e.kind !== 'sending' ? undefined : e.sessionId ?? (e.tabId && tabList(e.tabId));
+    if (e.kind === 'sending' && list) carried(list, e.clientId, e.text, e.files);
     else if (e.kind === 'cancelled') void cameBack(e.clientId);
   } else if (e.kind === 'accepted') {
     if (e.waiting) { b.phase = 'waiting'; changed(sid); } else void left(sid, b);
@@ -699,7 +755,8 @@ export function useCanvasRound(sid: string | null | undefined): CanvasComment[] 
   return useSyncExternalStore(subscribe, pick, pick);
 }
 
-/** The session was deleted, and its comments with it: nothing of them stays here. */
+/** The session was deleted, or the tab that has none was closed, and its comments with it:
+ *  nothing of them stays here. */
 export function forgetCanvasComments(sid: string): void {
   sessions.delete(sid);
   localStorage.removeItem(KEY + sid);

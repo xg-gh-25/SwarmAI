@@ -23,7 +23,7 @@ import { VersionView } from '../../review/VersionView';
 import type { FileVersion } from '../../../../services/canvasVersions';
 import api from '../../../../services/api';
 import { setRemote } from '../../../../services/remoteSession';
-import { addCanvasComment, resetCanvasComments } from '../../../../services/canvasComments';
+import { addCanvasComment, adoptTabList, resetCanvasComments } from '../../../../services/canvasComments';
 import type { CommentAnchor } from '../../../../services/canvasComments';
 
 vi.mock('../../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
@@ -213,13 +213,25 @@ describe('typed words', () => {
   });
 });
 
+it('before the chat\'s first message a box and its comment are there, and stay when it gets its session', async () => {
+  const { rerender } = render(ui({ sessionId: null })); loaded();
+  fireEvent.click(mode());
+  drag([200, 100], [400, 300]);
+  type('too tight'); add();
+  expect(vi.mocked(api.post)).not.toHaveBeenCalled();
+  expect(screen.getByTestId('image-box-number').textContent).toBe('1');
+  adoptTabList('s1', 't1');
+  rerender(ui());
+  await act(async () => {});
+  expect(screen.getByTestId('image-box-number').textContent).toBe('1');
+  expect(saved()).toMatchObject([{ path: FILE, text: 'too tight', anchor: { kind: 'region', box: [0.25, 0.25, 0.25, 0.5] } }]);
+});
+
 describe('where comments are not kept', () => {
-  it('no chat: no button; no session yet and a Hive\'s: a button that says why', () => {
+  it('no chat: no button; a Hive\'s: a button that says why', () => {
     const { rerender } = render(ui({ chat: false })); loaded();
     expect(screen.queryByTestId('image-comment-mode')).toBeNull();
     expect(screen.queryByTestId('image-comment-off')).toBeNull();
-    rerender(ui({ sessionId: null }));
-    expect(screen.getByTestId('image-comment-off').title).toMatch(/first message/);
     const hive = '11111111-2222-4333-8444-555555555555';
     setRemote(hive);
     rerender(ui({ sessionId: hive }));

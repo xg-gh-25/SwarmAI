@@ -476,12 +476,8 @@ describe('a comment on a line of a diff', () => {
     expect(number(4).getAttribute('aria-label')).toBe('Comment on line 12, added: new()');
   });
 
-  it('no chat, or no session yet: the numbers are only numbers', async () => {
-    const { unmount } = await open('s1', false);
+  it('no chat: the numbers are only numbers', async () => {
+    await open('s1', false);
     expect(screen.queryAllByTestId('patch-number')).toEqual([]);
-    unmount();
-    await open(null);
-    expect(screen.queryAllByTestId('patch-number')).toEqual([]);
-    expect(screen.getAllByTestId('patch-line')[3].querySelector('[title]')?.getAttribute('title')).toMatch(/first message/);
   });
 });

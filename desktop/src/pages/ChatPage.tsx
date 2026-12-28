@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Message, ContentBlock, Agent, ChatSession, UnifiedAttachment } from '../types';
 import { newClientId } from '../services/clientId';
-import { forgetCanvasComments } from '../services/canvasComments';
+import { forgetCanvasComments, tabHasComments, tabList } from '../services/canvasComments';
 import { chatService } from '../services/chat';
 import { messageStoreRegistry } from '../stores/MessageStore';
 import { agentsService } from '../services/agents';
@@ -1220,6 +1220,7 @@ export default function ChatPage() {
     clearPendingStreamTab(tabId);
     // Clean up per-tab draft text to prevent unbounded memory growth
     inputValueMapRef.current.delete(tabId);
+    forgetCanvasComments(tabList(tabId));
     // Clean up any unfilled ToDo dispatch records for this tab (Gate-2 MEDIUM #9:
     // a closed tab's session never materializes → its record would leak forever).
     dispatchPendingRef.current = dispatchPendingRef.current.filter((p) => p.tabId !== tabId);
@@ -1468,9 +1469,10 @@ export default function ChatPage() {
     inputValueRef.current.trim().length > 0 || attachmentsRef.current.length > 0,
     [inputValueRef, attachmentsRef]);
 
-  // A background tab's unsent draft lives in inputValueMapRef (saved on tab switch).
+  // A background tab's unsent draft lives in inputValueMapRef (saved on tab switch); comments
+  // that wait for its first message are one too.
   const tabHasDraft = useCallback((tabId: string): boolean =>
-    (inputValueMapRef.current.get(tabId) ?? '').trim().length > 0,
+    (inputValueMapRef.current.get(tabId) ?? '').trim().length > 0 || tabHasComments(tabId),
     [inputValueMapRef]);
 
   // Dispatch a todo into a chat tab: land via the shared resolver (newtab /

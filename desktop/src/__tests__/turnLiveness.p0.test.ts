@@ -314,9 +314,9 @@ describe('chat-turn-liveness P0 (frontend)', () => {
     tab.userStopped = true;
     act(() => { hook.current.setLocalSending(false, 'T'); });
     expect(heard).toEqual([
-      { kind: 'sending', clientId: 'local-1', sessionId: SID, text: 'hi' }, { kind: 'accepted', clientId: 'local-1', waiting: false },
-      { kind: 'sending', clientId: 'local-2', sessionId: SID, text: 'hi' }, { kind: 'failed', clientId: 'local-2' },
-      { kind: 'sending', clientId: 'local-4', sessionId: SID, text: 'hi' }, { kind: 'accepted', clientId: 'local-4', waiting: false },
+      { kind: 'sending', clientId: 'local-1', sessionId: SID, tabId: 'T', text: 'hi' }, { kind: 'accepted', clientId: 'local-1', waiting: false },
+      { kind: 'sending', clientId: 'local-2', sessionId: SID, tabId: 'T', text: 'hi' }, { kind: 'failed', clientId: 'local-2' },
+      { kind: 'sending', clientId: 'local-4', sessionId: SID, tabId: 'T', text: 'hi' }, { kind: 'accepted', clientId: 'local-4', waiting: false },
       { kind: 'cancelled', clientId: 'local-4' },
       { kind: 'sending', clientId: 'local-3', sessionId: SID, text: 'hi' }, { kind: 'failed', clientId: 'local-3' },
     ]);

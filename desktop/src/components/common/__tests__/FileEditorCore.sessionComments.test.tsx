@@ -15,9 +15,8 @@ import { render, screen, fireEvent, cleanup, within, act } from '@testing-librar
 import FileEditorCore from '../FileEditorCore';
 import api from '../../../services/api';
 import { noteChatSend } from '../../../services/chatSends';
-import { addCanvasComment, resetCanvasComments } from '../../../services/canvasComments';
+import { addCanvasComment, adoptTabList, resetCanvasComments } from '../../../services/canvasComments';
 import { CanvasChat } from '../../file-viewer/canvasChat';
-import { moveTabComments } from '../../../hooks/useReviewMode';
 import { pressEscape } from '../../../hooks/useLayer';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../../../pages/chat/injectChatInput';
 
@@ -146,20 +145,22 @@ describe('before the first message of a tab', () => {
     return r;
   }
 
-  it('they wait here, and join the list when the tab gets its session', () => {
+  it('they wait in the tab\'s list, and join the session\'s when the tab gets one', async () => {
     const { rerender } = commentWithoutSession('t1');
+    adoptTabList('s1', 't1');                                      // FileViewerPanel does it
     rerender(ui('s1'));
+    await act(async () => {});
     expect(saved()).toMatchObject([{ path: 'docs/b.md', text: 'from t1' }]);
     expect(count()).toBe('1 comment');
   });
 
-  it('those on the tab\'s other files join it too, whatever file is shown then', () => {
-    commentWithoutSession('t1').unmount();
-    commentWithoutSession('t10').unmount();
-    moveTabComments('s1', 't1');
-    expect(saved()).toMatchObject([{ path: 'docs/b.md', text: 'from t1' }]);
-    moveTabComments('s1', 't1');
-    expect(saved()).toHaveLength(1);
+  it('the comments on other files are counted and sent with it', () => {
+    commentWithoutSession('t1');
+    act(() => { addCanvasComment('tab:t1', 'Attachments/shot.png', 'too tight', { kind: 'file' }); });
+    expect(count()).toBe('2 comments');
+    fireEvent.click(screen.getByTestId('review-tray-send'));
+    expect(injected[0].text).toContain('from t1');
+    expect(injected[0].text).toContain('too tight');
   });
 
   it('another tab\'s session never takes them, on the same file', () => {

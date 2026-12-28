@@ -6,14 +6,13 @@
  * the source view or the markdown preview) adds to the same list, sent as ONE message.
  *
  * Where the list is kept:
- * - with a chat session: in the session's one list of all files (services/canvasComments,
- *   kept by the backend). This hook shows the part of it that is about this file;
- * - before a tab's first message there is no session: in this hook, and in sessionStorage by
- *   tab and file so it survives a switch of file or tab. When the tab gets its session, what
- *   was not sent moves to the session's list.
+ * - beside a chat: in the chat's one list of all files (services/canvasComments). This hook
+ *   shows the part of it that is about this file;
+ * - where there is no chat: in this hook, and in sessionStorage by file so it survives a
+ *   switch of file.
  *
  * Key exports:
- * - `useReviewMode(content, filePath?, chat?)` — Hook returning review state + actions
+ * - `useReviewMode(content, filePath?, list?)` — Hook returning review state + actions
  * - `ReviewComment`                     — Comment data interface (utils/reviewMessage)
  */
 
@@ -59,23 +58,9 @@ function generateId(): string {
 
 const NO_COMMENTS: ReviewComment[] = [];
 
-/** The tab `tabId` got its session: what was written on any of its files before its first
- *  message, and not sent, moves to the session's list. */
-export function moveTabComments(session: string, tabId: string): void {
-  const prefix = `${STORAGE_PREFIX}${tabId}:`;
-  for (const key of Object.keys(sessionStorage).filter((k) => k.startsWith(prefix))) {
-    const waiting = loadComments(key.slice(STORAGE_PREFIX.length));
-    sessionStorage.removeItem(key);
-    waiting.forEach((c) => addCanvasComment(session, key.slice(prefix.length), c.text, toAnchor(c)));
-  }
-}
-
-/** The chat this file is shown in: its session's list keeps the comments (null: none yet). */
-export interface ReviewChat { session: string | null; tabId?: string }
-
-export function useReviewMode(content: string, filePath?: string, chat?: ReviewChat) {
-  const session = chat?.session ?? null;
-  const place = filePath && chat?.tabId ? `${chat.tabId}:${filePath}` : filePath;
+/** *session*: the chat's list this file is shown in (canvasChat `useCommentList`); null: none. */
+export function useReviewMode(content: string, filePath?: string, session: string | null = null) {
+  const place = filePath;                                       // what they are stored under
   const [isReviewMode, setIsReviewMode] = useState(false);
   // With the place they belong to: a render after a switch still holds the previous one's.
   const [held, setHeld] = useState<{ place?: string; list: ReviewComment[] }>(() => ({ place, list: loadComments(place) }));
@@ -86,7 +71,7 @@ export function useReviewMode(content: string, filePath?: string, chat?: ReviewC
   const [activePopoverLine, setActivePopoverLine] = useState<number | null>(null);
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
 
-  // Another file (or tab): the comments made on it earlier. The previous ones are stored.
+  // Another file: the comments made on it earlier. The previous ones are stored.
   useEffect(() => {
     if (held.place === place) return;
     const restored = loadComments(place);
@@ -96,18 +81,6 @@ export function useReviewMode(content: string, filePath?: string, chat?: ReviewC
 
   // Sync to sessionStorage on every comment mutation
   useEffect(() => { saveComments(held.place, held.list); }, [held]);
-
-  // The tab got its session: what was written before its first message, and not sent, moves
-  // to the session's list. Read from the store of this very tab and file.
-  useEffect(() => {
-    if (!session || !filePath) return;
-    const waiting = loadComments(place);
-    if (waiting.length === 0) return;
-    saveComments(place, []);
-    setHeld({ place, list: [] });
-    waiting.forEach((c) => addCanvasComment(session, filePath, c.text, toAnchor(c)));
-  }, [session, place, filePath]);
-  useEffect(() => { if (session && chat?.tabId) moveTabComments(session, chat.tabId); }, [session, chat?.tabId]);
 
   const listed = useCanvasComments(session).pending;
   const comments = useMemo(

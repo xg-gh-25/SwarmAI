@@ -22,7 +22,7 @@ import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../../pages/chat/
 import {
   addCanvasComment, clearCanvasComments, loadCanvasComments, removeCanvasComment, resetCanvasComments, sameFile, forgetCanvasComments,
   sendCanvasComments, toAnchor, toReview, updateCanvasComment, useCanvasComments, ASK_EVERY_MS, type CanvasComment,
-  againCanvasComment, doneCanvasRound, placeCanvasComment, useCanvasRound,
+  adoptTabList, againCanvasComment, doneCanvasRound, tabHasComments, tabList, placeCanvasComment, useCanvasRound,
 } from '../canvasComments';
 import { renderHook, act } from '@testing-library/react';
 
@@ -914,5 +914,190 @@ describe('after the round', () => {
     await read;
     expect(round()).toEqual([]);
     expect(stored).toEqual([]);
+  });
+});
+
+// ── before a chat's first message ────────────────────────────────────────────
+describe('before the first message of a chat', () => {
+  const TAB = tabList('t1');
+  const LINE = { kind: 'text' as const, quote: 'x', line_start: 1, line_end: 1 };
+  const shown = (l = TAB) => renderHook(() => useCanvasComments(l)).result.current;
+  const calls = () => [api.get, api.post, api.delete].reduce((n, f) => n + vi.mocked(f).mock.calls.length, 0);
+  const cropOf = (w: { id: string; name: string }) => ({ id: `crop_${w.id}`, commentId: w.id, name: `${w.name}.png` });
+  beforeEach(() => { [api.get, api.post, api.delete].forEach((f) => vi.mocked(f).mockClear()); });
+  beforeEach(() => { makeCrops.mockReset().mockImplementation(async (_s: unknown, ws: { id: string; name: string }[]) => new Map(ws.map((w) => [w.id, cropOf(w)]))); });
+  const box = (text: string) => addCanvasComment(TAB, 'Attachments/shot.png', text, { kind: 'region', box: [0.1, 0.1, 0.2, 0.2], size: [800, 400] });
+  const first = (clientId: string, text: string, files?: string[], tabId = 't1') => noteChatSend({ kind: 'sending', clientId, tabId, text, files });
+
+  it('the list is the tab\'s: nothing is asked of the backend, and it is there after a restart', async () => {
+    const [a, b] = [addCanvasComment(TAB, 'a.md', 'one', LINE), addCanvasComment(TAB, 'b.md', 'two', LINE)];
+    updateCanvasComment(TAB, b.id, 'two, better');
+    removeCanvasComment(TAB, a.id);
+    await later();
+    resetCanvasComments();
+    await loadCanvasComments(TAB);
+    await later();
+    expect(texts(shown().pending)).toEqual(['two, better']);
+    expect(texts(shown(tabList('t2')).pending)).toEqual([]);
+    expect(calls()).toBe(0);
+  });
+
+  it('a box on a picture that is in the message box: sent with the first message, told once the tab has its session', async () => {
+    box('too tight');
+    reply = 'appended';                                           // the picture is in the message box already
+    void sendCanvasComments(TAB, undefined, 't1');
+    await flush();
+    expect(makeCrops.mock.calls[0][0]).toBeUndefined();
+    expect(injected[0].tabId).toBe('t1');
+    expect(injected[0].sessionId).toBeNull();                     // only while the tab has none
+    expect(texts(shown().pending)).toEqual(['too tight']);
+    first('m1', `look\n\n${injected[0].text}`, ['shot.png', injected[0].attachments![0].name]);
+    expect(texts(shown().going)).toEqual(['too tight']);
+    noteChatSend({ kind: 'accepted', clientId: 'm1', waiting: false });
+    await flush();
+    expect(calls()).toBe(0);
+    adoptTabList(SID, 't1');
+    await flush();
+    expect(sentCalls).toEqual([{ ids: stored.map((c) => c.id), client_id: 'm1' }]);
+    expect(stored).toMatchObject([{ text: 'too tight', state: 'sent' }]);
+    expect(list()).toEqual({ pending: [], going: [] });
+    expect(shown()).toEqual({ pending: [], going: [] });
+    await later();
+    expect(sentCalls).toHaveLength(1);
+  });
+
+  it('Send makes the first message of them; its receipt may come before or after the tab shows the session', async () => {
+    addCanvasComment(TAB, 'a.md', 'one', LINE);
+    expect(sendCanvasComments(TAB, undefined, 't1')).toBe('sent');
+    first(injected[0].clientId!, injected[0].text);
+    adoptTabList(SID, 't1');
+    await flush();
+    expect(sentCalls).toEqual([]);
+    expect(texts(list().going)).toEqual(['one']);
+    noteChatSend({ kind: 'accepted', clientId: injected[0].clientId!, waiting: false });
+    await flush();
+    expect(sentCalls).toMatchObject([{ client_id: injected[0].clientId }]);
+  });
+
+  it('the message of another tab does not take them, whatever it says', async () => {
+    addCanvasComment(TAB, 'a.md', 'one', LINE);
+    reply = 'appended';
+    sendCanvasComments(TAB);
+    first('m1', injected[0].text, undefined, 't2');
+    expect(texts(shown().pending)).toEqual(['one']);
+  });
+
+  it('what was not sent is the session\'s then: saved, and in its next Send with those it had', async () => {
+    addCanvasComment(SID, 'b.md', 'of the session', LINE);
+    addCanvasComment(TAB, 'a.md', 'one', LINE);
+    await flush();
+    adoptTabList(SID, 't1');
+    await flush();
+    expect(texts(stored)).toEqual(['of the session', 'one']);
+    sendCanvasComments(SID);
+    expect(injected[0].text).toContain('one');
+    expect(injected[0].text).toContain('of the session');
+    adoptTabList(SID, 't1');                                      // shown again: nothing is left to move
+    await flush();
+    expect(stored).toHaveLength(2);
+  });
+
+  it('put behind a draft, and the tab gets its session: the message with that text still takes them', async () => {
+    addCanvasComment(TAB, 'a.md', 'one', LINE);
+    reply = 'appended';
+    sendCanvasComments(TAB);
+    adoptTabList(SID, 't1');
+    await flush();
+    noteChatSend({ kind: 'sending', clientId: 'm2', sessionId: SID, tabId: 't1', text: `and this: ${injected[0].text}` });
+    noteChatSend({ kind: 'accepted', clientId: 'm2', waiting: false });
+    await flush();
+    expect(sentCalls).toMatchObject([{ client_id: 'm2' }]);
+  });
+
+  it('the backend is away when it moves: here all the same, over a restart, and saved later', async () => {
+    addCanvasComment(TAB, 'a.md', 'one', LINE);
+    down = true;
+    adoptTabList(SID, 't1');
+    await flush();
+    expect(texts(list().pending)).toEqual(['one']);
+    resetCanvasComments();
+    down = false;
+    await loadCanvasComments(SID);
+    await later();
+    expect(texts(stored)).toEqual(['one']);
+  });
+
+  it.each([['none', 'pending'], ['left', 'sent']])('the first message failed here and the backend says "%s": %s', async (says, state) => {
+    addCanvasComment(TAB, 'a.md', 'one', LINE);
+    sendCanvasComments(TAB);
+    first(injected[0].clientId!, injected[0].text);
+    noteChatSend({ kind: 'failed', clientId: injected[0].clientId! });
+    await flush();
+    expect(texts(shown().pending)).toEqual(['one']);              // no session: it can be sent again
+    expect(calls()).toBe(0);
+    fate = says;
+    adoptTabList(SID, 't1');                                      // the message made one after all
+    await flush();
+    await later();
+    expect(stored).toMatchObject([{ text: 'one', state }]);
+  });
+
+  it('while its crops are cut the tab got a session: nothing is sent into it, and the comments are there', async () => {
+    let cut = () => {};
+    makeCrops.mockImplementationOnce((_s: unknown, ws: { id: string; name: string }[]) => new Promise((r) => { cut = () => r(new Map(ws.map((w) => [w.id, cropOf(w)]))); }));
+    box('too tight');
+    void sendCanvasComments(TAB, undefined, 't1');
+    adoptTabList(SID, 't1');
+    await flush();
+    expect(shown().cutting).toBe(true);
+    reply = 'elsewhere';                                          // ChatInput: the tab has a session now
+    cut();
+    await flush();
+    expect(injected[0].sessionId).toBeNull();
+    expect(stored).toMatchObject([{ text: 'too tight', state: 'pending' }]);
+    expect(texts(list().pending)).toEqual(['too tight']);
+    expect(shown()).toEqual({ pending: [], going: [] });
+  });
+
+  it('another window\'s comment in the same tab is kept: shown when the list is read, and moved with it', async () => {
+    await loadCanvasComments(TAB);
+    const theirs = (id: string, text: string) => [id, { id, path: 'a.md', text, state: 'pending', created_at: 'x', anchor: LINE }];
+    const write = (...u: unknown[]) => localStorage.setItem(`swarm:canvas-comments:${TAB}`, JSON.stringify({ unsaved: u }));
+    write(theirs('c-1', 'first'));
+    await loadCanvasComments(TAB);
+    expect(texts(shown().pending)).toEqual(['first']);
+    write(theirs('c-1', 'first'), theirs('c-2', 'second'));
+    adoptTabList(SID, 't1');
+    await flush();
+    expect(texts(stored)).toEqual(['first', 'second']);
+  });
+
+  it('the app ended after the message left and the tab has no session: pending again, not stuck', async () => {
+    addCanvasComment(TAB, 'a.md', 'one', LINE);
+    sendCanvasComments(TAB);
+    noteChatSend({ kind: 'accepted', clientId: injected[0].clientId!, waiting: false });
+    resetCanvasComments();
+    await loadCanvasComments(TAB);
+    expect(texts(shown().pending)).toEqual(['one']);
+  });
+
+  it('a tab with comments that wait is no empty one, also after a restart', async () => {
+    expect(tabHasComments('t1')).toBe(false);
+    const c = addCanvasComment(TAB, 'a.md', 'one', LINE);
+    expect(tabHasComments('t1')).toBe(true);
+    resetCanvasComments();
+    expect(tabHasComments('t1')).toBe(true);
+    await loadCanvasComments(TAB);
+    removeCanvasComment(TAB, c.id);
+    expect(tabHasComments('t1')).toBe(false);
+  });
+
+  it('a closed tab leaves nothing', async () => {
+    addCanvasComment(TAB, 'a.md', 'one', LINE);
+    forgetCanvasComments(TAB);
+    resetCanvasComments();
+    await loadCanvasComments(TAB);
+    expect(shown().pending).toEqual([]);
+    expect(localStorage.length).toBe(0);
   });
 });

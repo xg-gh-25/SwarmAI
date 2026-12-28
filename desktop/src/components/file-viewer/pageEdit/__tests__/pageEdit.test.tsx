@@ -360,7 +360,7 @@ describe('not now, not here', () => {
     noBox();
   });
 
-  it.each([['no chat', false], ['a chat without a session', null], ['a session on a Hive', 's-hive']] as const)('%s', async (_n, chat) => {
+  it.each([['no chat', false], ['a session on a Hive', 's-hive']] as const)('%s', async (_n, chat) => {
     setRemote('s-hive');
     await open({ chat });
     await page('edit', said());
@@ -368,6 +368,14 @@ describe('not now, not here', () => {
     expect(screen.queryByTestId('comment-box-why')).toBeNull();
     expect(screen.queryByTestId('html-edit')).toBeNull();
     expect(reads).toBe(0);
+  });
+
+  it('a chat before its first message: the words are changed there too', async () => {
+    await open({ chat: null });
+    await edit();
+    type('Revenue fell by');
+    press('Enter');
+    await waitFor(() => expect(puts).toEqual([{ content: FIXED, session: undefined, exact: true }]));
   });
 
   it('an older version on show: neither it nor the page under it can be edited', async () => {

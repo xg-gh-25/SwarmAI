@@ -23,7 +23,7 @@ import { useState, useRef, useCallback, useContext, useEffect, useLayoutEffect, 
 import { useTranslation } from 'react-i18next';
 import { BarButton, BarControls, BarRule } from '../ViewerBar';
 import { CanvasShown } from '../CanvasBeside';
-import { CanvasChat, useCommentSession } from '../canvasChat';
+import { CanvasChat, useCommentList } from '../canvasChat';
 import { useReview } from '../review/fileReview';
 import { rawFileUrl } from '../utils/rawFileUrl';
 import { CommentBox, type PopoverTarget } from '../../common/CommentPopover';
@@ -207,7 +207,7 @@ export default function ImageRenderer({
   const atRef = useRef(at);
   atRef.current = at;
 
-  const session = useCommentSession();
+  const session = useCommentList();
   const chat = useContext(CanvasChat);
   const shown = useContext(CanvasShown);
   const send = useSendComments(session);
@@ -377,7 +377,7 @@ export default function ImageRenderer({
                 testId="image-comment-mode" />
             ) : (
               <BarButton icon="add_comment" label={t('ui.FileEditorCore.comment')} disabled onClick={() => {}} testId="image-comment-off"
-                title={t(chat.sessionId ? 'ui.HtmlRenderer.noCommentHiveTitle' : 'ui.HtmlRenderer.noCommentYetTitle')} />
+                title={t('ui.HtmlRenderer.noCommentHiveTitle')} />
             )}
           </>
         )}

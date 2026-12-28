@@ -36,7 +36,7 @@ const within = <T,>(p: Promise<T>, ms: number) => {
 
 /** The picture as the webview draws it, read now (`v`: never a copy kept from before a
  *  rewrite). The caller gives the address back. */
-async function picture(path: string, sid: string): Promise<{ img: HTMLImageElement; url: string }> {
+async function picture(path: string, sid: string | undefined): Promise<{ img: HTMLImageElement; url: string }> {
   const blob = (await api.get<Blob>('/workspace/file/raw', { params: { path, session_id: sid, v: Date.now() }, responseType: 'blob', timeout: READ_MS })).data;
   const url = URL.createObjectURL(blob);
   try {
@@ -88,7 +88,7 @@ async function cut(img: HTMLImageElement, w: Wanted): Promise<Crop> {
 }
 
 /** The crop of each box, or why there is none, by the comment's id. Never throws. */
-export async function makeCrops(sid: string, wanted: Wanted[]): Promise<Map<string, Crop>> {
+export async function makeCrops(sid: string | undefined, wanted: Wanted[]): Promise<Map<string, Crop>> {
   const out = new Map<string, Crop>(wanted.slice(MAX_CROPS).map((w) => [w.id, 'limit']));
   const some = wanted.slice(0, MAX_CROPS);
   // one file at a time, each read once: a large picture is large when it is drawn

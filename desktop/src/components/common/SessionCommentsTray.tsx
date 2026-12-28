@@ -13,7 +13,7 @@ import {
   byFile, clearCanvasComments, onPage, removeCanvasComment, sendCanvasComments, toReview, updateCanvasComment, useCanvasComments,
 } from '../../services/canvasComments';
 import type { InjectOutcome } from '../../pages/chat/injectChatInput';
-import { CanvasChat, useCommentSession } from '../file-viewer/canvasChat';
+import { CanvasChat, useCommentList } from '../file-viewer/canvasChat';
 import { useReview } from '../file-viewer/review/fileReview';
 import ReviewCommentsTray, { type TrayComment } from './ReviewCommentsTray';
 import RoundComments, { useRoundComments, useRoundWords } from './RoundComments';
@@ -48,7 +48,7 @@ export function useSendComments(session: string | null, chatHidden = false): (id
 }
 
 export default function SessionCommentsTray({ className, chatHidden }: { className?: string; chatHidden?: boolean }) {
-  const session = useCommentSession();
+  const session = useCommentList();
   const { pending, going, cutting } = useCanvasComments(session);
   const send = useSendComments(session, chatHidden);
   const comments = useMemo<TrayComment[]>(

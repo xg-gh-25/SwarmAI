@@ -62,7 +62,7 @@ import {
 } from './gutterVirtualization';
 import { CanvasShown } from '../file-viewer/CanvasBeside';
 import { SendOut } from '../file-viewer/SendOut';
-import { CanvasChat, useCommentSession } from '../file-viewer/canvasChat';
+import { useCommentList } from '../file-viewer/canvasChat';
 import { SaveConflict } from './saveConflict';
 import SaveQuestion from './SaveQuestion';
 import CommentPopover, { CommentBox, type PopoverTarget } from './CommentPopover';
@@ -888,11 +888,10 @@ export default function FileEditorCore({
   }, [filePath, tookFromDisk]);
 
   // L3: Review mode — inline comments (used for both normal review and diff review). They
-  // are in the chat session's one list; before the tab's first message, in the hook.
-  const commentSession = useCommentSession();
-  const chatTab = useContext(CanvasChat)?.tabId;
-  const review = useReviewMode(content, filePath, { session: noChat ? null : commentSession, tabId: chatTab });
-  const sendComments = useSendComments(commentSession, variant === 'modal');
+  // are in the chat's one list; where there is no chat, in the hook.
+  const commentList = useCommentList();
+  const review = useReviewMode(content, filePath, noChat ? null : commentList);
+  const sendComments = useSendComments(commentList, variant === 'modal');
 
   // Direct edits in the Markdown preview (blockEdit/useBlockEdit): which text to write is
   // decided there; the text, the save and the conflict question stay this editor's.
@@ -1211,7 +1210,7 @@ export default function FileEditorCore({
     setPendingRangesVersion((v) => v + 1);
   }, [filePath]);
 
-  const reviewTray = commentSession ? (
+  const reviewTray = commentList ? (
     <SessionCommentsTray chatHidden={variant === 'modal'} />
   ) : (
     <ReviewCommentsTray
@@ -1226,7 +1225,7 @@ export default function FileEditorCore({
   // Send now in a session: the comment joins the list and goes alone, so it is followed like
   // any other; 'appended' or nothing listening leaves it in the list.
   const handleSelectionSendNow = (text: string) => {
-    if (!commentSession) {
+    if (!commentList) {
       if (handleSendReviewComment(text) === 'none') handleAddSelectionComment(text);
       return;
     }
@@ -1236,7 +1235,7 @@ export default function FileEditorCore({
     sendComments([added.id]);
   };
   const handleGutterSendNow = (text: string, lineNumber: number, existing?: ReviewComment): InjectOutcome | 'handled' => {
-    if (!commentSession) return handleSendSingleComment(text, lineNumber, existing);
+    if (!commentList) return handleSendSingleComment(text, lineNumber, existing);
     const id = existing ? review.updateComment(existing.id, text) : review.addComment(lineNumber, lineNumber, text).id;
     if (id) sendComments([id]);
     return 'handled';
@@ -2089,7 +2088,7 @@ export default function FileEditorCore({
         )}
       </div>
       <span className="canvas-bar-space" />
-      {commentSession ? !noChat && (
+      {commentList ? !noChat && (
         <SessionCommentsTray className="canvas-bar-comments editor-float-group pointer-events-auto" />
       ) : review.comments.length > 0 && (
         <div className="editor-float-group pointer-events-auto">{reviewTray}</div>

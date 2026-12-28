@@ -4104,7 +4104,6 @@
       "openInBrowserTitle": "Open the fully-rendered page in your system browser",
       "openInBrowser": "Open in browser",
       "commentTitle": "Comment: click a part of the page, or go to it with ↑ ↓ and press Enter",
-      "noCommentYetTitle": "Comments start with this chat's first message",
       "noCommentHiveTitle": "Comments are kept on this machine, and this chat is on a Hive",
       "leaveCommentTitle": "Stop commenting (Esc)",
       "commentOnElement": "Comment on this part",

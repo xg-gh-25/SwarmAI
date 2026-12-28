@@ -374,4 +374,16 @@ describe('ChatInput — the session Brain chip', () => {
     expect(onInputChange).not.toHaveBeenCalled();
     expect(onInjectedFiles).not.toHaveBeenCalled();
   });
+
+  it('what was made while the chat had no session goes into it only while it still has none', () => {
+    const onInputChange = vi.fn();
+    const made = { text: 'boxes', append: true, autoSend: true, tabId: 'B', sessionId: null };
+    const props = { ...createDefaultChatInputProps({ onInputChange, activeTabIdRef: { current: 'B' } }), onInjectedFiles: vi.fn() };
+    const { unmount } = renderWithProviders(<ChatInput {...props} sessionId="s1" />);
+    expect(dispatchInjectChatInput(made)).toBe('elsewhere');
+    expect(onInputChange).not.toHaveBeenCalled();
+    unmount();
+    renderWithProviders(<ChatInput {...props} />);
+    act(() => { expect(dispatchInjectChatInput(made)).toBe('sent'); });
+  });
 });

@@ -311,7 +311,7 @@ export function ChatInput({
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<InjectChatInputDetail>).detail;
       const { text: injected, focus, autoSend, append, replaces, clientId, attachments: brought, tabId: forTab, sessionId: forSession } = detail ?? { text: '' };
-      if ((forTab && activeTabIdRef && activeTabIdRef.current !== forTab) || (forSession && sessionId !== forSession)) {
+      if ((forTab && activeTabIdRef && activeTabIdRef.current !== forTab) || (forSession !== undefined && (sessionId ?? null) !== forSession)) {
         detail.outcome = 'elsewhere';
         return;
       }
