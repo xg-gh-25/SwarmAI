@@ -1,0 +1,7 @@
+{
+  "working": "working",
+  "done": "done",
+  "waiting": "waiting for you",
+  "openLeft": "Show {{name}}",
+  "gripHint": "Drag to any width. Past an end, that side folds. Double-click: full row"
+}

@@ -1,0 +1,8 @@
+{
+  "updatingBuild": "Updating SwarmAI's background service (v{{version}})…",
+  "upgrading": "Updating SwarmAI's background service ({{from}} → {{to}})…",
+  "upgraded": "SwarmAI's background service is now v{{version}}",
+  "failed": "SwarmAI's background service could not be updated: {{error}}",
+  "appOlder": "This app (v{{app}}) is older than SwarmAI's background service (v{{backend}}), so some newer features may not show. Install SwarmAI v{{backend}} or newer. If you build SwarmAI from source, build and install the app from the same code.",
+  "dismiss": "Dismiss"
+}

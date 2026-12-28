@@ -1,0 +1,19 @@
+{
+  "inputPlaceholder": "Paste a repo URL, a link or a local path",
+  "chooseFiles": "Choose files",
+  "chooseFolder": "Choose folder",
+  "dropHere": "Drop files or folders here",
+  "checking": "checking…",
+  "role": "Role",
+  "remove": "Remove {{item}}",
+  "sortedHint": "Each item was sorted by type. Hover a role to see what it means; drop more files here any time.",
+  "roleGOVERN": "Govern",
+  "roleDISTILL": "Distill",
+  "roleSHELF": "Shelf",
+  "roleHintGOVERN": "Something it manages. A repository's code is also read, so the Brain knows how it is built.",
+  "roleHintDISTILL": "Read once and distilled into its knowledge",
+  "roleHintSHELF": "Kept for reference, read when needed",
+  "pickFilesTitle": "Add files to this brain",
+  "pickFolderTitle": "Add a folder to this brain",
+  "fileBrowserUnavailable": "File browser unavailable here — paste a full path into the field instead."
+}

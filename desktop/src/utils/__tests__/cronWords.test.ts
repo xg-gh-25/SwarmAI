@@ -8,7 +8,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
-import en from '../../i18n/locales/en.json';
+import { en } from '../../i18n/locales';
 import { parseSchedule, rawSchedule, scheduleText, type Days, type Schedule } from '../cronWords';
 
 const NOW = new Date('2026-12-24T12:00:00Z');

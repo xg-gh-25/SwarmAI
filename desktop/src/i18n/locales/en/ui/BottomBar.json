@@ -1,0 +1,8 @@
+{
+  "connected": "Connected",
+  "reconnecting": "Reconnecting",
+  "starting": "Starting",
+  "offline": "Offline",
+  "openTerminalInCwd": "Open the terminal in {{label}} ({{cwd}})",
+  "openTerminalIn": "Open the terminal in {{label}}"
+}

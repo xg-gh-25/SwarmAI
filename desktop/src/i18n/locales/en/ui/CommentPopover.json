@@ -1,0 +1,8 @@
+{
+  "commentOnLine": "Comment on line {{line}}",
+  "placeholder": "Say what should change…",
+  "sendNowTitle": "Send only this comment to the chat now",
+  "sendNow": "Send now",
+  "update": "Update",
+  "keyHint": "{{mod}}+Enter to save · Esc to cancel"
+}

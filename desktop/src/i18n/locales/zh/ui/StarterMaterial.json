@@ -1,0 +1,19 @@
+{
+  "inputPlaceholder": "粘贴 repo URL、链接或本地路径",
+  "chooseFiles": "选择文件",
+  "chooseFolder": "选择文件夹",
+  "dropHere": "把文件或文件夹拖到这里",
+  "checking": "检查中…",
+  "role": "角色",
+  "remove": "移除 {{item}}",
+  "sortedHint": "每一项都已按类型分好。把鼠标停在角色上可以看它的含义；随时可以继续拖入文件。",
+  "roleGOVERN": "管理",
+  "roleDISTILL": "提炼",
+  "roleSHELF": "存档",
+  "roleHintGOVERN": "由它管理的东西。仓库的代码还会读一遍，让 Brain 了解它的结构。",
+  "roleHintDISTILL": "读一次，提炼进它的知识",
+  "roleHintSHELF": "留作参考，需要时再读",
+  "pickFilesTitle": "向这个大脑添加文件",
+  "pickFolderTitle": "向这个大脑添加文件夹",
+  "fileBrowserUnavailable": "此处无法使用文件浏览器——请在输入框中粘贴完整路径。"
+}

@@ -1,0 +1,15 @@
+{
+  "trashTitle": "移到废纸篓？",
+  "trashConfirm": "移到废纸篓",
+  "menuLabel": "文件右键菜单",
+  "moveFailed": "移到废纸篓失败",
+  "newFile": "新建文件",
+  "newFolder": "新建文件夹",
+  "openTerminalHere": "在此处打开终端",
+  "openFile": "打开文件",
+  "attachToChat": "附加到聊天",
+  "askSwarm": "问 Swarm",
+  "rename": "重命名",
+  "copyPath": "复制路径",
+  "addFiles": "添加文件到这里…"
+}

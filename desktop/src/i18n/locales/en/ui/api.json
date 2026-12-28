@@ -1,0 +1,15 @@
+{
+  "cannotConnect": "Cannot connect to SwarmAI's background service",
+  "networkError": "Network error occurred",
+  "invalidRequest": "Invalid request",
+  "notFound": "Not found",
+  "conflict": "Conflict",
+  "conflictOccurred": "A conflict occurred",
+  "tooManyRequests": "Too many requests",
+  "waitSeconds": "Please wait {{seconds}} seconds before trying again",
+  "serverError": "Server error",
+  "serverUnexpected": "An unexpected error occurred on the server",
+  "unavailable": "Service temporarily unavailable",
+  "requestFailed": "Request failed with status {{status}}",
+  "unexpected": "An unexpected error occurred"
+}

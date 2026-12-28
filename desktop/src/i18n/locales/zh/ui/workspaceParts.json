@@ -1,0 +1,13 @@
+{
+  "localMain": "本地 main",
+  "changed": "{{count}} 处改动",
+  "lastCommit": "上次提交 {{ago}}",
+  "refreshFailed": "刷新失败，显示的是上次加载的目录",
+  "refreshLabel": "刷新 {{label}}",
+  "updated": "更新于 {{ago}}",
+  "justNow": "刚刚",
+  "minutesAgo": "{{n}} 分钟前",
+  "hoursAgo": "{{n}} 小时前",
+  "daysAgo": "{{n}} 天前",
+  "showChanged": "打开有改动的文件夹"
+}

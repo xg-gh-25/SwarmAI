@@ -1,0 +1,12 @@
+{
+  "outputsOpenCanvas_one": "{{count}} output — open Canvas",
+  "outputsOpenCanvas_other": "{{count}} outputs — open Canvas",
+  "outputs_one": "{{count}} output",
+  "outputs_other": "{{count}} outputs",
+  "backToChats": "Back to your chats",
+  "chats": "Chats",
+  "chatsWorking_one": "{{count}} chat working",
+  "chatsWorking_other": "{{count}} chats working",
+  "chatsWaiting_one": "{{count}} chat waits for you",
+  "chatsWaiting_other": "{{count}} chats wait for you"
+}

@@ -1,0 +1,6 @@
+{
+  "applied": "已应用：{{text}}",
+  "comment": "评论：{{text}}",
+  "addComment": "在第 {{line}} 行添加评论",
+  "editComment": "编辑第 {{line}} 行的评论"
+}

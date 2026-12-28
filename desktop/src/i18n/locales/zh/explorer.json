@@ -1,0 +1,10 @@
+{
+  "openFile": "从磁盘打开文件",
+  "openFileShortcut": "从磁盘打开文件（{{mod}}O）",
+  "openFileDialogTitle": "打开文件",
+  "trash": {
+    "willMove": "「{{name}}」将被移到回收站。",
+    "withContents": "里面的所有内容也会一起移走。",
+    "recover": "可以在{{fileManager}}的回收站里找回。"
+  }
+}

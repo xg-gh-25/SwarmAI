@@ -1,0 +1,14 @@
+{
+  "footer": "本地 main · 只读",
+  "filterLoaded": "筛选已加载的文件",
+  "filterLabel": "筛选 {{label}}",
+  "hideHidden": "隐藏隐藏项",
+  "showHidden": "显示隐藏项",
+  "collapseAll": "折叠所有文件夹",
+  "loadError": "无法加载 {{label}}",
+  "noMatch": "没有已加载的文件匹配 “{{query}}”。打开文件夹可在其中搜索。",
+  "emptyFolder": "这个文件夹是空的。",
+  "changedCount": "{{count}} 个改动",
+  "open": "打开",
+  "copyPath": "复制路径"
+}

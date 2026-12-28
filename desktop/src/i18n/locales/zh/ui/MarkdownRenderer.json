@@ -1,0 +1,19 @@
+{
+  "mermaidDiagram": "Mermaid 图",
+  "zoomOut": "缩小",
+  "zoomIn": "放大",
+  "resetZoom": "重置缩放（100% = 适合屏幕）",
+  "modalHint": "{{mod}} + 滚动缩放 | 点外面关闭 | Esc 关闭",
+  "mermaidError": "Mermaid 图出错",
+  "showSource": "显示源码",
+  "loadingDiagram": "正在加载图...",
+  "viewFullscreen": "全屏查看",
+  "zoom": "放大",
+  "downloadSvg": "下载为 SVG",
+  "svg": "SVG",
+  "downloadPng": "下载为 PNG",
+  "png": "PNG",
+  "openInCanvas": "在 Canvas 中打开",
+  "renderFailed": "图表渲染失败",
+  "pngDownloadFailed": "PNG 下载失败，请改为下载 SVG。"
+}

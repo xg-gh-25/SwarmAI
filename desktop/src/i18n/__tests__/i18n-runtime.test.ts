@@ -4,7 +4,7 @@
  * The other backup tests import the locale JSON directly and check key presence —
  * that CANNOT catch a locale being absent from the i18next runtime `resources`.
  * A regression (v1.0.0 rebrand) dropped `zh` from the runtime config, so every
- * zh.json translation silently fell back to English. This test drives the REAL
+ * Chinese string silently fell back to English. This test drives the REAL
  * i18n instance: switch to zh and assert t() returns the Chinese value, not the
  * English fallback.
  */

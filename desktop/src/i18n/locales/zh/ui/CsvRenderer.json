@@ -1,0 +1,15 @@
+{
+  "size_one": "{{rows}} 行 × {{columns}} 列",
+  "size_other": "{{rows}} 行 × {{columns}} 列",
+  "noContent": "没有 CSV 内容",
+  "parseFailed": "无法解析 {{format}}",
+  "unknownParseError": "未知解析错误",
+  "emptyFile": "空文件",
+  "showingRows": "显示 {{total}} 行中的 {{shown}} 行",
+  "parseWarning_one": "{{count}} 个解析警告",
+  "parseWarning_other": "{{count}} 个解析警告",
+  "switchToTable": "切换到表格视图",
+  "switchToRaw": "切换到原始文本",
+  "table": "表格",
+  "raw": "原始"
+}

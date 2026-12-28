@@ -1,0 +1,8 @@
+{
+  "backendUnreachable": "连不上 SwarmAI 的后台服务",
+  "statusLoadFailed": "SwarmAI 没能加载状态。它的后台服务可能还在启动，或已经停止。",
+  "checkLogsBefore": "请查看日志：",
+  "checkLogsAfter": "。",
+  "mayBeRestarting": "后台服务可能正在重启，请稍后重试；如果问题持续，请联系管理员。",
+  "updatedTo": "已更新到 v{{version}}。你的所有数据都原样保留。"
+}

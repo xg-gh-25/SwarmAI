@@ -1,0 +1,9 @@
+{
+  "added_one": "{{count}} 个文件放进了 {{folder}}。",
+  "added_other": "{{count}} 个文件放进了 {{folder}}。",
+  "failed": "「{{name}}」没放进去：{{reason}}。",
+  "isFolder": "文件夹不能整个放进来（{{names}}），选里面的文件。",
+  "taken": "已经有一份「{{name}}」，新的叫「{{now}}」。",
+  "unfit": "「{{name}}」改叫「{{now}}」：原来的名字有些系统不能用。",
+  "cleaned": "「{{name}}」里像密钥的内容或看不见的字符没有存进去。"
+}

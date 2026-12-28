@@ -1,0 +1,17 @@
+{
+  "rate": "of revisions passed on their first cut (checks and guard) in the last {{days}} days",
+  "before": "{{days}} days before",
+  "first": "First cut passed",
+  "later": "Passed after more cuts",
+  "not": "Not passed yet",
+  "ago": "{{days}} days ago",
+  "today": "Today",
+  "works": "Works changed",
+  "versions": "Versions per work (median)",
+  "person": "Versions you edited",
+  "guard": "Guard blocks",
+  "hits": "Which checks fail most",
+  "guardList": "WHAT THE GUARD STOPPED",
+  "open": "Open",
+  "empty": "Nothing to measure yet: no deck, poster, page or video was made."
+}

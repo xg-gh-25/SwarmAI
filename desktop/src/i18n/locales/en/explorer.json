@@ -1,0 +1,10 @@
+{
+  "openFile": "Open file from disk",
+  "openFileShortcut": "Open file from disk ({{mod}}O)",
+  "openFileDialogTitle": "Open File",
+  "trash": {
+    "willMove": "\"{{name}}\" will be moved to the trash.",
+    "withContents": "This includes all contents.",
+    "recover": "You can get it back from the trash in {{fileManager}}."
+  }
+}

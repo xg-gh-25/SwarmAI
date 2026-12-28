@@ -23,7 +23,7 @@
  *
  * Not reported:
  *   - text without letters (numbers, punctuation, arrows, ⌘, ·);
- *   - a literal that is exactly a key of src/i18n/locales/en.json (a data table that
+ *   - a literal that is exactly a key of src/i18n/locales/en (a data table that
  *     already holds i18n keys, rendered through t());
  *   - text inside <code>, <kbd>, <pre>, <samp>, or an element whose className has
  *     "font-mono" (commands, paths, file names, identifiers);
@@ -41,7 +41,7 @@
  * Each report's message is `Hardcoded UI text "<text>" ...`, with the text trimmed
  * and its whitespace collapsed; a template literal shows each ${...} as ${…}.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -114,13 +114,13 @@ const userFacingExact = new Set(USER_FACING_KEYS);
 const userFacingLastWord = new Set(USER_FACING_KEYS.map((k) => k[0].toUpperCase() + k.slice(1)));
 
 /**
- * Every leaf key of en.json, and each plural family's base (x for x_one / x_other).
- * Read from the file next to this rule; a missing or broken locale file throws, so
- * a wrong path can never silently turn the key check off.
+ * Every leaf key of the English strings, and each plural family's base (x for x_one /
+ * x_other). Read from the locale folder next to this rule, where a file's path is its
+ * key path (ui/ChatPage.json holds ui.ChatPage.*); a missing folder or a broken file
+ * throws, so a wrong path can never silently turn the key check off.
  */
 function loadLocaleKeys() {
-  const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'en.json');
-  const en = JSON.parse(readFileSync(path, 'utf8'));
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'en');
   const keys = new Set();
   const walk = (obj, prefix) => {
     for (const [k, v] of Object.entries(obj)) {
@@ -132,7 +132,12 @@ function loadLocaleKeys() {
       }
     }
   };
-  walk(en, '');
+  const files = readdirSync(root, { recursive: true }).map(String).filter((f) => f.endsWith('.json'));
+  if (!files.length) throw new Error(`no locale files in ${root}`);
+  for (const file of files) {
+    const namespace = file.slice(0, -'.json'.length).split(/[\\/]/).join('.');
+    walk(JSON.parse(readFileSync(join(root, file), 'utf8')), `${namespace}.`);
+  }
   return keys;
 }
 const localeKeys = loadLocaleKeys();

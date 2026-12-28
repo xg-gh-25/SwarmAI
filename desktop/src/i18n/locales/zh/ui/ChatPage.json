@@ -1,0 +1,7 @@
+{
+  "rateLimitedResuming": "请求受限，{{seconds}} 秒后继续",
+  "stillWorking": "还在处理：SwarmAI 在运行，但这条回复有一会儿没有动静了。如果看起来卡住了，请按“停止”。",
+  "refreshBusy": "AI 正忙，无法刷新。请先停止或回答。",
+  "refreshFailed": "刷新失败：{{msg}}",
+  "refreshFailedPlain": "刷新失败"
+}

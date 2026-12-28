@@ -1,0 +1,5 @@
+{
+  "locations": "Workspace locations",
+  "locationsError": "Couldn't load the workspace locations.",
+  "moreLocations": "{{count}} more"
+}

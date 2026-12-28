@@ -1,0 +1,14 @@
+{
+  "footer": "local main · read-only",
+  "filterLoaded": "Filter loaded files",
+  "filterLabel": "Filter {{label}}",
+  "hideHidden": "Hide hidden items",
+  "showHidden": "Show hidden items",
+  "collapseAll": "Collapse all folders",
+  "loadError": "Couldn't load {{label}}",
+  "noMatch": "No loaded file matches “{{query}}”. Open a folder to search inside it.",
+  "emptyFolder": "This folder is empty.",
+  "changedCount": "{{count}} changed",
+  "open": "Open",
+  "copyPath": "Copy path"
+}

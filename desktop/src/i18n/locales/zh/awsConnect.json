@@ -1,0 +1,180 @@
+{
+  "title": "连接 AWS 账号",
+  "titleChange": "更换 SwarmAI 账号",
+  "lead": "SwarmAI 的对话（Bedrock）、Hive 和云存储都用这一个账号。",
+  "ctxInternal": "检测到内部（ADA）环境。",
+  "ctxExternal": "没有检测到内部（ADA）环境。",
+  "ctxSwitch": "切换",
+  "detecting": "正在查找这台电脑上的 AWS 账号…",
+  "found": "在这台电脑上找到的账号",
+  "accountIdOptional": "账号 ID（可选）",
+  "accountId": "账号 ID",
+  "accountIdShape": "AWS 账号 ID 是 12 位数字。",
+  "region": "区域",
+  "useAccount": "用 {{account}} 继续",
+  "useHint": "下一步核实账号，并检查它能做什么。",
+  "how": "怎么登录",
+  "otherWays": "用别的方式登录",
+  "more": "更多方式",
+  "chatOnly": "先只用对话",
+  "later": "稍后配置",
+  "cancel": "取消",
+  "back": "← 返回",
+  "another": "换一种方式",
+  "verifying": "核实中…",
+  "retry": "重试",
+  "signInTo": "登录 {{account}}",
+  "check": "检测",
+  "signIn": "登录",
+  "adaOwn": "ADA 自己的 profile",
+  "profileNamed": "profile {{name}}",
+  "nProfiles": "{{n}} 个 profile（{{names}}）",
+  "notAnchor": "不是你填的账号",
+  "verifyAndUse": "核实并使用",
+  "kind": {
+    "ada": "ADA",
+    "ada_default": "ADA",
+    "sso": "AWS SSO",
+    "login": "AWS 登录",
+    "process": "会运行 profile 里的另一个程序，可能弹出确认",
+    "assume_role": "assume-role",
+    "keys": "访问密钥"
+  },
+  "status": {
+    "pending": "验证中…",
+    "verified": "已验证",
+    "invalid": "密钥无效",
+    "failed": "无法验证",
+    "timeout": "没有响应",
+    "check": "",
+    "needs_login": ""
+  },
+  "method": {
+    "ada": {
+      "title": "ADA",
+      "desc": "Isengard 或 Conduit 账号。需要 Midway 有效。"
+    },
+    "sso": {
+      "title": "AWS SSO",
+      "desc": "公司的 IAM Identity Center。在浏览器里登录，App 自己续期。"
+    },
+    "login": {
+      "title": "AWS 登录",
+      "desc": "用 AWS 控制台的账号在浏览器里登录。适合个人账号。每次最长 12 小时。"
+    }
+  },
+  "ada": {
+    "title": "用 ADA 登录",
+    "lead": "SwarmAI 向 ADA 取短期凭证，不写你的 AWS 文件。",
+    "role": "角色",
+    "provider": "提供方",
+    "go": "登录并核实",
+    "midwayTitle": "Midway 已过期",
+    "midwayRun": "打开本机的终端，运行",
+    "midwayThen": "，完成后这里会自动继续。",
+    "retrying": "每 5 秒重试一次。",
+    "midwayRunInApp": "在终端运行"
+  },
+  "sso": {
+    "title": "用 AWS SSO 登录",
+    "lead": "SwarmAI 自己登录 IAM Identity Center，不动你自己的 AWS CLI 登录。",
+    "startUrl": "起始地址",
+    "region": "SSO 区域",
+    "go": "在浏览器里登录",
+    "confirmTitle": "在浏览器里确认登录",
+    "confirmLead": "已经打开 AWS 登录页（{{url}}）。看到下面这个验证码就点允许。",
+    "noBrowser": "浏览器没打开？",
+    "openAgain": "再打开一次",
+    "copyLink": "复制链接",
+    "validFor": "{{minutes}} 分钟内有效",
+    "pickTitle": "选账号和角色",
+    "notVisible": "这次 SSO 登录看不到账号 {{account}}。要用下面的账号，请返回并清空账号 ID。",
+    "role": "角色",
+    "urlShape": "起始地址以 https:// 开头"
+  },
+  "login": {
+    "title": "用 AWS 控制台账号登录",
+    "lead": "用 AWS 控制台的账号在浏览器里登录。AWS CLI 负责续期，每次最长 12 小时。",
+    "noCli": "需要 AWS CLI 2.32 或更新，本机没有安装。",
+    "oldCli": "需要 AWS CLI 2.32 或更新（本机 {{version}}）。",
+    "howUpdate": "怎么安装",
+    "go": "在浏览器里登录",
+    "waiting": "等你在浏览器里登录…",
+    "failed": "登录没有完成。"
+  },
+  "moreTitle": "更多连接方式",
+  "way": {
+    "profile": {
+      "title": "已有的 profile",
+      "desc": "用 ~/.aws 里的一个 profile，按它自己的程序和设置取凭证。",
+      "name": "profile 名"
+    },
+    "keys": {
+      "title": "访问密钥",
+      "desc": "IAM 用户的长期密钥，存在 SwarmAI 的密钥存储里。",
+      "id": "Access key ID",
+      "secret": "Secret access key"
+    },
+    "instance_role": {
+      "title": "实例角色",
+      "desc": "用这台 EC2 或云桌面的角色。"
+    }
+  },
+  "chat": {
+    "title": "先只用对话",
+    "lead": "粘贴一把 Bedrock API key 就能开始对话。Hive、云存储和语音要连上 AWS 账号后才能用，以后在设置里随时连。",
+    "paste": "粘贴 key",
+    "go": "检查并开始",
+    "stored": "key 存在 SwarmAI 的密钥存储里。",
+    "failed": "这把 key 用不了。"
+  },
+  "oldHives": {
+    "title": "{{account}} 里还有 Hive",
+    "lead": "你要换到另一个账号。先决定这些 Hive 怎么办。",
+    "keepMeans": "保留：它们留在旧账号里，只能停止、删除和查看，不计入新账号。",
+    "keep": "保留它们，然后更换",
+    "cannotKeep": "SwarmAI 没有这些 Hive 所在账号的可用登录，所以不能保留。",
+    "deleteFirst": "也可以先在 Swarm Out > 设置 里删除它们，再更换。"
+  },
+  "verified": {
+    "title": "账号已连接",
+    "bedrockGap": "这个账号的 Bedrock 还不能用来对话。补好后重新检查，或者先用 key 对话。",
+    "continue": "继续",
+    "continueAnyway": "仍然继续",
+    "done": "完成",
+    "recheck": "重新检查"
+  },
+  "error": {
+    "generic": "没有成功",
+    "account_mismatch": "这次登录进的是 {{actual}}，不是 {{expected}}",
+    "needs_login": "登录已过期",
+    "bad_input": "请检查填写的内容",
+    "profile_not_found": "找不到这个 profile",
+    "ada_not_found": "没有安装 ADA",
+    "ada_failed": "ADA 没能登录",
+    "ada_timeout": "ADA 没有响应",
+    "no_credentials": "没有找到凭证",
+    "verify_failed": "无法核实账号",
+    "resolve_failed": "这个 profile 没能登录",
+    "cannot_keep": "这些 Hive 不能保留",
+    "expired": "登录已过期",
+    "denied": "登录被拒绝",
+    "sso_failed": "AWS SSO 没能登录",
+    "login_failed": "AWS 登录没有完成",
+    "no_cli": "没有安装 AWS CLI",
+    "old_cli": "AWS CLI 版本太旧",
+    "temporary_keys": "临时密钥不能用",
+    "unsupported": "暂不支持这种登录方式",
+    "bad_record": "保存的登录信息无效",
+    "cli_not_found": "没有安装 AWS CLI",
+    "login_timeout": "AWS CLI 没有响应"
+  },
+  "regionShape": "区域的格式像 us-east-1。",
+  "detectFailed": "读不到这台电脑上的 AWS 设置。",
+  "nothingFound": "这台电脑上没有找到 AWS 凭证。",
+  "anchorHint": "填了就只能选这个账号，其余灰掉。",
+  "accountIdWhere": "在 AWS 控制台右上角能看到。",
+  "checkAgain": "重新检测",
+  "connectedNotice": "SwarmAI 账号已接上：{{account}}",
+  "connectedNoticeOpen": "查看"
+}

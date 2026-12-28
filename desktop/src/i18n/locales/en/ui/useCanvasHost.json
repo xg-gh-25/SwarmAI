@@ -1,0 +1,4 @@
+{
+  "severalMatch": "Several files match {{path}}: {{list}}",
+  "fileNotFound": "File not found: {{path}}"
+}

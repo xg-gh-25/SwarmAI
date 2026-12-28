@@ -2,8 +2,8 @@
  * Locale key consistency — en and zh say the same things, and code only asks for
  * keys that exist (chat naming standard, XG 2026-10-18).
  *
- * What is tested (the real locale JSON and the real source tree):
- * - en.json and zh.json have the SAME key set (a key missing in zh silently
+ * What is tested (the real locale strings and the real source tree):
+ * - en and zh have the SAME key set (a key missing in zh silently
  *   falls back to English — the "· back to latest" pill did exactly that)
  * - every plural `_one` has its `_other`
  * - every static key the source passes to t() / tf() / i18n.t() exists, in every
@@ -17,8 +17,7 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import en from '../locales/en.json';
-import zh from '../locales/zh.json';
+import { en, zh } from '../locales';
 
 type Tree = { [k: string]: string | Tree };
 const flat = (t: Tree, pre = ''): Record<string, string> =>
@@ -99,7 +98,7 @@ describe('locale keys', () => {
     for (const k of ['low', 'medium', 'high', 'critical']) expect(EN).toHaveProperty([`chat.escalation.severity.${k}`]);
   });
 
-  it('no object in en.json or zh.json names a key twice (JSON keeps the last one silently)', () => {
+  it('no object in a locale file names a key twice (JSON keeps the last one silently)', () => {
     // A duplicate once gave two meanings one key: the stop button ("Stop this agent")
     // read the later "background agent {{name}} stopped" line. Importing the JSON hides
     // it, so read the raw text: a key token is a string followed by a colon.
@@ -128,12 +127,14 @@ describe('locale keys', () => {
       return out;
     };
     const dir = join(SRC, 'i18n', 'locales');
-    const found = ['en.json', 'zh.json'].flatMap((f) => dupes(readFileSync(join(dir, f), 'utf-8')).map((k) => `${f}: ${k}`));
+    const files = (readdirSync(dir, { recursive: true }) as string[]).filter((f) => f.endsWith('.json'));
+    expect(files.length).toBeGreaterThan(200);
+    const found = files.flatMap((f) => dupes(readFileSync(join(dir, f), 'utf-8')).map((k) => `${f}: ${k}`));
     expect(found).toEqual([]);
     expect(dupes('{ "a": { "b": 1, "b": 2 }, "c": 3 }')).toEqual(['a.b']);   // the scan sees one
   });
 
-  it('a chat.* string in zh.json is not the English sentence copied over', () => {
+  it('a chat.* string in zh is not the English sentence copied over', () => {
     // New chat keys were once added "in English in both locales" and stayed so. A
     // single word (Agent) or a value with no English words may legitimately match.
     const copied = Object.keys(EN).filter((k) => /^chat\./.test(k) && ZH[k] === EN[k]

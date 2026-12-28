@@ -1,0 +1,11 @@
+{
+  "fitTitle": "适配面板",
+  "actualSizeTitle": "实际大小（100%）",
+  "zoomOut": "缩小",
+  "zoomIn": "放大",
+  "commentTitle": "评论：拖一个框，或点一处；按住空格拖动可以移动图片。用键盘：Enter 放一个框，方向键移动，Shift+方向键调大小，再按 Enter 写评论",
+  "commentOnBox": "评论图上的这一处",
+  "openComment": "打开评论 {{n}}：{{text}}",
+  "stage": "图片。Enter 放一个框，方向键移动，Shift 加方向键调大小，再按 Enter 写评论",
+  "boxAt": "框在 {{x}}, {{y}}，宽 {{w}}、高 {{h}} 像素"
+}

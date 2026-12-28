@@ -1,0 +1,23 @@
+{
+  "reservedPush": "push",
+  "reservedOpenPr": "open a pull request",
+  "reservedPublishRelease": "publish a release",
+  "reservedSendExternal": "send a message outside",
+  "none": "none",
+  "hasProblems": "has problems · the agent fixes them",
+  "ready": "ready for Hive runs",
+  "version": "version {{revision}}",
+  "openYaml": "Open YAML",
+  "default": "default",
+  "repositories": "Repositories",
+  "setup": "Setup",
+  "checks": "Checks",
+  "skills": "Skills",
+  "neverOnHive": "Never done by a Hive run (yours alone): {{actions}}.",
+  "gates": "Brain gates on every command of a session sent to a Hive (not run on this machine): {{gates}}.",
+  "identityMissing": "This Brain has no identity yet: its AGENTS.md needs a “What this DDD is” section. Until then a Hive task cannot be sent to it.",
+  "policies": "Your requirements for this Brain, from what it knows ({{count}})",
+  "policiesEmpty": "No requirements yet. Tell the chat what work on this Brain must always do (“from now on, …”): once the session's review records your words in the Brain's knowledge, every chat, reviewer and Hive task for this Brain gets them.",
+  "notePlaceholder": "Want it changed? Tell the agent what to change; it edits the definition and tells you what it did.",
+  "askInChat": "Ask in chat"
+}

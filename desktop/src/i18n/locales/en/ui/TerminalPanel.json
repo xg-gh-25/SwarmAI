@@ -1,0 +1,21 @@
+{
+  "repoTitle": "{{path}} — this chat's working repo",
+  "dialogTitle": "Open terminal in folder",
+  "recentFolders": "Recent folders",
+  "locationLabel": "Terminal location",
+  "browseLabel": "Open a terminal in a folder",
+  "browseTitle": "Open a terminal in a folder…",
+  "closeTab": "Close terminal {{title}}",
+  "newTerminal": "New terminal",
+  "newTerminalIn": "New terminal in {{label}}",
+  "attachLabel": "Add terminal output to chat",
+  "attachTitle": "Add the selection (or the last 200 lines) to the chat input",
+  "hideLabel": "Hide terminal panel",
+  "hideTitle": "Hide ({{mod}}`)",
+  "noTerminalIn": "No terminal in {{label}}",
+  "openTerminal": "Open terminal",
+  "exitedCode": "Process exited (code {{code}})",
+  "exited": "Process exited",
+  "restart": "Restart",
+  "swarmwsTitle": "SwarmWS ({{path}})"
+}

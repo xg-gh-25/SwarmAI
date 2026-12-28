@@ -1,0 +1,9 @@
+{
+  "maxAttachments": "Maximum {{max}} attachments allowed",
+  "onlyMoreSkipped": "Only {{available}} more attachment(s) allowed. {{skipped}} file(s) skipped.",
+  "onlyMoreSomeSkipped": "Only {{available}} more attachment(s) allowed. Some files skipped.",
+  "filesSkipped": "{{n}} file(s) skipped: {{first}}",
+  "unsupportedType": "Unsupported file type: {{name}}",
+  "unsupported": "Unsupported: {{name}}",
+  "processFailed": "Failed to process file"
+}

@@ -1,0 +1,13 @@
+{
+  "sortDefault": "排序：默认（Knowledge 中最新在前）",
+  "sortNameAsc": "排序：名称 A→Z",
+  "sortNameDesc": "排序：名称 Z→A",
+  "sortGitFirst": "排序：有改动的文件在前",
+  "filterLoaded": "筛选已加载的文件",
+  "searchWorkspace": "搜索工作区文件",
+  "hideHidden": "隐藏隐藏项",
+  "showHidden": "显示隐藏项",
+  "collapseAll": "折叠所有文件夹",
+  "expandAll": "展开所有文件夹",
+  "addTo": "添加文件到 {{folder}}"
+}

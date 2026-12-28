@@ -1,0 +1,9 @@
+{
+  "maxAttachments": "最多只能添加 {{max}} 个附件",
+  "onlyMoreSkipped": "还能再添加 {{available}} 个附件，已跳过 {{skipped}} 个文件。",
+  "onlyMoreSomeSkipped": "还能再添加 {{available}} 个附件，部分文件已跳过。",
+  "filesSkipped": "已跳过 {{n}} 个文件：{{first}}",
+  "unsupportedType": "不支持的文件类型：{{name}}",
+  "unsupported": "不支持：{{name}}",
+  "processFailed": "文件处理失败"
+}

@@ -51,6 +51,7 @@ test_deliver_template_drift.py
 test_diff_parser.py
 test_executor_ram_gate.py
 test_file_change_classifier.py
+test_feature_list_loads.py  # this repository's walk list loads: git joins it with merge=union, so a bad merge shows here and nowhere else
 test_frontmatter.py
 test_golden_case_stamp.py
 test_lint_skills_body.py

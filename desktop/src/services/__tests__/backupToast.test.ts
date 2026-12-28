@@ -6,14 +6,13 @@
  * the function pure/unit-testable without mocking `t`.
  *
  * Also asserts key-completeness: every messageKey the function can return exists in BOTH
- * en.json and zh.json (a typo'd key would silently render the raw key string to the user).
+ * locales/en and locales/zh (a typo'd key would silently render the raw key string to the user).
  *
  * Mutation-provable: deleting the 'refused' branch or changing a messageKey makes a case RED.
  */
 import { describe, it, expect } from 'vitest';
 import { backupToastFor } from '../system';
-import en from '../../i18n/locales/en.json';
-import zh from '../../i18n/locales/zh.json';
+import { en, zh } from '../../i18n/locales';
 
 // Resolve a dotted key path against a locale object; return undefined if any segment missing.
 function resolveKey(locale: Record<string, unknown>, dotted: string): unknown {
@@ -122,12 +121,12 @@ describe('backupToast key-completeness (en + zh aligned)', () => {
   ];
   const allKeys = [...toastKeys, ...uiKeys];
 
-  it('every key exists in en.json', () => {
+  it('every key exists in English', () => {
     const missing = allKeys.filter((k) => resolveKey(en as Record<string, unknown>, k) === undefined);
     expect(missing).toEqual([]);
   });
 
-  it('every key exists in zh.json', () => {
+  it('every key exists in Chinese', () => {
     const missing = allKeys.filter((k) => resolveKey(zh as Record<string, unknown>, k) === undefined);
     expect(missing).toEqual([]);
   });

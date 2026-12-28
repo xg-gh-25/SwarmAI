@@ -1,0 +1,159 @@
+{
+  "title": "Settings",
+  "theme": {
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System"
+  },
+  "gitBashWarning": {
+    "title": "Git Bash Required",
+    "message": "Swarm needs Git Bash to run commands on Windows. Install Git for Windows, then set the environment variable below.",
+    "step1": "Download and install Git for Windows:",
+    "step2": "Set the environment variable:",
+    "example": "Example (default installation path):",
+    "afterSetting": "After setting the environment variable, restart SwarmAI so it takes effect, then click Recheck."
+  },
+  "backup": {
+    "disabled": "Disabled",
+    "never": "Never",
+    "backupNow": "Back up now",
+    "backingUp": "Backing up…",
+    "repoUrlLabel": "GitHub Repository URL",
+    "tokenLabel": "GitHub Token (stored in Keychain)",
+    "tokenHint": "Token is stored in macOS Keychain, never in plaintext files.",
+    "restoreDesc": "Clone a backup repository and restore your workspace, config, and database. Only works on a fresh install (no existing data).",
+    "restore": "Restore from Backup",
+    "retryRestore": "Retry Restore",
+    "toast": {
+      "ok": "Backup complete (commit {{commit}})",
+      "failed": "The backup was saved on this computer but could not be sent to GitHub. Check your network.",
+      "noChanges": "No changes to backup.",
+      "disabled": "Backup is disabled. Enable it in Settings to run backups.",
+      "configSaved": "Backup configuration saved.",
+      "configFailed": "Failed to save config.",
+      "enterRepoFirst": "Enter the address of the repository first.",
+      "backupFailed": "Backup failed: {{error}}",
+      "restoreFailed": "Restore failed: {{error}}",
+      "refused": {
+        "noConfiguredDestination": "Backup not configured. Set up a backup repository in Settings.",
+        "destinationMismatch": "Backup stopped: the workspace points to a different repository from the one in Settings. Set the backup repository again in Settings.",
+        "noRemote": "Backup stopped: no backup repository is set. Set one up in Settings.",
+        "fallback": "Backup stopped: SwarmAI could not confirm where it goes. Check your backup settings."
+      }
+    }
+  },
+  "awsAccount": {
+    "loadFailed": "Could not load the account.",
+    "source": {
+      "ada": "ADA",
+      "sso": "AWS SSO",
+      "login": "AWS sign-in",
+      "profile": "Profile {{name}}",
+      "keys": "Access keys",
+      "instance_role": "Instance role"
+    },
+    "remedy": {
+      "needs_login_ada": "Midway has expired. Run mwinit -f in a terminal, then check again.",
+      "needs_login": "The sign-in has expired. Sign in again, then check again.",
+      "account_mismatch": "The credentials belong to another account. Fix the sign-in or change the account.",
+      "unverified": "SwarmAI could not confirm this account yet.",
+      "expired_ada": "Your Midway sign-in has expired: chat, Hives and voice can't run until you sign in again.",
+      "expired": "Your AWS sign-in has expired: chat, Hives and voice can't run until you sign in again."
+    },
+    "unsupported": "This sign-in method arrives in a later version; the account is shown but not used yet.",
+    "notChecked": "Not checked yet.",
+    "cap": {
+      "bedrock": "Bedrock",
+      "hive": "Hive",
+      "storage": "Cloud storage",
+      "voice": "Voice"
+    },
+    "capStatus": {
+      "ok": "ready",
+      "missing": "missing",
+      "unknown": "unknown",
+      "not_applicable": "not used"
+    },
+    "checkedAt": "Checked {{time}}",
+    "callerArn": "Signed in as",
+    "verifiedAt": "Verified",
+    "chatVia": "Chat uses",
+    "chatViaValue": {
+      "aws": "this account (Bedrock)",
+      "bedrock_key": "a Bedrock API key"
+    },
+    "profileFile": "AWS profile used by the tools Swarm runs",
+    "derived": "Set up from your previous settings.",
+    "actionFailed": "That did not work. Try again in a moment.",
+    "signInAgain": "Sign in again",
+    "change": "Change account",
+    "connect": "Connect an AWS account",
+    "giveTemplate": "Give the permission template to the account's administrator.",
+    "terminalHint": "In the terminal: press Enter to run {{command}}, follow its prompts (PIN and security key, or a browser page), then choose Check again.",
+    "stateDetail": "Why",
+    "otherHives": "Hives in other accounts",
+    "hiveAccounts": "Hive accounts",
+    "addHiveAccount": "Add account",
+    "noHiveAccounts": "No Hive accounts yet."
+  },
+  "human": {
+    "loadError": "Could not read your settings.",
+    "isDefault": "Default",
+    "fromToolkit": "From your internal toolkit",
+    "groupProblem": "Part of this group could not be read: {{why}}",
+    "noRepositories": "No repositories yet. One shows up here once SwarmAI works with it.",
+    "group": {
+      "delivery": {
+        "title": "Delivery and push",
+        "description": "Whether SwarmAI sends a repository's landed work on its own: the rule most repositories follow, and the ones that differ."
+      },
+      "bots": {
+        "title": "Bots",
+        "description": "Whether each Bot runs."
+      },
+      "inbox": {
+        "title": "Inbox",
+        "description": "The channels the Inbox reads for you."
+      }
+    },
+    "row": {
+      "ship_grant": "Sends on its own",
+      "bot_paused": "State",
+      "inbox_source": "Read"
+    },
+    "grant": {
+      "auto": "Yes, after its checks",
+      "off": "No",
+      "fromToolkit": "Default from your internal toolkit: sent as a code review its reviewers approve.",
+      "switch": "Send {{name}} on its own",
+      "rule_one": "{{count}} repository: {{grant}}",
+      "rule_other": "{{count}} repositories: {{grant}}",
+      "ruleAuto": "SwarmAI delivers on its own",
+      "ruleOff": "SwarmAI does not deliver on its own",
+      "ruleBy": "{{what}}, {{by}}",
+      "byToolkit": "set by your internal toolkit",
+      "byPerson": "set by you",
+      "byDefault": "the default",
+      "sendsTo": "Sends to {{url}}",
+      "wouldSend": "Would send to {{url}}",
+      "noUrl": "SwarmAI cannot send to this repository's remote address",
+      "confirmUrl": "Grant again to confirm where it sends",
+      "showRule_one": "Show it",
+      "showRule_other": "Show the {{count}}",
+      "hideRule": "Hide them",
+      "differ_one": "{{count}} repository differs from this:",
+      "differ_other": "{{count}} repositories differ from this:"
+    },
+    "on": {
+      "bot_paused": "Paused",
+      "inbox_source": "Yes"
+    },
+    "off": {
+      "bot_paused": "Running",
+      "inbox_source": "No"
+    },
+    "open": {
+      "bot-settings": "Open the Bot's settings"
+    }
+  }
+}

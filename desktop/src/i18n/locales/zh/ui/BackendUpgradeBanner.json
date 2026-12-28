@@ -1,0 +1,8 @@
+{
+  "updatingBuild": "正在更新 SwarmAI 的后台服务（v{{version}}）…",
+  "upgrading": "正在更新 SwarmAI 的后台服务（{{from}} → {{to}}）…",
+  "upgraded": "SwarmAI 的后台服务已更新到 v{{version}}",
+  "failed": "SwarmAI 的后台服务没能更新：{{error}}",
+  "appOlder": "这个应用（v{{app}}）比 SwarmAI 的后台服务（v{{backend}}）旧，部分新功能可能不显示。请安装 SwarmAI v{{backend}} 或更新的版本；如果你是从源码构建的，请用同一份代码构建并安装应用。",
+  "dismiss": "知道了"
+}

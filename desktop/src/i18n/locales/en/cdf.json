@@ -1,0 +1,267 @@
+{
+  "w24h": "24 hours",
+  "w7d": "7 days",
+  "w30d": "30 days",
+  "group": {
+    "basic": "failed a basic check",
+    "place": "could not be placed (a Hive lesson about another Brain's project)",
+    "known": "already known",
+    "backlog": "cleared in a one-time cleanup",
+    "retired": "dropped by an earlier quality check",
+    "other": "not kept for another reason",
+    "expired": "expired before it was processed",
+    "waiting": "waiting",
+    "failed": "failed to process",
+    "no_project": "named a project that does not exist",
+    "withdrawn": "the same as something you withdrew",
+    "older": "older than an existing entry"
+  },
+  "att": {
+    "failed": "{{n}} items failed to process",
+    "waiting_long": "{{n}} items have waited more than 24 hours",
+    "links_skipped": "{{n}} links to earlier entries could not be made — the linked entry was not found",
+    "spelling": "One project is written with two spellings: {{example}}",
+    "prompt": "Look into this in how you learn: {{text}}. Find the cause and fix it.",
+    "spellingPrompt": "One project is written with two spellings",
+    "cleanup_overdue": "{{n}} items are older than 30 days and were not cleaned up (the store is {{size}})"
+  },
+  "landedEmpty": "Nothing was kept in this window.",
+  "store": {
+    "MEMORY": "Judgments across chats",
+    "EVOLUTION": "Corrections",
+    "STEERING": "Your rules",
+    "USER": "About you",
+    "TOOLS": "Your tools",
+    "TIMELINE": "Timeline",
+    "COMMON_DDD": "General Brain",
+    "KNOWLEDGE": "Library",
+    "DDD": "Project Brain"
+  },
+  "movedNote": "{{n}} items meant for every reply rest on no words of yours and no measurement, so they went to a Brain instead.",
+  "source": {
+    "S0": "System summaries",
+    "S1": "You said it",
+    "S2": "Session",
+    "S3": "Pipeline runs",
+    "S4": "Code changes",
+    "S5": "System metrics",
+    "S6": "Hives and feeds",
+    "S7": "Look back after a chat"
+  },
+  "outcome": {
+    "all": "All",
+    "new": "New",
+    "adds": "Added to an entry",
+    "reinforced": "Reinforced",
+    "not_kept": "Not kept",
+    "waiting": "Waiting"
+  },
+  "search": "Search ID, title or text — e.g. C225",
+  "showMore": "Show more",
+  "feedEmpty": "No items match.",
+  "verbAdded": "added to",
+  "verbReinforced": "reinforced",
+  "verbMoved": "moved here from {{store}}",
+  "verbNotKept": "Not kept — {{reason}}",
+  "verbWaiting": "Waiting — {{reason}}",
+  "kind": {
+    "todo": "ToDo",
+    "event": "Event",
+    "reference": "Reference",
+    "cognition": "Lesson"
+  },
+  "type": {
+    "principle": "Principle",
+    "correction": "Correction",
+    "decision": "Decision",
+    "model": "Model",
+    "guideline": "Guideline",
+    "pitfall": "Pitfall",
+    "process": "Process"
+  },
+  "trace": {
+    "landed": "Landed",
+    "why": "Why this place",
+    "trust": "Trust",
+    "compared": "Compared",
+    "from": "Came from",
+    "raw": "Raw record",
+    "openFile": "Open file",
+    "notWritten": "not written",
+    "loadMore": "Load more",
+    "loading": "Loading the record…"
+  },
+  "about": {
+    "user": "you",
+    "agent": "the agent",
+    "world": "the world",
+    "project": "project {{name}}",
+    "none": "no one in particular"
+  },
+  "whyRoute": "{{kind}} about {{about}} → {{place}}",
+  "whyMoved": "{{kind}} about {{about}} → would go to {{from}}; kept in {{place}} (see Trust)",
+  "whyDropped": "{{kind}} about {{about}} → {{reason}}",
+  "basis": {
+    "user": "your own words",
+    "measured": "a measurement",
+    "inferred": "the agent's reading of the session",
+    "external": "outside content",
+    "none": "—"
+  },
+  "trustMoved": "{{from}} goes into every reply and takes only your words or a measurement; this rests on {{basis}}, so it is looked up in {{place}} instead.",
+  "trustEvery": "Rests on {{basis}}: allowed in what every reply carries.",
+  "trustRecalled": "Rests on {{basis}}: fine for a Brain, which is looked up when it matters.",
+  "cmpAdds": "The agent that wrote it said it adds to “{{target}}” → linked to that entry.",
+  "cmpAddsNoTarget": "Added to an existing entry.",
+  "cmpSame": "Said to be the same as “{{target}}” → that entry gets one more independent confirmation.",
+  "cmpSameText": "The same text is already there → that entry gets one more independent confirmation.",
+  "cmpKnown": "The same as “{{target}}”, with no new evidence → skipped.",
+  "cmpKnownText": "Already there, with no new evidence → skipped.",
+  "cmpNew": "New — it names no existing entry.",
+  "cmpNone": "Not compared — it stopped at an earlier step.",
+  "fromLine": "{{source}} · {{when}}",
+  "health": {
+    "store": "store",
+    "calls": "Model calls today",
+    "tokens": "tokens",
+    "memory": "Judgments",
+    "evolution": "Corrections",
+    "details": "Details",
+    "hide": "Hide details",
+    "oldest": "Oldest item"
+  },
+  "details": {
+    "coverage": "Extraction by source",
+    "coverageHint": "{{zero}} of {{attempts}} attempts produced nothing · {{invalid}} invalid",
+    "backlog": "Waiting by lane",
+    "backlogHint": "oldest {{hours}}h",
+    "llm": "Model calls by source",
+    "llmHead": {
+      "day": "Day",
+      "source": "Source",
+      "calls": "Calls",
+      "input": "Input tokens",
+      "output": "Output tokens"
+    },
+    "review": "The look back after each chat (30 days): {{written}} written about Swarm itself, {{withdrawn}} withdrawn",
+    "reviewHead": {
+      "session": "Session",
+      "reviews": "Reviews",
+      "units": "Units",
+      "rejected": "Rejected"
+    },
+    "reviewType": {
+      "code": "changed code",
+      "files": "wrote other files",
+      "conversation": "conversation only"
+    },
+    "history": "Kept per week",
+    "lanes": {
+      "immediate": "immediate",
+      "session": "session",
+      "run": "run",
+      "scheduled": "scheduled",
+      "maintenance": "maintenance"
+    }
+  },
+  "cmpWithdrawn": "The same as something you withdrew → refused; it stays out.",
+  "cmpOlder": "An existing entry is newer → this older one is skipped.",
+  "searchCapped": "Searched the first {{n}} matches; narrow the search to see the rest.",
+  "dash": {
+    "noPrevious": "no earlier window to compare",
+    "was24h": "24 h before {{n}}",
+    "was7d": "7 days before {{n}}",
+    "was30d": "30 days before {{n}}",
+    "barsLabel": "What it learned over time",
+    "learnedIn24h": "learned in 24 hours",
+    "learnedIn7d": "learned in 7 days",
+    "learnedIn30d": "learned in 30 days",
+    "barTipLearned": "{{when}} · learned {{learned}}"
+  },
+  "fact": {
+    "reinforced": "reinforced",
+    "known": "already known",
+    "moved": "moved to a Brain",
+    "notKept": "not kept"
+  },
+  "mark": {
+    "new": "new",
+    "adds": "adds",
+    "reinforced": "+1",
+    "known": "known",
+    "waiting": "waiting",
+    "notKept": "not kept",
+    "place": "no place",
+    "failed": "failed",
+    "withdrawn": "withdrawn",
+    "removed": "taken out",
+    "overridden": "replaced"
+  },
+  "zone": {
+    "everyTurn": "Into what every reply carries",
+    "brains": "Into the Brains",
+    "entries": "Every entry"
+  },
+  "verdict": {
+    "dayAndSource": "{{share}} of it came {{when}} ({{n}}), and {{source}} wrote the most: {{m}} entries from {{refs}}.",
+    "source": "{{source}} wrote the most: {{m}} entries from {{refs}}."
+  },
+  "when": {
+    "today": "today",
+    "yesterday": "yesterday",
+    "on": "on {{day}}",
+    "at": "at {{hour}}"
+  },
+  "src": {
+    "S1": "Your words",
+    "S3": "Pipeline runs",
+    "S4": "Code changes",
+    "S6": "Hive runs",
+    "S7": "Session reviews",
+    "other": "Other"
+  },
+  "srcInSentence": {
+    "S1": "your words",
+    "S3": "pipeline runs",
+    "S4": "code changes",
+    "S6": "Hive runs",
+    "S7": "session reviews",
+    "other": "other sources"
+  },
+  "refs": {
+    "S1_one": "{{count}} message",
+    "S1_other": "{{count}} messages",
+    "S3_one": "{{count}} run",
+    "S3_other": "{{count}} runs",
+    "S4_one": "{{count}} commit",
+    "S4_other": "{{count}} commits",
+    "S6_one": "{{count}} run",
+    "S6_other": "{{count}} runs",
+    "S7_one": "{{count}} session",
+    "S7_other": "{{count}} sessions",
+    "other_one": "{{count}} source",
+    "other_other": "{{count}} sources"
+  },
+  "everyTurn": {
+    "EVOLUTION": "corrections of how I work",
+    "TIMELINE": "key events",
+    "MEMORY": "decisions and principles",
+    "STEERING": "what you ask for every time",
+    "USER": "who you are",
+    "TOOLS": "this machine and its accounts"
+  },
+  "brains": {
+    "subjects_one": "{{count}} subject",
+    "subjects_other": "{{count}} subjects",
+    "moreSubjects_one": "+{{count}} subject",
+    "moreSubjects_other": "+{{count}} subjects",
+    "idle_one": "{{count}} Brain learned nothing in this time: {{names}}",
+    "idle_other": "{{count}} Brains learned nothing in this time: {{names}}"
+  },
+  "scope": {
+    "clear": "Remove the filter {{label}}"
+  },
+  "feedNewest": "{{n}} entries · newest first",
+  "feedIn": "{{n}} entries in {{label}} · newest first",
+  "holds": "holds {{ids}}"
+}

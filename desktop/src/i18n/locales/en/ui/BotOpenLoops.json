@@ -1,0 +1,12 @@
+{
+  "title": "Still open",
+  "promised": "You promised",
+  "waiting": "You wait for",
+  "none": "Nothing open.",
+  "someone": "someone",
+  "due": "due {{date}}",
+  "today": "today",
+  "age_one": "{{count}} day",
+  "age_other": "{{count}} days",
+  "close": "Close"
+}

@@ -1,0 +1,6 @@
+{
+  "outputCut": "较早的输出已截掉（上限 16,000 字符）",
+  "attachmentCount_one": "{{count}} 个附件",
+  "attachmentCount_other": "{{count}} 个附件",
+  "total": "总计：{{size}}"
+}

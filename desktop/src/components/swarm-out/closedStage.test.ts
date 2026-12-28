@@ -7,10 +7,9 @@
  *  - S6: does a Hive that is updating get its own label, apart from one that did not answer?
  *  - S7: is the never-produced why.paused gone from every locale?
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
+import { en, zh } from '../../i18n/locales';
 import type { SwarmOutRun } from '../../services/swarmOut';
 import { CLOSED_WHYS, DONE_STAGES, stageLabel } from './runReview';
 import { STAGE_TONE_KIND } from './stage';
@@ -23,8 +22,6 @@ const run = (over: Partial<SwarmOutRun>): SwarmOutRun => ({
   sent_at: '2026-11-02T08:00:00Z', state: 'stopped', state_reason: 'idle', ...over,
 });
 
-const LOCALES = resolve(__dirname, '../../i18n/locales');
-const locale = (name: string) => JSON.parse(readFileSync(resolve(LOCALES, name), 'utf8')) as Record<string, unknown>;
 const at = (o: unknown, path: string[]): unknown =>
   path.reduce<unknown>((x, k) => (x && typeof x === 'object' ? (x as Record<string, unknown>)[k] : undefined), o);
 
@@ -61,8 +58,7 @@ describe('closed stage', () => {
   });
 
   it('no locale has why.paused', () => {
-    for (const name of ['en.json', 'zh.json']) {
-      const d = locale(name);
+    for (const d of [en, zh]) {
       expect(at(d, ['swarmOut', 'review', 'why'])).toBeTruthy();          // the group is there
       expect(at(d, ['swarmOut', 'review', 'why', 'paused'])).toBeUndefined();
       // and the closed names are there in every locale

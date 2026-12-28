@@ -1,0 +1,8 @@
+{
+  "startingBackend": "Starting SwarmAI... {{seconds}}s",
+  "failedToStart": "Failed to start",
+  "stepLoadingData": "Loading your data",
+  "stepPreparingAgent": "Preparing your agent",
+  "stepSettingUpWorkspace": "Setting up workspace",
+  "initFailed": "SwarmAI could not start: {{error}}"
+}

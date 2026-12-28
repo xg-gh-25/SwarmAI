@@ -13,11 +13,12 @@
   Claude CLI / Node.js prerequisite for the installed app, Intel Macs supported, a Linux
   section, and the AWS account connected under the Settings tab's real name.
 """
-import json
 import re
 from pathlib import Path
 
 import yaml
+
+from tests.locale_files import strings
 
 ROOT = Path(__file__).resolve().parents[2]
 QUICK_START = ROOT / "QUICK_START.md"
@@ -117,9 +118,8 @@ def test_user_guide_macos_covers_intel():
 
 
 def test_docs_name_the_account_page_as_the_app_does():
-    """The Settings page is named by en.json's ui.Settings.account."""
-    en = json.loads((ROOT / "desktop" / "src" / "i18n" / "locales" / "en.json").read_text("utf-8"))
-    label = en["ui"]["Settings"]["account"]
+    """The Settings page is named by the English ui.Settings.account."""
+    label = strings("en")["ui"]["Settings"]["account"]
     for doc in (QUICK_START, USER_GUIDE):
         t = _text(doc)
         assert "SwarmAI Account" not in t and "Swarm AWS Account" not in t, doc.name

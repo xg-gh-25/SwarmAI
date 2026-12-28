@@ -63,12 +63,10 @@ def test_every_entry_has_its_id_and_the_desktop_english_mirrors_it():
     """The banner shows the translation of `credentialBanner.remedy.<id>` and falls back
     to the backend text; the English locale must say exactly what the backend says, and
     both locales must cover every entry (else a new entry shows untranslated)."""
-    import json
-    from pathlib import Path
     from core import auth_remediation as ar
-    locales = Path(__file__).resolve().parents[2] / "desktop" / "src" / "i18n" / "locales"
-    en = json.loads((locales / "en.json").read_text(encoding="utf-8"))["credentialBanner"]["remedy"]
-    zh = json.loads((locales / "zh.json").read_text(encoding="utf-8"))["credentialBanner"]["remedy"]
+    from tests.locale_files import strings
+    en = strings("en")["credentialBanner"]["remedy"]
+    zh = strings("zh")["credentialBanner"]["remedy"]
     entries = {**ar._REMEDIATION, "fallback": ar._FALLBACK}
     for key, r in entries.items():
         assert r["id"] == key

@@ -31,11 +31,15 @@ export default defineConfig(async () => ({
       ignored: ["**/src-tauri/**"],
     },
   },
+  // A JSON file is imported whole (`import x from './x.json'`), so it is bundled as one
+  // object. Vite's default also exports each top-level key as a variable of its own, which
+  // cost the startup set 35 kB over the locale files.
+  json: { namedExports: false },
   build: {
     rollupOptions: {
       output: {
-        // src/i18n/index.ts imports en.json and zh.json statically. They have their
-        // own chunk, so the entry chunk is code; the locales chunk is still a static
+        // src/i18n/index.ts loads every file of i18n/locales statically. They have one
+        // chunk of their own, so the entry chunk is code; the locales chunk is still a static
         // dependency, so index.html modulepreloads it and the first render already
         // has the user's language (no flash of English). Both are in the startup set
         // scripts/startup-budget.mjs checks.

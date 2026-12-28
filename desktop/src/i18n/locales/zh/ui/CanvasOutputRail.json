@@ -1,0 +1,11 @@
+{
+  "deletedPath": "{{path}}（已删除）",
+  "added": "新增",
+  "modified": "已修改",
+  "empty": "还没有产出 — 继续聊吧，我创建或修改的文件都会出现在这里。",
+  "listLabel": "产出（↑/↓ 切换文件）",
+  "activity": "活动",
+  "browsing": "正在浏览",
+  "stopBrowsing": "停止浏览这个文件",
+  "stopBrowsingName": "停止浏览 {{name}}"
+}

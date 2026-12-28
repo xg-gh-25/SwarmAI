@@ -5,3 +5,15 @@
 # core.autocrlf rewrote LF to CRLF and broke those checks. -text only turns off line-end
 # conversion; diff and merge still treat the files as text.
 * -text
+
+# Every new walk is appended at the end of this list, so two branches that each add one
+# always touch the same place: keep both sides' lines instead of stopping on a conflict
+# (git's built-in union driver, nothing to configure). What the union leaves:
+# - both changed the same `key: value` line, or two new walks share four or more lines in a
+#   row (the same owned paths): no valid list. The reader (core/feature_map/files.py) refuses
+#   it and names the key, and backend/tests/test_feature_list_loads.py is red in CI. Keep
+#   `spec` (or `run`) the last line of a walk: that is what makes the second case show.
+# - both changed the same `owns:` or `notes:` entry: both versions stay. One side deleted
+#   what the other changed next to it: the deleted line is back. Both load, so look at the
+#   entry after merging a branch that edited or removed an existing walk.
+.swarmai/features/features.yaml merge=union

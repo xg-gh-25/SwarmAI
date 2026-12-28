@@ -1,0 +1,11 @@
+{
+  "reveal": "在 {{fileManager}} 中显示",
+  "loading": "加载中…",
+  "loadingFile": "正在加载文件...",
+  "loadFailed": "加载文件失败",
+  "cannotLoad": "无法加载文件",
+  "loadingPdf": "正在加载 PDF 查看器...",
+  "binaryContent": "[二进制内容]",
+  "title": "文件预览",
+  "revealUnavailable": "文件路径：{{path}}\n\n（浏览器模式下无法在文件管理器中显示）"
+}

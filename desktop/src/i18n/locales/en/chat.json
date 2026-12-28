@@ -1,0 +1,532 @@
+{
+  "modelBlocked": {
+    "regionTitle": "The model refuses requests from this network's current location",
+    "regionCheck": "Check your VPN or proxy.",
+    "connectionTitle": "The model service can't be reached from this computer",
+    "connectionCheck": "Check your network connection, VPN or proxy.",
+    "credentialsTitle": "No working sign-in for the model was found",
+    "credentialsCheck": "Sign in, and the conversation can go on.",
+    "waiting": "Your conversation is saved. It continues by itself when the model can be reached again.",
+    "saved": "Your conversation is saved.",
+    "tryNow": "Try now",
+    "checking": "Checking…",
+    "stopWaiting": "Stop waiting",
+    "stillBlocked": "Still can't be reached.",
+    "actionFailed": "That didn't work. Try again.",
+    "details": "Details",
+    "resumed": "The model couldn't be reached here. The reply went on when it could."
+  },
+  "restartContinued": "Continued after a restart",
+  "title": "Chat",
+  "welcome": {
+    "needsYou": "Needs you",
+    "openAll": "Open all",
+    "nothing": "Nothing needs your decision right now",
+    "more": "{{n}} more",
+    "less": "Show less",
+    "swarmHandles": "Swarm is handling {{n}}",
+    "starters": {
+      "title": "Ways to start",
+      "hint": "Fills the input, never sends",
+      "project": {
+        "label": "Understand a project",
+        "text": "Look at the project in this folder and tell me what it does and how to run it: "
+      },
+      "document": {
+        "label": "Work with a document or link",
+        "text": "Read this and give me a one-page summary with what I should do about it: "
+      },
+      "todo": {
+        "label": "Keep track of a task",
+        "text": "Add this to my ToDos, with the next step and how I'll know it's done: "
+      }
+    }
+  },
+  "loadingAgent": "Loading agent...",
+  "agentLoadFailed": "Failed to Load Agent",
+  "defaultAgentError": "Could not load Swarm. Restart SwarmAI and try again.",
+  "newSession": "New Session",
+  "thinking": "Thinking...",
+  "deleteSession": "Delete Session",
+  "deleteSessionConfirm": "Are you sure you want to delete this session?",
+  "compact": {
+    "running": "Summarizing earlier messages…",
+    "runningDetail": "This conversation has grown long, so its earlier messages are being summarized. The reply continues by itself when that is done.",
+    "done": "Conversation above has been summarized",
+    "doneDetail": "The conversation had grown long, so its earlier messages were summarized. From here on, Swarm works from the summary instead of the full text.",
+    "failed": "Could not summarize the earlier messages",
+    "failedDetail": "Nothing was summarized; the reply continues with the full conversation.",
+    "interrupted": "Summarizing did not finish",
+    "summary": "Conversation Summary",
+    "duration": "{{seconds}}s",
+    "trigger": {
+      "auto": "auto",
+      "manual": "manual"
+    },
+    "chip": "Earlier messages summarized"
+  },
+  "list": {
+    "loadEarlier": "↑ Load earlier messages",
+    "contextRefreshed": "Context Refreshed",
+    "sessionResumed": "Session Resumed",
+    "errorFallback": "An error occurred"
+  },
+  "escalation": {
+    "title": "Escalation",
+    "decided": "Decided",
+    "recommended": "Recommended",
+    "severity": {
+      "low": "low",
+      "medium": "medium",
+      "high": "high",
+      "critical": "critical"
+    }
+  },
+  "permission": {
+    "title": "Permission Required",
+    "awaiting": "Awaiting decision",
+    "noLongerPending": "No longer pending",
+    "timedOut": "Timed out",
+    "timesOutIn": "Times out in",
+    "flagged": "Flagged:",
+    "approve": "Approve",
+    "approveRemember": "Approve and remember for this tool",
+    "approved": "Approved",
+    "deny": "Deny",
+    "denied": "Denied"
+  },
+  "unsent": {
+    "label": "Not sent",
+    "retry": "Retry"
+  },
+  "queued": {
+    "label": "Queued — will send when ready",
+    "cancel": "Cancel queued message",
+    "alreadySending": "That message is already being sent.",
+    "cancelFailed": "Could not cancel the message. Try again.",
+    "afterQuestion": "Queued — sends after you answer the question above",
+    "afterPermission": "Queued — sends after you decide the permission above"
+  },
+  "steer": {
+    "waiting": "Read after the current step",
+    "stopAndSend": "Stop & send now",
+    "readDuring": "Read during the turn",
+    "readAfter": "Read after the reply",
+    "cancel": "Cancel",
+    "alreadyRead": "That message was already read, so it cannot be taken back.",
+    "attachAgain": "The message is back in the input box. Attach its files again."
+  },
+  "input": {
+    "dropFiles": "Drop files here",
+    "navigateHint": "navigate",
+    "selectHint": "select",
+    "closeEsc": "Close (Esc)",
+    "stopEsc": "Stop generation (Esc)",
+    "refreshTitle": "Refresh context — restart {{name}} with the conversation summary",
+    "refreshAria": "Refresh context",
+    "expand": "Expand input",
+    "collapse": "Collapse input",
+    "expandShortcut": "Expand input ({{mod}}+Shift+E)",
+    "collapseShortcut": "Collapse input ({{mod}}+Shift+E)"
+  },
+  "tabStatus": {
+    "streaming": "Streaming",
+    "unread": "Unread messages"
+  },
+  "notify": {
+    "group": "{{count}} chats have news"
+  },
+  "taskState": {
+    "finished": "Finished",
+    "waits": "Waiting for you",
+    "approve": "approve {{tool}}",
+    "approval": "your approval",
+    "answer": "your answer",
+    "run": "a Hive run",
+    "waitsNetwork": "Paused: continues by itself when the model can be reached",
+    "waitsSignIn": "Paused: continues by itself once the model sign-in works",
+    "background_one": "{{count}} in background",
+    "background_other": "{{count}} in background",
+    "stopped": "Stopped before finishing: {{why}}",
+    "left_one": "{{count}} still open",
+    "left_other": "{{count}} still open",
+    "continue": "Continue",
+    "stopAgents": "Stop all agents",
+    "colon": ": ",
+    "sep": ", ",
+    "why": {
+      "you": "you stopped it",
+      "error": "an error ended it",
+      "crashed": "SwarmAI had an internal error",
+      "turn_limit": "it reached the step limit",
+      "restarted": "SwarmAI restarted",
+      "interrupted": "it was interrupted"
+    },
+    "error": {
+      "signIn": "the sign-in expired",
+      "noAccount": "no account is connected",
+      "rateLimit": "the model is limiting requests",
+      "unavailable": "the AI service was unavailable",
+      "timeout": "the AI took too long to answer",
+      "unreachable": "the model can't be reached from this network",
+      "noSignIn": "no working sign-in for the model was found",
+      "slots": "too many chats were running",
+      "tooLong": "the conversation got too long"
+    }
+  },
+  "alerts": {
+    "label": "Needs You",
+    "ariaCalm": "Alerts — nothing needs you",
+    "aria": "Alerts — {{n}} item(s) need you",
+    "titleCalm": "Nothing needs you",
+    "title": "{{n}} item(s) need you — open Need You"
+  },
+  "turn": {
+    "thinking": "Thinking",
+    "subAgentStatus": {
+      "failed": "failed",
+      "stopped": "stopped"
+    },
+    "result": "Result",
+    "attention": {
+      "more": "+{{count}} more in the run report",
+      "reason": "Why: {{text}}"
+    },
+    "deliverables": {
+      "copyPath": "Copy path",
+      "copied": "Copied",
+      "openLink": "Open link"
+    },
+    "summary": {},
+    "backToLatest": "↓ Back to latest",
+    "stopBackgroundAgentsTitle": "Stop the background agents (the conversation continues on your next message)",
+    "bgFinished": "finished",
+    "bgFailed": "failed",
+    "bgStopped": "stopped",
+    "bgAgent": "Background agent",
+    "changes": {
+      "binary": "binary",
+      "deleted": "deleted",
+      "fileOnly": "File only",
+      "gone": "This diff is no longer available. Open the file instead.",
+      "loading": "Loading diff…",
+      "new": "new",
+      "omitted": "{{n}} more files are not listed.",
+      "title": "{{count}} files changed",
+      "titleOne": "1 file changed",
+      "toggle": "Show diff",
+      "tooLarge": "Some changes are too large to show as a diff. Click a file name to open it.",
+      "failed": "Couldn't load the diff. Close and open the row to retry.",
+      "landed": "{{count}} commits landed",
+      "landedOne": "1 commit landed",
+      "titleNone": "Changes",
+      "onBranch": "on {{dest}}",
+      "offBranch": "not on {{dest}}",
+      "moreCommits": "{{n}} more commits",
+      "unknown": "Could not read landings in {{repo}} ({{reason}}).",
+      "truncated": "More landings may exist; see Canvas.",
+      "unverified": "{{n}} landing records could not be verified."
+    },
+    "output": {
+      "deliverableOne": "1 deliverable",
+      "deliverables": "{{count}} deliverables"
+    },
+    "zone": {
+      "agents": "Agents",
+      "commands_one": "{{count}} command",
+      "calls_one": "{{count}} call",
+      "calls_other": "{{count}} calls",
+      "edits_one": "{{count}} edit",
+      "edits_other": "{{count}} edits",
+      "verb": {
+        "explore": "Explored",
+        "edit": "Edited",
+        "run": "Ran"
+      },
+      "commands_other": "{{count}} commands",
+      "done": "{{count}} done",
+      "failedCall": "This call failed and the turn ended there:",
+      "failed": "Failed",
+      "next": "next:",
+      "pipelineStarted": "Pipeline started",
+      "round": "round {{n}}",
+      "running": "{{count}} running",
+      "steps_one": "{{count}} step",
+      "steps_other": "{{count}} steps",
+      "stopAgent": "background agent {{name}} stopped",
+      "stopAll": "Stop all",
+      "stopped": "Stopped · the last call did not finish",
+      "stoppedSuperseded": "Stopped · your newer message continued the conversation",
+      "stoppedGaveUp": "Stopped · the {{name}} process could not be restarted; send a message to continue",
+      "stoppedGaveUpCause": "Stopped · the {{name}} process could not be restarted ({{cause}}); send a message to continue",
+      "stoppedRestartedCause": "Stopped · the {{name}} process was restarted because {{cause}}; the call it was running was lost",
+      "stoppedRestarted": "Stopped · the {{name}} process was restarted; the call it was running was lost",
+      "stoppedAt": "Stopped at {{stage}}",
+      "stoppedByYou": "Stopped by you · the last call did not finish",
+      "stoppedCall": "stopped",
+      "thinking": "Thinking",
+      "thought": "Thought",
+      "thoughtCount_one": "{{count}} thought",
+      "thoughtCount_other": "{{count}} thoughts",
+      "tools_one": "{{count}} tool",
+      "tools_other": "{{count}} tools",
+      "worked": "Worked",
+      "working": "Working",
+      "stoppedCount": "{{count}} stopped",
+      "backgroundCount": "{{count}} in background",
+      "inBackground": "in background",
+      "doneInBackground": "done in background",
+      "failedInBackground": "failed in background",
+      "lostInBackground": "lost: its process ended before it finished",
+      "stoppedByYouPlain": "Stopped by you",
+      "backgroundAgent": "background agent",
+      "stopCall": "{{tool}} stopped",
+      "stopCallAt": "{{tool}} stopped at {{time}}",
+      "stopCalls": "{{count}} calls stopped",
+      "stopNotRun": "{{tool}} not run",
+      "stopNotRunCount": "{{count}} calls not run",
+      "stopAgents": "{{count}} background agents stopped",
+      "stopOmitted": "+{{count}} more",
+      "stopKeptCalls": "{{count}} calls kept, no conclusion",
+      "stopKeptNone": "no conclusion",
+      "stopNoOutput": "output not kept",
+      "stopMayHaveWritten": "may have written",
+      "stopNotRunWhy": "not run (it was waiting for your approval)",
+      "stopContinueHint": "Continue picks up from here: the agent is told what was stopped and checks what it already did before going on.",
+      "stopAgentButton": "Stop this agent",
+      "thinkingFor": "Thinking {{time}}",
+      "thoughtFor": "Thought for {{time}}"
+    },
+    "bgAgentLabel": "Agent",
+    "viewOriginalAgent": "View original agent",
+    "viewOriginalAgentNamed": "View original agent: {{name}}",
+    "bgResult": "Result",
+    "assumptions": {
+      "title": "Assumptions to verify",
+      "decision": "Decision",
+      "assumption": "Assumption"
+    },
+    "run": {
+      "title": "Pipeline run",
+      "status": {
+        "completed": "completed",
+        "abandoned": "abandoned",
+        "failed": "failed"
+      },
+      "landed": "landed",
+      "landedSha": "landed {{sha}}",
+      "notLanded": "not landed",
+      "notLandedLabel": "Not landed",
+      "docOne": "1 document",
+      "docs": "{{count}} documents",
+      "asked": "Asked",
+      "audit": "Audit",
+      "missing": "Missing",
+      "notWritten": "not written by this run",
+      "report": "Full report"
+    }
+  },
+  "left": {
+    "title": "Still open",
+    "more_one": "{{count}} more",
+    "more_other": "{{count}} more"
+  },
+  "nextSteps": {
+    "label": "Next steps",
+    "fill": "Add to input (shortcut {{key}})",
+    "send": "Send now"
+  },
+  "closeAnyway": "Close anyway",
+  "closeTab": {
+    "title": "{{name}} is still working",
+    "blockedTitle": "{{name}} cannot close yet",
+    "thisTab": "This tab",
+    "streaming": "A response is still being written: closing stops it.",
+    "agents": "Background agents still running: {{count}}. Closing stops them, and their results are lost.",
+    "runsHandover": "Hive runs sent from this session have not landed: {{count}}. Closing hands them to Swarm Out, which follows them and lands them.",
+    "runsNoHeir": "Hive runs sent from this session have not landed: {{count}}. No session can take them over yet: send a message in Swarm Out first, or wait until they land.",
+    "runsWaiting": "Hive runs sent from this session have not landed: {{count}}.",
+    "lead": "This session runs a pipeline. Parts of it still work on Hives: {{count}}. This session brings their results back, so close the tab after the pipeline ends.",
+    "runsUnknown": "The Hive runs could not be read, so it is not known whether this session still has runs to land.",
+    "handover": "Hand to Swarm Out and close",
+    "openSwarmOut": "Open Swarm Out",
+    "untitled": "Untitled",
+    "more": "and {{count}} more",
+    "handoverFailed": "The runs could not be handed to Swarm Out, so this tab is still open. Try again, or cancel.",
+    "handoverLeft": "Some runs could not be handed to Swarm Out, so this tab is still open.",
+    "thisSession": "This session",
+    "titleDelete": "{{name}} still has runs out",
+    "blockedTitleDelete": "{{name}} cannot be deleted yet",
+    "runsHandoverDelete": "Hive runs sent from this session have not landed: {{count}}. Before the delete they are handed to Swarm Out, which follows them and lands them.",
+    "leadDelete": "This session runs a pipeline. Parts of it still work on Hives: {{count}}. This session brings their results back, so delete it after the pipeline ends.",
+    "handoverDelete": "Hand to Swarm Out and delete",
+    "handoverFailedDelete": "The runs could not be handed to Swarm Out, so the session was not deleted. Try again, or cancel.",
+    "handoverLeftDelete": "Some runs could not be handed to Swarm Out, so the session was not deleted.",
+    "refused": "This session still has Hive runs that have not landed, but they cannot be listed right now. Delete it after they land, or handle them in Swarm Out.",
+    "actionFailed": "That did not work. The tab or session is unchanged; try again."
+  },
+  "disconnectedPlaceholder": "SwarmAI is offline...",
+  "reconnecting": "Reconnecting...",
+  "resuming": "Resuming session...",
+  "stopWaiting": "Stop waiting",
+  "stopWaitingTitle": "Stop waiting and return to idle",
+  "tabsFull": "All {{count}} chat tabs are open. Close one to open another.",
+  "tabLimitReached": "System resources are limited. Close a tab or free memory to open another.",
+  "waitingBackendOffline": "SwarmAI is offline — waiting to reconnect...",
+  "waitingForResponse": "Waiting for response...",
+  "message": {
+    "copy": "Copy",
+    "copied": "Copied!",
+    "copyTitle": "Copy message",
+    "compact": "Compact",
+    "compacting": "Compacting...",
+    "compacted": "Compacted!",
+    "compactAria": "Compact Context",
+    "compactTitle": "Compact Context ({{pct}}% used)",
+    "compactDone": "Context compacted successfully",
+    "compactFailed": "Failed to compact session",
+    "continue": "Continue",
+    "continueAria": "Continue response",
+    "continueTitle": "Continue — ask {{name}} to continue its response",
+    "waitAgent": "1 background agent running, its result comes back here · {{time}}",
+    "waitAgents": "{{count}} background agents running, results come back here · {{time}}",
+    "waitThinking": "Thinking · {{time}}",
+    "waitModel": "Waiting for the model · {{time}}"
+  },
+  "notice": {
+    "dismiss": "Dismiss",
+    "dotError": "This tab has an error",
+    "dotWarning": "This tab has a warning"
+  },
+  "ask": {
+    "title": "Swarm needs your decision",
+    "answered": "Answered",
+    "customPlaceholder": "Enter your custom answer...",
+    "multi": "(Select multiple)",
+    "noSelection": "no selection",
+    "other": "Other (custom answer)",
+    "submit": "Submit Answer",
+    "submitMany": "Submit Answers"
+  },
+  "ref": {
+    "kind": {
+      "dispatch": "Swarm Out run",
+      "plan": "Dispatch plan",
+      "run": "Pipeline run",
+      "commit": "Commit"
+    },
+    "runState": {
+      "running": "Running",
+      "paused": "Paused",
+      "completed": "Completed",
+      "failed": "Failed",
+      "abandoned": "Abandoned"
+    }
+  },
+  "swarmOut": {
+    "dispatch": {
+      "ok": "Dispatched to a Hive",
+      "failed": "Not dispatched",
+      "unsure": "Not sure it was dispatched",
+      "nothingSent": "Nothing was sent to a Hive.",
+      "maybeRunning": "It may already be running on the Hive: look in Swarm Out before sending it again.",
+      "row": {
+        "hive": "Hive",
+        "brain": "Brain",
+        "repo": "Repository",
+        "acceptance": "Done when",
+        "delivery": "Delivery",
+        "execution": "Runs"
+      },
+      "reason": {
+        "only_free": "the only one free",
+        "idle": "idle at the time",
+        "least_busy": "the least busy ({{n}} running)",
+        "started": "started for this task (every Hive was stopped)",
+        "named": "you named it"
+      },
+      "load": {
+        "runs": "{{open}}/{{capacity}} runs open",
+        "over": "{{open}}/{{capacity}} runs open, over its capacity"
+      },
+      "sync": {
+        "upToDate": "Brain up to date",
+        "synced": "Brain synced",
+        "restored": "Brain restored on the Hive"
+      },
+      "revision": "definition",
+      "commit": "this machine's commit",
+      "dirty_one": "{{count}} uncommitted file here was not sent",
+      "dirty_other": "{{count}} uncommitted files here were not sent",
+      "delivery": {
+        "bundle": "the commits come back here; you decide whether they land",
+        "branch-pr": "a branch and a pull request"
+      },
+      "id": "Dispatch",
+      "view": "View in Swarm Out",
+      "open": "Open Hive session",
+      "openBrain": "Open {{brain}}",
+      "retryHint": "Once it is fixed, say \"send it again\"",
+      "native": "done directly in the session, no pipeline",
+      "pipeline": "pipeline · {{profile}}",
+      "readOnly": "read-only",
+      "refused": "Refused",
+      "refusedNothing": "Nothing was sent: no Hive was contacted and the Brain was not synced.",
+      "doHere": "Do it here, in a chat tab",
+      "doHereHint": "It can be done on this machine",
+      "doHerePrompt": "Do this on this machine (Swarm Out refused it: {{why}}). {{title}}\n\n{{task}}",
+      "doHereAsk": "It can be done on this machine: say \"do it here\""
+    },
+    "plan": {
+      "did": {
+        "sent_one": "Sent {{count}}",
+        "sent_other": "Sent {{count}}",
+        "again_one": "Sent {{count}} again",
+        "again_other": "Sent {{count}} again",
+        "failed_one": "{{count}} did not go out",
+        "failed_other": "{{count}} did not go out",
+        "unsure": "Not sure it went out",
+        "wrote": "Plan written, nothing sent yet",
+        "rewrote": "Plan rewritten"
+      },
+      "colon": ": ",
+      "sep": "; ",
+      "nameTry": "{{name}} (try {{n}})",
+      "more_one": "{{count}} more",
+      "more_other": "{{count}} more",
+      "runs_one": "{{count}} run",
+      "runs_other": "{{count}} runs",
+      "files_one": "{{count}} file not sent",
+      "files_other": "{{count}} files not sent",
+      "above": "The list is above",
+      "inCanvas": "The list is in the Canvas at the right",
+      "ended": {
+        "done": "Done",
+        "off": "Ended"
+      },
+      "show_one": "Show the run",
+      "show_other": "Show the {{count}} runs",
+      "hide": "Hide the list",
+      "unsureDo": "Look in Swarm Out before sending it again.",
+      "dirty_one": "{{name}}: {{count}} uncommitted file here was not sent",
+      "dirty_other": "{{name}}: {{count}} uncommitted files here were not sent",
+      "unreadable": "This task's list cannot be read"
+    }
+  },
+  "duration": {
+    "s": "{{s}} s",
+    "ms": "{{m}} min {{s}} s",
+    "hm": "{{h}} h {{m}} min"
+  },
+  "background": {
+    "title": "In the background",
+    "command": "command",
+    "run": "Hive run",
+    "show": "Show",
+    "open": "Open",
+    "stop": "Stop",
+    "stopNamed": "Stop {{name}}",
+    "stopping": "Stopping…",
+    "stopFailed": "Not stopped, try again"
+  }
+}

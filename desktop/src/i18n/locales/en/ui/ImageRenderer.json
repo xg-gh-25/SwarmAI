@@ -1,0 +1,11 @@
+{
+  "fitTitle": "Fit to panel",
+  "actualSizeTitle": "Actual size (100%)",
+  "zoomOut": "Zoom out",
+  "zoomIn": "Zoom in",
+  "commentTitle": "Comment: draw a box or click a spot; hold Space and drag to move the picture. With keys: Enter puts a box, arrows move it, Shift+arrows size it, Enter comments",
+  "commentOnBox": "Comment on this part of the picture",
+  "openComment": "Open comment {{n}}: {{text}}",
+  "stage": "Picture. Enter puts a box, arrows move it, Shift and arrows size it, Enter comments on it",
+  "boxAt": "Box at {{x}}, {{y}}, {{w}} by {{h}} pixels"
+}

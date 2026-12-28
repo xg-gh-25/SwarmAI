@@ -14,7 +14,7 @@ import i18n from '../../../../i18n';
 import { homeOf } from '../homeModel';
 import { Waits } from '../Waits';
 
-// These cases check the Chinese copy (zh.json); swarmOutI18n.test.tsx checks English.
+// These cases check the Chinese copy (locales/zh); swarmOutI18n.test.tsx checks English.
 beforeAll(async () => { await i18n.changeLanguage('zh'); });
 afterAll(async () => { await i18n.changeLanguage('en'); });
 

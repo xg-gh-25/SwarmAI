@@ -38,6 +38,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from tests.locale_files import strings
+
 REPO = Path(__file__).resolve().parents[2]
 EXCEPTIONS = Path(__file__).with_name("p7_exceptions.txt")
 
@@ -256,7 +258,8 @@ def _shipped_text_files() -> list[str]:
 
 
 def _locale_hits(rel: str, text: str) -> list[tuple[str, int, str]]:
-    """Instance terms in a locale JSON's texts; mwinit only counts off an ADA key path."""
+    """Instance terms in a locale JSON's texts; mwinit only counts off an ADA key path
+    (the path inside the file, whose name is the namespace)."""
     hits: list[tuple[str, int, str]] = []
 
     def walk(node, path: list[str]) -> None:
@@ -333,13 +336,13 @@ def test_locale_text_has_no_instance_terms():
     """The desktop locales are in the scan, parsed, and carry no instance term."""
     files = _shipped_text_files()
     locales = [f for f in files if f.startswith(_LOCALE_ROOT)]
-    assert {"desktop/src/i18n/locales/en.json", "desktop/src/i18n/locales/zh.json"} <= set(locales)
+    for lang in ("en", "zh"):    # one file per namespace, each language in a folder
+        assert sum(f.startswith(f"{_LOCALE_ROOT}{lang}/") for f in locales) > 100
     hits = _text_hits(locales)
     assert not hits, ("UI text names one deployment's customer, internal tool or sign-in "
                       "command:\n" + "\n".join(f"{p}:{n}: {t}" for p, n, t in hits))
     # The ADA remedy texts really say mwinit: the scan saw them and let them through.
-    en = json.loads((REPO / _LOCALE_ROOT / "en.json").read_text(encoding="utf-8"))
-    assert "mwinit" in en["credentialBanner"]["remedy"]["ada"]["fix"]
+    assert "mwinit" in strings("en")["credentialBanner"]["remedy"]["ada"]["fix"]
 
 
 def test_locale_scan_allows_mwinit_only_on_ada_paths():

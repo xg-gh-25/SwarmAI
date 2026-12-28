@@ -1,0 +1,23 @@
+{
+  "helpSlides": "Presentations open in Keynote or PowerPoint. Use “Open in Default App”, or “Reveal in {{fileManager}}” to locate the file.",
+  "helpSheets": "Spreadsheets open in Numbers or Excel. Use “Open in Default App”, or “Reveal in {{fileManager}}” to locate the file.",
+  "helpDocs": "Documents open in Pages or Word. Use “Open in Default App”, or “Reveal in {{fileManager}}” to locate the file.",
+  "helpOffice": "Office documents open in their native application. Use “Open in Default App”, or attach to a chat session for analysis.",
+  "helpArchive": "Archives can be extracted via terminal commands (unzip, tar, etc.) or opened in your system file manager.",
+  "helpDiskImage": "Disk images can be mounted by double-clicking in your system file manager.",
+  "helpFont": "Font files can be previewed in Font Book or your system font manager.",
+  "helpDb": "Database files can be opened with DB Browser, sqlite3 CLI, or attached to chat for query analysis.",
+  "helpImage": "This image format requires a native viewer. Open it in Preview or your preferred image editor.",
+  "helpExec": "Compiled binaries cannot be previewed. Use a disassembler or hex editor for inspection.",
+  "helpCompiled": "Compiled bytecode cannot be displayed as text. Decompile it or inspect the source file instead.",
+  "helpVideo": "This video format cannot play here. Open it in QuickTime, VLC or your default player.",
+  "helpIwork": "iWork documents open in Pages, Numbers or Keynote. Use “Open in Default App”.",
+  "helpData": "Data and model files are binary. Load them with their library (pandas, numpy, torch …) or attach to a chat to inspect them.",
+  "helpDefault": "This file is not text and cannot be shown here. Open it in its default application.",
+  "binaryFile": "Binary file",
+  "noPreview": "Swarm doesn't preview this file type — open it in your local app.",
+  "openDefaultApp": "Open in Default App",
+  "revealTitle": "Reveal this file in {{fileManager}}",
+  "reveal": "Reveal in {{fileManager}}",
+  "attachToChat": "Attach to Chat"
+}

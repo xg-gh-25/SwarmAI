@@ -1,0 +1,17 @@
+{
+  "open": "查找产出",
+  "placeholder": "查找产出，也包括以前对话的",
+  "close": "关闭查找",
+  "results": "找到的产出",
+  "found_one": "找到 {{count}} 个产出",
+  "found_other": "找到 {{count}} 个产出",
+  "own": "这个对话",
+  "earlier": "以前的",
+  "searching": "正在查找…",
+  "failed": "读不到以前的产出。",
+  "noMatch": "没有符合的产出。",
+  "empty": "还没有产出。",
+  "noEarlierMatch": "以前的产出里没有符合的。",
+  "noEarlier": "没有以前的产出。",
+  "capped": "只列出最新的 {{shown}} 个，共 {{total}} 个。多输几个字可以缩小范围。"
+}

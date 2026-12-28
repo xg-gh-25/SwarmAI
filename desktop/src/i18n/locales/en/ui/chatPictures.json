@@ -1,0 +1,6 @@
+{
+  "open": "Open in the Canvas to mark it up",
+  "openName": "Open {{name}} in the Canvas to mark it up",
+  "openFailed": "This picture could not be opened.",
+  "picture": "Picture"
+}

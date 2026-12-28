@@ -168,7 +168,7 @@ def _workspace() -> Path:
     return Path(get_swarmws())
 
 
-#: ``bot_status`` codes (``Status.code``); the page translates each (en.json / zh.json,
+#: ``bot_status`` codes (``Status.code``); the page translates each (the UI string
 #: ``ui.BotsOverlay.reason_<code>``) with its params, and shows ``reason`` for any other
 STATUS_CODES = ("draft", "definition_problems", "records_unchecked", "changed",
                 "no_sop", "no_method", "paused", "connecting", "online", "working",

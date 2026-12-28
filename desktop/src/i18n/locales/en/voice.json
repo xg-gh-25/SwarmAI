@@ -1,0 +1,16 @@
+{
+  "overlay": {
+    "idle": "Voice",
+    "listening": "Listening…",
+    "transcribing": "Recognising…",
+    "heard": "Heard you — working on it",
+    "operating": "Operating {{app}}",
+    "operatingUnknown": "Operating an app",
+    "stopping": "Stopping…",
+    "done": "Done",
+    "failed": "Did not work",
+    "stop": "Stop",
+    "stopFailed": "Stop did not reach SwarmAI",
+    "noSpeech": "No speech was recognised"
+  }
+}

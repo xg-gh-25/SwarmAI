@@ -1,0 +1,13 @@
+{
+  "sortDefault": "Sort: default (newest-first in Knowledge)",
+  "sortNameAsc": "Sort: name A→Z",
+  "sortNameDesc": "Sort: name Z→A",
+  "sortGitFirst": "Sort: changed files first",
+  "filterLoaded": "Filter loaded files",
+  "searchWorkspace": "Search workspace files",
+  "hideHidden": "Hide hidden items",
+  "showHidden": "Show hidden items",
+  "collapseAll": "Collapse all folders",
+  "expandAll": "Expand all folders",
+  "addTo": "Add files to {{folder}}"
+}

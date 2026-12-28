@@ -1,0 +1,12 @@
+{
+  "connectingToBackend": "正在唤醒你的 SwarmAI...",
+  "databaseInitialized": "数据库已初始化",
+  "swarmAgentReady": "Swarm 已就绪",
+  "swarmWorkspaceInitialized": "Swarm 工作区已初始化",
+  "initializationFailed": "初始化失败",
+  "waitingForReady": "马上就好...",
+  "waitingForAgent": "正在等 Swarm 就绪...",
+  "initializationTimeout": "初始化超时，已等待 {{seconds}} 秒",
+  "checkLogsAt": "请查看日志：",
+  "notResponding": "SwarmAI 的后台服务没有响应（{{base}}，试了 {{attempts}} 次都没有回复）。"
+}

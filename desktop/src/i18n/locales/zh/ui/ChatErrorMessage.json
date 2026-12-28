@@ -1,0 +1,14 @@
+{
+  "aiServiceTimeout": "AI 服务超时",
+  "responseTimeout": "回复超时",
+  "rateLimited": "请求太频繁",
+  "serviceUnavailable": "服务不可用",
+  "slotsBusy": "同时运行的对话太多",
+  "interrupted": "已中断",
+  "restarted": "因重启而停下",
+  "restartedMessage": "SwarmAI 在处理这件事时重启了，已完成的部分都还在。",
+  "errorOccurred": "出错了",
+  "retryWhenSlotOpens": "↻ 等别的对话结束后重试",
+  "rateLimitExpired": "✓ 限流已结束，可以继续了。",
+  "resumingIn": "⏳ 请求太频繁，{{seconds}} 秒后继续"
+}

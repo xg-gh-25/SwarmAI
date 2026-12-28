@@ -1,0 +1,14 @@
+{
+  "unsaved": "「{{name}}」正开着，有没保存的改动。先保存或放弃改动。",
+  "treeLabel": "工作区浏览器",
+  "knowledge": "知识",
+  "projects": "项目",
+  "other": "其他",
+  "system": "系统文件",
+  "renameFailed": "重命名失败：{{reason}}",
+  "moveFailed": "移动失败：{{reason}}",
+  "createFailed": "创建失败：{{reason}}",
+  "unknownError": "未知错误",
+  "quiet": "平时用不到的",
+  "systemNote": "SwarmAI 自己用的文件，改动它们可能让功能停掉。"
+}

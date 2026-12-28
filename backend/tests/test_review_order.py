@@ -31,7 +31,7 @@ from core import review_order as ro
     ("docs/design/plan.md", "supporting"),
     ("README.md", "supporting"),
     ("backend/generated/apps_index.json", "supporting"),
-    ("desktop/src/i18n/locales/zh.json", "supporting"),
+    ("desktop/src/i18n/locales/zh/ui/ChatPage.json", "supporting"),
     ("package-lock.json", "supporting"),
     ("go.sum", "supporting"),
     (".github/workflows/ci.yml", "supporting"),

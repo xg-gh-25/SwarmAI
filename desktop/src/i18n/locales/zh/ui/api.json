@@ -1,0 +1,15 @@
+{
+  "cannotConnect": "连不上 SwarmAI 的后台服务",
+  "networkError": "发生网络错误",
+  "invalidRequest": "请求无效",
+  "notFound": "没有找到",
+  "conflict": "冲突",
+  "conflictOccurred": "发生冲突",
+  "tooManyRequests": "请求过于频繁",
+  "waitSeconds": "请等待 {{seconds}} 秒后再试",
+  "serverError": "服务器错误",
+  "serverUnexpected": "服务器发生意外错误",
+  "unavailable": "服务暂时不可用",
+  "requestFailed": "请求失败，状态码 {{status}}",
+  "unexpected": "发生意外错误"
+}

@@ -503,7 +503,12 @@ obvious story, read logs LAST. A stale comment is legibility decay, not evidence
 - **Icons**: Material Symbols Outlined
 - **Themes**: light, dark, system (CSS custom properties in index.css)
 - **Colors**: Always use `bg-[var(--color-*)]`, never hardcoded dark theme colors
-- **i18n**: `i18next` with locales in `desktop/src/i18n/locales/{en,zh}.json`
+- **i18n**: `i18next`; the strings are one JSON file per namespace under
+  `desktop/src/i18n/locales/{en,zh}/`, and a file's path is its key path: `chat.json` holds
+  `chat.*`, `ui/ChatPage.json` holds `ui.ChatPage.*`. To add a string, put its key in the same
+  file of both languages, beside the keys it belongs with; a new component gets its own
+  `ui/<Component>.json` in both. Nothing to register: `locales/index.ts` loads every file. Code
+  reads `t('ui.ChatPage.key')`; a test or tool reads `en` / `zh` from `i18n/locales`
 
 ### Nav visual system (Left Nav, overlays, Workspace)
 

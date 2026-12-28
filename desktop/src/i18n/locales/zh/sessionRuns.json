@@ -1,0 +1,18 @@
+{
+  "tab": "Hive Runs",
+  "verdictNone": "这个会话没有在跑的任务",
+  "footer": "只列这个会话派出去的",
+  "allInSwarmOut": "去 Swarm Out 看全部",
+  "viewInCanvas": "在 Canvas 查看",
+  "mark": "本 session 派出的 {{count}} 单，Swarm 在跟 · 在 Canvas 查看",
+  "markWaits": "本 session 派出的 {{count}} 单，有要你决定的 · 在 Canvas 查看",
+  "wakeDone": "{{names}} 已完成 · Swarm 接手：审 diff → 落地 → 判定",
+  "wakeChanged": "{{names}} 有变化 · Swarm 接手",
+  "wakeSilent": "{{names}}：所在 Hive 没有回应 · Swarm 去查原因",
+  "wakeJob": "定时任务{{names}}交来工作 · Swarm 接手",
+  "wakeNeedsYou": "Swarm 在处理 Needs You 里自己的事：{{names}}",
+  "wakeQueued": "等这一轮结束",
+  "wakeQuiet": "{{names}}：长时间没有新事件 · Swarm 去查原因",
+  "wakeNone": "本 session 派出的 run 需要 Swarm · Swarm 接手",
+  "wakeSep": "、"
+}

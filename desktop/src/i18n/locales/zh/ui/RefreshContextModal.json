@@ -1,0 +1,13 @@
+{
+  "title": "刷新上下文",
+  "intro": "这会重启 AI 在本次对话中的记忆。",
+  "staysTitle": "不变的部分：",
+  "staysHistory": "聊天记录仍然可见（可以向上滚动查看）",
+  "staysSummary": "AI 重启后会带上关键决定和上下文的摘要",
+  "staysPipelines": "进行中的 pipeline 不受影响（会自动继续）",
+  "changesTitle": "变化的部分：",
+  "changesDetail": "AI 不会记住每个细节，只记住重点",
+  "changesRemention": "必要时，你可能需要重新提一下某些具体决定",
+  "analogy": "就像第二天早上给同事做简报：他们记得重要的事，而不是每一句话。",
+  "refreshing": "正在刷新..."
+}

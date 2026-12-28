@@ -1,0 +1,14 @@
+{
+  "noContent": "没有可显示的 PDF 内容",
+  "renderFailed": "PDF 显示失败",
+  "previousPage": "上一页 (←)",
+  "pageOf": "第 {{page}} / {{total}} 页",
+  "nextPage": "下一页 (→)",
+  "fitWidth": "适合宽度",
+  "fitPage": "适合页面",
+  "zoomOut": "缩小",
+  "zoomIn": "放大",
+  "loadingPdf": "正在加载 PDF...",
+  "renderingPage": "正在显示第 {{page}} 页...",
+  "loadFailed": "PDF 加载失败"
+}

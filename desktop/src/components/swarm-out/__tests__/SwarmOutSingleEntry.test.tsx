@@ -15,8 +15,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import en from '../../../i18n/locales/en.json';
-import zh from '../../../i18n/locales/zh.json';
+import { en, zh } from '../../../i18n/locales';
 
 const mocks = {
   get: vi.fn(), elastic: vi.fn(), standby: vi.fn(), setFleet: vi.fn(),

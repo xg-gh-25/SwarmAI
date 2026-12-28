@@ -1,0 +1,8 @@
+{
+  "commentOnLine": "评论第 {{line}} 行",
+  "placeholder": "写下这里要怎么改…",
+  "sendNowTitle": "只把这一条立即发到聊天",
+  "sendNow": "立即发送",
+  "update": "更新",
+  "keyHint": "{{mod}}+Enter 保存 · Esc 取消"
+}

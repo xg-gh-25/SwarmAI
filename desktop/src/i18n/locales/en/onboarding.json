@@ -1,0 +1,75 @@
+{
+  "step": {
+    "system": "System Check",
+    "restore": "Restore",
+    "auth": "Authentication",
+    "account": "AWS Account",
+    "hive": "Hive",
+    "channels": "Channels",
+    "ready": "Ready"
+  },
+  "wizard": "Setup Wizard",
+  "system": {
+    "title": "System Check",
+    "subtitle": "Verifying your environment...",
+    "ready": "SwarmAI and your workspace are ready.",
+    "slowTitle": "System check is taking longer than expected",
+    "slowBody": "SwarmAI is not ready yet. It may still be starting; this page keeps checking. You can wait, restart the app, or go on now and finish setup later.",
+    "continueAnyway": "Continue anyway",
+    "checking": "Checking system components...",
+    "continue": "Continue",
+    "recheck": "Recheck",
+    "rechecking": "Checking..."
+  },
+  "prereq": {
+    "title": "Some tools are missing",
+    "body": "You can continue without them, but the agent needs them to run commands and work with code repositories. Install them, then click Recheck.",
+    "unknown": "Could not check {{name}}",
+    "git": {
+      "missing": "git is not installed",
+      "mac": "Install Apple's Command Line Tools, which include git. Run this in Terminal:",
+      "windows": "Download and install Git for Windows:",
+      "linux": "Install git with your package manager, for example:",
+      "after": "When it is installed, click Recheck."
+    }
+  },
+  "auth": {
+    "title": "Connect the AI model",
+    "body": "Connect to Claude so Swarm can help you. This is the only required step.",
+    "skipIam": "Skip — fix IAM permissions later",
+    "later": "Configure later"
+  },
+  "channels": {
+    "title": "Connect Channels",
+    "body": "Talk to Swarm from Slack — not just the desktop app. This is optional.",
+    "connected": "Connected",
+    "cancel": "Cancel",
+    "setUp": "Set Up",
+    "skip": "Skip for now",
+    "continue": "Continue"
+  },
+  "restore": {
+    "doneTitle": "Restore Complete",
+    "doneSummary": "{{conversations}} conversations, {{sessions}} sessions, {{todos}} todos restored.",
+    "continue": "Continue",
+    "title": "Restore from Backup",
+    "body": "A backup was detected. Restore your memory, knowledge, and conversation history from your private GitHub repository.",
+    "repoUrl": "Repository URL",
+    "token": "GitHub Token (optional if gh auth configured)",
+    "restore": "Restore",
+    "skip": "Skip — start fresh",
+    "tryAgain": "Try Again"
+  },
+  "ready": {
+    "title": "You're All Set!",
+    "body": "SwarmAI is ready. Here are your defaults — change anything anytime.",
+    "model": "Model",
+    "region": "Region",
+    "theme": "Theme",
+    "tipLabel": "Tip:",
+    "tip": "After setup, just tell Swarm what you need. All settings can be changed through natural conversation.",
+    "examples": "\"Change model to sonnet\" · \"Enable Playwright MCP\" · \"Set timezone to UTC+8\"",
+    "starting": "Starting...",
+    "start": "Start Using SwarmAI"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "swarmcore": "SwarmCore",
+  "shellsOpen_one": "{{count}} 个终端开着",
+  "shellsOpen_other": "{{count}} 个终端开着",
+  "terminalShortcut": "终端（{{mod}}`）",
+  "hint": {
+    "send": "发送",
+    "newline": "换行",
+    "tab": "切换标签",
+    "terminal": "终端"
+  }
+}

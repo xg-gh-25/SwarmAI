@@ -6,6 +6,8 @@
 # walk opens (each a lazy chunk; the Bots page and the Inbox in it are the bots-* walks').
 # The chat walks co-own the turn path's gates, recall
 # and prompt sources (run_protocol, ingestion, feature_map, skills, context).
+# A new walk goes at the end, with `spec` (or `run`) its last line. Git joins this file by
+# keeping both sides' lines (.gitattributes says what that can leave).
 schema: 2
 features:
   - id: first-run-setup-q8rx

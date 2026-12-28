@@ -1,0 +1,21 @@
+{
+  "repoTitle": "{{path}} — 这个对话的工作仓库",
+  "dialogTitle": "在文件夹中打开终端",
+  "recentFolders": "最近的文件夹",
+  "locationLabel": "终端位置",
+  "browseLabel": "在文件夹中打开终端",
+  "browseTitle": "在文件夹中打开终端…",
+  "closeTab": "关闭终端 {{title}}",
+  "newTerminal": "新建终端",
+  "newTerminalIn": "在 {{label}} 新建终端",
+  "attachLabel": "把终端输出加到聊天",
+  "attachTitle": "把选中的内容（或最后 200 行）加到聊天输入框",
+  "hideLabel": "隐藏终端面板",
+  "hideTitle": "隐藏（{{mod}}`）",
+  "noTerminalIn": "{{label}} 里没有终端",
+  "openTerminal": "打开终端",
+  "exitedCode": "进程已退出（代码 {{code}}）",
+  "exited": "进程已退出",
+  "restart": "重启",
+  "swarmwsTitle": "SwarmWS（{{path}}）"
+}

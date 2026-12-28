@@ -1,0 +1,9 @@
+{
+  "botToken": "Bot Token",
+  "botTokenPlaceholder": "xoxb-...",
+  "appToken": "App Token",
+  "appTokenPlaceholder": "xapp-...",
+  "howToCreate": "如何创建 Slack bot 应用",
+  "verifying": "验证中...",
+  "verifyConnect": "验证并连接"
+}

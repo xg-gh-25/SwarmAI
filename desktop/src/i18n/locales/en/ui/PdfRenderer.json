@@ -1,0 +1,14 @@
+{
+  "noContent": "No PDF content available",
+  "renderFailed": "Failed to render PDF",
+  "previousPage": "Previous page (←)",
+  "pageOf": "Page {{page}} / {{total}}",
+  "nextPage": "Next page (→)",
+  "fitWidth": "Fit width",
+  "fitPage": "Fit page",
+  "zoomOut": "Zoom out",
+  "zoomIn": "Zoom in",
+  "loadingPdf": "Loading PDF...",
+  "renderingPage": "Rendering page {{page}}...",
+  "loadFailed": "Failed to load PDF"
+}

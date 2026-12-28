@@ -1,0 +1,9 @@
+{
+  "added_one": "Added {{count}} file to {{folder}}.",
+  "added_other": "Added {{count}} files to {{folder}}.",
+  "failed": "{{name}} was not added: {{reason}}.",
+  "isFolder": "A folder cannot be added whole ({{names}}): choose the files in it.",
+  "taken": "There was a {{name}} already: the new one is {{now}}.",
+  "unfit": "{{name}} is now called {{now}}: a file cannot have that name everywhere.",
+  "cleaned": "What looked like a secret, or could not be seen, was left out of {{name}}."
+}

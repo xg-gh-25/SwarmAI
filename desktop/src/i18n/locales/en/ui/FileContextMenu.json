@@ -1,0 +1,15 @@
+{
+  "trashTitle": "Move to Trash?",
+  "trashConfirm": "Move to Trash",
+  "menuLabel": "File context menu",
+  "moveFailed": "Failed to move to Trash",
+  "newFile": "New File",
+  "newFolder": "New Folder",
+  "openTerminalHere": "Open terminal here",
+  "openFile": "Open File",
+  "attachToChat": "Attach to Chat",
+  "askSwarm": "Ask Swarm",
+  "rename": "Rename",
+  "copyPath": "Copy Path",
+  "addFiles": "Add files here…"
+}

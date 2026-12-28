@@ -8,7 +8,7 @@ import type { SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
 import { agentFacts, modelLabel, runJudge, runStats, tokenCount, tokenStats, workLines } from './live';
 import i18n from '../../i18n';
 
-// These cases check the Chinese copy (zh.json); swarmOutI18n.test.tsx checks English.
+// These cases check the Chinese copy (locales/zh); swarmOutI18n.test.tsx checks English.
 beforeAll(async () => { await i18n.changeLanguage('zh'); });
 afterAll(async () => { await i18n.changeLanguage('en'); });
 

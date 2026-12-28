@@ -1,0 +1,6 @@
+{
+  "outputCut": "older output cut (16,000-character limit)",
+  "attachmentCount_one": "{{count}} attachment",
+  "attachmentCount_other": "{{count}} attachments",
+  "total": "Total: {{size}}"
+}

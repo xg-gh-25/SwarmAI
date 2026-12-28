@@ -1,0 +1,13 @@
+{
+  "truncatedRows": "仅显示前 {{shown}} 行（共 {{total}} 行）。打开文件查看其余内容。",
+  "truncatedRowsCols": "仅显示前 {{shown}} 行（共 {{total}} 行）和 {{shownCols}} 列（共 {{totalCols}} 列）。打开文件查看其余内容。",
+  "emptySheet": "这个工作表是空的。",
+  "slidesOutline": "{{count}} 张幻灯片的文字大纲 — 这里不绘制幻灯片版式。",
+  "slideNumber": "第 {{n}} 张",
+  "pictures_one": "{{count}} 张图片",
+  "pictures_other": "{{count}} 张图片",
+  "notes": "备注：{{notes}}",
+  "loadingPreview": "正在加载预览…",
+  "previewUnavailable": "无法预览：{{reason}}",
+  "couldNotPreview": "无法预览这个文件"
+}

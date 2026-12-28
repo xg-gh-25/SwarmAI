@@ -1,0 +1,115 @@
+{
+  "loadFailed": "Couldn’t load how much of it is useful.",
+  "w7d": "7 days",
+  "w30d": "30 days",
+  "recheck": "Check now",
+  "running": "Checking…",
+  "neverRun": "Not checked yet: the check runs every weekday, or press Check now.",
+  "noData": "no data yet",
+  "line": {
+    "notEnough": "Too few entries were read yet to say how much is useful"
+  },
+  "costShare": "{{pct}}% of all spending",
+  "value": {
+    "noSamples": "No entries read here yet.",
+    "judgeSaid": "the model said {{verdict}}"
+  },
+  "group": {
+    "every_turn": "Read in every session",
+    "on_demand": "Looked up when it matters",
+    "other": "References"
+  },
+  "dest": {
+    "MEMORY": "Judgments across chats",
+    "EVOLUTION": "Corrections",
+    "USER_FILES": "Your rules and preferences",
+    "DDD": "Project Brains",
+    "GENERAL": "General Brain",
+    "TIMELINE": "Timeline",
+    "REFERENCE": "References"
+  },
+  "verdict": {
+    "useful": "useful",
+    "weak": "weak",
+    "withdraw": "should go"
+  },
+  "klass": {
+    "wrong_kind": "wrong kind",
+    "fixed_in_place": "fixed in place",
+    "lookup": "lookup",
+    "status": "status",
+    "copy": "copy of a saved document",
+    "unclear": "unclear"
+  },
+  "check": {
+    "C1": "Every session reviewed",
+    "C2": "Reviews succeed",
+    "C3": "Review output valid",
+    "C4": "Nothing stuck",
+    "C5": "Every-turn files keep the rule",
+    "C6": "No event written twice",
+    "C7": "Relations intact",
+    "C8": "No unresolved alarms",
+    "C9": "Store intact",
+    "C10": "Knowledge is used"
+  },
+  "checkValue": {
+    "C1": "{{missing}} of {{sessions}} sessions with your messages have no review",
+    "C2": "{{failed}} failed reviews · {{errored}} of {{attempts}} attempts errored",
+    "C3": "{{invalid}} of {{units}} items refused as invalid",
+    "C4": "{{stalls}} stalled · {{waiting}} waiting over a day",
+    "C5": "{{withoutBasis}} of {{writes}} writes without your words, a measurement or a repeat",
+    "C6": "{{repeated}} repeated",
+    "C7": "{{dangling}} of {{endpoints}} links lead to nothing",
+    "C8": "{{alarms}} unresolved",
+    "C9": "storage check: {{quickCheck}}",
+    "C10": "{{used}} of {{written}} entries read or cited after their write"
+  },
+  "requirement": {
+    "C1": "none missing (7 days)",
+    "C2": "none failed · errored ≤ 10%",
+    "C3": "refused ≤ 5% (7 days)",
+    "C4": "none",
+    "C5": "none (7 days)",
+    "C6": "none",
+    "C7": "none",
+    "C8": "none (7 days)",
+    "C9": "ok",
+    "C10": "some used"
+  },
+  "cost": {
+    "calls": "{{calls}} calls",
+    "avg": "{{usd}} per call",
+    "unpriced": "{{calls}} calls have no recorded cost and are not in the totals.",
+    "legend": "amber: learning; grey: everything else",
+    "dayTip": "{{day}} · learning {{cdf}} of {{all}}"
+  },
+  "feature": {
+    "cdf_s7": "After-session review",
+    "cdf_s2": "Session extraction",
+    "cdf_s1": "Save to memory",
+    "cdf_s3": "Run reports",
+    "cdf_user_check": "Checking your words",
+    "cdf_health": "Reading what was written",
+    "cdf": "Other",
+    "cdf_s4": "Code changes",
+    "cdf_s4_correction": "Correcting old knowledge from code changes"
+  },
+  "reading": {
+    "title": "What the model that read them says",
+    "basis": "Based on {{scored}} scored entries and {{checks}} checks.",
+    "noAgreement": "How often it agrees with you is not known yet ({{n}} of your verdicts so far; 10 needed), so take it as a reference.",
+    "agreement": "It agreed with {{pct}}% of your {{n}} verdicts."
+  },
+  "below": "{{pts}} points below",
+  "onTarget": "on target",
+  "target": "target {{pct}}%",
+  "stamp": "checked {{at}} · {{ago}} ago",
+  "costIn7d": "for learning, 7 days",
+  "costIn30d": "for learning, 30 days",
+  "noItem": "No open item: the next check shows whether it is fixed",
+  "lowLine": "{{scored}} scored · weak {{weak}} · should go {{withdraw}}",
+  "fewSamples": "too few",
+  "scored": "{{n}} scored",
+  "stampAt": "checked {{at}}"
+}

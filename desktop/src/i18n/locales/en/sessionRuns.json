@@ -1,0 +1,18 @@
+{
+  "tab": "Hive Runs",
+  "verdictNone": "Nothing this chat sent out is running",
+  "footer": "Only what this chat sent out",
+  "allInSwarmOut": "see every run in Swarm Out",
+  "viewInCanvas": "View in Canvas",
+  "mark": "{{count}} runs from this session, Swarm follows them · open in Canvas",
+  "markWaits": "{{count}} runs from this session, one needs you · open in Canvas",
+  "wakeDone": "{{names}} came back · Swarm takes over: review the diff → land → judge",
+  "wakeChanged": "{{names}} changed · Swarm takes over",
+  "wakeSilent": "{{names}}: its Hive is not answering · Swarm checks why",
+  "wakeJob": "The scheduled job {{names}} handed over work · Swarm takes over",
+  "wakeNeedsYou": "Swarm works on its own item from Needs You: {{names}}",
+  "wakeQueued": "waits for this turn to end",
+  "wakeQuiet": "{{names}}: no new events for a while · Swarm checks why",
+  "wakeNone": "A run this session dispatched needs Swarm · Swarm takes over",
+  "wakeSep": ", "
+}

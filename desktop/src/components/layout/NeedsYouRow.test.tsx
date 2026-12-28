@@ -149,8 +149,7 @@ describe('NeedsYouRow labels follow the interface language', () => {
   });
 
   it('every backend source has a label in both languages', async () => {
-    const en = (await import('../../i18n/locales/en.json')).default as { needYou: { source: Record<string, string> } };
-    const zh = (await import('../../i18n/locales/zh.json')).default as { needYou: { source: Record<string, string> } };
+    const { en, zh } = await import('../../i18n/locales');
     const sources: AttentionEntry['source'][] = ['escalation', 'governance', 'job', 'job_digest',
       'db_recovery', 'ingestion', 'swarm_out', 'todo', 'aws_account', 'template_drift', 'inbox', 'bot',
       'ship', 'brain_skill'];

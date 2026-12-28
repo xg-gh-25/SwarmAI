@@ -1,0 +1,8 @@
+{
+  "label": "位置",
+  "yourChats": "你的会话",
+  "backToChats": "回到会话",
+  "waiting_one": "{{count}} 项等你",
+  "waiting_other": "{{count}} 项等你",
+  "running": "{{count}} 个在运行"
+}

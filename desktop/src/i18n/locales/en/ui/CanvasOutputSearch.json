@@ -1,0 +1,17 @@
+{
+  "open": "Find an output",
+  "placeholder": "Find an output, also from earlier chats",
+  "close": "Close search",
+  "results": "Outputs found",
+  "found_one": "{{count}} output found",
+  "found_other": "{{count}} outputs found",
+  "own": "This chat",
+  "earlier": "Earlier",
+  "searching": "Searching…",
+  "failed": "Couldn't load earlier outputs.",
+  "noMatch": "No output matches.",
+  "empty": "No outputs yet.",
+  "noEarlierMatch": "No earlier output matches.",
+  "noEarlier": "No earlier outputs.",
+  "capped": "The newest {{shown}} of {{total}}. Type more to narrow it down."
+}

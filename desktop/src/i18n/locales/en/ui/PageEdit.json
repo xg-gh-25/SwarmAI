@@ -1,0 +1,12 @@
+{
+  "boxLabel": "Edit this text",
+  "boxHint": "Enter or a click elsewhere saves · Esc cancels",
+  "boxHintLines": "Enter or a click elsewhere saves · Shift+Enter for a new line · Esc cancels",
+  "barTitle": "Edit text in the page: double-click it, or select it first. With keys: Comment, ↑ ↓ to the text, then Edit; again for its next part",
+  "undoTitle": "Undo the last text change",
+  "choose": "Double-click the text to change, or select words in one part of it. With keys: Comment, ↑ ↓ to the text, then Edit.",
+  "drawn": "This text is made by the page's own code, so tell Swarm what to change.",
+  "unsure": "This text can't be edited here safely, so tell Swarm what to change.",
+  "tooLarge": "This page is too large to edit here, so tell Swarm what to change.",
+  "notRead": "The file could not be read just now. You can still tell Swarm what to change."
+}

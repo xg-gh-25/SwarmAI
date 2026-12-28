@@ -1,0 +1,6 @@
+{
+  "failed": "Screenshot failed. Grant Screen Recording permission to SwarmAI in System Settings → Privacy & Security → Screen Recording.",
+  "maxReached": "Maximum attachments reached",
+  "capturing": "Capturing screen…",
+  "capture": "Capture the screen you’re on and attach it"
+}

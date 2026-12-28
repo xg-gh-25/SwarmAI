@@ -1,0 +1,12 @@
+{
+  "outputsOpenCanvas_one": "{{count}} 个产出，打开 Canvas",
+  "outputsOpenCanvas_other": "{{count}} 个产出，打开 Canvas",
+  "outputs_one": "{{count}} 个产出",
+  "outputs_other": "{{count}} 个产出",
+  "backToChats": "回到会话",
+  "chats": "会话",
+  "chatsWorking_one": "{{count}} 个会话在工作",
+  "chatsWorking_other": "{{count}} 个会话在工作",
+  "chatsWaiting_one": "{{count}} 个会话在等你",
+  "chatsWaiting_other": "{{count}} 个会话在等你"
+}

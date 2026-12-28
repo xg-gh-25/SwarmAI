@@ -1,0 +1,4 @@
+{
+  "severalMatch": "有多个文件匹配 {{path}}：{{list}}",
+  "fileNotFound": "未找到文件：{{path}}"
+}

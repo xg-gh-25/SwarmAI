@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import json
 import re
 import sqlite3
 from pathlib import Path
@@ -33,6 +32,7 @@ import pytest
 from hive import accounts as ha
 from hive import agentcore_provisioner as ep
 from hive import fleet
+from tests.locale_files import strings
 from tests.test_hive_fleet import MODE, _db, _mark_deleted, _no_real_deploys, _rows, _seed, client  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -295,8 +295,7 @@ def test_no_user_facing_text_says_elastic_hive_or_the_hive_page():
     skill = (ROOT / "skills" / "s_swarm-out" / "SKILL.md").read_text(encoding="utf-8")
     found += [f"skill: {m.group(0)}" for m in _OLD.finditer(skill)]
     for lang in ("en", "zh"):
-        data = json.loads((ROOT.parent / "desktop" / "src" / "i18n" / "locales" / f"{lang}.json").read_text("utf-8"))
-        found += [f"{lang}{k}: {v[:80]}" for k, v in _locale_values(data) if _OLD.search(v)]
+        found += [f"{lang}{k}: {v[:80]}" for k, v in _locale_values(strings(lang)) if _OLD.search(v)]
     assert found == [], found
 
 

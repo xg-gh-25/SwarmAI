@@ -1,0 +1,19 @@
+{
+  "mermaidDiagram": "Mermaid Diagram",
+  "zoomOut": "Zoom out",
+  "zoomIn": "Zoom in",
+  "resetZoom": "Reset zoom (100% = fit to screen)",
+  "modalHint": "{{mod}} + Scroll to zoom | Click outside to close | Esc to close",
+  "mermaidError": "Mermaid Diagram Error",
+  "showSource": "Show source",
+  "loadingDiagram": "Loading diagram...",
+  "viewFullscreen": "View fullscreen",
+  "zoom": "Zoom",
+  "downloadSvg": "Download as SVG",
+  "svg": "SVG",
+  "downloadPng": "Download as PNG",
+  "png": "PNG",
+  "openInCanvas": "Open in Canvas",
+  "renderFailed": "Failed to render diagram",
+  "pngDownloadFailed": "PNG download failed. Please try downloading as SVG instead."
+}

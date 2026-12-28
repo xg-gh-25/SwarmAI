@@ -1,0 +1,47 @@
+{
+  "empty": "还没有哪一周的对话够多，算不出来。",
+  "line": {
+    "tooFew": "还看不出趋势：要满 {{n}} 周的对话",
+    "trend": "近 4 周 {{now}} 的对话不用你纠正；{{compared}}：{{verdict}}",
+    "alone": "近 4 周 {{now}} 的对话不用你纠正：{{verdict}}"
+  },
+  "verdict": {
+    "better": "在变好",
+    "worse": "在变差",
+    "same": "看不出变化（±{{margin}} 个点）",
+    "tooFew": "会话太少，看不出趋势"
+  },
+  "mark": {
+    "review": "会后复盘开始记纠正",
+    "version": "版本 {{v}}"
+  },
+  "point": "{{week}} 这周：{{rate}} 不用纠正，{{n}} 个对话",
+  "chain": {
+    "month": "{{month}} · {{n}} 个",
+    "baseline": "{{label}} 基线 · {{n}} 个",
+    "none": "还没有月度错误倒查：下个月 1 号跑第一次。"
+  },
+  "thisWeekNone": "本周对话还太少",
+  "pts_one": "{{sign}} {{count}} 个百分点",
+  "pts_other": "{{sign}} {{count}} 个百分点",
+  "was": "同等对话长度下 {{now}}，前 4 周 {{before}}",
+  "weeksLabel": "每周不用你纠正的对话比例",
+  "changed": "规则改了：{{what}}",
+  "rate": {
+    "corrections": "你每发 100 条消息，{{now}} 条在纠正",
+    "repeats": "你每发 100 条消息，{{now}} 条在重复说过的话",
+    "was": "前 4 周 {{before}} · {{verdict}}",
+    "same": "看不出变化（±{{margin}}）"
+  },
+  "kpi": {
+    "conversations_one": "{{count}} 个对话",
+    "conversations_other": "{{count}} 个对话"
+  },
+  "cause": {
+    "missing": "事先没有这条知识",
+    "notDelivered": "有但没送到",
+    "usedWrong": "送到了仍然错",
+    "stale": "内容过时",
+    "unknown": "判断不了"
+  }
+}

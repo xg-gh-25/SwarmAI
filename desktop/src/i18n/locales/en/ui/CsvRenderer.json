@@ -1,0 +1,15 @@
+{
+  "size_one": "{{rows}} row × {{columns}}",
+  "size_other": "{{rows}} rows × {{columns}}",
+  "noContent": "No CSV content available",
+  "parseFailed": "Failed to parse {{format}}",
+  "unknownParseError": "Unknown parse error",
+  "emptyFile": "Empty file",
+  "showingRows": "Showing {{shown}} of {{total}} rows",
+  "parseWarning_one": "{{count}} parse warning",
+  "parseWarning_other": "{{count}} parse warnings",
+  "switchToTable": "Switch to table view",
+  "switchToRaw": "Switch to raw text",
+  "table": "Table",
+  "raw": "Raw"
+}

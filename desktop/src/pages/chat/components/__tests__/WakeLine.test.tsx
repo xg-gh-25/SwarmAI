@@ -15,8 +15,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MessageBubble } from '../MessageBubble';
 import type { Message } from '../../../../types';
-import en from '../../../../i18n/locales/en.json';
-import zh from '../../../../i18n/locales/zh.json';
+import { en, zh } from '../../../../i18n/locales';
 
 const MARKER = '[Swarm Out auto-continue] Runs you dispatched need you (listed above).';
 const user = (text: string, metadata?: Message['metadata']): Message => ({

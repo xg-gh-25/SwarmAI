@@ -1,0 +1,13 @@
+{
+  "title": "Refresh Context",
+  "intro": "This will restart the AI's memory in this conversation.",
+  "staysTitle": "What stays the same:",
+  "staysHistory": "Your chat history stays visible (you can scroll up)",
+  "staysSummary": "The AI restarts with a summary of key decisions and context",
+  "staysPipelines": "Any in-progress pipelines are safe (auto-resumes)",
+  "changesTitle": "What changes:",
+  "changesDetail": "The AI won't remember every detail — only the highlights",
+  "changesRemention": "You may need to re-mention specific decisions if needed",
+  "analogy": "Think of it like briefing a colleague the next morning — they remember the important stuff, not every word.",
+  "refreshing": "Refreshing..."
+}

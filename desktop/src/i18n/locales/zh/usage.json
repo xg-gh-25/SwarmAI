@@ -1,0 +1,121 @@
+{
+  "windowLabel": "时间段",
+  "window": {
+    "d7": "近 7 天",
+    "d30": "近 30 天",
+    "all": "全部"
+  },
+  "scopeHives": "本机 + {{count}} 个 Hive · 估算花费",
+  "scopeLocal": "本机 · 估算花费 · Hive 还没上报",
+  "loading": "读取中…",
+  "error": "读不到用量",
+  "empty": "这段时间没有用量",
+  "vsPrevDown": "↓ {{pct}}% 比上一段（{{prev}}）",
+  "vsPrevUp": "↑ {{pct}}% 比上一段（{{prev}}）",
+  "vsPrevNone": "上一段没有花费",
+  "perDay": "每天平均 {{v}}",
+  "facts": {
+    "billed": "计费 token",
+    "hit": "缓存命中",
+    "p50": "每轮中位",
+    "p90": "每轮 90 分位",
+    "max": "最贵的一轮"
+  },
+  "insight": {
+    "top": "前 {{n}} 个会话占了这段时间花费的 {{share}}%",
+    "sep": "；",
+    "big": "单轮超过 {{usd}} 的 {{turns}} 轮（{{turnShare}}% 的轮数）占了 {{costShare}}%。",
+    "hint": "系统性优化先看这几个：它们为什么这么长、每轮带了多少上下文。"
+  },
+  "axis": "每天的估算花费（这一段亮色，之前的作对比）",
+  "where": {
+    "title": "花在哪",
+    "surface": "按用途",
+    "feature": "按功能",
+    "model": "按模型",
+    "machine": "按机器"
+  },
+  "dimName": {
+    "surface": "用途",
+    "feature": "功能",
+    "model": "模型",
+    "machine": "机器"
+  },
+  "col": {
+    "share": "花费占比",
+    "cost": "估算花费",
+    "billed": "计费 token",
+    "hit": "缓存命中",
+    "calls": "次数",
+    "perCall": "每次",
+    "turns": "轮",
+    "perTurn": "每轮"
+  },
+  "none": "（无）",
+  "costUnknown": "花费未知",
+  "attribution": "pipeline：已经算在 chat 里，不重复计入（{{count}} 个 run）",
+  "top": {
+    "title": "最大的几笔",
+    "sessions": "会话",
+    "runs": "pipeline run",
+    "jobs": "定时任务",
+    "hive": "Hive run",
+    "empty": "这段时间没有",
+    "open": "打开",
+    "gone": "这个会话打不开（可能已删除）"
+  },
+  "turns": {
+    "title": "一轮花多少",
+    "range": "每轮花费",
+    "turns": "轮数",
+    "share": "占花费",
+    "note": "一轮的花费几乎全是缓存读，和上下文长度成正比：上下文越长，每轮越贵。"
+  },
+  "gaps": {
+    "title": "还看不见的：",
+    "unpriced": "{{surface}}：{{calls}} 次调用、{{tokens}} token 没有花费（还没学到单价）",
+    "imported": "其中 {{cost}} 来自更早的记录，是估算",
+    "liveSince": "从 {{date}} 起，用量边用边记",
+    "noHive": "Hive 还没有上报（更新到新版本后自动并入）"
+  },
+  "name": {
+    "host": "本机",
+    "surface": {
+      "chat": "会话",
+      "channel": "Slack 等渠道",
+      "cdf": "学习知识",
+      "background": "后台工作",
+      "job": "定时任务",
+      "eval": "质量检查",
+      "pipeline": "流水线",
+      "hive": "Hive"
+    },
+    "feature": {
+      "chats": "会话和其中的工作",
+      "cdf": "学习知识（其他）",
+      "cdf_s0": "学习：新建 Brain",
+      "cdf_s4": "从代码提交学习",
+      "cdf_s4_correction": "按代码提交修正旧知识",
+      "cdf_s6": "从 Hive 任务学习",
+      "cdf_s7": "从会话学习",
+      "cdf_health": "检查学到的内容",
+      "cdf_user_check": "核对你说过的话",
+      "brain_mistake_audit": "每月错误复盘",
+      "audit_followup": "复盘后的跟进",
+      "summarize_session": "会话摘要",
+      "inbox_triage": "整理 Inbox",
+      "inbox_draft": "起草回复",
+      "inbox_trends": "挑选资讯",
+      "bots_reader": "Bot 读取来源",
+      "eval_session_score": "给会话评分",
+      "eval_judge": "质量检查评审",
+      "job_slack_dm": "在 Slack 里回答",
+      "job_memory_health": "记忆检查",
+      "chat_title": "给会话取名",
+      "background_chat_title": "给会话取名",
+      "model_probe": "检查模型能否应答",
+      "settings_model_probe": "检查模型能否应答",
+      "unattributed": "不清楚"
+    }
+  }
+}

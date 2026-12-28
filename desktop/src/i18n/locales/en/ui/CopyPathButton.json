@@ -1,0 +1,6 @@
+{
+  "resolveFailed": "Could not resolve the full path of {{path}}",
+  "copyFailed": "Could not copy — {{path}}",
+  "copied": "Copied",
+  "copyFullPath": "Copy full path"
+}

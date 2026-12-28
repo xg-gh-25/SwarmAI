@@ -1,0 +1,9 @@
+{
+  "listening": "正在聆听...",
+  "transcribing": "正在转写...",
+  "thinking": "正在思考...",
+  "speaking": "正在说话...",
+  "interrupted": "已打断",
+  "clickToInterrupt": "点击打断",
+  "clickToInterruptHint": "（点击打断）"
+}

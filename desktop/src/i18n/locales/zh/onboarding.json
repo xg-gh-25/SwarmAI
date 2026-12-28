@@ -1,0 +1,75 @@
+{
+  "step": {
+    "system": "系统检查",
+    "restore": "恢复备份",
+    "auth": "认证",
+    "account": "AWS 账号",
+    "hive": "Hive",
+    "channels": "渠道",
+    "ready": "完成"
+  },
+  "wizard": "安装向导",
+  "system": {
+    "title": "系统检查",
+    "subtitle": "正在检查运行环境…",
+    "ready": "SwarmAI 和你的工作区已就绪。",
+    "slowTitle": "系统检查比预期要久",
+    "slowBody": "SwarmAI 还没有就绪，可能仍在启动，这里会一直检查。你可以等一等、重启应用，或者现在继续，稍后再完成设置。",
+    "continueAnyway": "仍然继续",
+    "checking": "正在检查系统组件…",
+    "continue": "继续",
+    "recheck": "重新检查",
+    "rechecking": "检查中…"
+  },
+  "prereq": {
+    "title": "缺少一些工具",
+    "body": "不装也可以继续，但智能体运行命令、处理代码仓库时需要它们。装好后点「重新检查」。",
+    "unknown": "无法检查 {{name}}",
+    "git": {
+      "missing": "没有安装 git",
+      "mac": "安装 Apple 命令行工具（其中包含 git）。在“终端”里运行：",
+      "windows": "下载并安装 Git for Windows：",
+      "linux": "用系统的包管理器安装 git，例如：",
+      "after": "装好后点「重新检查」。"
+    }
+  },
+  "auth": {
+    "title": "连接 AI 模型",
+    "body": "连接 Claude，Swarm 才能帮你做事。这是唯一必需的一步。",
+    "skipIam": "跳过，稍后再修 IAM 权限",
+    "later": "稍后配置"
+  },
+  "channels": {
+    "title": "连接渠道",
+    "body": "除了桌面应用，也可以在 Slack 里和 Swarm 对话。这一步可选。",
+    "connected": "已连接",
+    "cancel": "取消",
+    "setUp": "设置",
+    "skip": "暂时跳过",
+    "continue": "继续"
+  },
+  "restore": {
+    "doneTitle": "恢复完成",
+    "doneSummary": "已恢复 {{conversations}} 条对话、{{sessions}} 个会话、{{todos}} 个待办。",
+    "continue": "继续",
+    "title": "从备份恢复",
+    "body": "检测到一个备份。可以从你的私有 GitHub 仓库恢复记忆、知识和对话历史。",
+    "repoUrl": "仓库地址",
+    "token": "GitHub Token（已配置 gh auth 时可不填）",
+    "restore": "恢复",
+    "skip": "跳过，从头开始",
+    "tryAgain": "重试"
+  },
+  "ready": {
+    "title": "一切就绪！",
+    "body": "SwarmAI 已就绪。下面是默认设置，随时都能改。",
+    "model": "模型",
+    "region": "区域",
+    "theme": "主题",
+    "tipLabel": "提示：",
+    "tip": "设置完成后，直接告诉 Swarm 你要什么。所有设置都可以在对话里修改。",
+    "examples": "「把模型换成 sonnet」·「启用 Playwright MCP」·「把时区设为 UTC+8」",
+    "starting": "正在启动…",
+    "start": "开始使用 SwarmAI"
+  }
+}

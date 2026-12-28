@@ -1,0 +1,8 @@
+{
+  "label": "Places",
+  "yourChats": "Your chats",
+  "backToChats": "Back to your chats",
+  "waiting_one": "{{count}} waits for you",
+  "waiting_other": "{{count}} wait for you",
+  "running": "{{count}} running"
+}

@@ -1,0 +1,13 @@
+{
+  "localMain": "local main",
+  "changed": "{{count}} changed",
+  "lastCommit": "last commit {{ago}}",
+  "refreshFailed": "Refresh failed — showing the last loaded tree",
+  "refreshLabel": "Refresh {{label}}",
+  "updated": "updated {{ago}}",
+  "justNow": "just now",
+  "minutesAgo": "{{n}} min ago",
+  "hoursAgo": "{{n}} h ago",
+  "daysAgo": "{{n}} d ago",
+  "showChanged": "Open the folders with changes"
+}

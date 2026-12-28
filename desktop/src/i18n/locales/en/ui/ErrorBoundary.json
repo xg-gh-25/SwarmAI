@@ -1,0 +1,11 @@
+{
+  "tabError": "This tab encountered an error",
+  "reloadTab": "Reload Tab",
+  "panelError": "This panel hit an error",
+  "panelCloseHint": "Close it (Esc) — the rest of the app keeps working.",
+  "tryAgain": "Try again",
+  "regionError": "This area hit an error",
+  "somethingWrong": "Something went wrong",
+  "unexpected": "An unexpected error occurred",
+  "reloadApp": "Reload App"
+}

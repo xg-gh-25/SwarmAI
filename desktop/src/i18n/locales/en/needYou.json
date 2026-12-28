@@ -1,0 +1,103 @@
+{
+  "openSwarmOut": "Open Swarm Out",
+  "source": {
+    "escalation": "Question",
+    "governance": "Rule proposal",
+    "job": "Scheduled job",
+    "job_digest": "Digest",
+    "db_recovery": "Data recovery",
+    "ingestion": "Cognition flow",
+    "swarm_out": "Swarm Out",
+    "todo": "ToDo",
+    "aws_account": "Account",
+    "template_drift": "Context file",
+    "inbox": "Inbox",
+    "bot": "Bot",
+    "ship": "Ship",
+    "brain_skill": "Brain skill",
+    "context_staging": "Context file",
+    "repeat_class": "Repeated mistake",
+    "cdf_health": "Cognition flow check"
+  },
+  "fillHint": "Add to the chat input",
+  "sendNow": "Send now",
+  "sendNowLabel": "Send now: {{title}}",
+  "openSettings": "Open the settings page",
+  "hand": "Hand to Swarm",
+  "auto": {
+    "queued": "Next up",
+    "running": "Swarm is on it",
+    "resolved": "Done",
+    "clears": "Fixed, clears by {{when}}",
+    "not_resolved": "Not resolved",
+    "person": "Swarm needs you",
+    "attempts_one": "{{count}} attempt",
+    "attempts_other": "{{count}} attempts"
+  },
+  "reason": {
+    "intent": "Your call",
+    "irreversible": "Approve a step",
+    "privacy": "Your data",
+    "account": "Sign in or account"
+  },
+  "handle": "Handle in chat",
+  "ago": {
+    "min_one": "{{count}} min",
+    "min_other": "{{count}} min",
+    "h_one": "{{count}} h",
+    "h_other": "{{count}} h",
+    "d_one": "{{count}} day",
+    "d_other": "{{count}} days"
+  },
+  "notLanded": "Couldn't reach a chat tab: open one and try again.",
+  "staged": {
+    "open": "Open Needs You to adopt or discard it",
+    "loading": "Reading the change…",
+    "none": "Nothing is waiting any more.",
+    "nth": "Change {{n}} of {{total}}",
+    "newest": "newest",
+    "proposed": "proposed {{ago}} ago",
+    "lines_one": "{{count}} changed line",
+    "lines_other": "{{count}} changed lines",
+    "adopt": "Adopt into {{file}}",
+    "adopting": "Adopting…",
+    "discard": "Discard",
+    "discarding": "Discarding…"
+  },
+  "openToDecide": "Open Needs You to decide it on its card",
+  "decide": {
+    "sure": "Sure?",
+    "cancel": "Cancel",
+    "governance": {
+      "accept": "Approve",
+      "reject": "Reject",
+      "defer": "Later",
+      "checked": "Checked against: {{checked}}"
+    },
+    "ship": {
+      "release": "Let it be pushed",
+      "revert": "Revert these commits",
+      "revertConfirm": "This sends your decision to chat, where Swarm reverts the commits instead of pushing them.",
+      "revertChoice": "My decision: revert these commits; do not push them."
+    },
+    "drift": {
+      "merge": "Let Swarm merge, then I review",
+      "takeNewDropMine": "Use the new version, drop my changes",
+      "keepMine": "Keep my version",
+      "dropConfirm": "Your version goes to the Trash first, then the new version is written.",
+      "loading": "Reading the difference…",
+      "loadFailed": "The difference could not be read.",
+      "diffLabel": "Your file → the product's new version"
+    },
+    "db": {
+      "file": "Preserved file",
+      "modified": "last written {{ago}} ago",
+      "recover": "Try to recover",
+      "checking": "Checking…",
+      "discard": "Discard this old data",
+      "discardConfirm": "The file moves to the Trash.",
+      "recorded": "Recorded: it takes effect after you restart SwarmAI's background service. This data is put back in use; the data in use now is set aside, not deleted.",
+      "lastTryFailed": "The last recovery did not work: {{why}}"
+    }
+  }
+}

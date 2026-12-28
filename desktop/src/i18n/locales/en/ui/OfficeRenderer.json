@@ -1,0 +1,13 @@
+{
+  "truncatedRows": "Showing the first {{shown}} of {{total}} rows. Open the file for the rest.",
+  "truncatedRowsCols": "Showing the first {{shown}} of {{total}} rows and {{shownCols}} of {{totalCols}} columns. Open the file for the rest.",
+  "emptySheet": "This sheet is empty.",
+  "slidesOutline": "Text outline of {{count}} slides — the slide layout is not drawn here.",
+  "slideNumber": "Slide {{n}}",
+  "pictures_one": "{{count}} picture",
+  "pictures_other": "{{count}} pictures",
+  "notes": "Notes: {{notes}}",
+  "loadingPreview": "Loading preview…",
+  "previewUnavailable": "Preview unavailable: {{reason}}",
+  "couldNotPreview": "Could not preview this file"
+}

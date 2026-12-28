@@ -18,8 +18,7 @@ import {
   withSwarmOut,
 } from '../todo';
 import type { ToDo, ToDoSourceType } from '../../../../types/todo';
-import en from '../../../../i18n/locales/en.json';
-import zh from '../../../../i18n/locales/zh.json';
+import { en, zh } from '../../../../i18n/locales';
 
 function mk(over: Partial<ToDo> = {}): ToDo {
   return {

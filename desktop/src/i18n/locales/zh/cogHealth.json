@@ -1,0 +1,115 @@
+{
+  "loadFailed": "没能读到记下的知识有多少有用。",
+  "w7d": "7 天",
+  "w30d": "30 天",
+  "recheck": "立即检查",
+  "running": "检查中…",
+  "neverRun": "还没检查过：每个工作日自动检查一次，也可以点「立即检查」。",
+  "noData": "还没有数据",
+  "line": {
+    "notEnough": "读过的条目还太少，说不出有多少有用"
+  },
+  "costShare": "占全部花费的 {{pct}}%",
+  "value": {
+    "noSamples": "这里还没有读过的条目。",
+    "judgeSaid": "模型判 {{verdict}}"
+  },
+  "group": {
+    "every_turn": "每个会话都读",
+    "on_demand": "用到时再查",
+    "other": "参考资料"
+  },
+  "dest": {
+    "MEMORY": "跨会话的判断",
+    "EVOLUTION": "纠正记录",
+    "USER_FILES": "你的规则和偏好",
+    "DDD": "项目 Brain",
+    "GENERAL": "通用 Brain",
+    "TIMELINE": "时间线",
+    "REFERENCE": "参考资料"
+  },
+  "verdict": {
+    "useful": "有用",
+    "weak": "一般",
+    "withdraw": "该撤"
+  },
+  "klass": {
+    "wrong_kind": "类型写错",
+    "fixed_in_place": "当场已修好",
+    "lookup": "看代码就知道",
+    "status": "状态记录",
+    "copy": "已存文档的副本",
+    "unclear": "单独看不懂"
+  },
+  "check": {
+    "C1": "都复盘了",
+    "C2": "复盘成功",
+    "C3": "复盘产出有效",
+    "C4": "没有卡住",
+    "C5": "每轮都读的文件守规矩",
+    "C6": "事件没写两遍",
+    "C7": "关系完整",
+    "C8": "没有未处理的异常",
+    "C9": "库完好",
+    "C10": "知识有被用到"
+  },
+  "checkValue": {
+    "C1": "有你消息的 {{sessions}} 个会话里，{{missing}} 个没排复盘",
+    "C2": "{{failed}} 次复盘失败 · {{attempts}} 次尝试里 {{errored}} 次出错",
+    "C3": "{{units}} 条里 {{invalid}} 条格式无效被拒",
+    "C4": "{{stalls}} 处卡住 · {{waiting}} 个等了一天以上",
+    "C5": "{{writes}} 条写入里 {{withoutBasis}} 条没有你的原话、测量或重犯为依据",
+    "C6": "{{repeated}} 个重复",
+    "C7": "{{endpoints}} 个关联里 {{dangling}} 个找不到对象",
+    "C8": "{{alarms}} 个未处理",
+    "C9": "存储检查：{{quickCheck}}",
+    "C10": "{{written}} 条较早的条目里 {{used}} 条写入后被读或引用"
+  },
+  "requirement": {
+    "C1": "没有遗漏（7 天）",
+    "C2": "没有失败 · 出错 ≤ 10%",
+    "C3": "被拒 ≤ 5%（7 天）",
+    "C4": "没有",
+    "C5": "没有（7 天）",
+    "C6": "没有",
+    "C7": "没有",
+    "C8": "没有（7 天）",
+    "C9": "ok",
+    "C10": "有被用到"
+  },
+  "cost": {
+    "calls": "{{calls}} 次调用",
+    "avg": "每次 {{usd}}",
+    "unpriced": "{{calls}} 次调用没有记录花费，不计入合计。",
+    "legend": "橙色是用来学的，灰色是其余",
+    "dayTip": "{{day}} · 用来学的 {{cdf}} / 全部 {{all}}"
+  },
+  "feature": {
+    "cdf_s7": "会后复盘",
+    "cdf_s2": "会话提取",
+    "cdf_s1": "保存到记忆",
+    "cdf_s3": "运行报告",
+    "cdf_user_check": "核对你的原话",
+    "cdf_health": "读写下的条目",
+    "cdf": "其他",
+    "cdf_s4": "代码变更",
+    "cdf_s4_correction": "按代码改动修正旧知识"
+  },
+  "reading": {
+    "title": "读这些条目的模型怎么说",
+    "basis": "依据：{{scored}} 条打过分的条目、{{checks}} 项检查。",
+    "noAgreement": "它和你判断的一致度还不知道（你已改判 {{n}} 条，要满 10 条），所以先当参考。",
+    "agreement": "你改判的 {{n}} 条里，它和你一致的占 {{pct}}%。"
+  },
+  "below": "差 {{pts}} 个百分点",
+  "onTarget": "达标",
+  "target": "目标 {{pct}}%",
+  "stamp": "上次检查 {{at}} · {{ago}}前",
+  "costIn7d": "用来学的，7 天",
+  "costIn30d": "用来学的，30 天",
+  "noItem": "已没有待处理的条目：下次检查会确认是否修好",
+  "lowLine": "评了 {{scored}} 条 · 一般 {{weak}} · 该撤 {{withdraw}}",
+  "fewSamples": "样本不够",
+  "scored": "评了 {{n}} 条",
+  "stampAt": "上次检查 {{at}}"
+}

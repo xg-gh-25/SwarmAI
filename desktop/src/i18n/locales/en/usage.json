@@ -1,0 +1,121 @@
+{
+  "windowLabel": "Window",
+  "window": {
+    "d7": "Last 7 days",
+    "d30": "Last 30 days",
+    "all": "All"
+  },
+  "scopeHives": "This machine + {{count}} Hive(s) · estimated cost",
+  "scopeLocal": "This machine · estimated cost · no Hive has reported",
+  "loading": "Loading…",
+  "error": "Your usage could not be read",
+  "empty": "No usage in this window",
+  "vsPrevDown": "↓ {{pct}}% vs the window before ({{prev}})",
+  "vsPrevUp": "↑ {{pct}}% vs the window before ({{prev}})",
+  "vsPrevNone": "Nothing spent the window before",
+  "perDay": "{{v}} a day on average",
+  "facts": {
+    "billed": "billed tokens",
+    "hit": "cache hit",
+    "p50": "median turn",
+    "p90": "90th percentile turn",
+    "max": "costliest turn"
+  },
+  "insight": {
+    "top": "The top {{n}} sessions spent {{share}}% of this window",
+    "sep": "; ",
+    "big": "the {{turns}} turns over {{usd}} ({{turnShare}}% of turns) spent {{costShare}}%.",
+    "hint": "Start optimizing there: why they run so long, and how much context each turn carries."
+  },
+  "axis": "Estimated cost per day (this window bright, the one before for comparison)",
+  "where": {
+    "title": "Where it goes",
+    "surface": "By use",
+    "feature": "By feature",
+    "model": "By model",
+    "machine": "By machine"
+  },
+  "dimName": {
+    "surface": "use",
+    "feature": "feature",
+    "model": "model",
+    "machine": "machine"
+  },
+  "col": {
+    "share": "share",
+    "cost": "estimated cost",
+    "billed": "billed tokens",
+    "hit": "cache hit",
+    "calls": "calls",
+    "perCall": "per call",
+    "turns": "turns",
+    "perTurn": "per turn"
+  },
+  "none": "(none)",
+  "costUnknown": "cost unknown",
+  "attribution": "pipeline: already part of chat, so not added again ({{count}} run(s))",
+  "top": {
+    "title": "The largest",
+    "sessions": "session",
+    "runs": "pipeline run",
+    "jobs": "scheduled job",
+    "hive": "Hive run",
+    "empty": "None in this window",
+    "open": "Open",
+    "gone": "This session could not be opened (it may have been deleted)"
+  },
+  "turns": {
+    "title": "What a turn costs",
+    "range": "cost per turn",
+    "turns": "turns",
+    "share": "share of cost",
+    "note": "A turn's cost is almost all cache reads, so it grows with the context: the longer the context, the dearer each turn."
+  },
+  "gaps": {
+    "title": "Not visible yet:",
+    "unpriced": "{{surface}}: {{calls}} call(s), {{tokens}} tokens with no cost (no price learned yet)",
+    "imported": "{{cost}} of it comes from older records and is an estimate",
+    "liveSince": "Usage has been recorded as it happens since {{date}}",
+    "noHive": "No Hive has reported yet (they join once updated to the new version)"
+  },
+  "name": {
+    "host": "This machine",
+    "surface": {
+      "chat": "Chats",
+      "channel": "Slack and channels",
+      "cdf": "Learning",
+      "background": "Background work",
+      "job": "Scheduled jobs",
+      "eval": "Quality checks",
+      "pipeline": "Pipelines",
+      "hive": "Hives"
+    },
+    "feature": {
+      "chats": "Chats and their work",
+      "cdf": "Learning, other",
+      "cdf_s0": "Learning: a new Brain",
+      "cdf_s4": "Learning from commits",
+      "cdf_s4_correction": "Correcting old knowledge from commits",
+      "cdf_s6": "Learning from Hive runs",
+      "cdf_s7": "Learning from chats",
+      "cdf_health": "Checking what was learned",
+      "cdf_user_check": "Checking what you said",
+      "brain_mistake_audit": "Monthly review of mistakes",
+      "audit_followup": "Following up that review",
+      "summarize_session": "Chat summaries",
+      "inbox_triage": "Sorting the Inbox",
+      "inbox_draft": "Drafting replies",
+      "inbox_trends": "Choosing news",
+      "bots_reader": "Bots reading their sources",
+      "eval_session_score": "Scoring chats",
+      "eval_judge": "Judging quality checks",
+      "job_slack_dm": "Answering in Slack",
+      "job_memory_health": "Memory check",
+      "chat_title": "Naming chats",
+      "background_chat_title": "Naming chats",
+      "model_probe": "Checking a model answers",
+      "settings_model_probe": "Checking a model answers",
+      "unattributed": "Not known"
+    }
+  }
+}

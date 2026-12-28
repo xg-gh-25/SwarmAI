@@ -1,0 +1,23 @@
+{
+  "helpSlides": "演示文稿可用 Keynote 或 PowerPoint 打开。点 “用默认应用打开”，或 “在{{fileManager}}中显示” 找到文件。",
+  "helpSheets": "表格可用 Numbers 或 Excel 打开。点 “用默认应用打开”，或 “在{{fileManager}}中显示” 找到文件。",
+  "helpDocs": "文档可用 Pages 或 Word 打开。点 “用默认应用打开”，或 “在{{fileManager}}中显示” 找到文件。",
+  "helpOffice": "Office 文档会在其原生应用中打开。点 “用默认应用打开”，或附加到聊天会话中进行分析。",
+  "helpArchive": "压缩包可以用终端命令（unzip、tar 等）解压，或在系统文件管理器中打开。",
+  "helpDiskImage": "在系统文件管理器中双击即可挂载磁盘镜像。",
+  "helpFont": "字体文件可以在“字体册”或系统字体管理器中预览。",
+  "helpDb": "数据库文件可以用 DB Browser、sqlite3 CLI 打开，或附加到聊天中进行查询分析。",
+  "helpImage": "这种图片格式需要原生查看器。请在“预览”或你常用的图片编辑器中打开。",
+  "helpExec": "编译后的二进制文件无法预览。请用反汇编工具或十六进制编辑器查看。",
+  "helpCompiled": "编译后的字节码无法以文本显示。请反编译，或查看源文件。",
+  "helpVideo": "这种视频格式无法在这里播放。请用 QuickTime、VLC 或默认播放器打开。",
+  "helpIwork": "iWork 文档可用 Pages、Numbers 或 Keynote 打开。点 “用默认应用打开”。",
+  "helpData": "数据和模型文件是二进制的。请用对应的库（pandas、numpy、torch …）加载，或附加到聊天中查看。",
+  "helpDefault": "这个文件不是文本，无法在这里显示。请用默认应用打开。",
+  "binaryFile": "二进制文件",
+  "noPreview": "Swarm 不预览这种文件类型 — 请用本地应用打开。",
+  "openDefaultApp": "用默认应用打开",
+  "revealTitle": "在{{fileManager}}中显示这个文件",
+  "reveal": "在{{fileManager}}中显示",
+  "attachToChat": "附加到聊天"
+}

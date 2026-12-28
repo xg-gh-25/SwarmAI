@@ -9,8 +9,7 @@ import type { SwarmOutResult, SwarmOutRun } from '../../../services/swarmOut';
 import { gateLine } from '../live';
 import { endedTone } from '../tone';
 import i18n from '../../../i18n';
-import en from '../../../i18n/locales/en.json';
-import zh from '../../../i18n/locales/zh.json';
+import { en, zh } from '../../../i18n/locales';
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
 

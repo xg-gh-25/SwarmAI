@@ -1,0 +1,13 @@
+{
+  "editTitle": "Edit this part (or double-click it)",
+  "boxLabel": "Edit this part (Markdown source)",
+  "boxHint": "{{mod}}+Enter or a click elsewhere saves · Esc cancels",
+  "blockHint": "Press Enter to edit this part",
+  "changed": "Changed",
+  "undo": "Undo",
+  "undoTitle": "Undo ({{mod}}+Z)",
+  "readonly": "This file is read-only.",
+  "running": "Swarm is working in this chat and may be changing this file. Edit when it is done.",
+  "tooLarge": "This file is too large to edit here. Choose Edit below.",
+  "noBlock": "This part can't be edited here. Choose Edit below."
+}

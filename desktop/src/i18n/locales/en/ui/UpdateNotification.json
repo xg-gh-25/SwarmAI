@@ -1,0 +1,13 @@
+{
+  "title": "Update Available",
+  "versionAvailable": "Version {{version}} is available",
+  "released": "Released: {{date}}",
+  "dataSafe": "Your conversations, memory, and workspace are safe — only the app itself is updated.",
+  "downloading": "Downloading...",
+  "downloaded": "Update downloaded. Restart to apply.",
+  "later": "Later",
+  "updateNow": "Update Now",
+  "restartNow": "Restart Now",
+  "downloadFailed": "Download failed",
+  "restartFailed": "Restart failed"
+}

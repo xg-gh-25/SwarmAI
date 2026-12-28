@@ -1,0 +1,6 @@
+{
+  "open": "在 Canvas 里打开，可以圈出来评论",
+  "openName": "在 Canvas 里打开 {{name}}，可以圈出来评论",
+  "openFailed": "这张图打不开。",
+  "picture": "图片"
+}

@@ -1,0 +1,4 @@
+{
+  "expired": "You can send requests again.",
+  "limited": "Too many requests. Please wait {{seconds}}s."
+}

@@ -1,0 +1,10 @@
+{
+  "hideTerminal": "隐藏终端输出",
+  "showTerminal": "显示终端输出",
+  "removeTerminal": "移除终端输出",
+  "linesCut_one": "{{count}} 行 · 已截断",
+  "lines_one": "{{count}} 行",
+  "linesCut_other": "{{count}} 行 · 已截断",
+  "lines_other": "{{count}} 行",
+  "removeAttachment": "移除附件"
+}

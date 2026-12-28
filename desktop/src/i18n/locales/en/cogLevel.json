@@ -1,0 +1,47 @@
+{
+  "empty": "No week has enough conversations yet.",
+  "line": {
+    "tooFew": "Too early for a trend: it needs {{n}} weeks of conversations",
+    "trend": "{{now}} of the last 4 weeks' conversations needed no correction; {{compared}}: {{verdict}}",
+    "alone": "{{now}} of the last 4 weeks' conversations needed no correction: {{verdict}}"
+  },
+  "verdict": {
+    "better": "better",
+    "worse": "worse",
+    "same": "no visible change (±{{margin}} points)",
+    "tooFew": "too few sessions for a trend"
+  },
+  "mark": {
+    "review": "the review starts recording corrections",
+    "version": "version {{v}}"
+  },
+  "point": "week of {{week}}: {{rate}} not corrected, {{n}} conversations",
+  "chain": {
+    "month": "{{month}} · {{n}} mistakes",
+    "baseline": "baseline {{label}} · {{n}} mistakes",
+    "none": "No monthly mistake audit yet: the first one runs on the 1st of next month."
+  },
+  "thisWeekNone": "this week: too few conversations yet",
+  "pts_one": "{{sign}} {{count}} point",
+  "pts_other": "{{sign}} {{count}} points",
+  "was": "at equal length {{now}}, 4 weeks before {{before}}",
+  "weeksLabel": "Share of conversations needing no correction, by week",
+  "changed": "rules changed: {{what}}",
+  "rate": {
+    "corrections": "Of 100 messages you send, {{now}} correct Swarm",
+    "repeats": "Of 100 messages you send, {{now}} say something again",
+    "was": "4 weeks before {{before}} · {{verdict}}",
+    "same": "no visible change (±{{margin}})"
+  },
+  "kpi": {
+    "conversations_one": "{{count}} conversation",
+    "conversations_other": "{{count}} conversations"
+  },
+  "cause": {
+    "missing": "not known beforehand",
+    "notDelivered": "known, not delivered",
+    "usedWrong": "delivered, still wrong",
+    "stale": "out of date",
+    "unknown": "cannot tell"
+  }
+}

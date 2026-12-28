@@ -130,7 +130,7 @@ tester.run('no-hardcoded-ui-text', rule, {
     { filename: tsFile, code: "export const A = { message: ok ? 'Saved' : `Failed: ${why}` };", errors: [err('Saved'), err('Failed: ${…}')] },
     { filename: tsFile, code: "export const A = { label: 'Recent' as const };", errors: [err('Recent')] },
     { filename: tsFile, code: "export const A = { label: '你好' };", errors: [err('你好')] },
-    // A text that looks like a key but is not one in en.json is still text.
+    // A text that looks like a key but is not one in locales/en is still text.
     { filename: tsFile, code: "export const A = { label: 'ui.navTable.noSuchKeyEver' };", errors: [err('ui.navTable.noSuchKeyEver')] },
     // Calls that show their first argument to a person.
     { filename: tsFile, code: "setError('Upload failed');", errors: [err('Upload failed')] },

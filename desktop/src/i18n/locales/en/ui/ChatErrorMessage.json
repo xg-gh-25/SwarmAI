@@ -1,0 +1,14 @@
+{
+  "aiServiceTimeout": "AI Service Timeout",
+  "responseTimeout": "Response Timeout",
+  "rateLimited": "Rate Limited",
+  "serviceUnavailable": "Service Unavailable",
+  "slotsBusy": "Too Many Chats Running",
+  "interrupted": "Interrupted",
+  "restarted": "Stopped by a restart",
+  "restartedMessage": "SwarmAI restarted while working on this. What was done so far is kept.",
+  "errorOccurred": "An error occurred",
+  "retryWhenSlotOpens": "↻ Retry when another chat finishes",
+  "rateLimitExpired": "✓ Rate limit expired — you may resume.",
+  "resumingIn": "⏳ Rate limited — resuming in {{seconds}}s"
+}

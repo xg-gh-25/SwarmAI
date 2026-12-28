@@ -1,0 +1,6 @@
+{
+  "applied": "Applied: {{text}}",
+  "comment": "Comment: {{text}}",
+  "addComment": "Add comment on line {{line}}",
+  "editComment": "Edit comment on line {{line}}"
+}

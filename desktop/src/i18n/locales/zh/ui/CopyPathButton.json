@@ -1,0 +1,6 @@
+{
+  "resolveFailed": "无法获取 {{path}} 的完整路径",
+  "copyFailed": "无法复制：{{path}}",
+  "copied": "已复制",
+  "copyFullPath": "复制完整路径"
+}

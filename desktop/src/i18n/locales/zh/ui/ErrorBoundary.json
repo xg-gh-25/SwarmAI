@@ -1,0 +1,11 @@
+{
+  "tabError": "这个标签页出错了",
+  "reloadTab": "重新加载标签页",
+  "panelError": "这个面板出错了",
+  "panelCloseHint": "关掉它（Esc）即可，应用的其他部分照常工作。",
+  "tryAgain": "重试",
+  "regionError": "这个区域出错了",
+  "somethingWrong": "出错了",
+  "unexpected": "发生了意外错误",
+  "reloadApp": "重新加载应用"
+}

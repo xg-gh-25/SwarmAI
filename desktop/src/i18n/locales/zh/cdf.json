@@ -1,0 +1,267 @@
+{
+  "w24h": "24 小时",
+  "w7d": "7 天",
+  "w30d": "30 天",
+  "group": {
+    "basic": "没过基础检查",
+    "place": "放不进去（Hive 教训说的是另一个 Brain 的项目）",
+    "known": "已经知道的内容",
+    "backlog": "一次性清理时丢弃",
+    "retired": "被以前的质量检查拒收",
+    "other": "其他原因未保留",
+    "expired": "超时未处理",
+    "waiting": "等待中",
+    "failed": "处理失败",
+    "no_project": "指向不存在的项目",
+    "withdrawn": "和你撤回过的内容相同",
+    "older": "比已有条目更旧"
+  },
+  "att": {
+    "failed": "{{n}} 条处理失败",
+    "waiting_long": "{{n}} 条等待超过 24 小时",
+    "links_skipped": "{{n}} 条指向已有条目的关联没连上：找不到被关联的条目",
+    "spelling": "同一个项目有两种写法：{{example}}",
+    "prompt": "看下你学习过程里的这个问题：{{text}}。找到原因并修掉。",
+    "spellingPrompt": "同一个项目有两种写法",
+    "cleanup_overdue": "{{n}} 条超过 30 天还没被清理（存储 {{size}}）"
+  },
+  "landedEmpty": "这段时间没有保留任何内容。",
+  "store": {
+    "MEMORY": "跨会话的判断",
+    "EVOLUTION": "纠正记录",
+    "STEERING": "你的规则",
+    "USER": "关于你的",
+    "TOOLS": "你的工具",
+    "TIMELINE": "时间线",
+    "COMMON_DDD": "通用 Brain",
+    "KNOWLEDGE": "资料库",
+    "DDD": "项目 Brain"
+  },
+  "movedNote": "{{n}} 条想进每次回复都带着的内容，但不是你的原话或实测，改放进了 Brain。",
+  "source": {
+    "S0": "系统汇总",
+    "S1": "你说的",
+    "S2": "会话",
+    "S3": "流水线运行",
+    "S4": "代码变更",
+    "S5": "系统度量",
+    "S6": "Hive 和订阅源",
+    "S7": "会后复盘"
+  },
+  "outcome": {
+    "all": "全部",
+    "new": "新增",
+    "adds": "补充已有",
+    "reinforced": "强化",
+    "not_kept": "未保留",
+    "waiting": "等待中"
+  },
+  "search": "搜索 ID、标题或内容 — 比如 C225",
+  "showMore": "加载更多",
+  "feedEmpty": "没有符合条件的条目。",
+  "verbAdded": "补充了",
+  "verbReinforced": "强化了",
+  "verbMoved": "从 {{store}} 改投到这里",
+  "verbNotKept": "未保留：{{reason}}",
+  "verbWaiting": "等待中：{{reason}}",
+  "kind": {
+    "todo": "待办",
+    "event": "事件",
+    "reference": "参考",
+    "cognition": "经验"
+  },
+  "type": {
+    "principle": "原则",
+    "correction": "纠正",
+    "decision": "决定",
+    "model": "心智模型",
+    "guideline": "做法",
+    "pitfall": "坑",
+    "process": "流程"
+  },
+  "trace": {
+    "landed": "落点",
+    "why": "为什么在这",
+    "trust": "信任",
+    "compared": "比对",
+    "from": "来自",
+    "raw": "原始记录",
+    "openFile": "打开文件",
+    "notWritten": "没有写入",
+    "loadMore": "加载更多",
+    "loading": "正在加载记录…"
+  },
+  "about": {
+    "user": "你",
+    "agent": "agent",
+    "world": "世界",
+    "project": "项目 {{name}}",
+    "none": "不特定对象"
+  },
+  "whyRoute": "关于{{about}}的{{kind}} → {{place}}",
+  "whyMoved": "关于{{about}}的{{kind}} → 本应写进 {{from}}，改放在 {{place}}（见“信任”）",
+  "whyDropped": "关于{{about}}的{{kind}} → {{reason}}",
+  "basis": {
+    "user": "你的原话",
+    "measured": "实测数据",
+    "inferred": "agent 对会话的理解",
+    "external": "外部内容",
+    "none": "—"
+  },
+  "trustMoved": "{{from}}每次回复都带着，只收你的原话或实测；这条依据的是{{basis}}，所以改放在 {{place}}，用到时再查。",
+  "trustEvery": "依据是{{basis}}，可以进每次回复都带着的内容。",
+  "trustRecalled": "依据是{{basis}}，放在用到时才查的 Brain 里没问题。",
+  "cmpAdds": "写它的 agent 说它补充了“{{target}}”，已关联到那一条。",
+  "cmpAddsNoTarget": "补充了一条已有条目。",
+  "cmpSame": "被认定和“{{target}}”相同，那一条多了一次独立确认。",
+  "cmpSameText": "同样的内容已经在那里，那一条多了一次独立确认。",
+  "cmpKnown": "和“{{target}}”相同，没有新证据，跳过。",
+  "cmpKnownText": "已经在那里，没有新证据，跳过。",
+  "cmpNew": "新的，没有指向任何已有条目。",
+  "cmpNone": "没有比对：在前面的步骤就停下了。",
+  "fromLine": "{{source}} · {{when}}",
+  "health": {
+    "store": "存储",
+    "calls": "今天模型调用",
+    "tokens": "tokens",
+    "memory": "判断",
+    "evolution": "纠正",
+    "details": "详细",
+    "hide": "收起",
+    "oldest": "最早一条"
+  },
+  "details": {
+    "coverage": "各来源的提取",
+    "coverageHint": "{{attempts}} 次中 {{zero}} 次没有产出 · {{invalid}} 条不合格",
+    "backlog": "各通道等待",
+    "backlogHint": "最久 {{hours}} 小时",
+    "llm": "各来源的模型调用",
+    "llmHead": {
+      "day": "日期",
+      "source": "来源",
+      "calls": "调用",
+      "input": "输入 Token",
+      "output": "输出 Token"
+    },
+    "review": "会后复盘（30 天）：关于 Swarm 自己的写了 {{written}} 条，被撤回 {{withdrawn}} 条",
+    "reviewHead": {
+      "session": "会话类型",
+      "reviews": "复盘",
+      "units": "产出单元",
+      "rejected": "被拒"
+    },
+    "reviewType": {
+      "code": "改过代码",
+      "files": "写过非代码文件",
+      "conversation": "只有对话"
+    },
+    "history": "每周保留",
+    "lanes": {
+      "immediate": "立即",
+      "session": "会话",
+      "run": "run",
+      "scheduled": "定时",
+      "maintenance": "维护"
+    }
+  },
+  "cmpWithdrawn": "和你撤回过的内容相同，拒收，不会再进来。",
+  "cmpOlder": "已有条目更新，这条旧的跳过。",
+  "searchCapped": "只搜了前 {{n}} 条匹配；缩小搜索范围才能看到其余的。",
+  "dash": {
+    "noPrevious": "没有更早的记录可比",
+    "was24h": "前 24 小时 {{n}}",
+    "was7d": "前 7 天 {{n}}",
+    "was30d": "前 30 天 {{n}}",
+    "barsLabel": "学到的条数，按时间",
+    "learnedIn24h": "条，24 小时内学到",
+    "learnedIn7d": "条，7 天内学到",
+    "learnedIn30d": "条，30 天内学到",
+    "barTipLearned": "{{when}} · 学到 {{learned}}"
+  },
+  "fact": {
+    "reinforced": "强化",
+    "known": "已经有了",
+    "moved": "改放进 Brain",
+    "notKept": "没留下"
+  },
+  "mark": {
+    "new": "新",
+    "adds": "补充",
+    "reinforced": "+1",
+    "known": "已有",
+    "waiting": "等待中",
+    "notKept": "没留",
+    "place": "没地方放",
+    "failed": "失败",
+    "withdrawn": "已撤回",
+    "removed": "已移出",
+    "overridden": "已替换"
+  },
+  "zone": {
+    "everyTurn": "进了每次回复都带着的",
+    "brains": "进了各个 Brain",
+    "entries": "每一条"
+  },
+  "verdict": {
+    "dayAndSource": "其中 {{share}} 来自{{when}}（{{n}} 条），{{source}}写得最多：{{m}} 条，来自 {{refs}}。",
+    "source": "{{source}}写得最多：{{m}} 条，来自 {{refs}}。"
+  },
+  "when": {
+    "today": "今天",
+    "yesterday": "昨天",
+    "on": "{{day}}",
+    "at": "{{hour}}"
+  },
+  "src": {
+    "S1": "你说的",
+    "S3": "流水线运行",
+    "S4": "代码变更",
+    "S6": "Hive run",
+    "S7": "会后复盘",
+    "other": "其他"
+  },
+  "srcInSentence": {
+    "S1": "你说的话",
+    "S3": "Pipeline run",
+    "S4": "代码变更",
+    "S6": "Hive run",
+    "S7": "会后复盘",
+    "other": "其他来源"
+  },
+  "refs": {
+    "S1_one": "{{count}} 条消息",
+    "S1_other": "{{count}} 条消息",
+    "S3_one": "{{count}} 个 run",
+    "S3_other": "{{count}} 个 run",
+    "S4_one": "{{count}} 次提交",
+    "S4_other": "{{count}} 次提交",
+    "S6_one": "{{count}} 个 run",
+    "S6_other": "{{count}} 个 run",
+    "S7_one": "{{count}} 个会话",
+    "S7_other": "{{count}} 个会话",
+    "other_one": "{{count}} 个来源",
+    "other_other": "{{count}} 个来源"
+  },
+  "everyTurn": {
+    "EVOLUTION": "对我做事方式的纠正",
+    "TIMELINE": "关键事件",
+    "MEMORY": "决定和原则",
+    "STEERING": "你每次都要求的",
+    "USER": "你是谁",
+    "TOOLS": "这台机器和账号"
+  },
+  "brains": {
+    "subjects_one": "{{count}} 个主题",
+    "subjects_other": "{{count}} 个主题",
+    "moreSubjects_one": "+{{count}} 个主题",
+    "moreSubjects_other": "+{{count}} 个主题",
+    "idle_one": "{{count}} 个 Brain 这段时间什么也没学到：{{names}}",
+    "idle_other": "{{count}} 个 Brain 这段时间什么也没学到：{{names}}"
+  },
+  "scope": {
+    "clear": "去掉筛选 {{label}}"
+  },
+  "feedNewest": "{{n}} 条 · 最新在前",
+  "feedIn": "{{label}} 里 {{n}} 条 · 最新在前",
+  "holds": "包含 {{ids}}"
+}

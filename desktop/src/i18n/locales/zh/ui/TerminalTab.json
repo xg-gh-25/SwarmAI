@@ -1,0 +1,8 @@
+{
+  "addedToChat": "已加到对话",
+  "addToChat": "加到对话",
+  "addSelection": "把选中内容加到对话",
+  "addLastLines_one": "把最后 {{count}} 行加到对话",
+  "addLastLines_other": "把最后 {{count}} 行加到对话",
+  "selectAll": "全选"
+}

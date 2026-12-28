@@ -1,0 +1,13 @@
+{
+  "editTitle": "编辑这一段（也可以直接双击）",
+  "boxLabel": "编辑这一段（Markdown 源码）",
+  "boxHint": "{{mod}}+Enter 或点别处保存 · Esc 取消",
+  "blockHint": "按 Enter 编辑这一段",
+  "changed": "已改好",
+  "undo": "撤销",
+  "undoTitle": "撤销（{{mod}}+Z）",
+  "readonly": "这个文件是只读的。",
+  "running": "Swarm 正在这个聊天里工作，可能在改这个文件。等它做完再改。",
+  "tooLarge": "文件太大，不能在这里直接改。请点下面的“编辑”。",
+  "noBlock": "这部分不能在这里直接改。请点下面的“编辑”。"
+}

@@ -1,0 +1,10 @@
+{
+  "hideTerminal": "Hide terminal output",
+  "showTerminal": "Show terminal output",
+  "removeTerminal": "Remove terminal output",
+  "linesCut_one": "{{count}} line · cut",
+  "lines_one": "{{count}} line",
+  "linesCut_other": "{{count}} lines · cut",
+  "lines_other": "{{count}} lines",
+  "removeAttachment": "Remove attachment"
+}

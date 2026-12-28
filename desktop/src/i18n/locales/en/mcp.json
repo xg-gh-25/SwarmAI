@@ -1,0 +1,8 @@
+{
+  "subtitle": "Manage the tools Swarm can connect to (MCP servers).",
+  "addMcp": "Add MCP",
+  "noMcps": "No MCP servers found",
+  "dev": {
+    "title": "Dev / Personal"
+  }
+}

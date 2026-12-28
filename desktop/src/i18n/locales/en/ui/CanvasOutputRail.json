@@ -1,0 +1,11 @@
+{
+  "deletedPath": "{{path}} (deleted)",
+  "added": "added",
+  "modified": "modified",
+  "empty": "No artifacts yet — keep chatting; whatever I create or edit lands here and flies out to you.",
+  "listLabel": "Artifacts (↑/↓ to switch file)",
+  "activity": "Activity",
+  "browsing": "Browsing",
+  "stopBrowsing": "Stop browsing this file",
+  "stopBrowsingName": "Stop browsing {{name}}"
+}

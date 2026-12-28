@@ -1,0 +1,11 @@
+{
+  "markdown": "Markdown",
+  "svgImage": "SVG 图片",
+  "image": "{{ext}} 图片",
+  "pdfDocument": "PDF 文档",
+  "htmlDocument": "HTML 文档",
+  "tsvSpreadsheet": "TSV 表格",
+  "csvSpreadsheet": "CSV 表格",
+  "video": "{{ext}} 视频",
+  "audio": "{{ext}} 音频"
+}

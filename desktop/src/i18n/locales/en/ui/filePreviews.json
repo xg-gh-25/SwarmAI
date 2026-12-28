@@ -1,0 +1,7 @@
+{
+  "outputAlt": "output",
+  "htmlSkipped": "HTML output (not rendered)",
+  "invalidNotebook": "This notebook is not valid JSON ({{error}}). Use Edit to see and fix the source.",
+  "inPrompt": "In [{{n}}]:",
+  "svgPreview": "SVG preview"
+}

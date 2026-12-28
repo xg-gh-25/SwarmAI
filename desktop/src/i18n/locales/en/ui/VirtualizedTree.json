@@ -1,0 +1,14 @@
+{
+  "unsaved": "“{{name}}” is open here with unsaved edits. Save or discard them first.",
+  "treeLabel": "Workspace Explorer",
+  "knowledge": "Knowledge",
+  "projects": "Projects",
+  "other": "Other",
+  "system": "System files",
+  "renameFailed": "Rename failed: {{reason}}",
+  "moveFailed": "Move failed: {{reason}}",
+  "createFailed": "Create failed: {{reason}}",
+  "unknownError": "Unknown error",
+  "quiet": "Rarely needed",
+  "systemNote": "SwarmAI's own files. Changing them can stop parts of the app from working."
+}

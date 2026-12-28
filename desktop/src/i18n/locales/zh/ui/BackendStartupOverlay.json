@@ -1,0 +1,8 @@
+{
+  "startingBackend": "正在启动 SwarmAI... {{seconds}} 秒",
+  "failedToStart": "启动失败",
+  "stepLoadingData": "正在加载你的数据",
+  "stepPreparingAgent": "正在准备你的智能体",
+  "stepSettingUpWorkspace": "正在设置工作区",
+  "initFailed": "SwarmAI 没能启动：{{error}}"
+}

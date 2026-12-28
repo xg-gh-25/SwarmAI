@@ -1,0 +1,9 @@
+{
+  "listening": "Listening...",
+  "transcribing": "Transcribing...",
+  "thinking": "Thinking...",
+  "speaking": "Speaking...",
+  "interrupted": "Interrupted",
+  "clickToInterrupt": "Click to interrupt",
+  "clickToInterruptHint": "(click to interrupt)"
+}

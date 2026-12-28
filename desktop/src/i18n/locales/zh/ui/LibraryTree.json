@@ -1,0 +1,7 @@
+{
+  "loadFailed": "无法加载 {{name}} 目录树。",
+  "loading": "正在加载目录树…",
+  "onlyInfra": "这里只有构建和配置文件，{{name}}/ 里没有可浏览的内容。",
+  "empty": "{{name}}/ 是空的。",
+  "treeLabel": "{{name}} 文件树"
+}

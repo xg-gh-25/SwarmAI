@@ -1,0 +1,4 @@
+{
+  "duration": "时长：{{duration}}",
+  "unsupportedFormat": "你的浏览器不支持这种音频格式。"
+}

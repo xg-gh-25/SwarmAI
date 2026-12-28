@@ -1,0 +1,18 @@
+{
+  "unreadable": "读不到审过的变更。",
+  "refreshing": "正在更新…",
+  "goApprove": "去批准",
+  "noSummary": "这次审查没有留下总评。",
+  "sendHint": "复制这条意见并打开 CR，由你在 CR 上贴出",
+  "copyFailed": "没能复制这条意见：CR 没有打开，它还留在这里。",
+  "ignore": "忽略",
+  "staleSince": "状态未更新 · 上次 {{time}}",
+  "whyWait_one": "等作者改 {{count}} 条 blocking 意见",
+  "whyWait_other": "等作者改 {{count}} 条 blocking 意见",
+  "why_dont_approve": "Bot 认为方向冲突或重复，不建议批准",
+  "why_stale": "状态未更新",
+  "why_approved": "已有人批准",
+  "status_open": "审查中",
+  "status_merged": "已合入",
+  "status_abandoned": "已放弃"
+}

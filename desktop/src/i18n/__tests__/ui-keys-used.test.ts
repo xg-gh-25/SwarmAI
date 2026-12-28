@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import en from '../locales/en.json';
+import { en } from '../locales';
 
 const SRC = resolve(__dirname, '../..');
 
@@ -53,7 +53,7 @@ describe('ui.* locale keys', () => {
   });
 
   it('the removed Save to Memory button left no text behind', () => {
-    const message = ((en as Record<string, any>).chat?.message ?? {}) as Record<string, unknown>;
+    const message = (en.chat?.message ?? {}) as Record<string, unknown>;
     expect(Object.keys(message).filter((k) => k.startsWith('save'))).toEqual([]);
   });
 });

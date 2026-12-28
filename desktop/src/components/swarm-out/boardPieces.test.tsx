@@ -16,7 +16,7 @@
  *  - are done pieces on the local day they ended, the latest first across plans and loose
  *    runs, and a package sent again one row with its count?
  *  - does the title helper strip a leading ``taskei#<uuid> `` and nothing else?
- *  - does no run-outcome label in zh.json still read 已通过 or 已关闭?
+ *  - does no run-outcome label in locales/zh still read 已通过 or 已关闭?
  *  - does the sentence of a run name who has it?
  *  - is a package its agent discarded, and one behind it, drawn as discarded with its reason,
  *    never red and never "for the agent to handle", unless its row says otherwise?
@@ -24,8 +24,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import type { DispatchPlanPackage, DispatchPlanView, SwarmOutRun } from '../../services/swarmOut';
 import i18n from '../../i18n';
-import zh from '../../i18n/locales/zh.json';
-import en from '../../i18n/locales/en.json';
+import { en, zh } from '../../i18n/locales';
 import { boardPieces, doneDays, groupKey } from './runGroups';
 import { boardParts } from './runReview';
 import { displayTitle } from './title';
@@ -197,7 +196,7 @@ describe('two outcomes, named the same everywhere', () => {
     'swarmOut.funnel.decision', 'swarmOut.group', 'swarmOut.plan', 'swarmOut.hist', 'swarmOut.cost', 'swarmOut.board',
     'swarmOut.hiveTab.readOnly', 'chat.swarmOut.plan.node'];
 
-  it('no run-outcome label in zh.json reads 已通过 or 已关闭 (nor 通过 / 关了 for an outcome)', () => {
+  it('no run-outcome label in locales/zh reads 已通过 or 已关闭 (nor 通过 / 关了 for an outcome)', () => {
     const zhs = strings(zh as Record<string, unknown>, OUTCOME_PATHS);
     expect(zhs.length).toBeGreaterThan(50);
     expect(zhs.filter(([, v]) => /已通过|已关闭|关了|通过/.test(v))).toEqual([]);

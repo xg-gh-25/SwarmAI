@@ -8,7 +8,7 @@ import type { SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
 import { brainLabel, checksLine, executionLine, gateLine, lessonsLine } from './live';
 import i18n from '../../i18n';
 
-// These cases check the Chinese copy (zh.json); swarmOutI18n.test.tsx checks English.
+// These cases check the Chinese copy (locales/zh); swarmOutI18n.test.tsx checks English.
 beforeAll(async () => { await i18n.changeLanguage('zh'); });
 afterAll(async () => { await i18n.changeLanguage('en'); });
 
@@ -101,8 +101,8 @@ describe('a check is named by what the Host saw', () => {
     const { checkStatus } = await import('./live');
     expect(checkStatus('not_run')).toBe('not_seen');
     expect(checkStatus('whatever')).toBe('not_seen');
-    for (const l of ['en', 'zh']) {
-      const d = (await import(`../../i18n/locales/${l}.json`)).default as { swarmOut: { check: Record<string, string>; pop: { checks: Record<string, string> } } };
+    const { en, zh } = await import('../../i18n/locales');
+    for (const d of [en, zh]) {
       expect(d.swarmOut.check.notRun).toBeUndefined();
       expect(d.swarmOut.pop.checks.not_run).toBeUndefined();
     }

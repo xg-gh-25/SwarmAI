@@ -55,8 +55,7 @@ import { personCount, useAttentionQueue } from '../../../hooks/useAttentionQueue
 import { landedTransform } from './welcomeBee';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../injectChatInput';
 import { ChatInput } from './ChatInput';
-import en from '../../../i18n/locales/en.json';
-import zh from '../../../i18n/locales/zh.json';
+import { en, zh } from '../../../i18n/locales';
 
 // Extra props (onFocusClick / onItemClick) are passed on purpose: the old screen
 // took them and sent on click; the new one must ignore them.

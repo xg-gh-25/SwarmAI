@@ -11,7 +11,7 @@
  *  5. do the words hold only what a lock screen may show, as plain text.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import en from '../../../i18n/locales/en.json';
+import { en } from '../../../i18n/locales';
 import type { Message } from '../../../types';
 import {
   createStateNotifier, GROUP_MAX_MS, lastPersonMessage, LONG_WORK_MS, noticeText, SETTLE_MS, type Notice, type WatchedTab,

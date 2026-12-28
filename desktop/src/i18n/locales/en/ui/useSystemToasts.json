@@ -1,0 +1,8 @@
+{
+  "tabLimitReached": "Memory usage is high. Close an idle tab or quit other apps to free memory, then try again.",
+  "allTabsBusy": "Could not open a new tab — all tabs are busy.",
+  "todoHandedOff": "Dispatched. Swarm Out has taken it and decides where it runs.",
+  "todoHandedOffQueued": "Dispatched. Swarm Out takes it as soon as its current reply ends.",
+  "todoHandOffFailed": "Could not dispatch the ToDo: Swarm Out did not take it. Try again.",
+  "todoAlreadyHandedOff": "Swarm Out already has this ToDo. To send it again, retreat it first."
+}

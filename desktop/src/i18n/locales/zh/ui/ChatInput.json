@@ -1,0 +1,16 @@
+{
+  "commands": "命令",
+  "skillsCount": "Skills（{{count}}）",
+  "placeholderStreaming": "输入内容，补充到正在进行的这一轮...",
+  "placeholder": "有什么都可以问 Swarm...",
+  "exitVoiceConversation": "退出语音对话",
+  "startVoiceConversation": "开始语音对话",
+  "stopRecording": "停止录音",
+  "startVoiceInput": "开始语音输入",
+  "transcribing": "正在转写...",
+  "lineCount_one": "{{count}} 行",
+  "lineCount_other": "{{count}} 行",
+  "queueMessage": "排队发送消息",
+  "sendWithAttachments": "带附件发送",
+  "sendMessage": "发送消息"
+}

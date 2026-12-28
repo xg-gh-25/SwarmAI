@@ -1,0 +1,7 @@
+{
+  "outputAlt": "输出",
+  "htmlSkipped": "HTML 输出（未渲染）",
+  "invalidNotebook": "这个 notebook 不是有效的 JSON（{{error}}）。请用 Edit 查看并修复源码。",
+  "inPrompt": "In [{{n}}]:",
+  "svgPreview": "SVG 预览"
+}

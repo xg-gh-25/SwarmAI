@@ -1,0 +1,159 @@
+{
+  "title": "设置",
+  "theme": {
+    "light": "浅色",
+    "dark": "深色",
+    "system": "跟随系统"
+  },
+  "gitBashWarning": {
+    "title": "需要 Git Bash",
+    "message": "在 Windows 上，Swarm 需要 Git Bash 才能运行命令。请安装 Git for Windows，再设置下面的环境变量。",
+    "step1": "下载并安装 Git for Windows：",
+    "step2": "设置环境变量：",
+    "example": "示例（默认安装路径）：",
+    "afterSetting": "设置环境变量后，重启 SwarmAI 使其生效，再点「重新检查」。"
+  },
+  "backup": {
+    "disabled": "已禁用",
+    "never": "从未",
+    "backupNow": "立即备份",
+    "backingUp": "备份中...",
+    "repoUrlLabel": "GitHub 仓库地址",
+    "tokenLabel": "GitHub Token（存于钥匙串）",
+    "tokenHint": "Token 存储在 macOS 钥匙串中，绝不以明文写入文件。",
+    "restoreDesc": "克隆备份仓库并恢复工作区、配置和数据库。仅在全新安装（无现有数据）时可用。",
+    "restore": "从备份恢复",
+    "retryRestore": "重试恢复",
+    "toast": {
+      "ok": "备份完成（提交 {{commit}}）",
+      "failed": "备份已存在本机，但没能传到 GitHub。请检查网络。",
+      "noChanges": "没有需要备份的改动。",
+      "disabled": "备份已禁用。请在设置中启用后再运行备份。",
+      "configSaved": "备份配置已保存。",
+      "configFailed": "保存配置失败。",
+      "enterRepoFirst": "请先填写仓库地址。",
+      "backupFailed": "备份失败：{{error}}",
+      "restoreFailed": "恢复失败：{{error}}",
+      "refused": {
+        "noConfiguredDestination": "备份未配置。请在设置中设置备份仓库。",
+        "destinationMismatch": "备份已停止：工作区指向的仓库和设置里的不一样。请在设置里重新配置备份仓库。",
+        "noRemote": "备份已停止：还没有设置备份仓库。请在设置里设置一个。",
+        "fallback": "备份已停止：没能确认要备份到哪里。请检查备份设置。"
+      }
+    }
+  },
+  "awsAccount": {
+    "loadFailed": "账号信息加载失败。",
+    "source": {
+      "ada": "ADA",
+      "sso": "AWS SSO",
+      "login": "AWS 登录",
+      "profile": "Profile {{name}}",
+      "keys": "访问密钥",
+      "instance_role": "实例角色"
+    },
+    "remedy": {
+      "needs_login_ada": "Midway 已过期。在终端运行 mwinit -f，然后再验证一次。",
+      "needs_login": "登录已过期。重新登录，然后再验证一次。",
+      "account_mismatch": "凭证属于另一个账号。修好登录，或者更换账号。",
+      "unverified": "SwarmAI 还没能确认这个账号。",
+      "expired_ada": "Midway 登录已过期：重新登录之前，对话、Hive 和语音都用不了。",
+      "expired": "AWS 登录已过期：重新登录之前，对话、Hive 和语音都用不了。"
+    },
+    "unsupported": "这种登录方式在后续版本支持；账号先显示在这里，暂不使用。",
+    "notChecked": "还没检查。",
+    "cap": {
+      "bedrock": "Bedrock",
+      "hive": "Hive",
+      "storage": "云存储",
+      "voice": "语音"
+    },
+    "capStatus": {
+      "ok": "可用",
+      "missing": "缺权限",
+      "unknown": "未知",
+      "not_applicable": "不使用"
+    },
+    "checkedAt": "检查于 {{time}}",
+    "callerArn": "登录身份",
+    "verifiedAt": "核实时间",
+    "chatVia": "对话使用",
+    "chatViaValue": {
+      "aws": "这个账号（Bedrock）",
+      "bedrock_key": "Bedrock API key"
+    },
+    "profileFile": "Swarm 运行的工具所用的 AWS profile",
+    "derived": "从你之前的设置接过来的。",
+    "actionFailed": "没有成功，请稍后再试。",
+    "signInAgain": "重新登录",
+    "change": "更换账号",
+    "connect": "连接 AWS 账号",
+    "giveTemplate": "把权限模板交给账号管理员。",
+    "terminalHint": "在终端里按回车运行 {{command}}，按提示完成登录（输 PIN、碰安全钥匙，或在浏览器里确认），然后点「再验证一次」。",
+    "stateDetail": "原因",
+    "otherHives": "别的账号里的 Hive",
+    "hiveAccounts": "Hive 账号",
+    "addHiveAccount": "添加账号",
+    "noHiveAccounts": "还没有 Hive 账号。"
+  },
+  "human": {
+    "loadError": "没能读取你的设置。",
+    "isDefault": "默认",
+    "fromToolkit": "来自你的内部工具包",
+    "groupProblem": "这一组有一部分没能读取：{{why}}",
+    "noRepositories": "还没有仓库。SwarmAI 开始用某个仓库后，它会出现在这里。",
+    "group": {
+      "delivery": {
+        "title": "交付和推送",
+        "description": "SwarmAI 是否自己把仓库落地的改动发出去：多数仓库遵循的规则，以及与之不同的仓库。"
+      },
+      "bots": {
+        "title": "Bot",
+        "description": "每个 Bot 是否在运行。"
+      },
+      "inbox": {
+        "title": "收件箱",
+        "description": "收件箱替你读取的渠道。"
+      }
+    },
+    "row": {
+      "ship_grant": "自己发出",
+      "bot_paused": "状态",
+      "inbox_source": "读取"
+    },
+    "grant": {
+      "auto": "是，检查通过之后",
+      "off": "否",
+      "fromToolkit": "默认来自你的内部工具包：作为代码评审发出，由评审人批准。",
+      "switch": "自己发出 {{name}}",
+      "rule_one": "{{count}} 个仓库：{{grant}}",
+      "rule_other": "{{count}} 个仓库：{{grant}}",
+      "ruleAuto": "SwarmAI 自己交付",
+      "ruleOff": "SwarmAI 不自己交付",
+      "ruleBy": "{{what}}，{{by}}",
+      "byToolkit": "由你的内部工具包设定",
+      "byPerson": "由你设定",
+      "byDefault": "默认",
+      "sendsTo": "发送到 {{url}}",
+      "wouldSend": "授权后发送到 {{url}}",
+      "noUrl": "这个仓库的远端地址，SwarmAI 没法发送过去",
+      "confirmUrl": "再授权一次，确认发送到哪里",
+      "showRule_one": "展开",
+      "showRule_other": "展开这 {{count}} 个",
+      "hideRule": "收起",
+      "differ_one": "{{count}} 个仓库与此不同：",
+      "differ_other": "{{count}} 个仓库与此不同："
+    },
+    "on": {
+      "bot_paused": "已暂停",
+      "inbox_source": "是"
+    },
+    "off": {
+      "bot_paused": "运行中",
+      "inbox_source": "否"
+    },
+    "open": {
+      "bot-settings": "打开 Bot 的设置"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "backendUnreachable": "Couldn’t reach SwarmAI's background service",
+  "statusLoadFailed": "SwarmAI couldn’t load its status. Its background service may still be starting or may have stopped.",
+  "checkLogsBefore": "Check the logs at ",
+  "checkLogsAfter": ".",
+  "mayBeRestarting": "It may be restarting — retry in a moment, or contact your administrator if this persists.",
+  "updatedTo": "Updated to v{{version}}. All your data is exactly where you left it."
+}

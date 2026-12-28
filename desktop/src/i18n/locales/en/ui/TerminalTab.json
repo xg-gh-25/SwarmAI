@@ -1,0 +1,8 @@
+{
+  "addedToChat": "Added to chat",
+  "addToChat": "Add to chat",
+  "addSelection": "Add selection to chat",
+  "addLastLines_one": "Add last {{count}} line to chat",
+  "addLastLines_other": "Add last {{count}} lines to chat",
+  "selectAll": "Select all"
+}

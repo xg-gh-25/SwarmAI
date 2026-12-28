@@ -1,0 +1,23 @@
+{
+  "reservedPush": "push",
+  "reservedOpenPr": "开 pull request",
+  "reservedPublishRelease": "发布 release",
+  "reservedSendExternal": "向外部发消息",
+  "none": "无",
+  "hasProblems": "有问题 · agent 会修复",
+  "ready": "可以在 Hive 上运行",
+  "version": "版本 {{revision}}",
+  "openYaml": "打开 YAML",
+  "default": "默认",
+  "repositories": "仓库",
+  "setup": "准备",
+  "checks": "检查",
+  "skills": "技能",
+  "neverOnHive": "Hive 运行永远不做（只归你）：{{actions}}。",
+  "gates": "派到 Hive 的会话里，每条命令都要过的 Brain 关卡（本机不执行）：{{gates}}。",
+  "identityMissing": "这个 Brain 还没有身份：它的 AGENTS.md 需要一节「What this DDD is」。在此之前不能把 Hive 任务派给它。",
+  "policies": "你对这个 Brain 的要求，出自它的知识（{{count}}）",
+  "policiesEmpty": "还没有要求。在聊天里对这个 Brain 说「以后都要…」：会话回顾把你的原话记进这个 Brain 的知识后，它的聊天、审查专家和 Hive 任务都会拿到。",
+  "notePlaceholder": "想改？告诉 agent 要改什么；它会修改定义，并告诉你改了什么。",
+  "askInChat": "在聊天中提出"
+}

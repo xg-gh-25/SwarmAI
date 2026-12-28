@@ -3,7 +3,8 @@
 A feature folder holds ``features.yaml`` (the feature knowledge), ``targets/<id>.yaml``
 (how to start each runnable part of the product), ``specs/*.spec.ts`` (standard
 Playwright tests) and ``fixtures/`` (stub bodies, start-state data). Files are read
-with a strict schema: an unknown key, a missing key or a newer schema major is refused,
+with a strict schema: an unknown key, a missing key, a key given twice in one mapping (what
+a line-by-line merge of two edits leaves) or a newer schema major is refused,
 naming the file and the key (``FeatureMapError``). Schema 2 adds two optional, narrowing
 declarations (design 2026-11-23-feature-map-replay-conditions §3): a target's ``ignore``
 (repo-relative globs that do not count as a change to it) and a feature's ``owns``
@@ -175,10 +176,45 @@ def _rel(value: str, file: str, key: str) -> str:
     return p.as_posix()
 
 
+def _no_duplicate_keys(root: yaml.Node, file: str) -> None:
+    """Refuse a mapping that gives a key twice. YAML forbids it, PyYAML keeps the last one
+    without a word: a merge that kept both sides' version of a line would drop one."""
+    todo: list[tuple[yaml.Node, str]] = [(root, "")]
+    seen_nodes: set[int] = set()            # an alias is the node it names: read once
+    while todo:
+        node, where = todo.pop()
+        if id(node) in seen_nodes:
+            continue
+        seen_nodes.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            todo += [(v, f"{where}[{i}]") for i, v in enumerate(node.value)]
+        elif isinstance(node, yaml.MappingNode):
+            lines: dict[tuple[str, str], int] = {}
+            for key, value in node.value:
+                if not isinstance(key, yaml.ScalarNode):
+                    continue                # no key of a feature file; refused when built
+                name = f"{where}.{key.value}" if where else key.value
+                line, ident = key.start_mark.line + 1, (key.tag, key.value)
+                if ident in lines:
+                    raise FeatureMapError(
+                        file, name, f"given twice (lines {lines[ident]} and {line}): keep one. "
+                        "A git merge that keeps both sides leaves this when both changed the same entry")
+                lines[ident] = line
+                todo.append((value, name))
+
+
 def _read_yaml(path: Path, folder: Path) -> Any:
     rel = path.relative_to(folder).as_posix() if path.is_relative_to(folder) else str(path)
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        loader = yaml.SafeLoader(path.read_text(encoding="utf-8"))
+        try:
+            node = loader.get_single_node()
+            if node is None:
+                return None
+            _no_duplicate_keys(node, rel)
+            return loader.construct_document(node)
+        finally:
+            loader.dispose()
     except (OSError, UnicodeDecodeError) as exc:
         raise FeatureMapError(rel, "(file)", f"unreadable: {exc}") from exc
     except yaml.YAMLError as exc:

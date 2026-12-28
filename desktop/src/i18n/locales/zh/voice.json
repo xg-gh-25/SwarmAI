@@ -1,0 +1,16 @@
+{
+  "overlay": {
+    "idle": "语音",
+    "listening": "正在听…",
+    "transcribing": "正在识别…",
+    "heard": "听到了，正在处理",
+    "operating": "正在操作 {{app}}",
+    "operatingUnknown": "正在操作一个 app",
+    "stopping": "正在停止…",
+    "done": "完成",
+    "failed": "没有成功",
+    "stop": "停止",
+    "stopFailed": "停止没能送到 SwarmAI",
+    "noSpeech": "没有识别出说话内容"
+  }
+}

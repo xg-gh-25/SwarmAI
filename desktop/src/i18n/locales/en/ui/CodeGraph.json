@@ -1,0 +1,10 @@
+{
+  "noData": "No code graph yet",
+  "loadFailed": "Could not load the code graph",
+  "loading": "Loading code graph...",
+  "empty": "The code has not been read yet. Choose Re-index first.",
+  "title": "Code Graph",
+  "counts": "{{nodes}} nodes / {{edges}} edges",
+  "escKey": "ESC",
+  "modules": "Modules"
+}

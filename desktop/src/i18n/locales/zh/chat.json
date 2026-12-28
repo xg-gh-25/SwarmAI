@@ -1,0 +1,532 @@
+{
+  "modelBlocked": {
+    "regionTitle": "模型拒绝了来自当前网络位置的请求",
+    "regionCheck": "请检查 VPN 或代理。",
+    "connectionTitle": "这台电脑连不上模型服务",
+    "connectionCheck": "请检查网络、VPN 或代理。",
+    "credentialsTitle": "没有找到可用的模型登录凭证",
+    "credentialsCheck": "登录后，对话就能继续。",
+    "waiting": "对话已保存，能连上模型后会自动继续。",
+    "saved": "对话已保存。",
+    "tryNow": "立即重试",
+    "checking": "正在检查…",
+    "stopWaiting": "不再等待",
+    "stillBlocked": "仍然连不上。",
+    "actionFailed": "操作没有成功，请再试一次。",
+    "details": "详细信息",
+    "resumed": "这里曾连不上模型，恢复后回复继续。"
+  },
+  "restartContinued": "重启后自动继续",
+  "title": "对话",
+  "welcome": {
+    "needsYou": "需要你",
+    "openAll": "全部打开",
+    "nothing": "现在没有需要你决定的事",
+    "more": "还有 {{n}} 项",
+    "less": "收起",
+    "swarmHandles": "Swarm 在处理 {{n}} 件",
+    "starters": {
+      "title": "可以这样开始",
+      "hint": "只填进输入框，不会发送",
+      "project": {
+        "label": "看懂一个项目",
+        "text": "看看这个文件夹里的项目，告诉我它是做什么的、怎么跑起来："
+      },
+      "document": {
+        "label": "读一份文档或链接",
+        "text": "读一下这个，用一页讲清重点和我该怎么做："
+      },
+      "todo": {
+        "label": "记下一件要做的事",
+        "text": "把这件事加进待办，写上下一步和完成标准："
+      }
+    }
+  },
+  "loadingAgent": "正在加载 Agent...",
+  "agentLoadFailed": "加载 Agent 失败",
+  "defaultAgentError": "没能加载 Swarm。请重启 SwarmAI 再试。",
+  "newSession": "新会话",
+  "thinking": "思考中...",
+  "deleteSession": "删除会话",
+  "deleteSessionConfirm": "确定要删除这个会话吗？",
+  "compact": {
+    "running": "正在总结较早的消息…",
+    "runningDetail": "对话变长了，正在把较早的消息总结成摘要，完成后回复会自动继续。",
+    "done": "上方对话已压缩",
+    "doneDetail": "对话变长了，较早的消息已总结成摘要。之后 Swarm 看的是这份摘要，不再是全文。",
+    "failed": "没能总结较早的消息",
+    "failedDetail": "什么都没有总结，回复会带着完整对话继续。",
+    "interrupted": "总结没有完成",
+    "summary": "对话摘要",
+    "duration": "{{seconds}} 秒",
+    "trigger": {
+      "auto": "自动",
+      "manual": "手动"
+    },
+    "chip": "较早的消息已总结"
+  },
+  "list": {
+    "loadEarlier": "↑ 加载更早的消息",
+    "contextRefreshed": "上下文已刷新",
+    "sessionResumed": "会话已恢复",
+    "errorFallback": "出错了"
+  },
+  "escalation": {
+    "title": "待你确认",
+    "decided": "已决定",
+    "recommended": "建议",
+    "severity": {
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "critical": "严重"
+    }
+  },
+  "permission": {
+    "title": "需要你批准",
+    "awaiting": "等待决定",
+    "noLongerPending": "已失效",
+    "timedOut": "已超时",
+    "timesOutIn": "剩余",
+    "flagged": "原因：",
+    "approve": "批准",
+    "approveRemember": "批准，并记住这个工具",
+    "approved": "已批准",
+    "deny": "拒绝",
+    "denied": "已拒绝"
+  },
+  "unsent": {
+    "label": "未发送",
+    "retry": "重试"
+  },
+  "queued": {
+    "label": "已排队，轮到时发送",
+    "cancel": "取消排队的消息",
+    "alreadySending": "这条消息已经在发送了。",
+    "cancelFailed": "没能取消这条消息，请再试一次。",
+    "afterQuestion": "已排队，回答上面的问题后发送",
+    "afterPermission": "已排队，处理上面的权限请求后发送"
+  },
+  "steer": {
+    "waiting": "当前这一步结束后读到",
+    "stopAndSend": "停止并立即发送",
+    "readDuring": "回答过程中读到",
+    "readAfter": "回复写完后读到",
+    "cancel": "取消",
+    "alreadyRead": "这条消息已经被读取，撤不回来了。",
+    "attachAgain": "消息已放回输入框，附件请重新添加。"
+  },
+  "input": {
+    "dropFiles": "把文件拖到这里",
+    "navigateHint": "移动",
+    "selectHint": "选中",
+    "closeEsc": "关闭（Esc）",
+    "stopEsc": "停止生成（Esc）",
+    "refreshTitle": "刷新上下文：用对话摘要重启 {{name}}",
+    "refreshAria": "刷新上下文",
+    "expand": "展开输入框",
+    "collapse": "收起输入框",
+    "expandShortcut": "展开输入框（{{mod}}+Shift+E）",
+    "collapseShortcut": "收起输入框（{{mod}}+Shift+E）"
+  },
+  "tabStatus": {
+    "streaming": "正在运行",
+    "unread": "有未读消息"
+  },
+  "notify": {
+    "group": "{{count}} 个对话有新情况"
+  },
+  "taskState": {
+    "finished": "已完成",
+    "waits": "等你处理",
+    "approve": "批准 {{tool}}",
+    "approval": "你的批准",
+    "answer": "你的回答",
+    "run": "一个 Hive run",
+    "waitsNetwork": "已暂停：能连上模型后会自动继续",
+    "waitsSignIn": "已暂停：模型登录可用后会自动继续",
+    "background_one": "{{count}} 个在后台",
+    "background_other": "{{count}} 个在后台",
+    "stopped": "没做完就停了：{{why}}",
+    "left_one": "{{count}} 项待跟进",
+    "left_other": "{{count}} 项待跟进",
+    "continue": "继续",
+    "stopAgents": "停止全部 agent",
+    "colon": "：",
+    "sep": "、",
+    "why": {
+      "you": "你停止了它",
+      "error": "出错了",
+      "crashed": "SwarmAI 内部出错",
+      "turn_limit": "达到步数上限",
+      "restarted": "SwarmAI 重启了",
+      "interrupted": "被中断了"
+    },
+    "error": {
+      "signIn": "登录已过期",
+      "noAccount": "还没有连接账号",
+      "rateLimit": "模型正在限流",
+      "unavailable": "AI 服务当时不可用",
+      "timeout": "AI 太久没有回应",
+      "unreachable": "当前网络连不上模型",
+      "noSignIn": "没有可用的模型登录凭证",
+      "slots": "同时运行的对话太多",
+      "tooLong": "对话太长了"
+    }
+  },
+  "alerts": {
+    "label": "待你处理",
+    "ariaCalm": "提醒：没有需要你处理的",
+    "aria": "提醒：{{n}} 项需要你处理",
+    "titleCalm": "没有需要你处理的",
+    "title": "{{n}} 项需要你处理，点击打开"
+  },
+  "turn": {
+    "thinking": "思考中",
+    "subAgentStatus": {
+      "failed": "失败",
+      "stopped": "停了"
+    },
+    "result": "结果",
+    "attention": {
+      "more": "其余 {{count}} 项见 run 报告",
+      "reason": "理由：{{text}}"
+    },
+    "deliverables": {
+      "copyPath": "复制路径",
+      "copied": "已复制",
+      "openLink": "打开链接"
+    },
+    "summary": {},
+    "backToLatest": "↓ 回到最新",
+    "stopBackgroundAgentsTitle": "停止后台 agent（你发下一条消息时对话继续）",
+    "bgFinished": "已完成",
+    "bgFailed": "失败",
+    "bgStopped": "已停止",
+    "bgAgent": "后台 agent",
+    "changes": {
+      "binary": "二进制",
+      "deleted": "已删除",
+      "fileOnly": "仅文件",
+      "gone": "这个 diff 已经拿不到了，请直接打开文件。",
+      "loading": "正在读取 diff…",
+      "new": "新文件",
+      "omitted": "还有 {{n}} 个文件没有列出。",
+      "title": "{{count}} 个文件有改动",
+      "titleOne": "1 个文件有改动",
+      "toggle": "查看 diff",
+      "tooLarge": "有些改动太大，无法显示 diff。点文件名打开它。",
+      "failed": "diff 读取失败。收起再展开这一行可以重试。",
+      "landed": "{{count}} 个 commit 已合入",
+      "landedOne": "1 个 commit 已合入",
+      "titleNone": "改动",
+      "onBranch": "在 {{dest}} 上",
+      "offBranch": "不在 {{dest}} 上",
+      "moreCommits": "还有 {{n}} 个 commit",
+      "unknown": "读不到 {{repo}} 的合入记录（{{reason}}）。",
+      "truncated": "可能还有更多合入，见 Canvas。",
+      "unverified": "{{n}} 条合入记录核对不上。"
+    },
+    "output": {
+      "deliverableOne": "1 个交付物",
+      "deliverables": "{{count}} 个交付物"
+    },
+    "zone": {
+      "agents": "Agent",
+      "commands_one": "{{count}} 条命令",
+      "calls_one": "{{count}} 次调用",
+      "calls_other": "{{count}} 次调用",
+      "edits_one": "{{count}} 处修改",
+      "edits_other": "{{count}} 处修改",
+      "verb": {
+        "explore": "查看",
+        "edit": "修改",
+        "run": "运行"
+      },
+      "commands_other": "{{count}} 条命令",
+      "done": "{{count}} 个已完成",
+      "failedCall": "这次调用失败了，这一轮停在这里：",
+      "failed": "失败",
+      "next": "下一步：",
+      "pipelineStarted": "Pipeline 已启动",
+      "round": "第 {{n}} 轮",
+      "running": "{{count}} 个在跑",
+      "steps_one": "{{count}} 步",
+      "steps_other": "{{count}} 步",
+      "stopAgent": "后台 agent {{name}} 已停止",
+      "stopAll": "全部停止",
+      "stopped": "已停止 · 最后一次调用没有完成",
+      "stoppedSuperseded": "已停止 · 你的新消息接着继续了对话",
+      "stoppedGaveUp": "已停止 · {{name}} 进程无法重启；发一条消息继续",
+      "stoppedGaveUpCause": "已停止 · {{name}} 进程无法重启（{{cause}}）；发一条消息继续",
+      "stoppedRestartedCause": "已停止 · {{name}} 进程因为 {{cause}} 重启了，它正在执行的调用丢失了",
+      "stoppedRestarted": "已停止 · {{name}} 进程重启了，它正在执行的调用丢失了",
+      "stoppedAt": "停在 {{stage}}",
+      "stoppedByYou": "你停止了 · 最后一次调用没有完成",
+      "stoppedCall": "已停止",
+      "thinking": "思考中",
+      "thought": "思考",
+      "thoughtCount_one": "{{count}} 段思考",
+      "thoughtCount_other": "{{count}} 段思考",
+      "tools_one": "{{count}} 个工具",
+      "tools_other": "{{count}} 个工具",
+      "worked": "工作过程",
+      "working": "进行中",
+      "stoppedCount": "{{count}} 个已停止",
+      "backgroundCount": "{{count}} 个在后台",
+      "inBackground": "在后台",
+      "doneInBackground": "在后台完成",
+      "failedInBackground": "在后台失败",
+      "lostInBackground": "丢失：它的进程在它完成前就结束了",
+      "stoppedByYouPlain": "你停止了",
+      "backgroundAgent": "后台 agent",
+      "stopCall": "{{tool}} 已停止",
+      "stopCallAt": "{{tool}} 停在 {{time}}",
+      "stopCalls": "{{count}} 次调用已停止",
+      "stopNotRun": "{{tool}} 没有执行",
+      "stopNotRunCount": "{{count}} 次调用没有执行",
+      "stopAgents": "{{count}} 个后台 agent 已停止",
+      "stopOmitted": "还有 {{count}} 个",
+      "stopKeptCalls": "保留了 {{count}} 次调用，没有结论",
+      "stopKeptNone": "没有结论",
+      "stopNoOutput": "输出没有保留",
+      "stopMayHaveWritten": "可能已写入",
+      "stopNotRunWhy": "没有执行（它在等你批准）",
+      "stopContinueHint": "点\"继续\"会从这里接着做：agent 会被告知停掉了什么，并先检查已经做过的，再往下做。",
+      "stopAgentButton": "停止这个 agent",
+      "thinkingFor": "思考中 {{time}}",
+      "thoughtFor": "思考了 {{time}}"
+    },
+    "bgAgentLabel": "Agent",
+    "viewOriginalAgent": "查看原 Agent",
+    "viewOriginalAgentNamed": "查看原 Agent：{{name}}",
+    "bgResult": "结果",
+    "assumptions": {
+      "title": "待核对的假设",
+      "decision": "决定",
+      "assumption": "假设"
+    },
+    "run": {
+      "title": "Pipeline 运行",
+      "status": {
+        "completed": "已完成",
+        "abandoned": "已关闭",
+        "failed": "失败"
+      },
+      "landed": "已落地",
+      "landedSha": "已落地 {{sha}}",
+      "notLanded": "没有落地",
+      "notLandedLabel": "没有落地",
+      "docOne": "1 份文档",
+      "docs": "{{count}} 份文档",
+      "asked": "你要的",
+      "audit": "运行审计",
+      "missing": "缺少",
+      "notWritten": "这次运行没有写",
+      "report": "完整报告"
+    }
+  },
+  "left": {
+    "title": "待跟进",
+    "more_one": "另有 {{count}} 项",
+    "more_other": "另有 {{count}} 项"
+  },
+  "nextSteps": {
+    "label": "下一步",
+    "fill": "填入输入框（快捷键 {{key}}）",
+    "send": "直接发送"
+  },
+  "closeAnyway": "仍然关闭",
+  "closeTab": {
+    "title": "「{{name}}」还在工作",
+    "blockedTitle": "「{{name}}」现在不能关闭",
+    "thisTab": "这个标签页",
+    "streaming": "正在写回复：关闭会停止它。",
+    "agents": "还有 {{count}} 个后台 agent 在跑：关闭会停止它们，结果拿不到。",
+    "runsHandover": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。关闭时会转交给 Swarm Out，由它跟进并落地。",
+    "runsNoHeir": "这个会话派出的 Hive Run 还有 {{count}} 个没落地，现在没有会话能接手：先在 Swarm Out 发一句话，或等它们落地。",
+    "runsWaiting": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。",
+    "lead": "这个会话在跑一条 pipeline，其中 {{count}} 个部分还在 Hive 上运行。结果要由这个会话收回来，请等 pipeline 结束再关。",
+    "runsUnknown": "读不到 Hive Run 的状态，不确定这个会话还有没有没落地的 Run。",
+    "handover": "转交 Swarm Out 后关闭",
+    "openSwarmOut": "打开 Swarm Out",
+    "untitled": "未命名",
+    "more": "还有 {{count}} 个",
+    "handoverFailed": "没能把 Run 转交给 Swarm Out，这个标签页没有关闭。可以再试一次，或取消。",
+    "handoverLeft": "有的 Run 没能转交给 Swarm Out，这个标签页没有关闭。",
+    "thisSession": "这个会话",
+    "titleDelete": "「{{name}}」还有 Run 在外面",
+    "blockedTitleDelete": "「{{name}}」现在不能删除",
+    "runsHandoverDelete": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。删除前会先转交给 Swarm Out，由它跟进并落地。",
+    "leadDelete": "这个会话在跑一条 pipeline，其中 {{count}} 个部分还在 Hive 上运行。结果要由这个会话收回来，请等 pipeline 结束再删。",
+    "handoverDelete": "转交 Swarm Out 后删除",
+    "handoverFailedDelete": "没能把 Run 转交给 Swarm Out，会话没有删除。可以再试一次，或取消。",
+    "handoverLeftDelete": "有的 Run 没能转交给 Swarm Out，会话没有删除。",
+    "refused": "这个会话还有没落地的 Hive Run，但现在列不出来。等它们落地，或在 Swarm Out 标签页里处理后再删。",
+    "actionFailed": "操作没有成功，标签页和会话都没变，可以再试一次。"
+  },
+  "disconnectedPlaceholder": "SwarmAI 离线...",
+  "reconnecting": "重新连接中...",
+  "resuming": "正在恢复会话...",
+  "stopWaiting": "停止等待",
+  "stopWaitingTitle": "停止等待，回到空闲",
+  "tabsFull": "{{count}} 个会话标签都已打开。关闭一个再打开新的。",
+  "tabLimitReached": "系统资源有限。关闭一个标签页或释放内存后再打开新的。",
+  "waitingBackendOffline": "SwarmAI 离线，等待重新连接...",
+  "waitingForResponse": "等待回复...",
+  "message": {
+    "copy": "复制",
+    "copied": "已复制",
+    "copyTitle": "复制这条回复",
+    "compact": "压缩",
+    "compacting": "压缩中...",
+    "compacted": "已压缩",
+    "compactAria": "压缩上下文",
+    "compactTitle": "压缩上下文（已用 {{pct}}%）",
+    "compactDone": "上下文已压缩",
+    "compactFailed": "压缩会话失败",
+    "continue": "继续",
+    "continueAria": "继续回复",
+    "continueTitle": "继续：让 {{name}} 接着回答",
+    "waitAgent": "1 个后台 Agent 运行中，完成后结果自动回到这里 · {{time}}",
+    "waitAgents": "{{count}} 个后台 Agent 运行中，完成后结果自动回到这里 · {{time}}",
+    "waitThinking": "思考中 · {{time}}",
+    "waitModel": "等待模型回应 · {{time}}"
+  },
+  "notice": {
+    "dismiss": "关闭",
+    "dotError": "此标签页有错误",
+    "dotWarning": "此标签页有警告"
+  },
+  "ask": {
+    "title": "Swarm 需要你做决定",
+    "answered": "已回答",
+    "customPlaceholder": "输入你自己的回答…",
+    "multi": "（可多选）",
+    "noSelection": "未选择",
+    "other": "其他（自己填写）",
+    "submit": "提交回答",
+    "submitMany": "提交全部回答"
+  },
+  "ref": {
+    "kind": {
+      "dispatch": "Swarm Out 运行",
+      "plan": "派发计划",
+      "run": "Pipeline 运行",
+      "commit": "提交"
+    },
+    "runState": {
+      "running": "运行中",
+      "paused": "已暂停",
+      "completed": "已完成",
+      "failed": "失败",
+      "abandoned": "已关闭"
+    }
+  },
+  "swarmOut": {
+    "dispatch": {
+      "ok": "已派出到 Hive",
+      "failed": "没派出去",
+      "unsure": "不确定派出去没有",
+      "nothingSent": "什么都没有发到 Hive。",
+      "maybeRunning": "任务可能已经在 Hive 上跑了：再派之前先在 Swarm Out 里看一眼。",
+      "row": {
+        "hive": "Hive",
+        "brain": "Brain",
+        "repo": "仓库",
+        "acceptance": "验收",
+        "delivery": "交付",
+        "execution": "执行"
+      },
+      "reason": {
+        "only_free": "唯一能接的",
+        "idle": "当时空闲",
+        "least_busy": "当时最空闲（{{n}} 个在跑）",
+        "started": "为这次任务启动（所有 Hive 都已停止）",
+        "named": "你指定的"
+      },
+      "load": {
+        "runs": "{{open}}/{{capacity}} 个任务未结",
+        "over": "{{open}}/{{capacity}} 个任务未结，已超出它的容量"
+      },
+      "sync": {
+        "upToDate": "Brain 已是最新",
+        "synced": "Brain 已同步",
+        "restored": "Brain 已还原 Hive 上的改动"
+      },
+      "revision": "定义",
+      "commit": "本机的提交",
+      "dirty_one": "本机有 {{count}} 个文件没提交，没有带过去",
+      "dirty_other": "本机有 {{count}} 个文件没提交，没有带过去",
+      "delivery": {
+        "bundle": "提交会带回本机，由你决定是否落地",
+        "branch-pr": "一个分支和一个 pull request"
+      },
+      "id": "派发",
+      "view": "在 Swarm Out 里看",
+      "open": "打开 Hive session",
+      "openBrain": "打开 {{brain}}",
+      "retryHint": "处理好之后说「继续派」",
+      "native": "在会话里直接做，不走 pipeline",
+      "pipeline": "pipeline · {{profile}}",
+      "readOnly": "只读",
+      "refused": "拒收",
+      "refusedNothing": "什么都没发：没有联系任何 Hive，Brain 也没有同步。",
+      "doHere": "在本机 chat tab 里做",
+      "doHereHint": "可以在本机做",
+      "doHerePrompt": "在本机做这个任务（Swarm Out 拒收了：{{why}}）。{{title}}\n\n{{task}}",
+      "doHereAsk": "可以在本机做：说一句「在本机做」"
+    },
+    "plan": {
+      "did": {
+        "sent_one": "派出 {{count}} 件",
+        "sent_other": "派出 {{count}} 件",
+        "again_one": "重新派出 {{count}} 件",
+        "again_other": "重新派出 {{count}} 件",
+        "failed_one": "{{count}} 件没派出去",
+        "failed_other": "{{count}} 件没派出去",
+        "unsure": "不确定派出去没有",
+        "wrote": "计划写好了，还没派出",
+        "rewrote": "计划改写了"
+      },
+      "colon": "：",
+      "sep": "；",
+      "nameTry": "{{name}}（第 {{n}} 次）",
+      "more_one": "另外 {{count}} 件",
+      "more_other": "另外 {{count}} 件",
+      "runs_one": "{{count}} 件",
+      "runs_other": "{{count}} 件",
+      "files_one": "{{count}} 个文件没带过去",
+      "files_other": "{{count}} 个文件没带过去",
+      "above": "清单在上面",
+      "inCanvas": "清单在右边的 Canvas 里",
+      "ended": {
+        "done": "做完了",
+        "off": "已结束"
+      },
+      "show_one": "看这 {{count}} 件",
+      "show_other": "看这 {{count}} 件",
+      "hide": "收起",
+      "unsureDo": "先在 Swarm Out 里看一眼，再决定是否重派。",
+      "dirty_one": "{{name}}：这台电脑上有 {{count}} 个文件没提交，没有带过去",
+      "dirty_other": "{{name}}：这台电脑上有 {{count}} 个文件没提交，没有带过去",
+      "unreadable": "读不到这个任务的清单"
+    }
+  },
+  "duration": {
+    "s": "{{s}} 秒",
+    "ms": "{{m}} 分 {{s}} 秒",
+    "hm": "{{h}} 小时 {{m}} 分"
+  },
+  "background": {
+    "title": "在后台运行的",
+    "command": "命令",
+    "run": "Hive 任务",
+    "show": "定位",
+    "open": "打开",
+    "stop": "停止",
+    "stopNamed": "停止 {{name}}",
+    "stopping": "正在停止…",
+    "stopFailed": "没停掉，再试一次"
+  }
+}

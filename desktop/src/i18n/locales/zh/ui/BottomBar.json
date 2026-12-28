@@ -1,0 +1,8 @@
+{
+  "connected": "已连接",
+  "reconnecting": "正在重连",
+  "starting": "正在启动",
+  "offline": "离线",
+  "openTerminalInCwd": "在 {{label}} 打开终端（{{cwd}}）",
+  "openTerminalIn": "在 {{label}} 打开终端"
+}

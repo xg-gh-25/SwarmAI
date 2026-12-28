@@ -1,0 +1,7 @@
+{
+  "loadFailed": "Couldn't load the {{name}} tree.",
+  "loading": "Loading tree…",
+  "onlyInfra": "Only build and configuration files here — nothing to browse in {{name}}/.",
+  "empty": "{{name}}/ is empty.",
+  "treeLabel": "{{name}} file tree"
+}

@@ -4,8 +4,7 @@
  * both locales, never shown as the raw code.
  */
 import { describe, it, expect } from 'vitest';
-import en from '../../../../i18n/locales/en.json';
-import zh from '../../../../i18n/locales/zh.json';
+import { en, zh } from '../../../../i18n/locales';
 import { hiveLoadLabel, hiveReasonLabel } from '../DispatchCard';
 
 type Tree = { [k: string]: string | Tree };

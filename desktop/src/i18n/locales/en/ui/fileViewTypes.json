@@ -1,0 +1,11 @@
+{
+  "markdown": "Markdown",
+  "svgImage": "SVG Image",
+  "image": "{{ext}} Image",
+  "pdfDocument": "PDF Document",
+  "htmlDocument": "HTML Document",
+  "tsvSpreadsheet": "TSV Spreadsheet",
+  "csvSpreadsheet": "CSV Spreadsheet",
+  "video": "{{ext}} Video",
+  "audio": "{{ext}} Audio"
+}

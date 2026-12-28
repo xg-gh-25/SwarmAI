@@ -11,7 +11,7 @@ vi.mock('../../../../services/api', async (orig) => ({ ...(await orig<Record<str
 vi.mock('../../../swarm-out/useSwarmOutActivity', () => ({ useSwarmOutActivity: () => ({ waiting: 0, running: 0, known: true }) }));
 vi.mock('../../../file-viewer/FileViewer', () => ({ default: ({ initialFile }: { initialFile: { filePath: string } }) => <div data-testid="viewer">{initialFile.filePath}</div> }));
 
-import en from '../../../../i18n/locales/en.json';
+import { en } from '../../../../i18n/locales';
 import { NeedsYouRow } from '../../../layout/NeedsYouRow';
 import type { AttentionEntry } from '../../../../services/attention';
 import { sizeText } from '../FileDecisions';

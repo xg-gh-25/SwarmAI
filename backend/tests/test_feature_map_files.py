@@ -1,6 +1,9 @@
 """Feature Map files: strict schemas (R2.1) and where the folder lives (R2.2-R2.4)."""
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import textwrap
 from pathlib import Path
 
@@ -142,3 +145,113 @@ def test_content_hash_follows_the_specs_local_imports(tmp_path):
     h3 = files.content_hash(fmap, fmap.features[0])
     outside.write_text("y")
     assert files.content_hash(fmap, fmap.features[0]) == h3, "nothing outside the folder is read"
+
+
+# ── a key given twice, and what git's union merge leaves ─────────────────────
+
+def test_a_key_given_twice_is_refused_in_every_file_of_the_folder(tmp_path):
+    cases = [
+        (FEATURES.replace("    title: Home opens\n", "    title: Home opens\n    title: Home shows\n"),
+         TARGET, "features.yaml", "features[0].title", "lines 4 and 5"),
+        (FEATURES + "schema: 1\n", TARGET, "features.yaml", "schema", "lines 1 and 7"),
+        (FEATURES, TARGET + "env: {A: x, A: y}\n", "targets/web.yaml", "env.A", "lines 3 and 3"),
+        (FEATURES, TARGET + "env: {A: x, \"A\": y}\n", "targets/web.yaml", "env.A", "given twice"),
+    ]
+    for i, (features, target, file, key, words) in enumerate(cases):
+        with pytest.raises(files.FeatureMapError) as exc:
+            files.load_folder(_folder(tmp_path / str(i), features, target))
+        assert (exc.value.file, exc.value.key) == (file, key), (i, str(exc.value))
+        assert words in exc.value.problem, (i, exc.value.problem)
+
+
+def test_anchors_merge_keys_and_equal_keys_of_two_mappings_still_load(tmp_path):
+    """Only one mapping giving a key twice is refused: an override of a ``<<`` key, an alias
+    used twice and the same key in sibling mappings are valid YAML."""
+    target = TARGET + ("start_states:\n  a: &a {fixture: x.json, to: home}\n  b: *a\n"
+                       "  c: {<<: *a, to: chat}\n")
+    states = files.load_folder(_folder(tmp_path, target=target)).targets["web"].start_states
+    assert (states["b"].to, states["c"].to, states["c"].fixture) == ("home", "chat", "x.json")
+
+
+REPO = Path(__file__).resolve().parents[2]
+LIST = ".swarmai/features/features.yaml"
+
+
+def _git(repo: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess:
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+    p = subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        *args], capture_output=True, text=True, env=env, timeout=60)
+    assert p.returncode == 0 or not ok, p.stdout + p.stderr
+    return p
+
+
+def _walk(name: str) -> str:
+    return (f"  - id: {name}\n    title: The {name} walk\n    reach: Open {name}\n"
+            f"    expect: {name} shows\n    target: app\n    owns:\n      - desktop/src/{name}/\n"
+            f"    spec: specs/{name}.spec.ts\n")
+
+
+@pytest.fixture
+def two_branches(tmp_path):
+    """This repository's own feature folder and .gitattributes in a new git repository, and
+    ``edit(branch, change)``: a branch off main that rewrites the list with *change*."""
+    repo = tmp_path / "repo"
+    shutil.copytree(REPO / ".swarmai" / "features", repo / ".swarmai" / "features")
+    shutil.copy(REPO / ".gitattributes", repo / ".gitattributes")
+    for name in ("alpha", "beta"):
+        (repo / f".swarmai/features/specs/{name}.spec.ts").write_text("// spec\n")
+    _git(repo.parent, "init", "-q", "-b", "main", str(repo))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+
+    def edit(branch: str, change) -> None:
+        _git(repo, "checkout", "-q", "-b", branch, "main")
+        text = (repo / LIST).read_text(encoding="utf-8")
+        assert change(text) != text
+        (repo / LIST).write_text(change(text), encoding="utf-8")
+        _git(repo, "commit", "-qam", branch)
+    return repo, edit
+
+
+@pytest.mark.parametrize("how", ["merge", "rebase"])
+def test_two_branches_that_each_append_a_walk_join_cleanly(two_branches, how):
+    repo, edit = two_branches
+    before = [f.id for f in files.load_folder(repo / ".swarmai/features").features]
+    edit("alpha", lambda t: t + _walk("alpha"))
+    edit("beta", lambda t: t + _walk("beta"))
+    _git(repo, *(("merge", "-q", "--no-edit", "alpha") if how == "merge" else ("rebase", "-q", "alpha")))
+    joined = files.load_folder(repo / ".swarmai/features")
+    assert sorted(f.id for f in joined.features) == sorted([*before, "alpha", "beta"])
+    assert joined.feature("alpha").owns == ("desktop/src/alpha",)
+    assert joined.feature("beta").owns == ("desktop/src/beta",)
+
+
+def test_two_branches_that_rewrite_one_line_leave_a_list_the_reader_refuses(two_branches):
+    repo, edit = two_branches
+    index = len(files.load_folder(repo / ".swarmai/features").features) - 1
+    for branch in ("alpha", "beta"):
+        def rewrite(text: str, branch=branch) -> str:
+            head, _, tail = text.rpartition("    expect: ")
+            return f"{head}    expect: what {branch} says\n{tail.partition(chr(10))[2]}"
+        edit(branch, rewrite)
+    _git(repo, "merge", "-q", "--no-edit", "alpha")      # git itself sees no conflict
+    with pytest.raises(files.FeatureMapError) as exc:
+        files.load_folder(repo / ".swarmai/features")
+    assert exc.value.file == "features.yaml" and exc.value.key == f"features[{index}].expect"
+    assert "given twice" in exc.value.problem
+
+
+def test_two_walks_that_share_a_long_run_of_lines_never_join_silently(two_branches):
+    """The union keeps a run of four or more lines both sides added only once, so two new walks with
+    the same target and owned paths come out interleaved: refused, never read as one walk
+    with the other's lines. What makes sure of it is that a walk ends with its spec (or run):
+    the walk whose end was moved away has none (test_feature_list_loads.py holds that)."""
+    repo, edit = two_branches
+    shared = "    owns:\n      - a/\n      - b/\n      - c/\n"
+    for name in ("alpha", "beta"):
+        walk = _walk(name).replace(f"    owns:\n      - desktop/src/{name}/\n", shared)
+        edit(name, lambda t, walk=walk: t + walk)
+    _git(repo, "merge", "-q", "--no-edit", "alpha")
+    with pytest.raises(files.FeatureMapError) as exc:
+        files.load_folder(repo / ".swarmai/features")
+    assert exc.value.file == "features.yaml"

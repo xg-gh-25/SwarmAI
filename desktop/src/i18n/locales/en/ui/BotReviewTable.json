@@ -1,0 +1,18 @@
+{
+  "unreadable": "The reviewed changes cannot be read.",
+  "refreshing": "Updating…",
+  "goApprove": "Go approve",
+  "noSummary": "This review left no summary.",
+  "sendHint": "Copies this comment and opens the CR, where you post it",
+  "copyFailed": "The comment could not be copied: the CR was not opened and it stays here.",
+  "ignore": "Ignore",
+  "staleSince": "State not updated · last {{time}}",
+  "whyWait_one": "Waiting for the author to fix {{count}} blocking comment",
+  "whyWait_other": "Waiting for the author to fix {{count}} blocking comments",
+  "why_dont_approve": "The Bot sees a conflicting or duplicate direction: not advised to approve",
+  "why_stale": "State not updated",
+  "why_approved": "Already approved",
+  "status_open": "In review",
+  "status_merged": "Merged",
+  "status_abandoned": "Abandoned"
+}
