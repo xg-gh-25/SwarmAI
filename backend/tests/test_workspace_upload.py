@@ -139,9 +139,9 @@ def test_a_real_library_document_lands_and_what_is_no_text_is_refused(client, ws
     ok = _send(client, "Knowledge/Library", "note.md", "# \u7b14\u8bb0\n\nA line.\n".encode())
     assert ok.status_code == 201, ok.text
     assert ok.json()["cleaned"] is False
-    secret = "AKIA" + "Z7Q2" * 4
-    told = _send(client, "Knowledge/Library", "keys.md", f"# K\n\naws_access_key_id = {secret}\n".encode())
-    assert told.json()["cleaned"] is (secret not in (ws / "Knowledge/Library/keys.md").read_text(encoding="utf-8"))
+    looks_real = "AKIA" + "Z7Q2" * 4
+    told = _send(client, "Knowledge/Library", "keys.md", f"# K\n\naws_access_key_id = {looks_real}\n".encode())
+    assert told.json()["cleaned"] is (looks_real not in (ws / "Knowledge/Library/keys.md").read_text(encoding="utf-8"))
     assert (ws / "Knowledge/Library/note.md").read_text(encoding="utf-8").startswith("# \u7b14\u8bb0")
     bad = _send(client, "Knowledge/Library", "bin.md", b"\xff\xfe\x00bad")
     assert (bad.status_code, bad.json()["detail"]) == (422, "A knowledge document must be UTF-8 text")

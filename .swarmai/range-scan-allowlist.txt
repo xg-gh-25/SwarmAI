@@ -273,3 +273,4 @@ f4a77174c4037334  # backend/tests/test_tool_output_redaction.py:255: made-up pas
 66177a9dd4d8b936  # 21902a6a1 desktop/src/components/swarm-out/runPopup.test.tsx:709: a made-up path on a Hive in a test fixture, nobody's home folder
 f5e8731b7b895505  # 2aadc0c95 desktop/src/components/layout/outcomes.test.ts:24: a made-up folder path in a test, no secret
 d30d2df3b57cd5b0  # 07011e20a desktop/src/components/places/brain/__tests__/OneBrain.test.tsx:251: a made-up revision in a test fixture, no secret
+9a723c58ec2393d0  # dac2b40f3 backend/tests/test_workspace_upload.py:142: a made-up key the test builds to see it left out, no secret
