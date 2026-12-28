@@ -79,7 +79,7 @@ def _chain(command: str, cwd: str = REPO) -> list:
 
     async def go():
         ctx = {"sdk_session_id": SID, "app_session_id": SID}
-        hooks, _, _ = await build_hooks({"id": "default"}, False, False, None, ctx, pm)
+        hooks, _, _ = await build_hooks({"id": "default"}, False, None, ctx, pm)
         hits = []
         for hm in hooks.get("PreToolUse", []):
             m = getattr(hm, "matcher", None)

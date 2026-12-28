@@ -87,9 +87,6 @@ def timed(name: str, hook: Callable[..., Awaitable[Any]]) -> Callable[..., Await
 
     _timed.__name__ = getattr(hook, "__name__", name)
     _timed.__wrapped__ = hook  # type: ignore[attr-defined]
-    for attr in ("_decision_logged",):
-        if hasattr(hook, attr):
-            setattr(_timed, attr, getattr(hook, attr))
     return _timed
 
 

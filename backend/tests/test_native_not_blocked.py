@@ -96,7 +96,7 @@ def _registered_names(monkeypatch, *, agent_config=None, enable_skills=False):
     monkeypatch.setattr(hook_builder.HookRegistry, "register", _spy)
     asyncio.run(hook_builder.build_hooks(
         agent_config=agent_config or {"id": "default"}, enable_skills=enable_skills,
-        enable_mcp=False, resume_session_id="native-sess",
+        resume_session_id="native-sess",
         session_context={"sdk_session_id": "native-sess"},
         permission_manager=permission_manager,
     ))
@@ -162,8 +162,7 @@ def test_large_native_commit_without_review_is_not_denied(tmp_path, monkeypatch)
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", _spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="native-sess", session_context={"sdk_session_id": "native-sess"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="native-sess", session_context={"sdk_session_id": "native-sess"},
         permission_manager=permission_manager,
     ))
     repo = tmp_path / "proj"

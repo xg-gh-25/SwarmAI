@@ -377,8 +377,7 @@ def test_build_hooks_registers_the_record(monkeypatch):
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="native-sess", session_context={"sdk_session_id": "native-sess"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="native-sess", session_context={"sdk_session_id": "native-sess"},
         permission_manager=permission_manager))
     mine = {(e, n, m, t) for e, n, m, t in seen if n.startswith("work_write_record")}
     assert mine == {("PreToolUse", "work_write_record_pre", wwr.MATCHER, False),

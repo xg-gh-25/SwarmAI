@@ -79,8 +79,7 @@ def test_build_hooks_registers_the_type_gate_and_no_call_counter(monkeypatch):
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", _spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="test-sess", session_context={"sdk_session_id": "test-sess"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="test-sess", session_context={"sdk_session_id": "test-sess"},
         permission_manager=permission_manager))
     assert ("PreToolUse", "expert_type_gate", "Agent|Task") in recorded
     assert not [r for r in recorded if "expert" in r[1] and r[1] != "expert_type_gate"]

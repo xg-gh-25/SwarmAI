@@ -150,7 +150,7 @@ def _due_now(session_id: str) -> bool:
     return immediate(session_id) and not decision_waits(session_id)
 
 
-def review_wanted(session_id: str, workspace: Optional[Path] = None) -> bool:
+def review_wanted(session_id: str) -> bool:
     """The idle hook's question for a dispatched session: no review job of it is open,
     its record is not closed and no decision waits, so a turn ended without one being
     asked for (background work or a wait at its end, a failed request). Blocking."""
@@ -160,4 +160,4 @@ def review_wanted(session_id: str, workspace: Optional[Path] = None) -> bool:
     from core import hive_agentcore, hive_records
     if not hive_records.SESSION_RE.fullmatch(session_id or ""):
         return True
-    return not hive_agentcore._closed(workspace or hive_records._workspace(), session_id)
+    return not hive_agentcore._closed(hive_records._workspace(), session_id)

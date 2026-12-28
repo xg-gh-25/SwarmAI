@@ -93,7 +93,7 @@ directory its link names, ``Outputs/<work_id>/`` and the order's files).
 - ``outputs_files(workspace, work_id)``  — the regular files of ``Outputs/<work_id>/``,
                                          never through a link (core/hive_files returns them).
 - ``sweep(workspace, busy, end_runs=)``  — release orders idle for RETENTION_DAYS.
-- ``clear_scratch(workspace)`` / ``clear_scratch_soon(workspace)`` — once the Hive holds no order: what its tasks
+- ``clear_scratch()`` / ``clear_scratch_soon()`` — once the Hive holds no order: what its tasks
                                          wrote outside their orders (the container's
                                          /tmp, the unowned entries of the hive-work and
                                          run worktree roots); ``release`` and ``sweep``
@@ -420,13 +420,13 @@ def _copy_bundle(ws: Path, sha: str) -> Optional[Path]:
 def _ensure_mirror(ws: Path, r: dict[str, Any]) -> Path:
     bundle = _copy_bundle(ws, r["sha"]) if r.get("sha") else None
     try:
-        return _ensure_mirror_from(ws, r, bundle)
+        return _ensure_mirror_from(r, bundle)
     finally:
         if bundle is not None:
             bundle.unlink(missing_ok=True)
 
 
-def _ensure_mirror_from(ws: Path, r: dict[str, Any], bundle: Optional[Path]) -> Path:
+def _ensure_mirror_from(r: dict[str, Any], bundle: Optional[Path]) -> Path:
     """The mirror of *r*, cloned or fetched, with the Host's bundle (copied out of the
     workspace, ``_copy_bundle``) fetched; the commit the task starts from is set on
     ``r["sha"]``. Call under its lock."""
@@ -1036,13 +1036,6 @@ def clone_contract(workspace: Path, root: Any) -> "tuple[bool, Optional[dict[str
     return True, None
 
 
-def contract_of_clone(workspace: Path, root: Any) -> Optional[dict[str, Any]]:
-    """The ``contract`` the work order sent for the repository whose clone is *root*
-    (``clone_contract``), else None: what a pipeline run created on that clone gives its
-    build workspace provider (core/build_workspace). Blocking (one read)."""
-    return clone_contract(workspace, root)[1]
-
-
 def order_ids() -> list[str]:
     """The ids of the work orders this Hive holds now (prepared, not released)."""
     return _orders()
@@ -1310,7 +1303,7 @@ def release(workspace: Path, work_id: str, busy: Callable[[str], bool],
     # the one trace of a release on the Hive: what its Outputs directory held when it went
     logger.info("hive work: released %s (session %s, %d files in %s)", work_id,
                 sid if isinstance(sid, str) else None, held, outputs_rel(work_id))
-    clear_scratch_soon(ws)                         # the last order gone: the Hive's scratch too
+    clear_scratch_soon()                         # the last order gone: the Hive's scratch too
     return True
 
 
@@ -1420,7 +1413,7 @@ def sweep(workspace: Path, busy: Callable[[str], bool], now: Optional[float] = N
         if times and now - max(times) > RETENTION_DAYS * 86400 and load(ws, p.name) is None:
             _remove(ws, p.name)
             n += 0 if os.path.lexists(p) else 1
-    _clear_quietly(ws, now)
+    _clear_quietly(now)
     return n
 
 
@@ -1633,7 +1626,7 @@ def _marked(root: Path) -> bool:
     return os.path.realpath(str(root)) == str(root) and root.is_dir() and m.is_file() and not m.is_symlink()
 
 
-def clear_scratch(workspace: Path, now: Optional[float] = None) -> dict[str, Any]:
+def clear_scratch(now: Optional[float] = None) -> dict[str, Any]:
     """Clear what a Hive's tasks wrote outside their orders, once it holds no order: what an
     agent wrote to the container's /tmp by its literal path, or beside the run worktrees
     (a cargo target dir of its own choosing), is removed by no order's release.
@@ -1731,7 +1724,7 @@ _SCRATCH_POOL: Any = None
 _SCRATCH_LAST: Any = None
 
 
-def clear_scratch_soon(workspace: Path) -> Any:
+def clear_scratch_soon() -> Any:
     """``clear_scratch`` on this module's own worker (``release``: the Host's release does
     not wait for it); the ``concurrent.futures.Future`` of its run, never raising (a failure
     is logged). A clear given earlier that has not started yet is that run: releases in a
@@ -1744,27 +1737,13 @@ def clear_scratch_soon(workspace: Path) -> Any:
         last = _SCRATCH_LAST
         if last is not None and not last.done() and not last.running():
             return last
-        _SCRATCH_LAST = _SCRATCH_POOL.submit(_clear_quietly, Path(workspace))
+        _SCRATCH_LAST = _SCRATCH_POOL.submit(_clear_quietly)
         return _SCRATCH_LAST
 
 
-def scratch_settled(timeout: float = 60.0) -> bool:
-    """Wait for the clear ``clear_scratch_soon`` started last; whether it ended (tests, and
-    a caller that must see it done)."""
-    from concurrent.futures import TimeoutError as FutureTimeout
-    fut = _SCRATCH_LAST
-    if fut is None:
-        return True
-    try:
-        fut.result(timeout)
-    except FutureTimeout:
-        return False
-    return True
-
-
-def _clear_quietly(workspace: Path, now: Optional[float] = None) -> None:
+def _clear_quietly(now: Optional[float] = None) -> None:
     """``clear_scratch`` from a release or a sweep: a failure is logged, never raised."""
     try:
-        clear_scratch(workspace, now)
+        clear_scratch(now)
     except Exception as exc:  # noqa: BLE001 — scratch left is cleared at the next release or sweep
         logger.warning("hive_workspace: the Hive's scratch was not cleared (%s)", type(exc).__name__)

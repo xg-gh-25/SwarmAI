@@ -198,11 +198,10 @@ async def reclaim() -> dict:
     ``reclaim_soon``). Hive only."""
     _hive_only()
     from core import build_workspace, hive_workspace
-    ws = _workspace()
     # its own worker (build_workspace.start_reclaim), not the pool other requests share:
     # the scratch first, then the providers
     return await asyncio.wrap_future(build_workspace.start_reclaim(
-        build_workspace.RECLAIM_TARGET_GB, first=lambda: hive_workspace.clear_scratch(ws)))
+        build_workspace.RECLAIM_TARGET_GB, first=hive_workspace.clear_scratch))
 
 
 @router.put("/toolkit")

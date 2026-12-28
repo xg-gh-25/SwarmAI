@@ -2525,7 +2525,7 @@ class PromptBuilder:
 
         # 2. Build hooks
         hooks, effective_allowed_skills, allow_all_skills = await build_hooks(
-            agent_config, enable_skills, enable_mcp,
+            agent_config, enable_skills,
             resume_session_id, session_context,
             _pm,
         )

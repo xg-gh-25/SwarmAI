@@ -1205,7 +1205,7 @@ def take_kept_bundle(dispatch_id: str, row: dict, declared: dict, round: Optiona
     main branch or with its one equivalent there, fsck; a mapped one is replayed as
     ``prepare`` replays it, and the ref then names the replayed tip). Whether a turn record
     names it does not matter: a round whose result never came (or nobody took back) left
-    it here all the same. ``{repo, branch, ref, tip, key, url, round, seq}``; None when no
+    it here all the same. ``{repo, branch, ref, tip, key, round}``; None when no
     record keeps a bundle of it, or (*unless_held*) a take-back state already holds that
     bundle's commit (``_held``: it is at the state's ref, nothing is fetched). ReturnError
     when a check refuses. A bundle on the run's start that the branch rewrote with no
@@ -1264,8 +1264,8 @@ def take_kept_bundle(dispatch_id: str, row: dict, declared: dict, round: Optiona
         dest.unlink(missing_ok=True)
     logger.info("hive_return: %s's kept bundle of %s (round %d, seq %d) taken into %s",
                 dispatch_id, k, newest["round"], newest["seq"], local_ref)
-    return {"repo": str(repo), "branch": branch, "ref": local_ref, "tip": tip, "key": k, "url": url,
-            "round": newest["round"], "seq": newest["seq"]}
+    return {"repo": str(repo), "branch": branch, "ref": local_ref, "tip": tip, "key": k,
+            "round": newest["round"]}
 
 
 def import_newest(dispatch_id: str, row: dict, declared: dict) -> Optional[dict[str, Any]]:

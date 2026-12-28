@@ -149,8 +149,7 @@ def test_build_hooks_registers_it_solo_on_the_file_tools(monkeypatch):
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", _spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="test-sess", session_context={"sdk_session_id": "test-sess"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="test-sess", session_context={"sdk_session_id": "test-sess"},
         permission_manager=permission_manager,
     ))
     mine = [(e, m) for e, n, m in recorded if n == "overwrite_preserve_hook"]

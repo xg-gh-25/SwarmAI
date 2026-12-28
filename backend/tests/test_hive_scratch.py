@@ -40,6 +40,19 @@ from tests.test_hive_workspace import W1, W2, _repo, _ship, world  # noqa: F401 
 OLD = time.time() - 2 * 86400
 
 
+def _scratch_settled(timeout: float) -> bool:
+    """Wait for the clear ``clear_scratch_soon`` started last; whether it ended."""
+    from concurrent.futures import TimeoutError as FutureTimeout
+    fut = hw._SCRATCH_LAST
+    if fut is None:
+        return True
+    try:
+        fut.result(timeout)
+    except FutureTimeout:
+        return False
+    return True
+
+
 def _old(*paths: Path) -> None:
     for p in paths:
         os.utime(p, (OLD, OLD), follow_symlinks=False)
@@ -132,7 +145,7 @@ def scratch(hidden, monkeypatch):  # noqa: F811 — the imported fixture
 def _settled():
     """A clear a release left running ends inside its own test."""
     yield
-    assert hw.scratch_settled(30)
+    assert _scratch_settled(30)
 
 
 def _there(paths) -> list[str]:
@@ -144,11 +157,11 @@ def test_the_last_release_clears_the_scratch_and_an_earlier_one_nothing(scratch)
     sha = _ship(scratch)
     for w in (W1, W2):
         hw.prepare(ws, w, [_repo(sha)])
-    assert hw.release(ws, W1, lambda sid: False) and hw.scratch_settled(30)
+    assert hw.release(ws, W1, lambda sid: False) and _scratch_settled(30)
     assert _there(scratch["left"]) == [str(p) for p in scratch["left"]], "W2 is still open"
     assert (scratch["hive"] / W2 / "repos" / "lib" / ".git").is_dir()
     assert hw.release(ws, W2, lambda sid: False)
-    assert hw.scratch_settled(30)
+    assert _scratch_settled(30)
     assert _there(scratch["left"]) == []
     assert _there(scratch["kept"]) == [str(p) for p in scratch["kept"]]
 
@@ -162,15 +175,15 @@ def test_the_release_does_not_wait_for_the_clear(scratch, monkeypatch):
     go, names = threading.Event(), []
     real = hw.clear_scratch
 
-    def slow(w, now=None):
+    def slow(now=None):
         names.append(threading.current_thread().name)
         assert go.wait(30)
-        return real(w, now)
+        return real(now)
     monkeypatch.setattr(hw, "clear_scratch", slow)
     assert hw.release(ws, W1, lambda sid: False)              # returned while the clear waits
-    assert not hw.scratch_settled(0.2) and _there(scratch["left"]) == [str(p) for p in scratch["left"]]
+    assert not _scratch_settled(0.2) and _there(scratch["left"]) == [str(p) for p in scratch["left"]]
     go.set()
-    assert hw.scratch_settled(30) and _there(scratch["left"]) == []
+    assert _scratch_settled(30) and _there(scratch["left"]) == []
     assert names and names[0].startswith("hive-scratch"), names
 
 
@@ -204,7 +217,7 @@ def test_nothing_is_cleared_where_the_scratch_is_not_the_hives_alone(scratch, mo
     else:
         hw.prepare(scratch["ws"], W1, [_repo(_ship(scratch))])
     assert hw.sweep(scratch["ws"], lambda sid: False) == 0
-    got = hw.clear_scratch(scratch["ws"])
+    got = hw.clear_scratch()
     assert got["cleared"] is False and got["removed"] == 0
     assert _there(scratch["left"]) == [str(p) for p in scratch["left"]]
     if why == "background_work":
@@ -218,14 +231,14 @@ def test_a_tree_too_large_to_walk_counts_as_in_use(scratch, monkeypatch):
         (big / f"f{i}").write_text("x")
     _old(big, *big.iterdir())
     monkeypatch.setattr(hw, "WALK_MAX_ENTRIES", 2)
-    hw.clear_scratch(scratch["ws"])
+    hw.clear_scratch()
     assert big.is_dir() and not os.path.lexists(scratch["wroot"] / "stray")
     monkeypatch.setattr(hw, "WALK_MAX_ENTRIES", 200_000)
     monkeypatch.setattr(hw, "WALK_MAX_S", -1.0)                 # out of time at once
-    hw.clear_scratch(scratch["ws"])
+    hw.clear_scratch()
     assert big.is_dir()
     monkeypatch.setattr(hw, "WALK_MAX_S", 10.0)
-    hw.clear_scratch(scratch["ws"])
+    hw.clear_scratch()
     assert not big.exists()
 
 
@@ -243,7 +256,7 @@ def test_an_order_being_prepared_and_a_clear_wait_for_each_other(scratch, monkey
         assert go.wait(30)
         return real(p)
     monkeypatch.setattr(hw, "_drop", slow)
-    clear = threading.Thread(target=hw.clear_scratch, args=(ws,))
+    clear = threading.Thread(target=hw.clear_scratch)
     clear.start()
     assert removing.wait(30)
     made = threading.Thread(target=hw.prepare, args=(ws, W1, [_repo(sha)]))
@@ -255,40 +268,40 @@ def test_an_order_being_prepared_and_a_clear_wait_for_each_other(scratch, monkey
     made.join(60)
     assert not made.is_alive() and hw.load(ws, W1) is not None
     hw.release(ws, W1, lambda sid: False)
-    assert hw.scratch_settled(30)
+    assert _scratch_settled(30)
     # and a clear while an order is being prepared removes nothing
     monkeypatch.setattr(hw, "_drop", real)
     (scratch["wroot"] / "stray2").mkdir()
     _old(scratch["wroot"] / "stray2")
     monkeypatch.setattr(hw, "_PREPARING", 1)
-    assert hw.clear_scratch(ws)["why"] == "an order is open" and (scratch["wroot"] / "stray2").is_dir()
+    assert hw.clear_scratch()["why"] == "an order is open" and (scratch["wroot"] / "stray2").is_dir()
 
 
 def test_a_turn_that_started_during_the_walk_stops_the_removal(scratch, monkeypatch):
     answers = iter([False, True])
     monkeypatch.setattr(hw, "_sessions_active", lambda: next(answers))
-    got = hw.clear_scratch(scratch["ws"])
+    got = hw.clear_scratch()
     assert got["removed"] == 0 and _there(scratch["left"]) == [str(p) for p in scratch["left"]]
 
 
 def test_releases_in_a_row_queue_one_clear(scratch, monkeypatch):
     import threading
     go = threading.Event()
-    monkeypatch.setattr(hw, "_clear_quietly", lambda ws, now=None: go.wait(30))
-    first = hw.clear_scratch_soon(scratch["ws"])               # runs, and waits
+    monkeypatch.setattr(hw, "_clear_quietly", lambda now=None: go.wait(30))
+    first = hw.clear_scratch_soon()               # runs, and waits
     for _ in range(50):
         if first.running():
             break
         time.sleep(0.02)
-    second = hw.clear_scratch_soon(scratch["ws"])              # queued
-    assert hw.clear_scratch_soon(scratch["ws"]) is second and second is not first
+    second = hw.clear_scratch_soon()              # queued
+    assert hw.clear_scratch_soon() is second and second is not first
     go.set()
-    assert hw.scratch_settled(30) and first.done()
+    assert _scratch_settled(30) and first.done()
 
 
 def test_with_proc_unreadable_tmp_stays_and_the_roots_are_cleared(scratch, monkeypatch):
     monkeypatch.setattr(hw, "_pids", lambda: [])
-    hw.clear_scratch(scratch["ws"])
+    hw.clear_scratch()
     tmp_left = [p for p in scratch["left"] if p.parent == scratch["ctmp"]]
     assert _there(tmp_left) == [str(p) for p in tmp_left]
     assert _there([p for p in scratch["left"] if p not in tmp_left]) == []
@@ -299,10 +312,10 @@ def test_a_root_swarmai_did_not_make_is_left_alone(scratch, monkeypatch):
     (other / "stray").mkdir(parents=True)
     _old(other / "stray")
     monkeypatch.setenv("SWARM_WORKTREE_ROOT", str(other))      # no marker, not the data dir's
-    hw.clear_scratch(scratch["ws"])
+    hw.clear_scratch()
     assert (other / "stray").is_dir()
     (other / wb.ROOT_MARKER).touch()
-    hw.clear_scratch(scratch["ws"])
+    hw.clear_scratch()
     assert not (other / "stray").exists()
 
 
@@ -315,8 +328,8 @@ def test_the_reclaim_route_clears_the_scratch_first_and_says_so(scratch, monkeyp
     threads: list[str] = []
     real, clear = build_workspace.reclaim, hw.clear_scratch
     monkeypatch.setattr(build_workspace, "reclaim", lambda gb: (seen.append(_there(scratch["left"])), real(gb))[1])
-    monkeypatch.setattr(hw, "clear_scratch", lambda ws, now=None: (threads.append(threading.current_thread().name),
-                                                                   clear(ws, now))[1])
+    monkeypatch.setattr(hw, "clear_scratch", lambda now=None: (threads.append(threading.current_thread().name),
+                                                               clear(now))[1])
     got = asyncio.run(hive_brains.reclaim())
     assert seen == [[]], "the providers ran after the clear"
     # on the reclaim's own worker, never the pool other requests share

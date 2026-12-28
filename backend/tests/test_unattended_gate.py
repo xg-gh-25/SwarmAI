@@ -140,8 +140,7 @@ def _registered_bash_hooks(agent_config: dict, monkeypatch) -> list[tuple[str, o
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config=agent_config, enable_skills=False, enable_mcp=False,
-        resume_session_id="s1", session_context={"sdk_session_id": "s1"},
+        agent_config=agent_config, enable_skills=False, resume_session_id="s1", session_context={"sdk_session_id": "s1"},
         permission_manager=permission_manager))
     return [(n, h) for n, m, h in seen if m == "Bash"]
 

@@ -379,8 +379,7 @@ def test_every_session_registers_the_hook(tmp_path, monkeypatch):
     monkeypatch.setattr(preg, "get_swarmws", lambda: ws)
     ctx = _ctx(pas.make_pin(ws, "Lib"))
     hooks, _s, _a = asyncio.run(build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="s-pa", session_context=ctx, permission_manager=permission_manager))
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="s-pa", session_context=ctx, permission_manager=permission_manager))
     group = next(hm for hm in hooks["PreToolUse"] if hm.matcher == "Bash|Write|Edit|MultiEdit|NotebookEdit")
     assert len(group.hooks) == 1 and group.timeout                 # its own group, not the 5 s chain
     out = asyncio.run(group.hooks[0](_input("rm -rf /"), "t", None))

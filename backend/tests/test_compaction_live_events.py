@@ -203,7 +203,7 @@ async def test_pre_compact_hook_reads_trigger_from_dict_input():
     ctx: dict = {"sdk_session_id": "s"}
     hooks, _, _ = await build_hooks(
         agent_config={"global_user_mode": True},
-        enable_skills=False, enable_mcp=False, resume_session_id=None,
+        enable_skills=False, resume_session_id=None,
         session_context=ctx, permission_manager=pm,
     )
     for matcher in hooks["PreCompact"]:

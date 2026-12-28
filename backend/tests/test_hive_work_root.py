@@ -198,7 +198,7 @@ def test_readers_accept_a_new_layout_clone(hidden, monkeypatch):
     for given in (clone, real):                                  # by its wire name and its real path
         assert hw.wire_rel(ws, given) == rel
         assert hw.order_for_repo(ws, given) == W1
-        assert hw.contract_of_clone(ws, given) == {"k": "v"}
+        assert hw.clone_contract(ws, given)[1] == {"k": "v"}
     assert hw.work_path(ws, rel) == real
     assert hw.wire_rel(ws, "bad\x00path") is None and hw.order_for_repo(ws, "bad\x00path") is None
     assert hw.latest_worktree(ws, URL) == rel
@@ -253,7 +253,7 @@ def test_a_repointed_link_is_never_followed(hidden, monkeypatch):
     assert hw.order_dir(ws, W1) is None and hw.work_path(ws, rel) is None
     for given in (ws / rel, other / "repos" / "lib"):
         assert hw.wire_rel(ws, given) is None
-        assert hw.order_for_repo(ws, given) is None and hw.contract_of_clone(ws, given) is None
+        assert hw.order_for_repo(ws, given) is None and hw.clone_contract(ws, given)[1] is None
     assert hw.checks_record(ws, W1) == [] and hw.task_session_env(ws, None, W1) == {}
     assert hw.latest_worktree(ws, URL) is None
     with pytest.raises(hw.WorkError):
@@ -396,7 +396,7 @@ def test_an_old_layout_order_still_loads_checks_and_releases(hidden, monkeypatch
     clone = ws / order["repos"][0]["dir"]
     assert d.is_dir() and not d.is_symlink()
     assert hw.load(ws, W1)["repos"] == order["repos"]
-    assert hw.order_for_repo(ws, clone) == W1 and hw.contract_of_clone(ws, clone) == {"k": "v"}
+    assert hw.order_for_repo(ws, clone) == W1 and hw.clone_contract(ws, clone)[1] == {"k": "v"}
     assert task_checks.main(["setup", W1]) == 0
     assert task_checks.main(["run", W1]) == 1
     ended = {x["id"]: (x["exit"], x.get("base_exit")) for x in hw.checks_record(ws, W1) if "exit" in x}
@@ -516,7 +516,7 @@ def test_an_order_keeps_its_directory_when_the_pointer_changes_while_it_lives(hi
     wb.pointer_file(wb.HIVE_DIR).write_text(f"{other}\n")
     assert wb.hive_root() == other / wb.HIVE_DIR
     assert hw.work_path(ws, hw.repo_rel(W1, "lib")) == root / W1 / "repos" / "lib"
-    assert hw.order_for_repo(ws, clone) == W1 and hw.contract_of_clone(ws, root / W1 / "repos" / "lib") == {"k": "v"}
+    assert hw.order_for_repo(ws, clone) == W1 and hw.clone_contract(ws, root / W1 / "repos" / "lib")[1] == {"k": "v"}
     assert task_checks.main(["run", W1, "ok"]) == 0
     assert [x["exit"] for x in hw.checks_record(ws, W1) if "exit" in x] == [0]
     facts = _facts(hidden, monkeypatch, hw.load(ws, W1))

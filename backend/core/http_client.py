@@ -194,9 +194,8 @@ class _RetryClient:
     Used internally by safe_client() — never instantiated directly.
     """
 
-    def __init__(self, client: httpx.Client, retries: int = _MAX_RETRIES):
+    def __init__(self, client: httpx.Client):
         self._client = client
-        self._retries = retries
 
     def __getattr__(self, name: str):
         attr = getattr(self._client, name)
@@ -207,25 +206,25 @@ class _RetryClient:
     def _wrap_with_retry(self, method, method_name: str):
         def wrapper(*args, **kwargs):
             last_err: Exception | None = None
-            for attempt in range(1 + self._retries):
+            for attempt in range(1 + _MAX_RETRIES):
                 try:
                     return method(*args, **kwargs)
                 except _RETRYABLE as e:
                     last_err = e
-                    if attempt < self._retries:
+                    if attempt < _MAX_RETRIES:
                         delay = _RETRY_DELAY_SECS * (2 ** attempt)
                         url_hint = args[0] if args else kwargs.get("url", "?")
                         logger.debug(
                             "Transient %s %s (attempt %d/%d): %s — retrying in %.1fs",
                             method_name.upper(), url_hint,
-                            attempt + 1, 1 + self._retries, e, delay,
+                            attempt + 1, 1 + _MAX_RETRIES, e, delay,
                         )
                         time.sleep(delay)
                     else:
                         url_hint = args[0] if args else kwargs.get("url", "?")
                         logger.warning(
                             "Failed %s %s after %d attempts: %s",
-                            method_name.upper(), url_hint, 1 + self._retries, e,
+                            method_name.upper(), url_hint, 1 + _MAX_RETRIES, e,
                         )
             raise last_err  # type: ignore[misc]
         return wrapper

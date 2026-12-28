@@ -364,7 +364,6 @@ def test_the_check_is_registered_for_bash(monkeypatch):
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", _spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="g", session_context={"sdk_session_id": "g"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="g", session_context={"sdk_session_id": "g"},
         permission_manager=permission_manager))
     assert ("PostToolUse", "attribution_commit_check", "Bash") in seen

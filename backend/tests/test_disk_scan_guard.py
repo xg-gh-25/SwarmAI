@@ -185,8 +185,7 @@ def test_it_is_registered_on_the_bash_matcher_after_background_command_guard(mon
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", _spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="s", session_context={"sdk_session_id": "s"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="s", session_context={"sdk_session_id": "s"},
         permission_manager=permission_manager))
     bash = [(name, hook) for event, name, matcher, hook in recorded
             if event == "PreToolUse" and matcher == "Bash"]

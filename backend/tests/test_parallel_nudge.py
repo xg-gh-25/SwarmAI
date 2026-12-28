@@ -62,7 +62,7 @@ async def test_build_hooks_delivers_the_nudge_after_any_tool():
     ctx: dict = {"sdk_session_id": "s"}
     hooks, _, _ = await build_hooks(
         agent_config={"global_user_mode": True},
-        enable_skills=False, enable_mcp=False, resume_session_id=None,
+        enable_skills=False, resume_session_id=None,
         session_context=ctx, permission_manager=pm,
     )
     all_tools = [m for m in hooks["PostToolUse"] if m.matcher in (None, "", "*")]

@@ -360,8 +360,7 @@ def test_build_hooks_wires_it_for_every_tool():
     from core import hook_builder
     from core.permission_manager import permission_manager
     hooks, _skills, _all = asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="redact-sess", session_context={"sdk_session_id": "redact-sess"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="redact-sess", session_context={"sdk_session_id": "redact-sess"},
         permission_manager=permission_manager))
     every_tool = [m for m in hooks["PostToolUse"] if m.matcher == "*"]
     # a group of its own: a solo hook runs without the chain's per-hook timeout

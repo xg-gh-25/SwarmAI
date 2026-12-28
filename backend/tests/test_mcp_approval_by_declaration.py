@@ -580,8 +580,7 @@ def test_an_unattended_session_gets_a_gate_that_refuses(monkeypatch):
     monkeypatch.setattr(hook_builder, "create_external_approval_gate", _spy)
     for cfg in ({"id": "default"}, {"id": "default", "unattended": True}):
         asyncio.run(hook_builder.build_hooks(
-            agent_config=cfg, enable_skills=False, enable_mcp=False,
-            resume_session_id="s-un", session_context={"sdk_session_id": "s-un"},
+            agent_config=cfg, enable_skills=False, resume_session_id="s-un", session_context={"sdk_session_id": "s-un"},
             permission_manager=permission_manager))
     assert seen == [True, False]
 

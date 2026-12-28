@@ -880,8 +880,7 @@ async def test_pre_compact_reads_the_runs_the_session_owns(session_context, monk
     monkeypatch.setattr(pipeline_human, "owned_runs",
                         lambda sid, status=None: asked.append(sid) or ["run_live1"])
     hooks, _, _ = await hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id=None, session_context=session_context,
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id=None, session_context=session_context,
         permission_manager=permission_manager)
     await hooks["PreCompact"][0].hooks[0]({"trigger": "auto"}, None, None)
     assert asked == ["test-session-123"]
@@ -900,8 +899,7 @@ async def test_pre_compact_still_flags_when_the_run_index_fails(session_context,
         raise OSError("unreadable")
     monkeypatch.setattr(pipeline_human, "owned_runs", boom)
     hooks, _, _ = await hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id=None, session_context=session_context,
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id=None, session_context=session_context,
         permission_manager=permission_manager)
     assert await hooks["PreCompact"][0].hooks[0]({"trigger": "manual"}, None, None) == {
         "decision": "approve"}

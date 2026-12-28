@@ -148,7 +148,7 @@ async def test_build_hooks_registers_both_events_on_bash():
     pm = MagicMock()
     hooks, _, _ = await build_hooks(
         agent_config={"global_user_mode": True},
-        enable_skills=False, enable_mcp=False, resume_session_id=None,
+        enable_skills=False, resume_session_id=None,
         session_context={"sdk_session_id": "s"}, permission_manager=pm,
     )
 

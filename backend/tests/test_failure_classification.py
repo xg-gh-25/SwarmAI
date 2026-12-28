@@ -350,7 +350,6 @@ class TestHookBuilderFailureHooks:
         hooks, _, _ = await build_hooks(
             agent_config={"global_user_mode": True},
             enable_skills=False,
-            enable_mcp=False,
             resume_session_id=None,
             session_context=session_ctx,
             permission_manager=pm,
@@ -380,7 +379,6 @@ class TestHookBuilderFailureHooks:
         hooks, _, _ = await build_hooks(
             agent_config={"global_user_mode": True},
             enable_skills=False,
-            enable_mcp=False,
             resume_session_id=None,
             session_context=None,
             permission_manager=pm,

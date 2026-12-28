@@ -362,8 +362,7 @@ def _registrations(monkeypatch, agent_config):
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", _spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config=agent_config, enable_skills=False, enable_mcp=False,
-        resume_session_id="restate-sess", session_context={"sdk_session_id": "restate-sess"},
+        agent_config=agent_config, enable_skills=False, resume_session_id="restate-sess", session_context={"sdk_session_id": "restate-sess"},
         permission_manager=permission_manager,
     ))
     return recorded

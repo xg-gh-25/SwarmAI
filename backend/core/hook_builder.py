@@ -101,7 +101,7 @@ class HookRegistry:
                 timeout exists to stop a genuinely-hung hook (bash_syntax_guard
                 et al.), and exempting one un-bounds that protection.
         """
-        if event == "PreToolUse" and not getattr(hook, "_decision_logged", False):
+        if event == "PreToolUse":
             # Every PreToolUse deny/ask lands in gate_decisions.jsonl with the full
             # tool input, so gates never need their own [BLOCKED] logging to be audited.
             hook = with_decision_log(name, hook)
@@ -268,7 +268,6 @@ def _merge_specific(combined: dict, result: dict) -> None:
 async def build_hooks(
     agent_config: dict,
     enable_skills: bool,
-    enable_mcp: bool,
     resume_session_id: Optional[str],
     session_context: Optional[dict],
     permission_manager: "PermissionManager",
@@ -307,7 +306,6 @@ async def build_hooks(
     Args:
         agent_config: Agent configuration dictionary.
         enable_skills: Whether skills are enabled.
-        enable_mcp: Whether MCP servers are enabled.
         resume_session_id: Optional session ID for resumed sessions.
         session_context: Optional session context dict for hook tracking.
         permission_manager: The PermissionManager instance.

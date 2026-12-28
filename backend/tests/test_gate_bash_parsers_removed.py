@@ -131,8 +131,7 @@ def test_roster_registers_both_gates_for_file_tools_only(monkeypatch):
 
     monkeypatch.setattr(hook_builder.HookRegistry, "build_sdk_hooks", _spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="test-sess", session_context={"sdk_session_id": "test-sess"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="test-sess", session_context={"sdk_session_id": "test-sess"},
         permission_manager=permission_manager,
     ))
     gov = [(k, names) for k, names in groups.items() if "governance_file_gate" in names]

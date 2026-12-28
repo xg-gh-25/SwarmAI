@@ -23,7 +23,6 @@ Key public symbols:
 - ``DISPATCH_DIGEST_HEADER`` — the dispatched-runs digest (``core.swarm_out_follow``).
 - ``HIVE_ROOM_OPEN`` / ``HIVE_NO_ROOM_OPEN`` — the line on which Hives have room
   (``session_router._decide_hive_block``).
-- ``META_PREFIXES`` — every shape, as prefixes, for per-content-block readers.
 """
 
 from __future__ import annotations
@@ -121,12 +120,6 @@ TASK_NOTIFICATION_CLOSE = "</task-notification>"
 SYSTEM_NOTIFICATION_MARKER = "[SYSTEM NOTIFICATION - NOT USER INPUT]"
 INJECT_DELIM = "\n\n---\n\n"
 
-# Shapes for readers that see one content block at a time.
-META_PREFIXES = (
-    *_LINE_BLOCKS, TASK_NOTIFICATION_OPEN, SYSTEM_NOTIFICATION_MARKER,
-    _RESUME_PREFIX, _SESSION_CONTEXT_PREFIX, RECALL_HEADER,
-    TERMINAL_HEADER, TASK_CONTINUATION_HEADER, "[Request interrupted",
-)
 # Whole delimiter-separated segments that are system text, never user text.
 _SYSTEM_SEGMENT_MARKERS = (TASK_CONTINUATION_HEADER, SYSTEM_NOTE)
 

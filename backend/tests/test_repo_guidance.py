@@ -139,8 +139,7 @@ def test_registered_in_build_hooks(monkeypatch):
 
     monkeypatch.setattr(hook_builder.HookRegistry, "register", _spy)
     asyncio.run(hook_builder.build_hooks(
-        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
-        resume_session_id="g", session_context={"sdk_session_id": "g"},
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id="g", session_context={"sdk_session_id": "g"},
         permission_manager=permission_manager))
     assert ("PostToolUse", "repo_guidance", "Read|Grep|Glob|Bash") in seen
     assert ("PreToolUse", "repo_guidance_pre", "Write|Edit|MultiEdit|NotebookEdit") in seen

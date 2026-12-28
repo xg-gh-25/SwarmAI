@@ -630,8 +630,7 @@ async def test_nothing_is_recorded_for_a_person_without_a_hive_and_kept_until_it
 async def _hooks(ctx, **config):
     from core.hook_builder import build_hooks
     hooks, _, _ = await build_hooks(
-        agent_config={"global_user_mode": True, **config}, enable_skills=False, enable_mcp=False,
-        resume_session_id=None, session_context=ctx, permission_manager=MagicMock())
+        agent_config={"global_user_mode": True, **config}, enable_skills=False, resume_session_id=None, session_context=ctx, permission_manager=MagicMock())
     return {e: [fn for m in hooks.get(e, []) if m.matcher is None for fn in m.hooks]
             for e in ("PostToolUse", "PostToolUseFailure")}
 
