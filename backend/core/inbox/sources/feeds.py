@@ -163,8 +163,9 @@ class AllFeedsSource:
     """The one ``feed`` source the store keeps for every enabled feed of config.yaml
     (``options["feeds"]``, design §5): each feed is pulled through its type's source, with
     its own cursor (the cursor of this source is a JSON map ``{feed id: cursor}``). A feed
-    whose type has no fetcher (the GitHub community subscriptions) is skipped; a feed that
-    fails is logged and skipped, so one broken feed never stops the others."""
+    whose type has no fetcher (the GitHub community subscriptions) or was removed from
+    ``FeedType`` is skipped; a feed that fails is logged and skipped, so one broken feed
+    never stops the others."""
 
     kind: ClassVar[str] = "feed"
     category: ClassVar[SourceCategory] = SourceCategory.FEED

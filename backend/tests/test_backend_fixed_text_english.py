@@ -44,7 +44,6 @@ MODULES = (
     "core/inbox/sources/slack.py",
     "core/inbox/sources/common.py",
     "core/inbox/feeds/weibo_trending.py",
-    "core/inbox/feeds/eastmoney_market.py",
     "core/output_degeneration.py",
     "core/streaming_orchestrator.py",
     "core/swarm_out_wake.py",

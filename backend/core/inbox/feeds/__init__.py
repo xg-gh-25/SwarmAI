@@ -11,6 +11,10 @@ Inbox's feed settings.
 those feeds are the subscription list of the GitHub community engine, which reads
 config.yaml itself.
 
+A feed type can be removed: a saved feed whose type is no longer in ``FeedType`` stays in
+config.yaml, is listed in the feed settings, and is skipped at every pull
+(``sources/feeds.AllFeedsSource``).
+
 Key public symbols: ``ADAPTER_MAP``.
 """
 from __future__ import annotations
@@ -19,7 +23,6 @@ from typing import Callable
 
 from jobs.models import Feed, FeedType, RawSignal
 
-from .eastmoney_market import fetch_eastmoney_market
 from .github_releases import fetch_github_releases
 from .github_trending import fetch_github_trending
 from .hacker_news import fetch_hacker_news
@@ -36,7 +39,6 @@ ADAPTER_MAP: dict[FeedType, Fetcher] = {
     FeedType.TRENDING: fetch_trending,
     FeedType.GITHUB_TRENDING: fetch_github_trending,
     FeedType.WEIBO_TRENDING: fetch_weibo_trending,
-    FeedType.EASTMONEY_MARKET: fetch_eastmoney_market,
 }
 
 __all__ = ["ADAPTER_MAP", "Feed", "Fetcher"]

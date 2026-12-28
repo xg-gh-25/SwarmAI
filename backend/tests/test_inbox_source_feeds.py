@@ -146,3 +146,97 @@ def test_rss_item_with_an_overflowing_date_keeps_the_feed(monkeypatch):
     feed = Feed(id="f", name="F", type="rss", config={"urls": ["https://a.example/feed"]})
     titles = [s.title for s in rss.fetch_rss(feed, max_age_hours=24 * 365 * 100)]
     assert "Good" in titles
+
+
+# A feed type can be removed from the product while a person's config.yaml still lists a
+# feed of it. "eastmoney-market" and "web-search" were removed; the third is any other.
+RETIRED_TYPES = ("eastmoney-market", "web-search", "a-type-removed-later")
+SAVED_CONFIG = """\
+# my own note, kept as I wrote it
+feeds:
+- {id: stocks, name: Stocks, type: eastmoney-market, tier: aggregate, enabled: true, config: {concept_keywords: [AI]}}
+- {id: search, name: Search, type: web-search, tier: engineering, enabled: true, config: {queries: [agents]}}
+- {id: later, name: Later, type: a-type-removed-later, tier: engineering, enabled: true}
+- {id: blog, name: A blog, type: rss, tier: leaders, enabled: true, config: {urls: ["https://blog.example/feed"]}}
+- {id: hn-ai, name: Hacker News AI, type: hacker-news, tier: aggregate, enabled: true, config: {keywords: [agents]}}
+"""
+
+
+@pytest.fixture
+async def saved_config(tmp_path, monkeypatch):
+    """A config.yaml on disk, read by every reader of the feeds; an empty Inbox database."""
+    import jobs.config_io
+    import jobs.paths
+    from tests import inbox_fakes as fx
+    path = tmp_path / "config.yaml"
+    path.write_text(SAVED_CONFIG, encoding="utf-8")
+    monkeypatch.setattr(jobs.config_io, "CONFIG_FILE", path)
+    monkeypatch.setattr(jobs.paths, "CONFIG_FILE", path)
+    await fx.clear()
+    yield path
+    await fx.clear()
+
+
+async def test_a_saved_feed_of_a_removed_type_leaves_the_others_working(saved_config, monkeypatch):
+    """The path of a real pull (config.yaml -> the store's feed row -> the source -> the
+    fetchers): the retired feeds, listed first, fetch nothing and raise nothing; every other
+    feed is pulled; the file is not rewritten."""
+    import json
+    from core.inbox import store
+    from database import db
+    assert not {t.value for t in FeedType} & set(RETIRED_TYPES)
+    monkeypatch.setitem(ADAPTER_MAP, FeedType.RSS, _rss)
+    monkeypatch.setitem(ADAPTER_MAP, FeedType.HACKER_NEWS, _signals)
+
+    await store.sync_feed_source()
+    source = await store.open_source(await db.inbox_get_source(store.FEED_SOURCE_ID))
+    result = await source.pull(json.dumps({"stocks": NOW.isoformat()}))   # a cursor of before the removal
+
+    assert {m.extra["feed_id"] for m in result.messages} == {"blog", "hn-ai"}
+    assert {"blog", "hn-ai"} <= set(json.loads(result.cursor))
+    assert saved_config.read_text(encoding="utf-8") == SAVED_CONFIG
+
+
+async def test_the_feed_settings_list_a_removed_type_and_can_delete_it(saved_config):
+    """GET lists every saved feed (a retired one without editable members) and writes
+    nothing; deleting one retired feed keeps every other feed as it was."""
+    import yaml
+    from tests import inbox_fakes as fx
+    before = yaml.safe_load(SAVED_CONFIG)["feeds"]
+    async with fx.client() as http:
+        got = (await http.get("/api/inbox/feeds")).json()["sources"]
+        assert [(f["id"], f["type"], f["member_kind"]) for f in got] == [
+            ("stocks", "eastmoney-market", None), ("search", "web-search", None),
+            ("later", "a-type-removed-later", None), ("blog", "rss", "urls"), ("hn-ai", "hacker-news", "keywords")]
+        assert (await http.get("/api/inbox/sources")).status_code == 200
+        assert saved_config.read_text(encoding="utf-8") == SAVED_CONFIG
+        for retired in RETIRED_TYPES:
+            made = await http.post("/api/inbox/feeds", json={"id": "new", "name": "New", "type": retired})
+            assert made.status_code == 422
+        assert (await http.delete("/api/inbox/feeds/stocks")).json()["removed"] is True
+    assert yaml.safe_load(saved_config.read_text(encoding="utf-8"))["feeds"] == before[1:]
+
+
+def test_the_job_config_check_skips_a_removed_type():
+    import yaml
+    from jobs.scheduler import load_feeds
+    assert [f.id for f in load_feeds(yaml.safe_load(SAVED_CONFIG))] == ["blog", "hn-ai"]
+
+
+async def test_a_stored_item_of_a_removed_type_still_shows(saved_config):
+    from core.inbox import store
+    from core.inbox.models import Lane, Message
+    from database import db
+    from tests import inbox_fakes as fx
+    url = "https://quote.eastmoney.com/301151.html"
+    await store.sync_feed_source()
+    await db.inbox_insert_items([store.message_to_item_row(store.FEED_SOURCE_ID, Message(
+        external_id=url, thread=ThreadRef("feed:eastmoney-market", {"url": url}), author_id="s", author_name="s",
+        received_at=NOW - timedelta(hours=2), text="Change: +5%", url=url, title="Some share +5%",
+        extra={"feed_id": "stocks", "source_label": "Stocks"}), Lane.TREND, None)])
+    async with fx.client() as http:
+        items = (await http.get("/api/inbox/items?lane=trend&bot=signals")).json()
+        assert [(i["source_kind"], i["url"], i["state"]) for i in items] == [("feed:eastmoney-market", url, "open")]
+        assert "Some share +5%" in items[0]["ask"] + items[0]["excerpt"]
+        target = await http.get(f"/api/inbox/items/{items[0]['id']}/target")
+        assert target.status_code < 500

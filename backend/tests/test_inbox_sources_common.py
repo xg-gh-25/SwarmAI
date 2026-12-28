@@ -24,10 +24,11 @@ from tests.inbox_source_fakes import FakeImap
 
 
 
-def test_the_loader_registers_all_kinds():
+def test_the_loader_registers_all_kinds(monkeypatch):
+    from core.inbox import store
     from core.inbox.feeds import ADAPTER_MAP
-    from core.inbox.store import ensure_sources_loaded
-    ensure_sources_loaded()
+    monkeypatch.setattr(store, "_loaded", False)   # inbox_fakes.install leaves it True
+    store.ensure_sources_loaded()
 
     kinds = set(registered_kinds())
     assert {"slack", "mail", "github"} <= kinds

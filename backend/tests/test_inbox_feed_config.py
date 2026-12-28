@@ -401,7 +401,7 @@ def test_member_key_edits_the_same_list_the_adapter_reads() -> None:
 
     `EDITABLE` = the config key each reader actually reads members from (github-releases
     fetcher and the GitHub community engine → config.repos; rss → config.urls;
-    hacker_news/weibo → config.keywords; eastmoney → config.concept_keywords).
+    hacker_news/weibo → config.keywords).
     `NON_EDITABLE` = types with no flat-string member list (github-trending: only
     scalars; trending: platforms are {id,name} DICTS — editing as strings would corrupt
     the list + crash the adapter's .get()). NOTE: we do NOT construct a RawSignal here —
@@ -416,9 +416,8 @@ def test_member_key_edits_the_same_list_the_adapter_reads() -> None:
         FeedType.GITHUB_RELEASES: "repos",
         FeedType.GITHUB_COMMUNITY: "repos",   # #1: repos is a flat str list, same as github-releases
         FeedType.WEIBO_TRENDING: "keywords",
-        FeedType.EASTMONEY_MARKET: "concept_keywords",
     }
-    NON_EDITABLE = {FeedType.GITHUB_TRENDING, FeedType.TRENDING, FeedType.WEB_SEARCH}
+    NON_EDITABLE = {FeedType.GITHUB_TRENDING, FeedType.TRENDING}
 
     sample = ["alpha", "beta/gamma"]
     for ftype, key in EDITABLE.items():

@@ -589,7 +589,7 @@ class FeedPatch(BaseModel):
 
 
 class MemberBody(BaseModel):
-    """One editable member of a feed (a URL / keyword / query / repo), in the body (member
+    """One editable member of a feed (a URL / keyword / repo / login), in the body (member
     values contain slashes)."""
     value: str
 

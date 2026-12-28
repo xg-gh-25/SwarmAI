@@ -52,7 +52,6 @@ class TestModels:
         assert FeedType.RSS == "rss"
         assert FeedType.HACKER_NEWS == "hacker-news"
         assert FeedType.GITHUB_RELEASES == "github-releases"
-        assert FeedType.WEB_SEARCH == "web-search"
 
     def test_scheduler_state_serialization(self):
         from jobs.models import SchedulerState, JobState

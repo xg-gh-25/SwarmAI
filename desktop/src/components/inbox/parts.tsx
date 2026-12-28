@@ -329,8 +329,7 @@ export function CategoryRail<K extends string>({ groups, value, onChange, narrow
 const FEED_NAMES: Record<string, string> = {
   rss: 'RSS', 'hacker-news': 'Hacker News', 'github-releases': 'GitHub Releases',
   'github-trending': 'GitHub Trending', 'github-community': 'GitHub Community',
-  'github-people': 'GitHub People', 'weibo-trending': 'Weibo', 'eastmoney-market': 'East Money',
-  'web-search': 'Web Search', trending: 'Trending',
+  'github-people': 'GitHub People', 'weibo-trending': 'Weibo', trending: 'Trending',
 };
 
 /** The feed name of a trend item: `feed:hacker-news` → "Hacker News"; a type the app

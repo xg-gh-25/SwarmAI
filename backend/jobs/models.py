@@ -39,7 +39,6 @@ class JobType(str, Enum):
 
 
 class FeedType(str, Enum):
-    WEB_SEARCH = "web-search"
     RSS = "rss"
     GITHUB_RELEASES = "github-releases"
     HACKER_NEWS = "hacker-news"
@@ -48,7 +47,6 @@ class FeedType(str, Enum):
     GITHUB_COMMUNITY = "github-community"
     GITHUB_PEOPLE = "github-people"
     WEIBO_TRENDING = "weibo-trending"
-    EASTMONEY_MARKET = "eastmoney-market"
 
 
 # Per-FeedType editable-member config key — the SINGLE SOURCE for "which config
@@ -72,10 +70,6 @@ MEMBER_KEY: dict["FeedType", str | None] = {
     # --author). It has no feed fetcher (it's the community engine's store).
     FeedType.GITHUB_PEOPLE: "logins",
     FeedType.WEIBO_TRENDING: "keywords",      # weibo topic keywords
-    FeedType.EASTMONEY_MARKET: "concept_keywords",  # market concept keywords
-    # web-search has no fetcher (the stub that returned nothing was removed); the type
-    # stays so a config.yaml that still lists such a feed parses, and the feed is skipped.
-    FeedType.WEB_SEARCH: None,
     # trending.platforms is a list of STRUCTURED objects ({id, name}), NOT flat strings
     # (the adapter does platform.get("id")). NOT user-editable via the string-member path
     # — appending a bare string would corrupt the list and crash the trending adapter.

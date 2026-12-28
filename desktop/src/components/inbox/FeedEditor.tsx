@@ -192,7 +192,7 @@ export function FeedEditor() {
   );
 }
 
-// Member editor — the individual urls/keywords/queries inside one feed. Reuses the
+// Member editor — the individual urls/keywords/repos/logins inside one feed. Reuses the
 // same busy/confirm/error discipline as the feed rows. Writes go through the shared
 // config lock (managed_by:user); refetch after each so the UI reflects persisted truth.
 function MemberEditor({ source, onChanged }: { source: FeedSource; onChanged: () => void }) {
@@ -344,7 +344,7 @@ function AddSourceForm({ onAdded, busy }: { onAdded: () => void; busy: boolean }
               was MISSING here — the backend accepts it and it has editable `logins`
               members (MEMBER_KEY), but users had no UI to create one (frontend
               zero-wiring). Added next to its github-community sibling. */}
-          {['rss', 'github-releases', 'hacker-news', 'trending', 'github-trending', 'github-community', 'github-people', 'weibo-trending', 'eastmoney-market'].map((t) => (
+          {['rss', 'github-releases', 'hacker-news', 'trending', 'github-trending', 'github-community', 'github-people', 'weibo-trending'].map((t) => (
             <option key={t} value={t}>{t}</option>
           ))}
         </select>
