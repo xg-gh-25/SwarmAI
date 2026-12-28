@@ -70,14 +70,21 @@ takes a GraphQL mutation, and GraphQL here is the one constant read) and no ``fo
 a follow-up could resolve nothing here.
 
 **The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``
-(``pulls/<n>``: merged, closed without merging as abandoned, or open; its ``reviews``:
-approved when someone's latest deciding review approved it; and its ``title``, ``author``
-(the user's login) and ``created_at``) and ``comment_details``: an inline comment's thread
+(``pulls/<n>``: merged, closed without merging as abandoned, open, or ``unknown`` for a
+state word it does not know; its ``reviews``: approved when someone's latest deciding
+review approved it, ``approved_by`` their logins; its ``revision``: the thread's while its
+head sha is the head, else a higher one, the number this source gave or would give that
+head; its ``title``, ``author`` (the user's login), ``created_at`` and, merged or closed,
+``changed_at``) and ``comment_details``: an inline comment's thread
 resolved or not (the review-threads read), its body, place and the replies under it (the
 pull request's review comments whose ``in_reply_to_id`` is it, oldest first); a ref of the
 review's body gets that body, location ``TOP`` and no state (``fixed`` None: it has no
 thread); the measures ask for the states only (the review-threads read alone). A
 thread's facts carry the pull request's ``created_at``.
+
+**After the merge** (``core.bots.review_after_merge``): ``file_now(thread, file)`` is the
+file on the pull request's base branch (``contents``, then its ``blob``), ``changes_named``
+the merged pull requests of the same repository a reply names (at most ``MAX_NAMED``).
 
 **post_drafts**: one review created without an ``event``, which GitHub keeps PENDING
 (visible only to the person), holding every comment. A comment whose lines are not in the
@@ -120,7 +127,7 @@ from pathlib import Path
 from typing import Any, Callable, ClassVar, Optional
 from urllib.parse import quote, urlparse
 
-from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_review_source
+from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_review_source, unknown_status
 from core.inbox.sources.base import SendFailed, SourceAuthError
 from core.inbox.sources.common import RateLimited, SourceUnavailable, ToolGate, parse_time, rate_limit_from_text
 from core.inbox.sources.github import Runner, _run_gh
@@ -144,6 +151,8 @@ MAX_FILE_BYTES = 1_000_000
 MAX_STANDARDS = 50
 MAX_STANDARD_BYTES = 256_000
 MAX_TICKETS = 5
+#: pull requests one reply may name (``changes_named``)
+MAX_NAMED = 3
 _FORGET_AFTER = timedelta(days=30)
 
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -315,7 +324,8 @@ class GitHubReviewSource:
         "pull",              # GET repos/<r>/pulls/<n>
         "pull_files",        # GET repos/<r>/pulls/<n>/files
         "blob",              # GET repos/<r>/git/blobs/<sha>
-        "contents",          # GET repos/<r>/contents/AGENTS.md | .kiro ?ref=<sha>
+        "contents",          # GET repos/<r>/contents/AGENTS.md | .kiro ?ref=<sha>, and the one
+                             # file file_now reads ?ref=<base branch>
         "tree",              # GET repos/<r>/git/trees/<sha>?recursive=1
         "repo",              # GET repos/<r>
         "issue",             # GET repos/<r>/issues/<n>
@@ -478,11 +488,11 @@ class GitHubReviewSource:
         return {
             "repo": repo, "number": number, "sha": sha, "base_sha": base_sha, "standards_ref": standards_ref,
             "merged": pr.get("merged") is True or bool(pr.get("merged_at")),
-            "state": str(pr.get("state") or ""),
+            "state": str(pr.get("state") or "").lower(), "base_ref": str(base.get("ref") or ""),
             "title": str(pr.get("title") or ""), "body": str(pr.get("body") or ""),
             "author": str((pr.get("user") or {}).get("login") or ""),
             "url": str(pr.get("html_url") or ""),
-            "updated_at": pr.get("updated_at"), "merged_at": pr.get("merged_at"),
+            "updated_at": pr.get("updated_at"), "merged_at": pr.get("merged_at"), "closed_at": pr.get("closed_at"),
             "created_at": pr.get("created_at") if isinstance(pr.get("created_at"), str) else None,
             # unknown counts as public: research then treats the reader as external
             "public": private is not True,
@@ -559,6 +569,16 @@ class GitHubReviewSource:
         if not isinstance(data, dict) or not isinstance(data.get("prs"), dict):
             return {"prs": {}}
         return data
+
+    def _peek_prs(self) -> dict:
+        """The pull requests of the read state, only to look: the file is replaced whole, so
+        this waits for no queue read under way, and an unreadable one is left to
+        ``_load_state``."""
+        try:
+            prs = json.loads(self._state_file().read_text("utf-8"))["prs"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+        return prs if isinstance(prs, dict) else {}
 
     def _save_state(self, state: dict) -> None:
         now = self._now()
@@ -704,12 +724,12 @@ class GitHubReviewSource:
 
     async def change_state(self, thread: BotThread) -> dict:
         """The pull request's state now, for the Bots page's table (module docstring):
-        ``{"status": "open" | "merged" | "abandoned", "approved": bool}`` and the pull
-        request's ``title``, ``author`` and ``created_at`` when it has them, from ``pulls/<n>``
-        (closed without merging is abandoned) and its reviews (someone's latest deciding
-        review approved it; states compared lower-cased, so this module names no review event
-        it could send). Only the change is read, never its head: any revision's thread of the
-        pull request asks the same."""
+        ``{"status", "approved", "approved_by", "revision"}`` and the pull
+        request's ``title``, ``author``, ``created_at`` and ``changed_at`` when it has them,
+        from ``pulls/<n>`` (closed without merging is abandoned) and its reviews (someone's
+        latest deciding review approved it; states compared lower-cased, so this module names
+        no review event it could send). ``revision`` is left out for a thread without a head
+        sha (an older record's)."""
         ref = thread.ref or {}
         repo, number = str(ref.get("repo") or ""), ref.get("number")
         if not _valid_repo(repo) or not _int(number):
@@ -725,19 +745,75 @@ class GitHubReviewSource:
         elif snap["state"] == "closed":
             status = "abandoned"
         else:
-            status = "open"
-        approved = False
-        if status != "abandoned":
-            latest: dict[str, str] = {}
+            status = "open" if snap["state"] == "open" else unknown_status(SOURCE, snap["state"])
+        by: list[str] = []
+        if status in ("open", "merged"):
+            latest: dict[str, tuple[str, str]] = {}
             for r in await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews"):
                 who = str((r.get("user") or {}).get("login") or "") if isinstance(r, dict) else ""
                 state = str(r.get("state") or "").lower() if isinstance(r, dict) else ""
                 # a comment leaves someone's decision as it was; a dismissal takes it back
                 if who and state in ("approved", "changes_requested", "dismissed"):
-                    latest[who.lower()] = state
-            approved = "approved" in latest.values()
+                    latest[who.lower()] = (who, state)
+            by = [who for who, state in latest.values() if state == "approved"]
         facts = {k: snap[k] for k in ("title", "author", "created_at") if snap.get(k)}
-        return {"status": status, "approved": approved, **facts}
+        changed = snap["merged_at"] if status == "merged" else snap["closed_at"] if status == "abandoned" else None
+        if isinstance(changed, str) and changed:
+            facts["changed_at"] = changed
+        revision = await self._revision_now(f"{repo}#{number}", snap["sha"], ref)
+        if revision:
+            facts["revision"] = revision
+        return {"status": status, "approved": bool(by), "approved_by": by, **facts}
+
+    async def _revision_now(self, change: str, head: str, ref: dict) -> int:
+        """The revision of *change*'s *head*, as the thread's *ref* numbers them (module
+        docstring); 0 when *ref* names no head. Nothing is recorded: ``pending`` numbers it."""
+        reviewed, sha = _int(ref.get("revision")), str(ref.get("sha") or "")
+        if not reviewed or not _SHA.match(sha) or head == sha:
+            return reviewed if head == sha else 0
+        entry = (await asyncio.to_thread(self._peek_prs)).get(change)
+        revs = entry.get("revs") if isinstance(entry, dict) and isinstance(entry.get("revs"), dict) else {}
+        known = _int(revs.get(head)) or max((_int(v) for v in revs.values()), default=0) + 1
+        # another head than the reviewed one is newer, also one pushed back to an older commit
+        return max(known, reviewed + 1)
+
+    async def file_now(self, thread: BotThread, file: str) -> Optional[str]:
+        """The text of *file* (``<owner>/<repo>:<path>``) on the pull request's base branch
+        (module docstring, After the merge); None when it is not there, is not text, or is
+        larger than ``MAX_FILE_BYTES``. Raises what the reads raise."""
+        repo, number, _sha = self._target(thread)
+        name, _, path = file.partition(":")
+        rel = _safe_rel(path)
+        branch = (await self._pull(repo, number))["base_ref"]
+        if name.lower() != repo.lower() or rel is None or not branch:
+            return None
+        # quote leaves "~" as it is, which no API path here may hold
+        where = quote(rel, safe="/").replace("~", "%7E")
+        got = await self._get_or_none("contents", f"repos/{repo}/contents/{where}?ref={quote(branch, safe='').replace('~', '%7E')}")
+        sha = str(got.get("sha") or "") if isinstance(got, dict) and got.get("type") == "file" else ""
+        data = await self._blob(repo, sha, MAX_FILE_BYTES) if _SHA.match(sha) else None
+        try:
+            return None if data is None else data.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+
+    async def changes_named(self, thread: BotThread, file: str, text: str) -> list[dict]:
+        """The merged pull requests of the same repository *text* names (``#<n>``,
+        ``<owner>/<repo>#<n>`` or its address), each ``{"change", "url", "at"}``."""
+        repo, number, _sha = self._target(thread)
+        own = re.escape(repo)
+        found = re.findall(rf"(?:(?<![\w/#])|(?<![\w/.-]){own})#(\d{{1,9}})\b|/{own}/pull/(\d{{1,9}})\b", text, re.I)
+        out = []
+        for n in [n for n in dict.fromkeys(int(a or b) for a, b in found) if n and n != number][:MAX_NAMED]:
+            try:
+                snap = await self._pull(repo, n)
+            except _ApiError as exc:
+                if exc.status != 404:
+                    raise
+                continue      # an issue, or no such number
+            if snap["merged"]:
+                out.append({"change": f"{repo}#{n}", "url": snap["url"], "at": snap["merged_at"]})
+        return out
 
     def _target(self, thread: BotThread) -> tuple[str, int, str]:
         ref = thread.ref or {}

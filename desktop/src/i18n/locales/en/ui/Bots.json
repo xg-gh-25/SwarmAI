@@ -130,6 +130,8 @@
   "restReviewing": "Still under review",
   "restFixed": "Fixed",
   "restClean": "Nothing wrong",
+  "restCancelled": "Cancelled",
+  "sinceLooked": "Since you last looked",
   "restKept": "Kept for you, 30 days",
   "restTracked": "Keeping track of",
   "copyAndOpen": "Copy and open",

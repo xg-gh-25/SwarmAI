@@ -8,6 +8,8 @@ status: active
 
 Status: in force. Code: `backend/core/inbox/owners.py`, `backend/core/inbox/agenda.py`,
 `backend/core/inbox/trends.py`, `backend/core/inbox/heat.py`, `backend/core/bots/roster.py`, `backend/core/bots/model_gate.py`,
+`backend/core/bots/review_table.py`, `backend/core/bots/review_live.py`,
+`backend/core/bots/review_after_merge.py`,
 `desktop/src/components/bots/`. It replaces the page layout of
 `2026-12-01-bots-entry.md` §5A and the Inbox lanes as pages of `2026-11-20-inbox.md` §7.
 
@@ -88,6 +90,43 @@ is counted as new.
 - **A stored pick** keeps its items in `sources`; `item_id`, `url` and `source_label` are the
   first one's. A pick stored before that has only those, and is read as a pick of one item.
 
+## A reviewed change shows its state now
+
+- **One classification.** `review_table._classify` puts each change, comment and kept item in
+  its group. The page, the overview, the line and number in the roster and the nav count only
+  read it; the page adds nothing but what was just put away.
+- **A status word is never guessed.** The site's word is compared in any case. Cancelled,
+  discarded or withdrawn: the change leaves everything that waits at the next read and is
+  listed as cancelled. A word a source does not know is "state not known": logged once, never
+  open, never offered for approval, never counted.
+- **A review speaks of one version.** A newer one is named on the row ("Version 3 is out,
+  reviewed: 2") and approval is not offered until the Bot has reviewed it, by its own rule.
+- **What changed since the last visit** has a section of its own, and the last thing that
+  happened stands on the row (merged, approved by whom, cancelled, a new version, fixed). The
+  last visit is kept on this device (coming back within half an hour is the same one); on the
+  first one nothing is called new.
+- **A state read more than two rounds ago says when it was read.** After three it is not
+  offered for approval.
+
+### A problem merged unfixed
+
+Nobody resolves a comment after the merge, so the review site calls it open for good.
+
+- The Bot looks at the file as it is on the branch the change went to: gone, still there, or it
+  cannot tell. It reads with the calls the source already has, a few per round, only for the
+  days the page shows, and not while the Bot is paused.
+- The model is asked once per text of the file: never when the file is what the review read,
+  nor when it is what the last look read; at most forty times a day for a Bot. A look comes at
+  once when a change that touched the file was merged or someone replied, else every two hours.
+  It judges the comment and the file only: a reply, which anyone can write, names changes and
+  no more.
+- **Gone** takes it off the list and names the change, only one merged since: the one a reply
+  names, else the ones the Bot reviewed that touched the file, else the version that was merged.
+  With several it says "one of". **Still there** and **cannot tell** keep it, with the time.
+- It is the Bot's finding, shown as one, and the person has the last word both ways ("Mark
+  as fixed", "Still not fixed") until the file changes again.
+- It changes only this page. The Bot never resolves a blocking comment on the review site.
+
 ## Rejected
 
 - Heat normalised to one scale across units: 800 points and 300 stars a day have no exchange
@@ -99,6 +138,8 @@ is counted as new.
 - Writing at once and reversing on the server: every action needs its own reverse, and a
   reverse can open what something else closed in between.
 - Storing the owner on each source: a migration, and items that could end up with none.
+- Asking the model at every round whether a problem is gone, or trusting a later change's title:
+  the first costs without news, the second says fixed when only the file was touched.
 - Making the channel Bots full Bots with a definition and wakes: nothing they do needs one.
 - A Bot switcher in the bar, or a menu: with twenty Bots nobody sees which ones exist.
 - A list and a detail pane for every Bot: every page then reads as a tree of rows.

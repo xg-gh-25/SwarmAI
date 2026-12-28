@@ -16,8 +16,9 @@ before it starts a server or sends anything (``CallRefused``):
   with the alias and host of the options (or of the one read ``set_alias`` makes) and
   exactly the queue's query parameters, a change's review page
   (``/reviews/CR-<n>?include-all-comments=true&diffConfig=all``), or a blob of one of the
-  change's own packages at the reviewed revision's tip commit, and only while that change
-  is being fetched (``fetch``);
+  change's own packages: at the reviewed revision's tip commit, only while that change
+  is being fetched (``fetch``), or on the branch the change goes to, only while
+  ``file_now`` reads that one file;
 - ``TaskeiGetTask`` with one argument whose value is a ticket id;
 - ``CRAddComment`` with ``publish: false`` (its place a ``location``), and
   ``CodeReviewWriteActions create-comment`` with ``importance: 1`` (a blocking draft: it is
@@ -28,12 +29,11 @@ before it starts a server or sends anything (``CallRefused``):
   so every other ``CodeReviewWriteActions`` action is refused.
 
 **Following** (design §3.10). ``followups(bot_id, follow)`` looks at each change the Bot
-follows (``core.bots.review.following``): ``get-cr-info`` (merged, or abandoned: a status
-in ``ABANDONED_STATUSES``, not measured) and ``get-approval-status`` (approved: its
+follows (``core.bots.review.following``): ``get-cr-info`` (merged, or abandoned: ``_status``) and ``get-approval-status`` (approved: its
 ``allApprovals`` names someone; its ``approved`` only says the approval rules are met, true
 with nobody approving where no reviewer is required, so it is not read; measured 2026-12-09;
 an answer in another shape keeps the change followed) make a stop, carrying the revision it was seen at; one change that cannot be read is left for
-the next wake and the others go on; a change that has moved to a newer revision is left to that
+the next wake and the others go on, and so is one whose status word is not known; a change that has moved to a newer revision is left to that
 revision's review; otherwise a reply under one of the Bot's open refs (``parentRef``, read
 with ``get-cr-comments`` for each revision those refs name and the latest) by someone other
 than the person, that no finished review saw, makes one follow-up thread
@@ -42,15 +42,25 @@ than the person, that no finished review saw, makes one follow-up thread
 reply alone wakes the Bot, and it keeps waking it until a finished review saw the reply
 (``answered`` in the Bot's own ledger): this source keeps no record of what it woke a Bot
 for.
+**A change's status** (``_status``) is ``get-cr-info``'s ``merged`` flag, else its status
+word, compared upper-cased: ``ABANDONED_STATUSES`` (the site says ``CANCELED``) is
+abandoned, ``OPEN_STATUSES`` open, and any other word ``unknown``, never open
+(``inputs.unknown_status`` logs it once). An abandoned change is not pending either.
 **The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``: the
-change's status (merged, abandoned or open, from ``get-cr-info``) and whether someone
-approved it (``get-approval-status``, as Following reads it), with its ``title``
-(``summary``), ``author`` (its id) and ``created_at`` when ``get-cr-info`` gives them, and
+change's status, its current ``revision``, who approved it (``approved_by``,
+``get-approval-status``, as Following reads it), with its ``title``
+(``summary``), ``author`` (its id) and ``created_at`` when ``get-cr-info`` gives them, for
+a merged or abandoned one ``changed_at`` (``lastUpdatedAt``), and
 ``comment_details`` (each of the Bot's comments: fixed or not, its ``content`` and
 ``location``, and the replies under it, the rows whose ``parentRef`` is its ref, from
 ``get-cr-comments``). A thread's facts carry the change's
 ``created_at`` (``get-cr-info``'s ``createdAt``, epoch seconds, as an ISO UTC time) when
 the answer has it.
+**After the merge** (``core.bots.review_after_merge``): ``file_now(thread, file)`` is the
+file on the package's ``destinationBranch`` (``get-cr-info``), a blob read as any other
+(the address of a blob on a branch is assumed, not measured: a read that fails is "cannot
+tell"); ``changes_named`` the merged changes among the ``CR-`` ids a reply names (at most
+``MAX_NAMED``) that touch the file's package.
 **Queue.** The queue is the person's reviewer queue page (``to-user``) and, when
 ``options["own_changes"]`` is on (off by default), also their own queue page
 (``from-user``: the changes they authored, which never appear in the reviewer queue). Both
@@ -179,7 +189,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterator, Optional
 from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
-from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_review_source, review_sources
+from core.bots.inputs import (
+    REPLY_MAX, BotThread, ReviewComment, register_review_source, review_sources, unknown_status,
+)
 from core.inbox.sources.base import SourceAuthError
 from core.inbox.sources.common import ItemUnreadable, RateLimited, SourceUnavailable, looks_like_auth_failure
 from core.mcp_stdio_client import MCP_HANG_S
@@ -204,8 +216,12 @@ MAX_STEERING_FILES = 50
 MAX_STEERING_READS = 80
 
 READ_ACTIONS = frozenset({"get-cr-info", "get-cr-comments", "get-approval-status"})
-#: get-cr-info statuses of a change given up on (not measured: OPEN and SHIPPED are)
-ABANDONED_STATUSES = frozenset({"DISCARDED", "ABANDONED", "CLOSED", "WITHDRAWN"})
+#: get-cr-info statuses of a change given up on (CANCELED is measured, the others not)
+ABANDONED_STATUSES = frozenset({"CANCELED", "CANCELLED", "DISCARDED", "ABANDONED", "CLOSED", "WITHDRAWN"})
+#: and of one still in review (OPEN is measured; the queue page lists open and pending ones)
+OPEN_STATUSES = frozenset({"OPEN", "PENDING"})
+#: changes one reply may name (``changes_named``)
+MAX_NAMED = 3
 _COMMENT_REF = re.compile(r"r([1-9]\d{0,6})p[1-9]\d{0,9}", re.ASCII)
 #: every MCP tool this source may name; anything else is refused before any I/O
 ALLOWED_TOOLS = frozenset({
@@ -221,6 +237,8 @@ _BLOCKING_TARGET = ("packageName", "file", "line", "endLine")
 # the ids, dates and ranges the call check admits are ASCII only (``\d`` alone also
 # matches other scripts' digits)
 _CHANGE = re.compile(r"CR-\d+", re.ASCII)
+_NAMED = re.compile(r"(?<![A-Za-z0-9-])CR-\d+(?![\w-])", re.ASCII)
+_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _TICKET = re.compile(r"[A-Z]+-\d+", re.ASCII)
 _ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _HOSTNAME = re.compile(r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
@@ -301,6 +319,7 @@ class _Change:
     packages: tuple[str, ...]
     status: str = ""        # get-cr-info's status, upper-cased (OPEN, SHIPPED, ...)
     created_at: Optional[float] = None    # get-cr-info's createdAt (epoch seconds), when given
+    branches: tuple[tuple[str, str], ...] = ()     # (package, the branch it goes to)
 
 
 @dataclass(frozen=True)
@@ -321,6 +340,7 @@ class _Page:
 # what the current task may read or write (``_check``); contextvars, so concurrent wakes
 # of different Bots never share a scope
 _FETCH_SCOPE: contextvars.ContextVar[Optional[dict[str, frozenset[str]]]] = contextvars.ContextVar("crux_fetch", default=None)
+_FILE_SCOPE: contextvars.ContextVar[Optional[tuple[str, str, str]]] = contextvars.ContextVar("crux_file", default=None)
 _WRITE_SCOPE: contextvars.ContextVar[Optional[tuple[str, int, str]]] = contextvars.ContextVar("crux_write", default=None)
 _IDENTITY_TRIAL: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars.ContextVar("crux_identity", default=None)
 
@@ -789,9 +809,11 @@ class CruxReviewSource:
             return len(query) == len(_PAGE_QUERY) and set(query) == set(_PAGE_QUERY)
         m = re.fullmatch(r"/packages/([^/]+)/blobs/([^/]+)/--/(.+)", path)
         scope = _FETCH_SCOPE.get()
-        if m and scope is not None and not parts.query:
+        if m and not parts.query:
             package, commit, rest = m.group(1), m.group(2), unquote(m.group(3))
-            return commit in scope.get(package, frozenset()) and _safe_parts(rest) is not None
+            if (package, commit, rest) == _FILE_SCOPE.get():
+                return True
+            return scope is not None and commit in scope.get(package, frozenset()) and _safe_parts(rest) is not None
         return False
 
     @contextmanager
@@ -962,6 +984,7 @@ class CruxReviewSource:
             if not isinstance(rev, int) or rev < 1 or not isinstance(updated, (int, float)) or not isinstance(merged, bool):
                 raise TypeError
             packages = tuple(str(p["name"]) for p in data.get("packages") or ())
+            branches = tuple((str(p["name"]), str(p.get("destinationBranch") or "")) for p in data.get("packages") or ())
             author = data.get("author") or {}
             created = data.get("createdAt")
             return _Change(change, rev, merged, float(updated), str(data.get("summary") or ""),
@@ -969,7 +992,7 @@ class CruxReviewSource:
                            str(author.get("id") or "") if isinstance(author, dict) else "", packages,
                            str(data.get("status") or "").strip().upper(),
                            float(created) if isinstance(created, (int, float)) and not isinstance(created, bool)
-                           and created > 0 else None)
+                           and created > 0 else None, branches)
         except (KeyError, TypeError) as exc:
             raise SourceUnavailable(f"get-cr-info {change}: the answer is not in the shape this source reads") from exc
 
@@ -1113,7 +1136,7 @@ class CruxReviewSource:
                 seen[change] = info.revision
                 known[change] = {"revision": info.revision, "updated_at": info.updated_at,
                                  "packages": list(info.packages)}
-                if info.updated_at < floor:
+                if info.updated_at < floor or _status(info) == "abandoned":
                     continue
                 if self.packages and not self.packages & set(info.packages):
                     continue
@@ -1209,8 +1232,9 @@ class CruxReviewSource:
                 out.add(ref)
         return sorted(out)
 
-    async def _approved(self, change: str) -> bool:
-        """Whether someone approved the change (module docstring, Following): its
+    async def _approved(self, change: str) -> Optional[list[str]]:
+        """Who approved the change (module docstring, Following), none when nobody did, None
+        when it could not be read: its
         ``allApprovals`` lists an approver. ``approved`` is not read: it says the approval
         rules are met, which a package that requires no reviewer answers true before anyone
         approves (measured 2026-12-09). An answer in a shape this source does not know is
@@ -1222,13 +1246,14 @@ class CruxReviewSource:
         except SourceUnavailable as exc:
             # a server without the read (its shape is not measured): following goes on
             logger.info("crux: get-approval-status %s not read (%s)", change, exc)
-            return False
+            return None
         data = inner.get("data") if isinstance(inner, dict) else None
         if not isinstance(data, dict):
             logger.info("crux: get-approval-status %s answered in a shape not known", change)
-            return False
+            return None
         approvals = data.get("allApprovals")
-        return isinstance(approvals, list) and any(isinstance(a, dict) and a.get("id") for a in approvals)
+        return [str(a["id"]) for a in approvals if isinstance(a, dict) and a.get("id")] \
+            if isinstance(approvals, list) else []
 
     async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
         """The follow-up threads and the stops of the changes in *follow* (module
@@ -1246,14 +1271,17 @@ class CruxReviewSource:
                 continue
             try:
                 now = await self._cr_info(change)
+                status = _status(now)
                 # a stop carries the revision it was seen at: a change merged at a newer
                 # revision than the one followed still gets that revision reviewed
-                if now.merged:
+                if status == "merged":
                     stops[key] = {"why": "merged", "revision": now.revision}
                     continue
-                if now.status in ABANDONED_STATUSES:
+                if status == "abandoned":
                     stops[key] = {"why": "abandoned", "revision": now.revision}
                     continue
+                if status == "unknown":
+                    continue      # not known to be in review: looked at again at the next wake
                 if await self._approved(change):
                     stops[key] = {"why": "approved", "revision": now.revision}
                     continue
@@ -1319,25 +1347,61 @@ class CruxReviewSource:
             id=f"{SOURCE}:{info.change}@{revision}", input="code_review", title=info.summary,
             ref={"source": SOURCE, "change": info.change, "revision": revision, "packages": names,
                  "url": review_url(self.host, info.change)},
-            facts={"author": info.author, "status": "merged" if info.merged else "open",
+            facts={"author": info.author, "status": _status(info),
                    "files": files, "source": SOURCE,
                    **({"created_at": created} if created else {})},
         )
 
     async def change_state(self, thread: BotThread) -> dict:
         """The change's state now, for the Bots page's table (``core.bots.review_table``):
-        ``{"status": "open" | "merged" | "abandoned", "approved": bool}`` from ``get-cr-info``
-        and ``get-approval-status`` (``_approved``: someone approved), the two reads that
+        ``{"status", "approved", "approved_by", "revision"}`` from ``get-cr-info`` (``_status``)
+        and ``get-approval-status`` (``_approved``), the two reads that
         following already makes, and when ``get-cr-info`` gives them ``title`` (its
-        ``summary``), ``author`` (its author id) and ``created_at`` (``createdAt`` as an ISO
-        UTC time). Raises what those reads raise."""
+        ``summary``), ``author`` (its author id), ``created_at`` (``createdAt`` as an ISO
+        UTC time) and, once merged or abandoned, ``changed_at`` (``lastUpdatedAt``). Raises
+        what those reads raise."""
         change, _revision = self._target(thread)
         info = await self._cr_info(change)
-        status = "merged" if info.merged else "abandoned" if info.status in ABANDONED_STATUSES else "open"
+        status = _status(info)
         created = _iso(info.created_at) if info.created_at else None
-        facts = {k: v for k, v in (("title", info.summary), ("author", info.author), ("created_at", created)) if v}
-        return {"status": status, "approved": False if status == "abandoned" else await self._approved(change),
-                **facts}
+        changed = _iso(info.updated_at) if status in ("merged", "abandoned") else None
+        facts = {k: v for k, v in (("title", info.summary), ("author", info.author), ("created_at", created),
+                                   ("changed_at", changed)) if v}
+        by = await self._approved(change) if status in ("open", "merged") else []
+        return {"status": status, "approved": None if by is None else bool(by), "approved_by": by or [],
+                "revision": info.revision, **facts}
+
+    async def file_now(self, thread: BotThread, file: str) -> Optional[str]:
+        """The text of *file* (``<package>:<path>``) on the branch the change goes to
+        (module docstring, After the merge); None when the package is not the change's, its
+        branch or the path cannot be named, or the file is not there. Raises what the reads
+        raise."""
+        change, _revision = self._target(thread)
+        self._need_identity()
+        package, _, path = file.partition(":")
+        branch = dict((await self._cr_info(change)).branches).get(package, "")
+        if not _BRANCH.fullmatch(branch) or _safe_parts(path) is None:
+            return None
+        with self._scope(_FILE_SCOPE, (package, branch, path)):
+            return await self._blob(package, branch, path, optional=True)
+
+    async def changes_named(self, thread: BotThread, file: str, text: str) -> list[dict]:
+        """The merged changes *text* names that touch *file*'s package (module docstring,
+        After the merge), each ``{"change", "url", "at"}``."""
+        change, _revision = self._target(thread)
+        package = file.partition(":")[0]
+        out = []
+        for other in [c for c in dict.fromkeys(_NAMED.findall(text)) if c != change][:MAX_NAMED]:
+            try:
+                info = await self._cr_info(other)
+            except SourceAuthError:
+                raise
+            except SourceUnavailable as exc:
+                logger.info("crux: %s, named in a reply, not read (%s)", other, exc)
+                continue
+            if info.merged and package in info.packages:
+                out.append({"change": other, "url": review_url(self.host, other), "at": _iso(info.updated_at)})
+        return out
 
     @staticmethod
     def _target(thread: BotThread) -> tuple[str, int]:
@@ -1370,7 +1434,7 @@ class CruxReviewSource:
         put(("change.json",), json.dumps({
             "change": change, "revision": revision, "summary": info.summary,
             "description": info.description, "author": info.author,
-            "status": "merged" if info.merged else "open",
+            "status": _status(info),
             "packages": [p.name for p in page.packages], "files": files,
             **({"binary_files": binary} if binary else {}),
             "url": review_url(self.host, change),
@@ -1587,6 +1651,16 @@ class CruxReviewSource:
             await self._read_queue(name, where, (day - timedelta(days=1)).strftime("%Y-%m-%d"),
                                    (day + timedelta(days=1)).strftime("%Y-%m-%d"))
         return name, where
+
+
+def _status(info: _Change) -> str:
+    """The change's status (module docstring, A change's status)."""
+    word = (info.status.split() or [""])[0].upper()
+    if info.merged:
+        return "merged"
+    if word in ABANDONED_STATUSES:
+        return "abandoned"
+    return "open" if word in OPEN_STATUSES else unknown_status(SOURCE, word)
 
 
 def _number(value: Any) -> bool:

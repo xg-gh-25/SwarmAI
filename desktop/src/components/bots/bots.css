@@ -247,7 +247,7 @@
 .bt-rest-list { padding: 6px; }
 .place-page .bt-rest-list { margin-top: 8px; }
 .bt-line { border-radius: 14px; }
-.bt-line > button { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; width: 100%; padding: 8px 8px 8px 12px; border-radius: 14px; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.bt-line > button { display: grid; grid-template-columns: 170px minmax(0, 1fr) fit-content(50%) auto; align-items: center; gap: 14px; width: 100%; padding: 8px 8px 8px 12px; border-radius: 14px; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
 .bt-line > button > :not(.lk-chev) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bt-line > button:hover, .bt-line[data-open] { background: color-mix(in srgb, var(--color-text) 5%, transparent); }
 .bt-line[data-open] > button:hover { background: none; }
@@ -255,6 +255,7 @@
 .bt-line > button:hover .bt-line-what { color: var(--color-text); }
 .bt-line-who, .bt-line-when { color: var(--color-text-muted); }
 .bt-line-when { font-size: var(--text-small); }
+.bt-line > button > .bt-line-when { white-space: normal; text-align: right; }
 .bt-line-when[data-late] { color: var(--color-status-error); }
 .bt-line[data-open] .bt-line-what { font-weight: 600; white-space: normal; color: var(--color-text); }
 .bt-line-body { max-width: 900px; padding: 2px 14px 16px 196px; }
@@ -341,7 +342,7 @@ button.bt-src:focus-visible { outline: 2px solid var(--color-text); outline-offs
   .bt-fail { grid-template-columns: 34px minmax(0, 1fr); }
   .bt-fail > .lk-acts { grid-column: 2; margin-top: 10px; }
   .bt-two, .lk-focus.bt-pair { grid-template-columns: minmax(0, 1fr); }
-  .bt-line > button { grid-template-columns: 120px minmax(0, 1fr) auto auto; }
+  .bt-line > button { grid-template-columns: 120px minmax(0, 1fr) fit-content(45%) auto; }
   .bt-line-body { padding-left: 14px; }
   .bt-job-cols, .bt-job > .lk-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) 160px 16px; }
   .bt-job-cols > :nth-child(4), .bt-job > .lk-row > :nth-child(4) { display: none; }

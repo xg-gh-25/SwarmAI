@@ -53,12 +53,19 @@ def test_the_same_notice_for_several_accounts_is_one_thing_to_do():
 
 def test_a_review_bot_counts_what_its_page_puts_first():
     def f(item, state="open", kind="blocking", choice=None):
-        return {"item": item, "state": state, "kind": kind, "choice": choice}
-    rows = [{"key": "crux:1", "advice": "approve", "can_approve": True, "findings": []},
-            {"key": "crux:2", "advice": "approve", "can_approve": False, "findings": []},
-            {"key": "crux:3", "advice": "fix_after_merge", "can_approve": False, "findings": [
-                f("a"), f("b", "fixed"), f("c", choice="no_follow"), f("d", kind="summary"), f("e", "unknown")]},
-            {"key": "crux:4", "advice": "wait", "can_approve": False, "findings": [f("g")]}]
+        return {"item": item, "ref": item, "state": state, "kind": kind, "choice": choice, "fixed_since": None}
+
+    def row(key, advice, status, can=False, findings=()):
+        return {"key": key, "advice": advice, "status": status, "can_approve": can, "findings": list(findings),
+                "for_you": [], "approved": False, "newer_revision": None}
+    rows = [row("crux:1", "approve", "open", True), row("crux:2", "approve", "open"),
+            row("crux:3", "fix_after_merge", "merged", findings=[
+                f("a"), f("b", "fixed"), f("c", choice="no_follow"), f("d", kind="summary"), f("e", "unknown")]),
+            row("crux:4", "wait", "open", findings=[f("g")]), row("crux:5", "none", "abandoned", findings=[f("h")])]
+    for r in rows:
+        review_table._classify(r)
+    assert [(r["group"], r["why"]) for r in rows] == [
+        ("approve", None), ("reviewing", "stale"), ("unfixed", None), ("reviewing", "wait"), ("cancelled", None)]
     assert review_table.waiting(rows) == ["approve:crux:1", "unfixed:a", "unfixed:e"]
 
 
@@ -243,7 +250,7 @@ def test_a_review_bots_card_holds_its_pages_count(monkeypatch):
 
     from routers import bots as bots_router
     monkeypatch.setattr(bots_router, "_review_table", lambda bot, days: {"rows": [
-        {"key": "crux:1", "advice": "approve", "can_approve": True, "findings": []}]})
+        {"key": "crux:1", "group": "approve", "findings": []}]})
     reviews, other = SimpleNamespace(inputs=["code_review"]), SimpleNamespace(inputs=["inbox"])
     assert bots_router._review_keys("b", reviews) == {"approve:crux:1"}
     assert bots_router._review_keys("b", other) == frozenset()

@@ -73,7 +73,8 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   Bot's Work page about one comment or one item kept for them (``item``, the id the table
   gives it, ``core.bots.review_table``; ``key`` its change): ``no_follow`` (a blocking
   comment merged without the fix is not followed up), ``todo`` (followed up in a ToDo,
-  ``todo`` its id), ``ignore`` or ``sent`` (a kept item ignored, or taken to the change by
+  ``todo`` its id), ``fixed`` or ``not_fixed`` (whether it is fixed since, over what the Bot
+  found in the code), ``ignore`` or ``sent`` (a kept item ignored, or taken to the change by
   the person); ``by`` ``person``. The newest choice of an item is the one that holds;
 - an older version's ``class_change`` records and ``auto_send`` action rows (its
   automatic replies) stay as they are: read as history, never written now.

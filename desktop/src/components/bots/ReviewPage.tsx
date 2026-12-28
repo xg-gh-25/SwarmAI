@@ -1,15 +1,19 @@
 /**
  * ReviewPage — a Bot that reviews code changes: the ones the person can approve now, each a
- * card, then the problems that were merged unfixed. Everything else is counted at the end:
- * comments it kept for the person, changes still under review, fixed problems, changes with
- * nothing to say, and every comment kept in the last 30 days (the person's only copy).
+ * card, then the problems that were merged unfixed, then what changed since the person last
+ * looked. Everything else is counted at the end:
+ * comments it kept for the person, changes still under review, cancelled ones, fixed problems,
+ * changes with nothing to say, and every comment kept in the last 30 days (the person's only
+ * copy).
  *
  * It answers from the Bot's records and the live state the Bot runtime keeps fresh (GET
  * /bots/{id}/reviews): opening it never reads the review system. "Approve" opens the change
  * there, where the person approves. "Let Swarm follow up" starts a chat with the comment and
- * records that, "leave it" records that: either takes the problem off the list and the count.
+ * records that, "leave it" records that, and so does "it is fixed": each takes the problem off
+ * the list and the count. A problem the Bot found fixed in the code since is listed as fixed,
+ * with "not fixed" to put it back.
  *
- * @exports ReviewPage, useReviewGroups
+ * @exports ReviewPage, useReviewGroups, forgetVisits
  */
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -25,13 +29,44 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { Act, Face, Go, Open, Section, Tag } from '../look';
 import { ArriveTitle, Calm, LineRow, OpenLink, PageHead, Quote, Rest, useArrive, useBots } from './kit';
 import { Decisions, Tracked, asksOf, proposalsOf, trackedOf, useRun } from './decisions';
-import { changeId, groupsOf, isSummary, placeOf, shortTime, titleOf, unfixedId, type Kept, type Other, type Unfixed } from './reviewGroups';
+import { changeId, fixedText, groupsOf, isSummary, lastSeen, latelyText, newsSince, newsText, placeOf, readText, shortTime, titleOf, unfixedId, unfixedLine,
+  type Kept, type Other, type Unfixed } from './reviewGroups';
 
 /** How often the page reads again while the Bot runtime reads the changes' state. */
 const REFRESH_POLL_MS = 1500;
 
 /** Problems merged unfixed that are listed before "more". */
 const FIRST_UNFIXED = 6;
+/** And what changed since the last visit. */
+const FIRST_NEWS = 5;
+
+const LOOKED_KEY = 'swarm.bots.looked.';
+/** Coming back within this long is the same visit: what was new then still is. */
+const VISIT_MS = 30 * 60_000;
+/** Per Bot: up to when its changes had been seen before this visit, and when it was last open. */
+const visits = new Map<string, { before: number; open: number }>();
+/** Tests start without the last one's. */
+export const forgetVisits = () => visits.clear();
+/** Up to when this Bot's changes were seen by the person before this visit; null on the first
+ *  one. What is shown now counts as seen from the next visit on. */
+function useLookedAt(bot: string, rows: ReviewedChange[] | undefined): number | null {
+  const [before] = useState(() => {
+    const last = visits.get(bot);
+    if (last && Date.now() - last.open < VISIT_MS) return last.before;
+    try { const kept = localStorage.getItem(LOOKED_KEY + bot); return kept === null ? null : Number(kept) || 0; } catch { return null; }
+  });
+  useEffect(() => {
+    if (before === null) return undefined;
+    const open = () => { visits.set(bot, { before, open: Date.now() }); };
+    open();
+    return open;
+  }, [bot, before]);
+  useEffect(() => {
+    if (!rows) return;
+    try { localStorage.setItem(LOOKED_KEY + bot, String(Math.max(before ?? 0, lastSeen(rows)))); } catch { /* a private window: not kept */ }
+  }, [bot, rows, before]);
+  return before;
+}
 
 /** Where an opened one is: from the overview it may be further down than what is listed at first. */
 const groupsAt = (merged: Unfixed[], id: string | null | undefined) => merged.findIndex((u) => unfixedId(u) === id);
@@ -51,11 +86,13 @@ export function useReviewGroups(botId: string, lastWake: string | null | undefin
 
 export function ReviewPage({ bot }: { bot: BotDetail }) {
   const { t } = useTranslation();
-  const { picked, pick, toChat, notify, putAway, gone } = useBots();
+  const { picked, pick, passOn, toChat, notify, putAway, gone } = useBots();
   const { run, error } = useRun();
   const { q, groups: g } = useReviewGroups(bot.id, bot.last_wake_at);
   const keptQ = useQuery(overlayQuery.botKeptComments(bot.id));
+  const looked = useLookedAt(bot.id, q.data?.rows);
   const [all, setAll] = useState(false);
+  const [allNews, setAllNews] = useState(false);
   const list = useRef<HTMLDivElement | null>(null);
   // asked for by the keyboard, the next row is where it goes on
   const [asked, setAsked] = useState(false);
@@ -74,8 +111,10 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
       title: u.f.title || u.f.ref || '', where: placeOf(u.f), body: u.f.body }), true);
     if (sent && u.f.item) void run(() => botsService.reviewChoice(bot.id, u.f.item!, 'handed'));
   };
-  const choose = (item: string, choice: ReviewChoice, said: string) =>
-    putAway({ ids: [item], bot: bot.id, said, counted: choice === 'no_follow' ? { bot: bot.id, kind: 'unfixed' } : undefined, write: () => botsService.reviewChoice(bot.id, item, choice) });
+  // where the keyboard goes on once `id` left its list: the next one there, else the page's title
+  const leave = (zone: string, id: string, ids: string[]) => { const i = ids.indexOf(id); passOn(zone, id, ids[i + 1] ?? ids[i - 1] ?? null); };
+  const choose = (item: string, choice: ReviewChoice, said: string, at?: { zone: string; id: string }) =>
+    putAway({ ids: [item], bot: bot.id, said, at, counted: choice === 'no_follow' || choice === 'fixed' ? { bot: bot.id, kind: 'unfixed' } : undefined, write: () => botsService.reviewChoice(bot.id, item, choice) });
   const send = async (k: Kept) => {
     const text = [placeOf(k), k.body || k.title].filter(Boolean).join('\n\n');
     if (!(await copyToClipboard(text))) { notify(t('ui.BotReviewTable.copyFailed')); return; }
@@ -83,15 +122,46 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
     try { if (to) await openExternal(to); } catch { notify(t('ui.BotsReview.openFailed', { url: k.row.url })); return; }
     choose(k.item!, 'sent', t('ui.Bots.copied'));
   };
-  const why = (o: Other) => (o.why === 'stale' && o.row.live_at ? t('ui.BotReviewTable.staleSince', { time: shortTime(o.row.live_at) })
-    : o.why === 'wait' ? t('ui.BotReviewTable.whyWait', { count: o.row.blocking_open }) : t(`ui.BotReviewTable.why_${o.why}`));
+  const dots = (...parts: string[]) => parts.filter(Boolean).join(' · ');
+  const why = ({ row: r, why: w }: Other) => (w === 'stale' && r.live_at ? t('ui.BotReviewTable.staleSince', { time: shortTime(r.live_at) })
+    : dots(w === 'wait' ? t('ui.BotReviewTable.whyWait', { count: r.blocking_open })
+      : w === 'newer' ? t('ui.BotReviewTable.why_newer', { now: r.newer_revision, was: r.revision })
+      : w === 'approved' && r.approved_by?.length ? t('ui.BotReviewTable.approvedBy', { who: r.approved_by.join(t('ui.Bots.listSep')) })
+      : t(`ui.BotReviewTable.why_${w}`), readText(r, t)));
   const change = (r: ReviewedChange, id: string, when: string, what = titleOf(r)) => (
     <LineRow key={id} zone="review-row" id={id} who={r.author || r.change} what={what} when={when}>
       <Quote text={saidOf(r) || t('ui.BotReviewTable.noSummary')} small />
       <div className="bt-acts"><OpenLink small url={r.url} label={t('ui.Bots.openChange', { change: r.change })} /></div>
     </LineRow>
   );
-  const status = (r: ReviewedChange) => t(`ui.BotReviewTable.status_${r.status}`);
+  const leaveUnfixed = (u: Unfixed, choice: 'no_follow' | 'fixed', said: string) => {
+    leave('merged', unfixedId(u), g.merged.map(unfixedId));
+    choose(u.f.item!, choice, said, { zone: 'merged', id: unfixedId(u) });
+  };
+  const fixedId = ({ row: r, f }: Unfixed) => `f:${f.item ?? r.change + f.ref}`;
+  const backToUnfixed = (u: Unfixed) => {
+    leave('review-row', fixedId(u), g.fixed.map(fixedId));
+    choose(u.f.item!, 'not_fixed', t('ui.BotReviewTable.notFixedSaid'), { zone: 'review-row', id: fixedId(u) });
+  };
+  const status = (r: ReviewedChange) => dots(latelyText(r, t) || t(`ui.BotReviewTable.status_${r.status}`), readText(r, t));
+  const fixed = ({ row: r, f }: Unfixed) => {
+    const id = fixedId({ row: r, f });
+    const by = fixedText(f, t);
+    if (!by) return change(r, id, t('ui.BotReviewTable.fixedOnSite'), f.title || f.ref || '');
+    return (
+      <LineRow key={id} zone="review-row" id={id} who={r.author || r.change} what={f.title || f.ref || ''} when={by}>
+        <p className="bt-by mb-2">{dots(titleOf(r), placeOf(f))}</p>
+        <Quote text={f.body} small />
+        {f.fixed_since === 'bot' && f.check?.why && <p className="bt-note">{t('ui.BotReviewTable.checkFound', { why: f.check.why })}</p>}
+        <div className="bt-acts">
+          {f.item && <Act small icon="undo" data-testid="bot-reviews-not-fixed" onClick={() => backToUnfixed({ row: r, f })}>{t('ui.BotReviewTable.notFixed')}</Act>}
+          <OpenLink small url={r.url} label={t('ui.Bots.openChange', { change: r.change })} />
+          {f.fixed_since === 'bot' && f.check?.by.filter((c) => c.change !== r.change).map((c) => <OpenLink key={c.change} small url={c.url} label={t('ui.Bots.openChange', { change: c.change })} />)}
+        </div>
+      </LineRow>
+    );
+  };
+  const news = looked === null ? [] : newsSince(rows, looked);
 
   const merged = all || further ? g.merged : g.merged.slice(0, FIRST_UNFIXED);
   const title = [g.approve.length > 0 && t('ui.Bots.long_approve', { count: g.approve.length }),
@@ -120,11 +190,25 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
             <div className="lk-rows" ref={list} data-testid="bot-reviews-merged">
               {merged.map((u) => (
                 <UnfixedRow key={unfixedId(u)} u={u} open={picked.merged === unfixedId(u)} onToggle={() => pick('merged', picked.merged === unfixedId(u) ? null : unfixedId(u))}
-                  onFollow={() => follow(u)} onLeave={u.f.item ? () => choose(u.f.item!, 'no_follow', t('ui.Bots.left')) : undefined} />
+                  onFollow={() => follow(u)} onLeave={u.f.item ? () => leaveUnfixed(u, 'no_follow', t('ui.Bots.left')) : undefined}
+                  onFixed={u.f.item ? () => leaveUnfixed(u, 'fixed', t('ui.BotReviewTable.isFixedSaid')) : undefined} />
               ))}
             </div>
             {merged.length < g.merged.length && (
               <div className="bt-more"><Go down onClick={() => { setAll(true); setAsked(true); }} data-testid="bot-reviews-more">{t('ui.Bots.moreN', { count: g.merged.length - merged.length })}</Go></div>
+            )}
+          </div>
+        </section>
+      )}
+      {news.length > 0 && (
+        <section className="mt-7">
+          <Section title={t('ui.Bots.sinceLooked')} icon="update" count={news.length} />
+          <div className="lk-card">
+            <div className="bt-rest-list" data-testid="bot-reviews-news">
+              {(allNews ? news : news.slice(0, FIRST_NEWS)).map(({ row: r, news: [c] }) => change(r, `n:${changeId(r)}`, newsText(c, t), c.title || titleOf(r)))}
+            </div>
+            {!allNews && news.length > FIRST_NEWS && (
+              <div className="bt-more"><Go down onClick={() => setAllNews(true)} data-testid="bot-reviews-news-more">{t('ui.Bots.moreN', { count: news.length - FIRST_NEWS })}</Go></div>
             )}
           </div>
         </section>
@@ -144,8 +228,9 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
           </LineRow>
         )) },
         { key: 'others', icon: 'hourglass_top', label: t('ui.Bots.restReviewing'), count: g.others.length, body: () => g.others.map((o) => change(o.row, `o:${o.row.source}:${o.row.change}`, why(o))) },
-        { key: 'fixed', icon: 'build_circle', hue: 'good', label: t('ui.Bots.restFixed'), count: g.fixed.length, body: () => g.fixed.map((u) => change(u.row, `f:${u.f.item ?? u.row.change + u.f.ref}`, status(u.row), u.f.title || u.f.ref || '')) },
+        { key: 'fixed', icon: 'build_circle', hue: 'good', label: t('ui.Bots.restFixed'), count: g.fixed.length, body: () => g.fixed.map(fixed) },
         { key: 'silent', icon: 'check_circle', hue: 'good', label: t('ui.Bots.restClean'), count: g.silent.length, body: () => g.silent.map((r) => change(r, `s:${r.source}:${r.change}`, status(r))) },
+        { key: 'cancelled', icon: 'cancel', hue: 'off', label: t('ui.Bots.restCancelled'), count: g.cancelled.length, body: () => g.cancelled.map((r) => change(r, `c:${changeId(r)}`, status(r))) },
         { key: 'kept', icon: 'chat_bubble', label: t('ui.Bots.restKept'), count: keptQ.data?.length ?? 0, body: () => <BotKeptComments botId={bot.id} /> },
         { key: 'tracked', icon: 'bookmark', label: t('ui.Bots.restTracked'), count: tracked.length, body: () => <Tracked bot={bot} /> },
       ]} />
@@ -165,6 +250,7 @@ function ApproveCard({ row }: { row: ReviewedChange }) {
       </div>
       <ArriveTitle id={changeId(row)}>{titleOf(row)}</ArriveTitle>
       <Quote text={saidOf(row)} cut={84} small />
+      {row.read_late && <p className="bt-note">{readText(row, t)}</p>}
       <div className="lk-acts mt-3.5">
         <Act main out data-testid={`bot-reviews-go-approve-${row.change}`}
           onClick={() => { const to = webUrl(row.url); setFailed(!to); if (to) openExternal(to).catch(() => setFailed(true)); }}>{t('ui.BotReviewTable.goApprove')}</Act>
@@ -175,22 +261,24 @@ function ApproveCard({ row }: { row: ReviewedChange }) {
   );
 }
 
-function UnfixedRow({ u, open, onToggle, onFollow, onLeave }: { u: Unfixed; open: boolean; onToggle: () => void; onFollow: () => void; onLeave?: () => void }) {
+function UnfixedRow({ u, open, onToggle, onFollow, onLeave, onFixed }: { u: Unfixed; open: boolean; onToggle: () => void; onFollow: () => void; onLeave?: () => void; onFixed?: () => void }) {
   const { t } = useTranslation();
   const at = useArrive<HTMLButtonElement>(unfixedId(u));
   return (
-    <Open open={open} onToggle={onToggle} buttonRef={at}
+    <Open open={open} onToggle={onToggle} buttonRef={at} data-item-id={unfixedId(u)}
       row={<>
         <span className="lk-bar" data-hue="error" />
         <span className="lk-say">
           <span className={open ? 'font-semibold' : 'lk-cut2'}>{u.f.title || u.f.ref}</span>
-          <small className="lk-cut">{[u.row.author, u.row.change].filter(Boolean).join(' · ')}</small>
+          <small className={open ? undefined : 'lk-cut2'}>{unfixedLine(u, t)}</small>
         </span>
       </>}>
       <p className="bt-by mb-2">{[titleOf(u.row), placeOf(u.f)].filter(Boolean).join(' · ')}</p>
       <Quote text={u.f.body} cut={200} />
+      {u.f.check?.why && u.f.check.verdict !== 'gone' && <p className="bt-note">{t('ui.BotReviewTable.checkFound', { why: u.f.check.why })}</p>}
       <div className="lk-acts mt-3.5">
         <Act icon="bolt" onClick={onFollow} data-testid="bot-reviews-follow">{t('ui.Bots.follow')}</Act>
+        {onFixed && <Act icon="check" data-testid="bot-reviews-is-fixed" onClick={onFixed}>{t('ui.BotReviewTable.isFixed')}</Act>}
         {onLeave && <Act icon="close" data-testid="bot-reviews-leave" onClick={onLeave}>{t('ui.Bots.leave')}</Act>}
         <OpenLink url={u.row.url} label={t('ui.Bots.openChange', { change: u.row.change })} />
       </div>

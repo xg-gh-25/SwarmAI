@@ -9,6 +9,7 @@ import { jobsService, type JobRosterRow } from '../../../services/jobs';
 import { BotsContent } from '../BotsContent';
 import { forgetEdits } from '../kit';
 import { forgetRuns } from '../JobsPage';
+import { forgetVisits } from '../ReviewPage';
 import pageFixture from '../../layout/__fixtures__/bot-page.json';
 
 type Spies<S> = { [K in keyof S]: ReturnType<typeof vi.fn> };
@@ -57,6 +58,7 @@ export const writeNow = () => act(async () => { window.dispatchEvent(new Event('
 export function serve(over: Partial<World> = {}) {
   forgetEdits();
   forgetRuns();
+  forgetVisits();
   localStorage.clear();
   const world: World = { roster: [], items: {}, details: [], jobs: [], ...over };
   const inbox = spies(inboxService);

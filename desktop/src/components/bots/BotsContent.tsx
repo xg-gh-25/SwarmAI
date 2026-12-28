@@ -198,7 +198,7 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
     if (current === 'github') return <GithubPage />;
     if (current === 'signals') return <SignalsPage />;
     if (!detail) return noDetail;
-    return reviews ? <ReviewPage bot={detail} /> : <WorkPage bot={detail} />;
+    return reviews ? <ReviewPage key={detail.id} bot={detail} /> : <WorkPage bot={detail} />;
   };
   // why it does not work now, over its work (its settings say it themselves)
   const why = card && !card.draft && !gear && row?.tone ? statusReason(card, t) : '';

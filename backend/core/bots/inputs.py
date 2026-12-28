@@ -94,9 +94,17 @@ Bot's comments the source lists: resolved or not, None when the source keeps no 
 it; its text; where it sits, ``TOP`` for the change's top, None when not known; the replies
 under it, oldest first, each text at most ``REPLY_MAX`` characters; with ``text=False``
 only ``fixed`` is needed, and a source may skip the reads the rest takes),
-``change_state(thread)`` -> ``{"status": "open" | "merged" | "abandoned",
-"approved": bool}`` and, when the source gives them, ``title``, ``author`` and
-``created_at`` (the change now, for the Bots page's table, ``core.bots.review_table``),
+``change_state(thread)`` -> ``{"status": "open" | "merged" | "abandoned" | "unknown",
+"approved": bool | None}`` (None: it could not be read this time) and, when the source gives
+them, ``title``, ``author``,
+``created_at``, ``revision`` (the change's current revision, above the thread's when a
+newer one is out), ``approved_by`` (names) and ``changed_at`` (when it was merged or given
+up on, ISO) (the change now, for the Bots page's table, ``core.bots.review_table``; a
+status word the source does not know is ``unknown``, never ``open``: ``unknown_status``
+logs it once), ``file_now(thread, file)`` -> the text of ``<package>:<path>`` on the branch
+the change goes to, or None when it cannot be told, and ``changes_named(thread, file,
+text)`` -> ``[{"change", "url", "at"}]``, the merged changes a reply names (both for
+``core.bots.review_after_merge``),
 ``package_links(thread)`` (links a comment may keep) and
 ``followups(bot_id, follow)`` -> ``(threads, stops)`` (for the changes the Bot follows,
 ``core.bots.review.following``: a follow-up thread per change someone replied on, and
@@ -126,7 +134,7 @@ Public: ``INPUT_KINDS``, ``declare_kind``, ``LEGACY_ACCEPTED_INPUTS``, ``accepte
 ``digest_rank``, ``InputAdapter``, ``BotView``, ``cursor_for``, ``check_every``,
 ``CHECK_EVERY_S``, ``register``, ``adapter_for``, ``adapters``, ``is_structured``,
 ``readable_kinds``, ``PERSONAL_KINDS``, ``WORK``, ``REPLY``, ``REVIEW``,
-``work_of``, ``ReviewComment``, ``ReviewSources``, ``register_review_source``,
+``work_of``, ``ReviewComment``, ``ReviewSources``, ``unknown_status``, ``register_review_source``,
 ``review_sources``, ``report_health``, ``forget_health``, ``unhealthy``, ``health``,
 ``health_sources``, ``input_health``, ``source_configured``, ``configured_of``,
 ``is_configured``, ``is_registered``.
@@ -392,6 +400,20 @@ def _stop(value: Any) -> dict:
     return {"why": str(value), "revision": None}
 
 
+#: the status words already logged as not known (``unknown_status``)
+_UNKNOWN_WORDS: set[tuple[str, str]] = set()
+
+
+def unknown_status(source: str, word: str) -> str:
+    """``"unknown"``, for a status *word* the review source *source* does not know: logged
+    once per word in this process, so a word the review system added is found."""
+    if (source, word) not in _UNKNOWN_WORDS:
+        _UNKNOWN_WORDS.add((source, word))
+        logger.warning("bots inputs: %s gives a change the status %r, which it does not know; its state "
+                       "is shown as not known", source, word[:60])
+    return "unknown"
+
+
 class ReviewSources:
     """The ``code_review`` adapter: every registered review source behind one input
     (module docstring). A call about a thread goes to the source its ``ref["source"]``
@@ -573,6 +595,18 @@ class ReviewSources:
         ``change_state(thread)``); None when the source cannot say."""
         fn = getattr(self._source(thread), "change_state", None)
         return None if not callable(fn) else dict(await fn(thread))
+
+    async def file_now(self, thread: BotThread, file: str) -> Optional[str]:
+        """*file*'s text on the branch the change goes to, from the thread's source (an
+        optional ``file_now``); None when it, or the source, cannot tell."""
+        fn = getattr(self._source(thread), "file_now", None)
+        return None if not callable(fn) else await fn(thread, file)
+
+    async def changes_named(self, thread: BotThread, file: str, text: str) -> list[dict]:
+        """The merged changes *text* names, from the thread's source (an optional
+        ``changes_named``); none when it cannot say."""
+        fn = getattr(self._source(thread), "changes_named", None)
+        return [] if not callable(fn) else list(await fn(thread, file, text))
 
     def package_links(self, thread: BotThread) -> list[str]:
         """The links of the change's own packages a comment may keep (an optional

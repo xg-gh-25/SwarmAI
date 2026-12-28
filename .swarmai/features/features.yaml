@@ -592,11 +592,12 @@ features:
   - id: bots-review-work-page-t6vn
     title: A review Bot's page shows what needs the person at once
     reach: Click Bots in the left nav, then the review Bot in the list
-    expect: Within 2 s it shows what is ready to approve and what was merged unfixed, the same number as beside the Bot in the list; what is only for the person to see is behind its count; the change whose state is stale is not offered for approval
+    expect: Within 2 s it shows what is ready to approve and what was merged unfixed, the same number as beside the Bot in the list; what is only for the person to see is behind its count; a change whose state is stale, that was cancelled or that has a newer version is not offered for approval; a problem fixed since by a later change is listed as fixed, naming it
     target: app
     owns:
       - backend/core/bots/review_table.py
       - backend/core/bots/review_live.py
+      - backend/core/bots/review_after_merge.py
       - backend/routers/bots.py
       - desktop/src/components/bots/ReviewPage.tsx
       - desktop/src/components/bots/reviewGroups.ts

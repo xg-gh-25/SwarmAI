@@ -84,6 +84,11 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
                           "body": "The id may count as personal data in this log."}]),
         _review("CR-1007", h(70), title="Bump the client library", author="maria", status="merged"),
         _review("CR-1008", h(90), title="Fix a typo in the README", author="tom", status="merged"),
+        # given up on, a newer version out, and merged unfixed but fixed by a later change
+        _review("CR-1009", h(20), title="Try the new queue client", author="maria"),
+        _review("CR-1010", h(8), title="Page the order history", author="tom"),
+        _review("CR-1011", h(60), title="Load the rates at start", author="li", view="has-blocking",
+                comments=[_bug("r2p2", "Rates are read before they load", 21)]),
     ]
     path = ledger.ledger_path(BOT)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,8 +97,17 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
             fh.write(json.dumps(r, ensure_ascii=False) + "\n")
     fresh, old = h(0.05).isoformat(), h(2).isoformat()
 
-    def entry(status: str, at: str, details: dict | None = None) -> dict:
-        return {"state": {"status": status, "approved": False}, "state_at": at, "facts": {},
+    def news(what: str, at: datetime, revision: int | None = None) -> dict:
+        return {"what": what, "at": at.isoformat(), "seen": at.isoformat(), "by": [], "revision": revision}
+
+    def check(verdict: str, why: str, *by: str) -> dict:
+        return {"verdict": verdict, "at": h(1).isoformat(), "looked_at": h(1).isoformat(), "why": why, "sha": "",
+                "seen": [], "by": [{"change": c, "url": f"{HOST}/r/{c}", "revision": None} for c in by]}
+
+    def entry(status: str, at: str, details: dict | None = None, *, revision: int = 2, changes: tuple = (),
+              checks: dict | None = None) -> dict:
+        return {"state": {"status": status, "approved": False, "revision": revision}, "state_at": at, "facts": {},
+                "changes": list(changes), "checks": checks or {},
                 "details": details or {}, "details_at": at, "refs": sorted(details or {}), "error": "",
                 "tried_at": at}
     detail = lambda fixed, replies=(): {"fixed": fixed, "content": "", "location": None,  # noqa: E731
@@ -101,11 +115,18 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
     _write_json(review_live._path(BOT), {"v": review_live.VERSION, "changes": {
         f"{SOURCE}:CR-1001": entry("open", fresh),
         f"{SOURCE}:CR-1002": entry("open", old),
-        f"{SOURCE}:CR-1003": entry("merged", fresh, {"r2p1": {**detail(False), "location": "TOP"}, "r2p2": detail(False)}),
+        f"{SOURCE}:CR-1003": entry("merged", fresh, {"r2p1": {**detail(False), "location": "TOP"}, "r2p2": detail(False)},
+                                   changes=(news("merged", h(40)),),
+                                   checks={"r2p2": check("there", "Entries are still only ever added.")}),
         f"{SOURCE}:CR-1004": entry("merged", fresh, {"r2p1": {**detail(False), "location": "TOP"},
                                                      "r2p2": detail(True, [{"author": "maria", "text": "Bounded at 1000."}])}),
         f"{SOURCE}:CR-1005": entry("open", fresh, {"r2p1": {**detail(False), "location": "TOP"}, "r2p2": detail(False)}),
         f"{SOURCE}:CR-1006": entry("open", fresh),
+        f"{SOURCE}:CR-1009": entry("abandoned", fresh, changes=(news("cancelled", h(2)),)),
+        f"{SOURCE}:CR-1010": entry("open", fresh, revision=3, changes=(news("revision", h(1), 3),)),
+        f"{SOURCE}:CR-1011": entry("merged", fresh, {"r2p1": {**detail(False), "location": "TOP"}, "r2p2": detail(False)},
+                                   changes=(news("merged", h(50)),),
+                                   checks={"r2p2": check("gone", "The rates are loaded before the first read now.", "CR-1012")}),
     }})
     return records
 
@@ -124,7 +145,7 @@ def main() -> int:
     if args.json:
         from core.bots import ledger, review_live, review_table
         table = review_table.rows(ledger.read_ledger(BOT), review_live.load(BOT), now=now,
-                                  stale_s=review_live.stale_after_s())
+                                  stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s())
         table["refreshing"] = False
         Path(args.json).write_text(json.dumps(table, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return 0

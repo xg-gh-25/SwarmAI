@@ -21,7 +21,7 @@ import { dueTile } from './agenda';
 import { asksOf, proposalsOf } from './decisions';
 import { useInboxItems } from './InboxPage';
 import { useReviewGroups } from './ReviewPage';
-import { changeId, titleOf, unfixedId } from './reviewGroups';
+import { changeId, readText, titleOf, unfixedId, unfixedLine } from './reviewGroups';
 import { settingsOf } from './stopped';
 import { INBOX_BOT, JOBS, waitsLong, type BotRow } from './roster';
 import { jobHealth } from './jobHealth';
@@ -241,7 +241,7 @@ function Approve({ r }: { r: BotRow }) {
       {groups.approve.slice(0, ROWS).map((x) => (
         <div key={changeId(x)} className="lk-row" data-testid="bots-approve">
           <Face name={x.author || x.change} small />
-          <span className="lk-say"><b className="lk-cut font-semibold">{titleOf(x)}</b><small className="lk-cut">{[x.author, x.change, x.what !== titleOf(x) && x.what].filter(Boolean).join(' · ')}</small></span>
+          <span className="lk-say"><b className="lk-cut font-semibold">{titleOf(x)}</b><small className="lk-cut">{[x.author, x.change, readText(x, t), x.what !== titleOf(x) && x.what].filter(Boolean).join(' · ')}</small></span>
           <Act small out onClick={() => open(x.url)}>{t('ui.BotReviewTable.goApprove')}</Act>
         </div>
       ))}
@@ -250,6 +250,7 @@ function Approve({ r }: { r: BotRow }) {
 }
 
 function Unfixed({ r }: { r: BotRow }) {
+  const { t } = useTranslation();
   const { go } = useBots();
   const { q, groups } = useReviewGroups(r.key, r.row?.last_wake_at);
   return (
@@ -258,7 +259,7 @@ function Unfixed({ r }: { r: BotRow }) {
       {groups.merged.slice(0, ROWS).map((u) => (
         <button key={unfixedId(u)} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'merged', id: unfixedId(u) })} data-testid="bots-card-thing">
           <span className="lk-bar" data-hue="error" />
-          <span className="lk-say"><span className="lk-cut2">{u.f.title || u.f.ref}</span><small className="lk-cut">{[u.row.author, u.row.change].filter(Boolean).join(' · ')}</small></span><Chevron />
+          <span className="lk-say"><span className="lk-cut2">{u.f.title || u.f.ref}</span><small className="lk-cut2">{unfixedLine(u, t)}</small></span><Chevron />
         </button>
       ))}
     </Part>

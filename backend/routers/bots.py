@@ -109,7 +109,7 @@ class TrackedCloseIn(BaseModel):
 class ReviewChoiceIn(BaseModel):
     #: the item id the table gave (``core.bots.review_table``, choices)
     item: str = Field(..., min_length=1, max_length=400)
-    choice: Literal["no_follow", "todo", "handed", "ignore", "sent"]
+    choice: Literal["no_follow", "todo", "handed", "ignore", "sent", "fixed", "not_fixed"]
     #: the ToDo made to follow it up (``todo`` only)
     todo: Optional[str] = Field(None, max_length=100)
 
@@ -645,7 +645,7 @@ async def kept_comments(bot_id: str) -> dict:
 def _review_table(bot_id: str, days: int) -> dict:
     from core.bots import ledger, review_live, review_table
     return review_table.rows(ledger.read_ledger(bot_id), review_live.load(bot_id), days=days,
-                             stale_s=review_live.stale_after_s())
+                             stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s())
 
 
 @router.get("/{bot_id}/reviews")
@@ -673,14 +673,14 @@ async def refresh_reviewed_changes(bot_id: str, request: Request) -> dict:
     _the_person(request, "refreshing a Bot's reviewed changes")
     await _nav(_bot_or_404, bot_id)
     from core.bots import review_live
-    review_live.start(bot_id)
+    review_live.start(bot_id, asked=True)
     return {"refreshing": True}
 
 
 @router.post("/{bot_id}/reviews/choice")
 async def review_choice(bot_id: str, body: ReviewChoiceIn, request: Request) -> dict:
     """The person's choice about one comment or kept item on the Work page (不跟进, a ToDo
-    made or a chat started to follow it up, 忽略, 发到 CR), recorded in the Bot's ledger
+    made or a chat started to follow it up, 忽略, 发到 CR, fixed or not fixed since), recorded in the Bot's ledger
     (``executor.record_review_choice``); the page leaves the item out of its group from
     then on. 404 for an item the table does not show, or a choice that does not fit it."""
     by = _the_person(request, "recording a choice on a Bot's reviewed changes")

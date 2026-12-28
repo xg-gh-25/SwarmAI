@@ -130,6 +130,8 @@
   "restReviewing": "还在审",
   "restFixed": "已经修好",
   "restClean": "没问题",
+  "restCancelled": "已取消",
+  "sinceLooked": "你上次看过之后",
   "restKept": "30 天内留给你的",
   "restTracked": "在跟踪的",
   "copyAndOpen": "复制并打开",

@@ -69,6 +69,9 @@ def dated(cid: str = "CR-1", rev: int = 2, **kw) -> BotThread:
     # 2. an abandoned change needs nothing, whatever else holds
     ("abandoned", 1, "duplicate", "none"),
     ("abandoned", 0, None, "none"),
+    # nor does one whose state is not known: never open, never approvable
+    ("unknown", 1, None, "none"),
+    ("unknown", 0, "aligned", "none"),
     # 3. an open blocking comment, not merged: before the direction
     ("open", 1, "conflict", "wait"),
     ("open", 1, None, "wait"),
@@ -361,6 +364,7 @@ def test_the_table_rows_live_state_and_counts(client, monkeypatch):
     assert first["live"] is True and first["advice"] == "wait"
     assert [x["advice"] for x in body["rows"]] == ["dont_approve", "approve", "wait"]
     assert body["counts"] == {"reviewed": 3, "need_you": 2, "approve": 1, "done": 0,
+                              "reviewing": 2, "cancelled": 0, "unfixed": 0,
                               "blocking": 1, "blocking_open": 1, "for_you": 0, "summaries": 1, "silent": 2,
                               "fixed": 0, "wakes": 0}
     assert [x["can_approve"] for x in body["rows"]] == [False, True, False]
@@ -493,9 +497,11 @@ def test_crux_gives_the_created_time_and_the_change_state(tmp_path):
     # the approval rules met with nobody approving is not an approval
     facts = {"title": info.summary, "author": info.author, "created_at": thread.facts["created_at"]}
     assert all(facts.values())
-    assert asyncio.run(src.change_state(thread)) == {"status": "open", "approved": False, **facts}
+    facts["revision"] = 2
+    assert asyncio.run(src.change_state(thread)) == {"status": "open", "approved": False, "approved_by": [], **facts}
     server.approval = {"approved": True, "allApprovals": [{"id": "carol"}]}
-    assert asyncio.run(src.change_state(thread)) == {"status": "open", "approved": True, **facts}
+    assert asyncio.run(src.change_state(thread)) == {"status": "open", "approved": True, "approved_by": ["carol"],
+                                                     **facts}
     server.changes["CR-100000001"]["status"] = "DISCARDED"
     assert asyncio.run(src.change_state(thread))["status"] == "abandoned"
     server.changes["CR-100000001"]["merged"] = True
@@ -519,7 +525,7 @@ def test_github_gives_the_created_time_and_the_change_state(tmp_path):
     thread = src._thread(f"{REPO}#8", snap, 1, world.files)
     assert thread.facts["created_at"] == "2026-12-06T07:00:00Z"
     state = asyncio.run(src.change_state(thread))
-    assert state == {"status": "open", "approved": False, "title": snap["title"], "author": snap["author"],
+    assert state == {"status": "open", "approved": False, "approved_by": [], "revision": 1, "title": snap["title"], "author": snap["author"],
                      "created_at": "2026-12-06T07:00:00Z"} and snap["title"] and snap["author"]
     world.reviews = [{"id": 1, "state": "APPROVED", "user": {"login": "dana"}},
                      {"id": 2, "state": "COMMENTED", "user": {"login": "dana"}}]
@@ -629,19 +635,20 @@ def test_a_merged_row_without_bot_comments_is_final_and_never_read(client):
     inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=3), blocking=False, status="merged")     # final, no refs
-    _reviewed("CR-2", at=now - timedelta(hours=2), blocking=False, status="abandoned")  # final, no refs
+    _reviewed("CR-2", at=now - timedelta(hours=2), blocking=False, status="abandoned")  # may be opened again
     _reviewed("CR-3", at=now - timedelta(hours=1), blocking=False)                      # open
     _reviewed("CR-4", at=now, status="merged")                                          # merged, with refs
     rows = {x["change"]: x for x in _read(client).json()["rows"]}
-    assert {c[1] for c in live.calls} == {"CR-3", "CR-4"}
-    for cid, status in (("CR-1", "merged"), ("CR-2", "abandoned")):
+    assert {c[1] for c in live.calls} == {"CR-2", "CR-3", "CR-4"}
+    # one given up on and opened again is open now
+    for cid, status in (("CR-1", "merged"), ("CR-2", "open")):
         assert rows[cid]["live"] is True and rows[cid]["live_error"] == "" and rows[cid]["status"] == status
         assert rows[cid]["title"] == f"Title of {cid}" and rows[cid]["author"] == "bob"
     # a later follow stop makes an open record final too
     live.calls.clear()
     executor.record(BOT, "follow", stage="stopped", key="crux:CR-3", revision=2, why="merged")
     rows = {x["change"]: x for x in _read(client).json()["rows"]}
-    assert {c[1] for c in live.calls} == {"CR-4"} and rows["CR-3"]["status"] == "merged"
+    assert {c[1] for c in live.calls} == {"CR-2", "CR-4"} and rows["CR-3"]["status"] == "merged"
 
 
 def test_only_the_rows_to_read_count_toward_the_live_bound(client, monkeypatch):
@@ -753,6 +760,7 @@ def test_the_counts_over_all_rows(monkeypatch):
     records.append({"kind": "wake", "at": (now - timedelta(days=9)).isoformat(), "outcome": "done"})
     got = review_table.rows(records, kept, now=now)
     assert got["counts"] == {"reviewed": 3, "need_you": 1, "approve": 0, "done": 2, "blocking": 2,
+                             "reviewing": 0, "cancelled": 0, "unfixed": 1,
                              "blocking_open": 1, "for_you": 3, "summaries": 1, "silent": 1,
                              "fixed": 1, "wakes": 1}
 
@@ -794,7 +802,7 @@ def test_a_finding_kept_for_the_person_carries_its_confidence():
               "source": "crux", "revision": 1, "status": "merged", "at": "2026-12-14T00:00:00+00:00",
               "for_you": [kept]}
     row = _row(record, [record], None, "")
-    assert row["for_you"] == [{**kept, "item": "crux:CR-1@1#y0", "choice": None}]
+    assert row["for_you"] == [{**kept, "item": "crux:CR-1@1#y0", "choice": None, "group": "for_you"}]
 
 
 # ── the Work page reads the store, the runtime keeps it fresh (design 2026-12-15) ──

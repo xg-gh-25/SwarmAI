@@ -128,8 +128,32 @@ export type ReviewAdvice = 'fix_after_merge' | 'wait' | 'dont_approve' | 'approv
 export type FindingState = 'open' | 'fixed' | 'kept' | 'unknown';
 /** What the person chose about a comment or kept item on the Work page (backend
  *  core/bots/review_table.CHOICES, recorded in the Bot's ledger): not followed up, a ToDo
- *  made or a chat started to follow it up, ignored, or taken to the change by the person. */
-export type ReviewChoice = 'no_follow' | 'todo' | 'handed' | 'ignore' | 'sent';
+ *  made or a chat started to follow it up, ignored, taken to the change by the person, or
+ *  fixed / not fixed since it was merged, over what the Bot found. */
+export type ReviewChoice = 'no_follow' | 'todo' | 'handed' | 'ignore' | 'sent' | 'fixed' | 'not_fixed';
+
+/** The Bot's last look at the code for a problem merged unfixed (backend
+ *  core/bots/review_after_merge): gone, still there, or it could not tell. */
+export interface ReviewCheck {
+  verdict: 'gone' | 'there' | 'unsure';
+  /** when that was found, and when the code was last looked at */
+  at: string;
+  looked_at: string;
+  why: string;
+  /** the changes that may have fixed it; `revision`: the version of that change */
+  by: Array<{ change: string; url: string | null; revision: number | null }>;
+}
+
+/** Something the Bot saw change on a change since its review; `seen`: when it saw it. */
+export interface ReviewNews {
+  what: 'merged' | 'cancelled' | 'approved' | 'revision' | 'fixed';
+  at: string;
+  seen: string;
+  by: string[];
+  revision: number | null;
+  /** `fixed`: which problem */
+  title?: string;
+}
 
 export interface ReviewFinding {
   severity: string | null;
@@ -152,6 +176,11 @@ export interface ReviewFinding {
   item?: string;
   /** the newest choice recorded for it */
   choice?: ReviewChoice | null;
+  /** where it is listed (core/bots/review_table, What a row is); null: nowhere */
+  group: 'unfixed' | 'fixed' | 'for_you' | null;
+  check?: ReviewCheck | null;
+  /** who says it was fixed after the merge */
+  fixed_since?: 'bot' | 'person' | null;
 }
 
 /** One change a review Bot reviewed lately (GET /bots/{id}/reviews), its latest review. */
@@ -175,10 +204,24 @@ export interface ReviewedChange {
   findings: ReviewFinding[];
   for_you: Array<{ severity: string; title: string; file: string; line: number; end_line: number; body: string;
     /** the Bot's confidence in it (0-10), when the backend sends it */
-    confidence?: number | null; item?: string; choice?: ReviewChoice | null }>;
+    confidence?: number | null; item?: string; choice?: ReviewChoice | null; group: 'for_you' | null }>;
   blocking_open: number;
-  status: 'open' | 'merged' | 'abandoned';
+  /** `unknown`: the review site says something the backend does not know, never `open` */
+  status: 'open' | 'merged' | 'abandoned' | 'unknown';
   approved: boolean;
+  approved_by?: string[];
+  /** where the row is listed, and why one still in review is not offered for approval: the
+   *  one classification every count is made of (core/bots/review_table, What a row is) */
+  group: 'approve' | 'unfixed' | 'reviewing' | 'cancelled' | 'done';
+  why: 'unknown' | 'newer' | 'wait' | 'dont_approve' | 'approved' | 'stale' | null;
+  /** the review had nothing to say */
+  silent: boolean;
+  /** a version newer than the reviewed one is out */
+  newer_revision?: number | null;
+  /** its state was read long enough ago to say when */
+  read_late?: boolean;
+  /** oldest first */
+  changes?: ReviewNews[];
   /** false: the state is what the records last saw (``live_error`` says why) */
   live: boolean;
   live_error: string;
@@ -187,7 +230,7 @@ export interface ReviewedChange {
   stale?: boolean;
   /** when the Bot runtime last read the change's state (null: never; absent: a final row) */
   live_at?: string | null;
-  /** open, not approved, advice approve and its state fresh: the only rows offered for approval */
+  /** open, not approved, no newer version, advice approve and its state fresh: the only rows offered for approval */
   can_approve?: boolean;
 }
 
@@ -195,6 +238,7 @@ export interface ReviewTable {
   days: number;
   rows: ReviewedChange[];
   counts: { reviewed: number; need_you: number; approve: number; done: number;
+    reviewing?: number; cancelled?: number; unfixed?: number;
     blocking?: number; blocking_open?: number; for_you?: number; summaries?: number; silent?: number;
     fixed?: number; wakes?: number };
   /** the newest state read of a shown row (null: none was read yet) */

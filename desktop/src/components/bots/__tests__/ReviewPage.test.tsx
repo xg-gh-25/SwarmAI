@@ -10,7 +10,13 @@
  *   - what is kept for the person's eyes, still under review, fixed or clean is counted at the
  *     end and never in the headline; every kept comment stays reachable;
  *   - a choice that cannot be written keeps the row and says so;
- *   - opening reads no review system; refresh asks the Bot runtime.
+ *   - opening reads no review system; refresh asks the Bot runtime;
+ *   - a change shows its state now: a cancelled one waits nowhere and is said to be, a newer
+ *     version is named and takes the approval away, an unknown state is said to be unknown;
+ *   - a problem the Bot found fixed since the merge is listed as fixed, naming the change, and
+ *     the person can say otherwise, either way; one still there says when it was looked at;
+ *   - what changed since the last visit is listed once, never on the first visit; a state read
+ *     long ago says when.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -19,7 +25,7 @@ import tableFixture from '../../layout/__fixtures__/bot-reviews.json';
 import reviewPage from '../../layout/__fixtures__/bot-page-review.json';
 import * as opener from '../../../utils/openExternal';
 import * as clip from '../../../utils/clipboard';
-import { groupsOf, isBlocking, isSummary, placeOf } from '../reviewGroups';
+import { groupsOf, isSummary, placeOf } from '../reviewGroups';
 import { openBots, row, serve, writeNow, said } from './harness';
 import { ApiError } from '../../../services/api';
 
@@ -35,7 +41,11 @@ function page(table: ReviewTable = TABLE) {
   s.bots.reviews.mockImplementation(async () => now);
   s.bots.reviewChoice.mockImplementation(async (_id: string, item: string, choice: string) => {
     const set = <T extends { item?: string }>(f: T) => (f.item === item ? { ...f, choice } : f);
-    now = { ...now, rows: now.rows.map((r) => ({ ...r, findings: r.findings.map(set), for_you: r.for_you.map(set) })) } as ReviewTable;
+    // as the backend's _classify: a choice takes it off its list, "fixed" to the fixed ones
+    const place = <T extends { item?: string; group: string | null }>(f: T) => (f.item !== item ? set(f)
+      : { ...set(f), group: choice === 'fixed' ? 'fixed' : choice === 'not_fixed' ? 'unfixed' : null,
+        ...('state' in f && { fixed_since: choice === 'fixed' ? 'person' : null }) });
+    now = { ...now, rows: now.rows.map((r) => ({ ...r, findings: r.findings.map(place), for_you: r.for_you.map(place) })) } as ReviewTable;
   });
   vi.spyOn(opener, 'openExternal').mockResolvedValue(undefined);
   vi.spyOn(clip, 'copyToClipboard').mockResolvedValue(true);
@@ -48,22 +58,28 @@ describe('the groups', () => {
     expect(g.approve.map((r) => r.change)).toEqual(['CR-1006', 'CR-1001']);
     expect(g.merged.map((i) => `${i.row.change} ${i.f.title}`)).toEqual([`CR-1003 ${MERGED}`]);
     expect(g.forYou.map((k) => k.title)).toEqual(['Log line holds the customer id']);
-    expect(g.fixed.map((i) => i.row.change)).toEqual(['CR-1004']);
-    expect(g.silent.map((r) => r.change)).toEqual(['CR-1001', 'CR-1002', 'CR-1007', 'CR-1008']);
-    expect(g.others.map((o) => `${o.row.change} ${o.why}`)).toEqual(['CR-1005 wait', 'CR-1002 stale']);
+    expect(g.fixed.map((i) => i.row.change)).toEqual(['CR-1004', 'CR-1011']);
+    expect(g.silent.map((r) => r.change)).toEqual(['CR-1001', 'CR-1010', 'CR-1002', 'CR-1007', 'CR-1008']);
+    expect(g.others.map((o) => `${o.row.change} ${o.why}`)).toEqual(['CR-1005 wait', 'CR-1010 newer', 'CR-1002 stale']);
+    expect(g.cancelled.map((r) => r.change)).toEqual(['CR-1009']);
   });
 
   it('a comment never written on the change is the person\'s to look at, not a problem merged', () => {
-    const kept = { ...TABLE.rows[0], change: 'CR-2000', advice: 'fix_after_merge' as const, for_you: [], findings: [{ severity: 'blocking', title: 'Kept', file: 'P:a.py', line: 4, end_line: 6,
-      body: 'b', blocking: true, ref: null, revision: 2, state: 'kept' as const, kind: 'blocking' as const, replies: [], item: 'i', choice: null }] };
+    const kept = { ...TABLE.rows[0], change: 'CR-2000', group: 'done' as const, for_you: [], findings: [{ severity: 'blocking', title: 'Kept', file: 'P:a.py', line: 4, end_line: 6,
+      body: 'b', blocking: true, ref: null, revision: 2, state: 'kept' as const, kind: 'blocking' as const, replies: [], item: 'i', choice: null, group: 'for_you' as const }] };
     const g = groupsOf([kept]);
     expect([g.forYou.length, g.merged.length]).toEqual([1, 0]);
     expect(placeOf(g.forYou[0])).toBe('P:a.py:4-6');
   });
 
+  it('takes the backend\'s group and nothing else: what is offered here is what is counted there', () => {
+    const cancelled = { ...TABLE.rows.find((r) => r.change === 'CR-1001')!, can_approve: true, group: 'cancelled' as const };
+    const g = groupsOf([cancelled]);
+    expect([g.approve.length, g.others.length, g.cancelled.length]).toEqual([0, 0, 1]);
+  });
+
   it('reads an older record without kind by the blocking flag and the missing file', () => {
     const f = TABLE.rows.find((r) => r.change === 'CR-1003')!.findings[1];
-    expect(isBlocking({ ...f, kind: undefined })).toBe(true);
     expect(isSummary({ ...f, kind: undefined, blocking: false, file: '' })).toBe(true);
   });
 });
@@ -76,13 +92,105 @@ describe('the page', () => {
     expect(within(byId('bot-reviews-approve')).getAllByRole('heading').length).toBe(2);
     expect(screen.queryByText(/CR-1002/)).toBeNull();        // stale: not offered
     expect(said(byId('bot-rest-for-you'))).toBe('For your eyes only1');
-    expect(said(byId('bot-rest-others'))).toBe('Still under review2');
-    expect(said(byId('bot-rest-silent'))).toBe('Nothing wrong4');
+    expect(said(byId('bot-rest-others'))).toBe('Still under review3');
+    expect(said(byId('bot-rest-silent'))).toBe('Nothing wrong5');
+    expect(said(byId('bot-rest-cancelled'))).toBe('Cancelled1');
+  });
+
+  const openRest = async (key: string) => { fireEvent.click(await screen.findByTestId(`bot-rest-${key}`)); return byId(`bot-rest-list-${key}`); };
+
+  it('a change says its state now: cancelled and when, a newer version, one read long ago, one not known', async () => {
+    const rows = TABLE.rows.map((r) => (r.change === 'CR-1005' ? { ...r, status: 'unknown', why: 'unknown' } : r)) as ReviewTable['rows'];
+    page({ ...TABLE, rows: rows.map((r) => (r.change === 'CR-1001' ? { ...r, read_late: true } : r)) });
+    expect(said(await openRest('cancelled'))).toMatch(/Try the new queue client.*Cancelled .*ago/);
+    const others = said(await openRest('others'));
+    expect(others).toContain('Version 3 is out, reviewed: 2');
+    expect(others).toContain('State not known, open it to see');
+    expect(others).toMatch(/State not updated · last \d\d\/\d\d/);
+    expect(byId('bot-reviews-approve-CR-1001').textContent).toMatch(/State last read \d\d\/\d\d \d\d:\d\d/);
+    expect(byId('bot-reviews-approve-CR-1006').textContent).not.toMatch(/State last read/);
+  });
+
+  it('a problem the Bot found fixed names the change; "not fixed" puts it back', async () => {
+    const { bots } = page();
+    const list = await openRest('fixed');
+    expect(said(list)).toContain('Fixed by CR-1012');
+    fireEvent.click(within(list).getByText('Rates are read before they load'));
+    expect(list.textContent).toContain('The rates are loaded before the first read now.');
+    fireEvent.click(within(list).getByText('Open CR-1012'));
+    expect(opener.openExternal).toHaveBeenCalledWith('https://reviews.example.com/r/CR-1012');
+    fireEvent.click(byId('bot-reviews-not-fixed'));
+    await writeNow();
+    expect(bots.reviewChoice.mock.calls).toEqual([['rev', 'crux:CR-1011#r2p2', 'not_fixed']]);
+    await waitFor(() => expect(byId('bot-title').textContent).toBe('2 ready to approve, 2 problems merged unfixed'));
+  });
+
+  it('one still there says when it was looked at; "it is fixed" takes it off the list and the number', async () => {
+    const { bots } = page();
+    const merged = await screen.findByTestId('bot-reviews-merged');
+    expect(merged.textContent).toMatch(/Still there, checked \d\d\/\d\d \d\d:\d\d · Merged yesterday/);
+    fireEvent.click(within(merged).getAllByRole('button')[0]);
+    expect(merged.textContent).toContain('Entries are still only ever added.');
+    fireEvent.click(byId('bot-reviews-is-fixed'));
+    expect(byId('bot-title').textContent).toBe('2 ready to approve');
+    expect(byId('bots-count-rev').textContent).toBe('2');
+    await writeNow();
+    expect(bots.reviewChoice.mock.calls).toEqual([['rev', 'crux:CR-1003#r2p2', 'fixed']]);
+    expect(said(await openRest('fixed'))).toContain('You said it is fixed');
+  });
+
+  it('another problem of the same change being fixed is not said of the one still there', async () => {
+    const base = TABLE.rows.find((r) => r.change === 'CR-1011')!;
+    const f = base.findings.find((x) => x.group === 'fixed')!;
+    page({ ...TABLE, rows: [{ ...base, group: 'unfixed', findings: [f, { ...f, item: 'other', ref: 'r2p9', title: 'Rates are never refreshed', group: 'unfixed', fixed_since: null, check: null }] }] });
+    const merged = await screen.findByTestId('bot-reviews-merged');
+    expect(merged.textContent).toContain('Rates are never refreshed');
+    expect(merged.textContent).toContain('Not checked in the code yet');
+    expect(merged.textContent).not.toContain('Fixed by');
+  });
+
+  it('the keyboard goes on at the next problem, and back at the one taken back', async () => {
+    const base = TABLE.rows.find((r) => r.group === 'unfixed')!;
+    const f = base.findings.find((x) => x.group === 'unfixed')!;
+    page({ ...TABLE, rows: [{ ...base, findings: ['a', 'b'].map((i) => ({ ...f, item: i, ref: i, title: `Problem ${i}` })) }] });
+    fireEvent.click(await screen.findByText('Problem a'));
+    byId('bot-reviews-is-fixed').focus();
+    fireEvent.click(byId('bot-reviews-is-fixed'));
+    await waitFor(() => expect(document.activeElement?.closest('button')?.textContent).toContain('Problem b'));
+    fireEvent.click(byId('bots-undo'));
+    await waitFor(() => expect(document.activeElement?.closest('button')?.textContent).toContain('Problem a'));
+  });
+
+  it('what changed since the last visit is listed once, and not on the first visit', async () => {
+    page();
+    await screen.findByTestId('bot-reviews-approve');
+    expect(screen.queryByTestId('bot-reviews-news')).toBeNull();
+    const seen = localStorage.getItem('swarm.bots.looked.rev');
+    expect(Number(seen)).toBeGreaterThan(0);
+    cleanup();
+    vi.restoreAllMocks();
+    const s = serve({ roster: [row('rev')], details: [DETAIL] });
+    localStorage.setItem('swarm.bots.looked.rev', '0');
+    s.bots.reviews.mockResolvedValue(TABLE);
+    const first = openBots({ target: { bot: 'rev' } });
+    const news = await screen.findByTestId('bot-reviews-news');
+    expect(within(news).getAllByRole('button')).toHaveLength(4);
+    expect(said(news)).toMatch(/Rates are read before they load.*Fixed by CR-1012, found/);
+    expect(localStorage.getItem('swarm.bots.looked.rev')).toBe(seen);
+    first.unmount();
+    // back within the same visit: still there
+    const again = openBots({ target: { bot: 'rev' } });
+    await screen.findByTestId('bot-reviews-news');
+    again.unmount();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60_000);
+    openBots({ target: { bot: 'rev' } });
+    await screen.findByTestId('bot-reviews-approve');
+    expect(screen.queryByTestId('bot-reviews-news')).toBeNull();
   });
 
   it('more than six problems: the rest once asked for, and one opened further down does not go when closed', async () => {
-    const base = TABLE.rows.find((r) => r.advice === 'fix_after_merge')!;
-    const f = base.findings.find((x) => isBlocking(x))!;
+    const base = TABLE.rows.find((r) => r.group === 'unfixed')!;
+    const f = base.findings.find((x) => x.group === 'unfixed')!;
     const many = { ...TABLE, rows: [{ ...base, findings: Array.from({ length: 9 }, (_, i) => ({ ...f, item: `i${i}`, ref: `r${i}`, title: `Problem ${i}` })) }] } as ReviewTable;
     page(many);
     const rows = () => within(byId('bot-reviews-merged')).getAllByRole('button').filter((b) => b.classList.contains('lk-row'));
