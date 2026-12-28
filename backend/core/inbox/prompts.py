@@ -173,10 +173,11 @@ later somewhere else: to the same colleague in private, or in the same group. Th
 messages may answer it, or may be about something else entirely.
 
 For every item give:
-- answered: true only when one of those later messages gives what was asked (an answer, a
-  decision, a refusal, or that it is done). A message about another matter, a greeting, or a
-  promise to look at it later is not an answer. When several things are asked, true only when all
-  of them are answered. When you are not sure, false.
+- answered: true when one of those later messages responds to what was asked: it gives it,
+  decides, refuses, says it is done, or takes the matter up with the person's own view or
+  proposal, even when it does not cover every point. What waits is the person's reply, not the
+  work. A message about another matter, a greeting, or only a promise to look at it later is no
+  answer. When you are not sure, false.
 - message: the number of the message that answers it, as written before it (m1, m2, ...); an
   empty string when answered is false.
 
