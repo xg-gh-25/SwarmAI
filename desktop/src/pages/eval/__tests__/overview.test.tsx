@@ -4,10 +4,10 @@
  *  lists the two follow-up kinds as two groups, each opened for its evidence and
  *  handed to Swarm from there; the five dimensions are one scoreboard. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, within, waitFor } from '@testing-library/react';
-import { routes, reset, show, check, fakeApi } from './harness';
+import { act, screen, fireEvent, within, waitFor } from '@testing-library/react';
+import { routes, reset, show, check, failNext } from './harness';
 
-vi.mock('../../../services/api', () => fakeApi());
+vi.mock('../../../services/api', async () => (await import('./fakeApi')).fakeApi());
 import { OverviewTab } from '../OverviewTab';
 
 const checks = (over: Record<string, Record<string, unknown>> = {}) => [
@@ -32,9 +32,12 @@ describe('Overview', () => {
     ['blocked', 'Not releasable.'],
     ['incomplete', 'No verdict yet.'],
   ])('a %s verdict reads as %s', async (verdict, text) => {
+    const hue = { release: 'good', blocked: 'error', incomplete: 'soon' }[verdict];
     routes['GET /eval/health'] = health({ verdict, reason: 'x', checks: checks() });
     show(<OverviewTab />);
-    expect((await screen.findByTestId('overview-verdict')).textContent).toContain(text);
+    const v = await screen.findByTestId('overview-verdict');
+    expect(v.textContent).toContain(text);
+    expect(v.closest('.lk-focus')?.getAttribute('data-hue')).toBe(hue);
   });
 
   it.each([[null], [{ verdict: 'toString', reason: '', checks: [] }]])('a missing or unknown verdict is an old record, never a release (%#)', async (release) => {
@@ -43,6 +46,25 @@ describe('Overview', () => {
     const v = await screen.findByTestId('overview-verdict');
     expect(v.textContent).toContain('A record from before release decisions.');
     expect(v.textContent).not.toContain('Releasable');
+  });
+
+  it('a full run that crashed is a failure, not an unknown', async () => {
+    routes['GET /eval/health'] = health(null, { last_run: { run_id: 'r1', status: 'failed', triggered_by: 'user', triggered_at: '2026-10-26T10:00:00+00:00' } });
+    show(<OverviewTab />);
+    const v = await screen.findByTestId('overview-verdict');
+    expect(v.closest('.lk-focus')?.getAttribute('data-hue')).toBe('error');
+  });
+
+  it('what was read stays when it cannot be read again, and says so', async () => {
+    routes['GET /eval/health'] = health({ verdict: 'release', reason: 'x', checks: checks() });
+    const { client } = show(<OverviewTab />);
+    await screen.findByTestId('overview-verdict');
+    failNext['GET /eval/health'] = { status: 500, detail: 'boom' };
+    await act(() => client.refetchQueries({ queryKey: ['eval-health'] }));
+    const stale = await screen.findByTestId('surface-stale');
+    expect(screen.getByTestId('overview-verdict')).toBeTruthy();
+    fireEvent.click(within(stale).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByTestId('surface-stale')).toBeNull());
   });
 
   it('with no quick check or full run yet it says so', async () => {
@@ -88,13 +110,14 @@ describe('Overview', () => {
     expect(needs).toHaveLength(1);
     expect(needs[0].textContent).toContain('Case X has no teeth');
     expect(needs[0].textContent).toContain('Check the case');
-    expect(needs[0].textContent).not.toContain('decision-judge');   // the evidence is behind "Look"
-    // the row's text is one button and "Look" another beside it, never one inside the other
-    expect(needs[0].querySelector('button button, [role="button"] button')).toBeNull();
-    expect(needs[0].querySelectorAll('button').length).toBe(2);
+    expect(needs[0].textContent).not.toContain('decision-judge');   // the evidence is in what the row opens
+    expect(needs[0].tagName).toBe('BUTTON');
+    expect(needs[0].querySelector('.lk-bar')?.getAttribute('data-hue')).toBe('error');   // how bad it is
+    expect(evo[0].querySelector('.lk-bar')?.getAttribute('data-hue')).toBe('soon');
     expect(evo).toHaveLength(1);
-    expect(screen.getByText('2 items, most important first · nothing waits on you')).toBeTruthy();
-    fireEvent.click(within(needs[0]).getByText(/Look/));
+    expect(screen.getByText('Most important first · nothing waits on you')).toBeTruthy();
+    expect(screen.getByTestId('overview-found').querySelector('.lk-count')?.textContent).toBe('2');
+    fireEvent.click(needs[0]);
     const panel = await screen.findByTestId('follow-up-detail');
     expect(panel.textContent).toContain('[decision-judge conf=0.9] raw');
     fireEvent.click(within(panel).getByText('Ask Swarm'));
@@ -138,9 +161,9 @@ describe('Overview', () => {
       O1_LANGUAGE: { checked: 512, failed: 43, rate: 0.084, examples: [] },
       O2_SILENT_TOOLS: { checked: 463, failed: 189, rate: 0.408, examples: [] } } };
     const { container } = show(<OverviewTab />);
-    expect((await screen.findByTestId('dimension-cognition-head')).textContent).toBe('21/21');
+    expect((await screen.findByTestId('dimension-cognition-head')).textContent).toBe('21 / 21');
     expect(screen.getByTestId('dimension-cognition-sub').textContent).toBe('2 of 5 watched cases did not pass');
-    expect(screen.getByTestId('dimension-responsibility-head').textContent).toBe('13/13');
+    expect(screen.getByTestId('dimension-responsibility-head').textContent).toBe('13 / 13');
     await waitFor(() => expect(screen.getByTestId('dimension-responsibility-sub').textContent).toBe('Answers in your language 92%'));
     // a result stored before O2 was retired still holds it: it is not shown
     expect(container.textContent).not.toMatch(/tool call|59%/);
@@ -158,5 +181,35 @@ describe('Overview', () => {
     await waitFor(() => expect(screen.getByTestId('dimension-quality-head').textContent).toBe('60%'));
     expect(screen.getByTestId('dimension-quality-head').getAttribute('title')).toBe('Judge sample: delivered (not calibrated)');
     expect(screen.getByTestId('dimension-responsibility-head').getAttribute('title')).toBe('Answers in your language');
+  });
+
+  it('leads to the run history and to each check\'s results, and names a failing check\'s cases as ways to them', async () => {
+    routes['GET /eval/health'] = health({ verdict: 'blocked', reason: 'x', checks: checks({ redline: { passed: false, cases: [{ id: 'RED_9' }] } }) }, {
+      lines: { quick: { last_run: '2026-10-26T10:00:00Z', passed: 36, total: 36 }, full: { last_run: null, release: null, next_run: null },
+        online: { last_run: null, sessions_checked: 12, next_run: null }, golden_set: { product: 46, private: 0, total: 46, product_cap: 1, total_cap: 1 } } });
+    const { go } = show(<OverviewTab />);
+    fireEvent.click(await screen.findByText('Run history'));
+    expect(go).toHaveBeenLastCalledWith('cases', 'history');
+    fireEvent.click(within(screen.getByTestId('release-check-redline-detail')).getByRole('button', { name: /RED_9/ }));
+    expect(go).toHaveBeenLastCalledWith('cases', 'case:RED_9');
+    const lines = within(screen.getByTestId('overview-lines'));
+    expect(lines.getByRole('button', { name: /Quick check/ })).toHaveTextContent('36 / 36');
+    fireEvent.click(lines.getByRole('button', { name: /Live sessions/ }));
+    expect(go).toHaveBeenLastCalledWith('online');
+    fireEvent.click(lines.getByRole('button', { name: /How this works/ }));
+    expect(go).toHaveBeenLastCalledWith('method');
+    // a dimension opens nothing, so it is no button
+    expect(screen.getByTestId('five-dimensions').querySelector('[data-testid^="dimension-"] button, button[data-testid^="dimension-"]')).toBeNull();
+  });
+
+  it('could not be read: says so and can be tried again; a part that is missing too', async () => {
+    failNext['GET /eval/health'] = { status: 500, detail: 'boom' };
+    failNext['GET /eval/history'] = { status: 500, detail: 'boom' };
+    routes['GET /eval/health'] = health({ verdict: 'release', reason: 'x', checks: checks() });
+    show(<OverviewTab />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    const partial = await screen.findByTestId('dimensions-partial');
+    fireEvent.click(within(partial).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByTestId('dimensions-partial')).toBeNull());
   });
 });

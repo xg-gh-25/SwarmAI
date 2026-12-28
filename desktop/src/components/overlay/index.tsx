@@ -9,16 +9,12 @@
  * - `SectionLabel`  a block heading: meta, 600, uppercase, muted
  * - `Tabs`          underline tabs, optional count per tab
  * - `ViewSwitch`    a few views of one thing in a bar (a page's tabs, a surface's views)
- * - `SurfaceTabs`   a surface's own views, drawn in the page's bar (its slot), or as a
- *                   `Tabs` row in place where there is no page around it
- * - `Segmented`     a filter: the selected option raised, in the text colour
  * - `StatusBadge`   dot + text in one of five tones
  * - `Hint`          one line of muted explanatory text, no box
  * - `TableHead`     a table header row cell style (`tableHeadClass`)
  * - `ROW_1` / `ROW_2` the two row heights (36 / 48 px)
  */
-import { createContext, useContext, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createContext, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import clsx from 'clsx';
 
 export const ROW_1 = 'min-h-[36px]';
@@ -116,7 +112,7 @@ export function Tabs<K extends string>({ items, value, onChange, label, testid, 
 }
 
 /** The place at the right end of the page's bar (OverlayHost) for the shown surface's own
- *  controls; null where there is no page around it (a surface rendered on its own). */
+ *  controls (drawn there with a portal); null where there is no page around it (a surface rendered on its own). */
 export const HeaderSlotContext = createContext<HTMLElement | null>(null);
 
 /** A few views of one thing, in a bar: one track, the shown view a fill (`.view-switch`). */
@@ -149,63 +145,6 @@ export function ViewSwitch<K extends string>({ items, value, onChange, label, te
           )}
         </button>
       ))}
-    </div>
-  );
-}
-
-/**
- * A surface's own views, at the right end of the page's bar: a small switch, and a "?" for
- * the one that explains how it works (`help`), which goes back to the first view when
- * pressed again. `inline` wraps the plain `Tabs` row used where there is no page around.
- */
-export function SurfaceTabs<K extends string>({ help, inline, ...tabs }: {
-  items: TabItem<K>[]; value: K; onChange: (k: K) => void; label?: string; testid?: string;
-  controls?: string; help?: K; inline?: (row: ReactNode) => ReactNode;
-}) {
-  const slot = useContext(HeaderSlotContext);
-  if (!slot) {
-    const row = <Tabs {...tabs} />;
-    return <>{inline ? inline(row) : row}</>;
-  }
-  const { items, value, onChange } = tabs;
-  const views = items.filter((i) => i.key !== help);
-  const guide = items.find((i) => i.key === help);
-  return createPortal(
-    <>
-      {views.length > 1 && <ViewSwitch {...tabs} items={views} />}
-      {guide && (
-        <button type="button" className="icon-btn-lg rounded-full text-[var(--color-text-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)] aria-pressed:text-[var(--color-text)] aria-pressed:bg-[var(--color-hover)]"
-          aria-pressed={value === guide.key} title={guide.label} aria-label={guide.label} data-testid={guide.testid}
-          onClick={() => onChange(value === guide.key ? views[0].key : guide.key)}>
-          <span className="material-symbols-outlined icon-md" aria-hidden>help</span>
-        </button>
-      )}
-    </>,
-    slot,
-  );
-}
-
-export interface SegmentOption<K extends string> { key: K; label: string; testid?: string }
-
-export function Segmented<K extends string>({ options, value, onChange, label }: {
-  options: SegmentOption<K>[]; value: K; onChange: (k: K) => void; label?: string;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      {label && <span className="text-meta font-semibold uppercase tracking-[0.06em] text-[var(--color-text-muted)]">{label}</span>}
-      <div role="radiogroup" className="flex items-center gap-0.5 rounded-md border border-[var(--color-border)] p-0.5">
-        {options.map((o) => {
-          const on = o.key === value;
-          return (
-            <button key={o.key} type="button" role="radio" aria-checked={on} data-testid={o.testid}
-              onClick={() => onChange(o.key)}
-              className={clsx('h-6 px-2.5 rounded text-small transition-colors',
-                on ? 'bg-[var(--color-hover)] text-[var(--color-text)] font-semibold' : 'text-[var(--color-text-muted)]')}>
-              {o.label}
-            </button>
-          );
-        })}
-      </div>
     </div>
   );
 }

@@ -160,8 +160,8 @@ features:
     spec: specs/better-view-t9kc.spec.ts
   - id: capabilities-view-6qa4
     title: Capabilities lists the built-in apps
-    reach: Click Settings in the left nav, then Capabilities
-    expect: The Apps view lists app cards, with Skills, Experts and Connections views to switch to
+    reach: Click Settings in the left nav, then Capabilities; choose Skills and open one
+    expect: The Apps view lists app cards, with Skills, Experts and Connections in the page's head to switch to; a skill opens at the right, and Escape closes it and not the page
     target: app
     owns:
       - backend/core/ingestion/
@@ -171,6 +171,7 @@ features:
       - backend/routers/skills.py
       - backend/skills/
       - desktop/src/components/layout/CapabilitiesOverlay.tsx
+      - desktop/src/components/layout/capabilities/
     spec: specs/capabilities-view-6qa4.spec.ts
   - id: chat-tab-draft-nfu9
     title: Each chat tab keeps its own unsent draft

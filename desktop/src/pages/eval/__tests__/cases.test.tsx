@@ -6,10 +6,10 @@
  *  the form sends the shape the backend admits and shows each admission check's own
  *  result. Run history: the release record and a started or crashed full run. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { routes, reset, show, calls, check, failNext, fakeApi } from './harness';
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { routes, reset, show, calls, check, failNext } from './harness';
 
-vi.mock('../../../services/api', () => fakeApi());
+vi.mock('../../../services/api', async () => (await import('./fakeApi')).fakeApi());
 vi.mock('../../../utils/openExternal', () => ({ openExternal: vi.fn() }));
 import { CasesTab } from '../CasesTab';
 
@@ -246,7 +246,7 @@ describe('Cases: a layer keeps focus and what the user typed', () => {
     await screen.findByTestId('case-detail');
     expect(panel.getAttribute('aria-modal')).toBe('true');
     expect(panel.contains(document.activeElement)).toBe(true);
-    const items = Array.from(panel.querySelectorAll<HTMLElement>('button:not([disabled]), summary'));
+    const items = Array.from(panel.querySelectorAll<HTMLElement>('button:not([disabled])'));
     items[items.length - 1].focus();
     fireEvent.keyDown(panel, { key: 'Tab' });
     expect(document.activeElement).toBe(items[0]);
@@ -283,6 +283,21 @@ describe('Cases: a layer keeps focus and what the user typed', () => {
     fireEvent.click(screen.getByTestId('case-panel').parentElement!);   // the backdrop
     fireEvent.click(screen.getByTestId('discard-ok'));
     expect(screen.queryByTestId('case-panel')).toBeNull();
+  });
+
+  it('asking Swarm to write the case asks first when something is typed: it is not carried over', async () => {
+    const { actions } = show(<CasesTab />);
+    fireEvent.click(await screen.findByTestId('add-case'));
+    fireEvent.click(await screen.findByTestId('form-ask'));
+    expect(actions.askSwarm).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByTestId('form-id'), { target: { value: 'MY_CASE' } });
+    fireEvent.click(screen.getByTestId('form-ask'));
+    expect(actions.askSwarm).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('form-leave-cancel'));
+    expect((screen.getByTestId('form-id') as HTMLInputElement).value).toBe('MY_CASE');
+    fireEvent.click(screen.getByTestId('form-ask'));
+    fireEvent.click(screen.getByTestId('form-leave-ok'));
+    expect(actions.askSwarm).toHaveBeenCalledTimes(2);
   });
 
   it('switching the kind of case keeps what was typed', async () => {
@@ -325,6 +340,21 @@ describe('Cases: a layer keeps focus and what the user typed', () => {
 });
 
 describe('Run history', () => {
+  it('runs that cannot be read again stay, and it says so once', async () => {
+    routes['GET /eval/history'] = [{ run_id: 'f1', line: 'full', triggered_by: 'user', triggered_at: '2026-10-26T10:00:00+00:00', cases_passed: 3, cases_failed: 0, release: { verdict: 'release', reason: 'x', checks: [] } }];
+    const { client } = show(<CasesTab focus="history" />);
+    const before = (await screen.findByTestId('run-history')).textContent;
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    const shown = screen.getByTestId('run-history').textContent;
+    expect(shown!.length).toBeGreaterThanOrEqual(before!.length);
+    failNext['GET /eval/history'] = { status: 500, detail: 'boom' };
+    failNext['GET /eval/health'] = { status: 500, detail: 'boom' };
+    await act(() => client.refetchQueries());
+    expect(await screen.findAllByTestId('surface-stale')).toHaveLength(1);
+    expect(screen.getByTestId('run-history').textContent).toContain(shown);
+    expect(screen.queryByText('Could not load this part.')).toBeNull();
+  });
+
   it('the release record lists full runs with a decision; older ones only on request', async () => {
     routes['GET /eval/health'] = emptyHealth;
     routes['GET /eval/history'] = fullRuns();
@@ -438,11 +468,10 @@ describe('Cases: one layer mechanism for focus and Escape', () => {
     fireEvent.click(await row('OFF_1'));
     const panel = await screen.findByTestId('case-panel');
     await screen.findByTestId('case-detail');
-    const how = within(screen.getByTestId('case-how')).getByText('How it is checked');
+    const how = within(screen.getByTestId('case-how')).getByText('How it is checked').closest('button')!;
     how.focus();                                   // the last control a person can reach
     fireEvent.keyDown(how, { key: 'Tab' });
-    // wraps to the first control; a hidden "See the judge" link inside the closed
-    // section is not counted as the last one
+    // wraps to the first control: what the closed section holds is not counted
     expect(document.activeElement).toBe(screen.getByLabelText('Close'));
     (document.activeElement as HTMLElement).blur();  // a focused control was removed: focus is on <body>
     expect(document.activeElement).toBe(document.body);
@@ -479,7 +508,7 @@ describe('Cases: one layer mechanism for focus and Escape', () => {
 
   it('a panel opened from another tab (no opener left) gives focus to the tab panel when it closes', async () => {
     const tabpanel = document.createElement('div');
-    tabpanel.id = 'eval-scroll'; tabpanel.tabIndex = -1;
+    tabpanel.id = 'surface-panel'; tabpanel.tabIndex = -1;
     document.body.appendChild(tabpanel);
     routes['GET /eval/golden-set/RED_1'] = { ...gc('RED_1', { release_tier: 'red' }), history: [] };
     show(<CasesTab focus="case:RED_1" />);

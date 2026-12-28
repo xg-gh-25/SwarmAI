@@ -2,11 +2,11 @@
  *  Swarm" closes the overlay only when a chat tab took the prompt (else it says so),
  *  Method holds the Guide's twelve sections and the judges, and the flywheel links. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { routes, reset, fakeApi, show } from './harness';
+import { routes, reset, show } from './harness';
 
-vi.mock('../../../services/api', () => fakeApi());
+vi.mock('../../../services/api', async () => (await import('./fakeApi')).fakeApi());
 vi.mock('../../../services/chat', () => ({ chatService: { getSession: vi.fn(async (id: string) => (id === 'gone' ? null : { id })) } }));
 import EvalOverlay from '../EvalOverlay';
 import { GuideTab } from '../GuideTab';
@@ -66,6 +66,8 @@ describe('Eval overlay', () => {
     expect(dispatchPrompt).toHaveBeenCalledWith(expect.stringContaining('Review session gone'));
     expect(close).not.toHaveBeenCalled();
     expect(screen.getByRole('status').textContent).toContain('No chat tab could take it');
+    fireEvent.keyDown(window, { key: 'Escape' });   // takes the message away, nothing else
+    expect(screen.queryByRole('status')).toBeNull();
     dispatchPrompt.mockReturnValue(true);
     fireEvent.click(screen.getByText('Ask Swarm'));
     expect(close).toHaveBeenCalledTimes(1);
@@ -80,20 +82,44 @@ describe('Eval overlay', () => {
   });
 });
 
+describe('Ways between the views', () => {
+  it('take the keyboard to the view they open, and to the section they name once it is read', async () => {
+    let answer = (_: unknown) => {};
+    const judges = routes['GET /eval/judges'];
+    routes['GET /eval/judges'] = () => new Promise((r) => { answer = r; });
+    mount({ initialTab: 'method' });
+    const observe = screen.getByText('Observe', { selector: 'li b' }).closest('li')!;
+    fireEvent.click(within(screen.getByTestId('guide-g-judge')).getByRole('button', { name: /Judges, below/ }));
+    answer(judges);
+    await waitFor(() => expect(document.activeElement?.id).toBe('judges'));
+    fireEvent.click(within(observe).getByRole('button'));
+    await waitFor(() => expect(document.activeElement?.id).toBe('surface-panel'));
+    expect(screen.getByTestId('eval-tab-online').getAttribute('aria-selected')).toBe('true');
+  });
+});
+
 describe('Guide', () => {
   it('teaches in twelve sections, and the flywheel steps open their tabs', () => {
     const { go, container } = show(<GuideTab />);
     expect(screen.getAllByTestId(/^guide-g-/)).toHaveLength(12);
     expect(container.textContent).toContain('offline tool trajectory');
     expect(container.textContent).not.toContain('before tool calls');   // that check is retired
-    fireEvent.click(screen.getByTestId('wheel-3'));
+    // the wheel is a picture; each step's ways are in the list beside it
+    expect(container.querySelector('.ev-wheel')!.querySelector('button, [role="button"], [tabindex]')).toBeNull();
+    const step = (name: string) => within(screen.getByText(name, { selector: 'li b' }).closest('li')!);
+    fireEvent.click(step('Release').getByRole('button', { name: 'Run history' }));
     expect(go).toHaveBeenCalledWith('cases', 'history');
-    fireEvent.click(screen.getByTestId('wheel-1'));   // Build has no tab
-    expect(go).toHaveBeenCalledTimes(1);
-    // the steps with a tab are links the keyboard reaches; Build is not one
-    expect(screen.getByTestId('wheel-4').getAttribute('tabindex')).toBe('0');
-    expect(screen.getByTestId('wheel-1').getAttribute('tabindex')).toBeNull();
-    fireEvent.keyDown(screen.getByTestId('wheel-4'), { key: 'Enter' });
+    expect(step('Release').getByRole('button', { name: /Overview/ })).toBeTruthy();
+    expect(step('Build').queryByRole('button')).toBeNull();   // Build has no tab
+    fireEvent.click(step('Observe').getByRole('button'));
     expect(go).toHaveBeenLastCalledWith('online', undefined);
+  });
+
+  it('its contents take the keyboard to the section', () => {
+    show(<GuideTab />);
+    const section = screen.getByTestId('guide-g-judge');
+    section.scrollIntoView = vi.fn();
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: /Three ways to score/ }));
+    expect(document.activeElement).toBe(section);
   });
 });

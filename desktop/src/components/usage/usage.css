@@ -1,0 +1,49 @@
+/* Usage: what it has beyond the look's parts and settings/surface.css. */
+.us-change[data-dir="up"] { color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
+.us-change[data-dir="down"] { color: color-mix(in srgb, var(--color-status-success) 66%, var(--color-text)); }
+
+.us-insight > h3 { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); text-wrap: balance; }
+.us-insight > .sf-body { margin-top: 4px; }
+.us-days { position: relative; }
+.us-insight + .us-days { margin-top: 14px; }
+
+/* ── the numbers and the days ── */
+.us-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 12px 14px; }
+.us-facts > div { display: flex; flex-direction: column; min-width: 0; }
+.us-facts dd { margin: 0; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.us-facts dt { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.us-bars { display: flex; align-items: flex-end; gap: clamp(2px, .8%, 6px); height: 92px; margin-top: 34px; }
+.us-bars[data-many="yes"] { gap: 1px; }
+.us-bars[data-many="very"] { gap: 0; }
+.us-bars > div { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; height: 100%; }
+.us-bars > [data-before] > i { opacity: .42; }
+.us-bars i { display: block; flex: none; min-height: 1px; background: color-mix(in srgb, var(--h) 66%, var(--color-card)); }
+.us-bars i + i { border-top: 1px solid var(--color-card); }
+.us-bars i:first-of-type { border-radius: 5px 5px 0 0; }
+.us-bars[data-many] i:first-of-type { border-radius: 0; }
+/* the highest day's sum over its bar, kept inside the card at both ends */
+.us-bars b { position: absolute; bottom: 100%; left: 50%; width: 0; font-weight: 400; }
+.us-bars b > span { display: inline-block; transform: translateX(calc(var(--at) * -100%)); padding-bottom: 2px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--color-text-muted); }
+.us-axis { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.us-axis > :not(:nth-child(2)) { flex: none; }
+.us-axis > :nth-child(2) { text-align: center; }
+@container place (max-width: 420px) {
+  .us-axis { flex-wrap: wrap; gap: 0 12px; }
+  .us-axis > :nth-child(2) { order: 3; flex: 1 1 100%; text-align: left; }
+}
+.us-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+.us-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.us-legend i { width: 8px; height: 8px; border-radius: 3px; background: color-mix(in srgb, var(--h) 66%, var(--color-card)); }
+
+/* ── where, the largest, what a turn costs ── */
+.us-share { display: inline-flex; vertical-align: top; align-items: center; gap: 8px; }
+.us-share > i { flex: none; height: 5px; border-radius: 3px; background: var(--color-text-dim); }
+.us-unknown { color: var(--color-text-muted); }
+.sf-table.us-where :is(th, td):nth-child(2) { text-align: left; }
+.us-largest { scroll-margin-top: 12px; }
+.us-largest:focus { outline: none; }
+.us-cost { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.us-notice { margin-bottom: 8px; }
+.us-after { margin-top: 10px; max-width: 72ch; }
+.us-gaps { padding: 12px 18px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.us-gaps > li + li { margin-top: 4px; }

@@ -1,0 +1,5 @@
+{
+  "stale": "It could not be read again just now. This is what was read last.",
+  "failed": "{{name}} could not be read. The backend may not be running.",
+  "refused": "{{name}} could not be read: the request was refused (HTTP {{status}})."
+}

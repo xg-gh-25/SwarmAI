@@ -6,7 +6,7 @@
  * (ChatHeader draws it: the way back to the chats, the place's name in its colour), and
  * this component fills that bar's slot (pageBar) with the page's own part: the place's
  * tabs, where the person is inside the shown surface (overlayCrumbs), and at the right end
- * the surface's own views (SurfaceTabs, through HeaderSlotContext). With no bar on screen
+ * the surface's own controls (through HeaderSlotContext). With no bar on screen
  * (a test, a host rendered on its own) the same part is a header above the content.
  *
  * What a page is called, its tabs and its colour come from navTable (PLACES, SURFACES); its

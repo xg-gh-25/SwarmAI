@@ -12,6 +12,16 @@
   "guard": "守卫拦下",
   "hits": "哪项检查拦得最多",
   "guardList": "守卫拦下的越界改动",
-  "open": "打开",
-  "empty": "还没有可以统计的：没有做过演示、海报、长图或视频。"
+  "empty": "还没有可以统计的：没有做过演示、海报、长图或视频。",
+  "check_font_floor": "字太小",
+  "check_fill": "页面太空或太满",
+  "check_align": "没有对齐",
+  "check_nowrap": "该在一行的字换行了",
+  "check_density": "字太多",
+  "check_overflow": "内容超出了框",
+  "check_overlap": "内容叠在一起",
+  "check_safe_area": "离页边太近",
+  "check_image": "图片没显示",
+  "check_reference": "和参照的样子不一致",
+  "check_brand": "缺品牌标记"
 }

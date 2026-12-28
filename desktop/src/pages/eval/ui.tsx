@@ -1,29 +1,26 @@
 /**
- * OS Eval overlay — shared pieces: language, labels, tags, the sparkline, section
- * headers, attention rows, the side panel and the two hand-offs to chat ("let Swarm
- * look", "open the session").
+ * What the views of Quality share: language, labels, the sparkline, a section, a choice of a few,
+ * the panel at the right with its question before something is lost, and the two hand-offs to a
+ * chat ("let Swarm look", "open the session"). Drawn from components/look and
+ * components/settings/Surface*; its own shapes are in ./eval.css.
  *
- * Visual rules (s_frontend-design design-judgment.md): one verdict stands out per
- * page; sections are separated by whitespace and a hairline, not boxes; tier and
- * evidence layer keep one colour each across every tab.
- *
- * @exports useLang, labels, caseName, judgeReason, rowReason, statusLabel, triggerLabel, LinkBtn, TierTag, TierText, LayerTag,
- *          Tag, Spark, Zone, Row, Seg, rovingKey, SidePanel, InlineConfirm, QueryNote, EvalActionsContext,
- *          useEvalActions, when, pct
- *
- * Layers (the side panel, a popover) all behave the same: focus moves in when one
- * opens, Tab stays inside, Escape or a click outside asks to close, focus goes back
- * to what opened it, and a layer holding unsaved input asks before it is dropped.
+ * @exports useLang, pick, splitPurpose, caseName, judgeReason, rowReason, statusLabel, statusHue, triggerLabel, DIM_LABEL, dimName,
+ *          CATEGORY_LABEL, categoryName, TIER_LABEL, isQuick, TierTag, when, pct, Spark, SERIES_COLORS, Part, Seg, InlineConfirm,
+ *          SidePanel, QueryNote, KV, Fold, Code, EvalActionsContext, useEvalActions, GoContext, useGo
  */
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import './eval.css';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useEscape, useLayerFocus as baseLayerFocus } from '../../hooks/useLayer';
+import { useEscape } from '../../hooks/useLayer';
+import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
+import { Act, Fact, Open, Section, Tag, type Hue } from '../../components/look';
+import { SurfacePanel } from '../../components/settings/SurfacePanel';
 import type { ReleaseTier } from './api';
 
 // ─── language ──────────────────────────────────────────────────────────────
 
 export type Lang = 'en' | 'zh';
-/** The overlay's language follows the app's; ``t(en, zh)`` picks one string. */
+/** The page's language follows the app's; ``t(en, zh)`` picks one string. */
 export function useLang() {
   const { i18n } = useTranslation();
   const lang: Lang = i18n?.language?.startsWith('zh') ? 'zh' : 'en';
@@ -80,6 +77,9 @@ const STATUS_LABEL: Record<string, { en: string; zh: string }> = {
 export const statusLabel = (s: string | null | undefined, lang: Lang) =>
   (s && STATUS_LABEL[s]?.[lang]) || s || '—';
 
+/** How bad a result is: a failure is the agent's, a check that could not run says nothing yet. */
+export const statusHue = (s?: string | null): Hue => (s === 'passed' ? 'good' : s === 'error' || s === 'timeout' ? 'error' : s ? 'soon' : 'off');
+
 const TRIGGER_LABEL: Record<string, { en: string; zh: string }> = {
   manual: { en: 'run by you', zh: '你手动跑的' }, canary: { en: 'quick check, run by you', zh: '你手动跑的快速检查' },
   session_canary: { en: 'after a session', zh: '会话结束后' }, deploy: { en: 'after a deploy', zh: '部署后' },
@@ -122,41 +122,16 @@ export const TIER_LABEL: Record<ReleaseTier, { en: string; zh: string; what: { e
   gate: { en: 'Gate', zh: '门禁', what: { en: 'must pass to release', zh: '过线才放行' } },
   watch: { en: 'Watch', zh: '观测', what: { en: 'shown, never blocks', zh: '只看不拦' } },
 };
-const TIER_COLOR: Record<ReleaseTier, string> = {
-  red: 'var(--color-status-error)', gate: 'var(--color-primary)', watch: 'var(--color-text-muted)',
-};
+const TIER_HUE: Record<ReleaseTier, Hue> = { red: 'error', gate: 0, watch: 'off' };
 
 export const isQuick = (c: { eval_method?: string }) => c.eval_method !== 'behavior';
 
 // ─── small parts ───────────────────────────────────────────────────────────
 
-const tint = (color: string, pctTint = 12) => `color-mix(in srgb, ${color} ${pctTint}%, transparent)`;
-
-export function Tag({ children, color, title }: { children: ReactNode; color?: string; title?: string }) {
-  return (
-    <span title={title} className="inline-flex items-center px-1.5 rounded text-meta whitespace-nowrap"
-          style={{ color: color ?? 'var(--color-text-muted)', background: tint(color ?? 'var(--color-text-muted)', 10) }}>
-      {children}
-    </span>
-  );
-}
-
-export function TierTag({ tier }: { tier?: ReleaseTier }) {
+/** How much say a case has in a release. */
+export function TierTag({ tier = 'watch' }: { tier?: ReleaseTier }) {
   const { lang } = useLang();
-  const t = tier ?? 'watch';
-  return <Tag color={TIER_COLOR[t]} title={TIER_LABEL[t].what[lang]}><span data-tier={t}>{TIER_LABEL[t][lang]}</span></Tag>;
-}
-
-/** The tier as plain text in a list column: only a red line is coloured. */
-export function TierText({ tier }: { tier?: ReleaseTier }) {
-  const { lang } = useLang();
-  const t = tier ?? 'watch';
-  return (
-    <span data-tier={t} title={TIER_LABEL[t].what[lang]} className="text-small whitespace-nowrap"
-          style={{ color: t === 'red' ? 'var(--color-status-error)' : 'var(--color-text-dim)' }}>
-      {TIER_LABEL[t][lang]}
-    </span>
-  );
+  return <span className="ev-tier" data-tier={tier} title={TIER_LABEL[tier].what[lang]}><Tag hue={TIER_HUE[tier]}>{TIER_LABEL[tier][lang]}</Tag></span>;
 }
 
 /** ``MM-DD HH:MM`` in the user's local time. A timestamp with a zone (the backend
@@ -239,54 +214,23 @@ export function Spark({ weeks, series, width = 220, height = 34, big = false, em
 
 // ─── layout ────────────────────────────────────────────────────────────────
 
-/** A section: a header line (title, what it is, a count on the right), then content.
- *  Sections are told apart by space, not by boxes. */
-export function Zone({ id, title, sub, right, children, first }: {
-  id?: string; title: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; first?: boolean;
+/** A section with its one line of explanation. */
+export function Part({ id, icon, hue, title, count, sub, right, testId, children }: {
+  id?: string; icon: string; hue?: Hue; title: ReactNode; count?: number; sub?: ReactNode; right?: ReactNode; testId?: string; children: ReactNode;
 }) {
   return (
-    <section id={id} className={first ? 'mt-8' : 'mt-14'}>
-      <div className="flex items-baseline gap-3 mb-3">
-        <h2 className="text-heading font-semibold text-[var(--color-text)]">{title}</h2>
-        {sub && <span className="text-small text-[var(--color-text-dim)]">{sub}</span>}
-        {right && <span className="ml-auto text-small text-[var(--color-text-muted)]">{right}</span>}
-      </div>
+    <section id={id} tabIndex={id ? -1 : undefined} className="ev-part" data-testid={testId}>
+      <Section icon={icon} hue={hue} title={title} count={count}>{right}</Section>
+      {sub && <p className="sf-note">{sub}</p>}
       {children}
     </section>
   );
 }
 
-/** One row of a list: what (one line), a plain sub-line, actions on the right. When
- *  the row opens something, its text is the button and the actions sit beside it,
- *  never inside it (a control inside a control is unreachable to a screen reader). */
-export function Row({ what, sub, right, onOpen, testId, dot }: {
-  what: ReactNode; sub?: ReactNode; right?: ReactNode; onOpen?: () => void; testId?: string;
-  /** a status colour shown before the text (only where status is the point) */
-  dot?: string;
-}) {
-  const text = (
-    <>
-      {dot && <span className="w-1.5 h-1.5 rounded-full mt-2 shrink-0" style={{ background: dot }} />}
-      <span className="block min-w-0 flex-1">
-        <span className="block text-body font-semibold text-[var(--color-text)] line-clamp-2">{what}</span>
-        {sub && <span className="block text-small text-[var(--color-text-muted)] mt-0.5 line-clamp-2 break-words">{sub}</span>}
-      </span>
-    </>
-  );
-  // the padding is on the button, so the whole height of the row opens it
-  const inner = 'flex gap-3 items-start min-w-0 flex-1 text-left py-3.5';
-  return (
-    <div data-testid={testId} className={`w-full flex gap-3 items-stretch border-t border-[var(--color-border)] ${onOpen ? 'hover:bg-[var(--color-hover)]/40' : ''}`}>
-      {onOpen ? <button type="button" onClick={onOpen} className={`${inner} cursor-pointer`}>{text}</button> : <div className={inner}>{text}</div>}
-      {right && <div className="flex gap-2 items-start shrink-0 py-3.5">{right}</div>}
-    </div>
-  );
-}
-
-/** Arrow keys (and Home / End) move the choice within a group of buttons that are
- *  siblings in one parent: the tab bar, a segmented choice. Only the chosen button
- *  is in the Tab order, so Tab enters and leaves the group in one step. */
-export function rovingKey<T>(e: ReactKeyboardEvent<HTMLElement>, values: readonly T[], current: T, choose: (v: T) => void) {
+/** Arrow keys (and Home / End) move the choice within a group of buttons that are siblings in
+ *  one parent. Only the chosen one is in the Tab order, so Tab enters and leaves the group in
+ *  one step. */
+function rovingKey<T>(e: ReactKeyboardEvent<HTMLElement>, values: readonly T[], current: T, choose: (v: T) => void) {
   const i = Math.max(0, values.indexOf(current));
   const n = values.length;
   const next = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % n
@@ -297,64 +241,27 @@ export function rovingKey<T>(e: ReactKeyboardEvent<HTMLElement>, values: readonl
   choose(values[next]);
   (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
 }
-
-/** A segmented choice (one of a few views or filters). */
+/** One of a few: a filter, a kind. */
 export function Seg<T extends string>({ value, options, onChange, testId, label }: {
   value: T; options: [T, string][]; onChange: (v: T) => void; testId?: string; label?: string;
 }) {
   const values = options.map(([v]) => v);
   return (
-    <div className="inline-flex rounded-md border border-[var(--color-border)] overflow-hidden" data-testid={testId} role="radiogroup" aria-label={label}>
-      {options.map(([v, label]) => (
+    <div className="lk-seg sf-views" data-testid={testId} role="radiogroup" aria-label={label}>
+      {options.map(([v, text]) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
                 tabIndex={value === v ? 0 : -1} onKeyDown={(e) => rovingKey(e, values, value, onChange)}
-                data-testid={testId ? `${testId}-${v}` : undefined}
-                className={`px-3 py-1 text-small transition-colors ${value === v
-                  ? 'bg-[var(--color-hover)] text-[var(--color-text)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'}`}>
-          {label}
-        </button>
+                data-testid={testId ? `${testId}-${v}` : undefined}>{text}</button>
       ))}
     </div>
   );
 }
 
-/** A text link that moves somewhere in the overlay: a real button, so Tab and
- *  Enter reach it (an ``<a>`` without ``href`` is skipped by the keyboard). */
-export function LinkBtn({ children, onClick, className = '' }: { children: ReactNode; onClick: () => void; className?: string }) {
-  return <button type="button" onClick={onClick} className={`cursor-pointer text-left hover:underline ${className}`}>{children}</button>;
-}
-
-export function Btn({ children, onClick, kind = 'normal', disabled, testId, title, tabIndex, ariaExpanded }: {
-  children: ReactNode; onClick?: () => void; kind?: 'normal' | 'primary' | 'ghost' | 'danger';
-  disabled?: boolean; testId?: string; title?: string;
-  /** -1 for a mouse shortcut that repeats a control already in the Tab order */
-  tabIndex?: number;
-  ariaExpanded?: boolean;
-}) {
-  const cls = kind === 'primary' ? 'btn-primary' : kind === 'ghost' ? 'btn-ghost' : kind === 'danger' ? 'btn-danger' : 'btn-secondary';
-  return (
-    <button type="button" data-testid={testId} title={title} disabled={disabled} onClick={onClick} tabIndex={tabIndex} aria-expanded={ariaExpanded}
-            className={`btn-sm ${cls} transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}>
-      {children}
-    </button>
-  );
-}
-
-/** Where focus goes when the element that opened a layer is gone (a deep link from
- *  another tab, a deleted case's row): the overlay's tab panel. */
-const fallbackFocus = () => document.getElementById('eval-scroll');
-
-/** The shared layer focus (hooks/useLayer), falling back to the overlay's tab panel. */
-export function useLayerFocus(open: boolean, ref: RefObject<HTMLElement | null>, opts: { resetKey?: string; first?: boolean } = {}) {
-  baseLayerFocus(open, ref, { ...opts, fallback: fallbackFocus });
-}
-export { useEscape };
-
 /** A question asked in place before something is lost: the safe answer has focus,
  *  Escape is the safe answer, and when the question goes focus returns to what had it
  *  before (or to the layer it sits in). */
 export function InlineConfirm({ message, confirm, cancel, onConfirm, onCancel, testId, busy = false }: {
-  message: ReactNode; confirm: string; cancel: string; onConfirm: () => void; onCancel: () => void; testId?: string;
+  message: string; confirm: string; cancel: string; onConfirm: () => void; onCancel: () => void; testId: string;
   /** the confirmed action is running: it cannot be sent twice */
   busy?: boolean;
 }) {
@@ -370,92 +277,69 @@ export function InlineConfirm({ message, confirm, cancel, onConfirm, onCancel, t
     };
   }, []);
   return (
-    <div role="alertdialog" aria-label={typeof message === 'string' ? message : undefined} data-testid={testId}
-         className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--color-status-warning)] p-3 text-small text-[var(--color-text)]"
-         style={{ background: 'color-mix(in srgb, var(--color-status-warning) 8%, transparent)' }}>
-      <span className="flex-1 min-w-[180px]">{message}</span>
-      <button ref={keep} type="button" className="btn-sm btn-secondary" onClick={onCancel} data-testid={testId ? `${testId}-cancel` : undefined}>{cancel}</button>
-      <button type="button" className="btn-sm btn-danger disabled:opacity-40 disabled:cursor-not-allowed" disabled={busy} onClick={onConfirm}
-              data-testid={testId ? `${testId}-ok` : undefined}>{confirm}</button>
+    <div role="alertdialog" aria-label={message} data-testid={testId} className="ev-ask">
+      <p>{message}</p>
+      <div className="lk-acts">
+        <Act ref={keep} onClick={onCancel} data-testid={`${testId}-cancel`}>{cancel}</Act>
+        <Act icon="delete" danger disabled={busy} onClick={onConfirm} data-testid={`${testId}-ok`}>{confirm}</Act>
+      </div>
     </div>
   );
 }
 
-/** The right-hand panel (case detail, the case form, a follow-up). Escape, ✕ or a
- *  click outside asks to close; when ``isDirty()`` says the panel holds unsaved input,
- *  it first asks whether to discard it. ``isDirty`` is read at the moment of the key
- *  or click, not from the last render: a key pressed right after typing would
- *  otherwise see the state from before the typing and drop it. Focus moves in, stays
- *  in, and goes back (``useLayerFocus``). */
+/** The panel at the right (a case, its form, a finding). When ``isDirty()`` says that it holds
+ *  unsaved input, asking to close asks first whether to drop that. ``isDirty`` is read at the
+ *  moment of the key or press, not from the last render: a key pressed right after typing would
+ *  otherwise see the state from before the typing and drop it. */
 export function SidePanel({ open, onClose, children, testId, label, isDirty, resetKey }: {
-  open: boolean; onClose: () => void; children: ReactNode; testId?: string;
-  /** what the panel is, read out when it opens */
-  label: string;
-  /** whether the panel holds input that closing would throw away, now */
-  isDirty?: () => boolean;
-  resetKey?: string;
+  open: boolean; onClose: () => void; children: ReactNode; testId?: string; label: string;
+  isDirty?: () => boolean; resetKey?: string;
 }) {
   const { t } = useLang();
-  const ref = useRef<HTMLElement>(null);
   const [asking, setAsking] = useState(false);
   useEffect(() => { if (!open) setAsking(false); }, [open]);
   const request = useCallback(() => { if (isDirty?.()) setAsking(true); else onClose(); }, [isDirty, onClose]);
-  useEscape(open, request);           // while the question is open, it takes Escape
-  useLayerFocus(open, ref, { resetKey });
-  if (!open) return null;
   return (
-    <div className="fixed inset-0 z-40" onClick={request}>
-      <aside ref={ref} data-testid={testId} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
-             className="absolute right-0 top-0 h-full w-[560px] max-w-[92vw] overflow-y-auto bg-[var(--color-card)] border-l border-[var(--color-border)] shadow-xl p-7 outline-none"
-             onClick={(e) => e.stopPropagation()}>
-        <button type="button" aria-label={t('Close', '关闭')} onClick={request}
-                className="absolute right-5 top-4 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">✕</button>
-        {asking && (
-          <div className="sticky top-0 z-10 -mx-1 mb-4 bg-[var(--color-card)] pr-8">
-            <InlineConfirm testId="discard" message={t('You have unsaved changes.', '有没保存的修改。')}
-                           cancel={t('Keep editing', '继续编辑')} confirm={t('Discard', '不要了')}
-                           onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); onClose(); }} />
-          </div>
-        )}
-        {children}
-      </aside>
-    </div>
+    <SurfacePanel open={open} onClose={request} testid={testId} label={label} resetKey={resetKey}>
+      {asking && (
+        <div className="ev-discard">
+          <InlineConfirm testId="discard" message={t('You have unsaved changes.', '有没保存的修改。')}
+                         cancel={t('Keep editing', '继续编辑')} confirm={t('Discard', '不要了')}
+                         onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); onClose(); }} />
+        </div>
+      )}
+      {children}
+    </SurfacePanel>
   );
 }
 
-/** A section's own data still loading or not loaded: said as such, never shown as
- *  "nothing yet" (an empty answer reads as a result). */
-export function QueryNote({ q, children }: { q: { isLoading: boolean; isError: boolean }; children: ReactNode }) {
+/** What is still being read or could not be is said as such, never shown as "nothing yet" (an
+ *  empty answer reads as a result). What was read before stays; that it could not be read again is
+ *  the view's to say (Stale). `whole`: the view itself, not a part of it. */
+export function QueryNote({ q, whole, children }: { q: { isLoading: boolean; isError: boolean; data?: unknown; refetch?: () => unknown }; whole?: boolean; children?: ReactNode }) {
   const { t } = useLang();
-  if (q.isLoading) return <div className="text-small text-[var(--color-text-dim)] py-2">{t('Loading…', '加载中…')}</div>;
-  if (q.isError) return <div className="text-small text-[var(--color-status-error)] py-2">{t('Could not load this part.', '这一部分没加载出来。')}</div>;
+  // a read that waits for the network is neither loading nor failed: the view still says that it waits
+  if (q.isLoading || (whole && !q.isError)) return <OverlayLoading label={t('Loading…', '加载中…')} />;
+  if (q.isError && !q.data) return <OverlayError compact={!whole} message={whole ? t('Could not load. Is the backend running?', '加载失败。后端在运行吗？') : t('Could not load this part.', '这一部分没加载出来。')} onRetry={() => { void q.refetch?.(); }} />;
   return <>{children}</>;
 }
 
-export function KV({ rows }: { rows: [ReactNode, ReactNode][] }) {
-  return (
-    <div className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-1.5 text-small">
-      {rows.map(([k, v], i) => (
-        <div key={i} className="contents">
-          <span className="text-[var(--color-text-muted)]">{k}</span>
-          <span className="text-[var(--color-text)] min-w-0 break-words">{v}</span>
-        </div>
-      ))}
-    </div>
-  );
+export function KV({ rows }: { rows: [string, ReactNode][] }) {
+  return <dl>{rows.map(([k, v]) => <Fact key={k} label={k}><span>{v}</span></Fact>)}</dl>;
 }
 
-export const Code = ({ children }: { children: ReactNode }) => (
-  <code className="px-1 py-0.5 rounded text-meta font-mono bg-[var(--color-code-bg,var(--color-hover))] break-all">{children}</code>
-);
-export const H4 = ({ children }: { children: ReactNode }) => (
-  <h4 className="text-small font-semibold text-[var(--color-text-muted)] mt-6 mb-2">{children}</h4>
-);
+/** What is asked for less often, opened in place. */
+export function Fold({ title, testId, children }: { title: ReactNode; testId?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <Open open={open} onToggle={() => setOpen(!open)} data-testid={testId} row={<span className="lk-say">{title}</span>}>{children}</Open>;
+}
+
+export const Code = ({ children }: { children: ReactNode }) => <code className="ev-code">{children}</code>;
 
 // ─── hand-offs to chat ─────────────────────────────────────────────────────
 
-/** The overlay host's bridges (OverlayRenderCtx): put a prompt in a chat tab, or
- *  open a session. Both close the overlay when they land. */
+/** The page host's bridges (OverlayRenderCtx): put a prompt in a chat tab, or open a session.
+ *  Both close the page when they land. */
 export interface EvalActions {
   askSwarm: (prompt: string) => void;
   openSession: (sessionId: string) => void;
@@ -463,17 +347,8 @@ export interface EvalActions {
 export const EvalActionsContext = createContext<EvalActions>({ askSwarm: () => {}, openSession: () => {} });
 export const useEvalActions = () => useContext(EvalActionsContext);
 
-/** The tab bar's "go to" (tab + optional anchor), shared by every cross-link. */
+/** The views' "go to" (tab + optional anchor), shared by every cross-link. */
 export type GoTo = (tab: TabId, anchor?: string) => void;
 export type TabId = 'overview' | 'cases' | 'online' | 'works' | 'method';
 export const GoContext = createContext<GoTo>(() => {});
 export const useGo = () => useContext(GoContext);
-
-export function Loading() {
-  const { t } = useLang();
-  return <div className="p-10 text-body text-[var(--color-text-muted)]">{t('Loading…', '加载中…')}</div>;
-}
-export function ErrorState() {
-  const { t } = useLang();
-  return <div className="p-10 text-body text-[var(--color-status-error)]">{t('Could not load. Is the backend running?', '加载失败。后端在运行吗？')}</div>;
-}

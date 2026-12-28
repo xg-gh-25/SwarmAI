@@ -8,10 +8,5 @@ import { GuideTab } from './GuideTab';
 import { JudgesTab } from './JudgesTab';
 
 export function MethodTab() {
-  return (
-    <div data-testid="eval-method">
-      <GuideTab />
-      <div className="max-w-[880px] mx-auto px-7 -mt-12 pb-20"><JudgesTab /></div>
-    </div>
-  );
+  return <div data-testid="eval-method"><GuideTab /><JudgesTab /></div>;
 }

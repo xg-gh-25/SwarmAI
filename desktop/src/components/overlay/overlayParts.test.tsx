@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import { Stat, SectionLabel, Tabs, Segmented, StatusBadge, Hint } from './index';
+import { Stat, SectionLabel, Tabs, StatusBadge, Hint } from './index';
 
 afterEach(cleanup);
 
@@ -31,18 +31,6 @@ describe('overlay parts', () => {
     expect(a.textContent).toBe('A4');
     fireEvent.click(b);
     expect(on).toHaveBeenCalledWith('b');
-  });
-
-  it('Segmented marks the selected option with a neutral fill, never the accent', () => {
-    const on = vi.fn();
-    render(<Segmented label="Range" options={[{ key: '7d', label: '7d' }, { key: '30d', label: '30d' }]} value="30d" onChange={on} />);
-    const radios = screen.getAllByRole('radio');
-    expect(radios[1].getAttribute('aria-checked')).toBe('true');
-    expect(radios[1].className).toContain('bg-[var(--color-hover)]');
-    expect(radios[0].className).not.toContain('bg-');
-    for (const r of radios) expect(r.outerHTML).not.toContain('--color-primary');
-    fireEvent.click(radios[0]);
-    expect(on).toHaveBeenCalledWith('7d');
   });
 
   it('StatusBadge colours by tone from the theme', () => {

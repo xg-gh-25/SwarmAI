@@ -26,7 +26,7 @@ import { skillsService } from '../../services/skills';
 import { appsService } from '../../services/apps';
 import { expertsService } from '../../services/experts';
 import { mcpConfigService, type ConfigEntry } from '../../services/mcpConfig';
-import type { SkillHealthMap, ExpertsByDomain } from '../../types';
+import type { Skill, SkillHealthMap, ExpertsByDomain } from '../../types';
 import api from '../../services/api';
 import { chatService } from '../../services/chat';
 import { askSummary } from '../../services/chatSummaries';
@@ -76,6 +76,9 @@ export const NAV_BADGE_POLL_MS = 60_000;
 /** ToDo: the default range and the per-leg fetch cap (a leg at the cap is truncated). */
 export const TODO_DEFAULT_DAYS = 30;
 export const TODO_FETCH_CAP = 1000;
+
+/** `mcpsError`: the connections could not be read; `mcps` are then the ones read before. */
+export interface CapabilitiesMain { skills: Skill[]; mcps: ConfigEntry[]; mcpsError?: unknown }
 
 export const overlayQuery = {
   todo: (windowDays: number | null) => ({
@@ -147,13 +150,15 @@ export const overlayQuery = {
   }),
   capabilities: () => ({
     queryKey: ['overlay', 'capabilities', 'main'] as const,
-    // an MCP list failure is not a panel failure: skills still show
-    queryFn: async () => {
-      const [skills, mcps] = await Promise.all([
+    // an MCP list failure is not a panel failure: skills still show, and the connections read
+    // before stay beside `mcpsError`
+    queryFn: async ({ client }: { client: QueryClient }): Promise<CapabilitiesMain> => {
+      const [skills, conn] = await Promise.all([
         skillsService.list(),
-        mcpConfigService.listAll().catch(() => [] as ConfigEntry[]),
+        mcpConfigService.listAll().then((mcps) => ({ mcps }), (mcpsError: unknown) => (
+          { mcps: client.getQueryData<CapabilitiesMain>(['overlay', 'capabilities', 'main'])?.mcps ?? [], mcpsError })),
       ]);
-      return { skills, mcps };
+      return { skills, ...conn };
     },
     staleTime: OVERLAY_STALE_MS,
   }),

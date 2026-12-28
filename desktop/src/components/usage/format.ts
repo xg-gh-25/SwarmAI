@@ -2,10 +2,11 @@
  * format — the usage view's number text and the pure choices behind it (design
  * docs/design/2026-10-29-usage-accounting.md §5).
  *
- * @exports money, tokens, pct, change, rowCost, groupName, SURFACE_COLOR
+ * @exports money, tokens, pct, change, rowCost, groupName, surfaceHue
  */
 import type { TFunction } from 'i18next';
 import type { UsageDimension, UsageTotal } from '../../services/usage';
+import type { Hue } from '../look';
 
 /** $2,511 at a hundred and above, $8.74 below it. */
 export function money(v: number): string {
@@ -39,16 +40,10 @@ export function rowCost(g: Pick<UsageTotal, 'cost_usd' | 'unpriced_tokens' | 'bi
   return money(g.cost_usd);
 }
 
-export const SURFACE_COLOR: Record<string, string> = {
-  chat: '#6b7fa3',
-  channel: '#5b8db8',
-  pipeline: '#8f6fd6',
-  cdf: '#3aa39b',
-  job: '#c98b3a',
-  background: '#7d8590',
-  eval: '#a07d90',
-  hive: '#4a8fb0',
-};
+/** A use's colour in the chart: a hue of the look (look.css `data-hue`), so both themes have
+ *  their own. A use not listed is grey. */
+const SURFACE_HUE: Record<string, Hue> = { chat: 0, channel: 'run', pipeline: 2, cdf: 1, job: 3, background: 5, eval: 4, hive: 'judge' };
+export const surfaceHue = (surface: string): Hue => SURFACE_HUE[surface] ?? 'off';
 
 /** The product's own name of a row, where the ledger keeps a key ("cdf", "cdf.s4", "host").
  *  An unknown key shows as it is: a new one is better seen raw than hidden. */

@@ -30,10 +30,6 @@ const EXEMPT: Record<string, { count: number; why: string }> = {
   'components/common/BackendStartupOverlay.tsx': { count: 1, why: 'opaque full-window startup screen' },
   'components/common/ShutdownOverlay.tsx': { count: 1, why: 'spinner + one line, no controls' },
   'components/code-intel/CodeGraph.tsx': { count: 1, why: 'fullscreen branch has no caller; the Brain page renders it inline' },
-  'pages/eval/ui.tsx': {
-    count: 1,
-    why: 'drawer inside an OverlayHost card, whose transform makes the card its containing block (below the chat header)',
-  },
 };
 
 /** Known bypasses per file. Must stay empty. */

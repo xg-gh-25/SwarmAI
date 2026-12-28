@@ -18,7 +18,8 @@ import { OverlayHost } from './OverlayHost';
 import { registerOverlay } from './overlayRegistry';
 import { PLACES } from './navTable';
 import { pageBar } from './pageBar';
-import { SurfaceTabs } from '../overlay';
+import { createPortal } from 'react-dom';
+import { HeaderSlotContext, ViewSwitch } from '../overlay';
 
 // Test surfaces registered under REAL ids (this file does not import overlaySurfaces,
 // so the registry holds only these): the host takes the place's name and tabs from
@@ -137,10 +138,11 @@ describe('OverlayHost — the page and its tabs', () => {
     bar.remove();
   });
 
-  it('a surface\'s own views are drawn at the bar\'s right end and keep their state in the surface', () => {
+  it('a surface\'s own controls are drawn at the bar\'s right end and keep their state in the surface', () => {
     function Viewed() {
       const [v, setV] = useState<'a' | 'b'>('a');
-      return <><SurfaceTabs label="Views" value={v} onChange={setV} items={[{ key: 'a', label: 'First' }, { key: 'b', label: 'Second' }]} /><p>shown {v}</p></>;
+      const slot = useContext(HeaderSlotContext);
+      return <>{slot && createPortal(<ViewSwitch label="Views" value={v} onChange={setV} items={[{ key: 'a', label: 'First' }, { key: 'b', label: 'Second' }]} />, slot)}<p>shown {v}</p></>;
     }
     registerOverlay({ id: 'context', render: () => <Viewed /> });
     function H() {

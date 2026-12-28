@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { fmtTs, WorkbenchToolbar, OverlayDrawer } from './overlayShell';
+import { fmtTs, OverlayDrawer } from './overlayShell';
 
 describe('overlayShell — fmtTs', () => {
   it('formats a valid ISO as absolute YYYY-MM-DD HH:MM (zero-padded)', () => {
@@ -19,27 +19,6 @@ describe('overlayShell — fmtTs', () => {
     expect(fmtTs(null)).toBe('—');
     expect(fmtTs(undefined)).toBe('—');
     expect(fmtTs('not-a-date')).toBe('—');
-  });
-});
-
-describe('overlayShell — WorkbenchToolbar', () => {
-  it('renders left + right slots and shows Loading… only when loading', () => {
-    const { rerender } = render(
-      <WorkbenchToolbar testid="tb" left={<span>L</span>} right={<span>R</span>} />,
-    );
-    expect(screen.getByText('L')).toBeInTheDocument();
-    expect(screen.getByText('R')).toBeInTheDocument();
-    expect(screen.queryByText('Loading…')).toBeNull();
-
-    rerender(<WorkbenchToolbar testid="tb" left={<span>L</span>} loading />);
-    expect(screen.getByText('Loading…')).toBeInTheDocument();
-  });
-
-  it('is a bottom-bordered flex bar (the shared sub-header contract)', () => {
-    render(<WorkbenchToolbar testid="tb" left={<span>x</span>} />);
-    const bar = screen.getByTestId('tb');
-    expect(bar.className).toContain('flex');
-    expect(bar.className).toContain('border-b');
   });
 });
 

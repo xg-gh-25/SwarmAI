@@ -5,13 +5,13 @@
     "d30": "Last 30 days",
     "all": "All"
   },
-  "scopeHives": "This machine + {{count}} Hive(s) · estimated cost",
-  "scopeLocal": "This machine · estimated cost · no Hive has reported",
+  "scopeHives": "this machine and {{count}} Hive(s), estimated",
+  "scopeLocal": "this machine, estimated; no Hive has reported",
   "loading": "Loading…",
   "error": "Your usage could not be read",
   "empty": "No usage in this window",
-  "vsPrevDown": "↓ {{pct}}% vs the window before ({{prev}})",
-  "vsPrevUp": "↑ {{pct}}% vs the window before ({{prev}})",
+  "vsPrevDown": "{{pct}}% less than the window before ({{prev}})",
+  "vsPrevUp": "{{pct}}% more than the window before ({{prev}})",
   "vsPrevNone": "Nothing spent the window before",
   "perDay": "{{v}} a day on average",
   "facts": {
@@ -22,12 +22,13 @@
     "max": "costliest turn"
   },
   "insight": {
-    "top": "The top {{n}} sessions spent {{share}}% of this window",
+    "top": "The top {{n}} sessions took {{share}}%",
     "sep": "; ",
-    "big": "the {{turns}} turns over {{usd}} ({{turnShare}}% of turns) spent {{costShare}}%.",
-    "hint": "Start optimizing there: why they run so long, and how much context each turn carries."
+    "big": "the {{turns}} turns over {{usd}} ({{turnShare}}% of turns) took {{costShare}}%",
+    "hint": "To spend less, start there: why these chats run so long, and how much context each turn carries.",
+    "toLargest": "See the largest"
   },
-  "axis": "Estimated cost per day (this window bright, the one before for comparison)",
+  "axis": "This window is bright, the one before is there to compare",
   "where": {
     "title": "Where it goes",
     "surface": "By use",
@@ -36,43 +37,49 @@
     "machine": "By machine"
   },
   "dimName": {
-    "surface": "use",
-    "feature": "feature",
-    "model": "model",
-    "machine": "machine"
+    "surface": "Use",
+    "feature": "Feature",
+    "model": "Model",
+    "machine": "Machine"
   },
   "col": {
-    "share": "share",
-    "cost": "estimated cost",
-    "billed": "billed tokens",
-    "hit": "cache hit",
-    "calls": "calls",
-    "perCall": "per call",
-    "turns": "turns",
-    "perTurn": "per turn"
+    "share": "Share",
+    "cost": "Estimated cost",
+    "billed": "Tokens",
+    "hit": "Cache hit",
+    "calls": "Calls",
+    "perCall": "Per call"
   },
   "none": "(none)",
   "costUnknown": "cost unknown",
-  "attribution": "pipeline: already part of chat, so not added again ({{count}} run(s))",
+  "attribution": "already in chats, not added again",
   "top": {
     "title": "The largest",
-    "sessions": "session",
-    "runs": "pipeline run",
-    "jobs": "scheduled job",
-    "hive": "Hive run",
+    "sessions": "Chats",
+    "runs": "Pipelines",
+    "jobs": "Scheduled jobs",
+    "hive": "Hives",
     "empty": "None in this window",
-    "open": "Open",
-    "gone": "This session could not be opened (it may have been deleted)"
+    "gone": "This session could not be opened (it may have been deleted)",
+    "turns_one": "{{n}} turn",
+    "turns_other": "{{n}} turns",
+    "calls_one": "{{n}} call",
+    "calls_other": "{{n}} calls",
+    "perTurn": "{{times}} · {{v}} per turn",
+    "perCall": "{{times}} · {{v}} per call"
   },
   "turns": {
     "title": "What a turn costs",
-    "range": "cost per turn",
-    "turns": "turns",
-    "share": "share of cost",
-    "note": "A turn's cost is almost all cache reads, so it grows with the context: the longer the context, the dearer each turn."
+    "range": "A turn",
+    "turns": "Turns",
+    "share": "Share of cost",
+    "note": "A turn's cost is almost all cache reads, so it grows with the context: the longer the context, the dearer each turn.",
+    "under": "under {{v}}",
+    "between": "{{a}} to {{b}}",
+    "over": "over {{v}}"
   },
   "gaps": {
-    "title": "Not visible yet:",
+    "title": "Not visible yet",
     "unpriced": "{{surface}}: {{calls}} call(s), {{tokens}} tokens with no cost (no price learned yet)",
     "imported": "{{cost}} of it comes from older records and is an estimate",
     "liveSince": "Usage has been recorded as it happens since {{date}}",
@@ -117,5 +124,14 @@
       "settings_model_probe": "Checking a model answers",
       "unattributed": "Not known"
     }
-  }
+  },
+  "headline": {
+    "d7": "{{v}} in 7 days",
+    "d30": "{{v}} in 30 days",
+    "all": "{{v}} in all"
+  },
+  "headlineUnknown": "{{time}}: cost unknown",
+  "vsPrevSame": "The same as the window before ({{prev}})",
+  "runs": "{{count}} run(s)",
+  "days": "Estimated cost per day"
 }

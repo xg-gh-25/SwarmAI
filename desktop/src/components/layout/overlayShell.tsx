@@ -7,8 +7,6 @@
  *
  *   • fmtTs           — absolute "YYYY-MM-DD HH:MM" stamp (XG: no "1 hour ago").
  *                       3 byte-identical copies collapsed to one.
- *   • WorkbenchToolbar — the sub-header bar: left slot + "Loading…" + right slot.
- *                       4 copies (`flex items-center px-4 py-2 border-b`).
  *   • OverlayDrawer   — the right-side detail/create drawer POSITIONING shell
  *                       (`absolute inset-y-0 right-0 z-N`, border-l, stop-propagation).
  *                       5 copies. Extracting the *positioning* keeps geometry in one
@@ -20,8 +18,6 @@
  * the page and its bar; these live INSIDE a surface's render(ctx).
  */
 import type { ReactNode } from 'react';
-import clsx from 'clsx';
-import { useTranslation } from 'react-i18next';
 
 /** Absolute timestamp (XG rule: no relative "1 hour ago"). Tolerates null/invalid → —.
  *  The single source for what were 3 identical per-overlay copies. */
@@ -31,37 +27,6 @@ export function fmtTs(iso: string | null | undefined): string {
   if (isNaN(d.getTime())) return '—';
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/**
- * The workbench sub-header bar (below the host's chrome header): a left region
- * (view toggle / label), an optional "Loading…" hint, a flex spacer, and a right
- * region (actions / window toggle). `gap` matches the original per-surface spacing.
- */
-export function WorkbenchToolbar({
-  left, right, loading, gap = 2, testid,
-}: {
-  left?: ReactNode;
-  right?: ReactNode;
-  loading?: boolean;
-  gap?: 1 | 2;
-  testid?: string;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div
-      className={clsx(
-        'flex items-center px-4 py-2 border-b border-[var(--color-border)]',
-        gap === 1 ? 'gap-1' : 'gap-2',
-      )}
-      data-testid={testid}
-    >
-      {left}
-      {loading && <span className="ml-2 text-meta text-[var(--color-text-faint)]">{t('hiveFleet.loading')}</span>}
-      <div className="flex-1" />
-      {right}
-    </div>
-  );
 }
 
 /**

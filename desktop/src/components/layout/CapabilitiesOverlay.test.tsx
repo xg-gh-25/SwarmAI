@@ -10,8 +10,10 @@ import type React from 'react';
  *   • Internal is ordered LAST.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
-import { groupSkills, orderedCategories, mostUsed, byFrequencyThenName, CapabilitiesContent } from './CapabilitiesOverlay';
+import { screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
+import i18n from '../../i18n';
+import { CapabilitiesContent } from './CapabilitiesOverlay';
+import { groupSkills, orderedCategories, mostUsed, byFrequencyThenName } from './capabilities/skillGroups';
 import type { Skill, SkillHealthMap, ExpertsByDomain } from '../../types';
 import type { AppsCatalog } from '../../services/apps';
 import { QueryClient as __QC, QueryClientProvider as __QCP } from '@tanstack/react-query';
@@ -53,6 +55,8 @@ const listApps = vi.fn<() => Promise<AppsCatalog>>(() => Promise.resolve({
 vi.mock('../../services/apps', () => ({
   appsService: { list: () => listApps() },
 }));
+const openExternal = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('../../utils/openExternal', () => ({ openExternal }));
 vi.mock('../../generated/appBindings', () => ({
   BUILTIN_APP_BINDING_DIGEST: 'b'.repeat(64),
   BUILTIN_APP_SURFACE_IMPORTS: {},
@@ -71,7 +75,7 @@ vi.mock('../../services/computerUse', () => ({
   computerUseService: { install: () => installComputerUse() },
 }));
 vi.mock('../../services/api', () => ({
-  classifyLoadError: (_e: unknown, ctx: string) => `${ctx} failed`,
+  isApiError: () => false,
 }));
 
 function renderSkills(): void {
@@ -200,16 +204,18 @@ describe('CapabilitiesContent — Apps', () => {
   const INTERNAL = /catalog|development|product-proven|desktop-|daemon|subprocess|hive|profile|binding|compiled|resource|Phase A|lifecycle|ownership|frontmatter/i;
 
   it.each([
-    ['works here', {}, 'Works on this computer'],
-    ['blocked here', { supported: false }, 'Does not work on this computer'],
-    ['supported nowhere yet', { supported: false, hive: false }, 'Not available yet'],
-    ['made for another version', { digest: 'x'.repeat(64) }, 'Needs an update: install the latest SwarmAI'],
+    ['works here', {}, 'Works'],
+    ['blocked here', { supported: false }, 'Not on this computer'],
+    ['supported nowhere yet', { supported: false, hive: false }, 'Not ready yet'],
+    ['made for another version', { digest: 'x'.repeat(64) }, 'Needs an update'],
   ])('an app that %s says so in plain words, with its version and no internal word', async (_, over, says) => {
     listApps.mockResolvedValue(oneApp(over));
     renderQ(<CapabilitiesContent onDispatch={() => true} close={() => {}} />);
     const card = await screen.findByTestId('cap-app-pollinate');
     expect(screen.getByTestId('cap-app-works-pollinate').textContent).toBe(says);
     expect(card).toHaveTextContent('Version 1.2.0');
+    expect(card).toHaveTextContent('Made by SwarmAI');
+    expect(card.textContent!.includes('Install the latest SwarmAI.')).toBe(says === 'Needs an update');
     expect(card.querySelector('button')).toBeNull();
     // the whole page: hint, card and what used to be a footer
     expect(screen.getByTestId('capabilities-overlay').textContent).not.toMatch(INTERNAL);
@@ -219,12 +225,13 @@ describe('CapabilitiesContent — Apps', () => {
     listApps.mockResolvedValue(oneApp());
     renderQ(<CapabilitiesContent onDispatch={() => true} close={() => {}} />);
     await screen.findByTestId('cap-app-pollinate');
-    expect(screen.getByTestId('cap-view-apps').getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByTestId('cap-apps-view')).toHaveTextContent('These apps come with SwarmAI. To use one, say what you want in chat.');
+    expect(screen.getByTestId('cap-view-apps').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('capabilities-overlay')).toHaveTextContent('To use one, say what you want in chat');
+    expect(screen.getByTestId('cap-apps-view')).toHaveTextContent('These apps come with SwarmAI.');
     expect(listSkills).not.toHaveBeenCalled();
   });
 
-  it('renders verified upstream attribution for an external App', async () => {
+  it('names whose work an external app is based on, with its licence and commit, and opens it outside the app', async () => {
     listApps.mockResolvedValue({
       schemaVersion: 1, hostContractVersion: '1', currentProfile: 'desktop-daemon',
       apps: [{
@@ -240,9 +247,10 @@ describe('CapabilitiesContent — Apps', () => {
     });
     renderQ(<CapabilitiesContent onDispatch={() => true} close={() => {}} />);
     const source = await screen.findByTestId('cap-app-upstream-research');
-    expect(source).toHaveTextContent('github.com/mattpocock/skills');
-    expect(source).toHaveTextContent('(MIT)');
-    expect(screen.getByTestId('cap-app-research').querySelector('button')).toBeNull();
+    expect(source).toHaveTextContent('mattpocock/skills');
+    expect(source).toHaveTextContent('MIT · ccccccc');
+    fireEvent.click(within(source).getByRole('button', { name: 'Open mattpocock/skills in the browser' }));
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/mattpocock/skills');
   });
 });
 
@@ -261,7 +269,7 @@ describe('CapabilitiesContent — health dot (lazy + fail-safe) + tier marker (r
     listSkills.mockRejectedValueOnce(new Error('down')).mockResolvedValue(twoSkills);
     getHealth.mockResolvedValue({});
     renderSkills();
-    expect(await screen.findByTestId('cap-error')).toHaveTextContent('Capabilities failed');
+    expect(await screen.findByTestId('cap-error')).toHaveTextContent('Skills could not be read. The backend may not be running.');
     fireEvent.click(screen.getByTestId('cap-retry'));
     await waitFor(() => expect(screen.getByTestId('cap-skill-s_deep-research')).toBeTruthy());
     expect(listSkills).toHaveBeenCalledTimes(2);
@@ -400,7 +408,7 @@ describe('CapabilitiesContent — Most-Used strip + noise reduction (AC2/AC4/AC5
     await waitFor(() => expect(screen.getByTestId('cap-group-Research')).toBeTruthy());
     // The group header is just the category name — no count span. The old markup put a
     // bare "{list.length}" beside it; assert no lone digit text node in the header.
-    const header = screen.getByTestId('cap-group-Research').querySelector('h2');
+    const header = screen.getByTestId('cap-group-Research').querySelector('h4');
     expect(header?.textContent?.trim()).toBe('Research');
   });
 });
@@ -488,12 +496,11 @@ describe('CapabilitiesContent — Connections registry honesty (run_3989a574)', 
   it('labels an enabled MCP ENABLED (never CONNECTED/live)', async () => {
     await renderConnections([mcp({ id: 'slack-mcp', enabled: true, tier: 'always' })]);
     // The honest status word is ENABLED — the old CONNECTED/LIVE claim must be gone.
-    expect(screen.getByText('ENABLED')).toBeTruthy();
+    expect(screen.getByTestId('cap-conn-state-slack-mcp')).toHaveTextContent('Enabled');
+    expect(screen.getByTestId('cap-toggle-slack-mcp')).toHaveAttribute('aria-checked', 'true');
     expect(screen.queryByText('CONNECTED')).toBeNull();
     expect(screen.queryByText(/\blive\b/i)).toBeNull();
-    // The dot reflects enabled/off, not a connection state.
-    const dot = screen.getByTestId('cap-conn-dot-slack-mcp');
-    expect(dot.getAttribute('data-status')).toBe('enabled');
+    expect(within(screen.getByTestId('cap-conn-enabled')).getByText('Loads when a chat starts')).toBeInTheDocument();
   });
 
   it('shows the load-timing tier marker per row (always ⚡ / ondemand 💤 / channel 📡)', async () => {
@@ -553,7 +560,7 @@ describe('CapabilitiesContent — Connections platforms and install', () => {
   it('an unavailable entry stored as enabled is not shown as enabled', async () => {
     await open([entry({ id: 'computer-use', enabled: true, available: false })]);
     expect(screen.queryByTestId('cap-conn-enabled')).toBeNull();
-    expect(screen.getByTestId('cap-conn-dot-computer-use').getAttribute('data-status')).toBe('off');
+    expect(within(screen.getByTestId('cap-conn-off')).getByTestId('cap-unavailable-computer-use')).toBeInTheDocument();
   });
 
   it('turning Computer use on installs it first, then enables it', async () => {
@@ -570,6 +577,43 @@ describe('CapabilitiesContent — Connections platforms and install', () => {
     await waitFor(() => expect(screen.getByTestId('cap-install-error-computer-use')).toBeTruthy());
     expect(screen.getByTestId('cap-install-error-computer-use').textContent).toContain('no network');
     expect(updateCatalogEntry).not.toHaveBeenCalled();
+  });
+
+  it('one that is off is listed wherever it is set up, not only a built-in one', async () => {
+    await open([entry({ id: 'mine', layer: 'dev' })]);
+    expect(within(screen.getByTestId('cap-conn-off')).getByTestId('cap-toggle-mine')).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('connections that cannot be read again stay, with the reason a switch was not saved; never read, it says so', async () => {
+    updateCatalogEntry.mockRejectedValueOnce(new Error('disk full'));
+    await open([entry({ id: 'mail', enabled: true })]);
+    listAllMcp.mockReturnValue(Promise.reject(new Error('down')));
+    fireEvent.click(screen.getByTestId('cap-toggle-mail'));
+    expect(await screen.findByTestId('surface-stale')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('disk full');
+    expect(screen.getByTestId('cap-toggle-mail')).toHaveAttribute('aria-checked', 'true');
+    cleanup();
+    await open([]);
+    expect(screen.queryByTestId('cap-conn-error')).toBeNull();
+    cleanup();
+    listSkills.mockResolvedValue([]);
+    listAllMcp.mockReturnValue(Promise.reject(new Error('down')));
+    renderSkills();
+    fireEvent.click(await screen.findByTestId('cap-view-connections'));
+    expect(await screen.findByTestId('cap-conn-error')).toHaveTextContent('Connections could not be read');
+  });
+
+  it('a switch keeps the keyboard when its row moves to the other group; one that was not saved goes back and says why', async () => {
+    updateCatalogEntry.mockRejectedValueOnce(new Error('disk full'));
+    const rows = [entry({ id: 'mail', enabled: true }), entry({ id: 'git', enabled: true })];
+    await open(rows);
+    const press = () => { const s = screen.getByTestId('cap-toggle-mail'); s.focus(); fireEvent.click(s); };
+    press();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not change it: disk full');
+    expect(within(screen.getByTestId('cap-conn-enabled')).getByTestId('cap-toggle-mail')).toHaveFocus();
+    press();
+    await waitFor(() => expect(within(screen.getByTestId('cap-conn-off')).getByTestId('cap-toggle-mail')).toHaveFocus());
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 
@@ -612,9 +656,9 @@ describe('CapabilitiesContent — Experts view (R2)', () => {
     fireEvent.click(screen.getByTestId('cap-view-experts'));
     await waitFor(() => expect(screen.getByTestId('cap-expert-health-good')).toBeTruthy());
     expect(screen.getByTestId('cap-expert-health-good').getAttribute('data-valid')).toBe('true');
-    expect(screen.getByTestId('cap-expert-health-good').textContent).toContain('ready');
+    expect(screen.getByTestId('cap-expert-health-good').textContent).toContain('Ready');
     expect(screen.getByTestId('cap-expert-health-bad').getAttribute('data-valid')).toBe('false');
-    expect(screen.getByTestId('cap-expert-health-bad').textContent).toContain('file has an error');
+    expect(screen.getByTestId('cap-expert-health-bad').textContent).toContain('File has an error');
   });
 
   it('FAIL-SAFE: experts fetch REJECTS → empty state, no crash, skills view still works', async () => {
@@ -624,5 +668,87 @@ describe('CapabilitiesContent — Experts view (R2)', () => {
     renderSkills();
     fireEvent.click(screen.getByTestId('cap-view-experts'));
     await waitFor(() => expect(screen.getByTestId('cap-experts-empty')).toBeTruthy());
+  });
+});
+
+describe('CapabilitiesContent — a skill opened, the search, and lists that came back empty', () => {
+  afterEach(() => { cleanup(); vi.clearAllMocks(); });
+  const skills = [skill({ folderName: 's_deep-research', category: 'Research', tier: 'always', version: '2.0.0', visibility: 'internal' }), skill({ folderName: 's_qa', category: 'Development' })];
+
+  it('a card opens all of the skill at the right; Escape closes that and not the page, and gives the keyboard back', async () => {
+    listSkills.mockResolvedValue(skills);
+    getHealth.mockResolvedValue({ 's_deep-research': h('healthy', 12, 0.92, '2026-08-06') } as SkillHealthMap);
+    renderSkills();
+    const card = await screen.findByTestId('cap-skill-s_deep-research');
+    card.focus();
+    fireEvent.click(card);
+    const panel = await screen.findByTestId('cap-detail-drawer');
+    for (const said of ['only you can see it', 'desc', 'Loads when a chat starts', 'Comes with SwarmAI', '2.0.0', 's_deep-research', 'Works', '92% success']) expect(panel).toHaveTextContent(said);
+    expect(panel.contains(document.activeElement)).toBe(true);
+    const page = vi.fn();
+    document.addEventListener('keydown', page);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    document.removeEventListener('keydown', page);
+    expect(screen.queryByTestId('cap-detail-drawer')).toBeNull();
+    expect(page).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(card);
+  });
+
+  it('the words searched for stay while another view is looked at; Escape clears them', async () => {
+    listSkills.mockResolvedValue(skills);
+    getHealth.mockResolvedValue({});
+    renderSkills();
+    fireEvent.change(await screen.findByTestId('cap-search'), { target: { value: 'qa' } });
+    expect(screen.queryByTestId('cap-skill-s_deep-research')).toBeNull();
+    fireEvent.click(screen.getByTestId('cap-view-apps'));
+    fireEvent.click(screen.getByTestId('cap-view-skills'));
+    expect((screen.getByTestId('cap-search') as HTMLInputElement).value).toBe('qa');
+    fireEvent.keyDown(screen.getByTestId('cap-search'), { key: 'Escape' });
+    expect(screen.getByTestId('cap-skill-s_deep-research')).toBeInTheDocument();
+  });
+
+  it('a category is found by the name it is shown with', async () => {
+    listSkills.mockResolvedValue(skills);
+    getHealth.mockResolvedValue({});
+    await i18n.changeLanguage('zh');
+    try {
+      renderSkills();
+      fireEvent.change(await screen.findByTestId('cap-search'), { target: { value: '研究' } });
+      expect(screen.getByTestId('cap-skill-s_deep-research')).toBeInTheDocument();
+      expect(screen.queryByTestId('cap-skill-s_qa')).toBeNull();
+    } finally { await i18n.changeLanguage('en'); }
+  });
+
+  it('teaching a skill closes the page only once a chat took it', async () => {
+    listSkills.mockResolvedValue(skills);
+    getHealth.mockResolvedValue({});
+    const close = vi.fn(), send = vi.fn(() => false);
+    renderQ(<CapabilitiesContent onDispatch={send} close={close} />);
+    fireEvent.click(screen.getByTestId('cap-view-skills'));
+    fireEvent.click(await screen.findByTestId('cap-teach-skill'));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('every tab is busy');
+    send.mockReturnValue(true);
+    fireEvent.click(screen.getByTestId('cap-teach-skill'));
+    expect(send).toHaveBeenLastCalledWith(expect.stringContaining('s_skill-builder'));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('no expert at all can be asked for again', async () => {
+    listExperts.mockResolvedValueOnce({}).mockResolvedValue({ code: [{ expertId: 'correctness', displayNameEn: 'Correctness', displayNameZh: '正确性', domain: 'code', scope: 'logic', visibility: 'public', isValid: true }] });
+    renderQ(<CapabilitiesContent onDispatch={() => true} close={() => {}} />);
+    fireEvent.click(screen.getByTestId('cap-view-experts'));
+    fireEvent.click(await screen.findByTestId('cap-experts-retry'));
+    expect(await screen.findByTestId('cap-expert-correctness')).toHaveTextContent('Ready');
+  });
+
+  it('the arrows walk the views, and only the shown one is in the Tab order', () => {
+    renderQ(<CapabilitiesContent onDispatch={() => true} close={() => {}} />);
+    fireEvent.keyDown(screen.getByTestId('cap-view-apps'), { key: 'ArrowLeft' });
+    const last = screen.getByTestId('cap-view-connections');
+    expect(last).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(last);
+    expect(screen.getByTestId('cap-view-apps').tabIndex).toBe(-1);
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'cap-view-connections');
   });
 });

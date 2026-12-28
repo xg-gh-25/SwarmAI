@@ -15,7 +15,6 @@ import { OVERLAY_CHUNK } from './overlayChunks';
 import { useLayout } from '../../contexts/LayoutContext';
 import { useBrainsWithPinned } from '../../services/ddd';
 import { useOverlay } from '../../contexts/OverlayContext';
-import { SurfaceFrame } from '../settings/SurfaceFrame';
 
 // Every overlay's content is its own chunk (design left-nav-overlay-single-source.md
 // S4; the G2 split of run_06c49540 did three). Each lazy component below is built on
@@ -170,14 +169,14 @@ registerOverlay({
 });
 
 
-// ── capabilities ("what your AI can do") — Work zone (run_b5d98151) ───────────────────
-// Promotes Capabilities from a Settings tab to a first-class user-facing domain. Skills
-// (browse by category + heroes) | Connections (status-first MCP). Agent-openable
-// (swarm:show-capabilities). dispatchPrompt lands the "teach a new skill" chat flow.
+// ── capabilities, eval, usage: pages of Settings that are surfaces of their own ───────
+// Each draws the settings page round its content and its views in the head
+// (settings/SurfaceFrame). capabilities is agent-openable (swarm:show-capabilities);
+// dispatchPrompt lands its "teach a new skill" in a chat.
 registerOverlay({
   id: 'capabilities',
   render: ({ close, dispatchPrompt }) => (
-    <SurfaceFrame page="capabilities"><CapabilitiesContent onDispatch={dispatchPrompt ?? (() => false)} close={close} /></SurfaceFrame>
+    <CapabilitiesContent onDispatch={dispatchPrompt ?? (() => false)} close={close} />
   ),
 });
 
@@ -202,17 +201,11 @@ registerOverlay({
 
 function EvalSurface(props: { close: () => void; dispatchPrompt?: DispatchPrompt; resumeSession?: (session: unknown) => boolean }) {
   const { openOverlay } = useOverlay();
-  return <SurfaceFrame page="eval"><EvalOverlay {...props} onOutputs={() => openOverlay('pollinate')} /></SurfaceFrame>;
+  return <EvalOverlay {...props} onOutputs={() => openOverlay('pollinate')} />;
 }
 
 // ── usage — the usage view; nav card + the top bar's token figures ─────────────────────
 registerOverlay({
   id: 'usage',
-  render: ({ close, resumeSession }) => (
-    <SurfaceFrame page="usage">
-      <div className="flex-1 overflow-hidden" data-testid="usage-overlay">
-        <UsageContent close={close} resumeSession={resumeSession} />
-      </div>
-    </SurfaceFrame>
-  ),
+  render: ({ close, resumeSession }) => <UsageContent close={close} resumeSession={resumeSession} />,
 });

@@ -1,0 +1,96 @@
+/* Capabilities, Quality and Usage (docs/design/2026-12-28-swarm-out-and-settings.md, The look):
+   what the three share beyond the look's parts and the settings page itself. A page is laid out
+   by its own width (`@container place`, on .pl-work); the panel over it is its own such place. */
+.sf { position: relative; }
+.sf-panel:focus, .sf-panel section:focus { outline: none; }
+/* a section stands off what is above it (look.css gives its heading that room only among siblings) */
+.sf-panel section:has(> .lk-sec) { margin-top: 28px; }
+.sf-panel section:has(> .lk-sec):first-child { margin-top: 0; }
+
+/* ── the views ── */
+.lk-seg.sf-views { max-width: 100%; }
+.sf-views :is([aria-selected="true"], [aria-checked="true"]) { font-weight: 600; color: var(--color-text); background: color-mix(in srgb, var(--color-text) 14%, var(--color-card)); }
+.light .sf-views :is([aria-selected="true"], [aria-checked="true"]) { background: var(--color-card); }
+.sf-views-n { font-variant-numeric: tabular-nums; }
+/* a section whose heading carries its views */
+.lk-sec > .sf-views { margin-left: auto; }
+.lk-sec.lk-sec:has(> .sf-views) { flex-wrap: wrap; }
+
+/* a way on with nothing before it starts where the text above it does */
+.sf :is(.lk-acts, .lk-body) > .lk-go:is(:first-child, pre + *) { margin-left: -10px; }
+
+/* ── text in a page ── */
+.sf-note { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.lk-sec + .sf-note { margin-bottom: 10px; }
+.sf-note[data-tone="soon"] { color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
+.sf-note[data-tone="error"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.sf-body { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.sf-pad { padding: 16px 18px; }
+
+/* something that did not go through: over the page, or at the page's foot while a panel covers it */
+:is(.sf-stale, .sf-said) { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-radius: 14px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); background: color-mix(in srgb, var(--color-status-warning) 17%, var(--color-card)); }
+:is(.sf-stale, .sf-said) > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sf-stale { margin-bottom: 14px; }
+.sf-said { position: absolute; z-index: 10; inset: auto 14px 14px; max-width: 560px; margin: 0 auto; box-shadow: var(--shadow-overlay); }
+
+/* the panel's last line can be scrolled clear of it */
+.sf:has(.sf-said) .sf-drawer-in { padding-bottom: 110px; }
+
+/* ── the tinted card: when, the answer, why ── */
+.sf-answer > h3 { font-size: var(--text-display); line-height: var(--text-display--line-height); font-weight: 600; letter-spacing: -.01em; color: var(--color-text); }
+.sf-answer > p { margin-top: 3px; }
+.sf-answer > .sf-note:first-child { margin: 0 0 2px; }
+.sf-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+/* ── a table in a card ── */
+.sf-table-card { position: relative; padding: 4px 0 6px; container: sf-table / inline-size; }
+.sf-table { width: 100%; border-collapse: collapse; font-size: var(--text-body); line-height: var(--text-body--line-height); font-variant-numeric: tabular-nums; color: var(--color-text); }
+.sf-table th { padding: 8px 10px; font-size: var(--text-small); line-height: var(--text-small--line-height); font-weight: 400; text-align: right; color: var(--color-text-muted); }
+.sf-table td { padding: 8px 10px; text-align: right; vertical-align: top; }
+.sf-table :is(th, td):first-child { padding-left: 16px; text-align: left; overflow-wrap: anywhere; }
+.sf-table :is(th, td):last-child { padding-right: 16px; }
+.sf-table tbody tr { border-top: 1px solid color-mix(in srgb, var(--color-text) 6%, transparent); }
+.sf-table tr[data-quiet] td { color: var(--color-text-muted); }
+.sf-table:not([data-layout="text"]) :is(th, td):not(:first-child) { white-space: nowrap; }
+.sf-table[data-layout="text"] :is(th, td) { text-align: left; }
+/* its last column is a state or a button */
+.sf-table.sf-ends :is(th, td):last-child { text-align: right; }
+.sf-table[data-layout="text"] td:not(:first-child) { color: var(--color-text-secondary); }
+@container sf-table (max-width: 640px) {
+  .sf-table:not([data-layout="few"]) { display: block; }
+  .sf-table:not([data-layout="few"]) :is(thead, tbody) { display: block; }
+  .sf-table:not([data-layout="few"]) thead tr { display: block; }
+  /* still read out: each cell belongs to its column */
+  .sf-table:not([data-layout="few"]) th { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .sf-table:not([data-layout="few"]) tbody tr { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 10px 16px; }
+  .sf-table:not([data-layout="few"]) tbody tr:first-child { border-top: 0; }
+  .sf-table:not([data-layout="few"]) td { display: block; min-width: 0; padding: 0; text-align: left; overflow-wrap: anywhere; }
+  .sf-table:not([data-layout="few"]) td:first-child { flex: 1 1 100%; font-weight: 600; }
+  .sf-table:not([data-layout="few"]) td:empty { display: none; }
+  .sf-table[data-layout="text"] td:not(:first-child) { flex: 1 1 100%; text-align: left; }
+  .sf-table:not([data-layout="few"]) td[data-label]::before { content: attr(data-label); margin-right: 6px; font-size: var(--text-small); color: var(--color-text-muted); }
+}
+
+/* label and value one under the other where both have no room */
+@container place (max-width: 420px) {
+  .sf .lk-fact { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
+/* ── a field ── */
+.sf-field { width: 100%; min-width: 0; min-height: 32px; padding: 6px 12px; border: 0; border-radius: 12px; outline: 0; font-size: var(--text-body); line-height: var(--text-body--line-height); text-overflow: ellipsis; color: var(--color-text); background: color-mix(in srgb, var(--color-text) 8%, transparent); }
+.sf-field::placeholder { color: var(--color-text-muted); }
+.sf-field:focus-visible { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-text) 42%, transparent); }
+.sf-field:disabled { opacity: .6; cursor: not-allowed; }
+select.sf-field { width: auto; max-width: 100%; cursor: pointer; }
+select.sf-field option { color: var(--color-text); background: var(--color-card); }
+
+/* ── the panel over the page ── */
+.sf-over { position: absolute; inset: 0; z-index: 9; overflow: hidden; background: var(--color-scrim-medium); }
+.sf-drawer { position: absolute; inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(560px, 100%); outline: none; border-radius: 22px 0 0 22px; background: color-mix(in srgb, var(--color-text) 3%, var(--color-card)); box-shadow: var(--shadow-overlay); }
+.sf-drawer-close { position: absolute; z-index: 1; top: 14px; right: 14px; }
+.sf-drawer-in { position: relative; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 18px clamp(14px, 4%, 22px) 40px; overflow-wrap: anywhere; container: place / inline-size; }
+.sf-drawer-head { padding-right: 44px; }
+.sf-drawer-head { margin-bottom: 4px; }
+.sf-drawer-head > :not(:first-child) { margin-top: 8px; }
+.sf-drawer-head > h3 { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); }
+.sf-drawer h4 { margin: 20px 0 6px; font-size: var(--text-small); line-height: var(--text-small--line-height); font-weight: 600; color: var(--color-text-muted); }

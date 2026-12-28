@@ -534,7 +534,7 @@ overlay (design `docs/design/left-nav-backend-and-visual-system.md` V1–V6):
   or `icon-btn-lg` (icon-md). Tabs, segments and switches carry `role="tab"` / `"radio"` /
   `"switch"`.
 - **Shared parts**: `components/overlay/index.tsx` (`Stat`, `SectionLabel`, `Tabs`,
-  `Segmented`, `StatusBadge`, `Hint`, `tableHeadClass`, `ROW_1/ROW_2`) and
+  `StatusBadge`, `Hint`, `tableHeadClass`, `ROW_1/ROW_2`) and
   `components/layout/OverlayState.tsx` (loading / error / empty). Use them, don't restyle.
 - **Guard**: `desktop/src/__tests__/navVisualSystem.test.ts` counts bypasses per file and
   must equal `KNOWN`, which is `{}`. A new nav / overlay file is added to its `FILES`.

@@ -1,0 +1,27 @@
+/* Capabilities: what its cards have beyond the look's parts and settings/surface.css. */
+.lk-doors.cp-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.cp-app { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 16px 18px; }
+.cp-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cp-top > h3 { flex: 1; min-width: 0; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
+.cp-top > h3 > small { display: block; font-weight: 400; }
+.cp-about { flex: 1; overflow-wrap: anywhere; }
+.cp-foot { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 12px; min-height: 28px; }
+.cp-from { display: grid; flex: 1 1 160px; min-width: 0; gap: 6px; }
+.cp-source { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.cp-source > .lk-act { min-width: 0; max-width: 100%; }
+.cp-version { margin-left: auto; padding-bottom: 5px; font-variant-numeric: tabular-nums; }
+.cp-end { margin-top: 18px; }
+.cp-again { display: flex; justify-content: center; margin-top: 10px; }
+
+.cp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 24px; }
+.lk-door.cp-skill { gap: 5px; }
+.lk-door.cp-skill:not([data-hue]):not(:hover) { background: var(--color-card); }
+.cp-skill > .lk-door-top > b { min-width: 0; }
+.cp-skill > .lk-door-top > .icon-xs { flex: none; color: var(--color-text-dim); }
+.cp-works { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; margin-top: auto; padding-top: 4px; }
+.cp-facts { margin-top: 20px; }
+.lk-set-what > .cp-when { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.cp-when > span { display: inline-flex; }
+@container place (max-width: 520px) {
+  .cp-tools > .lk-find { width: 100%; }
+}

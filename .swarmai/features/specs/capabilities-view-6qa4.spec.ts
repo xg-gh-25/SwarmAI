@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('lists the apps, and the other views can be chosen', { tag: '@start:home' }, async ({ page }) => {
+test('lists the apps, the other views can be chosen, and a skill opens over the page', { tag: '@start:home' }, async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('settings-page-capabilities').click();
@@ -9,6 +9,14 @@ test('lists the apps, and the other views can be chosen', { tag: '@start:home' }
   await expect(panel).toBeInViewport({ ratio: 1 });
   await expect(panel.getByTestId('cap-apps-view')).toBeVisible();
   await expect(panel.getByTestId('cap-app-frontend-design')).toBeVisible();
-  await page.getByTestId('cap-view-skills').click();
+  await panel.getByRole('tab', { name: 'Skills' }).click();
   await expect(panel.getByTestId('cap-apps-view')).toBeHidden();
+  const card = panel.getByTestId('cap-skill-s_deep-research');
+  await card.click();
+  const skill = panel.getByRole('dialog', { name: 'deep-research' });
+  await expect(skill).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(skill).toBeHidden();
+  await expect(card).toBeFocused();
+  await expect(panel).toBeVisible();
 });

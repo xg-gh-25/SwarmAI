@@ -11,7 +11,17 @@
   "person": "Versions you edited",
   "guard": "Guard blocks",
   "hits": "Which checks fail most",
-  "guardList": "WHAT THE GUARD STOPPED",
-  "open": "Open",
-  "empty": "Nothing to measure yet: no deck, poster, page or video was made."
+  "guardList": "What the guard stopped",
+  "empty": "Nothing to measure yet: no deck, poster, page or video was made.",
+  "check_font_floor": "Text too small",
+  "check_fill": "Page too empty or too full",
+  "check_align": "Not aligned",
+  "check_nowrap": "Text that should stay on one line wraps",
+  "check_density": "Too much text",
+  "check_overflow": "Content runs out of its box",
+  "check_overlap": "Things overlap",
+  "check_safe_area": "Too close to the edge",
+  "check_image": "A picture did not load",
+  "check_reference": "Differs from the reference",
+  "check_brand": "Brand mark missing"
 }

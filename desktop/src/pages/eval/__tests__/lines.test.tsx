@@ -4,9 +4,9 @@
  *  from the backend. (Offline cases and the run history are tested with Cases.) */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { routes, reset, show, calls, fakeApi } from './harness';
+import { routes, reset, show, calls } from './harness';
 
-vi.mock('../../../services/api', () => fakeApi());
+vi.mock('../../../services/api', async () => (await import('./fakeApi')).fakeApi());
 import { OnlineTab } from '../OnlineTab';
 import { JudgesTab } from '../JudgesTab';
 
@@ -74,7 +74,8 @@ describe('Live sessions', () => {
     show(<OnlineTab />);
     const again = await screen.findByTestId('low-session');
     fireEvent.click(within(again).getByText('Fix the build'));
-    expect(within(again).getByTestId('calibrate-agree').className).toContain('btn-primary');
+    expect(within(again).getByTestId('calibrate-agree')).toHaveAttribute('aria-pressed', 'true');
+    expect(within(again).getByTestId('calibrate-disagree')).toHaveAttribute('aria-pressed', 'false');
   });
 });
 
@@ -111,7 +112,7 @@ describe('Live sessions: the judge checked both ways', () => {
     show(<OnlineTab />);
     const row = await screen.findByTestId('normal-session');
     fireEvent.click(within(row).getByText('Rename a file'));
-    expect(within(row).getByTestId('calibrate-normal-disagree').textContent).toBe('There was a problem');
+    expect(within(row).getByTestId('calibrate-normal-disagree')).toHaveTextContent('There was a problem');
     fireEvent.click(within(row).getByTestId('calibrate-normal-disagree'));
     await waitFor(() => expect(calls.find((c) => c.url === '/eval/calibration')?.body).toEqual({ session_id: 'n1', human: 'disagree' }));
   });

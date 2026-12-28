@@ -78,7 +78,7 @@ describe('getting one back', () => {
     const done = await screen.findByTestId('backup-done');
     expect(m.restore.mock.calls).toEqual([['s2', '.context/MEMORY.md']]);
     expect(done.textContent).toContain('.context/MEMORY.md.before-restore-20261228T100000Z');
-    expect(document.activeElement?.textContent).toBe('It is back');
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('It is back'));
   });
 
   it('one that is gone: nothing stays beside it, and that is said', async () => {
