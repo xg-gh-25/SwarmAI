@@ -214,13 +214,13 @@
 
 /* ── what the pages share ── */
 /* in the panels of a Bot's settings too, what acts is filled */
-.bt-work .btn-ghost { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
-.bt-work .btn-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 15%, transparent); }
+:is(.bt-work, .pl-work) .btn-ghost { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
+:is(.bt-work, .pl-work) .btn-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 15%, transparent); }
 .bt-more { padding: 0 8px 8px; }
 .bt-bulk { display: flex; justify-content: flex-end; padding: 10px 12px 0; }
 .bt-ask { margin: 12px 0 10px; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); text-wrap: pretty; }
 .bt-ask-cut { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.bots-page :is(h3, .lk-row, .bt-line > button) { scroll-margin: 90px 0 220px; }
+:is(.bots-page, .place-page) :is(h3, .lk-row, .bt-line > button) { scroll-margin: 90px 0 220px; }
 /* what they wrote */
 .bt-said { padding: 11px 14px; border-radius: 4px 16px 16px; background: color-mix(in srgb, var(--color-text) 6%, transparent); }
 /* what is written for the person, and can be changed */
@@ -269,14 +269,12 @@
 .bt-chip[aria-pressed="true"] { font-weight: 600; }
 .bt-chips .btn-md { margin-left: auto; }
 .bt-rest-list { padding: 6px; }
-.place-page .bt-rest { margin-top: 44px; padding-top: 16px; border-top: 1px solid color-mix(in srgb, var(--color-text) 9%, transparent); }
-.place-page .bt-rest-list { margin-top: 10px; padding: 0; }
+.place-page .bt-rest-list { margin-top: 8px; }
 .bt-line { border-radius: 14px; }
 .bt-line > button { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; width: 100%; padding: 8px 8px 8px 12px; border-radius: 14px; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
-.place-page .bt-line > button { grid-template-columns: 170px minmax(0, 1fr) auto; gap: 16px; padding: 8px 0; }
 .bt-line > button > :not(.lk-chev) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bots-page .bt-line > button:hover, .bots-page .bt-line[data-open] { background: color-mix(in srgb, var(--color-text) 5%, transparent); }
-.bots-page .bt-line[data-open] > button:hover { background: none; }
+.bt-line > button:hover, .bt-line[data-open] { background: color-mix(in srgb, var(--color-text) 5%, transparent); }
+.bt-line[data-open] > button:hover { background: none; }
 .bt-line[data-open] > button > .lk-chev { transform: rotate(180deg); }
 .bt-line > button:hover .bt-line-what { color: var(--color-text); }
 .bt-line-who, .bt-line-when { color: var(--color-text-muted); }
@@ -284,7 +282,6 @@
 .bt-line-when[data-late] { color: var(--color-status-error); }
 .bt-line[data-open] .bt-line-what { font-weight: 600; white-space: normal; color: var(--color-text); }
 .bt-line-body { max-width: 900px; padding: 2px 14px 16px 196px; }
-.place-page .bt-line-body { padding: 2px 0 20px 186px; }
 
 /* ── a review Bot ── */
 .bt-trio { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }

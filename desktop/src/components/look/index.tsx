@@ -106,13 +106,14 @@ export function Face({ name, small, badge }: { name: string; small?: boolean; ba
   );
 }
 
+/** `open` absent: it leads somewhere instead of opening a list below. */
 export function Tile({ icon, hue, label, count, open, ...rest }: ButtonProps & {
-  icon: string; hue?: Hue; label: string; count: number; open: boolean;
+  icon: string; hue?: Hue; label: ReactNode; count?: ReactNode; open?: boolean;
 }) {
   return (
     <button {...rest} type="button" className="lk-tile text-left" aria-expanded={open}>
       <span className="lk-mark" data-hue={hue}><Icon n={icon} size="xs" /></span>
-      <span className="lk-tile-what">{label}</span><b>{count}</b><Chevron down />
+      <span className="lk-tile-what">{label}</span>{count != null && <b>{count}</b>}<Chevron down={open !== undefined} />
     </button>
   );
 }

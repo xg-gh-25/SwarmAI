@@ -1,8 +1,7 @@
 /* The pages of Needs You, All Chats, Outputs and Brain (docs/design/2026-12-27-places.md).
    What they share with Bots (marks, chips, heroes, quiet rows, the roster: the .bt- classes)
    is in ../bots/bots.css, scoped under both page roots; here is what only these pages have.
-   A page answers one question, so one thing on it is larger than the rest: sizes above the
-   app's type scale live in this file, never in a component. Below 640 px (a file is open
+   A page has one thing to start at, drawn from ../look (docs/design/2026-12-28-page-look.md). Below 640 px (a file is open
    beside it) a page is a list, not a squeezed copy of itself: `@container place`. */
 
 /* ── a page and the file beside it (PageCanvas) ── */
@@ -15,28 +14,27 @@
 /* positioned, so what is said to screen readers only (.sr-only) scrolls with the page and never
    makes the window itself scrollable */
 .pl-work { position: relative; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; container: place / inline-size; }
-.pl-in { max-width: 1180px; margin: 0 auto; padding: 22px 28px 60px; overflow-wrap: anywhere; }
-.pl-in[data-width="text"] { max-width: 980px; }
+.pl-in { max-width: 1180px; margin: 0 auto; padding: 20px 26px 48px; overflow-wrap: anywhere; }
+.pl-in[data-width="text"] { max-width: 1040px; }
 
-.pl-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; margin-bottom: 22px; }
+.pl-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 20px; margin-bottom: 18px; }
 .pl-head > div:first-child { flex: 1 1 320px; min-width: 0; }
 .pl-head h2 { font-size: var(--text-display); line-height: var(--text-display--line-height); font-weight: 600; letter-spacing: -.01em; color: var(--color-text); text-wrap: balance; }
 .pl-head h2:focus { outline: none; }
 .pl-head p { margin-top: 4px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
 
-.pl-search { display: flex; align-items: center; gap: 10px; width: 290px; height: 40px; margin-top: 2px; padding: 0 16px; border-radius: 20px; color: var(--color-text-dim); background: var(--color-card); }
+.pl-search { display: flex; align-items: center; gap: 8px; width: 270px; height: 36px; padding: 0 14px; border-radius: 18px; color: var(--color-text-muted); background: var(--color-card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 14%, transparent); }
 .pl-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: var(--text-body); color: var(--color-text); }
-.pl-search input::placeholder { color: var(--color-text-dim); }
-.pl-search:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-text) 36%, transparent); }
-.pl-search[data-size="big"] { width: 100%; height: 54px; margin: 0 0 30px; padding: 0 22px; border-radius: 27px; }
-.pl-search[data-size="big"] input { font-size: var(--text-title); }
-.pl-search[data-size="big"] .material-symbols-outlined { font-size: 22px; }
+.pl-search input::placeholder { color: var(--color-text-muted); }
+.pl-search:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-text) 42%, transparent); }
+.pl-search[data-size="big"] { gap: 12px; width: 100%; height: 48px; margin: 0 0 22px; padding: 0 20px; border-radius: 24px; }
+.pl-search[data-size="big"] input { font-size: var(--text-heading); }
 
-.pl-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 20px -13px; }
+.pl-kinds { margin: 0 0 18px; }
 .pl-zone { margin: 40px 0 14px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
 .pl-zone[data-first] { margin-top: 0; }
 .pl-quiet { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
-.pl-columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 48px; }
+.pl-columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 
 /* a state in words with a dot: working, waiting on the person, done */
 .pl-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
@@ -47,22 +45,12 @@
 @keyframes pl-pulse { 50% { opacity: .3; } }
 
 /* a sentence that opens in place: what it says, then why and where from */
-.pl-entry { padding: 13px 0; border-top: 1px solid var(--bt-line); }
-.pl-entry:first-child { border-top: 0; }
-.pl-entry > button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; width: 100%; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 400; color: var(--color-text); }
-.pl-entry > button:hover > :first-child { text-decoration: underline; text-decoration-color: var(--color-text-dim); text-decoration-thickness: 1px; text-underline-offset: 4px; }
-.pl-entry > button small { font-size: var(--text-small); font-weight: 400; color: var(--color-text-muted); }
-.pl-entry-body { margin-top: 5px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.pl-entry-body { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
 
-/* one file or folder in a plain list */
-.pl-file { display: flex; align-items: center; gap: 12px; width: calc(100% + 24px); margin: 0 -12px; padding: 9px 12px; border-radius: 12px; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
-.pl-file > .material-symbols-outlined { flex: none; color: var(--color-text-muted); }
-.pl-file > span:not(.material-symbols-outlined) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-file small { margin-left: auto; flex: none; font-size: var(--text-small); color: var(--color-text-muted); }
-.pl-file:hover, .place-page [data-row]:hover { background: var(--bt-tint); }
+.place-page [data-row]:hover { background: var(--bt-tint); }
 /* the row whose file is open beside the page */
-.pl-file[data-open], .place-page [data-row][data-open] { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
-.place-page :is(.pl-file, .pl-entry > button, [data-row]):focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.lk-row.pl-file[data-open], .place-page [data-row][data-open] { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
+.place-page [data-row]:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
 .place-page mark { padding: 0 1px; border-radius: 3px; color: inherit; background: color-mix(in srgb, var(--color-waits) 38%, transparent); }
 
 @container place (max-width: 860px) {
@@ -73,10 +61,8 @@
   .pl-head { gap: 12px; margin-bottom: 12px; }
   .pl-head p { display: none; }
   .pl-search { width: 100%; }
-  .pl-search[data-size="big"] { height: 42px; margin-bottom: 16px; }
-  .pl-search[data-size="big"] input { font-size: var(--text-heading); }
-  .pl-kinds { margin: 0 0 10px -8px; }
-  .pl-kinds .bt-chip { height: 28px; padding: 0 10px; }
+  .pl-search[data-size="big"] { height: 42px; margin-bottom: 14px; padding: 0 14px; }
+  .pl-kinds { margin-bottom: 12px; }
   .pl-zone { margin: 20px 0 6px; font-size: var(--text-body); color: var(--color-text-muted); }
 }
 @media (prefers-reduced-motion: reduce) { .pl-state i { animation: none; } }

@@ -74,6 +74,12 @@
 .lk-focus { position: relative; min-width: 0; padding: 18px 20px; border-radius: 22px; background: linear-gradient(160deg, color-mix(in srgb, var(--h, var(--color-text)) 15%, var(--color-card)), var(--color-card) 58%); box-shadow: var(--lk-lift); }
 .lk-foot { margin: 14px -20px -18px; padding: 12px 20px; border-radius: 0 0 22px 22px; background: color-mix(in srgb, var(--color-text) 4%, transparent); }
 
+/* one big figure, the page's answer in a number */
+.lk-fig { font-size: var(--text-figure); line-height: var(--text-figure--line-height); font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--h, var(--color-text)); }
+/* two columns of equal weight; one below the other in a narrow page */
+.lk-half { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 18px; align-items: start; }
+.lk-half > * { min-width: 0; }
+
 /* ── rows that open something ── */
 .lk-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 6px; }
 .lk-row { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 9px 8px 9px 12px; border-radius: 14px; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
@@ -124,7 +130,7 @@ button:hover > .lk-chev { color: var(--color-text); }
 
 /* ── one of several, a search ── */
 .lk-seg { display: inline-flex; flex-wrap: wrap; padding: 3px; border-radius: 17px; background: color-mix(in srgb, var(--color-text) 7%, transparent); }
-.lk-seg button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; font-size: var(--text-body); color: var(--color-text-secondary); }
+.lk-seg button { white-space: nowrap; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; font-size: var(--text-body); color: var(--color-text-secondary); }
 .lk-seg button:hover { color: var(--color-text); }
 .lk-seg button[aria-pressed="true"] { font-weight: 600; color: var(--color-text); background: var(--lk-key); }
 .light .lk-seg button[aria-pressed="true"] { background: var(--color-card); }

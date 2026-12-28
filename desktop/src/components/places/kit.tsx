@@ -1,15 +1,17 @@
 /**
  * kit — what the pages of Needs You, All Chats, Outputs and Brain are built from
  * (docs/design/2026-12-27-places.md). Presentational: each page keeps its own data and state.
- * Styles: ./place.css, and ../bots/bots.css for what looks the same on the Bots page.
+ * Drawn from ../look (docs/design/2026-12-28-page-look.md). Styles: ./place.css, and
+ * ../bots/bots.css for what looks the same on the Bots page.
  *
  * - `PlacePage`     the scrolling page; `width="text"` for a page that is read, `side` for a
  *                   list of its own on the left (Brain)
  * - `PlaceHead`     the page's first line answers its question ("6 made today"); the bar above
  *                   already says which page it is
  * - `PlaceSearch`   the search, plain or (`big`) the first thing on the page; Escape clears it
- * - `Kinds`         one choice of a few, as chips
- * - `Quiet`         what is not urgent, counted in one line at the end; one list at a time
+ * - `Kinds`         one choice of a few
+ * - `Quiet`         what can wait: tiles at the end, one list at a time
+ * - `Rows`          the card that rows stand in: `Entry`, `FileRow`, or the look's own rows
  * - `Entry`         a sentence that opens in place
  * - `FileRow`       one file, lit while it is open beside the page
  * - `State`         working / waiting / done, in words
@@ -19,7 +21,8 @@ import '../bots/bots.css';
 import './place.css';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { usePageCanvas } from './PageCanvas';
-import { clearOnEscape, Ic } from '../bots/kit';
+import { clearOnEscape } from '../bots/kit';
+import { Chevron, Icon, Open, Section, Tile, type Hue } from '../look';
 
 /** The page in its narrow form is another length: opening a file keeps its row in sight, and
  *  closing it brings back the scroll the page had before. */
@@ -61,7 +64,7 @@ export function PlaceSearch({ value, onChange, label, big, testid }: {
 }) {
   return (
     <label className="pl-search" data-size={big ? 'big' : undefined}>
-      <Ic n="search" />
+      <Icon n="search" size={big ? 'md' : 'sm'} />
       <input type="search" value={value} placeholder={label} aria-label={label} data-testid={testid}
         onChange={(e) => onChange(e.target.value)} onKeyDown={clearOnEscape(value, onChange)} />
     </label>
@@ -72,27 +75,27 @@ export function Kinds<K extends string>({ value, onChange, items, label, testid 
   value: K; onChange: (k: K) => void; label: string; testid: string; items: Array<{ key: K; label: string; icon?: string }>;
 }) {
   return (
-    <div className="pl-kinds" role="group" aria-label={label} data-testid={testid}>
+    <div className="lk-seg pl-kinds" role="group" aria-label={label} data-testid={testid}>
       {items.map((x) => (
-        <button key={x.key} type="button" className="bt-chip" aria-pressed={x.key === value} data-testid={`${testid}-${x.key}`}
-          onClick={() => onChange(x.key)}>{x.icon && <Ic n={x.icon} />}{x.label}</button>
+        <button key={x.key} type="button" aria-pressed={x.key === value} data-testid={`${testid}-${x.key}`}
+          onClick={() => onChange(x.key)}>{x.icon && <Icon n={x.icon} />}{x.label}</button>
       ))}
     </div>
   );
 }
 
 export interface QuietGroup {
-  key: string; label: string;
+  key: string; label: string; icon?: string; hue?: Hue;
   /** absent: not counted. 0: the group is left out. A text is shown as it is ("95%") */
   count?: number | string;
-  /** what it opens in place; without it the chip does `onOpen` */
+  /** what it opens in place; without it the tile leads where `onOpen` does */
   body?: () => ReactNode;
   onOpen?: () => void;
 }
 
 /** Closed by default; `openKey`/`onOpenKey` when something else on the page opens a group too. */
-export function Quiet({ groups, testid, openKey: held, onOpenKey }: {
-  groups: QuietGroup[]; testid: string; openKey?: string | null; onOpenKey?: (key: string | null) => void;
+export function Quiet({ groups, testid, title, openKey: held, onOpenKey }: {
+  groups: QuietGroup[]; testid: string; title?: string; openKey?: string | null; onOpenKey?: (key: string | null) => void;
 }) {
   const [own, setOwn] = useState<string | null>(null);
   const openKey = held === undefined ? own : held;
@@ -102,15 +105,20 @@ export function Quiet({ groups, testid, openKey: held, onOpenKey }: {
   if (!shown.length) return null;
   return (
     <section className="bt-rest" data-testid={testid}>
-      <div className="bt-chips">
+      {title && <Section title={title} />}
+      <div className="lk-tiles">
         {shown.map((g) => (
-          <button key={g.key} type="button" className="bt-chip" aria-expanded={g.body ? g === open : undefined} data-testid={`${testid}-${g.key}`}
-            onClick={() => (g.body ? setOpen(g === open ? null : g.key) : g.onOpen?.())}>{g.label}{g.count != null && <b>{g.count.toLocaleString()}</b>}</button>
+          <Tile key={g.key} icon={g.icon ?? 'list'} hue={g.hue ?? 5} label={g.label} count={g.count?.toLocaleString()} open={g.body ? g === open : undefined} data-testid={`${testid}-${g.key}`}
+            onClick={() => (g.body ? setOpen(g === open ? null : g.key) : g.onOpen?.())} />
         ))}
       </div>
-      {open?.body && <div className="bt-rest-list" data-testid={`${testid}-list-${open.key}`}>{open.body()}</div>}
+      {open?.body && <div className="lk-card bt-rest-list" data-testid={`${testid}-list-${open.key}`}>{open.body()}</div>}
     </section>
   );
+}
+
+export function Rows({ children, testid }: { children: ReactNode; testid?: string }) {
+  return <div className="lk-card"><div className="lk-rows" data-testid={testid}>{children}</div></div>;
 }
 
 /** Closed by default; `open`/`onToggle` when the page holds which one is open. */
@@ -120,19 +128,20 @@ export function Entry({ title, side, children, open: held, onToggle, testid }: {
   const [own, setOwn] = useState(false);
   const open = held ?? own;
   return (
-    <div className="pl-entry" data-open={open || undefined} data-testid={testid}>
-      <button type="button" aria-expanded={open} onClick={onToggle ?? (() => setOwn(!own))}><span>{title}</span>{side && <small>{side}</small>}</button>
-      {open && children && <div className="pl-entry-body">{children}</div>}
-    </div>
+    <Open className="pl-entry" open={open} onToggle={onToggle ?? (() => setOwn(!own))} data-testid={testid}
+      row={<span className="lk-say"><span>{title}</span>{side && <small>{side}</small>}</span>}>
+      {children && <div className="pl-entry-body">{children}</div>}
+    </Open>
   );
 }
 
-export function FileRow({ icon = 'description', title, side, open, onOpen, hint, testid }: {
-  icon?: string; title: ReactNode; side?: ReactNode; open?: boolean; onOpen: () => void; hint?: string; testid?: string;
+export function FileRow({ icon = 'description', hue = 0, title, side, open, onOpen, hint, testid }: {
+  icon?: string; hue?: Hue; title: ReactNode; side?: ReactNode; open?: boolean; onOpen: () => void; hint?: string; testid?: string;
 }) {
   return (
-    <button type="button" className="pl-file" data-open={open || undefined} aria-pressed={!!open} title={hint} onClick={onOpen} data-testid={testid}>
-      <Ic n={icon} /><span>{title}</span>{side && <small>{side}</small>}
+    <button type="button" className="lk-row pl-file text-left" data-open={open || undefined} aria-pressed={!!open} title={hint} onClick={onOpen} data-testid={testid}>
+      <span className="lk-mark" data-hue={hue}><Icon n={icon} size="xs" /></span>
+      <span className="lk-say"><span className="lk-cut">{title}</span>{side && <small className="lk-cut">{side}</small>}</span><Chevron />
     </button>
   );
 }
