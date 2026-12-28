@@ -329,14 +329,12 @@ async def get_context_health_lite():
 
 @router.get("/brain-graph")
 async def get_brain_graph(source: str = "memory"):
-    """The entries of MEMORY.md, EVOLUTION.md or STEERING.md, whole, with their type counts.
+    """The entries of MEMORY.md, EVOLUTION.md or STEERING.md, whole.
 
     ``source=memory`` (default): the 7-type ontology from parse_entries(MEMORY.md).
     ``source=evolution``: EVOLUTION.md's ``###`` blocks by kind (correction,
     competence, …). ``source=rules``: the person's standing rules in STEERING.md.
-    ``{nodes, entries, total}`` (core/brain_graph): nodes are the types that have entries,
-    in display-priority order (the frontend renders them in order, never re-sorts); every
-    entry carries its date, its text and, when it can be withdrawn, its anchor; newest
+    ``{entries, total}`` (core/brain_graph): every entry carries its date, its text and, when it can be withdrawn, its anchor; newest
     first. Empty-but-valid when the file is absent; one that cannot be read is an error (503),
     never "no entries".
     """

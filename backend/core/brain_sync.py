@@ -125,10 +125,6 @@ def keeps_internal_here() -> bool:
     return hive_ssh_mode.active()
 
 
-def _internal(internal: Optional[bool]) -> bool:
-    return keeps_internal_here() if internal is None else bool(internal)
-
-
 def allowlisted(rel: str, general: bool, internal: bool = False) -> bool:
     """True when *rel* (``/``-separated, relative to the Brain) travels to a Hive.
     *internal*: the internal toolchain skills (``stays_home``) are included."""
@@ -370,12 +366,11 @@ def _collect(root: Path, general: bool) -> dict[str, bytes]:
     return files
 
 
-def installed_files(root: Path, general: bool, internal: Optional[bool] = None) -> dict[str, bytes]:
+def installed_files(root: Path, general: bool) -> dict[str, bytes]:
     """The allowlisted files a Hive has for a Brain, as they are on its disk (a file
     that is not a regular file, or vanished, is left out: it counts as changed).
-    *internal*: whether internal toolchain skills count (None: this Hive's own rule,
-    ``keeps_internal_here``)."""
-    internal = _internal(internal)
+    Internal toolchain skills count where this Hive keeps them (``keeps_internal_here``)."""
+    internal = keeps_internal_here()
     out: dict[str, bytes] = {}
     for rel in _walk(Path(root), general, internal):
         try:
@@ -399,11 +394,11 @@ def pack(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def unpack(data: bytes, general: bool, digest: str, internal: Optional[bool] = None) -> dict[str, bytes]:
+def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
     """The files of a package (Hive side), after every check; raises SyncError.
-    *internal*: keep the internal toolchain skills it carries (None: this Hive's own
-    rule, ``keeps_internal_here``); otherwise they are dropped after the digest check."""
-    internal = _internal(internal)
+    The internal toolchain skills it carries stay where this Hive keeps them
+    (``keeps_internal_here``); otherwise they are dropped after the digest check."""
+    internal = keeps_internal_here()
     if len(data) > MAX_PACKAGE_BYTES:
         raise SyncError("the package is larger than 20 MB", 413)
     try:
@@ -552,12 +547,11 @@ def brain_root(workspace: Path, brain: str) -> tuple[Path, bool]:
     return projects / brain, False
 
 
-def install(workspace: Path, brain: str, files: dict[str, bytes], digest: str,
-            internal: Optional[bool] = None) -> dict[str, Any]:
+def install(workspace: Path, brain: str, files: dict[str, bytes], digest: str) -> dict[str, Any]:
     """Install a checked package into this Hive's copy of *brain*; returns the
-    ``.brain.json`` record. The caller holds the Brain's lock. *internal*: this Hive
-    keeps internal toolchain skills (None: its own rule, ``keeps_internal_here``)."""
-    internal = _internal(internal)
+    ``.brain.json`` record. The caller holds the Brain's lock. Internal toolchain skills
+    are kept only where ``keeps_internal_here`` says so."""
+    internal = keeps_internal_here()
     root, general = brain_root(workspace, brain)
     parent = root.parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -630,10 +624,10 @@ def _journal_install(root: Path) -> None:
         logger.exception("brain sync: recording the install of %s in the CDF journal failed", root.name)
 
 
-def installed_state(workspace: Path, brain: str, internal: Optional[bool] = None) -> Optional[dict[str, Any]]:
+def installed_state(workspace: Path, brain: str) -> Optional[dict[str, Any]]:
     """What this Hive has for *brain*: the recorded digest, revision and time, and
     how many allowlisted files differ from what was installed (changed, added or
-    missing). None when it was never installed. *internal*: as ``installed_files``."""
+    missing). None when it was never installed."""
     root, general = brain_root(workspace, brain)
     try:
         rec = json.loads(_read_plain(root / STATE_FILE, 4 << 20).decode("utf-8"))
@@ -642,7 +636,7 @@ def installed_state(workspace: Path, brain: str, internal: Optional[bool] = None
     if not isinstance(rec, dict):
         return None
     want = rec.get("files") if isinstance(rec.get("files"), dict) else {}
-    on_disk = installed_files(root, general, internal)
+    on_disk = installed_files(root, general)
     have = {rel: hashlib.sha256(data).hexdigest() for rel, data in on_disk.items()}
     changed = sum(1 for rel in set(want) | set(have) if want.get(rel) != have.get(rel))
     return {"brain": brain, "digest": rec.get("digest"), "revision": rec.get("revision"),

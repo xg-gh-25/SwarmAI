@@ -504,7 +504,7 @@ def login_start(region: str) -> dict:
             env=_login_env(region, profile), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True)
         _login_proc.clear()
-        _login_proc.update(proc=proc, started=time.time(), region=region, profile=profile)
+        _login_proc.update(proc=proc, started=time.time(), profile=profile)
     return {"status": "running", "profile": profile}
 
 

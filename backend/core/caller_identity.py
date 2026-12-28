@@ -67,9 +67,6 @@ HEADER_BYTES = HEADER.lower().encode("latin-1")
 #: The environment variable an agent session's or job's processes carry their key in.
 ENV = "SWARM_CALLER_KEY"
 
-#: The caller kinds, in the order the report lists them.
-KINDS = ("person", "agent", "job", "hive", "system", "none")
-
 # Agent sessions whose key is kept: past this, the session whose key was spawned with or
 # presented least recently loses it (bounds the registry over a long daemon life; a session
 # whose CLI calls the daemon keeps moving to the newest end).
@@ -82,7 +79,7 @@ _MAX_KEY_LEN = 256
 
 @dataclass(frozen=True)
 class Caller:
-    """One caller: ``kind`` (one of :data:`KINDS`) and, for an agent or a job, its id.
+    """One caller: ``kind`` (person, agent, job, hive, system or none) and, for an agent or a job, its id.
     ``restricted``: an agent of a non-owner channel session. ``script``: a run of a script
     job (``issue_job(..., script=True)``), never an agent-task job or a service."""
 
@@ -296,8 +293,6 @@ class NotThePerson(CallerRefused):
 
     def __init__(self, what: str, caller: "Caller") -> None:
         super().__init__(f"{what} is the person's decision (asked by: {caller.kind})")
-        self.what = what
-        self.caller = caller
 
 
 def _hive_mode() -> bool:

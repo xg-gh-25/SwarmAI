@@ -115,12 +115,10 @@ def _agent(root: Path) -> dict[str, Any]:
 def local_brain(workspace: Path, brain: str) -> dict[str, Any]:
     root, general = _brain_dir(workspace, brain)
     from core.project_agent import internal_skills
-    row: dict[str, Any] = {"brain": brain, **_agent(root), "digest": None, "files": 0, "error": None,
+    row: dict[str, Any] = {"brain": brain, **_agent(root), "digest": None, "error": None,
                            "internal_skills": [] if general else internal_skills(root)}
     try:
-        files = brain_sync.collect(root, general)
-        row["digest"] = brain_sync.content_digest(files)
-        row["files"] = len(files)
+        row["digest"] = brain_sync.content_digest(brain_sync.collect(root, general))
     except brain_sync.SyncError as exc:
         row["error"] = str(exc)
     return row

@@ -14,12 +14,10 @@ withdrawn from there. This module serves the three files in one shape:
   by its whole first line. The file's own guidance (its comments, what stands before its
   first section and after its closing rule in quotes or italics, ``_(…)_`` hints) is none.
 
-Response shape: ``{nodes, entries, total}``.
+Response shape: ``{entries, total}``.
 
-- ``nodes``: ``[{type, count}]`` in display-priority order, only the types that have
-  entries (a zero-count type would be a filter with nothing behind it).
 - ``entries``: every entry, newest first.
-- ``total``: the entry count, equal to the sum of the node counts.
+- ``total``: the entry count.
 
 An entry is ``{title, meta, type, date, text, anchor}``; an evolution entry also has ``id``
 (``C103``) and ``label`` (its short title). ``text`` is what the entry says after its title,
@@ -36,7 +34,6 @@ page says it could not read the file, never that nothing is there.
 from __future__ import annotations
 
 import re
-from collections import Counter
 from datetime import date as _date
 from textwrap import dedent
 from typing import Optional
@@ -46,26 +43,16 @@ from core.ingestion.units import single_markers
 
 __all__ = [
     "build_brain_graph", "build_evolution_graph", "build_rules_graph",
-    "MEMORY_DISPLAY_ORDER", "EVOLUTION_DISPLAY_ORDER",
+    "EVOLUTION_KINDS",
 ]
 
-# DISPLAY-priority ordering. Node ORDER follows the cognitive priority, NOT the
-# VALID_TYPES tuple order (9 callers depend on that tuple; it is left untouched).
-# MEMORY_DISPLAY_ORDER MUST be a permutation of VALID_TYPES (a missing type would
-# silently drop its entries from the nodes; an extra would be a phantom).
-MEMORY_DISPLAY_ORDER = (
-    "principle", "correction",      # meta-cognitive
-    "decision", "model",            # cognitive
-    "guideline", "pitfall", "process",  # operational
-)
-
-# EVOLUTION has its own vocabulary. Priority: recurring structural patterns (class),
-# corrections, what the agent learned it can do (competence), then the supporting
-# kinds; 'entry' is the catch-all fallback, LAST.
-EVOLUTION_DISPLAY_ORDER = (
+# EVOLUTION has its own vocabulary: recurring structural patterns (class), corrections,
+# what the agent learned it can do (competence), then the supporting kinds; 'entry' is the
+# catch-all fallback.
+EVOLUTION_KINDS = frozenset({
     "class", "correction", "competence", "meta-correction", "root-cause",
     "data-point", "directive", "failed-evolution", "entry",
-)
+})
 
 MEMORY_PATH, EVOLUTION_PATH, STEERING_PATH = (
     ".context/MEMORY.md", ".context/EVOLUTION.md", ".context/STEERING.md")
@@ -120,11 +107,8 @@ def _anchor(path: str, section: str, marked: str, once: frozenset[str]) -> Optio
     return f"{path}#{section}#cand:{own}" if own in once else None
 
 
-def _graph(items: list[dict], order: tuple[str, ...]) -> dict:
-    items = _newest_first(items)
-    counts = Counter(it["type"] for it in items)
-    return {"nodes": [{"type": t, "count": counts[t]} for t in order if counts[t]],
-            "entries": items, "total": len(items)}
+def _graph(items: list[dict]) -> dict:
+    return {"entries": _newest_first(items), "total": len(items)}
 
 
 def _memory_entry_date(e) -> Optional[str]:
@@ -140,12 +124,12 @@ def _memory_entry_date(e) -> Optional[str]:
 
 
 def build_brain_graph(memory_content: str) -> dict:
-    """The type counts and the entries of MEMORY.md (see the module docstring)."""
+    """The entries of MEMORY.md (see the module docstring)."""
     once = single_markers(memory_content)
     items: list[dict] = []
     for e in parse_entries(memory_content):
         # parse_entries coerces unknown types to the default, so entry_type is always
-        # in VALID_TYPES; guard anyway so total == sum(node counts) always holds
+        # in VALID_TYPES; guard anyway
         if e.entry_type not in VALID_TYPES or e.section in _ABOUT_THE_FILE:
             continue
         items.append({
@@ -157,7 +141,7 @@ def build_brain_graph(memory_content: str) -> dict:
             "text": _plain(_LEAD_RE.sub("", e.raw_text or "", count=1)),
             "anchor": _anchor(MEMORY_PATH, e.section or "", e.raw_text or "", once),
         })
-    return _graph(items, MEMORY_DISPLAY_ORDER)
+    return _graph(items)
 
 
 def _hidden_lines(lines: list[str]) -> set[int]:
@@ -250,7 +234,7 @@ def build_rules_graph(steering_content: str) -> dict:
             own.append(bullet.group(1) if bullet else line)
         i += 1
     written()
-    return _graph(items, ("rule",))
+    return _graph(items)
 
 
 def _evo_label(header: str, ident: Optional[str], body: list[str]) -> str:
@@ -298,7 +282,7 @@ def build_evolution_graph(evolution_content: str) -> dict:
     reads ``## `` sections and ``- `` bullets), so this scans the headers; a block runs
     to the next ``###`` or ``##``. Structural section markers ("Core Principle", …)
     are filtered by archive_browse.is_real_evolution_entry; a kind outside
-    EVOLUTION_DISPLAY_ORDER folds into 'entry' so total == sum(node counts)."""
+    EVOLUTION_KINDS folds into 'entry'."""
     from core.archive_browse import _evolution_kind, is_real_evolution_entry
 
     items: list[dict] = []
@@ -319,7 +303,7 @@ def build_evolution_graph(evolution_content: str) -> dict:
         if not is_real_evolution_entry(header):
             continue
         kind = _evolution_kind(header)
-        if kind not in EVOLUTION_DISPLAY_ORDER:
+        if kind not in EVOLUTION_KINDS:
             kind = "entry"
         m = _EVO_ID_RE.match(header)
         ident = m.group(1).upper() if m else None
@@ -335,4 +319,4 @@ def build_evolution_graph(evolution_content: str) -> dict:
             "text": _evo_text(label, body),
             "anchor": _anchor(EVOLUTION_PATH, inside, whole, once),
         })
-    return _graph(items, EVOLUTION_DISPLAY_ORDER)
+    return _graph(items)

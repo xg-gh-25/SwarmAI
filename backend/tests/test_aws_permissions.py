@@ -610,7 +610,7 @@ class BpaSess(FakeSess):
 def test_bpa_without_exclusions_cannot_build():
     hive, storage = ap.run_hive_checks(BpaSess(allowed="not-allowed"), "us-west-2",
                                        "123456789012", ARN)
-    assert hive["status"] == "missing" and hive["bpa_blocked"] is True
+    assert hive["status"] == "missing"
     assert "VPC Block Public Access" in hive["detail"] and "us-west-2" in hive["detail"]
     assert storage["status"] == "ok"
 

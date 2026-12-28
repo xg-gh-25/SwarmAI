@@ -71,9 +71,9 @@ def test_the_terminal_status_list_is_one_definition():
     from claude_agent_sdk.types import TERMINAL_TASK_STATUSES
 
     import core.cli_stream_reader as csr
-    from core.background_agents import CLI_TERMINAL_STATUSES, TERMINAL
-    assert TERMINAL_TASK_STATUSES <= CLI_TERMINAL_STATUSES
-    assert {normalize_status(s) for s in CLI_TERMINAL_STATUSES} <= TERMINAL
+    from core.background_agents import _CLI_TERMINAL, TERMINAL
+    assert TERMINAL_TASK_STATUSES <= set(_CLI_TERMINAL)
+    assert {normalize_status(s) for s in _CLI_TERMINAL} <= TERMINAL
     assert not hasattr(csr, "_TERMINAL")
     assert "normalize_status" in inspect.getsource(csr)
 

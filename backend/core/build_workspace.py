@@ -816,10 +816,8 @@ def _task_id(owner: str) -> Optional[str]:
 
 
 def _task_live(owner: str, ids: set[str]) -> bool:
-    wid = _task_id(owner)
-    if wid is None:
-        return False                    # not a task's owner shape: no order can hold it
-    return "*" in ids or wid in ids
+    """*owner* (a task's owner: it has a ``_task_id``) still has its work order."""
+    return "*" in ids or _task_id(owner) in ids
 
 
 def _drop_result(owner: str, run_dirs: Mapping[str, Path]) -> None:
@@ -894,7 +892,7 @@ def reconcile(workspace: "str | Path") -> dict:
                     output = clean_line(err.strip() or out.strip() or
                                         _failed("remove", rc, out, err), OUTPUT_MAX)
                     failures[key] = {"owner": owner, "provider": prof.name, "output": output,
-                                     "exit": rc, "at": _now()}
+                                     "at": _now()}
                     report["failed"].append(owner)
     try:
         if failures or _failures_path().exists():

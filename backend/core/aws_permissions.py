@@ -398,10 +398,6 @@ def template(account_id: Optional[str] = None) -> dict:
     }
 
 
-def template_text(account_id: Optional[str] = None) -> str:
-    return json.dumps(template(account_id), indent=2)
-
-
 # ── the "can it create" checks ────────────────────────────────────────────────
 
 _DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation",
@@ -577,8 +573,6 @@ def run_hive_checks(sess: Any, region: str, account_id: str, caller_arn: str) ->
                            ([f"missing {', '.join(sorted(set(missing)))}"] if missing else []))
         hive = {"status": "missing", "detail": detail, "missing": sorted(set(missing)),
                 "no_default_vpc": no_vpc}
-        if bpa_blocked:
-            hive["bpa_blocked"] = True
     elif unknown:
         hive = {"status": "unknown", "detail": "could not confirm: " + "; ".join(unknown)}
     else:

@@ -379,14 +379,10 @@ class BackupManager:
 
         # 0. Enabled gate (covers BOTH the scheduled path AND the manual /backup
         # API path — the latter had no enabled check, so a disabled backup could
-        # still run + push on manual trigger). Record last_backup_attempt (NOT
-        # last_backup, which means a *successful* backup) so callers can tell
-        # "ran but declined" from "never ran".
+        # still run + push on manual trigger).
         if not state.get("enabled", True):
             result["status"] = "skipped"
             result["push_status"] = "skipped_disabled"
-            state["last_backup_attempt"] = datetime.now().isoformat()
-            self._save_state(state)
             logger.info("Backup skipped: disabled in state")
             return result
 
@@ -407,7 +403,7 @@ class BackupManager:
         )
         result["tables_exported"] = tables_exported
         ingestion_snapshot = export_dir / "ingestion.db"
-        result["ingestion_exported"] = await executors.run_in(
+        await executors.run_in(
             "io", _sqlite_backup_store, self.ingestion_db_path, ingestion_snapshot,
         )
 
@@ -422,8 +418,6 @@ class BackupManager:
         if not dest_ok:
             result["push_status"] = "refused"
             result["refuse_reason"] = dest_reason
-            state["last_backup_attempt"] = datetime.now().isoformat()
-            self._save_state(state)
             logger.warning(
                 "Backup push REFUSED (%s): actual origin does not match the "
                 "configured backup destination. Re-run `configure(repo_url=...)` "

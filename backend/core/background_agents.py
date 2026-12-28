@@ -23,10 +23,10 @@ or ``lost`` (the CLI process went away first: its result will never come), or
 
 Pure bookkeeping, no I/O. Bounded: the newest ``MAX_AGENTS`` are kept.
 
-``CLI_TERMINAL_STATUSES`` / ``normalize_status`` are the ONE definition of "the CLI
-says this task ended": the stream reader (``core/cli_stream_reader.py``) reads them too.
+``normalize_status`` is the ONE definition of "the CLI says this task ended": the stream
+reader (``core/cli_stream_reader.py``) uses it too.
 
-@exports BackgroundAgents, TERMINAL, CLI_TERMINAL_STATUSES, normalize_status
+@exports BackgroundAgents, TERMINAL, normalize_status
 """
 from __future__ import annotations
 
@@ -44,7 +44,6 @@ TERMINAL = frozenset({"completed", "failed", "stopped", "lost"})
 #: "stopped", a task_updated patch the raw "killed") plus the "cancelled" spellings.
 _CLI_TERMINAL = {"completed": "completed", "failed": "failed", "stopped": "stopped",
                  "killed": "stopped", "cancelled": "stopped", "canceled": "stopped"}
-CLI_TERMINAL_STATUSES = frozenset(_CLI_TERMINAL)
 
 
 def normalize_status(status: Any) -> Optional[str]:
@@ -207,8 +206,7 @@ class BackgroundAgents:
         entry.setdefault("durationMs", max(0, entry["endedAt"] - entry["startedAt"]))
         if isinstance(summary, str) and summary.strip():
             entry["summary"] = summary.strip()[:300]
-        if status != "lost":
-            self._unannounced.append(entry["toolUseId"])
+        self._unannounced.append(entry["toolUseId"])
         self._changed(entry)
 
     def _changed(self, entry: dict) -> None:

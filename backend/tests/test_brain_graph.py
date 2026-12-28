@@ -1,14 +1,14 @@
 """Tests for core/brain_graph — the entries of MEMORY.md, EVOLUTION.md and STEERING.md for the
-page of what every reply carries: type counts (nodes: only types that have entries, in display
-order), every entry with its date, its text and what withdraws it, newest first.
+page of what every reply carries: every entry with its date, its text and what withdraws it, newest first.
 """
 from __future__ import annotations
+
+from collections import Counter
 
 import pytest
 
 from core.brain_graph import (
-    EVOLUTION_DISPLAY_ORDER, MEMORY_DISPLAY_ORDER, build_brain_graph, build_evolution_graph,
-    build_rules_graph,
+    build_brain_graph, build_evolution_graph, build_rules_graph,
 )
 from core.ddd_entry_lifecycle import VALID_TYPES
 
@@ -27,12 +27,6 @@ SAMPLE = """
 
 
 # ── MEMORY ──────────────────────────────────────────────────────────────────
-def test_nodes_are_only_types_with_entries_in_display_order():
-    g = build_brain_graph(SAMPLE)
-    assert g["nodes"] == [{"type": "principle", "count": 2}, {"type": "pitfall", "count": 1}]
-    assert g["total"] == 3
-
-
 def test_entries_carry_type_and_date_and_are_newest_first():
     g = build_brain_graph(SAMPLE)
     assert [(e["title"], e["type"], e["date"]) for e in g["entries"]] == [
@@ -76,19 +70,14 @@ def test_equal_dates_keep_document_order():
     assert [e["title"] for e in build_brain_graph(body)["entries"]] == ["T0", "T1", "T2", "T3"]
 
 
-def test_total_equals_sum_of_node_counts():
+def test_total_is_the_entry_count():
     g = build_brain_graph(SAMPLE)
-    assert g["total"] == sum(n["count"] for n in g["nodes"]) == len(g["entries"])
+    assert g["total"] == len(g["entries"]) == 3
 
 
 def test_empty_content_safe():
     g = build_brain_graph("")
-    assert g["nodes"] == [] and g["entries"] == [] and g["total"] == 0
-
-
-def test_memory_display_order_is_exactly_the_seven_valid_types():
-    assert set(MEMORY_DISPLAY_ORDER) == set(VALID_TYPES)
-    assert len(MEMORY_DISPLAY_ORDER) == len(VALID_TYPES)
+    assert g["entries"] == [] and g["total"] == 0
 
 
 def test_valid_types_tuple_unchanged():
@@ -140,7 +129,8 @@ More narrative.
 def test_evolution_counts_competence_entries():
     # the K entries under "## Competence Learned" were missed before (15 shown of 18)
     g = build_evolution_graph(EVO_SAMPLE)
-    assert g["nodes"] == [{"type": "correction", "count": 3}, {"type": "competence", "count": 2}]
+    kinds = [e["type"] for e in g["entries"]]
+    assert (kinds.count("correction"), kinds.count("competence")) == (3, 2)
     assert g["total"] == 5
 
 
@@ -183,7 +173,7 @@ def test_evolution_older_kinds_still_classify():
             "### DATA-POINT — held the knowledge\n- x\n"
             "### C049 | 2026-08-11 [Bias A]\n- **Pattern**: improve-before-justify\n")
     g = build_evolution_graph(body)
-    by_kind = {n["type"]: n["count"] for n in g["nodes"]}
+    by_kind = dict(Counter(e["type"] for e in g["entries"]))
     assert by_kind == {"class": 2, "correction": 1, "data-point": 1}
     assert g["total"] == sum(by_kind.values())
     # a header whose rest is only a tag and a body without a bold title has no label;
@@ -198,16 +188,9 @@ def test_a_competence_header_with_only_its_id_and_date_has_no_label():
     assert (e["id"], e["type"], e["label"]) == ("K001", "competence", "")
 
 
-def test_evolution_nodes_follow_display_order():
-    g = build_evolution_graph(EVO_SAMPLE + "### CLASS Z: pattern\n- x\n")
-    order = [n["type"] for n in g["nodes"]]
-    assert order == [k for k in EVOLUTION_DISPLAY_ORDER if k in order]
-    assert order[0] == "class"
-
-
 def test_evolution_empty_safe():
     g = build_evolution_graph("")
-    assert g["nodes"] == [] and g["entries"] == [] and g["total"] == 0
+    assert g["entries"] == [] and g["total"] == 0
 
 
 # ── What an entry says, and what withdraws it ───────────────────────────────
@@ -290,7 +273,7 @@ Never deploy on a Friday.
 
 def test_rules_are_what_the_person_wrote_and_what_was_kept_from_their_words():
     g = build_rules_graph(STEERING)
-    assert g["nodes"] == [{"type": "rule", "count": 4}] and g["total"] == 4
+    assert [e["type"] for e in g["entries"]] == ["rule"] * 4 and g["total"] == 4
     kept, *own = g["entries"]            # dated first, then the file's order
     assert (kept["title"], kept["text"], kept["meta"]) == (
         "Short messages", "Draft the short form first. (2026-12-02)", "系统追加（自动提取）")
@@ -391,7 +374,7 @@ def test_the_route_serves_each_file(tmp_path, monkeypatch):
     assert got == {"memory": "pitfall", "evolution": "correction", "rules": "rule"}
     # a file that is not there is empty, not an error
     (ctx / "STEERING.md").unlink()
-    assert client.get(path, params={"source": "rules"}).json() == {"nodes": [], "entries": [], "total": 0}
+    assert client.get(path, params={"source": "rules"}).json() == {"entries": [], "total": 0}
     # one that cannot be read is an error, never "no entries"
     (ctx / "MEMORY.md").write_bytes(b"## Pitfalls\n- [pitfall] **M** \xff\n")
     assert client.get(path).status_code == 503
