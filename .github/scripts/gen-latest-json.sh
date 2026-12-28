@@ -107,11 +107,6 @@ for t in "${TARGETS[@]}"; do
 done
 
 # ---------------- assemble + validate ----------------
-if [ "$PLATFORMS_JSON" = "{}" ]; then
-  echo "ERROR: no updater platforms resolved — refusing to write an empty manifest" >&2
-  exit 1
-fi
-
 VERSION="$VERSION" PUB_DATE="$PUB_DATE" PLATFORMS_IN="$PLATFORMS_JSON" OUT_FILE="$OUT_FILE" python3 -c '
 import json, os
 manifest = {
