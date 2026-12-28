@@ -532,7 +532,7 @@ def _caller(repo: Path, sha: str, caller: str, callee: str) -> Optional[str]:
 
 def _stands_in(job: str, flow: "ci_reader.CiWorkflow", donor: str,
                dflow: "ci_reader.CiWorkflow", caller) -> bool:
-    """Whether the job *donor* of a run of *dflow* is the job *job* of a run of *flow*: the
+    r"""Whether the job *donor* of a run of *dflow* is the job *job* of a run of *flow*: the
     same name in a run of the same workflow file, or exactly ``<caller> / <name>`` where
     ``<caller>`` is the one job of one workflow file that calls the other file
     (*caller*\ (caller file, called file) gives its name, ``_caller``). A job that only
