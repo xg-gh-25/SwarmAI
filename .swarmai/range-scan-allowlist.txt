@@ -286,3 +286,4 @@ de9d5a644e36070b  # 33bbfce21 desktop/src/i18n/locales/en/ui/hiveComponents.json
 565e2ee2263ab5e0  # 33bbfce21 desktop/src/i18n/locales/zh/awsConnect.json:116: a screen label moved from the one locale file as it was, no secret
 963160ac9f9dfa4c  # 33bbfce21 desktop/src/i18n/locales/zh/ui/InboxOverlay.json:124: a screen label moved from the one locale file as it was, no secret
 951e35984e4d36c2  # 33bbfce21 desktop/src/i18n/locales/zh/ui/hiveComponents.json:47: a screen label moved from the one locale file as it was, no secret
+c76345a48955d058  # 1e7f036fd desktop/src/i18n/locales/en/ui/AutoReply.json:55: the words of a reason on the page (a subject the Bot never answers), no secret
