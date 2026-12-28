@@ -2332,7 +2332,7 @@ _REPORT_EN = {
     "check_denominator": "Denominator check · what did not run cannot be left out",
     "check_record": "Recorded reasoning · why this version is released",
     "fixed_recent": "Recently fixed:", "all_passed": "Everything passed this run",
-    "n_failed": "{n} failed this run; see the details in each dimension",
+    "n_not_passed": "{n} did not pass this run; see the details in each dimension",
     "growth_title": "Growth Intelligence — evidence of getting better",
     "golden_sub": "cases defined", "stable_sub": "behaviour settled (passed 10+ times in a row)",
     "active_sub": "actively watched",
@@ -2360,7 +2360,7 @@ _REPORT_ZH = {
     "check_denominator": "分母核对 · 没跑的不能排除",
     "check_record": "口径留痕 · 这一版为什么放行",
     "fixed_recent": "最近修复:", "all_passed": "本次全部通过",
-    "n_failed": "本次 {n} 条未通过，见各维度里的明细",
+    "n_not_passed": "本次 {n} 条未通过，见各维度里的明细",
     "growth_title": "Growth Intelligence — 越来越好的证据",
     "golden_sub": "定义的 case 总数", "stable_sub": "行为已固化（连续通过 10+ 次）",
     "active_sub": "活跃监测中",
@@ -2457,6 +2457,10 @@ def _classify_failure(note) -> str:
     if _re.search(_CITE_IS_ABOUT_NOT, note):
         return "case-broken"
     return "regressed"
+
+
+#: a case that ran and did not pass (skipped: it did not run)
+NOT_PASSED = ("failed", "error", "timeout")
 
 
 def _mini_sparkline(values: list, color: str = "#6366f1", w: int = 90, h: int = 22) -> str:
@@ -2736,24 +2740,27 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
     comparable_history, non_comparable_excluded = _comparable_full_runs(history)
 
     # Streak calculation (over comparable full runs only)
+    def _clean(run: dict) -> bool:
+        return (run.get("cases_failed", 1) == 0
+                and not run.get("cases_error") and not run.get("cases_timeout"))
+
     streak = 0
     for h in reversed(comparable_history):
-        if h.get("cases_failed", 1) == 0:
-            streak += 1
-        else:
+        if not _clean(h):
             break
-    if run_result["cases_failed"] == 0:
+        streak += 1
+    if _clean(run_result):
         streak += 1  # include current run
 
     # Last failure info (over comparable full runs only)
     last_failure_info = "Never failed (first run)" if not comparable_history else ""
     for h in reversed(comparable_history):
-        if h.get("cases_failed", 0) > 0:
+        if not _clean(h):
             fail_date = h.get("triggered_at", "")[:10]
             # .get() not direct-subscript: a malformed snapshot case (missing
             # id/status) must not KeyError → debug-swallowed silent no-report
             # (meta-review MED fix run_0e29db9a).
-            fail_cases = [c.get("id", "?") for c in h.get("cases", []) if c.get("status") == "failed"]
+            fail_cases = [c.get("id", "?") for c in h.get("cases", []) if c.get("status") in NOT_PASSED]
             last_failure_info = f"{fail_date}: {', '.join(fail_cases[:3])}"
             break
     if not last_failure_info:
@@ -2965,15 +2972,16 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
     first_run_cases = comparable_history[0].get("total_cases", 0) if comparable_history else 0
     growth_delta = total_cases - first_run_cases if first_run_cases > 0 else 0
 
-    # "No regressions" only when nothing failed in THIS run; a failure the
-    # previous run also had is not a fix and not clean either.
-    failed_now = [c["id"] for c in run_result.get("cases", []) if c.get("status") == "failed"]
+    # "Everything passed" only when no case that ran failed, errored or timed out in THIS
+    # run; a failure the previous run also had is not a fix and not clean either.
+    not_passed_now = [c["id"] for c in run_result.get("cases", [])
+                      if c.get("status") in NOT_PASSED]
     if recently_fixed:
         _fixed_html = f'<div class="growth-fixed"><strong>{T["fixed_recent"]}</strong> {html_mod.escape(", ".join(recently_fixed))}</div>'
-    elif not failed_now:
+    elif not not_passed_now:
         _fixed_html = f'<div class="growth-fixed"><span class="growth-clean">{T["all_passed"]}</span></div>'
     else:
-        _fixed_html = f'<div class="growth-fixed">{T["n_failed"].format(n=len(failed_now))}</div>'
+        _fixed_html = f'<div class="growth-fixed">{T["n_not_passed"].format(n=len(not_passed_now))}</div>'
     _other_card = (f'''<div class="growth-card">
                 <div class="growth-value">{len(other_cases)}</div>
                 <div class="growth-label">Other</div>
@@ -3013,7 +3021,9 @@ def generate_html_report(run_result: dict, golden_set: dict, root: Path) -> Path
     if delta:
         delta_html = '<div class="delta-section"><h3>Changes since last run</h3><ul>'
         for d in delta:
-            icon = "🟢→🔴" if d["to"] == "failed" else "🔴→🟢"
+            # green is only a pass: a timeout or an error is no improvement, nor a loss
+            # when the case did not pass before either
+            icon = "→".join("🟢" if s == "passed" else "🔴" for s in (d["from"], d["to"]))
             delta_html += f'<li>{icon} <code>{html_mod.escape(d["id"])}</code> {d["from"]} → {d["to"]}</li>'
         delta_html += "</ul></div>"
 

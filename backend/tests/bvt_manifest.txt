@@ -153,3 +153,4 @@ test_knowledge_language.py  # recall when the message and the Brain are in diffe
 test_reply_language_of_the_person.py  # a turn SwarmAI starts, or a message that shows no language, is answered in the language the person last wrote in (chat store in tmp_path)
 test_message_rate.py  # corrections and repeats per 100 of the person's messages: labels, retries, rates and their interval (stores in tmp_path, stub judge)
 test_dev_sh_channel.py  # ./dev.sh channel sends the caller key a write needs (the script against a loopback server)
+test_eval_report_changes.py  # eval report: a change is green only when the case passes; clean runs (run records in tmp_path)
