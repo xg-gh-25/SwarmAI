@@ -35,8 +35,13 @@ test('a page whose script fails on load says so in one line, and the agent is to
   const [l, f] = [(await line.boundingBox())!, (await frame.boundingBox())!];
   expect(l.y + l.height).toBeLessThanOrEqual(f.y + 1);
   await info.attach('the line', { body: await page.screenshot(), contentType: 'image/png' });
-  await line.getByRole('button', { name: 'Details' }).click();
-  await expect(page.getByTestId('page-failed-text')).toHaveText("TypeError: Cannot read properties of null (reading 'addEventListener')");
+  // the line takes no press for a moment after it came (usePressGuard): pressed until it does
+  const said = page.getByTestId('page-failed-text');
+  await expect(async () => {
+    if (!(await said.isVisible())) await line.getByRole('button', { name: 'Details' }).click();
+    await expect(said).toBeVisible({ timeout: 300 });
+  }).toPass({ timeout: 10_000 });
+  await expect(said).toHaveText("TypeError: Cannot read properties of null (reading 'addEventListener')");
   const opened = page.waitForRequest((r) => r.url().includes('/workspace/content-url') && r.url().includes('walk-mockup.html'));
   await line.getByRole('button', { name: /browser/ }).click();
   await opened;
