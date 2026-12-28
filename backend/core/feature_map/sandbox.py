@@ -42,6 +42,13 @@ The repo's commands do not decide it:
   per target (``prepare``). A target that keeps its data under ``{state_dir}`` starts
   every state from a clean app; what it keeps elsewhere (``HOME``, the checkout) is
   shared by the states;
+- **groups** (``group``): replay can run one start state's walks in several groups at
+  once. Each group is this sandbox seen with its own services on its own ports, its own
+  state folder and ``HOME``, so its walks have an app to themselves as they do in a replay
+  that runs them one by one; the folder, the prepared checkout, the key and the services
+  declared ``shared`` (they keep no state: a server of built files) are the first group's.
+  The browser of every group is given the first group's ports (``browser_env``: a build may
+  hold them) and the group's own proxy sends each to the group's service;
 - removed after the run unless ``keep``;
 - on a machine that needs it (a Hive, a Linux machine where the replay user exists, one
   whose instance metadata service answers), every process it starts runs as the replay
@@ -69,12 +76,13 @@ missing``, ``needs <command>``, ``launch failed``, ``not ready``, ``port taken``
 A readiness URL and a base URL must be http(s) to a loopback host (``loopback_url``):
 a target file cannot make the person's machine poll another host.
 
-Exports: CALLER_KEY_HEADER, KEY_ENV, REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env,
+Exports: CALLER_KEY_HEADER, KEY_ENV, MAX_GROUPS, REPLAY_MAX_TABS, Sandbox, SandboxError, allowed_env,
 cache_dirs, curl_key_refusal, curl_with_key, header_file, loopback_url, make_env_files,
 sandbox_url.
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -86,9 +94,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterable, Mapping
 
@@ -99,6 +109,7 @@ from core.feature_map.replay_user import ReplayUser, home_only, replay_path
 from core.process_group import NEW_GROUP, kill_group
 
 STEP_TIMEOUT_S = 1200          # a hang guard per prepare/setup command, never a budget
+MAX_GROUPS = 6                 # groups of walks at once, the first one included
 PORT_CLOSE_S = 10              # how long a stopped service's port may take to close
 PREPARE_STATE = ".prepare"     # {state_dir} while preparing: no start state's name ('.')
 _PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
@@ -224,6 +235,9 @@ def make_env_files(sandbox: Path, person_key: str | None = None) -> None:
     user may have replaced them with links)."""
     (sandbox / "home").mkdir(exist_ok=True)
     (sandbox / "tmp").mkdir(exist_ok=True)
+    for n in range(1, MAX_GROUPS):          # each later group's HOME and state folders
+        (sandbox / f"group-{n}" / "home").mkdir(parents=True, exist_ok=True)
+        (sandbox / f"group-{n}" / "state").mkdir(exist_ok=True)
     fd = os.open(sandbox / "empty", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW, 0o644)
     os.close(fd)
     if person_key is None:
@@ -479,6 +493,13 @@ class Sandbox:
         self._log_fds: dict[str, int] = {}      # log name -> its file, opened once
         self.person_key: str | None = None      # one random key per sandbox (__enter__)
         self._proxy: KeyProxy | None = None     # the browser's way to loopback (browser_proxy)
+        self.n = 0                              # which group this is (0: the sandbox itself)
+        self.first: "Sandbox" = self            # the first group (its ports are the browser's)
+        self.groups: list["Sandbox"] = []       # the later groups of the target being replayed
+        self._made = 0                          # groups made so far (a log's name is used once)
+        self.closing = False                    # nothing starts any more (halt)
+        self._tasks: set[subprocess.Popen] = set()  # commands running now, services apart
+        self._lock = threading.Lock()           # one per sandbox, for every group: spawn tags, halt
 
     def __enter__(self) -> "Sandbox":
         # the real path: on macOS the temp folder is reached through /var -> /private/var,
@@ -512,14 +533,68 @@ class Sandbox:
         self.close()
 
     def close(self) -> None:
-        for _sid, proc in reversed(self.procs):
-            _kill_group(proc)
-        self.procs.clear()
+        self.halt()
         self.stop_user()
         self.close_proxy()
         self.close_logs()
         if self.dir and not self.keep:
             self._remove(self.dir)
+
+    # ---- groups of walks ---------------------------------------------------------------
+    def group(self, fmap: FeatureMap, target: Target) -> "Sandbox":
+        """Another group of *target*'s walks (made by the first group, after ``prepare``):
+        see the module text. Its ports are chosen here, so groups made one after another
+        never take each other's; they are this target's, until ``end_groups``."""
+        if self.n or len(self.groups) + 1 >= MAX_GROUPS:
+            raise ValueError("a group is made by the sandbox itself, up to MAX_GROUPS")
+        g = copy.copy(self)
+        self._made += 1
+        g.n, g.first, g._made = len(self.groups) + 1, self, self._made
+        g.groups, g.procs, g._tasks = [], [], set()
+        g.logs, g._log_fds, g.running, g._proxy = {}, {}, set(), None
+        taken = {p for s in (self, *self.groups) for p in s.ports.values()}
+        g.ports = dict(self.ports)
+        for t in self._with_needs(fmap, target):
+            for svc in t.services:
+                if not svc.shared:
+                    g.ports[svc.id] = _free_port(taken)
+                    taken.add(g.ports[svc.id])
+        g.state_dir = g.home_dir / "state" / PREPARE_STATE
+        self.groups.append(g)
+        return g
+
+    def end_groups(self) -> None:
+        """Stop the groups and let them go: the next target's groups have its own ports."""
+        for g in self.groups:
+            g.stop()
+            g.close_proxy()
+            g._close_log_files()
+        self.groups.clear()
+
+    @property
+    def home_dir(self) -> Path:
+        """The folder of this group's ``home`` and ``state``."""
+        return self.dir / f"group-{self.n}" if self.n else self.dir
+
+    def _with_needs(self, fmap: FeatureMap, target: Target) -> list[Target]:
+        out: list[Target] = []
+        for need in target.needs:
+            out += [t for t in self._with_needs(fmap, fmap.targets[need]) if t not in out]
+        return [*out, target]
+
+    def halt(self) -> None:
+        """Stop every service and running command of this sandbox and its groups, and start
+        nothing more (a group's own thread may still be running walks)."""
+        everyone = (self, *self.groups)
+        with self._lock:                   # popen: started before this and in _tasks, or refused
+            for s in everyone:
+                s.closing = True
+        procs = [p for s in everyone for p in [*s._tasks, *(p for _sid, p in s.procs)]]
+        if procs:                          # at once: each may take its whole grace to end
+            with ThreadPoolExecutor(max_workers=len(procs)) as pool:
+                list(pool.map(_kill_group, procs))
+        for s in everyone:
+            s.procs.clear()
 
     def browser_proxy(self) -> str:
         """The URL of the proxy the replay browser and request fixture reach loopback
@@ -528,27 +603,44 @@ class Sandbox:
         sandbox's ports as they are then, and reaches no host but loopback."""
         if self._proxy is None:
             header = (CALLER_KEY_HEADER, self.person_key) if self.person_key else None
-            self._proxy = KeyProxy(lambda url: sandbox_url(url, set(self.ports.values())), header)
+            mine = {self.first.ports[sid]: port for sid, port in self.ports.items()
+                    if self.first.ports.get(sid, port) != port}
+            self._proxy = KeyProxy(lambda url: sandbox_url(url, set(self.ports.values())), header,
+                                   port_map=mine)
         return self._proxy.start()
 
     def close_proxy(self) -> None:
-        """Stop the browser proxy and every connection it relays (nothing when none)."""
-        if self._proxy is not None:
-            self._proxy.close()
-            self._proxy = None
+        """Stop the browser proxy and every connection it relays (nothing when none), each
+        group's too."""
+        for s in (self, *self.groups):
+            if s._proxy is not None:
+                s._proxy.close()
+                s._proxy = None
 
     def close_logs(self) -> None:
         """Close the log files and the ``logs`` folder handle (the files stay)."""
-        for fd in [*self._log_fds.values(), *([self._logs_fd] if self._logs_fd is not None else [])]:
+        for s in (self, *self.groups):
+            s._close_log_files()
+        if self._logs_fd is not None:
+            try:
+                os.close(self._logs_fd)
+            except OSError:
+                pass
+        self._logs_fd = None
+
+    def _close_log_files(self) -> None:
+        for fd in self._log_fds.values():
             try:
                 os.close(fd)
             except OSError:
                 pass
         self._log_fds.clear()
-        self._logs_fd = None
 
     def log_path(self, name: str) -> Path:
-        return self.dir / "logs" / name
+        return self.dir / "logs" / self._log_name(name)
+
+    def _log_name(self, name: str) -> str:
+        return f"group-{self._made}-{name}" if self.n else name
 
     def _log(self, name: str) -> int:
         """The file of log *name* under ``logs/``: created the first time, exclusively and
@@ -560,7 +652,7 @@ class Sandbox:
         flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY
         try:
             if self._logs_fd is not None:
-                fd = os.open(name, flags, 0o640, dir_fd=self._logs_fd)
+                fd = os.open(self._log_name(name), flags, 0o640, dir_fd=self._logs_fd)
             else:
                 fd = os.open(self.log_path(name), flags, 0o640)
         except FileExistsError as exc:
@@ -638,6 +730,22 @@ class Sandbox:
 
     def popen(self, argv: list[str], *, cwd: Path, env: Mapping[str, str],
               **kwargs) -> subprocess.Popen:
+        """Start *argv* (``_spawn``) as one of this sandbox's running commands (``_tasks``: the
+        caller takes it out when it ended or became a service), nothing once ``halt`` ran."""
+        if self.closing:
+            raise SandboxError("launch failed", "the replay was stopped")
+        proc = self._spawn(argv, cwd=cwd, env=env, **kwargs)
+        with self._lock:
+            stopped = self.closing
+            if not stopped:
+                self._tasks.add(proc)
+        if stopped:
+            _kill_group(proc)
+            raise SandboxError("launch failed", "the replay was stopped")
+        return proc
+
+    def _spawn(self, argv: list[str], *, cwd: Path, env: Mapping[str, str],
+               **kwargs) -> subprocess.Popen:
         """Start *argv* in its own process group (session), as the replay user when there is
         one: through sudo, its environment in a file only the two users read, a spawn tag in
         it that ``_kill_group`` stops it by. A ``curl`` bound for this sandbox's own
@@ -658,8 +766,9 @@ class Sandbox:
                         "replay user cannot enter; a Hive's own setup installs it outside "
                         "(hive/replay-host.sh, at its next update)")
                 raise FileNotFoundError(f"{argv[0]} is not on PATH")
-        self._spawns += 1
-        tag = f"{self.dir.name}/{self._spawns}"
+        with self._lock:
+            self.first._spawns += 1
+            tag = f"{self.dir.name}/{self.first._spawns}"
         envfile = self.write_new(".spawn", ".json", json.dumps({**env, "FEATURE_MAP_SPAWN": tag}))
         cmd = self.user.command("exec", str(envfile), str(cwd), program, *argv[1:], tag=tag)
         kwargs.setdefault("stdin", subprocess.DEVNULL)
@@ -669,17 +778,22 @@ class Sandbox:
         return proc
 
     # placeholders: {port.<service>}, {sandbox}, {checkout}, {state_dir}
-    def expand(self, text: str) -> str:
+    def expand(self, text: str, ports: Mapping[str, int] | None = None) -> str:
         out = (text.replace("{state_dir}", str(self.state_dir)).replace("{sandbox}", str(self.dir))
                .replace("{checkout}", str(self.checkout)))
-        for sid, port in self.ports.items():
+        for sid, port in (self.ports if ports is None else ports).items():
             out = out.replace("{port." + sid + "}", str(port))
         return out
 
-    def env(self, target: Target) -> dict[str, str]:
+    def env(self, target: Target, ports: Mapping[str, int] | None = None) -> dict[str, str]:
         env = allowed_env(self.dir, self.real_home,
-                          {k: self.expand(v) for k, v in target.env.items()},
+                          {k: self.expand(v, ports) for k, v in target.env.items()},
                           own_caches=self.user is None, person_key=self.person_key)
+        if self.n:
+            # the group is a sandbox of its own to what runs in it: HOME and the state folder
+            # are inside the one named here (core.resource_monitor.in_replay_backend)
+            env["FEATURE_MAP_SANDBOX"] = str(self.home_dir)
+            env["HOME"] = env["USERPROFILE"] = str(self.home_dir / "home")
         if self.user is not None:
             # the replay user has no way into the Hive user's home: its tools are elsewhere
             # (replay_user.shared_dir, and the system tool folders a Hive's root setup
@@ -687,6 +801,11 @@ class Sandbox:
             # not start
             env["PATH"] = replay_path(env.get("PATH", ""))
         return env
+
+    def browser_env(self, target: Target) -> dict[str, str]:
+        """``env`` as the browser's side of the walks is given it: the first group's ports,
+        which the group's proxy sends to its own services."""
+        return self.env(target, self.first.ports)
 
     def _cwd(self, target: Target) -> Path:
         return self.checkout / target.root if target.root else self.checkout
@@ -713,6 +832,8 @@ class Sandbox:
         except BaseException:
             _kill_group(proc)              # interrupted: never leave its group running
             raise
+        finally:
+            self._tasks.discard(proc)
         _kill_group(proc)                  # anything it left behind in its group
         if proc.returncode != 0:
             tail = self._tail(log)
@@ -749,6 +870,8 @@ class Sandbox:
             return
         self.prepare(fmap, target)
         for svc in target.services:
+            if self.n and svc.shared:
+                continue                   # the first group's serves this one too
             port = self.ports[svc.id]
             ready = loopback_url(self.expand(svc.ready), f"{svc.id} ready")   # before it starts
             if _answers(port):
@@ -762,6 +885,7 @@ class Sandbox:
             except FileNotFoundError as exc:
                 raise SandboxError(f"needs {argv[0]}", str(exc)) from exc
             self.procs.append((svc.id, proc))
+            self._tasks.discard(proc)
             self._wait_ready(target, svc.id, ready, proc)
         self.running.add(target.id)
 
@@ -783,7 +907,7 @@ class Sandbox:
         service, give the state an empty folder (``{state_dir}``), then start *target* and
         the targets it needs again. The state's own setup is ``setup``. A state name two
         targets share names the same folder, emptied again for each."""
-        base = self.dir / "state"
+        base = self.home_dir / "state"
         folder = base / state
         # the folder is emptied: it must be a direct child of state/ (a state name is an
         # identifier, files._ident; this holds even if a name arrives another way)
@@ -837,7 +961,7 @@ class Sandbox:
             raise SandboxError("bad file", f"target {target.id} has no start state {state}")
         if st.fixture:
             src = (self.features or fmap.folder) / st.fixture
-            dest = Path(self.expand(st.to)) if st.to else self.dir / "fixture" / Path(st.fixture).name
+            dest = Path(self.expand(st.to)) if st.to else self.home_dir / "fixture" / Path(st.fixture).name
             if not dest.resolve().is_relative_to(self.dir.resolve()):
                 raise SandboxError("bad file", f"start state {state} copies outside the sandbox")
             if not src.exists():

@@ -193,7 +193,7 @@ prepare:                          # run to completion, in order, in the sandbox 
   - [npm, ci]
   - [npm, run, build]
 services:                         # kept running for the replay; each in its own process group
-  - {id: ui, argv: [npx, vite, preview, --port, "{port.ui}", --strictPort], ready: "http://127.0.0.1:{port.ui}/"}
+  - {id: ui, argv: [npx, vite, preview, --port, "{port.ui}", --strictPort], ready: "http://127.0.0.1:{port.ui}/", shared: true}   # shared: keeps no state (§6.2)
 base_url: "http://127.0.0.1:{port.ui}/"
 env: {VITE_API_URL: "http://127.0.0.1:{port.api}"}
 start_states:
@@ -236,7 +236,9 @@ files:
   recorded, so it can earn its release, and never blocks);
 - a changed path under no target is **unplaced** and listed; it reaches every target whose
   root is the repo root, and the answer says so instead of "none";
-- a change to the feature folder itself reaches the features whose files changed.
+- a change to the feature folder itself reaches the features whose files changed; for
+  `features.yaml`, the features whose own entry differs from the one at the base, so two
+  changes that each add a walk do not replay the whole list.
 
 Schema 2 adds two optional declarations that narrow this, each falling back to the rule
 above when it does not apply (`2026-11-23-feature-map-replay-conditions.md` §3): a path
@@ -290,6 +292,19 @@ The product builds it; the repo's commands do not decide it (the pattern of
   cleanup kills the whole group; a launcher needing something absent (Docker, a database) is
   `not_run: needs <thing>`;
 - removed after the run unless `--keep`.
+
+**Walks run in groups at once.** Replayed one by one, the walks of a real app took longer
+than building it. A start state's specs are shared out over up to `MAX_GROUPS` groups (one
+for each `GROUP_TESTS` tests, as far as cores and free memory reach, `replay._group_count`),
+a spec whole in one viewport (its tests may build on each other), the longest first by the
+seconds each took last time, and each group has services, ports, a
+state folder and a `HOME` of its own (`Sandbox.group`). So a walk still has an app to itself
+and no spec declares anything. Several browsers on one app were measured and rejected: walks
+share what the app keeps (its open chats). Only a target that names a service with
+`shared: true` is split: such a service keeps no state (a server of built files), runs once,
+and may hold the first group's ports in its build; the group's own browser proxy sends those
+to the group's services (`key_proxy.port_map`). A listed test its group does not report is
+`not_run`, for that group's reason, so a group that fails to start is never a missing row.
 
 ### 6.3 What the sandbox contains, and what it does not
 

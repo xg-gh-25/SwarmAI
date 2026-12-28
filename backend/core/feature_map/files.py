@@ -80,6 +80,7 @@ class Service:
     id: str
     argv: tuple[str, ...]
     ready: str
+    shared: bool = False                 # keeps no state: one instance serves every group of walks
 
 
 @dataclass(frozen=True)
@@ -268,10 +269,13 @@ def _parse_target(obj: Any, file: str, schema: int = SCHEMA_MAJOR) -> Target:
         root = _rel(_str(root, file, "root"), file, "root").rstrip("/") + "/"
     services = []
     for i, s in enumerate(d.get("services") or []):
-        sd = _keys(s, file, f"services[{i}]", {"id", "argv", "ready"}, set())
+        sd = _keys(s, file, f"services[{i}]", {"id", "argv", "ready"}, {"shared"})
+        shared = sd.get("shared", False)
+        if not isinstance(shared, bool):
+            raise FeatureMapError(file, f"services[{i}].shared", "must be true or false")
         services.append(Service(_ident(sd["id"], file, f"services[{i}].id"),
                                 _argv(sd["argv"], file, f"services[{i}].argv"),
-                                _str(sd["ready"], file, f"services[{i}].ready")))
+                                _str(sd["ready"], file, f"services[{i}].ready"), shared))
     states: dict[str, StartState] = {}
     raw_states = d.get("start_states") or {}
     if not isinstance(raw_states, Mapping):

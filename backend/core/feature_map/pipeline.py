@@ -116,7 +116,7 @@ def facts(*, project_dir: Path | None, project: str, repo: str, root: Path, base
                 p == folder_rel or p.startswith(folder_rel + "/") for p in changed))
         return payload
     aff = reach.affected(fmap, changed, root=root, folder_rel=folder_rel,
-                         folder_changes=brain_changes)
+                         folder_changes=brain_changes, base=base)
     payload["reached"] = list(aff["features"])
     payload["unplaced"] = list(aff["unplaced"])[:50]
     payload["ignored"] = list(aff["ignored"])[:50]

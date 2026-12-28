@@ -57,6 +57,15 @@ def test_unknown_key_names_file_and_key(tmp_path):
         assert words in exc.value.problem, (i, exc.value.problem)
 
 
+def test_a_service_says_whether_every_group_shares_it(tmp_path):
+    svc = 'services: [{id: ui, argv: [x], ready: "http://127.0.0.1:1/"%s}]\n'
+    for i, (extra, shared) in enumerate((("", False), (", shared: true", True), (", shared: false", False))):
+        fmap = files.load_folder(_folder(tmp_path / str(i), target=TARGET + svc % extra))
+        assert fmap.targets["web"].services[0].shared is shared
+    with pytest.raises(files.FeatureMapError, match="true or false"):
+        files.load_folder(_folder(tmp_path / "bad", target=TARGET + svc % ', shared: "yes"'))
+
+
 def _brain(tmp_path: Path, worktree: Path) -> Path:
     p = tmp_path / "Projects" / "B"
     p.mkdir(parents=True)

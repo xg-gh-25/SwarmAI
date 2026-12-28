@@ -12,8 +12,10 @@ Within a target reached by changed paths, each such path selects the features th
 that owns nothing is always selected. A target reached only through ``needs`` selects all
 its features. A declared ``owns`` prefix missing from the checkout is listed as
 **stale** and treated as not declared, so a moved directory replays more, never less. A
-change to the feature folder itself reaches the features whose files changed (a change
-to ``features.yaml`` or a target file reaches all features of that target). With no
+change to the feature folder itself reaches the features whose files changed: a target file
+reaches all features of that target, ``features.yaml`` the features whose own entry differs
+from the one at *base* (all of them when that cannot be read: no base given, not in git, not
+valid there). With no
 ``ignore`` and no ``owns`` the answer is the target-level one.
 
 Exports: changed_paths, affected, glob_match.
@@ -23,6 +25,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 from typing import Any, Iterable
+
+import yaml
 
 from core.feature_map.files import FeatureMap
 
@@ -91,16 +95,28 @@ def _segment(part: str, seg: str) -> bool:
     return cur[len(seg)]
 
 
+def _entries_at(root: Path | None, base: str | None, path: str) -> dict[str, Any] | None:
+    """{feature id: its entry} of ``features.yaml`` at commit *base*, None when unreadable."""
+    if root is None or not base:
+        return None
+    try:
+        doc = yaml.safe_load(_git(root, "show", f"{base}:{path}"))
+        return {f["id"]: dict(f) for f in doc["features"]}
+    except (OSError, subprocess.SubprocessError, yaml.YAMLError, KeyError, TypeError, ValueError):
+        return None
+
+
 def affected(fmap: FeatureMap, changed: Iterable[str], *,
              root: Path | str | None = None,
              folder_rel: str | None = None,
-             folder_changes: Iterable[str] = ()) -> dict[str, Any]:
+             folder_changes: Iterable[str] = (),
+             base: str | None = None) -> dict[str, Any]:
     """``{"targets", "features", "unplaced", "ignored", "stale", "why"}``. *root* is the
     checkout the paths belong to; a declared ``owns`` prefix missing from it is stale
     (without a root every prefix counts as present). *folder_rel* is the feature folder's
     repo-relative path when it lives in the repo; *folder_changes* are folder-relative
     paths changed outside the repo's diff (a Brain-home folder's files modified during a
-    run)."""
+    run). *base*: the commit *changed* is counted from."""
     changed = sorted(set(changed))
     reached: dict[str, str] = {}
     by_path: dict[str, list[str]] = {}          # target id -> changed paths that reached it
@@ -109,14 +125,17 @@ def affected(fmap: FeatureMap, changed: Iterable[str], *,
     ignored: list[str] = []
     folder = (folder_rel or "").rstrip("/")
     by_spec = {f.spec: f.id for f in fmap.features if f.spec}
-    base = Path(root) if root is not None else None
+    root_path = Path(root) if root is not None else None
 
     def folder_file(rel: str) -> None:
         if rel in by_spec:
             features.setdefault(by_spec[rel], f"its spec {rel} changed")
         elif rel == "features.yaml":
+            was = _entries_at(root_path, base, f"{folder}/{rel}") if folder else None
             for f in fmap.features:
-                features.setdefault(f.id, "features.yaml changed")
+                if was is None or was.get(f.id) != f.raw:
+                    features.setdefault(f.id, "features.yaml changed" if was is None
+                                        else "its entry in features.yaml changed")
         elif rel.startswith("targets/") and rel.endswith(".yaml"):
             tid = rel[len("targets/"):-len(".yaml")]
             if tid in fmap.targets:
@@ -170,7 +189,7 @@ def affected(fmap: FeatureMap, changed: Iterable[str], *,
     for f in fmap.features:
         keep = []
         for prefix in f.owns:
-            if base is None or (base / prefix).exists():
+            if root_path is None or (root_path / prefix).exists():
                 keep.append(prefix)
             else:
                 stale.append({"feature": f.id, "path": prefix})

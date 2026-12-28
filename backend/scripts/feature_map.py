@@ -338,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
                 base = _git(root, "merge-base", "HEAD", "origin/HEAD") if _has_ref(root, "origin/HEAD") else "HEAD"
             changed = reach.changed_paths(root, base)
         aff = reach.affected(fmap, changed, root=root, folder_rel=folder_rel,
-                             folder_changes=folder_changes)
+                             folder_changes=folder_changes, base=base)
         out.update(base=base, affected=aff)
         if args.command == "affected":
             print(json.dumps(out, ensure_ascii=False))
@@ -358,7 +358,9 @@ def main(argv: list[str] | None = None) -> int:
     trigger = "verify" if args.command == "verify" else "replay"
     sbdir = kept = None
     try:
-        results, sbdir = replay(fmap, root, Selection(chosen), keep=args.keep)
+        took = {str(r.get("key")): float(r.get("duration_s") or 0) for r in rows
+                if r.get("result") == "pass"}
+        results, sbdir = replay(fmap, root, Selection(chosen), keep=args.keep, took=took)
         written = _record(brain, repo, fmap, results, root=root, trigger=trigger,
                           run=args.run, code_tree=code_tree, commit=commit, clean=clean,
                           sandbox=sbdir, keep=args.keep)

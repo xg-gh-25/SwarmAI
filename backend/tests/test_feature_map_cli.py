@@ -67,7 +67,7 @@ def test_run_writes_the_ledger_the_engine_reads(tmp_path, app_data, monkeypatch,
     import core.repo_changes as repo_changes
     monkeypatch.setattr(repo_changes, "_bindings", lambda: {str(root.resolve()): ("app", "Other")},
                         raising=False)
-    monkeypatch.setattr(cli, "replay", lambda fmap, r, sel, keep=False: ([
+    monkeypatch.setattr(cli, "replay", lambda fmap, r, sel, keep=False, **_k: ([
         {"feature": "cmd-a1", "walk": "Cmd", "project": "command", "result": "pass",
          "reason": "", "error": "", "duration_s": 0.1, "evidence": []}], None))
     code = cli.main(["replay", "--affected", "--run", "run_x", "--repo-root", str(root)])
@@ -147,7 +147,7 @@ def test_run_takes_the_engines_project_folder(tmp_path, app_data, monkeypatch, c
                                      {"app": ["README.md"]}))
     monkeypatch.setattr(pipeline_human, "load_engine", lambda run_id: engine)
     assert cli._run_facts("run_x", root)["project_dir"] == str(engine_projects)
-    monkeypatch.setattr(cli, "replay", lambda fmap, r, sel, keep=False: ([
+    monkeypatch.setattr(cli, "replay", lambda fmap, r, sel, keep=False, **_k: ([
         {"feature": f.id, "walk": f.title, "project": "command", "result": "pass", "reason": "",
          "error": "", "duration_s": 0.1, "evidence": []} for f in sel.features], None))
     code = cli.main(["replay", "--affected", "--run", "run_x", "--repo-root", str(root)])
@@ -160,7 +160,7 @@ def test_keep_reaches_replay_and_a_kept_sandbox_is_named(tmp_path, app_data, mon
     root = make_repo(tmp_path / "r", specs={"title.spec.ts": SPEC}, features=FEATURES)
     seen = []
 
-    def crash(fmap, r, sel, keep=False):
+    def crash(fmap, r, sel, keep=False, **_k):
         seen.append(keep)
         exc = RuntimeError("broke")
         if keep:
@@ -184,7 +184,7 @@ def test_base_replay_error_is_json_too(tmp_path, app_data, monkeypatch, capsys):
     head_sb = tmp_path / "head-sandbox"
     head_sb.mkdir()
 
-    def head_fails_base_breaks(fmap, r, sel, keep=False):
+    def head_fails_base_breaks(fmap, r, sel, keep=False, **_k):
         calls.append(r)
         if len(calls) > 1:
             exc = OSError("base replay broke")
@@ -259,7 +259,7 @@ def test_an_interrupted_playwright_run_takes_its_group_with_it(tmp_path):
     pid_file = tmp_path / "pid"
     rt = SimpleNamespace(node=Path(sys.executable), playwright_cli=script, env=lambda: {})
     # the sandbox's own start (Sandbox.popen), as the person, with the test's environment
-    sb = unentered_sandbox(tmp_path, env=lambda target: {"PATH": os.environ["PATH"],
+    sb = unentered_sandbox(tmp_path, env=lambda target, ports=None: {"PATH": os.environ["PATH"],
                                                          "PID_FILE": str(pid_file)})
 
     def interrupt(*_a):
@@ -297,7 +297,7 @@ def test_base_record_error_names_the_kept_base_sandbox(tmp_path, app_data, monke
     base_sb.mkdir()
     calls = []
 
-    def head_fails(fmap, r, sel, keep=False):
+    def head_fails(fmap, r, sel, keep=False, **_k):
         calls.append(r)
         return ([{"feature": "cmd-a1", "walk": "Cmd", "project": "command", "result": "fail",
                   "reason": "", "error": "", "duration_s": 0.1, "evidence": []}],

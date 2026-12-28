@@ -266,6 +266,46 @@ def test_item_from_the_shared_record_alone(store, via):
     assert store.execute("SELECT COUNT(*) FROM extraction_attempts").fetchone()[0] == before
 
 
+def test_no_item_before_an_account_was_ever_connected(store, via, monkeypatch, tmp_path):
+    """A fresh install that chose "Configure later": the chat's sign-in line asks to connect an
+    account, and nothing stopped working. Once any way in was set up the item is back."""
+    from core import aws_account, session_registry
+    from core.app_config_manager import AppConfigManager
+    mgr = AppConfigManager(config_path=tmp_path / "config.json")
+    monkeypatch.setattr(AppConfigManager, "_instance", mgr)
+    monkeypatch.delenv("SWARMAI_MODE", raising=False)
+    monkeypatch.setattr(aws_account, "active", lambda: False)
+    check = session_registry.get_credential_validator()
+    bc.note_failure("inbox.triage", NoCredentialsError())
+
+    monkeypatch.setattr(check, "last_expired_reason", "no_credentials")
+    assert _credential_items() == []
+    via["value"] = "bedrock_key"
+    assert len(_credential_items()) == 1
+    via["value"] = "aws"
+    mgr.update({"auth_method": "sso"})
+    assert len(_credential_items()) == 1
+    mgr.update({"auth_method": None})
+    monkeypatch.setattr(check, "last_expired_reason", None)      # not known: shown
+    assert len(_credential_items()) == 1
+
+
+def test_before_an_account_the_same_cause_is_not_shown_as_another_item(store, via, monkeypatch):
+    """No credentials item, and no stalled queue or repeatedly failing unit in its place:
+    Swarm's run on either would need the same missing model."""
+    from core import attention_authority as authority, aws_account
+    from core.ingestion import llm, status
+    monkeypatch.setattr(aws_account, "never_connected", lambda: True)
+    monkeypatch.setattr(status, "stall_causes", lambda _c: [("the review queue waits", "account")])
+    store.execute("INSERT INTO ingestion_events(at,kind,detail,resolved) VALUES(?,?,?,0)",
+                  ("2026-01-01T00:00:00+00:00", "poison", json.dumps({"reason": llm.AWS_CREDENTIALS_REASON})))
+    store.commit()
+    bc.note_failure("inbox.triage", NoCredentialsError())
+    assert authority._collect_ingestion() == []
+    monkeypatch.setattr(aws_account, "never_connected", lambda: False)
+    assert [i.id for i in authority._collect_ingestion()] == ["ingestion:needs_account"]
+
+
 def test_item_without_the_cdf_store(tmp_path, monkeypatch, via):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "empty"))
     bc.note_failure("eval.session_score", NoCredentialsError())

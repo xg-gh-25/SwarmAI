@@ -25,6 +25,12 @@ way, for the tunnel's fixed origin; TLS inside it goes blind, without the key (n
 can be added inside TLS). Bytes are relayed as they come, both ways, so streams (SSE, a
 chunked answer, a websocket after its upgrade) stay streams.
 
+``port_map`` sends a request for one loopback port to another, before anything is
+judged: replay runs a target's walks in groups, each with services of its own, while a UI
+build holds the ports of the first group (``Sandbox.group``). A ``Host`` header that names
+where it was sent then names where it goes (a server may answer only to its own port); any
+other ``Host`` stays, so what a server refuses it refuses in every group.
+
 Limits, by design: an https sandbox service gets no key from the browser (its CONNECT
 tunnel is TLS; ``sandbox_url`` admits https for curl, which adds the header itself); the
 replay's own backend, the one that reads the key, is served over http. The upstream
@@ -46,7 +52,7 @@ import logging
 import selectors
 import socket
 import threading
-from typing import Callable
+from typing import Callable, Mapping
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -68,8 +74,10 @@ class KeyProxy:
     OS-chosen port on 127.0.0.1 and returns ``http://127.0.0.1:<port>``; ``close()``
     stops it and every connection it relays."""
 
-    def __init__(self, goes_to: Callable[[str], bool], header: tuple[str, str] | None):
+    def __init__(self, goes_to: Callable[[str], bool], header: tuple[str, str] | None,
+                 port_map: Mapping[int, int] | None = None):
         self._goes_to = goes_to
+        self._port_map = dict(port_map or {})
         self._header = header
         self._sock: socket.socket | None = None
         self._conns: set[socket.socket] = set()
@@ -150,7 +158,8 @@ class KeyProxy:
             method, target, version = line
             tls = None
             if method == "CONNECT":
-                host, port = _host_port(target)
+                host, asked = _host_port(target)
+                port = self._port_map.get(asked, asked)
                 addr = self._address(host, port)
                 if addr is None:
                     return
@@ -158,7 +167,7 @@ class KeyProxy:
                 if upstream is None:
                     return
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                out = self._tunnel_start(client, rest, host, port)
+                out = self._tunnel_start(client, rest, host, port, asked)
                 if out is None:
                     return
                 if out[:1] == b"\x16":
@@ -166,16 +175,18 @@ class KeyProxy:
             else:
                 try:
                     parts = urlsplit(target)
-                    port = parts.port or 80
+                    asked = parts.port or 80
                 except ValueError:
                     return
                 if parts.scheme != "http" or not parts.hostname:
                     return
+                port = self._port_map.get(asked, asked)
                 addr = self._address(parts.hostname, port)
                 if addr is None:
                     return
                 path = (parts.path or "/") + ("?" + parts.query if parts.query else "")
-                out = self._head(method, path, version, header_lines, target)
+                host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+                out = self._head(method, path, version, header_lines, f"http://{host}:{port}{path}", asked)
                 if out is None:
                     return
                 out += rest
@@ -196,7 +207,7 @@ class KeyProxy:
             self._untrack(client, upstream)
 
     def _tunnel_start(self, client: socket.socket, rest: bytes, host: str,
-                      port: int) -> bytes | None:
+                      port: int, asked: int) -> bytes | None:
         """The first bytes to send into a CONNECT tunnel to *host*:*port*. TLS goes as
         it is (no header can be added inside it). Plain HTTP (Playwright's request
         fixture tunnels every proxied request) has its first request head rewritten like
@@ -219,16 +230,19 @@ class KeyProxy:
             return None
         method, path, version = line
         authority = f"[{host}]" if ":" in host else host
-        out = self._head(method, path, version, header_lines, f"http://{authority}:{port}{path}")
+        out = self._head(method, path, version, header_lines, f"http://{authority}:{port}{path}", asked)
         return None if out is None else out + body
 
     def _head(self, method: str, path: str, version: str, header_lines: list[bytes],
-              url: str) -> bytes | None:
-        """The request head to send upstream for *url*: hop-by-hop headers dropped,
+              url: str, asked: int) -> bytes | None:
+        """The request head to send upstream for *url* (the request asked for port *asked*):
+        hop-by-hop headers dropped,
         ``Connection: close`` (``Upgrade`` for an upgrade), and the key when
         ``goes_to(url)`` holds and the request sends no caller key of its own (like a
         curl line that sends one). None when a header line is malformed."""
         headers: list[tuple[str, str]] = []
+        to = urlsplit(url)
+        sent_to = f"{to.netloc.rpartition(':')[0]}:{asked}"
         connection_tokens: set[str] = set()
         for raw in header_lines:
             if not raw:
@@ -237,6 +251,8 @@ class KeyProxy:
             if not sep or not name.strip() or name != name.strip():
                 return None
             value = value.strip()
+            if asked != to.port and name.lower() == "host" and value.lower() == sent_to.lower():
+                value = to.netloc
             headers.append((name, value))
             if name.lower() == "connection":
                 connection_tokens |= {t.strip().lower() for t in value.split(",") if t.strip()}

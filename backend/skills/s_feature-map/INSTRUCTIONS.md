@@ -123,6 +123,16 @@ another state's setup changed; what the app keeps elsewhere (the sandbox `HOME`,
 checkout copy) is shared by the states. `prepare` runs once per target. `default` runs
 first, then the other states by name; command walks run in `default`.
 
+**Walks run in groups at once** when the target marks a service `shared: true`: one that
+keeps no state (a server of built files), started once for all. Each group gets every other
+service on its own ports, with its own `{state_dir}` and `HOME`, so a walk still has the app
+to itself. Before you mark one: every service that keeps data keeps it under `{state_dir}` or
+`HOME` (a fixture says so with `to: "{state_dir}/…"`), never at a fixed place in the checkout, `{sandbox}` or the
+temp folder; what `prepare` makes for them
+is in the checkout, since a later group's `HOME` starts empty. A page may be built with the
+ports in it: the browser's requests to them reach its own group's services. Without the mark
+the walks run one after another.
+
 ## Writing a spec
 
 ```ts

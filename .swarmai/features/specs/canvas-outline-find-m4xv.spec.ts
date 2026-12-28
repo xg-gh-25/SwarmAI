@@ -35,7 +35,7 @@ test('a heading from the outline, then a word and its next match', { tag: '@star
   await expect(preview).toBeVisible();
 
   // the outline: the second of two headings with the same text, by the keyboard
-  await page.getByRole('button', { name: 'Outline' }).click();
+  await page.getByRole('button', { name: 'Outline', exact: true }).click();
   const outline = page.getByRole('listbox', { name: 'Headings in this document' });
   await expect(outline).toBeInViewport({ ratio: 0.99 });      // WebKit rounds its edge by half a pixel
   await expect(outline).toBeFocused();
@@ -49,10 +49,10 @@ test('a heading from the outline, then a word and its next match', { tag: '@star
   const under = async () => (await second.boundingBox())!.y - (await preview.boundingBox())!.y;
   await expect.poll(under).toBeGreaterThanOrEqual(0);
   await expect.poll(under).toBeLessThan(30);
-  await page.getByRole('button', { name: 'Outline' }).click();
+  await page.getByRole('button', { name: 'Outline', exact: true }).click();
   await expect(outline.locator('[aria-current="location"]')).toContainText('Next steps');
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Outline' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Outline', exact: true })).toBeFocused();
 
   // find: a phrase across bold text, from where the reading is, then round to the other one
   await page.keyboard.press('ControlOrMeta+f');

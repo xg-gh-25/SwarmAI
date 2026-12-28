@@ -306,7 +306,7 @@ def _notice(session_id: str, command: str, cwd: str, snap: dict | None) -> str |
             if len(changed) > _MAX_PATHS:
                 raise RuntimeError(f"{len(changed)} paths changed, more than {_MAX_PATHS}")
             fmap = files.load_folder(Path(root) / files.REPO_FOLDER)
-            aff = reach.affected(fmap, changed, root=root, folder_rel=files.REPO_FOLDER)
+            aff = reach.affected(fmap, changed, root=root, folder_rel=files.REPO_FOLDER, base=old)
         except Exception as exc:  # noqa: BLE001 — said, never silent, never a deny
             lines.append(f"Feature Map: reach not computed in {_q(root)} "
                          f"({type(exc).__name__}: {_q(exc, 200)}); run `feature_map affected` there.")

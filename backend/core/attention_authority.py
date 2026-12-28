@@ -1798,6 +1798,15 @@ _CDF_EVENT_PROMPTS = {
 }
 
 
+def _never_connected() -> bool:
+    try:
+        from core import aws_account
+        return aws_account.never_connected()
+    except Exception as exc:  # noqa: BLE001 - not known: the item is shown
+        logger.warning("attention: sign-in state unknown: %s", exc)
+        return False
+
+
 def _collect_ingestion() -> list[AttentionItem]:
     """Unresolved CDF anomalies, one item per kind, and for a poison one per reason (the
     cause ``ingest requeue --reason`` acts on); a missing DB is silent. An item's id is
@@ -1840,7 +1849,9 @@ def _collect_ingestion() -> list[AttentionItem]:
     items: list[AttentionItem] = []
     seen: set[str] = set()
     credentials = _credentials_item(account_failure, _background_failures())
-    if credentials is not None:
+    # before anything was ever connected nothing stopped working, and the chat's sign-in line
+    # already asks for the account: not said twice (it stays the cause of what follows)
+    if credentials is not None and not _never_connected():
         items.append(credentials)
     # the review queue stalled because the model refuses the person's sign-in or region is
     # the credentials item's cause: Swarm's run would fail on the same blocked model

@@ -14,6 +14,8 @@ ignore:
   - "desktop/**/*.test.ts"
   - "desktop/**/*.test.tsx"
   - "desktop/src-tauri/**"
+  # words: of 79 commits that changed them, 78 changed the component too, which reaches its walks
+  - "desktop/src/i18n/locales/**"
 prepare:
   - [npm, ci, --no-audit, --no-fund]
   - [npx, vite, build]
@@ -27,7 +29,7 @@ services:
     argv: [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
            "{checkout}/.swarmai/features/fixtures/model/server.py", --port, "{port.model}",
            --scripts, "{checkout}/.swarmai/features/fixtures/model/scripts",
-           --log, "{sandbox}/logs/model.jsonl"]
+           --log, "{state_dir}/model.jsonl"]
     ready: "http://127.0.0.1:{port.model}/ping"
   - id: api
     # subprocess mode: no channel gateway, no scheduled jobs; NO_CLI_SWEEP: a throwaway

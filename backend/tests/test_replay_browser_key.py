@@ -192,9 +192,9 @@ def test_curl_and_browser_decide_through_one_predicate(tmp_path, url, monkeypatc
         made = {}
         real = key_proxy.KeyProxy
 
-        def spy(goes_to, header):
+        def spy(goes_to, header, port_map=None):
             made["goes_to"] = goes_to
-            return real(goes_to, header)
+            return real(goes_to, header, port_map=port_map)
         monkeypatch.setattr(sandbox, "KeyProxy", spy)
         sb.browser_proxy()
         curl_gets_it = curl_key_refusal(["curl", "-sf", url], {41001}) == ""

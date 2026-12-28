@@ -1489,6 +1489,13 @@ def view() -> dict:
     }
 
 
+def never_connected() -> bool:
+    """Whether this install has not connected to Bedrock in any way yet, by the last
+    credential check: the banner's fix is then "connect an account"."""
+    return (not is_hive_mode() and not active() and get_chat_via() != "bedrock_key"
+            and not _cfg().get("auth_method") and _no_credentials_seen())
+
+
 def _remediation(state: str) -> Optional[dict]:
     """What the credential banner tells the user when the credentials do not work (it
     shows only on health's "expired"). With the account in use: for a state that needs
@@ -1499,9 +1506,7 @@ def _remediation(state: str) -> Optional[dict]:
     if is_hive_mode():   # a Hive signs in with its instance role, whatever auth_method says
         return dict(remediation_for("iam_role"))
     if not active():
-        method = _cfg().get("auth_method")
-        if not method and _no_credentials_seen():   # nothing was ever connected
-            method = "not_connected"
+        method = "not_connected" if never_connected() else _cfg().get("auth_method")
         return dict(remediation_for(method))
     if state not in (NEEDS_LOGIN, MISMATCH):
         return None

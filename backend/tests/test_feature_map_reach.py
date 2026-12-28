@@ -59,3 +59,28 @@ def test_changed_paths_count_untracked(tmp_path):
     (root / "a.txt").write_text("changed")
     (root / "new.txt").write_text("untracked")
     assert reach.changed_paths(root, base) == ["a.txt", "new.txt"]
+
+
+def test_features_yaml_reaches_the_entries_that_differ_from_the_base(tmp_path):
+    """Two changes that each add a walk to the list replay their own, not every walk."""
+    fmap = _map(tmp_path)
+    rel, path = ".swarmai/features", tmp_path / ".swarmai/features/features.yaml"
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "t@example.com")
+    git(tmp_path, "config", "user.name", "t")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "a")
+    base = git(tmp_path, "rev-parse", "HEAD")
+
+    def reached(at):
+        fmap = files.load_folder(path.parent)
+        return reach.affected(fmap, [f"{rel}/features.yaml"], root=tmp_path, folder_rel=rel, base=at)["features"]
+    path.write_text(path.read_text().replace("title: API", "title: API v2")
+                    + '  - {id: new-d4, title: New, target: whole, run: ["true"]}\n')
+    assert reached(base) == ["api-b2", "new-d4"]
+    # a comment or a moved line changes no walk
+    path.write_text("# a note\n" + git(tmp_path, "show", f"{base}:{rel}/features.yaml") + "\n")
+    assert reached(base) == []
+    # what it was cannot be read: every walk, never fewer
+    for at in (None, "0" * 40):
+        assert len(reached(at)) == len(fmap.features)
