@@ -120,6 +120,13 @@ Every old page id and deep link opens where its content went, at that part. Ever
 today is on the new one, or in the report's list of what went and why. On a Hive's web UI the pages
 that differ today still differ.
 
+## Type
+
+The app's six steps and nothing between them: `--text-meta`, `-small`, `-body`, `-heading`, `-title`,
+`-display` (11 / 12 / 13 / 14 / 16 / 20 px, each with its line height), `--text-figure` for a big number;
+weights 400 and 600. A page's first line is display, a task's name title, a run's name body, what
+stands beside or under it small, the steps of its way meta. The mockup's larger sizes do not apply.
+
 ## What must hold
 
 1. The number in the nav, in the first line and the runs listed agree, pipelines in chats included.
