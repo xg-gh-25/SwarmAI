@@ -20,7 +20,6 @@ import {
   comparable, costStats, costTotals, MIN_ACCEPTED, perAccepted, SHOWN_CARRIERS, verdict,
   type CostLayer, type KindRow, type Tokens,
 } from './costStats';
-import { Kind } from './SwarmOutSettings';
 import { carrierLabelKey, stamp, type Carrier } from './where';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -38,6 +37,15 @@ export const money = (v: number): string =>
   v >= 100 ? `$${Math.round(v).toLocaleString('en-US')}` : v >= 10 ? `$${v.toFixed(1)}` : `$${v.toFixed(2)}`;
 const tok = (v: number): string => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}K` : String(Math.round(v)));
 const hit = (t: Tokens): number => t.cache_read / Math.max(1, t.cache_read + t.input + t.cache_write);
+
+/** Where a row ran: Elastic Workers in the work colour, a machine plain. */
+function Kind({ ac, children }: { ac?: boolean; children: React.ReactNode }) {
+  return (
+    <span className="px-1.5 rounded text-[10.5px] leading-[15px] font-semibold flex-none"
+      style={ac ? { color: 'var(--color-zone-work)', background: 'color-mix(in srgb, var(--color-zone-work) 12%, transparent)' }
+        : { color: 'var(--color-text-secondary)', background: 'var(--color-bg-chrome)', boxShadow: 'inset 0 0 0 1px var(--color-border)' }}>{children}</span>
+  );
+}
 
 export function CostSection({ runs, machines, from, to, grown, compact }: {
   runs: SwarmOutRun[]; machines: SwarmOutMachines | null | undefined; from: number; to: number; grown: boolean; compact: boolean;

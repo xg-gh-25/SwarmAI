@@ -1,13 +1,13 @@
 /**
  * A Hive's process table on its settings row (backend core/hive_pids.summary: the `pids` of an SSH
  * machine's row and of the fleet's row for an EC2 Hive), and a Hive heading for PID exhaustion
- * (`blocked: 'pid_exhaustion'`) marked on its row and on its place in the Swarm Out header.
+ * (`blocked: 'pid_exhaustion'`) marked on its row and in the Runs view.
  *
  * Questions: (1) does an opened drawer say its processes, zombies and PIDs in use of the limit;
  * (2) is a degraded SSH machine red with its own word, with no Update button (Swarm restarts it)
  * and, in its attention strip, the numbers and what Swarm does, or that Swarm does not restart it again once its
- * count is spent, when it does again; (3) is a degraded EC2 Hive red with the same word and its numbers; (4) is its
- * header place red with that word; (5) does the line read in Chinese too?
+ * count is spent, when it does again; (3) is a degraded EC2 Hive red with the same word and its numbers; (4) does
+ * the Runs view name it, red, with that word; (5) does the line read in Chinese too?
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -37,8 +37,10 @@ vi.mock('../../../services/settings', () => ({
 }));
 vi.mock('../../awsAccount/ConnectAccount', () => ({ default: () => null }));
 
-import { SshMachinesSection, SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
-import { FleetPills } from '../FleetPills';
+import { SshMachinesSection } from '../home/settings/SshMachines';
+import { SettingsView } from '../home/SettingsView';
+import { forgetSettingsForTests } from '../home/settings/data';
+import { Machines } from '../home/FirstLine';
 import type { HivePids, SwarmOutFleetHive } from '../../../services/swarmOut';
 import i18n from '../../../i18n';
 
@@ -110,7 +112,7 @@ describe("a Hive's process table on its row", () => {
     const fleet = { running: 1, hives: [{ name: 'worker-1', status: 'running', region: 'us-east-1', version: '2.7.0',
       instance_type: null, reachable: true, streaming: 0, saturated: false, memory_percent: 10, carrier: 'ec2' as const,
       blocked: 'pid_exhaustion' as const, pids: { ...growing, degraded: 'pids_running_out' as const, hours_left: 2.5 } }] };
-    render(<SwarmOutSettings fleet={fleet} />);
+    render(<SettingsView fleet={fleet} />);
     const row = await screen.findByTestId('so-hive-row');
     expect(row.dataset.tone).toBe('error');
     expect(within(row).getByTestId('so-hive-state').textContent).toBe('running out of process slots');
@@ -120,16 +122,15 @@ describe("a Hive's process table on its row", () => {
       .toContain('13,400 of 32,768 in use, gone in about 2.5 h at this rate');
   });
 
-  it('its place in the header is red with the same word', async () => {
+  it('above the runs it is named, red, with the same word', async () => {
     const hive = (name: string, blocked: SwarmOutFleetHive['blocked'], carrier: 'ec2' | 'ssh'): SwarmOutFleetHive => ({
       name, status: 'running', region: 'us-east-1', version: '2.7.0', instance_type: null, reachable: true,
       streaming: 0, saturated: false, memory_percent: 10, carrier, cert_valid_until: null, blocked });
-    render(<FleetPills fleet={{ running: 3, hives: [hive('a', null, 'ec2'), hive('b', 'pid_exhaustion', 'ec2'),
+    render(<Machines fleet={{ running: 3, hives: [hive('a', null, 'ec2'), hive('b', 'pid_exhaustion', 'ec2'),
       hive('c', 'pid_exhaustion', 'ssh')] }} failed={false} />);
-    // every place in the header's list; the two that take no task are pills of their own
-    const places = await screen.findAllByTestId('so-fleet-place');
-    expect(places.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
-    const pills = screen.getAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => p.getAttribute('title'))).toEqual(['running out of process slots', 'running out of process slots']);
+    // the one that can take work is not listed
+    const places = await screen.findAllByTestId('sh-blocked-place');
+    expect(places.map((p) => p.dataset.tone)).toEqual(['error', 'error']);
+    ['running out of process slots', 'running out of process slots'].forEach((word, i) => expect(places[i].textContent).toContain(word));
   });
 });

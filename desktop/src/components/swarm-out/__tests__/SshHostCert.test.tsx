@@ -23,7 +23,8 @@ vi.mock('../../../services/hive', async (orig) => ({
 vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
 vi.mock('../../../services/tauri', () => ({ isDesktop: () => true }));
 
-import { SshMachinesSection, forgetSettingsForTests } from '../SwarmOutSettings';
+import { SshMachinesSection } from '../home/settings/SshMachines';
+import { forgetSettingsForTests } from '../home/settings/data';
 
 const now = Date.now() / 1000;
 const machine = (over: Record<string, unknown> = {}, config: Record<string, unknown> = {}) => ({

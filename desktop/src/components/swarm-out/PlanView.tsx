@@ -2,9 +2,9 @@
  * Reading dispatch plans (GET /swarm-out/plans) and wording their durations. What draws them
  * is ./list (a task's runs as one numbered list).
  *
- * Exports: usePlans, planDuration, placesOf
+ * Exports: usePlans, usePlansRead, planDuration, placesOf
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { swarmOutService, type DispatchPlanAttempt, type DispatchPlanView } from '../../services/swarmOut';
 import { PLANS_POLL_MS } from './runsPoll';
 
@@ -19,12 +19,21 @@ export function planDuration(seconds: number | null | undefined): string {
   return `${Math.floor(h / 24)}d${h % 24}h`;
 }
 
+type PlansQuery = { session?: string | null; run?: string | null; scope?: 'all' | null };
+
 /** The plans of a session, of a lead run, or every plan of this person (``scope: 'all'``,
  *  the Swarm Out panel), read again every PLANS_POLL_MS while ``poll`` holds; null until
  *  the first answer. A lead run whose plan could not be read has none (``[]``), so its card
  *  can list the run's children without it. */
-export function usePlans(q: { session?: string | null; run?: string | null; scope?: 'all' | null }, poll = true): DispatchPlanView[] | null {
+export function usePlans(q: PlansQuery, poll = true): DispatchPlanView[] | null {
+  return usePlansRead(q, poll).plans;
+}
+
+/** The same, with whether the last read failed (the plans stay as last read) and a way to ask again. */
+export function usePlansRead(q: PlansQuery, poll = true): { plans: DispatchPlanView[] | null; failed: boolean; reload: () => void } {
   const [plans, setPlans] = useState<DispatchPlanView[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [asked, setAsked] = useState(0);
   const key = q.session ? `s:${q.session}` : q.run ? `r:${q.run}` : q.scope === 'all' ? 'all' : '';
   useEffect(() => {
     if (!key) { setPlans(null); return undefined; }
@@ -32,16 +41,17 @@ export function usePlans(q: { session?: string | null; run?: string | null; scop
     const query = q.session ? { session: q.session } : q.run ? { run: q.run } : { scope: 'all' as const };
     // a failure of any kind (an older daemon without the route too) leaves the plan as last read
     const load = () => Promise.resolve().then(() => swarmOutService.plans(query))
-      .then((p) => { if (!gone) setPlans(p); })
-      .catch(() => { if (!gone && q.run) setPlans((p) => p ?? []); });
+      .then((p) => { if (!gone) { setPlans(p); setFailed(false); } })
+      .catch(() => { if (!gone) { setFailed(true); if (q.run) setPlans((p) => p ?? []); } });
     load();
     if (!poll) return () => { gone = true; };
     const timer = window.setInterval(load, PLANS_POLL_MS);
     return () => { gone = true; window.clearInterval(timer); };
     // the query is the key
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, poll]);
-  return plans;
+  }, [key, poll, asked]);
+  const reload = useCallback(() => setAsked((n) => n + 1), []);
+  return { plans, failed, reload };
 }
 
 /** What the pop-up says of each of the plan's runs: where it is, and every try of it. */

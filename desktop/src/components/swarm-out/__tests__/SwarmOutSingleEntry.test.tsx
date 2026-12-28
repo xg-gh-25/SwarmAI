@@ -3,20 +3,15 @@
  * mock Knowledge/Mockups/2026-11-23-swarm-out-single-entry.html v3).
  *
  * Questions answered:
- * 1. the header names every place a task can run (one pill per Hive and Elastic Workers,
- *    each EC2 or AgentCore), and stopped Hives never replace the run view.
- * 2. without an AWS account the panel shows one card that connects the account right
- *    there: nothing opens the App's Settings.
- * 3. the settings view: the account with its Account ID and Region, the Elastic Workers
+ * 1. the settings view: the account with its Account ID and Region, the Elastic Workers
  *    switch (and the account choice with several accounts: saved at once on standby, shown
  *    again, fixed once it runs), each Hive with login info and delete (a broken one says its
  *    reason in its attention strip, with retry; so does one whose EC2 instance was deleted
  *    outside SwarmAI, with rebuild and delete), "add one" naming the cost before anything is
  *    created and creating exactly one per click, what blocks building one; no row or
  *    button says the account has fewer Hives than wanted (there is no wanted count).
- * 4. no Hive nav card and no hive overlay remain.
- * 5. an upgrading user sees the note once.
- * 6. no locale says Elastic Hive or points to a Hive page.
+ * 2. no Hive nav card and no hive overlay remain.
+ * 3. no locale says Elastic Hive or points to a Hive page.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -24,13 +19,10 @@ import en from '../../../i18n/locales/en.json';
 import zh from '../../../i18n/locales/zh.json';
 
 const mocks = {
-  runs: vi.fn(), fleet: vi.fn(), get: vi.fn(), elastic: vi.fn(), standby: vi.fn(), setFleet: vi.fn(),
+  get: vi.fn(), elastic: vi.fn(), standby: vi.fn(), setFleet: vi.fn(),
   instances: vi.fn(), accounts: vi.fn(), del: vi.fn(), cfg: vi.fn(), updateCfg: vi.fn(), retry: vi.fn(),
   addHive: vi.fn(), start: vi.fn(async () => undefined),
 };
-vi.mock('../../../services/swarmOut', () => ({
-  swarmOutService: { runs: (...a: unknown[]) => mocks.runs(...a), fleet: (...a: unknown[]) => mocks.fleet(...a), answer: vi.fn() },
-}));
 vi.mock('../../../services/awsAccount', () => ({
   awsAccountService: {
     get: (...a: unknown[]) => mocks.get(...a), elasticStatus: (...a: unknown[]) => mocks.elastic(...a),
@@ -59,16 +51,11 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}|${Object.values(o).join(',')}` : k) }),
 }));
 
-import { SwarmOutDashboard, NOTE_SEEN_KEY } from '../SwarmOutDashboard';
-import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
+import { SettingsView } from '../home/SettingsView';
+import { forgetSettingsForTests } from '../home/settings/data';
 import { OVERLAY_IDS } from '../../layout/overlayIds';
 import { PLACES } from '../../layout/navTable';
 
-const fleetRow = (over: Record<string, unknown>) => ({
-  name: 'demo', status: 'stopped', region: 'us-east-1', version: '2.5.5', instance_type: 'm7g.xlarge',
-  reachable: null, streaming: null, saturated: null, memory_percent: null, carrier: 'ec2', ...over,
-});
-const FLEET = { running: 0, hives: [fleetRow({}), fleetRow({ name: 'elastic', status: 'ready', carrier: 'agentcore', instance_type: 'agentcore' })] };
 const ACCOUNT = (over: Record<string, unknown> = {}) => ({
   state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
   hive: { state: 'available', counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: { 'm7g.xlarge': 119 } }, ...over,
@@ -87,8 +74,6 @@ const INSTANCE = { id: 'h1', name: 'demo', ownerName: null, hiveType: 'my', acco
 beforeEach(() => {
   forgetSettingsForTests();                 // each case starts from an empty tab
   for (const m of Object.values(mocks)) m.mockReset();
-  mocks.runs.mockResolvedValue({ runs: [], asks: [], errors: [] });
-  mocks.fleet.mockResolvedValue(FLEET);
   mocks.get.mockResolvedValue(ACCOUNT());
   mocks.elastic.mockResolvedValue(ELASTIC());
   mocks.instances.mockResolvedValue([INSTANCE]);
@@ -98,42 +83,15 @@ beforeEach(() => {
   mocks.standby.mockResolvedValue({ standby: false });
   mocks.setFleet.mockResolvedValue(ACCOUNT());
   mocks.addHive.mockResolvedValue(ACCOUNT());
-  window.localStorage.setItem(NOTE_SEEN_KEY, '1');
   desktop.on = false;
 });
 
 describe('Swarm Out as the only place for Hives', () => {
-  it('the header names every place a task can run', async () => {
-    render(<SwarmOutDashboard />);
-    // no place is blocked: one summary, every place listed on hover
-    expect(await screen.findByTestId('so-fleet-summary')).toBeInTheDocument();
-    const pills = screen.getAllByTestId('so-fleet-place');
-    expect(pills.map((p) => p.getAttribute('data-carrier'))).toEqual(['ec2', 'agentcore']);
-    expect(pills[1]).toHaveTextContent('Elastic Workers');
-    // every Hive stopped: the run view stays, and nothing asks the person to start one
-    expect(screen.getByTestId('so-run-board')).toBeInTheDocument();
-    expect(screen.queryByTestId('swarm-out-hive-guide')).toBeNull();
-    expect(pills[0].textContent).toContain('swarmOut.fleet.startsWhenNeeded');
-  });
-
-  it('no account: one card that connects it right there, never the App\'s Settings', async () => {
-    mocks.get.mockResolvedValue(ACCOUNT({ state: 'unconnected', account: null, hive: null }));
-    const seen: unknown[] = [];
-    const on = (e: Event) => seen.push((e as CustomEvent).detail);
-    window.addEventListener('swarm:open-settings', on);
-    render(<SwarmOutDashboard />);
-    fireEvent.click(await screen.findByTestId('swarm-out-connect-account'));
-    window.removeEventListener('swarm:open-settings', on);
-    expect(seen).toEqual([]);
-    expect(screen.getByTestId('connect-account-flow')).toBeInTheDocument();
-    expect(screen.queryByTestId('so-run-board')).toBeNull();
-  });
-
   it('the settings view', async () => {
     const seen: unknown[] = [];
     const on = (e: Event) => seen.push((e as CustomEvent).detail);
     window.addEventListener('swarm:open-settings', on);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     expect(await screen.findByTestId('so-account-id-value')).toHaveTextContent(/^444455556666$/);          // as AWS writes it
     expect(screen.getByTestId('so-account-region')).toHaveTextContent('us-east-1');
     expect(screen.getByTestId('so-set-elastic')).toHaveTextContent('swarmOut.page.elasticSection');
@@ -179,7 +137,7 @@ describe('Swarm Out as the only place for Hives', () => {
       createdAt: 't', verifiedAt: 't', role: 'own', hiveCount: 0 });
     mocks.accounts.mockResolvedValue([own('a1'), own('a2')]);
     mocks.standby.mockResolvedValue({ standby: true });
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const sw = await screen.findByTestId('so-elastic-switch');
     await waitFor(() => expect(sw).toBeDisabled());        // nothing chosen yet
     fireEvent.change(screen.getByTestId('so-elastic-account'), { target: { value: 'a2' } });
@@ -194,7 +152,7 @@ describe('Swarm Out as the only place for Hives', () => {
       createdAt: 't', verifiedAt: 't', role: 'own', hiveCount: 0 });
     mocks.accounts.mockResolvedValue([own('a1'), own('a2')]);
     mocks.standby.mockResolvedValue({ standby: true });
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const select = await screen.findByTestId('so-elastic-account');
     await waitFor(() => expect(select).toHaveValue('a1'));
     fireEvent.change(select, { target: { value: 'a2' } });
@@ -207,14 +165,14 @@ describe('Swarm Out as the only place for Hives', () => {
     const own = (id: string) => ({ id, accountId: id, label: `label-${id}`, authMethod: 'access_keys', defaultRegion: 'us-east-1',
       createdAt: 't', verifiedAt: 't', role: 'own', hiveCount: 0 });
     mocks.accounts.mockResolvedValue([own('a1'), own('a2')]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     expect(await screen.findByTestId('so-elastic-account-fixed')).toHaveTextContent('label-a2');
     expect(screen.queryByTestId('so-elastic-account')).toBeNull();
   });
 
   it('the settings view: a broken Hive that still has its machine says why and is started, never deleted and rebuilt', async () => {
     mocks.instances.mockResolvedValue([{ ...INSTANCE, status: 'error', errorMessage: 'Failed to become healthy after start' }]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const row = await screen.findByTestId('so-hive-row');
     // its attention strip, without opening the drawer: why it is broken is the first thing to read
     expect(within(row).getByTestId('so-hive-error')).toHaveTextContent('Failed to become healthy after start');
@@ -230,7 +188,7 @@ describe('Swarm Out as the only place for Hives', () => {
     mocks.instances.mockResolvedValue([INSTANCE, { ...INSTANCE, id: 'h2', name: 'gone', status: 'error', ec2InstanceId: null, errorMessage: why }]);
     mocks.retry.mockResolvedValue(undefined);
     mocks.del.mockResolvedValue(undefined);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const rows = await screen.findAllByTestId('so-hive-row');
     expect(rows).toHaveLength(2);
     const row = rows[1];
@@ -254,7 +212,7 @@ describe('Swarm Out as the only place for Hives', () => {
       region: 'us-east-1', prices: { 'm7g.xlarge': 119 } }, ACCOUNT().hive]) {
       forgetSettingsForTests();
       mocks.get.mockResolvedValue(ACCOUNT({ hive }));
-      const { unmount } = render(<SwarmOutSettings />);
+      const { unmount } = render(<SettingsView />);
       await screen.findByTestId('so-hive-row');
       expect(screen.queryByTestId('so-hive-short')).toBeNull();
       expect(screen.queryByTestId('so-hive-short-build')).toBeNull();
@@ -271,7 +229,7 @@ describe('Swarm Out as the only place for Hives', () => {
     let finish: (v: unknown) => void = () => {};
     mocks.addHive.mockReturnValueOnce(new Promise((r) => { finish = r; }));
     mocks.get.mockResolvedValue(ACCOUNT({ hive: { ...ACCOUNT().hive, capability: { status: 'missing', detail: 'x', missing: ['ec2:RunInstances'] } } }));
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     fireEvent.click(await screen.findByTestId('so-machine-add'));
     fireEvent.click(await screen.findByTestId('so-hive-add'));
     expect(screen.getByTestId('so-hive-cannot')).toHaveTextContent('ec2:RunInstances');
@@ -294,7 +252,7 @@ describe('Swarm Out as the only place for Hives', () => {
   it('the settings view: no "none" before the Hives are read, and an unreadable list says so', async () => {
     let fail: (e: Error) => void = () => {};
     mocks.instances.mockReturnValue(new Promise((_, rej) => { fail = rej; }));
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     expect((await screen.findByTestId('so-hives-none')).textContent).toBe('swarmOut.loading');
     fail(new Error('down'));
     await waitFor(() => expect(screen.getByTestId('so-hives-none').textContent).toBe('swarmOut.setup.hivesUnreadable'));
@@ -303,7 +261,7 @@ describe('Swarm Out as the only place for Hives', () => {
   it('the settings view: an account connected here reaches the panel', async () => {
     mocks.get.mockResolvedValue(ACCOUNT({ state: 'unconnected', account: null, hive: null }));
     const onConnected = vi.fn();
-    render(<SwarmOutSettings onConnected={onConnected} />);
+    render(<SettingsView onConnected={onConnected} />);
     fireEvent.click(await screen.findByTestId('so-account-change'));
     fireEvent.click(screen.getByTestId('connect-account-flow'));
     expect(onConnected).toHaveBeenCalledWith(expect.objectContaining({ state: 'connected' }));
@@ -312,7 +270,7 @@ describe('Swarm Out as the only place for Hives', () => {
   it('the settings view: what blocks building a Hive is shown where one is added, not as a standing line', async () => {
     mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'available', counted: 0, prices: { 'm7g.xlarge': 119 },
       capability: { status: 'missing', no_default_vpc: true, region: 'eu-west-1', detail: 'no default VPC in eu-west-1' } } }));
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     fireEvent.click(await screen.findByTestId('so-machine-add'));
     expect(screen.queryByTestId('so-hive-cannot')).toBeNull();
     fireEvent.click(screen.getByTestId('so-hive-add'));
@@ -324,7 +282,7 @@ describe('Swarm Out as the only place for Hives', () => {
     const acc = (id: string, role: string, hiveCount: number) => ({ id, accountId: id, label: `label-${id}`, authMethod: 'access_keys',
       defaultRegion: 'us-east-1', createdAt: 't', verifiedAt: 't', role, hiveCount });
     mocks.accounts.mockResolvedValue([acc('swarmai', 'swarmai', 2), acc('old', 'other', 1), acc('empty', 'other', 0)]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const box = await screen.findByTestId('so-set-other-accounts');
     expect(box).toHaveTextContent('label-old');
     expect(box).not.toHaveTextContent('label-swarmai');
@@ -338,7 +296,7 @@ describe('Swarm Out as the only place for Hives', () => {
     mocks.get.mockResolvedValue(ACCOUNT({ state: 'unconnected', account: null, hive: null }));
     mocks.accounts.mockResolvedValue([{ id: 'mine', accountId: 'mine', label: 'label-mine', authMethod: 'access_keys',
       defaultRegion: 'us-east-1', createdAt: 't', verifiedAt: 't', role: 'own', hiveCount: 0 }]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const box = await screen.findByTestId('so-set-other-accounts');
     expect(box).toHaveTextContent('label-mine');
     expect(box).toHaveTextContent('settings.awsAccount.hiveAccounts');
@@ -349,26 +307,6 @@ describe('Swarm Out as the only place for Hives', () => {
   it('no hive nav card or overlay', () => {
     expect((OVERLAY_IDS as readonly string[]).includes('hive')).toBe(false);
     expect(Object.keys(PLACES)).not.toContain('hive');
-  });
-
-  it('the upgrade note shows once', async () => {
-    window.localStorage.removeItem(NOTE_SEEN_KEY);
-    const first = render(<SwarmOutDashboard />);
-    fireEvent.click(await screen.findByTestId('swarm-out-single-entry-note-ok'));
-    expect(window.localStorage.getItem(NOTE_SEEN_KEY)).toBe('1');
-    expect(screen.queryByTestId('swarm-out-single-entry-note')).toBeNull();
-    first.unmount();
-    render(<SwarmOutDashboard />);
-    await screen.findAllByTestId('so-fleet-place');
-    expect(screen.queryByTestId('swarm-out-single-entry-note')).toBeNull();
-  });
-
-  it('the upgrade note is not shown to a new user with nothing that moved', async () => {
-    window.localStorage.removeItem(NOTE_SEEN_KEY);
-    mocks.fleet.mockResolvedValue({ running: 0, hives: [] });
-    render(<SwarmOutDashboard />);
-    await screen.findByTestId('so-run-board');
-    expect(screen.queryByTestId('swarm-out-single-entry-note')).toBeNull();
   });
 
   it('no locale says elastic hive', () => {

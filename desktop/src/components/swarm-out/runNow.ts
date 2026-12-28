@@ -28,14 +28,14 @@ import { minutesText, runTime, waitText } from './where';
 
 type T = (key: string, o?: Record<string, unknown>) => string;
 
-/** "BUILD 2/5" for a pipeline task's live stage, else the task's execution, else null. */
-export function liveStageText(r: SwarmOutRun): string | null {
+/** "BUILD 2/5" for a pipeline task's live stage (*word*: how a stage is said), else null. */
+export function liveStage(r: SwarmOutRun, word: (stage: string) => string = (s) => s.toUpperCase()): string | null {
   const live = r.state === 'running' ? r.live_stage : null;
   if (live?.stage) {
     const n = live.stages.indexOf(live.stage);
-    return n >= 0 && live.stages.length ? `${live.stage.toUpperCase()} ${n + 1}/${live.stages.length}` : live.stage.toUpperCase();
+    return n >= 0 && live.stages.length ? `${word(live.stage)} ${n + 1}/${live.stages.length}` : word(live.stage);
   }
-  return r.project_agent?.execution ?? null;
+  return null;
 }
 
 /** What the Hive's agent does right now, in words: its own last line, else what its newest
@@ -61,13 +61,13 @@ export function nowSentence(t: T, r: SwarmOutRun, now: number, asks: SwarmOutAsk
   const rt = runTime(r, now, asks);
   const nth = attempt && attempt > 1 ? t('swarmOut.group.attempt', { n: attempt }) : null;
   if (at === 'sent' && rt.phase === 'running' && !r.session_unknown) return [t('swarmOut.board.now.sent'), nth].filter(Boolean).join(' · ');
-  if (rt.phase === 'running') return [t('swarmOut.board.now.onHive'), liveStageText(r), nth].filter(Boolean).join(' · ');
+  if (rt.phase === 'running') return [t('swarmOut.board.now.onHive'), liveStage(r) ?? r.project_agent?.execution, nth].filter(Boolean).join(' · ');
   const stage = stageOf(r);
   const did = r.session_unknown ? t('swarmOut.board.now.unknownSession')
     : stage === 'needs_answer' ? t('swarmOut.board.now.asked')
     : stage === 'stopped' ? t('swarmOut.board.now.stopped')
       : rt.worked == null ? t('swarmOut.board.now.backNoMin')
-        : t(rt.partial ? 'swarmOut.board.now.backAtLeast' : 'swarmOut.board.now.back', { min: minutesText(rt.worked) });
+        : t(rt.partial ? 'swarmOut.board.now.backAtLeast' : 'swarmOut.board.now.back', { min: minutesText(t, rt.worked) });
   const ended = r.end?.reason && r.end.reason !== 'completed' ? endWord(t, r) : null;
   const what = kind === 'judge' ? funnelWord(r) ?? t('swarmOut.board.agentAt')
     : kind === 'stop' ? t('swarmOut.board.now.nobody') : t('swarmOut.board.now.unfollowed');
@@ -77,5 +77,5 @@ export function nowSentence(t: T, r: SwarmOutRun, now: number, asks: SwarmOutAsk
   const since = rt.phase === 'waiting' ? null : Date.parse(waitingSince(r, asks) ?? '');
   const waited = rt.phase === 'waiting' ? rt.waited : Number.isNaN(since ?? NaN) ? null : Math.max(0, Math.floor((now - (since as number)) / 60000));
   return waited == null ? t('swarmOut.board.now.agentNoDur', { back, what })
-    : t('swarmOut.board.now.agent', { back, what, dur: waitText(waited) });
+    : t('swarmOut.board.now.agent', { back, what, dur: waitText(t, waited) });
 }

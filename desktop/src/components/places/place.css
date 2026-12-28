@@ -12,7 +12,9 @@
 .page-row[data-canvas-full] > .page-row-page { display: none; }
 
 .place-page { min-width: 0; }
-.pl-work { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; container: place / inline-size; }
+/* positioned, so what is said to screen readers only (.sr-only) scrolls with the page and never
+   makes the window itself scrollable */
+.pl-work { position: relative; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; container: place / inline-size; }
 .pl-in { max-width: 1180px; margin: 0 auto; padding: 22px 28px 60px; overflow-wrap: anywhere; }
 .pl-in[data-width="text"] { max-width: 980px; }
 

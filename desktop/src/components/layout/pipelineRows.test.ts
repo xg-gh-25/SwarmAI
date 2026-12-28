@@ -11,11 +11,7 @@
  * - does the filter keep where and Brain, and the Brain chips come from the rows?
  * - do autonomy and speed leave out what a run did not record (never a 0), and are
  *   tokens always in M?
- * - the Line: does each run's track run along its profile's stages with its chip at its
- *   current stage and ↺N where a stage reran; is a Hive run on its Hive one band (its
- *   stage not guessed) and back at RETURN / LAND / JUDGE once its funnel says so; do a
- *   Swarm Run's packages sit under their lead; do the station counts and the sentence
- *   come from the same tracks; is a run without a stage record left without timing?
+ * - does a Hive run carry its own stage only while it runs there; is a run without a stage record left without timing?
  * - Eval: do the S7 measures split the window in halves, leave unrecorded measures null
  *   (never 0), and give a Wilson range from k and n?
  * - are a Brain's lanes its live runs only (waiting first, then newest), at most three
@@ -26,8 +22,8 @@ import type { PipelineRunSummary } from '../../services/pipelines';
 import { waitsOnPerson } from '../swarm-out/runReview';
 import type { SwarmOutRun } from '../../services/swarmOut';
 import {
-  allRows, autonomy, brainChips, brainLanes, evalByBrain, evalDays, evalHalves, evalMeasures, filterRows, steppedIn, fromHive, fromLocal, inWindow, lineGroups, sections, speed,
-  timeGoes, tokenM, trackOf, wilson,
+  allRows, autonomy, brainChips, brainLanes, evalByBrain, evalDays, evalHalves, evalMeasures, filterRows, steppedIn, fromHive, fromLocal, inWindow, sections, speed,
+  timeGoes, tokenM, wilson,
 } from './pipelineRows';
 
 const NOW = Date.parse('2026-11-01T12:00:00Z');
@@ -191,74 +187,17 @@ const STAGES = (profile: string[], at: string, attempts: Record<string, number> 
   name, status: name === at ? 'open' : i < profile.indexOf(at) ? 'completed' : 'pending', attempts: attempts[name] ?? (i <= profile.indexOf(at) ? 1 : null),
 }));
 const FULL = ['evaluate', 'think', 'plan', 'build', 'review', 'test', 'deliver', 'reflect'];
-const RESEARCH = ['evaluate', 'think', 'deliver', 'reflect'];
 
-describe('the Line', () => {
-  it('lineGroups draws each run along its profile', () => {
-    const a = fromLocal(run({ id: 'a', status: 'running', stage: 'review', stages: STAGES(FULL, 'review', { review: 2 }) }), 'P');
-    const b = fromLocal(run({ id: 'b', status: 'running', profile: 'research', stage: 'deliver', stages: STAGES(RESEARCH, 'deliver') }), 'P');
-    const g = lineGroups([a, b]);
-    const ta = g[0].items.find((i) => i.track.row.key === 'a')!.track;
-    expect([ta.at, ta.kind, ta.rounds]).toEqual(['review', 'run', { review: 2 }]);
-    const tb = trackOf(b);
-    expect(tb.path).toEqual(RESEARCH);                 // PLAN..TEST are not on a research run's track
-    expect(tb.at).toBe('deliver');
-  });
-
-  it('a waiting, a stopped and a done run: one meaning per chip', () => {
-    const ask = fromLocal(run({ id: 'ask', status: 'paused', pauseKind: 'decision', needsYou: true, stage: 'plan', stages: STAGES(FULL, 'plan') }), 'P');
-    const stop = fromLocal(run({ id: 'stop', status: 'paused', pauseKind: 'user_stop' as never, needsYou: true, stage: 'test', stages: STAGES(FULL, 'test') }), 'P');
-    expect(trackOf(ask).kind).toBe('you');
-    expect(trackOf(stop).kind).toBe('stop');
-    expect(lineGroups([fromLocal(run({ id: 'd' }), 'P')])).toEqual([]);   // a finished run is not on the line
-  });
-
-  it('a Hive run without a funnel is on its Hive', () => {
-    const r = fromHive(hive({ state: 'running', stage: 'running', settle: null }, { ended: null, ended_at: null }))!;
-    const t = trackOf(r);
-    expect([t.at, t.kind, t.path]).toEqual([null, 'run', []]);     // one band: its stage is not guessed
-    const back = fromHive(hive({ state: 'stopped', stage: 'awaiting', settle: null, needs_person: false,
-      funnel: { gates: [{ key: 'review', state: 'done', by: 'agent', at: null, ref: null }, { key: 'land', state: 'now', by: 'agent', at: null, ref: null }],
-        current: 'land', ask: null, reruns: 0 } }))!;
-    expect([trackOf(back).at, trackOf(back).kind, trackOf(back).path]).toEqual(['land', 'judge', ['return', 'land']]);
-    const mine = fromHive(hive({ dispatch_id: 'd2', state: 'stopped', stage: 'awaiting', settle: null, needs_person: true,
-      funnel: { gates: [{ key: 'judge', state: 'person', by: null, at: null, ref: null }], current: 'judge', ask: null, reruns: 0 } }))!;
-    expect([trackOf(mine).at, trackOf(mine).kind]).toEqual(['judge', 'you']);
-    // the strip and the line agree: the agent's run is not waiting on you, the person's is
-    const s = sections([back, mine]);
-    expect(s.you.map((x) => x.key)).toEqual(['d2']);
-    expect(s.running.map((x) => x.key)).toEqual(['d1']);
-    expect(back.task).toBeNull();
-  });
-
-  it('a Hive run with a live stage stands at it along its planned stages; without one it is the band', () => {
+describe('where a run stands', () => {
+  it('a Hive run\'s own stage while it runs there; an ended run has none', () => {
     const live = { run_id: 'run_h', stage: 'build', stages: ['evaluate', 'plan', 'build', 'review', 'test', 'deliver', 'reflect'], at: null };
-    const r = fromHive(hive({ state: 'running', stage: 'running', settle: null, live_stage: live }, { ended: null, ended_at: null }))!;
-    const t = trackOf(r);
-    expect([t.at, t.kind, t.path]).toEqual(['build', 'run', live.stages]);
-    const unknown = fromHive(hive({ state: 'running', stage: 'running', settle: null, live_stage: { ...live, stage: 'evil' } }, { ended: null, ended_at: null }))!;
-    expect(trackOf(unknown).at).toBeNull();
-    const ended = fromHive(hive({ live_stage: live }))!;                       // accepted: no live stage used
-    expect(ended.pipelineStage).toBeNull();
-  });
-
-  it('a Swarm Run\'s work packages sit under their lead', () => {
-    const lead = fromLocal(run({ id: 'run_lead', status: 'running', stage: 'build', stages: STAGES(FULL, 'build') }), 'SwarmAI');
-    const child = fromHive(hive({ dispatch_id: 'c1', state: 'running', stage: 'running', settle: null, parent_run: 'run_lead', wp: 'W1' },
-      { ended: null, ended_at: null }))!;
-    const ask = fromLocal(run({ id: 'ask', status: 'paused', pauseKind: 'decision', needsYou: true, stage: 'plan', stages: STAGES(FULL, 'plan'),
-      updatedAt: '2026-11-01T10:00:00Z' }), 'SwarmAI');
-    const g = lineGroups([lead, child, ask]);
-    expect(g).toHaveLength(1);
-    const item = g[0].items.find((i) => i.track.row.key === 'run_lead')!;
-    expect(item.children.map((c) => c.row.key)).toEqual(['c1']);
-    expect(g[0].items.some((i) => i.track.row.key === 'c1')).toBe(false);
-    expect([g[0].count, g[0].running, g[0].waiting]).toEqual([3, 2, 1]);
+    const on = (over: Record<string, unknown>) => fromHive(hive({ state: 'running', stage: 'running', settle: null, live_stage: live, ...over }, { ended: null, ended_at: null }))!;
+    expect(on({}).pipelineStage).toBe('build');
+    expect(fromHive(hive({ live_stage: live }))!.pipelineStage).toBeNull();
   });
 
   it('rows without a stage record have no timing', () => {
     const old = fromLocal(run({ id: 'old', stage: null, stages: null, stageTimeline: null, status: 'running' }), 'P');
-    expect(trackOf(old).at).toBeNull();
     expect(timeGoes([old]).covered).toBe(0);
     const timed = fromLocal(run({ id: 't', stages: STAGES(FULL, 'reflect', { review: 3 }), stageTimeline: {
       evaluate: { enteredAt: 'x', activeS: 600, waitS: 0 }, review: { enteredAt: 'y', activeS: 1200, waitS: 300 } } }), 'P');

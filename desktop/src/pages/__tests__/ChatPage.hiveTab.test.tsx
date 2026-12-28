@@ -142,23 +142,12 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 50
 async function openSwarmOut() {
   await waitFor(() => expect(screen.getByTestId('nav-swarm-out')).toBeTruthy(), { timeout: 5000 });
   fireEvent.click(screen.getByTestId('nav-swarm-out'));
-  // the run board shows both runs: a running one as a card, a settled one counted under
-  // "Recently done" (an accepted one folded into its day's line, opened by openRun)
-  await waitFor(() => expect(screen.queryAllByTestId('so-run-card').length + Number(screen.queryByTestId('so-recent-count')?.textContent ?? 0)).toBe(2), { timeout: 5000 });
+  // the page shows both runs: a running one in its task's list, an accepted one under what was done
+  await waitFor(() => expect(screen.queryAllByTestId('rl-run').length + screen.queryAllByTestId('rl-done').length).toBe(2), { timeout: 5000 });
 }
-/** How a person opens a run's Hive session from the run board: a running run's card has
- *  "Open session"; a settled run's row opens its page, whose head opens it. */
+/** How a person opens a run's Hive session: its row opens the run, whose page's head opens it. */
 async function openRun(title: string) {
-  const card = screen.queryAllByTestId('so-run-card').find((c) => c.textContent?.includes(title));
-  if (card) {
-    await act(async () => { fireEvent.click(within(card).getByTestId('so-open-session')); });
-    return settle();
-  }
-  // Recently done folds a day's accepted runs into one line: open them first
-  for (const fold of screen.queryAllByTestId('so-done-accepted')) {
-    if (fold.getAttribute('aria-expanded') === 'false') await act(async () => { fireEvent.click(fold); });
-  }
-  const row = screen.getAllByTestId('so-done-line').find((r) => r.dataset.title === title)!;
+  const row = [...screen.queryAllByTestId('rl-row'), ...screen.queryAllByTestId('rl-done')].find((r) => r.textContent?.includes(title))!;
   await act(async () => { fireEvent.click(row); });
   await screen.findByTestId('run-page-session', {}, { timeout: 5000 });
   return click('run-page-session');
@@ -192,7 +181,7 @@ describe('ChatPage — a run\'s page and its Hive session', () => {
   it('next changes both sides: the old relay is dropped, still one session', async () => {
     mount();
     await openSwarmOut();
-    await act(async () => { fireEvent.click(screen.getAllByTestId('so-run-title').find((x) => x.textContent === 'First run')!); });
+    await act(async () => { fireEvent.click(screen.getAllByTestId('rl-row').find((x) => x.textContent?.includes('First run'))!); });
     await click('run-page-session');
     await click('run-page-next');
     expect(pageId()).toBe('d2');

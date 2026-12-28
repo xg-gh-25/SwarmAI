@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { SwarmOutRun } from '../../services/swarmOut';
 import { RunOverlay } from './RunOverlay';
-import { DoneRow } from './RunBoard';
+import { DoneRow } from './home/runLines';
 import { EndLine } from './EndLine';
 import { END_REASONS, WHY_NOT } from './stage';
 import i18n from '../../i18n';
@@ -137,5 +137,23 @@ describe('in Chinese', () => {
     render(<RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={NOW}
       onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onFileOpened={vi.fn()} onReload={vi.fn()} />);
     expect(screen.getByTestId('swarm-out-review-stage').textContent).toMatch(/Hive.*停/);
+  });
+});
+
+describe('a discarded run', () => {
+  it('says Discarded and never "Ended: completed" on its done row', () => {
+    const r = run({ stage: 'closed', why: 'discarded', end: { reason: 'completed', at: '2026-12-01T10:00:00Z' },
+      settle: { code: 'none', why_not: [], settled: { at: 'x', outcome: 'abandoned', released: true } } });
+    render(<DoneRow r={r} fleet={null} now={NOW} compact={false} onOpen={() => undefined} />);
+    const row = screen.getByTestId('so-done-row');
+    expect(row.textContent).toContain('Discarded');
+    expect(row.textContent).not.toMatch(/completed/i);
+    expect(screen.queryByTestId('so-done-end')).toBeNull();
+  });
+
+  it('only a discarded run loses its end line: an expired one keeps it', () => {
+    const r = run({ stage: 'closed', why: 'expired', end: { reason: 'completed', at: '2026-12-01T10:00:00Z' } });
+    render(<DoneRow r={r} fleet={null} now={NOW} compact={false} onOpen={() => undefined} />);
+    expect(screen.getByTestId('so-done-end').textContent).toMatch(/completed/i);
   });
 });

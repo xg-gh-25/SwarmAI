@@ -26,12 +26,12 @@ async function openOutputs(page: Page) {
       return { path: f.path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: at, lastTouched: at, displayLabel: '', starred: false, title: f.title }; })) }));
   await page.goto('/');
   await page.getByTestId('nav-outputs').click();
-  await expect(page.getByTestId('place-title')).toHaveText(/made/);
+  await expect(page.getByTestId('outputs-view').getByTestId('place-title')).toHaveText(/made/);
 }
 
 test('a card opens its file beside the page; Down walks on, Escape brings the page back as it was', { tag: '@start:home' }, async ({ page }) => {
   await openOutputs(page);
-  const work = page.locator('.pl-work');
+  const work = page.locator('.page-row-page .pl-work');
   await expect(page.getByTestId('outputs-large')).toBeVisible();
   const half = await page.evaluate(() => window.innerHeight / 2);
   expect((await page.getByTestId('outputs-large').boundingBox())!.height).toBeLessThanOrEqual(half + 1);
@@ -95,7 +95,7 @@ test('files of the computer go into a folder, by the button and by dropping them
 
 test('a file dropped on the message box is attached once; one that misses on Outputs goes nowhere', { tag: '@start:home' }, async ({ page }) => {
   await openOutputs(page);
-  await dropFile(page, page.getByTestId('place-title'), 'missed.txt');
+  await dropFile(page, page.getByTestId('outputs-view').getByTestId('place-title'), 'missed.txt');
   await expect(page.getByTestId('drop-overlay')).toHaveCount(0);
   await page.getByTestId('back-to-chats').click();
   const box = page.getByTestId('chat-input');

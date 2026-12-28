@@ -3,21 +3,23 @@
  * dispatched, visible in the dispatching tab" r2 §8, invariants 1-4).
  *
  * Questions:
- *  1. does the Canvas Runs board list exactly the runs the session answers for now
+ *  1. does the Canvas's Hive Runs list exactly the runs the session answers for now
  *     (owner_session; dispatched_from from an older backend) and the asks of those runs
  *     (no questions of other sessions, no loose ones), and follow another session id
  *     when the tab's session changes; does a run adopted by another session move to
  *     that session's board and mark;
- *  2. do the tab's runs mark, the board's amber card, the track's chip and the pinned
- *     badge give one answer to "does it need you" for the same run, null needs_person
+ *  2. do the tab's runs mark, the row in the Canvas and in Swarm Out, the track's chip and
+ *     the nav's count give one answer to "does it need you" for the same run, null needs_person
  *     included (runReview.waitsOnPerson);
- *  3. does a run opened from the Canvas board open the same big card, with the same
- *     commands, as from the Swarm Out board;
- *  4. is there one /api/swarm-out/runs poll while the Canvas board, a dispatch card and
- *     the pinned badge are all mounted.
+ *  3. does a run opened from the Canvas open the same big card, with the same commands, as
+ *     from the Swarm Out page;
+ *  4. is there one /api/swarm-out/runs poll while the Canvas, a dispatch card and the nav's
+ *     count are all mounted.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import { renderHook } from '@testing-library/react';
 import type { SwarmOutAction, SwarmOutAsk, SwarmOutRun, SwarmOutRuns } from '../../services/swarmOut';
 import { swarmOutService } from '../../services/swarmOut';
@@ -28,7 +30,9 @@ import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { CanvasRuns, CanvasRunsTab } from '../file-viewer/CanvasRuns';
 import { setOverlayCtxBridge } from '../layout/overlayRegistry';
 import { DispatchCard } from '../../pages/chat/components/DispatchCard';
-import { activityOf, useSwarmOutActivity } from './useSwarmOutActivity';
+import { useSwarmOutActivity } from './useSwarmOutActivity';
+import { homeOf } from './home/homeModel';
+import { SessionRuns } from './list/SessionRuns';
 import { runsMarkOf } from './sessionRuns';
 import { waitsOnPerson } from './runReview';
 import { dispatchTrack } from './track';
@@ -44,6 +48,7 @@ vi.mock('../../services/swarmOut', () => {
     }),
   };
 });
+vi.mock('../../services/pipelines', () => ({ pipelinesService: { fetchAnalytics: vi.fn(async () => ({ byProject: [] })) } }));
 const runsFn = vi.mocked(swarmOutService.runs);
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
@@ -84,55 +89,44 @@ const ask = (r: SwarmOutRun, id = 'q'): SwarmOutAsk => ({
   asked_at: ENDED, questions: [{ question: `Which way for ${r.title}?`, header: 'Q', multiSelect: false, options: [{ label: 'left', description: '' }] }],
 } as unknown as SwarmOutAsk);
 const data = (runs: SwarmOutRun[], asks: SwarmOutAsk[] = []): SwarmOutRuns => ({ runs, asks, answered: [], errors: [] });
-const source = (d: SwarmOutRuns) => ({ data: d, failed: false, reload: () => {} });
+/** The Canvas's Hive Runs of one session. */
+const inCanvas = (d: SwarmOutRuns, sid: string | null) => <SessionRuns sessionId={sid} data={d} failed={false} reload={() => {}} now={NOW} />;
+const Queries = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>);
+/** The names of the runs listed, going or done. */
+const names = () => [...document.querySelectorAll('.rl-name')].map((e) => e.textContent).sort();
 
-describe('1. the Canvas Runs board lists exactly this session\'s runs and their asks', () => {
+describe('1. the Canvas lists exactly this session\'s runs and their asks', () => {
   const mine = run('m1', 'needs_answer', { needs_person: null, title: 'Mine waits' });
   const mine2 = run('m2', 'running', { needs_person: false, title: 'Mine runs' });
   const other = run('o1', 'running', { dispatched_from: 'S2', title: 'Other session' });
   const panel = run('p1', 'running', { dispatched_from: null, title: 'From the panel' });
   const d = data([mine, mine2, other, panel], [ask(mine), ask(other),
-    // a question of no listed run: the Swarm Out board answers it at the top, never the session's
+    // a question of no listed run: the Swarm Out page answers it at the top, never the session's
     { ...ask(other, 'x'), session_id: 'loose-session', request_id: 'loose' } as SwarmOutAsk]);
 
   it('shows only the session\'s runs, their asks, and no loose questions', () => {
-    render(<RunBoard scope="session" sessionId="S1" source={source(d)} now={NOW} />);
-    const titles = screen.getAllByTestId('so-run-title').map((b) => b.textContent);
-    expect(titles.sort()).toEqual(['Mine runs', 'Mine waits']);
-    expect(screen.queryByTestId('so-loose')).toBeNull();
+    render(inCanvas(d, 'S1'));
+    expect(names()).toEqual(['Mine runs', 'Mine waits']);
     expect(screen.getByText('Which way for Mine waits?')).toBeTruthy();
     expect(screen.queryByText('Which way for Other session?')).toBeNull();
-    expect(screen.getByTestId('so-session-verdict').dataset.you).toBe('1');
+    expect(screen.getAllByTestId('swarm-out-ask')).toHaveLength(1);
     expect(screen.getByTestId('so-session-footer')).toBeTruthy();
   });
 
-  it('the verdict says Swarm follows only the runs its agent answers for', () => {
-    const orphan = run('n1', 'running', { needs_person: null, title: 'No live session' });
-    const followed = run('f1', 'running', { needs_person: false, title: 'Followed' });
-    render(<RunBoard scope="session" sessionId="S1" source={source(data([orphan, followed]))} now={NOW} />);
-    const v = screen.getByTestId('so-session-verdict');
-    expect([v.dataset.you, v.dataset.follows, v.dataset.others]).toEqual(['0', '1', '1']);
-    expect(v.textContent).toBe('1 piece of work running, Swarm follows it · when it finishes it reviews, lands and judges it, nothing needed from you · 1 running');
-    // the card of the run nobody answers for has no "Swarm follows it" pill
-    const cards = screen.getAllByTestId('so-run-card');
-    const pill = (title: string) => !!within(cards.find((c) => c.textContent?.includes(title))!).queryByTestId('so-follow-pill');
-    expect([pill('No live session'), pill('Followed')]).toEqual([false, true]);
-  });
-
   it('follows the session id when the tab changes session', () => {
-    const { rerender } = render(<RunBoard scope="session" sessionId="S1" source={source(d)} now={NOW} />);
-    rerender(<RunBoard scope="session" sessionId="S2" source={source(d)} now={NOW} />);
-    expect(screen.getAllByTestId('so-run-title').map((b) => b.textContent)).toEqual(['Other session']);
-    rerender(<RunBoard scope="session" sessionId={null} source={source(d)} now={NOW} />);
-    expect(screen.queryAllByTestId('so-run-title')).toEqual([]);
+    const { rerender } = render(inCanvas(d, 'S1'));
+    rerender(inCanvas(d, 'S2'));
+    expect(names()).toEqual(['Other session']);
+    rerender(inCanvas(d, null));
+    expect(names()).toEqual([]);
   });
 
-  it('the Swarm Out board still lists every run and the loose question', () => {
-    render(<RunBoard source={source(d)} now={NOW} />);
-    expect(screen.getAllByTestId('so-run-title')).toHaveLength(4);
-    expect(screen.getByTestId('so-loose')).toBeTruthy();
-    // the panel has the verdict too, in pieces of work (runs-grouped-by-plan §4.3)
-    expect(screen.getByTestId('so-session-verdict')).toBeTruthy();
+  it('the Swarm Out page lists every run and the loose question', async () => {
+    runsFn.mockResolvedValue(d);
+    render(<Queries><RunBoard now={NOW} /></Queries>);
+    await waitFor(() => expect(names()).toEqual(['From the panel', 'Mine runs', 'Mine waits', 'Other session']));
+    expect(screen.getAllByTestId('sh-wait').map((e) => e.dataset.kind)).toEqual(['run', 'ask', 'ask']);
   });
 
   it('a session with no listed run has no mark (and so no Runs tab)', () => {
@@ -149,14 +143,14 @@ describe('1b. a run handed to another session shows in the session that answers 
   const legacy = run('lg', 'running', { needs_person: false, title: 'Older backend' });   // no owner_session
   const d = data([adopted, kept, legacy], [ask(adopted)]);
   const titles = (sid: string) => {
-    const { unmount } = render(<RunBoard scope="session" sessionId={sid} source={source(d)} now={NOW} />);
-    const got = screen.queryAllByTestId('so-run-title').map((b) => b.textContent).sort();
+    const { unmount } = render(inCanvas(d, sid));
+    const got = names();
     const asked = !!screen.queryByText('Which way for Adopted?');
     unmount();
     return { got, asked };
   };
 
-  it('the board: the adopted run and its ask in the new session, not in the old one', () => {
+  it('the list: the adopted run and its ask in the new session, not in the old one', () => {
     expect(titles('S2')).toEqual({ got: ['Adopted'], asked: true });
     expect(titles('S1')).toEqual({ got: ['Kept', 'Older backend'], asked: false });
   });
@@ -168,7 +162,7 @@ describe('1b. a run handed to another session shows in the session that answers 
 });
 
 describe('2. one waitsOnPerson answer everywhere', () => {
-  // each case alone in the session: the mark, the card, the track and the badge agree
+  // each case alone in the session: the mark, the row, the track and the count agree
   const cases: [string, SwarmOutRun, SwarmOutAsk[]][] = [
     ['agent answers, awaiting', run('c1', 'awaiting', { needs_person: false }), []],
     ['handed to the person', run('c2', 'awaiting', { needs_person: true }), []],
@@ -187,18 +181,15 @@ describe('2. one waitsOnPerson answer everywhere', () => {
     const you = waitsOnPerson(r);
     // the tab's runs mark
     expect(runsMarkOf(d, 'S1', NOW)?.waits).toBe(you);
-    // the pinned badge counts it (by itself or by its ask) exactly when it waits on you
-    expect(activityOf(d).waiting > 0).toBe(you);
+    // the nav's count, and what the page puts first
+    const home = homeOf({ data: d, plans: null, rows: [], itsChat: false, now: NOW });
+    expect([home.counts.waiting, home.waits.length]).toEqual(you ? [1, 1] : [0, 0]);
     // the track's chip
     expect(dispatchTrack(r).kind === 'you').toBe(you);
-    // the board's card, in the Canvas and in Swarm Out
-    for (const scope of ['session', 'all'] as const) {
-      const { unmount } = render(<RunBoard scope={scope} sessionId="S1" source={source(d)} now={NOW} />);
-      const card = screen.getByTestId('so-run-card');
-      expect(!!within(card).queryByTestId('so-you-pill')).toBe(you);
-      expect(card.getAttribute('data-kind') === 'you').toBe(you);
-      unmount();
-    }
+    // the row, in the Canvas and in Swarm Out
+    render(inCanvas(d, 'S1'));
+    expect(screen.getByTestId('rl-run').dataset.state === 'you').toBe(you);
+    expect(home.tasks[0].rows[0].state === 'you').toBe(you);
   });
 });
 
@@ -207,7 +198,7 @@ describe('3. the same run from Canvas Runs (a pop-up) and from Swarm Out (a page
     const r = run('b1', 'awaiting', { needs_person: true, title: 'Big card' });
     runsFn.mockResolvedValue(data([r]));
     const commands = async (frame: () => Promise<HTMLElement>) => {
-      fireEvent.click(await screen.findByTestId(/^(rl-row|so-run-title)$/));
+      fireEvent.click(await screen.findByTestId('rl-row'));
       return within(await frame()).queryAllByTestId(/^swarm-out-cmd-/).map((b) => b.getAttribute('data-testid'));
     };
     render(<CanvasRuns sessionId="S1" />);
@@ -215,7 +206,7 @@ describe('3. the same run from Canvas Runs (a pop-up) and from Swarm Out (a page
     expect(screen.queryByTestId('run-page')).toBeNull();
     cleanup();
     _resetSharedPolls();
-    render(<SwarmOutDashboard now={NOW} />);
+    render(<Queries><SwarmOutDashboard now={NOW} /></Queries>);
     const fromSwarmOut = await commands(() => screen.findByTestId('run-page'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(fromCanvas.length).toBeGreaterThan(0);
@@ -260,7 +251,7 @@ describe('the Runs tab when the session\'s last run goes', () => {
 });
 
 describe('4. one shared runs poll', () => {
-  it('Canvas Runs, a dispatch card and the badge make one request per interval', async () => {
+  it('the Canvas, a dispatch card and the nav\'s count make one request per interval', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
     vi.setSystemTime(NOW);
     const r = run('d1', 'running', { needs_person: false, title: 'Polled once' });
@@ -269,7 +260,7 @@ describe('4. one shared runs poll', () => {
       hiveReason: null, brain: 'SwarmAI', mode: 'code-change', revision: null, brainSync: null, execution: null, executionWhy: null,
       profile: null, repos: [], acceptance: null, delivery: null, sessionId: 'hs-d1', at: SENT, error: null, task: null } as unknown as SwarmOutDispatchContent;
     render(<><CanvasRuns sessionId="S1" /><DispatchCard block={block} /></>);
-    renderHook(() => useSwarmOutActivity());
+    renderHook(() => useSwarmOutActivity(), { wrapper: Queries });
     await act(async () => { await Promise.resolve(); });
     expect(runsFn).toHaveBeenCalledTimes(1);
     await act(async () => { vi.advanceTimersByTime(POLL_MS); await Promise.resolve(); });
@@ -295,7 +286,7 @@ describe('the big card opened from Canvas Runs', () => {
     expect(openHiveSession).toHaveBeenCalledWith('hs-c1', 'Canvas run · explorer', false);
   });
 
-  it('the board\'s card counts runs, not runs "waiting for you", and its arrows say which key walks', async () => {
+  it('the card counts runs, not runs "waiting for you", and its arrows say which key walks', async () => {
     runsFn.mockResolvedValue(data([run('c1', 'running'), run('c2', 'running')]));
     render(<CanvasRuns sessionId="S1" />);
     fireEvent.click((await screen.findAllByTestId('rl-row'))[0]);

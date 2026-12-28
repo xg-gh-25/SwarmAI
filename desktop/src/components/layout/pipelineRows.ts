@@ -1,6 +1,6 @@
 /**
- * pipelineRows — every pipeline run, wherever it ran, as one row shape, and what the
- * Pipelines overlay shows about them (design docs/design/2026-11-01-brain-eval-and-runs.md
+ * pipelineRows — every pipeline run, wherever it ran, as one row shape, and what Swarm Out's
+ * Runs view and the Brain page show about them (design docs/design/2026-11-01-brain-eval-and-runs.md
  * §4). Pure functions, no React, no fetch.
  *
  * Two sources: this machine's runs (GET /pipelines/analytics: ``PipelineRunSummary``) and
@@ -14,8 +14,7 @@
  *  - ``filterRows`` / ``brainChips``: the shared filter (everywhere / this machine / Hive,
  *    and a Brain made from the rows, with counts);
  *  - ``autonomy`` and ``speed``, read by the Eval measures;
- *  - the Runs tab (``trackOf``, ``lineGroups``, ``timeGoes``) and the Eval
- *    (``evalMeasures``, ``evalByBrain``, ``wilson``), in the
+ *  - ``timeGoes`` and the evaluation (``evalMeasures``, ``evalByBrain``, ``wilson``), in the
  *    team autonomy standard's S7 order;
  *  - ``brainLanes``: the runs of one Brain going now, one lane each, for the Brain map's
  *    loop (design 2026-11-01-brain-eval-and-runs §2.4: the map reads these same rows,
@@ -27,7 +26,6 @@ import type { PipelineRunSummary, PipelineStageInfo, PipelineStageTime } from '.
 import type { SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
 import { brainLabel, interventionsOf, tokenTotal } from '../swarm-out/live';
 import { DONE_STAGES, stageOf, waitingSince as hiveWaitingSince, waitsOnPerson } from '../swarm-out/runReview';
-import { dispatchTrack, type ChipKind } from '../swarm-out/track';
 import { runWhere } from '../swarm-out/where';
 
 export type Where = 'local' | 'hive';
@@ -256,7 +254,7 @@ export function brainLanes(rows: PipelineRow[], brain: string, max = 3): BrainLa
 }
 
 /** One word on a row: nobody stepped in, or how often; null when not known yet. */
-export function autonomyOf(r: PipelineRow): { full: boolean; n: number } | null {
+function autonomyOf(r: PipelineRow): { full: boolean; n: number } | null {
   const total = r.interventions?.total;
   // finished only, the rule ``autonomy`` counts by (a paused run is not finished)
   if (total == null || r.stage === 'running' || r.outcome === 'running') return null;
@@ -320,100 +318,9 @@ export function speed(rows: PipelineRow[]): Speed {
   };
 }
 
-// ── the Line (design: the factory-line overlays, Knowledge/Designs/2026-11-18-
-//    swarmai-factory-line-overlays-mockup.html) ────────────────────────────────
-
-/** The pipeline stages, the same for every Brain, then where a Hive run comes back. */
+/** The pipeline stages, the same for every Brain. */
 export const PIPELINE_STATIONS = ['evaluate', 'think', 'plan', 'build', 'review', 'test', 'deliver', 'reflect'] as const;
-export const RETURN_STATIONS = ['return', 'land', 'judge'] as const;
-export const STATIONS = [...PIPELINE_STATIONS, ...RETURN_STATIONS] as const;
-export type Station = typeof STATIONS[number];
-
-export interface Track {
-  row: PipelineRow;
-  /** the station the chip sits at; null: a Hive run on its Hive, its stage not reported
-   *  (the chip spans the pipeline stations as one band) */
-  at: Station | null;
-  kind: ChipKind;
-  /** the stations its track runs along (its profile's stages; a Hive run: the band and the
-   *  return stations it reached) */
-  path: Station[];
-  /** extra attempts at a stage: ↺N with N its attempts */
-  rounds: Partial<Record<Station, number>>;
-}
-
-const isStation = (x: string | null | undefined): x is Station => !!x && (STATIONS as readonly string[]).includes(x);
-
-/** One run in flight as a track: where its chip sits, its colour, the stations it runs along. */
-export function trackOf(r: PipelineRow): Track {
-  if (r.where === 'hive' && r.hive_run) {
-    const t = dispatchTrack(r.hive_run);
-    // on its Hive with a stage read from there: it sits at that stage, along its planned
-    // stages (none drawn when they were not read)
-    if (t.at === 'on_hive' && isStation(r.pipelineStage) && (PIPELINE_STATIONS as readonly string[]).includes(r.pipelineStage)) {
-      return { row: r, at: r.pipelineStage, kind: t.kind, path: (r.stages ?? []).map((x) => x.name).filter(isStation), rounds: {} };
-    }
-    const back = (RETURN_STATIONS as readonly string[]).includes(t.at) ? t.at as Station : null;
-    const path: Station[] = back ? RETURN_STATIONS.slice(0, RETURN_STATIONS.indexOf(back as typeof RETURN_STATIONS[number]) + 1) : [];
-    return { row: r, at: back, kind: t.kind, path, rounds: {} };
-  }
-  const kind: ChipKind = r.stage === 'running' ? 'run' : r.stage === 'stopped' ? 'stop' : r.stage === 'done' ? 'done' : 'you';
-  const path = (r.stages ?? []).map((s) => s.name).filter(isStation);
-  const rounds: Partial<Record<Station, number>> = {};
-  for (const s of r.stages ?? []) if (isStation(s.name) && (s.attempts ?? 0) > 1) rounds[s.name] = s.attempts as number;
-  return { row: r, at: isStation(r.pipelineStage) ? r.pipelineStage : null, kind, path, rounds };
-}
-
-/** How many runs wait on the person and how many stopped asking them (``sections``'
- *  Waiting for you, split): the one count the tab's label and the Runs tab show. */
-export function waitingCounts(rows: PipelineRow[]): { waiting: number; stopped: number } {
-  const you = sections(rows).you;
-  const stopped = you.filter((r) => r.stage === 'stopped').length;
-  return { waiting: you.length - stopped, stopped };
-}
-
-export interface LineItem { track: Track; children: Track[] }
-export interface LineGroup { brain: string; items: LineItem[]; running: number; waiting: number; count: number }
-
-/** Every run in flight as one list, the most urgent first: a lead ranks by the most urgent
- *  kind among it and its work packages (waiting on you, stopped, judged, working), then by
- *  its place in ``sections`` (to answer > to confirm > stopped, the longest waiting first;
- *  the running newest first), whatever its Brain. */
-const KIND_RANK: Record<ChipKind, number> = { you: 0, stop: 1, judge: 2, run: 3, done: 4 };
-export function inFlight(rows: PipelineRow[]): LineItem[] {
-  const s = sections(rows);
-  const place = new Map([...s.you, ...s.running].map((r, i) => [r.key, i]));
-  const rank = (it: LineItem) => Math.min(...[it.track, ...it.children].map((x) => KIND_RANK[x.kind]));
-  return lineGroups(rows).flatMap((g) => g.items)
-    .sort((a, b) => (rank(a) - rank(b)) || ((place.get(a.track.row.key) ?? 0) - (place.get(b.track.row.key) ?? 0)));
-}
-
-/** The runs in flight (waiting on you, running, stopped and asking) by Brain: a Hive run
- *  that is a work package of a local run sits under it. A Brain with more runs first. */
-export function lineGroups(rows: PipelineRow[]): LineGroup[] {
-  const s = sections(rows);
-  const live = [...s.you, ...s.running];
-  const leads = new Map(live.filter((r) => r.where === 'local' && r.runId).map((r) => [r.runId as string, r]));
-  const items = new Map<string, LineItem>();
-  const order: LineItem[] = [];
-  for (const r of live) {
-    if (r.parentRun && leads.has(r.parentRun)) continue;
-    const item = { track: trackOf(r), children: [] as Track[] };
-    items.set(r.key, item); order.push(item);
-  }
-  for (const r of live) {
-    if (!r.parentRun || !leads.has(r.parentRun)) continue;
-    items.get(leads.get(r.parentRun)!.key)?.children.push(trackOf(r));
-  }
-  const by = new Map<string, LineItem[]>();
-  for (const it of order) by.set(it.track.row.brain, [...(by.get(it.track.row.brain) ?? []), it]);
-  return [...by.entries()].map(([brain, list]) => {
-    const all = list.flatMap((i) => [i.track, ...i.children]);
-    return { brain, items: list, count: all.length,
-      running: all.filter((t) => t.kind === 'run' || t.kind === 'judge').length,
-      waiting: all.filter((t) => t.kind === 'you').length };
-  }).sort((a, b) => (b.count - a.count) || a.brain.localeCompare(b.brain));
-}
+export type Station = typeof PIPELINE_STATIONS[number];
 
 const median = (xs: number[]): number | null => {
   if (!xs.length) return null;

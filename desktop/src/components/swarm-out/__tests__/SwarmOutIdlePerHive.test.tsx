@@ -1,5 +1,5 @@
 /**
- * Each Resident Hive's own idle stop on the Swarm Out settings view (SwarmOutSettings,
+ * Each Resident Hive's own idle stop on the Swarm Out settings view (../home/SettingsView,
  * services/hive setIdleStop, ./idlePolicy).
  *
  * Questions answered:
@@ -42,7 +42,8 @@ vi.mock('../../../services/settings', () => ({
 vi.mock('../../../services/tauri', () => ({ isDesktop: () => false }));
 vi.mock('../../awsAccount/ConnectAccount', () => ({ default: () => null }));
 
-import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
+import { SettingsView } from '../home/SettingsView';
+import { forgetSettingsForTests } from '../home/settings/data';
 
 const hive = (id: string, over: Record<string, unknown>) => ({
   id, name: id, ownerName: null, hiveType: 'my', accountRef: 'swarmai', region: 'us-east-1', instanceType: 'm7g.xlarge',
@@ -81,7 +82,7 @@ afterAll(async () => { await i18n.changeLanguage('en'); });
 
 describe('each Resident Hive has its own idle stop', () => {
   it('a card says its policy in its facts line', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const policy = async (name: string) => within(await rowOf(name)).getByTestId('so-hive-idle-policy').textContent;
     expect(await policy('remote-demo')).toBe('Always on');
     expect(await policy('remote-explorer')).toBe('Stops after 2 h idle');
@@ -90,7 +91,7 @@ describe('each Resident Hive has its own idle stop', () => {
   });
 
   it('the selector offers always on, the minutes and the default, and writes the Hive\'s own value', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const row = await rowOf('remote-explorer');
     expect(within(row).queryByTestId('so-hive-idle')).toBeNull();              // closed until opened
     fireEvent.click(within(row).getByTestId('so-hive-toggle'));
@@ -113,7 +114,7 @@ describe('each Resident Hive has its own idle stop', () => {
   it('a Hive set always on shows it chosen; an own value outside the choices stays shown', async () => {
     mocks.instances.mockResolvedValue([hive('remote-demo', { idleStopMinutes: 0, idleStopEffective: 0 }),
       hive('odd', { idleStopMinutes: 45, idleStopEffective: 45 })]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const demo = await rowOf('remote-demo');
     fireEvent.click(within(demo).getByTestId('so-hive-toggle'));
     expect((within(demo).getByTestId('so-hive-idle') as HTMLSelectElement).value).toBe('0');
@@ -124,7 +125,7 @@ describe('each Resident Hive has its own idle stop', () => {
   });
 
   it('a machine the Host never stops offers no selector', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const row = await rowOf('desk');
     fireEvent.click(within(row).getByTestId('so-hive-toggle'));
     expect(within(row).getByTestId('so-hive-detail')).toBeInTheDocument();
@@ -132,7 +133,7 @@ describe('each Resident Hive has its own idle stop', () => {
   });
 
   it('the default selector says it is the default and still writes the app setting', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     fireEvent.click(await screen.findByTestId('so-machine-add'));
     const rules = screen.getByTestId('so-add-ec2');
     fireEvent.click(within(rules).getByTestId('so-defaults-edit'));
@@ -147,7 +148,7 @@ describe('each Resident Hive has its own idle stop', () => {
 
   it('in Chinese', async () => {
     await i18n.changeLanguage('zh');
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     expect(within(await rowOf('remote-demo')).getByTestId('so-hive-idle-policy')).toHaveTextContent('常开');
     expect(within(await rowOf('remote-explorer')).getByTestId('so-hive-idle-policy')).toHaveTextContent('闲置 2 小时后停');
     expect(within(await rowOf('quick')).getByTestId('so-hive-idle-policy')).toHaveTextContent('闲置 30 分钟后停');

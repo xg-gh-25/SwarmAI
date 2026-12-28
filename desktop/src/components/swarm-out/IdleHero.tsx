@@ -1,147 +1,115 @@
 /**
- * IdleHero — the run view when nothing runs (the calm redesign of the run view §6): one
- * block in place of the Running section, its verdict line and the empty box.
- *  - Left: a honeycomb, one pointy-top hexagon per place in the fleet (each EC2 Hive, each
- *    SSH machine, Elastic Workers: the header's places, ./places.placeOf), two per row and
- *    the next row offset by half a cell, so they tile without overlap. Each cell names the
- *    machine (where.machineName) with its carrier word under it, and takes the place's tone
- *    (green ready, amber or red when it cannot take a task, grey when stopped). The cells
- *    breathe in turn (index.css ``so-hex-cell``, none under reduced motion): the one
- *    animation of the run view while idle. Past six places: six cells and "+N".
- *  - Right: the headline, a muted line (how many places are free, or which ones cannot
- *    take a task) and three numbers from the same pieces as Recently done (accepted and
- *    discarded in 72 hours, the last end with its title).
+ * IdleHero — what the Runs view shows while nothing runs: the machines as a honeycomb, each
+ * saying in words whether it is free, stopped or cannot take work (a cell opens the Settings
+ * view), beside the task that finished last: its name, how its runs ended, when, and its list
+ * on demand.
+ *
+ * A cell is a real button cut to a hexagon; two per row, the next row offset by half a cell.
+ * Past MAX_CELLS machines the last cell counts the rest. The fill breathes, still under
+ * reduced motion (home/home.css).
+ *
+ * Exports: IdleHero
  */
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SwarmOutFleet } from '../../services/swarmOut';
-import { blockedPlace, placeOf } from './places';
-import { donePieceTitle, type DoneDay, type DonePiece } from './runGroups';
-import { TONE_VAR } from './tone';
+import type { SwarmOutFleet, SwarmOutFleetHive, SwarmOutRun } from '../../services/swarmOut';
+import { openSwarmOutSettings } from '../common/settingsEvents';
+import { TaskList, TaskTally } from './list/TaskCard';
+import { taskOfDone } from './list/taskModel';
+import { useTaskTitle } from './list/useTaskTitle';
+import { hiveStatusLabel } from './live';
+import { placeOf } from './places';
+import type { DonePiece } from './runGroups';
+import { clock } from './runReview';
+import type { Tone } from './tone';
 import { carrierLabelKey, machineName } from './where';
 
-const MAX_CELLS = 6;
-const BOX = { w: 200, h: 158 };
+const MAX_CELLS = 7;
+/** a cell's radius and the gap between two, CSS px */
+const R = 47, GAP = 4;
+const W = Math.sqrt(3) * R;
 
-/** The cells' centres and radius for *n* cells (n ≤ 6) in a box of about 200 × 158. */
-function honeycomb(n: number): { r: number; w: number; h: number; at: { x: number; y: number }[] } {
-  const rows = Math.max(1, Math.ceil(n / 2));
-  const across = n > 1 ? (rows > 1 ? 2.5 : 2) : 1;
-  const r = Math.min(40, BOX.h / (2 + 1.5 * (rows - 1)), BOX.w / across / Math.sqrt(3));
-  const cw = Math.sqrt(3) * r;                       // a pointy-top hexagon's width
-  const pad = 2;
-  const at = Array.from({ length: n }, (_x, i) => {
-    const row = Math.floor(i / 2), col = i % 2;
-    return { x: pad + cw / 2 + col * cw + (row % 2 ? cw / 2 : 0), y: pad + r + row * 1.5 * r };
-  });
-  return { r, w: pad * 2 + across * cw, h: pad * 2 + 2 * r + (rows - 1) * 1.5 * r, at };
+type Words = (key: string, o?: Record<string, unknown>) => string;
+
+/** One or two words for what the machine can do now; the whole reason is on the hover. */
+function stateWord(h: SwarmOutFleetHive, tone: Tone, t: Words): string {
+  if (h.carrier === 'agentcore') return t(h.status === 'ready' ? 'swarmOut.home.place.free' : h.status === 'failed' ? 'swarmOut.home.place.no'
+    : h.status === 'disabling' ? 'swarmOut.home.place.off' : 'swarmOut.home.place.soon');
+  if (tone === 'error') return t('swarmOut.home.place.no');
+  if (h.status !== 'running') return hiveStatusLabel(h.status);
+  if (h.saturated) return t('swarmOut.home.place.busy');
+  return t(tone === 'ok' ? 'swarmOut.home.place.free' : 'swarmOut.home.place.some');
 }
-
-const hexPoints = (x: number, y: number, r: number): string => Array.from({ length: 6 }, (_v, k) => {
-  const a = (Math.PI / 180) * (60 * k - 90);
-  return `${(x + r * Math.cos(a)).toFixed(2)},${(y + r * Math.sin(a)).toFixed(2)}`;
-}).join(' ');
-
-/** A wide character (CJK, full-width) takes about two Latin characters' room. */
-const wide = (c: string): boolean => /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(c);
-
-/** *s* cut to *n* Latin-character widths, "…" at its end when cut. */
-function cut(s: string, n: number): string {
-  const chars = [...s];
-  const width = (c: string) => (wide(c) ? 2 : 1);
-  if (chars.reduce((w, c) => w + width(c), 0) <= n) return s;
-  let w = 0, out = '';
-  for (const c of chars) {
-    if (w + width(c) > n - 1) break;
-    out += c; w += width(c);
-  }
-  return `${out || chars[0]}…`;
-}
-
-const pad2 = (n: number) => String(n).padStart(2, '0');
 
 function Honeycomb({ fleet }: { fleet: SwarmOutFleet }) {
   const { t } = useTranslation();
-  const shown = fleet.hives.slice(0, MAX_CELLS);
-  const more = fleet.hives.length - shown.length;
-  const g = honeycomb(shown.length);
-  // the characters a 12 px label fits across a cell
-  const fits = Math.max(4, Math.floor((Math.sqrt(3) * g.r - 10) / 6.6));
-  // what a screen reader hears: every place with its state (colour alone says nothing)
-  const label = [t('swarmOut.board.fleetTitle'), ...fleet.hives.map((h) => `${machineName(h)} ${t(carrierLabelKey(h.carrier))} · ${placeOf(h, t).tip}`)].join('; ');
+  const all = fleet.hives;
+  const shown = all.length > MAX_CELLS ? all.slice(0, MAX_CELLS - 1) : all;
+  const cells = shown.map((h) => {
+    const p = placeOf(h, t), name = machineName(h);
+    return { key: h.name, name, tone: p.tone as Tone, word: stateWord(h, p.tone, t), tip: [name, t(carrierLabelKey(h.carrier)), p.tip].join(' · ') };
+  });
+  const more = all.length - shown.length;
+  if (more > 0) cells.push({ key: '+', name: `+${more}`, tone: 'unknown', word: t('swarmOut.home.place.more'), tip: all.slice(shown.length).map((h) => `${machineName(h)} · ${placeOf(h, t).tip}`).join('; ') });
+  const rows = Math.ceil(cells.length / 2);
   return (
-    <div className="relative flex-none" style={{ width: BOX.w, minHeight: Math.min(BOX.h, g.h) }} data-testid="so-honeycomb">
-      <svg viewBox={`0 0 ${g.w.toFixed(1)} ${g.h.toFixed(1)}`} width={g.w} height={g.h} role="img"
-        aria-label={label} className="block mx-auto overflow-visible">
-        {shown.map((h, i) => {
-          const p = placeOf(h, t);
-          const c = TONE_VAR[p.tone];
-          const { x, y } = g.at[i];
-          const name = machineName(h);
-          return (
-            <g key={h.name} data-testid="so-hex" data-name={name} data-tone={p.tone}>
-              <title>{`${name} · ${p.tip}`}</title>
-              <polygon points={hexPoints(x, y, g.r - 1.5)} className="so-hex-cell" fill={c} stroke={c} strokeWidth={1.25}
-                strokeOpacity={0.7} style={{ animationDelay: `${(i * 0.8).toFixed(1)}s` }} />
-              <text x={x} y={y - 2} textAnchor="middle" className="text-small font-semibold" fill="var(--color-text)">{cut(name, fits)}</text>
-              <text x={x} y={y + 14} textAnchor="middle" className="text-small" fill="var(--color-text-muted)">{t(carrierLabelKey(h.carrier))}</text>
-            </g>
-          );
-        })}
-      </svg>
-      {more > 0 && <span className="absolute right-0 bottom-0 text-small font-semibold text-[var(--color-text-muted)]" data-testid="so-hex-more">+{more}</span>}
+    <div className="sh-hexs" role="group" aria-label={t('swarmOut.board.fleetTitle')} data-testid="so-honeycomb"
+      style={{ width: (cells.length > 2 ? 2.5 : cells.length) * W, height: (0.5 + 1.5 * rows) * R }}>
+      {cells.map((c, i) => {
+        const row = Math.floor(i / 2);
+        return (
+          <button key={c.key} type="button" className="sh-hex" data-tone={c.tone} data-name={c.name} data-testid="so-hex" title={c.tip} aria-label={c.tip}
+            onClick={openSwarmOutSettings}
+            style={{ width: W - GAP, height: 2 * R - GAP, left: (i % 2) * W + (row % 2) * (W / 2) + GAP / 2, top: row * 1.5 * R + GAP / 2 }}>
+            <i aria-hidden style={{ animationDelay: `${(i * 0.8).toFixed(1)}s` }} />
+            <b>{c.name}</b><span>{c.word}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-function Figure({ value, label, color, testId, title }: { value: string; label: string; color?: string; testId: string; title?: string }) {
-  return (
-    <div className="min-w-0" title={title}>
-      <div className="text-figure font-semibold tabular-nums truncate" style={color ? { color } : undefined} data-testid={testId}>{value}</div>
-      <div className="mt-0.5 text-small text-[var(--color-text-muted)] truncate">{label}</div>
-    </div>
-  );
-}
-
-export function IdleHero({ fleet, days, done, now }: {
+export function IdleHero({ fleet, last, now, onOpenRun, onOpenLocal, onReload }: {
   fleet: SwarmOutFleet | null;
-  /** Recently done by day (runGroups.doneDays) and its pieces, the latest first */
-  days: DoneDay[]; done: DonePiece[]; now: number;
+  /** what finished last; null: nothing ever did, or it is not read yet */
+  last: DonePiece | null;
+  now: number;
+  onOpenRun: (r: SwarmOutRun, order?: string[]) => void; onOpenLocal: (id: string) => void; onReload: () => void;
+}) {
+  if (!last && !fleet?.hives.length) return null;
+  return (
+    <article className="sh-card sh-idle" data-testid="so-idle-hero">
+      {fleet && fleet.hives.length > 0 && <Honeycomb fleet={fleet} />}
+      {last && <Last key={last.key} last={last} now={now} onOpenRun={onOpenRun} onOpenLocal={onOpenLocal} onReload={onReload} />}
+    </article>
+  );
+}
+
+function Last({ last, now, onOpenRun, onOpenLocal, onReload }: {
+  last: DonePiece; now: number; onOpenRun: (r: SwarmOutRun, order?: string[]) => void; onOpenLocal: (id: string) => void; onReload: () => void;
 }) {
   const { t } = useTranslation();
-  const accepted = days.reduce((n, d) => n + d.accepted, 0);
-  const discarded = days.reduce((n, d) => n + d.discarded, 0);
-  const last = done[0] ?? null;
-  const lastTitle = last ? donePieceTitle(last) : null;
-  // the number is the time of day; another day than today goes in its label
-  const lastDay = (() => {
-    if (!last || last.endAt <= 0) return null;
-    const d = new Date(last.endAt); const today = new Date(now);
-    if (d.toDateString() === today.toDateString()) return null;
-    const y = new Date(now); y.setDate(y.getDate() - 1);
-    return d.toDateString() === y.toDateString() ? t('swarmOut.board.day.yesterday') : `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
-  })();
-  const places = (fleet?.hives ?? []).map((h) => ({ name: machineName(h), p: placeOf(h, t) }));
-  const blocked = places.filter((x) => blockedPlace(x.p));
-  const free = places.length - blocked.length;
-  const placesLine = !fleet || places.length === 0 ? null
-    : blocked.length === 0 ? t('swarmOut.board.idle.free', { count: free })
-      : free === 0 ? t('swarmOut.board.idle.blockedOnly', { names: blocked.map((x) => x.name).join(t('sessionRuns.wakeSep')) })
-        : t('swarmOut.board.idle.blocked', { names: blocked.map((x) => x.name).join(t('sessionRuns.wakeSep')), count: free });
+  const [open, setOpen] = useState(false);
+  const task = taskOfDone(last);
+  const title = useTaskTitle(task);
+  const only = task.rows.length === 1 ? task.rows[0] : null;
+  const order = task.rows.flatMap((x) => (x.run ? [x.run.dispatch_id] : []));
+  const at = last.endAt > 0 ? clock(new Date(last.endAt).toISOString(), now) : '';
+  const go = last.kind === 'local' ? () => onOpenLocal(last.key) : only?.run ? () => onOpenRun(only.run as SwarmOutRun, order) : null;
   return (
-    <section className="flex flex-wrap items-center gap-x-8 gap-y-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] px-7 py-[26px]"
-      data-testid="so-idle-hero">
-      {fleet && fleet.hives.length > 0 && <Honeycomb fleet={fleet} />}
-      <div className="flex-1 min-w-[15rem]">
-        <h3 className="m-0 text-display font-semibold">{t('swarmOut.board.idle.title')}</h3>
-        {placesLine && <p className="mt-1 mb-0 text-body text-[var(--color-text-muted)]" data-testid="so-idle-places">{placesLine}</p>}
-        <div className="mt-5 grid grid-cols-3 gap-6 max-w-[30rem]">
-          <Figure value={String(accepted)} label={t('swarmOut.board.idle.accepted')} color={TONE_VAR.ok} testId="so-idle-accepted" />
-          <Figure value={String(discarded)} label={t('swarmOut.board.idle.discarded')} testId="so-idle-discarded" />
-          <Figure value={last && last.endAt > 0 ? `${pad2(new Date(last.endAt).getHours())}:${pad2(new Date(last.endAt).getMinutes())}` : '—'} testId="so-idle-last"
-            title={lastTitle ?? undefined}
-            label={lastTitle ? [lastDay, t('swarmOut.board.idle.last', { title: cut(lastTitle, 18) })].filter(Boolean).join(' · ') : t('swarmOut.board.idle.lastNone')} />
+    <>
+      <div className="sh-last" data-testid="so-idle-last">
+        <small>{t('swarmOut.home.last.when', { at })}</small>
+        <h3 title={title}>{title}</h3>
+        <TaskTally task={task} />
+        <div className="bt-acts">
+          {only ? go && <button type="button" className="btn-md btn-secondary" onClick={go} data-testid="so-idle-open">{t('swarmOut.home.last.open')}</button>
+            : <button type="button" className="btn-md btn-secondary" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="so-idle-open">
+              {open ? t('swarmOut.list.less') : t('swarmOut.home.last.list', { count: task.rows.length })}</button>}
         </div>
       </div>
-    </section>
+      {open && <div className="sh-last-list"><TaskList task={task} now={now} onOpen={(r) => onOpenRun(r, order)} onReload={onReload} /></div>}
+    </>
   );
 }

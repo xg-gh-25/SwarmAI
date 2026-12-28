@@ -52,8 +52,8 @@ export const OVERLAY_IDS = [
   'eval',
 ] as const;
 
-/** Ids that open somewhere else than the OverlayHost: `pipeline` is the Pipelines view of
- *  the Swarm Out tab (OverlayContext.openOverlay sends it there). They stay ids, so every
+/** Ids that open somewhere else than the OverlayHost: `pipeline` is Swarm Out's
+ *  Runs with only the pipelines shown (OverlayContext.openOverlay sends it there). They stay ids, so every
  *  link, event and agent command that opens them keeps working; no surface registers them. */
 export const ROUTED_IDS = ['pipeline'] as const satisfies readonly (typeof OVERLAY_IDS)[number][];
 

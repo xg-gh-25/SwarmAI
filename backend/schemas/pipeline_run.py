@@ -119,7 +119,7 @@ class PipelineRunSummary(BaseModel):
     not_landed_reason: Optional[str] = None
     rework: Optional[int] = Field(None, description="stage attempts beyond the first, summed")
     audit: list[dict] = Field(default_factory=list, description="the audit's rows: dim, verdict, detail")
-    # where the run stands on the Pipelines Line; None when run.json does not record it
+    # the stage the run is at, as Swarm Out shows it; None when run.json does not record it
     stage: Optional[str] = Field(None, description="the current stage (run.json stage)")
     stages: Optional[list[dict]] = Field(
         None, description="the profile's stages in order: {name, status, attempts}")

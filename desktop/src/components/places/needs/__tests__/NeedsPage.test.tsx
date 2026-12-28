@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answers, calls, item, queue, routes, sent, todo, waiting } from './backend';
 
 vi.mock('../../../../services/api', async (orig) => ({ ...(await orig<Record<string, unknown>>()), default: (await import('./backend')).http }));
-let swarmOut: { waiting: number; running: number } | null = { waiting: 0, running: 0 };
+let swarmOut = { waiting: 0, running: 0, known: true };
 vi.mock('../../../swarm-out/useSwarmOutActivity', () => ({ useSwarmOutActivity: () => swarmOut }));
 vi.mock('../../../file-viewer/FileViewer', () => ({ default: ({ initialFile }: { initialFile: { filePath: string } }) => <div data-testid="viewer">{initialFile.filePath}</div> }));
 const getSession = vi.fn();
@@ -28,7 +28,7 @@ const title = () => screen.getByTestId('place-title').textContent;
 const heads = () => screen.queryAllByTestId('needs-you-head').map((x) => x.textContent);
 const shownCount = () => screen.queryAllByTestId('needs-you-card').length + screen.queryAllByTestId('needs-you-peek').length;
 
-beforeEach(async () => { swarmOut = { waiting: 0, running: 0 }; getSession.mockReset(); setOverlayCtxBridge({}); await start(); });
+beforeEach(async () => { swarmOut = { waiting: 0, running: 0, known: true }; getSession.mockReset(); setOverlayCtxBridge({}); await start(); });
 afterEach(() => { cleanup(); end(); });
 
 describe('one number', () => {
@@ -189,10 +189,10 @@ describe('the large one', () => {
 
 describe('nothing to decide', () => {
   it('is only said once every count was read', async () => {
-    swarmOut = null;
+    swarmOut = { waiting: 0, running: 0, known: false };
     const { view } = open();
     expect(await screen.findByText('Nothing to decide here')).toBeTruthy();
-    swarmOut = { waiting: 0, running: 0 };
+    swarmOut = { waiting: 0, running: 0, known: true };
     view({});
     await waitFor(() => expect(title()).toBe('Nothing for you to decide'));
     expect(screen.queryByTestId('needs-you-elsewhere')).toBeNull();
@@ -220,7 +220,7 @@ describe('nothing to decide', () => {
 
   it('the Bots’ own list is not read while something is to be decided; a list that fails keeps the number', async () => {
     routes['GET /bots/attention-count'] = { bots: [{ id: 'cr', attention_count: 2 }] };
-    swarmOut = { waiting: 3, running: 0 };
+    swarmOut = { waiting: 3, running: 0, known: true };
     routes['GET /attention'] = answers(queue(esc('a')), queue());
     routes['POST /escalations/P/a/decide'] = {};
     open();

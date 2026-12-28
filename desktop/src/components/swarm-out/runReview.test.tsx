@@ -27,7 +27,7 @@ import { RunOverlay } from './RunOverlay';
 import { RunList } from './RunList';
 import { OpenSessionContext, PanelHiddenContext, useOpenRun } from './openSession';
 import { brainChips, clock, sections, stageLabel, unsealedCommits, waitsOnPerson } from './runReview';
-import { activityOf, toSettle } from './useSwarmOutActivity';
+import { homeOf } from './home/homeModel';
 import i18n from '../../i18n';
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
@@ -78,6 +78,8 @@ function run(id: string, stage: SwarmOutRun['stage'], over: Partial<SwarmOutRun>
   };
 }
 
+const activityOf = (data: SwarmOutRuns) => homeOf({ data, plans: null, rows: [], itsChat: false, now: NOW }).counts;
+
 beforeEach(() => { vi.clearAllMocks(); svc.result.mockImplementation(() => new Promise(() => {})); });
 /** The result is read and on screen: only then can it be accepted. */
 const readable = () => svc.result.mockResolvedValue({ record: { result: run('x1', 'awaiting').result } } as never);
@@ -121,13 +123,6 @@ describe('sections', () => {
     const r = run('p1', 'accepted', { cleanup_soon: true });
     expect(sections([r], [], NOW).you.map((x) => x.dispatch_id)).toEqual(['p1']);
   });
-
-  it('the tab counts the runs waiting on a decision, by stage', () => {
-    const d = { runs: [run('a1', 'awaiting'), run('s1', 'stopped'), run('s2', 'stopped', { actions: [A('open_session')] }), run('r1', 'running'),
-      run('p1', 'accepted', { settle: { code: 'none', why_not: [], settled: { at: ENDED, outcome: 'passed', released: true } } })], asks: [], errors: [] };
-    expect(activityOf(d).waiting).toBe(2);       // a1, s1; s2 offers no decision; p1 is settled
-    expect(activityOf(d).running).toBe(1);
-  });
 });
 
 describe('waits on the person: the tab and the panel read one judgment', () => {
@@ -169,12 +164,9 @@ describe('waits on the person: the tab and the panel read one judgment', () => {
     const asks = [{ hive_id: 'h1', session_id: runs[7].session_id!, request_id: 'q', asked_at: ENDED }] as unknown as SwarmOutRuns['asks'];
     const you = sections(runs, asks, NOW).you.map((r) => r.dispatch_id).sort();
     expect(you).toEqual(['a2', 'a3', 'c1', 'q1']);
-    // the tab: the runs it counts itself, plus the run whose wait its ask counts
-    const counted = runs.filter(toSettle).map((r) => r.dispatch_id);
-    expect([...counted, 'q1'].sort()).toEqual(you);
     const a = activityOf({ runs, asks, errors: [] });
     expect(a.waiting).toBe(you.length);
-    expect(a.running).toBe(3);                                         // r1, and a1 and s2 the agent works on
+    expect([a.running, a.review, a.swarm]).toEqual([1, 1, 1]);          // r1; Swarm has a1 (back) and s2 (stopped)
   });
 });
 

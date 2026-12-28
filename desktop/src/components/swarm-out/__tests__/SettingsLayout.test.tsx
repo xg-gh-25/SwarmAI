@@ -1,13 +1,12 @@
 /**
- * Swarm Out › Settings layout (SwarmOutSettings; the calm layout): the verdict under the account
- * says whether work can run only when it cannot or a place is broken, Elastic Workers sits on its
+ * Swarm Out › Settings layout (../home/SettingsView): the line on top says whether work can run and on what, Elastic Workers sits on its
  * own above the machines, and EC2 Hives and SSH machines are one list of cards.
  *
- * Questions: (1) when a place is broken, does the verdict count what can take work (Elastic
+ * Questions: (1) does the verdict count what can take work (Elastic
  * Workers ready, the machines ready, off, and the ones needing the person), say so when nothing
- * can, and stay away when all runs; (2) does the Elastic Workers block come before the machine
- * list, outside it; (3) are EC2 and SSH cards in the one list, each with its name, kind, state,
- * address and facts, its drawer closed; (4) does "Add a machine" offer the two kinds and open the
+ * can; (2) does the Elastic Workers block come before the machine
+ * list, outside it; (3) are EC2 and SSH rows in the one list, each with its name, kind, state
+ * and facts, closed; (4) does "Add a machine" offer the two kinds and open the
  * SSH form inside the list; (5) does an opened Hive's drawer hold what it changes and the rare and
  * dangerous actions (Host key, delete), with no "More"?
  */
@@ -39,7 +38,8 @@ vi.mock('../../../services/tauri', () => ({ isDesktop: () => false }));
 vi.mock('../../awsAccount/ConnectAccount', () => ({ default: () => null }));
 vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
 
-import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
+import { SettingsView } from '../home/SettingsView';
+import { forgetSettingsForTests } from '../home/settings/data';
 
 const VIEW = { state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
   hive: { state: 'available', counted: 2, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: { 'm7g.xlarge': 119 } } };
@@ -77,9 +77,9 @@ const loaded = async () => {
 };
 
 describe('the Settings tab answers first, then lists what runs work', () => {
-  it('with a place broken, the sentence counts what can take work; with all running there is none', async () => {
+  it('the sentence counts what can take work, and what needs the person', async () => {
     mocks.ssh.mockResolvedValue([SSH, { ...SSH, id: 'm2', name: 'broken-box', status: 'error', reachable: null, error_message: 'boom' }]);
-    const first = render(<SwarmOutSettings />);
+    const first = render(<SettingsView />);
     await loaded();
     // a running EC2 Hive and a reachable SSH machine are ready; a stopped Hive is off
     expect(await screen.findByTestId('so-verdict'))
@@ -87,17 +87,16 @@ describe('the Settings tab answers first, then lists what runs work', () => {
     first.unmount();
     forgetSettingsForTests();
     mocks.ssh.mockResolvedValue([SSH]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByTestId('so-verdict')).toBeNull();     // the header's place summary says it
+    await waitFor(() => expect(screen.getByTestId('so-verdict')).toHaveTextContent(/^Work can run · Elastic Workers and 2 machines are ready · 1 machine is off$/));
   });
 
   it('a broken machine is counted as needing the person; nothing at all says what to do', async () => {
     mocks.instances.mockResolvedValue([hive('demo', 'error', { errorMessage: 'boom' })]);
     mocks.ssh.mockResolvedValue([]);
     mocks.elastic.mockResolvedValue(ELASTIC(null));
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await waitFor(() => expect(screen.getByTestId('so-verdict').dataset.state).toBe('none'));
     expect(screen.getByTestId('so-verdict')).toHaveTextContent('Nothing can take work now · 1 machine needs you');
   });
@@ -107,37 +106,40 @@ describe('the Settings tab answers first, then lists what runs work', () => {
     mocks.elastic.mockResolvedValue(ELASTIC(null));
     let answer: (v: unknown) => void = () => {};
     mocks.ssh.mockImplementation(() => new Promise((r) => { answer = r; }));
-    const first = render(<SwarmOutSettings />);
+    const first = render(<SettingsView />);
     await waitFor(() => expect(mocks.instances).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByTestId('so-verdict')).toBeNull();     // still checking: it claims nothing
+    expect(screen.getByTestId('so-verdict').dataset.state).toBe('checking');     // it claims nothing
     answer([SSH]);                                              // its only machine is an SSH one
     await screen.findByTestId('so-ssh-row');
-    await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByTestId('so-verdict')).toBeNull();     // it can run: nothing to say
+    await waitFor(() => expect(screen.getByTestId('so-verdict').dataset.state).toBe('can'));
     first.unmount();
     forgetSettingsForTests();
     mocks.ssh.mockRejectedValue(new Error('500'));
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await waitFor(() => expect(screen.getByTestId('so-verdict').dataset.state).toBe('unreadable'));
   });
 
   it('an opened drawer stays open when a poll changes its state; Restart asks first', async () => {
-    const { rerender } = render(<SwarmOutSettings />);
+    const { rerender } = render(<SettingsView />);
     await loaded();
     const row = () => screen.getAllByTestId('so-hive-row')[0];
     fireEvent.click(within(row()).getByTestId('so-hive-toggle'));
     expect(within(row()).getByTestId('so-hive-login')).toBeInTheDocument();
     // the fleet poll now finds it unreachable (its tone turns to error): still open
-    rerender(<SwarmOutSettings fleet={{ hives: [{ name: 'demo', reachable: false }] } as never} />);
+    rerender(<SettingsView fleet={{ hives: [{ name: 'demo', reachable: false }] } as never} />);
     expect(within(row()).getByTestId('so-hive-login')).toBeInTheDocument();
     expect(within(row()).getByTestId('so-hive-unreachable')).toBeInTheDocument();
+    within(row()).getByTestId('so-hive-restart').focus();
     fireEvent.click(within(row()).getByTestId('so-hive-restart'));
-    expect(within(row()).getByTestId('so-hive-restart-confirm')).toBeInTheDocument();
+    // the question has the focus, and gives it back to the button it stood in for
+    expect(document.activeElement).toBe(within(row()).getByTestId('so-hive-restart-confirm'));
+    fireEvent.click(within(within(row()).getByTestId('so-hive-restart-confirm')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(within(row()).getByTestId('so-hive-restart')));
   });
 
   it('Elastic Workers is its own block above the machine list; EC2 and SSH share the list', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const elastic = screen.getByTestId('so-set-elastic');
     const machines = screen.getByTestId('so-set-hives');
@@ -148,29 +150,32 @@ describe('the Settings tab answers first, then lists what runs work', () => {
     const list = screen.getByTestId('so-hive-list');
     expect(within(list).getAllByTestId('so-hive-row')).toHaveLength(2);
     expect(within(list).getAllByTestId('so-ssh-row')).toHaveLength(1);
-    // a card: name, kind, state, its address and one facts line; its settings closed
+    // a row: name, kind, state and one facts line; its address and its settings once opened
     const row = within(list).getAllByTestId('so-hive-row')[0];
     expect(row).toHaveTextContent('demo');
     expect(row).toHaveTextContent('EC2');
     expect(within(row).getByTestId('so-hive-state')).toHaveTextContent('Running');
-    expect(within(row).getByTestId('so-hive-url')).toHaveTextContent('https://demo.cloudfront.net');
     expect(within(row).getByTestId('so-hive-facts')).toHaveTextContent('m7g.xlarge');
     expect(within(row).queryByTestId('so-hive-detail')).toBeNull();
+    fireEvent.click(within(row).getByTestId('so-hive-toggle'));
+    expect(within(row).getByTestId('so-hive-url')).toHaveTextContent('https://demo.cloudfront.net');
   });
 
   it('"Add a machine" offers the two kinds, and the SSH form opens inside the list', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     expect(screen.queryByTestId('so-ssh-form')).toBeNull();
     fireEvent.click(screen.getByTestId('so-machine-add'));
     expect(screen.getByTestId('so-add-ec2')).toHaveTextContent('119');       // the EC2 choice names its cost
     fireEvent.click(screen.getByTestId('so-ssh-add'));
     expect(within(screen.getByTestId('so-hive-list')).getByTestId('so-ssh-form')).toBeInTheDocument();
-    expect(screen.queryByTestId('so-machine-add')).toBeNull();
+    // the button that opened it closes it
+    fireEvent.click(screen.getByTestId('so-machine-add'));
+    expect(screen.queryByTestId('so-ssh-form')).toBeNull();
   });
 
   it('an opened Hive drawer holds what it changes, its version, the Host key and delete; no More', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const row = screen.getAllByTestId('so-hive-row')[0];
     fireEvent.click(within(row).getByTestId('so-hive-toggle'));

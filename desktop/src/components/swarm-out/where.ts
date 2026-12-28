@@ -21,8 +21,7 @@
  *      when more than one ran, and whether it is a lower bound (``active_partial``: a
  *      turn without a CLI duration, counted up to its end). Work is null when no result
  *      says it.
- *  - ``minutesText`` / ``waitText``: "18 min" and "2 h" / "3 d" for a longer wait;
- *    ``elapsedText``: "1 h 41 min", how long a running card has run.
+ *  - ``minutesText`` / ``waitText``: "18 min" and "2 h" / "3 d" for a longer wait.
  *
  * Pure: nothing is fetched or decided here.
  */
@@ -137,28 +136,20 @@ export function runTime(r: SwarmOutRun, now: number, asks: SwarmOutAsk[] = []): 
   return { phase: 'waiting', ...work, who, waited: sinceMin(since, now) };
 }
 
+type T = (key: string, o?: Record<string, unknown>) => string;
+
 /** "18 min", "<1 min", or "—" when not known. */
-export function minutesText(m: number | null): string {
+export function minutesText(t: T, m: number | null): string {
   if (m == null) return '—';
-  return m < 1 ? '<1 min' : `${m} min`;
+  return m < 1 ? t('swarmOut.list.time.under') : t('swarmOut.list.time.m', { m });
 }
 
 /** "4444 5555 6666": an AWS Account ID in groups of four, to read it back. */
 export const groupedId = (id: string): string => id.replace(/(\d{4})(?=\d)/g, '$1 ');
 
 /** A wait: minutes under an hour, whole hours under two days, else whole days. */
-export function waitText(m: number | null): string {
+export function waitText(t: T, m: number | null): string {
   if (m == null) return '—';
-  if (m < 60) return minutesText(m);
-  return m < 48 * 60 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
-}
-
-/** How long something has run: "41 min" under an hour, "1 h 41 min" under two days, else
- *  "3 d 2 h" (a zero second unit left out); "—" when not known. */
-export function elapsedText(m: number | null): string {
-  if (m == null) return '—';
-  if (m < 60) return minutesText(m);
-  if (m < 48 * 60) { const h = Math.floor(m / 60), r = m % 60; return r ? `${h} h ${r} min` : `${h} h`; }
-  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
-  return h ? `${d} d ${h} h` : `${d} d`;
+  if (m < 60) return minutesText(t, m);
+  return m < 48 * 60 ? t('swarmOut.list.time.h', { h: Math.floor(m / 60) }) : t('swarmOut.list.time.d', { d: Math.floor(m / 1440) });
 }

@@ -1,15 +1,15 @@
 /**
- * Swarm Out › Settings, the calm layout (SwarmOutSettings, MachineCard): the account id as AWS
- * writes it, the Elastic AgentCore Runtime card, one card per machine under "Remote Cloud EC2"
- * with its command bar, one facts line, an attention strip only when the machine needs
+ * Swarm Out › Settings, the calm layout (../home/SettingsView): the account id as AWS
+ * writes it, the Elastic AgentCore Runtime row, one row per machine under "Remote Cloud EC2"
+ * with one facts line, its command bar once opened, an attention strip only when the machine needs
  * something, the Brains summary and every setting in a closed drawer; the defaults for a new
  * machine only inside the add-machine flow.
  *
  * Questions: (1) is the account id its 12 digits with no spaces; (2) with every machine fine and
- * work able to run, is there no verdict line, no attention strip and no open drawer, does each
- * SSH card show `ssh <host>` whole, copy exactly it and type exactly it into a terminal, and does
- * an EC2 card show its address with copy and open; (3) does a certificate ending within the
- * warning window put an attention strip with its renew action and an amber border on that card
+ * work able to run, does the line on top say it can, with no attention strip and no open row, does an
+ * opened SSH row show `ssh <host>` whole, copy exactly it and type exactly it into a terminal, and does
+ * an EC2 row show its address with copy and open; (3) does a certificate ending within the
+ * warning window put an attention strip with its renew action and an amber edge on that row
  * only; (4) does the drawer hold the three short task switches (the same API calls as before),
  * the AWS identity line, folders, spec and remove, with no "More"; (5) does "Add a machine" show
  * the two options, the EC2 one with the defaults line, and no defaults section outside it;
@@ -52,7 +52,8 @@ vi.mock('../../../utils/openExternal', () => ({ openExternal: async (u: string) 
 vi.mock('../../awsAccount/ConnectAccount', () => ({ default: () => null }));
 vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
 
-import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
+import { SettingsView } from '../home/SettingsView';
+import { forgetSettingsForTests } from '../home/settings/data';
 import { TERMINAL_RUN_EVENT } from '../../common/settingsEvents';
 
 const now = Date.now() / 1000;
@@ -100,15 +101,15 @@ const sshCard = (name: string) => screen.getAllByTestId('so-ssh-row').find((r) =
 
 describe('the calm Settings view', () => {
   it('shows the account id as AWS writes it: 12 digits, no spaces', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     expect(screen.getByTestId('so-account-id-value').textContent).toBe('444455556666');
   });
 
-  it('all fine: no verdict, no strip, drawers closed; the command bars say and do exactly the command', async () => {
-    render(<SwarmOutSettings />);
+  it('all fine: it says work can run, no strip, rows closed; opened, the command bars say and do exactly the command', async () => {
+    render(<SettingsView />);
     await loaded();
-    expect(screen.queryByTestId('so-verdict')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('so-verdict')).toHaveTextContent('Work can run · Elastic Workers and 3 machines are ready'));
     expect(screen.queryAllByTestId('so-attention')).toHaveLength(0);
     expect(screen.queryByTestId('so-ssh-detail')).toBeNull();
     expect(screen.queryByTestId('so-hive-detail')).toBeNull();
@@ -117,6 +118,8 @@ describe('the calm Settings view', () => {
     expect(within(sshCard('dev-box-1')).getByTestId('so-machine-name').textContent).toBe('Box 1');
     expect(within(sshCard('dev-box-1')).getByTestId('so-machine-raw').textContent).toBe('dev-box-1');
     expect(within(sshCard('dev-box-1')).getByTestId('so-machine-sub').textContent).toBe('dev-box-1 · SSH');
+    expect(screen.queryByTestId('so-ssh-command')).toBeNull();
+    for (const b of [...screen.getAllByTestId('so-ssh-toggle'), screen.getByTestId('so-hive-toggle')]) fireEvent.click(b);
     const card = sshCard('dev-box-1');
     expect(within(card).getByTestId('so-ssh-command').textContent).toBe('ssh dev-box-1.example.com');
     const runs: Array<{ command: string; title: string }> = [];
@@ -133,7 +136,7 @@ describe('the calm Settings view', () => {
     const facts = within(card).getByTestId('so-ssh-facts').textContent ?? '';
     expect(facts).toContain('4 vCPU · 15 GB');
     expect(facts).toContain('40 GB free');
-    // the time alone today, with its date once it ends after midnight (SwarmOutSettings clock)
+    // the time alone today, with its date once it ends after midnight (settings/machineState clock)
     expect(facts).toMatch(/SSH certificate until (\d\d?\/\d\d? )?\d\d:\d\d/);
     // an EC2 card: its address with copy and open
     const hive = screen.getByTestId('so-hive-row');
@@ -145,15 +148,14 @@ describe('the calm Settings view', () => {
     expect(within(hive).getByTestId('so-hive-facts')).toHaveTextContent('m7g.2xlarge');
   });
 
-  it('a certificate ending within the warning window: a strip with its renew and an amber border, on that card only', async () => {
+  it('a certificate ending within the warning window: a strip with its renew and an amber edge, on that row only', async () => {
     mocks.ssh.mockResolvedValue([BOX1, { ...BOX2, cert_valid_until: now + 20 * 60 }]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const soon = sshCard('dev-box-2');
     const strip = within(soon).getByTestId('so-attention');
     expect(within(strip).getByTestId('so-ssh-renew-go')).toBeInTheDocument();
     expect(soon.dataset.attention).toBe('attention');
-    expect(soon.style.borderColor).toContain('--color-status-warning');
     expect(within(soon).getByTestId('so-ssh-facts-cert').dataset.warn).toBe('true');
     expect(within(sshCard('dev-box-1')).queryByTestId('so-attention')).toBeNull();
     expect(sshCard('dev-box-1').dataset.attention).toBeUndefined();
@@ -161,7 +163,7 @@ describe('the calm Settings view', () => {
   });
 
   it('the drawer holds the two task switches, the version and remove, and nothing that only reports', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const card = sshCard('dev-box-1');
     fireEvent.click(within(card).getByTestId('so-ssh-toggle'));
@@ -189,7 +191,7 @@ describe('the calm Settings view', () => {
   });
 
   it('"Add a machine" shows the two options, the EC2 one with the defaults; no defaults section outside it', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     expect(screen.queryByTestId('so-set-rules')).toBeNull();
     expect(screen.queryByTestId('so-defaults-line')).toBeNull();
@@ -205,7 +207,7 @@ describe('the calm Settings view', () => {
   });
 
   it('the Elastic card says what each run is; the sections carry their new names', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const elastic = screen.getByTestId('so-set-elastic');
     expect(within(elastic).getByRole('heading')).toHaveTextContent('Elastic AgentCore Runtime');
@@ -221,17 +223,19 @@ describe('the calm Settings view', () => {
 
   it('the Hive web build offers only copy on the command bar', async () => {
     desktop.on = false;
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const card = sshCard('dev-box-1');
+    fireEvent.click(within(card).getByTestId('so-ssh-toggle'));
     expect(within(card).getByTestId('so-ssh-copy')).toBeInTheDocument();
     expect(within(card).queryByTestId('so-ssh-connect')).toBeNull();
   });
 
   it('a machine with no host shows no command bar', async () => {
     mocks.ssh.mockResolvedValue([{ ...BOX1, config: { ...BOX1.config, ssh_host: null } }, BOX2]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
+    for (const b of screen.getAllByTestId('so-ssh-toggle')) fireEvent.click(b);
     expect(within(sshCard('dev-box-1')).queryByTestId('so-ssh-command')).toBeNull();
     expect(within(sshCard('dev-box-2')).getByTestId('so-ssh-command')).toBeInTheDocument();
   });
@@ -241,7 +245,7 @@ describe('the calm Settings view', () => {
     mocks.start.mockResolvedValue(undefined);
     const fleet = { running: 1, hives: [{ name: 'hive-a', status: 'running', region: 'us-east-1', version: '2.6.0',
       instance_type: null, reachable: false, streaming: 0, saturated: false, memory_percent: 10, carrier: 'ec2' as const }] };
-    render(<SwarmOutSettings fleet={fleet} />);
+    render(<SettingsView fleet={fleet} />);
     await loaded();
     const hive = screen.getByTestId('so-hive-row');
     expect(hive.dataset.attention).toBe('error');
@@ -262,7 +266,7 @@ describe('the calm Settings view', () => {
   it('an expired certificate on a machine that also does not answer: renew strip, ssh\'s error kept in the drawer', async () => {
     mocks.ssh.mockResolvedValue([BOX1, { ...BOX2, cert_valid_until: now - 60, reachable: false,
       tunnel_error: 'connect to host dev-box-2.example.com port 22: Connection timed out' }]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const card = sshCard('dev-box-2');
     expect(within(card).getByTestId('so-ssh-renew-box')).toBeInTheDocument();
@@ -276,7 +280,7 @@ describe('the calm Settings view', () => {
       { ...BOX1, blocked: 'pid_exhaustion', pids: null },
       { ...BOX2, blocked: 'signin_expired', reachable: false, tunnel_error: 'Connection refused' },
     ]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const pids = sshCard('dev-box-1');
     expect(pids.dataset.attention).toBe('error');
@@ -288,7 +292,7 @@ describe('the calm Settings view', () => {
 
   it('a missing certificate file says why in the drawer, also once its last certificate ended', async () => {
     mocks.ssh.mockResolvedValue([BOX1, { ...BOX2, blocked: 'cert_missing', cert_valid_until: now - 60 }]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const card = sshCard('dev-box-2');
     fireEvent.click(within(card).getByTestId('so-ssh-toggle'));
@@ -296,7 +300,7 @@ describe('the calm Settings view', () => {
   });
 
   it('closing a drawer that a remove confirm holds open drops the confirm', async () => {
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     await loaded();
     const card = sshCard('dev-box-1');
     fireEvent.click(within(card).getByTestId('so-ssh-toggle'));

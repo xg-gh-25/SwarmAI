@@ -70,6 +70,8 @@ export const setLastWorkspaceLocation = (key: string): void => { lastWorkspaceLo
 /** One freshness window for every overlay: older data is still shown at once, then
  *  refreshed in the background. */
 export const OVERLAY_STALE_MS = 30_000;
+/** How often what the nav counts is read again (a light read, off the chat path). */
+export const NAV_BADGE_POLL_MS = 60_000;
 
 /** ToDo: the default range and the per-leg fetch cap (a leg at the cap is truncated). */
 export const TODO_DEFAULT_DAYS = 30;

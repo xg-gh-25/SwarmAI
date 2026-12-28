@@ -13,7 +13,7 @@
  * certificate cannot be read?
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 
 const mocks = { list: vi.fn() };
 vi.mock('../../../services/hive', async (orig) => ({
@@ -27,8 +27,10 @@ vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
 vi.mock('../../../services/tauri', () => ({ isDesktop: () => true }));
 vi.mock('../../../services/awsAccount', () => ({ awsAccountService: { get: vi.fn(async () => ({ hive: null })) } }));
 
-import { SshMachinesSection, forgetSettingsForTests, sshTone, certEndsSoon } from '../SwarmOutSettings';
-import { FleetPills } from '../FleetPills';
+import { SshMachinesSection } from '../home/settings/SshMachines';
+import { forgetSettingsForTests } from '../home/settings/data';
+import { sshTone, certEndsSoon, machineCounts } from '../home/settings/machineState';
+import { Machines } from '../home/FirstLine';
 import type { SshMachine } from '../../../services/hive';
 import type { SwarmOutFleetHive } from '../../../services/swarmOut';
 import i18n from '../../../i18n';
@@ -83,14 +85,13 @@ describe("an SSH machine's certificate and restart", () => {
     expect(certEndsSoon(m({ cert_valid_until: now - 60 }), Date.now())).toBe(false);   // ended: said as expired
   });
 
-  it('a machine whose certificate ends within the hour still counts as ready on top', async () => {
-    const { machineCounts } = await import('../SwarmOutSettings');
+  it('a machine whose certificate ends within the hour still counts as ready on top', () => {
     const t = (k: string) => i18n.t(k);
     const soon = { ...MACHINES[2] } as unknown as SshMachine;
     expect(machineCounts([], [soon], null, Date.now(), t).ready).toBe(1);
   });
 
-  it('a machine whose Hive is being started again is a change under way, and its header place says the certificate', async () => {
+  it('a machine whose Hive is being started again is a change under way, and the Runs view says the certificate', async () => {
     const t = (k: string) => i18n.t(k);
     const m = (x: Partial<SshMachine>) => ({ ...MACHINES[0], ...x }) as unknown as SshMachine;
     const restarting = sshTone(m({ status: 'restarting', reachable: null }), Date.now(), t);
@@ -100,11 +101,11 @@ describe("an SSH machine's certificate and restart", () => {
     const hive = (name: string, blocked: SwarmOutFleetHive['blocked']): SwarmOutFleetHive => ({
       name, status: 'running', region: 'us-east-1', version: '2.7.0', instance_type: null, reachable: true,
       streaming: 0, saturated: false, memory_percent: 10, carrier: 'ssh', cert_valid_until: null, blocked });
-    render(<FleetPills fleet={{ running: 2, hives: [hive('ok-box', null), hive('bad-cert-box', 'cert_unreadable')] }}
+    render(<Machines fleet={{ running: 2, hives: [hive('ok-box', null), hive('bad-cert-box', 'cert_unreadable')] }}
       failed={false} />);
-    const places = await screen.findAllByTestId('so-fleet-place');
-    expect(places.map((p) => p.dataset.tone)).toEqual(['ok', 'error']);
-    const pills = screen.getAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => p.getAttribute('title'))).toEqual([i18n.t('swarmOut.ssh.certUnreadable')]);
+    // the one that can take work is not listed
+    const places = await screen.findAllByTestId('sh-blocked-place');
+    expect(places.map((p) => p.dataset.tone)).toEqual(['error']);
+    [i18n.t('swarmOut.ssh.certUnreadable')].forEach((word, i) => expect(places[i].textContent).toContain(word));
   });
 });

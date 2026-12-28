@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answers, routes, sent, todo } from './backend';
 
 vi.mock('../../../../services/api', async (orig) => ({ ...(await orig<Record<string, unknown>>()), default: (await import('./backend')).http }));
-vi.mock('../../../swarm-out/useSwarmOutActivity', () => ({ useSwarmOutActivity: () => ({ waiting: 0, running: 0 }) }));
+vi.mock('../../../swarm-out/useSwarmOutActivity', () => ({ useSwarmOutActivity: () => ({ waiting: 0, running: 0, known: true }) }));
 vi.mock('../../../file-viewer/FileViewer', () => ({ default: ({ initialFile }: { initialFile: { filePath: string } }) => <div data-testid="viewer">{initialFile.filePath}</div> }));
 
 import { ApiError } from '../../../../services/api';

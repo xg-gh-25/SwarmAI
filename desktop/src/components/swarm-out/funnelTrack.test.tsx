@@ -1,6 +1,5 @@
 /**
- * The dispatch track on each Swarm Out run row (./track, RunList's FunnelTrack) and the
- * Hives above the list (design: the factory-line overlays,
+ * The dispatch track on each Swarm Out run row (./track, RunList's FunnelTrack) (design: the factory-line overlays,
  * Knowledge/Designs/2026-11-18-swarmai-factory-line-overlays-mockup.html).
  *
  * Questions:
@@ -10,8 +9,6 @@
  *  - is it amber only when the person has something to do, light purple while the
  *    dispatching agent holds it, and listed first when it is the person's;
  *  - do one Swarm Run's work packages sit together under one line;
- *  - does a Hive show as a row with its name, version, memory and load, without a fixed
- *    slot count;
  *  - does a click on a row still open its big card.
  */
 import { describe, it, expect, vi, beforeAll } from 'vitest';
@@ -112,39 +109,5 @@ describe('the dispatch track', () => {
       .map((e) => e.getAttribute('data-id') ?? 'lead');
     expect(order).toEqual(['lead', 'so_a', 'so_b', 'so_x']);
     expect(screen.getByTestId('swarm-out-swarm-run').textContent).toContain('2 work packages');
-  });
-});
-
-describe('where tasks can run, in the header', () => {
-  it('one pill per place: its name, EC2 or AgentCore, its load on hover, no slot count; a click opens the settings', async () => {
-    const { FleetPills } = await import('./FleetPills');
-    const opened = vi.fn();
-    window.addEventListener('swarm:open-swarm-out-settings', opened);
-    render(<FleetPills failed={false} fleet={{ running: 1, hives: [
-      { name: 'explorer', status: 'running', region: null, version: '2.3.0-hive8', instance_type: 'm7g.2xlarge',
-        reachable: true, streaming: 2, saturated: false, memory_percent: 58, carrier: 'ec2' },
-      { name: 'demo', status: 'running', region: null, version: '2.3.0', instance_type: 'm7g.xlarge',
-        reachable: false, streaming: null, saturated: null, memory_percent: null, carrier: 'ec2' },
-      { name: 'elastic', status: 'ready', region: null, version: '2.3.0', instance_type: 'agentcore',
-        reachable: null, streaming: null, saturated: null, memory_percent: null, carrier: 'agentcore' },
-    ] }} />);
-    // the place that cannot take a task is a pill of its own; the ready ones are one summary
-    const pills = screen.getAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => [p.getAttribute('data-carrier'), p.getAttribute('data-tone')])).toEqual([['ec2', 'error']]);
-    expect(screen.getByTestId('so-fleet-summary').textContent).toContain('2 places ready');
-    // every place on hover: its name, EC2 or AgentCore, its load
-    const places = screen.getAllByTestId('so-fleet-place');
-    expect(places.map((p) => [p.getAttribute('data-carrier'), p.getAttribute('data-tone')]))
-      .toEqual([['ec2', 'ok'], ['ec2', 'error'], ['agentcore', 'ok']]);
-    expect(places[0].textContent).toContain('explorer');
-    expect(places[0].textContent).toMatch(/2 running/);
-    expect(places[0].textContent).toMatch(/58%/);
-    expect(places[2].textContent).toContain('Elastic Workers');
-    expect(screen.getByTestId('so-fleet').textContent).not.toMatch(/\d+ of \d+ slots/);
-    fireEvent.click(pills[0]);
-    expect(opened).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId('so-fleet-summary'));
-    expect(opened).toHaveBeenCalledTimes(2);
-    window.removeEventListener('swarm:open-swarm-out-settings', opened);
   });
 });

@@ -213,9 +213,10 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
     it, with the way to the chat that made it. Decks and videos (what **Pollinate**, the
     content engine, made) and By folder (the SwarmWS file explorer) are views of it.
   - **Swarm Out** — dispatching and managing work on Hive (the person's own SwarmAI on other
-    machines: Elastic Workers, an EC2 instance, or their own machine over SSH): Runs · History ·
-    **Pipelines** (the pipeline runs) · Settings (where Hives are set up), beside a real chat
-    session of its own.
+    machines: Elastic Workers, an EC2 instance, or their own machine over SSH), in
+    two views: **Runs** (whether the person has to do anything, what runs on Hive and which
+    **Pipelines** run in chats, what was done, the last 7 days) and Settings (the machines and
+    the AWS account), beside a real chat session of its own.
   - **Bots** — agents that work on what comes in; the Inbox Bot's page is the **Inbox**: the
     person's own messages from Slack, mail and GitHub plus the watched feeds, triaged; a reply
     I draft is sent only on their click. **On a schedule**, in the same list: the scheduled

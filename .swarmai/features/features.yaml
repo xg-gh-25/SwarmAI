@@ -23,21 +23,33 @@ features:
       - desktop/src/pages/SettingsPage.tsx
     spec: specs/first-run-setup-q8rx.spec.ts
   - id: pipeline-view-vmna
-    title: Pipelines open as a view of Swarm Out
-    reach: Click Swarm Out in the left nav, then Pipelines in its bar
-    expect: The pipelines show inside the window and Chats leads back to the chat
+    title: The pipelines of this machine are in Swarm Out
+    reach: Click Swarm Out in the left nav; press Pipelines only; open the last 7 days and their Pipeline evaluation
+    expect: A pipeline that runs in a chat counts in the first line and shows its stages; Pipelines only lists the ones that ended and says so; the evaluation opens inside the window; Chats leads back to the chat
     target: app
     owns:
       - backend/core/feature_map/
       - backend/core/run_protocol/
       - backend/routers/pipelines.py
       - desktop/src/components/layout/PipelineEval.tsx
-      - desktop/src/components/layout/PipelineLine.tsx
-      - desktop/src/components/layout/PipelineOverlay.tsx
+      - desktop/src/components/layout/pipelineParts.tsx
       - desktop/src/components/layout/PipelineRunCard.tsx
       - desktop/src/components/layout/FeatureChecks.tsx
       - desktop/src/components/layout/pipelineRows.ts
     spec: specs/pipeline-view-vmna.spec.ts
+  - id: swarm-out-first-line-d4rn
+    title: Swarm Out says first what waits for the person, and it is answered there
+    reach: Click Swarm Out in the left nav while a run on a Hive asks something
+    expect: The nav and the first line say 1; its question is first, once, and is answered in place; then the page says that what runs needs nothing from the person
+    target: app
+    owns:
+      - desktop/src/components/swarm-out/RunBoard.tsx
+      - desktop/src/components/swarm-out/SwarmOutDashboard.tsx
+      - desktop/src/components/swarm-out/IdleHero.tsx
+      - desktop/src/components/swarm-out/useSwarmOutActivity.ts
+      - desktop/src/components/swarm-out/waits.ts
+      - desktop/src/components/swarm-out/home/
+    spec: specs/swarm-out-first-line-d4rn.spec.ts
   - id: todo-view-55s5
     title: Needs You says what is to decide and keeps the person's own list
     reach: Click Needs You in the left nav
@@ -395,12 +407,11 @@ features:
     target: app
     owns:
       - desktop/src/components/swarm-out/runGroups.ts
-      - desktop/src/components/swarm-out/RunGroup.tsx
       - desktop/src/components/swarm-out/list/
     spec: specs/runs-grouped-plan-g7k2.spec.ts
   - id: run-popup-changes-n5xw
     title: A finished Hive run is read on its page, changes included, with its session beside it
-    reach: In the Swarm Out tab open History, show every task, click a finished one; read its changes one by one, go back; open its session, go back to the dispatch chat; then all tasks
+    reach: In the Swarm Out tab open the last 7 days, show every task, click a finished one; read its changes one by one, go back; open its session, go back to the dispatch chat; then all tasks
     expect: The run is a page in the list's place that says once that it is done and merged, shows its way in five steps and the opening of the Hive's reply with the rest one click away, shows each changed file's difference in place and returns to the result; its session opens at the right, read only, while the page stays; all tasks brings the list back; nothing is taken back or merged by looking
     target: app
     owns:

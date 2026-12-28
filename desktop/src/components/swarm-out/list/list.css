@@ -65,7 +65,7 @@
 .rl-asks { padding: 4px 12px 12px 43px; font-size: var(--text-body); line-height: var(--text-body--line-height); }
 .rl-task { padding: 2px 12px 10px 43px; font-size: var(--text-small); line-height: var(--text-small--line-height); white-space: pre-wrap; color: var(--color-text-muted); }
 .rl-task b { font-weight: 600; color: var(--color-text); }
-.rl-fold { display: block; padding: 7px 0 5px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rl-fold { display: flex; align-items: center; gap: 4px; text-align: left; padding: 7px 0 5px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .rl-fold:hover { color: var(--color-text); }
 .rl-flyer { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; }
 

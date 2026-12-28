@@ -143,7 +143,7 @@ export interface PipelineRunSummary {
   notLandedReason: string | null;
   rework: number | null;
   audit: { dim: string; verdict: string; detail: string }[];
-  /** where the run stands on the Pipelines Line (run.json); null when not recorded */
+  /** the stage the run is at (run.json); null when not recorded */
   stage: string | null;
   /** the profile's stages in order, each with its status and attempt count */
   stages: PipelineStageInfo[] | null;
@@ -347,52 +347,40 @@ export const pipelinesService = {
 
   /**
    * Fetch the retro-analytics payload over the 30-day run window: overall rollup +
-   * weekly trend + by-project grouping. Returns a zeroed payload on any shape
-   * surprise — the dashboard must never crash on this.
+   * weekly trend + by-project grouping. A part missing from the answer reads as empty; a
+   * failed read throws, so nobody takes it for "no runs".
    */
   async fetchAnalytics(): Promise<PipelineAnalytics> {
-    const empty: PipelineAnalytics = {
+    const { data } = await api.get<Record<string, unknown>>(
+      '/pipelines/analytics',
+    );
+    const o = (data?.overall as Record<string, unknown>) ?? {};
+    return {
       overall: {
-        totalRuns: 0, completed: 0, completionRate: 0, avgCycleMin: null,
-        tokensActual: null, profileMix: {}, abortedCount: 0,
+        totalRuns: (o.total_runs as number) ?? 0,
+        completed: (o.completed as number) ?? 0,
+        completionRate: (o.completion_rate as number) ?? 0,
+        avgCycleMin: (o.avg_cycle_min as number | null) ?? null,
+        tokensActual: typeof o.tokens_actual === 'number' ? o.tokens_actual : null,
+        profileMix: (o.profile_mix as Record<string, number>) ?? {},
+        abortedCount: (o.aborted_count as number) ?? 0,
       },
-      trend: [],
-      byProject: [],
+      trend: ((data?.trend as Record<string, unknown>[]) ?? []).map((t) => ({
+        week: (t.week as string) ?? '',
+        runs: (t.runs as number) ?? 0,
+        completed: (t.completed as number) ?? 0,
+        avgCycleMin: (t.avg_cycle_min as number | null) ?? null,
+        tokens: typeof t.tokens === 'number' ? t.tokens : null,
+      })),
+      byProject: ((data?.by_project as Record<string, unknown>[]) ?? []).map((g) => ({
+        project: (g.project as string) ?? 'unknown',
+        runCount: (g.run_count as number) ?? 0,
+        completionRate: (g.completion_rate as number) ?? 0,
+        avgCycleMin: (g.avg_cycle_min as number | null) ?? null,
+        abortedCount: (g.aborted_count as number) ?? 0,
+        runs: ((g.runs as Record<string, unknown>[]) ?? []).map(runSummaryToCamel),
+      })),
     };
-    try {
-      const { data } = await api.get<Record<string, unknown>>(
-        '/pipelines/analytics',
-      );
-      const o = (data?.overall as Record<string, unknown>) ?? {};
-      return {
-        overall: {
-          totalRuns: (o.total_runs as number) ?? 0,
-          completed: (o.completed as number) ?? 0,
-          completionRate: (o.completion_rate as number) ?? 0,
-          avgCycleMin: (o.avg_cycle_min as number | null) ?? null,
-          tokensActual: typeof o.tokens_actual === 'number' ? o.tokens_actual : null,
-          profileMix: (o.profile_mix as Record<string, number>) ?? {},
-          abortedCount: (o.aborted_count as number) ?? 0,
-        },
-        trend: ((data?.trend as Record<string, unknown>[]) ?? []).map((t) => ({
-          week: (t.week as string) ?? '',
-          runs: (t.runs as number) ?? 0,
-          completed: (t.completed as number) ?? 0,
-          avgCycleMin: (t.avg_cycle_min as number | null) ?? null,
-          tokens: typeof t.tokens === 'number' ? t.tokens : null,
-        })),
-        byProject: ((data?.by_project as Record<string, unknown>[]) ?? []).map((g) => ({
-          project: (g.project as string) ?? 'unknown',
-          runCount: (g.run_count as number) ?? 0,
-          completionRate: (g.completion_rate as number) ?? 0,
-          avgCycleMin: (g.avg_cycle_min as number | null) ?? null,
-          abortedCount: (g.aborted_count as number) ?? 0,
-          runs: ((g.runs as Record<string, unknown>[]) ?? []).map(runSummaryToCamel),
-        })),
-      };
-    } catch {
-      return empty;
-    }
   },
 
   /** Everything a local run's big card shows (GET /pipelines/{id}/view). Throws on a

@@ -1,11 +1,11 @@
 /**
  * The alias the person gives a machine, shown everywhere a machine is named (./where
- * machineName, FleetPills, RunBoard WhereTag, historyStats, the Swarm Out settings rows).
+ * machineName, home/FirstLine Machines, home/runLines WhereTag, historyStats, the settings rows).
  *
  * Questions answered:
  * 1. does the one display rule show the alias when set, else the name, and keep Elastic
  *    Workers' fixed label; and does a run's place prefer the fleet's alias over its own?
- * 2. do the header pill and the run card's "where" tag show the alias with the raw name on
+ * 2. do the Runs view's line of machines and a run's "where" tag show the alias with the raw name on
  *    hover, and the raw name alone once it is cleared?
  * 3. does History's "where" grouping name the machine by its alias, with the raw name in the
  *    group's hover text?
@@ -45,9 +45,10 @@ vi.mock('../../../services/settings', () => ({
 vi.mock('../../../services/tauri', () => ({ isDesktop: () => false }));
 vi.mock('../../awsAccount/ConnectAccount', () => ({ default: () => null }));
 
-import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
-import { FleetPills } from '../FleetPills';
-import { WhereTag } from '../RunBoard';
+import { SettingsView } from '../home/SettingsView';
+import { forgetSettingsForTests } from '../home/settings/data';
+import { Machines } from '../home/FirstLine';
+import { WhereTag } from '../home/runLines';
 
 const fh = (name: string, over: Partial<SwarmOutFleetHive> = {}): SwarmOutFleetHive => ({
   name, status: 'running', region: 'us-east-1', version: '2.5.5', instance_type: null, reachable: true, streaming: 0,
@@ -100,27 +101,16 @@ describe('the display rule (where.machineName)', () => {
   });
 });
 
-describe('the pill and the where tag', () => {
-  it('show the alias with the raw name on hover, and the raw name once cleared', () => {
-    const fleet: SwarmOutFleet = { running: 2, hives: [fh(RAW, { alias: 'Dev B' }), fh('elastic', { carrier: 'agentcore', status: 'ready' })] };
-    const { rerender } = render(<FleetPills failed={false} fleet={fleet} />);
-    // every place ready: listed on the summary's hover, the raw name beside the alias
-    const [place, elastic] = screen.getAllByTestId('so-fleet-place');
-    expect(place.dataset.name).toBe('Dev B');
-    expect(place.textContent).toContain(RAW);
-    expect(elastic.dataset.name).toBe('Elastic Workers');
-    // a place that cannot take a task is its own pill: the alias, the raw name on hover
-    rerender(<FleetPills failed={false} fleet={{ running: 1, hives: [fh(RAW, { alias: 'Dev B', blocked: 'pid_exhaustion' })] }} />);
-    const pill = screen.getByTestId('so-fleet-pill');
-    expect(within(pill).getByTestId('so-fleet-pill-name').textContent).toBe('Dev B');
-    expect(pill.getAttribute('title')).toContain(RAW);
-    rerender(<FleetPills failed={false} fleet={{ running: 1, hives: [fh(RAW, { blocked: 'pid_exhaustion' })] }} />);
-    const cleared = screen.getByTestId('so-fleet-pill');
-    expect(within(cleared).getByTestId('so-fleet-pill-name').textContent).toBe(RAW);
-    expect(cleared.getAttribute('title')).not.toContain(RAW);
-    rerender(<FleetPills failed={false} fleet={{ running: 1, hives: [fh(RAW)] }} />);
-    expect(screen.getByTestId('so-fleet-place').textContent).toContain(RAW);
-    expect(screen.getByTestId('so-fleet-place').textContent?.split(RAW)).toHaveLength(2);   // named once, no raw line
+describe('the Runs view and the where tag', () => {
+  it('the machine that cannot take work is named by its alias, the raw name on hover, and by its raw name once cleared', () => {
+    const at = (over: Partial<SwarmOutFleetHive>) => <Machines failed={false} fleet={{ running: 1, hives: [fh(RAW, { blocked: 'pid_exhaustion', ...over })] }} />;
+    const { rerender } = render(at({ alias: 'Dev B' }));
+    const name = () => screen.getByTestId('sh-blocked-place').querySelector('b')!;
+    expect(name().textContent).toBe('Dev B');
+    expect(name().parentElement!.title).toBe(RAW);
+    rerender(at({}));
+    expect(name().textContent).toBe(RAW);
+    expect(name().parentElement!.title).toBe('');
   });
 
   it('the run card names where it ran by the alias, the raw name in its title', () => {
@@ -164,7 +154,7 @@ describe('the settings rows', () => {
   it('an EC2 row shows the alias, the raw name under it, and saves a new one on Enter', async () => {
     mocks.instances.mockResolvedValueOnce([ec2({ alias: '构建机' })]).mockResolvedValue([ec2({ alias: 'Build' })]);
     mocks.setAlias.mockResolvedValue('Build');
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const row = await screen.findByTestId('so-hive-row');
     expect(within(row).getByTestId('so-machine-name').textContent).toBe('构建机');
     expect(within(row).getByTestId('so-machine-name').getAttribute('title')).toBe('hive-11d9');
@@ -181,11 +171,12 @@ describe('the settings rows', () => {
 
   it('Esc cancels, an empty value clears, and a refusal shows inline', async () => {
     mocks.instances.mockResolvedValueOnce([ec2({ alias: 'Build' })]).mockResolvedValue([ec2()]);
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const row = await screen.findByTestId('so-hive-row');
     fireEvent.click(within(row).getByTestId('so-alias-edit'));
     fireEvent.change(within(row).getByTestId('so-alias-input'), { target: { value: 'Other' } });
     fireEvent.keyDown(within(row).getByTestId('so-alias-input'), { key: 'Escape' });
+    expect(document.activeElement).toBe(within(row).getByTestId('so-alias-edit'));
     expect(within(row).queryByTestId('so-alias-input')).toBeNull();
     expect(mocks.setAlias).not.toHaveBeenCalled();
     expect(within(row).getByTestId('so-machine-name').textContent).toBe('Build');
@@ -208,7 +199,7 @@ describe('the settings rows', () => {
   it('an SSH machine row edits its alias the same way', async () => {
     mocks.ssh.mockResolvedValueOnce([ssh()]).mockResolvedValue([ssh({ alias: 'Dev B' })]);
     mocks.setAlias.mockResolvedValue('Dev B');
-    render(<SwarmOutSettings />);
+    render(<SettingsView />);
     const row = await screen.findByTestId('so-ssh-row');
     expect(within(row).getByTestId('so-machine-name').textContent).toBe(RAW);
     fireEvent.click(within(row).getByTestId('so-alias-edit'));
@@ -217,5 +208,24 @@ describe('the settings rows', () => {
     await waitFor(() => expect(mocks.setAlias).toHaveBeenCalledWith('s1', 'Dev B'));
     await waitFor(() => expect(within(row).getByTestId('so-machine-name').textContent).toBe('Dev B'));
     expect(within(row).getByTestId('so-machine-raw').textContent).toBe(RAW);
+  });
+
+  it('while a name is saved the field keeps the focus, and takes it from nobody afterwards', async () => {
+    mocks.ssh.mockResolvedValue([ssh()]);
+    let saved: (v: string) => void = () => {};
+    mocks.setAlias.mockReturnValue(new Promise((r) => { saved = r; }));
+    render(<SettingsView />);
+    const row = await screen.findByTestId('so-ssh-row');
+    fireEvent.click(within(row).getByTestId('so-alias-edit'));
+    const field = within(row).getByTestId('so-alias-input') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: 'Dev B' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect([field.disabled, field.readOnly, document.activeElement]).toEqual([false, true, field]);
+    // the person goes on to another control meanwhile
+    const other = screen.getByTestId('so-machine-add');
+    other.focus();
+    saved('Dev B');
+    await waitFor(() => expect(within(row).queryByTestId('so-alias-input')).toBeNull());
+    expect(document.activeElement).toBe(other);
   });
 });

@@ -25,7 +25,8 @@ export const OVERLAY_CHUNK = {
   'new-brain': () => import('./NewBrainOverlay'),
   bots: () => import('../bots/BotsContent'),
   todo: () => import('../places/needs/NeedsPage'),
-  pipeline: () => import('./PipelineOverlay'),
+  // a view of Swarm Out (overlayIds.ROUTED_IDS): its evaluation, opened from the last 7 days
+  pipeline: () => import('./PipelineEval'),
   pollinate: () => import('../places/outputs/OutputsPage'),
   swarmws: () => import('../places/outputs/OutputsPage'),
   jobs: () => import('../bots/BotsContent'),

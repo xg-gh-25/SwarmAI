@@ -11,7 +11,7 @@
  *  - ``TaskFrame``  the measuring box every use needs once (names wrap by its width)
  */
 import './list.css';
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutRun } from '../../../services/swarmOut';
 import { RunRow } from './RunRow';
@@ -30,8 +30,8 @@ export interface ListProps {
   asksElsewhere?: boolean;
 }
 
-export function TaskFrame({ children, className = '', testid }: { children: ReactNode; className?: string; testid?: string }) {
-  return <div className={`rl ${className}`} data-testid={testid}>{children}</div>;
+export function TaskFrame({ children, className = '', testid, frameRef }: { children: ReactNode; className?: string; testid?: string; frameRef?: Ref<HTMLDivElement> }) {
+  return <div className={`rl ${className}`} data-testid={testid} ref={frameRef}>{children}</div>;
 }
 
 export function TaskTally({ task }: { task: TaskView }) {
@@ -71,7 +71,9 @@ export function TaskList({ task, now, onOpen, onReload, settling, asksElsewhere,
   );
 }
 
-export function TaskCard({ task, brief, side, ...rest }: ListProps & { brief?: boolean; side?: ReactNode }) {
+/** ``from``: the chat the task was sent from, on the title's hover (where a list has tasks of
+ *  several chats). */
+export function TaskCard({ task, brief, side, from, ...rest }: ListProps & { brief?: boolean; side?: ReactNode; from?: string | null }) {
   const { t } = useTranslation();
   const [all, setAll] = useState(false);
   const still = task.rows.filter((x) => !MOVES.includes(x.state)).length;
@@ -80,12 +82,13 @@ export function TaskCard({ task, brief, side, ...rest }: ListProps & { brief?: b
   const name = useTaskTitle(task);
   return (
     <article className="rl-card" data-testid="rl-card" data-task={task.key}>
-      {!one && <header><h3>{name}</h3><small>{side ?? t('swarmOut.list.total', { count: task.rows.length })}</small></header>}
+      {!one && <header><h3 title={from ? t('swarmOut.group.from', { title: from }) : undefined}>{name}
+        {from && <span className="sr-only"> · {t('swarmOut.group.from', { title: from })}</span>}</h3><small>{side ?? t('swarmOut.list.total', { count: task.rows.length })}</small></header>}
       {!one && <TaskTally task={task} />}
       <TaskList task={task} {...rest} only={short ? (x) => MOVES.includes(x.state) : undefined} />
       {brief && still > 0 && !one && (
         <button type="button" className="rl-fold" aria-expanded={all} data-testid="rl-fold" onClick={() => setAll(!all)}>
-          {all ? t('swarmOut.list.less') : t('swarmOut.list.still', { count: still })}</button>
+          {all ? t('swarmOut.list.less') : t('swarmOut.list.still', { count: still })}<span className="material-symbols-outlined icon-sm" aria-hidden>{all ? 'expand_less' : 'expand_more'}</span></button>
       )}
     </article>
   );

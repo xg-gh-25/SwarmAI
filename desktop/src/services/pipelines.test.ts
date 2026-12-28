@@ -46,3 +46,12 @@ describe('pipelinesService.fetchRunView — feature checks', () => {
     expect(view?.featureChecks[0].rows.map((r) => r.cleared)).toEqual([true, false]);
   });
 });
+
+describe('pipelinesService.fetchAnalytics', () => {
+  it('a failed read throws: it is never "no runs"', async () => {
+    apiGet.mockRejectedValueOnce(new Error('down'));
+    await expect(pipelinesService.fetchAnalytics()).rejects.toThrow('down');
+    apiGet.mockResolvedValueOnce({ data: {} });
+    expect((await pipelinesService.fetchAnalytics()).byProject).toEqual([]);
+  });
+});

@@ -8,9 +8,9 @@
  * until the person says so (``answerRunPage``).
  *
  * @exports openRunPage, closeRunPage, leaveRunPage, answerRunPage, holdRunPage, dropFromRunPage,
- *          useRunPage, readRunPage, resetRunPage, RunWalk, OpenRun
+ *          useRunPage, readRunPage, resetRunPage, OpensPageContext, RunWalk, OpenRun
  */
-import { useSyncExternalStore } from 'react';
+import { createContext, useSyncExternalStore } from 'react';
 
 /** what the order is: the runs that wait for the person, a list of runs, the history's records */
 export type RunWalk = 'waiting' | 'runs' | 'records';
@@ -31,6 +31,9 @@ let held = false;
 const readers = new Set<() => void>();
 const set = (next: State) => { state = next; readers.forEach((f) => f()); };
 const subscribe = (f: () => void) => { readers.add(f); return () => { readers.delete(f); }; };
+
+/** In the Swarm Out view a run opens as a page; elsewhere the same list opens its pop-up. */
+export const OpensPageContext = createContext(false);
 
 export const readRunPage = (): State => state;
 export const useRunPage = (): State => useSyncExternalStore(subscribe, readRunPage);

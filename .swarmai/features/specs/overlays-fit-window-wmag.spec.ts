@@ -277,7 +277,7 @@ test('Swarm Out: the dashboard and the chat beside it keep their content inside 
   const row = dashboard.locator('xpath=..');
   for (const wide of [false, true]) {
     if (wide) await page.setViewportSize(WIDE);
-    for (const view of ['run', 'history', 'pipelines', 'settings']) {
+    for (const view of ['settings', 'run']) {
       await page.getByTestId(`swarm-out-view-${view}`).click();
       await settle(page);
       await expectFits(page, page.getByTestId('swarm-out-bar'), `Swarm Out${wide ? ' (wide)' : ''}, its bar`);

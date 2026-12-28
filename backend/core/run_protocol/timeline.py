@@ -1,6 +1,6 @@
 """When each stage of a run was entered and where its time went, from the run's events.
 
-A read model for the Pipelines overlay's Line (design: the factory-line overlays,
+A read model for the pipelines in Swarm Out (design: the factory-line overlays,
 Knowledge/Designs/2026-11-18-swarmai-factory-line-overlays-mockup.html). It replays the
 same validated events the fold reads, one at a time, with the lifecycle's own
 ``_initial`` / ``_apply``, and watches the projection's ``stage`` and ``status`` change.

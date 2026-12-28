@@ -4,27 +4,22 @@
  * 2026-12-28-swarm-out-and-settings.md, "Hive Runs in the Canvas"). A run opens in the
  * pop-up. It polls nothing itself: the caller gives the shared answer.
  *
- * Exports: SessionRuns, tasksOf (the board's pieces that run, as tasks)
+ * Exports: SessionRuns
  */
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SwarmOutAsk, SwarmOutRun, SwarmOutRuns } from '../../../services/swarmOut';
+import type { SwarmOutRun, SwarmOutRuns } from '../../../services/swarmOut';
 import { openSwarmOutSettings } from '../../common/settingsEvents';
 import { usePlans } from '../PlanView';
-import { boardPieces, doneDays, type Piece } from '../runGroups';
+import { boardPieces, doneDays } from '../runGroups';
 import { boardParts } from '../runReview';
 import { RunOverlay } from '../RunOverlay';
 import { sessionScope } from '../runsPoll';
 import { SwarmOutWaitCard } from '../SwarmOutWaitCard';
-import { waitingUnasked } from '../useSwarmOutActivity';
+import { waitingUnasked } from '../waits';
 import { DoneList, UnsentLine } from './DoneList';
 import { TaskCard, TaskFrame } from './TaskCard';
-import { taskOfGroup, taskOfRun, type TaskView } from './taskModel';
-
-export function tasksOf(running: Piece[], asks: SwarmOutAsk[]): TaskView[] {
-  return running.map((p) => (p.kind === 'group' ? taskOfGroup(p.group, asks)
-    : taskOfRun(p.run, p.you, asks, { key: p.key, attempt: p.attempt, wp: p.wp })));
-}
+import { tasksOf } from './taskModel';
 
 export function SessionRuns({ sessionId, data: all, failed, reload, now, onShowAll }: {
   sessionId: string | null; data: SwarmOutRuns | null; failed: boolean; reload: () => void; now?: number;

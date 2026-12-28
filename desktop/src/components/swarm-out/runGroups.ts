@@ -39,16 +39,14 @@
  *   Given ``now``, a done plan none of whose runs is on the board is kept only when it
  *   ended in the last 72 hours (runReview.RECENT_MS), like the runs.
  *   ``doneDays`` groups that list by the local calendar day each piece ended: per day its
- *   counts, the discarded pieces one row each and the accepted ones (folded by the board);
+ *   count, the discarded pieces and the accepted ones, a row each;
  *   within a day and an outcome, pieces with the same shown title (a package sent again)
  *   are one row with their count, the latest one's.
  * - Order: a piece with a run that waits on the person first (in the board's own order of
- *   those runs), then the piece that changed last. Counting is in pieces: a group or a
- *   loose run is one, a piece that waits on the person counted once. The section's count,
- *   the verdict and ``counts`` all count the pieces under Running, so none can disagree.
+ *   those runs), then the piece that changed last.
  * - The walk (J / K on the big card) is the live runs in the order the board shows them.
  *
- * @exports groupKey, stripWp, shownTitle, boardPieces, doneDays, doneOutcome, groupLine, isDroppedItem, compareWp, endOf, and their types
+ * @exports groupKey, stripWp, shownTitle, boardPieces, doneDays, doneOutcome, localDay, isDroppedItem, compareWp, endOf, and their types
  */
 import type { DispatchPlanAttempt, DispatchPlanPackage, DispatchPlanView, SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
 import { RECENT_MS, waitingSince } from './runReview';
@@ -129,7 +127,10 @@ export type DonePiece =
   /** a done plan of one package whose run's row is not on the board: one line */
   | { kind: 'line'; key: string; plan: DispatchPlanView; item: LineItem; endAt: number }
   /** a done plan of two packages or more: one row, open in place to its packages' lines */
-  | { kind: 'plan'; key: string; plan: DispatchPlanView; lines: LineItem[]; endAt: number };
+  | { kind: 'plan'; key: string; plan: DispatchPlanView; lines: LineItem[]; endAt: number }
+  /** a pipeline run of this machine, no Hive run: ``word`` says how it ended, ``hint`` what
+   *  kind it was (the row's hover); ``key`` is its run id */
+  | { kind: 'local'; key: string; title: string; ended: 'merged' | 'dropped' | 'closed'; word: string; minutes: number | null; hint: string; endAt: number };
 
 export interface BoardPieces {
   /** under Running (pieces with a live run), in the board's order */
@@ -138,18 +139,12 @@ export interface BoardPieces {
   unsent: UnsentPlan[];
   /** Recently done: pieces of work, the latest to end first */
   done: DonePiece[];
-  /** the runs Recently done shows as done rows, in its order (what their big card walks) */
-  recent: SwarmOutRun[];
   /** the live runs in the order shown: what J / K walks */
   walk: string[];
   /** a package's run -> where it is: its plan's title and its package id */
   places: Map<string, { plan: string; wp: string }>;
   /** a package's run -> every attempt of its package (from the plan document) */
   attempts: Map<string, DispatchPlanAttempt[]>;
-  /** pieces of work: under Running, of them waiting on the person, followed by Swarm (no
-   *  wait on the person, every live run answered for by its session), the other ones;
-   *  ``recent``: the pieces of Recently done */
-  counts: { running: number; you: number; follows: number; others: number; recent: number };
 }
 
 const ms = (iso: string | null | undefined): number => {
@@ -317,18 +312,7 @@ export function boardPieces({ live, recent, you, all, plans, asks = [], now }: {
       if (x.pkg?.attempts) attempts.set(r.dispatch_id, x.pkg.attempts);
     }
   }
-  // every piece under Running has a live run: it waits on the person, or Swarm follows it
-  // (every live run answered for by its session), or it is one of the others
-  const liveRuns = (p: Piece) => (p.kind === 'loose' ? [p.run]
-    : p.group.items.flatMap((x) => (x.kind === 'run' ? [x.run] : [])));
-  const isYou = (p: Piece) => (p.kind === 'loose' ? p.you : p.group.you);
-  const runningPieces = running.filter((p) => !isYou(p));
-  const youN = running.length - runningPieces.length;
-  const follows = runningPieces.filter((p) => liveRuns(p).every((r) => r.needs_person === false)).length;
-  return {
-    running, unsent, done, recent: done.flatMap((p) => (p.kind === 'run' ? [p.run] : [])), walk, places, attempts,
-    counts: { running: running.length, you: youN, follows, others: runningPieces.length - follows, recent: done.length },
-  };
+  return { running, unsent, done, walk, places, attempts };
 }
 
 /** A done plan as one piece of Recently done (see the header): its packages' lines from
@@ -353,49 +337,20 @@ function donePlan(g: RunGroup, rows: SwarmOutRun[], doc: DispatchPlanView): Done
 
 /** A rail entry that has ended on purpose (stage.isDroppedPkg): a closed line, or a
  *  package not sent. A line with no plan package (a group whose plan document is gone)
- *  has only its row to say it: discarded. The one test the rail's words, its count and
- *  the group line read. */
+ *  has only its row to say it: discarded. The one test every list of a
+ *  task's runs reads. */
 export function isDroppedItem(x: GroupItem): boolean {
   if (x.kind === 'ghost') return isDroppedPkg(x.pkg);
   if (x.kind !== 'line' || x.mark !== 'off') return false;
   return x.pkg ? isDroppedPkg(x.pkg, x.run) : !!x.run && isDiscarded(x.run);
 }
 
-/** The pieces of a group's one line: only what its rail does not show (a package closed,
- *  packages ready but not sent, a package whose upstream closed, what the packages not
- *  sent wait for); empty when there is nothing to add. A dropped package (discarded on
- *  purpose, or not sent behind discarded ones) has ended and is never one of them: its
- *  own line or placeholder says why. Each is ``{key, values}`` for
- *  i18n (``swarmOut.group.line.<key>``); *sep* joins package ids. */
-export function groupLine(g: RunGroup, sep = ', '): { key: 'closed' | 'ready' | 'upstreamClosed' | 'waits' | 'waitsMany'; values: Record<string, string | number> }[] {
-  const out: ReturnType<typeof groupLine> = [];
-  const ghosts = g.items.filter((x): x is Extract<GroupItem, { kind: 'ghost' }> => x.kind === 'ghost');
-  const saidClosed = new Set(ghosts.flatMap((x) => x.pkg.closed_upstream ?? []));
-  for (const x of g.items) {
-    if (x.kind === 'line' && x.mark === 'off' && !isDroppedItem(x) && !saidClosed.has(x.wp)) out.push({ key: 'closed', values: { wp: x.wp } });
-  }
-  const ready = ghosts.filter((x) => x.pkg.state === 'ready').map((x) => x.wp);
-  if (ready.length) out.push({ key: 'ready', values: { wps: ready.join(sep) } });
-  for (const x of ghosts.filter((y) => y.pkg.state === 'upstream_closed' && !isDroppedItem(y))) {
-    out.push({ key: 'upstreamClosed', values: { wp: x.wp, wps: (x.pkg.closed_upstream ?? []).join(sep) } });
-  }
-  const byUps = new Map<string, string[]>();
-  for (const x of ghosts.filter((y) => y.pkg.state === 'waiting')) {
-    const ups = (x.pkg.waits_for ?? []).join(sep);
-    byUps.set(ups, [...(byUps.get(ups) ?? []), x.wp]);
-  }
-  for (const [ups, wps] of byUps) {
-    out.push(wps.length > 2 ? { key: 'waitsMany', values: { count: wps.length, ups } } : { key: 'waits', values: { wps: wps.join(sep), ups } });
-  }
-  return out;
-}
-
-
 /** A piece of Recently done is accepted (its result was taken: something of it accepted)
  *  or discarded (nothing taken: closed, reverted, expired, its Hive gone, or stopped). */
 export function doneOutcome(p: DonePiece): 'accepted' | 'discarded' {
   if (p.kind === 'run') return outcomeOf(p.run) === 'ok' ? 'accepted' : 'discarded';
   if (p.kind === 'line') return p.item.mark === 'ok' ? 'accepted' : 'discarded';
+  if (p.kind === 'local') return p.ended === 'merged' ? 'accepted' : 'discarded';
   return p.lines.some((x) => x.mark === 'ok') ? 'accepted' : 'discarded';
 }
 
@@ -404,41 +359,43 @@ export function doneOutcome(p: DonePiece): 'accepted' | 'discarded' {
 export interface DoneRowItem { key: string; piece: DonePiece; title: string; count: number; endAt: number; run: SwarmOutRun | null }
 
 /** One local calendar day of Recently done (see the header). ``day``: its local midnight
- *  (ms); ``n`` / ``accepted`` / ``discarded``: its pieces, before same-title rows merge. */
-export interface DoneDay { day: number; n: number; accepted: number; discarded: number; off: DoneRowItem[]; ok: DoneRowItem[] }
+ *  (ms); ``n``: its pieces, before same-title rows merge. */
+export interface DoneDay { day: number; n: number; off: DoneRowItem[]; ok: DoneRowItem[] }
 
-const localDay = (t: number): number => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+export const localDay = (t: number): number => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
 /** The title a piece's row shows (./title, without the package id). */
 export function donePieceTitle(p: DonePiece): string {
   if (p.kind === 'run') return shownTitle(p.run.title, p.run.wp);
   if (p.kind === 'line') return shownTitle(p.item.title, p.item.wp);
-  return displayTitle(p.plan.title);
+  return displayTitle(p.kind === 'local' ? p.title : p.plan.title);
 }
 
 /** Recently done by the local day each piece ended, the newest day first (see the
  *  header). *done*: boardPieces' ``done``, the latest first; a piece with no known end is
- *  on the day of *now*. A done plan of two packages or more is never merged. */
-export function doneDays(done: DonePiece[], now: number): DoneDay[] {
+ *  on the day of *now*. A done plan of two packages or more, and a pipeline of this machine, is never merged. *bucket*: the
+ *  stretch of time a piece falls in, by its first midnight (a day; a week for what is older). */
+export function doneDays(done: DonePiece[], now: number, bucket: (t: number) => number = localDay): DoneDay[] {
   const days = new Map<number, DoneDay>();
   const merged = new Map<string, DoneRowItem>();
   for (const p of done) {
     const end = p.endAt > 0 ? p.endAt : now;
-    const day = localDay(end);
+    const day = bucket(end);
     let d = days.get(day);
-    if (!d) { d = { day, n: 0, accepted: 0, discarded: 0, off: [], ok: [] }; days.set(day, d); }
+    if (!d) { d = { day, n: 0, off: [], ok: [] }; days.set(day, d); }
     const outcome = doneOutcome(p);
     d.n += 1;
-    if (outcome === 'accepted') d.accepted += 1; else d.discarded += 1;
     const title = donePieceTitle(p);
     const list = outcome === 'accepted' ? d.ok : d.off;
     const same = `${day}|${outcome}|${title}`;
-    const seen = p.kind === 'plan' ? undefined : merged.get(same);
+    // a task's row opens to its runs and a pipeline of this machine is listed nowhere else: each its own row
+    const alone = p.kind === 'plan' || p.kind === 'local';
+    const seen = alone ? undefined : merged.get(same);
     if (seen) { seen.count += 1; continue; }                // the list is the latest first
     const run = p.kind === 'run' ? p.run : p.kind === 'line' ? p.item.run : null;
     const row: DoneRowItem = { key: p.key, piece: p, title, count: 1, endAt: end, run };
     list.push(row);
-    if (p.kind !== 'plan') merged.set(same, row);
+    if (!alone) merged.set(same, row);
   }
   return [...days.values()].sort((a, b) => b.day - a.day);
 }

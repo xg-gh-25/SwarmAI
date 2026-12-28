@@ -1,5 +1,5 @@
 /**
- * Swarm Out › settings › SSH machines (../SwarmOutSettings SshMachinesSection; design
+ * Swarm Out › settings › SSH machines (../home/settings/SshMachines; design
  * 2026-11-24-swarm-out-ssh-machine §8).
  *
  * Questions: (1) does each machine show the one thing that decides whether it takes tasks
@@ -12,6 +12,7 @@
  * is no terminal), with no command to set, and are the rows read again until the new
  * certificate shows?
  */
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
@@ -30,7 +31,9 @@ vi.mock('../../../services/tauri', () => ({ isDesktop: () => desktop.on }));
 const copied = vi.fn(async (_: string) => true);
 vi.mock('../../../utils/clipboard', () => ({ copyToClipboard: (s: string) => copied(s) }));
 
-import { SshMachinesSection, forgetSettingsForTests, sshCommand } from '../SwarmOutSettings';
+import { SshMachinesSection } from '../home/settings/SshMachines';
+import { forgetSettingsForTests } from '../home/settings/data';
+import { sshCommand } from '../home/settings/machineState';
 import { TERMINAL_RUN_EVENT } from '../../common/settingsEvents';
 
 const now = Date.now() / 1000;
@@ -67,7 +70,9 @@ const row = (name: string) => screen.getAllByTestId('so-ssh-row').find((r) => r.
 describe('SSH machines section', () => {
   it('renders ssh machines section', async () => {
     const onError = vi.fn();
-    render(<SshMachinesSection onError={onError} />);
+    // the page's "Add a machine" opens the form
+    const Page = () => { const [on, set] = useState(false); return <><button type="button" data-testid="so-ssh-add" onClick={() => set(true)} /><SshMachinesSection onError={onError} adding={on} onAddingChange={set} /></>; };
+    render(<Page />);
     await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(5));
     expect(row('ok-box').dataset.tone).toBe('ok');
     // an expired certificate is the one thing to do, shown without opening the row

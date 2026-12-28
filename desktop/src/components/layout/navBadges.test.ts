@@ -1,14 +1,11 @@
 /**
- * navBadges — each surface's nav card counts what waits on the person there (Needs You
- * holds no pipeline run, Bot or Swarm Out run). Properties:
- * - Pipelines: this machine's runs only, by the overlay's "N for you" rule (a run asking
- *   a question or a confirmation; a stopped run is not "for you"); none while unread;
- * - Bots: the sum of the known attention_counts; none while unread.
+ * navBadges — each place's nav key counts what waits on the person there. Bots: the sum of the
+ * known attention_counts; none while unread. (Swarm Out's number: swarmOutCounts.test.tsx, and
+ * against its page swarm-out/home/__tests__/runsView.test.tsx.)
  */
 import { describe, it, expect } from 'vitest';
 import type { BotCard } from '../../services/bots';
-import type { PipelineAnalytics } from '../../services/pipelines';
-import { botsWaiting, pipelineWaiting } from './navBadges';
+import { botsWaiting } from './navBadges';
 
 const bot = (id: string, attention_count: number | null | undefined) =>
   ({ id, name: id, attention_count }) as BotCard;
@@ -20,37 +17,5 @@ describe('botsWaiting', () => {
   it('nothing read: no badge; nothing waiting: 0 (the card shows none)', () => {
     expect(botsWaiting(undefined)).toBeUndefined();
     expect(botsWaiting([bot('inbox', 0)])).toBe(0);
-  });
-});
-
-const run = (o: Record<string, unknown>) => ({
-  id: 'run_x', requirement: 'Req', status: 'completed', profile: 'full', progress: '8/8', cycleTimeMin: 20,
-  tokensActual: null, createdAt: '2026-10-31T10:00:00Z', updatedAt: '2026-10-31T10:20:00Z', pauseKind: null,
-  needsYou: false, landedAs: null, checkpointReason: null, ownerSessionId: 'owner-1', notLanded: false,
-  reportPath: null, auditCard: null, finishedAt: '2026-10-31T10:20:00Z', activeS: null, billedTokens: null,
-  costUsd: null, humanDecisions: 0, interventions: null, landing: 'landed', notLandedReason: null, rework: 0, audit: [], ...o,
-});
-const analytics = (runs: Record<string, unknown>[][]): PipelineAnalytics => ({
-  overall: {} as PipelineAnalytics['overall'], trend: [],
-  byProject: runs.map((r, i) => ({ project: `P${i}`, runs: r })) as unknown as PipelineAnalytics['byProject'],
-});
-
-describe('pipelineWaiting', () => {
-  const A = analytics([
-    [run({ id: 'done' }),
-      run({ id: 'ask', status: 'paused', pauseKind: 'decision', needsYou: true, landing: null }),
-      run({ id: 'drop', status: 'abandoned', needsYou: true, landing: null })],
-    [run({ id: 'stop', status: 'paused', pauseKind: 'stopped', checkpointReason: 'user_stop', needsYou: true, landing: null }),
-      run({ id: 'lost', status: 'paused', pauseKind: 'stopped', checkpointReason: 'session_lost', needsYou: true, landing: null }),
-      run({ id: 'going', status: 'running', landing: null, finishedAt: null })],
-  ]);
-
-  it("counts only the person's own: a run's question and a run they stopped", () => {
-    // the dropped run and the one whose tab closed are Swarm's to carry (its list)
-    expect(pipelineWaiting(A)).toBe(2);
-  });
-  it('none while the analytics are unread; 0 when nothing waits', () => {
-    expect(pipelineWaiting(undefined)).toBeUndefined();
-    expect(pipelineWaiting(analytics([[run({ id: 'done' })]]))).toBe(0);
   });
 });

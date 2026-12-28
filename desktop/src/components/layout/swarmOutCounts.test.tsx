@@ -1,62 +1,65 @@
 /**
- * useSwarmOutCounts: what waits in Swarm Out is one number for every page that says it
- * (the nav's badge, Needs You's line), its own conversation's question included.
+ * useSwarmOutCounts / useWaitingKnown: what waits in Swarm Out is one number for every page that
+ * says it (the nav's key, Needs You's line). Questions: does it count the runs, this machine's
+ * pipelines and its own conversation; does a failed or missing read leave what is known, and say
+ * that not everything is?
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
-let activity: { waiting: number; running: number } | null = null;
-vi.mock('../swarm-out/useSwarmOutActivity', () => ({ useSwarmOutActivity: () => activity }));
-import { publishMainPlace } from '../../stores/mainPlaceStore';
+const runs = vi.hoisted(() => ({ now: { data: null as unknown, failed: false } }));
+vi.mock('../swarm-out/runsPoll', () => ({ useSharedRuns: () => runs.now, reloadRuns: () => {} }));
+import { publishSwarmOutAsks } from '../../stores/mainPlaceStore';
+import { analytics, answer, ask, asking, local, localAsks, one } from '../swarm-out/home/__tests__/homeRuns';
 import { overlayQuery } from './overlayQueries';
 import { useSwarmOutCounts, useWaitingKnown } from './navBadges';
 
-const place = (swarmOutWaits: boolean) => publishMainPlace({ at: 'chats', working: false, swarmOutWaits, strip: '' });
-const read = () => {
+const place = publishSwarmOutAsks;
+const read = <T,>(hook: () => T, o: { bots?: unknown[]; pipelines?: unknown } = {}) => {
   const qc = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
-  return renderHook(() => useSwarmOutCounts(), {
-    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
-  });
+  if (o.bots) qc.setQueryData(overlayQuery.botsAttention().queryKey, o.bots as never);
+  if (o.pipelines) qc.setQueryData(overlayQuery.pipelineAnalytics().queryKey, o.pipelines as never);
+  return renderHook(hook, { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider> });
 };
+const a = asking('a');
 
-afterEach(() => { activity = null; place(false); });
+beforeEach(() => { runs.now = { data: null, failed: false }; });
+afterEach(() => { place(false); });
 
 describe('useSwarmOutCounts', () => {
-  it('counts the question of its own conversation with the runs that wait', () => {
-    activity = { waiting: 1, running: 2 };
-    const { result } = read();
-    expect(result.current).toEqual({ waiting: 1, running: 2 });
+  it('counts the runs, the pipelines of this machine and the question of its own conversation', () => {
+    runs.now = { data: answer([a, one('b', 'running')], [ask(a)]), failed: false };
+    const { result } = read(useSwarmOutCounts, { pipelines: analytics({ P: [localAsks('q'), local('go')] }) });
+    expect(result.current).toEqual({ waiting: 2, running: 2, known: true });
     act(() => place(true));
-    expect(result.current).toEqual({ waiting: 2, running: 2 });
+    expect(result.current).toEqual({ waiting: 3, running: 2, known: true });
   });
 
-  it('is unknown while nothing was read, unless its conversation waits', () => {
-    const { result } = read();
-    expect(result.current).toBeUndefined();
-    act(() => place(true));
-    expect(result.current).toEqual({ waiting: 1, running: 0 });
+  it('a read that failed after it once answered is not known any more, and keeps its numbers', () => {
+    runs.now = { data: answer([one('b', 'running')]), failed: true };
+    const { result } = read(useSwarmOutCounts, { pipelines: analytics({}) });
+    expect(result.current).toEqual({ waiting: 0, running: 1, known: false });
+  });
+
+  it('while something is unread it is the part that is known', () => {
+    const { result } = read(useSwarmOutCounts, { pipelines: analytics({ P: [localAsks('q')] }) });
+    expect(result.current).toEqual({ waiting: 1, running: 0, known: false });
   });
 });
 
 describe('useWaitingKnown', () => {
   it('is true only when the runs, the pipelines and every Bot were read', () => {
-    const known = (runs: typeof activity, bots?: unknown[], pipelines?: unknown) => {
-      activity = runs;
-      const qc = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
-      if (bots) qc.setQueryData(overlayQuery.botsAttention().queryKey, bots as never);
-      if (pipelines) qc.setQueryData(overlayQuery.pipelineAnalytics().queryKey, pipelines as never);
-      return renderHook(() => useWaitingKnown(), {
-        wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
-      }).result.current;
+    const known = (data: unknown, bots?: unknown[], pipelines?: unknown) => {
+      runs.now = { data, failed: false };
+      return read(useWaitingKnown, { bots, pipelines }).result.current;
     };
-    const runs = { waiting: 0, running: 0 };
-    const read = { byProject: [] };
-    expect(known(runs, [{ attention_count: 0 }], read)).toBe(true);
-    expect(known(null, [{ attention_count: 0 }], read)).toBe(false);
-    expect(known(runs, [{ attention_count: null }], read)).toBe(false);
-    expect(known(runs, undefined, read)).toBe(false);
-    expect(known(runs, [])).toBe(false);
+    const all = analytics({});
+    expect(known(answer([]), [{ attention_count: 0 }], all)).toBe(true);
+    expect(known(null, [{ attention_count: 0 }], all)).toBe(false);
+    expect(known(answer([]), [{ attention_count: null }], all)).toBe(false);
+    expect(known(answer([]), undefined, all)).toBe(false);
+    expect(known(answer([]), [])).toBe(false);
   });
 });

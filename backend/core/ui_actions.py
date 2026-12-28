@@ -156,8 +156,8 @@ def _expected_post_state(cmd: str) -> str:
         )
     if cmd == "show-pipeline":
         return (
-            "nothing in the 'Current UI State' section: the pipelines are a view of Swarm Out, "
-            "not an overlay. The person is now in Swarm Out, on its Pipelines view; "
+            "nothing in the 'Current UI State' section: the pipelines are in Swarm Out, "
+            "not an overlay. The person is now in Swarm Out, on Runs with only the pipelines shown; "
             "back-to-chat brings them back to their chat"
         )
     if cmd.startswith("show-"):

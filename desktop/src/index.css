@@ -317,9 +317,6 @@
   --text-title--line-height: 22px;
   --text-display: 20px;
   --text-display--line-height: 26px;
-  /* a headline figure (the Swarm Out idle hero's numbers, the history's verdict) */
-  --text-figure: 28px;
-  --text-figure--line-height: 34px;
 
   /* Primary colors (unchanged for both themes) */
   --color-primary: #2b6cee;
@@ -2160,30 +2157,17 @@ body {
 .round-outcome { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--color-text-muted); }
 .round-outcome[data-outcome="changed"] { color: color-mix(in srgb, var(--color-git-added) 62%, var(--color-text)); }
 
-/* the Pipelines Line (components/layout/PipelineLine): light purple marks what the
-   dispatching agent holds (it judges a run come back from a Hive); a running track's
-   segment moves, still under reduced motion */
+/* light purple marks what the dispatching agent holds (it judges a run come back from a
+   Hive) */
 :root { --line-judge: #6d5bd0; }
 :root.dark { --line-judge: #a395f2; }
 /* a version the person made (Pollinate's version track): the same violet, its own name */
 :root { --line-person: #6d5bd0; }
 :root.dark { --line-person: #a395f2; }
-.pipeline-line-flow {
-  background-image: repeating-linear-gradient(90deg, color-mix(in srgb, white 55%, transparent) 0 3px, transparent 3px 14px);
-  animation: pipeline-line-flow 1.1s linear infinite;
-}
-@keyframes pipeline-line-flow { from { background-position: 0 0; } to { background-position: 14px 0; } }
-@media (prefers-reduced-motion: reduce) { .pipeline-line-flow { animation: none; } }
 
-/* Swarm Out board (components/swarm-out/RunBoard, HistoryView, SwarmOutSettings; the
-   Pipeline, Needs You and C&M cards reuse these classes). Motion only says what changed:
-   a new card or row arriving, a number that changed, a task that needs the person (a few
-   breaths, then a still amber edge). Something in progress has one quiet sign: its dot
-   breathes slowly; nothing else loops (a dashboard open all day must stay calm, and a
-   ring, a flowing bar and a blinking caret on every running card read as constant
-   refreshing). The current station is marked by its colour and halo, the segment after it
-   by a still partial fill. Only a card that opens something (so-card--click) lifts on
-   hover. Every one stops under reduced motion. */
+/* Shared looks of Swarm Out's older parts, used by other pages too (its own page:
+   components/swarm-out/home/home.css, list/list.css). Something in progress has one quiet
+   sign, a dot that breathes slowly. All still under reduced motion. */
 /* Swarm Out data colours (the History view's charts: the day bars, the cost split, the
    group bars, the cost table's bars). A chart is read for its shape, so it is drawn quiet:
    each status colour mixed into the card, for both themes (the mix follows the theme's own
@@ -2199,42 +2183,10 @@ body {
   --so-data-ok-ink: color-mix(in srgb, var(--color-status-success) 75%, var(--color-text));
 }
 @keyframes so-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
-@keyframes so-glow {
-  0%, 100% { box-shadow: 0 1px 2px rgb(15 23 42 / .06), 0 0 0 0 transparent; }
-  50% { box-shadow: 0 1px 2px rgb(15 23 42 / .06), 0 0 0 4px color-mix(in srgb, var(--color-status-warning) 16%, transparent); }
-}
-@keyframes so-enter { from { opacity: 0; transform: translateY(-8px) scale(.985); } to { opacity: 1; transform: none; } }
-@keyframes so-fresh {
-  0% { background: color-mix(in srgb, var(--color-status-success) 18%, transparent); opacity: 0; transform: translateY(-6px); }
-  15% { opacity: 1; transform: none; }
-  100% { background: transparent; }
-}
-@keyframes so-pop { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
-@keyframes so-bump { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.25); } }
 @keyframes so-view-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .so-live { animation: so-breathe 2.8s ease-in-out infinite; }
-/* the idle hero's honeycomb (RunBoard IdleHero): one cell per place, breathing in turn; the
-   one animation on the run view while nothing runs */
-@keyframes so-hex-breathe { 0%, 100% { fill-opacity: .10; } 50% { fill-opacity: .28; } }
-.so-hex-cell { fill-opacity: .14; animation: so-hex-breathe 4.8s ease-in-out infinite; }
-/* the run view keeps four type sizes (16 / 14 / 13 / 12 px): its package chips are 12 px */
-.so-board .so-wp { font-size: var(--text-small); line-height: 17px; }
 .so-card { transition: box-shadow .18s ease, transform .18s ease, border-color .3s ease; box-shadow: 0 1px 2px rgb(15 23 42 / .06), 0 2px 8px rgb(15 23 42 / .04); }
-.so-card--click:hover { transform: translateY(-1px); box-shadow: 0 4px 16px rgb(15 23 42 / .10); }
 :root.dark .so-card { box-shadow: 0 1px 2px rgb(0 0 0 / .3); }
-:root.dark .so-card--click:hover { box-shadow: 0 6px 20px rgb(0 0 0 / .45); }
-.so-card--you { animation: so-glow 2.6s ease-in-out 3; }
-.so-card--you::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--color-status-warning); }
-.so-card .so-hover { opacity: 0; transition: opacity .15s ease; }
-.so-card:hover .so-hover, .so-card:focus-within .so-hover { opacity: 1; }
-/* a touch screen cannot hover: the card's buttons are shown, never tappable unseen */
-@media (hover: none) { .so-card .so-hover { opacity: 1; } }
-.so-flow { position: relative; overflow: hidden; }
-.so-flow::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--so-c) 0 40%, transparent 40%); opacity: .7; }
-.so-enter { animation: so-enter .32s cubic-bezier(.2, .8, .2, 1) both; }
-.so-fresh { animation: so-fresh 1.6s ease; }
-.so-pop { animation: so-pop .35s cubic-bezier(.3, 1.6, .5, 1); }
-.so-bump { animation: so-bump .3s cubic-bezier(.3, 1.6, .5, 1); }
 .so-view-in { animation: so-view-in .22s ease; }
 .so-grow { transform-origin: bottom; transition: transform .5s cubic-bezier(.2, .8, .2, 1); }
 .so-width { transition: width .5s cubic-bezier(.2, .8, .2, 1); }
@@ -2246,17 +2198,10 @@ body {
 .so-switch[aria-checked="true"] { background: var(--color-status-success); }
 .so-switch[aria-checked="true"]::after { transform: translateX(16px); }
 .so-switch:disabled { opacity: .5; }
-/* a group's rail (design 2026-11-30-runs-grouped-by-plan §4.3): one thin line that holds the
-   pieces of one piece of work together, a tick to each; quiet (no colour, no box) */
-.so-rail { position: relative; padding-left: 16px; display: flex; flex-direction: column; gap: 10px; list-style: none; margin: 8px 0 0; }
-.so-rail::before { content: ""; position: absolute; left: 3px; top: 4px; bottom: 16px; width: 1px; background: var(--color-border); }
-.so-rail > li { position: relative; min-width: 0; }
-.so-rail > li::before { content: ""; position: absolute; left: -13px; top: 17px; width: 9px; height: 1px; background: var(--color-border); }
-.so-wp { font-size: 11px; font-weight: 700; line-height: 17px; padding: 0 5px; border-radius: 5px; color: var(--color-text-secondary); background: var(--color-bg-chrome); box-shadow: inset 0 0 0 1px var(--color-border); white-space: nowrap; }
+.so-wp { font-size: var(--text-meta); font-weight: 600; line-height: 17px; padding: 0 5px; border-radius: 5px; color: var(--color-text-secondary); background: var(--color-bg-chrome); box-shadow: inset 0 0 0 1px var(--color-border); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
-  .so-live, .so-card--you, .so-enter, .so-fresh, .so-pop, .so-bump,
-  .so-view-in, .so-hex-cell { animation: none; }
-  .so-card, .so-card--click:hover, .so-grow, .so-width, .so-expand, .so-switch, .so-switch::after, .so-card .so-hover { transition: none; transform: none; }
+  .so-live, .so-view-in { animation: none; }
+  .so-card, .so-grow, .so-width, .so-expand, .so-switch, .so-switch::after { transition: none; transform: none; }
 }
 
 /* Run card overlay (RunOverlay, PipelineRunCard). Three layers: the page behind is

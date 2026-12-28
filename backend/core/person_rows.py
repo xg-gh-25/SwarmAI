@@ -50,7 +50,7 @@ PERSON, SYSTEM, CHANNEL = "person", "system", "channel"
 _ORIGIN_OF_KIND = {"user_message": PERSON, "system_prompt": SYSTEM, "channel_message": CHANNEL}
 #: ``metadata.origin`` values of a row that is not the person's
 _SYSTEM_MARKS = frozenset({"host", "wake"})
-#: how the prompts the Pipelines view sends on a click begin: the one that continues a run
+#: how the prompts a pipeline run's card sends on a click begin: the one that continues a run
 #: (core/pipeline_human.continue_prompt) and the note put in front of it after a decision
 #: was answered there (desktop PipelineRunCard; earlier also on Needs You). The whole fixed
 #: shape, never the first words alone: "I answered decision 2 wrong, undo it" is the person's
@@ -98,7 +98,7 @@ def _product_openings() -> tuple[str, ...]:
 
 def is_click_prompt(text: str) -> bool:
     """*text* is a prompt the ledger records as the person's send though the product wrote
-    it: the Pipelines view's continue prompt and decision note, the Brain Hub's "Continue
+    it: a pipeline run card's continue prompt and decision note, the Brain Hub's "Continue
     setup", a ToDo dispatched into a Swarm Out tab that has no session yet, and on a Hive the task a Host dispatched (the Host's client speaks for the
     person there, routers/chat ``_input_origin``)."""
     from core.ddd_setup_state import is_resume_prompt

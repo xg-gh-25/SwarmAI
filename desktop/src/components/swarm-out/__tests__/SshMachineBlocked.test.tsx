@@ -1,13 +1,13 @@
 /**
  * An SSH machine that cannot keep a task (backend core/carriers/ssh health_reason: its disk
  * nearly full, or its Hive restarting in a loop) says so on its row, the way an expired
- * certificate does: in the settings list (../SwarmOutSettings SshMachinesSection, with what to do
- * in its attention strip) and on its place in the Swarm Out header (../FleetPills).
+ * certificate does: in the settings list (../home/settings/SshMachines, with what to do
+ * in its attention strip) and in the Runs view (../home/FirstLine Machines).
  *
  * Questions: (1) is each such machine red with its own word, does its strip say how much
  * disk is free (and that an update clears the Hive's build cache) or how often the Hive
  * restarted, and does its Update now button start the machine's update; (2) is the reason said before "unreachable", which it explains; (3) is a machine
- * with nothing wrong still green, and is its place in the header red with the same word?
+ * with nothing wrong still green, and does the Runs view name it, red, with the same word?
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
@@ -24,8 +24,10 @@ vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
 vi.mock('../../../services/tauri', () => ({ isDesktop: () => true }));
 vi.mock('../../../services/awsAccount', () => ({ awsAccountService: { get: vi.fn(async () => ({ hive: null })) } }));
 
-import { SshMachinesSection, forgetSettingsForTests, sshTone } from '../SwarmOutSettings';
-import { FleetPills } from '../FleetPills';
+import { SshMachinesSection } from '../home/settings/SshMachines';
+import { forgetSettingsForTests } from '../home/settings/data';
+import { sshTone } from '../home/settings/machineState';
+import { Machines } from '../home/FirstLine';
 import type { SshMachine } from '../../../services/hive';
 import type { SwarmOutFleetHive } from '../../../services/swarmOut';
 import i18n from '../../../i18n';
@@ -86,17 +88,16 @@ describe('an SSH machine that cannot keep a task', () => {
     expect(sshTone(m({ blocked: null, reachable: false }), Date.now(), t).word).toBe(i18n.t('swarmOut.fleet.unreachable'));
   });
 
-  it('its place in the header is red with the same word', async () => {
+  it('above the runs it is named, red, with the same word', async () => {
     const hive = (name: string, blocked: SwarmOutFleetHive['blocked']): SwarmOutFleetHive => ({
       name, status: 'running', region: 'us-east-1', version: '2.7.0', instance_type: null, reachable: true,
       streaming: 0, saturated: false, memory_percent: 10, carrier: 'ssh', cert_valid_until: null, blocked });
-    render(<FleetPills fleet={{ running: 3, hives: [hive('ok-box', null), hive('full-box', 'disk_full'), hive('loop-box', 'crash_loop')] }}
+    render(<Machines fleet={{ running: 3, hives: [hive('ok-box', null), hive('full-box', 'disk_full'), hive('loop-box', 'crash_loop')] }}
       failed={false} />);
-    // every place in the header's list; the two that take no task are pills of their own
-    const places = await screen.findAllByTestId('so-fleet-place');
-    expect(places.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
-    const pills = screen.getAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => p.getAttribute('title'))).toEqual([i18n.t('swarmOut.ssh.diskFull'), i18n.t('swarmOut.ssh.crashLoop')]);
+    // the one that can take work is not listed
+    const places = await screen.findAllByTestId('sh-blocked-place');
+    expect(places.map((p) => p.dataset.tone)).toEqual(['error', 'error']);
+    [i18n.t('swarmOut.ssh.diskFull'), i18n.t('swarmOut.ssh.crashLoop')].forEach((word, i) => expect(places[i].textContent).toContain(word));
   });
 });
 
@@ -149,11 +150,11 @@ describe('an SSH machine whose sign-in for private work lapsed', () => {
     expect(sshTone(m({ blocked: 'signin_expired', reachable: false }), Date.now(), t).word)
       .toBe(i18n.t('swarmOut.fleet.unreachable'));
     cleanup();
-    render(<FleetPills fleet={{ running: 1, hives: [{ name: 'signin-box', status: 'running', region: 'us-east-1',
+    render(<Machines fleet={{ running: 1, hives: [{ name: 'signin-box', status: 'running', region: 'us-east-1',
       version: '2.7.0', instance_type: null, reachable: true, streaming: 0, saturated: false, memory_percent: 10,
       carrier: 'ssh', cert_valid_until: null, blocked: 'signin_expired' }] }} failed={false} />);
-    const [pill] = await screen.findAllByTestId('so-fleet-pill');
-    expect(pill.dataset.tone).toBe('attention');
-    expect(pill.getAttribute('title')).toBe(i18n.t('swarmOut.ssh.signinExpired'));
+    const place = await screen.findByTestId('sh-blocked-place');
+    expect(place.dataset.tone).toBe('attention');
+    expect(place.textContent).toContain(i18n.t('swarmOut.ssh.signinExpired'));
   });
 });

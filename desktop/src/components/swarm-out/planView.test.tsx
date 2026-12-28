@@ -1,12 +1,11 @@
 /**
- * Dispatch plans on the run board (design docs/design/2026-11-30-runs-grouped-by-plan.md
- * §4.3): is a session's plan drawn as a group of its runs, and is a duration worded as the
- * backend words it?
+ * Dispatch plans where they are read (./PlanView): does a chat tab's Canvas draw a session's plan
+ * as one task with its runs, and is a duration worded as the backend words it?
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { swarmOutService, type DispatchPlanView, type SwarmOutRun } from '../../services/swarmOut';
-import { RunBoard } from './RunBoard';
+import { SessionRuns } from './list/SessionRuns';
 import { planDuration } from './PlanView';
 import { _resetSharedPolls } from './runsPoll';
 import i18n from '../../i18n';
@@ -58,24 +57,16 @@ beforeEach(() => {
 });
 
 describe('dispatch plans', () => {
-  it('draws the plan in the Canvas Runs tab as a group of its runs, not a section of its own', async () => {
+  it('draws the plan in the Canvas Runs tab as one task with its runs, by number', async () => {
     svc.plans.mockResolvedValue([plan()]);
     const rows = ROWS().map((r, i) => ({ ...r, plan: 'pl_3f9a1c2e', wp: ['W1', 'W2', 'W6'][i] }));
-    render(<RunBoard scope="session" sessionId={SID} compact now={NOW}
-      source={{ data: { runs: rows, asks: [], answered: [] } as never, failed: false, reload: () => undefined }} />);
-    await waitFor(() => expect(screen.getByTestId('so-group').textContent).toContain('Elastic Hive'));
+    render(<SessionRuns sessionId={SID} data={{ runs: rows, asks: [], answered: [] } as never} failed={false} now={NOW} reload={() => undefined} />);
+    await waitFor(() => expect(screen.getByTestId('rl-card').textContent).toContain('Elastic Hive'));
     expect(svc.plans).toHaveBeenCalledWith({ session: SID });
-    expect(screen.queryByTestId('so-plans')).toBeNull();
-    const g = screen.getByTestId('so-group');
-    expect(within(screen.getByTestId('so-running')).getByTestId('so-group')).toBe(g);
-    expect(within(g).getAllByTestId('so-run-card').map((c) => c.dataset.id)).toEqual(['so_000000000002', 'so_000000000006']);
-    expect(within(g).getByTestId('so-group-line').dataset.wp).toBe('W1');
-    expect(within(g).getByTestId('so-group-ghost').dataset.wp).toBe('W8');
-    expect(within(g).getByTestId('so-group-line-says').textContent).toBe('W8 waits for W6');
-    expect(within(g).getByTestId('so-group-progress').textContent).toBe('1/4 done · 1h47m');
-    // sent before its upstream: one small mark on its card, said on hover
-    const w6 = within(g).getAllByTestId('so-run-card')[1];
-    expect(within(w6).getByTestId('so-mark').getAttribute('title')).toContain('sent before upstream W1 was done');
+    expect(screen.getAllByTestId('rl-card')).toHaveLength(1);
+    expect(screen.getAllByTestId('rl-run').map((e) => `${e.dataset.n}:${e.dataset.state}`)).toEqual(['1:done', '2:review', '3:run', '4:waits']);
+    // sent before the run it waits for was done: said on its row
+    expect(within(screen.getAllByTestId('rl-run')[2]).getByTestId('rl-why').textContent).toContain('1');
   });
 
   it('says durations as the text DAG does', () => {

@@ -57,7 +57,7 @@ test('a finished run: its result, its changes, its session beside it and back, a
   await page.goto('/');
   await page.getByTestId('nav-swarm-out').click();
   const dashboard = page.getByTestId('swarm-out-dashboard');
-  await page.getByTestId('swarm-out-view-history').click();
+  await dashboard.getByTestId('sh-week-line').click();
   await dashboard.getByTestId('history-show-all').click();
   await dashboard.getByTestId('so-done-row').filter({ hasText: TITLE }).click();
 

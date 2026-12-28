@@ -33,7 +33,8 @@ import { boardParts } from '../../components/swarm-out/runReview';
 import { readRuns, reloadRuns, sessionScope, subscribeRuns, type Shared } from '../../components/swarm-out/runsPoll';
 import { minuteNow, runsMarkOf, type RunsMark } from '../../components/swarm-out/sessionRuns';
 import { displayTitle } from '../../components/swarm-out/title';
-import { isHiveTab } from './swarmOut';
+import { publishSwarmOutAsks } from '../../stores/mainPlaceStore';
+import { isHiveTab, SWARM_OUT_TAB_ID } from './swarmOut';
 import {
   backgroundItems, deriveTaskState, readLastTurn, type LastTurn, type SourceState, type TaskFacts, type TaskItem, type TaskState,
 } from './taskState';
@@ -284,6 +285,11 @@ export function useTaskStates(tabIds: string[], getTab: (tabId: string) => TaskT
     return heldRef.current.value;
   };
   const states = useSyncExternalStore(subscribe, read);
+
+  // Swarm Out counts its own conversation when that asks; a run it sent that waits is counted as a run
+  const hub = states[SWARM_OUT_TAB_ID]?.state;
+  const hubAsks = hub?.kind === 'waits_for_you' && hub.what.type !== 'run';
+  useEffect(() => { publishSwarmOutAsks(hubAsks); }, [hubAsks]);
 
   // Ask once for what is older than the newest turn's end.
   const askedForRef = useRef(0);

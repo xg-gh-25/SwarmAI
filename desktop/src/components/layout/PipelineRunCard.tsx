@@ -1,5 +1,5 @@
 /**
- * PipelineRunCard — a local pipeline run's big card, over the Pipelines overlay (design
+ * PipelineRunCard — a local pipeline run's big card, over the page that lists it (design
  * docs/design/2026-11-01-brain-eval-and-runs.md §4.2, option B). It is laid out like the
  * Swarm Out run card (swarm-out/RunOverlay) and reads one record, GET
  * /pipelines/{id}/view, so a local run and a Hive run read the same way:

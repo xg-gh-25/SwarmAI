@@ -1,7 +1,7 @@
 /**
  * brainMapModel — what a Brain's page says about the Brain, worked out from the records the
  * backend already produced (GET /ddd/brains[/{name}]). No React, no fetch. A Brain holds
- * knowledge only: Runs, their waits and their autonomy live in Pipelines and Swarm Out
+ * knowledge only: Runs, their waits and their autonomy live in Swarm Out
  * (design docs/design/2026-11-01-brain-eval-and-runs.md §2), so nothing here reads a Run.
  *
  * Exports:

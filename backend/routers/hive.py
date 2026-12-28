@@ -131,7 +131,7 @@ ELASTIC_NOT_EC2 = "This is Elastic Workers: turn it off in Swarm Out › setting
 NOT_IDLE_STOPPED = "The Host never stops this machine, so it has no idle stop to set."
 
 #: the per-Hive idle stop's minutes besides 0 (always on) and null (the default): the range
-#: of the Swarm Out › settings selector (desktop SwarmOutSettings IDLE_CHOICES)
+#: of the Swarm Out › settings selector (desktop swarm-out/home/settings/AddMachine IDLE_CHOICES)
 IDLE_MINUTES_MIN = 30
 IDLE_MINUTES_MAX = 480
 

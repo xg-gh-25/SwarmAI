@@ -1,6 +1,6 @@
 /**
- * PipelineEval — the Pipelines overlay's Eval tab (design: Knowledge/Mockups/
- * 2026-11-24-pipeline-eval-redesign.html): how SwarmAI's own pipeline runs did, the last
+ * PipelineEval — the evaluation of the pipelines, the second tab of the Runs view's "last 7
+ * days" (swarm-out/home/Week): how SwarmAI's own pipeline runs did, the last
  * 15 days against the 15 before, both cut at local midnight (pipelineRows.evalHalves; the
  * analytics window is 30 days), over the rows the shared filter left.
  *
@@ -12,6 +12,7 @@
  *   entries given / written back per run.
  * - Stepped in: the finished runs of the last 15 days someone stepped into, how (answers,
  *   corrections, rescues), each opening its big card.
+ * - Where a run's time goes, stage by stage (./pipelineParts StageMinutes).
  * - By Brain: runs, the share nobody stepped into, median minutes and cost per run.
  * Which runs count as autonomous, and every count behind them, are the summary's
  * (core.run_interventions, run_protocol.usage): read as they are. A measure nothing
@@ -22,7 +23,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TONE_VAR } from '../swarm-out/tone';
-import { Meta, When } from './PipelineLine';
+import { Meta, StageMinutes, When } from './pipelineParts';
 import {
   EVAL_HALF_DAYS, evalByBrain, evalDays, evalMeasures, steppedIn, tokenM, type EvalPeriod, type PipelineRow,
 } from './pipelineRows';
@@ -226,11 +227,13 @@ export function PipelineEval({ rows, now, onOpen, compact = false }: {
         )}
       </section>
 
-      <section className={`${card} px-[18px] py-4 mt-8`} data-testid="pipeline-eval-brains">
-        <div className="flex items-baseline gap-2 mb-2">
+      <StageMinutes rows={rows} />
+
+      <section className={`${card} px-[18px] py-4 mt-8 sh-brain-rows`} data-testid="pipeline-eval-brains">
+        <p className="flex items-baseline gap-2 mb-2">
           <span className="text-body font-semibold">{t('ui.PipelineOverlay.ev_byBrain')}</span>
           <span className={`ml-auto text-small ${muted}`}>{t('ui.PipelineOverlay.ev2_lastDays', { days: 2 * EVAL_HALF_DAYS })}</span>
-        </div>
+        </p>
         <div className={`grid gap-x-3.5 items-center text-meta pb-1 ${muted}`}
           style={{ gridTemplateColumns: compact ? 'minmax(0,1fr) 40px minmax(90px,1.2fr) 64px' : 'minmax(0,1.4fr) 50px minmax(120px,1.6fr) 70px 80px' }}>
           <span>{t('ui.PipelineOverlay.brainFilter')}</span><span className="text-right">{t('ui.PipelineOverlay.ev2_runs')}</span>

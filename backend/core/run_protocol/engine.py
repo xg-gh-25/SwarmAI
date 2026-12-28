@@ -1174,7 +1174,7 @@ class RunEngine:
         return out
 
     def display_models(self, events: list[Mapping[str, Any]]) -> dict[str, Any]:
-        """The read models the Pipelines Line and Eval show, from the run's events:
+        """The read models Swarm Out shows of a pipeline, from the run's events:
         ``stage_timeline`` (when each stage was entered and where its time went,
         run_protocol.timeline) and ``knowledge`` (entries given and written back,
         run_protocol.knowledge_counts). For display only, so neither ever stops the

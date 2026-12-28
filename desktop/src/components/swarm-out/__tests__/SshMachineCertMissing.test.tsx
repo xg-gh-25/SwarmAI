@@ -25,8 +25,10 @@ vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
 vi.mock('../../../services/tauri', () => ({ isDesktop: () => true }));
 vi.mock('../../../services/awsAccount', () => ({ awsAccountService: { get: vi.fn(async () => ({ hive: null })) } }));
 
-import { SshMachinesSection, forgetSettingsForTests, timeLeft } from '../SwarmOutSettings';
-import { FleetPills } from '../FleetPills';
+import { SshMachinesSection } from '../home/settings/SshMachines';
+import { forgetSettingsForTests } from '../home/settings/data';
+import { timeLeft } from '../home/settings/machineState';
+import { Machines } from '../home/FirstLine';
 import type { SwarmOutFleetHive } from '../../../services/swarmOut';
 import i18n from '../../../i18n';
 
@@ -70,16 +72,16 @@ describe('an SSH machine without a certificate file', () => {
     expect(within(row('ok-box')).queryByTestId('so-ssh-renew-box')).toBeNull();
   });
 
-  it('its place in the header is amber with the same word', async () => {
+  it('above the runs it is named, amber, with the same word', async () => {
     const hive = (name: string, blocked: SwarmOutFleetHive['blocked']): SwarmOutFleetHive => ({
       name, status: 'running', region: 'us-east-1', version: '2.7.0', instance_type: null, reachable: true,
       streaming: 0, saturated: false, memory_percent: 10, carrier: 'ssh', cert_valid_until: null, blocked });
-    render(<FleetPills fleet={{ running: 2, hives: [hive('ok-box', null), hive('no-cert-box', 'cert_missing')] }}
+    render(<Machines fleet={{ running: 2, hives: [hive('ok-box', null), hive('no-cert-box', 'cert_missing')] }}
       failed={false} />);
-    const places = await screen.findAllByTestId('so-fleet-place');
-    expect(places.map((p) => p.dataset.tone)).toEqual(['ok', 'attention']);
-    const pills = screen.getAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => p.getAttribute('title'))).toEqual([i18n.t('swarmOut.ssh.certMissing')]);
+    // the one that can take work is not listed
+    const places = await screen.findAllByTestId('sh-blocked-place');
+    expect(places.map((p) => p.dataset.tone)).toEqual(['attention']);
+    [i18n.t('swarmOut.ssh.certMissing')].forEach((word, i) => expect(places[i].textContent).toContain(word));
   });
 });
 

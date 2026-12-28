@@ -12,7 +12,7 @@
  *   nothing more); creating is started, never waited for; when the "can it create" check
  *   fails for the chosen region the step says what is missing and the wizard goes on.
  * More Hives are added one at a time in the Swarm Out tab's settings view
- * (swarm-out/SwarmOutSettings: Hives, Elastic Workers), the one place for where tasks run.
+ * (swarm-out/home/SettingsView: Hives, Elastic Workers), the one place for where tasks run.
  */
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';

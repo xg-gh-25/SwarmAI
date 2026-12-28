@@ -25,6 +25,8 @@ import { backgroundAgentsStore } from '../../../stores/backgroundAgentsStore';
 import { messageStoreRegistry } from '../../../stores/MessageStore';
 import { modelWaitStore } from '../../../stores/modelWaitStore';
 import { sessionWorkStore, toSessionWork, type SessionWork } from '../../../stores/sessionWorkStore';
+import { useSwarmOutAsks } from '../../../stores/mainPlaceStore';
+import { SWARM_OUT_TAB_ID } from '../swarmOut';
 import { taskFactsOf, useTaskStates, type TaskSources, type TaskTab } from '../useTaskStates';
 
 const runsFn = vi.mocked(swarmOutService.runs);
@@ -348,6 +350,19 @@ describe('the hook', () => {
     await flush();
     act(() => sessionWorkStore.applySnapshot({ s1: work() }, Date.now()));
     expect(h.result.current.A.state).toMatchObject({ kind: 'stopped_early', why: 'error', code: 'MODEL_REGION_BLOCKED' });
+  });
+
+  it('Swarm Out\'s own conversation asks only for a question of its own, not for a run it sent that waits', async () => {
+    runsFn.mockResolvedValue(answer(run('r', { stage: 'awaiting', state: 'stopped', needs_person: true })));
+    tabs.set(SWARM_OUT_TAB_ID, tabOf({ id: SWARM_OUT_TAB_ID, messages: DONE }));
+    const asks = renderHook(() => useSwarmOutAsks());
+    const h = renderHook(() => useTaskStates([SWARM_OUT_TAB_ID], (id) => tabs.get(id)));
+    await act(async () => { sessionWorkStore.apply('s1', work()); await Promise.resolve(); });
+    expect(h.result.current[SWARM_OUT_TAB_ID].state).toMatchObject({ kind: 'waits_for_you', what: { type: 'run' } });
+    expect(asks.result.current).toBe(false);
+    tabs.set(SWARM_OUT_TAB_ID, tabOf({ id: SWARM_OUT_TAB_ID, messages: DONE, activity: 'waiting_input', activitySeq: 9 }));
+    await act(async () => { h.rerender(); });
+    expect(asks.result.current).toBe(true);
   });
 
   it('every open tab, each from its own session', async () => {

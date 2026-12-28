@@ -12,11 +12,11 @@
  *  - MOVES: the states whose way is drawn (every run that went out and has not ended); every
  *    other state is one line.
  *
- * Exports: TaskView, TaskRow, TaskStep, RowState, WayStep, MOVES, taskOfGroup, taskOfRun,
- * taskOfPlan, taskOfDone, wayOfRun, tallyOf, numberRanges, minutesOf
+ * Exports: TaskView, TaskRow, TaskStep, RowState, WayStep, MOVES, taskOfGroup,
+ * taskOfPlan, taskOfDone, wayOfRun, tasksOf, tallyOf, numberRanges, minutesOf
  */
 import type { DispatchPlanPackage, DispatchPlanView, SwarmOutAsk, SwarmOutRun } from '../../../services/swarmOut';
-import { compareWp, groupKey, groupOf, isDroppedItem, shownTitle, type DonePiece, type GroupItem, type RunGroup } from '../runGroups';
+import { compareWp, groupKey, groupOf, isDroppedItem, shownTitle, type DonePiece, type GroupItem, type Piece, type RunGroup } from '../runGroups';
 import { asksOf, boardParts, stageOf, waitsOnPerson } from '../runReview';
 import { displayTitle } from '../title';
 import { dispatchTrack } from '../track';
@@ -54,6 +54,10 @@ export interface TaskRow {
   /** where it stands on its way; null when it is one line */
   way: { steps: WayStep[]; at: number } | null;
   asks: SwarmOutAsk[];
+  /** what it asks of the person is shown above the list, by the page: not again under the row */
+  above?: boolean;
+  /** of a row that is no Hive run (a pipeline of this machine): its own word and minutes */
+  word?: string; minutes?: number | null;
 }
 
 export interface TaskStep { rows: TaskRow[]; after: number[]; met: boolean }
@@ -159,7 +163,7 @@ function stepsOf(rows: TaskRow[]): { steps: TaskStep[]; ordered: boolean } {
 }
 
 /** One live run of no plan (or the one run of a plan of one). */
-export function taskOfRun(r: SwarmOutRun, you: boolean, asks: SwarmOutAsk[] = [], over: { key?: string; attempt?: number; wp?: string } = {}): TaskView {
+function taskOfRun(r: SwarmOutRun, you: boolean, asks: SwarmOutAsk[] = [], over: { key?: string; attempt?: number; wp?: string } = {}): TaskView {
   const state = liveState(r, you);
   const title = shownTitle(r.title, over.wp ?? r.wp);
   const row: TaskRow = {
@@ -167,6 +171,12 @@ export function taskOfRun(r: SwarmOutRun, you: boolean, asks: SwarmOutAsk[] = []
     way: wayOf(r), asks: you ? asksOf(r, asks) : [],
   };
   return { key: over.key ?? r.dispatch_id, title, plan: null, rows: [row], steps: [{ rows: [row], after: [], met: true }], ordered: false };
+}
+
+/** The board's pieces that run, as tasks. */
+export function tasksOf(running: Piece[], asks: SwarmOutAsk[]): TaskView[] {
+  return running.map((p) => (p.kind === 'group' ? taskOfGroup(p.group, asks)
+    : taskOfRun(p.run, p.you, asks, { key: p.key, attempt: p.attempt, wp: p.wp })));
 }
 
 /** A plan read on its own (a chat's plan card) with the runs answer. */
@@ -184,6 +194,11 @@ export function taskOfDone(p: DonePiece): TaskView {
     const row: TaskRow = { key: p.run.dispatch_id, n: 1, title, state: endedState(p.run), run: p.run, pkg: null, attempt: 1,
       after: [], early: [], closedLater: [], way: null, asks: [] };
     return { key: p.key, title, plan: p.plan, rows: [row], steps: [{ rows: [row], after: [], met: true }], ordered: false };
+  }
+  if (p.kind === 'local') {
+    const row: TaskRow = { key: p.key, n: 1, title: p.title, state: p.ended, run: null, pkg: null, attempt: 1, after: [], early: [], closedLater: [],
+      way: null, asks: [], word: p.word, minutes: p.minutes };
+    return { key: p.key, title: p.title, plan: null, rows: [row], steps: [{ rows: [row], after: [], met: true }], ordered: false };
   }
   const items: GroupItem[] = p.kind === 'line' ? [p.item] : p.lines;
   return taskOfGroup({ key: p.key, kind: 'plan', id: p.plan.plan, plan: p.plan, items, you: false, done: 0, total: 0, dropped: 0, changedAt: p.endAt });
@@ -211,6 +226,7 @@ export function numberRanges(ns: number[], sep: string): string {
 /** The minutes a row shows: so far while it runs, else how long the Hive worked (its plan's
  *  own time when that is not known); null: nothing to show. */
 export function minutesOf(x: TaskRow, now: number): number | null {
+  if (x.minutes !== undefined) return x.minutes;
   if (x.run) {
     const rt = runTime(x.run, now, x.asks);
     const min = rt.phase === 'running' ? rt.min : rt.worked;

@@ -3,14 +3,13 @@
  *
  * Questions:
  *  - In English, does every part of the panel (run view with every kind of question,
- *    Hive, run state and result; the details; the history; the setup guide; the pure
+ *    Hive, run state and result; a run's pop-up; the history and the evaluation; the setup guide; the pure
  *    labels for every branch) render without a single Chinese character, attributes
  *    (title, aria-label, placeholder) included? Fixture data is English, so any CJK
  *    is copy that did not go through the locale files.
  *  - Does a language switch reach a panel already on screen?
  *  - Do the status colours follow ./tone: a failed run red, a stopped one amber, a
- *    done one green, a running one blue; a Hive's memory bar green, amber when it is
- *    saturated; the ready-Hive number green with room and amber when every Hive is full?
+ *    done one green, a running one blue; a machine that cannot take work amber or red?
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { _resetSharedPolls } from './runsPoll';
@@ -18,7 +17,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { swarmOutService, type SwarmOutFleet, type SwarmOutResult, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
 import { resetRunPage } from './run/openRunPage';
 import { SwarmOutDashboard } from './SwarmOutDashboard';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HiveGuide } from './HiveGuide';
+import { analytics, local, localAsks, localDone, localStopped } from './home/__tests__/homeRuns';
 import { errorLabel, gateLine, HIVE_STATUSES, hiveStatusLabel, lessonsLine, resultErrorLabel, runStats, stateLabel, workLines } from './live';
 import { hiveTone, runTone } from './tone';
 import { CLOSED_WHYS, stageLabel } from './runReview';
@@ -27,6 +28,9 @@ import i18n from '../../i18n';
 vi.mock('../../services/swarmOut', () => ({
   swarmOutService: { runs: vi.fn(), fleet: vi.fn(), answer: vi.fn(), result: vi.fn(), refresh: vi.fn() },
 }));
+
+// runs of this machine beside the Hives': one asks, one the person stopped, one goes, one stands still, one is done
+vi.mock('../../services/pipelines', () => ({ pipelinesService: { fetchAnalytics: async () => analytics({ P: [localAsks('la'), localStopped('ls'), local('lg'), localStopped('ll', 'session_lost'), localDone('ld', 60)] }) } }));
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
 
@@ -145,12 +149,14 @@ const panel = () => screen.getByTestId('swarm-out-dashboard');
 
 describe('in English, nothing on the panel is Chinese', () => {
   it('the run view, and a run’s page on every record, page and box', async () => {
-    render(<SwarmOutDashboard now={NOW} />);
-    await screen.findAllByTestId('so-run-card');
-    await screen.findAllByTestId('so-fleet-pill');
+    render(<QueryClientProvider client={new QueryClient()}><SwarmOutDashboard now={NOW} /></QueryClientProvider>);
+    await screen.findAllByTestId('rl-run');
+    await screen.findAllByTestId('sh-blocked-place');
+    await screen.findByTestId('sh-chats');
+    fireEvent.click(screen.getByTestId('sh-still'));
     expect(cjkIn(panel().outerHTML)).toEqual([]);
-    const rich = screen.getAllByTestId('so-run-card').find((c) => c.textContent?.includes('task rich'))!;
-    fireEvent.click(rich);
+    const rich = screen.getAllByTestId('sh-wait').find((c) => c.textContent?.includes('task rich'))!;
+    fireEvent.click(within(rich).getByTestId('sh-wait-open'));
     const page = await screen.findByTestId('run-page');
     await within(page).findByTestId('swarm-out-review-report');
     expect(cjkIn(page.outerHTML)).toEqual([]);
@@ -175,19 +181,20 @@ describe('in English, nothing on the panel is Chinese', () => {
   });
 
   it('the history view', async () => {
-    render(<SwarmOutDashboard now={NOW} />);
-    await screen.findAllByTestId('so-run-card');
-    fireEvent.click(screen.getByRole('button', { name: 'History' }));
-    await screen.findByTestId('history-summary');
+    render(<QueryClientProvider client={new QueryClient()}><SwarmOutDashboard now={NOW} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByTestId('sh-week-line'));
+    await screen.findByTestId('swarm-out-history');
     expect(cjkIn(panel().outerHTML)).toEqual([]);
     // what is one click away: the whole cost table and every run
     fireEvent.click(screen.getByTestId('history-cost-detail-toggle'));
     fireEvent.click(screen.getByTestId('history-show-all'));
     await screen.findAllByTestId('so-done-row');
     expect(cjkIn(panel().outerHTML)).toEqual([]);
+    fireEvent.click(screen.getByTestId('sh-week-tab-eval'));
+    await screen.findByTestId('pipeline-eval');
+    expect(cjkIn(panel().outerHTML)).toEqual([]);
     // a count of one reads as one
-    expect(i18n.t('swarmOut.hist.showAll', { count: 1 })).toBe('See the 1 task ▸');
-    expect(i18n.t('swarmOut.hist.rangeText', { from: 'a', to: 'b', count: 1 })).toBe('a – b · 1 task');
+    expect(i18n.t('swarmOut.hist.showAll', { count: 1 })).toBe('See the 1 run');
   });
 
   it('the setup guide (no AWS account yet)', () => {
@@ -214,15 +221,14 @@ describe('in English, nothing on the panel is Chinese', () => {
 
 describe('a language switch reaches a panel already on screen', () => {
   it('English, then Chinese', async () => {
-    render(<SwarmOutDashboard now={NOW} />);
-    await screen.findAllByTestId('so-run-card');
+    render(<QueryClientProvider client={new QueryClient()}><SwarmOutDashboard now={NOW} /></QueryClientProvider>);
+    await screen.findAllByTestId('rl-run');
     expect(screen.getByRole('button', { name: 'Runs' })).toBeTruthy();
     await act(async () => { await i18n.changeLanguage('zh'); });
     try {
       expect(screen.getByRole('button', { name: '运行' })).toBeTruthy();
-      expect(screen.getByTestId('so-fleet').getAttribute('aria-label')).toBe('在哪里跑');
-      expect(screen.getByTestId('so-running').textContent).toContain('在跑');
-      expect(screen.getByTestId('so-session-verdict').textContent).toContain('要你决定');
+      expect(screen.getByTestId('sh-first').textContent).toContain('等你');
+      expect(screen.getByTestId('sh-week-line').textContent).toContain('近 7 天');
     } finally {
       await act(async () => { await i18n.changeLanguage('en'); });
     }
@@ -251,25 +257,14 @@ describe('status colours follow ./tone', () => {
     expect(FLEET.hives.map(hiveTone)).toEqual(['ok', 'attention', 'error', 'unknown', 'error']);
   });
 
-  it('cards and places are coloured by that tone', async () => {
-    render(<SwarmOutDashboard now={NOW} />);
-    const cards = await screen.findAllByTestId('so-run-card');
-    const card = (t: string) => cards.find((c) => c.textContent?.includes(t))!;
+  it('what waits is marked on the person, what runs is not; a machine that cannot take work has its tone', async () => {
+    render(<QueryClientProvider client={new QueryClient()}><SwarmOutDashboard now={NOW} /></QueryClientProvider>);
+    const row = (t: string) => screen.getAllByTestId('rl-run').find((c) => c.textContent?.includes(t))!;
+    await screen.findAllByTestId('rl-run');
     // awaiting acceptance, stopped with something to decide, a question: each waits on you
-    for (const t of ['task rich', 'task halted', 'task waits']) expect(within(card(t)).getByTestId('so-you-pill')).toBeTruthy();
-    expect(card('task running').getAttribute('data-kind')).toBe('run');
-    expect(within(card('task running')).queryByTestId('so-you-pill')).toBeNull();
-    // every place, in the header's list, in its tone; the ones that cannot take a task are
-    // also pills of their own
-    const places = await screen.findAllByTestId('so-fleet-place');
-    expect(places.map((p) => p.dataset.tone)).toEqual(FLEET.hives.map(hiveTone));
-    expect(screen.getAllByTestId('so-fleet-pill').map((p) => p.dataset.tone))
+    for (const t of ['task rich', 'task halted', 'task waits']) expect(row(t).dataset.state).toBe('you');
+    expect(row('task running').dataset.state).toBe('run');
+    expect((await screen.findAllByTestId('sh-blocked-place')).map((p) => p.dataset.tone))
       .toEqual(FLEET.hives.map(hiveTone).filter((x) => x === 'attention' || x === 'error'));
-  });
-
-  it('every Hive full: its place is amber', async () => {
-    vi.mocked(swarmOutService.fleet).mockResolvedValue({ running: 1, hives: [hive('demo', { streaming: 4, saturated: true, memory_percent: 93 })] });
-    render(<SwarmOutDashboard now={NOW} />);
-    expect((await screen.findAllByTestId('so-fleet-pill')).map((p) => p.dataset.tone)).toEqual(['attention']);
   });
 });

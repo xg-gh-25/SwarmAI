@@ -21,6 +21,8 @@ import { OpenSessionContext } from '../openSession';
 import { clearDrafts } from '../runDrafts';
 import { RunOverlay } from '../RunOverlay';
 import { _resetSharedPolls } from '../runsPoll';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ComponentProps } from 'react';
 import { SwarmOutDashboard } from '../SwarmOutDashboard';
 import { setOverlayTarget, takeOverlayTarget } from '../../../utils/overlayTarget';
 import { goSwarmOut } from '../../../stores/mainPlaceStore';
@@ -33,7 +35,8 @@ vi.mock('../../../services/swarmOut', () => ({
     accept: vi.fn(), rerun: vi.fn(), rerunSending: vi.fn(), answer: vi.fn(), returnFile: vi.fn(), returnPrepare: vi.fn(),
   },
 }));
-vi.mock('../../../services/awsAccount', () => ({ awsAccountService: { get: () => new Promise(() => {}) }, problemOf: () => ({}) }));
+vi.mock('../../../services/pipelines', () => ({ pipelinesService: { fetchAnalytics: async () => ({ runs: [] }) } }));
+vi.mock('../../../services/awsAccount', () => ({ awsAccountService: { get: () => new Promise(() => {}), elasticStatus: () => new Promise(() => {}) }, problemOf: () => ({}) }));
 const svc = vi.mocked(swarmOutService);
 
 const NOW = Date.parse('2026-12-28T05:00:00Z');
@@ -57,9 +60,11 @@ const PLAN = { kind: 'plan', plan: 'pl_1', title: 'The whole task', owner: 'app-
   packages: [pkg(1, 'd1'), pkg(2, 'd2'), pkg(3, null)] } as unknown as DispatchPlanView;
 
 let runs: SwarmOutRun[] = [];
+const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const Page = (p: ComponentProps<typeof SwarmOutDashboard>) => <QueryClientProvider client={queries}><SwarmOutDashboard {...p} /></QueryClientProvider>;
 const open = async (id: string, order?: string[]) => {
-  render(<SwarmOutDashboard now={NOW} onOpenSession={vi.fn()} />);
-  await screen.findAllByTestId('so-run-card');
+  render(<Page now={NOW} onOpenSession={vi.fn()} />);
+  await screen.findAllByTestId('rl-run');
   await act(async () => { openRunPage(id, order); });
   const page = screen.getByTestId('run-page');
   await waitFor(() => expect(svc.result).toHaveBeenCalled());
@@ -113,8 +118,8 @@ describe('the store', () => {
 
 describe('the page', () => {
   it('opens from the board in the list\'s place, with its task and its number in the plan; back gives the list as it was', async () => {
-    render(<SwarmOutDashboard now={NOW} />);
-    const title = (await screen.findAllByTestId('so-run-title')).find((x) => x.textContent!.includes('part d2'))!;
+    render(<Page now={NOW} />);
+    const title = (await screen.findAllByTestId('rl-row')).find((x) => x.textContent!.includes('part d2'))!;
     title.focus();
     await act(async () => { fireEvent.click(title); });
     const page = screen.getByTestId('run-page');
@@ -242,11 +247,11 @@ describe('the page', () => {
     expect(readRunPage().open?.id).toBe('d1');
     expect((within(page).getByTestId('swarm-out-review-box') as HTMLTextAreaElement).value).toBe('say it failed');
     // a view of the bar is a way out too
-    fireEvent.click(screen.getByTestId('swarm-out-view-history'));
+    fireEvent.click(screen.getByTestId('swarm-out-view-settings'));
     expect(screen.getByTestId('run-page')).toBeTruthy();
     fireEvent.click(within(await screen.findByRole('dialog')).getByText('Leave'));
     expect(screen.queryByTestId('run-page')).toBeNull();
-    expect(screen.getByTestId('swarm-out-view').dataset.view).toBe('history');
+    expect(screen.getByTestId('swarm-out-view').dataset.view).toBe('settings');
     // and the words wait in their box
     act(() => { openRunPage('d1'); });
     fireEvent.click(await screen.findByTestId('swarm-out-cmd-rerun'));
@@ -303,7 +308,7 @@ describe('the page', () => {
     svc.discard.mockResolvedValue(undefined as never);
     let draft = true;
     const session: RunSession = { sid: 's-d1', holdsDraft: () => draft, leave: vi.fn(), showFile: vi.fn(), closeFile: () => false };
-    render(<SwarmOutDashboard now={NOW} onOpenSession={vi.fn()} session={session} />);
+    render(<Page now={NOW} onOpenSession={vi.fn()} session={session} />);
     const page = await screen.findByTestId('run-page');
     await act(async () => { openRunPage('d1', ['d1', 'd2']); });
     fireEvent.click(await within(page).findByTestId('swarm-out-cmd-discard'));
@@ -315,8 +320,8 @@ describe('the page', () => {
   });
 
   it('it never takes the focus from a message box beside it', async () => {
-    const { container } = render(<><textarea aria-label="chat" /><SwarmOutDashboard now={NOW} /></>);
-    await screen.findAllByTestId('so-run-card');
+    const { container } = render(<><textarea aria-label="chat" /><Page now={NOW} /></>);
+    await screen.findAllByTestId('rl-run');
     const chat = container.querySelector('textarea')!;
     chat.focus();
     await act(async () => { openRunPage('d1'); });
@@ -324,8 +329,8 @@ describe('the page', () => {
   });
 
   it('closed, a page opened from a chat gives the focus to the list, not to a button that is not on screen', async () => {
-    const { container } = render(<><button type="button">in a chat</button><SwarmOutDashboard now={NOW} /></>);
-    await screen.findAllByTestId('so-run-card');
+    const { container } = render(<><button type="button">in a chat</button><Page now={NOW} /></>);
+    await screen.findAllByTestId('rl-run');
     container.querySelector('button')!.focus();
     await act(async () => { openRunPage('d1'); });
     expect(document.activeElement).toBe(screen.getByTestId('run-page'));
@@ -344,12 +349,12 @@ describe('the page', () => {
   });
 
   it('off screen it stays as it is and stops asking who answers for the run', async () => {
-    const view = render(<SwarmOutDashboard now={NOW} />);
-    await screen.findAllByTestId('so-run-card');
+    const view = render(<Page now={NOW} />);
+    await screen.findAllByTestId('rl-run');
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       await act(async () => { openRunPage('d1'); });
-      view.rerender(<SwarmOutDashboard now={NOW} hidden />);
+      view.rerender(<Page now={NOW} hidden />);
       const before = svc.owner.mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
       expect(svc.owner.mock.calls.length).toBe(before);
@@ -361,7 +366,7 @@ describe('the page', () => {
     let fail: (e: Error) => void = () => {};
     svc.runs.mockImplementation(() => new Promise((_ok, no) => { fail = no; }));
     openRunPage('d1');
-    render(<SwarmOutDashboard now={NOW} />);
+    render(<Page now={NOW} />);
     const page = screen.getByTestId('run-page');
     expect(within(page).getByRole('status').textContent).toBe('Loading…');
     await act(async () => { fail(new Error('down')); });

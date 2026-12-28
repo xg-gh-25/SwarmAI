@@ -294,7 +294,7 @@ _OVERLAY_LABELS = {
     "swarm:show-swarmws": "Outputs → By folder",
     "swarm:show-brain-hub": "Brain (the overview, or one Brain)",
     "swarm:show-context": "Brain → What every reply carries",
-    "swarm:show-pipeline": "Swarm Out → Pipelines",
+    "swarm:show-pipeline": "Swarm Out → Runs, only the pipelines",
     "swarm:show-artifacts": "Outputs",
     "swarm:show-pollinate": "Outputs → Decks and videos",
     "swarm:show-history": "All Chats",

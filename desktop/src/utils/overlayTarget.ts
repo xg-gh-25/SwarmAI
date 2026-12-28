@@ -3,7 +3,7 @@
  *
  * An overlay opens on its `swarm:show-*` event, and OverlayHost mounts it only then,
  * so a listener inside the overlay misses the very event that mounted it. A caller
- * that wants a specific item (a Brain in Brain Hub, a Run in Pipelines) records it
+ * that wants a specific item (a Brain in Brain Hub, a pipeline run in Swarm Out) records it
  * here first; the overlay takes it once on mount. One slot per overlay, consumed on
  * read, so a later plain open lands on the overlay's default view.
  *
@@ -31,8 +31,8 @@ export function openOverlayAt(overlay: 'brain-hub' | 'pipeline', target: string)
   window.dispatchEvent(new CustomEvent(`swarm:show-${overlay}`, { detail }));
 }
 
-/** A Pipelines target that opens the list filtered to one Brain (the Brain map's Runs). */
+/** A `pipeline` target that opens Swarm Out on one Brain's pipelines (the Brain map's Runs). */
 export const BRAIN_TARGET = 'brain:';
 
-/** Open Pipelines on the runs of one Brain. */
+/** Open Swarm Out on the pipelines of one Brain. */
 export function openPipelinesFor(brain: string): void { openOverlayAt('pipeline', `${BRAIN_TARGET}${brain}`); }

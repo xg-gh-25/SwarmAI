@@ -11,6 +11,7 @@
 process.env.TZ = 'Asia/Shanghai';
 import { describe, it, expect } from 'vitest';
 import type { SwarmOutFleet, SwarmOutRun } from '../../services/swarmOut';
+import i18n from '../../i18n';
 import { groupedId, minutesText, runTime, runWhere, stamp, waitText } from './where';
 
 const run = (over: Partial<SwarmOutRun> = {}): SwarmOutRun => ({
@@ -31,8 +32,11 @@ describe('where', () => {
   it('the start as MM/DD HH:mm, local time; the duration in minutes', () => {
     expect(stamp('2026-11-23T06:02:00Z')).toBe('11/23 14:02');
     expect(stamp(null)).toBe('');
-    expect([minutesText(0), minutesText(18), minutesText(null)]).toEqual(['<1 min', '18 min', '—']);
-    expect([waitText(40), waitText(125), waitText(60 * 50), waitText(null)]).toEqual(['40 min', '2 h', '2 d', '—']);
+    const t = i18n.getFixedT('en'), zh = i18n.getFixedT('zh');
+    expect([minutesText(t, 0), minutesText(t, 18), minutesText(t, null)]).toEqual(['<1 min', '18 min', '—']);
+    expect([waitText(t, 40), waitText(t, 125), waitText(t, 60 * 50), waitText(t, null)]).toEqual(['40 min', '2 h', '2 d', '—']);
+    // no English unit in a Chinese row
+    expect([minutesText(zh, 0), minutesText(zh, 18), waitText(zh, 125), waitText(zh, 60 * 50)]).toEqual(['不到 1 分', '18 分', '2 小时', '2 天']);
     expect(groupedId('444455556666')).toBe('4444 5555 6666');
   });
 });

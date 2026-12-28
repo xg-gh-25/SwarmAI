@@ -2,7 +2,7 @@
  * The one poll of /api/swarm-out/runs (and of /api/swarm-out/fleet) that every reader
  * of the dispatched runs shares (design "the runs this session dispatched, visible in
  * the dispatching tab" r2 §3): the Swarm Out panel (live.useRuns / useFleet: RunBoard,
- * HistoryView, the Brain page's HowItRuns, PipelineOverlay), the pinned tab's badge
+ * the Brain page's HowItRuns), the nav's key
  * (useSwarmOutActivity), the dispatch and Swarm Run cards in a chat (DispatchCard),
  * each chat tab's runs mark and the Canvas's Runs tab. A new reader adds no request.
  *

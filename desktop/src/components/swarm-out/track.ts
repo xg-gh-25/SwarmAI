@@ -5,8 +5,8 @@
  *
  * RETURN, LAND and JUDGE are the funnel the backend records (core/swarm_out_record.funnel:
  * review on this host → land on this host → judge); SENT and ON HIVE come before it, from
- * the run's state. Read by the Swarm Out run list (each row's track) and the Pipelines Line
- * (a Hive run's part back on this machine). Pure: nothing here is fetched or decided.
+ * the run's state. Read by the Swarm Out run list (each row's track) and the shared list's
+ * way (list/taskModel). Pure: nothing here is fetched or decided.
  *
  * The chip's kind, one meaning each (./tone):
  *  - ``run``: an agent is working on it (on its Hive, or the dispatching agent on this host);

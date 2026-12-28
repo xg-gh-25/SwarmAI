@@ -20,15 +20,15 @@ import { useRuns } from '../../swarm-out/live';
 import { BrainMap, type BrainMapProps, type BrainMapTarget, type MapTone } from './BrainMap';
 import { healthLine } from './Evaluation';
 
-/** undefined until this machine's runs are read. */
+/** undefined until this machine's runs are read (or could not be: then the Hives' alone). */
 function useLanes(name: string) {
-  const { data: analytics } = useQuery(overlayQuery.pipelineAnalytics());
+  const { data: analytics, isError } = useQuery(overlayQuery.pipelineAnalytics());
   const hive = useRuns(false);
   return useMemo(() => {
-    if (!analytics) return undefined;
-    const out = brainLanes(allRows(analytics.byProject, hive.data?.runs, hive.data?.asks ?? []), name);
+    if (!analytics && !isError) return undefined;
+    const out = brainLanes(allRows(analytics?.byProject, hive.data?.runs, hive.data?.asks ?? []), name);
     return { lanes: out.lanes.map(({ key, place, title, waiting, progress }) => ({ key, place, title, waiting, progress })), more: out.more, total: out.total };
-  }, [analytics, hive.data, name]);
+  }, [analytics, isError, hive.data, name]);
 }
 
 /** Status dots, from the same records as the numbers. */

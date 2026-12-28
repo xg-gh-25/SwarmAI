@@ -3,8 +3,8 @@
  * run's card (PipelineRunCard, which re-exports it) and the Canvas Changes tab of a
  * native session (CanvasChanges) render this same block (design
  * 2026-12-03-feature-map-evidence-retention-and-native-review §5.3). Its own module so
- * the Canvas, loaded at startup, does not pull in the run card, which loads with the
- * Pipelines overlay.
+ * the Canvas, loaded at startup, does not pull in the run card, which loads when
+ * one is opened.
  *
  * @exports FeatureChecks, FC_MARK, FC_TONE
  */

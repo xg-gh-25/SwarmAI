@@ -1,7 +1,7 @@
 /**
  * The Swarm Out run card's shared parts (design docs/design/2026-10-28-swarm-out-run-results.md):
- * ``Dot`` (a status dot in a tone), ``Stats`` (a run's facts as cells, read by the run's
- * big card, RunOverlay) and ``RunTitle`` (a title that opens the run's Hive session).
+ * ``Dot`` (a status dot in a tone) and ``Stats`` (a run's facts as cells, read by the run's
+ * big card, RunOverlay).
  * The Swarm Out run view itself is RunBoard.
  *
  * Status colours follow ./tone (green done or free, blue running, amber needs you or

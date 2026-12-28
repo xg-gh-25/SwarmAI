@@ -1,5 +1,5 @@
 /**
- * What a run's minutes say on the run board (RunBoard.StartAndTime), in the pop-up's way
+ * What a run's minutes say on the run board (home/runLines StartAndTime), in the pop-up's way
  * (runProgress) and in the history (HistoryView), in English and Chinese.
  *
  * Questions: does a running card say "Running N min"; does a card whose result is back
@@ -11,7 +11,7 @@ process.env.TZ = 'UTC';
 import { describe, it, expect, afterAll } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { SwarmOutRun } from '../../services/swarmOut';
-import { StartAndTime } from './RunBoard';
+import { StartAndTime } from './home/runLines';
 import { runProgress } from './runProgress';
 import i18n from '../../i18n';
 
@@ -43,8 +43,8 @@ const timeOf = (r: SwarmOutRun) => {
 describe.each([
   ['en', { running: 'Running 12 min', agent: 'Worked 18 min · waiting on agent 1 h', you: 'Worked 10 min · waiting on you 2 h',
     done: 'Worked 2 min · 2 rounds', partial: 'Worked ≥ 18 min', sent: '08:08 · delivered in 15 s', median: 'Hive work median' }],
-  ['zh', { running: '运行 12 min', agent: '干了 18 min · 等 agent 1 h', you: '干了 10 min · 等你 2 h',
-    done: '干了 2 min · 2 轮', partial: '干了 ≥ 18 min', sent: '08:08 · 15 秒送达', median: 'Hive 工作中位数' }],
+  ['zh', { running: '运行 12 分', agent: '干了 18 分 · 等 agent 1 小时', you: '干了 10 分 · 等你 2 小时',
+    done: '干了 2 分 · 2 轮', partial: '干了 ≥ 18 分', sent: '08:08 · 15 秒送达', median: 'Hive 工作中位数' }],
 ] as const)('run time in %s', (lang, want) => {
   it('each state says what its number measures', async () => {
     await i18n.changeLanguage(lang);

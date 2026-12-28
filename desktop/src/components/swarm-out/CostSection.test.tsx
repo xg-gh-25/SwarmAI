@@ -71,6 +71,6 @@ describe('CostSection', () => {
   it('(5) an older backend with no machines says machine cost is not recorded', () => {
     render(<CostSection runs={five(false, 4)} machines={undefined} from={T - 86400_000} to={T} grown compact />);
     expect(screen.getByTestId('cost-note')).toHaveTextContent('还没有记录机器费');
-    expect(screen.getByTestId('cost-note')).toHaveTextContent('5 个任务没有机器费记录');
+    expect(screen.getByTestId('cost-note')).toHaveTextContent('5 件没有机器费记录');
   });
 });

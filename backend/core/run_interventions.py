@@ -11,7 +11,7 @@ An intervention is a time the run needed the person to go on, or to go right:
   ``core/person_rows``'s one rule (the provenance ledger the router writes, else the row's
   mark, else the opening of SwarmAI's own prompts): a Swarm Out or Swarm Run wake, a Host
   agent's correction on a Hive, any system-built turn, another person's channel message,
-  and the prompts the Pipelines view sends on a click never count;
+  and the prompts a pipeline run's card sends on a click never count;
 - **rescue** — the run could not land and the person landed it (``run-land``, landing
   ``human_override``), or confirmed it had already landed (``landed_as`` by a person).
 

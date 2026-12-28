@@ -12,7 +12,10 @@
  * - `GO_SWARM_OUT_EVENT`  show Swarm Out as it was left, a run's page and its session with it;
  *                         `detail.view` opens one of its views in their place
  *
- * @exports MainPlace, publishMainPlace, useMainPlace, ChatState, useChatStates, goChats, goSwarmOut, and the events
+ * Beside it, whether Swarm Out's own conversation asks the person something itself
+ * (`publishSwarmOutAsks`, pages/chat/useTaskStates): a run that waits is counted as a run.
+ *
+ * @exports MainPlace, publishMainPlace, useMainPlace, publishSwarmOutAsks, useSwarmOutAsks, ChatState, useChatStates, goChats, goSwarmOut, and the events
  */
 import { useMemo, useSyncExternalStore } from 'react';
 
@@ -21,7 +24,8 @@ export interface MainPlace {
   at: 'chats' | 'swarm-out';
   /** one of the person's chats has a turn running */
   working: boolean;
-  /** Swarm Out's own conversation waits on the person */
+  /** Swarm Out's own conversation waits on the person, for a question of its own or for a run it
+   *  sent (what only its own question is: `useSwarmOutAsks`) */
   swarmOutWaits: boolean;
   /** changes when the tab strip changed (tabs, their marks, the current one): the strand
    *  is measured again */
@@ -37,7 +41,8 @@ export type ChatState = 'working' | 'waiting';
 export const GO_CHATS_EVENT = 'swarm:go-chats';
 export const GO_SWARM_OUT_EVENT = 'swarm:go-swarm-out';
 
-/** The views of the Swarm Out dashboard. */
+/** The ways into Swarm Out: its two views, `run` and `settings`, and two into the first one:
+ *  `history` with the last 7 days open, `pipelines` with "pipelines only" on. */
 export type SwarmOutView = 'run' | 'history' | 'pipelines' | 'settings';
 
 let current: MainPlace = { at: 'chats', working: false, swarmOutWaits: false, strip: '' };
@@ -55,6 +60,18 @@ const snapshot = () => current;
 
 export function useMainPlace(): MainPlace {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+let asks = false;
+
+export function publishSwarmOutAsks(next: boolean): void {
+  if (next === asks) return;
+  asks = next;
+  listeners.forEach((l) => l());
+}
+
+export function useSwarmOutAsks(): boolean {
+  return useSyncExternalStore(subscribe, () => asks, () => asks);
 }
 
 /** The chats that work or wait on the person, by session id; no other chat is in it. */
