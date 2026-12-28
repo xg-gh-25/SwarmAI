@@ -43,6 +43,7 @@
     "katex": "^0.16.33",
     "mermaid": "^11.12.2",
     "papaparse": "^5.5.3",
+    "parse5": "^8.0.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-force-graph-2d": "^1.29.1",

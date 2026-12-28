@@ -27,6 +27,7 @@ describe('readPageMessage', () => {
       .toEqual({ t: 'place', pages: 0, rect, place: { ...place, inner: [{ path: 'main', x: 0, y: 9 }] } });
     expect(readPageMessage(msg('select', spot), N)).toEqual({ t: 'select', spot });
     expect(readPageMessage(msg('select', { text: '' }), N)).toEqual({ t: 'select', spot: null });
+    expect(readPageMessage(msg('select', { ...spot, one: true }), N)).toEqual({ t: 'select', spot, one: true });
     expect(readPageMessage(msg('block', { ...spot, page: 4 }), N)).toEqual({ t: 'block', spot: { ...spot, page: 4 } });
     expect(readPageMessage(msg('mark', { id: 'c-1', rect }), N)).toEqual({ t: 'mark', id: 'c-1', rect });
     expect(readPageMessage(msg('esc'), N)).toEqual({ t: 'esc' });
@@ -42,6 +43,20 @@ describe('readPageMessage', () => {
     ['a rect of NaN', msg('block', { ...spot, rect: [NaN, 0, 0, 0] })], ['a rect of infinity', msg('block', { ...spot, rect: [Infinity, 0, 0, 0] })],
     ['a mark id too long', msg('mark', { id: 'x'.repeat(65), rect })], ['a scroll that is no number', msg('place', { ...place, y: '9' })],
   ])('drops %s', (_n, m) => { expect(readPageMessage(m, N)).toBeNull(); });
+
+  it('words to change: a place, bounded; one that is no place is none, the block stays', () => {
+    const node = { path: 'body > p', nth: 0, text: 'hello', alone: true, before: 'a', after: 'b', lines: false, select: [1, 3] };
+    expect(readPageMessage(msg('edit', { ...spot, node: { ...node, html: '<b>', write: 'x' }, word: 'ell' }), N)).toEqual({ t: 'edit', spot, node, word: 'ell' });
+    expect(readPageMessage(msg('edit', { text: '' }), N)).toEqual({ t: 'edit', spot: null, node: null, word: '' });
+    expect(readPageMessage(msg('edit', { node }), N)).toBeNull();
+    for (const bad of [null, 'x', [], { ...node, path: '' }, { ...node, path: 7 }, { ...node, nth: -1 }, { ...node, nth: 0.5 }, { ...node, text: 'x'.repeat(20_001) },
+      { ...node, before: 'x'.repeat(1001) }, { ...node, after: undefined }]) {
+      expect(readPageMessage(msg('edit', { ...spot, node: bad }), N)).toEqual({ t: 'edit', spot, node: null, word: '' });
+    }
+    for (const [select, want] of [[[5, 2], [5, 5]], [['1', NaN], [0, 0]], [undefined, [0, 0]], [[-1, 1e9], [0, 0]]]) {
+      expect(readPageMessage(msg('edit', { ...spot, node: { ...node, select } }), N)).toMatchObject({ node: { select: want } });
+    }
+  });
 
   it('keeps only the fields it knows, and as many inner scrollers as it handles', () => {
     expect(readPageMessage(msg('block', { ...spot, id: 'c-1', send: true, html: '<b>' }), N)).toEqual({ t: 'block', spot });

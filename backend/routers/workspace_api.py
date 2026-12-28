@@ -1135,6 +1135,11 @@ async def get_workspace_file(
         description="A Workspace repo location key: ``path`` is then relative to that "
         "repo and the file is read-only. Default SwarmWS.",
     ),
+    exact: bool = Query(
+        False,
+        description="Text with the file's own line ends, for a caller that puts it back with "
+        "``exact`` too (words changed in a page). Default: every line end as a newline.",
+    ),
 ):
     """Read a file's content by path.
 
@@ -1186,7 +1191,9 @@ async def get_workspace_file(
         # The bytes are read once: the revision must be of the text that was served, or a
         # write landing between two reads would let the next save overwrite it unseen.
         body = await asyncio.to_thread(target.read_bytes)
-        content = to_lf(body.decode("utf-8"))
+        content = body.decode("utf-8")
+        if exact is not True:                 # called as a function, it is the Query itself
+            content = to_lf(content)
     except UnicodeDecodeError:
         # Binary fallback: base64 encode
         logger.info("Binary file fallback for %s (size=%d, not valid UTF-8)", path, file_size)
@@ -1883,9 +1890,11 @@ class _ChangedOnDisk(Exception):
     pass
 
 
-def _with_own_newlines(target: Path, content: str) -> bytes:
+def _with_own_newlines(target: Path, content: str, exact: bool = False) -> bytes:
     """*content* (the editor's text, ``\\n`` only) as bytes with the line ends the file
-    on disk has. Blocking."""
+    on disk has; with *exact*, which has its own, as it is. Blocking."""
+    if exact:
+        return content.encode("utf-8")
     try:
         old = target.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError):
@@ -1910,8 +1919,8 @@ async def put_workspace_file(
     revision GET returned for the text being edited ("" for a file that did not exist).
     When the file on disk is another one, nothing is written and the answer is 409
     ``changed_on_disk``; a caller that sends no ``expected_revision`` is not checked
-    (governed files always are). The file keeps its own line ends. Returns the new
-    ``revision``.
+    (governed files always are). The file keeps its own line ends; ``"exact": true`` says the
+    content has them already (it was read with ``exact``). Returns the new ``revision``.
     """
     if isinstance(location, str):
         raise HTTPException(status_code=422, detail="Workspace repo locations are read-only")
@@ -1949,6 +1958,7 @@ async def put_workspace_file(
     from core.ingestion.api import StaleRevision, apply_user_edit
     from core.memory_guard import MemoryGuardError
     expected = body.get("expected_revision")
+    exact = body.get("exact") is True
     if _cdf_is_governed(target):
         if not isinstance(expected, str):
             raise HTTPException(
@@ -1956,7 +1966,7 @@ async def put_workspace_file(
                 detail="This governed file must be reloaded before saving (expected_revision missing).",
             )
         try:
-            new_bytes = await asyncio.to_thread(_with_own_newlines, target, body["content"])
+            new_bytes = await asyncio.to_thread(_with_own_newlines, target, body["content"], exact)
             revision = await asyncio.to_thread(
                 apply_user_edit, target, new_bytes,
                 expected_revision=expected, actor=actor,
@@ -1984,7 +1994,7 @@ async def put_workspace_file(
         with _SAVE_LOCK:
             if isinstance(expected, str) and _cdf_revision(target) != expected:
                 raise _ChangedOnDisk
-            data = _with_own_newlines(target, body["content"])
+            data = _with_own_newlines(target, body["content"], exact)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             return hashlib.sha256(data).hexdigest()

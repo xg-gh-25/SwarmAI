@@ -3,8 +3,9 @@
  * (core/canvas_page.py; docs/design/2026-12-27-canvas-review-in-place.md section 3).
  *
  * The page runs in a sandbox of its own origin, so the app and it can only post messages.
- * This script says what the person selected or clicked, where the page is scrolled to, and
- * which page of a deck shows; it does what the app asks: comment mode, marks, what the last
+ * This script says what the person selected or clicked, which words they double-clicked to
+ * change (never what they become: that is typed in the app), where the page is scrolled to,
+ * and which page of a deck shows; it does what the app asks: comment mode, marks, what the last
  * turn changed, a place to go back to. Everything it says is data for the app: the page's own
  * scripts could say it too (the app's side: desktop/src/components/file-viewer/htmlPage.ts).
  *
@@ -196,7 +197,9 @@
     pick(range);
     spoken = range;
     hadSelection = true;
-    say('select', about(range, blockOf(range.commonAncestorContainer), cut(text, MAX_TEXT)));
+    var m = about(range, blockOf(range.commonAncestorContainer), cut(text, MAX_TEXT));
+    m.one = !!oneText(range);
+    say('select', m);
   }
   function dropSelection() {
     if (!hadSelection) return;
@@ -221,6 +224,112 @@
   document.addEventListener('selectionchange', function () {
     var s = getSelection();
     if (!s || s.isCollapsed) dropSelection();
+  });
+
+  /* ---- words to change: which ones; the app finds them in the file and has the box ---- */
+
+  var MAX_NODE = 20000, AROUND = 1000;
+  var CONTROLS = 'button, a, summary, textarea, input, select, [role="button"], [role="link"]';
+  // text in these is no text of the page (pageEdit/pageText.ts has the same list)
+  var SILENT = /^(script|style|noscript|template|head|title|textarea|iframe|noembed|noframes|xmp|plaintext)$/i;
+  // the texts of an element: 1 takes a node, 2 leaves out all of an element, 3 goes into it
+  function textsIn(el) {
+    return document.createTreeWalker(el, 5, function (n) { return n.nodeType === 3 ? 1 : SILENT.test(n.localName) ? 2 : 3; });
+  }
+  // the letters next to a text, up (-1) or down (1) the page
+  function lettersFrom(node, step) {
+    var walk = textsIn(document.body || root), out = '';
+    walk.currentNode = node;
+    for (var n; out.length < AROUND && (n = step > 0 ? walk.nextNode() : walk.previousNode());) out = step > 0 ? out + plain(n.data) : plain(n.data) + out;
+    return step > 0 ? out.slice(0, AROUND) : out.slice(-AROUND);
+  }
+  function onlyOne(node) {
+    var walk = textsIn(document.body || root), says = plain(node.data);
+    for (var n; (n = walk.nextNode());) if (n !== node && n.data.length >= says.length && plain(n.data) === says) return false;
+    return true;
+  }
+  function wordsNode(n) { return !!n && n.nodeType === 3 && !!n.data.trim() && n.getRootNode() === document; }
+
+  // the text under a double click: where the pointer is, else where the selected word starts
+  function textAt(e) {
+    var x = e.clientX, y = e.clientY, s = getSelection();
+    var p = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y)
+      : document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    var found = [p && (p.offsetNode || p.startContainer), s && s.rangeCount ? s.getRangeAt(0).startContainer : null]
+      .filter(function (n) { return wordsNode(n) && e.target.contains(n); });
+    var under = found.filter(function (n) {
+      var r = document.createRange();
+      r.selectNodeContents(n);
+      return [].some.call(r.getClientRects(), function (b) { return x >= b.left - 1 && x <= b.right + 1 && y >= b.top - 1 && y <= b.bottom + 1; });
+    });
+    return under[0] || found[0] || null;
+  }
+  // the one text a selection is in; it may begin or end at the edge of another and have none of it
+  function oneText(r) {
+    var box = r.commonAncestorContainer, one = null;
+    if (box.nodeType === 3) return wordsNode(box) ? box : null;
+    var walk = textsIn(box);
+    for (var n; (n = walk.nextNode());) {
+      if (!r.intersectsNode(n) || !n.data.slice(n === r.startContainer ? r.startOffset : 0, n === r.endContainer ? r.endOffset : n.data.length).trim()) continue;
+      if (one) return null;
+      one = n;
+    }
+    return wordsNode(one) ? one : null;
+  }
+  // the block that was gone to with the keys, and its text that was given last: asked again, the
+  // next one, so each part of a block with bold in it can be reached. A press ends it.
+  var gone = null, given = null;
+  addEventListener('pointerdown', function (e) { if (e.isTrusted) gone = null; }, true);
+  function nextText(el) {
+    var walk = textsIn(el), all = [];
+    for (var n; (n = walk.nextNode());) if (wordsNode(n) && visible(n.parentElement)) all.push(n);
+    given = all[el === gone ? (all.indexOf(given) + 1) % (all.length || 1) : 0] || null;
+    gone = el;
+    return given;
+  }
+  // what is chosen without a double click: a selection, the outlined block, the block that has
+  // the focus (not a control, and not a box round several blocks)
+  function chosenText() {
+    var s = getSelection(), r = s && s.rangeCount && !s.isCollapsed ? s.getRangeAt(0) : null;
+    if (r && r.toString().trim()) return oneText(r);
+    var el = mode ? at : gone;
+    if (el && el.isConnected) return nextText(el);
+    el = document.activeElement;
+    if (!el || el === document.body || el === root || blockOf(el) !== el || el.matches(CONTROLS)) return null;
+    var n = nextText(el);
+    return n && blockOf(n) === el ? n : null;
+  }
+
+  // where a place in a text is in what shows of it: without the white space at its start, and
+  // each other run of it as one space
+  function shownTo(text, end, lines) {
+    var t = text.slice(0, end).replace(/^[ \t\n\f\r]+/, '');
+    return (lines ? t : t.replace(/[ \t\n\f\r]+/g, ' ')).length;
+  }
+  function sayEdit(node) {
+    if (!node) { say('edit', { text: '' }); return; }
+    var el = node.parentElement, block = blockOf(node), r = document.createRange();
+    r.selectNodeContents(node);
+    pick(r);
+    var m = about(r, block, cut(wordsOf(block), MAX_BLOCK_TEXT) || '\u2026');
+    var picking = getSelection(), word = picking && picking.rangeCount ? picking.getRangeAt(0) : null;
+    if (word && word.startContainer === node) m.word = cut(word.toString().trim(), MAX_TEXT);
+    var path = node.data.length <= MAX_NODE ? pathOf(el) : '';
+    if (path) {
+      var nth = 0, lines = /^(pre|break)/.test(getComputedStyle(el).whiteSpace);
+      for (var k = node.previousSibling; k; k = k.previousSibling) if (k.nodeType === 3) nth++;
+      m.node = { path: path, nth: nth, text: node.data, alone: onlyOne(node), before: lettersFrom(node, -1), after: lettersFrom(node, 1), lines: lines,
+        select: word && word.startContainer === node && word.endContainer === node ? [shownTo(node.data, word.startOffset, lines), shownTo(node.data, word.endOffset, lines)] : [0, 0] };
+    }
+    say('edit', m);
+  }
+  // the page has the first say, and what is pressed or typed into stays its own
+  addEventListener('dblclick', function (e) {
+    var el = e.target;
+    if (!e.isTrusted || mode || e.defaultPrevented || e.button || !el || el.nodeType !== 1 || el === layer || el.isContentEditable
+      || el.closest(CONTROLS)) return;
+    var node = textAt(e);
+    if (node) setTimeout(function () { sayEdit(node); }, 0);      // after the word that was selected
   });
 
   /* ---- comment mode ---- */
@@ -579,6 +688,7 @@
       setChanges(m.items, m.at);
       draw();
     } else if (m.t === 'put') putBack(m.place);
+    else if (m.t === 'edit') sayEdit(chosenText());
     else if (m.t === 'page') { touched = true; turnTo(m.page - 1); }
     else if (m.t === 'box') {
       // the app's box opens on what was picked (after a new load: on its element), or closes;

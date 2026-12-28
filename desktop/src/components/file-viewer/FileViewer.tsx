@@ -661,15 +661,17 @@ function FileViewerImpl({
   });
   const reread = review?.reread;
   const handleSave = useCallback(
-    async (content: string, opts?: { overwrite?: boolean }) => {
-      if (!activeTab) return;
+    async (content: string, opts?: { overwrite?: boolean; expected?: string }): Promise<string | undefined> => {
+      if (!activeTab) return undefined;
       const cached = shown;
-      const expected = opts?.overwrite ? cached?.conflictRevision ?? cached?.revision : cached?.revision;
+      // a page's words are changed in a text that was read for it, with its own line ends and revision
+      const read = opts?.expected ?? cached?.revision;
+      const expected = opts?.overwrite ? cached?.conflictRevision ?? read : read;
       let response;
       try {
         response = await api.put<{ revision?: string }>(
           '/workspace/file',
-          { content, expected_revision: expected ?? '' },
+          { content, expected_revision: expected ?? '', ...(opts?.expected !== undefined && { exact: true }) },
           // the chat's: the save is a version of the file, the person's
           { params: { path: activeTab.filePath, ...(chatSession && { session_id: chatSession }) } },
         );
@@ -692,13 +694,17 @@ function FileViewerImpl({
       }
       // Update cache with new content and the server-confirmed revision.
       if (cached) {
-        cached.content = content;
+        // the entry of a page holds no text, and so no revision: it is loaded again instead
+        if (opts?.expected === undefined) {
+          cached.content = content;
+          cached.revision = response.data.revision ?? cached.revision;
+        }
         cached.size = new TextEncoder().encode(content).length;
-        cached.revision = response.data.revision ?? cached.revision;
         cached.conflictRevision = undefined;
       }
       markDirty(activeTab.id, false);
       reread?.();
+      return response.data.revision;
     },
     [activeTab, shown, markDirty, chatSession, reread],
   );
@@ -749,6 +755,15 @@ function FileViewerImpl({
     if (!markStale(activeTab.filePath)) delete contentCache.current[activeTab.filePath];
     setRefetchNonce((n) => n + 1);
   }, [activeTab, markStale]);
+
+  const shownPathRef = useRef(shownPath);
+  shownPathRef.current = shownPath;
+  /** Words changed in a page (HtmlRenderer): saved with the line ends they were read with, then the page loads again where it was. */
+  const savePage = useCallback(async (content: string, opts: { expected: string; overwrite?: boolean }) => {
+    const revision = await handleSave(content, opts);
+    if (activeTab && shownPathRef.current === activeTab.filePath) handleRefreshActive();
+    return revision;
+  }, [handleSave, activeTab, handleRefreshActive]);
 
   // A turn can write the file without a word to the app (a program it ran): what is shown is
   // read again when the turn's version is another one than that. Text knows its revision; of
@@ -989,6 +1004,8 @@ function FileViewerImpl({
             key={`${tabScopeKey ?? ''}:${filePath}`}
             reload={refetchNonce}
             onEscape={escapeHere}
+            onSave={readOnly || noChat ? undefined : savePage}
+            turnRunning={turnRunning}
             {...rendererProps}
             sessionId={initialFile && initialFile.filePath === filePath ? initialFile.sessionId : undefined}
           />

@@ -17,7 +17,7 @@
  *
  * What a page's script draws is not in its source, so it is not compared.
  *
- * @exports pageChanges, comparePages, and the types
+ * @exports pageChanges, comparePages, follow and plain (for ../pageEdit/pageText), and the types
  */
 import { computeLineDiff } from '../../../utils/lineDiff';
 import { cutText } from '../../../utils/wellFormed';
@@ -46,11 +46,11 @@ const MAX_DEPTH = 1000;
 
 const squeeze = (t: string) => t.replace(/\s+/g, ' ').trim();
 /** Its letters only: how the words are broken into lines and spaces says nothing. */
-const plain = (t: string) => t.replace(/\s+/g, '').toLowerCase();
+export const plain = (t: string) => t.replace(/\s+/g, '').toLowerCase();
 
 /* ------------------------------ the page as plain objects ------------------------------ */
 
-interface El {
+export interface El {
   tag: string;
   id: string;
   slide: string;
@@ -63,7 +63,7 @@ interface El {
   /** Of all of its source; equal for equal elements. */
   print: string;
 }
-interface Page { body: El | null; all: El[]; names?: Map<string, El | null> }
+export interface Page { body: El | null; all: El[]; names?: Map<string, El | null> }
 
 const getter = <T, V>(proto: T, name: keyof T) => {
   const { get } = Object.getOwnPropertyDescriptor(proto, name)!;
@@ -171,7 +171,7 @@ function pathOf(el: El, { body }: Page, names: Map<string, El | null>): string {
 
 /** The element a path of that form leads to. Any other selector leads nowhere: the path of a
  *  comment came from a page. */
-function follow(page: Page, path: string): El | null {
+export function follow(page: Page, path: string): El | null {
   const [head, ...rest] = path.split(' > ');
   let at: El | null = head === 'body' ? page.body : named(page).get(head) ?? null;
   for (const part of rest) at = at?.kids.find((k): k is El => typeof k !== 'string' && step(k) === part) ?? null;

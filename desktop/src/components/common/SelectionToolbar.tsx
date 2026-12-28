@@ -5,11 +5,12 @@
  *
  * @exports SelectionToolbar (default)
  */
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useEscape } from '../../hooks/useLayer';
 import { usePressGuard } from '../../hooks/usePressGuard';
+import { layoutViewportWidth } from '../../utils/layoutViewport';
 
 export default function SelectionToolbar({ top, left, onComment, onEdit, onDelete, onAttach, onAway, pageText, boxRef }: {
   /** Layout CSS px. */
@@ -39,11 +40,14 @@ export default function SelectionToolbar({ top, left, onComment, onEdit, onDelet
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
   }, [onAway, ref]);
+  // what it offers differs, and so does its width: it stays in the window whole
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => { setWidth(ref.current?.offsetWidth ?? 0); }, [ref, onEdit, onDelete, left]);
   return createPortal(
     <div
       ref={ref}
-      className="fixed z-[999] flex flex-wrap items-center gap-1 p-1 w-max rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
-      style={{ top, left }}
+      className="fixed z-[999] flex flex-wrap items-center gap-1 p-1 w-max max-w-[calc(100vw-16px)] rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
+      style={{ top, left: Math.max(8, Math.min(left, layoutViewportWidth() - width - 8)) }}
       onMouseDown={(e) => e.preventDefault()}
       data-testid="selection-toolbar"
     >

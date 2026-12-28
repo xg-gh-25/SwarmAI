@@ -448,6 +448,14 @@ features:
     owns:
       - desktop/src/components/common/blockEdit/
     spec: specs/canvas-edit-in-place-t8bk.spec.ts
+  - id: canvas-edit-page-words-j5rt
+    title: A word of an HTML page is changed where it stands, and undone; text the page writes itself gets a comment
+    reach: Open an HTML output in the Canvas and double click a paragraph; then one that a script of the page wrote
+    expect: The app's own box opens over the paragraph with the file's words; Enter saves exactly that change and the page shows it, Undo puts the old text back; for the script's paragraph the comment box opens instead and says why
+    target: app
+    owns:
+      - desktop/src/components/file-viewer/pageEdit/
+    spec: specs/canvas-edit-page-words-j5rt.spec.ts
   - id: canvas-send-out-k7yd
     title: A finished document is handed to Swarm from its send-out menu, and nothing is sent
     reach: Open a Markdown output in the Canvas, press Send out at the end of its bar, then Export to Word

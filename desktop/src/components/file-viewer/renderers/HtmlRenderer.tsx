@@ -26,6 +26,11 @@
  * A rewrite of the file (`reload`) loads the page again under the same component: the scroll
  * position, the #hash and a deck's page go back, and an open comment box keeps its text.
  *
+ * WORDS CHANGED IN PLACE (§5): a double click on a text, or Edit in the selection's bar or in
+ * the file's, opens the app's own box over it with what the file says there, and saves only
+ * those words (../pageEdit/usePageEdit). Text the page's scripts made gets the comment box,
+ * which says why. While the box is open the page stands still and takes no press.
+ *
  * CHANGES (§4): after a turn that changed the file, "Changes · 5" outlines what it changed in
  * the page and steps through it (../review/usePageRound); what is gone is said in the list of
  * comments. With `src` it shows an older version: the same frame, nothing else of the above.
@@ -57,6 +62,7 @@
  * never the <iframe> element itself.
  */
 import { useState, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import api from '../../../services/api';
 import { BarButton, BarControls, BarRule } from '../ViewerBar';
@@ -64,10 +70,10 @@ import { CanvasShown } from '../CanvasBeside';
 import { ToastContext } from '../../../contexts/ToastContext';
 import { CanvasChat, useCommentSession } from '../canvasChat';
 import { pageNonce, useHtmlPage, type PageAct, type PageRect, type PageSpot } from '../htmlPage';
-import { CommentBox, type PopoverTarget } from '../../common/CommentPopover';
+import { CommentBox, GAP, type PopoverTarget } from '../../common/CommentPopover';
 import SelectionToolbar from '../../common/SelectionToolbar';
 import { useSendComments } from '../../common/SessionCommentsTray';
-import { pressEscape, useEscape } from '../../../hooks/useLayer';
+import { pressEscape, useDialogLayer, useEscape } from '../../../hooks/useLayer';
 import { dispatchInjectChatInput } from '../../../pages/chat/injectChatInput';
 import {
   addCanvasComment, canvasComment, onPage, removeCanvasComment, sameFile, updateCanvasComment, useCanvasComments, type CommentAnchor,
@@ -77,6 +83,11 @@ import { quoted } from '../../../utils/reviewMessage';
 import { rectToCssScale, layoutViewportWidth } from '../../../utils/layoutViewport';
 import { ChangesStep, SHOWS_CHANGES } from '../../common/changes/ChangeParts';
 import { usePageRound } from '../review/usePageRound';
+import { useReview } from '../review/fileReview';
+import { PageEditBox } from '../pageEdit/PageEditBox';
+import { usePageEdit, type PageFile, type SavePage } from '../pageEdit/usePageEdit';
+import { BlockEditBar } from '../../common/blockEdit/BlockEditBar';
+import SaveQuestion from '../../common/SaveQuestion';
 import { canvasPageUrl, contentFileUrl } from '../utils/rawFileUrl';
 
 /** Minimum layout width the Fit mode lays the iframe out at, before scaling down to a
@@ -95,13 +106,18 @@ interface RendererProps {
   reload?: number;
   /** Escape in the page that the page made no use of: true when the caller used it. */
   onEscape?: () => boolean;
+  /** Save the file with other words in it (usePageEdit); none where it may not be written. */
+  onSave?: SavePage;
+  /** The chat runs a turn, so Swarm may be writing the file: no edits until it is done. */
+  turnRunning?: boolean;
   /** Another address than the file's: an older version, only to look at. */
   src?: string;
 }
 
 /** What the comment box is open on: something in the page, or the whole file; with an id,
- *  the comment being changed. `n`: one box after another. */
-interface OpenBox { n: number; spot: PageSpot | null; kind: 'text' | 'block' | 'file'; id?: string; text?: string }
+ *  the comment being changed. `n`: one box after another. `why`: the words there were to be
+ *  changed in place, and cannot be. */
+interface OpenBox { n: number; spot: PageSpot | null; kind: 'text' | 'block' | 'file'; id?: string; text?: string; why?: string }
 
 /** A deck's pages: back, on, and a number to jump to. */
 function DeckPages({ page, pages, onGo }: { page: number; pages: number; onGo: (page: number) => void }) {
@@ -180,6 +196,8 @@ export default function HtmlRenderer({
   sessionId,
   reload = 0,
   onEscape,
+  onSave,
+  turnRunning = false,
   src,
 }: RendererProps) {
   const { t } = useTranslation();
@@ -245,7 +263,7 @@ export default function HtmlRenderer({
   const send = useSendComments(session);
   const { pending } = useCanvasComments(session);
   const [commenting, setCommenting] = useState(false);
-  const [picked, setPicked] = useState<PageSpot | null>(null);
+  const [picked, setPicked] = useState<(PageSpot & { one?: boolean }) | null>(null);
   const [box, setBox] = useState<OpenBox | null>(null);
   const boxes = useRef(0);
   const openBox = (b: Omit<OpenBox, 'n'>) => setBox({ ...b, n: ++boxes.current });
@@ -257,7 +275,10 @@ export default function HtmlRenderer({
   // it is; and what the page names must be a comment of this file.
   const onAct = (m: PageAct): boolean => {
     if (m.t === 'select' && !m.spot) { setPicked(null); return false; }
-    if (!shown || document.activeElement !== frameRef.current) return false;
+    if (!shown) return false;
+    // the one answer to a press on the app's own Edit comes while the keys are still there
+    const answer = m.t === 'edit' && edit.wasAsked();
+    if (!answer && document.activeElement !== frameRef.current) return false;
     const typed = !!box && (inputRef.current?.value ?? '') !== (box.text ?? '');
     if (m.t === 'esc') {
       // the first one goes back to the words, the next one drops them
@@ -265,13 +286,21 @@ export default function HtmlRenderer({
       else if (!pressEscape()) onEscape?.();
       return false;
     }
-    if (!session) return false;
-    if (m.t === 'select') { if (!box) setPicked(m.spot); return !box; }
+    if (!session || edit.box) return false;
+    if (m.t === 'select') { if (!box) setPicked(m.spot && { ...m.spot, one: m.one }); return !box; }
     if (typed) { inputRef.current?.focus(); return false; }
     if (m.t === 'block') {
       if (!commenting) return false;
       if (box) closeBox(false);
       openBox({ spot: m.spot, kind: 'block' });
+      return true;
+    }
+    if (m.t === 'edit') {
+      if (commenting && !answer) return false;
+      if (!m.spot) { if (answer) edit.nothingChosen(); return false; }
+      if (box) closeBox(false);
+      setPicked(null);
+      void edit.begin(m.spot, m.node, m.word, !answer);
       return true;
     }
     const c = canvasComment(session, m.id);
@@ -300,6 +329,35 @@ export default function HtmlRenderer({
     onLost: () => toast?.addToast({ severity: 'info', message: t('ui.CanvasReview.placeGone'), autoDismiss: true, id: 'canvas-place' }),
   });
 
+  /* ---- words changed in place ---- */
+  const readFile = useCallback(async () => (await api.get<PageFile>('/workspace/file', {
+    params: { path: filePath, text_only: 1, exact: 1, ...(sessionId ? { session_id: sessionId } : {}) },
+  })).data, [filePath, sessionId]);
+  const review = useReview();
+  const edit = usePageEdit({
+    on: shown && mode === 'rendered' && !!session,
+    save: onSave,
+    running: turnRunning,
+    fileName,
+    read: readFile,
+    instead: (spot, why) => openBox({ spot, kind: 'block', why }),
+    stay: (spot, word) => { if (word) setPicked({ ...spot, text: word }); },
+    onChanged: () => review?.endRound(),
+    reload: again,
+    toPage: () => frameRef.current?.focus(),
+  });
+  const editing = edit.box;
+  useEffect(() => { if (editing) setCommenting(false); }, [editing]);
+  /** The page is asked what is selected or outlined; its answer opens the box (`onAct`). */
+  const editChosen = () => { if (edit.ask()) say({ t: 'edit' }); };
+  const commentInstead = () => {
+    const was = edit.giveOver();
+    if (was) openBox(was.word ? { spot: { ...was.spot, text: was.word }, kind: 'text' } : { spot: was.spot, kind: 'block' });
+  };
+  const questionRef = useRef<HTMLDivElement>(null);
+  const question = edit.question;
+  useDialogLayer(!!question, questionRef, () => question?.goOn(), { first: true, fallback: () => edit.inputRef.current ?? frameRef.current });
+
   // A selection belongs to the page that is gone. An open box stays: it holds typed words.
   useEffect(() => { setPicked(null); }, [load.nonce, mode, link, greeted]);
   useEffect(() => { if (mode !== 'rendered' || link === 'mute' || !session) setCommenting(false); }, [mode, link, session]);
@@ -313,7 +371,13 @@ export default function HtmlRenderer({
   }, [greeted, say, marks, scale, t]);
   useEffect(() => { if (greeted) say({ t: 'mode', on: commenting }); }, [greeted, say, commenting]);
   // which spot of the page the open box is about: it is outlined, and followed as it moves
-  useEffect(() => { if (greeted && box?.spot) say({ t: 'box', on: true, path: box.spot.path }); }, [greeted, say, box]);
+  const about = editing?.spot ?? box?.spot;
+  useEffect(() => { if (greeted && about) say({ t: 'box', on: true, path: about.path }); }, [greeted, say, about]);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (wasEditing.current && !editing && !box) say({ t: 'box', on: false });
+    wasEditing.current = !!editing;
+  }, [editing, box, say]);
 
   /** Where a spot of the page is on screen, layout CSS px, never outside the frame. The
    *  fractions carry neither the Fit scale nor the app zoom: the frame's own box has both. */
@@ -323,9 +387,14 @@ export default function HtmlRenderer({
     const s = rectToCssScale();
     const x = (v: number) => Math.min(Math.max(f.left + v * f.width, f.left), f.right) * s;
     const y = (v: number) => Math.min(Math.max(f.top + v * f.height, f.top), f.bottom) * s;
-    return { top: y(rect[1]), bottom: y(rect[1] + rect[3]), left: x(rect[0]), frameBottom: f.bottom * s };
+    return { top: y(rect[1]), bottom: y(rect[1] + rect[3]), left: x(rect[0]), right: x(rect[0] + rect[2]), frameBottom: f.bottom * s };
   }, []);
-  const boxRect = page.rect ?? box?.spot?.rect ?? null;
+  const boxRect = page.rect ?? about?.rect ?? null;
+  // over the words: its own text begins about where theirs does (its padding and its edges)
+  const getEditTarget = useCallback(() => {
+    const at = boxRect && onScreen(boxRect);
+    return at && { top: at.bottom + GAP, bottom: at.top - GAP - 8, left: at.left - 16, width: at.right - at.left + 32 };
+  }, [boxRect, onScreen]);
   const getTarget = useCallback((): PopoverTarget | null => {
     if (box?.spot && boxRect) return onScreen(boxRect);
     const w = wrapperRef.current?.getBoundingClientRect();
@@ -364,7 +433,7 @@ export default function HtmlRenderer({
   const dropPicked = useCallback(() => setPicked(null), []);
   const pickedRect = page.rect ?? picked?.rect;
   const inView = !!pickedRect && [0, 1].every((i) => pickedRect[i] < 1 && pickedRect[i] + pickedRect[i + 2] > 0);
-  const toolbarAt = picked && inView && !box && !commenting && shown && mode === 'rendered' ? onScreen(pickedRect) : null;
+  const toolbarAt = picked && inView && !box && !editing && !commenting && shown && mode === 'rendered' ? onScreen(pickedRect) : null;
   const boxLabel = [
     t(!box?.spot ? 'ui.HtmlRenderer.commentOnFile' : box.kind === 'text' ? 'ui.FileEditorCore.commentOnSelection' : 'ui.HtmlRenderer.commentOnElement'),
     box?.spot?.page && t('ui.ReviewCommentsTray.page', { page: box.spot.page }),
@@ -454,6 +523,11 @@ export default function HtmlRenderer({
         {mode === 'rendered' && chat && (
           <>
             <BarRule />
+            {session && link !== 'mute' && (
+              <BarButton icon="edit" label={t('common.button.edit')} title={t('ui.PageEdit.barTitle')} disabled={link === 'waiting'} onClick={editChosen} testId="html-edit" />
+            )}
+            {/* it stays when the line that says "Changed" is gone: the page has the keys, so there is none for it */}
+            {edit.bar.canUndo && !editing && <BarButton icon="undo" title={t('ui.PageEdit.undoTitle')} onClick={edit.bar.onUndo} testId="html-undo" />}
             {!session ? (
               <BarButton icon="add_comment" label={t('ui.FileEditorCore.comment')} disabled onClick={() => {}} testId="html-comment-off"
                 title={t(chat.sessionId ? 'ui.HtmlRenderer.noCommentHiveTitle' : 'ui.HtmlRenderer.noCommentYetTitle')} />
@@ -474,6 +548,7 @@ export default function HtmlRenderer({
           top={Math.min(toolbarAt.bottom + 4, toolbarAt.frameBottom - 40)}
           left={Math.max(8, Math.min(toolbarAt.left, layoutViewportWidth() - 240))}
           onComment={() => openBox({ spot: picked, kind: 'text' })}
+          onEdit={edit.may && picked?.one ? editChosen : undefined}
           onAttach={attach}
           onAway={dropPicked}
           pageText={picked?.text ?? ''}
@@ -485,6 +560,7 @@ export default function HtmlRenderer({
           getTarget={getTarget}
           label={boxLabel}
           quote={box.spot?.text}
+          why={box.why}
           initialText={box.text}
           placeholder={t('ui.CommentPopover.placeholder')}
           primaryLabel={box.id ? t('ui.CommentPopover.update') : t('common.button.add')}
@@ -498,6 +574,30 @@ export default function HtmlRenderer({
           testIds={{ root: 'html-comment-box', input: 'html-comment-input', primary: 'html-comment-add', sendNow: 'html-comment-send', delete: 'html-comment-delete' }}
         />
       )}
+
+      {editing && (
+        <PageEditBox
+          key={editing.n}
+          getTarget={getEditTarget}
+          text={editing.found.shown}
+          select={editing.select}
+          lines={editing.found.lines}
+          byPage={editing.byPage}
+          busy={edit.busy}
+          away={!!question}
+          inputRef={edit.inputRef}
+          isOpen={edit.isOpen}
+          onTyped={edit.typed}
+          onLeave={edit.leave}
+          onGiveUp={edit.giveUp}
+          onComment={commentInstead}
+        />
+      )}
+      {question && createPortal(
+        <SaveQuestion about={question.about} fileName={fileName} dialogRef={questionRef} onContinue={question.goOn} onOverwrite={question.overwrite} onDiscard={question.takeDisk} />,
+        document.body,
+      )}
+      <BlockEditBar page open={false} hintId="" {...edit.bar} />
 
       {/* Content area */}
       {mode === 'rendered' ? (
@@ -543,6 +643,8 @@ export default function HtmlRenderer({
               data-testid="html-preview-iframe"
             />
           </div>
+          {/* the page stands still under the box: a press here leaves it, and is not the page's */}
+          {editing && <div className="absolute inset-0 z-[3]" onMouseDown={(e) => e.preventDefault()} data-testid="page-edit-cover" />}
         </div>
       ) : !source.text ? (
         <div className="flex-1 flex items-center justify-center text-sm text-[var(--color-text-muted)]">

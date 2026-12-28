@@ -11,6 +11,9 @@
  * - it can place a selection toolbar, or in comment mode fill the one comment box when none
  *   is open. It never makes, changes or sends a comment, and causes no request: those are
  *   the person's clicks (renderers/HtmlRenderer);
+ * - `edit` says which words were double-clicked. The app then reads the file, once, and opens
+ *   its own box with what the file says there (pageEdit/): the message names a place, it never
+ *   gives a text to show, to replace or to write, and while that box is open it does nothing;
  * - however many come, the view draws at most once a frame.
  *
  * What the app says goes only to a page that greeted it with the load's number, and stops
@@ -19,7 +22,7 @@
  * itself gave it the number. Then it is as good as the file, no more: it hears where the
  * comments are and the file's own words, never what the person wrote.
  *
- * @exports readPageMessage, pageNonce, useHtmlPage, and the types
+ * @exports readPageMessage, pageNonce, useHtmlPage, AROUND, MAX_NODE, and the types
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { wellFormed } from '../../utils/wellFormed';
@@ -36,6 +39,24 @@ export interface PageSpot {
   page?: number;
 }
 
+/** Which text of the page is to be changed: a claim, compared with the file's own source
+ *  (pageEdit/pageText). */
+export interface PageNode {
+  /** Its element, and which of that element's own texts it is, from 0. */
+  path: string;
+  nth: number;
+  text: string;
+  /** No other text of the page says the same. */
+  alone: boolean;
+  /** The letters around it, at most AROUND on each side. */
+  before: string;
+  after: string;
+  /** Its line breaks show as they are (a `<pre>`). */
+  lines: boolean;
+  /** The double-clicked word, as places in the text that shows. */
+  select: [number, number];
+}
+
 /** Where the page is; given back to it after a reload. */
 export interface PagePlace {
   x: number;
@@ -47,9 +68,14 @@ export interface PagePlace {
 
 /** What the person did in the page. */
 export type PageAct =
-  | { t: 'select'; spot: PageSpot | null }
+  /** `one`: all of it is in one text of the page. */
+  | { t: 'select'; spot: PageSpot | null; one?: boolean }
   | { t: 'block'; spot: PageSpot }
   | { t: 'mark'; id: string; rect: PageRect }
+  /** Words to change: double-clicked, or what is chosen when the app asks (`edit` below). `spot`:
+   *  the block they are in, null when nothing is chosen; `node`: null when it cannot say;
+   *  `word`: what is selected there, to be commented on instead. */
+  | { t: 'edit'; spot: PageSpot | null; node: PageNode | null; word: string }
   | { t: 'esc' };
 export type PageMessage = PageAct
   | { t: 'hello' | 'place'; place: PagePlace; pages: number; rect?: PageRect }
@@ -68,12 +94,17 @@ type ToPage =
   | ({ t: 'changes' } & PageChangesShown)
   | { t: 'put'; place: PagePlace }
   | { t: 'page'; page: number }
+  /** Say what is selected or outlined, as an `edit`. */
+  | { t: 'edit' }
   /** The comment box opened on what was picked at `path`, or closed; `added`: with a comment. */
   | { t: 'box'; on: boolean; path?: string; added?: boolean };
 
 const MAX_TEXT = 4000;
 const MAX_PATH = 2000;
 const MAX_PAGES = 5000;
+/** A text longer than this is not changed in place. */
+export const MAX_NODE = 20_000;
+export const AROUND = 1000;
 const MAX_PX = 1e8;
 const MAX_INNER = 8;
 /** How long after its load a page may take to greet: it does so before `load` fires. */
@@ -93,6 +124,14 @@ function readSpot(m: Record<string, unknown>): PageSpot | null {
   if (!rect || !isText(m.text, MAX_TEXT) || !isText(m.path, MAX_PATH)) return null;
   const page = readPage(m.page);
   return { text: wellFormed(m.text), path: wellFormed(m.path), rect, ...(page && { page }) };
+}
+
+function readNode(v: unknown): PageNode | null {
+  if (!isObject(v) || !isText(v.path, MAX_PATH) || !isText(v.text, MAX_NODE) || !isText(v.before, AROUND) || !isText(v.after, AROUND)) return null;
+  if (!v.path || !Number.isInteger(v.nth) || !isNum(v.nth, 0, 1e6)) return null;
+  const select = Array.isArray(v.select) ? v.select : [];
+  const at = (k: number) => (Number.isInteger(select[k]) && isNum(select[k], 0, MAX_NODE) ? select[k] : 0);
+  return { path: v.path, nth: v.nth, text: v.text, alone: v.alone === true, before: v.before, after: v.after, lines: v.lines === true, select: [at(0), Math.max(at(0), at(1))] };
 }
 
 function readPlace(m: Record<string, unknown>): PagePlace | null {
@@ -118,8 +157,13 @@ export function readPageMessage(data: unknown, nonce: string): PageMessage | nul
     }
     case 'select':
       if (data.text === '') return { t: 'select', spot: null };
-      { const spot = readSpot(data); return spot && { t: 'select', spot }; }
+      { const spot = readSpot(data); return spot && { t: 'select', spot, ...(data.one === true && { one: true }) }; }
     case 'block': { const spot = readSpot(data); return spot && { t: 'block', spot }; }
+    case 'edit': {
+      if (data.text === '') return { t: 'edit', spot: null, node: null, word: '' };
+      const spot = readSpot(data);
+      return spot && { t: 'edit', spot, node: readNode(data.node), word: isText(data.word, MAX_TEXT) ? wellFormed(data.word) : '' };
+    }
     case 'mark': {
       const rect = readRect(data.rect);
       return rect && isText(data.id, 64) ? { t: 'mark', id: data.id, rect } : null;
@@ -163,7 +207,7 @@ const fresh = (nonce: string, link: PageLink): View => ({ nonce, link, greeted: 
 
 /**
  * Listen to the page in `frame` loaded with `nonce`. `on` gets what the person did in it
- * (`select`, `block`, `mark`, `esc`), at most one a frame, the newest; true when it is what
+ * (`select`, `block`, `mark`, `edit`, `esc`), at most one a frame, the newest; true when it is what
  * the app's box or toolbar is about from now on.
  */
 export function useHtmlPage(

@@ -2,7 +2,8 @@
  * BlockEditBar — the one short line of direct editing, above the file's bar: how to save
  * while a box is open, "Changed · Undo" after a save, or why a double click did not open a
  * box. The last two leave by themselves; the Undo waits while the pointer or the focus is on
- * it. The preview keeps the caret above this line (useBlockEdit `follow`).
+ * it. The preview keeps the caret above this line (useBlockEdit `follow`). Words changed in a
+ * page say it with this line too (`page`).
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,10 +15,11 @@ const TEXT: Record<BlockEditNote['kind'], string> = {
   running: 'ui.BlockEdit.running',
   tooLarge: 'ui.BlockEdit.tooLarge',
   noBlock: 'ui.BlockEdit.noBlock',
+  choose: 'ui.PageEdit.choose',
 };
 const STAYS_MS = { changed: 8000, why: 5000 };
 
-export function BlockEditBar({ note, open, hintId, canUndo, onUndo, onGone }: {
+export function BlockEditBar({ note, open, hintId, canUndo, onUndo, onGone, page }: {
   note: BlockEditNote | null;
   /** A box is open: the line says how to leave it. */
   open: boolean;
@@ -25,6 +27,9 @@ export function BlockEditBar({ note, open, hintId, canUndo, onUndo, onGone }: {
   canUndo: boolean;
   onUndo: () => void;
   onGone: () => void;
+  /** Over a framed page (file-viewer/pageEdit): its bar is below it, not on it, and a key
+   *  pressed in the page is the page's, so there is none for Undo. */
+  page?: boolean;
 }) {
   const { t } = useTranslation();
   const [held, setHeld] = useState(false);
@@ -37,7 +42,7 @@ export function BlockEditBar({ note, open, hintId, canUndo, onUndo, onGone }: {
   }, [id, changed, held, onGone]);
   useEffect(() => { if (id === undefined) setHeld(false); }, [id]);
   return (
-    <div className="absolute inset-x-2 bottom-[52px] z-[4] flex justify-center pointer-events-none">
+    <div className={`absolute inset-x-2 ${page ? 'bottom-3' : 'bottom-[52px]'} z-[4] flex justify-center pointer-events-none`}>
       {open && (
         <div id={hintId} className="max-w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-1 text-[11.5px] text-[var(--color-text-muted)] shadow-lg" data-testid="block-edit-hint">
           {t('ui.BlockEdit.boxHint')}
@@ -58,7 +63,7 @@ export function BlockEditBar({ note, open, hintId, canUndo, onUndo, onGone }: {
             {changed && canUndo && (
               <>
                 <span aria-hidden="true">·</span>
-                <button type="button" className="btn-sm btn-soft" onClick={onUndo} title={t('ui.BlockEdit.undoTitle')} data-testid="block-edit-undo">
+                <button type="button" className="btn-sm btn-soft" onClick={onUndo} title={page ? undefined : t('ui.BlockEdit.undoTitle')} data-testid="block-edit-undo">
                   {t('ui.BlockEdit.undo')}
                 </button>
               </>

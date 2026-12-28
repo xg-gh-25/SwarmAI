@@ -64,6 +64,7 @@ import { CanvasShown } from '../file-viewer/CanvasBeside';
 import { SendOut } from '../file-viewer/SendOut';
 import { CanvasChat, useCommentSession } from '../file-viewer/canvasChat';
 import { SaveConflict } from './saveConflict';
+import SaveQuestion from './SaveQuestion';
 import CommentPopover, { CommentBox, type PopoverTarget } from './CommentPopover';
 import { dispatchInjectChatInput, type InjectOutcome } from '../../pages/chat/injectChatInput';
 import { ToastContext } from '../../contexts/ToastContext';
@@ -156,7 +157,7 @@ export interface FileEditorCoreProps {
   initialContent?: string;
   /** Rejects with `SaveConflict` when the file on disk is not the one being edited;
    *  `overwrite` then writes over exactly the version that was found there. */
-  onSave: (content: string, opts?: { overwrite?: boolean }) => Promise<void>;
+  onSave: (content: string, opts?: { overwrite?: boolean }) => Promise<unknown>;
   /** The editor took the text on disk (a reload): that text and its revision, which the
    *  next save is checked against. */
   onDiskRead?: (content: string, revision: string | undefined) => void;
@@ -663,7 +664,6 @@ export default function FileEditorCore({
   // What the unsaved-changes question is about: closing, the Reload button, or a save
   // refused because the file on disk is a newer one, or is gone.
   const [unsavedAsk, setUnsavedAsk] = useState<'close' | 'reload' | 'conflict' | 'gone'>('close');
-  const refused = unsavedAsk === 'conflict' || unsavedAsk === 'gone';
   const [showDiff, setShowDiff] = useState(initialShowDiff ?? false);
   // md/svg default to PREVIEW (view), not the raw edit textarea — a user opening
   // a doc in Canvas sees rendered content first. Guards: (1) a file opened with
@@ -2602,63 +2602,15 @@ export default function FileEditorCore({
         )}
       </div>
 
-      {/* Unsaved Changes Warning. pt-11 + max-h-full: kept below the macOS title bar
-          (top 28px, TitleBarStyle::Overlay), same as Modal. */}
       {showUnsavedWarning && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center px-4 pb-4 pt-11 bg-black/50"
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <div ref={unsavedRef} role="alertdialog" aria-modal="true" aria-labelledby="unsaved-warning-title" tabIndex={-1}
-            className="w-full max-w-md max-h-full overflow-y-auto bg-[var(--color-card)] border border-[var(--color-border)] rounded-xl shadow-2xl p-6 outline-none">
-            <div className="flex items-center gap-3 mb-4">
-              <span className="material-symbols-outlined icon-md text-[var(--color-warning)]" aria-hidden="true">
-                warning
-              </span>
-              <h3 id="unsaved-warning-title" className="text-lg font-semibold text-[var(--color-text)]">
-                {unsavedAsk === 'gone' ? t('ui.FileEditorCore.goneTitle')
-                  : unsavedAsk === 'conflict' ? t('ui.FileEditorCore.conflictTitle') : t('ui.FileEditorCore.unsavedTitle')}
-              </h3>
-            </div>
-            <p className="text-[var(--color-text-muted)] mb-6">
-              {refused ? (
-                <><strong>{fileName}</strong>{unsavedAsk === 'gone' ? t('ui.FileEditorCore.goneBody') : t('ui.FileEditorCore.conflictBody')}</>
-              ) : (
-                <>
-                  {t('ui.FileEditorCore.unsavedBefore')}<strong>{fileName}</strong>{t('ui.FileEditorCore.unsavedAfter')}
-                  {unsavedAsk === 'reload'
-                    ? t('ui.FileEditorCore.unsavedReloadQuestion')
-                    : t('ui.FileEditorCore.unsavedDiscardQuestion')}
-                </>
-              )}
-            </p>
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleContinueEditing}
-                data-testid="unsaved-warning-continue"
-              >
-                {t('ui.FileEditorCore.continueEditing')}
-              </Button>
-              {refused && (
-                <Button variant="secondary" size="sm" onClick={handleOverwrite} data-testid="unsaved-warning-overwrite">
-                  {unsavedAsk === 'gone' ? t('ui.FileEditorCore.goneSave') : t('ui.FileEditorCore.conflictOverwrite')}
-                </Button>
-              )}
-              {unsavedAsk !== 'gone' && <Button
-                variant="danger"
-                size="sm"
-                onClick={unsavedAsk === 'close' ? handleDiscardChanges : handleDiscardAndReload}
-                data-testid="unsaved-warning-discard"
-              >
-                {unsavedAsk === 'conflict' ? t('ui.FileEditorCore.conflictUseDisk')
-                  : unsavedAsk === 'reload' ? t('ui.FileEditorCore.discardAndReload')
-                    : t('ui.FileEditorCore.discardChanges')}
-              </Button>}
-            </div>
-          </div>
-        </div>
+        <SaveQuestion
+          about={unsavedAsk}
+          fileName={fileName}
+          dialogRef={unsavedRef}
+          onContinue={handleContinueEditing}
+          onOverwrite={handleOverwrite}
+          onDiscard={unsavedAsk === 'close' ? handleDiscardChanges : handleDiscardAndReload}
+        />
       )}
     </>
   );

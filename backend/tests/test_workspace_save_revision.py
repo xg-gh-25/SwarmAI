@@ -12,6 +12,7 @@ What is tested, over HTTP against a tmp workspace:
   ``keep_newlines`` alone on the same cases.
 """
 import hashlib
+import re
 from pathlib import Path
 
 import pytest
@@ -127,3 +128,24 @@ def test_keep_newlines_past_the_limit_takes_the_end_before(monkeypatch):
     import utils.newlines as m
     monkeypatch.setattr(m, "_MATCH_CELLS", 1)
     assert keep_newlines("a\r\nb\nc\r\nd\n", "a\nX\nc\nY\nd\n") == "a\r\nX\r\nc\r\nY\r\nd\n"
+
+
+@pytest.mark.parametrize("page", [
+    b"<p>one\n two\n three</p>\r\n<p>x</p>\n", b"\xef\xbb\xbf<p>caf\xc3\xa9 &mdash; one\r\n two</p>\r\n", b"<p>one\r two</p>\n",
+])
+def test_exact_text_is_written_byte_for_byte_and_back(client: TestClient, ws: Path, page: bytes):
+    """Words changed in a page (desktop file-viewer/pageEdit): lines may go with them, and an
+    undo has to give back the very bytes, so no line end is worked out on the way."""
+    f = ws / PAGE
+    f.write_bytes(page)
+    got = client.get(URL, params={"path": PAGE, "exact": 1}).json()
+    assert got["content"].encode() == page
+
+    def save(content, rev):
+        return client.put(URL, params={"path": PAGE}, json={"content": content, "expected_revision": rev, "exact": True})
+    first = save(re.sub("one.*?two", "1", got["content"], flags=re.S), got["revision"])
+    assert first.status_code == 200
+    assert f.read_bytes() == re.sub(b"one.*?two", b"1", page, flags=re.S)
+    assert save(got["content"], got["revision"]).status_code == 409
+    assert save(got["content"], first.json()["revision"]).status_code == 200
+    assert f.read_bytes() == page

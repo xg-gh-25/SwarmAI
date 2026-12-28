@@ -49,7 +49,7 @@ const VIEWPORT_MARGIN = 8;
 /** The macOS title bar overlays the top 28 px of the window (TitleBarStyle::Overlay). */
 const TOP_INSET = 28 + VIEWPORT_MARGIN;
 /** Space between the commented text and the box. */
-const GAP = 6;
+export const GAP = 6;
 /** Less room than this next to the target (about the box's own minimum: label,
  *  quote, input, actions) and the box is simply kept on screen, so its actions never
  *  scroll out of reach inside it. */
@@ -162,6 +162,8 @@ export interface CommentBoxProps {
   label: string;
   /** The text being commented on, quoted above the input. */
   quote?: string;
+  /** Why this box is here and not what was asked for. */
+  why?: string;
   initialText?: string;
   placeholder: string;
   primaryLabel: string;
@@ -185,6 +187,7 @@ export function CommentBox({
   getTarget,
   label,
   quote,
+  why,
   initialText = '',
   placeholder,
   primaryLabel,
@@ -260,6 +263,7 @@ export function CommentBox({
               {quote}
             </div>
           )}
+          {why && <div className="mt-1.5 text-[12.5px] leading-5 text-[var(--color-text)]" id="comment-box-why" data-testid="comment-box-why">{why}</div>}
         </div>
         <button
           onClick={onCancel}
@@ -278,6 +282,7 @@ export function CommentBox({
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
         }}
         placeholder={placeholder}
+        aria-describedby={why ? 'comment-box-why' : undefined}
         rows={5}
         className={COMMENT_TEXTAREA_CLASS}
         data-testid={testIds.input}

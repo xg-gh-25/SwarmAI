@@ -23,7 +23,7 @@ import { clientToCssScale, rectToCssScale } from '../../../utils/layoutViewport'
 
 export interface BlockEditNote {
   id: number;
-  kind: 'changed' | 'readonly' | 'running' | 'tooLarge' | 'noBlock';
+  kind: 'changed' | 'readonly' | 'running' | 'tooLarge' | 'noBlock' | 'choose';
 }
 
 interface Options {

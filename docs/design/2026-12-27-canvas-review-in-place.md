@@ -154,6 +154,24 @@ As built (`file-viewer/review/`, `common/changes/`, `common/RoundComments.tsx`):
   style and attributes, with the same decoded text; the new text is escaped. Anything a
   script drew becomes a comment. "Occurs exactly once" is not a safe test: strings inside
   scripts occur once too.
+  Built (`desktop/src/components/file-viewer/pageEdit/`): a double click, or Edit in the
+  selection's bar or the file's, opens the app's box over the words; Enter, Tab or a press
+  elsewhere saves. The page sends one more message kind, `edit {text, path, rect, page, node}`,
+  and the app may ask for it (`edit`). `node` names one text of one element and says what is
+  shown there and around it. That is only compared: what the box shows and what is replaced is
+  the file's source, read when the edit begins and parsed with positions (parse5, loaded then).
+  It is certain when the path leads to a text node that says the same, and that text is there
+  once in the page and in the file, or else the 1,000 letters on each side are the same too and
+  fit only that place. Only the characters that change are written; entities and line breaks of
+  the rest stay. The file is read and written with its own line ends (`exact`, section 6), so an
+  undo gives back its very bytes. A page that names another encoding, or none and is all ASCII,
+  gets character references.
+  While the box is open the page takes no press, a page that takes the focus does not end the
+  edit, and a box a page's message opened takes no key until none came for 400 ms: what was
+  being typed into the page is not for the file. Text the box cannot open for goes to the
+  comment box with why; when nothing may be edited now, the word stays picked for a comment.
+  By keyboard: Comment, ↑ ↓ to a block, Edit in the file's bar; again for its next text. Undo
+  stays in that bar until the next edit, a turn, or leaving the page.
 - Not while this chat's turn runs. Every save checks the revision it was read at; a file that
   changed on disk is never overwritten. Files outside the workspace stay read-only.
 
@@ -163,7 +181,8 @@ As built (`file-viewer/review/`, `common/changes/`, `common/RoundComments.tsx`):
 `GET /api/workspace/file` returns `revision` for every text file. `PUT /api/workspace/file`
 refuses with 409 when the body's `expected_revision` is a string and the file's current
 revision differs, returns the new `revision`, and keeps the file's newline style. A caller
-that sends none is served as before.
+that sends none is served as before. With `exact` in both, the text has the file's own line ends
+and is written as it is.
 
 ### Versions (`core/output_versions.py`)
 A version is a whole copy of one listed output, kept in the app data dir.

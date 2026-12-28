@@ -1,0 +1,21 @@
+# An HTML output for the walk that changes words in it: one paragraph is the file's own, with
+# an entity and bold in it, one is written by a script of the page.
+steps:
+  - text: "I will write the page."
+    tool_use:
+      name: Bash
+      input:
+        description: Write the page
+        command: |-
+          mkdir -p Knowledge/Reports && cat > Knowledge/Reports/walk-words.html <<'EOF'
+          <!doctype html><html><head><meta charset="utf-8"><title>Walk words</title>
+          <style>body{font:18px sans-serif;margin:40px;width:1100px}p{margin:28px 0}</style></head><body>
+          <h1>Quarterly report</h1>
+          <p id="own">Costs &amp; prices were flat in the third quarter.</p>
+          <p>Revenue grew by <b>twelve percent</b>.</p>
+          <p id="drawn"></p>
+          <script>document.getElementById('drawn').textContent = 'Written by the page itself.'; var s = 'Costs & prices were flat';</script>
+          </body></html>
+          EOF
+          echo written
+  - text: "The page is `Knowledge/Reports/walk-words.html`."
