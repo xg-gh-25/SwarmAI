@@ -35,9 +35,9 @@
  *    folds them into one muted line (``UnsentPlans``) that opens in place to one line per
  *    plan; nothing in it is amber (their dispatching agent handles them).
  */
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { swarmOutService, type DispatchPlanView, type SwarmOutRun } from '../../services/swarmOut';
+import type { DispatchPlanView, SwarmOutRun } from '../../services/swarmOut';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { planDuration } from './PlanView';
 import { ago, clock, stageLabel, stageOf } from './runReview';
@@ -46,6 +46,7 @@ import { groupLine, isDroppedItem, type GroupItem, type RunGroup, type UnsentPla
 import { displayTitle } from './title';
 import { TONE_VAR } from './tone';
 import { minutesText } from './where';
+import { useRunTitle } from './list/useTaskTitle';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
@@ -74,19 +75,6 @@ function useFolded(key: string): [boolean, (v: boolean) => void] {
     setFolded(v);
   }, [key]);
   return [folded, set];
-}
-
-/** A Swarm Run's title when its plan was not read (its id until then). */
-function useRunTitle(runId: string | null): string | null {
-  const [title, setTitle] = useState<string | null>(null);
-  useEffect(() => {
-    if (!runId) return undefined;
-    let gone = false;
-    Promise.resolve().then(() => swarmOutService.swarmRun(runId))
-      .then((v) => { if (!gone && v?.title) setTitle(v.title); }).catch(() => { /* its id stays */ });
-    return () => { gone = true; };
-  }, [runId]);
-  return title;
 }
 
 export function WpChip({ wp }: { wp: string }) {

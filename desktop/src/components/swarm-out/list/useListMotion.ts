@@ -5,25 +5,37 @@
  * sent it. Nothing on the first draw, under reduced motion, while the window is hidden, or
  * where the browser cannot animate.
  *
+ * ``settling``: what the list is built from is still being read, so nothing counts as news.
  * Returns the keys that are new since the list was first drawn (they fade in).
  *
  * Exports: useListMotion, flyBee
  */
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { usePrefersReducedMotion } from '../../../hooks/usePrefersReducedMotion';
 import type { RowState, TaskView } from './taskModel';
 
 const EASE = 'cubic-bezier(.22,.9,.24,1)';
 const TINT: Partial<Record<RowState, string>> = {
-  merged: 'var(--color-status-success)', done: 'var(--color-status-success)', review: 'var(--line-judge)', run: 'var(--color-primary)',
+  merged: 'var(--color-status-success)', done: 'var(--color-status-success)', review: 'var(--line-judge)', run: 'var(--color-status-running)',
   you: 'var(--color-status-warning)', stopped: 'var(--color-status-error)',
 };
 
-/** A bee from *from* to *to*, drawn over the page; the glyph is taken from a bee on screen. */
-export function flyBee(from: Element, to: Element, glyph: Element | null): void {
-  if (!glyph || typeof to.animate !== 'function') return;
-  const a = from.getBoundingClientRect(), z = to.getBoundingClientRect();
-  if (!a.width || !z.width || z.bottom < 0 || z.top > window.innerHeight) return;
+/** One flash of a row in its new state's colour: a sheet over it that fades. */
+function flash(row: HTMLElement, tint: string): void {
+  const sheet = document.createElement('div');
+  sheet.className = 'rl-flash';
+  sheet.setAttribute('aria-hidden', 'true');
+  sheet.style.background = tint;
+  row.append(sheet);
+  const anim = sheet.animate([{ opacity: 0.24 }, { opacity: 0 }], { duration: 1400, easing: 'ease-out' });
+  const end = () => sheet.remove();
+  anim.onfinish = end;
+  anim.oncancel = end;
+}
+
+/** A bee from one place to another, drawn over the page; the glyph is a bee on screen. */
+export function flyBee(a: DOMRect, z: DOMRect, glyph: Element | null): void {
+  if (!glyph || !a.width || !z.width || z.bottom < 0 || z.top > window.innerHeight) return;
   const e = document.createElement('div');
   e.className = 'rl-flyer';
   e.setAttribute('aria-hidden', 'true');
@@ -42,38 +54,41 @@ export function flyBee(from: Element, to: Element, glyph: Element | null): void 
   anim.oncancel = end;
 }
 
-export function useListMotion(ref: RefObject<HTMLElement | null>, task: TaskView): Set<string> {
+export function useListMotion(ref: RefObject<HTMLElement | null>, task: TaskView, settling = false): Set<string> {
   const reduced = usePrefersReducedMotion();
   const was = useRef<Map<string, { y: number; state: string }> | null>(null);
-  const [first] = useState(() => new Set(task.rows.map((r) => r.key)));
+  const first = useRef<Set<string> | null>(null);
+  if (settling || !first.current) first.current = new Set(task.rows.map((r) => r.key));
   const signature = task.rows.map((r) => `${r.key}:${r.state}`).join('|');
+  const last = useRef(signature);
+  // every commit measures: a row that opened or a line that grew moved the others too, and
+  // that is not news
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    const top = box.getBoundingClientRect().top;
     const els = [...box.querySelectorAll<HTMLElement>('[data-k]')];
-    const now = new Map(els.map((e) => [e.dataset.k as string, { y: e.getBoundingClientRect().top - top, state: e.dataset.state ?? '' }]));
-    const old = was.current;
-    was.current = now;
-    if (!old || reduced || document.hidden || !box.offsetParent) return;
+    const at = els.map((e) => e.getBoundingClientRect());
+    const top = box.getBoundingClientRect().top;
+    const now = new Map(els.map((e, i) => [e.dataset.k as string, { y: at[i].top - top, state: e.dataset.state ?? '' }]));
+    const old = was.current, changed = last.current !== signature;
+    was.current = settling ? null : now;
+    last.current = signature;
+    if (!old || !changed || settling || reduced || document.hidden || !box.offsetParent) return;
     const glyph = box.querySelector('.rl-bee svg');
-    for (const e of els) {
-      const key = e.dataset.k as string, b = now.get(key)!, a = old.get(key);
+    els.forEach((e, i) => {
       if (typeof e.animate !== 'function') return;
-      if (a && Math.abs(a.y - b.y) > 2) e.animate([{ transform: `translateY(${a.y - b.y}px)` }, { transform: 'none' }], { duration: 480, easing: EASE });
+      const key = e.dataset.k as string, b = now.get(key)!, a = old.get(key);
       const tint = TINT[b.state as RowState];
-      if (a && a.state !== b.state && tint) {
-        e.animate([{ backgroundColor: `color-mix(in srgb, ${tint} 24%, transparent)` }, { backgroundColor: 'transparent' }], { duration: 1400, easing: 'ease-out' });
-      }
+      if (a && a.state !== b.state && tint) flash(e, tint);
       if (b.state === 'run' && (!a || a.state === 'waits' || a.state === 'ready')) {
         const row = task.rows.find((r) => r.key === key);
         const from = row?.after.length ? box.querySelector(`[data-n="${row.after[row.after.length - 1]}"]`)
           : document.querySelector('[data-testid="swarm-out-chat-head"]');
-        if (from) flyBee(from, e, glyph);
+        if (from) flyBee(from.getBoundingClientRect(), at[i], glyph);
       }
-    }
-    // the signature is what may change a place or a state; the task object is new each poll
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, reduced, ref]);
-  return new Set(task.rows.filter((r) => !first.has(r.key)).map((r) => r.key));
+      if (a && Math.abs(a.y - b.y) > 2) e.animate([{ transform: `translateY(${a.y - b.y}px)` }, { transform: 'none' }], { duration: 480, easing: EASE });
+    });
+  });
+  const known = first.current;
+  return new Set(task.rows.filter((r) => !known.has(r.key)).map((r) => r.key));
 }

@@ -1,35 +1,16 @@
 /**
- * The shared list's model (./taskModel). Questions: does a run keep its number when its plan
+ * The shared list's model (../taskModel). Questions: does a run keep its number when its plan
  * gets more runs; are there steps only when some run waits for another, and does a step say
  * whether what it waits for is finished; is each run's state and place on its way what the
  * backend's stage and funnel say; does work with nothing to merge never show Merge?
  */
 import { describe, expect, it } from 'vitest';
-import type { DispatchPlanPackage, DispatchPlanView, SwarmOutRun } from '../../../services/swarmOut';
-import { numberRanges, tallyOf, taskOfPlan, type RowState } from './taskModel';
+import type { DispatchPlanPackage, SwarmOutRun } from '../../../../services/swarmOut';
+import { boardPieces } from '../../runGroups';
+import { boardParts } from '../../runReview';
+import { at, ghost, NOW, pkg, plan, run } from './testRuns';
+import { numberRanges, tallyOf, taskOfDone, taskOfGroup, taskOfPlan, type RowState } from '../taskModel';
 
-const NOW = Date.parse('2026-12-28T12:00:00Z');
-const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
-
-export function run(wp: string, stage: NonNullable<SwarmOutRun['stage']>, over: Partial<SwarmOutRun> = {}): SwarmOutRun {
-  const done = stage === 'accepted' || stage === 'closed';
-  return {
-    dispatch_id: `so_${wp}`, hive_id: 'h1', hive: 'elastic', session_id: `hs-${wp}`, title: `${wp} · job ${wp}`, origin: 'swarm-out', sent_at: at(60),
-    state: stage === 'running' ? 'running' : 'stopped', state_reason: 'idle', plan: 'pl_1', wp,
-    project_agent: { brain: 'B', mode: 'm', revision: 'r', profile: null, acceptance: 'x', returns: 'commits' },
-    result: null, stage, actions: [], why: stage === 'closed' ? 'discarded' : null,
-    settle: { code: stage === 'accepted' ? 'landed' : 'none', why_not: [], settled: done ? { at: at(5), outcome: 'passed', released: true } : null },
-    owner_session: 'S1', needs_person: done ? null : false, ...over,
-  } as SwarmOutRun;
-}
-export function pkg(wp: string, over: Partial<DispatchPlanPackage> = {}): DispatchPlanPackage {
-  return { wp, title: `job ${wp}`, after: [], layer: 0, dispatches: 1, sent: true, state: 'sent', seconds: 600, dispatch_id: `so_${wp}`, ...over };
-}
-export const ghost = (wp: string, after: string[], over: Partial<DispatchPlanPackage> = {}) =>
-  pkg(wp, { sent: false, state: 'waiting', dispatches: 0, dispatch_id: null, after, waits_for: after, layer: 1, seconds: null, task: `do ${wp}`, acceptance: `ok ${wp}`, ...over });
-export function plan(packages: DispatchPlanPackage[]): DispatchPlanView {
-  return { kind: 'plan', plan: 'pl_1', title: 'The work', owner: 'S1', packages, layers: [], ready: [], done: false, longest: { chain: [], seconds: 0 }, notes: [], text: '' };
-}
 const view = (pk: DispatchPlanPackage[], rows: SwarmOutRun[]) => taskOfPlan(plan(pk), rows, [], NOW);
 const states = (pk: DispatchPlanPackage[], rows: SwarmOutRun[]) => view(pk, rows).rows.map((r) => r.state);
 
@@ -62,6 +43,10 @@ describe('taskModel', () => {
       [{ stage: 'awaiting' }, 'review', 'back'],
       [{ stage: 'awaiting', funnel: f('land') }, 'review', 'merge'],
       [{ stage: 'needs_answer', needs_person: true, state: 'waiting' }, 'you', 'hive'],
+      [{ stage: 'needs_answer', state: 'waiting' }, 'asked', 'hive'],
+      [{ stage: 'stopped', why: 'start_failed', session_id: null, session_unknown: true }, 'checking', 'sent'],
+      [{ stage: 'stopped', why: 'crashed' }, 'checking', 'hive'],
+      [{ stage: 'stopped', why: 'crashed', needs_person: null }, 'closed', null],
       [{ stage: 'accepted' }, 'merged', null],
       [{ stage: 'closed' }, 'dropped', null],
     ];
@@ -93,5 +78,33 @@ describe('taskModel', () => {
   it('numbers in a row become a range from three on', () => {
     expect(numberRanges([2, 3, 4, 5, 7, 8], ', ')).toBe('2–5, 7, 8');
     expect(numberRanges([1], ', ')).toBe('1');
+  });
+
+  it('a run keeps its row from before it goes out until it ended, and two live tries are two rows', () => {
+    const pk = [pkg('W1'), pkg('W2')];
+    const key = (rows: SwarmOutRun[]) => view(pk, rows).rows.filter((r) => r.n === 1).map((r) => r.key);
+    expect(key([run('W1', 'running'), run('W2', 'running')])).toEqual(key([run('W1', 'accepted'), run('W2', 'running')]));
+    const two = view(pk, [run('W1', 'running', { sent_at: at(5), dispatch_id: 'so_b' }), run('W1', 'running'), run('W2', 'running')]).rows;
+    expect(new Set(two.map((r) => r.key)).size).toBe(3);
+    expect(two.filter((r) => r.n === 1)).toHaveLength(2);
+  });
+
+  it('without the plan document the number does not follow who waits, and the title is never an id', () => {
+    const rows = (you: string) => ['W1', 'W2', 'W3'].map((w) => (w === you ? run(w, 'needs_answer', { needs_person: true, state: 'waiting' }) : run(w, 'running')));
+    const of = (you: string) => {
+      const all = rows(you);
+      const [p] = boardPieces({ ...boardParts(all, [], NOW), all, plans: null, now: NOW }).running;
+      const t = taskOfGroup((p as Extract<typeof p, { kind: 'group' }>).group);
+      expect(t.title).toBeNull();
+      return Object.fromEntries(t.rows.map((r) => [r.title, r.n]));
+    };
+    expect(of('W3')).toEqual(of('none'));
+  });
+
+  it('a run a finished plan never sent did not end: it will not run', () => {
+    const all = [run('W1', 'accepted')];
+    const doc = { ...plan([pkg('W1', { state: 'done' }), ghost('W2', [], { state: 'ready', layer: 0 })]), done: true };
+    const [p] = boardPieces({ ...boardParts(all, [], NOW), all, plans: [doc], now: NOW }).done;
+    expect(taskOfDone(p).rows.map((r) => r.state)).toEqual(['merged', 'never']);
   });
 });

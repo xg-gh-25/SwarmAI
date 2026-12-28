@@ -17,11 +17,15 @@ import type { SwarmOutRun } from '../../../services/swarmOut';
 import { RunRow } from './RunRow';
 import { MOVES, numberRanges, tallyOf, type TaskRow, type TaskStep, type TaskView } from './taskModel';
 import { useListMotion } from './useListMotion';
+import { useTaskTitle } from './useTaskTitle';
 
 export interface ListProps {
   task: TaskView; now: number;
-  onOpen: (r: SwarmOutRun) => void;
+  /** *order*: the runs previous and next walk, when it is not the caller's own */
+  onOpen: (r: SwarmOutRun, order?: string[]) => void;
   onReload: () => void;
+  /** what the list is built from is still being read: nothing that changes now is news */
+  settling?: boolean;
 }
 
 export function TaskFrame({ children, className = '', testid }: { children: ReactNode; className?: string; testid?: string }) {
@@ -40,15 +44,17 @@ export function TaskTally({ task }: { task: TaskView }) {
 function StepHead({ s, i }: { s: TaskStep; i: number }) {
   const { t } = useTranslation();
   const ns = numberRanges(s.after, t('sessionRuns.wakeSep'));
-  const why = s.after.length ? t(s.met ? 'swarmOut.list.stepAfter' : 'swarmOut.list.stepOnce', { count: s.after.length, nums: ns })
+  // what a step waits for is news only while some run of it has not gone out
+  const open = s.rows.some((r) => r.state === 'waits' || r.state === 'ready');
+  const why = s.rows.every((r) => r.state === 'never') ? '' : s.after.length ? t(s.met || !open ? 'swarmOut.list.stepAfter' : 'swarmOut.list.stepOnce', { count: s.after.length, nums: ns })
     : s.rows.length > 1 ? t('swarmOut.list.stepTogether', { count: s.rows.length }) : '';
-  return <h5 className="rl-head" data-testid="rl-step-head">{t('swarmOut.list.step', { n: i + 1 })}{why && <span>{why}</span>}</h5>;
+  return <h4 className="rl-head" data-testid="rl-step-head">{t('swarmOut.list.step', { n: i + 1 })}{' '}{why && <span>{why}</span>}</h4>;
 }
 
 /** ``only``: the rows to draw, without step heads (the brief card). */
-export function TaskList({ task, now, onOpen, onReload, only }: ListProps & { only?: (x: TaskRow) => boolean }) {
+export function TaskList({ task, now, onOpen, onReload, settling, only }: ListProps & { only?: (x: TaskRow) => boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const fresh = useListMotion(ref, task);
+  const fresh = useListMotion(ref, task, settling);
   const row = (x: TaskRow) => <RunRow key={x.key} x={x} now={now} onOpen={onOpen} onReload={onReload} fresh={fresh.has(x.key)} />;
   return (
     <div ref={ref} className="rl-list" data-testid="rl-list">
@@ -69,9 +75,10 @@ export function TaskCard({ task, brief, side, ...rest }: ListProps & { brief?: b
   const still = task.rows.filter((x) => !MOVES.includes(x.state)).length;
   const short = !!brief && !all && still > 0;
   const one = task.rows.length === 1;
+  const name = useTaskTitle(task);
   return (
     <article className="rl-card" data-testid="rl-card" data-task={task.key}>
-      {!one && <header><h3>{task.title}</h3><small>{side ?? t('swarmOut.list.total', { count: task.rows.length })}</small></header>}
+      {!one && <header><h3>{name}</h3><small>{side ?? t('swarmOut.list.total', { count: task.rows.length })}</small></header>}
       {!one && <TaskTally task={task} />}
       <TaskList task={task} {...rest} only={short ? (x) => MOVES.includes(x.state) : undefined} />
       {brief && still > 0 && !one && (

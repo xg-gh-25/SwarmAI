@@ -3,8 +3,8 @@
    has its way drawn, what stands still is one line. At rest only the bee, the light on the
    current step and the clock move: transform and opacity, none under reduced motion. */
 .rl { container: runs / inline-size; min-width: 0; color: var(--color-text); overflow-wrap: anywhere; }
-.rl [data-state="run"] { --c: var(--color-primary); --m: 26%; }
-.rl [data-state="review"] { --c: var(--line-judge); --m: 24%; }
+.rl [data-state="run"] { --c: var(--color-status-running); --m: 26%; }
+.rl :is([data-state="review"], [data-state="asked"], [data-state="checking"]) { --c: var(--line-judge); --m: 24%; }
 .rl :is([data-state="merged"], [data-state="done"]) { --c: var(--color-status-success); --m: 22%; }
 .rl [data-state="you"] { --c: var(--color-status-warning); --m: 28%; }
 .rl [data-state="stopped"] { --c: var(--color-status-error); --m: 22%; }
@@ -21,26 +21,28 @@
 .rl-head span { font-weight: 400; color: var(--color-text-muted); }
 .rl-stage { position: relative; }
 
-.rl-item { margin: 0 -10px; border-radius: 12px; }
+.rl-item { position: relative; margin: 0 -10px; border-radius: 12px; }
+.rl-flash { position: absolute; inset: 0; border-radius: 12px; pointer-events: none; }
 .rl-item[data-fresh] { animation: rl-in .42s cubic-bezier(.22, .9, .24, 1); }
-.rl-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto minmax(64px, auto); gap: 0 10px; align-items: center; width: 100%; padding: 7px 12px 7px 9px; border-radius: 12px; text-align: left; font-size: 14px; line-height: 21px; color: inherit; }
+.rl-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) fit-content(45%) minmax(64px, auto); gap: 0 10px; align-items: center; width: 100%; padding: 7px 12px 7px 9px; border-radius: 12px; text-align: left; font-size: 14px; line-height: 21px; color: inherit; }
 .rl-row:not(:disabled):hover { background: color-mix(in srgb, var(--color-text) 5%, transparent); }
 .rl-no { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text-secondary); background: color-mix(in srgb, var(--c, var(--color-text)) var(--m, 9%), transparent); }
 .rl-item:is([data-state="waits"], [data-state="ready"], [data-state="never"]) .rl-no { background: none; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-text) 22%, transparent); }
+.rl-title { display: flex; align-items: center; min-width: 0; }
 .rl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rl-item:is([data-state="waits"], [data-state="ready"], [data-state="never"], [data-state="dropped"], [data-state="closed"]) .rl-name { color: var(--color-text-muted); }
 .rl-item:has(.rl-way) .rl-name { font-weight: 600; }
-.rl-name em { margin-left: 8px; padding: 1px 7px; border-radius: 8px; font-style: normal; font-weight: 400; font-size: 12px; color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 8%, transparent); }
-.rl-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--color-text-secondary); }
+.rl-title em { flex: none; margin-left: 8px; padding: 1px 7px; border-radius: 8px; font-style: normal; font-weight: 400; font-size: 12px; color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 8%, transparent); }
+.rl-says { display: flex; min-width: 0; }
+.rl-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: var(--color-text-secondary); }
 .rl-state .material-symbols-outlined { font-size: 15px; color: var(--c, var(--color-text-dim)); }
 .rl-state:is([data-state="run"], [data-state="you"], [data-state="stopped"]) { font-weight: 600; color: var(--color-text); }
-.rl-state[data-state="run"] .material-symbols-outlined { animation: rl-turn 1.1s linear infinite; }
 .rl-time { text-align: right; white-space: nowrap; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 
 /* the way */
 .rl-more { grid-column: 2 / -1; display: block; padding-bottom: 3px; }
 .rl-way { position: relative; display: flex; margin-top: 21px; }
-.rl-step { position: relative; flex: 1 1 0; min-width: 0; padding: 8px 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 17px; color: var(--color-text-dim); transition: color .4s; }
+.rl-step { position: relative; flex: 1 1 0; min-width: 0; padding: 8px 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 17px; color: var(--color-text-dim); }
 .rl-step i { position: absolute; left: 0; right: 4px; top: 0; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--color-text) 13%, transparent); }
 .rl-step i::before { content: ''; position: absolute; inset: 0; border-radius: 2px; background: var(--s); transform: scaleX(0); transform-origin: left; transition: transform .8s cubic-bezier(.22, .9, .24, 1), opacity .4s; }
 .rl-step[data-step="past"] { --s: var(--color-status-success); color: var(--color-text-secondary); }
@@ -57,7 +59,8 @@
 .rl-bee svg { display: block; animation: streaming-bee-bob .8s ease-in-out infinite; }
 .rl-bee .streaming-bee-wing { animation: streaming-bee-flap .11s ease-in-out infinite alternate; }
 .rl-way:is([data-state="you"], [data-state="stopped"]) .rl-bee * { animation: none; }
-.rl-now { display: block; margin-top: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 13px; line-height: 20px; color: var(--color-text-secondary); animation: rl-in .3s ease-out; }
+.rl-why { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.rl-now { margin-top: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 13px; line-height: 20px; color: var(--color-text-secondary); animation: rl-in .3s ease-out; }
 
 .rl-asks { padding: 4px 12px 12px 43px; font-size: 14px; line-height: 21px; }
 .rl-task { padding: 2px 12px 10px 43px; font-size: 13px; line-height: 20px; white-space: pre-wrap; color: var(--color-text-muted); }
@@ -68,20 +71,20 @@
 
 @container runs (max-width: 520px) {
   .rl-card { padding: 16px 16px 10px; border-radius: 18px; }
-  .rl-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  .rl-row { grid-template-columns: 24px minmax(0, 1fr) fit-content(46%); }
   .rl-time { display: none; }
+  .rl-title { flex-wrap: wrap; }
   .rl-name { white-space: normal; }
   .rl-asks, .rl-task { padding-left: 12px; }
 }
 @container runs (max-width: 360px) {
   .rl-row { grid-template-columns: 24px minmax(0, 1fr); }
-  .rl-row > .rl-state { grid-column: 2; }
+  .rl-row > .rl-says { grid-column: 2; }
   .rl-step { font-size: 0; line-height: 0; padding-bottom: 6px; }
   .rl-step[data-step="here"] { font-size: 12px; line-height: 17px; overflow: visible; }
 }
 
 @keyframes rl-in { from { opacity: 0; transform: translateY(-6px); } }
-@keyframes rl-turn { to { transform: rotate(1turn); } }
 @keyframes rl-light { from { transform: translateX(-100%); } to { transform: translateX(240%); } }
 @keyframes rl-walk { from { transform: none; } to { transform: translateX(100%); } }
 @keyframes rl-face { 0% { transform: none; } 50% { transform: scaleX(-1); } }

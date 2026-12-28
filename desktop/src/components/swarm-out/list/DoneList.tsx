@@ -12,11 +12,12 @@ import { useTranslation } from 'react-i18next';
 import type { SwarmOutAsk, SwarmOutRun } from '../../../services/swarmOut';
 import type { DoneDay, DoneRowItem, UnsentPlan } from '../runGroups';
 import { clock } from '../runReview';
-import { TaskCard, TaskList } from './TaskCard';
-import { durationText } from './RunRow';
-import { minutesOf, taskOfDone, taskOfPlan } from './taskModel';
+import { TaskList } from './TaskCard';
+import { durationText, wordOf } from './RunRow';
+import { minutesOf, tallyOf, taskOfDone, taskOfPlan, type TaskRow } from './taskModel';
+import { useTaskTitle } from './useTaskTitle';
 
-interface Common { now: number; onOpen: (r: SwarmOutRun) => void; onReload: () => void }
+interface Common { now: number; onOpen: (r: SwarmOutRun, order?: string[]) => void; onReload: () => void }
 
 function dayName(t: (k: string) => string, day: number, now: number, lang: string): string {
   const midnight = (x: number) => { const d = new Date(x); d.setHours(0, 0, 0, 0); return d.getTime(); };
@@ -26,27 +27,31 @@ function dayName(t: (k: string) => string, day: number, now: number, lang: strin
   return new Date(day).toLocaleDateString(lang, { month: 'short', day: 'numeric', weekday: 'short' });
 }
 
-function DoneTaskRow({ x, open, onToggle, ...rest }: Common & { x: DoneRowItem; open: boolean; onToggle: () => void }) {
+const idsOf = (rows: TaskRow[]) => rows.flatMap((r) => (r.run ? [r.run.dispatch_id] : []));
+const inOrder = (d: DoneDay) => [...d.ok, ...d.off].sort((a, b) => b.endAt - a.endAt);
+
+function DoneTaskRow({ x, order, open, onToggle, ...rest }: Common & { x: DoneRowItem; /** the day's runs, walked by previous and next */ order: string[]; open: boolean; onToggle: () => void }) {
   const { t } = useTranslation();
   const task = taskOfDone(x.piece);
   const many = task.rows.length > 1;
-  const off = task.rows.filter((r) => r.state !== 'merged' && r.state !== 'done').length;
-  const none = off === task.rows.length;
+  const name = useTaskTitle(task);
+  const off = tallyOf(task).filter((s) => s.state !== 'merged' && s.state !== 'done');
+  const none = task.rows.every((r) => r.state !== 'merged' && r.state !== 'done');
   const only = many ? null : task.rows[0];
   const end = clock(new Date(x.endAt).toISOString(), rest.now);
-  const what = many ? [t('swarmOut.list.total', { count: task.rows.length }), off && !none ? t('swarmOut.list.tally.dropped', { count: off }) : '']
-    : [none ? t(`swarmOut.list.state.${only!.state}`) : durationText(t, minutesOf(only!, rest.now))];
+  const what = many ? [t('swarmOut.list.total', { count: task.rows.length }), ...off.map((s) => t(`swarmOut.list.tally.${s.state}`, { count: s.n }))]
+    : [none ? wordOf(t, only!) : durationText(t, minutesOf(only!, rest.now))];
   const side = [...what, x.count > 1 ? t('swarmOut.list.times', { count: x.count }) : '', end].filter(Boolean).join(' · ');
   return (
     <>
       <button type="button" className="rl-done" data-off={none || undefined} data-testid="rl-done" aria-expanded={many ? open : undefined}
-        aria-haspopup={only?.run ? 'dialog' : undefined} disabled={!many && !only?.run} title={task.title}
-        onClick={() => (many ? onToggle() : only?.run && rest.onOpen(only.run))}>
+        aria-haspopup={only?.run ? 'dialog' : undefined} disabled={!many && !only?.run} title={name}
+        onClick={() => (many ? onToggle() : only?.run && rest.onOpen(only.run, order))}>
         <span className="material-symbols-outlined" aria-hidden>{none ? 'remove' : 'check'}</span>
-        <span className="rl-name">{task.title}</span>
+        <span className="rl-name">{name}</span>
         <small>{side}{many && <span className="material-symbols-outlined" aria-hidden>{open ? 'expand_less' : 'expand_more'}</span>}</small>
       </button>
-      {many && open && <div className="rl-under"><TaskList task={task} {...rest} /></div>}
+      {many && open && <div className="rl-under"><TaskList task={task} {...rest} onOpen={(r) => rest.onOpen(r, idsOf(task.rows))} /></div>}
     </>
   );
 }
@@ -58,9 +63,9 @@ export function DoneList({ days, now, onOpen, onReload }: Common & { days: DoneD
     <div data-testid="rl-days">
       {days.map((d) => (
         <section key={d.day} data-testid="rl-day">
-          <h4 className="rl-day">{dayName(t, d.day, now, i18n.language)}<span>{t('swarmOut.list.tasks', { count: d.n })}</span></h4>
-          {[...d.ok, ...d.off].sort((a, b) => b.endAt - a.endAt).map((x) => (
-            <DoneTaskRow key={x.key} x={x} now={now} onOpen={onOpen} onReload={onReload} open={open === x.key} onToggle={() => setOpen(open === x.key ? null : x.key)} />
+          <h4 className="rl-day">{dayName(t, d.day, now, i18n.language)}{' '}<span>{t('swarmOut.list.tasks', { count: d.n })}</span></h4>
+          {inOrder(d).map((x, _i, all) => (
+            <DoneTaskRow key={x.key} x={x} order={all.flatMap((y) => (y.run ? [y.run.dispatch_id] : []))} now={now} onOpen={onOpen} onReload={onReload} open={open === x.key} onToggle={() => setOpen(open === x.key ? null : x.key)} />
           ))}
         </section>
       ))}
@@ -75,7 +80,16 @@ export function UnsentLine({ plans, runs, asks, ...rest }: Common & { plans: Uns
   return (
     <div data-testid="rl-unsent">
       <button type="button" className="rl-fold" aria-expanded={open} onClick={() => setOpen(!open)}>{t('swarmOut.list.unsent', { count: plans.length })}</button>
-      {open && plans.map((p) => <TaskCard key={p.key} task={taskOfPlan(p.plan, runs, asks, rest.now)} {...rest} />)}
+      {/* what of it ended is in the days below: here only what is still to come */}
+      {open && plans.map((p) => {
+        const task = taskOfPlan(p.plan, runs, asks, rest.now);
+        return (
+          <article key={p.key} className="rl-card">
+            <header><h3>{task.title}</h3><small>{t('swarmOut.list.total', { count: task.rows.length })}</small></header>
+            <TaskList task={task} {...rest} only={(x) => x.state === 'waits' || x.state === 'ready' || x.state === 'sent'} />
+          </article>
+        );
+      })}
     </div>
   );
 }

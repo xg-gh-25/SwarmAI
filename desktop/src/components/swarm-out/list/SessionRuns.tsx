@@ -10,7 +10,6 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutAsk, SwarmOutRun, SwarmOutRuns } from '../../../services/swarmOut';
 import { openSwarmOutSettings } from '../../common/settingsEvents';
-import { errorLabel } from '../live';
 import { usePlans } from '../PlanView';
 import { boardPieces, doneDays, type Piece } from '../runGroups';
 import { boardParts } from '../runReview';
@@ -44,12 +43,12 @@ export function SessionRuns({ sessionId, data: all, failed, reload, now, onShowA
   const days = doneDays(pieces.done, at);
   const onHive = asks.filter((a) => a.refused && !runs.some((r) => r.hive_id === a.hive_id && r.session_id === a.session_id));
   const unasked = data ? waitingUnasked(data) : [];
-  const openRun = (r: SwarmOutRun) => setOpen({ id: r.dispatch_id, order: pieces.walk.includes(r.dispatch_id) ? pieces.walk : [r.dispatch_id] });
-  const list = { now: at, onOpen: openRun, onReload: reload };
+  const openRun = (r: SwarmOutRun, order?: string[]) => setOpen({ id: r.dispatch_id,
+    order: order ?? (pieces.walk.includes(r.dispatch_id) ? pieces.walk : [r.dispatch_id]) });
+  const list = { now: at, onOpen: openRun, onReload: reload, settling: plans === null };
   return (
     <TaskFrame testid="so-session-runs">
-      {failed && <p className="rl-note">{t('swarmOut.runsUnreadable')} <button type="button" className="rl-link" onClick={reload}>{t('swarmOut.hiveTab.tryAgain')}</button></p>}
-      {(data?.errors ?? []).map((e) => <p key={e} className="rl-note">{errorLabel(e)}</p>)}
+      {failed && <p className="rl-note" role="status">{t('swarmOut.runsUnreadable')} <button type="button" className="rl-link" onClick={reload}>{t('swarmOut.hiveTab.tryAgain')}</button></p>}
       {!data && !failed && <p className="rl-note" role="status">{t('swarmOut.loading')}</p>}
       {(onHive.length > 0 || unasked.length > 0) && (
         <div data-testid="so-on-hive-page">

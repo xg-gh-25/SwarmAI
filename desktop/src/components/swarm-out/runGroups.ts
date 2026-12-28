@@ -201,7 +201,7 @@ export function groupOf(key: string, rows: SwarmOutRun[], plan: DispatchPlanView
         ?? all.filter((r) => groupKey(r) === key && (r.wp || r.dispatch_id) === wp).sort((a, b) => -latestFirst(a, b)).map((r) => r.dispatch_id);
       for (const r of lives) {
         const at = tries.indexOf(r.dispatch_id);
-        items.push({ kind: 'run', wp, run: r, pkg, attempt: at >= 0 ? at + 1 : Math.max(1, tries.length), you: you.has(r.dispatch_id) });
+        items.push({ kind: 'run', wp, run: r, pkg, attempt: at >= 0 ? at + 1 : tries.length + 1, you: you.has(r.dispatch_id) });
       }
     } else if (run) {
       items.push({ kind: 'line', wp, title, mark: outcomeOf(run) === 'ok' ? 'ok' : 'off', run, pkg });

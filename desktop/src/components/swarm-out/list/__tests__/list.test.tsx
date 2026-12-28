@@ -1,27 +1,27 @@
 /**
- * The shared list drawn (./TaskCard, ./DoneList, ./SessionRuns). Questions: is a way drawn for
+ * The shared list drawn (../TaskCard, ../DoneList, ../SessionRuns). Questions: is a way drawn for
  * every run that moves and for none that does not; does a click open the run, and on one not
  * sent its task; is the person's question under its run; does the brief card hide only what
  * stands still; does the Canvas list only this chat's runs; are ids never shown?
  */
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { SwarmOutRuns } from '../../../services/swarmOut';
-import { swarmOutService } from '../../../services/swarmOut';
-import i18n from '../../../i18n';
-import { TaskCard, TaskFrame } from './TaskCard';
-import { SessionRuns } from './SessionRuns';
-import { taskOfPlan } from './taskModel';
-import { ghost, pkg, plan, run } from './taskModel.test';
+import type { SwarmOutRuns } from '../../../../services/swarmOut';
+import { swarmOutService } from '../../../../services/swarmOut';
+import i18n from '../../../../i18n';
+import { TaskCard, TaskFrame } from '../TaskCard';
+import { TaskList } from '../TaskCard';
+import { SessionRuns } from '../SessionRuns';
+import { taskOfPlan } from '../taskModel';
+import { ghost, NOW, pkg, plan, run } from './testRuns';
 
-vi.mock('../../../services/swarmOut', () => {
+vi.mock('../../../../services/swarmOut', () => {
   const never = () => new Promise(() => {});
   const svc: Record<string, unknown> = { plans: vi.fn(async () => []) };
   return { swarmOutService: new Proxy(svc, { get: (t, k: string) => (k in t ? t[k] : (t[k] = vi.fn(never))) }) };
 });
-vi.mock('../RunOverlay', () => ({ RunOverlay: ({ id }: { id: string }) => <div data-testid="pop">{id}</div> }));
+vi.mock('../../RunOverlay', () => ({ RunOverlay: ({ id }: { id: string }) => <div data-testid="pop">{id}</div> }));
 
-const NOW = Date.parse('2026-12-28T12:00:00Z');
 beforeAll(async () => { await i18n.changeLanguage('en'); });
 afterEach(cleanup);
 
@@ -43,7 +43,7 @@ describe('the shared list', () => {
 
   it('says the steps and what they wait for, and shows no internal id', () => {
     card();
-    expect(screen.getAllByTestId('rl-step-head').map((e) => e.textContent).join('|')).toBe(['Step 14 at the same time', 'Step 2starts by itself once run 2 is merged'].join('|'));
+    expect(screen.getAllByTestId('rl-step-head').map((e) => e.textContent).join('|')).toBe(['Step 1 4 at the same time', 'Step 2 starts by itself once run 2 is finished'].join('|'));
     expect(document.body.textContent?.replace(/job W\d/g, '')).not.toMatch(/W\d|pl_1/);
   });
 
@@ -66,6 +66,45 @@ describe('the shared list', () => {
   });
 });
 
+describe('what moved, said once', () => {
+  const played: { key?: string; first: Keyframe }[] = [];
+  const animate = Element.prototype.animate;
+  beforeEach(() => {
+    played.length = 0;
+    Element.prototype.animate = function (this: HTMLElement, frames: Keyframe[]) {
+      played.push({ key: this.closest<HTMLElement>('[data-k]')?.dataset.k, first: frames[0] });
+      return { onfinish: null, oncancel: null } as unknown as Animation;
+    } as typeof animate;
+    Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => document.body });
+  });
+  afterEach(() => {
+    Element.prototype.animate = animate;
+    delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent;
+  });
+  const list = (rows: typeof RUNS, settling = false) => (
+    <TaskList task={taskOfPlan(plan(PKGS), rows, [], NOW)} settling={settling} now={NOW} onOpen={() => {}} onReload={() => {}} />);
+  const merged = RUNS.map((r) => (r.wp === 'W3' ? run('W3', 'accepted') : r));
+
+  it('a run that was merged flashes; an answer that says the same again does not', () => {
+    const v = render(list(RUNS));
+    v.rerender(list(RUNS));
+    expect(played).toEqual([]);
+    v.rerender(list(merged));
+    expect(played.filter((p) => 'opacity' in p.first).map((p) => p.key)).toEqual(['W3']);
+    played.length = 0;
+    v.rerender(list(merged));
+    expect(played).toEqual([]);
+  });
+
+  it('nothing is news while the plan is still being read', () => {
+    const v = render(list(RUNS, true));
+    v.rerender(list(merged, true));
+    v.rerender(list(merged));
+    expect(played).toEqual([]);
+    expect(document.querySelector('[data-fresh]')).toBeNull();
+  });
+});
+
 describe('Hive Runs in the Canvas', () => {
   const ask = { hive_id: 'h1', hive: 'elastic', session_id: 'hs-W2', request_id: 'q1', kind: 'question', phase: 'waiting', asked_at: null,
     questions: [{ question: 'Which colour?', header: 'Colour', options: [{ label: 'Blue' }, { label: 'Red' }], multiSelect: false }] };
@@ -85,6 +124,16 @@ describe('Hive Runs in the Canvas', () => {
   it('the person\'s question is under its run', () => {
     show(answer({ runs: [run('W2', 'needs_answer', { state: 'waiting', needs_person: true, plan: null })], asks: [ask] as never }));
     expect(within(screen.getByTestId('rl-run')).getByTestId('rl-asks')).toHaveTextContent('Which colour?');
+  });
+
+  it('a row is read as its number, name and state', () => {
+    show(answer({ runs: [run('W2', 'running', { plan: null })] }));
+    expect(screen.getByRole('button', { name: /^Run 1 job W2 .*Running/ })).toBeInTheDocument();
+  });
+
+  it('what ended without a result says how, not only that it ended', () => {
+    show(answer({ runs: [run('W2', 'closed', { plan: null, why: 'expired', result: { ended_at: new Date(NOW - 600_000).toISOString() } as never })] }));
+    expect(screen.getByTestId('rl-done')).toHaveTextContent('Expired');
   });
 
   it('says when nothing runs, when it is loading and when it cannot be read', () => {

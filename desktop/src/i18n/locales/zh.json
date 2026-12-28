@@ -2353,7 +2353,7 @@
       },
       "wayAt": "第 {{n}} 步，共 {{total}} 步：{{step}}",
       "state": {
-        "you": "等你回答",
+        "you": "等你处理",
         "run": "在跑",
         "starting": "正在启动",
         "review": "Swarm 在审查",
@@ -2365,11 +2365,14 @@
         "never": "不会再跑",
         "sent": "已派出",
         "dropped": "丢弃",
-        "closed": "已结束"
+        "closed": "已结束",
+        "question": "等你回答",
+        "asked": "Swarm 在回答",
+        "checking": "Swarm 在查原因"
       },
       "tally": {
-        "you_one": "{{count}} 件等你回答",
-        "you_other": "{{count}} 件等你回答",
+        "you_one": "{{count}} 件等你处理",
+        "you_other": "{{count}} 件等你处理",
         "run_one": "{{count}} 件在跑",
         "run_other": "{{count}} 件在跑",
         "review_one": "{{count}} 件 Swarm 在审查",
@@ -2391,7 +2394,11 @@
         "dropped_one": "{{count}} 件丢弃",
         "dropped_other": "{{count}} 件丢弃",
         "closed_one": "{{count}} 件已结束",
-        "closed_other": "{{count}} 件已结束"
+        "closed_other": "{{count}} 件已结束",
+        "asked_one": "{{count}} 件 Swarm 在回答",
+        "asked_other": "{{count}} 件 Swarm 在回答",
+        "checking_one": "{{count}} 件 Swarm 在查原因",
+        "checking_other": "{{count}} 件 Swarm 在查原因"
       },
       "waitsFor_one": "等第 {{nums}} 件",
       "waitsFor_other": "等第 {{nums}} 件",
@@ -2403,8 +2410,8 @@
       "step": "第 {{n}} 步",
       "stepTogether_one": "{{count}} 件",
       "stepTogether_other": "{{count}} 件同时做",
-      "stepOnce_one": "第 {{nums}} 件合入后自动开始",
-      "stepOnce_other": "第 {{nums}} 件合入后自动开始",
+      "stepOnce_one": "第 {{nums}} 件完成后自动开始",
+      "stepOnce_other": "第 {{nums}} 件完成后自动开始",
       "stepAfter_one": "接在第 {{nums}} 件后面",
       "stepAfter_other": "接在第 {{nums}} 件后面",
       "total_one": "一共 {{count}} 件",
@@ -2424,7 +2431,10 @@
       "tasks_other": "{{count}} 个任务",
       "unsent_one": "{{count}} 个任务还没做完，现在没有在跑的；Swarm 会接着做",
       "unsent_other": "{{count}} 个任务还没做完，现在没有在跑的；Swarm 会接着做",
-      "try": "第 {{n}} 次"
+      "try": "第 {{n}} 次",
+      "run": "第 {{n}} 件",
+      "untitled_one": "一个任务，{{count}} 件",
+      "untitled_other": "一个任务，{{count}} 件"
     }
   },
   "usage": {

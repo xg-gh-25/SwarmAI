@@ -2365,7 +2365,10 @@
         "never": "Will not run",
         "sent": "Sent",
         "dropped": "Discarded",
-        "closed": "Closed"
+        "closed": "Closed",
+        "question": "Asks you",
+        "asked": "Swarm answers it",
+        "checking": "Swarm looks into it"
       },
       "tally": {
         "you_one": "{{count}} waits for you",
@@ -2391,7 +2394,11 @@
         "dropped_one": "{{count}} discarded",
         "dropped_other": "{{count}} discarded",
         "closed_one": "{{count}} closed",
-        "closed_other": "{{count}} closed"
+        "closed_other": "{{count}} closed",
+        "asked_one": "{{count}} answered by Swarm",
+        "asked_other": "{{count}} answered by Swarm",
+        "checking_one": "{{count}} looked into by Swarm",
+        "checking_other": "{{count}} looked into by Swarm"
       },
       "waitsFor_one": "Waits for run {{nums}}",
       "waitsFor_other": "Waits for runs {{nums}}",
@@ -2403,8 +2410,8 @@
       "step": "Step {{n}}",
       "stepTogether_one": "{{count}} run",
       "stepTogether_other": "{{count}} at the same time",
-      "stepOnce_one": "starts by itself once run {{nums}} is merged",
-      "stepOnce_other": "starts by itself once runs {{nums}} are merged",
+      "stepOnce_one": "starts by itself once run {{nums}} is finished",
+      "stepOnce_other": "starts by itself once runs {{nums}} are finished",
       "stepAfter_one": "after run {{nums}}",
       "stepAfter_other": "after runs {{nums}}",
       "total_one": "{{count}} run",
@@ -2424,7 +2431,10 @@
       "tasks_other": "{{count}} tasks",
       "unsent_one": "{{count}} task is not finished and nothing of it runs now; Swarm goes on with it",
       "unsent_other": "{{count}} tasks are not finished and nothing of them runs now; Swarm goes on with them",
-      "try": "try {{n}}"
+      "try": "try {{n}}",
+      "run": "Run {{n}}",
+      "untitled_one": "A task of {{count}} run",
+      "untitled_other": "A task of {{count}} runs"
     }
   },
   "usage": {
@@ -6826,7 +6836,7 @@
     "follows": "Swarm follows it",
     "verdictNone": "Nothing this chat sent out is running",
     "footer": "Only what this chat sent out",
-    "allInSwarmOut": "see all of it in Swarm Out",
+    "allInSwarmOut": "see every run in Swarm Out",
     "viewInCanvas": "View in Canvas",
     "mark": "{{count}} runs from this session, Swarm follows them · open in Canvas",
     "markWaits": "{{count}} runs from this session, one needs you · open in Canvas",
