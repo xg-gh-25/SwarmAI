@@ -29,6 +29,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { PanelHiddenContext } from '../swarm-out/openSession';
+import { useOwnClick } from '../swarm-out/run/useOwnClick';
 import { useTranslation } from 'react-i18next';
 import MarkdownRenderer from '../common/MarkdownRenderer';
 import { pipelinesService, type PipelineCommand, type PipelineRunView } from '../../services/pipelines';
@@ -130,16 +131,14 @@ export function PipelineRunCard({ id, order, onSelect, onClose, onContinue, onRe
   }, [mode, step]);
 
   // a file opened by a click inside: the card and the overlay step aside for the Canvas
-  const clickInside = useRef(false);
-  const markClick = () => { clickInside.current = true; queueMicrotask(() => { clickInside.current = false; }); };
+  const { mark, mine } = useOwnClick();
   useEffect(() => {
     const onOpenFile = (e: Event) => {
-      if (!clickInside.current || (e as CustomEvent).detail?.by === 'agent') return;
-      onClose(); onLeave();
+      if (mine(e)) { onClose(); onLeave(); }
     };
     document.addEventListener('swarm:open-file', onOpenFile);
     return () => document.removeEventListener('swarm:open-file', onOpenFile);
-  }, [onClose, onLeave]);
+  }, [onClose, onLeave, mine]);
 
   const s = view?.summary, d = view?.detail;
   const title = d?.requirement || s?.requirement || id;
@@ -163,7 +162,7 @@ export function PipelineRunCard({ id, order, onSelect, onClose, onContinue, onRe
   return createPortal(
     <div className="run-card-scrim fixed inset-0 z-[60] flex items-center justify-center px-4 pb-4 pt-11"
       onMouseDown={(e) => { if (e.target === e.currentTarget && mode === 'list') onClose(); }} data-testid="pipeline-card-overlay">
-      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClickCapture={markClick}
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClickCapture={mark} onKeyDownCapture={mark}
         className="flex flex-col w-[1240px] max-w-full h-[min(880px,100%)] run-card overflow-hidden text-body outline-none"
         data-testid="pipeline-card">
         <div className="run-card-head flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 border-b border-[var(--color-border)] min-w-0">

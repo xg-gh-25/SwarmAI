@@ -1,8 +1,8 @@
 /**
- * The run pop-up's main column (design docs/design/2026-12-27-hive-run-popup.md §4.2): what
- * waits on the person first, then the task, why it counts as done (or was discarded), the result, what is still
+ * A run's main column (design docs/design/2026-12-27-hive-run-popup.md §4.2): the task, why it counts as done (or was discarded), the result, what is still
  * open, the files that came back, what changed, and what done looks like. A part with nothing
- * to say is not drawn.
+ * to say is not drawn. On the run's page (``page``) a running run says what it was asked, then
+ * how far it is; one that ended says its result first and what it was asked last.
  *
  * What a Hive wrote is its data: the reply is drawn as Hive content (its paths are the
  * Hive's, never links here), everything else as plain text.
@@ -26,8 +26,11 @@ import { DONE_STAGES, stageOf } from './runReview';
 import { isDiscarded } from './stage';
 import { TONE_VAR } from './tone';
 
-export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, held, onRetry, onReview }: {
-  r: SwarmOutRun; full: SwarmOutResult | null;
+export function RunResult({ r, page = false, full, fullRead, fullFailed, decisions, repos, held, onRetry, onReview }: {
+  r: SwarmOutRun;
+  /** drawn on the run's page */
+  page?: boolean;
+  full: SwarmOutResult | null;
   /** the record was read (``full`` null then: it holds no result yet, or none any more) */
   fullRead: boolean; fullFailed: boolean;
   decisions: SwarmOutDecision[] | null;
@@ -49,10 +52,13 @@ export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, hel
   const live = r.state === 'running' ? r.live_stage : null;
   const clauses = acceptanceClauses(r.project_agent?.acceptance);
   const nothing = !!full && !report.full && !report.left.length && !files.length && !repos.length && !full.error?.message;
+  const steps = live?.stage && live.stages.length > 0 && <Stages stages={live.stages} now={live.stage} />;
+  const taskLast = page && stage !== 'running' && stage !== 'needs_answer';
   return (
     <>
-      {live?.stage && live.stages.length > 0 && <Stages stages={live.stages} now={live.stage} />}
-      <Task r={r} />
+      {!page && steps}
+      {!taskLast && <Task r={r} />}
+      {page && steps}
       {why && (
         <PopSection title={t(stage === 'accepted' ? 'swarmOut.pop.why' : 'swarmOut.pop.whyDiscarded')} note={t(`swarmOut.pop.whyBy.${verdict!.by}`)} testId="swarm-out-review-verdict">
           <div className="max-w-[46em] whitespace-pre-wrap break-words text-heading leading-[1.7] text-[var(--color-text)]">{why}</div>
@@ -94,6 +100,7 @@ export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, hel
       )}
       {files.length > 0 && <div inert={held} className={held ? 'opacity-60' : undefined} data-testid="swarm-out-review-files-held" data-held={held || undefined}><Deliverables files={files} /></div>}
       {repos.length > 0 && <Changes repos={repos} onReview={onReview} />}
+      {taskLast && <Task r={r} />}
       {clauses.length > 0 && (
         <PopSection title={t('swarmOut.pop.doneWhen')} testId="swarm-out-card-done-when">
           <ol className="m-0 max-w-[56em] list-none p-0">

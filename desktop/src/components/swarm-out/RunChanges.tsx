@@ -1,6 +1,6 @@
 /**
- * The run pop-up's changes page (design docs/design/2026-12-27-hive-run-popup.md §4.3): the
- * files on the left, one file's difference on the right, without leaving the pop-up. The
+ * A run's changes, in place of the rest of it (design docs/design/2026-12-27-hive-run-popup.md §4.3): the
+ * files on the left, one file's difference on the right, without leaving the run. The
  * files to read with care come first. What a repository's take-back or merge has to say (a
  * base this machine rewrote, uncommitted edits here, a refusal) stands with that repository,
  * and only there.
@@ -91,9 +91,9 @@ export function RunChanges({ repos, back, at, onPick, canLand, onByHand, read, o
   const shown = at ? repos.find((x) => x.url === at.url) : undefined;
   const picked = shown && at ? [...shown.care, ...shown.code, ...shown.tests].find((f) => f.path === at.path) : undefined;
   return (
-    <div className="mt-3.5 grid min-h-0 flex-1 grid-rows-[minmax(0,38%)_minmax(0,1fr)] border-t border-[var(--color-border)] min-[860px]:grid-cols-[340px_minmax(0,1fr)] min-[860px]:grid-rows-[minmax(0,1fr)]"
+    <div className="mt-3.5 grid min-h-0 flex-1 grid-rows-[minmax(0,38%)_minmax(0,1fr)] border-t border-[var(--color-border)] @min-[820px]:grid-cols-[340px_minmax(0,1fr)] @min-[820px]:grid-rows-[minmax(0,1fr)]"
       data-testid="swarm-out-review-page">
-      <div ref={list} className="min-h-0 overflow-auto border-b border-[var(--color-border)] py-2 min-[860px]:border-b-0 min-[860px]:border-r">
+      <div ref={list} className="min-h-0 overflow-auto border-b border-[var(--color-border)] py-2 @min-[820px]:border-b-0 @min-[820px]:border-r">
         {repos.length === 0 && (
           <div className={`flex flex-wrap items-center gap-2 px-3.5 pt-2 text-body ${muted}`} role="status" data-testid="swarm-out-review-page-empty" data-read={read}>
             {t(read === 'no' ? 'swarmOut.loading' : read === 'failed' ? 'swarmOut.detail.failed' : 'swarmOut.pop.land.nothing')}

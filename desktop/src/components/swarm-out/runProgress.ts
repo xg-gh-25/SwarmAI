@@ -1,5 +1,5 @@
 /**
- * The run's way in the pop-up's right column: sent, on the Hive, back on this machine,
+ * The run's way beside its result: sent, on the Hive, back on this machine,
  * reviewed, merged, judged, each with its time when one was recorded; and its automatic
  * checks counted by what the Host can say of each. Pure.
  *
@@ -7,7 +7,7 @@
  * The time it came back is the record's own review entry: the funnel's review gate carries
  * the time of the latest decision, whatever it was.
  *
- * @exports runProgress, checkGroups, MISSED_CHECKS
+ * @exports runProgress, deliversCode, checkGroups, MISSED_CHECKS
  */
 import type { SwarmOutAsk, SwarmOutCheckStatus, SwarmOutDecision, SwarmOutOwner, SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
 import { clock, DONE_STAGES, stageOf, waitingSince, waitsOnPerson } from './runReview';
@@ -28,7 +28,7 @@ export interface ProgressStep {
 const KEYS: readonly StepKey[] = ['sent', 'hive', 'return', 'review', 'land', 'judge'];
 
 /** The task delivers commits (an older dispatch: some came back). */
-function deliversCode(r: SwarmOutRun): boolean {
+export function deliversCode(r: SwarmOutRun): boolean {
   const returns = r.project_agent?.returns;
   return returns ? returns === 'commits' : (r.settle?.code ?? 'none') !== 'none';
 }

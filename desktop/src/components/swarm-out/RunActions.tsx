@@ -1,5 +1,5 @@
 /**
- * The run pop-up's footer: what can be done now, exactly as the backend gave it (the run's
+ * What can be done with a run now (the pop-up's footer, the end of its page), exactly as the backend gave it (the run's
  * ``actions``, core/swarm_out_settle.derive), each command in its fixed place (design
  * docs/design/2026-12-27-hive-run-popup.md §4.4): discard apart on the left; on the right the
  * Hive session, stop, send back, and what accepts the run last.
@@ -34,15 +34,19 @@ export type PanelMode = 'list' | 'rerun' | 'discard' | 'manual' | 'keep' | 'reve
  *  readable on the other in both themes). */
 const SOLID: React.CSSProperties = { background: OK_TEXT, color: 'var(--color-bg)', borderColor: 'transparent' };
 
-/** A key belongs to the pop-up when it is pressed inside it, or with focus nowhere. */
-export function inScope(scope: React.RefObject<HTMLElement | null>, target: EventTarget | null): boolean {
-  if (!(target instanceof Node) || target === document.body) return true;
+/** A key belongs to the run when it is pressed inside its frame, or in a pop-up with focus
+ *  nowhere. ``own``: only inside it (a page stands beside a chat: a letter typed with the focus
+ *  nowhere is not a command). */
+export function inScope(scope: React.RefObject<HTMLElement | null>, target: EventTarget | null, own = false): boolean {
+  if (!(target instanceof Node) || target === document.body) return !own;
   return !!scope.current?.contains(target);
 }
 
-export function RunActions({ r, yours, cardAsks, hasCard, held, owner, correction, back, canLand, endedAt, review, mode, setMode, drafts,
+export function RunActions({ r, page = false, yours, cardAsks, hasCard, held, owner, correction, back, canLand, endedAt, review, mode, setMode, drafts,
   onReview, onBack, onFocusCard, onDone, onMerged, onLeave, scope }: {
   r: SwarmOutRun;
+  /** at the end of the run's page: its session is opened from the page's head */
+  page?: boolean;
   /** the run waits on the person (runReview.waitsOnPerson) */
   yours: boolean;
   /** an open question is on the page: its Submit is the solid button */
@@ -112,7 +116,7 @@ export function RunActions({ r, yours, cardAsks, hasCard, held, owner, correctio
       case 'rerun': case 'discard': case 'revert': pick(a.key); return;
       case 'stop': void run(() => swarmOutService.stop(id), () => onDone(false)); return;
       case 'open_session': if (openRun && !held) { onLeave(); openRun(); } return;
-      case 'answer': if (hasCard) onFocusCard(); else if (showSwarmOut) { showSwarmOut(); onLeave(); } return;
+      case 'answer': if (hasCard) onFocusCard(); else if (page) openRun?.(); else if (showSwarmOut) { showSwarmOut(); onLeave(); } return;
       default:
     }
   };
@@ -121,7 +125,7 @@ export function RunActions({ r, yours, cardAsks, hasCard, held, owner, correctio
   const rerun = find('rerun');
   const onKeyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   onKeyRef.current = (e) => {
-    if (e.repeat || mode !== 'list' || typingIn(e.target) || !inScope(scope, e.target)) return;
+    if (e.repeat || mode !== 'list' || typingIn(e.target) || !inScope(scope, e.target, page)) return;
     const a = commandForKey(actions, e);
     if (!a) return;
     if (review && a.key !== 'rerun' && !(a.key === 'accept' && a.variant === 'land')) return;
@@ -151,7 +155,7 @@ export function RunActions({ r, yours, cardAsks, hasCard, held, owner, correctio
       : t(`swarmOut.pop.box.${mode}.says`);
     const danger = mode === 'discard' || mode === 'revert';
     return (
-      <Foot>
+      <Foot page={page}>
         <Sheet mode={mode} id={id} danger={danger} solid={yours && !cardAsks && !danger} title={t(`swarmOut.pop.box.${mode}.title`)} consequence={consequence}
           confirm={t(`swarmOut.pop.box.${mode}.confirm`)} disabled={busy || (mode === 'rerun' && !text.trim())} failed={failed}
           text={mode === 'manual' ? null : text} onText={(v) => keepDraft(id, mode, v)} onCancel={cancel} onConfirm={send[mode]} />
@@ -179,12 +183,12 @@ export function RunActions({ r, yours, cardAsks, hasCard, held, owner, correctio
     const says = done ? t('swarmOut.pop.land.all') : back.missed && n > 0 && !back.landing ? (back.landable > 1 ? t('swarmOut.pop.land.partly', { count: n }) : t('swarmOut.pop.land.notMerged'))
       : back.mergeable && owner?.busy ? t('swarmOut.pop.land.ownerBusy') : '';
     return (
-      <Foot>
+      <Foot page={page}>
         {failed}
         <div className="flex flex-wrap items-center gap-2" data-testid="swarm-out-command-panel">
           <button type="button" className="btn-lg btn-secondary" onClick={onBack} data-testid="swarm-out-review-back">
             <span aria-hidden className="material-symbols-outlined icon-md">arrow_back</span>{t('swarmOut.pop.back')}<Kbd>Esc</Kbd></button>
-          <span className={`min-w-0 flex-1 break-words text-body min-[640px]:order-none min-[640px]:basis-[200px] min-[640px]:px-2.5 ${says ? 'order-first basis-full' : ''}`} style={{ color: done ? OK_TEXT : WARN_TEXT }} role="status" data-testid="swarm-out-review-land-says">{says}</span>
+          <span className={`min-w-0 flex-1 break-words text-body ${says ? 'order-first basis-full @min-[600px]:order-none @min-[600px]:basis-[200px] @min-[600px]:px-2.5' : ''}`} style={{ color: done ? OK_TEXT : WARN_TEXT }} role="status" data-testid="swarm-out-review-land-says">{says}</span>
           {rerun && button(rerun)}
           {back.mergeable && (
             <button type="button" className={`btn-lg ${yours && !cardAsks ? 'btn-primary' : 'btn-secondary'} disabled:opacity-50`} style={yours && !cardAsks ? SOLID : undefined}
@@ -201,20 +205,20 @@ export function RunActions({ r, yours, cardAsks, hasCard, held, owner, correctio
   const keep = find('keep');
   const discard = find('discard');
   const solid = (a: SwarmOutAction) => yours && !cardAsks && a.primary;
-  const order = [find('open_session'), find('stop'), rerun, find('revert')].filter((a): a is SwarmOutAction => !!a);
+  const order = [page ? undefined : find('open_session'), find('stop'), rerun, find('revert')].filter((a): a is SwarmOutAction => !!a);
   const elsewhere = !!find('answer') && !hasCard;
   // a run that offers nothing, and says nothing here, has no footer to draw
-  if (!actions.some((a) => a.variant !== 'hint') && !elsewhere && !failed) return null;
+  if (!actions.some((a) => a.variant !== 'hint' && !(page && a.key === 'open_session')) && !elsewhere && !failed) return null;
   return (
-    <Foot>
+    <Foot page={page}>
       {failed}
       <div className="flex flex-wrap items-center gap-2" data-testid="swarm-out-command-panel">
         {discard && button(discard)}
         <span className={`min-w-0 flex-1 px-2.5 text-body ${muted} ${elsewhere || (find('stop') && stageOf(r) === 'running') ? 'basis-[200px]' : ''}`}>
           {elsewhere ? (
             <span className="inline-flex flex-wrap items-center gap-2" data-testid="swarm-out-review-answer-elsewhere">
-              {t('swarmOut.pop.answerElsewhere')}
-              {showSwarmOut && <button type="button" className="btn-sm btn-secondary" onClick={() => { showSwarmOut(); onLeave(); }}>{t('swarmOut.review.openSwarmOut')}<Kbd>W</Kbd></button>}
+              {t(page ? 'swarmOut.runPage.answerInSession' : 'swarmOut.pop.answerElsewhere')}
+              {!page && showSwarmOut && <button type="button" className="btn-sm btn-secondary" onClick={() => { showSwarmOut(); onLeave(); }}>{t('swarmOut.review.openSwarmOut')}<Kbd>W</Kbd></button>}
             </span>
           ) : find('stop') && stageOf(r) === 'running' ? t('swarmOut.pop.stopNote') : null}
         </span>
@@ -228,8 +232,8 @@ export function RunActions({ r, yours, cardAsks, hasCard, held, owner, correctio
   );
 }
 
-function Foot({ children }: { children: React.ReactNode }) {
-  return <div className="border-t border-[var(--color-border)] bg-[var(--color-bg-chrome)] px-6 py-3">{children}</div>;
+function Foot({ page, children }: { page: boolean; children: React.ReactNode }) {
+  return <div className={page ? 'rp-foot' : 'border-t border-[var(--color-border)] bg-[var(--color-bg-chrome)] px-6 py-3'} data-testid="swarm-out-review-foot">{children}</div>;
 }
 
 /** One command over the footer: what it is, the words it takes, what it does, and one row:

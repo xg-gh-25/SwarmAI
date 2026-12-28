@@ -1,0 +1,130 @@
+/* A run, in its two frames (docs/design/2026-12-28-swarm-out-and-settings.md): the parts both
+   lay out (.rp-body, .rp-main, .rp-side), its page (.rp-page), its session at the right and the
+   folded dispatch chat. Sizes above the app's type scale are here only: a page that is read has
+   one thing larger than the rest. Everything goes by the width of its own frame, never the
+   window's: @container run. */
+.rp-page, .run-card { container: run / inline-size; }
+
+/* ── the body, in the pop-up: two columns that scroll on their own ── */
+.rp-zone { display: flex; flex-direction: column; gap: 26px; min-width: 0; }
+.rp-zone.rp-side { border-top: 1px solid var(--color-border); padding: 20px 24px 24px; }
+.run-card .rp-body { flex: 1; min-height: 0; margin-top: 4px; overflow: auto; }
+.run-card .rp-main { min-width: 0; min-height: 0; padding: 20px 24px 28px; }
+@container run (min-width: 820px) {
+  .run-card .rp-body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 256px; overflow: hidden; }
+  .run-card :is(.rp-main, .rp-side) { overflow: auto; }
+  .run-card .rp-side { border-top: 0; border-left: 1px solid var(--color-border); padding-left: 20px; }
+}
+
+/* ── the page ── */
+.rp-page {
+  --rp-line: color-mix(in srgb, var(--color-text) 9%, transparent);
+  --rp-tint: color-mix(in srgb, var(--color-text) 6%, transparent);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  outline: none;
+}
+.rp-scroll { flex: 1; min-width: 0; overflow-y: auto; scrollbar-width: thin; padding: 18px 28px 48px; overflow-wrap: anywhere; }
+.rp-in { max-width: 1120px; margin-inline: auto; }
+.rp-crumb { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 8px; font-size: 13px; line-height: 20px; color: var(--color-text-muted); }
+.rp-back { display: inline-flex; flex: none; align-items: center; gap: 5px; margin-left: -6px; padding: 3px 9px 3px 6px; border-radius: 12px; font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--color-text-muted); }
+.rp-back:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.rp-back:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.rp-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-steps { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
+.rp-steps > span { margin-right: 4px; }
+.rp-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 20px; margin-bottom: 4px; }
+.rp-head > div { flex: 1 1 260px; min-width: 0; }
+.rp-head h2 { margin: 0; font-size: 26px; line-height: 34px; font-weight: 650; letter-spacing: -.01em; color: var(--color-text); text-wrap: balance; }
+.rp-page .icon-btn-lg[aria-disabled] { opacity: .4; cursor: default; }
+.rp-page :is(.btn-md, .btn-lg) { height: 32px; padding-inline: 14px; border-radius: 16px; }
+.rp-page .btn-secondary { border-color: transparent; background: color-mix(in srgb, var(--color-text) 9%, transparent); }
+.rp-page .btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 15%, transparent); }
+.rp-head .btn-lg { flex: none; margin-top: 2px; }
+.rp-page .so-state-bar { margin: 18px 0 0; }
+.rp-way + .so-state-bar { margin-top: 0; }
+.rp-error { margin-top: 6px; font-size: 13px; }
+.rp-says { margin-top: 28px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; font-size: 15px; line-height: 24px; color: var(--color-text-secondary); }
+
+/* its way: five steps, the bee on the one something works on */
+.rp-way { position: relative; margin-block: 34px 24px; }
+.rp-way ol { display: flex; margin: 0; padding: 0; list-style: none; }
+.rp-way li { position: relative; flex: 1; min-width: 0; padding: 10px 6px 0 0; font-size: 12.5px; line-height: 18px; color: var(--color-text-dim); }
+.rp-way li i { position: absolute; left: 0; right: 4px; top: 0; height: 4px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--color-text) 13%, transparent); }
+.rp-way li[data-state="done"] { color: var(--color-text-secondary); }
+.rp-way li[data-state="done"] i { background: var(--color-status-success); }
+.rp-way li:is([data-state="on"], [data-state="works"]) { font-weight: 600; color: var(--color-text); }
+.rp-way li[data-state="on"] i { background: var(--c); }
+.rp-way li[data-state="works"] i { background: color-mix(in srgb, var(--c) 34%, transparent); }
+.rp-way li[data-state="works"] i::after { content: ''; position: absolute; inset-block: 0; left: 0; width: 42%; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--c), transparent); animation: rp-sweep 1.9s linear infinite; }
+@keyframes rp-sweep { from { transform: translateX(-100%); } to { transform: translateX(240%); } }
+.rp-bee { position: absolute; top: -25px; left: calc(var(--l) * 100% / var(--n)); width: calc(100% / var(--n)); height: 24px; pointer-events: none; }
+.rp-bee > span { display: inline-block; animation: rp-bob .8s ease-in-out infinite; }
+@keyframes rp-bob { 50% { transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .rp-way li i::after, .rp-bee > span { animation: none; } }
+
+/* one column that is read; the side facts beside it when there is room */
+.rp-page .rp-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; margin-top: 26px; }
+.rp-page .rp-zone { gap: 32px; }
+.rp-page .rp-main { min-width: 0; scroll-margin-top: 16px; }
+.rp-page .rp-side { padding: 26px 0 0; border-color: var(--rp-line); }
+.rp-page .rp-main section > h2 { margin-bottom: 10px; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--color-text); }
+.rp-page .rp-main section > h2 > span + span { font-size: 12.5px; color: var(--color-text-muted); }
+.rp-try { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; padding: 7px 0; font-size: 14px; line-height: 21px; color: var(--color-text-secondary); }
+.rp-try b { font-weight: 600; color: var(--color-text); }
+.rp-try small { font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.rp-page .rp-foot { margin-top: 34px; padding: 18px 0 0; border-top: 1px solid var(--rp-line); }
+@container run (min-width: 860px) {
+  .rp-page .rp-body { grid-template-columns: minmax(0, 1fr) 256px; gap: 44px; }
+  .rp-page .rp-side { padding: 2px 0 0 24px; border-top: 0; border-left: 1px solid var(--rp-line); align-self: start; }
+  .rp-page .rp-foot { margin-right: 300px; }
+}
+/* the changes have the page's height, and scroll on their own; in a small window the page too */
+.rp-scroll[data-review] { padding-bottom: 12px; }
+.rp-scroll[data-review] > .rp-in { display: flex; flex-direction: column; height: 100%; }
+.rp-scroll[data-review] > .rp-in > * { flex-shrink: 0; }
+.rp-scroll[data-review] > .rp-in > [data-testid="swarm-out-review-page"] { flex: 1 0 0; min-height: 260px; }
+.rp-scroll[data-review] .rp-foot { margin: 0; padding-top: 12px; }
+.rp-scroll[data-review] .rp-head h2 { font-size: 20px; line-height: 28px; }
+
+@container run (max-width: 640px) {
+  .rp-scroll { padding: 12px 16px 32px; }
+  .rp-head h2 { font-size: 20px; line-height: 28px; }
+  .rp-page .rp-body { gap: 26px; margin-top: 20px; }
+  .rp-page .rp-zone { gap: 26px; }
+}
+@container run (max-width: 460px) {
+  .rp-scroll { padding-inline: 13px; }
+  .rp-crumb { flex-wrap: wrap; gap: 0 4px; }
+  .rp-steps { gap: 0; }
+  .rp-steps > span { margin-right: 0; }
+  .rp-task { order: 3; flex-basis: 100%; }
+  .rp-way { margin-top: 30px; }
+  .rp-way li { font-size: 11.5px; line-height: 15px; }
+  .rp-try { grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; }
+  .rp-try > span { grid-column: 1 / -1; grid-row: 2; }
+  .rp-try small { grid-column: 2; }
+}
+
+/* ── its session, where the dispatch chat was ── */
+.rp-session-head { display: flex; flex: none; align-items: center; gap: 7px; height: 44px; min-width: 0; padding: 0 16px; font-size: 14px; color: var(--color-text); }
+.rp-session-head > .material-symbols-outlined { flex: none; color: var(--color-zone-work); }
+.rp-session-head b { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-session-head small { flex: 0 1 auto; min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--color-text-muted); }
+.rp-session-state { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-left: auto; padding-left: 6px; font-size: 12.5px; white-space: nowrap; color: var(--color-text-secondary); }
+.rp-session-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-text-dim); }
+.rp-session-state[data-state="running"] i { background: var(--color-primary); }
+.rp-session-state[data-state="open"] i { background: var(--color-status-success); }
+.rp-session-state[data-state="away"] i { background: var(--color-status-warning); }
+@container (max-width: 480px) { .rp-session-head small { display: none; } }
+.rp-gap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 32px 28px; overflow-y: auto; text-align: center; font-size: 14px; line-height: 22px; color: var(--color-text-muted); }
+.rp-gap b { font-size: 16px; line-height: 24px; font-weight: 600; color: var(--color-text); }
+.rp-gap p { max-width: 44ch; margin-bottom: 8px; overflow-wrap: anywhere; }
+
+/* ── the dispatch chat, folded ── */
+.rp-strip { display: flex; flex: none; flex-direction: column; gap: 8px; width: 38px; }
+.rp-strip > .canvas-strip { flex: 1; min-height: 0; background-color: var(--color-bg); box-shadow: var(--shadow-sheet); }
+.rp-strip > .canvas-strip:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.app-row[data-canvas-full] > .rp-strip { display: none; }
