@@ -906,3 +906,9 @@ async def test_pre_compact_still_flags_when_the_run_index_fails(session_context,
     assert await hooks["PreCompact"][0].hooks[0]({"trigger": "manual"}, None, None) == {
         "decision": "approve"}
     assert session_context["_compacted"] is True and session_context["_compact_runs"] == []
+
+
+def test_the_notes_ask_where_the_request_stands_and_what_exists_first():
+    from core.runtime_hooks import CLAIM_REMINDER, REPLY_READER_REMINDER
+    assert "what already works for them, what you do now and what is left" in REPLY_READER_REMINDER
+    assert "Say what exists and how to reach it before you say what is missing" in CLAIM_REMINDER

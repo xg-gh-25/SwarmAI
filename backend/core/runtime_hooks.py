@@ -660,6 +660,9 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
 # internal names were written with no writing skill loaded, so a check in a skill never saw
 # them. On nine documents written again from their sessions, the names a colleague from
 # outside the work would stop at fell from 75 to 39 with them; the replies stayed the same.
+# The sentence on work in progress: in a turn of 46 minutes the CLI asked five times for word
+# to the person, and got notes on test internals until they asked what was going on. Tried on
+# that moment, three times each: only with it did every line say what is left.
 REPLY_READER_REMINDER = (
     "When you write the reply: the person has only that reply in front of them, not your "
     "tools, your earlier messages or your working names. For each thing still open, each "
@@ -669,19 +672,24 @@ REPLY_READER_REMINDER = (
     "now if you can, instead of listing it. The same holds for a document, page or label you "
     "write for someone: take each name from their own words, the design document or the "
     "product's screens, never from the code or a component inside the system. A term they may "
-    "not know is replaced by what it does, or explained where it first appears."
+    "not know is replaced by what it does, or explained where it first appears. "
+    "While you work, a line to the person says where their request stands: what already works "
+    "for them, what you do now and what is left, never the detail of a step."
 )
 
 # The same moment is where a cause, a gap or a limit is stated that nothing looked at in the
 # turn shows (AGENT R16b asks for it, and the class kept coming back). Measured on 34 moments
 # the person or a later check corrected (the session as it was, each written again twice, the
 # reminder above there both times): the recorded mistake was avoided in 25 of 68 tries without
-# this text and in 42 with it, mostly by looking first (35 and 51 tries).
+# this text and in 42 with it, mostly by looking first (35 and 51 tries). The last sentence:
+# "there is no X" was read as "nothing does this"; on that moment, three tries each, the answer
+# began with what is missing every time without it and with what works every time with it.
 CLAIM_REMINDER = (
     "Before the reply says why something happens, that something is missing, not done, broken "
     "or impossible, or that the person has to act, look now at what would prove that wrong: "
     "the code that runs, the whole history, the record that the work really ran, how much the "
-    "fix would save. What you did not look at is called a guess."
+    "fix would save. What you did not look at is called a guess. Say what exists and how to "
+    "reach it before you say what is missing."
 )
 
 
