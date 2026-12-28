@@ -29,7 +29,7 @@ routing is the `CONTEXT_FILES` list in `backend/core/context_directory_loader.py
 "$SWARM_BACKEND_BIN" py <skill>/scripts/scan.py --routing --file MEMORY.md
 ```
 
-The three classes (read out of `user_customized` + the auto-gen set):
+The three classes (read out of `user_customized`):
 
 | Class | Files | Source of truth | Edit where → effect |
 |-------|-------|-----------------|---------------------|
@@ -97,8 +97,7 @@ read for the subtler forms in Rule 1 by hand. (Under-catching is safe here — y
 ```
 
 Route every edit through §1 (system file → edit source + flag rebuild; runtime → edit
-`.context/` direct; MEMORY / EVOLUTION → override or withdrawal; auto-gen → don't touch
-the auto part).
+`.context/` direct; MEMORY / EVOLUTION → override or withdrawal).
 
 ---
 

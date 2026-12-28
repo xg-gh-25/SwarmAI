@@ -1,9 +1,6 @@
 """P0 acceptance tests for docs/design/chat-turn-liveness.md (v2) — backend half.
 
-Each test states one invariant the spec requires. Today's code breaks them, so each
-is ``xfail(strict=True)`` naming the phase that fixes it: strict, so the moment a
-fix lands the test passes, the run goes red, and the marker must be removed. The
-ones today's code already satisfies (T5b, T9) are plain regression tests.
+Each test states one invariant the spec requires.
 
 Methodology: the real router / unit / hub with only the far leaf replaced (the CLI:
 ``SessionUnit.send`` is a scripted generator, as in test_transcript_real_path.py),

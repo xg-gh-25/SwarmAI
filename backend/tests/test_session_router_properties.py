@@ -1,7 +1,7 @@
 """Property-based tests for SessionRouter.
 
 Tests the ``SessionRouter`` class from ``core/session_router.py`` using
-Hypothesis-generated inputs to verify eviction safety, concurrency cap,
+Hypothesis-generated inputs to verify the concurrency cap,
 FIFO queue dispatch, and routing correctness.
 
 # Feature: multi-session-rearchitecture

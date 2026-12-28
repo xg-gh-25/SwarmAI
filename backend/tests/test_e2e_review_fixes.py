@@ -1,8 +1,7 @@
-"""Tests for all 12 E2E review findings — Next-Gen Agent Intelligence.
+"""Tests for E2E review findings — Next-Gen Agent Intelligence.
 
 Covers:
   F1  MemoryGuard bypass (distillation, health hook, memory_health)
-  F2  UserObserver dead-end output
   F3  SkillCreatorTool dead code removal
   F5  Transcript dir resolution (most-recent heuristic)
   F7  SessionRecall always-on (not fallback-only)

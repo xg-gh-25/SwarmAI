@@ -16,9 +16,6 @@ WHAT THESE TESTS PIN
    recurs — Gate-1 F4).
 2. The escaped and raw forms are read-INTERCHANGEABLE, so history written before
    the writer fix still reads.
-3. FTS searchability is the actual user-visible outcome: an escaped row is
-   unfindable, a raw row is findable, and the ``messages_fts_update`` trigger
-   reindexes on UPDATE (so rewriting a row needs no explicit rebuild).
 
 DELIBERATELY NOT ASSERTED: any affected-row COUNT. The number drifts every
 minute while the writer is unfixed (26,775 -> 33,953 during the authoring run

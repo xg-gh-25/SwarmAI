@@ -6,12 +6,11 @@ Simulates the full flow that ``PromptBuilder.build_system_prompt()`` performs:
 2. ``ContextDirectoryLoader.load_all()`` — context assembly with budget
 3. BOOTSTRAP.md ephemeral injection
 4. DailyActivity ephemeral injection (with token cap)
-5. Distillation flag injection
-6. Per-file metadata collection (truncation detection)
-7. ``SystemPromptBuilder.build()`` — non-file sections
-8. Group channel MEMORY.md / USER.md exclusion
-9. HTML comment stripping and H1 dedup (``_clean_content``)
-10. CJK token estimation accuracy
+5. Per-file metadata collection
+6. ``SystemPromptBuilder.build()`` — non-file sections
+7. Group channel MEMORY.md / USER.md exclusion
+8. HTML comment stripping and H1 dedup (``_clean_content``)
+9. CJK token estimation accuracy
 
 Each test creates a realistic temp workspace with all 11 context files,
 DailyActivity logs, and optional Bootstrap — then runs the same logic
@@ -688,7 +687,7 @@ class TestE2ECJKContent:
 
 
 class TestE2ETruncationDetection:
-    """Metadata correctly detects truncated sections."""
+    """Over-budget files are never truncated."""
 
     def test_over_budget_injects_full_content_not_truncated(self, tmp_path):
         """Over-budget assembly injects FULL content untruncated (XG directive

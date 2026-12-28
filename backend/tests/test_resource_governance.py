@@ -1,13 +1,12 @@
 """Tests for Resource Governance Phase 1+2 fixes.
 
-Tests 7 acceptance criteria:
+Tests the acceptance criteria:
 - G1: spawn_budget fail-closed on exception
 - G2: No duplicate pytest reap call
 - G3: Single OOM cooldown (session_unit only, not resource_monitor)
 - G4: Spawn cost recording wired from memory sampling
 - G5: Daemon crash counter (shell script — tested via pattern check)
 - G6: read_owner deduplicated to session_utils
-- G7: _reap_orphans timeout guard
 """
 
 from unittest.mock import MagicMock, patch

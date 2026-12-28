@@ -1,14 +1,5 @@
-"""Tests for cold-start resume detection in SessionRouter.send_message().
-
-Verifies that the cold-start resume detection logic (Mechanism B) correctly
-identifies when a session needs prior conversation injected into the system
-prompt vs when it should use SDK live resume (Mechanism A) or skip entirely.
-
-Four cases:
-1. COLD + no SDK session + session with messages → inject context (Mechanism B)
-2. COLD + no SDK session + session with zero messages → no injection (fresh start)
-3. COLD + existing SDK session → live resume (Mechanism A), no injection
-4. Non-COLD state (IDLE/STREAMING) → no injection (subprocess already running)
+"""Tests for the cold-start resume block: how prior history reaches the query of a session
+whose subprocess is gone (Mechanism B), and that it survives the resume fallback.
 """
 
 from unittest.mock import AsyncMock

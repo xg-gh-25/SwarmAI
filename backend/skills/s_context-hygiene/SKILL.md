@@ -7,7 +7,7 @@ tier: lazy
 
 The codified methodology for cleaning / 瘦身 SwarmAI's governed context files: the
 source-routing table (which file's SoT is `backend/context/` + needs rebuild vs
-`.context/` direct vs auto-generated), the cleaning rules (drift numbers,
+`.context/` direct), the cleaning rules (drift numbers,
 blow-by-blow→pattern+tell, CJK-in-system-prose), the red-line (never cut a correction's pattern+durable-tell or a principle kernel), and
 the read-and-judge method (a read-only scanner surfaces candidates; the agent reads,
 judges, and deletes by hand — never a batch auto pass), and an audit mode that re-reads the

@@ -1,8 +1,8 @@
 """Tests for the SwarmAI backend daemon's launchd plist template and wrapper script.
 
 The copies the app bundles and installs (desktop/resources/daemon/, installed by
-lib.rs auto_install_daemon and scripts/daemon-lib.sh): plist structure, port conflict
-detection and wrapper script correctness. No launchd interaction.
+lib.rs auto_install_daemon and scripts/daemon-lib.sh): plist structure
+and wrapper script correctness. No launchd interaction.
 
 Acceptance criteria tested (the install itself is lib.rs auto_install_daemon's,
 tested in test_runtime_paths.py and lib.rs's own tests):

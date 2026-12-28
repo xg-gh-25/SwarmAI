@@ -35,7 +35,7 @@ Usage
   --file       restrict scan to one file (e.g. MEMORY.md)
   --detector   comma list of {drift-number} (default: all)
   --json       machine-readable output
-  --routing    print the live source-routing table (system vs runtime vs auto-gen)
+  --routing    print the live source-routing table (system vs runtime)
 
 Exit code is always 0 on a successful scan (candidates are informational, not errors);
 non-zero only on a real failure (bad --root, unreadable tree).

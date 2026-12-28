@@ -661,8 +661,8 @@ class TestBufferOverflowRecovery:
     # Feature: progressive-content-processing
 
     When a tool response exceeds the CLI's 10MB JSONRPC buffer, the unit
-    must set a recovery flag, NOT increment retry count, and limit
-    recovery to one attempt per message.
+    recovers once per message. Here: the flag it starts from, its isolation
+    between units, and the crash to COLD the recovery uses.
 
     **Validates: Design doc 2026-03-20-progressive-content-processing-design.md**
     """
