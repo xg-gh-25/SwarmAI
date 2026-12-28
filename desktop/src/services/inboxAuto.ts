@@ -80,7 +80,9 @@ const at = (id: string, what: string) => `/inbox/auto/${encodeURIComponent(id)}/
 export const inboxAutoService = {
   get: async () => (await api.get<AutoOut>('/inbox/auto')).data,
   save: async (changes: Partial<Omit<AutoSettings, 'since'>>) => (await api.put<AutoOut>('/inbox/auto/settings', changes)).data,
-  heldBack: async (again = false) => (await api.get<HeldBackOut>('/inbox/auto/held-back', { params: { again } })).data,
+  /** Answers only the person, so this read carries their key (`callerKey.ts`). */
+  heldBack: async (again = false) =>
+    (await api.get<HeldBackOut>('/inbox/auto/held-back', { params: { again }, callerKeyOnRead: true })).data,
   stop: async (id: string) => (await api.post<AutoOut>(at(id, 'stop'))).data,
   now: async (id: string) => (await api.post<AutoOut>(at(id, 'now'))).data,
   mark: async (id: string, mark: AutoMark | null) => (await api.post<AutoOut>(at(id, 'mark'), { mark })).data,
