@@ -320,6 +320,10 @@ datas += [('core/media_tools_data', 'core/media_tools_data')]
 # Computer use's denylist and send rules (core/computer_use/guards.py reads both beside itself;
 # without them every computer-use action is refused)
 datas += [('core/computer_use/data', 'core/computer_use/data')]
+# The publishing Bot's Node drivers (core/social: the window, the cards), run by path on the
+# pinned Node: only .py is packed by itself
+import glob as _glob
+datas += [(_p, _os.path.dirname(_p)) for _p in sorted(_glob.glob('core/social/**/*.mjs', recursive=True))]
 # App Platform Phase A: canonical built-in manifests are provenance inputs; runtime
 # consumes only the generated immutable index (no manifest scan on request paths).
 datas += [('apps', 'apps')]

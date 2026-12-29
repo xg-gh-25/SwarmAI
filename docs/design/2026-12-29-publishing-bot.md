@@ -140,9 +140,12 @@ sessions may cite from the feeds has the ref `signal:<its https address>`.
 
 // window
 {"open": true, "for": "upload|read|home", "note_id": "…",
- "steps": [{"id": "sign_in|choose|upload|fill|publish", "state": "todo|now|done|person", "what": "…"}],
+ "steps": [{"id": "sign_in|choose|upload|fill|publish", "state": "todo|now|done|person", "what": "…"}],   // a film has no `choose`; read and home only `sign_in`; [] when closed
  "filled": false, "last_read_at": null, "error": null}   // error: {"code", "params"}; state "person": a control left to them, "what" names it
 ```
+
+`what` holds the platform page's own labels, joined by `、`, so the person finds them there. Before
+the first use `for` and `note_id` are null; after a close they name what the window was last for.
 
 `day` of a read is the whole days since publishing, starting at 1; `cover_rate` is a fraction
 (0.12 for 12 %), the other numbers are counts. A comment's `kind` is `null` until it was read.
@@ -280,12 +283,23 @@ person chose the picture tab, seen by the upload field accepting pictures → se
 title, text, topics, AI declaration → `publish` is the person's. The page left for the "published"
 state, after everything was filled, means `published`, `published_by: "seen"`; "I published it"
 means `"person"`. A closed window before that puts the note back to `ready`.
+Published is seen by the page's own address after a publish; a page left for anywhere else says
+nothing, and the person does. A filled form that waits for its publish holds the window for other
+uploads (409 `busy`); a read or the creator page opens in a tab beside it. When the person decides
+about a note in `uploading` ("not now", "I published it"), the route stores that and then calls
+`Window.leave`, so that nothing more is filled into a page they now use for themselves. The upload
+route refuses a note with `problems`; the window does not look at them. A topic is the platform's
+offer of that very word, after some seconds the first offer that has it, else the plain word.
 
 Read: in the same window, before an upload and on "Update the numbers": the account's own data
 page is opened, and the JSON the page loads from the platform's own hosts goes to `service.on_payloads`. `core/social/
 read.py` finds notes by title and publishing day and writes a read; the same for comments when
 the page has them. A shape it does not know gives `page_changed`, no number, and the screenshot
-way stays. At most one read of the same page in ten minutes.
+way stays. At most one read of the same page in ten minutes:
+a second ask opens nothing and `last_read_at` says how old the numbers are. An upload reads first
+only when a published note is there. A payload is `{"url": <address without its query>, "body":
+<the JSON>}`; what the sign-in page loaded is not among them. The window's folder holds
+`last-read.json`, `window.json` (when a read was tried, when it gave numbers, how the last one failed) and `driver.log`.
 
 ## What is learned (`core/social/learning.py`)
 
@@ -353,6 +367,7 @@ class Store:                       # Store(platform_id, workspace=None)
     platform: Platform; platform_id: str; root: Path; work_dir: Path     # a run's folder is work_dir / run["id"]
 # StoreError(code, params): NotFound, Refused (the state it is in), Invalid (a value; params["field"])
 # platforms.py (W1): Platform(id, title_max, title_min, body_min, body_max, tags_max, page_px, page_max, profile, hosts, publish_url, data_url, home_url, driver, names (by language), tags_min, ai_label); PLATFORMS; get(id)
+#   profile: the folder's name; hosts: names without scheme or port, their subdomains count; driver: the file's name in driver/, e.g. "xiaohongshu"
 # making.py (W2)
 async def make(store: Store, *, by: str, topic_id: str | None = None) -> dict      # the ended run
 async def redraw(store: Store, note_id: str, cards: list[dict]) -> dict            # drawn, then swapped in; raises CardProblem(code, params), with these as attributes
@@ -362,11 +377,14 @@ class Window:                      # one per platform: window.of(store)
     def state(self) -> dict
     async def open(self, for_: str, note_id: str | None = None) -> dict; async def front(self) -> None
     # open("upload", id) moves the note to "uploading" itself; a refusal is an exception with `code` ("busy")
+    async def leave(self, note_id: str) -> None    # after the store has the new state of a note that was `uploading`; the window stays
+# open answers at once; what fails later is in state()["error"]. It raises window.Busy (409), and for a note that cannot be uploaded what the store raises, or FileNotFoundError without its files
 # read.py / screenshot.py (W3)
 def notes_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{title, published_at, platform_id, numbers…}]; `page_changed` when this and the comments are both empty
-def comments_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{platform_id|title, text, at}], [] when there are none
-def match(notes: list[dict], found: list[dict]) -> list[tuple[str, dict]]
-async def from_pictures(platform, note: dict, pictures: list[bytes]) -> dict   # {"found": {shown, cover_rate, views, likes, collects, comments, shares, follows}, "comments": ["…"]}
+def comments_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{platform_id, title, text, at}], one of the first two may be None; [] when there are none
+def match(notes: list[dict], found: list[dict]) -> list[tuple[str, dict]]     # (note id, the found one with its `day`); only published notes
+def day_of(published_at: str, now=None) -> int | None; def number(raw) -> int | None; def rate(raw) -> float | None
+async def from_pictures(platform, note: dict, pictures: list[bytes]) -> dict   # {"found": {shown, cover_rate, views, likes, collects, comments, shares, follows}, "comments": ["…"]}; screenshot.NotAPicture (a ValueError) for a file that is none
 # service.py (W1): the one place that joins the parts
 def start(store) -> None; async def stop() -> None                      # timer, tidying at start; from main.py only
 async def make_now(store, *, by, topic_id=None) -> dict                 # starts making.make in a task, then after_run
