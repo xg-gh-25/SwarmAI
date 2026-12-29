@@ -61,10 +61,11 @@ def test_no_evidence_name_loses_the_replays_record(tmp_path, app_data, monkeypat
     sb.mkdir()
     names = [b"\x80.png", b"n" * 251 + b".png", b"shot.png"]
     try:
-        for name in names:
-            (sb / os.fsdecode(name)).write_bytes(b"x")
+        (sb / os.fsdecode(names[0])).write_bytes(b"x")
     except OSError:                              # a file system that takes only UTF-8 (macOS)
         names = names[1:]
+    for name in names[-2:]:
+        (sb / os.fsdecode(name)).write_bytes(b"x")
     result = {**_r("title-a1", "t", "regular", "fail"), "evidence": [str(sb / os.fsdecode(n)) for n in names]}
     monkeypatch.setattr(cli, "replay", lambda *a, **k: ([result], sb))
     assert cli.main(["replay", "--repo-root", str(root), "--project", "B", "--repo", "app"]) == 1
