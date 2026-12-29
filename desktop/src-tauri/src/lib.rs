@@ -12,6 +12,8 @@ use terminal::TerminalState;
 mod screen_capture;
 /// Save a copy of a Canvas file into a folder the person picks. See save_copy.rs.
 mod save_copy;
+/// A formatted copy of a long document, written by the shell. See rich_copy.rs.
+mod rich_copy;
 #[cfg(desktop)]
 mod voice;
 mod voice_policy;
@@ -3413,6 +3415,7 @@ pub fn run() {
             get_backend_status,
             get_backend_port,
             copy_to_clipboard,
+            rich_copy::copy_rich_to_clipboard,
             check_nodejs_version,
             check_python_version,
             // Integrated terminal (app-level PTY commands — see terminal.rs)

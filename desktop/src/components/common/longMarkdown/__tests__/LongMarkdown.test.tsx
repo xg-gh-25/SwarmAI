@@ -346,6 +346,136 @@ describe('the file is written anew', () => {
   });
 });
 
+describe('select all and copy', () => {
+  /** What a browser tells when "Select All" is chosen with no text field in the focus. */
+  const selectAll = (target: Element = document.body) => {
+    const e = new Event('selectstart', { bubbles: true, cancelable: true });
+    act(() => { target.dispatchEvent(e); });
+    return e.defaultPrevented;
+  };
+  const copied = async () => {
+    const clip: Record<string, string> = {};
+    const e = Object.assign(new Event('copy', { bubbles: true, cancelable: true }), { clipboardData: { setData: (type: string, v: string) => { clip[type] = v; } } });
+    await act(async () => { document.body.dispatchEvent(e); });
+    return { mine: e.defaultPrevented, text: clip['text/plain'], html: clip['text/html'] };
+  };
+
+  it('takes the whole document and nothing round it, and stays while one scrolls', async () => {
+    await open();
+    act(() => block('Long')!.focus());
+    expect(selectAll()).toBe(true);
+    fireEvent.keyUp(preview(), { key: 'a' });
+    expect(screen.queryByTestId('selection-attach-btn')).toBeNull(); // it is to be copied, not commented on
+    for (const place of ['1 of 1', '']) {
+      const range = window.getSelection()!.getRangeAt(0);
+      expect([range.startContainer, range.endContainer]).toEqual([preview(), preview()]);
+      expect(range.toString()).not.toMatch(/Preview|a\.md/);
+      const { text, html } = await copied();
+      expect(text.startsWith('title: x\nLong\nPart 0\nIntro of part 0, once zanzibar0x.\n\nmake part-0\nEntry 0: words of the note and file_0.ts,\nand a second line.\nEntry 1:')).toBe(true);
+      expect(text.endsWith('\nEntry 999: words of the note and file_999.ts,\nand a second line.')).toBe(true);
+      expect(text.match(/^Entry \d+:/gm)).toHaveLength(1000);
+      const page = new DOMParser().parseFromString(html, 'text/html').body;
+      expect(page.querySelectorAll('li')).toHaveLength(1000);
+      expect(page.querySelectorAll('ul')).toHaveLength(20);
+      expect(page.querySelectorAll('li a[href="https://example.com/note"]')).toHaveLength(1000);
+      if (!place) break;
+      // another part of it is on the page now
+      act(() => { preview().scrollTop = 9000; fireEvent.scroll(preview()); });
+      expect(block('Entry 0:')).toBeUndefined();
+    }
+  });
+
+  it('elsewhere is what it was: in a text field, and with the focus in another part of the app', async () => {
+    await open();
+    const chat = document.body.appendChild(document.createElement('textarea'));
+    act(() => block('Long')!.focus());
+    expect(selectAll(chat)).toBe(false);
+    const sel = window.getSelection()!;
+    const caret = () => sel.collapse(block('Long')!.querySelector('h1')!.firstChild!, 2);
+    act(() => chat.focus());
+    caret(); // one that was left in the text
+    expect(selectAll()).toBe(false);
+    act(() => chat.blur());
+    caret();
+    expect(selectAll()).toBe(true); // nothing has the focus: it is where the caret is
+    sel.removeAllRanges();
+    expect(selectAll()).toBe(false);
+    // with the words of the chat selected too, all of that is copied, as text
+    const r = document.createRange();
+    r.selectNodeContents(document.body);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(r);
+    const { text, html } = await copied();
+    expect(html).toBeUndefined();
+    expect(text).toContain('Entry 999:');
+    expect(text).toContain('Preview');
+    chat.remove();
+  });
+
+  it('a selection over what is not on the page has it all, from the first letter to the last', async () => {
+    await open();
+    const at = (text: string, el: HTMLElement): [Node, number] => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) { const i = n.nodeValue!.indexOf(text); if (i >= 0) return [n, i]; }
+      throw new Error(text);
+    };
+    const from = at('second line', block('Entry 3:')!);
+    window.getSelection()!.collapse(...from); // pressed there: it stays on the page
+    act(() => { preview().scrollTop = 20_000; fireEvent.scroll(preview()); });
+    const last = [...preview().querySelectorAll<HTMLElement>('.md-block')].filter((b) => /^Entry/.test(b.textContent!.trim())).at(-1)!;
+    const n = Number(/\d+/.exec(last.textContent!)![0]);
+    expect(n).toBeGreaterThan(200);
+    expect(block('Entry 100:')).toBeUndefined();
+    const to = at('words of', last);
+    window.getSelection()!.setBaseAndExtent(...from, to[0], to[1] + 6);
+    const { text, html } = await copied();
+    expect(text.startsWith('second line.\nEntry 4: words of')).toBe(true);
+    expect(text.endsWith(`\nEntry ${n}: words`)).toBe(true);
+    expect(text.match(/^Entry \d+:/gm)).toHaveLength(n - 3);
+    const page = new DOMParser().parseFromString(html, 'text/html').body;
+    expect([...page.querySelectorAll('li strong')].map((s) => s.textContent)).toEqual(Array.from({ length: n - 3 }, (_, i) => `Entry ${i + 4}:`));
+    expect(page.querySelector('[class], [data-row], button')).toBeNull();
+  });
+
+  it('a selection that is all on the page is the browser\'s own to copy', async () => {
+    await open();
+    select('words', block('Entry 3:')!);
+    expect((await copied()).mine).toBe(false);
+  });
+
+  it('while the document is still being read, waits for the rest of it', async () => {
+    const text = `${DOC}${Array.from({ length: 4000 }, (_, i) => entry(i + 1000)).join('\n')}\n\nThe very last words.\n`;
+    disk = text;
+    const write = vi.fn(async (items: { of: Record<string, Promise<Blob>> }[]) => { await Promise.all(Object.values(items[0].of)); });
+    vi.stubGlobal('ClipboardItem', class { of: unknown; constructor(of: unknown) { this.of = of; } });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { write } });
+    render(<ThemeProvider><FileViewer initialFile={file} onClose={vi.fn()} onDirtyChange={vi.fn()} /></ThemeProvider>);
+    await screen.findByTestId('long-markdown');
+    act(() => block('Long')!.focus());
+    selectAll();
+    expect(screen.getByTestId('long-markdown').dataset.read).toBe('part');
+    const { mine, text: now } = await copied();
+    expect([mine, now]).toEqual([true, undefined]); // nothing that is only a part of it
+    await waitFor(() => expect(write).toHaveBeenCalled());
+    const made = await write.mock.calls[0][0][0].of['text/plain'];
+    const said = await new Promise<string>((r) => { const f = new FileReader(); f.onload = () => r(String(f.result)); f.readAsText(made); });
+    expect(said.endsWith('and a second line.\nThe very last words.')).toBe(true);
+    expect(said.match(/^Entry \d+:/gm)).toHaveLength(5000);
+  });
+
+  it('a short document: all of it too, and nothing round it', async () => {
+    disk = '# Short\n\nwords\n';
+    render(<ThemeProvider><FileViewer initialFile={file} onClose={vi.fn()} onDirtyChange={vi.fn()} /></ThemeProvider>);
+    await waitFor(() => expect(preview().textContent).toContain('words'));
+    act(() => screen.getByTestId('file-editor-core').focus()); // where a click beside the text puts it
+    expect(selectAll()).toBe(true);
+    expect(window.getSelection()!.getRangeAt(0).startContainer).toBe(preview());
+    expect((await copied()).mine).toBe(false);
+    fireEvent.click(screen.getByTestId('editor-view-source'));
+    expect(selectAll()).toBe(false); // Edit has a text field of its own
+  });
+});
+
 describe('what a turn changed', () => {
   const now = DOC.replace('**Entry 700:** words', '**Entry 700:** other words').replace(`${entry(710)}\n`, '');
   const shown = (): ChangesView => ({ of: changesOf(DOC, now, blocksOf(now)), at: 0 } as ChangesView);

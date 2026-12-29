@@ -299,7 +299,8 @@ As built (`file-viewer/SendOut.tsx`):
 
 - What goes out is the file on disk; an unsaved edit is said in the menu, not included.
 - The formatted copy is written by a `copy` event inside the click: the packaged app's
-  webview refuses the Clipboard API. Its HTML is built from an allowed list (no script,
+  webview refuses the Clipboard API. A long one is written by the desktop shell
+  (`src-tauri/src/rich_copy.rs`), see section 9. Its HTML is built from an allowed list (no script,
   style sheet, class or colour, no picture with an address); a script-drawn part of a page
   is not in it.
 - The desktop shell shows the folder dialog and writes the copy (`src-tauri/src/save_copy.rs`);
@@ -360,6 +361,23 @@ makes the files and measures it, for every kind of file.
   only what changed is read again. Only the blocks near the screen are drawn (`common/windowed/`,
   also the long line view), each by the renderer of a short document. The height of a block is a
   guess until it was drawn; when it turns out otherwise what is read does not move.
+- **Select all and copy** (`common/useSelectAll.ts`, `LongView.copyOf`). In a preview, long or
+  short, "select all" is the preview's document and nothing round it, by the key and by the menu:
+  the browser's own took every word of the window. It selects the box, not what is in it, so what
+  comes on the page while one scrolls is selected too, and a click ends it. Copy puts all of it on
+  the clipboard, and all of any selection that reaches over blocks that are not there: the text a
+  browser makes of a short document, and the HTML of "Copy with formatting". Both are made from what
+  each block noted when it was read (`longMarkdown/blockHtml.ts`), so 2 MB are put together in some
+  30 ms. A copy asked for while the file is still being read waits for the rest, and says so.
+- **The clipboard itself.** WebKit makes a page of any HTML it is given for the clipboard, to look
+  through it, in one go and whichever way it is given: 0.6 to 0.8 s for 2 MB. So the desktop app
+  gives a long copy to its shell, which writes it without the page. In a browser with that engine
+  (Safari) the wait stays.
+- **A line of a million characters in Edit.** The editor library guesses the height of the part that
+  is not drawn, and wrongly after a change: the whole line came on the page (0.5 s), or the text
+  stood far from an empty view. It also draws all of the line the caret is in once that is out of
+  view. Both are closed in `LongTextEditor.tsx` (`sizeSpaces`, `caretLine`); the first replaces a
+  function the library does not document, and a test says when it is gone.
 - **What asked the page asks the document** (`LongView`): the outline, find, a comment's lines, an
   edit's block, the changes of a turn, the copied text. A block with the focus, a selection or an
   open box stays on the page.
@@ -378,8 +396,10 @@ makes the files and measures it, for every kind of file.
 
 What is not as in a small file, and why:
 
-- The browser's own select-all and its text-to-speech reach what is on the page only; what is
-  selected across blocks that are not there is still copied and quoted whole.
+- The browser's text-to-speech reaches what is on the page only.
+- A copy has the formatting of "Copy with formatting", without the app's own colours, which the
+  browser puts into the copy of a short document; a formula is its source, and the words of a code
+  block's own bar ("Copy") are not in it.
 - Code, a comment or a formula of more than 30,000 characters is shown in parts and without
   colours; a line of more than 12,000 characters is shown as its source and edited in Edit.
 - A table of more than 8,000 characters is drawn in several parts with columns of one width; a
@@ -388,8 +408,7 @@ What is not as in a small file, and why:
 - Syntax colours in Edit stop at 100,000 characters, an SVG or a diagram past its own limit is
   shown as its source: each is drawn at one go by a library or the browser (`editorLimits.ts`,
   `filePreviews.tsx` hold the measured reasons).
-- Still over 100 ms: the first Enter inside one line of 2 MB (about half a second, in the editor
-  library, once), and "Copy with formatting" of a very long document, which is made in the click.
+- Still over 100 ms: a formatted copy of a very long document in Safari (see "The clipboard itself").
 
 ## Not done
 

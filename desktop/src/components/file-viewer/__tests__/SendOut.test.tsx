@@ -10,17 +10,18 @@ import { ToastStack } from '../../common/ToastStack';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../../../pages/chat/injectChatInput';
 
 let config: Record<string, unknown>;
+let disk: string;
 const put = vi.fn();
 vi.mock('../../../services/api', () => ({
   default: {
     get: vi.fn(async (url: string) => (url === '/settings' ? { data: config }
-      : url === '/workspace/file' ? { data: { content: '# Plan\n\n**bold**\n' } } : { data: {} })),
+      : url === '/workspace/file' ? { data: { content: disk } } : { data: {} })),
     put: (...a: unknown[]) => put(...a),
   },
 }));
 const desktop = vi.fn(() => false);
 vi.mock('../../../services/tauri', async (original) => ({ ...await original<object>(), isDesktop: () => desktop() }));
-vi.mock('../../../utils/clipboard', () => ({ copyToClipboard: vi.fn(async () => true), copyRichToClipboard: vi.fn(async () => true) }));
+vi.mock('../../../utils/clipboard', () => ({ copyToClipboard: vi.fn(async () => true), copyRichToClipboard: vi.fn(async () => true), copyRichWhenReady: vi.fn(async (making: Promise<unknown>) => { await making; return true; }) }));
 const saveCopyToFolder = vi.fn();
 const downloadCopy = vi.fn();
 vi.mock('../utils/saveCopy', () => ({ saveCopyToFolder: (...a: unknown[]) => saveCopyToFolder(...a), downloadCopy: (...a: unknown[]) => downloadCopy(...a), lastFolder: () => '/Users/me/Deck', FileTooLarge: class extends Error {} }));
@@ -31,7 +32,8 @@ import { SendOut, SendOutView } from '../SendOut';
 import { CanvasShown } from '../CanvasBeside';
 import FileEditorCore from '../../common/FileEditorCore';
 import api from '../../../services/api';
-import { copyRichToClipboard } from '../../../utils/clipboard';
+import { copyRichToClipboard, copyRichWhenReady } from '../../../utils/clipboard';
+import { documentOf, MarkdownDocument } from '../../common/longMarkdown/markdownDocument';
 
 const landed: InjectChatInputDetail[] = [];
 const box = (e: Event) => {
@@ -41,6 +43,7 @@ const box = (e: Event) => {
 };
 
 beforeEach(() => {
+  disk = '# Plan\n\n**bold**\n';
   config = { send_out_destinations: [{ name: 'Wiki', how: 'Put it on the team page' }] };
   put.mockReset().mockImplementation(async (_url: string, body: Record<string, unknown>) => { config = { ...config, ...body }; return { data: config }; });
   desktop.mockReturnValue(false);
@@ -164,6 +167,55 @@ describe('done here', () => {
     expect(html).toContain('<strong>bold</strong>');
     expect(text).toBe('# Plan\n\n**bold**\n');
     await screen.findByText('Copied with its formatting');
+  });
+
+  const LONG = (words: string) => `# ${words}\n\n${Array.from({ length: 9000 }, (_, i) => `- **${words} ${i}** some words of it, and more of them\n`).join('')}`;
+
+  it('a long document is made while the menu is open, a little at a time, and copied in the click', async () => {
+    const text = LONG('Ready');
+    disk = text;
+    const run = vi.spyOn(MarkdownDocument.prototype, 'run');
+    await openMenu();
+    await waitFor(() => expect(documentOf(text)?.done).toBe(true));
+    expect(run.mock.calls.length).toBeGreaterThan(2);
+    expect(Math.max(...run.mock.calls.map(([ms]) => ms))).toBeLessThan(50);
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId('send-out-copy'));
+    expect(copyRichToClipboard).toHaveBeenCalledTimes(1);
+    const [html, plain] = vi.mocked(copyRichToClipboard).mock.calls[0];
+    expect(plain).toBe(text);
+    expect(html.startsWith('<h1>Ready</h1><ul><li><strong>Ready 0</strong> some')).toBe(true);
+    expect(html.match(/<li>/g)).toHaveLength(9000);
+    await screen.findByText('Copied with its formatting');
+  });
+
+  it('chosen before that, it says that it is being made, and then that it is copied', async () => {
+    const text = LONG('Early');
+    disk = text;
+    let go = () => {};
+    vi.mocked(copyRichWhenReady).mockImplementationOnce(async (making) => { const made = await making; await new Promise<void>((r) => { go = r; }); return made.html.includes('Early 8999'); });
+    await openMenu();
+    fireEvent.click(screen.getByTestId('send-out-copy'));
+    expect(copyRichWhenReady).toHaveBeenCalledTimes(1);
+    await screen.findByText('Making the formatted copy…');
+    await waitFor(() => expect(documentOf(text)?.done).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); go(); });
+    await screen.findByText('Copied with its formatting');
+    expect(screen.queryByText('Making the formatted copy…')).toBeNull();
+  });
+
+  it('the menu closed without it, the rest is not read', async () => {
+    const text = LONG('Closed');
+    disk = text;
+    await openMenu();
+    await waitFor(() => expect(documentOf(text)).toBeTruthy());
+    fireEvent.click(screen.getByTestId('send-out-path'));
+    const pause = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+    await pause(60);
+    const { at } = documentOf(text)!;
+    await pause(300);
+    expect(documentOf(text)!.at).toBe(at);
+    expect(at).toBeLessThan(text.length);
   });
 
   it('a copy the clipboard refused is not reported as made', async () => {

@@ -12,14 +12,17 @@
  * a table here. A picture becomes its description (the file is on this machine, or was not
  * loaded by the preview either), and a formula or a diagram its source text.
  *
- * @exports markdownCopy, pageCopy, FormattedText
+ * @exports markdownCopy, longMarkdownCopy, pageCopy, clean, FormattedText
  */
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
+import type { FormattedText } from '../../../utils/clipboard';
 import { remarkPlugins } from '../../common/MarkdownRenderer';
+import { htmlOf, withBoxes, LINK } from '../../common/longMarkdown/blockHtml';
+import { readDocument, readRest } from '../../common/longMarkdown/markdownDocument';
 
-export interface FormattedText { html: string; text: string }
+export type { FormattedText } from '../../../utils/clipboard';
 
 const KEEP = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'br', 'hr', 'div', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
   'blockquote', 'pre', 'code', 'kbd', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins', 'sub', 'sup', 'span', 'a', 'img',
@@ -34,7 +37,6 @@ const AS = new Map(Object.entries({
 const DROP = new Set(['script', 'style', 'template', 'noscript', 'head', 'title', 'iframe', 'frame', 'object', 'embed',
   'svg', 'math', 'canvas', 'video', 'audio', 'button', 'select', 'textarea', 'datalist', 'dialog']);
 const STYLES = ['text-align', 'font-weight', 'font-style', 'text-decoration', 'vertical-align'];
-const LINK = /^(https?:|mailto:)/i;
 /** Only a picture that is in the page. One with an address would be fetched by whoever opens
  *  the mail it is pasted into, which tells its server so (a tracking picture). */
 const PICTURE = /^data:image\/(png|jpe?g|gif|webp);base64,/i;
@@ -86,7 +88,8 @@ function copyInto(from: Node, to: HTMLElement): void {
   }
 }
 
-function clean(from: Node): HTMLElement {
+/** *from* with nothing in it but what is allowed. */
+export function clean(from: Node): HTMLElement {
   const body = document.implementation.createHTMLDocument('').body;
   copyInto(from, body);
   return body;
@@ -122,7 +125,8 @@ function plain(body: HTMLElement): string {
 }
 
 /** A Markdown document. Its plain form is its own source, which is made to be read as text.
- *  Call it from an event handler, not from a render or an effect (it renders at once). */
+ *  Call it from an event handler, not from a render or an effect (it renders at once). A long one
+ *  takes seconds that way: `longMarkdownCopy`. */
 export function markdownCopy(source: string): FormattedText {
   const box = document.createElement('div');
   const root = createRoot(box);
@@ -132,6 +136,14 @@ export function markdownCopy(source: string): FormattedText {
   const html = clean(box).innerHTML;
   root.unmount();
   return { html, text: source };
+}
+
+/** The same of a long document, whose blocks have it (longMarkdown/blockHtml). It is read a few
+ *  milliseconds at a time when no preview did it yet, as long as *wanted* says so. */
+export async function longMarkdownCopy(source: string, wanted: () => boolean): Promise<FormattedText> {
+  const doc = readDocument(source);
+  if (!await readRest(doc, wanted)) throw new Error('not wanted any more');
+  return { html: withBoxes(htmlOf(doc)), text: source };
 }
 
 /** An HTML page, from its source: what a script would draw is not in it. */

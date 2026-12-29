@@ -40,6 +40,7 @@ import type { Block } from './longMarkdown/markdownDocument';
 import { LongMarkdown, useMarkdownDocument, useReadText, type LongView } from './longMarkdown/LongMarkdown';
 import { useLongFind } from './longMarkdown/useLongFind';
 import { isLong } from './longMarkdown/blocksOf';
+import { isAllOf, useSelectAll } from './useSelectAll';
 import { highlightRegistry } from './highlightRegistry';
 import { ChangesStep, SHOWS_CHANGES, TakeBackButton } from './changes/ChangeParts';
 import { takeBack } from './changes/textChanges';
@@ -732,6 +733,7 @@ export default function FileEditorCore({
     clearTimeout(highlightDebounceRef.current);
   }, []);
   const rootRef = useRef<HTMLDivElement>(null);
+  useSelectAll(previewRef, rootRef, shown && !!previewKind && previewOn && !showDiff);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const currentMatchRef = useRef<HTMLElement>(null);
   const highlightRef = useRef<HTMLPreElement>(null);
@@ -1307,7 +1309,8 @@ export default function FileEditorCore({
     const sel = window.getSelection();
     const box = previewRef.current;
     const text = sel && !sel.isCollapsed ? sel.toString() : '';
-    if (sel && text.trim() && box && sel.anchorNode && box.contains(sel.anchorNode)) {
+    // (all of it is to be copied, not to be commented on: no toolbar)
+    if (sel && text.trim() && box && sel.anchorNode && box.contains(sel.anchorNode) && !isAllOf(sel.getRangeAt(0), box)) {
       const range = sel.getRangeAt(0);
       const r = range.getBoundingClientRect();
       const sc = rectToCssScale();

@@ -61,7 +61,7 @@ mod tests {
         assert!(overlay_may_invoke(OVERLAY_LABEL, "computer_stop"));
         assert!(overlay_may_invoke(OVERLAY_LABEL, "voice_overlay_hide"));
         for cmd in ["pty_spawn", "pty_write", "start_backend", "stop_backend", "get_caller_key",
-                    "screen_capture_current_display", "copy_to_clipboard", "save_copy", "voice_set_ptt_shortcut",
+                    "screen_capture_current_display", "copy_to_clipboard", "copy_rich_to_clipboard", "save_copy", "voice_set_ptt_shortcut",
                     "voice_set_stop_shortcut", "voice_overlay_show", "take_deep_link"] {
             assert!(!overlay_may_invoke(OVERLAY_LABEL, cmd), "{} reached from the overlay", cmd);
         }

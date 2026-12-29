@@ -23,6 +23,7 @@
   "namePlaceholder": "Team wiki",
   "how": "What Swarm should do, in one sentence",
   "howPlaceholder": "Put it on the team page as a new entry",
+  "copying": "Making the formatted copy…",
   "copied": "Copied with its formatting",
   "copyFailed": "Could not copy it with its formatting",
   "pathCopied": "Path copied",

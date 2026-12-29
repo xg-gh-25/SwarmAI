@@ -45,6 +45,39 @@ test('a file of 2 MB is read, searched and edited like a small one', { tag: '@st
   await expect(preview.getByText('Entry 1:', { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(preview.getByText('the note').first()).toHaveAttribute('title', 'https://example.com/note');
 
+  // select all is the whole document and nothing round it, though little of it is on the page;
+  // what is copied is read by pasting it where nothing takes it
+  const pasted = async () => {
+    await page.evaluate(() => {
+      document.addEventListener('paste', (e) => {
+        const data = e.clipboardData!;
+        (window as { walked?: unknown }).walked = { text: data.getData('text/plain'), html: data.getData('text/html') };
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }, { capture: true, once: true });
+    });
+    await page.getByTestId('chat-input').focus();
+    await page.keyboard.press('ControlOrMeta+v');
+    await page.waitForFunction(() => (window as { walked?: unknown }).walked);
+    return page.evaluate(() => (window as unknown as { walked: { text: string; html: string } }).walked);
+  };
+  await expect(page.getByTestId('long-markdown')).toHaveAttribute('data-read', 'all', { timeout: 20_000 });
+  await preview.getByRole('heading', { name: 'A very long document' }).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  const selected = await page.evaluate(() => getSelection()!.toString());
+  expect(selected).toContain('Entry 1:');
+  expect(selected).not.toContain(NAME);
+  await page.keyboard.press('ControlOrMeta+c');
+  const { text, html } = await pasted();
+  expect(text).toMatch(/^A very long document\nPart 1\nPart 1 begins with a paragraph of its own\.\n\nEntry 1: what was decided/);
+  expect(text).toMatch(/\nClosing section\nHere stands zanzibar-7431, once\.\n\nThe last paragraph has a wrod to put right\.$/);
+  expect(text.match(/^Entry \d+:/gm)).toHaveLength(PARTS * PER_PART);
+  expect(html.match(/<h2/g)).toHaveLength(PARTS + 1);
+  expect(html).toContain('<strong>Entry 6000:</strong>');
+  // a click ends it
+  await preview.getByRole('heading', { name: 'A very long document' }).click();
+  expect(await page.evaluate(() => getSelection()!.toString())).toBe('');
+
   // the outline has the headings of the whole file, and goes to the last
   await page.getByRole('button', { name: 'Outline', exact: true }).click();
   const outline = page.getByRole('listbox', { name: 'Headings in this document' });

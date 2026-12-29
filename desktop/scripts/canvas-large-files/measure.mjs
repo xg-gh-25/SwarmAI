@@ -1,7 +1,7 @@
 /**
  * measure — how long the Canvas holds up the page with a large file: opening it, scrolling,
- * going to a heading, finding a word, dragging the divider and typing, per kind of file, in
- * WebKit (the desktop app's engine) and Chromium, on a production build.
+ * going to a heading, finding a word, dragging the divider, copying and typing, per kind of file,
+ * in WebKit (the desktop app's engine) and Chromium, on a production build.
  *
  * What is measured is the time between two animation frames (WebKit reports no long tasks):
  * `max` is the longest one of a step, `over` how many were longer than 100 ms. `first` is the
@@ -12,14 +12,19 @@
  *
  *   npm i --prefix /tmp/pw playwright && npx --prefix /tmp/pw playwright install webkit chromium
  *   VITE_API_URL=http://127.0.0.1:18990 npx vite build --outDir /tmp/canvas-dist
- *   (backend/) CORS_ORIGINS='["http://127.0.0.1:18991"]' SWARM_DATA_DIR=/tmp/canvas-data \
+ *   (backend/) CORS_ORIGINS='["http://127.0.0.1:18995"]' SWARM_DATA_DIR=/tmp/canvas-data \
  *     SWARMAI_MODE=subprocess python -m uvicorn main:app --port 18990
  *   PLAYWRIGHT=/tmp/pw/node_modules/playwright/index.mjs node scripts/canvas-large-files/measure.mjs \
- *     --dist /tmp/canvas-dist --data /tmp/canvas-data [--only large.md,rows.csv] [--engine webkit] [--json out.json]
+ *     --dist /tmp/canvas-dist --data /tmp/canvas-data [--only large.md,rows.csv] [--engine webkit] [--no-edit] [--json out.json]
  *
  * Other work on the machine shows as frames of 100 to 500 ms anywhere, in one run and not in the
  * next: `CPU busy` is the share of the time something waited for a processor (Linux). Over about
  * 5 % the row says nothing; run it again.
+ *
+ * A new data folder shows the setup first: `PUT /api/system/onboarding-complete` ends it.
+ *
+ * `copyAll` and `copyFormatted` are what a browser does. `…InApp` are the same with the desktop
+ * shell's clipboard command stood in for: what the page has to do for it, not the shell's part.
  *
  * WEBKIT_BIN / CHROMIUM_BIN name another browser program than Playwright's own. `--shots <dir>`
  * keeps a picture of each file after it opened.
@@ -33,7 +38,7 @@ import { FOUND_ONCE, NEAR_THE_END, files } from './fixtures.mjs';
 const arg = (name, or) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? or : process.argv[i + 1]; };
 const dist = resolve(arg('dist', 'dist'));
 const data = resolve(arg('data', ''));
-const port = Number(arg('port', 18991));
+const port = Number(arg('port', 18995)); // (the backend takes the one after its own too)
 const only = arg('only', '').split(',').filter(Boolean);
 const engines = arg('engine', 'webkit,chromium').split(',');
 const shots = arg('shots', '');
@@ -181,6 +186,7 @@ async function markdown(page, name, row) {
     });
     await page.keyboard.press('Escape');
     row.width = await step(page, async () => { await divider(page); await drawn(page, box, 'the divider'); }, 900);
+    await copies(page, box, row);
   } else {
     await edit(page, row);
     row.pressPreview = await step(page, async () => {
@@ -190,6 +196,54 @@ async function markdown(page, name, row) {
       return Date.now() - from;
     }, 1500);
   }
+}
+
+/** What was copied, by pasting it where nothing takes it. */
+async function pasted(page) {
+  await page.evaluate(() => {
+    window.__pasted = null;
+    document.addEventListener('paste', (e) => {
+      window.__pasted = { text: e.clipboardData.getData('text/plain'), html: e.clipboardData.getData('text/html').length };
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, { capture: true, once: true });
+  });
+  await page.getByTestId('chat-input').focus();
+  await page.keyboard.press('ControlOrMeta+v');
+  await page.waitForFunction(() => window.__pasted, null, { timeout: 8000 });
+  const { text, html } = await page.evaluate(() => window.__pasted);
+  return `${text.length} characters, ${html} of HTML, ends "${text.slice(-20).replace(/\s+/g, ' ')}"`;
+}
+
+/** Select all and copy, and the send-out menu's "Copy with formatting". */
+async function copies(page, box, row) {
+  for (const inApp of ['', 'InApp']) {
+    if (inApp) {
+      await page.evaluate(() => {
+        window.__shell = null;
+        window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+          if (command !== 'copy_rich_to_clipboard') throw new Error('not here');
+          window.__shell = JSON.stringify(args).length; // as it is handed over
+        } };
+      });
+    }
+    await box.evaluate((el) => { el.scrollTop = 0; });
+    await box.locator('h1').first().click();
+    row[`selectAll${inApp}`] = await step(page, () => page.keyboard.press('ControlOrMeta+a'));
+    row[`copyAll${inApp}`] = await step(page, () => page.keyboard.press('ControlOrMeta+c'), 1500);
+    if (!inApp) row.copied = await pasted(page);
+    row[`copyFormatted${inApp}`] = await step(page, async () => {
+      const from = Date.now();
+      await page.getByTestId('send-out').click();
+      await page.getByTestId('send-out-copy').click();
+      await page.getByText('Copied with its formatting').waitFor({ timeout: 30_000 });
+      return Date.now() - from;
+    }, 1500);
+    if (!inApp) row.copiedFormatted = await pasted(page);
+    // the answer goes away by itself; the next one is another
+    await page.getByText('Copied with its formatting').waitFor({ state: 'detached', timeout: 12_000 });
+  }
+  await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });
 }
 
 async function edit(page, row) {
@@ -251,7 +305,7 @@ for (const engine of engines) {
         if (shots) await page.screenshot({ path: join(shots, `${engine}-${name}${theme && `-${theme}`}.png`) });
       } else if (name.endsWith('.md')) {
         await markdown(page, name, row);
-        if (row.opensIn === 'Preview') {
+        if (row.opensIn === 'Preview' && !process.argv.includes('--no-edit')) {
           row.toEdit = await step(page, async () => {
             await page.getByTestId('editor-view-source').click();
             await page.waitForFunction(seen.text, null, { timeout: 20_000 });
@@ -281,7 +335,7 @@ for (const engine of engines) {
     await browser.close();
     const cells = Object.entries(row).filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v))
       .map(([k, v]) => `${k} ${v.failed ? `FAILED (${v.failed})` : ''}${v.max}${v.over ? ` (${v.over} over)` : ''}${v.first !== undefined ? ` first ${v.first}` : ''}`);
-    console.log(`${engine} ${name}${row.opensIn ? ` [${row.opensIn}]` : ''}${row.editFound ? ` {find in Edit: ${row.editFound}}` : ''}: ${cells.join(' · ')}${row.busy !== undefined ? ` · CPU busy ${row.busy} %` : ''}${row.stopped ? ` · STOPPED ${row.stopped}` : ''}${row.errors ? ` · ERRORS ${row.errors.join(' | ')}` : ''}`);
+    console.log(`${engine} ${name}${row.opensIn ? ` [${row.opensIn}]` : ''}${row.editFound ? ` {find in Edit: ${row.editFound}}` : ''}: ${cells.join(' · ')}${row.busy !== undefined ? ` · CPU busy ${row.busy} %` : ''}${row.copied ? ` · copied: ${row.copied}; with formatting: ${row.copiedFormatted}` : ''}${row.stopped ? ` · STOPPED ${row.stopped}` : ''}${row.errors ? ` · ERRORS ${row.errors.join(' | ')}` : ''}`);
   }
 }
 if (arg('json')) writeFileSync(arg('json'), JSON.stringify(rows, null, 1));

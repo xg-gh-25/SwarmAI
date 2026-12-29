@@ -18,9 +18,10 @@
  *
  * Lines are 1-based. No DOM, no React.
  *
- * @exports MarkdownDocument, LIMITS, documentOf, readDocument, letGo, linesOfBlocks, CUT, Block
+ * @exports MarkdownDocument, LIMITS, documentOf, readDocument, readRest, letGo, linesOfBlocks, CUT, Block
  */
 import { frontMatterEnd, parse, type LineRange, type TreeNode } from '../blockEdit/markdownBlocks';
+import { blockHtml, resolve } from './blockHtml';
 
 /** Stands between two paragraphs, entries or cells in `shown`; no query matches it. */
 export const CUT = '\u0000';
@@ -58,8 +59,11 @@ export interface Block extends LineRange {
   names?: string[];
   /** The footnotes it calls, in order; of `notes`, those it says. */
   calls?: string[];
-  /** The names it gives an address or a footnote, and the source that does. */
-  gives?: [name: string, source: string][];
+  /** The names it gives an address or a footnote, the source that does, and the address. */
+  gives?: [name: string, source: string, url?: string][];
+  /** What it is on the clipboard (./blockHtml), with marks for what only the document knows. Not
+   *  there for what is not read: that is its text. */
+  html?: string;
   /** What the view knows of its size (LongMarkdown); it stays with the block. */
   size?: { parts: number[]; lines: number };
 }
@@ -131,10 +135,16 @@ const plainName = (name: string) => name.replace(/[\t\n\r ]+/g, ' ').trim().toLo
 const KIND: Record<string, string> = {
   paragraph: 'p', blockquote: 'blockquote', code: 'pre', table: 'table', thematicBreak: 'hr', html: 'html', math: 'pre',
 };
-type Node = TreeNode & { identifier?: string; label?: string; ordered?: boolean; start?: number | null; spread?: boolean };
+type Node = TreeNode & { url?: string; rows?: boolean; identifier?: string; label?: string; ordered?: boolean; start?: number | null; spread?: boolean | null };
 const kindOf = (n: Node) => (n.type === 'heading' ? `h${n.depth}` : KIND[n.type] ?? '');
 /** Nodes that do not go on in the line of text before them. */
 const OWN_LINE = new Set(['paragraph', 'heading', 'list', 'listItem', 'blockquote', 'table', 'tableRow', 'tableCell', 'code', 'math', 'html', 'thematicBreak']);
+
+/** A name as the document keeps it: a footnote's begins with ^. As it is written, not as it reads (`a\_b`): so
+ *  `namesIn` finds it, and so CommonMark compares it. */
+const nameOf = (n: Node) => plainName(`${n.type.startsWith('footnote') ? '^' : ''}${n.identifier ?? n.label}`);
+/** The source of something in so many quotes, without the signs at the beginning of its later lines. */
+const unquoted = (source: string, quotes: number) => (quotes ? source.replace(new RegExp(`(\\r\\n|\\n|\\r)(?: {0,3}> ?){1,${quotes}}`, 'g'), '$1') : source);
 
 let lastId = 0;
 
@@ -182,6 +192,7 @@ export class MarkdownDocument {
    *  may stand in a code block) is known at the end. */
   private readonly given = new Map<string, string>();
   private readonly gives = new Map<string, string>();
+  private readonly urls = new Map<string, string>();
   /** The footnotes that are called, and which is which. */
   private order = new Map<string, number>();
   /** All is read, and what has to be is read once more: blocks that name one of *other*, then the
@@ -578,7 +589,7 @@ export class MarkdownDocument {
         nodes.shift();
         this.went = false;
         this.head_ = undefined;
-      }
+      } else nodes[0].rows = true;
     }
     const lineStart = (n: Node) => offset + n.position!.start.offset! - (n.position!.start.column - 1);
     const lineOf = (n: Node) => this.line + n.position!.start.line - 1 - down - lineEnds(head);
@@ -665,29 +676,37 @@ export class MarkdownDocument {
   private tell(b: Block, node: Node, offset: number) {
     let out = '';
     let quiet = 0;
+    let quotes = 0;
     const cut = () => { if (!quiet && out && !out.endsWith(CUT)) out += CUT; };
     const walk = (n: Node, top: boolean) => {
       const own = OWN_LINE.has(n.type) && (n.type !== 'html' || top);
       const gives = n.type === 'definition' || n.type === 'footnoteDefinition';
       if (gives) {
-        const name = plainName(`${n.type === 'definition' ? '' : '^'}${n.label ?? n.identifier}`);
-        (b.gives ??= []).push([name, this.text.slice(offset + n.position!.start.offset!, offset + n.position!.end.offset!)]);
+        const name = nameOf(n);
+        (b.gives ??= []).push([name, unquoted(this.text.slice(offset + n.position!.start.offset!, offset + n.position!.end.offset!), quotes), n.url]);
         quiet += 1;
       }
       if (own) cut();
+      if (n.type === 'blockquote') quotes += 1;
       if (n.type === 'footnoteReference' && !quiet) {
-        const name = plainName(`^${n.label ?? n.identifier}`);
+        const name = nameOf(n);
         (b.calls ??= []).push(name);
         out += this.called(name);
       } else if (n.children) (n.children as Node[]).forEach((c) => walk(c, own && n.type !== 'paragraph' && n.type !== 'heading' && n.type !== 'tableCell'));
       else if (quiet) { /* drawn elsewhere */ } else if (n.type === 'break') out += '\n';
       else if (n.value !== undefined) out += n.value;
       if (own) cut();
+      if (n.type === 'blockquote') quotes -= 1;
       if (gives) quiet -= 1;
     };
     walk(node, true);
     b.shown = b.kind ? out.replace(/\0$/, '') : '';
+    if (b.kind) b.html = blockHtml(node, nameOf);
     this.take(b);
+  }
+  /** *html*, made of blocks, with the addresses and the numbers that are known now. */
+  known(html: string): string {
+    return resolve(html, (name) => this.urls.get(name), (name) => this.noteNumber(name));
   }
 
   private called(name: string): number {
@@ -697,7 +716,11 @@ export class MarkdownDocument {
   }
 
   private take(b: Block) {
-    for (const [name, source] of b.gives ?? []) if (!this.gives.has(name)) this.gives.set(name, source);
+    for (const [name, source, url] of b.gives ?? []) {
+      if (this.gives.has(name)) continue;
+      this.gives.set(name, source);
+      if (url !== undefined) this.urls.set(name, url);
+    }
   }
 
   private finish(size: number) {
@@ -769,15 +792,22 @@ export class MarkdownDocument {
       calls: [], nth: went ? before.nth! + before.calls!.length : 0, ...(went && { wentOn: true }),
     };
     let read = 0;
+    let items = '';
     while (names.length && read < LIMITS.cutTo) {
       const name = names.shift()!;
       const source = this.gives.get(name) ?? '';
       const say: Block = { ...b, kind: 'p', shown: '', calls: undefined };
-      const n = ((parse(source).children ?? []) as Node[])[0];
-      for (const c of (n?.children ?? []) as Node[]) { this.tell(say, c, 0); b.shown += `${b.shown && CUT}${say.shown}`; }
+      const n = ((parse(this.linesFor(namesIn(source)?.filter((x) => x !== name) ?? []) + source).children ?? []) as Node[])
+        .find((x) => x.type === 'footnoteDefinition' && nameOf(x) === name);
+      let html = '';
+      for (const c of (n?.children ?? []) as Node[]) { this.tell(say, c, 0); b.shown += `${b.shown && CUT}${say.shown}`; html += say.html; }
+      // (and where it is called from, as the preview shows it)
+      const back = Array.from({ length: Math.min(CALLS_BACK, this.calls.get(name) ?? 1) }, (_, i) => ` \u21a9${i ? `<sup>${i + 1}</sup>` : ''}`).join('');
+      items += `<li>${html.endsWith('</p>') ? `${html.slice(0, -4)}${back}</p>` : html + back}</li>`;
       b.calls!.push(name);
       read += source.length + 100;
     }
+    b.html = `<div><h2>Footnotes</h2><ol>${items}</ol></div>`;
     this.blocks.push(b);
     return read;
   }
@@ -947,6 +977,18 @@ export function readDocument(text: string, from: MarkdownDocument | null = kept[
 
 /** They are forgotten: no long document is on show any more. */
 export function letGo(): void { kept = []; }
+
+/** Somebody waits for the document: read what is left, with room for a key in between. False when
+ *  it is not *wanted* any more. */
+export async function readRest(doc: MarkdownDocument, wanted: () => boolean = () => true): Promise<boolean> {
+  while (!doc.done) {
+    await new Promise((r) => { setTimeout(r, 0); });
+    if (!wanted()) return false;
+    doc.run(WAITED_MS);
+  }
+  return true;
+}
+const WAITED_MS = 24;
 
 /** The lines of every block of a long text that can be edited; it is read to its end if it is not
  *  yet, or to a line. */

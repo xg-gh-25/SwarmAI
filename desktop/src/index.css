@@ -345,7 +345,7 @@ html, body {
 }
 
 /* Code shows what was typed: no ligatures (JetBrains Mono would draw => as ⇒). */
-code, pre, kbd, samp, .font-mono {
+code, pre, kbd, samp, .font-mono, .long-text .cm-scroller {
   font-variant-ligatures: none;
 }
 

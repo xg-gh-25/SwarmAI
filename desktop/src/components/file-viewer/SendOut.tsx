@@ -28,16 +28,18 @@ import { ToastContext } from '../../contexts/ToastContext';
 import type { ToastOptions } from '../../types';
 import { useEscape, useLayerFocus } from '../../hooks/useLayer';
 import { dispatchInjectChatInput } from '../../pages/chat/injectChatInput';
-import { copyRichToClipboard } from '../../utils/clipboard';
+import { copyRichToClipboard, copyRichWhenReady, type FormattedText } from '../../utils/clipboard';
 import { menuItems, moveInMenu } from '../../utils/menuKeys';
 import { openExternal, openInSystemApp, revealInFolder } from '../../utils/openExternal';
 import { fileManagerName } from '../../utils/platform';
 import { absolutePathOf, copyPathNow } from '../common/CopyPathButton';
 import { previewKindOf } from '../common/filePreviews';
+import { isLong } from '../common/longMarkdown/blocksOf';
+import { useCopyNotice } from '../common/useCopyNotice';
 import { BarPopover, useCloseOutside } from './barMenu';
 import { CanvasShown } from './CanvasBeside';
 import { classifyFileForViewer } from './utils/fileViewTypes';
-import { markdownCopy, pageCopy } from './utils/formattedCopy';
+import { longMarkdownCopy, markdownCopy, pageCopy } from './utils/formattedCopy';
 import { contentFileUrl } from './utils/rawFileUrl';
 import { downloadCopy, FileTooLarge, lastFolder, saveCopyToFolder } from './utils/saveCopy';
 import { addDestination, DESTINATION_HOW_MAX, DESTINATION_NAME_MAX, DESTINATIONS_MAX, knownDestinations, loadDestinations, removeDestination, type Destination } from './utils/sendOutDestinations';
@@ -110,35 +112,40 @@ export function SendOut({ filePath, fileName, unsaved }: {
   /** Closed first, with the focus back on the button: what the entry does may move it on. */
   const pick = (run: () => void) => () => { flushSync(close); run(); };
 
-  // Read when the menu opens, so that the copy itself awaits nothing (copyRichToClipboard).
-  const source = useRef<{ text?: string; wait: Promise<string> } | null>(null);
+  // Begun when the menu opens, so that the copy itself has nothing to wait for as a rule
+  // (copyRichToClipboard); a long document is also made then, a little at a time.
+  const copy = useRef<{ now?: () => FormattedText; wait: Promise<() => FormattedText>; picked?: boolean; closed?: boolean } | null>(null);
+  const notice = useCopyNotice();
+  useEffect(() => { if (!open && copy.current) copy.current.closed = true; }, [open]);
   const toggle = () => {
     // WebKit gives a clicked button no focus, and the menu gives it back to what had it
     buttonRef.current?.focus({ preventScroll: true });
     if (open) { close(); return; }
     setView('menu');
     if (asFormatted) {
-      const read: { text?: string; wait: Promise<string> } = {
+      const making: NonNullable<typeof copy.current> = {
         wait: api.get<{ content: string }>('/workspace/file', {
           params: { path: filePath, text_only: 1, ...(sessionId ? { session_id: sessionId } : {}) },
-        }).then((r) => { read.text = r.data.content; return r.data.content; }),
+        }).then(async ({ data: { content } }) => {
+          // (not to its end when the menu was closed without it)
+          const made = !isPage && isLong(content) ? await longMarkdownCopy(content, () => !!making.picked || !making.closed) : null;
+          return making.now = () => made ?? asFormatted(content);
+        }),
       };
-      read.wait.catch(() => { /* said when the entry is chosen */ });
-      source.current = read;
+      making.wait.catch(() => { /* said when the entry is chosen */ });
+      copy.current = making;
     }
     if (!noChat) loadDestinations().then((list) => { setDestinations(list); setUnread(false); }, () => setUnread(true));
   };
 
-  const copyFormatted = async () => {
-    try {
-      const read = source.current!;
-      const { html, text } = asFormatted!(read.text ?? await read.wait);
-      if (!await copyRichToClipboard(html, text)) throw new Error('the clipboard was not written');
-      say('success', t('ui.SendOut.copied'));
-    } catch (e) {
-      console.error('[send out] copy with formatting:', e);
-      say('error', t('ui.SendOut.copyFailed'));
-    }
+  const copyFormatted = () => {
+    const making = copy.current!;
+    making.picked = true;
+    void notice((async () => {
+      if (!making.now) return copyRichWhenReady(making.wait.then((make) => make()));
+      const { html, text } = making.now();
+      return copyRichToClipboard(html, text);
+    })());
   };
   const save = async () => {
     try {
@@ -239,7 +246,7 @@ export function SendOut({ filePath, fileName, unsaved }: {
                   <span>{t('ui.SendOut.unsaved')}</span>
                 </p>
               )}
-              {asFormatted && <Item icon="content_copy" label={t('ui.SendOut.copyFormatted')} onPick={pick(() => { void copyFormatted(); })} testId="send-out-copy" />}
+              {asFormatted && <Item icon="content_copy" label={t('ui.SendOut.copyFormatted')} onPick={pick(copyFormatted)} testId="send-out-copy" />}
               <Item icon="link" label={t('ui.SendOut.copyPath')} testId="send-out-path"
                 onPick={pick(() => { void copyPathNow(filePath).then((ok) => { if (ok) say('success', t('ui.SendOut.pathCopied')); }); })} />
               {!noChat && attach && <Item icon="attach_file" label={t('ui.SendOut.attach')} testId="send-out-attach"

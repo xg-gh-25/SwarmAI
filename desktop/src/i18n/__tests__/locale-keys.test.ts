@@ -133,10 +133,8 @@ describe('locale keys', () => {
 
   it('a chat.* string in zh is not the English sentence copied over', () => {
     // New chat keys were once added "in English in both locales" and stayed so. A
-    // single word (Agent) or a value with no English words may legitimately match, and so
-    // may a name the product has in every language (Hive run).
-    const copied = Object.keys(EN).filter((k) => /^chat\./.test(k) && ZH[k] === EN[k] && EN[k] !== 'Hive run'
-      && /[A-Za-z]+\s+[A-Za-z]+/.test(EN[k]));
+    // single word (Agent) or a value with no English words may legitimately match.
+    const copied = Object.keys(EN).filter((k) => /^chat\./.test(k) && ZH[k] === EN[k] && /[A-Za-z]+\s+[A-Za-z]+/.test(EN[k]));
     expect(copied).toEqual([]);
   });
 

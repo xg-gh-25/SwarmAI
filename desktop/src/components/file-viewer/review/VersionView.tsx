@@ -17,6 +17,7 @@ import { ToastContext } from '../../../contexts/ToastContext';
 import { isGone, isNotText, listVersions, restoreVersion, versionText, versionUrl, type FileVersion } from '../../../services/canvasVersions';
 import ConfirmDialog from '../../common/ConfirmDialog';
 import { canDrawPreview, PreviewBody, previewKindOf } from '../../common/filePreviews';
+import { useSelectAll } from '../../common/useSelectAll';
 import { shouldProcessSync } from '../../common/editorLimits';
 import { CanvasChat } from '../canvasChat';
 import type { FileViewType } from '../utils/fileViewTypes';
@@ -45,6 +46,8 @@ function Body({ version, review, viewType, fileName, onGone }: {
   const [tries, setTries] = useState(0);
   const asText = !!AS_TEXT[viewType];
   const { session, path } = review;
+  const box = useRef<HTMLDivElement>(null);
+  useSelectAll(box, box, true);
   useEffect(() => {
     if (!asText) return undefined;
     let live = true;
@@ -93,7 +96,7 @@ function Body({ version, review, viewType, fileName, onGone }: {
     );
   }
   return (
-    <div className="h-full overflow-auto p-6 pb-14" tabIndex={0} role="document" aria-label={t('ui.CanvasReview.version', { n: version.n })}>
+    <div ref={box} className="h-full overflow-auto p-6 pb-14" tabIndex={0} role="document" aria-label={t('ui.CanvasReview.version', { n: version.n })}>
       {kind && canDrawPreview(kind, text.is)
         ? <PreviewBody kind={kind} content={text.is} basePath={path.includes('/') ? path.replace(/\/[^/]*$/, '') : ''} />
         : <pre className="m-0 whitespace-pre-wrap font-mono text-sm leading-6 [overflow-wrap:anywhere]">{text.is}</pre>}

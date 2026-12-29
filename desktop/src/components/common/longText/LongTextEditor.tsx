@@ -12,8 +12,8 @@
  * @exports default LongTextEditor, LongText, LongTextMarks
  */
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
-import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, Text, Transaction } from '@codemirror/state';
-import { Decoration, EditorView, GutterMarker, gutter, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from '@codemirror/state';
+import { Decoration, EditorView, GutterMarker, gutter, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { history, historyKeymap, insertNewline, standardKeymap } from '@codemirror/commands';
 import { rectToCssScale } from '../../../utils/layoutViewport';
 import { loadHighlighter } from '../../../utils/lazyLibs';
@@ -196,6 +196,69 @@ const numbers = (press: ((line: number) => LineMark) | null, onLine: { current: 
   } : undefined,
 });
 
+/* ---- a very long line ----
+ * Of a line longer than PARTLY the library puts only what is near the screen on the page, and a
+ * space for the rest. In two cases it does not, and a line of a million characters is laid out
+ * whole (0.5 s in WebKit at the second Enter in a file of one line). */
+const PARTLY = 20_000;
+
+/** What `sizeSpaces` needs of the library's own view state, which it does not document. */
+type GapSize = (line: unknown, from: number, to: number, structure: unknown, current: readonly unknown[]) => number;
+
+/** 1. How high the space is it works out from the part that is drawn: the height the line is
+ *  thought to have, less the spaces it has now, for each character that is left. After a change
+ *  that height is a guess, the difference may be anything, below zero too, and the next space is
+ *  millions of px high or none at all. And as which part is drawn goes by the line's average, a
+ *  few in a hundred between the two are thousands of px in such a line: after a pull at the
+ *  scroll bar the text stood far from the view, which was empty. Told of no spaces, it takes the
+ *  average as well. */
+function sizeSpaces(view: EditorView) {
+  const state = (view as unknown as { viewState?: { gapSize?: GapSize } }).viewState;
+  const own = state?.gapSize;
+  if (own) state.gapSize = function (line, from, to, structure) { return own.call(this, line, from, to, structure, []); };
+}
+
+/** 2. The line the caret is in is always on the page, and whole when it is out of view. */
+class Space extends WidgetType {
+  private readonly size: number;
+  constructor(size: number) { super(); this.size = size; }
+  eq(o: Space) { return o.size === this.size; }
+  toDOM() { const el = document.createElement('div'); el.style.height = `${this.size}px`; return el; }
+}
+/** So much of it stays round the caret; less than LEAST is not worth a space. */
+const ROUND = 10;
+const LEAST = 1_000;
+const caretLine = ViewPlugin.fromClass(class {
+  decorations: DecorationSet = Decoration.none;
+  /** Its height when it went out of view: with the spaces in it, it has no other one. */
+  private high = new Map<number, number>();
+  constructor(view: EditorView) { this.cut(view); }
+  update(u: ViewUpdate) {
+    if (u.docChanged) this.high.clear();
+    if (u.docChanged || u.viewportChanged || u.selectionSet) this.cut(u.view);
+  }
+  private cut(view: EditorView) {
+    const { doc, selection: { main } } = view.state;
+    const { viewport } = view;
+    const out: Range<Decoration>[] = [];
+    const high = new Map<number, number>();
+    for (const line of new Set([main.from, main.to].map((p) => doc.lineAt(p).from))) {
+      const { from, to, length } = doc.lineAt(line);
+      if (length < PARTLY || (from <= viewport.to && to >= viewport.from)) continue;
+      const height = this.high.get(from) ?? view.lineBlockAt(from).height;
+      high.set(from, height);
+      let at = from;
+      for (const stop of [...[main.from, main.to].filter((p) => p >= from && p <= to), to + ROUND]) {
+        const end = stop - ROUND;
+        if (end - at >= LEAST) out.push(Decoration.replace({ widget: new Space(height * ((end - at) / length)) }).range(at, end));
+        at = Math.max(at, stop + ROUND);
+      }
+    }
+    this.high = high;
+    this.decorations = Decoration.set(out);
+  }
+}, { decorations: (p) => p.decorations });
+
 /** Only \n ends a line, as in the text the editor holds. *s*: without the \r of its line ends. */
 const textOf = (s: string) => Text.of(s.split('\n'));
 // The keys of a text box and no other: Enter puts in a line end and nothing with it, and Escape and
@@ -250,6 +313,7 @@ export default function LongTextEditor({ value, language, readOnly, label, botto
           past.of(history()),
           keymap.of(KEYS),
           EditorView.lineWrapping,
+          caretLine,
           marks,
           markPlugin,
           EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', 'data-testid': 'long-text-content' }),
@@ -269,6 +333,7 @@ export default function LongTextEditor({ value, language, readOnly, label, botto
         ],
       }),
     });
+    sizeSpaces(v);
     v.scrollDOM.dataset.testid = 'long-text';
     view.current = v;
     return () => { view.current = null; v.destroy(); };

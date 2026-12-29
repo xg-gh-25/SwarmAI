@@ -1,8 +1,8 @@
 /**
  * LongMarkdown — the preview of a long Markdown document: its blocks (markdownDocument), of which
  * only those near the screen are drawn (../windowed), each by the MarkdownRenderer that draws a
- * short document whole, with the same look. `LongView` is what the outline, find, comments and
- * edits ask instead of the page, where most of the document is not.
+ * short document whole, with the same look. `LongView` is what the outline, find, comments, edits
+ * and a copy ask instead of the page, where most of the document is not.
  *
  * The surface round it (blockEdit/BlockEditSurface) is the one a short document has: a block that
  * is opened for an edit, and the frames of what the last turn changed, are the same parts.
@@ -21,7 +21,11 @@ import { CHANGE_COMPONENTS, type ChangesView } from '../changes/ChangeParts';
 import { rehypeChanges } from '../changes/rehypeChanges';
 import { Windowed } from '../windowed/windowed';
 import { isLong } from './blocksOf';
-import { CUT, documentOf, letGo, readDocument, type Block, type MarkdownDocument } from './markdownDocument';
+import { CUT, documentOf, letGo, readDocument, readRest, type Block, type MarkdownDocument } from './markdownDocument';
+import { htmlOf, textOfHtml, tidy, withBoxes } from './blockHtml';
+import { clean } from '../../file-viewer/utils/formattedCopy';
+import { copyInEvent, copyRichWhenReady, type FormattedText } from '../../../utils/clipboard';
+import { useCopyNotice } from '../useCopyNotice';
 import { LONG_COMPONENTS, WHOLE_COMPONENTS, looseList, rehypeOwn, rehypePart } from './rehypeLong';
 
 /* ------------------------------ reading ------------------------------ */
@@ -115,6 +119,9 @@ export interface LongView {
   beside: (el: HTMLElement, by: 1 | -1) => HTMLElement | null;
   /** The text of a selection some of whose blocks are not on the page; null when all are. */
   textOf: (range: Range) => string | null;
+  /** The same as it is copied, both forms, made when it is asked for; null when the browser has all
+   *  of it. Of a selection round the whole document that is all of the document. */
+  copyOf: (range: Range) => (() => FormattedText) | null;
   /** The blocks on the page now. */
   shown: () => { block: Block; el: HTMLElement }[];
   /** Say when other blocks are on the page. */
@@ -275,6 +282,26 @@ export function LongMarkdown({ doc, read, viewRef, basePath, changes = null, kee
       if (mine && el && v && rows[r].from !== i) v.scrollTop += mine.offsetTop - el.offsetTop;
       return mine ?? el;
     };
+    /** The rows a selection begins and ends in, -1 for over and under them all; null when it is
+     *  not in the document. `all`: every row from the one to the other is on the page. */
+    const placed = (range: Range) => {
+      if (!inner.current || !range.intersectsNode(inner.current)) return null;
+      const a = w.rowOf(range.startContainer);
+      const b = w.rowOf(range.endContainer);
+      const there = new Set(w.rows);
+      let all = true;
+      for (let i = Math.max(0, a); i <= (b < 0 ? rows.length - 1 : b) && all; i++) all = there.has(i);
+      return { a, b, all };
+    };
+    /** What is selected of the row it begins in, or ends in, and of what is over or under them. */
+    const partOf = (range: Range, a: number, b: number, start: boolean): Range => {
+      const r = range.cloneRange();
+      const el = start ? (a < 0 ? inner.current! : w.element(a)!) : (b < 0 ? inner.current! : w.element(b)!);
+      if (start) { if (a < 0) r.setEndBefore(el); else r.setEndAfter(el); } else if (b < 0) r.setStartAfter(el); else r.setStartBefore(el);
+      return r;
+    };
+    /** The blocks between these rows: the first one, and the one after the last. */
+    const between = (a: number, b: number): [number, number] => [rows[a < 0 ? 0 : a + 1]?.from ?? blocks.length, b < 0 ? blocks.length : rows[b].from];
     return {
       doc,
       blocks,
@@ -292,22 +319,30 @@ export function LongMarkdown({ doc, read, viewRef, basePath, changes = null, kee
         return inRow(i) ?? goToAt(i, (v?.clientHeight ?? 0) / 3);
       },
       textOf: (range) => {
-        const a = w.rowOf(range.startContainer);
-        const b = w.rowOf(range.endContainer);
-        const first = a < 0 ? 0 : a;
-        const last = b < 0 ? rows.length - 1 : b;
-        const there = new Set(w.rows);
-        let all = true;
-        for (let i = first; i <= last && all; i++) all = there.has(i);
-        if (all || !inner.current || !range.intersectsNode(inner.current)) return null;
-        const part = (start: boolean) => {
-          const r = range.cloneRange();
-          const el = start ? (a < 0 ? inner.current! : w.element(a)!) : (b < 0 ? inner.current! : w.element(b)!);
-          if (start) { if (a < 0) r.setEndBefore(el); else r.setEndAfter(el); } else if (b < 0) r.setStartAfter(el); else r.setStartBefore(el);
-          return r.toString();
+        const at = placed(range);
+        if (!at || at.all) return null;
+        const { a, b } = at;
+        return [partOf(range, a, b, true).toString(), ...blocks.slice(...between(a, b)).map((x) => x.shown.split(CUT).join('\n')), partOf(range, a, b, false).toString()]
+          .filter((x) => x.trim()).join('\n');
+      },
+      copyOf: (range) => {
+        const at = placed(range);
+        const box = inner.current?.parentElement;
+        // (what goes on outside the preview is more than the document)
+        if (!at || !box?.contains(range.startContainer) || !box.contains(range.endContainer)) return null;
+        const { a, b, all } = at;
+        if (all && (a >= 0 || b >= 0)) return null;
+        // what is on the page is taken now; the blocks between, when they are all known
+        const [over, under] = [a, b].map((row, i) => (row < 0 ? '' : tidy(clean(partOf(range, a, b, !i).cloneContents()).innerHTML)));
+        // (by their place in the document, which stays while more of it is read; what is drawn may be a step behind)
+        const [from, to] = between(a, b).map((i) => {
+          const at = doc.blocks.indexOf(blocks[i]);
+          return at < 0 && blocks[i] ? doc.blocks.findIndex((x) => x.start === blocks[i].start && x.kind === blocks[i].kind) : at;
+        });
+        return () => {
+          const html = `${over}${htmlOf(doc, a < 0 ? 0 : from < 0 ? doc.blocks.length : from, b < 0 ? undefined : to)}${under}`;
+          return { html: withBoxes(html), text: textOfHtml(html) };
         };
-        const between = blocks.slice(rows[a < 0 ? 0 : a + 1]?.from ?? 0, b < 0 ? undefined : rows[b].from);
-        return [part(true), ...between.map((x) => x.shown.split(CUT).join('\n')), part(false)].filter((x) => x.trim()).join('\n');
       },
       shown: () => w.rows.flatMap((r) => {
         const row = rows[r];
@@ -322,18 +357,23 @@ export function LongMarkdown({ doc, read, viewRef, basePath, changes = null, kee
   useImperativeHandle(handle, () => view, [view]);
 
   // What is copied is what is selected, on the page or not.
+  const notice = useCopyNotice();
   useEffect(() => {
     const onCopy = (e: ClipboardEvent) => {
       const sel = window.getSelection();
       if (e.defaultPrevented || !sel?.rangeCount || sel.isCollapsed || (e.target as Element | null)?.closest?.('textarea, input')) return;
-      const text = view.textOf(sel.getRangeAt(0));
-      if (text === null || !e.clipboardData) return;
-      e.clipboardData.setData('text/plain', text);
+      if (!e.clipboardData) return;
+      const make = view.copyOf(sel.getRangeAt(0));
+      const text = make ? '' : view.textOf(sel.getRangeAt(0));
+      if (text === null) return;
       e.preventDefault();
+      if (!make) e.clipboardData.setData('text/plain', text);
+      else if (doc.done) copyInEvent(e.clipboardData, make());
+      else void notice(copyRichWhenReady(readRest(doc).then(make)), true);
     };
     document.addEventListener('copy', onCopy);
     return () => document.removeEventListener('copy', onCopy);
-  }, [view]);
+  }, [view, doc, notice]);
 
   const out = [];
   let prev = -1;

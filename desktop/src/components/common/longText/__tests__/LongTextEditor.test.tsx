@@ -232,3 +232,37 @@ describe('in the Canvas', () => {
     expect((await screen.findByTestId('comment-box-quote')).textContent).toBe('const line_7 = "some words";');
   });
 });
+
+describe('a line of a million characters is never put on the page whole', () => {
+  it('not when the height it is thought to have is far from the space that stands for its rest', () => {
+    render(<LongTextEditor value={'x'.repeat(100_000)} label="t" />);
+    const state = (cm() as unknown as { viewState: { gapSize: (...a: unknown[]) => number } }).viewState;
+    // the library's own; when it is gone, LongTextEditor's `sizeSpaces` does nothing any more
+    expect(state.gapSize).toBeTypeOf('function');
+    const line = { from: 0, to: 1_000_000, length: 1_000_000, height: 300_000 };
+    const structure = { total: 1_000_000, ranges: [{ from: 0, to: 1_000_000 }] };
+    const size = (space: number) => state.gapSize(line, 10_000, 1_000_000, structure, [{ from: 10_000, to: 1_000_000, size: space, displaySize: space }]);
+    // as it was right after an Enter: 540,000 px of space in a line guessed at 300,000 (that gave -24 million),
+    // the other way (+20 million), and near enough for the text to stand beside the view (445,500)
+    for (const space of [540_000, 90_000, 295_500]) expect(size(space)).toBeCloseTo(297_000, 0);
+  });
+
+  it('nor when the caret is in it and it is out of view', () => {
+    const onChange = vi.fn();
+    const long = Array.from({ length: 20_000 }, (_, i) => `w${i}`).join(' ');
+    const value = `${'short\n'.repeat(3000)}${long}\nend`;
+    render(<LongTextEditor value={value} label="t" onChange={onChange} />);
+    const at = value.indexOf('w9999 ');
+    act(() => { cm().dispatch({ selection: { anchor: at } }); });
+    const lines = () => [...screen.getByTestId('long-text-content').querySelectorAll('.cm-line')].map((l) => l.textContent!);
+    const mine = lines().filter((l) => l !== 'short');
+    expect(mine).toEqual([value.slice(at - 10, at + 10)]);
+    act(() => { cm().dispatch({ selection: { anchor: at, head: at + 50_000 } }); });
+    expect(lines().filter((l) => l !== 'short').map((l) => l.length)).toEqual([40]);
+    type(at, 'Z');
+    expect(onChange).toHaveBeenLastCalledWith(`${value.slice(0, at)}Z${value.slice(at)}`);
+    expect(Math.max(...lines().map((l) => l.length))).toBeLessThan(50);
+    act(() => { cm().dispatch({ selection: { anchor: 0 } }); });
+    expect(lines().every((l) => l === 'short')).toBe(true);
+  });
+});

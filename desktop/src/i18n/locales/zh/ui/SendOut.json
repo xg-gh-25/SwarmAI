@@ -23,6 +23,7 @@
   "namePlaceholder": "团队文档",
   "how": "用一句话说 Swarm 该怎么做",
   "howPlaceholder": "放到团队页面，新建一篇",
+  "copying": "正在生成带格式的副本…",
   "copied": "已带格式复制",
   "copyFailed": "没能带格式复制",
   "pathCopied": "路径已复制",
