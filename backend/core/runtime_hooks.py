@@ -665,6 +665,12 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
 # internal names were written with no writing skill loaded, so a check in a skill never saw
 # them. On nine documents written again from their sessions, the names a colleague from
 # outside the work would stop at fell from 75 to 39 with them; the replies stayed the same.
+# The two sentences on text the person sends: messages in their name kept coming back with a
+# must-fix list, a promise or a warning they had to strike, again with no writing skill loaded.
+# On two such moments, nine tries each way, the draft held an addition in 17 of 18 without them
+# and in none of 18 with them, and the finding was mostly told beside it; asked for its own
+# ideas (a plan, a design) the model gave as much as before. On a metric's definition they did
+# little (6 of 9 without, 3 of 9 with).
 # The sentence on work in progress: in a turn of 46 minutes the CLI asked five times for word
 # to the person, and got notes on test internals until they asked what was going on. Tried on
 # that moment, three times each: only with it did every line say what is left.
@@ -678,6 +684,10 @@ REPLY_READER_REMINDER = (
     "write for someone: take each name from their own words, the design document or the "
     "product's screens, never from the code or a component inside the system. A term they may "
     "not know is replaced by what it does, or explained where it first appears. "
+    "What you write for the person to send, publish or decide by (a message in their name, a "
+    "slide, a definition) holds only what they or the source said, unless they asked for your "
+    "ideas. A finding, promise, warning, condition or filler of your own stays out of it: name "
+    "it beside the text in your reply, as theirs to add. "
     "While you work, a line to the person says where their request stands: what already works "
     "for them, what you do now and what is left, never the detail of a step."
 )

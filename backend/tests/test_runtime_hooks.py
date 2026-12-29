@@ -910,3 +910,9 @@ def test_the_notes_ask_where_the_request_stands_and_what_exists_first():
     from core.runtime_hooks import CLAIM_REMINDER, REPLY_READER_REMINDER
     assert "what already works for them, what you do now and what is left" in REPLY_READER_REMINDER
     assert "Say what exists and how to reach it before you say what is missing" in CLAIM_REMINDER
+
+
+def test_text_the_person_sends_holds_only_what_they_said_unless_they_asked_for_ideas():
+    from core.runtime_hooks import REPLY_READER_REMINDER
+    assert "holds only what they or the source said, unless they asked for your ideas" in REPLY_READER_REMINDER
+    assert "name it beside the text in your reply, as theirs to add" in REPLY_READER_REMINDER
