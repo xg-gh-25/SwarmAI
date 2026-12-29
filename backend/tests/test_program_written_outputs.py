@@ -562,9 +562,10 @@ async def _answer(monkeypatch, sid: str, text: str, created: datetime) -> list[d
     from core.turn_writer import TurnWriter
     from database import db
 
-    async def get(_self, sid_):
+    async def get(sid_):
         return {"id": sid_, "created_at": created.isoformat()}
-    monkeypatch.setattr(type(db.sessions), "get", get)
+    # on the table itself: another test's patch of it leaves the real method there when undone
+    monkeypatch.setattr(db.sessions, "get", get)
 
     class Router:
         async def _persist_stream_event(self, *_a, **_k):
