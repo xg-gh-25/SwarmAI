@@ -15,7 +15,8 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Re
 import { useTranslation } from 'react-i18next';
 import type { PartGroup, PromptPart, RecallSnapshot, SystemPromptMetadata } from '../../types';
 import { isRemote } from '../../services/remoteSession';
-import { Act, Chevron, Go, Icon } from '../look';
+import { Act, Chevron, Icon } from '../look';
+import { SeesFiles } from './SeesFiles';
 import { SeesReader, type ReadAt } from './SeesReader';
 import { dayOf, factOf, GROUPS, groupOf, HIT_ICON, nameOf, sentences, sizeOf, useSees, whereOf, type Sees } from './seesData';
 
@@ -138,14 +139,7 @@ function Given({ sees, parts, meta, ringPct, onRead, onBrain, onRestart, busy, r
           <div className="sw-tiles">{tiles.map((p) => <PartTile key={p.id} part={p} onRead={onRead} />)}</div>
         </section>
       )}
-      <section>
-        <h3 className="sw-title">{t('ui.WhatSwarmSees.everyChat')}</h3>
-        <div className="sw-groups">
-          <Group of="works" parts={parts} onRead={onRead} />
-          <Group of="you" parts={parts} onRead={onRead}><Go onClick={onBrain}>{t('ui.WhatSwarmSees.changeAll')}</Go></Group>
-          <Group of="learned" parts={parts} onRead={onRead}><Go onClick={onBrain}>{t('ui.WhatSwarmSees.seeAll')}</Go></Group>
-        </div>
-      </section>
+      <SeesFiles parts={parts} onRead={onRead} onBrain={onBrain} />
     </>
   );
 }
@@ -191,9 +185,9 @@ function Safety({ sees, parts }: { sees: Sees; parts: PromptPart[] }) {
     said = <>{t('ui.WhatSwarmSees.scanFailed')} <Act small icon="refresh" onClick={sees.retry}>{t('ui.WhatSwarmSees.retry')}</Act></>;
   } else said = t('ui.WhatSwarmSees.scanning');
   const went = parts.filter((p) => p.file && !p.missing);
-  const has = (id: string) => went.some((p) => p.id === id);
-  const inEvery = sentences([t('ui.WhatSwarmSees.how1b', { count: went.length }), has('evolution') && t('ui.WhatSwarmSees.how1bRules'),
-    has('timeline') && t('ui.WhatSwarmSees.how1bEvents')], i18n.language);
+  const has = (load: string) => went.some((p) => p.facts.load === load);
+  const inEvery = sentences([t('ui.WhatSwarmSees.how1b', { count: went.length }), has('rules') && t('ui.WhatSwarmSees.how1bRules'),
+    has('summaries') && t('ui.WhatSwarmSees.how1bEvents')], i18n.language);
   return (
     <>
       <div className="sw-foot">
@@ -318,25 +312,3 @@ function PartTile({ part, onRead }: { part: PromptPart; onRead: (at: ReadAt) => 
 }
 
 const bare = (file: string) => file.replace(/\.md$/, '');
-
-function Group({ of, parts, onRead, children }: { of: PartGroup; parts: PromptPart[]; onRead: (at: ReadAt) => void; children?: ReactNode }) {
-  const { t } = useTranslation();
-  const mine = parts.filter((p) => p.group === of);
-  const { hue, icon } = groupOf(of);
-  if (!mine.length) return null;
-  return (
-    <div className="sw-group" data-hue={hue} data-sees-group={of} tabIndex={-1} data-testid={`sees-group-${of}`}>
-      <div className="sw-group-head"><span className="lk-mark"><Icon n={icon} /></span><h4>{t(`ui.WhatSwarmSees.group_${of}`)}</h4>{children}</div>
-      <div className="sw-files">
-        {mine.map((p) => (p.missing
-          ? <div key={p.id} className="sw-file" data-missing data-testid={`sees-part-${p.id}`}><span>{nameOf(p, t)}</span><small>{t('ui.WhatSwarmSees.notIn')}</small></div>
-          : (
-            <button key={p.id} type="button" className="sw-file text-left" onClick={() => onRead({ part: p.id })} data-testid={`sees-part-${p.id}`}>
-              <span className="sw-name"><span>{nameOf(p, t)}</span>{p.file && <code>{bare(p.file)}</code>}</span>
-              <em>{sizeOf(p.tokens)}</em><Chevron />
-            </button>
-          )))}
-      </div>
-    </div>
-  );
-}

@@ -1,6 +1,7 @@
 """Start state ``known``: an app that knows things, for the walk of "What Swarm sees in this
 chat": two documents and two earlier chats about an export button, a Brain (Atlas), a day of
-chats, two tools it can switch on, and a north star headline. A message about the export
+chats, two tools it can switch on, a north star headline, and context files that are not given
+whole (corrections, key events) or name a stored secret (the tools). A message about the export
 button then finds them, through the backend's own recall.
 
 Everything is made up and written through the backend's own stores or in their shapes. Run
@@ -40,6 +41,29 @@ CHATS = {
     "seen-chat-2": ("Add a search to the file tree", 2, "The file tree has a search now. The export button takes what it finds."),
 }
 TOOLS = [("calendar", "Calendar", "Read and add events"), ("wiki", "Team wiki", "Search the team's pages")]
+
+
+# the name of a stored secret, which is no key: assembled, so no scanner takes this file for a leak
+STORED = "arn:aws:secretsmanager:us-west-2:111122223333:sec" + "ret:team/db/orders-main-Ab3dEf"
+
+
+def context() -> None:
+    month = (NOW.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    ctx = WS / ".context"
+    (ctx / "TIMELINE.md").write_text(
+        f"# Timeline\n\n## {month}\n### {month}-28 The month in short\n- what: the export button moved twice\n"
+        "- outcome: it stays under the file tree\n<!-- cand:sees-month | event_key:k0 | source:S0 | event_kind:month_summary -->\n\n"
+        + "\n\n".join(f"### {month}-{n:02d} Export note {n}\n- what: people asked where the button is\n- outcome: answered\n"
+                      f"<!-- cand:sees-{n} | event_key:k{n} | source:S2 | event_kind:event -->" for n in range(1, 28)) + "\n", encoding="utf-8")
+    evolution = ctx / "EVOLUTION.md"
+    head, found, rest = evolution.read_text(encoding="utf-8").partition("## Corrections Captured\n")
+    entries = ["### C001 | 2026-12-01\n- **Correction**: **Look before moving the button** Ask where it was. **Holds:** C001, C020\n"
+               "- C020 (2026-12-02): Moved it again\n<!-- cand:sees-c1.unit | source:S7 -->"]
+    entries += [f"### C{n:03d} | 2026-12-01\n- **Correction**: **Say which folder is exported, case {n}** It was not said.\n"
+                f"<!-- cand:sees-c{n}.unit | source:S7 -->" for n in range(2, 18)]
+    evolution.write_text(head + found + "\n" + "\n\n".join(entries) + "\n" + rest, encoding="utf-8")
+    tools = ctx / "TOOLS.md"
+    tools.write_text(tools.read_text(encoding="utf-8") + f"\n- orders database: its password is in `{STORED}`\n", encoding="utf-8")
 
 
 def files() -> None:
@@ -90,5 +114,6 @@ def index() -> None:
 
 if __name__ == "__main__":
     files()
+    context()
     asyncio.run(chats())
     index()

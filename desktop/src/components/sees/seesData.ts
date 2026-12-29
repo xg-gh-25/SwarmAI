@@ -5,10 +5,12 @@
  *
  * - useSees     the three reads, each once per opening and once more after a turn ended
  * - nameOf, sizeOf, factOf, whereOf, dayOf   what a part or a hit is called and says beside it
+ * - listSizeOf, listTotalOf, partSizeOf, loadOf   a size and the way of loading in the list of
+ *               context files, and so in the reader
  * - sentences   sentences put one after another, as the language does
  * - wordsIn     what "Find in all of it" looks through in a part
  *
- * @exports useSees, Sees, Load, GROUPS, groupOf, READING_ORDER, HIT_ICON, nameOf, sizeOf, factOf, whereOf, dayOf, sentences, wordsIn
+ * @exports useSees, Sees, Load, GROUPS, groupOf, READING_ORDER, HIT_ICON, nameOf, sizeOf, listSizeOf, listTotalOf, partSizeOf, loadOf, factOf, whereOf, dayOf, sentences, wordsIn
  */
 import { useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -84,6 +86,30 @@ export function sizeOf(tokens: number): string {
   if (tokens < 10) return String(tokens);
   if (tokens < 995) return String(Math.round(tokens / 10) * 10);
   return `${(tokens / 1000).toFixed(tokens < 9950 ? 1 : 0)}K`;
+}
+
+/** What a list says of *tokens*, as a number: to the tenth of a K. */
+const said = (tokens: number) => (tokens < 1000 ? tokens : Math.round(tokens / 100) * 100);
+/** 7 · 483 · 7.1K · 38.4K */
+export const listSizeOf = (tokens: number): string => (said(tokens) < 1000 ? String(tokens) : `${(said(tokens) / 1000).toFixed(1)}K`);
+/** The total of what the rows say, so that whoever adds them up gets it. */
+export const listTotalOf = (parts: ReadonlyArray<PromptPart>): string => listSizeOf(parts.reduce((n, p) => n + said(p.tokens), 0));
+
+/** A part's size: '6.4K', and '850 of 179K' for a file that is not given whole. */
+export function partSizeOf(p: PromptPart, t: TFunction): string {
+  if (p.group === 'chat') return sizeOf(p.tokens);
+  const file = Number(p.facts.file_tokens ?? 0);
+  return file > p.tokens ? t('ui.WhatSwarmSees.sizeOfFile', { size: listSizeOf(p.tokens), file: sizeOf(file) }) : listSizeOf(p.tokens);
+}
+
+const LOAD: Record<string, string> = {
+  whole: 'ui.WhatSwarmSees.load_whole', rules: 'ui.WhatSwarmSees.load_rules', summaries: 'ui.WhatSwarmSees.load_summaries', shared: 'ui.WhatSwarmSees.load_shared',
+};
+/** How a context file is loaded, as the backend recorded it; '' when it does not say. */
+export function loadOf(p: PromptPart, t: TFunction): string {
+  const titles = Number(p.facts.titles ?? 0);
+  if (p.facts.load === 'rules' && !titles) return t('ui.WhatSwarmSees.load_rulesOnly');
+  return LOAD[p.facts.load] ? t(LOAD[p.facts.load], { count: titles }) : '';
 }
 
 /** What a tile says before its size; '' when the part has nothing to say. */

@@ -19,6 +19,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { useTranslation } from 'react-i18next';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
+import { clientToCssScale } from '../../utils/layoutViewport';
 import { defaultDataDir, joinDir } from '../../utils/platform';
 import { useTerminal, TERMINAL_GOTO_EVENT } from '../../contexts/TerminalContext';
 import {
@@ -292,7 +293,7 @@ export default function TerminalPanel() {
       const onMove = (ev: MouseEvent) => {
         if (!dragState.current) return;
         // Drag up = taller (panel grows upward from the bottom).
-        const delta = dragState.current.startY - ev.clientY;
+        const delta = (dragState.current.startY - ev.clientY) * clientToCssScale();
         setHeight(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, dragState.current.startH + delta)));
       };
       const onUp = () => {

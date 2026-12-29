@@ -120,7 +120,7 @@ export function PageEditBox({ getTarget, text: shown, select, lines, byPage, bus
     <div
       ref={boxRef}
       className={`fixed z-[1000] flex flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-1.5 shadow-2xl ${away ? 'invisible' : ''}`}
-      style={{ ...placedStyle(placement), width, minWidth: 'min(26rem, calc(100vw - 16px))', maxWidth: 'calc(100vw - 16px)' }}
+      style={{ ...placedStyle(placement), width, minWidth: 'min(26rem, calc(100 * var(--app-vw) - 16px))', maxWidth: 'calc(100 * var(--app-vw) - 16px)' }}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
       data-testid="page-edit"
@@ -136,7 +136,7 @@ export function PageEditBox({ getTarget, text: shown, select, lines, byPage, bus
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        className="block max-h-[45vh] w-full resize-none overflow-y-auto rounded-md border border-[var(--color-text-muted)] bg-[var(--color-input-bg)] px-2 py-1 text-[1rem] leading-[1.6] text-[var(--color-text)] outline-none [overflow-wrap:anywhere]"
+        className="block max-h-[calc(45*var(--app-vh))] w-full resize-none overflow-y-auto rounded-md border border-[var(--color-text-muted)] bg-[var(--color-input-bg)] px-2 py-1 text-[1rem] leading-[1.6] text-[var(--color-text)] outline-none [overflow-wrap:anywhere]"
         data-testid="page-edit-input"
       />
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">

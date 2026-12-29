@@ -22,7 +22,11 @@
  *
  * So a width written to `style.width` (CSS px) must be derived from the layout
  * width, not innerWidth, and a pointer delta or a rect coordinate must be scaled
- * into CSS px before it is used as a CSS length. Use these functions for that.
+ * into CSS px before it is used as a CSS length (`scrollTop` is one too). Use these
+ * functions for that. Reading innerWidth / innerHeight anywhere else fails
+ * `npm run lint:contract` (eslint.contract.config.js, VIEWPORT_RULES). `vh` / `vw` are no
+ * way around it: 60vh is 90% of the window's height at zoom 1.5. In CSS a share of the window
+ * is `calc(60 * var(--app-vh))` (index.css).
  * (OverlayHost reads the same 1/zoom from useZoom's `--app-zoom-inv` custom
  * property; both agree as long as zoom is only ever applied on <html>.)
  *
@@ -31,6 +35,7 @@
  * - `layoutViewportHeight()` — viewport height in layout CSS px
  * - `clientToCssScale()`    — CSS px per client px (1 / app zoom), for pointer coordinates
  * - `rectToCssScale()`      — CSS px per px of a `getBoundingClientRect()`
+ * - `menuAt()`              — where a menu opened at a pointer position stands, in the window
  * - `APP_ZOOM_EVENT`        — window event useZoom fires after a zoom change
  *
  * CSS zoom fires no `resize` event, so anything that sizes itself from the layout
@@ -87,4 +92,22 @@ export function rectToCssScale(): number {
   if (typeof document === 'undefined') return 1;
   const width = document.documentElement.getBoundingClientRect().width;
   return width > 0 ? layoutViewportWidth() / width : clientToCssScale();
+}
+
+/** Between a menu and the window's edge. */
+const MENU_EDGE = 8;
+
+/**
+ * Where the menu *el* opened at a pointer position (client px) stands, in CSS px: there, or as
+ * near to it as keeps the whole of it in the window; one higher than the window scrolls.
+ */
+export function menuAt(el: HTMLElement, clientX: number, clientY: number): { left: number; top: number; maxHeight: number } {
+  const scale = clientToCssScale();
+  const near = (at: number, size: number, room: number) => Math.max(MENU_EDGE, Math.min(at * scale, room - size - MENU_EDGE));
+  const height = layoutViewportHeight();
+  return {
+    left: near(clientX, el.offsetWidth, layoutViewportWidth()),
+    top: near(clientY, el.offsetHeight, height),
+    maxHeight: height - 2 * MENU_EDGE,
+  };
 }

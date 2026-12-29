@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -54,8 +54,12 @@ class Selection:
     text: str
     omitted: int
     anchors: tuple[str, ...] = ()
-    #: how many of the units are in ``text`` (0 where nobody asks)
+    #: how many of the units are in ``text`` (0 where nobody asks); of ``rules``, how many of
+    #: the other entries are named by title
     shown: int = 0
+    #: which form of the file ``text`` is: ``whole``, ``rules`` (``evolution_prompt``) or
+    #: ``summaries`` (``select_timeline``)
+    load: str = "whole"
 
 
 def _admit(units: list[str], budget: int, estimate: Callable[[str], int]) -> Selection:
@@ -244,6 +248,12 @@ def evolution_prompt(raw: str) -> tuple[str, tuple[str, ...]]:
     ``EVOLUTION_ONCE_SHOWN``; it gives its rule when it happens again (the writer's fold
     makes it a kind). The rest is counted, with the command that reads it. An external
     unit is fenced by the store's record, as everywhere (``untrusted_fence``)."""
+    return _evolution_form(raw)[:2]
+
+
+def _evolution_form(raw: str) -> tuple[str, tuple[str, ...], str, int]:
+    """``evolution_prompt``, which form it is (``rules``, or ``whole`` while the file has no
+    entry) and how many entries it names by title."""
     from core.ingestion.units import parse_text
     from core.ingestion.untrusted_fence import fence_many
     kinds, once = [], []
@@ -258,7 +268,7 @@ def evolution_prompt(raw: str) -> tuple[str, tuple[str, ...]]:
             once.append((head.group(2) or "", len(once), head.group(1) or "", evolution_title(unit.text),
                          "\n".join(re.findall(r"<!--\s*cand:\S+.*?-->", unit.text))))
     if not kinds and not once:
-        return fence_many([(raw, "EVOLUTION.md")])[0], ()      # no entry yet: the file as it is
+        return fence_many([(raw, "EVOLUTION.md")])[0], (), "whole", 0      # no entry yet: the file as it is
     parts: list[str] = []
     if kinds:
         parts.append("### Mistakes made more than once: the rule for each kind\n\n" + "\n\n".join(
@@ -278,7 +288,7 @@ def evolution_prompt(raw: str) -> tuple[str, tuple[str, ...]]:
     parts.append(f"({f'{older} older entries, the' if older else 'The'} text of the ones above and every repeat are in "
                  ".context/EVOLUTION.md and its archives: `\"$SWARM_BACKEND_BIN\" cognition find "
                  "--in evolution --query \"<words>\"`)")
-    return "\n\n".join(parts), tuple(anchor for anchor, _t in kinds)
+    return "\n\n".join(parts), tuple(anchor for anchor, _t in kinds), "rules", len(newest)
 
 
 def select_context_file(
@@ -301,8 +311,9 @@ def select_context_file(
         return Selection("", 0)
     raw = path.read_bytes()
     carried: tuple[str, ...] | None = None
+    load, titles = "whole", 0
     if path.name == "EVOLUTION.md":
-        body, carried = evolution_prompt(raw.decode("utf-8"))
+        body, carried, load, titles = _evolution_form(raw.decode("utf-8"))
         text = _prompt_form(body)
     else:
         from core.ingestion.untrusted_fence import fence
@@ -316,7 +327,7 @@ def select_context_file(
     try:
         cached = standing.latest_selection(conn, file_path) if conn is not None else None
         if cached is not None and cached.file_hash == file_hash and cached.version == SELECTION_VERSION:
-            return Selection(text, 0, cached.anchors)
+            return Selection(text, 0, cached.anchors, shown=titles, load=load)
         if carried is None:
             from core.ingestion.units import parse_units
             anchors = tuple(unit.anchor for unit in parse_units(path, root=path.parent.parent))
@@ -326,7 +337,7 @@ def select_context_file(
             standing.record_selection(conn, file_path=file_path, file_hash=file_hash, anchors=anchors,
                                       version=SELECTION_VERSION,
                                       computed_at=_utc_datetime(now).isoformat())
-        return Selection(text, 0, anchors)
+        return Selection(text, 0, anchors, shown=titles, load=load)
     finally:
         if owned and conn is not None:
             conn.close()
@@ -402,6 +413,6 @@ def select_timeline(
     if notes:
         return Selection(
             "\n".join(part for part in (selected.text, *notes) if part),
-            selected.omitted,
+            selected.omitted, load="summaries",
         )
-    return selected
+    return replace(selected, load="summaries")

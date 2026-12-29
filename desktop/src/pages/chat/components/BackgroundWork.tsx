@@ -67,7 +67,7 @@ export function BackgroundWork({ tabId, sessionId, items, brief, inTurn, onStopA
     <div ref={root} data-testid="background-work" className={`flex items-center gap-1.5 min-w-0 ${RUNNING_TEXT}`}>
       {open && (
         <div id={listId} role="group" aria-label={tf(t, 'chat.background.title', 'In the background')} data-testid="background-list"
-          className="absolute bottom-full left-0 right-0 mb-1 z-20 max-h-[40vh] overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] py-1.5 shadow-[var(--shadow-overlay)] text-[12.5px]">
+          className="absolute bottom-full left-0 right-0 mb-1 z-20 max-h-[calc(40*var(--app-vh))] overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] py-1.5 shadow-[var(--shadow-overlay)] text-[12.5px]">
           {items.map((i) => {
             const agent = i.type === 'agent' ? agents.find((a) => a.toolUseId === i.id) : undefined;
             return (

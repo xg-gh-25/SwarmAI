@@ -307,6 +307,9 @@
    does not read on green and orange, so they take dark text; purple and rose fill a step
    darker. Never write white on --color-primary: use these two. */
 :root { --color-primary-fill: var(--color-primary); --color-on-primary: #fff; }
+/* A hundredth of the window. The app zooms with CSS `zoom` (hooks/useZoom, which publishes the
+   reciprocal), under which vh and vw are too large: 60vh is 90% of the window at 150%. */
+:root { --app-vh: calc(1vh * var(--app-zoom-inv, 1)); --app-vw: calc(1vw * var(--app-zoom-inv, 1)); }
 /* Accent color overrides — applied via data-accent attribute on <html>.
  * Each preset overrides --color-primary and --color-primary-hover, which flow through @theme into Tailwind utilities (bg-primary, text-primary, etc.)
  * AND into var(--color-primary) references in component styles. */

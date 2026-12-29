@@ -28,6 +28,7 @@ import { overlayQuery } from '../layout/overlayQueries';
 import { OverlayEmpty, OverlayError } from '../layout/OverlayState';
 import { FileTypeIcon } from '../common/FileTypeIcon';
 import { copyPathNow } from '../common/CopyPathButton';
+import { clientToCssScale, rectToCssScale } from '../../utils/layoutViewport';
 import { workspaceLocationsService, type WorkspaceLocation } from '../../services/workspace';
 import type { TreeNode, GitStatus } from '../../types';
 import { clearOnEscape } from '../bots/kit';
@@ -226,8 +227,9 @@ export function RepoPane({ loc, active, bar }: { loc: WorkspaceLocation; active:
     } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault();
       const at = card.current?.querySelector(`[data-row-index="${i}"]`)?.getBoundingClientRect();
+      const client = rectToCssScale() / clientToCssScale();      // the menu takes a pointer position
       setSelected(row.node.path);
-      setMenu({ x: (at?.left ?? 0) + 40, y: at?.bottom ?? 0, node: row.node });
+      setMenu({ x: (at?.left ?? 0) * client + 40, y: (at?.bottom ?? 0) * client, node: row.node });
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (row.node.type === 'directory') toggle(row.node);

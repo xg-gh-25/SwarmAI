@@ -514,6 +514,9 @@ obvious story, read logs LAST. A stale comment is legibility decay, not evidence
   JetBrains Mono as fallback, for code only (`--font-family-mono`). One definition, in
   `desktop/src/index.css`
 - **Icons**: Material Symbols Outlined
+- **Placing by a rect or a pointer**: the app zooms with CSS `zoom`, so a rect, `clientX/Y` and
+  `innerWidth/Height` are client px and a style length (and `scrollTop`) is CSS px. Convert with
+  `desktop/src/utils/layoutViewport.ts`; `npm run lint:contract` fails on `innerWidth/Height` elsewhere
 - **Themes**: light, dark, system (CSS custom properties in index.css)
 - **Colors**: Always use `bg-[var(--color-*)]`, never hardcoded dark theme colors
 - **i18n**: `i18next`; the strings are one JSON file per namespace under

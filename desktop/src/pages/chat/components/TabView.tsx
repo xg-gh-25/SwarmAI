@@ -46,6 +46,7 @@ import type { ContextWarning } from '../../../hooks/useChatStreamingLifecycle';
 import { Spinner } from '../../../components/common';
 import type { PendingQuestion } from '../types';
 import { resolvePendingToolUseId } from '../utils';
+import { rectToCssScale } from '../../../utils/layoutViewport';
 import { MessageBubble } from './MessageBubble';
 import { ReadingContext } from '../readingContext';
 import { PlanCardsContext, usePlanCardPlaces } from '../planCards';
@@ -586,8 +587,9 @@ function TabViewImpl({
     const row = landing.kind === 'reply' && el
       ? [...el.querySelectorAll('[data-msg-id]')].find((r) => r.getAttribute('data-msg-id') === landing.replyId)
       : undefined;
-    if (el && row && row.getBoundingClientRect().height > el.clientHeight) {
-      const top = row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    const scale = rectToCssScale();
+    if (el && row && row.getBoundingClientRect().height * scale > el.clientHeight) {
+      const top = (row.getBoundingClientRect().top - el.getBoundingClientRect().top) * scale;
       setScrollTop(el, el.scrollTop + top - REPLY_TOP_MARGIN);
       read(anchorChainFor(row, el));
     } else {

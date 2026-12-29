@@ -17,6 +17,7 @@
  *          REPLY_TOP_MARGIN
  */
 import type { Message } from '../../types';
+import { rectToCssScale } from '../../utils/layoutViewport';
 
 /** Marks an element the reading anchor may hold in place (message rows, turn units, step rows). */
 export const ANCHOR_ATTR = 'data-scroll-anchor';
@@ -25,7 +26,8 @@ export const ANCHOR_PROPS = { [ANCHOR_ATTR]: '' } as const;
 /** Space above a reply when a tab lands on its start. */
 export const REPLY_TOP_MARGIN = 8;
 
-/** An element and where its top sat relative to the viewport top when captured. */
+/** An element and where its top sat relative to the viewport top when captured, in CSS px
+ *  (what `scrollTop` is in). */
 export interface ScrollAnchor { el: Element; offset: number }
 
 const topOf = (el: Element) => el.getBoundingClientRect().top;
@@ -38,25 +40,25 @@ const topOf = (el: Element) => el.getBoundingClientRect().top;
  * work's title when the turn ended).
  */
 export function pickAnchor(container: Element): ScrollAnchor[] {
-  const line = topOf(container);
+  const line = topOf(container), scale = rectToCssScale();
   const marked = [...container.querySelectorAll(`[${ANCHOR_ATTR}]`)];
   const spanning: ScrollAnchor[] = [];
   for (const el of marked) {
     const r = el.getBoundingClientRect();
-    if (r.top <= line && r.bottom > line) spanning.push({ el, offset: r.top - line });
+    if (r.top <= line && r.bottom > line) spanning.push({ el, offset: (r.top - line) * scale });
   }
   if (spanning.length) return spanning.reverse();
   const below = marked.find((el) => topOf(el) > line);
-  return below ? [{ el: below, offset: topOf(below) - line }] : [];
+  return below ? [{ el: below, offset: (topOf(below) - line) * scale }] : [];
 }
 
 /** The chain for a clicked element: the element itself, then its marked ancestors. */
 export function anchorChainFor(el: Element, container: Element): ScrollAnchor[] {
-  const line = topOf(container);
-  const chain: ScrollAnchor[] = [{ el, offset: topOf(el) - line }];
+  const line = topOf(container), scale = rectToCssScale();
+  const chain: ScrollAnchor[] = [{ el, offset: (topOf(el) - line) * scale }];
   let p = el.parentElement?.closest(`[${ANCHOR_ATTR}]`);
   while (p && container.contains(p)) {
-    chain.push({ el: p, offset: topOf(p) - line });
+    chain.push({ el: p, offset: (topOf(p) - line) * scale });
     p = p.parentElement?.closest(`[${ANCHOR_ATTR}]`);
   }
   return chain;
@@ -67,7 +69,7 @@ export function anchorChainFor(el: Element, container: Element): ScrollAnchor[] 
 export function anchorDelta(container: Element, chain: ScrollAnchor[]): number | null {
   const a = chain.find((x) => x.el.isConnected && container.contains(x.el));
   if (!a) return null;
-  return topOf(a.el) - topOf(container) - a.offset;
+  return (topOf(a.el) - topOf(container)) * rectToCssScale() - a.offset;
 }
 
 /** What the user last saw of a tab: its last reply, and whether it was still running. */

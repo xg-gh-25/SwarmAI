@@ -137,7 +137,8 @@ export default function ImageRenderer({
       if (scale <= 1 && fitMode) return;
       e.preventDefault();
       setIsDragging(true);
-      setDragStart({ x: e.clientX - translate.x, y: e.clientY - translate.y });
+      const s = clientToCssScale();
+      setDragStart({ x: e.clientX * s - translate.x, y: e.clientY * s - translate.y });
     },
     [scale, fitMode, translate],
   );
@@ -145,9 +146,10 @@ export default function ImageRenderer({
   const handleMouseMove = useCallback(
     (e: React.MouseEvent) => {
       if (!isDragging) return;
+      const s = clientToCssScale();
       setTranslate({
-        x: e.clientX - dragStart.x,
-        y: e.clientY - dragStart.y,
+        x: e.clientX * s - dragStart.x,
+        y: e.clientY * s - dragStart.y,
       });
     },
     [isDragging, dragStart],

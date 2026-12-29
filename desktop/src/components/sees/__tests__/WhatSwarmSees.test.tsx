@@ -18,13 +18,20 @@ vi.mock('../../../utils/clipboard', () => ({ copyToClipboard: get.copy }));
 const part = (id: string, group: PromptPart['group'], tokens: number, over: Partial<PromptPart> = {}): PromptPart =>
   ({ id, group, nameKey: id, file: null, tokens, text: `text of ${id}`, missing: false, facts: {}, ...over });
 const PARTS = [
-  part('soul', 'works', 6400, { file: 'SOUL.md', text: '# Soul\n\nA rule, and another **Rule**.' }),
+  part('soul', 'works', 6400, { file: 'SOUL.md', facts: { load: 'whole' }, text: '# Soul\n\nA rule, and another **Rule**.' }),
   part('agent', 'works', 31000, { file: 'AGENT.md', text: 'Working words.' }),
   part('tools', 'you', 160, { file: 'TOOLS.md', text: '## Deploy\n\n- region: us-west-2\n- key = AK***\n- ask' }),
-  part('memory', 'learned', 830, { file: 'MEMORY.md' }),
+  part('memory', 'learned', 830, { file: 'MEMORY.md', facts: { load: 'whole' } }),
   part('looked', 'chat', 550, { text: 'as the model reads it' }),
   part('brain', 'chat', 130, { facts: { brain: 'Atlas' } }),
   part('chats', 'chat', 30, { facts: { count: 2 } }),
+];
+/** With the files that are not given whole, and what is in every chat and is no file. */
+const LISTED = [
+  ...PARTS,
+  part('evolution', 'learned', 8300, { file: 'EVOLUTION.md', facts: { load: 'rules', titles: 12, file_tokens: 91_400 } }),
+  part('timeline', 'learned', 850, { file: 'TIMELINE.md', facts: { load: 'summaries', file_tokens: 179_200 } }),
+  part('frame', 'works', 1400),
 ];
 const total = (parts: PromptPart[]) => parts.reduce((n, p) => n + p.tokens, 0);
 const meta = (over: Partial<SystemPromptMetadata> = {}, parts = PARTS): SystemPromptMetadata =>
@@ -40,6 +47,8 @@ const scan = (over: Partial<SecurityScanResult> = {}): SecurityScanResult => ({ 
 const KEY = scan({ secrets: [{ part: 'tools', line: 4, value: 'AK***' }], secretCount: 1, emails: ['jo***@example.com'] });
 
 const said = (id: string) => screen.getByTestId(id).textContent;
+/** What a row of the file list says, column by column. */
+const row = (id: string) => Array.from(screen.getByTestId(`sees-part-${id}`).querySelectorAll('code, .sw-name > span, .sw-load, em')).map((e) => e.textContent).filter(Boolean);
 const mark = () => Array.from(document.querySelectorAll('mark')).map((m) => m.textContent);
 async function open(props: Partial<Parameters<typeof TSCCPopoverButton>[0]> = {}) {
   const view = render(<TSCCPopoverButton sessionId="s1" metadata={null} ringPct={12} {...props} />);
@@ -79,9 +88,65 @@ describe('the panel', () => {
     expect(said('sees-part-brain')).toContain('Atlas BrainWhat it is, how work is done in it · 130');
     expect(said('sees-part-chats')).toContain('Your other chats2 open · 30');
     expect(screen.queryByTestId('sees-part-looked')).toBeNull();      // it has its own card
-    expect(said('sees-part-soul')).toContain('Judgment and characterSOUL6.4K');
+    expect(row('soul')).toEqual(['SOUL.md', 'Judgment and character', 'Whole', '6.4K']);
     for (const none of ['sees-missing', 'sees-key', 'sees-none', 'sees-failed']) expect(screen.queryByTestId(none)).toBeNull();
     expect(screen.getByTestId('sees-looked')).toHaveClass('lk-focus');
+  });
+
+  it('lists every context file with how it is loaded and its size; the total is the rows', async () => {
+    get.meta.mockResolvedValue(meta({}, LISTED));
+    await open();
+    expect(row('evolution')).toEqual(['EVOLUTION.md', 'Corrections', 'Rules only: mistakes made more than once whole, the 12 newest others as titles', '8.3K of 91K']);
+    expect(row('memory')).toEqual(['MEMORY.md', 'Memory', 'Whole', '830']);
+    expect(row('timeline')).toEqual(['TIMELINE.md', 'Key events', 'Month summaries only', '850 of 179K']);
+    expect(said('sees-files-total')).toBe('6 files, 47.5K tokens in every chat');
+    // each group's files under its name, and the one that is no file outside the list and its count
+    const under = (g: string) => Array.from(screen.getByTestId(`sees-group-${g}`).querySelectorAll('code')).map((c) => c.textContent);
+    expect([under('works'), under('you'), under('learned')]).toEqual([['SOUL.md', 'AGENT.md'], ['TOOLS.md'], ['MEMORY.md', 'EVOLUTION.md', 'TIMELINE.md']]);
+    expect(within(screen.getByTestId('sees-files')).queryByTestId('sees-part-frame')).toBeNull();
+    fireEvent.click(screen.getByTestId('sees-part-frame'));
+    expect(said('sees-text')).toBe('text of frame');
+    escape();
+    fireEvent.click(screen.getByRole('button', { name: 'TIMELINE.md, Key events, Month summaries only, 850 of 179K tokens' }));
+    expect(said('sees-text')).toBe('text of timeline');
+  });
+
+  it('the total is what a person gets who adds the rows up', async () => {
+    const parts = ['soul', 'agent', 'swarmai', 'self'].map((id) => part(id, 'works', 1040, { file: `${id.toUpperCase()}.md`, facts: { load: 'whole' } }));
+    get.meta.mockResolvedValue(meta({}, [...parts, part('memory', 'learned', 358, { file: 'MEMORY.md', facts: { load: 'whole' } })]));
+    await open();
+    expect(row('soul')[3]).toBe('1.0K');
+    expect(said('sees-files-total')).toBe('5 files, 4.4K tokens in every chat');      // 4 x 1.0K and 358, not 4,518
+  });
+
+  it('few corrections: as many titles as there are, and no size of the file that is less than what went in', async () => {
+    const evolution = (titles: number) => part('evolution', 'learned', 81, { file: 'EVOLUTION.md', facts: { load: 'rules', titles, file_tokens: 70 } });
+    get.meta.mockResolvedValue(meta({}, [evolution(3)]));
+    const { unmount } = await open();
+    expect(row('evolution').slice(2)).toEqual(['Rules only: mistakes made more than once whole, the 3 newest others as titles', '81']);
+    unmount();
+    get.meta.mockResolvedValue(meta({}, [evolution(0)]));
+    await open();
+    expect(row('evolution')[2]).toBe('Rules only: mistakes made more than once whole');
+  });
+
+  it('the reader says the same size, and that it is not the whole file', async () => {
+    get.meta.mockResolvedValue(meta({}, LISTED));
+    await open();
+    fireEvent.click(screen.getByTestId('sees-part-timeline'));
+    expect(document.querySelector('.sw-about')).toHaveTextContent('TIMELINE.md · 850 of 179K tokensMonth summaries only');
+    fireEvent.click(screen.getByTestId('sees-read-soul'));
+    expect(document.querySelector('.sw-about')!.textContent).toBe('SOUL.md · 6.4K tokens');
+  });
+
+  it('a Hive that does not say how a file is loaded, or says it in a new way: the row without it', async () => {
+    get.meta.mockResolvedValue(meta({}, [part('evolution', 'learned', 8300, { file: 'EVOLUTION.md' }), part('memory', 'learned', 830, { file: 'MEMORY.md', facts: { load: 'later' } })]));
+    await open();
+    expect(row('evolution')).toEqual(['EVOLUTION.md', 'Corrections', '8.3K']);
+    expect(row('memory')).toEqual(['MEMORY.md', 'Memory', '830']);
+    expect(document.querySelector('.sw-cols')).not.toHaveTextContent('How it is loaded');      // a name over nothing
+    fireEvent.click(screen.getByTestId('sees-how'));
+    expect(document.querySelector('.sw-how')!.textContent).not.toContain('only the rules');
   });
 
   it('nothing found, and nothing looked up yet, are two things', async () => {
@@ -102,7 +167,10 @@ describe('the panel', () => {
     const { rerender } = await open({ onRestart });
     expect(said('sees-missing')).toContain('Judgment and character did not go in');
     expect(said('sees-missing')).toContain('without its SOUL file. Restarting');
-    expect(said('sees-part-soul')).toBe('Judgment and characterdid not go in');
+    expect(row('soul')).toEqual(['SOUL.md', 'Judgment and character', 'did not go in']);
+    expect(screen.getByTestId('sees-part-soul')).toHaveAttribute('data-missing');
+    expect(said('sees-files-total')).toBe('3 files, 32.0K tokens in every chat');
+    expect(document.querySelector('.sw-files-head')).toHaveTextContent('1 did not go in');
     expect(said('sees-verdict')).not.toContain('Nothing was cut');
     expect(screen.getByTestId('sees-looked')).not.toHaveClass('lk-focus');      // one tinted card
     rerender(<TSCCPopoverButton sessionId="s1" metadata={null} onRestart={onRestart} busy />);
@@ -184,7 +252,7 @@ describe('the panel', () => {
   });
 
   it('says how it is put together, with the files that went in', async () => {
-    const parts = [part('soul', 'works', 0, { file: 'SOUL.md', missing: true, text: '' }), ...PARTS.slice(1), part('evolution', 'learned', 9, { file: 'EVOLUTION.md' })];
+    const parts = [part('soul', 'works', 0, { file: 'SOUL.md', missing: true, text: '' }), ...PARTS.slice(1), part('evolution', 'learned', 9, { file: 'EVOLUTION.md', facts: { load: 'rules' } })];
     get.meta.mockResolvedValue(meta({}, parts));
     await open();
     fireEvent.click(screen.getByTestId('sees-how'));
@@ -211,6 +279,18 @@ describe('the panel', () => {
     await act(async () => {});
     expect(said('sees-verdict')).toContain('4%。没有删减。输入框旁的 12% 还包括对话和工具。');
     expect(said('sees-part-brain')).toContain('Atlas Brain');
+    expect(document.body.textContent).not.toMatch(/ui\.WhatSwarmSees/);
+  });
+
+  it('lists the files in Chinese too', async () => {
+    await i18n.changeLanguage('zh');
+    get.meta.mockResolvedValue(meta({}, LISTED));
+    render(<TSCCPopoverButton sessionId="s1" metadata={null} />);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    await act(async () => {});
+    expect(row('evolution')).toEqual(['EVOLUTION.md', '纠正', '只带规则：反复犯的错给全文，其余给最近 12 条标题', '8.3K / 全文 91K']);
+    expect(row('timeline')).toEqual(['TIMELINE.md', '大事记', '只带月度摘要', '850 / 全文 179K']);
+    expect(said('sees-files-total')).toBe('6 个文件，每个对话 47.5K token');
     expect(document.body.textContent).not.toMatch(/ui\.WhatSwarmSees/);
   });
 });

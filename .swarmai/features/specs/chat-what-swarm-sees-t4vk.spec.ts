@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { freshTab } from './chat-helpers';
+import { listsTheFiles, standsByItsButton } from './what-swarm-sees-helpers';
 
 for (const theme of ['light', 'dark']) {
   test(`the panel, something it looked up, a word in all of it (${theme})`, { tag: '@start:known' }, async ({ page }) => {
@@ -13,12 +14,7 @@ for (const theme of ['light', 'dark']) {
     const button = page.getByRole('button', { name: 'What Swarm sees in this chat' }).filter({ visible: true });
     await button.click();
     const panel = page.getByTestId('sees-panel');
-    await expect(panel).toBeInViewport({ ratio: 1 });
-    // beside the left nav and under the tabs
-    const box = (await panel.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(160);
-    const tabs = (await page.getByTestId('session-tab-bar').boundingBox())!;
-    expect(box.y).toBeGreaterThanOrEqual(tabs.y + tabs.height);
+    await standsByItsButton(page, button);
 
     // how much, and whether it matters
     await expect(panel.getByTestId('sees-verdict')).toContainText(/\d+K\s*tokens before your first word, \d+% of what the model can read at once\. Nothing was cut\./);
@@ -32,6 +28,7 @@ for (const theme of ['light', 'dark']) {
     expect(await body.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
     await panel.getByTestId('sees-group-learned').scrollIntoViewIfNeeded();
     await expect(panel.getByTestId('sees-group-learned')).toBeInViewport({ ratio: 1 });
+    await listsTheFiles(page);
 
     // something it looked up, read where it stands among the others
     const hit = panel.getByTestId('sees-hit').filter({ hasText: 'The export button and the file tree' });
@@ -75,3 +72,21 @@ for (const theme of ['light', 'dark']) {
     await expect(button).toBeFocused();
   });
 }
+
+// at the app's own zoom (Ctrl +): the panel left its button and was cut off at the window's top
+test('at 120% the panel stands by its button and lists every file', { tag: '@start:known' }, async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('swarmai-zoom-level', '1.2'));
+  const { input } = await freshTab(page);
+  expect(await page.evaluate(() => document.documentElement.style.zoom)).toBe('1.2');
+  await input.fill('Where should the export button go in Atlas? [fm:hello]');
+  await input.press('Enter');
+  await expect(page.getByText('Hello from the scripted model.').filter({ visible: true }).last()).toBeVisible({ timeout: 60_000 });
+  const button = page.getByRole('button', { name: 'What Swarm sees in this chat' }).filter({ visible: true });
+  await button.click();
+  await standsByItsButton(page, button);
+  await listsTheFiles(page);
+  // and it goes on standing there when the zoom changes under it
+  await page.keyboard.press('Control+-');
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe('1.1');
+  await standsByItsButton(page, button);
+});

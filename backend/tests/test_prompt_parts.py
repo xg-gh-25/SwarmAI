@@ -5,6 +5,7 @@ Driven through the real ``build_system_prompt`` on a real workspace and the real
 ``run_conversation`` with only the CLI scripted, so what is asserted is what a chat gets:
 
 - a context file's part is, whole, what stands in the prompt; the total is the parts' sum
+- a context file says how it is loaded, and one not given whole how big it is
 - a core file that did not go in is named as such, with no tokens; so are the person's own
   files when the whole load failed
 - the session context is given once and stays shown on later turns; a later copy replaces an
@@ -58,6 +59,87 @@ def test_every_part_stands_whole_in_what_was_built(tmp_path):
         left = left.replace(p["text"], "") if p["file"] else left
     assert left.strip() and parts["frame"]["text"].startswith(left.strip())
     assert meta["window"] > 0 and "degraded" not in meta
+
+
+
+# ── how each context file is loaded ──────────────────────────────────────────
+
+def _file_facts(context_dir, exclude=None):
+    from core.context_directory_loader import ContextDirectoryLoader
+    from core.prompt_builder import _context_file_parts
+    parts = _context_file_parts(ContextDirectoryLoader(context_dir), exclude)
+    return {p["file"]: p for p in parts}
+
+
+def test_a_context_file_says_how_it_is_loaded_and_how_big_it_is(tmp_path):
+    from core.context_directory_loader import CONTEXT_FILES, ContextDirectoryLoader
+    from core.memory_injection import EVOLUTION_ONCE_SHOWN
+    from tests.test_context_budget import _write_big_timeline
+    from tests.test_evolution_prompt_form import HEAD, _once
+    _build(tmp_path, SESSION_A)
+    ctx = tmp_path / ".context"
+    _write_big_timeline(ctx, 40)
+    (ctx / "EVOLUTION.md").write_text(HEAD + "\n".join(_once(n) for n in range(1, 31)), encoding="utf-8")
+    _, cfg = _build(tmp_path, SESSION_A)
+    files = {p["file"]: p for p in cfg["_system_prompt_metadata"]["parts"] if p["file"]}
+    assert set(files) == {spec.filename for spec in CONTEXT_FILES} and len(files) == 11
+    size = {name: ContextDirectoryLoader.estimate_tokens((ctx / name).read_text(encoding="utf-8"))
+            for name in ("EVOLUTION.md", "TIMELINE.md")}
+    assert files["EVOLUTION.md"]["facts"] == {
+        "load": "rules", "titles": EVOLUTION_ONCE_SHOWN, "file_tokens": size["EVOLUTION.md"]}
+    assert files["TIMELINE.md"]["facts"] == {"load": "summaries", "file_tokens": size["TIMELINE.md"]}
+    assert size["TIMELINE.md"] > 10 * files["TIMELINE.md"]["tokens"]
+    for name in set(files) - set(size):
+        assert files[name]["facts"] == {"load": "whole"}, name
+
+
+def test_corrections_with_no_entry_yet_are_whole_and_shared_rules_are_not(tmp_path):
+    from core.context_directory_loader import (
+        CHANNEL_SECTION_END, CHANNEL_SECTION_MARKER, GROUP_CHANNEL_EXCLUDE)
+    _build(tmp_path, SESSION_A)
+    ctx = tmp_path / ".context"
+    assert _file_facts(ctx)["EVOLUTION.md"]["facts"] == {"load": "whole"}
+    # as many titles as there are, up to the limit
+    from tests.test_evolution_prompt_form import HEAD, _once
+    (ctx / "EVOLUTION.md").write_text(HEAD + "\n".join(_once(n) for n in range(1, 4)), encoding="utf-8")
+    facts = _file_facts(ctx)["EVOLUTION.md"]["facts"]
+    assert (facts["load"], facts["titles"]) == ("rules", 3)
+    (ctx / "STEERING.md").write_text(
+        f"My own rule.\n{CHANNEL_SECTION_MARKER}\nSay it briefly.\n{CHANNEL_SECTION_END}\n", encoding="utf-8")
+    assert _file_facts(ctx)["STEERING.md"]["facts"] == {"load": "whole"}
+    shared = _file_facts(ctx, set(GROUP_CHANNEL_EXCLUDE))
+    assert "Say it briefly." in shared["STEERING.md"]["text"] and "My own" not in shared["STEERING.md"]["text"]
+    assert shared["STEERING.md"]["facts"]["load"] == "shared" and shared["STEERING.md"]["facts"]["file_tokens"] > 0
+    assert not set(GROUP_CHANNEL_EXCLUDE) & set(shared)
+
+
+def test_the_size_of_a_file_is_worked_out_once_per_version(tmp_path):
+    from core.context_directory_loader import ContextDirectoryLoader
+    from tests.test_context_budget import _write_big_timeline
+    _write_big_timeline(tmp_path, 40)
+    path = tmp_path / "TIMELINE.md"
+    real, seen = ContextDirectoryLoader.estimate_tokens, []
+
+    def estimate(text):
+        seen.append(text)
+        return real(text)
+    with patch.object(ContextDirectoryLoader, "estimate_tokens", staticmethod(estimate)):
+        def whole():
+            return sum(1 for text in seen if text == path.read_text(encoding="utf-8"))
+        first = _file_facts(tmp_path)["TIMELINE.md"]["facts"]["file_tokens"]
+        assert _file_facts(tmp_path)["TIMELINE.md"]["facts"]["file_tokens"] == first and whole() == 1
+        path.write_text(path.read_text(encoding="utf-8") + "\n\n## Not injected\nmore words\n", encoding="utf-8")
+        assert _file_facts(tmp_path)["TIMELINE.md"]["facts"]["file_tokens"] > first and whole() == 1
+
+
+def test_what_the_prompt_is_assembled_from_costs_no_estimate(tmp_path):
+    """Only the panel asks for the facts: the assembly itself never sizes a whole file."""
+    from core.context_directory_loader import CONTEXT_FILES, ContextDirectoryLoader
+    from tests.test_context_budget import _write_big_timeline
+    _write_big_timeline(tmp_path, 40)
+    spec = next(s for s in CONTEXT_FILES if s.filename == "TIMELINE.md")
+    with patch.object(ContextDirectoryLoader, "_file_tokens", side_effect=AssertionError):
+        assert ContextDirectoryLoader(tmp_path).render_section(spec)
 
 
 def test_the_total_is_the_sum_of_the_parts(tmp_path):

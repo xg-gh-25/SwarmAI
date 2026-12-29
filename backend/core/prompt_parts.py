@@ -20,7 +20,8 @@ Two kinds, by how they reach the model:
 A part is a dict: ``id``, ``group`` (chat, works, you, learned), ``name_key`` (what the UI names it by),
 ``file`` (a context file's name), ``tokens``, ``text``, ``missing`` (it should be there and
 did not go in; no text, no tokens), ``facts`` (small values its line shows: a count, the
-Brain's name) and, on ``looked`` only, ``recall`` (the search: its words and its hits).
+Brain's name; of a context file how it is loaded, ``ContextDirectoryLoader.render_section``)
+and, on ``looked`` only, ``recall`` (the search: its words and its hits).
 
 Key public symbols:
 

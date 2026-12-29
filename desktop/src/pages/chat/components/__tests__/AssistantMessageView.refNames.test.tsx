@@ -43,6 +43,8 @@ import { OPEN_CANVAS_RUNS_EVENT } from '../../../../utils/canvasRuns';
 import { REF_TAG, rehypeRefNames } from '../../refNames';
 import { AssistantMessageView } from '../AssistantMessageView';
 import { UserMessageView } from '../UserMessageView';
+import { APP_ZOOM_EVENT } from '../../../../utils/layoutViewport';
+import { atAppZoom } from '../../../../__tests__/helpers/appZoom';
 
 const SO = 'so_0123456789ab';
 const PL = 'pl_0a1b2c3d';
@@ -177,6 +179,21 @@ describe('an id in a reply', () => {
     top = -40;
     fireEvent.scroll(document);
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('stands under its id at an app zoom, no higher than its share of the window; a zoom closes it', async () => {
+    const back = atAppZoom(1.25);
+    show(`I sent ${SO} now`);
+    const [chip] = await chips();
+    const at = () => ({ top: 100, bottom: 120, left: 50, right: 200, width: 150, height: 20 }) as DOMRect;
+    chip.getBoundingClientRect = at;
+    chip.getClientRects = () => [at()] as unknown as DOMRectList;
+    tabTo(chip);
+    const { left, top, maxHeight } = (await screen.findByRole('tooltip')).style;
+    expect([left, top, parseFloat(maxHeight)]).toEqual(['40px', '102px', expect.closeTo((window.innerHeight / 1.25) * 0.4, 1)]);
+    act(() => { window.dispatchEvent(new Event(APP_ZOOM_EVENT)); });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    back();
   });
 
   it('opens nothing for a pointer that only passes over it', async () => {

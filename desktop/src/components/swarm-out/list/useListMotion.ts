@@ -12,6 +12,7 @@
  */
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { usePrefersReducedMotion } from '../../../hooks/usePrefersReducedMotion';
+import { layoutViewportHeight, rectToCssScale } from '../../../utils/layoutViewport';
 import type { RowState, TaskView } from './taskModel';
 
 const EASE = 'cubic-bezier(.22,.9,.24,1)';
@@ -35,13 +36,14 @@ function flash(row: HTMLElement, tint: string): void {
 
 /** A bee from one place to another, drawn over the page; the glyph is a bee on screen. */
 export function flyBee(a: DOMRect, z: DOMRect, glyph: Element | null): void {
-  if (!glyph || !a.width || !z.width || z.bottom < 0 || z.top > window.innerHeight) return;
+  const s = rectToCssScale();
+  if (!glyph || !a.width || !z.width || z.bottom < 0 || z.top * s > layoutViewportHeight()) return;
   const e = document.createElement('div');
   e.className = 'rl-flyer';
   e.setAttribute('aria-hidden', 'true');
   e.append(glyph.cloneNode(true));
   document.body.append(e);
-  const x0 = a.left + 8, y0 = a.top + 6, x1 = z.left + 6, y1 = z.top + 4, face = x1 < x0 ? -1 : 1;
+  const x0 = a.left * s + 8, y0 = a.top * s + 6, x1 = z.left * s + 6, y1 = z.top * s + 4, face = x1 < x0 ? -1 : 1;
   const at = (x: number, y: number, s: number) => `translate(${x}px, ${y}px) scale(${face * s}, ${s})`;
   const anim = e.animate([
     { transform: at(x0, y0, 1), opacity: 1 },
@@ -68,8 +70,8 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, task: TaskView
     if (!box) return;
     const els = [...box.querySelectorAll<HTMLElement>('[data-k]')];
     const at = els.map((e) => e.getBoundingClientRect());
-    const top = box.getBoundingClientRect().top;
-    const now = new Map(els.map((e, i) => [e.dataset.k as string, { y: at[i].top - top, state: e.dataset.state ?? '' }]));
+    const top = box.getBoundingClientRect().top, s = rectToCssScale();
+    const now = new Map(els.map((e, i) => [e.dataset.k as string, { y: (at[i].top - top) * s, state: e.dataset.state ?? '' }]));
     const old = was.current, changed = last.current !== signature;
     was.current = settling ? null : now;
     last.current = signature;

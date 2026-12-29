@@ -73,7 +73,7 @@ import SaveQuestion from './SaveQuestion';
 import CommentPopover, { CommentBox, type PopoverTarget } from './CommentPopover';
 import { dispatchInjectChatInput, type InjectOutcome } from '../../pages/chat/injectChatInput';
 import { ToastContext } from '../../contexts/ToastContext';
-import { rectToCssScale, layoutViewportWidth } from '../../utils/layoutViewport';
+import { rectToCssScale, layoutViewportHeight, layoutViewportWidth } from '../../utils/layoutViewport';
 
 // HIGHLIGHT_MAX_CHARS / shouldProcessSync live in ./editorLimits (shared with the
 // preview table, ./filePreviews, which FileEditorCore imports — no import cycle).
@@ -711,13 +711,11 @@ export default function FileEditorCore({
   const [commentMark, setCommentMark] = useState<CommentMark | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   // Viewport height of the scroll area — drives the virtualized gutter's window.
-  // Seeded from window.innerHeight so the FIRST paint never under-fills a tall
+  // Seeded from the window's height so the FIRST paint never under-fills a tall
   // panel (Gate-2 B: a 0→fallback-1200 seed truncated the window on >1200px
   // displays for one frame). Corrected to the textarea's real clientHeight on
   // mount + scroll + resize below.
-  const [viewportHeight, setViewportHeight] = useState(
-    () => (typeof window !== 'undefined' ? window.innerHeight : 0),
-  );
+  const [viewportHeight, setViewportHeight] = useState(layoutViewportHeight);
   const [highlightedLines, setHighlightedLines] = useState<Set<number>>(new Set());
   const lastFetchRef = useRef(Date.now());
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

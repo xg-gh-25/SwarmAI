@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
-import { clientToCssScale } from '../../utils/layoutViewport';
+import { clientToCssScale, rectToCssScale } from '../../utils/layoutViewport';
 
 export const SWARM_OUT_CHAT = {
   DEFAULT_WIDTH: 560,
@@ -93,7 +93,7 @@ export function useSwarmOutChatWidth(): { width: number; seam: ReactElement } {
       startX: e.clientX,
       startW: widthRef.current,
       scale,
-      ceiling: dragCeiling(seamRef.current, scale),
+      ceiling: dragCeiling(seamRef.current, rectToCssScale()),
       pending: widthRef.current,
     };
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -129,7 +129,7 @@ export function useSwarmOutChatWidth(): { width: number; seam: ReactElement } {
     const step = e.key === 'ArrowLeft' ? SWARM_OUT_CHAT.KEY_STEP : e.key === 'ArrowRight' ? -SWARM_OUT_CHAT.KEY_STEP : 0;
     if (!step) return;
     e.preventDefault();
-    const next = clampWidth(widthRef.current + step, dragCeiling(seamRef.current, clientToCssScale()));
+    const next = clampWidth(widthRef.current + step, dragCeiling(seamRef.current, rectToCssScale()));
     setWidth(next);
     storeWidth(next);
   }, []);

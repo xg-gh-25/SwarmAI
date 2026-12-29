@@ -40,13 +40,13 @@ import {
 
 /** Popover shell: a calm card, wide enough for a few sentences of feedback. */
 export const COMMENT_POPOVER_CLASS =
-  'fixed z-[1000] w-[34rem] max-w-[calc(100vw-24px)] bg-[var(--color-card)] border border-[var(--color-border)] rounded-xl shadow-2xl';
+  'fixed z-[1000] w-[34rem] max-w-[calc(100*var(--app-vw)-24px)] bg-[var(--color-card)] border border-[var(--color-border)] rounded-xl shadow-2xl';
 /** The quote above the input shows three lines: of a whole file that is selected not more is drawn. */
 const inShort = (quote: string) => (quote.length > 600 ? `${quote.slice(0, 600)}…` : quote);
 
 /** Comment input: readable text, room for several lines, grows with the text. */
 export const COMMENT_TEXTAREA_CLASS =
-  'block w-full px-3 py-2.5 text-[14px] leading-6 rounded-lg bg-[var(--color-input-bg)] text-[var(--color-text)] border border-[var(--color-border)] outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/15 resize-none overflow-y-auto min-h-[7.5rem] max-h-[45vh] placeholder:text-[var(--color-text-dim)]';
+  'block w-full px-3 py-2.5 text-[14px] leading-6 rounded-lg bg-[var(--color-input-bg)] text-[var(--color-text)] border border-[var(--color-border)] outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/15 resize-none overflow-y-auto min-h-[7.5rem] max-h-[calc(45*var(--app-vh))] placeholder:text-[var(--color-text-dim)]';
 
 const VIEWPORT_MARGIN = 8;
 /** The macOS title bar overlays the top 28 px of the window (TitleBarStyle::Overlay). */

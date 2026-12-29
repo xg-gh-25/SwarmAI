@@ -179,6 +179,7 @@ def _context_file_parts(loader: Any, exclude_files: "set[str] | None") -> list[d
     """One part per context file, with what the file PUTS IN the prompt
     (``render_section``, the one place that form is decided), never the file on disk:
     TIMELINE's events stay in the file, and counting them showed a 100K prompt as 276K.
+    What form that is, and the size of a file not given whole, are its ``facts``.
     Reads every context file: off the event loop. Never raises (the prompt is already
     put together; only the panel would miss a file)."""
     from .context_directory_loader import CONTEXT_FILES
@@ -187,11 +188,12 @@ def _context_file_parts(loader: Any, exclude_files: "set[str] | None") -> list[d
         if spec.filename in (exclude_files or ()):
             continue
         try:
-            body = loader.render_section(spec, exclude_files)
+            facts: dict[str, Any] = {}
+            body = loader.render_section(spec, exclude_files, facts)
             if body:
                 out.append(prompt_parts.part(prompt_parts.file_id(spec.filename),
                                              loader.section_text(spec.section_name, body),
-                                             file=spec.filename))
+                                             file=spec.filename, facts=facts))
         except Exception:  # noqa: BLE001 — a file the panel cannot show is logged, never fatal
             logger.warning("prompt part of %s not recorded", spec.filename, exc_info=True)
     return out

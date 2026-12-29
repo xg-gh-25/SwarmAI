@@ -3,10 +3,14 @@
    The parts (lk-*) and their colours are components/look's; here is how they stand. */
 
 /* ── the panel ── */
-.sw-panel { position: fixed; display: flex; flex-direction: column; overflow: hidden; border-radius: 20px; background: var(--color-bg-chrome); box-shadow: var(--shadow-run-card); container: sw-panel / inline-size; outline: none; }
+.sw-panel { position: fixed; display: flex; flex-direction: column; border-radius: 20px; background: var(--color-bg-chrome); box-shadow: var(--shadow-run-card); container: sw-panel / inline-size; outline: none; }
+/* the tip that points at the button's centre (TSCCPopoverButton); the corner over it is small, so
+   the tip stands on a straight edge */
+.sw-panel { --sw-edge: color-mix(in srgb, var(--color-text) 18%, var(--color-bg-chrome)); border-bottom-right-radius: 10px; }
+.sw-panel::after { content: ''; position: absolute; right: calc(var(--sw-tip, 14px) - 6px); bottom: -5px; width: 12px; height: 12px; rotate: 45deg; border-bottom-right-radius: 3px; background: inherit; border: solid var(--sw-edge); border-width: 0 1px 1px 0; }
 .sw-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 22px; }
 .sw-head h2 { flex: 1; min-width: 0; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); }
-.sw-body { display: flex; flex-direction: column; gap: 22px; min-height: 0; overflow-y: auto; padding: 0 22px 18px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
+.sw-body { display: flex; flex-direction: column; gap: 22px; min-height: 0; overflow-y: auto; border-radius: 0 0 10px 20px; padding: 0 22px 18px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
 .sw-body > * { flex: none; }
 /* there is more below: the last lines fade out */
 .sw-body[data-more] { mask-image: linear-gradient(to top, transparent, black 26px); }
@@ -54,34 +58,55 @@
 .sw-tiles .lk-tile > .lk-tile-what { line-height: var(--text-small--line-height); color: var(--color-text); overflow-wrap: anywhere; }
 .sw-tiles small { display: block; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 
-/* ── what every chat has: a group's name at the left, its files at the right ── */
-.sw-groups { display: flex; flex-direction: column; gap: 8px; }
-.sw-group { display: grid; grid-template-columns: 162px minmax(0, 1fr); gap: 0 6px; align-items: start; padding: 10px 8px 10px 14px; border-radius: 18px; background: linear-gradient(100deg, color-mix(in srgb, var(--h) 11%, var(--color-card)), var(--color-card) 45%); box-shadow: var(--lk-lift, none); }
-[data-sees-group] { scroll-margin-top: 12px; outline: 2px solid transparent; outline-offset: 2px; }
-.sw-chat { border-radius: 24px; }
+/* ── what every chat has: one list, a row a file: the file, how it is loaded, its size ── */
+.sw-files-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-bottom: 9px; }
+.sw-files-head .sw-title { margin: 0; }
+.sw-files-head > span[data-missing] { color: var(--ink-error); }
+.sw-files-head > span:not([data-missing]) { color: var(--color-text-secondary); }
+.sw-files-head > span { font-size: var(--text-small); line-height: var(--text-small--line-height); font-variant-numeric: tabular-nums; }
+.sw-files { padding: 8px 8px 10px; border-radius: 18px; background: var(--color-card); box-shadow: var(--lk-lift, none); }
+.sw-cols, .sw-row { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr) minmax(92px, max-content) 16px; gap: 0 12px; align-items: center; padding: 5px 4px 5px 12px; }
+.sw-cols { padding-bottom: 2px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); color: var(--color-text-dim); }
+.sw-cols > :nth-child(3), .sw-row em { text-align: right; }
+.sw-group { border-radius: 14px; }
+.sw-group + .sw-group { margin-top: 6px; }
+/* the columns' names stay in view over the first group a press on the bar leads to */
+.sw-files > .sw-group { scroll-margin-top: 34px; }
+[data-sees-group] { outline: 2px solid transparent; outline-offset: 2px; }
+.sw-chat { scroll-margin-top: 12px; border-radius: 24px; }
 /* where a press on the bar led */
 [data-sees-group][data-told] { animation: sw-told 1.4s ease-out; }
 @keyframes sw-told { 0%, 45% { outline-color: var(--h); } }
-.sw-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 3px 0; }
+.sw-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 5px 4px 5px 12px; border-radius: 12px; background: linear-gradient(100deg, color-mix(in srgb, var(--h) 15%, var(--color-card)), var(--color-card) 60%); }
 .sw-group-head h4 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
-.sw-group-head .lk-go { margin-left: 22px; white-space: nowrap; }
-.sw-files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 6px; }
+.sw-group-head .lk-go { margin-left: auto; padding-right: 0; white-space: nowrap; }
+.sw-row { width: 100%; border-radius: 10px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
+button.sw-row:hover, .sw-beside:hover { background: color-mix(in srgb, var(--color-text) 5%, var(--color-card)); }
+/* the file's name is never cut; its plain name goes to a second line when there is no room */
+.sw-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; min-width: 0; }
+.sw-name code { font-family: var(--font-family-mono); font-size: var(--text-small); white-space: nowrap; }
+.sw-name > span { color: var(--color-text-secondary); }
+.sw-load { min-width: 0; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); text-wrap: pretty; }
+.sw-row em { font-style: normal; font-size: var(--text-small); font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--color-text-secondary); }
+.sw-row[data-missing] :is(code, span) { color: var(--ink-error); }
+/* in every chat too, and no file: under the list, not counted in it */
+.sw-beside { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 5px 12px 5px 20px; border-radius: 10px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.sw-beside b { font-weight: 400; color: var(--color-text); }
+.sw-beside em { font-style: normal; font-variant-numeric: tabular-nums; }
+/* a row of the reader's list */
 .sw-file { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 5px 2px 5px 8px; border-radius: 10px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
 button.sw-file:hover { background: color-mix(in srgb, var(--color-text) 5%, var(--color-card)); }
-/* the name, then the file's; one line high, so a file name that does not fit goes to a second
-   line nobody sees: shown whole or not at all */
-.sw-name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; column-gap: 7px; height: var(--text-body--line-height); overflow: hidden; }
-.sw-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sw-name code { font-family: var(--font-family-mono); font-size: var(--text-meta); line-height: var(--text-body--line-height); letter-spacing: -.02em; white-space: nowrap; color: var(--color-text-dim); }
 .sw-file em { flex: none; font-style: normal; font-size: var(--text-small); font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
 .sw-file[data-missing] { color: var(--ink-error); }
 .sw-file small { font-size: var(--text-meta); line-height: var(--text-meta--line-height); color: var(--color-text-dim); }
 
 @container sw-panel (max-width: 700px) {
   .sw-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sw-hits, .sw-group { grid-template-columns: minmax(0, 1fr); }
-  .sw-files { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sw-group-head .lk-go { margin-left: auto; }
+  .sw-hits { grid-template-columns: minmax(0, 1fr); }
+  /* how a file is loaded goes under its name */
+  .sw-cols { display: none; }
+  .sw-row { grid-template-columns: minmax(0, 1fr) max-content 16px; }
+  .sw-load { grid-row: 2; grid-column: 1; }
 }
 /* beside an open Canvas the chat, and so the panel, can be this narrow */
 @container sw-panel (max-width: 460px) {
@@ -90,9 +115,17 @@ button.sw-file:hover { background: color-mix(in srgb, var(--color-text) 5%, var(
   .sw-head .lk-act { order: 1; }
   .sw-body { padding: 0 14px 14px; gap: 18px; }
   .sw-verdict { display: block; }
-  .sw-files { grid-template-columns: minmax(0, 1fr); }
   .sw-tiles { grid-template-columns: minmax(0, 1fr); }
   .sw-tiles .lk-tile[data-wide] { grid-column: auto; }
+}
+
+/* a small window at a large zoom: a file's name and size stay whole, one under the other */
+@container sw-panel (max-width: 300px) {
+  .sw-body { padding: 0 8px 12px; }
+  .sw-files { padding: 6px 2px; }
+  .sw-row { grid-template-columns: minmax(0, 1fr); padding: 5px 6px; }
+  .sw-row em { grid-row: 3; text-align: left; }
+  .sw-row > .material-symbols-outlined { display: none; }
 }
 
 /* ── the reader ── */
@@ -114,6 +147,7 @@ button.sw-file:hover { background: color-mix(in srgb, var(--color-text) 5%, var(
 .sw-part > header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 12px 10px 28px; }
 .sw-part > header h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); }
 .sw-about { flex: 1; min-width: 0; font-size: var(--text-small); line-height: var(--text-small--line-height); white-space: nowrap; color: var(--color-text-muted); }
+.sw-about small { display: block; white-space: normal; color: var(--color-text-dim); }
 .sw-about code { font-family: var(--font-family-mono); font-size: var(--text-small); }
 
 .sw-words-of { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 28px 40px; font-size: var(--text-body); line-height: 21px; color: var(--color-text-secondary); overflow-wrap: anywhere; outline: none; }
@@ -154,4 +188,4 @@ button.sw-file:hover { background: color-mix(in srgb, var(--color-text) 5%, var(
   .sw-reader { grid-template-columns: 190px minmax(0, 1fr); }
   .sw-words-of, .sw-part > header { padding-left: 16px; padding-right: 16px; }
 }
-:is(.sw-bar button, .sw-file, .sw-words-of):focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+:is(.sw-bar button, .sw-row, .sw-beside, .sw-file, .sw-words-of):focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }

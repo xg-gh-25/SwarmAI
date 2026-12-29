@@ -9,7 +9,7 @@ The shapes are the ones every tool row on screen uses, none is defined here:
 ``core.credential_patterns``' and the name-anchored ones of ``core.tool_summarizer``
 (``DB_PASSWORD=...``, ``--token ...``, ``X-Vault-Token: ...``). Those are broad, and here a
 match also raises an alarm, so a value that is no secret is left as it is (``_is_secret``): a
-name in code, a variable, a placeholder, a path, prose.
+name in code, a variable, a placeholder, a path, the name of a stored secret, prose.
 
 Runs when the panel is opened, on what was already given; never on the send path. CPU-bound
 over a whole prompt (some 20-60 ms): callers run it off the event loop.
@@ -19,6 +19,7 @@ Key public symbols: ``scan``, ``mask``, ``mask_words``.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from typing import Iterable, Iterator
 
 from core.credential_patterns import (
@@ -59,6 +60,24 @@ _PATH = re.compile(r"[~.]{0,2}/\S*|[a-z][a-z0-9+.-]*://\S*")
 #: a file, by its extension: with digits in it only when it has a folder too
 _FILE = re.compile(r"[A-Za-z_.~@-]+\.[a-z]{1,5}|[\w.~@-]+(?:/[\w.@-]+)+\.[a-z]{1,5}")
 
+#: the ARN of a secret in AWS Secrets Manager: it names the secret and holds nothing of it. It
+#: ends at ``=``, though a name may hold one: what stands behind that may be a value
+_ARN = r"arn:aws[\w-]*:secretsmanager:[\w*-]*:[\d*]*:secret:[\w/+.@*-]+(?:(?<=-)\?{6})?"
+_SECRET_ARN = re.compile(rf"\b{_ARN}")
+#: what may follow a name and still hold nothing: the JSON key and version a task definition puts
+#: there; then what closes it (a quote, a bracket, a table's ``|``, a tag, a written-out line
+#: break) with a word of letters behind, or another ARN
+_CLOSED = (r"(?::[A-Za-z_]+(?::(?:AWS[A-Z]+)?(?::(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?)?)?)?"
+           rf"(?:(?:\\[nrt]|</?[A-Za-z][A-Za-z0-9]*/?>|[|`'\")\]}}>*.,;])(?:{_ARN}|[A-Za-z]*))*[!?:]?")
+_ONLY_CLOSED = re.compile(_CLOSED)
+#: words as a name has them: letters, then digits, between ``_ - . + @`` (no digit in the middle)
+_NAME_WORDS = r"[A-Za-z]*\d*(?:[_.+@-][A-Za-z]*\d*)*"
+#: that name by itself (``team/db/orders-main-Ab3dEf``): folders of words, then ``-`` and the six
+#: characters AWS adds. Base64 has no ``-`` and its URL form no ``/``: no such key has this shape
+_SECRET_NAME = re.compile(rf"{_NAME_WORDS}(?:/{_NAME_WORDS})+-[A-Za-z0-9]{{6}}{_CLOSED}")
+#: a key behind which that name may stand by itself: not ``token``, not ``password``
+_NAMES_ONE = re.compile(r"(?i)(?:secret|credentials?)['\"]?[\s=:]*$")
+
 
 def _is_open(value: str) -> bool:
     """*value* hides nothing: a variable or a template (``$X``, ``<token>``, ``{token}``), a word
@@ -94,6 +113,8 @@ def _named(text: str) -> Iterator[tuple[int, int]]:
             continue
         # in prose the value may end a sentence or a `code span`
         value = m.group(group) if m.group("q") else m.group(group).rstrip("`.,:)*]}")
+        if _NAMES_ONE.search(key) and _SECRET_NAME.fullmatch(value):
+            continue
         if _is_secret(value, password=bool(_PASSWORD_KEY.search(key) or _PASS_NAME.search(key))):
             yield m.start(group), m.start(group) + len(value)
     for m in _USER_PASS.finditer(text):
@@ -103,7 +124,7 @@ def _named(text: str) -> Iterator[tuple[int, int]]:
             yield a, b
     for m in _SECRET_FLAG_ARG.finditer(text):
         a, b = _unquoted(text, m.end(1), m.end())
-        if _is_secret(text[a:b]):
+        if _is_secret(text[a:b]) and not (_NAMES_ONE.search(m.group(1)) and _SECRET_NAME.fullmatch(text[a:b])):
             yield a, b
     for pattern in (_COMMAND_AUTH_HEADER, _COMMAND_COOKIE):
         for m in pattern.finditer(text):
@@ -119,7 +140,14 @@ def _unquoted(text: str, a: int, b: int) -> tuple[int, int]:
 def _spans(text: str) -> list[tuple[int, int]]:
     """Where the secret values stand in *text*, sorted and disjoint: one secret can match a
     name and a shape of its own, and is still one."""
-    found: list[tuple[int, int]] = list(_named(text))
+    found: list[tuple[int, int]] = []
+    arns = [m.span() for m in _SECRET_ARN.finditer(text)]
+    for a, b in _named(text):
+        at = bisect_right(arns, (a, len(text))) - 1
+        end = arns[at][1] if at >= 0 else 0
+        # an ARN and nothing else; with anything put on to it the whole value counts, as ever
+        if not (a < end and (b <= end or _ONLY_CLOSED.fullmatch(text, end, b))):
+            found.append((a, b))
     whole_keys = 0                              # where the last whole private key ends
     for pattern in (*_CREDENTIAL_PATTERNS, _COMMAND_PREFIXED):
         for m in pattern.finditer(text):

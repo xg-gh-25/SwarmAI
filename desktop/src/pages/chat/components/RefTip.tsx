@@ -11,11 +11,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useEscape } from '../../../hooks/useLayer';
+import { APP_ZOOM_EVENT, layoutViewportHeight, layoutViewportWidth, rectToCssScale } from '../../../utils/layoutViewport';
 
 const OPEN_MS = 250;    // the pointer only passing over a reply opens nothing
 const CLOSE_MS = 120;   // time to move the pointer from the id onto the tooltip
 const GAP = 6;
 const EDGE = 8;
+const MAX_W = 420;
+/** No higher than this share of the window. */
+const MAX_SHARE = 0.4;
 
 /** Focus that came from the keyboard: a click, or focus coming back from a closed card, does
  *  not open the tooltip. A browser that cannot say counts every focus as one. */
@@ -63,12 +67,12 @@ export function RefTip({ id, anchor, tip, children }: {
   const place = useCallback(() => {
     // an id broken over two lines has two boxes: the first is where it starts
     const a = anchor.current?.getClientRects()[0] ?? anchor.current?.getBoundingClientRect();
-    const b = box.current?.getBoundingClientRect();
+    const b = box.current;
     if (!a || !b) return;
-    const below = a.bottom + GAP;
+    const s = rectToCssScale(), below = a.bottom * s + GAP;
     setAt({
-      left: Math.max(EDGE, Math.min(a.left, window.innerWidth - b.width - EDGE)),
-      top: below + b.height + EDGE <= window.innerHeight ? below : Math.max(EDGE, a.top - GAP - b.height),
+      left: Math.max(EDGE, Math.min(a.left * s, layoutViewportWidth() - b.offsetWidth - EDGE)),
+      top: below + b.offsetHeight + EDGE <= layoutViewportHeight() ? below : Math.max(EDGE, a.top * s - GAP - b.offsetHeight),
     });
   }, [anchor]);
   useLayoutEffect(place, [place, children]);
@@ -77,17 +81,25 @@ export function RefTip({ id, anchor, tip, children }: {
       const a = anchor.current?.getBoundingClientRect();
       if (!a || (e.target instanceof Node && box.current?.contains(e.target))) return;
       const view = e.target instanceof Element && e.target.contains(anchor.current)
-        ? e.target.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+        ? e.target.getBoundingClientRect() : { top: 0, bottom: layoutViewportHeight() / rectToCssScale() };
       if (a.bottom <= view.top || a.top >= view.bottom) close(); else place();
     };
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', close);
-    return () => { window.removeEventListener('scroll', onScroll, true); window.removeEventListener('resize', close); };
+    window.addEventListener(APP_ZOOM_EVENT, close);
+    return () => {
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener(APP_ZOOM_EVENT, close);
+    };
   }, [anchor, close, place]);
   return createPortal(
     <div ref={box} id={id} role="tooltip" data-testid="ref-tip" {...tip.tip}
-      style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? 'visible' : 'hidden' }}
-      className="fixed z-[60] w-max max-w-[min(420px,calc(100vw-16px))] max-h-[40vh] overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-left text-small text-[var(--color-text)] shadow-lg">
+      style={{
+        left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? 'visible' : 'hidden',
+        maxWidth: Math.min(MAX_W, layoutViewportWidth() - 2 * EDGE), maxHeight: layoutViewportHeight() * MAX_SHARE,
+      }}
+      className="fixed z-[60] w-max overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-left text-small text-[var(--color-text)] shadow-lg">
       {children}
     </div>, document.body);
 }

@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import type { TreeNode } from '../../types';
 import type { FileTreeItem } from './FileTreeNode';
 import { fileTypeBadge, gitStatusColor, gitStatusBadge } from '../../utils/fileUtils';
+import { clientToCssScale, rectToCssScale } from '../../utils/layoutViewport';
 import { FileTypeIcon } from '../common/FileTypeIcon';
 import { Tag } from '../look';
 
@@ -290,10 +291,11 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
       } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
         e.preventDefault();
         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const client = rectToCssScale() / clientToCssScale();      // the menu takes a pointer position
         onContextMenu({
           currentTarget: e.currentTarget,
-          clientX: rect.left + rect.width / 2,
-          clientY: rect.top + rect.height / 2,
+          clientX: (rect.left + rect.width / 2) * client,
+          clientY: (rect.top + rect.height / 2) * client,
           preventDefault: () => {},
           stopPropagation: () => {},
         } as unknown as React.MouseEvent);

@@ -22,6 +22,7 @@ import { messageStoreRegistry } from '../../../../stores/MessageStore';
 import type { Message } from '../../../../types';
 import { afterActivation, fakeScroller, stubRect } from './scrollTestUtils';
 import { REPLY_TOP_MARGIN } from '../../scrollFocus';
+import { atAppZoom } from '../../../../__tests__/helpers/appZoom';
 import { USER_SCROLL_GRACE_MS } from '../TabView';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string, d?: string) => d ?? k }) }));
@@ -302,6 +303,13 @@ describe('activation landing for a reply that finished while away', () => {
     s.setHeights(4400);
     fireResize();
     expect(s.top).toBe(landed);
+  });
+
+  it('at an app zoom it is the same place: its rect is in client px, scrollTop in CSS px', async () => {
+    const back = atAppZoom(1.25);
+    const { s, start } = await awayAndBack('L1z', { leftStreaming: true, replyHeight: 1200 });
+    expect(s.top).toBe(Math.min(start + 700 / 1.25 - REPLY_TOP_MARGIN, s.bottom));
+    back();
   });
 
   it('unread but short: the bottom', async () => {

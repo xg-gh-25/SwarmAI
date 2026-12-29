@@ -25,6 +25,7 @@ import api from '../../../../services/api';
 import { setRemote } from '../../../../services/remoteSession';
 import { addCanvasComment, adoptTabList, resetCanvasComments } from '../../../../services/canvasComments';
 import type { CommentAnchor } from '../../../../services/canvasComments';
+import { atAppZoom } from '../../../../__tests__/helpers/appZoom';
 
 vi.mock('../../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 vi.mock('../../../../services/tauri', () => ({ getApiBaseUrl: () => 'http://localhost:18321' }));
@@ -121,6 +122,15 @@ describe('a box on the picture', () => {
 });
 
 describe('out of comment mode', () => {
+  it('at an app zoom a drag pans by what the pointer moved', () => {
+    const back = atAppZoom(1.25);
+    render(ui()); loaded();
+    zoomTo200();
+    drag([100, 100], [160, 130]);
+    expect(img().style.transform).toMatch(/^translate\(48px, 24px\)/);
+    back();
+  });
+
   it('a drag pans the picture and makes no box', () => {
     render(ui()); loaded();
     zoomTo200();

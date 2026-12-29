@@ -214,7 +214,7 @@ function OutlineList({ headings, more, reading, viewRef, button, onGo, onClose }
   return createPortal(
     <div
       ref={card}
-      className="fixed z-[1000] w-[22rem] max-w-[calc(100vw-16px)] rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-lg"
+      className="fixed z-[1000] w-[22rem] max-w-[calc(100*var(--app-vw)-16px)] rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-lg"
       style={placedStyle(placement)}
     >
     <div
@@ -227,7 +227,7 @@ function OutlineList({ headings, more, reading, viewRef, button, onGo, onClose }
       // still the focused element: the person went to another window
       onBlur={() => { if (document.activeElement !== list.current) onClose(null); }}
       // not over the whole document: it is read beside the list
-      className="max-h-[min(26rem,50vh)] overflow-y-auto p-1 text-small outline-none"
+      className="max-h-[min(26rem,calc(50*var(--app-vh)))] overflow-y-auto p-1 text-small outline-none"
       data-testid="preview-outline"
     >
       <div ref={inner} role="presentation">

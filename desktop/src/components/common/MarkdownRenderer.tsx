@@ -38,6 +38,7 @@ import { MarkdownExtensionContext } from './markdownExtension';
 import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
 import { HIGHLIGHT_MAX_CHARS } from './editorLimits';
 import { copyToClipboard } from '../../utils/clipboard';
+import { layoutViewportHeight, layoutViewportWidth } from '../../utils/layoutViewport';
 import { openExternal } from '../../utils/openExternal';
 import { FileTypeIcon } from './FileTypeIcon';
 import { BotDraftLink, botDraftTarget } from './BotDraftLink';
@@ -133,8 +134,8 @@ const MermaidModal = memo(function MermaidModal({
         const { width: origWidth, height: origHeight } = extractSvgDimensions(svgElement);
 
         // Calculate target size to fill most of the viewport
-        const viewportWidth = window.innerWidth - VIEWPORT_HORIZONTAL_PADDING;
-        const viewportHeight = window.innerHeight - VIEWPORT_VERTICAL_PADDING;
+        const viewportWidth = layoutViewportWidth() - VIEWPORT_HORIZONTAL_PADDING;
+        const viewportHeight = layoutViewportHeight() - VIEWPORT_VERTICAL_PADDING;
 
         // Calculate scale factor to fit viewport while maintaining aspect ratio
         const scaleX = viewportWidth / origWidth;

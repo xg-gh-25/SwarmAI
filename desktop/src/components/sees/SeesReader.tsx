@@ -23,7 +23,7 @@ import { getOverlayCtxBridge } from '../layout/overlayRegistry';
 import { Act, Find, Icon } from '../look';
 import { placesOf } from './seesFind';
 import { SeesText } from './SeesText';
-import { dayOf, groupOf, HIT_ICON, nameOf, READING_ORDER, sizeOf, whereOf, wordsIn } from './seesData';
+import { dayOf, groupOf, HIT_ICON, listSizeOf, loadOf, nameOf, partSizeOf, READING_ORDER, sizeOf, whereOf, wordsIn } from './seesData';
 
 /** What the reader opens at: a part; in it one of the hits, or the line a key stands on;
  *  `last`: the last place of the searched words, not the first. */
@@ -109,7 +109,7 @@ export function SeesReader({ parts, recall, secrets, at, local, onClose, onLeave
                     <button key={p.id} type="button" className="sw-file text-left" aria-current={p.id === part.id} data-without={(!!words && !count) || undefined}
                       onClick={() => setShown({ part: p.id })} data-testid={`sees-read-${p.id}`}>
                       <span className="lk-cut">{nameOf(p, t)}</span>
-                      {words ? count > 0 && <em className="sw-found-count">{count}</em> : <em>{sizeOf(p.tokens)}</em>}
+                      {words ? count > 0 && <em className="sw-found-count">{count}</em> : <em>{p.group === 'chat' ? sizeOf(p.tokens) : listSizeOf(p.tokens)}</em>}
                     </button>
                   );
                 })}
@@ -151,7 +151,7 @@ function Part({ part, at, words, recall, secrets, local, onClose, onLeave, onBra
     <article className="sw-part">
       <header>
         <h2>{nameOf(part, t)}</h2>
-        <span className="sw-about">{part.file && <><code>{part.file}</code> · </>}{t('ui.WhatSwarmSees.tokens', { size: sizeOf(part.tokens) })}</span>
+        <span className="sw-about">{part.file && <><code>{part.file}</code> · </>}{t('ui.WhatSwarmSees.tokens', { size: partSizeOf(part, t) })}{part.file && part.facts.load !== 'whole' && loadOf(part, t) && <small>{loadOf(part, t)}</small>}</span>
         {inBrain && <Act small icon={part.group === 'you' ? 'tune' : 'auto_stories'} onClick={onBrain}>{t(part.group === 'you' ? 'ui.WhatSwarmSees.changeOne' : 'ui.WhatSwarmSees.seeAll')}</Act>}
         <Copy label={t('ui.WhatSwarmSees.copy')} disabled={!part.text} text={() => part.text} />
         <button type="button" className="icon-btn" onClick={onClose} aria-label={t('common.button.close')}><Icon n="close" /></button>

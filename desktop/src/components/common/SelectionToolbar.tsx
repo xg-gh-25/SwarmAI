@@ -46,7 +46,7 @@ export default function SelectionToolbar({ top, left, onComment, onEdit, onDelet
   return createPortal(
     <div
       ref={ref}
-      className="fixed z-[999] flex flex-wrap items-center gap-1 p-1 w-max max-w-[calc(100vw-16px)] rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
+      className="fixed z-[999] flex flex-wrap items-center gap-1 p-1 w-max max-w-[calc(100*var(--app-vw)-16px)] rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
       style={{ top, left: Math.max(8, Math.min(left, layoutViewportWidth() - width - 8)) }}
       onMouseDown={(e) => e.preventDefault()}
       data-testid="selection-toolbar"

@@ -27,7 +27,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useOverlay } from '../../contexts/OverlayContext';
 import { useMainPlace } from '../../stores/mainPlaceStore';
-import { APP_ZOOM_EVENT, clientToCssScale } from '../../utils/layoutViewport';
+import { APP_ZOOM_EVENT, rectToCssScale } from '../../utils/layoutViewport';
 import { placeOf, type PlaceId } from './navTable';
 
 export const MAX_SPARKS = 6;
@@ -134,7 +134,7 @@ function measure(layer: Element, place: PlaceId | null, onSwarmOut: boolean): St
   const logoEl = find('logo');
   const rowEl = find('row');
   if (!host || !keyEl || !logoEl || !rowEl) return null;
-  const k = clientToCssScale();
+  const k = rectToCssScale();
   const o = host.getBoundingClientRect();
   const box = (e: Element): Box => {
     const r = e.getBoundingClientRect();

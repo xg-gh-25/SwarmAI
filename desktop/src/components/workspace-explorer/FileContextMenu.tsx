@@ -6,6 +6,7 @@ import { copyToClipboard } from '../../utils/clipboard';
 import api from '../../services/api';
 import { EXPLORER_OPEN_TERMINAL } from '../../constants/explorerEvents';
 import { useEscape } from '../../hooks/useLayer';
+import { useMenuAt } from '../../hooks/useMenuAt';
 
 /**
  * FileContextMenu component - right-click context menu for file operations
@@ -18,9 +19,8 @@ import { useEscape } from '../../hooks/useLayer';
 interface FileContextMenuProps {
   /** The file/folder item that was right-clicked */
   item: FileTreeItem;
-  /** X position for the menu */
+  /** Where it was opened: a pointer position, in client px */
   x: number;
-  /** Y position for the menu */
   y: number;
   /** Callback when menu should close */
   onClose: () => void;
@@ -140,25 +140,8 @@ export default function FileContextMenu({
   // back on the row it was opened from.
   useEscape(true, () => { returnFocusRef?.current?.focus(); onClose(); }, menuRef);
 
-  // Adjust menu position to stay within viewport
-  useEffect(() => {
-    if (menuRef.current) {
-      const menu = menuRef.current;
-      const rect = menu.getBoundingClientRect();
-      const viewportWidth = window.innerWidth;
-      const viewportHeight = window.innerHeight;
-
-      // Adjust horizontal position if menu would overflow right edge
-      if (rect.right > viewportWidth) {
-        menu.style.left = `${Math.max(0, viewportWidth - rect.width - 8)}px`;
-      }
-
-      // Adjust vertical position if menu would overflow bottom edge
-      if (rect.bottom > viewportHeight) {
-        menu.style.top = `${Math.max(0, viewportHeight - rect.height - 8)}px`;
-      }
-    }
-  }, [x, y]);
+  // At the pointer and inside the window; the question that replaces the menu too
+  const at = useMenuAt(menuRef, x, y, showDeleteConfirm);
 
   // Auto-focus the first menu item when the menu opens (Requirement 10.3)
   useEffect(() => {
@@ -352,8 +335,8 @@ export default function FileContextMenu({
     return (
       <div
         ref={menuRef}
-        className="fixed z-50 bg-[var(--color-card)] border border-[var(--color-border)] rounded-lg shadow-lg p-4 w-72"
-        style={{ left: x, top: y }}
+        className="fixed z-50 overflow-y-auto bg-[var(--color-card)] border border-[var(--color-border)] rounded-lg shadow-lg p-4 w-72"
+        style={at}
         data-testid="delete-confirm-dialog"
       >
         <div className="flex items-start gap-3 mb-4">
@@ -400,8 +383,8 @@ export default function FileContextMenu({
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 bg-[var(--color-card)] border border-[var(--color-border)] rounded-lg shadow-lg py-1 min-w-[160px]"
-      style={{ left: x, top: y }}
+      className="fixed z-50 overflow-y-auto bg-[var(--color-card)] border border-[var(--color-border)] rounded-lg shadow-lg py-1 min-w-[160px]"
+      style={at}
       role="menu"
       aria-label={t('ui.FileContextMenu.menuLabel')}
       data-testid="file-context-menu"

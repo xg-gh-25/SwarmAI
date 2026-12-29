@@ -1,6 +1,6 @@
 /**
- * SCOPED lint config: the contract rules ONLY — the URL path contract and the
- * no-hardcoded-ui-text rule (last block below), nothing else.
+ * SCOPED lint config: the contract rules ONLY — the URL path contract, the window's size
+ * (VIEWPORT_RULES) and the no-hardcoded-ui-text rule (last block below), nothing else.
  *
  * WHY THIS FILE EXISTS (run_a1f4c2d8)
  * ----------------------------------
@@ -63,6 +63,20 @@ export const URL_CONTRACT_RULES = [
   },
 ]
 
+// The window's size has ONE reader, src/utils/layoutViewport.ts. innerWidth / innerHeight are
+// client px, a style length is layout CSS px, and the two differ at every app zoom but 100%: a
+// panel or a menu placed from them leaves its button and the window. No inline comment turns
+// this off (noInlineConfig below). A file that really means client px goes into
+// CLIENT_PX_FILES, with its reason; there is none today.
+export const VIEWPORT_RULES = [
+  'Identifier[name=/^inner(Width|Height)$/]',
+  'Literal[value=/^inner(Width|Height)$/]',
+].map((selector) => ({
+  selector,
+  message: 'innerWidth / innerHeight are client px, not CSS px: wrong under the app zoom. Use layoutViewportWidth() / layoutViewportHeight() (src/utils/layoutViewport.ts), and rectToCssScale() / clientToCssScale() for a rect or a pointer position.',
+}))
+const CLIENT_PX_FILES = []
+
 export default defineConfig([
   globalIgnores(['dist', 'src-tauri', 'node_modules']),
   {
@@ -89,6 +103,14 @@ export default defineConfig([
     },
     rules: {
       'no-restricted-syntax': ['error', ...URL_CONTRACT_RULES],
+    },
+  },
+  // (a later block's no-restricted-syntax replaces an earlier one's, so both lists are named)
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/utils/layoutViewport.ts', '**/__tests__/**', '**/*.test.*', '**/*.stories.*', ...CLIENT_PX_FILES],
+    rules: {
+      'no-restricted-syntax': ['error', ...URL_CONTRACT_RULES, ...VIEWPORT_RULES],
     },
   },
   // UI text contract: every word a person reads goes through i18n, so the app can

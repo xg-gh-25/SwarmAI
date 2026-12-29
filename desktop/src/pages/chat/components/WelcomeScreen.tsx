@@ -31,6 +31,7 @@ import { ChatStarter } from './ChatStarter';
 import { dispatchInjectChatInput } from '../injectChatInput';
 import { dispatchUiCommand } from '../../../utils/uiCommands';
 import { usePrefersReducedMotion } from '../../../hooks/usePrefersReducedMotion';
+import { rectToCssScale } from '../../../utils/layoutViewport';
 import { tf } from '../tf';
 import { BeeGlyph } from './StreamingBee';
 import { FLIGHT_MS, LAP_MS, flightKeyframes } from './welcomeBee';
@@ -285,7 +286,8 @@ function useWelcomeBee(rootRef: React.RefObject<HTMLDivElement | null>) {
     const logo = logoRef.current?.getBoundingClientRect();
     if (reduced || !bee || typeof bee.animate !== 'function' || !root || !logo || root.width === 0) return;
     // Enter from just past the screen's left edge, 40px below its top.
-    const start = { x: root.left - logo.left - 40, y: root.top + 40 - logo.top };
+    const s = rectToCssScale();
+    const start = { x: (root.left - logo.left) * s - 40, y: (root.top - logo.top) * s + 40 };
     anim.current?.cancel();
     const a = bee.animate(flightKeyframes(kind, start), {
       duration: kind === 'in' ? FLIGHT_MS : LAP_MS, easing: 'linear', fill: 'forwards',

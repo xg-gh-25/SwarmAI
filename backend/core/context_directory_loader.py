@@ -34,7 +34,7 @@ directory.
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 import hashlib
 import logging
 import os
@@ -64,6 +64,14 @@ SYSTEM_APPENDIX_NOTICE = (
 )
 _SYSTEM_APPENDIX_FILES = frozenset({"STEERING.md", "USER.md", "TOOLS.md"})
 _L1_LAYOUT_VERSION = 5
+#: a file's path -> (``_identity`` when it was read, its size in tokens)
+_FILE_TOKENS: dict[str, tuple[tuple[int, int], int]] = {}
+
+
+def _identity(path: Path) -> tuple[int, int]:
+    """Which version of the file *path* is: another one after every write."""
+    st = path.stat()
+    return st.st_mtime_ns, st.st_size
 
 
 def live_templates_dir() -> Path:
@@ -964,6 +972,7 @@ class ContextDirectoryLoader:
         self,
         spec: ContextFileSpec,
         exclude_filenames: set[str] | None = None,
+        facts: dict[str, Any] | None = None,
     ) -> str:
         """The text *spec*'s file puts under its ``## {section_name}`` header in
         the assembled prompt, or ``""`` when the file contributes nothing (missing,
@@ -978,12 +987,19 @@ class ContextDirectoryLoader:
         ``core.context_brain`` measures it for the C&M overlay and for the
         context-health deep check (its budget warning), so what they count is what
         the prompt carries.
+
+        *facts*, when given, is told which form that is, for the "What Swarm sees in
+        this chat" panel: ``load`` (``whole``; ``rules`` with ``titles``, how many other
+        entries are named, ``EVOLUTION_ONCE_SHOWN`` at most; ``summaries``; ``shared``, the parts a
+        non-owner session gets) and, for a file not given whole, ``file_tokens``, the
+        size of the file itself.
         """
         filepath = self.context_dir / spec.filename
         try:
             if not filepath.exists():
                 return ""
-            content = filepath.read_text(encoding="utf-8")
+            identity = _identity(filepath)
+            content = raw = filepath.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             logger.warning(
                 "Skipping file with invalid UTF-8 encoding: %s",
@@ -996,6 +1012,7 @@ class ContextDirectoryLoader:
             )
             return ""
 
+        load, titles = "whole", 0
         appendix_content = ""
         if spec.filename in _SYSTEM_APPENDIX_FILES:
             content, appendix_content = split_system_appendix(content)
@@ -1004,6 +1021,7 @@ class ContextDirectoryLoader:
         # keeps only the text its owner wrapped in channel markers. Must run on
         # the RAW text — the markers are HTML comments _clean_content strips.
         if exclude_filenames and spec.filename in CHANNEL_SECTION_FILTERED:
+            load = "shared"
             content, problem = channel_sections(content)
             if problem:
                 # the owner meant to share something and nothing is: say why
@@ -1025,7 +1043,7 @@ class ContextDirectoryLoader:
                 filepath,
                 now=self._clock(),
             )
-            content = selection.text
+            content, load, titles = selection.text, selection.load, selection.shown
 
         if spec.selector == "timeline":
             from datetime import date
@@ -1037,7 +1055,7 @@ class ContextDirectoryLoader:
                 estimate=self.estimate_tokens,
                 budget=spec.inject_budget_tokens or 1500,
             )
-            content = selection.text
+            content, load = selection.text, selection.load
 
         content = self._clean_content(content, spec.section_name, spec.filename)
         if appendix_content and not exclude_filenames:
@@ -1067,7 +1085,23 @@ class ContextDirectoryLoader:
                 content = extract_body_without_index(content)
             except Exception as exc:
                 logger.warning("index-block strip failed, using raw: %s", exc)
+        if facts is not None:
+            facts["load"] = load
+            if load == "rules":
+                facts["titles"] = titles
+            if load != "whole":
+                facts["file_tokens"] = self._file_tokens(filepath, identity, raw)
         return content
+
+    @classmethod
+    def _file_tokens(cls, path: Path, identity: tuple[int, int], raw: str) -> int:
+        """The size of the file *raw* was read from, in tokens; worked out once per version
+        of the file (*identity*, taken before it was read): TIMELINE.md grows to hundreds of
+        KB, and estimating 700 KB takes 10-40 ms of a session's start."""
+        known = _FILE_TOKENS.get(str(path))
+        if known is None or known[0] != identity:
+            known = _FILE_TOKENS[str(path)] = (identity, cls.estimate_tokens(raw))
+        return known[1]
 
     def _assemble_from_sources(
         self,

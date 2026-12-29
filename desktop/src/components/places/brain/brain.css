@@ -25,7 +25,7 @@
 .br-switch-name .material-symbols-outlined { flex: none; color: var(--color-text-muted); }
 .br-switch-name:hover .material-symbols-outlined { color: var(--color-text); }
 .br-bar { display: none; flex: none; padding: 12px 14px 0; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; }
-.br-page .br-menu { position: absolute; left: -6px; top: calc(100% + 6px); z-index: 30; width: min(290px, 92cqw); max-height: min(560px, 66vh); margin: 0; font-weight: 400; letter-spacing: 0; --h: initial; box-shadow: var(--shadow-overlay); }
+.br-page .br-menu { position: absolute; left: -6px; top: calc(100% + 6px); z-index: 30; width: min(290px, 92cqw); max-height: min(560px, calc(66 * var(--app-vh))); margin: 0; font-weight: 400; letter-spacing: 0; --h: initial; box-shadow: var(--shadow-overlay); }
 
 /* ── the honeycomb on its surface: a cell is 1 / --cols of its width ── */
 .lk-focus.br-hive { padding: 20px 20px 16px; background: linear-gradient(170deg, color-mix(in srgb, var(--h) 9%, var(--color-card)), var(--color-card) 55%); }

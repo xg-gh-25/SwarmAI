@@ -18,6 +18,7 @@ import {
 } from '../scrollFocus';
 import { stubRect } from '../components/__tests__/scrollTestUtils';
 import type { Message } from '../../../types';
+import { atAppZoom } from '../../../__tests__/helpers/appZoom';
 
 // jsdom resolves '#id' through the document, so trees from earlier tests must go.
 afterEach(() => { document.body.innerHTML = ''; });
@@ -106,6 +107,18 @@ describe('anchors', () => {
     const { c, q, r } = tree();
     r.m2.top = 300; r.u1.top = 300; r.u2.top = 460; r.m1.top = -300;
     expect(pickAnchor(c).map((a) => a.el)).toEqual([q('m2')]);
+  });
+  it('at an app zoom: what scrollTop has to move by, in CSS px, also when the zoom changed since', () => {
+    let back = atAppZoom(1.25);
+    const { c, r } = tree();
+    const chain = pickAnchor(c);
+    expect(chain[0].offset).toBe(-40);
+    r.u2.top += 125; r.m2.top += 125;
+    expect(anchorDelta(c, chain)).toBe(100);
+    back(); back = atAppZoom(1);
+    r.c.top = 80; r.u2.top = 80 - 40;            // the same place at 100%
+    expect(anchorDelta(c, chain)).toBe(0);
+    back();
   });
   it('anchorDelta: how far the held element moved; the chain survives an unmount', () => {
     const { c, q, r } = tree();

@@ -18,6 +18,7 @@
  * Methodology: render the real component in a real QueryClientProvider with the
  * attention service and the api client mocked.
  */
+import { atAppZoom } from '../../../__tests__/helpers/appZoom';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within, act } from '@testing-library/react';
@@ -52,7 +53,7 @@ vi.mock('react-i18next', async () => {
 
 import { WelcomeScreen as WelcomeScreenImpl } from './WelcomeScreen';
 import { personCount, useAttentionQueue } from '../../../hooks/useAttentionQueue';
-import { landedTransform } from './welcomeBee';
+import { flightKeyframes, landedTransform } from './welcomeBee';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../injectChatInput';
 import { ChatInput } from './ChatInput';
 import { en, zh } from '../../../i18n/locales';
@@ -403,6 +404,19 @@ describe('WelcomeScreen bee', () => {
     act(() => anims[0].a.onfinish?.());
     expect(bee().className).toContain('welcome-bee--landed');
     expect(bee().className).not.toContain('welcome-bee--flying');
+  });
+
+  it('at an app zoom it still starts just past the left edge of the screen', () => {
+    const back = atAppZoom(1.25);
+    useAnimate();
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const [left, top] = this.dataset.testid === 'welcome-logo' ? [500, 300] : [0, 50];
+      const width = this === document.documentElement ? window.innerWidth : 800;
+      return { left, top, width, height: 600, right: left + width, bottom: top + 600, x: left, y: top, toJSON: () => ({}) } as DOMRect;
+    };
+    renderWelcome();
+    expect(anims[0].frames[0].transform).toBe(flightKeyframes('in', { x: -400 - 40, y: -200 + 40 })[0].transform);
+    back();
   });
 
   it('hovering the landed logo sends it on one 2.6s lap; hovering mid-flight does not', () => {

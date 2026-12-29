@@ -3,7 +3,8 @@
  *
  * The panel is as wide as the "safe region" (the space left after the left-nav and the tab
  * bar) allows, up to 880px, and never higher than that region, so it can never overlap the
- * chrome. Two failure modes have to stay distinguished:
+ * chrome, at any app zoom (it mixed client px and CSS px: at 120% it left its button and
+ * was cut off at the top of the window). Two failure modes have to stay distinguished:
  *
  * - A DEGENERATE viewport (innerWidth ~0 during Tauri boot frames) reports
  *   nothing real, so the last good box must be kept rather than thrashing the
@@ -12,13 +13,14 @@
  *   retains the previous, larger box, which then overlaps the left-nav and tab
  *   bar — contradicting the no-overlap guarantee.
  *
- * Testing methodology: React Testing Library, driving window.innerWidth/Height
- * and dispatching resize, with the tscc service layer mocked so the panel body
+ * Testing methodology: React Testing Library over a small made-up layout (window, zoom, left
+ * nav, chat bar, button), with the tscc service layer mocked so the panel body
  * issues no requests.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { TSCCPopoverButton } from '../TSCCPopoverButton';
+import { APP_ZOOM_EVENT } from '../../../../utils/layoutViewport';
 import type { SystemPromptMetadata } from '../../../../types';
 
 vi.mock('../../../../services/tscc', () => ({
@@ -42,32 +44,90 @@ function setViewport(w: number, h: number) {
   Object.defineProperty(window, 'innerHeight', { value: h, configurable: true, writable: true });
 }
 
-/** jsdom returns an all-zero rect from getBoundingClientRect, which would put
- *  the anchor at the far window edge and make the safe region negative for any
- *  viewport. Report a plausible button position instead: bottom-right of the
- *  current viewport, where the composer's TSCC button actually sits. */
+/** jsdom lays nothing out: this is the page, in CSS px. The left nav ends at 160 and the chat's
+ *  bar at 74; the button stands at the bottom right, where the composer has it. An engine gives
+ *  rects in client px (CSS px × zoom); WebKit 26.0 gives the CSS px themselves (`rects`). */
+const page = { zoom: 1, rects: 'client' as 'client' | 'css', button: null as null | { left: number; top: number } };
+const css = () => ({ w: window.innerWidth / page.zoom, h: window.innerHeight / page.zoom });
 const originalRect = Element.prototype.getBoundingClientRect;
-function stubButtonRect() {
-  Element.prototype.getBoundingClientRect = function (): DOMRect {
-    const right = window.innerWidth - 20;
-    const top = window.innerHeight - 60;
-    return {
-      x: right - 32, y: top, width: 32, height: 32,
-      top, right, bottom: top + 32, left: right - 32,
-      toJSON: () => ({}),
-    } as DOMRect;
+function buttonAt() {
+  const { left, top } = page.button ?? { left: css().w - 52, top: css().h - 60 };
+  return { left, top, right: left + 32, bottom: top + 32 };
+}
+function layOut() {
+  Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+    const at = this === document.documentElement ? { left: 0, top: 0, right: css().w, bottom: css().h }
+      : this.matches('.app-nav') ? { left: 0, top: 0, right: 160, bottom: css().h }
+        : this.matches('.app-bar') ? { left: 160, top: 28, right: css().w, bottom: 74 } : buttonAt();
+    const k = page.rects === 'client' ? page.zoom : 1;
+    const [left, top, right, bottom] = [at.left * k, at.top * k, at.right * k, at.bottom * k];
+    return { x: left, y: top, left, top, right, bottom, width: right - left, height: bottom - top, toJSON: () => ({}) } as DOMRect;
   };
 }
+const setZoom = (zoom: number) => {
+  page.zoom = zoom;
+  Object.defineProperty(document.documentElement, 'currentCSSZoom', { value: zoom, configurable: true });
+};
+/** Where the panel's edges are, in CSS px from the window's top left; `top` when it is as high as it may be. */
+const edges = () => {
+  const { right, bottom, width, maxHeight } = panel()!.style;
+  const [r, b] = [css().w - parseFloat(right), css().h - parseFloat(bottom)];
+  return { left: r - parseFloat(width), right: r, top: b - parseFloat(maxHeight), bottom: b };
+};
+const open = () => {
+  render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
+  fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
+};
 
 const panel = () => screen.queryByRole('dialog', { name: 'What Swarm sees in this chat' });
 
 beforeEach(() => {
   setViewport(1600, 1000);
-  stubButtonRect();
+  Object.assign(page, { rects: 'client', button: null });
+  setZoom(1);
+  document.body.insertAdjacentHTML('beforeend', '<aside class="app-nav"></aside><div class="app-bar"></div>');
+  layOut();
 });
 afterEach(() => {
   setViewport(originalW, originalH);
   Element.prototype.getBoundingClientRect = originalRect;
+  Reflect.deleteProperty(document.documentElement, 'currentCSSZoom');
+  document.querySelectorAll('.app-nav, .app-bar').forEach((e) => e.remove());
+});
+
+describe('TSCC popover at an app zoom', () => {
+  const windows = [[1650, 1030], [1024, 640]] as const;
+  const zooms = [0.5, 0.8, 1, 1.2, 1.5, 2];
+  it.each((['client', 'css'] as const).flatMap((rects) => windows.flatMap(([w, h]) => zooms.map((zoom) => ({ rects, w, h, zoom })))))(
+    'stands above its button and inside the window: zoom $zoom, $w x $h, rects in $rects px', ({ rects, w, h, zoom }) => {
+      setViewport(w, h);
+      page.rects = rects;
+      setZoom(zoom);
+      open();
+      const at = edges(), button = buttonAt();
+      expect(at.right).toBeCloseTo(button.right, 3);
+      expect(at.bottom).toBeCloseTo(button.top - 10, 3);
+      expect(at.left).toBeGreaterThanOrEqual(160 + 12 - 0.001);
+      expect(at.top).toBeCloseTo(74 + 12, 3);
+      // the tip points at the button's centre
+      expect(parseFloat(panel()!.style.getPropertyValue('--sw-tip'))).toBeCloseTo(16, 3);
+    });
+
+  it('moves with its button when the zoom changes while it is open', () => {
+    page.button = { left: 900, top: 600 };      // not at the window's edge: that would move with it anyway
+    open();
+    act(() => { setZoom(1.2); window.dispatchEvent(new Event(APP_ZOOM_EVENT)); });
+    expect(edges().right).toBeCloseTo(buttonAt().right, 3);
+    expect(edges().bottom).toBeCloseTo(buttonAt().top - 10, 3);
+  });
+
+  it('keeps clear of the title bar where there is no nav and no bar', () => {
+    document.querySelectorAll('.app-nav, .app-bar').forEach((e) => e.remove());
+    setViewport(700, 500);
+    open();
+    expect(edges().left).toBeCloseTo(12, 3);
+    expect(edges().top).toBeCloseTo(28 + 12, 3);
+  });
 });
 
 describe('TSCC popover sizing', () => {
@@ -97,7 +157,7 @@ describe('TSCC popover sizing', () => {
     render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
     fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
     expect(seen).toContain(document.body);
-    Element.prototype.getBoundingClientRect = () => ({ x: 468, y: 940, left: 468, top: 940, right: 500, bottom: 972, width: 32, height: 32, toJSON: () => ({}) }) as DOMRect;
+    page.button = { left: 468, top: 940 };
     act(() => changed());
     expect(panel()!.style.right).toBe('1100px');
     expect(panel()!.style.width).toBe(`${500 - 172}px`);

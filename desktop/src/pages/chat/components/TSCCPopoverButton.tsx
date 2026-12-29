@@ -4,28 +4,31 @@
  * where the panel stands and when it goes; what is in it is ``SeesPanel``'s.
  *
  * PANEL GEOMETRY (the reason this is not a plain popover):
- *   The panel is ANCHORED at its bottom-right corner to the button and grows toward the
- *   TOP-LEFT, flying out with a scale+fade animation whose transform-origin is bottom-right.
- *   It is bounded to a SAFE region so it can never overlap the chrome or leave the window:
- *     - left  edge ≥ LEFT_NAV (160px) + margin  → never covers the left nav
- *     - top   edge ≥ CHAT_TOP (74px)  + margin  → never covers the chat tab bar
- *     - right/bottom clamped inside the window   → never overflows the app window
+ *   The panel is ANCHORED at its bottom-right corner to the button (a small tip points at the
+ *   button's centre) and grows toward the TOP-LEFT, flying out with a scale+fade animation
+ *   whose transform-origin is bottom-right. It is bounded to a SAFE region so it can never
+ *   overlap the chrome or leave the window:
+ *     - right of the left nav and under the chat's bar, each measured where it stands
+ *     - right/bottom clamped inside the window
  *   It is as wide as that region allows, up to MAX_W, and as high as its content, up to the
- *   region: past that it scrolls INSIDE. Recomputed on open + scroll + resize, and when
- *   anything around the button changes size (the Canvas beside the chat moves the button
+ *   region: past that it scrolls INSIDE. Recomputed on open + scroll + resize + app zoom, and
+ *   when anything around the button changes size (the Canvas beside the chat moves the button
  *   after the window's own resize event).
+ *   All of it is in layout CSS px: a rect is scaled first (utils/layoutViewport), or the panel
+ *   leaves its button and the window at any app zoom but 100%.
  *
  * Rendered via ``createPortal`` to ``document.body`` to escape overflow-hidden
  * ancestors. Dismissal: click-outside, Escape (the reader over it goes first), its own close
  * button, tab-switch (sessionId change).
  */
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { SystemPromptMetadata } from '../../../types';
 import { SeesPanel } from '../../../components/sees/SeesPanel';
 import { useEscape } from '../../../hooks/useLayer';
+import { APP_ZOOM_EVENT, layoutViewportHeight, layoutViewportWidth, rectToCssScale } from '../../../utils/layoutViewport';
 
 export interface TSCCPopoverButtonProps {
   sessionId: string | null;
@@ -40,23 +43,26 @@ export interface TSCCPopoverButtonProps {
   restartOff?: boolean;
 }
 
-// Safe-bound constants: LayoutContext's LEFT_SIDEBAR_WIDTH (160), and the chat's top
-// edge = TopBar (28px) + sheet inset (6px) + ChatHeader (40px). Kept as local consts;
-// if the layout changes, update here.
-const LEFT_NAV_RIGHT = 160;
-const CHAT_TOP = 74;
+/** What the panel stays right of and under: the left nav and the bar over the chat. */
+const NAV = '.app-nav';
+const CHAT_BAR = '.app-bar';
+/** The macOS title bar lies over the window's top (TitleBarStyle::Overlay), bar or no bar. */
+const TITLE_BAR = 28;
 const MARGIN = 12; // breathing room from each chrome edge
-/** Wide enough for its rows of three files and four tiles; no wider on a large screen. */
+const GAP = 10; // between the button and the panel: the tip stands in it
+/** Wide enough for a file, how it is loaded and its size in one line; no wider on a large screen. */
 const MAX_W = 880;
 // Below this the panel is not usable at all. Under the floor we close rather than render a
 // sliver (or keep a stale oversized box that would overlap the chrome).
 const FLOOR = 120;
 
 interface PanelBox {
-  right: number; // px from viewport right edge
-  bottom: number; // px from viewport bottom edge
+  right: number; // CSS px from viewport right edge
+  bottom: number; // CSS px from viewport bottom edge
   width: number;
   maxHeight: number;
+  /** From the panel's right edge to the button's centre: where the tip points. */
+  tip: number;
 }
 
 export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, busy, restartOff }: TSCCPopoverButtonProps) {
@@ -113,18 +119,21 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
   const recompute = useCallback(() => {
     const btn = buttonRef.current;
     if (!btn) return;
+    const scale = rectToCssScale();
+    const edge = (of: string, side: 'right' | 'bottom') => (document.querySelector(of)?.getBoundingClientRect()[side] ?? 0) * scale;
     const rect = btn.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = layoutViewportWidth();
+    const vh = layoutViewportHeight();
 
     // Anchor: bottom-right corner sits just above the button's top edge,
     // right-aligned to the button's right edge.
-    const right = Math.max(MARGIN, vw - rect.right);
-    const bottom = Math.max(MARGIN, vh - rect.top + 8);
+    const right = Math.max(MARGIN, vw - rect.right * scale);
+    const bottom = Math.max(MARGIN, vh - rect.top * scale + GAP);
+    const tip = vw - right - ((rect.left + rect.right) / 2) * scale;
 
     // Available space growing up-and-left from that anchor, respecting chrome.
-    const availW = vw - right - (LEFT_NAV_RIGHT + MARGIN);
-    const availH = vh - bottom - (CHAT_TOP + MARGIN);
+    const availW = vw - right - (edge(NAV, 'right') + MARGIN);
+    const availH = vh - bottom - (Math.max(TITLE_BAR, edge(CHAT_BAR, 'bottom')) + MARGIN);
 
     // Two different "cannot size it" cases, which must NOT be treated alike.
     //
@@ -146,7 +155,7 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
       return;
     }
 
-    setBox({ right, bottom, width: Math.min(availW, MAX_W), maxHeight: availH });
+    setBox({ right, bottom, width: Math.min(availW, MAX_W), maxHeight: availH, tip });
   }, []);
 
   const handleToggle = () => {
@@ -164,12 +173,14 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
     const on = () => recompute();
     window.addEventListener('resize', on);
     window.addEventListener('scroll', on, true);
+    window.addEventListener(APP_ZOOM_EVENT, on);
     const around = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(on);
     for (let el = buttonRef.current?.parentElement; el; el = el.parentElement) around?.observe(el);
     return () => {
       around?.disconnect();
       window.removeEventListener('resize', on);
       window.removeEventListener('scroll', on, true);
+      window.removeEventListener(APP_ZOOM_EVENT, on);
     };
   }, [isOpen, recompute]);
 
@@ -203,7 +214,7 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
           role="dialog"
           tabIndex={-1}
           aria-label={t('ui.TSCCPopoverButton.panelLabel')}
-          style={{ right: box.right, bottom: box.bottom, width: box.width, maxHeight: box.maxHeight, zIndex: 9999 }}
+          style={{ right: box.right, bottom: box.bottom, width: box.width, maxHeight: box.maxHeight, zIndex: 9999, '--sw-tip': `${box.tip}px` } as CSSProperties}
           className="sw-panel app-raised animate-tscc-panel"
           data-testid="sees-panel"
         >

@@ -147,7 +147,7 @@
 .ou-more { flex: none; }
 .ou-bar .ou-more .btn-sm { height: 28px; padding: 0 9px 0 12px; border-radius: 14px; font-size: var(--text-small); font-weight: 600; color: var(--color-text); background: var(--lk-key); }
 .ou-bar .ou-more .btn-sm:hover { background: color-mix(in srgb, var(--color-text) 17%, var(--color-card)); }
-.ou-bar .ou-more [role="menu"] { max-height: 60vh; overflow-y: auto; }
+.ou-bar .ou-more [role="menu"] { max-height: calc(60 * var(--app-vh)); overflow-y: auto; }
 .ou-bar-row, .ou-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
 .ou-facts { flex: 1 1 340px; gap: 6px 8px; }
 .ou-path { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }

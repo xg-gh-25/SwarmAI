@@ -31,7 +31,7 @@ export function BarPopover({ boxRef, buttonRef, menu, label, noteId, testId, onK
       aria-label={label}
       aria-describedby={noteId}
       onKeyDown={onKeyDown}
-      className="fixed z-[1000] w-72 max-w-[calc(100vw-16px)] rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-1 shadow-2xl outline-none"
+      className="fixed z-[1000] w-72 max-w-[calc(100*var(--app-vw)-16px)] rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-1 shadow-2xl outline-none"
       // transparent, not hidden, until it is placed: a hidden element takes no focus
       style={placement ? placedStyle(placement) : { top: 0, left: 0, opacity: 0 }}
       data-testid={testId}

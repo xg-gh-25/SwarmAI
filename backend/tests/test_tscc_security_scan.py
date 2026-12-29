@@ -111,6 +111,79 @@ def test_a_name_in_code_a_placeholder_or_a_hidden_value_is_no_key(text):
     assert prompt_scan.mask(text) == text
 
 
+
+_ARN = "arn:aws:secretsmanager:us-west-2:111122223333:sec" + "ret:"      # assembled, like KEY
+_NAME = "team/db/orders-main-Ab3dEf"
+
+
+@pytest.mark.parametrize("text", [
+    f"The database password is in {_ARN}{_NAME}.",
+    f"`sec" + f"ret:{_NAME}`",
+    f"DB_SECRET={_ARN}{_NAME}",
+    f'"valueFrom": "{_ARN}{_NAME}:password::"',
+    f"{_ARN}{_NAME}:password:AWSCURRENT:",
+    f"{_ARN}prod1/orders-??????",
+    _ARN.replace("arn:aws:", "arn:aws-cn:") + "orders2-Zz9yX8",
+    f"--secret {_NAME}",
+    f"|{_ARN}{_NAME}|orders|",                    # a table with no spaces, a tag, a written-out line break
+    f"<td>{_ARN}{_NAME}</td>",
+    f"DB_SECRET={_ARN}{_NAME}\\nnext",
+    f"<b>sec" + f"ret:{_NAME}</b>",
+    f"{_ARN}{_NAME}|{_ARN}{_NAME}|",
+    f"{_ARN}{_NAME}:db_password::0a1b2c3d-1111-2222-3333-444455556666",
+    f"Is it {_ARN}{_NAME}?",
+    "sec" + "ret: us-west-2/app_v2/key.store-000000",
+])
+def test_the_name_of_a_stored_secret_is_no_key(text):
+    assert prompt_scan.scan([_part(text)])["secrets"] == []
+    assert prompt_scan.mask(text) == text
+
+
+@pytest.mark.parametrize("before, raw", [
+    ("aws_secret_access_key = ", "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"),
+    ("sec" + "ret: ", "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"),
+    ("SecretAccessKey: ", "Ab3/dEf+gH1" + "/jKlMn0pQrSt" + "UvWxYz123456" + "78AB"),
+    ("sec" + "ret: ", "c2VjcmV0/dmFsdWU+" + "MTIzNDU2Nzg5MA=="),
+    ("token: ", "c2VjcmV0" + "dmFsdWUxMjM0"),
+    ("sec" + "ret: ", _V),
+    ("sec" + "ret: ", "a1b2c3/d4e5f6-" + "Ab3dEf"),          # letters and digits mixed inside a word
+    ("password: ", _NAME),                                    # a password may be any word
+    (_ARN + _NAME + " password: ", "hunter2" + "hunter2x"),   # beside a name, not in it
+    (_ARN + "orders-Ab3dEf?password=", _V),                   # and what is put on to one
+    (_ARN + "orders/password=", _V),
+    (_ARN + "orders-Ab3dEf=", _V),
+    (_ARN + "orders-Ab3dEf:", _V),
+    ("sec" + "ret: " + _NAME + "|", _V),
+    (_ARN + "orders-Ab3dEf?password=", "correcthorse" + "battery"),
+    (_ARN + "orders/password=", "482" + "913"),
+    (_ARN + "orders-Ab3dEf:", "P@ss!w0rd" + "#9x"),
+    (_ARN + "orders-Ab3dEf:", "a!b@c" + "#1"),
+    (_ARN + "orders-Ab3dEf:", "Blue-Horse-" + "Sta7le"),
+    (_ARN + "orders-Ab3dEf=", "#$%^&" + "*a1"),
+    (_ARN + "orders-Ab3dEf=", "!$Xk9m" + "Pq2vLw"),
+    (_ARN + "orders-Ab3dEf:password::", "0a1b2c3d" * 4),
+    ("mysqldump --password ", "Blue/Horse-" + "Sta7le"),
+    ("login --token ", "Blue/Horse-" + "Sta7le"),
+    ("X-Vault-Token: ", "Blue/Horse-" + "Sta7le"),
+])
+def test_a_real_key_is_still_found(before, raw):
+    found = prompt_scan.scan([_part(f"first\n{before}{raw}")])
+    assert found["secret_count"] == 1 and found["secrets"][0]["line"] == 2
+    text = f"first\n{before}{raw}"
+    shown = prompt_scan.mask(text)
+    assert raw not in shown and shown.endswith("***") and text.startswith(shown.removesuffix("***"))
+
+
+
+def test_many_names_in_one_text_cost_what_as_many_keys_do():
+    """Every value was compared with every ARN of the text: 8,000 of them took 4 seconds."""
+    import time
+    text = "\n".join(f"{_ARN}db/orders{n}-Ab3dEf" for n in range(8000))
+    start = time.perf_counter()
+    assert prompt_scan.mask(text) == text
+    assert time.perf_counter() - start < 1.5
+
+
 def test_addresses_are_listed_once_and_masked(scanned):
     resp = scanned(_part("jordan@example.com and jordan@example.com, kim@example.org"))
     assert resp.json()["emails"] == ["jo***@example.com", "ki***@example.org"]

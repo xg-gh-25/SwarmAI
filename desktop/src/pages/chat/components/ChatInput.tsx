@@ -17,6 +17,7 @@ import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../injectChatInpu
 import { openAttachment } from '../../../services/chatPictures';
 import { isRemote } from '../../../services/remoteSession';
 import { useEscape } from '../../../hooks/useLayer';
+import { APP_ZOOM_EVENT, layoutViewportHeight } from '../../../utils/layoutViewport';
 
 /** The (value, width, expanded) triple that the textarea's wrapped height is a
  *  pure function of. applyHeight skips the forced-reflow measure when the current
@@ -127,7 +128,7 @@ interface ChatInputProps {
   contextPct?: number | null;
   /** Backend level of the context-usage snapshot (drives the ring colour). */
   contextLevel?: 'ok' | 'warn' | 'critical' | null;
-  /** Whether the textarea is in expanded mode (60vh max-height) */
+  /** Whether the textarea is in expanded mode (as high as EXPANDED_SHARE of the window) */
   isExpanded: boolean;
   /** Callback to toggle expanded/compact mode */
   onExpandedChange: (expanded: boolean) => void;
@@ -165,6 +166,9 @@ const DEFAULT_ROWS = 2;
  *  preflight loads before React paints; the mount effect overwrites it with the
  *  real computed value. */
 const DEFAULT_MIN_HEIGHT_PX = DEFAULT_ROWS * 20 + 16;
+/** How much of the window's height the expanded input may take, and that height in CSS px. */
+const EXPANDED_SHARE = 0.6;
+const expandedMax = () => Math.round(layoutViewportHeight() * EXPANDED_SHARE);
 
 /**
  * Chat Input Component with file attachments and slash commands
@@ -236,6 +240,9 @@ export function ChatInput({
   // does. Seeds at 400 (=MAX_ROWS default) and updates to the real computed value on
   // mount. (REVIEW F1, run_26172836.)
   const [maxHeightPx, setMaxHeightPx] = useState(400);
+  // The same for expanded mode: a share of the window in px, never `60vh`, which is 90% of the
+  // window at app zoom 150% (utils/layoutViewport).
+  const [expandedMaxPx, setExpandedMaxPx] = useState(expandedMax);
   // Reactive collapsed minHeight for the field-sizing CSS branch (run_17d708f4). Under
   // `field-sizing:content` the rows={DEFAULT_ROWS} attribute is NOT honored as a min, so
   // an empty input collapses to 1 row without this. Seeds at the DEFAULT_ROWS fallback
@@ -365,7 +372,7 @@ export function ChatInput({
     if (fieldSizingRef.current) return;
     // Hidden behind a full-row Canvas it has no size to read (measured again when it is back).
     if (el.closest('[data-canvas-full]')) return;
-    const maxHeight = isExpanded ? window.innerHeight * 0.6 : maxHeightRef.current;
+    const maxHeight = isExpanded ? expandedMax() : maxHeightRef.current;
     // Skip the forced-reflow measure (`height='auto'` write → `scrollHeight` read)
     // when NOTHING that can change the wrapped height changed since the last apply:
     // same value AND same client width AND same expanded mode. Wrapped height is a
@@ -429,17 +436,25 @@ export function ChatInput({
     applyHeight();
   }, [isExpanded, applyHeight]);
 
-  // Re-clamp textarea height on window resize when expanded (60vh is viewport-relative)
+  // Re-clamp textarea height when the window or the app zoom changes (the expanded limit is a
+  // share of the window)
   useEffect(() => {
     if (!isExpanded) return;
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    setExpandedMaxPx(expandedMax());
     const handleResize = () => {
       if (resizeTimer) clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => scheduleAdjustHeight(), 100);
+      resizeTimer = setTimeout(() => {
+        setExpandedMaxPx(expandedMax());
+        lastMeasureRef.current = null;      // the text is the same, its limit is not
+        scheduleAdjustHeight();
+      }, 100);
     };
     window.addEventListener('resize', handleResize);
+    window.addEventListener(APP_ZOOM_EVENT, handleResize);
     return () => {
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener(APP_ZOOM_EVENT, handleResize);
       if (resizeTimer) clearTimeout(resizeTimer);
     };
   }, [isExpanded, scheduleAdjustHeight]);
@@ -869,7 +884,7 @@ export function ChatInput({
               // Native auto-sizing (run_26172836): when `field-sizing:content` is
               // supported, CSS grows the textarea with content — no JS scrollHeight
               // read, so no per-keystroke forced document reflow (the Canvas-open lag
-              // root cause). max-height clamps growth (60vh expanded / MAX_ROWS px
+              // root cause). max-height clamps growth (expandedMaxPx / MAX_ROWS px
               // collapsed — mirrors the JS maxHeight, via the reactive maxHeightPx so it
               // refreshes after the mount line-height measure) and overflow-y:auto
               // scrolls past it. min-height enforces the DEFAULT_ROWS-row default that
@@ -884,7 +899,7 @@ export function ChatInput({
                 // DEFAULT_ROWS-row floor: field-sizing does NOT honor rows={} as a min,
                 // so without this an empty input collapses to 1 row (run_17d708f4).
                 minHeight: `${minHeightPx}px`,
-                maxHeight: isExpanded ? '60vh' : `${maxHeightPx}px`,
+                maxHeight: `${isExpanded ? expandedMaxPx : maxHeightPx}px`,
                 overflowY: 'auto',
               } as React.CSSProperties : undefined}
               className={clsx(
