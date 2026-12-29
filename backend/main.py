@@ -886,10 +886,10 @@ async def _set_aside_inherited_cognition() -> None:
 async def _start_workspace_surface_watcher() -> None:
     """Start the Canvas Layer-2 workspace surface watcher (daemon/hive only).
 
-    Watches SwarmWS for author-agnostic writes (sub-agent/CLI/hook) that the SDK
-    sidechain filter hides from Layer-1, and routes review-worthy content/knowledge
-    writes onto the sole streaming session's live SSE stream. Non-fatal on any
-    failure — surfacing is best-effort, never load-bearing.
+    Watches SwarmWS for the files no tool call names (a program a command started, a
+    background sub-agent, a hook) and gives each review-worthy content/knowledge one to
+    the chat that made it (core/surface_injection: its Canvas record and live stream).
+    Non-fatal on any failure — surfacing is best-effort, never load-bearing.
     """
     global _workspace_surface_watcher
     await asyncio.sleep(10)  # Let startup settle (mirror code-intel watcher)
@@ -1817,9 +1817,8 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(_usage_hive_loop(), name="usage-hive-sync")
 
     # ── Canvas Layer-2 workspace surface watcher (daemon/hive only) ───
-    # Surfaces author-agnostic writes (sub-agent/CLI/hook — SDK-sidechain-
-    # filtered from Layer-1) onto the sole streaming session's live SSE stream.
-    # Additive to Layer-1 per-tool emit + pipeline-finish sweep_run_changes.
+    # Gives the files no tool call names (a program a command started, a background
+    # sub-agent, a hook) to the chat that made them. Additive to the Layer-1 per-tool emit.
     if backend_mode in ("daemon", "hive"):
         asyncio.create_task(_start_workspace_surface_watcher())
 

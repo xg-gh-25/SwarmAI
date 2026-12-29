@@ -2,27 +2,26 @@
 
 WHAT / WHY
 ----------
-Layer-1 (streaming_orchestrator._build_file_write_events) surfaces files the
-PARENT agent writes via its own tools. The Claude SDK filters sub-agent sidechain
-messages (claude_agent_sdk/types.py:1600), so a file written by a sub-agent / CLI
-subprocess / hook is invisible to Layer-1. This watcher catches those writes at
-the filesystem and routes them — via surface_injection — onto the sole streaming
-session's live SSE stream (see surface_injection.py for the bleed-proof
-attribution rule). Additive: Layer-1 per-tool emit + the pipeline-finish
-sweep_run_changes fallback are unchanged.
+Layer-1 (streaming_orchestrator._build_file_write_events) surfaces the files a tool call
+names. A file written by a program the command starts, by a background sub-agent between
+turns or by a hook is named nowhere there. This watcher catches those writes at the
+filesystem and routes them — via surface_injection, which has the attribution rule — into
+the Canvas record of the chat that made them and onto its live SSE stream. Additive: the
+Layer-1 per-tool emit is unchanged.
 
 DESIGN (the pattern of the former code-intel file watcher)
 ----------------------------------------------------------
 - watchfiles.awatch over SwarmWS with a LIGHTWEIGHT ``watch_filter`` (extension +
   path-segment only — NO git subprocess in the filter; that would be one
   check-ignore per event = a flood).
-- On a debounced batch, the review verdict runs ONCE via
-  ``needs_human_review_batch`` OFF-LOOP (executors.run_in('io')) — one check-ignore
-  subprocess per owning tree, not per file.
+- On a debounced batch, who works on what is taken first, before anything is awaited (a turn
+  may end while the batch is judged). Then ``file_events`` judges the batch
+  ONCE, OFF-LOOP (executors.run_in('io')) — one check-ignore subprocess per owning tree and
+  rule, not per file.
 - Only ``content``/``knowledge`` verdicts are surfaced (matches the frontend
   Canvas gate: useReferencedFiles drops process/source from the rail,
-  useCanvasAutoSurface pops only content/knowledge). ``source`` aggregates at
-  pipeline finish; ``process`` never surfaces.
+  useCanvasAutoSurface pops only content/knowledge). ``source`` is a turn's change, not a
+  product; ``process`` never surfaces.
 - daemon/hive only (started from main.py, same gate as CodeIntelWatcher).
 
 FAIL-SAFE: the watch loop is wrapped so a watcher error never crashes the daemon
@@ -44,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 _DEBOUNCE_MS = 2000  # match CodeIntelWatcher; coalesces a burst of writes
 _STEP_MS = 200
-_MAX_BATCH = 50  # a larger batch is a checkout/bulk op — cap what we surface
+_MAX_BATCH = 50  # a larger batch is a checkout/bulk op or a render's frames — cap what we surface
 
 # Extensions that can be user-facing deliverables (content/knowledge docs +
 # common report/artifact formats). The batch verdict (needs_human_review) makes
@@ -72,6 +71,54 @@ _SWARMWS_SKIP_SEGMENTS = {
     ".artifacts", "Services",
 }
 _SKIP_SEGMENTS = set(NOISE_SEGMENTS) | _SWARMWS_SKIP_SEGMENTS
+
+
+def file_events(paths: list[str], root: Path) -> list[dict]:
+    """The ``file_changed`` events of those *paths* (files of the workspace at *root*) a chat
+    is shown, by the same verdict as Layer-1: ``needs_human_review``, or a product git ignores
+    (``ProductRegistry.is_ignored_product``). ``product`` says whether the product rule keeps
+    the file in the Canvas list. A file that is gone, or lies outside the workspace once its
+    links are followed, gives none; nor does one git ignores whose name looks like a
+    secret's. Blocking."""
+    from core.needs_human_review import needs_human_review_batch
+    from core.product_registry import ProductRegistry, _is_secretish_name
+
+    real_root = Path(root).resolve()
+    registry = ProductRegistry(root)
+    events: list[dict] = []
+    for raw_path, verdict in needs_human_review_batch(paths, swarmws_root=str(root)).items():
+        kind = verdict.kind if verdict.review_worthy else (
+            "content" if registry.is_ignored_product(raw_path) else "process")
+        if kind not in ("content", "knowledge"):
+            continue
+        try:
+            real = Path(raw_path).resolve()
+            if not real.is_file() or (not verdict.review_worthy and (
+                    _is_secretish_name(real.name) or _is_secretish_name(Path(raw_path).name))):
+                continue
+            # Separators normalized to '/' (fix4, run_bfbbe0fd): on Windows a WindowsPath str
+            # has backslashes, but Layer-1 + the frontend path-key dedup Map use forward
+            # slashes — a mismatch double-pops the same file.
+            rel = str(real.relative_to(real_root)).replace("\\", "/")
+        except ValueError:
+            # Never an absolute string as `path`: it breaks the event contract and the
+            # frontend's path-key dedup.
+            logger.warning("file_events: %s is not under root %s — skipping", raw_path, root)
+            continue
+        except (OSError, RuntimeError):       # unreadable, or a link that loops
+            continue
+        events.append({"type": "file_changed", "path": rel, "absolutePath": str(real),
+                       "kind": kind, "operation": "written"})
+    facts = registry.lookup([e["absolutePath"] for e in events]) if events else {}
+    return [{**e, "product": bool(facts[e["absolutePath"]]["product"])} for e in events]
+
+
+def _finished_first(paths: list[str], root: Path) -> list[str]:
+    """*paths* with those the product rule may keep first, so a cap never drops the finished
+    film for the frames written beside it. Blocking (paths are resolved; no git)."""
+    from core.product_registry import ProductRegistry
+    registry = ProductRegistry(root)
+    return sorted(paths, key=lambda p: not registry.may_be_product(p))
 
 
 class WorkspaceSurfaceWatcher:
@@ -136,10 +183,9 @@ class WorkspaceSurfaceWatcher:
                     continue
                 if len(paths) > _MAX_BATCH:
                     logger.info(
-                        "WorkspaceSurfaceWatcher: large batch (%d) — surfacing first %d",
+                        "WorkspaceSurfaceWatcher: large batch (%d) — surfacing %d of it",
                         len(paths), _MAX_BATCH,
                     )
-                    paths = paths[:_MAX_BATCH]
                 try:
                     await self._handle_batch(paths)
                 except Exception as exc:  # noqa: BLE001
@@ -153,31 +199,15 @@ class WorkspaceSurfaceWatcher:
             self._running = False
 
     async def _handle_batch(self, paths: list[str]) -> None:
-        """Classify a batch (off-loop) and publish content/knowledge events.
+        """Judge a batch (off-loop), register its products and give each file a chat is
+        shown to the chat that made it (surface_injection's attribution rule)."""
+        at = surface_injection.arrival()      # before the first await (module doc)
+        if len(paths) > _MAX_BATCH:
+            paths = (await executors.run_in("io", _finished_first, paths, self._root))[:_MAX_BATCH]
 
-        Verdict runs via needs_human_review_batch in a thread (one check-ignore
-        subprocess per owning tree). Only content/knowledge surface; source
-        aggregates at pipeline finish and process never surfaces (matches the
-        frontend Canvas gate).
-        """
-        from core.needs_human_review import needs_human_review_batch
-
-        # executors.run_in is positional-only; wrap the kwarg call in a lambda.
-        verdicts = await executors.run_in(
-            "io",
-            lambda: needs_human_review_batch(
-                paths, swarmws_root=str(self._root)
-            ),
-        )
-
-        # Shared PRODUCT registry write (Artifacts B′ Run 1). Runs on the RAW batch
-        # `paths`, NOT off the filtered verdicts.items() loop below — that loop drops
-        # review_worthy=False/process files (:175/:177), and a gitignored deck under
-        # Projects/*/assets is EXACTLY review_worthy=False/process (the git-ignore
-        # Layer-1 drop). Riding the loop would mean gitignored products — the ones
-        # that MUST surface — never register. ProductRegistry classifies raw paths
-        # independently. Off-loop via the same executors.run_in seam; fail-safe so a
-        # registry error never breaks surface emission.
+        # Shared PRODUCT registry write (Artifacts B′ Run 1), on the RAW batch: the registry
+        # classifies raw paths itself, whatever the surface verdict says. Off-loop;
+        # fail-safe so a registry error never breaks surface emission.
         try:
             from core.product_registry import ProductRegistry
 
@@ -187,34 +217,15 @@ class WorkspaceSurfaceWatcher:
         except Exception:  # noqa: BLE001 — registry write must never break the watcher
             logger.warning("WorkspaceSurfaceWatcher: product registry write failed", exc_info=True)
 
-        for raw_path, verdict in verdicts.items():
-            if not verdict.review_worthy:
-                continue
-            if verdict.kind not in ("content", "knowledge"):
-                # source → finish-time PR aggregate; process → never surface.
-                continue
-            abs_path = str(Path(raw_path).resolve())
-            try:
-                # Normalize separators to '/' (fix4, run_bfbbe0fd): on Windows a
-                # WindowsPath str has backslashes, but Layer-1 + the frontend
-                # path-key dedup Map use forward slashes — a mismatch double-pops
-                # the same file. Match the codebase convention (.replace).
-                rel = str(Path(abs_path).relative_to(self._root.resolve())).replace("\\", "/")
-            except ValueError:
-                # Path is outside SwarmWS — should not happen (awatch is rooted
-                # there), but if it does, DO NOT publish an absolute string as the
-                # `path` field (breaks the event contract + frontend path-key dedup).
-                # Skip + log rather than emit a malformed event.
-                logger.warning(
-                    "WorkspaceSurfaceWatcher: path %s not under root %s — skipping",
-                    abs_path, self._root,
-                )
-                continue
-            event = {
-                "type": "file_changed",
-                "path": rel,
-                "absolutePath": abs_path,
-                "kind": verdict.kind,
-                "operation": "written",
-            }
-            surface_injection.publish_file_event(event)
+        events = await executors.run_in("io", file_events, paths, self._root)
+        if not events:
+            return
+        whose = await executors.run_in(
+            "io", surface_injection.owners, [e["absolutePath"] for e in events], at,
+            str(self._root.resolve()))
+        for event, owner in zip(events, whose):
+            if owner.session is None:
+                surface_injection.publish_file_event(event, router=at)
+            elif owner.session != surface_injection.NOBODY:
+                surface_injection.deliver(
+                    owner.session, event if owner.certain else {**event, "unproven": True})

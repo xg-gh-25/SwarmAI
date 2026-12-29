@@ -554,13 +554,12 @@ async def chat_stream(request: Request):
         captured_session_id = chat_request.session_id
         last_turn: dict = {}
         # Layer-2 Canvas live-surfacing (surface_injection): register an injection
-        # queue for this turn so the daemon fs-watcher can push author-agnostic
-        # writes (sub-agent/CLI/hook — SDK-sidechain-filtered from Layer-1) onto
+        # queue for this turn so the daemon fs-watcher can push the files no tool
+        # call names (a program a command started, a sub-agent, a hook) onto
         # this ALREADY-OPEN SSE stream. Drained after each SDK message below;
         # unregistered in finally (fires on completion AND CancelledError, so a
-        # dropped turn never leaks a queue). No-op unless this session ends up the
-        # sole streaming one (the bleed-proof attribution gate lives in
-        # surface_injection.resolve_sole_streaming_session).
+        # dropped turn never leaks a queue). Only what the attribution rule in
+        # surface_injection gives this session is put on it.
         _injection_registered: Optional[str] = None
         if captured_session_id is not None:
             surface_injection.register(captured_session_id)
@@ -626,15 +625,11 @@ async def chat_stream(request: Request):
                                 turn_client_id=last_turn.get("turnClientId"))
                         yield _inj
             # Final drain (fix3, run_bfbbe0fd): the async-for has ended (all SDK
-            # messages consumed). This catches an event that PASSED the in-flight
-            # gate (a tool was open when the watcher published it) and was
-            # enqueued AFTER the last in-loop drain — otherwise the finally's
-            # unregister would drop it. SCOPE (important, do not overclaim — this
-            # comment was corrected in an integration audit): it does NOT rescue a
-            # tool-CLOSED write — the in-flight gate in publish_file_event drops
-            # those BEFORE they ever enter the queue, so there is nothing here to
-            # drain; a tool-closed end-of-turn write is surfaced only by the
-            # pipeline-finish sweep_run_changes. This is the NORMAL-completion
+            # messages consumed). This catches an event surface_injection gave this
+            # session AFTER the last in-loop drain — otherwise the finally's
+            # unregister would drop it. A file the watcher sees later still is not on
+            # the stream; its row is in the session's record (core/session_outputs)
+            # and shows with the next Canvas refresh. This is the NORMAL-completion
             # path (safe to yield); deliberately NOT in the CancelledError branch
             # below (a generator cannot yield during GeneratorExit).
             if _injection_registered is not None:

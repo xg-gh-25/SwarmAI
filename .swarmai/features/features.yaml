@@ -513,6 +513,18 @@ features:
       - desktop/src/components/file-viewer/useCanvasSearch.tsx
       - .swarmai/features/fixtures/earlier_output/
     spec: specs/canvas-search-r8md.spec.ts
+  - id: canvas-program-output-d7vk
+    title: Files a script made are in the Artifacts of the chat that ran it
+    reach: Ask a chat for something it makes by running a script, then look at the Canvas Artifacts list
+    expect: The finished film and page the script wrote are listed, the working clip is not; another chat lists none of them; after a reload the list is the same
+    target: app
+    owns:
+      - backend/core/answer_outputs.py
+      - backend/core/open_commands.py
+      - backend/core/session_outputs.py
+      - backend/core/surface_injection.py
+      - backend/core/workspace_surface_watcher.py
+    spec: specs/canvas-program-output-d7vk.spec.ts
   - id: canvas-edit-in-place-t8bk
     title: A word in a Markdown document is fixed where it is read, and undone
     reach: Open a Markdown file from Outputs, Workspace, and double click a paragraph in the Canvas preview

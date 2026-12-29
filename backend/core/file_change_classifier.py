@@ -7,25 +7,33 @@ WRITE-target parser too (the turn-end git sweep discovered writes author-agnosti
 from `git status`). run_cce6f4b9 REVERSED that: the per-turn git sweep was the root
 cause of the Canvas tab-isolation/trigger/cost regression, so live surfacing went back
 to an EVENT-DRIVEN per-tool emit — which needs to know which paths a Bash command
-WROTE. So this module owns BOTH parsers again:
+WROTE. So this module owns the parsers again:
   - parse_bash_write_targets: `>`/`>>`, `tee`, `cp/mv DEST`, `sed -i` → the write emit.
   - parse_bash_heredoc_write_candidates: path literals in an interpreter heredoc
     (`python3 - <<'PY' … open(p,'w')`) — CANDIDATES the caller must confirm.
   - parse_bash_delete_targets: `rm`, `mv SRC` → the operation=deleted rail-drop emit.
-Both conservative (under-match HARD): a MISSED write/delete just skips one surface;
-a FALSE one pops/removes a phantom row — strictly worse.
+  - parse_bash_named_paths: every path a command names or cds into, for the folder it works
+    in (core/surface_injection gives a file a program wrote to the chat that works there);
+    a command that only reads names nothing.
+The write and delete parsers are conservative (under-match HARD): a MISSED write/delete
+just skips one surface; a FALSE one pops/removes a phantom row — strictly worse.
 
-Pure — no I/O, no imports beyond stdlib — unit-tested, callable on the hot path.
+Pure — no I/O — unit-tested, callable on the hot path.
 """
 from __future__ import annotations
 
+import os.path
 import re
 import shlex
+
+from core.shell_segments import command_tokens, git_subcommand_index, split_segments
 
 __all__ = [
     "parse_bash_write_targets",
     "parse_bash_heredoc_write_candidates",
     "parse_bash_delete_targets",
+    "parse_bash_named_paths",
+    "bash_only_reads",
 ]
 
 # run_4de279ca (Gate-2 F7): classify_relevance / _is_bookkeeping / _BOOKKEEPING_DIRS
@@ -176,10 +184,10 @@ def parse_bash_write_targets(command: str) -> list[str]:
 # b.py names both. Callers must confirm (the live emit checks the file's mtime
 # moved).
 _INTERP_HEREDOC_RE = re.compile(
-    r"(?:^|[\s;&|(/])(?:python[\d.]*|node|ruby|perl)\b[^\n|;&]*?(?<!<)<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1"
+    r"(?:^|[\s;&|(/])(?:python[\d.]{0,8}|node|ruby|perl)\b[^\n|;&]{0,1000}?(?<!<)<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1"
 )
 _BODY_WRITE_OP_RE = re.compile(
-    r"\.write_text\(|\.write_bytes\(|\bopen\([^)\n]*['\"][wax]b?\+?['\"]"
+    r"\.write_text\(|\.write_bytes\(|\bopen\([^)\n]{0,500}['\"][wax]b?\+?['\"]"
     r"|\bos\.replace\(|\bshutil\.(?:copy\w*|move)\(|writeFileSync\(|\bFile\.write\("
 )
 _PATH_LITERAL_RE = re.compile(r"['\"]((?:~|\.{1,2})?/?[\w@+~.-]+(?:/[\w@+~.-]+)*\.[A-Za-z0-9]{1,8})['\"]")
@@ -201,6 +209,7 @@ def parse_bash_heredoc_write_candidates(command: str) -> list[str]:
     out: list[str] = []
     lines = command.split("\n")
     i = 0
+    base, cds_to = "", 0      # the last ``cd`` before line ``cds_to``
     while i < len(lines):
         m = _INTERP_HEREDOC_RE.search(lines[i])
         if not m:
@@ -208,8 +217,10 @@ def parse_bash_heredoc_write_candidates(command: str) -> list[str]:
             continue
         delim = m.group(2)
         dash = "<<-" in lines[i][m.start():m.end()]
-        cds = _CD_RE.findall("\n".join(lines[: i + 1]))
-        base = cds[-1] if cds and (cds[-1].startswith("/") or cds[-1].startswith("~")) else ""
+        for ln in lines[cds_to : i + 1]:
+            for cd in _CD_RE.findall(ln):
+                base = cd if cd.startswith(("/", "~")) else ""
+        cds_to = i + 1
         body: list[str] = []
         i += 1
         while i < len(lines):
@@ -231,6 +242,147 @@ def parse_bash_heredoc_write_candidates(command: str) -> list[str]:
             if len(out) >= _MAX_HEREDOC_CANDIDATES:
                 return out
         i += 1
+    return out
+
+
+#: programs that write no file themselves. A chat that only looks into a folder has made
+#: nothing there, so its command is no claim to what appears in it meanwhile. A program left
+#: out of this list only claims as before; one added wrongly would lose a chat its files.
+_READERS = frozenset({
+    "ls", "stat", "cat", "head", "tail", "wc", "file", "du", "less", "grep", "egrep", "fgrep",
+    "rg", "jq", "cut", "tr", "diff", "cmp", "md5", "md5sum", "shasum", "sha1sum", "sha256sum",
+    "basename", "dirname", "realpath", "readlink", "pwd", "echo", "printf", "test", "[", "[[",
+    "true", "sleep", "ffprobe", "open", "xdg-open", "for", "done", "fi",
+})
+_GIT_READERS = frozenset({"status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse"})
+#: shell words in front of a program
+_KEYWORDS = frozenset({"do", "then", "else", "if", "elif", "while", "until", "!", "{"})
+#: a ``sed`` script that only prints lines
+_SED_PRINTS = re.compile(r"[\d,$;~+pq=! ]+")
+#: a program run inside a word, whose name is not looked at here
+_RUNS_INSIDE = ("$(", "`", "<(", ">(")
+#: a redirection into a file: any ``>`` but a copied descriptor and /dev/null
+_INTO_FILE_RE = re.compile(r">(?!\(|[>|]?\s*/dev/(?:null|stdout|stderr)(?:\s|$)|&\s*[\d-])")
+_COMMENT_RE = re.compile(r"(?m)(?:^|(?<=\s))#.*$")
+_HOME_WORD_RE = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
+_GLOB_RE = re.compile(r"[*?\[]")
+_SHELLS = frozenset({"bash", "sh", "zsh"})
+_MAX_NAMED_PATHS = 200
+
+
+def _only_reads(tokens: "list[str]") -> bool:
+    """The program *tokens* run only reads: a reader, a ``find`` that runs nothing, a ``sed``
+    that prints, a git query; with no program run inside its words and no output into a file.
+    An assignment alone writes nothing. Unsure is False."""
+    if any(mark in t for t in tokens for mark in _RUNS_INSIDE):
+        return False
+    if _INTO_FILE_RE.search(" ".join(tokens).replace(">>", ">")):
+        return False
+    tokens = command_tokens(tokens)
+    if not tokens:
+        return True
+    name = os.path.basename(tokens[0])
+    if name == "find":
+        return not any(t.startswith(("-exec", "-ok", "-delete", "-fprint", "-fls")) for t in tokens)
+    if name == "sed":
+        script = [t for t in tokens[1:] if not t.startswith("-")][:1]
+        return (not any(t.startswith(("-i", "--in-place", "-e", "-f", "--")) for t in tokens)
+                and bool(script) and _SED_PRINTS.fullmatch(script[0]) is not None)
+    if any(t.startswith("--output") for t in tokens):
+        return False
+    if name == "git":
+        k = git_subcommand_index(tokens)
+        return k < len(tokens) and tokens[k] in _GIT_READERS
+    return name in _READERS
+
+
+def _program_segments(command: str) -> "list[list[str]] | None":
+    """*command*'s segments without heredoc text and grouping brackets; None: unreadable."""
+    text = _blank_heredocs(command)
+    segments = split_segments(text)
+    if segments is None:      # an apostrophe in a comment: read it without the comments
+        segments = split_segments(_COMMENT_RE.sub("", text))
+    if segments is None:
+        return None
+    out = []
+    for tokens in segments:
+        # brackets that group (``(cd x && y)``), not the end of a ``$(…)``
+        words = [t for t in (tok.lstrip("(") if any(m in tok for m in _RUNS_INSIDE)
+                             else tok.lstrip("(").rstrip(")") for tok in tokens) if t]
+        first = next((k for k, w in enumerate(words) if w not in _KEYWORDS), len(words))
+        out.append(words[first:])
+    return out
+
+
+def bash_only_reads(command: str) -> bool:
+    """Every program *command* runs only reads. False for what cannot be read."""
+    segments = _program_segments(command)
+    return segments is not None and all(
+        t[:1] in (["cd"], ["pushd"], ["popd"]) or _only_reads(t) for t in segments)
+
+
+def parse_bash_named_paths(command: str, base: str, home: str, _nested: bool = False) -> list[str]:
+    """The paths *command* names where it may write, absolute: for each program it runs, the
+    folder a ``cd`` before put it in and each of its words, read from there (*base* until the
+    first ``cd``; ``~`` / ``$HOME`` is *home*). A word is not known to be a path: the caller
+    asks the disk. ``NAME=path`` and ``--opt=path`` give the path, a glob the folder before it,
+    ``bash -c '…'`` its own words, an interpreter's heredoc the paths its writes name
+    (``parse_bash_heredoc_write_candidates``); any other heredoc is text. A program that only
+    reads (``_only_reads``) names nothing. After a ``cd`` to a folder that cannot be told (a
+    variable), a relative word says nothing. Pure, never raises; at most
+    ``_MAX_NAMED_PATHS`` paths."""
+    out: list[str] = []
+    cur: "str | None" = base
+    looped: list[str] = []      # what a ``for`` goes over: named once a program works on it
+
+    def full(word: str) -> "str | None":
+        word = _HOME_WORD_RE.sub(lambda _m: home, word)
+        g = _GLOB_RE.search(word)
+        if g:
+            word = word[:g.start()].rpartition("/")[0]
+        if not word or len(word) > 1024 or "$" in word or "`" in word or "\x00" in word:
+            return None
+        if not word.startswith("/"):
+            if cur is None:
+                return None
+            word = os.path.join(cur, word)
+        return os.path.normpath(word)
+
+    def add(path: "str | None") -> None:
+        if path and path.startswith("/") and path not in out and len(out) < _MAX_NAMED_PATHS:
+            out.append(path)
+
+    for tokens in _program_segments(command) or []:
+        if tokens and tokens[0] in ("cd", "pushd"):
+            where = [t for t in tokens[1:] if not t.startswith("-")]
+            cur = full(where[0]) if where else None
+            continue
+        if _only_reads(tokens):
+            if tokens[:1] == ["for"]:
+                looped += [p for p in map(full, tokens[3:]) if p]
+            continue
+        program = command_tokens(tokens)
+        for path in looped:
+            add(path)
+        script = None
+        if not _nested and program and os.path.basename(program[0]) in _SHELLS:
+            flag = next((k for k, t in enumerate(program) if re.fullmatch(r"-[a-z]*c", t)), None)
+            script = program[flag + 1] if flag is not None and flag + 1 < len(program) else None
+        if script is not None:
+            if cur != base and not bash_only_reads(script):
+                add(cur)
+            for path in parse_bash_named_paths(script, cur or "", home, True):
+                add(path)
+            continue
+        if cur != base:
+            add(cur)
+        for tok in tokens:
+            if tok.startswith("-") or re.match(r"[A-Za-z_]\w*=", tok):
+                tok = tok.partition("=")[2]
+            add(full(tok))
+    cur = base
+    for lit in parse_bash_heredoc_write_candidates(command):
+        add(full(lit))
     return out
 
 

@@ -86,6 +86,7 @@ core/projection_layer.py:ProjectionLayer._project  # exempt: projected skill cop
 core/projection_layer.py:project_experts  # exempt: projected expert prompts under .claude/experts/
 core/security_hooks.py:create_active_run_commit_gate._gate  # exempt: via gate_force: force_bypass audit log
 core/security_hooks.py:create_audit_marker_write_gate.audit_marker_write_gate  # exempt: via gate_force: force_bypass audit log
+core/session_router.py:SessionRouter._record_canvas_output  # exempt: via session_outputs.submit: the session's Canvas record, JSON under <app data>/state/canvas_sessions; no governed file
 core/session_router.py:SessionRouter._run_conversation_impl  # exempt: opener.open(session_id, unit) is a session opener, not a file (mode unreadable: flagged fail-closed)
 core/session_router.py:SessionRouter.run_conversation  # exempt: via computer_use.on_person_message: computer_use_stopped/<session>, the marker of the person's Stop
 core/session_state_persistence.py:load_persisted_state  # exempt: session state file
@@ -99,6 +100,7 @@ core/store_backup.py:_rmtree  # exempt: no guard of its own; removes snapshot di
 core/store_backup.py:_unlink  # exempt: removes a torn copy inside a snapshot being written (_capture) and restore's own <name>.restoring-<ts> temp file next to the destination (_remove_own_temp)
 core/store_backup.py:_write_json  # exempt: snapshot manifest, COMPLETE marker and .last-run.json under backups/stores
 core/store_backup.py:restore  # exempt: the person's CLI restore of a snapshot version; never overwrites, the existing file is renamed to .before-restore-<ts> first
+core/surface_injection.py:deliver  # exempt: via session_outputs.submit: the session's Canvas record, JSON under <app data>/state/canvas_sessions; the module names Knowledge only to say which folders chats share
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._write_legacy_marker  # exempt: .legacy_cleaned marker at the workspace root, not a governed file
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._cleanup_legacy_content._migrate_kb_to_library  # exempt: marker-gated one-time legacy cleanup of pre-restructure SwarmWS
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._ensure_default_project._provision  # exempt: provisioning; creates DDD files only when absent

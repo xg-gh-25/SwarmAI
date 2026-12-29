@@ -46,6 +46,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Optional
 
+from .open_commands import OpenCommands
 from .process_compat import is_windows, kill_pid, probe_pid
 from .retry_manager import RetryManager
 from .turn_notice import turn_notice_event
@@ -1004,6 +1005,10 @@ class SessionUnit:
         # tool_use_id → (start_time, tool_name). Value is a tuple so the
         # watchdog can apply a per-tool-type open window (Agent/Bash run long).
         self._open_tool_uses: dict[str, tuple[float, str]] = {}
+        # The Bash and file tool calls that run or ended a moment ago, sub-agents' and
+        # background commands' included, fed by the stream reader: whose file a program
+        # wrote (surface_injection). Kept across a respawn.
+        self.open_commands = OpenCommands()
         self._tool_hang_interrupted: bool = False
         # Wall-clock of the last SUCCESSFUL warm tool-hang interrupt; gates the
         # force-kill backstop for TOOL_HANG_INTERRUPT_GRACE_S so interrupt()
@@ -1325,6 +1330,7 @@ class SessionUnit:
             # the hook context outlives this client: a respawn's reader feeds the same
             # ledger the session's restatement_gate reads
             ledger=ledger_for(getattr(self, "_hook_session_context", None)),
+            commands=getattr(self, "open_commands", None),   # getattr: fixtures built with __new__
         )
         self._stream_reader.start()
 
@@ -2166,9 +2172,9 @@ class SessionUnit:
 
         Public accessor over the internal ``_open_tool_uses`` tracker (populated
         on ToolUseBlock start, popped on its ToolResultBlock). Used by Canvas
-        Layer-2 live-surfacing (surface_injection) to gate: only surface a
-        workspace write LIVE while the active session's agent is actually running
-        a tool — so a background-job write during an idle-tool chat is not
+        Layer-2 (surface_injection) for a file no chat's folder tells the owner of:
+        the single streaming chat gets it only while its agent is actually running a
+        tool — so a background-job write during an idle-tool chat is not
         mis-attributed. Covers ALL tools (Bash/Write/Agent); for a sub-agent the
         parent's Agent-tool stays open across the whole sub-agent run. Fail-safe:
         never raises (a missing tracker reads as no open tools)."""

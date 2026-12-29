@@ -1,0 +1,16 @@
+# A turn whose files are written by a program it starts, not by the call: a film and a page in
+# the work's out/, a clip in build/. The call names none of them; the answer names the first two.
+steps:
+  - text: "I will make the film and its page."
+    tool_use:
+      name: Bash
+      input:
+        description: Run the script that makes the film
+        command: |-
+          mkdir -p Projects/Walk/assets/film/out Projects/Walk/assets/film/build && cd Projects/Walk/assets/film && printf '%s\n' \
+            'from pathlib import Path' \
+            'Path("build/S01.mp4").write_bytes(b"clip")' \
+            'Path("out/walk-film.mp4").write_bytes(b"film")' \
+            'Path("out/walk-page.html").write_text("<!doctype html><title>Walk page</title><h1>Made by a script</h1>")' \
+            > make.py && python3 make.py && echo made
+  - text: "The film is `Projects/Walk/assets/film/out/walk-film.mp4` and its page is `Projects/Walk/assets/film/out/walk-page.html`. The script is `Projects/Walk/assets/film/make.py`."

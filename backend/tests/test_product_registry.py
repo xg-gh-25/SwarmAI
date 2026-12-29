@@ -395,7 +395,7 @@ class TestLayer4CrossBoundaryE2E:
         import core.workspace_surface_watcher as wsw
 
         # Neutralize ONLY the far leaf (the SSE emit) — NOT the registry seam.
-        monkeypatch.setattr(wsw.surface_injection, "publish_file_event", lambda ev: None)
+        monkeypatch.setattr(wsw.surface_injection, "publish_file_event", lambda ev, router=None: None)
 
         deck = git_ws / "Projects" / "AIDLC" / "assets" / "deck.html"
         deck.parent.mkdir(parents=True)
@@ -419,7 +419,7 @@ class TestLayer4CrossBoundaryE2E:
         assert the deck is then ABSENT — proving the real hook is what writes it."""
         import core.workspace_surface_watcher as wsw
 
-        monkeypatch.setattr(wsw.surface_injection, "publish_file_event", lambda ev: None)
+        monkeypatch.setattr(wsw.surface_injection, "publish_file_event", lambda ev, router=None: None)
         # REVERT the contract: register_batch becomes a no-op (as if the hook line
         # were removed). The store must then NOT contain the deck.
         monkeypatch.setattr(

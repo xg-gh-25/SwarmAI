@@ -23,6 +23,9 @@ continue_with_cmd_permission, run_injected_turn) gets ONE ``TurnWriter``:
   session and every entry is removed by its own writer's ``close()``.
 - ``record_outcome(block)``: the turn's ``turn_outcome`` block (core/turn_outcome),
   written by ``SessionRouter._published_turn`` before ``close()`` for a started turn.
+- At the ``result``, the files its final answer hands over (the main agent's text after its
+  last tool call) go into the session's Canvas record (core/answer_outputs); their
+  ``file_changed`` events are among those to deliver before it.
 - ``flush()``: writes what is held now and keeps the writer open — for a write
   into the running turn from outside it (``_persist_stop_receipt`` flushes
   ``running(sid)`` first), so the turn's rows keep the order the turn showed.
@@ -78,6 +81,7 @@ class TurnWriter:
         # the turn's tool calls not yet answered, {tool_use id: (name, display object)}:
         # each result is recorded with its call (third-party or not), and they go with the turn
         self._tool_calls: dict[str, tuple[str, Any]] = {}
+        self._answer: list[str] = []   # the main agent's text since its last tool call
         self._fresh_segment = False   # a steer's segment with no assistant row yet
         self._closed = False
         self._outcome_recorded = False   # record_outcome writes one block per turn
@@ -127,13 +131,33 @@ class TurnWriter:
                     # a step's result and the model's next message (SIGKILL, no
                     # finally) must not lose a result the user was shown
                     await self._write_results_now()
-                return out
+                answer = self._answer_so_far(event)
             except Exception as exc:  # noqa: BLE001 — persistence never wedges the turn
                 logger.error("turn_writer.write_failed session_id=%s type=%s: %s",
                              self._session_id, event.get("type"), exc)
                 return []
             finally:
                 TRANSCRIPT_FEED_SUPPRESSED.reset(token)
+        if answer:       # outside the lock: a Stop's flush does not wait for it
+            from core import answer_outputs
+            out = [*out, *await answer_outputs.record(self._session_id, answer)]
+        return out
+
+    def _answer_so_far(self, event: dict) -> str:
+        """Keep the turn's final answer as it is streamed; at the result, give it."""
+        if event.get("type") == "assistant":
+            for b in event.get("content") or []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_use" and not b.get("parent_tool_use_id"):
+                    self._answer.clear()
+                elif b.get("type") == "text":
+                    self._answer.append(str(b.get("text") or ""))
+        elif event.get("type") == "result":
+            text = "\n".join(self._answer)
+            self._answer.clear()
+            return text
+        return ""
 
     async def _steer_segment(self, event: dict) -> None:
         """The CLI read a steer at this point of the turn: start its segment."""

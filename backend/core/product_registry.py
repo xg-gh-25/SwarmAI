@@ -81,7 +81,7 @@ _STORE_VERSION = 1
 # re-backfill ADDS/refreshes via register_batch AND runs _purge_excluded, which drops
 # stored rows a NEW exclusion rule now rejects — so a version bump both re-adds with the
 # new logic AND removes now-excluded noise (register_batch alone never removes).
-_BACKFILL_VERSION = 6  # 6: Knowledge/Mockups is a deliverable, so its files a kind-based rule left out are found
+_BACKFILL_VERSION = 7  # 7: a film, and a document directly in a work's out/, are deliverables
 
 # Run 2 AC4: bounded store. Registering past this cap evicts the OLDEST entries by
 # last_touched inside the same flock-guarded _upsert (never a parallel writer, P8).
@@ -108,7 +108,8 @@ _PRODUCT_DIR_SEGMENTS: tuple[str, ...] = (
 # Dependency / vendor trees whose nested ``assets/`` dirs are NOT user products
 # (a package ships its own ``assets/`` media/creds). If any of these segments
 # appears in the path, the product-dir allowlist does NOT apply — 3rd-party
-# content, not a SwarmAI product. (Gate-2 Claim 3 + Red-Team.)
+# content, not a SwarmAI product. (Gate-2 Claim 3 + Red-Team.) One exception: a
+# document directly in a work's own ``out/`` (``_in_works_out``).
 _DEPENDENCY_SEGMENTS: frozenset[str] = frozenset({
     "node_modules", "vendor", ".venv", "venv", "site-packages", "dist", "build",
     "__pycache__", "target", ".next", ".nuxt", "bower_components", "Pods",
@@ -257,13 +258,24 @@ def _is_garbage(rel_path: str) -> bool:
     return False
 
 
+def _in_works_out(parts: list[str]) -> bool:
+    """True for a document directly in the ``out/`` of a work under a product dir
+    (``Projects/X/assets/film/out/page.html``): there ``out`` is where a work's scripts put
+    what they finished. Deeper in it is an exported site's own tree, and one above the
+    product dir is a build's (``out/assets/``); an image there is a part or a frame."""
+    lower = [p.lower() for p in parts]
+    return (len(lower) > 2 and lower[-2] == "out" and "out" not in lower[:-2]
+            and Path(parts[-1]).suffix.lower() in _PRODUCT_EXTENSIONS - _ASSET_IMAGE_EXTENSIONS)
+
+
 def _under_product_dir(rel_path: str) -> bool:
     """True iff rel_path is a real PRODUCT under an allowlisted dir.
 
     Three gates, ALL must hold: (1) a whitelisted product SEGMENT (``assets`` /
     ``Library`` / ``Pollinate`` / ``deliverables`` — NOT ``Attachments``, removed
     run_fe228bc0 as it is INPUT not a product) appears in the path; (2) NO dependency/vendor segment appears
-    (``node_modules/.../assets/...`` is 3rd-party — Gate-2 Claim 3); (3) the basename
+    (``node_modules/.../assets/...`` is 3rd-party — Gate-2 Claim 3), but for a work's own
+    ``out/`` (``_in_works_out``); (3) the basename
     has a known PRODUCT EXTENSION (media/document — the Red-Team positive-allowlist
     fix). A secret/config/no-extension file under assets/ fails gate 3 → NOT a
     product-dir file → falls to normal kind classification → dropped as Other. This
@@ -276,6 +288,8 @@ def _under_product_dir(rel_path: str) -> bool:
     parts = [p for p in Path(rel_path).parts if p not in (".", "")]
     # Case-insensitive segment match (macOS/APFS is case-insensitive; Assets==assets).
     lower_parts = {p.lower() for p in parts}
+    if _in_works_out(parts):
+        lower_parts.discard("out")
     if {d.lower() for d in _DEPENDENCY_SEGMENTS}.intersection(lower_parts):
         return False
     if not {s.lower() for s in _PRODUCT_DIR_SEGMENTS}.intersection(lower_parts):
@@ -573,6 +587,16 @@ class ProductRegistry:
             return r is not None and self._classify(r[1], True) is not None
         except Exception:  # noqa: BLE001 — a display aid: unknown = not a product
             logger.debug("is_ignored_product failed for %s", abs_path, exc_info=True)
+            return False
+
+    def may_be_product(self, abs_path: str) -> bool:
+        """Does the product rule keep *abs_path* unless git ignores it? Pure (no git call),
+        never raises."""
+        try:
+            r = self._resolve(abs_path)
+            return r is not None and self._classify(r[1], None) is not None
+        except Exception:  # noqa: BLE001 — only orders a list
+            logger.debug("may_be_product failed for %s", abs_path, exc_info=True)
             return False
 
     def _classify(
@@ -1015,7 +1039,12 @@ class ProductRegistry:
                     for fn in filenames:
                         if Path(fn).suffix.lower() not in _SCAN_EXTENSIONS:
                             continue
-                        if not _under_product_dir(str((Path(dirpath) / fn).relative_to(self.workspace_root))):
+                        rel_path = str((Path(dirpath) / fn).relative_to(self.workspace_root))
+                        if not _under_product_dir(rel_path):
+                            continue
+                        # Found long after it was made, a page in ``out/`` is as likely an
+                        # exported site's: only a file seen as it is written counts there.
+                        if Path(dirpath).name.lower() == "out" and not is_finished_film(rel_path):
                             continue
                         # Layer 2 (Gate-2 HIGH): a secret-named product-extension file
                         # under a gitignored product dir is NOT surfaced.

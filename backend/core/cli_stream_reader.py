@@ -61,6 +61,10 @@ end frame, or until it has gone longer than its cap without a sign of life
 (``BG_AGENT_SILENCE_CAP_S`` / ``BG_SILENT_TASK_CAP_S``; logged once), so a lost end
 frame can no longer exempt its session from reclaim forever.
 
+Running commands (``commands``, core/open_commands, the session's own): told when each Bash
+and file tool call starts and ends, a sub-agent's and a background command's included, so a
+file a program wrote can be given to the chat whose command works in its folder.
+
 Restatement ledger (``ledger``, core/restatement_gate): where the CLI consumes a user
 message (a claimant's turn opening, an echo, a transfer, a steer read) the ledger starts a
 segment under that claim's ``person_key``, and a turn's end (its result, or an idle that
@@ -92,9 +96,12 @@ from core.awake_clock import awake_time  # liveness durations exclude sleep
 from collections import OrderedDict
 from typing import Any, Callable, Optional
 
-from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, ToolUseBlock, UserMessage
+from claude_agent_sdk import (
+    AssistantMessage, ResultMessage, SystemMessage, ToolResultBlock, ToolUseBlock, UserMessage,
+)
 
 from core.background_agents import normalize_status  # the one terminal-status list
+from core.open_commands import OpenCommands
 
 logger = logging.getLogger(__name__)
 
@@ -269,6 +276,7 @@ class CliStreamReader:
         on_steer_echo: Optional[Callable[[str, str], None]] = None,
         on_steer_end: Optional[Callable[[str, str, bool], None]] = None,
         ledger: Any = None,
+        commands: Optional[OpenCommands] = None,
     ) -> None:
         self._client = client
         # core/restatement_gate.TurnTextLedger: told where each consumed user message
@@ -300,6 +308,7 @@ class CliStreamReader:
         self._bg_tool: dict[str, str] = {}  # its Agent call's tool_use_id -> task_id
         # a sub-agent's call (tool_use_id) -> the outermost Agent call it works under
         self._call_agent: "OrderedDict[str, str]" = OrderedDict()
+        self._open_commands = commands if commands is not None else OpenCommands()
         self._bg_frames = 0  # background sub-agent frames seen with no turn open
         self.error: Optional[BaseException] = None
 
@@ -406,6 +415,16 @@ class CliStreamReader:
         (``awake_time()``), None when none does."""
         live = self.background_tasks
         return max((t.last_at for tid, t in list(self._bg.items()) if tid in live), default=None)
+
+    def _note_calls(self, msg: Any) -> None:
+        """Keep the commands that run (core/open_commands): a call starts with its
+        ``tool_use`` and ends with its result, whoever made it; one left running in the
+        background (its task runs) ends with the task."""
+        for b in msg.content if isinstance(msg.content, list) else ():
+            if isinstance(b, ToolUseBlock):
+                self._open_commands.started(b.id, b.name, b.input, self._call_agent.get(b.id))
+            elif isinstance(b, ToolResultBlock) and b.tool_use_id not in self._bg_tool:
+                self._open_commands.ended(b.tool_use_id, self._bg_tool)
 
     def _bg_untool(self, task_id: Optional[str]) -> None:
         """Drop *task_id*'s tool_use_id mapping, only if it still points at it."""
@@ -545,6 +564,8 @@ class CliStreamReader:
         self._claims.clear()
         self._bg.clear()
         self._bg_tool.clear()
+        self._open_commands.end_all()
+        self._open_commands = OpenCommands()    # a later end of ours is no end of the next reader's
 
     def _deliver(self, msg: Any) -> None:
         if self._open is not None:
@@ -680,6 +701,8 @@ class CliStreamReader:
         parent = getattr(msg, "parent_tool_use_id", None)
         if parent and isinstance(msg, AssistantMessage):
             self._note_agent_calls(parent, msg)
+        if isinstance(msg, (AssistantMessage, UserMessage)):
+            self._note_calls(msg)
         if parent and self._bg_tool:
             # its sub-agent is working. shortcut: a foreground Agent nested inside a
             # background agent streams under the nested call's id, which is not
@@ -714,6 +737,7 @@ class CliStreamReader:
                             self._merged._end(TurnAbandoned("the CLI went idle before the turn's result"))
                         self._open = None
                         self._merged = None
+                        self._open_commands.end_all(self._bg_tool)
                         self._segment(None)
                     self._mark_idle()
                 else:
@@ -731,6 +755,7 @@ class CliStreamReader:
                                             agent=self._call_agent.get(tool) if tool else None)
                     if tool:
                         self._bg_tool[tool] = tid
+                        self._open_commands.left_running(tool)
             elif sub == "task_notification" or (
                     sub == "task_updated"
                     and normalize_status(_patch_status(data)) is not None):
@@ -745,6 +770,9 @@ class CliStreamReader:
                 self._notif_count += 1
                 self._notif_at = awake_time()
                 self._pending_stale_logged = False
+                ended = self._bg.get(data.get("task_id"))
+                if ended is not None and ended.tool_use_id:
+                    self._open_commands.ended(ended.tool_use_id, self._bg_tool)
                 self._bg_untool(data.get("task_id"))
                 self._bg.pop(data.get("task_id"), None)
             elif sub in ("task_updated", "task_progress"):
@@ -838,6 +866,7 @@ class CliStreamReader:
             ts._end()
         self._open = None
         self._merged = None
+        self._open_commands.end_all(self._bg_tool)
         self._segment(None)  # what follows is no longer that message's turn
         if not self._state_seen:
             self._mark_idle()

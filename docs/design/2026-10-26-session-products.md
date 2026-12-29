@@ -54,9 +54,12 @@ writing three files yields three blocks.
 - **File**: a `file_changed` the orchestrator already emits, with a product kind
   (`content`, `knowledge`, `external-diff`, `external-nodiff`; the router's existing
   `_DELIVERABLE_KINDS`). The same event feeds `session_outputs` (rail), so rail and turn
-  cannot disagree. Code files in bound repos and run worktrees stay `source` and keep
-  their existing home, the `turn_changes` card section and the landing row
-  (`2026-10-25-turn-attention-tiers.md` step 3). Pipeline run documents: §1 last row.
+  cannot disagree about it. (Since 2026-12-29 the rail also lists what a program wrote,
+  which no call of the turn names: `2026-10-26-artifacts-one-rule.md` §2b. The turn's rows
+  and card still list only what its calls name.) Code files in bound repos and run
+  worktrees stay `source` and keep their existing home, the `turn_changes` card section and
+  the landing row (`2026-10-25-turn-attention-tiers.md` step 3). Pipeline run documents: §1
+  last row.
 - **Remote**: a call listed in a new table `core/turn_products.py :: REMOTE_PRODUCTS`,
   keyed by exact tool name, and for action-dispatch tools by exact `tool_input.action`
   value. Each entry names: the action label, which input field is the target, and which
