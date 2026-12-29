@@ -263,10 +263,17 @@ implementations in `security_hooks.py`). By category:
    table does not name, `sh -c`, a heredoc a shell reads), and the same words as data
    (`echo`, `grep`, a quoted string, a heredoc written to a file) are not. A program an
    expansion names (`$SHELL x.sh`, `$x`, `eval "$x"`) is what the command says the variable
-   holds; when it does not say, whatever the command wrote down is judged. What it cannot
+   holds; when it does not say, whatever the command wrote down is judged. Arguments in a
+   variable (`git $A`) are read as the value the command gives it, a file one line writes and
+   another runs (`bash -c ./x.sh`) as its text, and a program written with its path
+   (`/usr/bin/sudo`) by its name; with more values than are tried (thousands) the person is
+   asked. What it cannot
    follow (text that does not parse, hundreds of nested command lines) is judged as text, and
    so is a command on which the gate itself fails (`judged_even_when_it_fails`). Not
-   seen: arguments held in a variable (`git $A`), a program an interpreter's code starts, what runs on another
+   seen: arguments in a variable whose value the command does not show (`git $ARGS`, `read A`,
+   `A=$(…)`; nobody is asked for that alone), or that a nested line sets (`eval "A=…"`, a
+   sourced file), the arguments of a function or a script (`f() { git "$@"; }`), a default
+   written in an argument (`git ${A:-…}`), a program an interpreter's code starts, what runs on another
    machine or in a container, a download saved to a file first. A new rule about a program
    asks that reader, never the command text. `dangerous_command_gate` (Bash) and `external_approval_gate` (non-Bash)
    route those through `PermissionManager` (`permission_manager.py`): a card in plain words

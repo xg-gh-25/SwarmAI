@@ -55,7 +55,7 @@ from .command_wrappers import (  # noqa: F401 -- the gate's wrapper names, kept 
     _NPM_VALUE_OPTS, _JS_PM_VALUE_OPTS, _JS_PM_EXEC_SUBCOMMANDS,
     _JS_EXEC_VALUE_OPTS, _skip_dash_opts, _unwrap_program, _JS_PM_SHELL_MODE_SUBCOMMANDS,
     _JS_PM_SHELL_PROGRAMS, _PNPM_SHORT_VALUE_FLAGS, _npm_call_command,
-    _js_pm_shell_c_command, _wrapper_chdir, _chdir_join, _BACKEND_REFS,
+    _js_pm_shell_c_command, _wrapper_chdir, _chdir_join, _BACKEND_REFS, _PLAIN, RUN_ANOTHER,
 )
 
 logger = logging.getLogger(__name__)
@@ -875,7 +875,8 @@ def _remote_effects(command: str) -> "list[tuple[str, str]]":
     remote what the person approves every time (§3.1 items 1-3, ``_segment_remote_effect``),
     however it is launched (_read_command). Of what cannot be read (the command, or a line it
     hands to a shell): ``[("unknown", the match)]`` when a declared signature is literally in
-    the text (``_remote_fallback_re``), else []."""
+    the text (``_remote_fallback_re``), else []. So is a command with more values of its
+    variables than are tried (_filled)."""
     read = _read_command(command)
     out: list[tuple[str, str]] = []
     for f in map(list, read.forms):
@@ -890,7 +891,7 @@ def _remote_effects(command: str) -> "list[tuple[str, str]]":
         m = _remote_fallback_re().search(text)
         if m:
             return [("unknown", m.group(0))]
-    return out
+    return out or [("unknown", text) for text in read.unfilled]
 
 
 #: what ``_mask_literal_dollars`` writes for a ``$`` the shell does not expand
@@ -1142,6 +1143,8 @@ def _is_reserved_action(command: str, reserved: "list[str] | set[str]") -> Optio
     if not wanted:
         return None
     read = _read_command(command)
+    if read.unfilled:                    # more values of its variables than are tried (_filled)
+        return wanted[0]
     found: set[str] = {a for a in wanted for text in read.unread
                        if _RESERVED_FALLBACK_RE[a].search(_normalize_newlines_quote_aware(text))}
     for f in read.forms:
@@ -3078,8 +3081,8 @@ def _command_as_run(command: str) -> str:
     text mentions a dangerous command is not asked about. Kept whole, fail closed: a
     heredoc fed to anything else (a shell, an interpreter), an unquoted one (the shell
     expands its body), and every heredoc of a line that may run what it wrote
-    (``_RUNS_A_SHELL_RE``, or a program an expansion names that the reader finds it handed to:
-    ``"$B" x.sh``)."""
+    (``_RUNS_A_SHELL_RE``, or whose body the reader finds handed to a shell: ``"$B" x.sh``,
+    ``env ./x.sh``)."""
     if "<<" not in command:
         return command
     lines = command.split("\n")
@@ -3114,9 +3117,8 @@ def _command_as_run(command: str) -> str:
     shown = "\n".join(out)
     if _RUNS_A_SHELL_RE.search(shown):
         return command
-    read = _read_command(command)
-    named = any("$" in f[0] and f[0] not in _BACKEND_REFS and not _ASSIGN_WORD_RE.match(f[0]) for f in read.forms)
-    return command if named and any(b and b in line for b in blanked for line in read.lines) else shown
+    run = _read_command(command).lines
+    return command if any(b and b in line for b in blanked for line in run) else shown
 
 
 def _matches_pattern(command: str, pattern: str) -> bool:
@@ -3135,6 +3137,15 @@ _DOWNLOAD_PATTERNS = {"curl *|bash*": ("curl", True), "curl *|sh*": ("curl", Fal
                       "wget *|bash*": ("wget", True), "wget *|sh*": ("wget", False)}
 
 
+def _as_patterns_read(form: "Sequence[str]") -> "tuple[str, ...]":
+    """The command line of *form*, as written and, for a program written with its path
+    (``/usr/bin/sudo ls``), by its name: the patterns name programs."""
+    line = " ".join(form).replace(_LITERAL_DOLLAR, "$")
+    if "/" not in form[0] or _ASSIGN_WORD_RE.match(form[0]):
+        return (line,)
+    return line, " ".join([os.path.basename(form[0]), *form[1:]]).replace(_LITERAL_DOLLAR, "$")
+
+
 def _runs_pattern(command: str, pattern: str) -> bool:
     """*command* is what the danger pattern *pattern* describes, wherever in it that stands
     and whatever launches it (_read_command): a command it runs, a file it writes (``>
@@ -3149,7 +3160,7 @@ def _runs_pattern(command: str, pattern: str) -> bool:
             _matches_pattern(command, pattern) or any(_matches_pattern(t, pattern) for t in read.lines)):
         return True
     return any(fnmatch.fnmatch(t, pattern) for t in
-               (*(" ".join(f).replace(_LITERAL_DOLLAR, "$") for f in read.forms), *read.writes))
+               (*(line for f in read.forms for line in _as_patterns_read(f)), *read.writes))
 
 
 #: the built-in patterns that begin with a program's name
@@ -3378,7 +3389,11 @@ def _store_root_hits(command: str, cwd: str = "", _depth: int = 0) -> "list[tupl
                 out.append(("delete" if verb == "rm" else "move", name, path or op))
     for line in read.lines if read else ():
         out += _store_root_hits(line, cwd, _depth + 1)
-    return out
+    # `A='Projects/X /tmp'; mv $A`, in each directory the command goes to
+    filled = [f for f in read.filled if os.path.basename(f[0]) in ("rm", "mv")] if read and not out else []
+    dirs = dict.fromkeys(cur for text in ((command, *read.lines) if filled else ())
+                         for _seg, cur in _segments_with_dirs(text, cwd) or ())
+    return out + list(dict.fromkeys(hit for f in filled for cur in dirs for hit in _store_root_hits(shlex.join(f), cur, 1)))
 
 
 def _publish_parts(command: str) -> "str | None":
@@ -4136,7 +4151,7 @@ def _listed_in_text(command: str, patterns: "list[str]") -> "str | None":
     forms, writes, downloads = _text_forms(text)
     if downloads:
         return f"{downloads[0][0]} … | {downloads[0][1]}"
-    for words, line in [(f, " ".join(f)) for f in forms] + [([], w) for w in writes]:
+    for words, line in [(f, line) for f in forms for line in _as_patterns_read(f)] + [([], w) for w in writes]:
         if any(fnmatch.fnmatch(line, p) for p in patterns) or (words and (
                 _segment_remote_effect(words) or "publish_release" in _segment_reserved(words))):
             return line
@@ -4917,7 +4932,8 @@ class _Inside:
 #: written after a heredoc's delimiter when an _Inside is filled: the number of its body
 _BODY_MARK = "\ue001"
 #: written before a quoted or escaped operator (``';'``, ``\\(``) when an _Inside is filled:
-#: shlex drops the quotes, and the word would read as the operator
+#: shlex drops the quotes, and the word would read as the operator; and before a ``$`` inside
+#: double quotes, whose value stays one word
 _WORD_MARK = "\ue002"
 #: around the number of an _Inside piece: a substitution inside double quotes, whose own
 #: quotes shlex would read as the word's
@@ -5047,7 +5063,7 @@ def _normalize_newlines_quote_aware(command: str, inside: "_Inside | None" = Non
                 text, i = _backtick_end(command, i)
                 inside.substitutions.append(text)
                 out.append(inside.keep(f"$({text})")); continue
-            out.append(c)
+            out.append(_WORD_MARK + c if c == "$" and ctx == "dq" and inside is not None else c)
             if c == '"' and ctx == "dq":
                 stack.pop(); opened.pop()
             i += 1
@@ -6167,6 +6183,10 @@ def _gate_shell_segments(
     return [list(seg) for seg in split.segments]
 
 
+class _OneWord(str):
+    """A word whose every ``$`` stands in double quotes: whatever they give, it stays one."""
+
+
 class _Split(NamedTuple):
     """One command line as _split_segments reads it; the tuples are per segment."""
     segments: "tuple[tuple[str, ...], ...]"
@@ -6244,6 +6264,8 @@ def _split_text(command: str) -> "_Split | None":
     for tok in tokens:
         if not tok or not set(tok) <= set(_GATE_PUNCT_CHARS):
             word = inside.word(tok)
+            if _WORD_MARK + "$" in tok and not re.search(rf"(?<!{_WORD_MARK})\$", tok):
+                word = _OneWord(word)
             if not operator:
                 cur.append(word)
             elif operator in _WRITE_OPERATORS:
@@ -6293,18 +6315,32 @@ class _Read(NamedTuple):
     writes: "tuple[str, ...]"                  # what its redirects write: ``> f``, ``>> f``
     downloads: "tuple[tuple[str, str], ...]"   # (downloader, shell) of each download a shell runs
     deep: bool                                 # there is more than is read
+    filled: "tuple[tuple[str, ...], ...]"      # of forms, those _filled gave
+    unfilled: "tuple[str, ...]"                # the command whose values were too many to try
 
 
 class _Noted:
-    """What one command writes down that a program an expansion names may run, gathered over
-    all its lines (_follow_names, _handed_lines)."""
+    """What one command writes down and may run later, and the files it runs, gathered over
+    all its lines, whichever of them writes and whichever runs (_follow_names, _handed_lines)."""
 
     def __init__(self) -> None:
         # per variable, what it may hold (``x``), and an array's elements one by one (``x[]``)
         self.values: "dict[str, dict[str, None]]" = {"SHELL": {"sh": None}}
         self.texts: "dict[str, None]" = {}                         # heredocs, here-strings, what is printed
-        self.files: "dict[str, list[str]]" = {}                    # per file name, what is written to it
+        self.files: "dict[str, dict[str, None]]" = {}              # per file name, what is written to it
+        self.run: "set[str]" = set()                               # the names of the files run ...
+        self.named: "set[str]" = set()                             # ... and `$f` that is a program
         self.followed = 0                                          # values read so far, for the bound
+        self.filled: "list[list[str]]" = []                        # the forms _filled gave
+        self.unfilled: list[str] = []                              # what it had no room left for
+        # characters it may still write, for a program a rule may be about or that may launch
+        # one, and for any other (`for f in …; do echo $f; done`): that takes none of the first
+        self.room = {True: 2_000_000, False: 200_000}
+
+    def held(self, one: "re.Match[str]") -> list[str]:
+        """What the variable *one* (_ONE_VARIABLE_RE) may hold, as far as the command says."""
+        index = one.group(3) not in (None, "", "@", "*")
+        return list((index and self.values.get(f"{one.group(2)}[]")) or self.values.get(one.group(2), ()))
 
     def all(self) -> list[str]:
         """Every one of them; not one that is a bare ``$x`` or a value ``$(…)``, which is no
@@ -6313,6 +6349,13 @@ class _Noted:
         return [t for texts in (self.texts, *self.values.values(), *files) for t in texts
                 if _ONE_VARIABLE_RE.fullmatch(t.strip()) is None
                 and (not _expands(t) or re.search(r"[\s;&|<>]", _collapsed(t)))]
+
+    def scripts(self) -> list[str]:
+        """The texts of the files the command writes and runs. One run by a variable or a glob
+        may be any of them; ``cat > "$f"; "$f"`` is the same word, so that file."""
+        any_file = any(c in name for name in self.run for c in "$*?`")
+        return [t for n, texts in self.files.items()
+                if any_file or n in self.run or re.sub("[{}]", "", n) in self.named for t in texts]
 
 
 #: the command lines read for one command, at any depth: far past any real one, a bound on
@@ -6378,7 +6421,9 @@ def _read_command(command: str) -> "_Read":
     same way, each command line it hands to a shell (_handed_lines), whatever the depth, up
     to _READ_LINES. A program named by an expansion (``$SHELL x.sh``, ``$x``, ``$(cat f)``) is
     what the command says it stands for; when it does not say, it may run whatever the command
-    wrote down before (_follow_names). A text that does not parse, that is past that, or on
+    wrote down before (_follow_names). A variable among the arguments is its value where the
+    command gives one (_filled), and a file any line writes and any line runs is read as one
+    more line (_Noted.scripts). A text that does not parse, that is past that, or on
     which a step here fails, is read by _text_forms: this never raises for a command, because a
     hook that raises is skipped and the command would run unjudged."""
     forms: "dict[tuple[str, ...], None]" = {}
@@ -6388,19 +6433,17 @@ def _read_command(command: str) -> "_Read":
     downloads: "dict[tuple[str, str], None]" = {}
     deep = unknown = False
     noted = _Noted()
-    seen: "set[tuple[str, bool]]" = set()
-    level = [(command, False)]                             # a line, and whether an expansion ran it
+    level = [command]
     while level:
-        handed: "list[tuple[str, bool]]" = []
-        for text, by_name in level:
+        handed: list[str] = []
+        for text in level:
             try:
                 split = None if deep else _split_segments(_mask_literal_dollars(text))
                 if split is not None:
                     of = [program_forms(words) for words in _whole_commands(split.segments, split.seps)]
                     named, unread_name = _follow_names(split, of, noted)
                     ran = _run_downloads(split, of)
-                    more = [*((ln, True) for ln in named),
-                            *((ln, by_name) for ln in _handed_lines(split, of, noted, by_name))]
+                    more = [*named, *_handed_lines(split, of, noted)]
                     unknown = unknown or unread_name
             except Exception:  # noqa: BLE001 — see the docstring
                 logger.exception("command reader failed; the command is judged as text")
@@ -6415,17 +6458,18 @@ def _read_command(command: str) -> "_Read":
                 writes += [*split.bare_writes, *(w for ws in split.writes for w in ws)]
                 handed += more
             downloads.update(dict.fromkeys(ran))
+        handed += noted.scripts()
         if unknown:                      # a program nothing here names may run any of it
-            handed += [(t, True) for t in noted.all()]
+            handed += noted.all()
         level = []
-        for line, by_name in handed:
+        for line in dict.fromkeys(handed):
             line = line.replace(_LITERAL_DOLLAR, "$").strip()     # the inner shell expands it
-            if line and (line, by_name) not in seen and line != command:
-                seen.add((line, by_name))
+            if line and line not in lines and line != command:
                 lines[line] = None
-                level.append((line, by_name))
+                level.append(line)
         deep = len(lines) > _READ_LINES
-    return _Read(tuple(forms), tuple(lines), tuple(unread), tuple(writes), tuple(downloads), deep)
+    return _Read(tuple(forms), tuple(lines), tuple(unread), tuple(writes), tuple(downloads), deep,
+                 tuple(map(tuple, noted.filled)), tuple(noted.unfilled))
 
 
 def _whole_commands(segments: "Sequence[Sequence[str]]", seps: "Sequence[str]") -> list[list[str]]:
@@ -6452,7 +6496,7 @@ def _whole_commands(segments: "Sequence[Sequence[str]]", seps: "Sequence[str]") 
 #: builtins that may set a variable an argument names, to something not in the text: ``read x``
 _MAY_BIND = _SHELL_BUILTINS - _SAFE_BUILTINS - _DECLARATION_BUILTINS
 #: one variable and nothing else: ``$x``, ``${x}``, ``${x[@]}``, ``$@``
-_ONE_VARIABLE_RE = re.compile(r"\$(\{)?(\w+|[@*])(?:\[([^\]]*)\])?(?(1)\})")
+_ONE_VARIABLE_RE = re.compile(r"\$(\{)?(\w+|[@*])(?:\[([^\[\]]*)\])?(?(1)\})")
 #: ``${x:-word}``, ``${x:=word}``: the variable, the word (it may be another ``${…}``)
 _DEFAULT_RE = re.compile(r"\$\{(\w+):?[-=](.*)\}", re.S)
 #: ``${x:=word}`` anywhere in a command sets x
@@ -6479,11 +6523,69 @@ def _expands(word: str) -> bool:
         and "$" in os.path.basename(_collapsed(word))
 
 
+def _may_be_listed(program: str) -> bool:
+    """A rule may be about *program* (a name or a path), or it may launch one a rule is about."""
+    name = os.path.basename(program)
+    return name not in _PLAIN or name in ("git", "rm", "mv") or name in _PUBLISHERS or name in RUN_ANOTHER \
+        or any(p.split()[0] == name for p in _PROGRAM_PATTERNS) or any(c.program == name for c in _remote_clis())
+
+
+def _filled(form: "list[str]", noted: _Noted) -> "list[list[str]]":
+    """What *form* runs once the variables among its arguments are the values the command gives
+    them (``A='push --force'; git $A``), one choice of values at a time, put in as the shell
+    does: one word inside double quotes (_OneWord), else split at blanks. A variable whose value
+    is not in the text (``read``, ``$(…)``, one set elsewhere) stays as it is. A variable is
+    filled in once, so one that holds itself ends. All of a command's values together write at
+    most noted.room characters, so no chain of variables grows past it; a program a rule may be
+    about that needs more goes to noted.unfilled, and the person is asked."""
+    listed = _may_be_listed(form[0])
+    # after an assignment stands the command, a form of its own
+    if _ASSIGN_WORD_RE.match(form[0]) or not noted.room[listed] or not _ONE_VARIABLE_RE.search(" ".join(form[1:])):
+        return []
+    out: "list[list[str]]" = []
+    todo = [(form[1:], frozenset[str]())]
+    while todo:
+        words, done = todo.pop()
+        for one in (m for w in words if "$" in w for m in _ONE_VARIABLE_RE.finditer(w)):
+            texts = [] if one.group(0) in done else [
+                t for t in (_collapsed(t) if "$(" in t else t for t in noted.held(one)) if t.strip() != "$"]
+            if texts:
+                break
+        else:
+            out += program_forms([form[0], *words]) if done else []
+            continue
+        name = one.group(0)
+        array = one.group(3) is not None or one.group(2) in ("@", "*")
+        uses = sum(w.count(name) for w in words)
+        for text in texts:
+            size = 400 + sum(map(len, words)) + uses * len(text)      # a form costs time too
+            if size > noted.room[listed]:
+                noted.room[listed] = 0
+                noted.unfilled += [" ".join(form)] if listed else []
+                return out
+            noted.room[listed] -= size
+            put: list[str] = []
+            for w in words:
+                value = _ONE_VARIABLE_RE.sub(lambda m: text if m.group(0) == name else m.group(0), w)
+                if value == w:
+                    put.append(w)
+                elif array:
+                    try:
+                        put += map(type(w), shlex.split(value))
+                    except ValueError:                   # a quote of its own beside the array
+                        put += value.split()
+                else:
+                    put += [_OneWord(value)] if isinstance(w, _OneWord) else value.split()
+            todo.append((put, done | {name}))
+    return out
+
+
 def _follow_names(split: "_Split", forms: "list[list[list[str]]]",
                   noted: _Noted) -> "tuple[list[str], bool]":
     """Read the programs of *split* that an expansion names (_expands) as what they stand for:
     each value the command gives the variable (``x=…``, ``for x in …``, ``set -- …``) adds its
-    forms to *forms*. Returns those values as command lines (``eval "$x"`` runs all of one),
+    forms to *forms*, and so does each value of a variable among a program's arguments
+    (_filled). Returns the programs' values as command lines (``eval "$x"`` runs all of one),
     and whether some program stays unknown: a variable the command does not set, or sets from
     what is not in its text (a substitution, ``read``). What *split* itself writes down
     goes into *noted*. Forms are only added, so an answer only gets stricter."""
@@ -6540,6 +6642,7 @@ def _follow_names(split: "_Split", forms: "list[list[list[str]]]",
             for name, value in values:
                 noted.values.setdefault(name, {})[value.replace(_LITERAL_DOLLAR, "$")] = None
     lines: list[str] = []
+    filled: "set[int]" = set()                           # the forms _filled gave
     unknown = in_test = False
     for i, fs in enumerate(forms):
         in_test = in_test or any(f[0] == "[[" for f in fs)
@@ -6552,14 +6655,18 @@ def _follow_names(split: "_Split", forms: "list[list[list[str]]]",
                 end = next((k for k in range(1, len(f)) if "}" in f[k]), 0)
                 f = [" ".join(f[:end + 1]), *f[end + 1:]]
             if not _expands(f[0]):
+                if id(f) not in filled:                  # each is filled in once: `A="$A x"` ends
+                    more = [g for g in _filled(f, noted) if g not in fs]
+                    filled.update(map(id, more))
+                    noted.filled += more
+                    fs += more
                 continue
             word = opened[i] if f[0] == "$" else f[0]
             one, default = _ONE_VARIABLE_RE.fullmatch(word), _DEFAULT_RE.fullmatch(word)
             looked_up, last = _LOOKED_UP_RE.fullmatch(word), _LAST_WORD_RE.fullmatch(word)
             texts = [m.group(1) for m in (looked_up or last,) if m]
             if one:
-                index = one.group(3) not in (None, "", "@", "*")
-                texts = list((index and noted.values.get(f"{one.group(2)}[]")) or noted.values.get(one.group(2), ()))
+                texts = noted.held(one)
             elif default:
                 texts = [*noted.values.get(default.group(1), ()), default.group(2).strip("'\"")]
             if i in split.arithmetic and all("$" in t for t in texts):
@@ -6638,13 +6745,12 @@ def _printed(words: "list[str]") -> list[str]:
     return [" ".join(words), *(w for w in words if any(c.isspace() for c in w))]
 
 
-def _files_shown_by(line: str) -> list[str]:
+def _files_shown_by(split: "_Split") -> list[str]:
     """The files whose text a command line runs: those a substitution that stands as a command
     in it may read (``eval "cd x; $(cat f | head -1)"``, ``sh -c "$(< f)"``)."""
-    split = _split_segments(line) if "$(" in line else None
     out: list[str] = []
     inside = 0                                   # parentheses open since such a substitution
-    for i, seg in enumerate(split.segments if split else ()):
+    for i, seg in enumerate(split.segments):
         opened = split.seps[i].count("(") - split.seps[i].count(")")
         if inside:
             inside = max(0, inside + opened)
@@ -6655,20 +6761,18 @@ def _files_shown_by(line: str) -> list[str]:
     return out
 
 
-def _handed_lines(split: "_Split", forms: "list[list[list[str]]]", noted: _Noted,
-                  by_name: bool) -> list[str]:
+def _handed_lines(split: "_Split", forms: "list[list[list[str]]]", noted: _Noted) -> list[str]:
     """The command lines *split*'s commands hand to a shell, as far as its text shows them:
     ``sh -c`` strings, ``eval`` and the launchers that take a line (shell_lines); what a
     shell reads from stdin (its heredoc or here-string, what ``echo`` / ``printf`` or a
-    heredoc pipes into it), what those give ``xargs``; a file the command writes and then
-    runs (``sh f``, ``./f``, ``. f``, ``sh < f``, ``cat f | sh``); substitutions inside
-    double quotes. A heredoc any other program reads is data. *noted* gathers what the whole
-    command writes to files; a line an expansion ran (*by_name*) may run any of those."""
+    heredoc pipes into it), what those give ``xargs``; substitutions inside double quotes. A
+    heredoc any other program reads is data. *noted* gathers what is written to files and the
+    files that run (``sh f``, ``./f``, ``. f``, ``sh < f``, ``cat f | sh``): another line of
+    the command may be the one that runs what this one writes (_Noted.scripts)."""
     out = list(split.substitutions)
     written: "dict[str, list[str]]" = {}
     grouped = [w.split(" ", 1)[1] for w in split.bare_writes]
     run: list[str] = []
-    named: "set[str]" = set()                      # `cat > "$f"; "$f"`: the same word, one file
 
     def printed(i: int) -> list[str]:
         return [ln for f in forms[i] if os.path.basename(f[0]) in _PRINTERS for ln in _printed(f[1:])]
@@ -6704,7 +6808,7 @@ def _handed_lines(split: "_Split", forms: "list[list[list[str]]]", noted: _Noted
             elif "/" in f[0] and "=" not in f[0]:
                 run.append(f[0])
             elif _expands(f[0]):
-                named.add(re.sub("[{}]", "", f[0]))
+                noted.named.add(re.sub("[{}]", "", f[0]))
             if f[-1] == "$" and (len(f) == 1 or name == "eval") and i + 1 < len(forms) \
                     and split.seps[i + 1].startswith("("):
                 run += files(i + 1)              # `$(cat f)` is the command
@@ -6729,16 +6833,11 @@ def _handed_lines(split: "_Split", forms: "list[list[list[str]]]", noted: _Noted
     for t in grouped:                            # `{ echo …; } > f`: any of what is printed
         for i in range(len(forms)):
             written.setdefault(os.path.basename(t), []).extend([*split.stdin[i], *printed(i)])
-    if written:                                  # nothing to run otherwise: a split per line
-        run += [f for line in dict.fromkeys(out) for f in _files_shown_by(line)]
     for n, content in written.items():
-        noted.files.setdefault(n, []).extend(content)
-    for path in run:
-        name = os.path.basename(path)
-        # a script named by a variable or a glob may be any file the command wrote
-        out += [ln for n, content in (noted.files if by_name else written).items() for ln in content
-                if n == name or any(c in name for c in "$*?`")]
-    out += [ln for n, content in written.items() if re.sub("[{}]", "", n) in named for ln in content]
+        # `F=x.sh; cat > $F; sh x.sh`: by the names the variable gives too, read as `sh $F`
+        for name in (n, *(os.path.basename(f[1]) for f in _filled(["sh", n], noted) if len(f) > 1)):
+            noted.files.setdefault(name, {}).update(dict.fromkeys(content))
+    noted.run.update(map(os.path.basename, [*run, *_files_shown_by(split)]))
     return out
 
 

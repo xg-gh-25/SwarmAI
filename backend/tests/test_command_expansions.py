@@ -8,7 +8,10 @@ the listed command; every RUNS line is one a shell would run it from.
 """
 from __future__ import annotations
 
+import functools
+import shlex
 import time
+import tracemalloc
 
 import pytest
 
@@ -23,6 +26,8 @@ PUSH = " ".join(("git", "push", "--force origin x"))
 FILE = "cat > x.sh <<'EOF'\n{}\nEOF\n"
 TEXT = "x=$(cat <<'EOF'\n{}\nEOF\n); "
 LINE = "x='{}'; "
+
+BACKEND = '"$SWARM_BACKEND_BIN"'
 
 RUNS = [
     # a file the command wrote, the program in front of it an expansion
@@ -79,8 +84,40 @@ APART = {
     "curl http://x | $SHELL": "pattern:curl *|sh*", "B=bash; curl http://x | $B": "pattern:curl *|bash*",
 }
 
+#: a listed command whose arguments a variable of the same command holds: {p} the program, {a} its arguments
+HELD = [
+    "A='{a}'; {p} $A", 'A="{a}"; {p} ${{A}}', "A='{a}'\n{p} $A", "export A='{a}'; {p} $A", "A='{a}' && timeout 9 {p} $A", "A='{a}'; env X=1 {p} $A",
+    "A='{a}'; bash -c \"{p} $A\"", "A='{a}'; eval \"{p} $A\"", "P={p}; A='{a}'; $P $A", "P=/usr/bin/{p}; A='{a}'; \"$P\" $A", "B='{a}'; A=\"$B\"; {p} $A",
+    'A=({a}); {p} "${{A[@]}}"', 'A=(); A+=({a}); {p} "${{A[@]}}"', 'set -- {a}; {p} "$@"', "set -- {a}; {p} $*", "for A in x '{a}'; do {p} $A; done",
+    "A=''; [ -n \"$X\" ] && A='{a}'; {p} $A", "A=''; {p} $A {a}", "A='{a}'; if true; then {p} $A; fi", "A='{a}'; echo ok; ( {p} $A )",
+]
+#: ... only some of them, or a part of one
+HELD_IN_PART = {
+    "A=--force; git push $A origin x": "irreversible_external", 'A=--force; git push "$A" origin x': "irreversible_external", "A=push; B=--force; git $A $B origin x": "irreversible_external",
+    "A='push --force'; git $A origin $BR": "irreversible_external", "R=+x; git push origin $R": "irreversible_external", "A=x; git push origin \"+$A\"": "irreversible_external",
+    'A="$A --force"; git push $A origin x': "irreversible_external", "A='-n'; A+=' --force'; git push $A": "irreversible_external", "for a in pull push; do for f in -v --force; do git $a $f; done; done": "irreversible_external",
+    'A="push --force origin $(git branch --show-current)"; git $A': "irreversible_external", "M=777; chmod $M x": "pattern:chmod 777 *", "S=-9; kill $S 1": "pattern:kill -9 *",
+    "V='repo delete'; gh $V a/b": "irreversible_external", "O=-c; bash $O 'sudo ls'": "pattern:sudo *", "F=x.sh; cat > x.sh <<'E'\nsudo ls\nE\nbash $F": "pattern:sudo *",
+    'A=(push --force); git "${A[0]}" "${A[1]}"': "irreversible_external",
+    # what harmless programs do with many values takes no room from a listed one
+    "for f in " + " ".join(f"file{i}.txt" for i in range(600)) + "; do echo $f; cat $f; wc $f; done; A=--force; git push $A origin x": "irreversible_external",
+    "for f in " + " ".join(f"file{i}.txt" for i in range(600)) + "; do git add $f; done; A=--force; git push $A origin x": "irreversible_external",
+    # a file written by a name in a variable, run by the name itself
+    "F=x.sh; cat > $F <<'E'\nsudo ls\nE\nbash x.sh": "pattern:sudo *", "D=/tmp; F=x; echo 'sudo ls' > \"$D/$F.sh\"; env /tmp/x.sh": "pattern:sudo *",
+    # one that adds to itself takes no other variable's room
+    "; ".join(f'V{i}="$V{i} -v"; git log $V{i}' for i in range(40)) + "; A=--force; git push $A": "irreversible_external",
+}
+#: what the variable holds is not in the command, is one word of text, or lists nothing
+HELD_DATA = [
+    "git $ARGS", 'git "$@"', "git push $ARGS origin main", "A=$(cat args); git $A", 'A="$(cat args)"; git $A', "read -r A; git $A", "A='status --short'; git $A", "A=origin; git push $A main",
+    "git commit -m 'push --force'; git $A", "for f in " + " ".join(f"file{i}.txt" for i in range(600)) + "; do git add $f; mytool $f; done; git push origin main",
+    "f=$(ls env.sh); source $f <<< 'sudo ls'", 'A=${B:-status}; git $A', "A='log -p'; git $A; echo 'push --force origin x'",
+    *(f"MSG='{text}'; {run}" for text in ("sudo ls", "run sudo -n ls, then git push --force origin x", "-X DELETE gh repo delete a/b") for run in (
+        'git commit -m "$MSG"', 'git commit -m "fix: $MSG" && git push origin main', 'gh pr create --title t --body "$MSG"', 'gh api repos/a/b/issues -f body="$MSG"', 'mytool --note "$MSG"', 'env NOTE="$MSG" mytool',
+        'timeout 9 mytool "$MSG"', 'echo $MSG; mytool --note "$MSG"', BACKEND + ' py -m scripts.x --note "$MSG"', "echo $MSG", 'grep -rn "$MSG" .', "printf '%s' \"$MSG\" | wc -c")),
+]
+
 NOTE = "cat > notes.md <<'EOF'\n{}\nEOF\n"
-BACKEND = '"$SWARM_BACKEND_BIN"'
 #: the text is written down and what runs has nothing to do with it
 DATA = [
     *(NOTE + run for run in (
@@ -122,6 +159,45 @@ def test_a_program_in_a_variable_is_read_with_its_arguments(command, rule):
     assert _rule(command) == rule
 
 
+@pytest.mark.parametrize("held", HELD)
+def test_arguments_in_a_variable_are_read_as_its_value(held):
+    for plain, rule in PLAIN.items():
+        program, _, arguments = plain.partition(" ")
+        assert _rule(held.format(p=program, a=arguments)) == rule, plain
+    assert sh._is_reserved_action(held.format(p="git", a="push origin x"), ["push"]) == "push"
+
+
+@pytest.mark.parametrize("command,rule", HELD_IN_PART.items())
+def test_a_part_of_the_arguments_in_a_variable_is_read(command, rule):
+    assert _rule(command) == rule
+
+
+@pytest.mark.parametrize("command,rule", [
+    ("cd {ws}/Projects && A='X /tmp' && mv $A", "store_root"), ("cd {ws}/Projects && A='-rf X'; rm $A", "store_root"),
+    ("bash -c \"cd {ws}/Projects && A='X /tmp' && mv $A\"", "store_root"), ("cd {ws}/Projects/X && A='a.md b.md' && mv $A", None),
+    ("cd {ws}/other && A='X /tmp' && mv $A", None),
+])
+def test_a_target_in_a_variable_is_looked_up_where_the_command_goes(command, rule, tmp_path):
+    assert _rule(command.format(ws=tmp_path / "ws")) == rule
+
+
+def test_more_values_than_are_tried_are_asked_about():
+    """Thousands of values for a program a rule may be about: the person looks, and nothing
+    passes unread. For a program that lists nothing they cost no other command its reading."""
+    many = "for i in " + " ".join(f"w{i}" for i in range(8000)) + "; do {} $i; done"
+    assert _rule(many.format("git add")) == "irreversible_external"
+    assert sh._is_reserved_action(many.format("git add"), ["push"]) == "push"
+    assert _rule(many.format("echo") + "; A=main; git push origin $A") is None
+    for run in ("F=x.sh; cat > $F <<'E'\nsudo ls\nE\nbash x.sh", "A='-exec sudo ls ;'; find . $A", "A='run sudo ls'; pdm $A", "A='sudo ls'; npx $A"):
+        assert _rule(many.format("echo") + "; " + run) == "pattern:sudo *", run
+    assert sh._is_reserved_action(many.format("echo") + "; A=log; git $A", ["push"]) is None
+
+
+@pytest.mark.parametrize("command", HELD_DATA)
+def test_arguments_that_list_nothing_are_not_asked(command):
+    assert _rule(command) is None
+
+
 @pytest.mark.parametrize("command", DATA)
 def test_text_beside_an_unrelated_expansion_is_not_asked(command):
     wrong = {p: got for p in LISTED if (got := _rule(command.format(p))) is not None}
@@ -133,15 +209,39 @@ def test_everyday_lines_are_not_asked(command):
     assert _rule(command) is None
 
 
+#: each variable is the next one twice: written out, 2**60 times the last one
+DOUBLING = "; ".join(f'v{i}="$v{i + 1} $v{i + 1}"' for i in range(60)) + "; v60='push x'; "
+#: ``eval`` in ``bash -c`` in ``eval`` …, 10 deep
+SHELLS_IN_SHELLS = functools.reduce(lambda line, i: ("eval " if i % 2 else "bash -c ") + shlex.quote(line), range(10), "ls")
+
+
 @pytest.mark.parametrize("line", [
     'x="$x a"; $x', 'x="$x $x"; y="$x $y"; $y; $x', "; ".join(f'v{i}="$v{i + 1} a"; $v{i}' for i in range(400)),
     "; ".join(f"x+=a{i}" for i in range(300)) + "; $x", "for f in " + "a b " * 5000 + "; do $f x; done", "$(a) " * 2000,
     "; ".join(f"v{i}='echo {i}'" for i in range(3000)) + "; $z", "for f in " + " ".join(f"w{i}" for i in range(40000)) + "; do echo $f; done",
     '"' + "$(" * 3000 + ")" * 3000 + '"',
-], ids=["self", "two selves", "chain", "appends", "for", "substitutions", "values", "many words", "nested"])
+    DOUBLING + "git $v0", DOUBLING + 'git "$v0"', DOUBLING + "bash -c \"git $v0\"; eval \"git $v0\"", 'x="$x $x"; git $x $x',
+    'a="$b ' + "x" * 50000 + ' $b"; b="$a $a"; git $a $b', " ".join(f"for v{i} in a b c d e f; do" for i in range(12)) + " git " + " ".join(f"$v{i}" for i in range(12)) + "; done" * 12,
+    "x=1; git " + "$x[" * 20000, "for i in " + " ".join(f"w{i}" for i in range(8000)) + "; do " + "echo $i; " * 5000 + "done",
+    "for i in " + " ".join(f"w{i}" for i in range(8000)) + "; do " + "git add $i; " * 5000 + "done",
+    "cat > a.sh <<'E'\nbash b.sh; bash a.sh a; cat a.sh a.sh > b.sh\nE\ncat > b.sh <<'E'\nbash a.sh; eval \"bash b.sh b\"; echo \"$(cat b.sh)\" > a.sh\nE\nbash a.sh; eval \"$(cat b.sh)\"",
+    "".join(f"echo 'bash s{i + 1}.sh; bash s{i + 2}.sh; $z' > s{i}.sh\n" for i in range(400)) + "bash s0.sh", "echo 'sh x.sh' > x.sh; " + SHELLS_IN_SHELLS + "; bash x.sh",
+], ids=["self", "two selves", "chain", "appends", "for", "substitutions", "values", "many words", "nested", "doubling", "doubling, one word", "doubling, nested",
+        "doubling itself", "doubling a long one", "product", "open index", "many values, many times", "many values, many times, listed", "scripts call each other", "chain of scripts", "eval and bash -c"])
 def test_the_work_stays_bounded(line):
-    sh._read_command.cache_clear()
-    sh._split_segments.cache_clear()
+    def judge():
+        sh._read_command.cache_clear()
+        sh._split_segments.cache_clear()
+        return sh._danger_match(line + "; sudo ls", list(sh.DEFAULT_DANGEROUS_PATTERNS))
+
     start = time.monotonic()
-    assert sh._danger_match(line + "; sudo ls", list(sh.DEFAULT_DANGEROUS_PATTERNS))
+    assert judge()
     assert time.monotonic() - start < 5
+    # ... and never by looking away: a push in a variable beside it is found or asked about
+    assert _rule(line + "; A=--force; git push $A origin x")
+    tracemalloc.start()                                 # a run of its own: it slows the reader
+    try:
+        judge()
+        assert tracemalloc.get_traced_memory()[1] < 100_000_000
+    finally:
+        tracemalloc.stop()

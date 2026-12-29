@@ -55,6 +55,8 @@ LAUNCHERS = [
     "stdbuf -oL nice -n 5 timeout 9 env A=1 {}", "find . -name x -exec {} ;",
     "find . -exec echo {{}} \\; -exec {} \\;", "find . -type f -execdir {} +", "fd -e py -x {}",
     "uv run {}", "doas -u me {}",
+    # the program written with its path
+    "/usr/bin/{}", "timeout 9 /usr/sbin/{}", "bash -c '/bin/{}'", "\\/usr/bin/{}", "D=/usr/bin; $D/{}", "echo 'unclosed; /usr/bin/{}",
     # programs the table does not name
     "strace -f -o out {}", "ltrace {}", "eatmydata {}", "proxychains -q {}", "unshare -n {}",
     "numactl -N 0 {}", "systemd-run --user --scope {}", "cpulimit -l 50 -- {}", "op run --env-file x -- {}",
@@ -65,6 +67,12 @@ LAUNCHERS = [
     "cat <<'E'; bash <<'F'\ntext\nE\n{}\nF", "cat <<'E' | sh\n{}\nE", "echo '{}' | sh", "bash <<< '{}'",
     "tmux new -d '{}'", "trap '{}' EXIT", "git submodule foreach '{}'", "npx -c '{}'",
     "cat > a.sh <<'E'\n{}\nE\nbash a.sh", "echo '{}' > a.sh && chmod +x a.sh && ./a.sh",
+    # ... written by one line of the command and run by another, whichever is inside the other
+    *("cat > a.sh <<'E'\n{}\nE\n" + run for run in (
+        'eval "bash a.sh"', "bash -c ./a.sh", "bash -c 'bash a.sh'", "eval ./a.sh", "sh -c \"sh -c 'sh a.sh'\"", 'echo "$(bash a.sh)"',
+        "echo 'bash a.sh' | sh", "sh -c 'cat a.sh | sh'", "bash <<'F'\n. ./a.sh\nF", "cat > b.sh <<'F'\nbash a.sh\nF\nbash b.sh",
+        "timeout 9 ./a.sh", "env ./a.sh", "nohup ./a.sh")),
+    "bash -c \"echo '{}' > a.sh\"; ./a.sh", "bash -c \"echo '{}' > a.sh\"; bash -c ./a.sh",
     # position in the line
     "echo '{}' &>> a.sh; sh a.sh", "echo '{}' > a.sh; bash -o errexit a.sh", "echo '{}' > a.sh; head -9 a.sh | sh",
     "echo '{}' > a.sh; cat < a.sh | sh", "echo '{}' > a.sh; eval \"$(<a.sh)\"",
@@ -112,6 +120,9 @@ DATA = [
     "cat > notes.md <<E\n{}\nE", "cat <<'E' > notes.md\n{}\nE", "tee notes.md <<'E' >/dev/null\n{}\nE",
     "git commit -F - <<'E'\nsubject\n\n{}\nE", "python3 - <<'E'\ntext = '''\n{}\n'''\nprint(text)\nE",
     "cat > notes.md <<'E'\n{}\nE\nbash build.sh", "mytool add {}", "mytool --note '{}'",
+    *("cat > notes.md <<'E'\n{}\nE\n" + run for run in (
+        'eval "bash build.sh"', "bash -c ./build.sh", "env ./build.sh", "timeout 9 ./build.sh notes.md", "bash -c 'cat notes.md'",
+        "bash -c 'wc -l notes.md && ./build.sh'")),
     "mytool note <<'E'\n{}\nE", "x='{}'", "x=({})", "cases=(\n  {}\n)", "ls # {}", "# {}\nls", "man {}",
     "which {}", "xargs echo {}", "nice echo {}", "find . -name '{}'", "find . -exec grep -l '{}' {{}} ;",
     "sed -n '/{}/p' f", "awk '/{}/' f", "timeout 9 grep '{}' f", "sh -c 'echo {}'",
@@ -210,7 +221,7 @@ def test_words_that_are_data_are_never_asked(data):
 @pytest.mark.parametrize("command", [
     "cat sudo notes.txt", "ls sudo", "mytool sudo notes.txt", "mytool -v sudo", "apt install sudo curl",
     "brew install -y sudo git", "command -v sudo ls", "command -V sudo git", "type sudo", "touch sudo && rm sudo",
-    "mytool install sudo -y", "echo a | grep sudo x", "case $x in sudo) echo y;; esac", "ls kill -9",
+    "mytool install sudo -y", "ls -l /usr/bin/sudo x", "S=/usr/bin/sudo ls", "file /usr/bin/kill -9", "test -x /usr/bin/sudo && echo y", "echo a | grep sudo x", "case $x in sudo) echo y;; esac", "ls kill -9",
 ])
 def test_a_name_that_is_no_command_is_not_asked(command):
     assert _rule(command) is None
@@ -262,7 +273,7 @@ def test_when_the_gate_fails_the_text_decides():
         assert denied(command) and denied(f"cd x && nice {command}") and denied("echo \0 \ud800; " + command), command
     for command in UNREADABLE:
         assert denied(command), command
-    assert denied("s'u'do ls") and denied("r'm' -rf Projects/X") and denied("$'\\x73udo' ls") and denied('echo x > "/etc/hosts"')
+    assert denied("/usr/bin/sudo ls") and denied("s'u'do ls") and denied("r'm' -rf Projects/X") and denied("$'\\x73udo' ls") and denied('echo x > "/etc/hosts"')
     for command in ("ls -la", "git status", "make && git push", "echo $'\\0'"):
         assert not denied(command), command
     from core import hook_builder

@@ -492,6 +492,9 @@ _JS_PM_EXEC_SUBCOMMANDS = {
     "yarn": frozenset({"exec", "dlx"}),
     "bun": frozenset({"x"}),
 }
+#: the runners that run a program after ``run``, and those that run a package's at once
+_RUN_SUBCOMMAND = frozenset({"uv", "poetry", "pdm"})
+_PACKAGE_RUNNERS = frozenset({"npx", "bunx", "pnpx", "pnx"})
 _JS_EXEC_VALUE_OPTS = frozenset({"-p", "--package", "--filter", "-F", "-C", "--dir", "--cwd"})
 
 
@@ -545,12 +548,12 @@ def _unwrap_runner(tokens: list[str]) -> "list[str] | None":
                 continue
             i += 1
         return tokens[i:] if script is not None and "@ARGV" in script and i < len(tokens) else None
-    if w in ("uv", "poetry", "pdm") and len(tokens) > 1 and tokens[1] == "run":
+    if w in _RUN_SUBCOMMAND and len(tokens) > 1 and tokens[1] == "run":
         return tokens[_skip_dash_opts(tokens, 2, frozenset()):]
     if w in _JS_PM_SHELL_PROGRAMS and _js_pm_shell_c_command(tokens) is not None:
         return None
     start = -1
-    if w in ("npx", "bunx", "pnpx", "pnx"):
+    if w in _PACKAGE_RUNNERS:
         start = 1
     elif w == "npm" and len(tokens) > 1 and tokens[1] in ("exec", "x"):
         start = 2
@@ -699,6 +702,9 @@ _PLAIN = frozenset("""
 """.split())
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FD_EXEC = frozenset({"-x", "--exec", "-X", "--exec-batch"})
+_EXEC_OPTS = {"find": _FIND_EXEC, "gfind": _FIND_EXEC, "fd": _FD_EXEC, "fdfind": _FD_EXEC}
+#: the programs of _PLAIN that run another program all the same: after an option or a subcommand
+RUN_ANOTHER = frozenset({*_EXEC_OPTS, *_RUN_SUBCOMMAND, *_PACKAGE_RUNNERS, *_JS_PM_SHELL_PROGRAMS, *_JS_PM_VALUE_OPTS})
 #: programs whose command line is read on its own: the words of what they run may be one
 #: string (``watch 'a | b'``), or stand among words of theirs (``tmux new -d 'a'``)
 _LINE_PROGRAMS = frozenset({"tmux", "screen", "hyperfine", "trap"})
@@ -789,8 +795,8 @@ def _runs_next(tokens: list[str]) -> "tuple[list[list[str]], bool]":
     if _launcher_name(tokens[0]):                       # `command -v git` runs nothing
         return [], False
     name = os.path.basename(tokens[0])
-    if name in ("find", "gfind", "fd", "fdfind"):
-        opts = _FIND_EXEC if name.endswith("find") and name != "fdfind" else _FD_EXEC
+    if name in _EXEC_OPTS:
+        opts = _EXEC_OPTS[name]
         out = []
         for i, t in enumerate(tokens):
             if t in opts:
