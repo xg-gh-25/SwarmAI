@@ -74,6 +74,8 @@ export interface ItemOut {
   author: string;
   /** The sender's id in the source (an address, a user id); '' for a notice without one. */
   author_id: string;
+  /** Whose account it came from, when a named assistant wrote it (`author` is then the assistant); '' otherwise. */
+  account_name: string;
   author_role: string;
   where: string;
   received_at: string;
@@ -141,7 +143,7 @@ export interface GroupOut {
 export type ItemBrief = Pick<ItemOut, 'id' | 'lane' | 'source_kind' | 'channel_label' | 'author' | 'received_at' | 'ask'
   | 'needs_action' | 'due' | 'due_passed' | 'thread_count' | 'when' | 'batch'>;
 /** What such a row does not say. */
-const UNSAID: Omit<ItemOut, keyof ItemBrief> = { state: 'open', source_id: '', author_id: '', author_role: '', where: '',
+const UNSAID: Omit<ItemOut, keyof ItemBrief> = { state: 'open', source_id: '', author_id: '', account_name: '', author_role: '', where: '',
   ask_sub: '', excerpt: '', url: '' };
 
 export interface TargetOut {

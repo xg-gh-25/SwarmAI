@@ -204,7 +204,7 @@ async def test_outside_authors_are_external(monkeypatch):
 
     async def call(tool, args, *, write=False):
         assert tool == "search" and not write
-        return {"messages": [{"user": "U0OWNER01", "team": "T0MINE", "ts": "1764300000.000100"}]}
+        return {"messages": [{"user": "U0OWNER01", "team": "E0COMPANY", "user_team": "T0MINE", "ts": "1764300000.000100"}]}
     src._call = call
     await src.whoami()
     assert src._team_id == "T0MINE", "the person's own workspace, from their own message"
@@ -231,6 +231,13 @@ async def test_outside_authors_are_external(monkeypatch):
     await db.inbox_insert_items([store.message_to_item_row("slack-1", msg, Lane.REPLY, None)])
     (thread,), _ = await bot_input.InboxAdapter().pending("inbox", None)
     assert thread.external is True
+    # another workspace that nothing says is the company's: research treats it as outside
+    from dataclasses import replace
+    unsure = replace(msg, external_id="D0EXT0002:1", author_id="U0EXT0010", extra={**msg.extra, "external": False, "maybe_external": True},
+                     thread=type(msg.thread)("slack", {"channel": "D0EXT0002"}))
+    await db.inbox_insert_items([store.message_to_item_row("slack-1", unsure, Lane.REPLY, None)])
+    threads, _ = await bot_input.InboxAdapter().pending("inbox", None)
+    assert [t.external for t in threads] == [True, True]
     assert bot_input._external("a@other.example", set()) is True, "no address of the person's to compare"
     assert bot_input._external("a@mine.example", {"mine.example"}) is False
     assert bot_input._external("U0COLLEAG", set()) is False
@@ -248,5 +255,5 @@ async def test_web_slack_knows_the_persons_workspace():
     src._api = api
     await src.whoami()
     assert src._team_id == "T0MINE"
-    assert src._from_other_team({"user_team": "T0OTHER"}) is True
-    assert src._from_other_team({"team": "T0MINE"}) is False
+    assert src._from_outside({"user_team": "T0OTHER"}) is True
+    assert src._from_outside({"team": "T0MINE"}) is False

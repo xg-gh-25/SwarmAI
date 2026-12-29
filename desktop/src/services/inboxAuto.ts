@@ -39,6 +39,8 @@ export interface AutoReplyOut {
   reason: string;
   params: Record<string, string | number>;
   author: string;
+  /** The colleague whose account an assistant wrote it from; '' otherwise. */
+  account_name: string;
   where: string;
   message: string;
   message_url: string;

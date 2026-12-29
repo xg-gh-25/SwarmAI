@@ -56,7 +56,8 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
 
    A participant is outside the organisation (research is told the thread reaches outside,
    ``BotThread.external``) when the source marked them (``meta.external``: on Slack, an author
-   whose workspace differs from the person's own, or an externally shared channel), or for mail
+   of another company's workspace, or an externally shared channel; ``meta.maybe_external``: of
+   a workspace that Slack does not say is the company's), or for mail
    when their domain is none of the person's own, or the person has no address to
    compare with. A thread reaches outside (``BotThread.audience_external``) also when a
    stored mail of it went to such an address (To, Cc or Reply-To: ``meta.recipients``,
@@ -98,7 +99,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from core.bots.inputs import BotMessage, BotThread, DigestItem, Participant, PersonalFact
-from core.inbox import drafting, store
+from core.inbox import assistants, drafting, store
 from core.inbox.owners import INBOX, owner_of
 from core.inbox.sources.common import operation_budget
 
@@ -217,16 +218,17 @@ class InboxAdapter:
         new_cursor = {"at": last["seen_at"], "id": last["id"]} if last else cursor
         sources: dict[str, Optional[dict]] = {}
         threads = []
+        named = await assistants.load()
         for sid, tk in keys:
             if sid not in sources:
                 sources[sid] = await db.inbox_get_source(sid)
-            thread = await self._thread(bot_id, sources[sid], sid, tk)
+            thread = await self._thread(bot_id, sources[sid], sid, tk, named)
             if thread is not None:
                 threads.append(thread)
         return threads, new_cursor
 
     async def _thread(self, bot_id: str, source_row: Optional[dict], sid: str,
-                      tk: str) -> Optional[BotThread]:
+                      tk: str, named: assistants.Named) -> Optional[BotThread]:
         from database import db
         rows = await db.inbox_thread_rows(sid, tk, THREAD_MESSAGES)
         open_rows = [r for r in rows if r["state"] in _OPEN and r["lane"] in ("reply", "aware")]
@@ -243,13 +245,15 @@ class InboxAdapter:
         for r in rows:
             audience_external = audience_external or _recipients_external(r, own_domains)
             author = r["author_id"] or r["author"] or ""
-            marked = bool(_meta(r).get("external"))
+            meta = _meta(r)
+            marked = bool(meta.get("external") or meta.get("maybe_external"))      # unknown is outside
             if author and (author not in people or (marked and not people[author].external)):
                 people[author] = Participant(id=author, name=r["author"] or "",
                                              external=_external(author, own_domains, marked))
-            messages.append(BotMessage(author_id=author, text=r["excerpt"] or "",
+            shown = named.row(r)
+            messages.append(BotMessage(author_id=author, text=shown["excerpt"] or "",
                                        at=store.parse_ts(r["received_at"]) or store.now(),
-                                       author_name=r["author"] or ""))
+                                       author_name=shown["author"] or ""))
         newest = max(open_rows, key=lambda r: (r["received_at"], r["id"]))
         facts = {"who": list(people), "who_names": [p.name for p in people.values()],
                  "thread": tk, "received": newest["received_at"],
@@ -411,6 +415,7 @@ class InboxAdapter:
         from database import db
         seen: set[tuple[str, str]] = set()
         ranked = []
+        named = await assistants.load()
         for r in await db.inbox_open_waiting_items(owner=INBOX):
             key = (r["source_id"], r["thread_key"])
             meta = _meta(r)
@@ -428,7 +433,7 @@ class InboxAdapter:
                 # an item triaged before triage stopped copying the subject into the reason:
                 # the subject, whole or cut (the reason to 300, the subject to 500 unspaced)
                 reason = ""
-            ranked.append((rank, DigestItem(thread=thread_id(*key), who=r["author"] or r["author_id"],
+            ranked.append((rank, DigestItem(thread=thread_id(*key), who=named.row(r)["author"] or r["author_id"],
                                             reason=reason, due=due,
                                             action="reply" if r["lane"] == "reply" else "look",
                                             reply_item=r["id"], rank=rank)))

@@ -14,7 +14,7 @@ The system prompts below are fixed text plus the person's own profile; no messag
 title or author name ever reaches them.
 
 Key public symbols: ``ExternalFence``, ``clip``, ``TRIAGE_SYSTEM``, ``DRAFT_SYSTEM``,
-``TRENDS_SYSTEM``, ``ANSWERED_SYSTEM``, ``STANDS_SYSTEM``, ``GROUPS_SYSTEM``, ``with_profile``.
+``ASSISTANT_WRITES``, ``TRENDS_SYSTEM``, ``ANSWERED_SYSTEM``, ``STANDS_SYSTEM``, ``GROUPS_SYSTEM``, ``with_profile``.
 """
 from __future__ import annotations
 
@@ -77,6 +77,12 @@ def with_profile(system: str, user_profile: str) -> str:
     return f"{system}\n\nAbout the person (their own profile):\n{profile}"
 
 
+#: how a message of a named assistant is shown (``core.inbox.assistants``)
+ASSISTANT_WRITES = """A writer given as somebody's assistant, such as "Nova (Ana's assistant)", is that
+assistant, writing from the colleague's account. The colleague did not write it and does not ask: name
+the assistant as the one who does, never the colleague."""
+
+
 TRIAGE_SYSTEM = """You sort the messages that reached one person into lanes of their inbox.
 
 Lanes:
@@ -112,6 +118,8 @@ For every item also give:
 - needs_action: true when the person must do something other than write a reply (see aware).
 - due: the date that action is due by, as YYYY-MM-DD, when the message names one; otherwise "".
 
+""" + ASSISTANT_WRITES + """
+
 The person's recent corrections, when given, show what they do NOT want in reply: an item
 like one they moved out of reply goes to aware.
 
@@ -133,6 +141,8 @@ Rules:
 - Never invent a fact, date, number, name, link or commitment that the thread or the person's
   own messages do not give. Where the reply needs one, put a clear placeholder in square
   brackets, such as [date] or [the number].
+- """ + ASSISTANT_WRITES + """ A reply to it
+  is addressed to the assistant.
 - Only the reply text: no subject line, no explanation, no quotes around it.
 
 Output format: the first line is `LANG: <code>` with the ISO 639-1 code of the reply's
@@ -202,7 +212,7 @@ Give:
 - due: the date it is due by as the conversation stands now, as YYYY-MM-DD; the one given when
   nothing changed it; "" when there is none.
 
-""" + _LANGUAGE + """
+""" + ASSISTANT_WRITES + "\n\n" + _LANGUAGE + """
 
 Answer only through the answer tool, with one entry for the item id you are given."""
 
@@ -215,6 +225,6 @@ what it was about, what was decided or is still open, and who said it when that 
 most important first. No heading, no bullet marks, no greeting, no advice on what to answer. When there
 is too little for two lines, write one.
 
-""" + _LANGUAGE + """
+""" + ASSISTANT_WRITES + "\n\n" + _LANGUAGE + """
 
 Answer only through the answer tool, with one entry for every conversation id you are given."""

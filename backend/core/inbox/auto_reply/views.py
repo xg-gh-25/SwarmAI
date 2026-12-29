@@ -9,7 +9,7 @@ import logging
 from datetime import timedelta
 from typing import Any, Optional
 
-from core.inbox import store
+from core.inbox import assistants, store
 from core.inbox.auto_reply import directory, engine, settings as person
 
 logger = logging.getLogger(__name__)
@@ -27,15 +27,16 @@ def _state(row: dict, sent: Optional[dict]) -> str:
     return row["state"]
 
 
-async def reply_out(row: dict) -> dict:
+async def reply_out(row: dict, named: Optional[assistants.Named] = None) -> dict:
     from database import db
     item = await db.inbox_get_item(row["item_id"]) or {}
     sent = await db.inbox_get_send(row["send_id"]) if row["send_id"] else None
     facts = json.loads(row["facts"] or "{}")
-    shown = store.item_out(item) if item else {}
+    shown = store.item_out((named or await assistants.load()).row(item)) if item else {}
     asked = facts.get("asked") or {}
     return {"id": row["id"], "item_id": row["item_id"], "state": _state(row, sent), "line": row["line"],
             "reason": row["reason"], "params": _params(facts), "author": shown.get("author", ""),
+            "account_name": shown.get("account_name", ""),
             "where": shown.get("where", ""), "message": shown.get("excerpt", ""), "message_url": shown.get("url", ""),
             "text": row["text"], "why": str(asked.get("reasoning") or ""),
             "sources": [{"kind": f["kind"], "label": f["label"], "url": f["url"], "text": f["text"]}
@@ -54,9 +55,9 @@ async def listing() -> dict:
     from database import db
     s = await store.run_blocking(person.load)
     since = store.ts(store.now() - KEPT)
-    lists = {}
+    lists, named = {}, await assistants.load()
     for view, states in VIEWS.items():
-        lists[view] = [await reply_out(r) for r in await db.inbox_auto_rows(states, since=since)]
+        lists[view] = [await reply_out(r, named) for r in await db.inbox_auto_rows(states, since=since)]
     return {"settings": s.out(), "outside": s.outside, "mode_now": await store.run_blocking(person.mode_now, s),
             "has_directory": await store.run_blocking(directory.installed), "marks": await db.inbox_auto_marks(), **lists}
 

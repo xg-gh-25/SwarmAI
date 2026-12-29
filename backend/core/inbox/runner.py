@@ -106,11 +106,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Optional
 
 from core.inbox import health as source_health
-from core.inbox import feedback, follow_up, groups, send, store, triage, trends
+from core.inbox import assistants, feedback, follow_up, groups, send, store, triage, trends
 from core.inbox.models import Candidate, Lane, Message, SourceCategory, SourceHealth, TriageResult
 from core.inbox.owners import INBOX, SIGNALS, owner_of
 from core.inbox.sources.base import SourceAuthError
@@ -415,13 +416,14 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
             can_send = category is SourceCategory.CONVERSATION and bool(await source.can_send())
             await send.reconcile_unknown(row, source)
             result = await source.pull(row.get("cursor"))
+            messages = await assistants.with_handles(source, result.messages, me)
             await _check_proposed(row, source)
             left = budget.remaining()
         try:
             await groups.resort(row, source)
         except Exception:  # noqa: BLE001 — the pull goes on; sorted at the next one
             logger.warning("inbox: sorting the older items of %s failed", sid, exc_info=True)
-        await ingest(row, me, category, list(result.messages))
+        await ingest(row, me, category, messages)
         health = (SourceHealth.OK if category is SourceCategory.FEED or can_send
                   else SourceHealth.READ_ONLY).value
         detail = store.status_detail_of(source) if health == SourceHealth.READ_ONLY.value else ""
@@ -708,12 +710,15 @@ async def _triage(source_id: str, candidates: list[Candidate],
     from database import db
     context = await _context(source_id)
     candidates, _raised = await _history_floor(source_id, candidates)
+    named = await assistants.load()     # only what the model is shown is turned
     done = 0
     # one batch per model call, applied as it comes back: a backlog is never all-or-nothing
     for i in range(0, len(candidates), triage.MAX_BATCH):
         batch = candidates[i:i + triage.MAX_BATCH]
         try:
-            results = await triage.triage(batch, context)
+            results = await triage.triage(
+                [replace(c, message=named.message(c.message), thread_context=tuple(map(named.message, c.thread_context)))
+                 for c in batch], context)
         except Exception as exc:  # noqa: BLE001 — TriageRejected or a model error: next pull
             logger.info("inbox: triage batch of %d not applied (%s)", len(batch),
                         type(exc).__name__)

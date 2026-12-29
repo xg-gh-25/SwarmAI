@@ -11,7 +11,7 @@ import type { AutoReplyOut } from '../../../services/inboxAuto';
 import { detail, item, noAuto, openBots, row, serve } from './harness';
 
 const reply = (id: string, over: Partial<AutoReplyOut> = {}): AutoReplyOut => ({
-  id, item_id: `it-${id}`, state: 'waiting', line: '', reason: '', params: {}, author: 'Ana', where: 'Slack DM', message: `Question ${id}?`,
+  id, item_id: `it-${id}`, state: 'waiting', line: '', reason: '', params: {}, author: 'Ana', account_name: '', where: 'Slack DM', message: `Question ${id}?`,
   message_url: 'https://x.example/q', text: `Answer ${id}\n(sent automatically)`, why: 'One plain fact.',
   sources: [{ kind: 'said', label: '', url: 'https://x.example/s', text: `I said ${id}` }], writer: null, mark: null,
   due_at: new Date(Date.now() + 95_000).toISOString(), at: new Date().toISOString(), url: '', can_take_back: false, ...over });
@@ -81,6 +81,19 @@ describe('a held reply', () => {
     expect((await screen.findByTestId('inbox-auto-held')).textContent).toContain(words);
   });
 
+  it("names the colleague where the rule is about the account, though the assistant wrote", async () => {
+    serve({ ...inbox, items: { 'inbox/reply': [item('a', { author: "Nova (Ana's assistant)", account_name: 'Ana', auto: held('on_your_list') })] }, auto: on() });
+    await openInbox();
+    expect((await screen.findByTestId('inbox-auto-held')).textContent).toContain('Ana is on your list');
+    expect(screen.getByTestId('inbox-detail').textContent).toContain("Nova (Ana's assistant)");
+  });
+
+  it('says that a message without the mark is the colleague', async () => {
+    serve({ ...inbox, items: { 'inbox/reply': [item('a', { author: 'Ana', auto: held('unmarked', { name: 'Nova' }) })] }, auto: on() });
+    await openInbox();
+    expect((await screen.findByTestId('inbox-auto-held')).textContent).toContain("Nova's messages begin with its name and this one does not, so it is from Ana");
+  });
+
   it('says nothing while automatic replies are off', async () => {
     serve({ ...inbox, items: { 'inbox/reply': [item('a', { auto: held('level') })] } });
     await openInbox();
@@ -124,6 +137,18 @@ describe('what was answered, and what would have been', () => {
     expect(s.auto.takeBack.mock.calls).toEqual([['r1']]);
     fireEvent.click(await screen.findByTestId('inbox-auto-delete'));
     await waitFor(() => expect(s.auto.takeBack).toHaveBeenLastCalledWith('r1', true));
+  });
+
+  it('says that a marked message is the assistant, and whose account it came from', async () => {
+    serve({ ...inbox, auto: on({ trial: [reply('r1', { state: 'would_send', author: "Nova (Ana's assistant)", account_name: 'Ana',
+      writer: { who: 'assistant', name: 'Nova', why: 'marked', corrected: null } })] }) });
+    await openInbox();
+    fireEvent.click(await screen.findByTestId('bot-rest-auto-trial'));
+    fireEvent.click(within(await screen.findByTestId('bot-line-r1')).getByRole('button'));
+    expect(screen.getByTestId('inbox-auto-writer').textContent).toContain("Nova wrote this from Ana's account");
+    expect(screen.getByTestId('inbox-auto-correct').textContent).toContain('It was Ana');
+    fireEvent.click(screen.getByTestId('inbox-auto-correct'));
+    expect(await screen.findByText(/Nova is still known by its name at the start/)).toBeTruthy();
   });
 
   it('says who the writer was taken for, and the person corrects it', async () => {

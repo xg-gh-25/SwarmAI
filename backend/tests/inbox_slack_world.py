@@ -35,6 +35,9 @@ class SlackWorld:
         #: a server that shows names instead of ids, whose mention search answers late
         self.shows_names = False
         self.search_late = False
+        #: channel -> what a search hit says of it (``is_ext_shared``, ...); a message's ``team``
+        self.hit_says: dict[str, dict] = {}
+        self.teams: dict[str, str] = {}
         # what the source and the follow-up keep per process
         slack._reaction_args.clear()
         slack._reaction_fails.clear()
@@ -72,6 +75,8 @@ class SlackWorld:
             link += f"?thread_ts={m['thread_ts']}"
         raw = {"ts": m["ts"], "user": m["user"], "username": m["user"][2:].lower(), "text": m["text"], "permalink": link,
                "channel": {"id": m["channel"], "name": self.names.get(m["channel"], self.dms.get(m["channel"], {}).get("userId", ""))}}
+        if m["channel"] in self.teams:
+            raw["team"] = self.teams[m["channel"]]
         if self.shows_names:
             raw["text"] = raw["text"].replace(f"<@{ME}>", "@Me Person")
         under = sum(x["channel"] == m["channel"] and x["thread_ts"] == m["ts"] for x in self.messages)
@@ -96,6 +101,13 @@ class SlackWorld:
         mine = q == "from:me" or q.startswith(f"from:<@{ME}>")
         if not mine and self.search_late:
             return {"messages": {"matches": []}}
+        if q.startswith("in:"):
+            hits = self._newest_first(lambda m: q == f"in:#{self.names.get(m['channel'])}")
+            return {"messages": {"matches": [
+                {**h, "channel": {**h["channel"], **self.hit_says.get(h["channel"]["id"], {})}} for h in hits][:a["count"]]}}
+        if q.startswith("to:me after:"):        # DMs and group DMs, thread replies too
+            return {"messages": {"matches": self._newest_first(
+                lambda m: m["channel"] in self.dms and m["user"] != ME)[:a["count"]]}}
         hits = self._newest_first(lambda m: m["user"] == ME if mine else (f"<@{ME}>" in m["text"] or "<!" in m["text"]))
         return {"messages": {"matches": (hits or [{"ts": "1700000000.000001", "user": ME, "username": "me", "text": "hi", "channel": {"id": "C0OLD"}}])
                              if q == "from:me" else hits}}

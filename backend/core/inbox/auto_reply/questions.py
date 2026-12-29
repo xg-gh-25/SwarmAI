@@ -17,9 +17,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
+from core.inbox.assistants import Named
 from core.inbox.ask import ask, plain, said
 from core.inbox.auto_reply.facts import Fact
 from core.inbox.models import Message
+from core.inbox.prompts import ASSISTANT_WRITES
 
 FEATURE = "inbox.auto_reply"        # the usage ledger's name for these calls
 SHOWN = 30                          # messages of the conversation shown: the latest
@@ -34,14 +36,17 @@ class Turn:
     messages: Sequence[Message]
     question_id: str
     me: Any
-    #: the assistant whose words the message may be; "" when that is no question
+    #: the assistant whose words the message may be; "" when that is no question, also since the
+    #: message says it for certain (``writer.mark``)
     assistant: str = ""
     corrections: tuple[str, ...] = ()
+    #: the assistants of the account that asks: a message with their mark is shown as theirs
+    named: Named = Named()
 
 
 def _conversation(turn: Turn) -> list[str]:
     out = ["the conversation, oldest first:"]
-    for m in turn.messages[-SHOWN:]:
+    for m in map(turn.named.message, turn.messages[-SHOWN:]):
         out.append(said(m.author_name or m.author_id, m.received_at, m.text, person=turn.me.is_me(m.author_id),
                         note="THE MESSAGE" if m.external_id == turn.question_id else ""))
     return out
@@ -56,6 +61,8 @@ async def _one(system: str, task: str, turn: Turn, lines: list[str], entry: dict
                tokens: int = 600) -> Optional[dict]:
     from core.ui_language import ui_language
     shown = "Chinese (简体中文)" if ui_language() == "zh" else "English"
+    if turn.named.of:
+        system = f"{system}\n\n{ASSISTANT_WRITES}\n"
     system = f"{system}\nThe person reads reasoning and objections: write those in {shown}."
     answers = await ask(system, task, [(turn.item_id, "\n".join(lines))], entry, what, feature=FEATURE, tokens=tokens)
     return answers[0] if answers else None
@@ -71,8 +78,10 @@ Give:
   "several" (more than one thing), "a_request" (to do, send, check, review or change something),
   "a_decision" (a decision, an approval, a refusal, a choice), "a_date_or_promise" (an appointment,
   when something will be done, a commitment), "an_opinion", "nothing" (no question), "other".
-- subjects: every one of these the message or its answer touches: "a_person" (what somebody is like,
-  does, did or wants), "pay_hiring_performance", "money" (prices, budgets, costs), "customer_contract",
+- subjects: every one of these the message or its answer touches: "a_person" (the character,
+  performance, conduct, health, whereabouts or private matters of one named or identifiable
+  individual, or what that individual thinks or wants; not whether a team, a role or a group was
+  told of something, has it or uses it at work), "pay_hiring_performance", "money" (prices, budgets, costs), "customer_contract",
   "security_incident_credentials" (security, an outage or incident, access, passwords, keys).
   An empty list only when it touches none.
 - emotional: true when the writer is upset, worried, angry, or in a personal matter.

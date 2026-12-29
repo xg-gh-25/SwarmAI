@@ -96,10 +96,37 @@ async def test_line_1_only_a_colleague_of_the_same_workspace(co, change, reason)
     await held(co, "1", reason)
 
 
-async def test_line_1_a_channel_that_may_be_shared_with_people_outside(co):
+def shared_ops(co, **says) -> dict:
+    """A channel Slack calls shared; *says*: what a search hit says of it."""
     co.world.channel("C0OPS", "ops")
+    co.world.say("C0OPS", ME, w.FACT, ago=600)
     co.world.places["C0OPS"] = {"isShared": True}
-    await held(co, "1", "workspace_unknown", text=f"<@{ME}> {w.ASK}", channel="C0OPS")
+    co.world.hit_says["C0OPS"] = {"is_shared": True, **says}
+    return {"text": f"<@{ME}> {w.ASK}", "channel": "C0OPS"}
+
+
+def looked(co) -> int:
+    return sum(t == "search" and a["query"].startswith("in:") for t, a in co.world.mcp.calls)
+
+
+async def test_line_1_a_channel_the_company_shares_only_with_itself_passes(co):
+    ask = shared_ops(co, is_org_shared=True, is_ext_shared=False, is_pending_ext_shared=False)
+    root = co.world.say("C0OPS", ME, w.FACT, ago=601)
+    row = await co.decided(await co.ask(**ask, thread=root))
+    assert row["state"] == "waiting", (row["line"], row["reason"], row["facts"])
+
+
+@pytest.mark.parametrize("says, reason", [
+    ({"is_ext_shared": True}, "external"), ({"is_ext_shared": False, "is_pending_ext_shared": True}, "external"),
+    ({}, "workspace_unknown"), ({"id": "C0OTHER", "is_ext_shared": False}, "workspace_unknown")])
+async def test_line_1_a_channel_shared_outside_or_that_nothing_is_said_of_is_held(co, says, reason):
+    await held(co, "1", reason, **shared_ops(co, **says))
+    assert looked(co) == 1
+
+
+async def test_a_direct_message_is_not_searched_for_who_reads_along(co):
+    await co.waiting()
+    assert looked(co) == 0
 
 
 @pytest.mark.parametrize("email", ["", "ana@other.example", "ana@gmail.com"])
@@ -355,6 +382,14 @@ async def test_line_4_only_one_clear_question_of_fact(co, answer, reason):
     co.mind.change("asked", **answer)
     await held(co, "4", reason)
     assert co.mind.count("choose") == 0
+
+
+def test_line_4_a_person_is_one_individual_not_everybody_at_work():
+    """"What somebody does, did or wants" was met by nearly every question at work."""
+    from core.inbox.auto_reply.questions import ASKED_SYSTEM
+    said = " ".join(ASKED_SYSTEM.split())
+    assert "does, did or wants" not in said
+    assert "one named or identifiable individual" in said and "not whether a team, a role or a group was told" in said
 
 
 @pytest.mark.parametrize("text, reason", [

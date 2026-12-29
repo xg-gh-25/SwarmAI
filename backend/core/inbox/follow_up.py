@@ -53,7 +53,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Iterable
 
-from core.inbox import agenda, feedback, store
+from core.inbox import agenda, assistants, feedback, store
 from core.inbox.ask import ask, plain, said
 from core.inbox.models import Identity, Lane, Look, Message
 from core.inbox.prompts import ANSWERED_SYSTEM, STANDS_SYSTEM, with_profile
@@ -159,10 +159,11 @@ async def run(row: dict, source: Any, me: Identity, *, profile: str = "") -> dic
         others = await _seen(item, look, me, may_ask=len(moved) < STANDS)
         if others:
             moved.append((item, list(look.messages), others))
+    named = await assistants.load()
     if moved:
-        out["changed"] = sum(await asyncio.gather(*(_stands(i, ms, d, me, profile) for i, ms, d in moved)))
+        out["changed"] = sum(await asyncio.gather(*(_stands(i, ms, d, me, profile, named) for i, ms, d in moved)))
         items = await db.inbox_follow_items(sid)
-    out["closed"] += await _elsewhere(sid, items, list(own.values()))
+    out["closed"] += await _elsewhere(sid, items, list(own.values()), named)
     if any(out.values()):
         logger.info("inbox: open items of %s: %d read again, %d answered, %d changed",
                     sid, out["looked"], out["closed"], out["changed"])
@@ -277,25 +278,26 @@ async def _asked(item: dict) -> list[dict]:
     return list(reversed([r for r in rows if r["received_at"] <= item["received_at"]])) or [item]
 
 
-def _asked_lines(rows: list[dict]) -> list[str]:
+def _asked_lines(rows: list[dict], named: assistants.Named) -> list[str]:
     more = [f"[{len(rows) - ASKS} earlier ones not shown]"] if len(rows) > ASKS else []
     return ["asked of the person:", *more,
-            *[said(r["author"] or r["author_id"], r["received_at"], r["excerpt"]) for r in rows[-ASKS:]]]
+            *[said(r["author"] or r["author_id"], r["received_at"], r["excerpt"]) for r in map(named.row, rows[-ASKS:])]]
 
 
-async def _stands(item: dict, messages: list[Message], digest: str, me: Identity, profile: str) -> int:
+async def _stands(item: dict, messages: list[Message], digest: str, me: Identity, profile: str,
+                  named: assistants.Named) -> int:
     """Read again how one item stands after others wrote on. Returns the rows changed."""
     from database import db
     asked, later = await _asked(item), _later(item, messages)
     others = [m for m in later if not me.is_me(m.author_id)][-SHOWN:]
     shown = sorted([*others, *[m for m in later if me.is_me(m.author_id)][-SHOWN:]], key=lambda m: m.received_at)
-    named = {f"m{n}": m for n, m in enumerate(others, 1)}
-    names = {m.external_id: n for n, m in named.items()}
+    numbered = {f"m{n}": m for n, m in enumerate(others, 1)}
+    names = {m.external_id: n for n, m in numbered.items()}
     answers = await ask(
         with_profile(STANDS_SYSTEM, profile), "Say how this item stands now.", [(item["id"], "\n".join([
-            f"due as known: {_meta(item).get('due') or 'none'}", *_asked_lines(asked), "written after it:",
+            f"due as known: {_meta(item).get('due') or 'none'}", *_asked_lines(asked, named), "written after it:",
             *[said(m.author_name or m.author_id, m.received_at, m.text, person=me.is_me(m.author_id),
-                   note=f"message {names[m.external_id]}" if m.external_id in names else "") for m in shown]]))],
+                   note=f"message {names[m.external_id]}" if m.external_id in names else "") for m in map(named.message, shown)]]))],
         {"standing": {"type": "string", "enum": ["waiting", "answered_by_other", "withdrawn"]},
          "message": {"type": "string"}, "reason": {"type": "string"}, "due": {"type": "string"}},
         "how an open item stands after others wrote on", feature=FEATURE)
@@ -310,7 +312,7 @@ async def _stands(item: dict, messages: list[Message], digest: str, me: Identity
     a = answers[0]
     reason = " ".join(str(a.get("reason") or "").split())[:300]
     settled = a["standing"] != "waiting"
-    by = named.get(str(a.get("message") or "").strip())
+    by = numbered.get(str(a.get("message") or "").strip())
     askers = {str(r["author_id"] or "").strip().lower() for r in asked} - {""}
     if not reason or (settled and by is None) or (
             a["standing"] == "withdrawn" and by.author_id.strip().lower() not in askers):
@@ -350,7 +352,7 @@ def _maybe(item: dict, asked: list[dict], own: list[Message]) -> list[Message]:
             if m.received_at > after and m.external_id not in before and there(m)][:CANDIDATES]
 
 
-async def _elsewhere(sid: str, items: list[dict], own: list[Message]) -> int:
+async def _elsewhere(sid: str, items: list[dict], own: list[Message], named: assistants.Named) -> int:
     """Ask once whether the person answered in another place. Returns the items closed."""
     from database import db
     shown: dict[str, tuple[dict, dict[str, Message]]] = {}
@@ -361,17 +363,17 @@ async def _elsewhere(sid: str, items: list[dict], own: list[Message]) -> int:
         if not _meta(item).get("is_group") or not own:
             continue
         asked = await _asked(item)
-        named: dict[str, Message] = {}
+        numbered: dict[str, Message] = {}
         lines = []
         for m in _maybe(item, asked, own):
             n += 1              # a number stands for one message of one item in the whole question
-            named[f"m{n}"] = m
+            numbered[f"m{n}"] = m
             to = next((r["author"] for r in asked if str(r["author_id"]).lower() == str(m.extra.get("peer") or "").lower()), "")
             lines.append(said("", m.received_at, m.text, person=True, note=(
                 f"message m{n} " + (f"to {plain(to) or 'whoever asked'} in private" if m.is_direct else "in the same group"))))
-        if named:
-            shown[item["id"]] = (item, named)
-            blocks.append((item["id"], "\n".join([*_asked_lines(asked), "what the person wrote later:", *lines])))
+        if numbered:
+            shown[item["id"]] = (item, numbered)
+            blocks.append((item["id"], "\n".join([*_asked_lines(asked, named), "what the person wrote later:", *lines])))
     if not blocks:
         return 0
     answers = await ask(ANSWERED_SYSTEM, "For each item: did the person answer it?", blocks,
@@ -381,9 +383,9 @@ async def _elsewhere(sid: str, items: list[dict], own: list[Message]) -> int:
         return 0
     by_id = {a["id"]: a for a in answers}
     closed = 0
-    for item_id, (item, named) in shown.items():
+    for item_id, (item, numbered) in shown.items():
         a = by_id.get(item_id) or {}
-        m = named.get(str(a.get("message") or "").strip())
+        m = numbered.get(str(a.get("message") or "").strip())
         if a.get("answered") is True and m is not None:
             done = await _close(sid, item["thread_key"], m, "" if m.is_direct else "group")
             closed += done
@@ -391,7 +393,7 @@ async def _elsewhere(sid: str, items: list[dict], own: list[Message]) -> int:
                 continue
         usable = a.get("answered") is False or m is not None
         tries = 0 if usable else int(_meta(item).get("asked_tries") or 0) + 1
-        ids = [*(_meta(item).get("asked_of") or ()), *(m.external_id for m in named.values())][-ASKED_KEPT:]
+        ids = [*(_meta(item).get("asked_of") or ()), *(m.external_id for m in numbered.values())][-ASKED_KEPT:]
         await db.inbox_patch_meta(item_id, store.ts(store.now()), (
             {"asked_of": ids, "asked_tries": 0} if usable or tries >= TRIES else {"asked_tries": tries}))
     return closed

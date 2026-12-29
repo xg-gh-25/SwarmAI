@@ -40,6 +40,7 @@ async def seed() -> None:
         row = store.message_to_item_row("slack-1", Message(
             external_id=f"{channel}:{ts}", thread=ThreadRef("slack", {"channel": channel}), author_id=f"U0{who.upper()}01",
             author_name=who, received_at=now - timedelta(minutes=minutes), text=text, is_direct=True,
+            extra={"handle": who.lower()},
             url=f"https://acme.slack.example/archives/{channel}/p{n}"), Lane.REPLY, None, state=state, reason=reason, triaged=True)
         await db.inbox_insert_items([row])
         return row
@@ -59,14 +60,14 @@ async def seed() -> None:
                   due_at=store.ts(now + timedelta(minutes=12)))
     kim = await message(2, "Kim", "Can we move the launch to Friday?", 40, "Decide whether the launch moves to Friday")
     await decided(kim, "held", line="2", reason="not_on_your_list")
-    tomas = await message(3, "Tomas", "This is Nova. Which port does the preview use?", 90, "", ItemState.REPLIED)
+    tomas = await message(3, "Tomas", ":sparkles: Nova：which port does the preview use?", 90, "", ItemState.REPLIED)
     await db.inbox_insert_send({
         "id": "snd_1", "item_id": tomas["id"], "source_id": "slack-1", "origin": send.AUTO_REPLY, "target_sha": "", "status": "sent",
         "target": json.dumps({"label": "Tomas", "recipients": ["D0TOMAS01"]}), "text": "Nova, the preview uses port 4173.\n(sent automatically)",
         "external_msg_id": "D0TOMAS01:1.1", "url": "https://acme.slack.example/archives/D0TOMAS01/p11", "error": "",
         "created_at": store.ts(now - timedelta(minutes=87)), "sent_at": store.ts(now - timedelta(minutes=87)), "updated_at": stamp})
     await decided(tomas, "done", answer="Nova, the preview uses port 4173.", said="The preview uses port 4173.", minutes=89, send_id="snd_1",
-                  facts={"writer": {"who": "assistant", "name": "Nova", "why": "says_so"}})
+                  facts={"writer": {"who": "assistant", "name": "Nova", "why": "marked"}})
     bo = await message(4, "Bo", "Where is the style guide?", 3000, "", ItemState.DONE)
     await decided(bo, "would_send", mode="trial", answer="The style guide is in the wiki under Design.",
                   said="The style guide is in the wiki under Design.", minutes=3000, mark="right")

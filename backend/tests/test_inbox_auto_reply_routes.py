@@ -189,6 +189,14 @@ async def test_the_web_api_says_who_somebody_is():
     assert (got.handle, got.same_workspace, got.is_guest) == ("", None, None)
 
 
+@pytest.mark.parametrize("org, same", [("E1", True), ("E2", False), (None, None)])
+async def test_a_colleague_of_a_sister_workspace_is_of_the_same_company(org, same):
+    me = {"auth.test": {**ME_IS["auth.test"], "enterprise_id": "E1"}}
+    user = {"id": "U0ANA", "name": "ana", "team_id": "T2", **({"enterprise_user": {"enterprise_id": org}} if org else {})}
+    source, _ = web({**me, "users.info": {"ok": True, "user": user}})
+    assert (await source.who("U0ANA")).same_workspace is same
+
+
 @pytest.mark.parametrize("info, shared, public", [
     ({"is_ext_shared": False, "is_private": False}, False, True), ({"is_ext_shared": True, "is_private": False}, True, True),
     ({"is_ext_shared": False, "is_pending_ext_shared": True}, True, False), ({}, None, False),

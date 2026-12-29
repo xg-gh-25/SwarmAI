@@ -31,7 +31,7 @@ import logging
 from datetime import timedelta
 from typing import Any
 
-from core.inbox import store
+from core.inbox import assistants, store
 from core.inbox.ask import ask, plain, said
 from core.inbox.models import ItemState, Lane, ThreadRef
 from core.inbox.prompts import GROUPS_SYSTEM, with_profile
@@ -126,7 +126,8 @@ async def _write(row: dict, channel: str, sent: str, stored: str, old: dict | No
     if not talk:
         return
     last = json.loads(talk[-1]["meta"] or "{}")
-    people = list(dict.fromkeys(t["author"] for t in reversed(talk) if t["author"]))
+    named = await assistants.load()
+    people = list(dict.fromkeys(t["author"] for t in map(named.row, reversed(talk)) if t["author"]))
     name = store.group_label(last) or ", ".join(people[:3])
     group.update(people=people[:PEOPLE], messages=int(talk[-1]["total"]), stored=stored)
     stamp = store.ts(store.now())
@@ -145,13 +146,14 @@ async def _summarise(sid: str, due: list[dict], profile: str) -> int:
     from database import db
     asked_at = store.ts(store.now())
     talks, blocks = {}, []
+    named = await assistants.load()
     for e in due:
         await db.inbox_patch_meta(e["id"], asked_at, {"group.asked_at": asked_at})
         talk = (await _talk(sid, e["external_id"].partition(":")[2], e["received_at"], _group(e)))[-SHOWN:]
         if talk:
             talks[e["id"]] = (e, talk)
             blocks.append((e["id"], "\n".join([f"name: {plain(e['title'])}", *[
-                said(r["author"] or r["author_id"], r["received_at"], r["excerpt"], limit=TEXT_LIMIT) for r in talk]])))
+                said(r["author"] or r["author_id"], r["received_at"], r["excerpt"], limit=TEXT_LIMIT) for r in map(named.row, talk)]])))
     if not blocks:
         return 0
     answers = await ask(

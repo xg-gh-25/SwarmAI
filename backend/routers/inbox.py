@@ -51,7 +51,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from core import caller_identity, caller_policy, executors
-from core.inbox import connect, drafting, feedback, groups, heat, runner, send, store
+from core.inbox import assistants, connect, drafting, feedback, groups, heat, runner, send, store
 from core.inbox.auto_reply import views as auto_reply
 from core.inbox.models import ItemState, Lane, Message, SendStatus, SourceHealth
 from schemas.inbox import (
@@ -131,6 +131,11 @@ async def _item(item_id: str) -> dict:
     return row
 
 
+async def _shown(item_id: str) -> dict:
+    """The item's row as a card shows it (``core.inbox.assistants``)."""
+    return (await assistants.load()).row(await _item(item_id))
+
+
 # ── counts and items ─────────────────────────────────────────────────────────
 
 @router.get("/counts", response_model=InboxCounts)
@@ -150,7 +155,8 @@ async def list_items(lane: Literal["reply", "proposed", "aware", "trend"] = Quer
     rows = await db.inbox_list_items(lane, owner=bot, query=q.strip())
     auto = await auto_reply.for_items([r["id"] for r in rows]) if lane == "reply" and bot == "inbox" else {}
     out = ItemBrief if brief else ItemOut
-    return [out(**store.item_out(r, sources.get(r["source_id"]), auto.get(r["id"]))) for r in rows]
+    named = await assistants.load()
+    return [out(**store.item_out(named.row(r), sources.get(r["source_id"]), auto.get(r["id"]))) for r in rows]
 
 
 def _week_ago() -> str:
@@ -161,7 +167,8 @@ def _week_ago() -> str:
 async def list_answered(bot: Optional[BotName] = None) -> list[ItemOut]:
     """What the person answered outside the app in the last week, newest first."""
     from database import db
-    return [ItemOut(**store.item_out(r)) for r in await db.inbox_answered(_week_ago(), bot)]
+    named = await assistants.load()
+    return [ItemOut(**store.item_out(named.row(r))) for r in await db.inbox_answered(_week_ago(), bot)]
 
 
 @router.get("/groups", response_model=list[GroupOut])
@@ -177,7 +184,7 @@ async def list_groups(bot: Optional[BotName] = None) -> list[GroupOut]:
 async def get_item(item_id: str) -> ItemOut:
     """One item whole: what a row of a ``brief`` list says once it is opened."""
     from database import db
-    item = await _item(item_id)
+    item = (await assistants.load()).row(await _item(item_id))
     return ItemOut(**store.item_out(item, await db.inbox_get_source(item["source_id"])))
 
 
@@ -325,14 +332,14 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
         if not await db.inbox_take_back(item_id, store.ts(stamp)):
             raise HTTPException(status_code=409, detail={
                 "code": "not_answered", "message": "the reply went out from the app"})
-        return ItemOut(**store.item_out(await db.inbox_get_item(item_id)))
+        return ItemOut(**store.item_out(await _shown(item_id)))
     if body.action == "reopen":
         if item["lane"] != Lane.TREND.value or not await db.inbox_update_item(
                 item_id, store.ts(stamp), expect_state=ItemState.DISMISSED.value, state=ItemState.OPEN.value):
             raise HTTPException(status_code=409, detail={
                 "code": "not_dismissed", "message": f"not a dismissed feed item ({item['state']})"})
         await db.inbox_forget_dismissal(item_id)
-        return ItemOut(**store.item_out(await db.inbox_get_item(item_id)))
+        return ItemOut(**store.item_out(await _shown(item_id)))
     if item["state"] not in (ItemState.OPEN.value, ItemState.SNOOZED.value):
         raise HTTPException(status_code=409, detail={"code": "not_open",
                                                      "message": f"the item is {item['state']}"})
@@ -383,7 +390,7 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
             continue
         done.add(row["id"])
         await db.inbox_update_item(row["id"], store.ts(stamp), expect_state=row["state"], **_fields(row))
-    return ItemOut(**store.item_out(await db.inbox_get_item(item_id)))
+    return ItemOut(**store.item_out(await _shown(item_id)))
 
 
 def _there(row: dict, as_of: Optional[datetime]) -> bool:

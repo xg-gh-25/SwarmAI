@@ -103,6 +103,9 @@ class ItemOut(BaseModel):
     channel_label: str           # "Slack", "邮件", "GitHub", "信息流": the channel pill text
     author: str
     author_id: str = ""          # the sender's id in the source (an address, a user id); "" for a notice
+    # whose account it came from, when a named assistant wrote it: ``author`` is then the
+    # assistant ("Nova (Ana's assistant)") and this the colleague; "" otherwise
+    account_name: str = ""
     author_role: str = ""        # "你的经理", a repo, an address: the detail header
     where: str = ""              # "Slack 私信", "邮件 · To 你", "#team-leads"
     received_at: str

@@ -376,7 +376,11 @@ def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optiona
     if msg.is_group:
         meta.update(group_name=_short(msg.extra.get("channel_name")), group_dm=bool(msg.extra.get("group_dm")))
     if msg.extra.get("external"):
-        meta["external"] = True     # the source says the author is outside the organisation
+        meta["external"] = True     # the source says somebody outside the organisation is there
+    elif msg.extra.get("maybe_external"):
+        meta["maybe_external"] = True   # another workspace: the source does not say whose
+    if msg.extra.get("handle"):
+        meta["author_handle"] = _short(msg.extra["handle"]).strip().lower()   # core.inbox.assistants
     if msg.extra.get("automatic"):
         meta["automatic"] = True    # written by a machine (a Bot never answers it on its own)
     heat = _heat(msg.extra.get("heat"))
@@ -511,7 +515,8 @@ def _answered(row: dict, meta: dict) -> Optional[dict]:
 def item_out(row: dict, source: Optional[dict] = None, auto: Optional[dict] = None) -> dict:
     """An item as ``schemas.inbox.ItemOut`` fields (a mail item's title and excerpt, and
     the ``ask`` made from them, repaired as in ``_repaired``). *source*: its source's row, for
-    whether it can be read now; *auto*: its automatic reply (``auto_reply.views.for_items``)."""
+    whether it can be read now; *auto*: its automatic reply (``auto_reply.views.for_items``).
+    A *row* a named assistant wrote comes turned into what is shown (``assistants.Named.row``)."""
     row = _repaired(row)
     meta = json.loads(row.get("meta") or "{}")
     ask = row["reason"] or row["title"] or " ".join((row["excerpt"] or "").split())[:120]
@@ -519,7 +524,7 @@ def item_out(row: dict, source: Optional[dict] = None, auto: Optional[dict] = No
         "id": row["id"], "lane": row["lane"], "state": row["state"],
         "source_id": row["source_id"], "source_kind": row["source_kind"],
         "channel_label": channel_label(row["source_kind"]), "author": row["author"],
-        "author_id": row.get("author_id") or "",
+        "author_id": row.get("author_id") or "", "account_name": row.get("account_name") or "",
         "author_role": str(meta.get("author_role") or ""), "where": _where(row, meta),
         "received_at": row["received_at"],
         "ask": ask, "ask_sub": row["title"] if row["reason"] else "",

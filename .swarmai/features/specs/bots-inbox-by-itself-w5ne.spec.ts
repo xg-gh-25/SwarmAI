@@ -28,8 +28,12 @@ test('a reply about to go out is stopped, and one marked wrong turns it back to 
   await expect(work.getByTestId('inbox-auto-held')).toContainText('Kim is not among the people you named');
   // what was answered says who the writer was taken for, and on what it rests
   await work.getByTestId('bot-rest-auto-answered').click();
-  await work.getByRole('button', { name: /Tomas/ }).click();
-  await expect(work.getByTestId('inbox-auto-writer')).toContainText('Taken for Nova');
+  // a message that begins with the assistant's name is shown as the assistant's, without the mark
+  const marked = work.getByRole('button', { name: /Nova \(Tomas's assistant\)/ });
+  await expect(marked).toContainText('which port does the preview use?');
+  await expect(marked).not.toContainText(':sparkles:');
+  await marked.click();
+  await expect(work.getByTestId('inbox-auto-writer')).toContainText("Nova wrote this from Tomas's account");
   await work.getByTestId('inbox-auto-sources').click();
   await expect(work.getByTestId('inbox-auto-source')).toContainText('The preview uses port 4173.');
   await work.getByTestId('inbox-auto-wrong').click();
@@ -37,6 +41,7 @@ test('a reply about to go out is stopped, and one marked wrong turns it back to 
   // the settings say so
   await page.getByTestId('bots-gear').click();
   await expect(page.getByTestId('auto-mode-trial')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('auto-reply-settings')).toContainText('A name at the start of a message');
   await expect(page.getByTestId('auto-marks')).toContainText('1 right and 1 wrong');
   expect(await overlay.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
 });

@@ -4667,8 +4667,9 @@ class SQLiteDatabase(BaseDatabase):
         """Insert items unless their (source_id, external_id) exists, in one transaction.
         Returns ``{external_id: (item id, inserted)}``: an existing row keeps its id and
         everything else, its state included, except that a higher heat in the new row's
-        meta (``{"value", "unit"}``) replaces the stored one. Heats of two units do not
-        compare: the stored one stays."""
+        meta (``{"value", "unit"}``) replaces the stored one (heats of two units do not
+        compare: the stored one stays), and that somebody outside the company is there is noted
+        when a later read says it (a search lags behind the history)."""
         cols = self.INBOX_ITEM_COLS
         out: dict[str, tuple[str, bool]] = {}
         if not rows:
@@ -4685,7 +4686,12 @@ class SQLiteDatabase(BaseDatabase):
                     "SELECT id FROM inbox_items WHERE source_id = ? AND external_id = ?",
                     (row["source_id"], row["external_id"]))).fetchone()
                 out[row["external_id"]] = (found[0], False)
-                heat = json.loads(row.get("meta") or "{}").get("heat")
+                meta = json.loads(row.get("meta") or "{}")
+                if meta.get("external"):
+                    await conn.execute(
+                        f"UPDATE inbox_items SET meta = json_set({self._INBOX_META}, '$.external', json('true')) "
+                        "WHERE id = ?", (found[0],))
+                heat = meta.get("heat")
                 if heat:
                     stored = f"json_extract({self._INBOX_META}, '$.heat.%s')"
                     await conn.execute(
@@ -4775,6 +4781,24 @@ class SQLiteDatabase(BaseDatabase):
             f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE source_id = ? "
             "AND lower(author_id) = lower(?) AND lane = ? AND state = ? ORDER BY received_at DESC, id DESC",
             (source_id, author_id, lane, state), self.INBOX_ITEM_COLS)
+
+    async def inbox_author_handles(self, handles: list[str]) -> list[tuple[str, str]]:
+        """``(author id, user name)`` of the chat accounts with one of these user names (lower
+        case), as the messages stored so far told them. One of a message from outside the company
+        is another workspace's name and does not count."""
+        rows = await self._inbox_fetch(
+            "SELECT DISTINCT author_id, json_extract(meta, '$.author_handle') FROM inbox_items "
+            "WHERE source_kind = 'slack' AND json_extract(meta, '$.external') IS NULL "
+            "AND json_extract(meta, '$.maybe_external') IS NULL AND json_extract(meta, '$.author_handle') IN (SELECT value FROM json_each(?))",
+            (json.dumps(handles),), ("author_id", "handle"))
+        return [(r["author_id"], r["handle"]) for r in rows]
+
+    async def inbox_author_texts(self, author_id: str, before: str) -> list[str]:
+        """What one chat account wrote before a time, in any conversation stored."""
+        rows = await self._inbox_fetch(
+            "SELECT excerpt FROM inbox_items WHERE source_kind = 'slack' AND lower(author_id) = lower(?) "
+            "AND received_at < ? ORDER BY received_at DESC", (author_id, before), ("excerpt",))
+        return [r["excerpt"] or "" for r in rows]
 
     async def inbox_replied_authors(self, source_id: str, author_ids: list[str], since: str) -> set[str]:
         """Of ``author_ids`` (compared lowercased), the authors the person replied to on this

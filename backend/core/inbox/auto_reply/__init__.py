@@ -9,7 +9,7 @@ and goes out through ``core.inbox.send``.
 
 - ``settings``   what the person set, trusted only with its recorded hash
 - ``directory``  the company's people directory a toolkit may bring, and who is a leader
-- ``writer``     whether a colleague's assistant says who it is
+- ``writer``     whether a colleague's assistant says who it is: its mark, or an introduction
 - ``facts``      what an answer may rest on, opened again before it is used
 - ``questions``  the model's four questions; every message in them is data
 - ``lines``      the seven lines

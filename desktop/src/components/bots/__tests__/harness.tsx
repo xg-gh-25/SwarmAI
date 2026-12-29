@@ -29,7 +29,7 @@ export const inDays = (n: number) => {
 };
 export const item = (id: string, over: Partial<ItemOut> = {}): ItemOut => ({
   id, lane: 'reply', state: 'open', source_id: 'slack-1', source_kind: 'slack', channel_label: 'Slack',
-  author: `Person ${id}`, author_id: `u_${id}`, author_role: '', where: 'Slack DM', received_at: now(),
+  author: `Person ${id}`, author_id: `u_${id}`, account_name: '', author_role: '', where: 'Slack DM', received_at: now(),
   ask: `Ask of ${id}`, ask_sub: '', excerpt: `Message of ${id}`, url: `https://x.example/${id}`,
   needs_action: false, due: null, thread_count: 1, when: '', batch: '', confidence: null, ...over });
 export const due = (id: string, days: number, over: Partial<ItemOut> = {}) => item(id, { lane: 'aware', needs_action: true, due: inDays(days),

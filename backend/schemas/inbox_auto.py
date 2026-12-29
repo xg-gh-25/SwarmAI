@@ -74,6 +74,7 @@ class AutoReplyOut(BaseModel):
     reason: str = ""
     params: dict[str, str | int] = Field(default_factory=dict)
     author: str = ""
+    account_name: str = ""       # the colleague whose account an assistant wrote it from (ItemOut)
     where: str = ""
     message: str = ""
     message_url: str = ""

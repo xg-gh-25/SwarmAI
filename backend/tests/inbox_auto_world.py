@@ -51,7 +51,7 @@ class World(SlackWorld):
         self.mcp.handlers.update({
             "lookup_user": lambda a: self.users.get(a["query"], {}), "post_message": self._post,
             # as the server answers on a company-wide Slack: a DM is "shared" among its workspaces
-            "get_channel": lambda a: {"id": a["channel"], "isShared": a["channel"].startswith("D"), "isPrivate": False,
+            "get_channel": lambda a: {"id": a["channel"], "name": self.names.get(a["channel"], ""), "isShared": a["channel"].startswith("D"), "isPrivate": False,
                                       **self.places.get(a["channel"], {})},
             "delete_message": lambda a: {"preview": "Delete this message?", "messageTs": a["messageTs"],
                                          "token": "550e8400-e29b-41d4-a716-446655440000"},

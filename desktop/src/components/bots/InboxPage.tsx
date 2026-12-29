@@ -147,7 +147,7 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
               onLater={(s) => later(current, s)}
               onKnow={() => leave(current, (asOf) => inboxService.action(current.id, 'to_aware', undefined, asOf), t('ui.InboxOverlay.reply.movedToAware'))}
               onMute={() => leave(current, (asOf) => inboxService.action(current.id, 'mute_sender', undefined, asOf),
-                t('ui.InboxOverlay.reply.muted', { who: current.author }), sameSender(replies, current))}
+                t('ui.InboxOverlay.reply.muted', { who: current.account_name || current.author }), sameSender(replies, current))}
               onSent={() => passOn('reply', current.id, after(current))} />
           ) : <Calm title={t('ui.InboxOverlay.reply.emptyTitle')} />}
           {replies.length > 1 && (

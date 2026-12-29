@@ -639,3 +639,177 @@ async def test_web_look_reads_the_thread_from_the_message_on_and_the_persons_rea
     assert look.messages[1].url == f"https://acme.slack.com/archives/C0TEAM/p{ts(60).replace('.', '')}"
     assert calls[1][1]["oldest"] == asked
     assert gone.reactions is None, "a message that was not there: unknown, never none"
+
+
+# ── what was written to the person, found by a search of its own ─────────────
+
+def _written_to_me(*hits, **more):
+    return _mcp_handlers(search=lambda a: {"messages": {"matches": list(hits) if a["query"].startswith("to:me ") else _search(a["query"])}}, **more)
+
+
+def _hit(offset: float, channel: dict, text: str, *, under: str = "", **more) -> dict:
+    """A search hit as slack-mcp gives it: a thread reply is told by its link only."""
+    link = f"https://x.slack.com/archives/{channel['id']}/p{ts(offset).replace('.', '')}"
+    return {"ts": ts(offset), "user": {"id": "U0BOB", "name": "bob", "realName": "Bob"}, "text": text, "channel": channel,
+            "permalink": link + (f"?thread_ts={under}" if under else ""), **more}
+
+
+BOBS = {"id": "D0BOB", "is_im": True, "name": "U0BOB"}
+
+
+async def test_a_reply_in_a_thread_of_a_dm_the_person_never_wrote_in_is_found():
+    mcp = FakeMcp(_written_to_me(_hit(500, BOBS, "and which port?", under=ts(9000)), _hit(600, BOBS, "ping")))
+    src = SlackMcpSource(_config(), client=mcp)
+    result = await src.pull(CURSOR)
+    found = {m.external_id: m for m in result.messages if m.thread.data["channel"] == "D0BOB"}
+    assert [m.external_id for m in result.messages].count(f"D0BOB:{ts(600)}") == 1, "found by both reads, there once"
+    reply = found[f"D0BOB:{ts(500)}"]
+    assert reply.is_direct and not reply.is_group
+    assert reply.thread.data == {"channel": "D0BOB", "thread_ts": ts(9000)}
+    assert found[f"D0BOB:{ts(600)}"].thread.data["thread_ts"] is None
+    asked = [a for t, a in mcp.calls if t == "search" and a["query"].startswith("to:me")]
+    day = datetime.fromtimestamp(NOW - 3600 - 600 - 86400, tz=timezone.utc).date().isoformat()
+    assert [(a["query"], a["page"]) for a in asked] == [(f"to:me after:{day}", 1)]
+
+
+async def test_what_was_written_to_the_person_is_one_search_however_much_it_is():
+    mcp = FakeMcp(_written_to_me(*[_hit(500 + n, BOBS, f"m{n}") for n in range(100)]))
+    await SlackMcpSource(_config(), client=mcp).pull(CURSOR)
+    assert sum(t == "search" and a["query"].startswith("to:me") for t, a in mcp.calls) == 1
+
+
+async def test_a_group_dm_an_app_and_an_old_message_stay_what_they_are():
+    mcp = FakeMcp(_written_to_me(
+        _hit(500, {"id": "C0GROUP", "is_mpim": True, "name": "mpdm-me--bob--cat-1"}, "lunch?", under=ts(9000)),
+        _hit(510, {"id": "D0APP", "is_im": True, "name": "U0APP"}, "Build done", user={"id": "U0APP", "name": "", "isBot": True}),
+        _hit(3600 + 700, BOBS, "from before", under=ts(9000))))
+    by_text = {m.text: m for m in (await SlackMcpSource(_config(), client=mcp).pull(CURSOR)).messages}
+    assert by_text["lunch?"].is_group and not by_text["lunch?"].is_direct and by_text["lunch?"].extra["group_dm"]
+    assert by_text["Build done"].is_bot
+    assert "from before" not in by_text
+
+
+async def test_the_web_api_finds_them_the_same_way():
+    calls = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        method, form = request.url.path.rsplit("/", 1)[1], dict(httpx.QueryParams(request.content.decode()))
+        calls.append((method, form))
+        hits = [_hit(500, BOBS, "and which port?", under=ts(9000), user="U0BOB", username="bob")] if form.get("query", "").startswith("to:me ") else []
+        return httpx.Response(200, json={"auth.test": {"ok": True, "user_id": ME, "user": "me", "team_id": "T1"},
+                                         "conversations.list": {"ok": True, "channels": []},
+                                         "search.messages": {"ok": True, "messages": {"matches": hits}}}[method])
+    src = SlackWebSource(SourceConfig("s1", "slack", "slack-web"), transport=httpx.MockTransport(handle), token_reader=lambda: "xoxp-1")
+    (reply,) = (await src.pull(CURSOR)).messages
+    assert reply.thread.data == {"channel": "D0BOB", "thread_ts": ts(9000)} and reply.extra["handle"] == "bob"
+
+
+# ── who is outside the company ───────────────────────────────────────────────
+
+def _mine(**own) -> SlackMcpSource:
+    return SlackMcpSource(_config(), client=FakeMcp({"search": {"messages": {"matches": [
+        {"ts": ts(7200), "user": ME, "text": "x", "channel": {"id": "C0TEAM"}, **own}]}}}))
+
+
+@pytest.mark.parametrize("mine", ["E0ACME", "T0ACME", ""])
+@pytest.mark.parametrize("theirs", ["E0ACME", "T0ACME", "T0SISTER", ""])
+async def test_the_team_of_a_conversation_makes_no_colleague_an_outsider(mine, theirs):
+    src = _mine(**({"team": mine} if mine else {}))
+    await src.whoami()
+    m = src._to_message({"ts": ts(5), "user": "U0BOB", "text": "x", "channel": "C0PRIV", "team": theirs}, None)
+    assert (m.extra["external"], m.extra["maybe_external"]) == (False, False)
+
+
+@pytest.mark.parametrize("says, external", [
+    ({"is_shared": True, "is_org_shared": True, "is_ext_shared": False}, False), ({"is_ext_shared": True}, True),
+    ({"is_ext_shared": False, "is_pending_ext_shared": True}, True), ({"is_shared": True}, False)])
+async def test_a_hits_channel_says_who_reads_along(says, external):
+    src = _mine()
+    await src.whoami()
+    raw = {"ts": ts(5), "user": "U0BOB", "text": "x", "channel": {"id": "C0ORG", "name": "all", **says}}
+    assert src._to_message(raw, None).extra["external"] is external
+    # and so for a reply read from the thread, whose answer says nothing of the channel
+    assert src._to_message({"ts": ts(4), "user": "U0CAT", "text": "y"}, "C0ORG").extra["external"] is external
+
+
+async def test_an_authors_own_workspace_still_says_it():
+    src = _mine(user_team="T0ACME")
+    await src.whoami()
+    raw = {"ts": ts(5), "user": "U0BOB", "text": "x", "channel": "C0X", "team": "E0ACME"}
+
+    def said(**more):
+        extra = src._to_message({**raw, **more}, None).extra
+        return extra["external"], extra["maybe_external"]
+    assert said() == said(team="T0SISTER") == (False, False), "the conversation's, whatever the person's own is"
+    assert said(user_team="T0OTHER") == (True, False)
+    assert said(source_team="T0ACME") == (False, False)
+    assert said(user_team="E0ACME") == (False, True), "an organisation beside a workspace: not known, never inside"
+
+
+@pytest.mark.parametrize("org, team, external, maybe", [
+    ("", "T0OTHER", True, False), ("", "T0ACME", False, False), ("", "E0OTHER", True, False),
+    ("E0ACME", "T0SISTER", False, True), ("E0ACME", "E0ACME", False, False), ("E0ACME", "E0OTHER", True, False)])
+async def test_the_web_api_knows_the_persons_organisation(org, team, external, maybe):
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"ok": True, "user_id": ME, "user": "me", "team_id": "T0ACME", **({"enterprise_id": org} if org else {})})
+    src = SlackWebSource(SourceConfig("s1", "slack", "slack-web"), transport=httpx.MockTransport(handle), token_reader=lambda: "xoxp-1")
+    await src.whoami()
+    for raw in ({"team": team}, {"team": "T0ACME", "user_team": team}):
+        extra = src._to_message({"ts": ts(5), "user": "U0BOB", "text": "x", **raw}, "C0X").extra
+        assert (extra["external"], extra["maybe_external"]) == (external, maybe)
+
+
+@pytest.mark.parametrize("late", [False, True])
+async def test_a_message_read_before_its_channel_is_known_is_marked_all_the_same(late):
+    """The history of a DM says nothing of who is in it; the search's hit of the same message does,
+    in this pull or, since a search lags, in the next."""
+    from core.inbox import store
+    from core.inbox.models import Lane
+    from database import db
+    from tests import inbox_fakes as fx
+    says = {"on": not late}
+    outside = {**BOBS, "is_ext_shared": True}
+    mcp = FakeMcp(_mcp_handlers(search=lambda a: {"messages": {"matches": (
+        [_hit(600, outside, "ping")] if says["on"] else []) if a["query"].startswith("to:me ") else _search(a["query"])}}))
+    await fx.clear()
+    await fx.add_source("slack-1", "slack")
+
+    async def stored() -> bool:
+        found = (await SlackMcpSource(_config(), client=mcp).pull(CURSOR)).messages
+        ping = next(m for m in found if m.text == "ping")
+        await db.inbox_insert_items([store.message_to_item_row("slack-1", ping, Lane.REPLY, None)])
+        row = await fx.item_by_external("slack-1", ping.external_id)
+        return json.loads(row["meta"]).get("external", False)
+    assert await stored() is not late
+    says["on"] = True
+    assert await stored() is True
+
+
+@pytest.mark.parametrize("also_sent_to_the_channel", [False, True])
+async def test_the_web_api_reads_the_threads_of_a_dm_somebody_just_wrote_in(also_sent_to_the_channel):
+    read = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        method, form = request.url.path.rsplit("/", 1)[1], dict(httpx.QueryParams(request.content.decode()))
+        parents = [{"ts": ts(9000), "user": "U0BOB", "text": "a", "thread_ts": ts(9000), "reply_count": 1, "latest_reply": ts(60)},
+                   {"ts": ts(9e5), "user": "U0BOB", "text": "b", "thread_ts": ts(9e5), "reply_count": 1, "latest_reply": ts(8e5)}]
+        if also_sent_to_the_channel:        # the history brings such a reply, and none of the others
+            parents.append({"ts": ts(300), "user": "U0BOB", "text": "c", "thread_ts": ts(9000), "subtype": "thread_broadcast"})
+        if method == "conversations.replies":
+            read.append(form["ts"])
+            return httpx.Response(200, json={"ok": True, "messages": [parents[0], {"ts": ts(60), "user": ME, "text": "here", "thread_ts": ts(9000)}]})
+        return httpx.Response(200, json={"auth.test": {"ok": True, "user_id": ME, "user": "me", "team_id": "T1"},
+                                         "conversations.history": {"ok": True, "messages": parents}}[method])
+    src = SlackWebSource(SourceConfig("s1", "slack", "slack-web"), transport=httpx.MockTransport(handle), token_reader=lambda: "xoxp-1")
+    found = await src.since(ThreadRef("slack", {"channel": "D0BOB"}), datetime.fromtimestamp(NOW - 30 * 86400, tz=timezone.utc))
+    assert [m.text for m in found] == ["b", "a", *(["c"] if also_sent_to_the_channel else []), "here"] and read == [ts(9000)]
+
+
+@pytest.mark.parametrize("hit", [
+    _hit(500, {**BOBS, "is_ext_shared": True}, "another one", under=ts(9000)),      # said of the channel by another message
+    _hit(600, BOBS, "ping", user_team="T0OTHER")])                                  # of the author, by the hit of the same one
+async def test_what_a_hit_says_reaches_the_message_the_history_brought(hit):
+    own = [{"ts": ts(7200), "user": ME, "user_team": "T0ACME", "text": "x", "channel": {"id": "C0TEAM"}}]
+    mcp = FakeMcp(_mcp_handlers(search=lambda a: {"messages": {"matches": [hit] if a["query"].startswith("to:me ") else own if a["query"] == "from:me" else []}}))
+    found = {m.text: m.extra["external"] for m in (await SlackMcpSource(_config(), client=mcp).pull(CURSOR)).messages}
+    assert found["ping"] is True

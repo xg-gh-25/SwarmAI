@@ -32,10 +32,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Sequence
 
-from core.inbox import drafts, store
+from core.inbox import assistants, drafts, store
 from core.inbox.models import target_sha
 
 logger = logging.getLogger(__name__)
@@ -93,8 +93,10 @@ async def prepare_draft(item: dict, *, notes: Sequence[drafts.ResearchNote] = ()
         history = list(thread.messages) + await own_messages_to(source, thread)
         # only the person's own words: whatever a source returns, nobody else's text is drafted from
         history = [m for m in history if me.is_me(m.author_id)]
-        draft = await (drafts.make_draft(thread, me, history, research_notes=tuple(notes)) if notes
-                       else drafts.make_draft(thread, me, history))
+        named = await assistants.load()     # after *history*: only what the model is shown is turned
+        thread_shown = replace(thread, messages=tuple(named.message(m) for m in thread.messages))
+        draft = await (drafts.make_draft(thread_shown, me, history, research_notes=tuple(notes)) if notes
+                       else drafts.make_draft(thread_shown, me, history))
     except Exception as exc:  # noqa: BLE001 — signed out, no model: the UI shows it
         logger.info("inbox: draft for %s failed: %s", item["id"], type(exc).__name__)
         raise DraftUnavailable(503, "draft_unavailable", type(exc).__name__) from None

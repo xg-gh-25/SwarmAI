@@ -74,7 +74,7 @@ export function HeldNote({ item }: { item: ItemOut }) {
   const { t } = useTranslation();
   const auto = item.auto;
   if (!auto?.reason || (auto.state !== 'held' && auto.state !== 'stopped')) return null;
-  return <p className="bt-note" data-testid="inbox-auto-held">{t('ui.AutoReply.notByItself', { why: whyHeld(auto, item.author, t) })}</p>;
+  return <p className="bt-note" data-testid="inbox-auto-held">{t('ui.AutoReply.notByItself', { why: whyHeld(auto, item.account_name || item.author, t) })}</p>;
 }
 
 function useNow(every: number) {
@@ -147,16 +147,18 @@ function Sources({ reply: r }: { reply: AutoReplyOut }) {
   const setBack = useSetBack();
   const [open, setOpen] = useState(false);
   const w = r.writer;
+  const who = r.account_name || r.author;      // the colleague, whoever wrote it
+  const byName = w?.why === 'marked' || w?.why === 'unmarked';      // decided by code: no later check asks
   const other = w && (w.corrected ?? w.who) === 'assistant' ? 'colleague' : 'assistant';
   return (
     <>
       {w && (
         <div className="bt-beside" data-testid="inbox-auto-writer">
-          <span className="bt-note">{w.corrected ? t(`ui.AutoReply.corrected_${w.corrected}`, { name: w.name, who: r.author })
-            : t(`ui.AutoReply.writer_${w.why}`, { name: w.name, who: r.author })}</span>
+          <span className="bt-note">{w.corrected ? t(`ui.AutoReply.corrected_${w.corrected}`, { name: w.name, who })
+            : t(`ui.AutoReply.writer_${w.why}`, { name: w.name, who })}</span>
           <Act small icon="person_edit" disabled={busy} data-testid="inbox-auto-correct"
-            onClick={() => { void act(() => inboxAutoService.writer(r.id, other), (now) => setBack(now) ?? t('ui.AutoReply.noted')); }}>
-            {t(`ui.AutoReply.itWas_${other}`, { name: w.name, who: r.author })}</Act>
+            onClick={() => { void act(() => inboxAutoService.writer(r.id, other), (now) => setBack(now) ?? t(byName ? 'ui.AutoReply.notedByName' : 'ui.AutoReply.noted', { name: w.name })); }}>
+            {t(`ui.AutoReply.itWas_${other}`, { name: w.name, who })}</Act>
         </div>
       )}
       <div className="mt-2">

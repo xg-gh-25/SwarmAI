@@ -1,7 +1,7 @@
 ---
 title: The Inbox Bot answers by itself, only when it is certain
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 status: active
 ---
 # The Inbox Bot answers by itself, only when it is certain
@@ -29,9 +29,9 @@ In order; the first that does not hold is written down with the reason, and is w
 |---|---|---|
 | 1 | A 1:1 direct message in Slack, or an @mention of the person, from a colleague of the same workspace. No guest, nobody outside, no bot, and not where people outside read along. What Slack does not say is not assumed. | code, live |
 | 2 | Not a leader of the person: nobody in their management chain at any height, nobody of a higher level. And nobody the person always wants to be asked about. | code, asked of the directory |
-| 2a | A colleague whose assistant writes from the colleague's own account: only the assistant is answered, and by its name. | code, and two judgements |
+| 2a | A colleague whose assistant writes from the colleague's own account: only the assistant is answered, and by its name. | code; two judgements where the message does not begin with the assistant's name |
 | 3 | The conversation read again now: the question is the newest message and unchanged, the person has not answered, reacted, or written there in the last 10 minutes. | code, live |
-| 4 | One clear question of fact. Never a request, a decision, a date or promise, an opinion; never about a person, pay, hiring or performance, money, a customer or contract, security, an incident or a credential; never somebody upset; never a message that says how it wants to be answered. | code, then a model question |
+| 4 | One clear question of fact. Never a request, a decision, a date or promise, an opinion; never about one person (their character, performance, health, whereabouts, wishes; whether a team knows or uses something is not that), pay, hiring or performance, money, a customer or contract, security, an incident or a credential; never somebody upset; never a message that says how it wants to be answered. | code, then a model question |
 | 5 | The reply is one source, whole and word for word, and the program can open it again. | code |
 | 6 | Two judgements, neither knowing of the other: one asks whether the reply may be sent, the other is told to find what is wrong with it. | two model questions |
 | 7 | No program talks to a program: not after a machine's message, and not a second time before a person has written. No limits on volume. | code |
@@ -40,8 +40,11 @@ In order; the first that does not hold is written down with the reason, and is w
 Slack server for agents tells neither, and its "shared" is true for every conversation of a
 company-wide Slack. So there: a sender counts as of the same workspace only when their mail address
 is of the person's own company (never of a provider anyone can have an address at), in a direct
-message and in a channel. A direct message then has nobody outside in it; a channel called shared
-is held, since outsiders may be in it. That a
+message and in a channel. A direct message then has nobody outside in it. Of a channel called shared,
+one search is asked, only here and only then: a hit in that very channel says exactly whether it is
+shared outside the company, or about to be (`is_ext_shared`, `is_pending_ext_shared`). It is held
+when it is, and when no hit says so. The workspace or organisation id that server puts on a message
+(`team`) is the conversation's, not the writer's, and is no sign of anybody being outside. That a
 sender is no guest cannot be told there. Line 2 stands in for it: whoever passes is known to the
 company's directory with a level, or was named by the person. Such a sender gets no answer from
 public channels, which a guest could not read.
@@ -70,13 +73,29 @@ the directory cannot tell is left out. Without a directory the setting cannot be
 the person chooses to be asked about everybody but the people they name.
 
 **A colleague's assistant** (2a). The person says whose assistant writes from whose account, and
-what it calls itself. A message can be the assistant's when it says so itself, or when the
-assistant introduced itself in this conversation in the last 14 days; and both judgements of line 6
-must say that it wrote the message. They are asked in the first case too: words are easily misread
-("This is Nova, our new cluster"), and here they lift the rule on leaders. Otherwise it is the
-colleague's, which stays a draft. The rule on leaders is not asked for the assistant, since it is not the person it writes
+what it calls itself; one account may have several names, and all count.
+
+*A message that begins with the name* is the assistant's, for certain: `:sparkles: Nova：Kim, one
+more thing`, with either colon, bold or not, with a mention before or after it. The emoji makes it a
+mark. Without one, "Nova:" counts only when what follows speaks to the person, by a greeting, their
+own name or a mention of them ("Kim, ...", "Hi Kim,"), and not of an "it": "Nova: our new cluster is
+up", "Nova: Great, which port?" and "Nova: which region?" may be about a thing of that name. Such a message is not asked about again: who wrote it is no question for the judgements.
+
+*From the first such message on, one without the mark is the colleague's own*, in whatever
+conversation the mark was seen, and whatever was introduced before. It stays a draft and no model is
+asked. This is the half that keeps the person safe: the colleague may be their manager.
+
+*While none was seen*, a message can be the assistant's when it says so itself ("This is Nova"), or
+when the assistant introduced itself in this conversation in the last 14 days; and both judgements
+of line 6 must say that it wrote the message. They are asked in the first case too: words are easily
+misread ("This is Nova, our new cluster"), and here they lift the rule on leaders. Otherwise it is
+the colleague's, which stays a draft.
+
+The Inbox says "Nova (Ana's assistant)" for a marked message, also while automatic replies are off,
+and so are triage, drafts and the Bot told. What is stored stays as Slack gave it. The reply goes to
+the name of the mark. The rule on leaders is not asked for the assistant, since it is not the person it writes
 for. "This was the person" on the page corrects one, and the correction is shown to later
-judgements.
+judgements; where the mark decided, no judgement is asked, and the page says so.
 
 **What an answer may rest on** (5):
 
@@ -201,6 +220,15 @@ Bot wait to be accepted again: a broken setting turns off this one thing, not th
 
 ## Limits
 
+- A colleague's reply in a thread of a direct message is found since 2026-12-29, by one search a
+  pull. Those from before the first pull after that update are not fetched later.
+- That somebody is writing in another thread of the same direct message is seen when that thread
+  began in the last 30 days.
+- That a mark was seen is known from the messages the Inbox holds. Removing the Slack channel and
+  connecting it again forgets it, until the next marked message.
+- A colleague who writes the assistant's mark by hand is taken for the assistant. So is one who
+  puts an emoji before the same name to name a thing (":rocket: Nova: which region?"): the emoji
+  decides, and all else that is checked still is.
 - An automatic reply is known by the ledger's record of it, and by its sign. Removing the Slack
   channel removes the record; a reply sent before that without the sign then reads as the person's
   own words.

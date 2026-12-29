@@ -8,9 +8,13 @@ one exception of 2a.
    is known to the company's directory or was named by the person.
 2. Not a leader, asked of the directory now (``directory``), and not somebody the person always
    wants to be asked about.
-2a. The account of a colleague whose assistant the person named: only the assistant is answered,
-   the leader rule aside. It is the assistant when the message says so (``writer``), or it
-   introduced itself here in the last ``INTRODUCED``; and both judgements of line 6 say so.
+2a. The account of a colleague whose assistants the person named: only an assistant is answered,
+   the leader rule aside. A message that begins with an assistant's mark (``writer.mark``) is its,
+   for certain, and who wrote it is asked no more. Once one such message of the account was seen,
+   in any conversation, a message without a mark is the colleague's own, whatever was introduced
+   before: held, and nothing is asked. While none was seen, it is the assistant when the message
+   says so (``writer.introduces``), or it introduced itself here in the last ``INTRODUCED``; and
+   both judgements of line 6 say so.
 3. The conversation read now: nobody wrote after the question, it stands as it was, the person did
    not react to it and is not writing there.
 4. One clear question of fact, on none of the subjects that are the person's, that steers nothing.
@@ -30,14 +34,15 @@ import asyncio
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from core.inbox import store
 from core.inbox.auto_reply import directory, facts as sources, questions, writer
 from core.inbox.auto_reply.facts import Fact
-from core.inbox.auto_reply.settings import Assistant, Settings
+from core.inbox.assistants import Named
+from core.inbox.auto_reply.settings import Settings
 from core.inbox.models import Author, Identity, Message, target_sha
 from core.inbox.sources.common import matches_sent
 
@@ -87,7 +92,13 @@ class _Now:
     question: Message
     history: tuple[Message, ...]
     sender: Author
-    assistant: Optional[Assistant]
+    assistants: tuple[str, ...]     # the names of those that write from the sender's account
+    me: Identity
+
+    @property
+    def named(self) -> Named:
+        return Named({self.question.author_id.lower(): self.assistants} if self.assistants else {},
+                     frozenset((*self.me.ids, self.me.display)))
 
 
 def _sha(text: str) -> str:
@@ -169,8 +180,8 @@ async def _colleague(source: Any, question: Message) -> Author:
     return sender
 
 
-async def _not_a_leader(source: Any, me: Identity, sender: Author, settings: Settings) -> Optional[Assistant]:
-    """Line 2; returns the assistant that may be writing (2a), when the account is one's."""
+async def _not_a_leader(source: Any, me: Identity, sender: Author, settings: Settings) -> tuple[str, ...]:
+    """Line 2; returns the assistants that may be writing (2a), when the account has any."""
     handle = sender.handle.lower()
     if not handle:
         raise Held("2", "no_user_name")
@@ -178,13 +189,13 @@ async def _not_a_leader(source: Any, me: Identity, sender: Author, settings: Set
         raise Held("2", "on_your_list")
     if settings.only_some and not {handle, sender.id.lower()} & set(settings.only_for):
         raise Held("2", "not_on_your_list")
-    assistant = next((a for a in settings.assistants if a.account == handle), None)
-    if assistant is not None:
-        return assistant
+    assistants = tuple(a.name for a in settings.assistants if a.account == handle)
+    if assistants:
+        return assistants
     if not await asyncio.to_thread(directory.installed):
         if not settings.only_some:
             raise Held("2", "no_directory")
-        return None
+        return ()
     mine = await _my_name(source, me)
     try:
         people = await asyncio.to_thread(directory.lookup, [mine, handle])
@@ -193,7 +204,7 @@ async def _not_a_leader(source: Any, me: Identity, sender: Author, settings: Set
     leader = directory.held_by(mine, handle, people)
     if leader is not None:
         raise Held("2", leader.rule, height=leader.height)
-    return None
+    return ()
 
 
 async def _my_name(source: Any, me: Identity) -> str:
@@ -238,28 +249,55 @@ async def _now(item: dict, source: Any, me: Identity, settings: Settings, autos:
         late = held
         question, history = store.item_message(item), ()
     sender = await _colleague(source, question)
-    assistant = await _not_a_leader(source, me, sender, settings)
+    assistants = await _not_a_leader(source, me, sender, settings)
     if late is not None:
         raise late
-    return _Now(question, history, sender, assistant)
+    return _Now(question, history, sender, assistants, me)
 
 
-def _writer(now: _Now, found: Decision) -> None:
-    """Line 2a by code; the two judgements say who wrote it too."""
-    if now.assistant is None:
-        return
-    name = now.assistant.name
-    said = {"who": "assistant", "name": name, "why": "says_so"}
-    if writer.introduces(now.question.text, name):
-        found.facts["writer"] = said
-        return
-    since = now.question.received_at - INTRODUCED
-    if any(m.author_id == now.question.author_id and m.received_at >= since and writer.introduces(m.text, name)
-           for m in now.history):
-        found.facts["writer"] = {**said, "why": "judged"}
-        return
-    found.facts["writer"] = {**said, "who": "colleague", "why": "no_introduction"}
-    raise Held("2a", "the_colleague", name=name)
+async def _writer(now: _Now, found: Decision) -> str:
+    """Line 2a by code: the name of the assistant that wrote it, "" where none writes from this
+    account. Raises ``Held`` when it is the colleague's own. But for a marked message the two
+    judgements say who wrote it too."""
+    names, question = now.assistants, now.question
+    if not names:
+        return ""
+
+    def wrote(who: str, name: str, why: str) -> str:
+        found.facts["writer"] = {"who": who, "name": name, "why": why}
+        return name
+    marked = now.named.mark(question.author_id, question.text)
+    if marked:
+        return wrote("assistant", marked.name, "marked")
+    seen = await _seen_marked(now)
+    if seen:
+        raise Held("2a", "unmarked", name=wrote("colleague", seen, "unmarked"))
+    said = _introduced(question.text, names)
+    if said:
+        return wrote("assistant", said, "says_so")
+    since = question.received_at - INTRODUCED
+    for m in reversed(now.history):
+        said = _introduced(m.text, names) if m.author_id == question.author_id and m.received_at >= since else ""
+        if said:
+            return wrote("assistant", said, "judged")
+    raise Held("2a", "the_colleague", name=wrote("colleague", ", ".join(names), "no_introduction"))
+
+
+def _introduced(text: str, names: tuple[str, ...]) -> str:
+    return next((n for n in names if writer.introduces(text, n)), "")
+
+
+async def _seen_marked(now: _Now) -> str:
+    """The name in the latest marked message of this account before the question, in this
+    conversation or any other the Inbox holds; "" while there was none."""
+    from database import db
+    author, at = now.question.author_id, now.question.received_at
+    here = [m.text for m in reversed(now.history) if m.author_id == author and m.received_at < at]
+    for text in [*here, *await db.inbox_author_texts(author, store.ts(at))]:
+        found = now.named.mark(author, text)
+        if found:
+            return found.name
+    return ""
 
 
 def _loop(now: _Now, me: Identity, autos: list[_Auto]) -> None:
@@ -267,7 +305,7 @@ def _loop(now: _Now, me: Identity, autos: list[_Auto]) -> None:
     # line 3 has it that the question is the newest message anyone else wrote
     if _machine(now.question):
         raise Held("7", "a_machine_wrote")
-    account = now.question.author_id if now.assistant is not None else ""
+    account = now.question.author_id if now.assistants else ""
     persons = [m.received_at for m in now.history if m.author_id != account and not _machine(m)
                and not (me.is_me(m.author_id) and _is_auto(m, autos))]
     if any(not persons or a.at >= max(persons) for a in autos):
@@ -309,7 +347,7 @@ async def _asked(turn: questions.Turn, question: Message, found: Decision) -> tu
     return a["question"], [s for s in a["searches"] if s.strip()][:3]
 
 
-async def _answer(turn: questions.Turn, question: str, given: list[Fact], assistant: Optional[Assistant],
+async def _answer(turn: questions.Turn, question: str, given: list[Fact], assistant: str,
                   sign: bool, found: Decision) -> None:
     """Line 5: the reply is the one source the model named by its number."""
     from channels.egress_redactor import redact_text
@@ -330,8 +368,8 @@ async def _answer(turn: questions.Turn, question: str, given: list[Fact], assist
     if _NOT_PLAIN.search(_LINK_MARK.sub(" ", body)):
         raise Held("5", "not_plain")
     wide = bool(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", body))
-    if assistant is not None:
-        body = f"{assistant.name}{'，' if wide else ', '}{body}"
+    if assistant:
+        body = f"{assistant}{'，' if wide else ', '}{body}"
     if redact_text(body) != body:
         raise Held("5", "not_plain")
     lang = str(a["lang"]).lower()[:2]
@@ -378,16 +416,15 @@ async def decide(item: dict, source: Any, me: Identity, settings: Settings, foun
     autos = _here(everywhere, ref)
     now = await _now(item, source, me, settings, autos)
     found.facts.update(question_sha=_sha(now.question.text), sender=now.sender.handle)
-    _writer(now, found)
-    turn = questions.Turn(item["id"], now.history, now.question.external_id, me)
+    assistant = await _writer(now, found)
+    turn = questions.Turn(item["id"], now.history, now.question.external_id, me, named=now.named)
     question, searches = await _asked(turn, now.question, found)
     mine = [m for m in now.history if me.is_me(m.author_id)]
     given = await sources.gather(source, mine, question, searches, settings, guest=now.sender.is_guest is not False,
                                  automatic=lambda m: _is_auto(m, everywhere))
-    await _answer(turn, question, given, now.assistant, settings.sign, found)
-    if now.assistant is not None:
-        turn = questions.Turn(item["id"], now.history, now.question.external_id, me, now.assistant.name,
-                              await _corrections(now.question.author_id))
+    await _answer(turn, question, given, assistant, settings.sign, found)
+    if assistant and found.facts["writer"]["why"] != "marked":
+        turn = replace(turn, assistant=assistant, corrections=await _corrections(now.question.author_id))
     await _judged(turn, found)
     _loop(now, me, autos)
     thread = await source.thread(ref)
@@ -403,9 +440,15 @@ async def still(item: dict, row: dict, source: Any, me: Identity, settings: Sett
     now = await _now(item, source, me, settings, autos)
     if _sha(now.question.text) != was.get("question_sha"):
         raise Held("3", "question_changed")
-    if (now.assistant is None) != (was.get("writer") is None):
+    before = was.get("writer") or {}
+    if bool(now.assistants) != bool(before):
         raise Held("2", "settings_changed")
-    _writer(now, Decision())
+    again = Decision()
+    await _writer(now, again)
+    # another name, or a mark that is none any more: this was not what was decided
+    if before and (before.get("name"), before.get("why") == "marked") != (
+            again.facts["writer"]["name"], again.facts["writer"]["why"] == "marked"):
+        raise Held("2", "settings_changed")
     for fact in [Fact.read(f) for f in json.loads(row["sources"] or "[]")]:
         if not await sources.opens_again(fact, source, me, settings):
             raise Held("5", "source_changed", what=fact.label[:80])

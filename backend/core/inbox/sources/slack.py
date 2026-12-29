@@ -15,7 +15,9 @@ Pull, since the cursor:
 1. DMs with new messages (``list_dms`` / ``conversations.list``). Each DM keeps its own
    position in the cursor, so a DM is never skipped past: DMs whose backend says they
    were active since their position are read, and DMs whose activity is unknown are read
-   ``max_dms`` per pull, least recently checked first;
+   ``max_dms`` per pull, least recently checked first. A DM's history has no reply that stands
+   in a thread, so one search for what was written to the person (``to:me``) finds those,
+   under the colleague's own message too. One page of it, never more: Slack limits this account;
 2. messages that mention the person (search for ``<@me>``);
 3. new replies in threads the person took part in (search for the person's own messages of
    the last ``thread_lookback_days``, then each thread's replies). Those own messages are kept
@@ -60,12 +62,18 @@ in the DM. The reply target of a channel (not a DM or group DM) is ``public``: e
 reads it, and Slack does not say on every backend whether the channel is private. A post Slack refuses for the token (expired, revoked) raises ``SendFailed`` with
 the fix, so the send path marks the source ``auth_failed``.
 
-A message's author is marked outside the organisation (``extra["external"]``, kept in the
-item's meta) when Slack names their workspace and it is not the person's own (Slack
-Connect; the person's workspace is ``auth.test``'s ``team_id``, or for slack-mcp the
-``team`` of their own latest message; without it, the message's ``user_team`` /
-``source_team`` against its ``team``), or when the channel is externally shared. When
-Slack names no workspace, the author is not marked.
+Who is outside (``extra["external"]``, kept in the item's meta) is said by the conversation, when
+a search hit's channel is externally shared or about to be (``is_ext_shared``,
+``is_pending_ext_shared``: exact; what one hit says of a channel holds for its other messages of
+this pull), and by the author's own workspace (``user_team`` / ``source_team``) when that is of
+another company than the person's. "Shared" alone says nothing: a company-wide Slack shares its
+channels among its own workspaces. A message's bare ``team`` is not the author's: slack-mcp puts
+the workspace (T…) or the organisation (E…) of the *conversation* there, so it is not read. The
+Web API does not document it as the author's either; there it is compared all the same, because
+another company's id on a message means that company is in the conversation, whichever of the two
+it names. A T… and an E… id cannot be compared, and two workspaces of one organisation are one
+company: another id that may be a sister's or a stranger's is ``extra["maybe_external"]``, unless
+the conversation is said not to be shared outside. When Slack says nothing, neither is set.
 
 ``post_to_self(text)`` posts into the person's own DM (the channel is their own user id,
 from ``whoami``): the only message a Bot sends, to the person themself.
@@ -83,8 +91,9 @@ For automatic replies (``core.inbox.auto_reply``): ``who`` (users.info; slack-mc
 ``own_public`` and ``taking_back`` / ``take_back`` (chat.delete; slack-mcp's ``delete_message``
 gives a preview and a token, ``confirm_message`` deletes: the person sees that preview
 first). What Slack does not say is None, never guessed: slack-mcp names no team (the mail domain of
-the same company says it instead) and no guest, and its ``isShared`` is true too for what only the
-company's own workspaces share. A message with a file or a forwarded
+the same company says it instead) and no guest. Its ``isShared`` is true too for what only the
+company's own workspaces share, so where it is, ``place`` asks one search for that channel, whose
+hit says ``is_ext_shared``; no hit of exactly that channel, or none that says it: unknown. A message with a file or a forwarded
 message has ``extra["attached"]``: its text is not all it says.
 
 Options: ``watched_channels``, ``tool_family`` (mcp), ``max_dms`` (50), ``max_threads``
@@ -142,6 +151,7 @@ KIND = "slack"
 REACTIONS_RETRY_S = 1800.0       # an MCP server whose reactions cannot be read is asked again after this
 REACTIONS_FAILS = 3              # different messages in a row: the server's fault, not a message's
 SEARCH_OVERLAP_S = 600.0
+DM_THREADS = 5                   # threads of a 1:1 DM read besides its history
 _PAGE = 100
 _CHANNEL_ID = re.compile(r"^[CDG][A-Z0-9]{6,}$")
 #: a message that calls everyone, or a user group: no mention of the person
@@ -223,10 +233,28 @@ def _iso(ts: float) -> str:
 
 def _author_team(raw: dict) -> str:
     """The workspace of a message's author as Slack names it (``user_team``, then
-    ``source_team``, then ``team``, or the user object's ``team_id``), '' when it says none."""
+    ``source_team``, or the user object's ``team_id``), '' when it says none. Never the bare
+    ``team``, which may be the conversation's (module docstring)."""
     user = raw.get("user") if isinstance(raw.get("user"), dict) else {}
-    return str(_first(raw, "user_team", "userTeam", "source_team", "sourceTeam", "team")
+    return str(_first(raw, "user_team", "userTeam", "source_team", "sourceTeam")
                or _first(user, "team_id", "teamId", "team") or "")
+
+
+def _handle(raw: dict) -> str:
+    """The author's user name in the workspace, '' when the answer has none (a display name is
+    not one, and an app may show any)."""
+    if raw.get("bot_id") or raw.get("subtype") == "bot_message":
+        return ""
+    user = raw.get("user") if isinstance(raw.get("user"), dict) else {}
+    profile = raw.get("user_profile") if isinstance(raw.get("user_profile"), dict) else {}
+    return str(user.get("name") or raw.get("username") or profile.get("name") or "")
+
+
+def _ext_shared(channel: dict) -> Optional[bool]:
+    """Whether people of another company are, or are invited, in *channel*; None: it does not say."""
+    now = _says(channel, "is_ext_shared", "isExtShared")
+    soon = _says(channel, "is_pending_ext_shared", "isPendingExtShared")
+    return True if now or soon else now
 
 
 def _reactions_in(data: Any, depth: int = 3) -> Optional[list[dict]]:
@@ -278,6 +306,11 @@ def _attached(raw: dict) -> bool:
     cards = [a for a in raw.get("attachments") or () if isinstance(a, dict)]
     return bool(raw.get("files") or raw.get("sharedMessages")
                 or any(a.get("is_share") or not (a.get("from_url") or a.get("original_url")) for a in cards))
+
+
+def _day_before(ts: float) -> str:
+    """The day to put after ``after:`` in a search, which leaves that day itself out."""
+    return (datetime.fromtimestamp(ts, tz=timezone.utc) - timedelta(days=1)).date().isoformat()
 
 
 def _as_aware(dt: datetime) -> datetime:
@@ -336,6 +369,10 @@ class _SlackSource:
         self._me_id = ""
         #: the person's own workspace id, when the backend says it (``_auth``)
         self._team_id = ""
+        #: the organisation (E…) that workspace belongs to; "": none; None: the backend does not say
+        self._enterprise_id: Optional[str] = None
+        #: channel -> whether it is externally shared, as far as a message's channel said so
+        self._outside: dict[str, bool] = {}
         #: what the backend said about the conversations it named: their names, the other
         #: person of a 1:1 DM, which ids its DM list holds (1:1 and group)
         self._names: dict[str, str] = {}
@@ -408,18 +445,34 @@ class _SlackSource:
         if name:
             self._names[channel] = name
 
-    def _from_other_team(self, raw: dict) -> bool:
-        """Whether the author is from another workspace than the person's own (Slack
-        Connect): the author's workspace differs from the person's when both are known;
-        else, when the message names the author's workspace (``user_team`` /
-        ``source_team``) and the workspace it was posted in (``team``) and they differ.
-        Nothing to compare: not marked."""
-        team = _author_team(raw)
-        if self._team_id and team:
-            return team != self._team_id
-        own = str(raw.get("team") or "")
-        other = str(_first(raw, "user_team", "userTeam", "source_team", "sourceTeam") or "")
-        return bool(own and other and own != other)
+    #: whether a message's bare ``team`` of another company says that somebody outside is there
+    TEAM_TELLS: ClassVar[bool] = True
+
+    def _my_company(self, team: str) -> Optional[bool]:
+        """Whether the workspace or organisation *team* is of the person's own company; None:
+        that cannot be told (nothing known of one of them, a T… beside an E…, or two workspaces
+        while the person's is in an organisation)."""
+        mine = {t for t in (self._team_id, self._enterprise_id) if t}
+        if not team or not mine:
+            return None
+        if team in mine:
+            return True
+        same_kind = any(t[:1] == team[:1] for t in mine)
+        if team.startswith("E"):
+            return False if same_kind or self._enterprise_id == "" else None
+        return False if same_kind and not self._enterprise_id else None
+
+    def _from_outside(self, raw: dict) -> Optional[bool]:
+        """Whether the author's workspace is of another company (module docstring); None: another
+        workspace that may be of the same one. False: no sign of it."""
+        author, bare = _author_team(raw), str(raw.get("team") or "")
+        if not self._team_id:       # the person's own is unknown: the message's two, when it names both
+            if not author or not bare or author == bare:
+                return False
+            return True if author[:1] == bare[:1] else None
+        team = author or (bare if self.TEAM_TELLS else "")
+        same = self._my_company(team)
+        return None if team and same is None else same is False
 
     def _timeout(self) -> tuple[float, bool]:
         return call_timeout(self._deadline)
@@ -458,6 +511,16 @@ class _SlackSource:
             self.config.id, self._max_pages * _PAGE,
         )
         return out
+
+    async def _written_to_me(self, after: float) -> list[dict]:
+        """The newest messages in the person's DMs and group DMs, thread replies included: one
+        search, one page (module docstring)."""
+        hits = await self._search_page(f"to:me after:{_day_before(after)}", _PAGE, 1)
+        stamps = [_ts(_first(r, "ts", "timestamp")) for r in hits]
+        if len(hits) >= _PAGE and min(stamps) > after:
+            logger.warning("slack source %s: more than %d direct messages since the last pull; replies in threads "
+                           "older than those are not read", self.config.id, _PAGE)
+        return hits
 
     # -- Source protocol ------------------------------------------------------
 
@@ -517,12 +580,15 @@ class _SlackSource:
                 dm_state[channel] = [f"{newest:.6f}", time.time()]
 
             search_since = since - SEARCH_OVERLAP_S
+            for raw in await self._written_to_me(search_since):
+                self._collect(collected, raw, None, search_since)
+
             for raw in await self._search(f"<@{self._me_id}>", search_since):
                 self._collect(collected, raw, None, search_since, mention=True)
 
-            after = (datetime.fromtimestamp(since - self._thread_lookback_s, tz=timezone.utc) - timedelta(days=1)).date()
+            after = _day_before(since - self._thread_lookback_s)
             threads: list[tuple[str, str]] = []
-            for raw in await self._search(f"from:<@{self._me_id}> after:{after.isoformat()}", since - self._thread_lookback_s):
+            for raw in await self._search(f"from:<@{self._me_id}> after:{after}", since - self._thread_lookback_s):
                 m = self._to_message(raw, None)
                 if m is not None and self._me.is_me(m.author_id):
                     own[m.external_id] = m
@@ -551,13 +617,21 @@ class _SlackSource:
                            self.config.id, exc.retry_after if exc.retry_after is not None else "?")
         finally:
             self._deadline = None
-        messages = tuple(sorted(collected.values(), key=lambda m: m.received_at))
+        messages = tuple(sorted(map(self._known_outside, collected.values()), key=lambda m: m.received_at))
         own.update((m.external_id, m) for m in messages if self._me.is_me(m.author_id))
         self.own_recent = sorted(own.values(), key=lambda m: m.received_at)
         newest_all = max([since] + [_ts(m.extra.get("ts")) for m in messages])
         position = newest_all if complete else since_old
         out = {"v": 2, "ts": f"{position:.6f}" if position else None, "dm": dm_state}
         return PullResult(messages, json.dumps(out, sort_keys=True))
+
+    def _known_outside(self, m: Message) -> Message:
+        """*m* with what any hit of this pull said of its channel, also one read after it."""
+        shared = self._outside.get(str(m.thread.data.get("channel") or ""))
+        if shared is None:
+            return m
+        external = m.extra["external"] or shared
+        return replace(m, extra={**m.extra, "external": external, "maybe_external": False})
 
     async def thread(self, ref: ThreadRef) -> Thread:
         messages = await self._thread_messages(ref, time.time() - 7 * 86400)
@@ -649,7 +723,10 @@ class _SlackSource:
         if not user:
             return Author(id=author_id)
         team = str(_first(user, "team_id", "teamId", "team") or "")
-        same = team == self._team_id if team and self._team_id else None
+        same = self._my_company(team)
+        org = user.get("enterprise_user") if isinstance(user.get("enterprise_user"), dict) else {}
+        if same is None and org:
+            same = self._my_company(str(org.get("enterprise_id") or ""))
         if not team and _company(user):
             # slack-mcp names no team: the mail address of the same company says it instead
             mine = _company(user if author_id == self._me_id else await self._user(self._me_id))
@@ -666,17 +743,49 @@ class _SlackSource:
     async def place(self, ref: ThreadRef) -> Place:
         channel, _ = self._ref_parts(ref)
         info = await self._channel(channel)
-        outside = [_says(info, "is_ext_shared", "isExtShared"), _says(info, "is_pending_ext_shared")]
-        shared = True if True in outside else False if outside[0] is False else None
-        if shared is None and _says(info, "is_shared", "isShared") is False:
-            shared = False      # true says less: it may be shared only among the company's own workspaces
+        shared, marked = _ext_shared(info), _says(info, "is_shared", "isShared")
+        if shared is None and marked is False:
+            shared = False
+        elif shared is None and marked and not channel.startswith("D"):
+            # it may be shared only among the company's own workspaces. (Who is in a 1:1 DM is
+            # its sender, asked for apart: no search for one)
+            shared = await self._shared_outside(channel, str(info.get("name") or ""))
         private = _says(info, "is_private", "isPrivate")
         return Place(shared=shared,
                      public=channel.startswith("C") and private is False)
 
+    async def _shared_outside(self, channel: str, name: str) -> Optional[bool]:
+        """Whether people outside the company are in *channel*, where ``_channel`` does not say."""
+        return None
+
     async def since(self, ref: ThreadRef, after: datetime) -> tuple[Message, ...]:
         after = _as_aware(after)
-        return tuple(m for m in await self._thread_messages(ref, after.timestamp()) if m.received_at >= after)
+        channel, thread_ts = self._ref_parts(ref)
+        found = {} if channel.startswith("D") and not thread_ts else {
+            m.external_id: m for m in await self._thread_messages(ref, after.timestamp())}
+        if channel.startswith("D"):         # a 1:1 DM is one talk, threads or not
+            found = {**await self._whole_dm(channel, after.timestamp()), **found}
+        return tuple(sorted((m for m in found.values() if m.received_at >= after), key=lambda m: m.received_at))
+
+    async def _whole_dm(self, channel: str, after: float) -> dict[str, Message]:
+        """A 1:1 DM with what was said in its threads. Where the history does not bring all replies,
+        those of the threads somebody wrote in during the last day are read, the latest ``DM_THREADS``."""
+        await self.whoami()
+        raws = await self._history(channel, after, with_replies=True)
+        read: dict[str, float] = {}     # thread -> its newest reply the history brought (one also
+        for r in raws:                  # sent to the channel comes alone: the others are still to read)
+            under = str(_first(r, "thread_ts", "threadTs") or "")
+            if under and under != _slack_ts(r):
+                read[under] = max(read.get(under, 0.0), _ts(_slack_ts(r)))
+        last = {_slack_ts(r): _ts(_first(r, "latest_reply", "latestReply")) for r in raws}
+        lively = [t for t in sorted(last, key=lambda t: -last[t]) if t and last[t] > max(time.time() - 86_400, read.get(t, 0.0))]
+        for ts in lively[:DM_THREADS]:
+            raws = [*raws, *await self._replies(channel, ts)]
+        out: dict[str, Message] = {}
+        for m in (self._to_message(r, channel, is_dm=True) for r in raws):
+            if m is not None:
+                out.setdefault(m.external_id, m)
+        return out
 
     async def again(self, ref: ThreadRef, external_id: str) -> Optional[Message]:
         await self.whoami()
@@ -697,7 +806,7 @@ class _SlackSource:
         for raw in await self._search_page(f"from:<@{self._me_id}> {plain}", 20, 1):
             channel = raw.get("channel") if isinstance(raw.get("channel"), dict) else {}
             if (_says(channel, "is_private", "isPrivate") is not False or not str(channel.get("id") or "").startswith("C")
-                    or any(channel.get(k) for k in ("is_im", "is_mpim", "is_ext_shared", "isExtShared"))):
+                    or channel.get("is_im") or channel.get("is_mpim") or _ext_shared(channel)):
                 continue
             m = self._to_message(raw, None)
             if m is not None and me.is_me(m.author_id):
@@ -813,19 +922,23 @@ class _SlackSource:
         ts = _slack_ts(raw)
         channel = raw.get("channel")
         channel_name = ""
-        shared = bool(raw.get("is_ext_shared_channel"))
+        shared: Optional[bool] = True if raw.get("is_ext_shared_channel") else None
         one_to_one = bool(raw.get("is_im"))
         if isinstance(channel, dict):
             channel_name = str(channel.get("name") or "")
             one_to_one = one_to_one or bool(channel.get("is_im"))
             is_dm = is_dm or one_to_one or bool(channel.get("is_mpim"))
-            shared = shared or bool(channel.get("is_ext_shared") or channel.get("isExtShared"))
+            shared = shared or _ext_shared(channel)
             channel = channel.get("id")
         channel = channel or _first(raw, "channel_id", "channelId") or channel_hint
         channel_name = channel_name or str(_first(raw, "channel_name", "channelName") or "")
         if not ts or not channel or _ts(ts) <= 0:
             return None
         ts, channel = str(ts), str(channel)
+        if shared is not None:
+            self._outside[channel] = shared
+        shared = self._outside.get(channel)
+        other = self._from_outside(raw)
         user = raw.get("user")
         user_name = ""
         is_bot = bool(raw.get("bot_id")) or raw.get("subtype") == "bot_message"
@@ -862,7 +975,8 @@ class _SlackSource:
             is_group=not one_to_one,
             mentions_me=self._mentioned(text, False),
             is_bot=is_bot,
-            extra={"ts": ts, "thread_ts": thread_ts, "attached": _attached(raw), "external": shared or self._from_other_team(raw),
+            extra={"ts": ts, "thread_ts": thread_ts, "attached": _attached(raw), "handle": "" if is_bot else _handle(raw),
+                   "external": bool(shared or other), "maybe_external": other is None and shared is None,
                    **self._about(channel, channel_name, is_dm and not one_to_one)},
         )
 
@@ -891,6 +1005,8 @@ class _SlackSource:
                 mentions_me=old.mentions_me or m.mentions_me,
                 watched=old.watched or m.watched,
                 url=old.url or m.url,
+                extra={**old.extra, "external": old.extra["external"] or m.extra["external"],
+                       "maybe_external": old.extra["maybe_external"] or m.extra["maybe_external"]},
             )
         collected[m.external_id] = m
         return m
@@ -913,6 +1029,7 @@ class SlackMcpSource(_SlackSource):
     get_reactions (when the server has it), post_message."""
 
     FAMILY: ClassVar[str] = "slack-mcp"
+    TEAM_TELLS: ClassVar[bool] = False      # it is the conversation's, at random a T… or an E…
     READ_TOOLS: ClassVar[frozenset[str]] = frozenset({
         "search", "list_dms", "get_messages", "get_thread", "get_reactions", "lookup_user", "get_channel"})
     OPTIONAL_TOOLS: ClassVar[frozenset[str]] = frozenset({"get_reactions", "lookup_user", "get_channel"})
@@ -1126,6 +1243,14 @@ class SlackMcpSource(_SlackSource):
         info = data.get("channel") if isinstance(data, dict) and isinstance(data.get("channel"), dict) else data
         return info if isinstance(info, dict) and str(info.get("id") or "") == channel else {}
 
+    async def _shared_outside(self, channel: str, name: str) -> Optional[bool]:
+        # ``in:<name>`` is the form Slack documents; only a hit of this very channel counts, so a
+        # channel of the same name elsewhere tells nothing
+        where = f"#{name}" if re.fullmatch(r"[^\s\"<>:]+", name) else f"<#{channel}>"
+        said = [_ext_shared(c) for c in (r.get("channel") for r in await self._search_page(f"in:{where}", 20, 1))
+                if isinstance(c, dict) and str(c.get("id") or "") == channel]
+        return True if True in said else False if False in said else None
+
     async def _write(self, tool: str, args: dict) -> Any:
         from core.mcp_stdio_client import McpError, parse_tool_result
 
@@ -1284,6 +1409,7 @@ class SlackWebSource(_SlackSource):
     async def _auth(self) -> tuple[str, str]:
         data = await self._api("auth.test", {})
         self._team_id = str(data.get("team_id") or "")
+        self._enterprise_id = str(data.get("enterprise_id") or "")
         self._site = str(data.get("url") or "").rstrip("/")
         return str(data.get("user_id") or ""), str(data.get("user") or "")
 
