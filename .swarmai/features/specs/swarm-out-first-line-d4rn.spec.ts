@@ -42,4 +42,6 @@ test('Swarm Out says first what waits for the person, and it is answered there',
   await expect(board.getByRole('heading', { name: '2 running, nothing for you to do' })).toBeVisible();
   await expect(board.getByTestId('sh-wait')).toHaveCount(0);
   expect(JSON.stringify(sent)).toContain('This disk');
+  // the chat beside the runs is ready too, not still loading
+  await expect(page.locator('textarea:visible')).toBeVisible();
 });
