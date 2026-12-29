@@ -80,7 +80,7 @@ _FIXED = frozenset({"id", "made_at", "reads"})      # never by update_note
 _TEXT = frozenset({"title", "body", "tags", "cards"})
 _RUN: dict[str, Any] = {
     "id": "", "by": "person", "topic_id": None, "step": "material", "started_at": None, "ended_at": None,
-    "result": None, "reason": None, "note_ids": []}
+    "result": None, "reason": None, "note_ids": [], "installing": False}
 
 _lock = threading.RLock()
 
@@ -267,6 +267,7 @@ class Store:
         self.platform = platforms.get(platform_id)
         self.platform_id = platform_id
         self.root = social_root(workspace) / platform_id
+        self.workspace = self.root.parents[2]       # what a session's read scope is bound to
 
     @property
     def work_dir(self) -> Path:

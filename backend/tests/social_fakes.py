@@ -1,4 +1,4 @@
-"""What the tests of the publishing Bot share: a workspace, a set-up store, and small fakes of
+"""What the tests of the publishing Bot share: a workspace, a set-up store, two cards, and small fakes of
 the parts that write, draw and drive the window (core/social/{making,checks,window,read,
 screenshot}.py), by the signatures of docs/design/2026-12-29-publishing-bot.md."""
 from __future__ import annotations
@@ -13,6 +13,18 @@ from core.social import store as store_module
 from core.social.store import Store, now
 
 PLATFORM = "xiaohongshu"
+COVER = {"type": "big", "tag": "标签", "lines": ["瓶颈没有消失", "只是搬了家"], "note": "先看清它搬到了哪里。"}
+PAGE = {"type": "text", "title": "等的时间更长", "paras": ["写得快了 85 倍，读的人没有变多。"]}
+
+
+def installed_runtime() -> str:
+    """The folder of the pinned drawing runtime when this machine has it ("" when not); installs
+    nothing."""
+    from core.feature_map import runtime
+    try:
+        return str(runtime.ensure(install=False).folder)
+    except runtime.RuntimeUnavailable:
+        return ""
 
 
 def settings(folder: Path, **changes) -> dict:
@@ -29,6 +41,32 @@ def set_up(tmp_path: Path, **changes) -> Store:
     store = Store(PLATFORM, tmp_path / "ws")
     store.save_settings(settings(folder, **changes))
     return store
+
+
+def flow_store(tmp_path: Path, **changes) -> Store:
+    """A set-up store that writes in Chinese about two lines, with an empty folder of material."""
+    store = set_up(tmp_path, **{
+        "lines": [{"id": "flow", "name": "交付流程", "about": "瓶颈 评审 等待"}, {"id": "team", "name": "团队", "about": "角色 责任"}],
+        "language": "zh", "banned": [], "use_signals": False, **changes})
+    (tmp_path / "material" / "a.md").unlink()
+    return store
+
+
+def change(store: Store, **settings) -> None:
+    store.save_settings({**store.settings(), **settings})
+
+
+def write(store: Store, name: str, text: str) -> str:
+    """A file in the first folder of material; its source ref."""
+    source = store.settings()["sources"][0]
+    Path(source["path"], name).write_text(text, encoding="utf-8")
+    return f"{source['id']}:{name}"
+
+
+def topic(store: Store, state: str = "open", **fields) -> dict:
+    n = len(store.topics())
+    (made,) = store.add_topics([{"line": "flow", "title": f"题目{n}", "claim": f"主张{n}", "sources": [], "from": "person", **fields}])
+    return made if state == "open" else store.update_topic(made["id"], state=state)
 
 
 def note(store: Store, state: str = "ready", **fields) -> dict:

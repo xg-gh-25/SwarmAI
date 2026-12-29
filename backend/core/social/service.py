@@ -199,7 +199,7 @@ async def _pass(store: Store, why: str) -> None:
 def _begun(by: str, topic_id: Optional[str]) -> dict:
     """A run before ``run.json`` has it."""
     return {"id": "", "by": by, "topic_id": topic_id, "step": "material", "started_at": now().isoformat(),
-            "ended_at": None, "result": None, "reason": None, "note_ids": []}
+            "ended_at": None, "result": None, "reason": None, "note_ids": [], "installing": False}
 
 
 def _shown_run(store: Store) -> Optional[dict]:

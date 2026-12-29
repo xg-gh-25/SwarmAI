@@ -113,9 +113,9 @@ sessions may cite from the feeds has the ref `signal:<its https address>`.
  "kind": "pages|film", "line": "<line id>", "topic_id": null,
  "title": "…", "body": "…", "tags": ["…"],           // tags without #
  "cards": [ … ], "pages": 8, "film_s": null,
- "sources": [{"ref": "…", "title": "…"}],
+ "sources": [{"ref": "…", "title": "…"}],   // a signal also has "text": what the feed said, so its numbers can be checked later
  "score": 8, "review": {"changes": [{"what": "…", "why": "…"}], "reason": ""},
- "form": {"cover": "big|number|compare|text|list|steps|film", "title": "claim|question|contrast"},
+ "form": {"cover": "big|number|compare|text|list|steps|film|null", "title": "claim|question|contrast"},
  "problems": [{"code": "…", "params": {}}],          // what stops an upload, now; empty when nothing does
  "made_at": "…", "published_at": null, "published_by": null,   // "seen" | "person"
  "platform_id": null, "judgment": null, "edited_at": null,
@@ -134,7 +134,9 @@ sessions may cite from the feeds has the ref `signal:<its https address>`.
  "made_at": "…", "decided_at": null}
 
 // run.json: the last or the running making of a note
-{"id": "…", "by": "timer|person", "topic_id": null, "step": "material|writing|review|pages|done",
+{"id": "…", "by": "timer|person", "topic_id": null,
+ "installing": false,              // the drawing program is being installed: the first run waits minutes for it
+ "step": "material|writing|review|pages|done",
  "started_at": "…", "ended_at": null, "result": "ready|rejected|nothing|failed|waiting|null",   // waiting: for the model
  "reason": {"code": "…", "params": {}}, "note_ids": []}
 
@@ -154,7 +156,7 @@ Fields the store keeps beside these, each for one rule: a note's `put_away_at` (
 later), a topic's `was` (what it was before it was written) and `reason` (why it was dropped), a
 finding's `root` (`asked`: the comment the others are like), `timer_day` in `run.json` (the day the
 timer last took its turn). A `rejected` note is stored without the refs that are no source; its
-`problems` name them. The film of a note put away stays: only drawn pages go.
+`problems` name them. A run stores its note `rejected` with `no_pages` and makes it `ready` once its pages are in. The film of a note put away stays: only drawn pages go.
 
 **Cards** (limits in characters; every text is plain, `title` may hold one line break):
 
@@ -166,11 +168,14 @@ timer last took its turn). A `rejected` note is stored without the refs that are
 | `text` | `tag?` 12, `title` 26, `paras` 1–4 (190 together) |
 | `list`, `steps` | `tag?` 12, `title` 26, `items` 2–5 of `{"head": 14, "text": 45}` |
 
+The limits of one page do not all fit at once: `cards.ROOM` says what surely does beside the longest
+title, the sessions read it in their brief, and a page that is too full is `card_too_long`.
+
 **Codes** (closed lists in `core/social/codes.py`, W1; the page has a sentence for each):
 
 | list | codes (params) |
 |---|---|
-| problems | `title_length`, `body_length` (n, min, max) · `tags_count` (n, max) · `banned` (word, where) · `link` · `contact` · `number_unsourced` (number) · `bad_source` (ref) · `no_source` · `card_invalid`, `card_too_long` (card) · `glyph_missing` (card) · `too_many_pages` (n, max) · `claim_used` (title) · `no_pages` |
+| problems | `title_length`, `body_length` (n, min, max) · `tags_count` (n, max) · `banned` (word, where: `title`, `body`, `tags` or `card`, then also card) · `link` · `contact` · `number_unsourced` (number) · `bad_source` (ref) · `no_source` · `card_invalid`, `card_too_long` (card) · `glyph_missing` (card) · `too_many_pages` (n, max) · `claim_used` (title) · `no_pages` |
 | run reasons | `score_low` (score, min, why) · `check_failed` (problems) · `no_material` · `no_topic` · `sources_dont_carry` (why) · `bad_answer` (step) · `session_failed` (step, detail) · `draw_failed` (detail) · `runtime_missing` (detail) · `interrupted` · `has_note_today` · `three_waiting` |
 | window errors | `no_chrome` · `runtime_missing` (detail) · `start_failed` (detail) · `profile_in_use` · `crashed` · `page_changed` · `closed_early` · `not_here` |
 | findings | `better`, `worse` (group, metric, rate, rest, n, n_rest) · `not_enough` (group, have, need) · `asked` (question, n) · `next_note` |
@@ -200,7 +205,7 @@ A change answers with what it changed: the settings, the note (whole, with its c
 the comment, the finding, the run, the window's state. A refusal's `detail` is `{code, message,
 params}`, with `field` for a value that cannot be taken: 404 `not_found`; 422 `invalid`, `bad_source` or the
 code of a card that cannot be drawn; 400 `VALIDATION_FAILED` for a body of another shape; 409 `state`, `uploading`, `edited`, `problems` (params: the problems), `has_reads`,
-`no_pages`, `claim_used`, `too_many_topics`, `busy`, `not_here`, `set_up`, `not_set_up`, `model_unreachable`.
+`no_pages`, `claim_used`, `too_many_topics`, `busy`, `not_here`, `set_up`, `not_set_up`, `model_unreachable`, `draw_failed`, `runtime_missing`.
 
 Reads answer any caller; every change needs the person, except those marked **chat**, which an
 owner's chat session may also make (a caller key of an owner session).
@@ -242,7 +247,7 @@ failure: the run is tried again when it is back, on the same day. A rejected not
 a time that had passed when it was set (at the setup, or changed later) is not made up.
 
 1. **Material.** The topic: the one asked for, else `next`, else the first `open`. When fewer
-   than five are open, a session first proposes up to eight more (a `topics-json` block of
+   than five are open that a note can be made of (their line is still set, their claim not used), a session first proposes up to eight more (a `topics-json` block of
    `{line, title, claim, sources}`), never one of a claim already used: for it the sources' files
    least used so far are copied, evenly over the lines. For the note, the files of the topic and
    up to eight more of its line, most related first, are copied. Every copy goes into
@@ -258,12 +263,15 @@ a time that had passed when it was set (at the setup, or changed later) is not m
    it changed and why.
 4. **Checks**, code only (`core/social/checks.py`), after the review and after each edit: the
    platform's limits; a banned word, a link or contact details; every number of two digits or more
-   stands in a named source; a card's text fits; the claim is not one already used. A person's own
-   edit is checked for the platform's limits and the banned words only: the text is theirs, and
+   stands in a named source; a card's text fits; the claim is not one already used. A
+   feed item alone carries no note (`no_source`). A film without sources was finished elsewhere:
+   its numbers are not checked. A person's own
+   edit is checked for the platform's limits, those of a card and the banned words only: the text is theirs, and
    what stands in `problems` stops the upload.
 5. **Pages** (`core/social/cards.py`): fixed layouts filled with escaped text, never HTML from the
    model; drawn by the pinned headless Chromium at the platform's size; a text that does not fit
-   is made smaller down to a floor, then refused.
+   is made smaller down to a floor, then refused; so is a character no font of the machine has. The
+   settings' `account` stands at the foot of each page.
 
 Below `min_score` or failing a check: `rejected`, with the reason in words, and "still publish" on
 the page. Then one message to the person when `notify` is on: ready, or why there is none.
@@ -364,13 +372,13 @@ class Store:                       # Store(platform_id, workspace=None)
     def resolve(self, ref: str) -> Path | None   # a source ref inside its folder, or None
     def swap_pages(self, note_id, new_dir: Path, *, cards: list[dict]) -> dict   # pages and cards together
     def run(self) -> dict | None; def set_run(self, **changes) -> dict   # a `result` ends the run; after that `by` or a step begins a new one, its id and start issued here
-    platform: Platform; platform_id: str; root: Path; work_dir: Path     # a run's folder is work_dir / run["id"]
+    platform: Platform; platform_id: str; workspace: Path; root: Path; work_dir: Path     # a run's folder is work_dir / run["id"]
 # StoreError(code, params): NotFound, Refused (the state it is in), Invalid (a value; params["field"])
 # platforms.py (W1): Platform(id, title_max, title_min, body_min, body_max, tags_max, page_px, page_max, profile, hosts, publish_url, data_url, home_url, driver, names (by language), tags_min, ai_label); PLATFORMS; get(id)
 #   profile: the folder's name; hosts: names without scheme or port, their subdomains count; driver: the file's name in driver/, e.g. "xiaohongshu"
 # making.py (W2)
-async def make(store: Store, *, by: str, topic_id: str | None = None) -> dict      # the ended run
-async def redraw(store: Store, note_id: str, cards: list[dict]) -> dict            # drawn, then swapped in; raises CardProblem(code, params), with these as attributes
+async def make(store: Store, *, by: str, topic_id: str | None = None) -> dict      # the ended run; what it raises, `service` ends as failed
+async def redraw(store: Store, note_id: str, cards: list[dict]) -> dict            # drawn, then swapped in; raises cards.CardProblem(code, params) with these as attributes, or cards.DrawFailed (`draw_failed`, `runtime_missing`; params: detail) when the machine cannot draw
 def problems(store: Store, note: dict, *, by_person: bool) -> list[dict]           # in checks.py
 # window.py (W3)
 class Window:                      # one per platform: window.of(store)
@@ -388,7 +396,7 @@ async def from_pictures(platform, note: dict, pictures: list[bytes]) -> dict   #
 # service.py (W1): the one place that joins the parts
 def start(store) -> None; async def stop() -> None                      # timer, tidying at start; from main.py only
 async def make_now(store, *, by, topic_id=None) -> dict                 # starts making.make in a task, then after_run
-async def after_run(store, run: dict) -> None                           # topic state, message to the person
+async def after_run(store, run: dict) -> None                           # topic state (what it was before, from the topic's `was`), message to the person
 async def on_payloads(store, payloads: list[dict]) -> dict              # match, add_read, add_comments, read_new, refresh, judge -> {"notes": n} or {"error": code}
 # learning.py (W1): def refresh(store) -> None; async def judge(store, note_id) -> None
 # comments.py (W1): async def read_new(store, note_id) -> None        # kind, same_as, draft

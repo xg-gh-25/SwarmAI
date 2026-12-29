@@ -12,7 +12,7 @@ from collections import defaultdict
 #: what stops an upload
 PROBLEMS: dict[str, tuple[str, ...]] = {
     "title_length": ("n", "min", "max"), "body_length": ("n", "min", "max"), "tags_count": ("n", "max"),
-    "banned": ("word", "where"), "link": (), "contact": (), "number_unsourced": ("number",),
+    "banned": ("word", "where", "card"), "link": (), "contact": (), "number_unsourced": ("number",),
     "bad_source": ("ref",), "no_source": (), "card_invalid": ("card",), "card_too_long": ("card",),
     "glyph_missing": ("card",), "too_many_pages": ("n", "max"), "claim_used": ("title",), "no_pages": (),
 }

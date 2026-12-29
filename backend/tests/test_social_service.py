@@ -307,7 +307,13 @@ async def test_start_tidies_before_anything_runs_and_stop_ends_it(store, parts, 
 # ── the routes ──
 
 @pytest.fixture
-def client(store):
+def client(store, monkeypatch):
+    from database import db
+
+    async def no_sources():
+        return []
+    # the roster also lists the Inbox, whose sources other test files leave in the shared database
+    monkeypatch.setattr(db, "inbox_list_sources", no_sources)
     from routers.bots import router as bots_router
     from routers.social import router
     app = FastAPI()

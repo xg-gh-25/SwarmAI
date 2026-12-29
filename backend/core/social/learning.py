@@ -35,7 +35,7 @@ FACTOR = 1.3
 MATURE_DAY = 3
 
 #: rate -> (its number, per how many views); the cover's click rate comes as a rate
-_RATES = {"collects": ("collects", 100), "follows": ("follows", 1000), "cover_rate": ("cover_rate", None)}
+RATES = {"collects": ("collects", 100), "follows": ("follows", 1000), "cover_rate": ("cover_rate", None)}
 _CLOSED = ("withdrawn", "declined")
 CHANGE_CHARS = 200
 FEATURE = "social.judge"
@@ -49,7 +49,7 @@ def mature(note: dict) -> Optional[dict]:
 
 def rate(read: dict, metric: str) -> Optional[float]:
     """One rate of a read; None when a number it needs is not known."""
-    field, per = _RATES[metric]
+    field, per = RATES[metric]
     value, views = read.get(field), read.get("views")
     if value is None or (per and not views):
         return None
@@ -91,7 +91,7 @@ def _compare(notes: list[dict]) -> list[dict]:
                 out.append({"about": about, "code": "not_enough", "state": "waiting", "evidence": [],
                             "params": {"group": group, "have": sum(of), "need": MIN_NOTES}})
                 continue
-            for metric in _RATES:
+            for metric in RATES:
                 known = [(n["id"], v, mine) for (n, r), mine in zip(reads, of)
                          if (v := rate(r, metric)) is not None]
                 mine, rest = [v for _, v, m in known if m], [v for _, v, m in known if not m]
