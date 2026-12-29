@@ -114,6 +114,10 @@ test('a word in all of it: counted in each part, stepped through from one part i
 test('with the Canvas over the whole row: Escape gives the row back first, and the panel with it', { tag: '@start:known' }, async ({ page }) => {
   const { panel } = await openThePanel(page);
   await panel.getByTestId('sees-part-brain').click();
+  // its long paths have no place to break: they break at the edge, and nothing is cut off there
+  const text = page.getByTestId('markdown-preview-box');
+  await expect(text).toContainText('PRODUCT.md');
+  await expect.poll(() => text.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
   await page.getByTestId('canvas-full-row-btn').click();
   await expect(panel).toBeHidden();
   await page.getByTestId('markdown-preview-box').click({ position: { x: 5, y: 5 } });

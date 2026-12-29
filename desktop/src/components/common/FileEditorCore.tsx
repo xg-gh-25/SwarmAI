@@ -2303,7 +2303,8 @@ export default function FileEditorCore({
             canDrawPreview(previewKind, direct.shown) ? (
               <div
                 ref={previewRef}
-                className="flex-1 relative overflow-auto p-6 bg-[var(--color-card)]"
+                // (a path or an id with no place to break in it breaks at the column's edge)
+                className="flex-1 relative overflow-auto break-words p-6 bg-[var(--color-card)]"
                 // (words found in the first lines would lie under the bar the search brings with it)
                 style={{ ...floatPad, scrollPaddingBottom: FLOATS, ...(wide && { paddingTop: FIND_BAR }) }}
                 onMouseUp={handlePreviewSelect}
