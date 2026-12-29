@@ -4,8 +4,9 @@ A file a program wrote names no chat (core/workspace_surface_watcher). What tell
 is the folder the chat's own command works in, and that the file changed while that command
 ran. So this keeps each Bash call (its command), each file tool's call (the path it writes) and
 each call of a tool that may write we know not what (an MCP tool), from its first frame to
-``KEEP_S`` after its end: the watcher reports a file only once its
-debounce is over, and later still when it is busy with an earlier batch.
+``KEEP_S`` after its end: the watcher reports a file only once its debounce is over, and
+later still when it is busy with an earlier batch. What is judged then is kept
+(surface_injection), so no call has to be remembered longer.
 
 One per chat (``SessionUnit.open_commands``): it outlives the CLI process, so what a chat wrote
 just before a Stop or a crash is still known to be its own. Fed by the one reader of the
@@ -57,6 +58,7 @@ class Call:
     #: what the command names (surface_injection reads it once, off the loop)
     named: Optional[list[str]] = None
     only_reads: bool = False
+    background: bool = False         # its work goes on after its result (``left_running``)
 
     def ran_at(self, when: float, slack: float = _TICK_S) -> bool:
         return self.started_at - slack <= when <= (self.ended_at or float("inf")) + slack
@@ -91,6 +93,7 @@ class OpenCommands:
         """The call's work goes on as a background task, whatever its result says."""
         if call_id in self._calls:
             self._calls[call_id].ended_at = None
+            self._calls[call_id].background = True
 
     def ended(self, call_id: str, background: Collection[str] = ()) -> None:
         """The call ended, and with an Agent's call what its sub-agent still had open, but for

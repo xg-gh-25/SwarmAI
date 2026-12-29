@@ -224,8 +224,5 @@ class WorkspaceSurfaceWatcher:
             "io", surface_injection.owners, [e["absolutePath"] for e in events], at,
             str(self._root.resolve()))
         for event, owner in zip(events, whose):
-            if owner.session is None:
-                surface_injection.publish_file_event(event, router=at)
-            elif owner.session != surface_injection.NOBODY:
-                surface_injection.deliver(
-                    owner.session, event if owner.certain else {**event, "unproven": True})
+            if owner.session != surface_injection.NOBODY:
+                surface_injection.deliver(owner.session, event)

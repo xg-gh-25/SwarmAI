@@ -10,34 +10,37 @@ catches those writes, and has no chat of its own. This module decides which chat
 belongs to, records it for that chat (core/session_outputs, the one record its Canvas reads,
 live, reloaded or restarted) and hands the event to the chat's open SSE stream, if it has one.
 
-THE ATTRIBUTION RULE (never by time alone)
-------------------------------------------
-A watcher event carries no writer identity (the kernel gives path + event only). Guessing by
-wall clock which tab a write belongs to once showed one tab's files in another. So a chat is a
-candidate only through a call of its own that RAN WHEN THE FILE CHANGED (core/open_commands:
-sub-agents and background commands included; a file's own time is compared, so neither a slow
-batch nor a Stop loses the call), and then (``owners``):
+THE ATTRIBUTION RULE (what cannot be told is not listed)
+--------------------------------------------------------
+A watcher event carries no writer identity (the kernel gives path + event only), and a chat
+must never show another chat's output. So a file goes to a chat only on evidence of its own,
+and only while no other session can have written it. The evidence is its calls that RAN WHEN
+THE FILE CHANGED (core/open_commands: sub-agents' and background commands included; a file's
+own time is compared, so neither a slow batch nor a Stop loses the call). ``owners`` answers
+twice for each file:
 
-1. BY FOLDER. A candidate matches when its Bash command names, or cds into, a folder that
-   holds the file and is a real place of work (``_place_of_work``), or when its file tool
-   writes exactly this file. A named file stands for its folder; a program that only reads
-   (``ls``, ``cat``) names nothing. The writer itself wins, then the deepest folder. A tie
-   goes to NOBODY, and so does a file whose best match only came near the change (its frame
-   may have been late): such a call can cast doubt, never win. A channel session takes part
-   and gets nothing: its file must not land in a chat that works above it.
-2. ONE STREAMING CHAT, only when no candidate matched by folder: exactly ONE non-channel
-   session was STREAMING with an in-flight tool when the batch arrived
-   (``resolve_sole_streaming_session``), and no other session, streaming or not, ran a
-   call that can have written the file (a command that does not only read, an MCP tool).
-   Else the file is dropped.
+- whose it is (``Owner.session``), recorded at once: the session whose file tool writes exactly
+  this file; else the only session that WORKED AROUND it: its Bash command names the file, or
+  names or cds into a folder that holds it and is a real place of work (``_place_of_work``).
+  A program that only reads (``ls``, ``cat``) names nothing. Two sessions around it, whichever
+  folder is deeper, and it is NOBODY's. A command left running in the background (a dev
+  server) is there for hours, whoever writes: alone it does not make the file its chat's.
+- who may hand it over (``Owner.hands_over``): listed only when that session's final answer
+  names the file (core/answer_outputs). The only session around it; with none around it, the
+  only session that ran anything that can have written it.
 
-What this leaves open (a tie, a command that names no folder), the chat whose final answer
-names the file still gets (core/answer_outputs), also when another chat's deeper folder won:
-such a row is ``unproven``.
+A call that only came near the change (its frame may have been late) counts against the
+others, never for its own session. A channel session takes part and gets nothing.
 
-Residual, narrow and known: a chat whose program works in a folder but did not write the file
-gets it when the real writer named no folder, or one further up. Losing a row is strictly
-better than showing it in the wrong tab, so everything else that is unclear is dropped.
+The answer comes later than the change, when a rival's calls may be forgotten and its session
+gone. So a file is judged ONCE per change, when it is seen, and the verdict is kept
+(``_VERDICTS``); a change that is older than the calls are kept and was not judged is nobody's.
+A later touch that leaves the content's time and size alone (opening the file on macOS) is no
+new change.
+
+Residual, known: a scheduled job, a Hive's return or the person's editor is no session. What
+one of them writes while a chat's own command works in that folder goes to that chat; what it
+writes elsewhere, only if the one chat then working also hands it over.
 
 DESIGN
 ------
@@ -46,8 +49,6 @@ DESIGN
   unregisters in a ``finally`` (so a cancelled/crashed turn never leaks a queue).
 - ``arrival`` (on the loop, when the batch arrives, before anything is awaited): the
   sessions as they are then. ``owners`` (off the loop: it asks the disk) decides each file.
-- ``publish_file_event``: the sole streaming session of a router, or of an ``Arrival``, then
-  ``deliver``.
 - ``deliver``: records the event when it is marked ``product`` (what the product rule leaves
   out takes no row), then enqueues it if the session has a registered queue (non-blocking).
   Returns the count enqueued (0 or 1) — never raises (a surfacing failure must never crash a
@@ -64,12 +65,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-from core.open_commands import SLACK_S
+from core.open_commands import KEEP_S, SLACK_S
 
 logger = logging.getLogger(__name__)
 
@@ -81,10 +83,6 @@ _QUEUES: dict[str, "asyncio.Queue[dict]"] = {}
 # Bound each queue so a pathological burst can't grow memory without limit. A
 # full queue drops the oldest-unread (the surface is best-effort, not a ledger).
 _MAX_QUEUE = 256
-
-# Latch so the "surfacing is disabled" warning is emitted once per process rather
-# than once per file event (see resolve_sole_streaming_session's import guard).
-_WARNED_SESSION_STATE_IMPORT: set[bool] = set()
 
 
 def register(session_id: str) -> "asyncio.Queue[dict]":
@@ -125,42 +123,37 @@ def drain_nowait(session_id: str) -> list[dict]:
     return out
 
 
-#: the owner of a file two chats have the same claim to, a channel session made, or a chat
-#: other than the streaming one may have made
+#: the owner of a file that cannot be told, or that a channel session made
 NOBODY = ""
 
 
 @dataclass(frozen=True)
 class Owner:
-    """Whose a file is: ``session`` (``NOBODY``; None: no folder tells, rule 2 decides), and
-    every session that matched it by folder or as its writer."""
-    session: Optional[str]
-    claimed_by: frozenset[str] = frozenset()
-    #: its own file tool wrote it, or no other session matched
-    certain: bool = False
+    """Whose a file is (module doc): ``session`` (``NOBODY``), and the one session whose
+    answer may still hand it over."""
+    session: str = NOBODY
+    hands_over: str = NOBODY
 
 
 @dataclass
 class _Session:
     """A session as it was when a batch arrived (what the rules read of a SessionUnit)."""
     session_id: str
-    state: Any
     is_channel_session: bool
-    open_tools: bool
     calls: list
-
-    def has_open_tools(self) -> bool:
-        return self.open_tools
 
 
 @dataclass
 class Arrival:
-    """The sessions when a batch arrived; it answers ``list_units`` like the router."""
+    """The sessions when a batch arrived."""
     sessions: list[_Session] = field(default_factory=list)
     taken_at: float = field(default_factory=time.time)
 
-    def list_units(self) -> list[_Session]:
-        return self.sessions
+
+#: real path -> (the change: mtime, size; its Owner), the last MAX_VERDICTS files seen
+_VERDICTS: "OrderedDict[str, tuple[tuple[int, int], Owner]]" = OrderedDict()
+_VERDICTS_LOCK = threading.Lock()       # the judging runs on pool threads
+MAX_VERDICTS = 5000
 
 
 def _router(router: Any = None) -> Any:
@@ -177,10 +170,10 @@ def arrival(router: Any = None) -> Arrival:
     try:
         router = _router(router)
         for u in router.list_units() if router is not None else ():
-            has_open, calls = getattr(u, "has_open_tools", None), getattr(u, "open_commands", None)
+            calls = getattr(u, "open_commands", None)
             out.sessions.append(_Session(
-                u.session_id, getattr(u, "state", None), bool(getattr(u, "is_channel_session", False)),
-                bool(callable(has_open) and has_open()), calls.recent() if calls is not None else []))
+                u.session_id, bool(getattr(u, "is_channel_session", False)),
+                calls.recent() if calls is not None else []))
     except Exception as exc:  # noqa: BLE001 — not knowing who works, nobody is given a file
         logger.warning("surface_injection: the sessions could not be read: %s", exc)
         return Arrival()
@@ -196,134 +189,95 @@ def _place_of_work(folder: str, root: str) -> bool:
     return len(parts) > (2 if parts[0] in ("Projects", "Knowledge") else 0)
 
 
-def _claim(call: Any, path: str, root: str, folders: dict[str, str]) -> int:
-    """How specific *call*'s claim to the file at *path* (real) is; 0: none. *folders*: the
-    folder each named path stands for, "" for none (looked up once per batch)."""
+_WORKED, _WROTE = 1, 2
+
+
+def _claim(call: Any, path: str, root: str, folders: dict[str, tuple[str, str]]) -> int:
+    """*call*'s claim to the file at *path* (real): ``_WROTE`` (it writes exactly this file),
+    ``_WORKED`` (it names it, or a folder of work that holds it), 0. *folders*: each named path
+    with its links followed, and the folder it stands for, "" for none (looked up once per
+    batch)."""
     if call.path:
         mine = os.path.realpath(os.path.join(root, os.path.expanduser(call.path)))
-        return len(Path(path).parts) + 1 if mine == path else 0     # the writer itself
+        return _WROTE if mine == path else 0
     if not call.command:
         return 0
     if call.named is None:
         from core.file_change_classifier import bash_only_reads, parse_bash_named_paths
         call.only_reads = bash_only_reads(call.command)
         call.named = parse_bash_named_paths(call.command, root, os.path.expanduser("~"))
-    best = 0
     for named in call.named:
         if named not in folders:
             real = os.path.realpath(named)
-            real = real if os.path.isdir(real) else os.path.dirname(real) if os.path.isfile(real) else ""
-            folders[named] = real if real and _place_of_work(real, root) else ""
-        folder = folders[named]
-        if folder and path.startswith(folder + os.sep):
-            best = max(best, len(Path(folder).parts))
-    return best
+            folder = real if os.path.isdir(real) else os.path.dirname(real) if os.path.isfile(real) else ""
+            folders[named] = real, folder if folder and _place_of_work(folder, root) else ""
+        real, folder = folders[named]
+        if real == path or (folder and path.startswith(folder + os.sep)):
+            return _WORKED
+    return 0
 
 
 def owners(paths: list[str], at: Arrival, root: str) -> list[Owner]:
-    """Whose each file of *paths* (real) is, by the sessions as they were *at* its batch's
-    arrival (module doc). A file that changed again since is NOBODY's now: the next batch has
-    it, with the sessions of then. *root*: the workspace's real path. Blocking."""
-    folders: dict[str, str] = {}
-    sole = resolve_sole_streaming_session(at)
+    """Whose each file of *paths* (real) is (module doc): the verdict on this change when it
+    was judged, else by the sessions as they were *at* its batch's arrival. A file that changed
+    again since is NOBODY's now: the next batch has it, with the sessions of then. *root*: the
+    workspace's real path. Blocking."""
+    folders: dict[str, tuple[str, str]] = {}
     out: list[Owner] = []
     for path in paths:
         try:
             st = os.stat(path)
         except OSError:
-            out.append(Owner(NOBODY))
+            out.append(Owner())
+            continue
+        change = (st.st_mtime_ns, st.st_size)
+        with _VERDICTS_LOCK:
+            judged = _VERDICTS.get(path)
+        if judged is not None and judged[0] == change:
+            out.append(judged[1])
             continue
         # a file moved or copied into place keeps an older mtime: its ctime says when
         changed = max(st.st_mtime, st.st_ctime)
-        ran: dict[str, int] = {}         # session -> its best claim by a call that ran then
-        near: dict[str, int] = {}        # the same by one that only came near
-        others = False
-        for s in at.sessions:
-            for c in s.calls:
-                if not c.ran_at(changed, SLACK_S):
-                    continue
-                kind, claim = ran if c.ran_at(changed) else near, _claim(c, path, root, folders)
-                if claim:
-                    kind[s.session_id] = max(claim, kind.get(s.session_id, 0))
-                others = others or (s.session_id != sole and c.may_write_elsewhere)
-        claimed_by = frozenset(ran) | frozenset(near)
-        best = max(ran.values(), default=0)
-        first = [sid for sid, claim in ran.items() if claim == best]
-        doubt = any(claim >= best for sid, claim in near.items() if sid not in first)
         if changed > at.taken_at:
-            out.append(Owner(NOBODY, claimed_by))
-        elif not claimed_by:
-            out.append(Owner(NOBODY if others else None))
-        elif len(first) != 1 or doubt or any(s.is_channel_session for s in at.sessions if s.session_id == first[0]):
-            out.append(Owner(NOBODY, claimed_by))
-        else:
-            writer = best > len(Path(path).parts)
-            out.append(Owner(first[0], claimed_by, certain=writer or len(claimed_by) == 1))
+            out.append(Owner())
+            continue
+        owner = _judge(path, changed, at, root, folders) if at.taken_at - changed < KEEP_S else Owner()
+        with _VERDICTS_LOCK:
+            _VERDICTS[path] = change, owner
+            _VERDICTS.move_to_end(path)
+            while len(_VERDICTS) > MAX_VERDICTS:
+                _VERDICTS.popitem(last=False)
+        out.append(owner)
     return out
 
 
-def resolve_sole_streaming_session(router: Any) -> Optional[str]:
-    """Return the session_id of the ONE eligible STREAMING session, else None.
+def _judge(path: str, changed: float, at: Arrival, root: str, folders: dict[str, tuple[str, str]]) -> Owner:
+    """The two answers of the module doc for one file that changed at *changed*."""
+    wrote, working = set(), set()       # by a call that ran then; working: not a background one
+    around, could = set(), set()        # also by one that only came near
+    ran = set()                         # any call that ran then and counts in the two above
+    for s in at.sessions:
+        for c in s.calls:
+            if not c.ran_at(changed, SLACK_S):
+                continue
+            claim, then = _claim(c, path, root, folders), c.ran_at(changed)
+            if claim:
+                around.add(s.session_id)
+            if claim or c.may_write_elsewhere:
+                could.add(s.session_id)
+                if then:
+                    ran.add(s.session_id)
+            if then and claim == _WROTE:
+                wrote.add(s.session_id)
+            if then and claim and not c.background:
+                working.add(s.session_id)
+    channels = {s.session_id for s in at.sessions if s.is_channel_session}
 
-    Two conditions (both required): exactly one non-channel unit is STREAMING
-    AND that unit has an in-flight tool (unit.has_open_tools()). 0 or 2+ streaming
-    → None (never guess between tabs — prevents simultaneous ambiguity, though a
-    narrow ~2s time-shift residual remains; see module docstring). Idle-tool sole
-    streaming → None (in-flight gate — a background write is not mis-attributed).
-    Reads ``unit.state``/``unit.is_channel_session``/``unit.session_id``/
-    ``unit.has_open_tools()``. Fail-safe: any error → None (do not surface).
-    """
-    # Import here (not module-top) to avoid a heavy import at daemon boot and to
-    # keep this module unit-testable with a fake router.
-    try:
-        from core.session_unit import SessionState
-    except Exception as exc:  # pragma: no cover - import guard
-        # WARNING, not debug: this import either always works or always fails, so a
-        # failure here does not degrade surfacing — it disables the feature ENTIRELY for
-        # the life of the process while every call returns the same legitimate-looking
-        # "no sole streaming session". Warn ONCE so a total outage is visible without
-        # emitting a line per file event.
-        if not _WARNED_SESSION_STATE_IMPORT:
-            _WARNED_SESSION_STATE_IMPORT.add(True)
-            logger.warning(
-                "SessionState import failed; file-event surfacing is disabled for this "
-                "process: %s", exc)
-        return None
-
-    try:
-        streaming = [
-            u for u in router.list_units()
-            if getattr(u, "state", None) == SessionState.STREAMING
-            and not getattr(u, "is_channel_session", False)
-        ]
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.debug("resolve_sole_streaming_session failed: %s", exc)
-        return None
-
-    if len(streaming) != 1:
-        return None
-    unit = streaming[0]
-    # In-flight gate (run_bfbbe0fd): only surface LIVE while the sole streaming
-    # session is running a tool — so a background-job write during an idle-tool
-    # chat is not mis-attributed. A sub-agent write is covered because the
-    # parent's Agent-tool stays open across the whole sub-agent run. Fail-safe:
-    # a missing accessor reads as "no open tool" → do not surface.
-    has_open = getattr(unit, "has_open_tools", None)
-    if not callable(has_open) or not has_open():
-        return None
-    return getattr(unit, "session_id", None)
-
-
-def publish_file_event(event: dict, router: Any = None) -> int:
-    """Deliver a file_changed event no folder tells the owner of to the sole streaming
-    session (rule 2). Returns what ``deliver`` returns, 0 when there is none. NEVER raises."""
-    try:
-        router = _router(router)
-        session_id = resolve_sole_streaming_session(router) if router is not None else None
-        return 0 if session_id is None else deliver(session_id, event)
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.debug("publish_file_event failed: %s", exc)
-        return 0
+    def only(of: set) -> str:
+        return next(iter(of)) if len(of) == 1 and not of & channels else NOBODY
+    whose = only(wrote) if wrote else only(around) if around <= working else NOBODY
+    hands_over = only(around or could)
+    return Owner(whose, hands_over if hands_over in ran else NOBODY)
 
 
 def deliver(session_id: str, event: dict) -> int:
@@ -355,5 +309,6 @@ def deliver(session_id: str, event: dict) -> int:
 
 
 def _reset_for_test() -> None:
-    """Test-only: clear the registry. Not for production use."""
+    """Test-only: clear the registry and the verdicts. Not for production use."""
     _QUEUES.clear()
+    _VERDICTS.clear()

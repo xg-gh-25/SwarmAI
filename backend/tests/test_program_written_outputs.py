@@ -5,8 +5,7 @@ A script a command starts (python, node, ffmpeg) names its output nowhere in the
 Two signals attribute it, neither by time alone:
 
 - the folder a chat's running command works in (core/open_commands, core/surface_injection):
-  exactly one chat whose command ran when the file changed, the most specific folder first,
-  a tie to nobody;
+  exactly one chat whose command ran when the file changed, two to nobody; judged once, then;
 - the files a turn's final answer hands over (core/answer_outputs).
 
 Real here: the CLI stream reader and the SDK's messages, the session units, the watcher's
@@ -143,14 +142,16 @@ async def test_two_chats_in_one_folder_and_the_file_goes_to_neither(ws):
 
 
 @pytest.mark.asyncio
-async def test_the_most_specific_folder_wins(ws):
+async def test_two_chats_around_the_file_and_the_deeper_folder_settles_nothing(ws, monkeypatch):
+    """Which of the two wrote it cannot be told, so neither lists it, whoever's answer names it."""
     a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
-    (ws.root / FILM).mkdir(parents=True)
+    (ws.root / FILM / "out").mkdir(parents=True)
     a.bash(f"cd {ws.root}/{FILM} && python make.py")
-    b.bash(f"python tools/index.py {ws.root}/Projects/X/assets")
-    await _seen(ws, f"{FILM}/page.html")
-    assert await _artifacts(ws, "chat-a") == [f"{FILM}/page.html"]
-    assert await _artifacts(ws, "chat-b") == []
+    b.bash(f"awk 1 {ws.root}/{FILM}/out/page.html")
+    await _seen(ws, f"{FILM}/out/page.html")
+    for sid in ("chat-a", "chat-b"):
+        await _answer(monkeypatch, sid, f"See `{FILM}/out/page.html`.", datetime.now() - timedelta(hours=1))
+    assert await _artifacts(ws, "chat-a") == await _artifacts(ws, "chat-b") == []
 
 
 @pytest.mark.asyncio
@@ -250,7 +251,7 @@ async def test_a_stop_or_a_crash_does_not_give_the_file_to_the_other_chat(ws):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("channel", [False, True])
 @pytest.mark.parametrize("command", ["python /opt/make.py", "cd $OUT && python make.py"])
-async def test_the_single_streaming_chat_gets_nothing_another_session_may_have_made(ws, channel, command):
+async def test_the_only_streaming_chat_gets_nothing_another_session_may_have_made(ws, channel, command):
     other, b = Chat(ws, "other", streaming=False, channel=channel), Chat(ws, "chat-b")
     other.bash(command)
     b.bash("npm test")
@@ -271,11 +272,13 @@ async def test_a_reader_that_runs_or_writes_something_is_no_reader(ws, command):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool,theirs", [("mcp__media__render", []), ("Read", ["Knowledge/Reports/r.html"])])
-async def test_another_sessions_tool_that_may_write_casts_doubt_too(ws, tool, theirs):
+async def test_another_sessions_tool_that_may_write_casts_doubt_too(ws, monkeypatch, tool, theirs):
     other, b = Chat(ws, "other", streaming=False), Chat(ws, "chat-b")
     other.call(tool, name="x")
-    b.bash("npm test")
+    b.bash("python /opt/make.py")
     await _seen(ws, "Knowledge/Reports/r.html")
+    assert await _artifacts(ws, "chat-b") == []
+    await _answer(monkeypatch, "chat-b", "Made `Knowledge/Reports/r.html`.", datetime.now() - timedelta(hours=1))
     assert await _artifacts(ws, "chat-b") == theirs
 
 
@@ -292,6 +295,21 @@ async def test_a_call_that_only_came_near_the_change_never_wins(ws, monkeypatch)
     clock.ago = 0
     await _seen(ws, f"{FILM}/page.html")
     assert await _artifacts(ws, "chat-b") == await _artifacts(ws, "chat-a") == []
+
+
+@pytest.mark.asyncio
+async def test_a_call_of_another_chat_that_came_near_the_change_makes_it_nobodys(ws):
+    """Its last frame may have been late: which of the two wrote the file cannot be told."""
+    a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
+    (ws.root / FILM).mkdir(parents=True)
+    a.bash(f"cd {ws.root}/{FILM} && python make.py")
+    b.bash(f"cd {ws.root}/{FILM} && node other.mjs")
+    b.ended()
+    for call in b.unit.open_commands.recent():
+        call.started_at -= 10
+        call.ended_at -= 1
+    await _seen(ws, f"{FILM}/page.html")
+    assert await _artifacts(ws, "chat-a") == await _artifacts(ws, "chat-b") == []
 
 
 @pytest.mark.asyncio
@@ -313,26 +331,26 @@ async def test_a_file_that_changed_again_since_waits_for_its_next_batch(ws, monk
 
 
 @pytest.mark.asyncio
-async def test_a_deeper_command_that_wrote_nothing_does_not_keep_the_maker_from_listing_it(ws, monkeypatch):
-    a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
-    (ws.root / FILM / "out").mkdir(parents=True)
-    a.bash(f"cd {ws.root}/{FILM} && python make.py")
-    b.bash(f"awk 1 {ws.root}/{FILM}/out/page.html")
-    await _seen(ws, f"{FILM}/out/page.html")
-    await _answer(monkeypatch, "chat-a", f"Made `{FILM}/out/page.html`.", datetime.now() - timedelta(hours=1))
-    assert await _artifacts(ws, "chat-a") == [f"{FILM}/out/page.html"]
+@pytest.mark.parametrize("command", [None, "ls -la", "cat notes.md"])
+async def test_the_only_working_chat_gets_nothing_its_own_command_cannot_have_made(ws, command):
+    """A scheduled job, or the person, writes a file while the only working chat has a tool open."""
+    a = Chat(ws, "chat-a")
+    a.bash(command) if command else a.unit._open_tool_uses.update(t=(0.0, "Read"))
+    await _seen(ws, "Knowledge/Reports/r.html")
+    assert await _artifacts(ws, "chat-a") == []
 
 
 @pytest.mark.asyncio
-async def test_who_streams_is_taken_when_the_batch_arrives(ws, monkeypatch):
+async def test_who_works_is_taken_when_the_batch_arrives(ws, monkeypatch):
     from core import workspace_surface_watcher as wsw
     a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
-    a.unit._open_tool_uses["t"] = (0.0, "Skill")          # both work; neither runs a command
-    b.unit._open_tool_uses["t"] = (0.0, "Skill")
+    (ws.root / FILM).mkdir(parents=True)
+    for c in (a, b):
+        c.bash(f"cd {ws.root}/{FILM} && python make.py")
     judge = wsw.file_events
 
     def slow(paths, root):
-        a.unit.state = SessionState.IDLE                  # A's turn ends while the batch is judged
+        ws.units.remove(a.unit)                           # A is closed while the batch is judged
         return judge(paths, root)
     monkeypatch.setattr(wsw, "file_events", slow)
     await _seen(ws, f"{FILM}/page.html")
@@ -360,6 +378,9 @@ async def test_a_background_agent_and_a_background_command_work_for_their_chat(w
     a.bash(f"python {ws.root}/Projects/X/assets/agent/make.py", "sub", parent="agent")
     clock.ago = 0
     await _seen(ws, "Projects/X/assets/render/film.mp4", "Projects/X/assets/agent/page.html")
+    # a command left running (a render, or a dev server) is there for hours, whoever writes
+    assert await _artifacts(ws, "chat-a") == ["Projects/X/assets/agent/page.html"]
+    await _answer(monkeypatch, "chat-a", "The film: `Projects/X/assets/render/film.mp4`", datetime.now() - timedelta(hours=1))
     assert await _artifacts(ws, "chat-a") == ["Projects/X/assets/agent/page.html",
                                               "Projects/X/assets/render/film.mp4"]
     # both ended ten seconds before these change: nothing of theirs ran any more
@@ -408,6 +429,7 @@ async def test_a_command_a_sub_agent_left_running_outlives_it(ws, monkeypatch):
     a.result()
     clock.ago = 0
     await _seen(ws, f"{FILM}/page.html")
+    await _answer(monkeypatch, "chat-a", f"Made `{FILM}/page.html`.", datetime.now() - timedelta(hours=1))
     assert await _artifacts(ws, "chat-a") == [f"{FILM}/page.html"]
     assert await _artifacts(ws, "chat-b") == []
 
@@ -434,14 +456,26 @@ def test_the_calls_kept_are_bounded_and_the_running_ones_stay(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_single_working_chat_still_gets_what_no_folder_tells(ws):
+async def test_what_no_folder_tells_waits_for_the_answer_of_the_only_chat_that_can_have_made_it(ws, monkeypatch):
+    """A scheduled job, or the person, may have written it: being the only busy chat is no proof."""
     a = Chat(ws, "chat-a")
     Chat(ws, "chat-b", streaming=False)
     a.bash("python /opt/tools/make.py")
-    await _seen(ws, "Knowledge/Reports/r.html", "notes.json")
-    assert await _artifacts(ws, "chat-a") == ["Knowledge/Reports/r.html"]
-    # what the product rule leaves out takes no row of the record, however many there are
+    await _seen(ws, "Knowledge/Reports/r.html", "Knowledge/Reports/other.html", "notes.json")
+    assert await _artifacts(ws, "chat-a") == []
+    await _answer(monkeypatch, "chat-a", "The report: `Knowledge/Reports/r.html`, from `notes.json`.", datetime.now() - timedelta(hours=1))
+    # what the product rule leaves out takes no row of the record
     assert [r["path"] for r in await _rows("chat-a")] == ["Knowledge/Reports/r.html"]
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_names_the_file_itself_made_it_also_in_a_shared_folder(ws):
+    a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
+    a.bash(f"python gen.py --out {ws.root}/Knowledge/Reports/r.html")
+    b.bash("npm test")
+    await _seen(ws, "Knowledge/Reports/r.html", "Knowledge/Reports/other.html")
+    assert await _artifacts(ws, "chat-a") == ["Knowledge/Reports/r.html"]
+    assert await _artifacts(ws, "chat-b") == []
 
 
 @pytest.mark.asyncio
@@ -450,7 +484,7 @@ async def test_many_other_files_in_one_batch_do_not_push_the_finished_one_out(ws
     (ws.root / FILM).mkdir(parents=True)
     a.bash(f"cd {ws.root}/{FILM} && python make.py")
     paths = _write(ws, *[f"{FILM}/frames/{i:04}.png" for i in range(80)],
-                   *[f"Projects/X/data/{i}.json" for i in range(80)], f"{FILM}/out/film.mp4", "Knowledge/Reports/r.html")
+                   *[f"Projects/X/data/{i}.json" for i in range(80)], f"{FILM}/out/film.mp4", f"{FILM}/page.html")
 
     async def one_batch(*_a, **_k):
         yield {(watchfiles.Change.added, p) for p in paths}
@@ -458,7 +492,7 @@ async def test_many_other_files_in_one_batch_do_not_push_the_finished_one_out(ws
     watcher = WorkspaceSurfaceWatcher(ws.root)
     watcher._running = True
     await watcher._watch_loop()
-    assert await _artifacts(ws, "chat-a") == ["Knowledge/Reports/r.html", f"{FILM}/out/film.mp4"]
+    assert await _artifacts(ws, "chat-a") == [f"{FILM}/out/film.mp4", f"{FILM}/page.html"]
 
 
 @pytest.mark.asyncio
@@ -545,6 +579,7 @@ async def _answer(monkeypatch, sid: str, text: str, created: datetime) -> list[d
 
 @pytest.mark.asyncio
 async def test_the_chat_whose_answer_hands_the_file_over_gets_it(ws, monkeypatch):
+    Chat(ws, "chat-a").bash("python /opt/make.py")
     _write(ws, f"{FILM}/out/film.mp4", f"{FILM}/out/page.html", f"{FILM}/out/second page.html",
            f"{FILM}/seen-before.html", f"{FILM}/make.py", f"{FILM}/build/S01.mp4", "notes.json")
     text = (f"Done: `{FILM}/out/film.mp4`, [the page](/{str(ws.root).lstrip('/')}/{FILM}/out/page.html) and "
@@ -565,6 +600,7 @@ async def test_the_chat_whose_answer_hands_the_file_over_gets_it(ws, monkeypatch
 
 @pytest.mark.asyncio
 async def test_an_old_file_the_answer_only_mentions_adds_nothing(ws, monkeypatch):
+    Chat(ws, "chat-a").bash("python /opt/make.py")
     [old] = _write(ws, f"{FILM}/out/film.mp4")
     os.utime(old, (time.time() - 7200, time.time() - 7200))
     await _answer(monkeypatch, "chat-a", f"See `{FILM}/out/film.mp4`", datetime.now() - timedelta(hours=1))
@@ -573,6 +609,7 @@ async def test_an_old_file_the_answer_only_mentions_adds_nothing(ws, monkeypatch
 
 @pytest.mark.asyncio
 async def test_a_name_in_a_folder_the_answer_names_is_that_file(ws, monkeypatch):
+    Chat(ws, "chat-a").bash("python /opt/make.py")
     _write(ws, f"{FILM}/out/film.mp4", "Projects/Y/assets/film.mp4", "Projects/Y/assets/other.mp4")
     await _answer(monkeypatch, "chat-a", f"In `{FILM}/out/`: `film.mp4`, and `other.mp4`.",
                   datetime.now() - timedelta(hours=1))
@@ -581,6 +618,7 @@ async def test_a_name_in_a_folder_the_answer_names_is_that_file(ws, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_a_path_two_projects_have_names_neither(ws, monkeypatch):
+    Chat(ws, "chat-a").bash("python /opt/make.py")
     _write(ws, "Projects/X/assets/page.html", "Projects/Y/assets/page.html", "Projects/Y/assets/only.html")
     await _answer(monkeypatch, "chat-a", "`assets/page.html` and `assets/only.html`",
                   datetime.now() - timedelta(hours=1))
@@ -589,6 +627,7 @@ async def test_a_path_two_projects_have_names_neither(ws, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_an_answer_names_nothing_outside_the_workspace(ws, monkeypatch, tmp_path):
+    Chat(ws, "chat-a").bash("python /opt/make.py")
     secret = tmp_path / "secret.html"
     secret.write_text("x")
     _write(ws, f"{FILM}/a.html")
@@ -642,10 +681,110 @@ async def test_an_answer_that_mentions_another_chats_file_claims_nothing(ws, mon
     assert await _artifacts(ws, "chat-b") == []
     # what B itself makes of it later is B's to hand over
     a.ended()
-    later = time.time() + 5
-    os.utime(ws.root / FILM / "page.html", (later, later))
+    for call in a.unit.open_commands.recent():
+        call.started_at -= 60
+        call.ended_at -= 60
+    _write(ws, f"{FILM}/page.html")
     await _answer(monkeypatch, "chat-b", f"Rewrote `{FILM}/page.html`.", hour)
     assert await _artifacts(ws, "chat-b") == [f"{FILM}/page.html"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", [None, "ls -la", "git status"])
+async def test_an_answer_that_names_a_file_its_chat_cannot_have_made_claims_nothing(ws, monkeypatch, command):
+    """Changed since the chat began and in no other chat's list: a job's, a Hive's, the person's."""
+    b = Chat(ws, "chat-b")
+    if command:
+        b.bash(command)
+    _write(ws, f"{FILM}/page.html")
+    await _answer(monkeypatch, "chat-b", f"There is `{FILM}/page.html`.", datetime.now() - timedelta(hours=1))
+    assert await _artifacts(ws, "chat-b") == []
+
+
+@pytest.mark.asyncio
+async def test_what_was_judged_when_the_file_changed_stands_hours_later(ws, monkeypatch):
+    """By then the calls are forgotten and the other chat's session is gone."""
+    a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
+    (ws.root / FILM).mkdir(parents=True)
+    a.bash(f"cd {ws.root}/{FILM} && python make.py", "both")
+    b.bash(f"cd {ws.root}/{FILM} && node other.mjs")
+    await _seen(ws, f"{FILM}/both.html")
+    b.ended()
+    for call in b.unit.open_commands.recent():
+        call.started_at -= 30
+        call.ended_at -= 30
+    a.ended("both")
+    a.bash("python /opt/make.py", "mine")
+    await _seen(ws, f"{FILM}/mine.html")
+    ws.units.remove(b.unit)
+    monkeypatch.setattr("core.open_commands.time", SimpleNamespace(time=lambda: time.time() + 5 * 3600))
+    await _answer(monkeypatch, "chat-a", f"`{FILM}/both.html` and `{FILM}/mine.html`", datetime.now() - timedelta(hours=1))
+    assert await _artifacts(ws, "chat-a") == [f"{FILM}/mine.html"]
+
+
+@pytest.mark.asyncio
+async def test_a_change_nobody_judged_in_time_is_nobodys(ws, monkeypatch):
+    """The watcher missed it, and the calls of whoever made it are forgotten."""
+    b = Chat(ws, "chat-b")
+    b.bash("python /opt/make.py")
+    _write(ws, f"{FILM}/page.html")
+    monkeypatch.setattr("core.surface_injection.KEEP_S", 0.0)
+    await _answer(monkeypatch, "chat-b", f"See `{FILM}/page.html`.", datetime.now() - timedelta(hours=1))
+    assert await _artifacts(ws, "chat-b") == []
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_ended_just_before_the_change_is_no_evidence_for_its_chat(ws, monkeypatch):
+    b = Chat(ws, "chat-b")
+    b.bash("python /opt/make.py")
+    b.ended()
+    for call in b.unit.open_commands.recent():
+        call.started_at -= 10
+        call.ended_at -= 1
+    await _seen(ws, f"{FILM}/page.html")
+    await _answer(monkeypatch, "chat-b", f"See `{FILM}/page.html`.", datetime.now() - timedelta(hours=1))
+    assert await _artifacts(ws, "chat-b") == []
+
+
+@pytest.mark.asyncio
+async def test_opening_the_file_is_no_new_change(ws, monkeypatch):
+    """macOS writes an attribute when the person opens a file: its ctime moves, nothing else."""
+    a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
+    a.bash("python /opt/make.py")
+    await _seen(ws, f"{FILM}/page.html")
+    a.ended()
+    for call in a.unit.open_commands.recent():
+        call.started_at -= 30
+        call.ended_at -= 30
+    b.bash("npm test")
+    os.chmod(ws.root / FILM / "page.html", 0o600)
+    for sid in ("chat-b", "chat-a"):
+        await _answer(monkeypatch, sid, f"See `{FILM}/page.html`.", datetime.now() - timedelta(hours=1))
+    assert await _artifacts(ws, "chat-b") == []
+    assert await _artifacts(ws, "chat-a") == [f"{FILM}/page.html"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_left_running_in_the_folder_does_not_take_another_writers_file(ws, monkeypatch):
+    a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
+    (ws.root / FILM).mkdir(parents=True)
+    a.bash(f"cd {ws.root}/{FILM} && python -m http.server", "server")
+    a.task("task_started", "server", task_type="local_bash")
+    a.ended("server")
+    b.bash("python /opt/make.py")
+    await _seen(ws, f"{FILM}/page.html")
+    assert await _artifacts(ws, "chat-a") == await _artifacts(ws, "chat-b") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["chat-a", "chat-b"])
+async def test_a_file_two_chats_can_have_made_is_in_neither_whoevers_answer_comes_first(ws, monkeypatch, first):
+    for sid in ("chat-a", "chat-b"):
+        Chat(ws, sid).bash("python /opt/make.py")
+    await _seen(ws, f"{FILM}/page.html")
+    for sid in (first, *{"chat-a", "chat-b"} - {first}):
+        await _answer(monkeypatch, sid, f"See `{FILM}/page.html`.", datetime.now() - timedelta(hours=1))
+    assert await _artifacts(ws, "chat-a") == await _artifacts(ws, "chat-b") == []
 
 
 @pytest.mark.asyncio
@@ -665,6 +804,7 @@ async def test_an_answer_claims_no_file_another_chat_is_making_right_now(ws, mon
 @pytest.mark.asyncio
 async def test_a_slow_disk_holds_the_result_only_so_long_and_loses_nothing(ws, monkeypatch):
     from core import answer_outputs
+    Chat(ws, "chat-a").bash("python /opt/make.py")
     _write(ws, f"{FILM}/page.html")
     judge = answer_outputs.named_files
     monkeypatch.setattr(answer_outputs, "WAIT_S", 0.05)

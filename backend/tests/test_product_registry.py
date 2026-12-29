@@ -384,7 +384,7 @@ class TestAC6OffLoopSeam:
 # ── Layer 4: Cross-Boundary E2E (cross_boundary=true, kind=event-bus) ────────
 # Drives the REAL seam end-to-end: real _handle_batch → real ProductRegistry →
 # real products.json. Does NOT mock the thing-under-change (the registry write).
-# Only the far leaf (surface_injection.publish_file_event) is neutralized so the
+# Only the far leaf (surface_injection.deliver) is neutralized so the
 # test doesn't need a live SSE bus.
 
 
@@ -395,7 +395,7 @@ class TestLayer4CrossBoundaryE2E:
         import core.workspace_surface_watcher as wsw
 
         # Neutralize ONLY the far leaf (the SSE emit) — NOT the registry seam.
-        monkeypatch.setattr(wsw.surface_injection, "publish_file_event", lambda ev, router=None: None)
+        monkeypatch.setattr(wsw.surface_injection, "deliver", lambda _sid, ev: None)
 
         deck = git_ws / "Projects" / "AIDLC" / "assets" / "deck.html"
         deck.parent.mkdir(parents=True)
@@ -419,7 +419,7 @@ class TestLayer4CrossBoundaryE2E:
         assert the deck is then ABSENT — proving the real hook is what writes it."""
         import core.workspace_surface_watcher as wsw
 
-        monkeypatch.setattr(wsw.surface_injection, "publish_file_event", lambda ev, router=None: None)
+        monkeypatch.setattr(wsw.surface_injection, "deliver", lambda _sid, ev: None)
         # REVERT the contract: register_batch becomes a no-op (as if the hook line
         # were removed). The store must then NOT contain the deck.
         monkeypatch.setattr(

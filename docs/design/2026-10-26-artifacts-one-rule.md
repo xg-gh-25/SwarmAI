@@ -68,38 +68,46 @@ streaming, and even then only to its live stream, never to the record. Two signa
 whose such a file is. Both use the verdict and the product rule above and write the one
 record (`core/session_outputs`), so the live, reloaded and restarted list are the same.
 
-- **A. The folder a command works in** (`core/surface_injection`, fed by
-  `core/open_commands`). Candidates: the chats with a call of their own that ran when the file
-  changed (its time is compared with the call's, so a slow watcher, a Stop or a crash changes
-  nothing), background sub-agents and background commands included. A chat matches when its
-  Bash command names or cds into a folder that holds the file (a named file stands for its
-  folder), deeper than the workspace root, `Projects/<name>`, `Knowledge` and
-  `Knowledge/<folder>`; or when its Write/Edit call writes exactly that file, so a file
-  another chat writes with its own tool never goes to the one whose command works around it.
-  A program that only reads (`ls`, `cat`, `git status`) names nothing: looking into a folder
-  is no claim. The most specific match gets it, a tie nobody, a channel session's file no chat;
-  a call that only came near the change (within 2 s) can make it nobody's, never win it.
-  When no chat matches, the single streaming chat still gets it, but only when no other
-  session ran something that may have written it: that row is kept now, where it used to be a
-  live hint.
-- **B. The files an answer hands over** (`core/answer_outputs`). At a turn's end the workspace
-  files the final answer names as the chat links them (inline code, link targets) are recorded
-  when the product rule keeps them, they were modified since the chat was created, and the
-  change is not another chat's (its record holds it, or its command alone worked there when
-  the file changed). A row an answer made, or one won over another chat that worked there too,
-  is marked `unproven` and never keeps the other chat from listing the file by its answer.
-  A new row goes out as a `file_changed` before the turn's result, as for any written file: the
-  page refreshes its list on that, and can miss the end of a short first turn.
+The person's rule for both: a chat never shows another chat's output. What cannot be told is
+not listed; a missed row is better than a wrong one (the file is still in Outputs).
+
+- **A. Its own command worked there** (`core/surface_injection`, fed by `core/open_commands`).
+  Evidence is a call of the chat that ran when the file changed (the file's time is compared
+  with the call's, so a slow watcher, a Stop or a crash changes nothing), background sub-agents
+  included. A chat matches when its Bash command names the file, or names or cds into a folder
+  that holds it (a named file stands for its folder), deeper than the workspace root,
+  `Projects/<name>`, `Knowledge` and `Knowledge/<folder>`; or when its Write/Edit call writes
+  exactly that file, which settles it. A program that only reads (`ls`, `cat`, `git status`)
+  names nothing. The only chat that matches gets the file at once. Two that match, whichever
+  folder is deeper, and it is nobody's. A call that only came near the change (within 2 s)
+  counts against the others, never for its own chat. A channel session takes part and gets
+  nothing. A command left running in the background (a dev server) is there for hours, whoever
+  writes: alone it is not enough, B decides.
+- **B. The chat that hands it over, when only it can have made it** (`core/answer_outputs`). At
+  a turn's end the workspace files the final answer names as the chat links them (inline code,
+  link targets) are recorded when the product rule keeps them, they were modified since the
+  chat was created, and the chat was the only one matching by A, or, when none matched, the
+  only session that ran anything that can have written the file. Naming a file is never enough
+  by itself. A new row goes out as a `file_changed` before the turn's result, as for any
+  written file: the page refreshes its list on that, and can miss the end of a short first turn.
+
+An answer comes long after the change, when another chat's calls are forgotten or its session
+is gone, and absence of a rival must not read as proof. So each change of a file (path, mtime,
+size) is judged once, when it is seen, and the verdict stands. One older than the calls are kept
+(60 s) that nobody judged is nobody's: the files made while the backend was down, and, on a
+desktop without the watcher (Windows, Linux), what a turn made more than a minute before its end.
+Being the only chat at work is no evidence (it once was): a scheduled job or the person may
+have written the file.
 
 Neither lists a file git ignores whose name looks like a secret's, as the scan of old files
 already did not.
 
-Limits. A command that relies on a `cd` of an earlier call names no folder: its file goes to
-nobody while other chats work, until the answer names it; and to another chat whose own program
-works in that folder at that moment. A command left running in one chat (a dev server) keeps
-the single-chat rule from giving another chat a file no folder tells the owner of. A file two
-chats had the same claim to goes to whichever answer names it, also when that answer only
-mentions it.
+Limits. A file made by a command that names neither it nor its folder (a `cd` of an earlier
+call, a script elsewhere) is listed only when no other session ran anything that may write at
+that moment, and the answer names it. Work that outlives its call without being a background
+task (an MCP render that returns a job id) is not listed. A job, a Hive's return or the person's
+editor is no session: what one of them writes while a chat's own command works in that very
+folder goes to that chat.
 
 The product rule gains one case: a document directly in a work's own `out/`
 (`Projects/X/assets/film/out/page.html`) is a product, as a film there already was. The scan

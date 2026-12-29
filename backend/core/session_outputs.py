@@ -13,7 +13,7 @@ The files a Hive run brought back are recorded for the session that answers for 
 Store: ``<app data>/state/canvas_sessions/<session_id>.json`` (outside SwarmWS, so the
 workspace watcher never sees its writes), one small file per session:
 ``{"version": 1, "rows": {absolutePath: {path, absolutePath, kind, firstAt, lastAt,
-writes, deleted, baseRef?, unproven?}}, "backfilled": bool}``. Writes are flock-serialized and
+writes, deleted, baseRef?}}, "backfilled": bool}``. Writes are flock-serialized and
 atomic (temp + replace). At most MAX_ROWS rows per session (oldest lastAt dropped).
 
 Ordering contract: ``record`` and ``read`` run on the single-worker ``canvas_session``
@@ -24,9 +24,6 @@ always sees the row.
 Beside each record, core/canvas_comments keeps the session's review comments
 (``<session_id>.comments.json``); core/output_versions keeps the versions of the listed
 files, per file, in a directory of its own.
-
-``unproven``: the session may not be the file's writer (its answer named the file, or another
-session worked there too); such a row never keeps another session from listing the file.
 
 Kinds recorded = the rail kinds (frontend railSsot.isRailKind): content, knowledge,
 source-final, external-diff, external-nodiff. A ``deleted`` operation marks the row
@@ -128,10 +125,6 @@ def _apply(rows: dict, ev: dict, at: str) -> bool:
     row.update(kind=ev["kind"], lastAt=at, deleted=False, writes=row.get("writes", 0) + 1)
     if isinstance(ev.get("baseRef"), str) and ev["baseRef"]:
         row["baseRef"] = ev["baseRef"]
-    if ev.get("unproven"):
-        row["unproven"] = True
-    else:
-        row.pop("unproven", None)
     return True
 
 
@@ -207,7 +200,7 @@ def backfill(session_id: str, turns: Iterable[tuple[str, list[dict]]]) -> None:
 def listed_elsewhere(session_id: str, changed: dict[str, float]) -> set[str]:
     """Which of the files *changed* (absolute path -> when it last changed, epoch) another
     session's record holds a write of at or after that time: that change is the other
-    session's (an ``unproven`` row says no such thing). Reads only the records written since the oldest of them. Blocking."""
+    session's. Reads only the records written since the oldest of them. Blocking."""
     out: set[str] = set()
     own, since = _path(session_id), min(changed.values(), default=0.0)
     try:
@@ -221,7 +214,7 @@ def listed_elsewhere(session_id: str, changed: dict[str, float]) -> set[str]:
         except OSError:
             continue
         for ap, row in _load(p)["rows"].items() if not p.name.endswith(".comments.json") else ():
-            if ap not in changed or row.get("deleted") or row.get("unproven"):
+            if ap not in changed or row.get("deleted"):
                 continue
             try:
                 if datetime.fromisoformat(str(row.get("lastAt"))).timestamp() >= changed[ap]:

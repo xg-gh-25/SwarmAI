@@ -1,15 +1,17 @@
 """answer_outputs — the files a turn's final answer hands over, in the chat's Canvas record.
 
-A program writes a file no tool call names, and when two chats work in one folder the watcher
-gives it to neither (core/surface_injection). The answer that hands it over says whose it is.
+A program writes a file no tool call names, and when its command names no folder while other
+chats work, the watcher gives it to nobody (core/surface_injection). The answer that hands it
+over says whose it is, when the facts allow it: naming a file is never enough by itself.
 At a turn's end (core/turn_writer) each file the answer names is recorded for the chat when it
 
 - is a file of the workspace, once its links are followed;
 - is a finished file by the rule of every other row (``workspace_surface_watcher.file_events``:
   the review verdict and the product rule);
-- was modified since the chat was created, and that change is not another chat's: one whose
-  record already holds it, or whose command made it a moment ago (``surface_injection.owners``).
-  An answer that only mentions a file claims nothing.
+- was modified since the chat was created, and by the verdict on that change this chat made it
+  or is the only one that can have (``surface_injection.owners``), and no other chat's record
+  holds it (``session_outputs.listed_elsewhere``). What cannot be told is not listed: an
+  answer that only mentions a file claims nothing.
 
 What counts as named is what the chat shows as a link (desktop MarkdownRenderer): inline code
 and link targets, never plain prose or a code block. Whether such a piece is a path is not
@@ -122,9 +124,9 @@ def _judge(session_id: str, text: str, root: Path, since: float, at: surface_inj
     paths = [e["absolutePath"] for e in events]
     theirs = session_outputs.listed_elsewhere(session_id, {p: changed[p] for p in paths})
     for p, owner in zip(paths, surface_injection.owners(paths, at, str(root.resolve()))):
-        if owner.claimed_by and session_id not in owner.claimed_by:
+        if session_id not in (owner.session, owner.hands_over):
             theirs.add(p)
-    return [{**e, "unproven": True} for e in events if e["absolutePath"] not in theirs]
+    return [e for e in events if e["absolutePath"] not in theirs]
 
 
 async def _record(session_id: str, text: str) -> list[dict]:
