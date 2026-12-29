@@ -2823,7 +2823,6 @@ async fn start_backend(
                 backend.pid = None;
             }
             spawn_daemon_health_watchdog(app_clone.clone(), state_inner, 10);
-            let _ = app_clone.emit("backend-mode", "daemon");
             refresh_person_key(&app_clone, DAEMON_PORT);
             DAEMON_PORT
         }
@@ -2920,7 +2919,6 @@ async fn start_backend(
                 println!("[Tauri] Backend subprocess healthy (PID {})", pid);
                 // Start health watchdog for crash detection + auto-restart
                 spawn_daemon_health_watchdog(app.clone(), state_inner, 10);
-                let _ = app.emit("backend-mode", "subprocess");
                 refresh_person_key(&app, DAEMON_PORT);
                 Ok(DAEMON_PORT)
             }
@@ -3075,13 +3073,6 @@ async fn copy_to_clipboard(text: String) -> Result<(), String> {
         child.wait().map_err(|e| format!("PowerShell Set-Clipboard failed: {}", e))?;
         Ok(())
     }
-}
-
-// Get backend port
-#[tauri::command]
-async fn get_backend_port(state: tauri::State<'_, SharedBackendState>) -> Result<u16, String> {
-    let backend = state.lock().await;
-    Ok(backend.port)
 }
 
 // Check Node.js version
@@ -3413,7 +3404,6 @@ pub fn run() {
             get_caller_key,
             stop_backend,
             get_backend_status,
-            get_backend_port,
             copy_to_clipboard,
             rich_copy::copy_rich_to_clipboard,
             check_nodejs_version,
@@ -3426,7 +3416,6 @@ pub fn run() {
             terminal::pty_resize,
             terminal::pty_kill,
             terminal::pty_exitstatus,
-            terminal::pty_get_all_pids,
             // One-tap screen capture (app-level — see screen_capture.rs)
             screen_capture::screen_capture_current_display,
             // A copy of a Canvas file, into a folder picked in its own dialog (see save_copy.rs)

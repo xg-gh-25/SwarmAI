@@ -24,7 +24,7 @@
 //!
 //! Command surface (all async, all keyed by a u32 session handle):
 //!   pty_spawn → pty_read (poll) / pty_write / pty_resize / pty_kill /
-//!   pty_exitstatus / pty_get_all_pids
+//!   pty_exitstatus
 //! The frontend (`services/pty.ts`) wraps `pty_read` in a poll loop and exposes
 //! an xterm-friendly `onData`/`write`/`resize`/`kill` IPty interface.
 
@@ -405,17 +405,6 @@ pub async fn pty_exitstatus(
     // Remove the session only after the child has exited.
     let _ = state.sessions.write().await.remove(&pid);
     Ok(exitstatus)
-}
-
-/// List all live PTY session handles. Used by the window-close reaper to kill
-/// every remaining PTY child (AC6 backstop for when the frontend's per-tab
-/// cleanup didn't run, e.g. on a hard window close).
-#[tauri::command]
-pub async fn pty_get_all_pids(
-    state: tauri::State<'_, TerminalState>,
-) -> Result<Vec<PtyHandler>, String> {
-    let sessions = state.sessions.read().await;
-    Ok(sessions.keys().copied().collect())
 }
 
 /// Kill every live PTY child and clear the registry. Called from the window
