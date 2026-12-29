@@ -1,7 +1,7 @@
 """S3 run source (design §5.5 S3, §5.9 run-close protocol).
 
 - ``enqueue_report``: the main pass. The agent's five-part report was validated at
-  DELIVER (``reflect.prepare``: every item is a ``contracts_v2`` unit citing this run's
+  DELIVER (``reflect.prepare_lenient``: every item is a ``contracts_v2`` unit citing this run's
   anchors), so it is enqueued deterministically, in the landing command, with no LLM.
   It is the one door for the run's work: the after-session review (S7) of the session
   that created the run leaves the run's rows to it (``run_coverage``).

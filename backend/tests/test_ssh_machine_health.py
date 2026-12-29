@@ -228,7 +228,7 @@ def test_the_probe_looks_at_the_machine_when_its_tunnel_is_up(tmp_path, monkeypa
     monkeypatch.setattr(ssh, "_now", lambda: clock["now"])
 
     async def probe():
-        got = await ssh.SshLocation("s1", "dev-dsk").admission(build=False)
+        got = await ssh.SshLocation("s1", "dev-dsk").admission()
         await asyncio.gather(*[t for t in ssh._LOOKING.values() if not t.done()])
         return got
     monkeypatch.setattr(ssh_tunnel, "alive", lambda lid, port: False)

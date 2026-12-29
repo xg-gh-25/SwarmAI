@@ -150,7 +150,7 @@ def test_an_invalid_relation_is_skipped_with_an_event(cdf_env):
     from core.ingestion import api
     conn = api.connect_rw()
     plan = {"op_id": "ingestion:x", "relations": [
-        {"subject_anchor": "nowhere.md##cand:x", "predicate": "supersedes", "object_anchor": "gone.md##cand:y"}]}
+        {"subject_anchor": "nowhere.md##cand:x", "predicate": "derived_from", "object_anchor": "gone.md##cand:y"}]}
     writer._write_relations(conn, plan)
     conn.commit()
     events = [json.loads(r[0]) for r in conn.execute(

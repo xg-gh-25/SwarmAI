@@ -230,8 +230,7 @@ def generate_governance_proposals(evolution_md: Path,
     return out
 
 
-def accepted_outcomes(evolution_md: Path, now: datetime | None = None,
-                      records_loader: RecordsLoader = load_repeat_records) -> list[dict]:
+def accepted_outcomes(evolution_md: Path, now: datetime | None = None) -> list[dict]:
     """Whether each accepted rule stopped its mistake recurring: for every ``✔ ACCEPTED
     <date>`` row, ``{gc_id, title, accepted_on, anchors, measured, days, before, after,
     reason}``. ``after`` counts the occurrences (distinct sessions) of corrections recorded
@@ -252,7 +251,7 @@ def accepted_outcomes(evolution_md: Path, now: datetime | None = None,
         if m:
             accepted.append((cells, date.fromisoformat(m.group(1)), anchors_of(cells[2])))
     wanted = {a for _c, _d, anchors in accepted for a in anchors}
-    records = records_loader(wanted) if wanted else None
+    records = load_repeat_records(wanted) if wanted else None
     out = []
     for cells, on, anchors in accepted:
         entry = {"gc_id": cells[0], "title": _rule_title(cells[1].strip('"')), "accepted_on": on.isoformat(),

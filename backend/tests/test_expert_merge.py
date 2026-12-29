@@ -43,7 +43,7 @@ def test_the_expert_set_is_the_nine_merged_experts():
 
 def test_reviewers_never_dispatch_red_team():
     risky = [{"path": "backend/core/security_hooks.py", "insertions": 80, "deletions": 0}]
-    assert _ids(reviewers(profile="full", changed=risky, security=["declared"])) == [
+    assert _ids(reviewers(changed=risky, security=["declared"])) == [
         "correctness", "security"]
     # an old run's recorded retired id reads the prompt of the expert that took its job
     for retired in sorted(RETIRED):
@@ -80,10 +80,10 @@ def test_no_spawn_as_anywhere():
 def test_only_a_large_risky_change_is_marked_high_risk():
     risky = [{"path": "backend/core/security_hooks.py", "insertions": 80, "deletions": 0}]
     small = [{"path": "backend/auth.py", "insertions": 15, "deletions": 0}]
-    rows = {row["id"]: row for row in reviewers(profile="full", changed=risky,
+    rows = {row["id"]: row for row in reviewers(changed=risky,
                                                  security=["declared"])}
     assert rows["security"].get("high_risk") is True and "high_risk" not in rows["correctness"]
-    rows = {row["id"]: row for row in reviewers(profile="direct", changed=small,
+    rows = {row["id"]: row for row in reviewers(changed=small,
                                                  security=["declared"])}
     assert "high_risk" not in rows["security"]
 

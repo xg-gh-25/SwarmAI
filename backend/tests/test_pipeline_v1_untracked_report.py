@@ -224,7 +224,7 @@ def test_normal_land_reports_untracked_files_after_completion(tmp_path, monkeypa
         out = r.v1("land", "--message", "fix: swap the operands" + SWARM)
         assert out.get("ok") is True, out
         from core.run_protocol import reflect_job
-        reflect_job.process_run(r.engine())
+        reflect_job.finish_in_cli(r.engine())
         r.engine().release_landed_worktrees()
         state = r.state()
         assert (state["status"], state["landing"]) == ("completed", "landed"), state

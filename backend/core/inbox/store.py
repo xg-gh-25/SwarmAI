@@ -199,10 +199,8 @@ def new_id(prefix: str) -> str:
 
 # ── sources ──────────────────────────────────────────────────────────────────
 
-def default_interval_s(kind: str, category: str = SourceCategory.CONVERSATION.value) -> int:
+def default_interval_s(kind: str) -> int:
     """The ``interval_s`` a new source row of *kind* gets (the person may change it)."""
-    if category == SourceCategory.FEED.value:
-        return DEFAULT_INTERVAL_S[SourceCategory.FEED.value]
     base = (kind or "").split(":", 1)[0]
     return KIND_INTERVAL_S.get(base, DEFAULT_INTERVAL_S[SourceCategory.CONVERSATION.value])
 
@@ -801,8 +799,7 @@ async def latency_overall(days: int = LATENCY_DAYS) -> dict:
               if r["source_id"] in conversation and r["stored_s"] is not None]
     drafted = [max(0.0, float(r["draft_s"])) for r in samples
                if r["source_id"] in conversation and r["draft_s"] is not None]
-    return {"stored_p90_s": _percentile(stored, 0.9), "stored_n": len(stored),
-            "draft_p90_s": _percentile(drafted, 0.9), "draft_n": len(drafted), "days": days}
+    return {"stored_p90_s": _percentile(stored, 0.9), "draft_p90_s": _percentile(drafted, 0.9)}
 
 
 def status_detail_of(source: Any) -> str:

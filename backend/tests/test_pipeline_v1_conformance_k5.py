@@ -79,7 +79,7 @@ def _every_stage_checked_and_completed(r: Rig) -> None:
         assert done["event_id"] in triggers, f"{stage}: completion moved no transition"
     land = next(e for e in reversed(events) if e["kind"] == "land")
     attempt = by_id[land["payload"]["stage_attempt_event_id"]]
-    for spec in checks.land_checks(r.profile):
+    for spec in checks._for(r.profile, "land"):
         assert (attempt["event_id"], spec.check_id) in passed, spec.check_id
 
 

@@ -800,7 +800,7 @@ class TestV1StableCompletion:
                      "nonce": nonce})
         stores[run_id] = store
         monkeypatch.setattr(hb, "store_for", lambda text: (
-            (stores[hb.parse_binding(text)[0]], "session_1")
+            stores[hb.parse_binding(text)[0]]
             if hb.parse_binding(text) and hb.parse_binding(text)[0] in stores else None))
         return store, prompt
 

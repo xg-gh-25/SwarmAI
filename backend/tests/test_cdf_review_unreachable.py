@@ -44,7 +44,7 @@ def lane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from core.ingestion.sources import s7_review
     from core.ingestion.store import connect_rw
     monkeypatch.setattr(s2_jobs, "_WAKER", None)
-    monkeypatch.setattr(worker, "ingestion_admission", lambda lane, **k: worker.Admission(True, True))
+    monkeypatch.setattr(worker, "ingestion_admission", lambda lane, **k: worker.Admission(True))
     monkeypatch.setattr(worker, "_can_fork_review", lambda: True)
     state: dict = {"calls": [], "review": lambda sid: {"status": "nothing_new", "reviewed_to": None, "units": 0}}
 

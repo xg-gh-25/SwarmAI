@@ -53,7 +53,7 @@ def cdf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # machine would refuse the pass and leave the unit queued, so admit every lane
     from core.ingestion.worker import Admission
     monkeypatch.setattr("core.ingestion.worker.ingestion_admission",
-                        lambda lane, **kw: Admission(True, True))
+                        lambda lane, **kw: Admission(True))
     owner = acquire()
     assert owner is not None
     conn = connect_rw()

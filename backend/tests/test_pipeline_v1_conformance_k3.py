@@ -230,11 +230,11 @@ def test_r1_a_git_object_failure_while_collecting_facts_fails_the_run(rig, monke
 
 
 def test_r1_two_reporters_record_one_infrastructure_failure(rig):
-    from core.run_protocol import infra
     r = rig("direct")
     r.create()
     engine = r.engine()
-    failure = infra.InfrastructureError("disk full", component="audit_store")
+    from core.run_protocol.store import AuditUnwritable
+    failure = AuditUnwritable("disk full")
     assert engine.fail_infrastructure(failure)["recorded"] is True
     assert r.engine().fail_infrastructure(failure)["recorded"] is False
     assert [e["kind"] for e in r.events()].count("infrastructure_failed") == 1

@@ -312,8 +312,7 @@ def test_cluster_by_file_ten_lines_and_r2_only_addressed_experts():
     rows = stream.projected()
     clusters = fd.cluster_findings(rows)
     assert [len(c["findings"]) for c in clusters] == [2, 1, 1]
-    assert clusters[0]["severity"] == "HIGH"
-    assert fd.r2_experts(rows, {rows[1]["canonical_id"]}) == [rows[1]["expert"]]
+    assert list(fd.r2_routes(rows, {rows[1]["canonical_id"]})) == [rows[1]["expert"]]
 
 
 def test_accept_finding_authorization_is_bound_to_current_state_hash():

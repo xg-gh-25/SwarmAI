@@ -109,12 +109,9 @@ def _this_transcript() -> list[str]:
     return [sid for sid in _request().transcript_ids if valid_session_id(sid)]
 
 
-def _load(args, *, note: bool = True) -> RunEngine:
-    engine = RunEngine.load(data_dir=get_app_data_dir(), workspace=_workspace(),
-                            project=args.project, run_id=args.run_id)
-    if note:   # a write: only under the operation lock (r6 §2.2)
-        _note_transcripts(engine)
-    return engine
+def _load(args) -> RunEngine:
+    return RunEngine.load(data_dir=get_app_data_dir(), workspace=_workspace(),
+                          project=args.project, run_id=args.run_id)
 
 
 def _note_transcripts(engine: RunEngine) -> None:
@@ -286,7 +283,6 @@ def create_run(*, project: str, profile: str, session_id: str, repos: dict[str, 
         profile=profile, session_id=session_id, repos=repos,
         run_id=run_id, transcript_ids=transcript_ids,
         requirement=requirement, has_ddd=binding.has_ddd,
-        bound_repos=binding.bound_repos,
         knowledge=run_knowledge.contract_record(knowledge),
         owner_source=owner_source, review_answers=review_answers, project_agent=agent)
     knowledge_file = engine.write_knowledge(knowledge.markdown, purpose)
@@ -386,19 +382,19 @@ def execute(args) -> dict[str, Any]:
         from core.run_protocol import child_cli
         if not args.project or not args.run_id:
             raise ValueError("child needs --project and --run-id")
-        engine = _load(args, note=False)
+        engine = _load(args)
         refused = _not_owner(engine, args.run_id)
         if refused:
             return refused
         result = child_cli.run(args, engine)
-        return _with_next(_load(args, note=False), result, previous_stage=None, mutating=False)
+        return _with_next(_load(args), result, previous_stage=None, mutating=False)
     if args.command not in _READ_ONLY:
         # one read-decide-write operation at a time on this run (r6 §2.2): a parallel
         # call waits, then is judged on the state the first one left
         from core.run_protocol.oplock import operation
         audit_root = get_app_data_dir() / "state" / "pipeline_agent_audit"
         with operation(audit_root, args.run_id):
-            engine = _load(args, note=False)
+            engine = _load(args)
             # judged under the lock, before ANY write (the transcript note included):
             # a command decided before an owner transfer changes nothing after it
             refused = _not_owner(engine, args.run_id)
@@ -420,7 +416,7 @@ def execute(args) -> dict[str, Any]:
             if finished is not None:
                 result["reflect"] = finished
             return _with_next(engine, result, previous_stage=before, mutating=True)
-    engine = _load(args, note=False)
+    engine = _load(args)
     if args.command == "status" and _missing_worktrees(engine) \
             and _request().session_id == engine.owner_session():
         # status is read-only, except that the run's OWN session makes a code stage's
@@ -428,7 +424,7 @@ def execute(args) -> dict[str, Any]:
         # operation, under the lock
         from core.run_protocol.oplock import operation
         with operation(get_app_data_dir() / "state" / "pipeline_agent_audit", args.run_id):
-            engine = _load(args, note=False)
+            engine = _load(args)
             if not _not_owner(engine, args.run_id):     # re-judged under the lock
                 _note_transcripts(engine)
                 engine.ensure_stage_worktrees()
@@ -458,7 +454,7 @@ def _ensure_build_dirs(args) -> None:
         from core import build_workspace
         if not build_workspace.providers():
             return
-        engine = _load(args, note=False)
+        engine = _load(args)
         if _not_owner(engine, args.run_id) or not build_workspace.run_needs_ensure(engine):
             return
         build_workspace.ensure_engine(engine, auto=True)
@@ -650,7 +646,7 @@ def _infrastructure_failed(args, failure) -> dict[str, Any]:
                                "component": failure.component, "error": str(failure)[:500]}
     if getattr(args, "run_id", None) and getattr(args, "project", None):
         try:
-            engine = _load(args, note=False)
+            engine = _load(args)
             if _not_owner(engine, args.run_id):
                 # only the run's logged owner can fail it (B-e review)
                 payload.update(recorded=False, record_error="not the run's owner")

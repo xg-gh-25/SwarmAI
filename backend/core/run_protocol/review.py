@@ -397,22 +397,6 @@ class ReviewError(ValueError):
     """REVIEW input, event stream, fixing spec, or handout is inconsistent."""
 
 
-def lint_prompt(prompt: str, *, expert_id: str, round: int) -> list[str]:
-    """Return drift errors for a generated Gate-0/REVIEW prompt."""
-    errors: list[str] = []
-    if not prompt.startswith(f"EXPERT-ID: {expert_id}\n"):
-        errors.append("EXPERT-ID must be the first line")
-    for phrase in ("OUTPUT CONTRACT (exact", "New finding:", "NO FINDINGS",
-                   "Do not emit a VERDICT line for REVIEW experts"):
-        if phrase not in prompt:
-            errors.append(f"missing output contract phrase: {phrase}")
-    if round == 2 and "R2 status:" not in prompt:
-        errors.append("R2 prompt lacks status-row contract")
-    if expert_id == "gate0-skeptic" and "Gate-0 only: first non-empty line is VERDICT:" not in prompt:
-        errors.append("Gate-0 prompt lacks verdict contract")
-    return errors
-
-
 def review_input_of(prompt: Any, expert_id: str, instructions: str, *,
                     read_blob=None) -> str | None:
     """The review input a handout's prompt was built from (``build_prompt`` read
@@ -621,7 +605,7 @@ def expert_prompt(expert_id: str) -> str:
 ALWAYS_REASON = "every pipeline change gets a correctness review, whatever its size"
 
 
-def reviewers(*, profile: str, changed: Sequence[Mapping[str, Any]],
+def reviewers(*, changed: Sequence[Mapping[str, Any]],
               patterns: Sequence[str] = (),
               security: Sequence[str] = ()) -> list[dict[str, str]]:
     """P3a E1 roster: correctness for every change (a change in a pipeline run was
@@ -775,8 +759,7 @@ class ReviewOrchestrator:
                      reason: str | None = None,
                      ) -> tuple[dict[str, Any], dict[str, Any]]:
         """The handout event spec (for ``store.append_batch`` / ``append_new``) and what
-        ``handout_written`` needs once it is on disk. Writes nothing: a prompt that fails
-        its lint raises here, before any event of the pass is written."""
+        ``handout_written`` needs once it is on disk. Writes nothing."""
         if round not in (1, 2) or not expert_id:
             raise ReviewError("invalid review handout identity")
         from core.run_protocol import hook_bridge
@@ -786,9 +769,6 @@ class ReviewOrchestrator:
         prompt = build_prompt(expert_id, expert_instructions, review_input,
                               binding=hook_bridge.handout_line(self.store.paths.run_id, nonce),
                               location=code_location_block(self.code_roots, code_trees))
-        prompt_errors = lint_prompt(prompt, expert_id=expert_id, round=round)
-        if prompt_errors:
-            raise ReviewError(f"review prompt contract drift: {prompt_errors}")
         digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         # the full prompt goes into the audit area as a blob (F-4): the evidence prompts
         # file in the run dir is agent-writable, the blob is not. The expert reads the
@@ -832,32 +812,11 @@ class ReviewOrchestrator:
         return fold_findings(self.store.read_events() if events is None else events,
                              self.store.authority)
 
-    def clusters(self) -> list[dict[str, Any]]:
-        return cluster_findings(self.findings())
-
-    def r2_roster(self, addressed_ids: set[str] | None = None) -> dict[str, list[str]]:
+    def r2_roster(self, addressed_ids: set[str]) -> dict[str, list[str]]:
         """{expert: finding ids} of the R2 for *addressed_ids*, routed by cluster
         (``findings.r2_routes``): one expert rechecks every finding of a ±10-line
         cluster, whichever expert raised it."""
-        rows = self.findings()
-        if addressed_ids is None:
-            addressed_ids = {event["payload"]["canonical_id"]
-                              for event in self.store.read_events()
-                              if event.get("kind") == "address"}
-        return r2_routes(rows, addressed_ids)
-
-    def record_fix_handoff(self, value: Mapping[str, Any], *, at: str,
-                           attempt: int) -> dict[str, Any]:
-        """Record one fixing pass and return immutable inputs for minimal R2 (the
-        events one by one; ``review-address`` writes ``plan_fix_handoff``'s specs in one
-        batch with its proofs and R2 handouts instead)."""
-        result, specs = self.plan_fix_handoff(value, at=at, attempt=attempt)
-        for spec in specs:
-            spec = dict(spec)
-            self.store.append_new(writer=self.store.authority.writer("cli"),
-                                  kind=spec.pop("kind"), at=spec.pop("at"),
-                                  payload=spec.pop("payload"), **spec)
-        return result
+        return r2_routes(self.findings(), addressed_ids)
 
     def plan_fix_handoff(self, value: Mapping[str, Any], *, at: str,
                          attempt: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -1273,11 +1232,6 @@ class ReviewOrchestrator:
         path = self.run_dir / "FIXING_SPEC.md"
         self._atomic(path, fixing + self._events_line(events))
         return str(path)
-
-    def write_documents(self) -> list[str]:
-        """Render REVIEW.md and FIXING_SPEC.md, projections of the logged events only."""
-        return [p for p in (self.write_review(), self.write_fixing_spec()) if p]
-
 
 _SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 # the longest model-written text REVIEW / FIXING_SPEC show whole; a longer one is named

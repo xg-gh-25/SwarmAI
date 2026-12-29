@@ -48,20 +48,6 @@ def _seal_run_lessons(engine: Any) -> None:
         logger.warning("run lessons of %s not sealed", getattr(engine, "run_id", "?"), exc_info=True)
 
 
-def process_run(engine: Any) -> dict[str, Any] | None:
-    """Process one reflecting run under its operation lock."""
-    from core.run_protocol.oplock import RunBusy, operation
-    if engine.projection().get("status") != "reflecting":
-        return None
-    try:
-        with operation(engine.audit_root, engine.run_id, timeout=MAX_SECONDS):
-            if engine.projection().get("status") != "reflecting":
-                return None
-            return _process_run(engine)
-    except RunBusy:
-        return None
-
-
 def _human_pass(run_id: str) -> None:
     from core import pipeline_human
     from core.ingestion.sources import s3_run
@@ -150,5 +136,5 @@ def create_reflect_trigger(session_context: dict):
     return _hook
 
 
-__all__ = ["process_run", "finish_in_cli", "schedule", "reschedule_reflecting",
+__all__ = ["finish_in_cli", "schedule", "reschedule_reflecting",
            "create_reflect_trigger"]

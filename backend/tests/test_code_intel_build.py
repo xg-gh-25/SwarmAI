@@ -122,9 +122,8 @@ class TestRebuild:
                               "handler_node_id": "x::h", "framework": "fastapi",
                               "file_path": "api/deleted.py", "line_number": 1,
                               "middleware": None}])
-            out = rebuild(g, repo, head="h")
+            rebuild(g, repo, head="h")
             assert _route_paths(g) == {("/items", "api/items.py")}
-            assert out.routes == 1
             assert g.get_meta("parse_status") and g.get_meta("coverage_holes") is not None
             assert g.get_meta("last_indexed_commit") == "h"
         finally:

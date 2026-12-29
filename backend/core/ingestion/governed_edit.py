@@ -3,7 +3,6 @@
 - ``revision_of`` provides optimistic-concurrency revisions.
 - ``apply_user_edit`` archives and applies one baseline-revising file edit.
 - ``apply_user_tree_move`` journals a governed project rename or trash move.
-- ``forbid_dir_op`` rejects unsafe directory-level corpus mutations.
 """
 
 from __future__ import annotations
@@ -15,7 +14,6 @@ import logging
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping
 
@@ -447,14 +445,6 @@ def move_tree(src: Path, dst: Path, *, actor: str) -> None:
         source.rename(dst)
 
 
-def _tree_destination(src: Path, dst: Path | None, op_id: str) -> Path:
-    if dst is not None:
-        return Path(dst).expanduser().resolve(strict=False)
-    trash = Path(get_app_data_dir()) / "state" / "governed-trash"
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return trash / f"{src.name}.{stamp}.{op_id[-12:]}"
-
-
 def _insert_tree_plan(conn: sqlite3.Connection, *, op_id: str, src: Path, dst: Path,
                       files: list[dict[str, str]], actor: str) -> dict[str, Any]:
     now = _iso()
@@ -552,7 +542,7 @@ def recover_tree_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
     return str(plan["step"])
 
 
-def apply_user_tree_move(src: Path, dst: Path | None, *, expected_manifest: str,
+def apply_user_tree_move(src: Path, dst: Path, *, expected_manifest: str,
                          actor: str) -> None:
     """Journal and apply a project rename or recoverable trash move."""
     source = Path(src).expanduser().resolve(strict=False)
@@ -563,7 +553,7 @@ def apply_user_tree_move(src: Path, dst: Path | None, *, expected_manifest: str,
     if actual != expected_manifest:
         raise StaleRevision(f"expected manifest {expected_manifest}, found {actual}")
     op_id = f"user-tree:{uuid.uuid4().hex}"
-    destination = _tree_destination(source, dst, op_id)
+    destination = Path(dst).expanduser().resolve(strict=False)
     conn = _connection()
     try:
         ensure_baseline(conn=conn)
@@ -574,17 +564,6 @@ def apply_user_tree_move(src: Path, dst: Path | None, *, expected_manifest: str,
             raise StaleRevision(f"project tree changed while moving: {result}")
     finally:
         conn.close()
-
-
-def forbid_dir_op(path: Path) -> None:
-    """Raise when a directory-level operation would include governed descendants."""
-    directory = Path(path).expanduser().resolve(strict=False)
-    if not directory.is_dir():
-        return
-    if any(item.is_file() and is_governed(item) for item in directory.rglob("*")):
-        raise PermissionError(
-            "directory contains governed corpus files; edit files individually or use a project tree move"
-        )
 
 
 def _redacted_path(anchor: str) -> Path:

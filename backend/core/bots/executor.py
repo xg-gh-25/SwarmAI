@@ -620,7 +620,7 @@ async def _close_loop_record(ctx: WakeContext, loop: dict, why: str, rows: list[
 
 
 async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict], *,
-                            tz=None, ask: Optional[Any] = None) -> list[dict]:
+                            tz=None) -> list[dict]:
     """Open and close loops from the queued thread activity *entries* (``(seq,
     ThreadActivity)``, ``loops.pending``), one thread at a time; *records* is the ledger
     as the wake read it. Returns one row per change, and one per thread the reader failed
@@ -671,7 +671,7 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
                                               for a in own),
                                participants=tuple(people), public=last.public, ref=dict(last.ref))
             try:
-                facts = await read_own_messages(thread, promised, tz, ask=ask)
+                facts = await read_own_messages(thread, promised, tz)
             except Exception as exc:  # noqa: BLE001 — this thread stays queued, the rest goes on
                 logger.warning("bots: %s reader failed on own messages of %s", ctx.bot_id, tid,
                                exc_info=True)

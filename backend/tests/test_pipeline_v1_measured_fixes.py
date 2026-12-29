@@ -330,7 +330,6 @@ def test_r2_routes_send_a_cross_expert_cluster_to_one_expert():
     # security finding is never judged without the security instructions
     assert fd.r2_routes(rows, addressed) == {
         "security": ["CF-a1", "CF-a2", "CF-b1", "CF-b2", "CF-b3", "CF-c1"]}
-    assert fd.r2_experts(rows, addressed) == ["security"]
     # security leads any cluster it is in, even below another specialist's severity and
     # count; other specialists before correctness; within a rank severity, count, name
     ux = [_row("CF-1", "ux", "x.py", 1, severity="LOW"), _row("CF-2", "security", "x.py", 2),
@@ -499,16 +498,16 @@ def test_correctness_reviews_every_non_empty_change():
                     [{"path": "docs/x.md", "insertions": 60, "deletions": 0}],
                     [{"path": "backend/tests/test_a.py", "insertions": 1, "deletions": 0,
                       "is_test": True}]):
-        picked = reviewers(profile="direct", changed=changed)
+        picked = reviewers(changed=changed)
         assert [row["id"] for row in picked] == ["correctness"], changed
         assert "whatever its size" in picked[0]["reason"]
-    large = reviewers(profile="full", changed=[
+    large = reviewers(changed=[
         {"path": "backend/core/a.py", "insertions": 80, "deletions": 0}])
     assert large == [{"id": "correctness", "reason": "changeset >= 50 source lines"}]
-    small_risk = reviewers(profile="direct", security=["declared"], changed=[
+    small_risk = reviewers(security=["declared"], changed=[
         {"path": "backend/auth.py", "insertions": 15, "deletions": 0}])
     assert [row["id"] for row in small_risk] == ["correctness", "security"]
-    assert reviewers(profile="full", changed=[]) == []
+    assert reviewers(changed=[]) == []
 
 
 def test_mutation_check_prints_the_absolute_path_it_wrote(tmp_path):

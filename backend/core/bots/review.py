@@ -26,7 +26,7 @@ order. Each thread:
    (§3.3): a block naming another change or revision is void as a whole; a finding on a
    file the change does not touch, or with a line that is not a positive whole number, is
    dropped; every link and image goes from a body, a title and a source except a link to
-   the change itself or one of its own packages (``package_links`` of the source); each
+   the change itself; each
    text has a length bound; a mention or a reference to another repository's issue is
    broken (``_quiet``), so a comment notifies nobody; a comment the credential redactor
    (``channels.egress_redactor``) would change is dropped. A ticket the change's title
@@ -816,7 +816,7 @@ _BARE = re.compile(r"(?:\b[A-Za-z][A-Za-z0-9+.-]{1,31}://|\bwww\.)[^\s<>()\[\]{}
 
 
 def _allowed(url: str, prefixes: list[str]) -> bool:
-    """Whether *url* points inside one of *prefixes* (the change, its packages): the same
+    """Whether *url* points inside one of *prefixes* (the change): the same
     scheme (http/https) and host, no user info, a path at or under the prefix's path (one
     segment at least), no ``..`` in it."""
     try:
@@ -935,7 +935,6 @@ class ReviewOutcome:
     comments: list[ReviewComment] = field(default_factory=list)
     told: list[dict] = field(default_factory=list)
     dropped: dict[str, int] = field(default_factory=dict)
-    blocking: int = 0
     resolved: list[dict] = field(default_factory=list)
     #: one per comment, in the same order: what the record keeps of it (``severity``,
     #: ``title``, ``file``, ``line``, ``end_line``, ``body``, ``blocking``)
@@ -989,7 +988,6 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
     comments: list[ReviewComment] = []
     findings: list[dict] = []
     told: list[dict] = []
-    blocking = 0
     raw = block.get("findings") if isinstance(block.get("findings"), list) else []
     for f in raw[:MAX_FINDINGS]:
         if not isinstance(f, dict):
@@ -1041,8 +1039,6 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
                          "line": line, "end_line": end, "title": title, "body": text_,
                          "source": source})
             continue
-        if severity == "blocking":
-            blocking += 1
         comments.append(ReviewComment(body=composed, file=file_, line=line, end_line=end,
                                       blocking=severity == "blocking"))
         findings.append({"severity": severity, "title": title, "file": file_, "line": line,
@@ -1071,7 +1067,7 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
         resolved.append({"ref": ref, "why": "" if why and _redacts(why) else why})
     what, decisions, direction = _for_the_record(block, prefixes, drop)
     return ReviewOutcome(view=view, summary=summary, comments=comments, told=told,
-                         dropped=dropped, blocking=blocking, resolved=resolved,
+                         dropped=dropped, resolved=resolved,
                          findings=findings, what=what, decisions=decisions, direction=direction)
 
 
@@ -1400,9 +1396,6 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
     facts = ctx.decision_facts()
     prior = next((r for r in reversed(earlier) if r.get("refs")), None)
     prefixes = [str((thread.ref or {}).get("url") or "")]
-    links = getattr(adapter, "package_links", None)
-    if callable(links):
-        prefixes += list(links(thread))
     outcome: Optional[ReviewOutcome] = None
     context: dict = {}
     files: list[dict] = []
@@ -1664,13 +1657,11 @@ def record_ref(record: dict) -> dict:
             "revision": record.get("revision"), "url": record.get("url")}
 
 
-def kept_comments(records: list[dict], now: Optional[datetime] = None,
-                  days: int = 30) -> list[dict]:
+def kept_comments(records: list[dict]) -> list[dict]:
     """``[{change, url, revision, file, line, end_line, blocking, body, at}]``: the checked
-    comments a review kept for the person (an older version's ``draft_review: person``) in the last *days*,
+    comments a review kept for the person (an older version's ``draft_review: person``) in the last 30 days,
     newest review first, each review's comments in their order."""
-    now = now or datetime.now(timezone.utc)
-    since = now - timedelta(days=days)
+    since = datetime.now(timezone.utc) - timedelta(days=30)
     out = []
     for r in reversed(_review_records(records)):
         at = _when(r.get("at"))
@@ -1685,12 +1676,10 @@ def kept_comments(records: list[dict], now: Optional[datetime] = None,
     return out
 
 
-def published_comments(records: list[dict], now: Optional[datetime] = None,
-                       days: int = 30) -> list[dict]:
+def published_comments(records: list[dict]) -> list[dict]:
     """``[{change, url, revision, ref, at}]``: every comment the Bot published in the last
-    *days*, newest first (the Bots page's list, §3.9)."""
-    now = now or datetime.now(timezone.utc)
-    since = now - timedelta(days=days)
+    30 days, newest first (the Bots page's list, §3.9)."""
+    since = datetime.now(timezone.utc) - timedelta(days=30)
     out = []
     for r in _review_records(records):
         at = _when(r.get("at"))

@@ -352,7 +352,7 @@ def survey_repo(name: str, root: str | Path, db_path: Path | None = None) -> dic
     out["packages"] = _part("packages", lambda: _packages.detect_packages(root, files), [])
     docs, apis = _part("docs", lambda: _docs.rank(
         root, files, head=ident.get("head"), packages=out["packages"],
-        commit_dates=rr.last_commit_times(root, commits=commits)), ([], []))
+        commit_dates=rr.last_commit_times(commits)), ([], []))
     out["docs"] = docs
     out["api_contracts"] = apis
     out["commands"] = _part("commands", lambda: _commands.parse_commands(root, files), [])
@@ -361,7 +361,7 @@ def survey_repo(name: str, root: str | Path, db_path: Path | None = None) -> dic
                               {"unavailable": "code shape could not be computed"})
     out["history"] = {
         # Code that keeps needing fixes; documents edited alongside a fix are not hot spots.
-        "hotspots": _part("hotspots", lambda: code_hotspots(rr.git_gotchas(root, commits=commits)), []),
+        "hotspots": _part("hotspots", lambda: code_hotspots(rr.git_gotchas(commits)), []),
         "changelog": _part("changelog", lambda: _changelog(root, docs), None),
     }
     out["conventions"] = _part("conventions", lambda: _conventions(root, files, docs, out["packages"]),
@@ -468,7 +468,7 @@ def refresh_repo_docs(project_dir: str | Path, repo: str, root: str | Path,
     commits = rr.log_commits(root)
     docs, apis = _docs.rank(root, files, head=ident.get("head"),
                             packages=entry.get("packages") or [],
-                            commit_dates=rr.last_commit_times(root, commits=commits))
+                            commit_dates=rr.last_commit_times(commits))
     _guard_parts({"api_contracts": apis})
     entry.update({"identity": ident, "docs": docs, "api_contracts": apis})
     data["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")

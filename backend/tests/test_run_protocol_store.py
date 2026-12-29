@@ -5,7 +5,6 @@ Invariants: locked append, fail-closed corruption, immutable blobs/contracts, an
 """
 from __future__ import annotations
 
-import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -46,7 +45,7 @@ def test_append_replay_and_large_blob_are_durable(tmp_path):
     assert status == "appended" and len(store.read_events()) == 1
     digest = event["payload"]["raw"]["blob"]
     assert (store.paths.blobs / digest).read_bytes() == b"x" * 2000
-    assert store.append(event) == "duplicate"
+    assert store._validated_append(store.read_events(), event, {}) == "duplicate"
 
 
 def test_concurrent_append_keeps_one_valid_chain(tmp_path):
@@ -71,15 +70,8 @@ def test_torn_tail_is_ignored_but_corrupt_middle_fails(tmp_path):
         store.read_events()
 
 
-def test_cross_run_event_and_unsafe_ids_are_rejected(tmp_path):
-    store, authority = _store(tmp_path)
-    other = AuditStore(tmp_path / "audit", "run_other", authority)
-    event, _ = other.append_new(
-        writer=authority.writer("cli"), kind="decision", at=AT,
-        payload={"request_id": "q", "decision_kind": "x", "document": "d",
-                 "decision_json": "{}"})
-    with pytest.raises(StoreError, match="another run"):
-        store.append(event)
+def test_unsafe_run_ids_are_rejected(tmp_path):
+    _, authority = _store(tmp_path)
     with pytest.raises(StoreError, match="run_id"):
         AuditStore(tmp_path, "../run_bad", authority)
 
@@ -100,7 +92,7 @@ def test_blob_and_contract_conflicts_fail_closed(tmp_path):
     store.paths.blobs.mkdir(parents=True, exist_ok=True)
     (store.paths.blobs / digest).write_bytes(b"wrong")
     with pytest.raises(StoreError, match="blob conflict"):
-        store.append(event, blobs)
+        store._validated_append(store.read_events(), event, blobs)
 
 
 def test_event_with_missing_blob_is_not_appended(tmp_path):
@@ -111,23 +103,5 @@ def test_event_with_missing_blob_is_not_appended(tmp_path):
                  "tool_use_id": "t1", "expert_id": "correctness", "stage": "REVIEW",
                  "round": 1, "state": "parsed", "raw": "z" * 2000})
     with pytest.raises(StoreError, match="missing blob"):
-        store.append(event, {})
+        store._validated_append(store.read_events(), event, {})
     assert store.read_events() == []
-
-
-def test_session_copy_is_deduplicated_and_records_run(tmp_path):
-    store, authority = _store(tmp_path)
-    event, _ = store.append_new(
-        writer=authority.writer("hook"), kind="answer", at=AT,
-        payload={"handout_event_id": "h-1", "prompt_sha": "0" * 64,
-                 "tool_use_id": "t1", "expert_id": "red-team", "stage": "REVIEW",
-                 "round": 1, "state": "parsed", "raw": "NO FINDINGS"})
-    store.copy_to_session("session_1", event)
-    store.copy_to_session("session_1", event)
-    directory = store.paths.session("session_1")
-    assert len((directory / "events.jsonl").read_text().splitlines()) == 1
-    assert json.loads((directory / "runs.json").read_text()) == ["run_one"]
-    with pytest.raises(StoreError, match="unsafe session_id"):
-        store.copy_to_session("../bad", event)
-
-

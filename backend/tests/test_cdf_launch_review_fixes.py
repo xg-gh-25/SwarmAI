@@ -254,7 +254,7 @@ def test_both_extraction_prompts_state_the_length_rule_and_card0_drops_nothing_f
     unit = contracts_v2.SOURCE_UNIT.validate_python({
         "kind": "cognition", "type": "guideline", "scope": "world", "title": "T",
         "what": "x" * limit, "applicability": "Always.", "evidence": ["event:e"]})
-    assert _card0(unit, {"envelope": "{}"}).passed
+    assert _card0(unit).passed
 
 
 def test_routine_operations_are_not_events_in_extraction_or_judgment():

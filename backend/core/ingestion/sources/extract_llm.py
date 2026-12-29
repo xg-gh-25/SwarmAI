@@ -68,7 +68,6 @@ class ExtractResult:
     units: list[contracts_v2.SourceUnit] = field(default_factory=list)
     invalid_units: list[dict[str, Any]] = field(default_factory=list)
     splits: int = 0
-    raw: str = ""
 
 
 INVALID_RETRIES = 1  # extra calls when a reply does not decode (see BedrockExtractor.extract)
@@ -110,9 +109,7 @@ class BedrockExtractor(BedrockJudge):
             finally:
                 if usage:
                     llm_usage.record(usage)
-        units = units_from_answer(answer, self.allowed_kinds)
-        return JudgeResult(units, self.version_vector(prompt),
-                           json.dumps(answer, ensure_ascii=False))
+        return JudgeResult(units_from_answer(answer, self.allowed_kinds))
 
 
 def _UNIT_DEFS() -> dict[str, dict[str, Any]]:
@@ -151,11 +148,9 @@ def _flat(sub: dict[str, Any], path: str) -> dict[str, Any]:
 _NOT_EXTRACTED = frozenset({"kind", "relation_hint", "closes", "overrides", "same", "adds", "repeats",
                             "corrects"})
 # corrects: code only (ingestion.corrections); closes: a run report only; same / adds / repeats: the review's second turn (relations_v2)
-# fields one source may extract on top of the common ones (``unit_schema(extra=...)``):
-# overrides only the after-session review (contracts_v2.OVERRIDE_SOURCES)
 
 
-def unit_schema(kinds: Iterable[str], extra: Iterable[str] = ()) -> dict[str, Any]:
+def unit_schema(kinds: Iterable[str]) -> dict[str, Any]:
     """The answer schema for *kinds*: one array per kind, ``{"<kind>_units": [unit]}``,
     each item carrying only that kind's own fields, derived from contracts_v2.
 
@@ -172,9 +167,8 @@ def unit_schema(kinds: Iterable[str], extra: Iterable[str] = ()) -> dict[str, An
     for kind in kinds:
         definition = defs[kind]
         props: dict[str, dict[str, Any]] = {}
-        extras = set(extra)
         for name, sub in definition["properties"].items():
-            if name in _NOT_EXTRACTED and name not in extras:
+            if name in _NOT_EXTRACTED:
                 continue
             props[name] = _as_words(_flat(sub, f"{kind}.{name}"))
         if "scope" in props:
@@ -320,7 +314,6 @@ def _extract_units(source: str, source_text: str, evidence_anchors: tuple[str, .
     prompt = build_prompt(source, source_text, evidence_anchors, allowed_kinds, note=note)
     response = judge.extract(prompt)
     first = _validate(response.value, allowed_kinds)
-    first.raw = response.raw
     oversized = [row for row in first.invalid_units
                  if row["reason"] == "too_large_incomplete"]
     if not oversized:

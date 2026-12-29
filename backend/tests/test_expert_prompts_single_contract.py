@@ -27,7 +27,7 @@ def test_no_expert_prompt_defines_its_own_output_format(path):
 def test_the_pipeline_handout_carries_the_engine_contract():
     prompt = review.build_prompt("correctness", (EXPERTS[0]).read_text(), "diff")
     assert review.OUTPUT_CONTRACT in prompt
-    assert review.lint_prompt(prompt, expert_id="correctness", round=1) == []
+    assert prompt.startswith("EXPERT-ID: correctness\n")
 
 
 def test_the_expert_system_prompt_and_budget_message_ask_no_verdict():

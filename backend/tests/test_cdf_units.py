@@ -21,6 +21,5 @@ def test_parse_units_identity_survives_offset_shift(tmp_path: Path):
 
 def test_active_head_only_follows_supersedes_and_fails_closed():
     edges = [Supersedes("new", "old"), Supersedes("newest", "new")]
-    assert active_head("old", edges, existing_anchors={"old", "new", "newest"}) == "newest"
+    assert active_head("old", edges) == "newest"
     assert active_head("old", edges + [Supersedes("old", "newest")]) is None
-    assert active_head("missing", edges, existing_anchors={"old", "new", "newest"}) is None

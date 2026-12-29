@@ -21,10 +21,8 @@ class InfrastructureError(RuntimeError):
 
     component = ""
 
-    def __init__(self, message: str, *, component: str | None = None):
+    def __init__(self, message: str):
         super().__init__(message)
-        if component is not None:
-            self.component = component
         if self.component not in COMPONENTS:
             raise ValueError(f"unknown infrastructure component {self.component!r}")
 

@@ -19,10 +19,6 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger(__name__)
 
@@ -196,15 +192,14 @@ class _MaterializedCursor:
     / ``.fetchone()`` / iteration touch only this in-memory list — they never
     re-enter the real sqlite3 connection, so an ``execute(...).fetchall()`` chain
     is atomic w.r.t. a concurrent writer without the caller having to hold the lock
-    across the fetch. ``lastrowid`` / ``rowcount`` are snapshotted for writes.
+    across the fetch. ``rowcount`` is snapshotted for writes.
     """
 
-    __slots__ = ("_rows", "_i", "lastrowid", "rowcount")
+    __slots__ = ("_rows", "_i", "rowcount")
 
-    def __init__(self, rows: list, lastrowid, rowcount):
+    def __init__(self, rows: list, rowcount):
         self._rows = rows
         self._i = 0
-        self.lastrowid = lastrowid
         self.rowcount = rowcount
 
     def fetchall(self):
@@ -261,19 +256,19 @@ class _LockingConnection:
             cur = self._conn.execute(sql, params) if params is not None \
                 else self._conn.execute(sql)
             # Materialize under the lock. DDL/DML cursors yield no rows; fetchall()
-            # on them is a cheap no-op ([]), and lastrowid/rowcount are captured.
+            # on them is a cheap no-op ([]), and rowcount is captured.
             rows = cur.fetchall()
-            return _MaterializedCursor(rows, cur.lastrowid, cur.rowcount)
+            return _MaterializedCursor(rows, cur.rowcount)
 
     def executemany(self, sql: str, seq) -> _MaterializedCursor:
         with self._lock:
             cur = self._conn.executemany(sql, seq)
-            return _MaterializedCursor([], cur.lastrowid, cur.rowcount)
+            return _MaterializedCursor([], cur.rowcount)
 
     def executescript(self, script: str) -> _MaterializedCursor:
         with self._lock:
             cur = self._conn.executescript(script)
-            return _MaterializedCursor([], cur.lastrowid, cur.rowcount)
+            return _MaterializedCursor([], cur.rowcount)
 
     def commit(self) -> None:
         with self._lock:
@@ -286,20 +281,6 @@ class _LockingConnection:
             if self._defer_commit:
                 self._rolled_back = True
             self._conn.rollback()
-
-    def cursor(self):
-        """Return a RAW sqlite3 cursor. ⚠️ DANGER: the returned cursor is NOT
-        lock-guarded — any statement run on it bypasses the serialization this
-        proxy exists to provide (R1 race, run_071e54c8). A multi-statement
-        read-modify-write on a raw cursor MUST be wrapped by the caller in
-        ``with graph._conn_lock:`` for the WHOLE sequence (see
-        core.code_intel.resolve_router_prefixes, the sanctioned lock-holding RMW
-        caller). Prefer ``.execute()`` on
-        this proxy (locked + row-materialized) for anything that isn't a
-        TEMP-TABLE/RMW sequence. Do NOT add a new raw-cursor caller without the lock.
-        """
-        with self._lock:
-            return self._conn.cursor()
 
     def close(self) -> None:
         with self._lock:
@@ -579,12 +560,6 @@ class GraphStore:
             self._conn.close()
             self._conn = None  # type: ignore[assignment]
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-
     def __del__(self):
         """Safety net — close connection if not explicitly closed."""
         try:
@@ -608,28 +583,6 @@ class GraphStore:
             (key, value),
         )
         self._conn.commit()
-
-    # ── batch helpers (CRG pattern) ──────────────────────────────────────
-
-    @staticmethod
-    def _batch_query(
-        conn: sqlite3.Connection,
-        sql_template: str,
-        ids: list[str],
-        batch_size: int = _BATCH_SIZE,
-    ) -> list[sqlite3.Row | tuple]:
-        """Execute *sql_template* in batches to respect the SQLite variable limit.
-
-        *sql_template* must contain a single ``{placeholders}`` token that will
-        be replaced with ``?,?,?,...`` for each batch.
-        """
-        results: list = []
-        for start in range(0, len(ids), batch_size):
-            batch = ids[start : start + batch_size]
-            placeholders = ",".join("?" * len(batch))
-            sql = sql_template.replace("{placeholders}", placeholders)
-            results.extend(conn.execute(sql, batch).fetchall())
-        return results
 
     # ── node CRUD ────────────────────────────────────────────────────────
 
@@ -989,12 +942,6 @@ class GraphStore:
         times = [t for t in times if t is not None]
         return max(times) if times else None
 
-    def imported_files(self, src_file: str) -> set[str]:
-        """The repo files (Go: ``dir/``) *src_file* imports."""
-        return {r[0] for r in self._conn.execute(
-            "SELECT DISTINCT dst_file FROM code_imports WHERE src_file = ? AND dst_file IS NOT NULL",
-            (src_file,))}
-
     # ── FTS rebuild ──────────────────────────────────────────────────────
 
     @_write_locked
@@ -1206,8 +1153,8 @@ class GraphStore:
 
     def counts(self) -> dict:
         """The cheap facts a status line needs: symbols, edges, files, languages and
-        when it was indexed. No dead-code scan, no module map (``get_codebase_summary``
-        does those; the daemon's status reads must not)."""
+        when it was indexed. No module map (``get_codebase_summary``
+        does that; the daemon's status reads must not)."""
         langs = dict(self._conn.execute(
             "SELECT language, COUNT(*) FROM code_nodes GROUP BY language").fetchall())
         nodes = self._conn.execute("SELECT COUNT(*) FROM code_nodes").fetchone()[0]
@@ -1224,8 +1171,7 @@ class GraphStore:
     def get_codebase_summary(self) -> dict:
         """Compact codebase overview (~100 tokens).
 
-        Returns language breakdown, module stats, top-connected nodes,
-        entry point count, dead code count, and last indexed timestamp.
+        Returns language breakdown, module stats and top-connected nodes.
         """
         lang_rows = self._conn.execute(
             "SELECT language, COUNT(*) FROM code_nodes GROUP BY language"
@@ -1236,13 +1182,6 @@ class GraphStore:
         edge_count = self._conn.execute(
             "SELECT COUNT(*) FROM code_edges"
         ).fetchone()[0]
-        file_count = self._conn.execute(
-            "SELECT COUNT(DISTINCT file_path) FROM code_nodes"
-        ).fetchone()[0]
-        entry_count = self._conn.execute(
-            "SELECT COUNT(*) FROM code_nodes WHERE is_entry_point = 1"
-        ).fetchone()[0]
-        dead_count = len(self.find_dead_code())
 
         # Module-level function/class counts
         raw_modules = self.get_module_map()
@@ -1262,29 +1201,12 @@ class GraphStore:
         ).fetchall()
         top_connected = [{"name": r[0], "file_path": r[1], "callers": r[2]} for r in top_rows]
 
-        # Last indexed (ISO 8601, UTC) — the newer of the two markers, either format.
-        ts = self.indexed_at()
-        last_indexed = (datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
-                        if ts is not None else None)
-
-        # Routes (for session-start briefing)
-        try:
-            routes = self.get_routes()
-        except Exception:
-            routes = []  # Table may not exist in older DBs
-
         return {
             "languages": {r[0]: r[1] for r in lang_rows},
             "total_nodes": node_count,
             "total_edges": edge_count,
-            "total_files": file_count,
-            "module_count": len(raw_modules),
             "modules": module_stats,
             "top_connected": top_connected,
-            "entry_point_count": entry_count,
-            "dead_code_count": dead_count,
-            "routes": routes,
-            "last_indexed": last_indexed,
         }
 
     # ── graph visualization ────────────────────────────────────────────────
@@ -1384,23 +1306,18 @@ class GraphStore:
         graph. Confines the ``code_nodes``/``code_edges`` schema coupling to this one
         accessor instead of spreading raw ``_conn`` reads across modules
         (run_93e78bcd). Edges are returned VERBATIM including low-confidence ones
-        (e.g. ``dynamic_sql_write:*`` at 0.4) — a consumer that wants a confidence
-        floor filters itself; clustering deliberately keeps them (structural signal).
+        (e.g. ``dynamic_sql_write:*`` at 0.4): clustering deliberately keeps them
+        (structural signal).
         """
         nodes = [
-            {"id": r[0], "file_path": r[1], "node_type": r[2], "name": r[3],
-             "language": r[4], "is_export": bool(r[5]), "is_entry_point": bool(r[6])}
-            for r in self._conn.execute(
-                "SELECT id, file_path, node_type, name, language, is_export, "
-                "is_entry_point FROM code_nodes"
-            ).fetchall()
+            {"id": r[0], "language": r[1]}
+            for r in self._conn.execute("SELECT id, language FROM code_nodes").fetchall()
         ]
         edges = [
             {"source_id": r[0], "target_id": r[1], "edge_type": r[2],
-             "confidence": r[3], "line_number": r[4]}
+             "line_number": r[3]}
             for r in self._conn.execute(
-                "SELECT source_id, target_id, edge_type, confidence, line_number "
-                "FROM code_edges"
+                "SELECT source_id, target_id, edge_type, line_number FROM code_edges"
             ).fetchall()
         ]
         return {"nodes": nodes, "edges": edges}
@@ -1618,8 +1535,7 @@ class GraphStore:
         parsed — so the file watcher made the graph look fresh while its symbols and
         edges stayed as they were at the last full rebuild.
 
-        Returns a dict with ``updated``, ``skipped``, ``failed``, ``dependents``
-        (files with callers into the updated files, for callers that want them).
+        Returns a dict with ``updated``, ``skipped``, ``failed``.
         """
         from .parser import is_indexed_path, parse_file, resolves_inside
 
@@ -1702,11 +1618,6 @@ class GraphStore:
                 logger.warning("incremental_update: storing %s failed: %s", fpath, exc)
                 failed.append(fpath)
 
-        dependent_files: set[str] = set()
-        for fpath in updated:
-            dependent_files.update(self.find_dependents(fpath))
-        dependent_files -= set(updated)
-
         index_ok = True
         if updated:
             self.resolve_and_prune(files=updated)  # never raises
@@ -1728,56 +1639,7 @@ class GraphStore:
             "updated": updated,
             "skipped": skipped,
             "failed": failed,
-            "dependents": sorted(dependent_files),
         }
-
-    def find_dependents(self, file_path: str, max_hops: int = 2) -> list[str]:
-        """Find files that import or call symbols defined in *file_path*.
-
-        BFS up to *max_hops* levels, capped at 500 results to stay bounded.
-        """
-        # Seed: all node IDs in the given file.
-        seed_ids = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT id FROM code_nodes WHERE file_path = ?", (file_path,)
-            ).fetchall()
-        ]
-        if not seed_ids:
-            return []
-
-        visited_ids: set[str] = set(seed_ids)
-        frontier = list(seed_ids)
-        dependent_files: set[str] = set()
-
-        for _hop in range(max_hops):
-            if not frontier or len(dependent_files) >= 500:
-                break
-            next_frontier: list[str] = []
-            # Callers: edges where target is one of our frontier nodes.
-            tmpl = (
-                "SELECT DISTINCT e.source_id FROM code_edges e "
-                "WHERE e.target_id IN ({placeholders})"
-            )
-            caller_rows = self._batch_query(self._conn, tmpl, frontier)
-            for (caller_id,) in caller_rows:
-                if caller_id not in visited_ids:
-                    visited_ids.add(caller_id)
-                    next_frontier.append(caller_id)
-            frontier = next_frontier
-
-        # Resolve node IDs to file paths.
-        all_ids = list(visited_ids - set(seed_ids))
-        if all_ids:
-            tmpl = (
-                "SELECT DISTINCT file_path FROM code_nodes "
-                "WHERE id IN ({placeholders})"
-            )
-            file_rows = self._batch_query(self._conn, tmpl, all_ids)
-            dependent_files = {r[0] for r in file_rows}
-
-        dependent_files.discard(file_path)
-        return sorted(dependent_files)[:500]
 
     # ── bare target resolution (Layer 2) ──────────────────────────────────
 
@@ -1811,8 +1673,7 @@ class GraphStore:
         callers); None resolves the whole graph (a full rebuild). Returns count
         of resolved edges.
         """
-        # Imports first, whether or not any target is unresolved: the table is read
-        # by this resolution and by imported_files().
+        # Imports first: the table is read by this resolution.
         self.resolve_imports(files)
         all_nodes = self._conn.execute(
             "SELECT id, name, node_type, language FROM code_nodes"
@@ -2134,26 +1995,18 @@ class GraphStore:
         self._conn.commit()
         return count
 
-    def get_routes(self, file_path: str | None = None) -> list[dict]:
-        """Return routes, optionally filtered by file_path.
+    def get_routes(self) -> list[dict]:
+        """Return every route.
 
         Returns:
             List of dicts with keys: id, method, path, handler_node_id,
             framework, file_path, line_number, middleware.
         """
-        if file_path:
-            rows = self._conn.execute(
-                "SELECT id, method, path, handler_node_id, framework, "
-                "file_path, line_number, middleware "
-                "FROM code_routes WHERE file_path = ? ORDER BY path",
-                (file_path,),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                "SELECT id, method, path, handler_node_id, framework, "
-                "file_path, line_number, middleware "
-                "FROM code_routes ORDER BY path",
-            ).fetchall()
+        rows = self._conn.execute(
+            "SELECT id, method, path, handler_node_id, framework, "
+            "file_path, line_number, middleware "
+            "FROM code_routes ORDER BY path",
+        ).fetchall()
 
         return [
             {

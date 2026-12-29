@@ -30,8 +30,7 @@ class RunBusy(RuntimeError):
 
 
 @contextmanager
-def operation(audit_root: str | Path, run_id: str, *, timeout: float = 120.0,
-              poll: float = 0.05) -> Iterator[None]:
+def operation(audit_root: str | Path, run_id: str, *, timeout: float = 120.0) -> Iterator[None]:
     from core.run_protocol.identifiers import validate_run_id
     validate_run_id(run_id)        # before any path is built from it
     key = (str(Path(audit_root).resolve()), run_id)
@@ -58,7 +57,7 @@ def operation(audit_root: str | Path, run_id: str, *, timeout: float = 120.0,
                 if time.monotonic() >= deadline:
                     raise RunBusy(f"run {run_id} is busy with another operation; "
                                   "retry when it finishes") from None
-                time.sleep(poll)
+                time.sleep(0.05)
         held[key] = 1
         try:
             yield

@@ -301,13 +301,8 @@ def _same_entry(decision: UnitDecision, entry: Any) -> UnitDecision:
     return decision
 
 
-def _decision(unit_id: str, decision: str, action: str, reason: str, *,
-              vectors: list[dict[str, Any]], **values: Any) -> UnitDecision:
-    hashes = [str(vector.get("prompt_hash", "")) for vector in vectors]
-    vector = dict(vectors[-1]) if vectors else {}
-    vector["prompt_hashes"] = hashes
-    if hashes:
-        vector["prompt_hash"] = hashlib.sha256("".join(hashes).encode("ascii")).hexdigest()
+def _decision(unit_id: str, decision: str, action: str, reason: str,
+              **values: Any) -> UnitDecision:
     # model_construct takes the destination as built here, unvalidated, while keeping
     # the UnitDecision return type and serialization the worker uses.
     return UnitDecision.model_construct(
@@ -315,14 +310,13 @@ def _decision(unit_id: str, decision: str, action: str, reason: str, *,
         decision=decision,
         action=action,
         reason=reason,
-        version_vector=vector,
+        version_vector={},
         destination=values.get("destination"),
         card0=values.get("card0"),
-        reroutes=values.get("reroutes", 0),
     )
 
 
-def _card0(unit: SourceUnit, row: Any) -> Card0Answer:
+def _card0(unit: SourceUnit) -> Card0Answer:
     """Apply v2 card 0: facts only (an empty unit, a URL carrying credentials); what a
     unit says is never matched against a pattern (design 2026-10-30-cdf-agent-decides I6)."""
     text = _unit_text(unit)
@@ -440,12 +434,6 @@ def reinforce_or_reject(target_anchor: str, resolved: api_v2.ResolvedEvidence, *
             conn.close()
 
 
-# A "supersedes" edge only links two entries: nothing is hidden for it (an entry another one
-# replaces leaves the file by a declared override, overrides.py). A unit from a model may name
-# a related entry, recorded as derived_from: measured on 2026-10-30, 10 of the 16 supersedes
-# edges from model judgement paired the wrong entries. No source may declare one since the
-# drift-fix path (the only S4 producer of one) was removed.
-_SUPERSEDES_SOURCES: frozenset[str] = frozenset()
 
 
 def _check_overrides(unit, row, root, destination, corpus_project, resolved, home=None,
@@ -641,14 +629,14 @@ def _withdrawn_records() -> list:
         conn.close()
 
 
-def _relation_hints(unit: SourceUnit, source: str) -> list[dict[str, str]]:
+def _relation_hints(unit: SourceUnit) -> list[dict[str, str]]:
     hint = unit.relation_hint or {}
     kind, target = hint.get("kind"), hint.get("target")
     if kind not in {"supersedes", "derived_from"} or not target:
         return []
-    if kind == "supersedes" and source not in _SUPERSEDES_SOURCES:
-        kind = "derived_from"
-    return [{"predicate": kind, "object_anchor": str(target)}]
+    # a related entry a unit names is recorded as derived_from: an entry another one replaces
+    # leaves the file by a declared override (overrides.py), never by an edge
+    return [{"predicate": "derived_from", "object_anchor": str(target)}]
 
 
 def _now_iso() -> str:
@@ -1145,41 +1133,40 @@ def _judge_unit(row: Any, workspace_root: Path | str) -> UnitDecision:
     """``run_unit_v2``'s judgment, before its declarations are recorded."""
     root = Path(workspace_root)
     unit_id = str(_get(row, "unit_id") or f"{_get(row, 'id', 'unit')}.unit")
-    vectors: list[dict[str, Any]] = []
     payload = _json_value(_get(row, "payload"), {})
     if isinstance(payload, dict) and payload.get("kind") == "gap":
         # a gap left in the inbox when the kind was retired (design 2026-11-30-cdf-gaps-
         # out-of-ddd §2.1): refused once, with its reason, never retried as a malformed
         # payload. What it was (work or knowledge) only its extractor could say.
-        return _decision(unit_id, "reject", "reject", "gap_retired", vectors=vectors)
+        return _decision(unit_id, "reject", "reject", "gap_retired")
     try:
         unit = SOURCE_UNIT.validate_python(payload)
     except ValidationError:
         # a payload no unit of the contract in force (an older shape): refused once, never
         # retried, its declarations recorded like any terminal outcome's (run_unit_v2)
-        return _decision(unit_id, "reject", "reject", "malformed_payload", vectors=vectors)
+        return _decision(unit_id, "reject", "reject", "malformed_payload")
     resolved = _resolved(row)
-    card0 = _card0(unit, row)
+    card0 = _card0(unit)
     if not card0.passed:
-        return _decision(unit_id, "reject", "reject", card0.reason, vectors=vectors, card0=card0)
+        return _decision(unit_id, "reject", "reject", card0.reason, card0=card0)
 
     # the projects it is judged against (_unit_projects)
     projects = _unit_projects(unit, row, root)
     if isinstance(unit, CognitionUnit) and (
             unit.corrects is not None or _get(row, "extraction_pass") == contracts_v2.CORRECTION_PASS):
         return _judge_correction(unit, row, root, unit_id, resolved, projects,
-                                 dict(vectors=vectors, card0=card0))
+                                 dict(card0=card0))
     declared, scope_project = projects.declared, projects.scope_project
     if _project_fixed_by_code(row) and scope_project and (
             not declared or _resolve_project(root, scope_project) != _resolve_project(root, declared)):
         # a Hive lesson lands only in the Brain its run used, a document's unit only in
         # the command's --project (none for the General Brain)
-        return _decision(unit_id, "reject", "reject", "project_outside_brain", vectors=vectors, card0=card0)
+        return _decision(unit_id, "reject", "reject", "project_outside_brain", card0=card0)
     source = str(_get(row, "source_v2", _get(row, "source", "")))
     if isinstance(unit, TodoUnit) and not (source == "S3" or _is_hive_lesson(row)):
         # only an agent at the end of its work, in context, leaves a todo: a run's report,
         # or a Hive's run or review (they come back as S6 lessons; design §2.2)
-        return _decision(unit_id, "reject", "reject", "todo_source", vectors=vectors, card0=card0)
+        return _decision(unit_id, "reject", "reject", "todo_source", card0=card0)
     wants_project, session_home = projects.wants_project, projects.session_home
     subject = declared or scope_project
     project, corpus_project = projects.project, projects.corpus_project
@@ -1190,14 +1177,14 @@ def _judge_unit(row: Any, workspace_root: Path | str) -> UnitDecision:
         else:
             destination = contracts_v2.route_unit(unit, project)
     except ValueError as exc:
-        return _decision(unit_id, "reject", "reject", str(exc), vectors=vectors, card0=card0)
+        return _decision(unit_id, "reject", "reject", str(exc), card0=card0)
 
     facts = _facts(unit, row, resolved)
     if isinstance(unit, TodoUnit):
         # a todo is no entry of any file: it has no relations to the brain's entries and
         # retires nothing. Whether it is the same as an open ToDo, and whether the ToDo
         # gate takes it, is decided by the writer when it creates the ToDo (design §2.3)
-        result = _decision(unit_id, "write", "add", "new", vectors=vectors, card0=card0,
+        result = _decision(unit_id, "write", "add", "new", card0=card0,
                            destination=destination)
         result.version_vector["basis"] = facts.basis
         return result
@@ -1230,7 +1217,7 @@ def _judge_unit(row: Any, workspace_root: Path | str) -> UnitDecision:
         # injected"); the session's own tool output is no reason to: the month summary
         # is drawn from the month's own work
         destination = destination.model_copy(update={"injectable": not facts.cited_external})
-    done = dict(vectors=vectors, card0=card0, destination=destination)
+    done = dict(card0=card0, destination=destination)
     if destination.store == "DDD" and _holds_for_setup(root, destination.project,
                                                        _get(row, "created_at")):
         # the Brain is still being set up: its first knowledge is being written by the
@@ -1346,7 +1333,7 @@ def _judge_unit(row: Any, workspace_root: Path | str) -> UnitDecision:
     # last before writing: a unit refused or already known never asks for a section
     if not _section_exists(root, destination):
         return _checked(_decision(unit_id, "defer", "defer", "missing_section", **done), user_check)
-    hints = _relation_hints(unit, str(_get(row, "source_v2", _get(row, "source", ""))))
+    hints = _relation_hints(unit)
     if "adds" in declared_rel:
         hints.append({"predicate": "derived_from", "object_anchor": declared_rel["adds"].anchor})
     # what the deciding context says this unit replaces (S7 / S3 only; brain-driven §2.1),

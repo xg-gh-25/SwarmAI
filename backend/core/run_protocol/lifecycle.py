@@ -2,7 +2,6 @@
 
 Public symbols:
 - ``fold`` — derive the run projection only from a complete validated event chain.
-- ``quality_result`` — deterministic not-landed reason to Quality result.
 - ``PROFILE_STAGES`` — exact profile sequences (there is no skipped stage).
 - ``PROFILE_CAPS`` / ``caps`` / ``profiles_where`` / ``document_variant`` /
   ``gate0_required`` — what each profile does; the only place profile names are
@@ -203,12 +202,6 @@ class LifecycleError(ValueError):
 def _commit_sha(value: Any) -> bool:
     return isinstance(value, str) and len(value) == 40 \
         and all(char in "0123456789abcdef" for char in value)
-
-
-def quality_result(reason: str) -> str:
-    if reason not in NOT_LANDED_REASONS:
-        raise LifecycleError(f"unknown not_landed reason {reason!r}")
-    return "BLOCK" if reason in QUALITY_BLOCK_REASONS else "N/A"
 
 
 def _initial(event: Mapping[str, Any]) -> dict[str, Any]:

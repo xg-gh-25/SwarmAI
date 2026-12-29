@@ -141,12 +141,12 @@ def test_an_answer_names_who_gave_it():
     assert dc.answer(doc, request_id="q1", option_id="B", answered_by="host")["answered_by"] == "host"
 
 
-def test_agent_after_cap_needs_evidence_and_marks_dc2_failed():
+def test_agent_after_cap_needs_evidence():
     doc = requirement_decision()
     result = dc.resolve_after_cap(doc, option_id="A", evidence_refs=["R1.1"],
                                   known_refs=REFS, decisions_answered=2, cap=2)
     assert result["answered_by"] == "evidence"
-    assert result["decided_by"] == "agent_after_cap" and result["dc2_passed"] is False
+    assert result["decided_by"] == "agent_after_cap"
     with pytest.raises(dc.DecisionError, match="evidence"):
         dc.resolve_after_cap(doc, option_id="A", evidence_refs=["missing"], known_refs=REFS,
                              decisions_answered=2, cap=2)

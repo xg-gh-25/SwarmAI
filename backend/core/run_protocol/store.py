@@ -2,7 +2,7 @@
 
 Public symbols:
 - ``AuditStore`` — locked append/read access to one run's audit directory.
-- ``AuditPaths`` — canonical paths for the run and session audit layouts.
+- ``AuditPaths`` — canonical paths of the run's audit layout.
 - ``StoreError`` — fail-closed persistence or integrity failure.
 - ``LogDamaged`` — a damaged record (not a torn final line) in a run's event log.
 """
@@ -22,7 +22,6 @@ from core.run_protocol.identifiers import IdentifierError, validate_run_id
 from core.run_protocol.infra import InfrastructureError
 from utils.file_lock import flock_exclusive, flock_unlock
 
-_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
 class StoreError(RuntimeError):
@@ -75,18 +74,8 @@ class AuditPaths:
         return self.run / "contract.json"
 
     @property
-    def seals(self) -> Path:
-        return self.run / "seals.json"
-
-    @property
     def lock(self) -> Path:
         return self.run / ".events.lock"
-
-    def session(self, session_id: str) -> Path:
-        if not _SESSION_ID.fullmatch(session_id or ""):
-            raise StoreError("unsafe session_id")
-        return self.root / "sessions" / session_id
-
 
 class AuditStore:
     """Append-only, checksummed storage for one run's events (S6-3: not signed).
@@ -130,7 +119,7 @@ class AuditStore:
 
     @staticmethod
     def _atomic_json(path: Path, value: Any) -> None:
-        """Every audit-area JSON write (contract, seals, run lists); an OS write
+        """Every audit-area JSON write (the contract); an OS write
         failure is the audit store being unwritable (F11, K3 review r3)."""
         raw = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
         try:
@@ -359,22 +348,6 @@ class AuditStore:
         transition, extra = self._due_transition(with_event, expected, event.get("at"))
         return self._append_locked(chain, event, {**dict(blobs), **extra}, then=[transition])
 
-    def append(self, event: dict[str, Any], blobs: Mapping[str, bytes] | None = None) -> str:
-        """Persist a prebuilt event; callers needing concurrency use ``append_new``."""
-        if event.get("run_id") != self.paths.run_id:
-            raise StoreError("event belongs to another run")
-        lock = self._locked()
-        try:
-            self._discard_torn_tail()
-            return self._validated_append(self.read_events(), event, blobs or {})
-        except ev.EventError as exc:
-            raise StoreError(str(exc)) from exc
-        except OSError as exc:
-            raise AuditUnwritable(f"audit area not writable: {exc}") from exc
-        finally:
-            flock_unlock(lock.fileno())
-            lock.close()
-
     def append_new(self, *, writer: ev.WriterCapability, kind: str, at: str,
                    payload: Any, refuse: Callable[[list[dict[str, Any]]], str | None] | None = None,
                    **envelope: Any) -> tuple[dict[str, Any], str]:
@@ -513,45 +486,3 @@ class AuditStore:
         finally:
             flock_unlock(lock.fileno())
             lock.close()
-
-
-    def copy_to_session(self, session_id: str, event: Mapping[str, Any]) -> None:
-        """Copy a validated answer event into the owning session audit stream."""
-        item = dict(event)
-        if item.get("run_id") != self.paths.run_id or item.get("kind") != "answer":
-            raise StoreError("session copies accept this run's answer events only")
-        try:
-            ev.validate_event(item, self.authority)
-        except ev.EventError as exc:
-            raise StoreError(str(exc)) from exc
-        directory = self.paths.session(session_id)
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        lock_path = directory / ".events.lock"
-        with open(lock_path, "a+", encoding="utf-8") as lock:
-            flock_exclusive(lock.fileno())
-            try:
-                events_path = directory / "events.jsonl"
-                existing: list[dict[str, Any]] = []
-                if events_path.exists():
-                    for number, line in enumerate(events_path.read_text(encoding="utf-8").splitlines(), 1):
-                        try:
-                            row = json.loads(line)
-                        except json.JSONDecodeError as exc:
-                            raise StoreError(f"corrupt session event line {number}") from exc
-                        if not isinstance(row, dict):
-                            raise StoreError(f"corrupt session event line {number}")
-                        existing.append(row)
-                key = (self.paths.run_id, item["event_id"])
-                if not any((row.get("run_id"), row.get("event_id")) == key for row in existing):
-                    with open(events_path, "ab") as handle:
-                        handle.write(ev.encode_event(item))
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                runs_path = directory / "runs.json"
-                runs = self._read_json(runs_path, missing=[])
-                if not isinstance(runs, list) or any(not isinstance(value, str) for value in runs):
-                    raise StoreError("corrupt session runs.json")
-                if self.paths.run_id not in runs:
-                    self._atomic_json(runs_path, [*runs, self.paths.run_id])
-            finally:
-                flock_unlock(lock.fileno())

@@ -35,7 +35,7 @@ backend, like the Inbox sources; no session loads an MCP for it.
 none.
 
 Public: ``CalendarEvent``, ``OutlookCalendar``, ``outlook_mail_row``,
-``has_outlook_source``, ``open_outlook_calendar``, ``VIEW_TOOL``, ``RESPONSES``.
+``has_outlook_source``, ``open_outlook_calendar``, ``VIEW_TOOL``.
 """
 from __future__ import annotations
 
@@ -65,8 +65,8 @@ VIEW_TOOL = "calendar_view"
 _START_ARGS = ("startDate", "start_date", "start")
 _END_ARGS = ("endDate", "end_date", "end")
 _ALLOWED = frozenset({"view", *_START_ARGS, *_END_ARGS})
-#: the person's response to an event, as ``CalendarEvent.response`` holds it
-RESPONSES = ("organiser", "accepted", "tentative", "declined", "none", "")
+#: the person's response to an event, as ``CalendarEvent.response`` holds it ("organiser",
+#: "accepted", "tentative", "declined", "none" or ""), by the words a calendar uses
 _RESPONSE_WORDS = {
     "organizer": "organiser", "organiser": "organiser",
     "accept": "accepted", "accepted": "accepted",

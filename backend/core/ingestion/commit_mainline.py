@@ -83,9 +83,9 @@ def _team_remote(repo: Path) -> str | None:
     raise Untold(f"{repo.name} has several remotes and none is named upstream or origin")
 
 
-def main_ref(repo: Path, *, fetch: bool = True, known: str | None = None) -> str | None:
+def main_ref(repo: Path, *, known: str | None = None) -> str | None:
     """The remote-tracking ref of *repo*'s main branch (module doc), brought up to date when
-    *fetch* and the remote can be reached. None: the repository has no remote, so no main
+    the remote can be reached. None: the repository has no remote, so no main
     branch but its own. *known*: the ref found at an earlier time, used when the remote does
     not say. Raises ``Untold`` when there is a remote and its main branch is not known or
     not here."""
@@ -94,7 +94,7 @@ def main_ref(repo: Path, *, fetch: bool = True, known: str | None = None) -> str
     if remote is None:
         return None
     prefix = f"refs/remotes/{remote}/"
-    name = us.default_branch(repo, remote, ANSWER_S, _NO_DIALOG) if fetch else None
+    name = us.default_branch(repo, remote, ANSWER_S, _NO_DIALOG)
     if name is None:
         name = us.recorded_default_branch(repo, remote)
     if name is None and known and known.startswith(prefix):
@@ -102,10 +102,9 @@ def main_ref(repo: Path, *, fetch: bool = True, known: str | None = None) -> str
     if name is None:
         raise Untold(f"the main branch of {repo.name}'s remote {remote} could not be told")
     ref = prefix + name
-    if fetch:
-        why = us.fetch_error(repo, {"remote": remote, "branch": name, "ref": ref}, FETCH_S, _NO_DIALOG)
-        if why:       # what was fetched last is still what the remote had
-            logger.info("commit mainline: %s not fetched (%s)", repo, why)
+    why = us.fetch_error(repo, {"remote": remote, "branch": name, "ref": ref}, FETCH_S, _NO_DIALOG)
+    if why:       # what was fetched last is still what the remote had
+        logger.info("commit mainline: %s not fetched (%s)", repo, why)
     if not us._rev(repo, ref):
         raise Untold(f"{ref} of {repo.name} is not here and could not be fetched")
     return ref
@@ -142,8 +141,7 @@ def _on(repo: Path, ref: str, shas: Iterable[str]) -> set[str]:
     return set(shas) - set(beyond.split())
 
 
-def refresh(conn: sqlite3.Connection, repo: Path, roots: Mapping[str, Mapping[str, str]], *,
-            fetch: bool = True) -> dict[str, tuple[datetime, bool]]:
+def refresh(conn: sqlite3.Connection, repo: Path, roots: Mapping[str, Mapping[str, str]]) -> dict[str, tuple[datetime, bool]]:
     """Read from git, and record, the time and the main branch of the commits *roots*
     (``{sha: {root id: when it was read}}``) of *repo*. ``{sha: (time, on main)}`` of those the
     repository has; one it does not have (any more) loses its claim to the main branch.
@@ -154,7 +152,7 @@ def refresh(conn: sqlite3.Connection, repo: Path, roots: Mapping[str, Mapping[st
     known = conn.execute(
         "SELECT on_ref FROM commit_mainline WHERE on_ref IS NOT NULL AND root_id IN "
         "(SELECT value FROM json_each(?)) ORDER BY checked_at DESC LIMIT 1", (json.dumps(ids),)).fetchone()
-    ref = main_ref(repo, fetch=fetch, known=known[0] if known else None) if times else None
+    ref = main_ref(repo, known=known[0] if known else None) if times else None
     merged = _on(repo, ref, times) if ref else set()
     now = datetime.now(timezone.utc)
     out: dict[str, tuple[datetime, bool]] = {}

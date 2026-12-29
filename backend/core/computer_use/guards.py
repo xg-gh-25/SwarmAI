@@ -46,7 +46,7 @@ import logging
 import re
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Optional
 
@@ -137,7 +137,6 @@ class Lease:
     previous: Optional[str]
     started: float
     last_used: float
-    serial: int = 0
 
 
 #: an event publisher: (session_id, event) -> None
@@ -158,7 +157,6 @@ class LeaseKeeper:
     max_s: float = 1800.0
     clock: Callable[[], float] = time.monotonic
     lease: Optional[Lease] = None
-    _serial: int = field(default=0, repr=False)
 
     def held_by_other(self, session_id: str) -> Optional[Lease]:
         lease = self.lease
@@ -188,8 +186,7 @@ class LeaseKeeper:
             previous = self.backend.frontmost()
         except Exception:  # noqa: BLE001 — not known: nothing to give back, the lease still works
             logger.warning("computer_use: the frontmost app could not be read", exc_info=True)
-        self._serial += 1
-        lease = self.lease = Lease(session_id, app, bundle_id, previous, now, now, self._serial)
+        lease = self.lease = Lease(session_id, app, bundle_id, previous, now, now)
         if stopped():
             raise StoppedError()
         self.backend.activate(bundle_id)

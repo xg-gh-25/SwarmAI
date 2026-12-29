@@ -268,13 +268,13 @@ _SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _HISTORY_COMMITS = 500
 
 
-def _log_commits(root: Path, n: int) -> list[dict]:
-    """``[{hash, date, subject, files}]`` of the last *n* commits (newest first); none
+def log_commits(root: Path) -> list[dict]:
+    """``[{hash, date, subject, files}]`` of the last 2000 commits (newest first); none
     unless *root* is a repo's top level (``is_git_repo``), so a folder inside another
     repo never gets that repo's history — the same rule ``list_files`` follows."""
     if not is_git_repo(root):
         return []
-    out = git(root, "log", "--no-ext-diff", "--no-color", f"-n{n}",
+    out = git(root, "log", "--no-ext-diff", "--no-color", "-n2000",
               "--pretty=format:%x1e%H%x1f%ad%x1f%s", "--date=short", "--name-only")
     commits: list[dict] = []
     for block in (out or "").split("\x1e"):
@@ -287,12 +287,7 @@ def _log_commits(root: Path, n: int) -> list[dict]:
     return commits
 
 
-def log_commits(root: Path, n: int = 2000) -> list[dict]:
-    """The last *n* commits, newest first — one git call shared by the history readers."""
-    return _log_commits(root, n)
-
-
-def git_gotchas(root: Path, commits: list[dict] | None = None) -> list[dict]:
+def git_gotchas(commits: list[dict]) -> list[dict]:
     """Files that keep needing fixes, with the commits as evidence.
 
     A file touched by two or more commits whose subject says fix / hotfix / bugfix /
@@ -302,7 +297,6 @@ def git_gotchas(root: Path, commits: list[dict] | None = None) -> list[dict]:
     Every item carries real commit hashes; nothing is inferred. Sorted by count, then
     file, so the same history gives the same list.
     """
-    commits = _log_commits(root, _HISTORY_COMMITS) if commits is None else commits
     fixes = [c for c in commits[:_HISTORY_COMMITS] if _FIX_RE.search(c["subject"])]
     by_file: dict[str, list[dict]] = {}
     for c in fixes:
@@ -325,13 +319,12 @@ def git_gotchas(root: Path, commits: list[dict] | None = None) -> list[dict]:
     return sorted(items.values(), key=lambda i: (-i["count"], i["file"]))
 
 
-def last_commit_times(root: Path, n: int = 2000,
-                      commits: list[dict] | None = None) -> dict[str, str]:
-    """``{path: YYYY-MM-DD}`` of the newest commit touching each path among the last
-    *n* commits. Used to order the last tier deterministically (a fresh clone gives
+def last_commit_times(commits: list[dict]) -> dict[str, str]:
+    """``{path: YYYY-MM-DD}`` of the newest commit touching each path among
+    *commits* (``log_commits``). Used to order the last tier deterministically (a fresh clone gives
     every file the same filesystem mtime)."""
     out: dict[str, str] = {}
-    for c in (_log_commits(root, n) if commits is None else commits):
+    for c in commits:
         for f in c["files"]:
             out.setdefault(f, c["date"])
     return out

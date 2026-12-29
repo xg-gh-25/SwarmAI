@@ -110,7 +110,7 @@ def test_the_review_waits_for_the_spawn_budget(monkeypatch, tmp_path):
     s2_jobs.request("s-1", "session_end", sdk_session_id="sdk-1")
     conn = connect_rw()
     executor = worker.S2JobExecutor()
-    monkeypatch.setattr(worker, "ingestion_admission", lambda lane: worker.Admission(True, True))
+    monkeypatch.setattr(worker, "ingestion_admission", lambda lane: worker.Admission(True))
     assert executor.drain(conn) == 0
     row = conn.execute("SELECT state,attempts,next_attempt_at,error FROM ingestion_s2_jobs").fetchone()
     conn.close()

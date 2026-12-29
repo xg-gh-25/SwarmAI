@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 import sqlite3
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import IO, Any
 
 from config import get_app_data_dir
@@ -116,13 +115,6 @@ class Owner:
         self._released = True
         flock_unlock(self._lock_file)
         self._lock_file.close()
-
-    def __enter__(self) -> "Owner":
-        return self
-
-    def __exit__(self, *_args: object) -> None:
-        self.release()
-
 
 def acquire() -> Owner | None:
     """Module-level ownership entry point used by FastAPI lifespan."""

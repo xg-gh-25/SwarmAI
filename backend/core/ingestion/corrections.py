@@ -148,8 +148,7 @@ class Corrector(BedrockJudge):
                     name="record_corrections", description="Record the entries these commits made "
                     "false (an empty list when none is).", read_timeout=self.read_timeout,
                     max_attempts=2, usage=usage, feature=llm_usage.feature())
-                return JudgeResult(answer["corrections"], self.version_vector(prompt),
-                                   json.dumps(answer, ensure_ascii=False))
+                return JudgeResult(answer["corrections"])
             except StructuredOutputError as exc:
                 if exc.kind != "invalid" or asked_again:
                     raise

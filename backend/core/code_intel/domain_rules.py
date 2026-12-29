@@ -31,10 +31,6 @@ Design (run_28a8f99d, Gate-1 hardened — all against real HLR source):
   • **Dynamic/unresolved targets stay honest**: a write whose table name is a
     runtime-concatenated variable (no literal token) is emitted with target
     ``<dynamic:unresolved>``, never a phantom table.
-
-``verify_traceability`` mirrors AWS's ``verify-traceability.py`` §1-8-only scan:
-every rule_id must be referenced in the spec's BEHAVIORAL chapters, not merely
-listed in the §9 traceability matrix. Fail-closed (no matrix section → FAIL).
 """
 from __future__ import annotations
 
@@ -180,8 +176,7 @@ def compute_domain_rules(graph_store, source_reader=None, repo_root=None, _graph
     """
     graph = _graph if _graph is not None else graph_store.get_full_graph()
     if clusters is None:
-        clusters = compute_graph_clusters(graph_store, _graph=graph) \
-            if _accepts_graph_kw(compute_graph_clusters) else compute_graph_clusters(graph_store)
+        clusters = compute_graph_clusters(graph_store, _graph=graph)
     # A rule-BEARING domain is any community, NOT only a decomposition
     # extraction_candidate (run_482289eb decoupling): the candidate floor answers
     # "is this chunk big enough to REWRITE as a unit?" — a size-relative,
@@ -267,54 +262,3 @@ def compute_domain_rules(graph_store, source_reader=None, repo_root=None, _graph
             "rule_count": len(domain_rule_ids),
         })
     return {"domains": domains, "rules": rules}
-
-
-def _accepts_graph_kw(fn) -> bool:
-    """True if fn accepts a ``_graph`` kwarg (so we can share materialization)."""
-    try:
-        import inspect
-        return "_graph" in inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return False
-
-
-# ── Traceability coverage gate ────────────────────────────────────────────────
-
-# The heading that opens the traceability matrix / appendix. Everything AT or
-# AFTER this heading is EXCLUDED from the behavioral-coverage scan (Gate-1 H2:
-# tolerant of level + numbering + a named heading).
-_MATRIX_HEADING = re.compile(
-    r"^\s{0,3}#{1,6}\s*(?:9\b|traceability\s+matrix)",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
-def verify_traceability(spec_markdown: str, manifest: dict) -> dict:
-    """Every rule_id must be referenced in the BEHAVIORAL chapters (before the §9
-    traceability matrix), not merely listed in the matrix. Fail-closed.
-
-    Mirrors AWS Transform verify-traceability.py: a rule that appears ONLY in the
-    matrix that tracks it is NOT covered. Returns
-    ``{ok, covered:[...], uncovered_rule_ids:[...], reason?}``.
-    """
-    rule_ids = [r["rule_id"] for r in manifest.get("rules", []) if r.get("rule_id")]
-    if not rule_ids:
-        return {"ok": True, "covered": [], "uncovered_rule_ids": []}
-
-    m = _MATRIX_HEADING.search(spec_markdown)
-    if not m:
-        # No matrix section at all → cannot prove separation → fail CLOSED
-        # (Gate-1 H2: a missing matrix must not read as "everything covered").
-        return {"ok": False, "covered": [], "uncovered_rule_ids": list(rule_ids),
-                "reason": "no §9 / traceability-matrix heading found — cannot verify "
-                          "behavioral coverage; fail-closed"}
-
-    behavioral = spec_markdown[:m.start()]
-    covered, uncovered = [], []
-    for rid in rule_ids:
-        # Word-boundary match so BR-1 is not 'covered' by BR-12 (Gate-1 H2).
-        if re.search(r"(?<![\w-])" + re.escape(rid) + r"(?![\w-])", behavioral):
-            covered.append(rid)
-        else:
-            uncovered.append(rid)
-    return {"ok": not uncovered, "covered": covered, "uncovered_rule_ids": uncovered}

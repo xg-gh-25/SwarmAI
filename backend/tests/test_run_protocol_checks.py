@@ -37,17 +37,6 @@ def test_registry_is_the_complete_v13_table():
     # cleanup 2026-12-16 D1-16)
     assert len(checks.CHECKS) == len(EXPECTED)
     assert all(spec.effects for spec in checks.CHECKS.values())
-    assert checks.coverage_errors() == []
-
-
-def test_every_profile_check_pair_applies_xor_has_an_explicit_exemption():
-    for profile in checks.PROFILES:
-        for check_id, spec in checks.CHECKS.items():
-            applies = profile in spec.profiles
-            exempt = (profile, check_id) in checks.EXEMPTIONS
-            assert applies != exempt, (profile, check_id)
-            if exempt:
-                assert checks.EXEMPTIONS[(profile, check_id)].strip()
 
 
 def test_effects_are_independent_not_one_block_advise_flag():
@@ -68,9 +57,7 @@ def test_land_effect_never_appears_in_any_stage_complete_guard():
             assert all("stage" in spec.effects for spec in routed)
 
 
-def test_land_and_push_queries_route_only_their_effect():
-    assert ids(checks.land_checks("full")) == {"LG-1", "LG-3", "LG-4"}
-    assert not checks.land_checks("research")
+def test_audit_checks_route_only_their_effect():
     assert {"TS-1", "RV-1a", "RV-2", "DS-1"} <= ids(checks.audit_checks("full"))
     assert all("audit" in spec.effects for spec in checks.audit_checks("direct"))
 
@@ -84,10 +71,9 @@ def test_requirements_run_at_evaluate_and_direct_has_none():
                        ids(checks.stage_checks("direct", stage)))
 
 
-def test_trivial_uses_full_requirements_direct_is_the_only_rq5_rq6_exemption():
+def test_trivial_uses_full_requirements_and_direct_has_no_rq5():
     assert {"RQ-5", "RQ-6"} <= ids(checks.stage_checks("trivial", "evaluate"))
-    assert ("direct", "RQ-5") in checks.EXEMPTIONS
-    assert ("trivial", "RQ-5") not in checks.EXEMPTIONS
+    assert "direct" not in checks.CHECKS["RQ-5"].profiles
 
 
 def test_build_checks_and_goal_is_no_profile():
@@ -112,17 +98,6 @@ def test_every_routed_stage_exists_in_the_profile(profile):
             assert set(checks._stages_for(spec, profile)) <= (
                 set(checks.PROFILE_STAGES[profile]) | {"land", "run_land"}
             )
-
-
-def test_named_exemptions_match_the_design_table():
-    for profile in checks.PROFILES - {"bugfix"}:
-        for check_id in ("RQ-4", "DS-4a"):
-            assert "not bugfix" in checks.EXEMPTIONS[(profile, check_id)]
-    for check_id in ("DS-6",):
-        assert "no REQUIREMENTS / DESIGN_SPEC" in checks.EXEMPTIONS[("direct", check_id)]
-        assert "lite" in checks.EXEMPTIONS[("trivial", check_id)]
-    research_exempt = {cid for profile, cid in checks.EXEMPTIONS if profile == "research"}
-    assert {"DS-1", "BX-3", "RV-1a", "RV-2", "TS-1", "LG-1"} <= research_exempt
 
 
 def _context(requirements=None, design=None, **kwargs):

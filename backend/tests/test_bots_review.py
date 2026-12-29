@@ -147,10 +147,6 @@ class FakeReview:
         return {r: {"fixed": self.states.get(r, False), "content": "", "location": None, "replies": []}
                 for r in refs}
 
-    def package_links(self, thread):
-        return ["https://code.example.com/packages/PkgA"]
-
-
 def make_workspace(tmp_path: Path, monkeypatch, *, method_line: bool = True,
                    report: str = "none") -> Path:
     ws = tmp_path / "ws"

@@ -5,7 +5,6 @@
 - ``record_extraction_attempt`` records source coverage without failing hot paths.
 - ``check_unit`` runs the checks of a unit that need no evidence (contract, URLs, scan).
 - ``enqueue_unit`` validates and enqueues one v2 source unit within 1.5 seconds.
-- ``ingest_link_status`` records deterministic link-check classifications.
 """
 from __future__ import annotations
 
@@ -792,32 +791,3 @@ def enqueue_unit(source: contracts_v2.SourceId, source_ref: str, unit: contracts
             if conn is not None:
                 conn.close()
     return EnqueueResult("busy", None, "ingestion database busy")
-
-
-def ingest_link_status(url_root_id: str, status: str, *, http_status: int | None = None) -> None:
-    """Record one link check without modifying the referenced document."""
-    lowered = status.lower()
-    if lowered == "unchecked":
-        classified = "unchecked"
-    elif lowered == "ok" and http_status is not None and 200 <= http_status < 400:
-        classified = "ok"
-    elif lowered in {"nxdomain", "dead"} and (lowered == "nxdomain" or http_status in {404, 410}):
-        classified = "dead"
-    else:
-        classified = "unreachable"
-    conn = connect_rw()
-    try:
-        root = conn.execute(
-            "SELECT locator FROM evidence_roots WHERE root_id=? AND root_kind='web_document'",
-            (url_root_id,),).fetchone()
-        if root is None:
-            raise ValueError("link status requires a web_document root")
-        checked = None if classified == "unchecked" else _now()
-        conn.execute(
-            "INSERT INTO link_status(url_root_id,url,last_checked,status,http_status) VALUES(?,?,?,?,?) "
-            "ON CONFLICT(url_root_id) DO UPDATE SET url=excluded.url,last_checked=excluded.last_checked,"
-            "status=excluded.status,http_status=excluded.http_status",
-            (url_root_id, root[0], checked, classified, http_status),
-        )
-    finally:
-        conn.close()

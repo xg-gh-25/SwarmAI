@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import stat
 import tempfile
 from dataclasses import dataclass
@@ -266,15 +265,6 @@ class _Materializer:
             _fsync_directory(destination.parent)
         from core.ddd_corpus import written   # a DDD doc moved into place (see write_bytes)
         written(destination)
-
-    def copy(self, src: Path, dst: Path, *, op_id: str) -> None:
-        source, destination = _resolved(src), _resolved(dst)
-        self._authorize(op_id, source, destination)
-        data = source.read_bytes()
-        self.write_bytes(destination, data, op_id=op_id)
-        shutil.copystat(source, destination, follow_symlinks=False)
-        _fsync_directory(destination.parent)
-
 
 _MATERIALIZER = _Materializer()
 

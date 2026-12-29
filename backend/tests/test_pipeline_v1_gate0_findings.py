@@ -16,7 +16,7 @@ from core.run_protocol import events as ev
 from core.run_protocol import findings as fd
 from core.run_protocol.review import GATE0_CLOSES, ReviewError, ReviewOrchestrator, close_with
 from core.run_protocol.store import AuditStore
-from tests.review_bridge_helper import ReviewHookBridge
+from tests.review_bridge_helper import ReviewHookBridge, record_fix_pass
 
 AT = "2026-10-22T00:00:00+00:00"
 
@@ -108,7 +108,7 @@ def test_review_address_refuses_a_gate0_finding_and_writes_nothing(tmp_path):
     cid = review.findings()[0]["canonical_id"]
     before = len(review.store.read_events())
     with pytest.raises(ReviewError, match="Gate-0 finding"):
-        review.record_fix_handoff({"pass": 1, "items": [{"finding_id": cid, "hunk": "@@"}]},
+        record_fix_pass(review, {"pass": 1, "items": [{"finding_id": cid, "hunk": "@@"}]},
                                   at=AT, attempt=1)
     assert len(review.store.read_events()) == before
     assert close_with(review.findings()[0], None, uncovered=False, redispatch=False) == GATE0_CLOSES
@@ -119,7 +119,7 @@ def test_the_cluster_rule_does_not_require_a_gate0_neighbour(tmp_path):
     _gate0(review, bridge, 1, "VERDICT: SUPPORTED\n" + _row(file="backend/a.py", line=12))
     _code_finding(review, bridge, file="backend/a.py", line=10)
     code = _by_expert(review)["correctness"][0]["canonical_id"]
-    done = review.record_fix_handoff({"pass": 1, "items": [{"finding_id": code, "hunk": "@@"}]},
+    done = record_fix_pass(review, {"pass": 1, "items": [{"finding_id": code, "hunk": "@@"}]},
                                      at=AT, attempt=1)
     assert done["addressed"] == [code]
-    assert set(review.r2_roster()) == {"correctness"}
+    assert set(review.r2_roster(set(done["addressed"]))) == {"correctness"}

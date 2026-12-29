@@ -47,12 +47,12 @@ def test_the_pipeline_has_no_other_doc_suffix_list():
 
 def test_a_requirements_txt_change_is_reviewed_as_source():
     from core.run_protocol import review
-    picked = review.reviewers(profile="full", changed=[
+    picked = review.reviewers(changed=[
         {"path": "requirements.txt", "insertions": 60, "deletions": 0}])
     assert [row["id"] for row in picked] == ["correctness"]
     # a docs-only change is not a 50-line source change; it still gets correctness,
     # which every non-empty pipeline change gets
-    docs = review.reviewers(profile="full", changed=[
+    docs = review.reviewers(changed=[
         {"path": "docs/x.md", "insertions": 60, "deletions": 0}])
     assert [row["id"] for row in docs] == ["correctness"]
     assert docs[0]["reason"] != picked[0]["reason"]

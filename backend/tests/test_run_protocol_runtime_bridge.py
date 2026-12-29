@@ -31,7 +31,7 @@ async def test_runtime_hooks_persist_v1_answer_and_finding(tmp_path, monkeypatch
         payload={"expert_id": "correctness", "prompt_sha": hb.prompt_sha(prompt),
                  "nonce": NONCE},
     )
-    monkeypatch.setattr(hb, "store_for", lambda text: (store, "session_1")
+    monkeypatch.setattr(hb, "store_for", lambda text: store
                         if hb.parse_binding(text) == ("run_one", NONCE) else None)
     context = {"sdk_session_id": "session_1"}
     tracked = await hooks.create_v1_review_handout_tracker(context)(

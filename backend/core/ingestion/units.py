@@ -14,12 +14,9 @@ import threading
 from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Sequence
 
-from core.ddd_entry_lifecycle import (
-    EntryMetadata,
-    parse_entries,
-)
+from core.ddd_entry_lifecycle import parse_entries
 
 # The writer's identity marker: a comment that begins with ``cand:<id>`` (it may carry
 # more fields, ``<!-- cand:<id> | project_hint:"…" -->``). Entries cite other entries in
@@ -86,7 +83,6 @@ class Supersedes:
 
     subject_anchor: str
     object_anchor: str
-    predicate: str = "supersedes"
     inactive: bool = False
 
 
@@ -128,12 +124,11 @@ class _Sections:
 
 
 def _unit(path: str, section: str, text: str, offsets: _Offsets, start: int,
-          title: str, entry_type: str | None, baseline: Mapping[str, str],
-          taint: str | None = None) -> Unit:
+          title: str, entry_type: str | None, taint: str | None = None) -> Unit:
     raw = text.encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
     marker = cand_marker(text)
-    identity = f"cand:{marker}" if marker else baseline.get(digest, digest)
+    identity = f"cand:{marker}" if marker else digest
     byte_start = offsets(start)
     return Unit(path=path, section=section, byte_start=byte_start,
                 byte_end=byte_start + len(raw), identity=identity,
@@ -148,7 +143,7 @@ def _relative(path: Path, root: Path | None) -> str:
         return path.as_posix()
 
 
-def _parse_evolution(content: str, rel: str, baseline: Mapping[str, str]) -> list[Unit]:
+def _parse_evolution(content: str, rel: str) -> list[Unit]:
     offsets, sections = _Offsets(content), _Sections(content)
     matches = list(_H3.finditer(content))
     out: list[Unit] = []
@@ -163,11 +158,11 @@ def _parse_evolution(content: str, rel: str, baseline: Mapping[str, str]) -> lis
         block = content[match.start():end].rstrip()
         if block:
             out.append(_unit(rel, sections.before(match.start()), block, offsets,
-                             match.start(), match.group(1).strip(), None, baseline))
+                             match.start(), match.group(1).strip(), None))
     return out
 
 
-def _parse_timeline(content: str, rel: str, baseline: Mapping[str, str]) -> list[Unit]:
+def _parse_timeline(content: str, rel: str) -> list[Unit]:
     offsets, sections = _Offsets(content), _Sections(content)
     matches = list(re.finditer(r"^###\s+(\S+)\s+(.+?)\s*$", content, re.MULTILINE))
     out: list[Unit] = []
@@ -182,12 +177,11 @@ def _parse_timeline(content: str, rel: str, baseline: Mapping[str, str]) -> list
         block = content[match.start():end].rstrip()
         if block:
             out.append(_unit(rel, sections.before(match.start()), block, offsets,
-                             match.start(), match.group(2).strip(), "event", baseline))
+                             match.start(), match.group(2).strip(), "event"))
     return out
 
 
-def _parse_special_bullets(content: str, rel: str,
-                           baseline: Mapping[str, str]) -> list[Unit]:
+def _parse_special_bullets(content: str, rel: str) -> list[Unit]:
     offsets, sections = _Offsets(content), _Sections(content)
     matches = list(re.finditer(
         r"^- \[(link)\] \*\*(.+?)\*\*.*$", content, re.MULTILINE))
@@ -204,7 +198,7 @@ def _parse_special_bullets(content: str, rel: str,
         block = content[match.start():end].rstrip()
         if block:
             out.append(_unit(rel, sections.before(match.start()), block, offsets,
-                             match.start(), match.group(2).strip(), match.group(1), baseline))
+                             match.start(), match.group(2).strip(), match.group(1)))
     return out
 
 
@@ -213,33 +207,30 @@ _cache: "OrderedDict[tuple, tuple[Unit, ...]]" = OrderedDict()
 _cache_lock = threading.Lock()
 
 
-def parse_units(path: Path | str, *, root: Path | None = None,
-                baseline: Mapping[str, str] | None = None) -> list[Unit]:
+def parse_units(path: Path | str, *, root: Path | None = None) -> list[Unit]:
     """Parse one read-only markdown path into stable-addressable units.
 
-    Cached by (path, root, inode, mtime, ctime, size) when no baseline is given: card 3 parsed
+    Cached by (path, root, inode, mtime, ctime, size): card 3 parsed
     every DDD document again for every unit it judged, and chat's injection, recall
     and Read paths parse the same files. A changed file has a new key. The caller
     gets its own list; ``Unit`` is frozen."""
     file_path = Path(path)
-    key = None
-    if not baseline:
-        try:
-            # inode, device and ctime too: a copy that keeps size and mtime (copy2,
-            # rsync -t, os.utime) must not return the old offsets, which the writers
-            # cut the file at. The path as given: Unit.path and the parser follow it.
-            stat = os.stat(file_path)
-            key = (str(file_path), str(root) if root else None, str(file_path.resolve()),
-                   stat.st_ino, stat.st_dev, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
-        except OSError:
-            key = None
-        if key is not None:
-            with _cache_lock:
-                hit = _cache.get(key)
-                if hit is not None:
-                    _cache.move_to_end(key)
-                    return list(hit)
-    parsed = _parse_units(file_path, root, baseline or {})
+    try:
+        # inode, device and ctime too: a copy that keeps size and mtime (copy2,
+        # rsync -t, os.utime) must not return the old offsets, which the writers
+        # cut the file at. The path as given: Unit.path and the parser follow it.
+        stat = os.stat(file_path)
+        key = (str(file_path), str(root) if root else None, str(file_path.resolve()),
+               stat.st_ino, stat.st_dev, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+    except OSError:
+        key = None
+    if key is not None:
+        with _cache_lock:
+            hit = _cache.get(key)
+            if hit is not None:
+                _cache.move_to_end(key)
+                return list(hit)
+    parsed = _parse_units(file_path, root)
     if key is not None:
         with _cache_lock:
             _cache[key] = tuple(parsed)
@@ -248,29 +239,27 @@ def parse_units(path: Path | str, *, root: Path | None = None,
     return parsed
 
 
-def parse_text(content: str, name: str, *, rel: str = "",
-               baseline: Mapping[str, str] | None = None) -> list[Unit]:
+def parse_text(content: str, name: str, *, rel: str = "") -> list[Unit]:
     """Parse *content* as the file named *name* (``EVOLUTION.md``, ``TIMELINE.md`` or
     any other markdown file) with the same parser as ``parse_units``, for a text that
     is not (or no longer) the whole file on disk: a recall hit's unit, a context file
     read once. Not cached; ``Unit.path`` is *rel* (default *name*), byte offsets are
     into *content*."""
-    return _parse_content(content, Path(name or "unit.md"), rel or name, baseline or {})
+    return _parse_content(content, Path(name or "unit.md"), rel or name)
 
 
-def _parse_units(file_path: Path, root: Path | None, known: Mapping[str, str]) -> list[Unit]:
+def _parse_units(file_path: Path, root: Path | None) -> list[Unit]:
     content = file_path.read_text(encoding="utf-8")
-    return _parse_content(content, file_path, _relative(file_path, root), known)
+    return _parse_content(content, file_path, _relative(file_path, root))
 
 
-def _parse_content(content: str, file_path: Path, rel: str,
-                   known: Mapping[str, str]) -> list[Unit]:
+def _parse_content(content: str, file_path: Path, rel: str) -> list[Unit]:
     if file_path.name == "EVOLUTION.md":
-        return _parse_evolution(content, rel, known)
+        return _parse_evolution(content, rel)
     if file_path.name == "TIMELINE.md":
-        return _parse_timeline(content, rel, known)
+        return _parse_timeline(content, rel)
 
-    special = _parse_special_bullets(content, rel, known)
+    special = _parse_special_bullets(content, rel)
     special_starts = {unit.byte_start for unit in special}
     offsets = _Offsets(content)
     entries = parse_entries(content, skip_h3_spans=False)
@@ -286,7 +275,7 @@ def _parse_content(content: str, file_path: Path, rel: str,
         if offsets(start) in special_starts:
             continue
         out.append(_unit(rel, entry.section, entry.raw_text, offsets, start,
-                         entry.title, entry.entry_type, known, taint=entry.taint or ""))
+                         entry.title, entry.entry_type, taint=entry.taint or ""))
     if out:
         return sorted(out, key=lambda unit: unit.byte_start)
 
@@ -296,13 +285,12 @@ def _parse_content(content: str, file_path: Path, rel: str,
     start = content.find(stripped)
     title_match = re.search(r"^#\s+(.+?)\s*$", stripped, re.MULTILINE)
     title = title_match.group(1).strip() if title_match else file_path.stem
-    return [_unit(rel, "", stripped, _Offsets(content), start, title, None, known)]
+    return [_unit(rel, "", stripped, _Offsets(content), start, title, None)]
 
 
-def active_head(anchor: str, relations: Sequence[Supersedes], *,
-                existing_anchors: set[str] | None = None) -> str | None:
-    """Follow active supersedes edges to one head; cycles or missing endpoints fail closed."""
-    active = [edge for edge in relations if edge.predicate == "supersedes" and not edge.inactive]
+def active_head(anchor: str, relations: Sequence[Supersedes]) -> str | None:
+    """Follow active supersedes edges to one head; cycles fail closed."""
+    active = [edge for edge in relations if not edge.inactive]
     incoming: dict[str, list[str]] = {}
     for edge in active:
         incoming.setdefault(edge.object_anchor, []).append(edge.subject_anchor)
@@ -312,8 +300,6 @@ def active_head(anchor: str, relations: Sequence[Supersedes], *,
         if current in seen:
             return None
         seen.add(current)
-        if existing_anchors is not None and current not in existing_anchors:
-            return None
         replacements = sorted(set(incoming.get(current, [])))
         if not replacements:
             return current

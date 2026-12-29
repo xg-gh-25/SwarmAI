@@ -607,7 +607,7 @@ def _class_span(content: str, rel: str, anchor: str, section: str) -> tuple[int,
     identity = str(anchor or "").rsplit("#", 1)[-1]
     if not identity.startswith("cand:"):
         return None
-    for unit in _parse_evolution(content, rel, {}):
+    for unit in _parse_evolution(content, rel):
         if unit.identity == identity and unit.section == section and foldable(unit.text, section):
             start = content.find(unit.text)
             return (start, start + len(unit.text)) if start >= 0 else None
@@ -633,7 +633,7 @@ def unfold(content: str, unit_id: str) -> tuple[str, str] | None:
     list of the class entry holding it, the removed line), or None when no class entry of
     *content* holds that unit."""
     from .units import _parse_evolution
-    for unit in _parse_evolution(content, "", {}):
+    for unit in _parse_evolution(content, ""):
         for m in _FOLD_LINE.finditer(unit.text):
             if m.group(3) != unit_id:
                 continue
@@ -699,7 +699,7 @@ def folded_entries(workspace: Path, rel: str) -> list:
         content = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
-    folded = {m.group(3): unit.section for unit in _parse_evolution(content, rel, {})
+    folded = {m.group(3): unit.section for unit in _parse_evolution(content, rel)
               for m in _FOLD_LINE.finditer(unit.text)}
     if not folded:
         return []
@@ -892,7 +892,7 @@ def _build_plan(decision: UnitDecision | Mapping[str, Any], unit_row: Any) -> di
     for hint in vector.get("relation_hints", []):
         predicate = hint.get("predicate")
         object_anchor = hint.get("object_anchor")
-        if predicate in {"supersedes", "derived_from"} and object_anchor:
+        if predicate == "derived_from" and object_anchor:
             relations.append({"subject_anchor": new_anchor, "predicate": predicate,
                               "object_anchor": object_anchor})
     return {
@@ -1104,25 +1104,6 @@ def _relations_postcondition(conn: sqlite3.Connection, plan: Mapping[str, Any]) 
     return True
 
 
-def _would_create_cycle(conn: sqlite3.Connection, subject: str, object_anchor: str) -> bool:
-    """Return true when adding ``subject supersedes object`` would close a cycle."""
-    current = object_anchor
-    seen: set[str] = set()
-    while current not in seen:
-        if current == subject:
-            return True
-        seen.add(current)
-        row = conn.execute(
-            "SELECT object_anchor FROM ingestion_relations "
-            "WHERE subject_anchor=? AND predicate='supersedes' AND inactive=0",
-            (current,),
-        ).fetchone()
-        if row is None:
-            return False
-        current = str(row[0])
-    return True
-
-
 def folded_identities(path: Path) -> set[str]:
     """The identities (``cand:<id>``) of the units folded into a class entry of the
     EVOLUTION file at *path*: each is its fold line, with no block of its own, so
@@ -1152,24 +1133,6 @@ def _anchor_exists(anchor: str) -> bool:
         return False
 
 
-def _active_relation_head(conn: sqlite3.Connection, anchor: str) -> str:
-    current = anchor
-    seen: set[str] = set()
-    while current not in seen:
-        seen.add(current)
-        rows = conn.execute(
-            "SELECT subject_anchor FROM ingestion_relations "
-            "WHERE object_anchor=? AND predicate='supersedes' AND inactive=0",
-            (current,),
-        ).fetchall()
-        if not rows:
-            return current
-        if len(rows) != 1:
-            raise ValueError("incompatible_hits")
-        current = str(rows[0][0])
-    raise ValueError("incompatible_hits")
-
-
 def _retired(conn: sqlite3.Connection, anchor: str) -> bool:
     """Whether the entry *anchor* names left its file by a finished withdrawal (an
     override's, a move's or a person's: each is a ``user_redact`` write whose
@@ -1189,8 +1152,8 @@ def _retired(conn: sqlite3.Connection, anchor: str) -> bool:
 
 def _write_relations(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
     """Record *plan*'s relations. This step runs after the entry is on disk, so a
-    relation that cannot be recorded (unknown predicate, missing anchor, a second head,
-    a cycle) is skipped with an event: raising here left the plan at target_applied and
+    relation that cannot be recorded (unknown predicate, missing anchor)
+    is skipped with an event: raising here left the plan at target_applied and
     stopped the worker at every start. A relation to an entry that was withdrawn since
     it was declared (``_retired``: a replayed decision, such as a re-home, carries the
     relations its first review declared) is dropped without an event: the entry left by
@@ -1203,7 +1166,7 @@ def _write_relations(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
         subject = _current_anchor(conn, str(relation.get("subject_anchor") or ""))
         object_anchor = _current_anchor(conn, str(relation.get("object_anchor") or ""))
         try:
-            if predicate not in {"supersedes", "derived_from"}:
+            if predicate != "derived_from":
                 raise ValueError("unknown predicate")
             if not _anchor_exists(subject):
                 raise ValueError("anchor not found")
@@ -1213,10 +1176,6 @@ def _write_relations(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
                                 predicate, object_anchor)
                     continue
                 raise ValueError("anchor not found")
-            if predicate == "supersedes":
-                object_anchor = _active_relation_head(conn, object_anchor)
-                if _would_create_cycle(conn, subject, object_anchor):
-                    raise ValueError("cycle")
         except ValueError as exc:
             _event(conn, "relation_skipped", {"op_id": plan.get("op_id"), "relation": dict(relation),
                                               "reason": str(exc)})
@@ -1307,39 +1266,6 @@ def _todo_of(plan: Mapping[str, Any]) -> dict[str, Any] | None:
     return dict(todo) if isinstance(todo, Mapping) else None
 
 
-def _todo_spec(decision: UnitDecision | Mapping[str, Any], unit_row: Mapping[str, Any],
-               conn: sqlite3.Connection) -> dict[str, Any]:
-    """The ToDo a judged todo unit is written as, with where it came from."""
-    from .contracts_v2 import HIVE_REF_PREFIX
-    unit_id = str(_row_value(unit_row, "unit_id") or _decision_value(decision, "unit_id"))
-    group = dict(_json_value(_row_value(unit_row, "claim_group"), {}))
-    destination = _decision_value(decision, "destination") or {}
-    project = str(_model_value(destination, "project", "") or "")
-    found = conn.execute("SELECT COALESCE(source_v2, source), source_ref FROM ingestion_inbox "
-                         "WHERE id=?", (_row_value(unit_row, "candidate_id"),)).fetchone()
-    source, ref = (str(found[0] or ""), str(found[1] or "")) if found else ("", "")
-    if ref.startswith(HIVE_REF_PREFIX):
-        origin = ("dispatch_id", ref[len(HIVE_REF_PREFIX):])
-        said = f"Hive dispatch {origin[1]}"
-    else:
-        origin = ("run_id", ref)
-        said = f"run {ref}" if source == "S3" else f"{source} {ref}".strip()
-    what, why, step, acceptance = (str(group.get(k) or "").strip()
-                                   for k in ("what", "why", "next_step", "acceptance"))
-    description = "\n\n".join(part for part in (
-        what, f"Why: {why}" if why else "", f"Next step: {step}",
-        f"From {said}, Brain {project}.") if part)
-    linked = {"type": "cdf", "unit_id": unit_id, "project": project, origin[0]: origin[1],
-              "next_step": step, "acceptance": acceptance,
-              "detection_reason": f"CDF todo unit from {said}"}
-    spec = {"source": f"cdf:{unit_id}", "title": str(group.get("title") or "").strip(),
-            "description": description, "linked_context": linked, "project": project,
-            "same": group.get("same"), "acceptance": acceptance, origin[0]: origin[1],
-            **{k: group.get(k) for k in ("priority", "priority_reason")}}
-    spec["hash"] = _hash(json.dumps(spec, ensure_ascii=False, sort_keys=True).encode("utf-8"))
-    return spec
-
-
 def _apply_todo(decision: UnitDecision | Mapping[str, Any], unit_row: Mapping[str, Any],
                 conn: sqlite3.Connection) -> str:
     """Record the intent of one todo unit's ToDo, then make it (``_execute_todo``)."""
@@ -1349,7 +1275,7 @@ def _apply_todo(decision: UnitDecision | Mapping[str, Any], unit_row: Mapping[st
             "basis": vector.get("basis"), "before_hash": "", "intended_bytes": None,
             "after_hash": "", "archive_path": None, "archive_hash": None,
             "anchors_present": [], "anchors_absent": [], "relations": [],
-            "tree_manifest": {"todo": _todo_spec(decision, unit_row, conn)}}
+            "tree_manifest": {"todo": {"source": f"cdf:{unit_id}"}}}
     _insert_plan(conn, plan, _current_epoch(conn, unit_row))
     row = conn.execute("SELECT * FROM ingestion_writes WHERE op_id=?", (plan["op_id"],)).fetchone()
     return _execute_todo(conn, _load_plan(row))
@@ -1373,21 +1299,19 @@ def _abandon_todo(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
     conn.commit()
 
 
-def _refuse_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], reason: str,
-                 **vector: Any) -> str:
-    """Abandon the plan and end the unit rejected with *reason* (terminal)."""
+def _refuse_todo(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> str:
+    """Abandon the plan and end the unit rejected ``todo_off`` (terminal)."""
     epoch = int(plan.get("owner_epoch") or 0)
     row = conn.execute("SELECT decision FROM ingestion_units WHERE unit_id=?",
                        (plan["unit_id"],)).fetchone()
     decision = _json_value(row[0] if row else None, {})
     if isinstance(decision, dict):
-        decision.update(decision="reject", action="reject", reason=reason)
-        decision["version_vector"] = {**(decision.get("version_vector") or {}), **vector}
+        decision.update(decision="reject", action="reject", reason="todo_off")
     conn.execute("UPDATE ingestion_writes SET step='abandoned',updated_at=? WHERE op_id=? "
                  "AND step='planned'", (_iso(), plan["op_id"]))
     conn.execute("UPDATE ingestion_units SET state='rejected',action='reject',reason=?,decision=?,"
                  "updated_at=? WHERE unit_id=? AND state='writing' AND owner_epoch=?",
-                 (reason, json.dumps(decision, ensure_ascii=False, sort_keys=True), _iso(),
+                 ("todo_off", json.dumps(decision, ensure_ascii=False, sort_keys=True), _iso(),
                   plan["unit_id"], epoch))
     conn.commit()
     return "abandoned"
@@ -1417,7 +1341,7 @@ def _make_todo(conn: sqlite3.Connection, plan: dict[str, Any], spec: Mapping[str
     made = find_by_source_sync(str(spec["source"]))
     if made is not None:
         return _finish_todo(conn, plan, str(made["id"]))
-    return _refuse_todo(conn, plan, "todo_off")
+    return _refuse_todo(conn, plan)
 
 
 def apply_unit(decision: UnitDecision | Mapping[str, Any], unit_row: Any,

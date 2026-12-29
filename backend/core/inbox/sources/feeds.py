@@ -2,11 +2,11 @@
 
 Design: ``docs/design/2026-11-20-inbox.md`` §2 and §4. Each fetcher of
 ``core.inbox.feeds.ADAPTER_MAP`` (RSS, Hacker News, GitHub releases and
-trending, Hugging Face, ...) becomes one source kind, ``feed:<FeedType value>``. The fetchers are called
+trending, Hugging Face, ...) becomes one class, ``feed:<FeedType value>``, that
+``AllFeedsSource`` (the one registered source, kind ``feed``) pulls. The fetchers are called
 off the event loop.
 
-The feed's configuration stays in ``config.yaml`` (``feeds:``); a source names it with
-``options["feed_id"]`` (read through ``jobs.config_io.read_config``) or carries it inline as
+The feed's configuration stays in ``config.yaml`` (``feeds:``) and is handed over as
 ``options["feed"]``. Every item is a ``Message`` whose ``external_id`` is its URL (items
 without a URL have no identity and are skipped); the cursor is the newest publication
 time, and items not newer than it are dropped.
@@ -20,10 +20,10 @@ week in the list counts from there.
 
 ``extra["heat"]`` is ``{"value": number, "unit": str}`` for an item whose fetcher gives a heat.
 
-Feeds are read-only: ``can_send`` is false, ``reply`` raises ``SendFailed``, ``find_sent``
+Feeds are read-only: ``AllFeedsSource.can_send`` is false, ``reply`` raises ``SendFailed``, ``find_sent``
 finds nothing, and ``thread`` has no reply target.
 
-Key public symbols: ``FeedSource``, ``FEED_SOURCE_CLASSES``, ``create``.
+Key public symbols: ``FeedSource``, ``FEED_SOURCE_CLASSES``, ``AllFeedsSource``.
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ from typing import Any, ClassVar, Optional
 
 from core.inbox.models import Identity, Message, PullResult, SendReceipt, SourceCategory, Thread, ThreadRef
 from core.inbox.sources.base import SendFailed, SourceConfig, register_source
-from core.inbox.sources.common import SourceUnavailable, ToolGate, parse_time
+from core.inbox.sources.common import ToolGate, parse_time
 from core.inbox.feeds import ADAPTER_MAP, GROWING_SCORE
 from jobs.models import Feed, FeedType
 
@@ -62,7 +62,7 @@ def _heat(sig: Any) -> dict[str, Any]:
 
 
 class FeedSource:
-    """One feed type. Subclasses (one per ``FeedType`` in ``ADAPTER_MAP``) set the class vars."""
+    """One feed type's pull. Subclasses (one per ``FeedType`` in ``ADAPTER_MAP``) set the class vars."""
 
     kind: ClassVar[str] = "feed"
     category: ClassVar[SourceCategory] = SourceCategory.FEED
@@ -78,33 +78,8 @@ class FeedSource:
     def tool_name(cls) -> str:
         return f"fetch:{cls.feed_type.value}"
 
-    def _feed(self) -> Feed:
-        opts = self.config.options or {}
-        if isinstance(opts.get("feed"), dict):
-            feed = Feed(**opts["feed"])
-        else:
-            feed_id = str(opts.get("feed_id") or "")
-            if not feed_id:
-                raise SourceUnavailable(f"{self.config.id}: options.feed_id is not set")
-            from jobs.config_io import read_config
-
-            entries = (read_config() or {}).get("feeds") or []
-            entry = next((f for f in entries if isinstance(f, dict) and f.get("id") == feed_id), None)
-            if entry is None:
-                raise SourceUnavailable(f"{self.config.id}: no feed {feed_id!r} in config.yaml")
-            feed = Feed(**entry)
-        if feed.type != self.feed_type:
-            raise SourceUnavailable(f"{self.config.id}: feed {feed.id!r} is {feed.type.value}, not {self.feed_type.value}")
-        return feed
-
-    async def whoami(self) -> Identity:
-        return Identity(ids=frozenset(), display="")
-
-    async def can_send(self) -> bool:
-        return False
-
     async def pull(self, cursor: Optional[str]) -> PullResult:
-        feed = await asyncio.to_thread(self._feed)
+        feed = Feed(**self.config.options["feed"])
         since = parse_time(cursor) if cursor else None
         growing = self.feed_type in GROWING_SCORE
         age_h = _window_hours(feed) if growing else _DEFAULT_AGE_H
@@ -146,19 +121,6 @@ class FeedSource:
         cursor_out = (newest or since or now).isoformat()
         return PullResult(tuple(sorted(out.values(), key=lambda m: m.received_at)), cursor_out)
 
-    async def thread(self, ref: ThreadRef) -> Thread:
-        return Thread(ref=ref, messages=(), target=None)
-
-    async def reply(self, ref: ThreadRef, text: str) -> SendReceipt:
-        raise SendFailed("feeds are read-only")
-
-    async def find_sent(self, ref: ThreadRef, after: datetime, text: str) -> Optional[SendReceipt]:
-        return None
-
-    async def close(self) -> None:
-        return None
-
-
 def _feed_class(feed_type: FeedType) -> type[FeedSource]:
     name = "FeedSource_" + feed_type.value.replace("-", "_")
     return type(name, (FeedSource,), {
@@ -173,17 +135,6 @@ FEED_SOURCE_CLASSES: dict[str, type[FeedSource]] = {}
 for _type in ADAPTER_MAP:
     _cls = _feed_class(_type)
     FEED_SOURCE_CLASSES[_cls.kind] = _cls
-
-
-def create(config: SourceConfig) -> FeedSource:
-    cls = FEED_SOURCE_CLASSES.get(config.kind)
-    if cls is None:
-        raise ValueError(f"no feed fetcher for {config.kind!r}")
-    return cls(config)
-
-
-for _kind in FEED_SOURCE_CLASSES:
-    register_source(_kind, create)
 
 
 class AllFeedsSource:

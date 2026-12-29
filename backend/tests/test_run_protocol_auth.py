@@ -83,13 +83,11 @@ def consume(oracle, action="land", bindings=None, **patch):
 
 def test_exact_grant_consumes_once():
     oracle, _ = issued()
-    assert oracle.pending() == 1
     result = consume(oracle)
     assert result.ok and result.reason == "authorization consumed"
     assert isinstance(result.consumption, auth.Consumption)
     assert result.consumption.auth_event_id == "a" * 64
     assert oracle.consumption_payload(result.consumption)["request_id"] == "q1"
-    assert oracle.pending() == 0
     result = consume(oracle)
     assert not result.ok and result.reason == "authorization already consumed"
 
@@ -106,16 +104,13 @@ def test_neighbouring_identity_action_or_tree_does_not_consume(patch, part):
     oracle, _ = issued()
     result = consume(oracle, **patch)
     assert not result.ok and part in result.reason
-    assert oracle.pending() == 1  # a mismatch never burns the valid grant
+    assert consume(oracle).ok  # a mismatch never burns the valid grant
 
 
-def test_expired_and_daemon_restarted_grants_fail():
+def test_an_expired_grant_fails():
     oracle, _ = issued()
     result = consume(oracle, now=1900.1)
     assert not result.ok and result.reason == "authorization expired"
-    oracle, _ = issued()
-    oracle.clear()
-    assert consume(oracle).ok is False
 
 
 def test_concurrent_consumers_have_exactly_one_winner():

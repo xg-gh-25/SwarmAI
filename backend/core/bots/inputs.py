@@ -104,8 +104,7 @@ status word the source does not know is ``unknown``, never ``open``: ``unknown_s
 logs it once), ``file_now(thread, file)`` -> the text of ``<package>:<path>`` on the branch
 the change goes to, or None when it cannot be told, and ``changes_named(thread, file,
 text)`` -> ``[{"change", "url", "at"}]``, the merged changes a reply names (both for
-``core.bots.review_after_merge``),
-``package_links(thread)`` (links a comment may keep) and
+``core.bots.review_after_merge``) and
 ``followups(bot_id, follow)`` -> ``(threads, stops)`` (for the changes the Bot follows,
 ``core.bots.review.following``: a follow-up thread per change someone replied on, and
 ``{key: {"why": "merged" | "abandoned" | "approved", "revision": the revision it was seen
@@ -178,7 +177,6 @@ def declare_kind(kind: str) -> None:
 #: the work an input brings (module docstring)
 REPLY = "reply"
 REVIEW = "review"
-WORK = (REPLY, REVIEW)
 
 
 def work_of(adapter: Any) -> str:
@@ -607,17 +605,6 @@ class ReviewSources:
         ``changes_named``); none when it cannot say."""
         fn = getattr(self._source(thread), "changes_named", None)
         return [] if not callable(fn) else list(await fn(thread, file, text))
-
-    def package_links(self, thread: BotThread) -> list[str]:
-        """The links of the change's own packages a comment may keep (an optional
-        ``package_links(thread)`` of its source; none when it has none)."""
-        fn = getattr(_REVIEW_SOURCES.get(str((thread.ref or {}).get("source") or "")),
-                     "package_links", None)
-        try:
-            return [str(u) for u in fn(thread)] if callable(fn) else []
-        except Exception:  # noqa: BLE001 — no package link is kept then
-            logger.warning("bots inputs: package links of %s unreadable", thread.id, exc_info=True)
-            return []
 
     def configured(self) -> bool:
         for source, adapter in list(_REVIEW_SOURCES.items()):     # read in a pool thread

@@ -28,42 +28,6 @@ PRODUCERS = frozenset({"hook", "cli"})
 FORCED_BLOB_KEYS = frozenset({"raw", "prompt", "test_details", "decision_json", "hunk",
                               "report_json"})
 
-# Field paths use envelope keys directly and ``payload.<key>`` for payload keys.
-OCCURRENCE_FIELDS: dict[str, tuple[str, ...]] = {
-    "handout": ("stage", "round", "payload.expert_id", "attempt"),
-    "answer": ("payload.tool_use_id",),
-    "spawn": ("payload.tool_use_id",),
-    "spawn_rejected": ("payload.handout_event_id", "payload.tool_use_id", "payload.reason"),
-    "answer_rejected": ("payload.handout_event_id", "payload.tool_use_id", "payload.reason"),
-    "finding_occ": ("payload.answer_event_id", "ordinal"),
-    "finding_status": ("payload.answer_event_id", "ordinal"),
-    "reclassify": ("payload.canonical_id", "payload.pass", "attempt"),
-    "address": ("payload.canonical_id", "payload.pass", "attempt"),
-    "proof": ("payload.canonical_id", "payload.pass", "attempt"),
-    "validation_report": ("ordinal",),
-    "feature_checks": ("ordinal",),
-    "stage_attempt": ("stage", "attempt"),
-    "check": ("payload.stage_attempt_event_id", "payload.check_id"),
-    "transition": ("payload.from", "payload.to", "payload.trigger_event_id"),
-    "render": ("stage", "attempt", "payload.document"),
-    "render_failed": ("payload.document", "payload.source_tail_event_id"),
-    "land_intent": ("payload.stage_attempt_event_id|request_id",),
-    "land_request": ("payload.request_id",),
-    "auth": ("payload.request_id",),
-    "auth_consumed": ("payload.auth_event_id",),
-    "decision": ("payload.request_id",),
-    "human_answer": ("payload.request_id",),
-    "host_answer": ("payload.request_id",),
-    "land": ("ordinal",),
-    "partial_land": ("ordinal",),
-    "abandon": ("ordinal",),
-    "landed_as": ("ordinal",),
-    "restore": ("ordinal",),
-    "knowledge_recalled": ("payload.purpose",),
-    "metric": ("stage", "payload.name", "attempt"),
-    "turn": ("payload.message_id",),
-    "integrity": ("payload.conflict_id", "ordinal"),
-}
 
 
 
@@ -657,9 +621,6 @@ def add_event(
     authority: EventAuthority,
     events: list[dict[str, Any]],
     event: dict[str, Any],
-    *,
-    integrity_ordinal: int = 1,
-    detected_by: str = "cli",
 ) -> tuple[list[dict[str, Any]], str, dict[str, bytes]]:
     """Pure append: return ``(events, appended|duplicate|integrity, blobs)``.
 
@@ -678,10 +639,10 @@ def add_event(
         if _canonical(same) == _canonical(event):
             return out, "duplicate", {}
         integrity, blobs = make_event(
-            writer=authority.writer(detected_by),
+            writer=authority.writer("cli"),
             run_id=str(event.get("run_id") or same.get("run_id") or ""),
             kind="integrity", at=str(event.get("at") or ""),
-            stage=event.get("stage"), ordinal=integrity_ordinal,
+            stage=event.get("stage"), ordinal=1,
             ckey=str(event.get("event_id") or ""),
             prev_hash=event_digest(out[-1]) if out else None,
             payload={
@@ -691,7 +652,7 @@ def add_event(
             },
         )
         if any(old.get("event_id") == integrity["event_id"] for old in out):
-            raise EventError(f"integrity ordinal {integrity_ordinal} already used")
+            raise EventError("integrity ordinal 1 already used")
         out.append(integrity)
         return out, "integrity", blobs
     expected = event_digest(out[-1]) if out else None

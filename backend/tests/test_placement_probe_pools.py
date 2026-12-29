@@ -62,7 +62,17 @@ def _counting(world, monkeypatch):
     return made
 
 
-# ── placement and the probe with the default executor held ──────────────────────────
+async def _panel_read(car):
+    """What the Elastic Workers panel reads of a runtime (hive/agentcore_provisioner): a
+    session kept for reading, the runtime's state on the elastic_probe pool."""
+    from core import executors
+    loc = car.location("ac1")
+    inst, acct, arn = await loc._load()
+    session = await loc._sessions.session(loc.id, acct, arn["region"], "read")
+    return await executors.run_in("elastic_probe", loc._readiness, session, inst, arn)
+
+
+# ── placement and the panel's read with the default executor held ──────────────────────────
 
 async def test_offers_probe_and_open_run_finish_with_the_default_executor_held(world):  # noqa: F811
     car = world.carrier
@@ -71,7 +81,7 @@ async def test_offers_probe_and_open_run_finish_with_the_default_executor_held(w
         [o] = await car.offers(Needs())
         offers_s = time.monotonic() - t
         t = time.monotonic()
-        probe = await car.location("ac1").probe()
+        probe = await _panel_read(car)
         probe_s = time.monotonic() - t
         t = time.monotonic()
         h = await _open(world)
@@ -88,8 +98,8 @@ async def test_one_session_and_one_control_client_for_repeated_calls(world, monk
     car = world.carrier
     for _ in range(3):
         await car.offers(Needs())
-    await car.location("ac1").probe()
-    await car.location("ac1").probe()
+    await _panel_read(car)
+    await _panel_read(car)
     await _open(world)
     await _open(world, DID2)
     # one session per purpose: offers and open_run manage, the probe reads
@@ -268,7 +278,7 @@ async def test_forget_drops_only_that_session(world):  # noqa: F811
     # a session resolved meanwhile for another key (here: another purpose) stays kept
     car = world.carrier
     await car.offers(Needs())
-    await car.location("ac1").probe()
+    await _panel_read(car)
     by_purpose = {k[-1]: s for k, (_t, s) in car._located._kept.items()}
     lock = car._located.building(by_purpose["manage"])
     car._located.forget(by_purpose["manage"])

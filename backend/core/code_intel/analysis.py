@@ -65,8 +65,7 @@ def resolve_layers(layers: Iterable[str] | None) -> list[str]:
     return [name for name in LAYERS if name in wanted]
 
 
-def analyze_graph_store(graph: "GraphStore", layers: Iterable[str] | None = None,
-                        top_n: int = 10) -> dict:
+def analyze_graph_store(graph: "GraphStore", layers: Iterable[str] | None = None) -> dict:
     """Compute the requested analysis layers from *graph*. Never writes.
 
     Each layer is computed independently: one that fails is reported under
@@ -111,7 +110,7 @@ def analyze_graph_store(graph: "GraphStore", layers: Iterable[str] | None = None
                 if risk is None:
                     risk = _risk_areas(graph.get_codebase_summary().get("top_connected", []))
                 out["graph_analysis"] = analyze_graph(
-                    graph, clusters=clusters, risk_areas=risk, top_n=top_n)
+                    graph, clusters=clusters, risk_areas=risk)
             elif name == "domain_rules":
                 full = _full_graph()
                 if full is None:

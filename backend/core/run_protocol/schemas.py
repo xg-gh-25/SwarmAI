@@ -74,10 +74,8 @@ def _strict(obj: Mapping[str, Any], allowed: set[str], out: list[SchemaIssue],
 
 
 def _text(obj: Mapping[str, Any], key: str, out: list[SchemaIssue],
-          check: str, path: str, *, required: bool = True) -> str | None:
+          check: str, path: str) -> str | None:
     value = obj.get(key)
-    if value is None and not required:
-        return None
     if not isinstance(value, str) or not value.strip():
         _issue(out, check, f"{path}.{key}", "must be non-empty text")
         return None

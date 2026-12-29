@@ -181,9 +181,9 @@ def test_an_incremental_report_lists_only_what_changed_since(run):
     top = "def helper():\n    return 0\n\n\n"            # shifts api.py's lines vs the graph
     (wt / "store.py").write_text("def save(x, *, strict=False):\n    return x\n")
     (wt / "api.py").write_text(top + _API)
-    last = git_tree.write_tree(str(wt), reserved, {})
+    last = git_tree.write_tree(str(wt), reserved)
     (wt / "api.py").write_text(top + _API.replace("return save(x)", "return save(x) or None"))
-    now = git_tree.write_tree(str(wt), reserved, {})
+    now = git_tree.write_tree(str(wt), reserved)
     from core.code_intel.changed import report
     rep = report(wt, base=last, tree=now, project="P", refresh=False)
     touched = sorted([c.id for c in rep.symbols] + rep.quiet)
@@ -249,9 +249,9 @@ def test_an_r2_gets_the_callers_of_the_fixes_since_its_r1(run):
     from core.run_protocol import git_tree
     engine, wt, data = run
     reserved = (f".aidlc/deliverables/{engine.run_id}/",)
-    r1_tree = git_tree.write_tree(str(wt), reserved, {})
+    r1_tree = git_tree.write_tree(str(wt), reserved)
     (wt / "store.py").write_text("def save(y):\n    return y\n")      # the fix renames x
-    now = git_tree.write_tree(str(wt), reserved, {})
+    now = git_tree.write_tree(str(wt), reserved)
     events = [{"kind": "handout", "stage": "review", "round": 1,
                "payload": {"expert_id": "correctness", "code_trees": {"repo": r1_tree}}}]
     text = engine._r2_callers_block(events, {"repo": now})

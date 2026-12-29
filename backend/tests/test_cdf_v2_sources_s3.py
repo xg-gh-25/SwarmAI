@@ -47,10 +47,10 @@ class FakeLLM:
 
 
 def test_reflect_requires_exact_five_part_contract():
-    out = reflect.prepare(_report(), allowed_anchors={"run_event:e1"})
+    out = reflect.prepare_lenient(_report(), allowed_anchors={"run_event:e1"})
     assert out["schema"] == 2 and list(out["sections"]) == list(reflect.SECTIONS)
     with pytest.raises(reflect.ReflectError):
-        reflect.prepare({"lessons": []}, allowed_anchors=set())
+        reflect.prepare_lenient({"lessons": []}, allowed_anchors=set())
 
 
 def test_s3_option_only_human_answer_records_no_unit(monkeypatch):

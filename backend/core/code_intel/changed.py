@@ -587,7 +587,7 @@ def _imports_it(f: str, text: str, lang: str, c: "Changed", stem: str) -> bool:
                in (stem, stem.removesuffix(".js")) for ref in refs)
 
 
-def _field_reads(graph, repo: Path, c: "Changed", fields: list[str], texts: "_Texts",
+def _field_reads(graph, c: "Changed", fields: list[str], texts: "_Texts",
                  in_change: set[str]) -> list[dict]:
     """Outside code that reads a field *c* (a class) no longer has, by name: files with
     an edge into the class or its members, or importing its file."""
@@ -797,7 +797,7 @@ def _report(repo: Path, *, base: str, refresh: bool, tree: str | None,
         cap = max(MAX_CALLERS, c.breaking)            # every break is listed
         c.outside, c.more_callers = outside[:cap], max(0, len(outside) - cap)
         if d is not None and d.removed_fields:
-            c.field_reads = _field_reads(graph, repo, c, d.removed_fields, texts_w, in_change)
+            c.field_reads = _field_reads(graph, c, d.removed_fields, texts_w, in_change)
         mentions = _mentions(repo, c, {x.file for x in found} | in_change, texts_w)
         c.mentions, c.more_mentions = mentions[:MAX_MENTIONS], max(0, len(mentions) - MAX_MENTIONS)
         if c.breaking or c.outside or c.mentions or c.unconfirmed or c.field_reads:

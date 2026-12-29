@@ -283,7 +283,7 @@ def test_every_public_engine_mutator_takes_the_operation_lock():
     from core.run_protocol.engine import RunEngine
     mutators = ["gate0_start", "request_decision", "prepare_land_request",
                 "execute_land_request", "normal_land", "prepare_reflect", "note_transcript",
-                "measure_usage", "abandon", "restore", "resume", "stage_complete",
+                "abandon", "restore", "resume", "stage_complete",
                 "review_start", "review_address", "review_proof", "answer_decision",
                 "relayed_answer",
                 "reflect_complete", "finish_not_landed", "ensure_worktrees",

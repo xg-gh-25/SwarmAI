@@ -11,8 +11,6 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 from tests.test_cdf_s7_review import _cli_transcript, _conversation, model  # noqa: F401
 from tests.test_cdf_todo_contract import todo
 from tests.test_cdf_v2_e2e import SESSION, _drain, cdf_env  # noqa: F401 -- the fixture
@@ -47,10 +45,10 @@ def test_open_work_keeps_two_todos() -> None:
     # a todo is open_work only
     wrong = reflect.prepare_lenient({"practices": [todo()]}, allowed_anchors={"run_event:e1"})
     assert wrong["sections"]["practices"] == []
-    # the strict form takes the five sections, open_work among them
-    strict = reflect.prepare({k: v for k, v in report.items() if k != "gaps"} | {
+    # a report of the five sections, open_work among them, loses nothing
+    strict = reflect.prepare_lenient({k: v for k, v in report.items() if k != "gaps"} | {
         "delivered": [_event()], "open_work": [todo()]}, allowed_anchors={"run_event:e1"})
-    assert len(strict["sections"]["open_work"]) == 1
+    assert len(strict["sections"]["open_work"]) == 1 and strict["dropped"] == []
     assert reflect.nothing_kept_warning(
         out, out["dropped"]) is None
 
@@ -114,15 +112,13 @@ def _s7_inbox() -> list[dict]:
         conn.close()
 
 
-@pytest.mark.parametrize("worker", [False, True])
-def test_no_review_records_a_todo(cdf_env, tmp_path, monkeypatch, model, worker) -> None:
-    """The host's session review and a worker Hive's alike: no todo kind, no todo_units in
-    the schema, and a todo the model gives anyway is invalid and queued nowhere."""
+def test_no_review_records_a_todo(cdf_env, tmp_path, monkeypatch, model) -> None:
+    """No todo kind, no todo_units in the schema, and a todo the model gives anyway is
+    invalid and queued nowhere."""
     from core.ingestion.sources import s7_review
-    monkeypatch.setattr("core.app_role.is_worker", lambda: worker)
-    assert "todo" not in s7_review.allowed_kinds()
+    assert "todo" not in s7_review.ALLOWED_KINDS
     assert "todo_units" not in s7_review.review_schema()["properties"]
-    prompt = s7_review.build_prompt(s7_review.allowed_kinds(), {"user_messages": 1}, "", "")
+    prompt = s7_review.build_prompt(s7_review.ALLOWED_KINDS, {"user_messages": 1}, "", "")
     assert "gap" not in prompt.lower()
     assert "pitfall" in prompt
     sdk = _cli_transcript(tmp_path, monkeypatch)

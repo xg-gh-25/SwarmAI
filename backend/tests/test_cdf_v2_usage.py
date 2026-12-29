@@ -25,8 +25,8 @@ def conn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     value.close()
 
 
-def test_usage_schema_active_head_and_last_used_fallback(conn) -> None:
-    from core.ingestion.usage import last_used, record_usage
+def test_a_use_of_a_replaced_entry_counts_for_its_active_head(conn) -> None:
+    from core.ingestion.usage import record_usage
 
     tables = {row[0] for row in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'")}
@@ -44,12 +44,10 @@ def test_usage_schema_active_head_and_last_used_fallback(conn) -> None:
                     '[]','[]','[]','done',?,?)""",
         (_at(-2), _at(-2)),
     )
-    assert last_used(conn, old) == _at(-2)
     record_usage(old, "recall_injected", "session-1", at=_at(-1), conn=conn)
     assert tuple(conn.execute(
         "SELECT anchor,kind,session_id FROM unit_usage").fetchone()) == (
         head, "recall_injected", "session-1")
-    assert last_used(conn, old) == _at(-1)
 
 
 def test_usage_retention_keeps_newest_historical_row_per_anchor(conn) -> None:
@@ -182,32 +180,6 @@ def test_resolved_unit_evidence_dispatches_cited_usage(
     )
     assert result.status == "queued"
     assert calls == [([anchor], "cited_as_evidence", "session-3")]
-
-
-def test_bootstrap_progress_counts_candidates_by_project(conn) -> None:
-    from core.ingestion.queries import bootstrap_progress
-
-    rows = [
-        ("s7-done", "S7", "asset:a", "done", "ProjectA"),
-        ("s7-pending", "S7", "asset:b", "partial_pending", "ProjectA"),
-        ("s4-done", "S4", "backfill:repo:sha", "done", "ProjectA"),
-        ("s4-live", "S4", "commit:repo:sha", "done", "ProjectA"),
-        ("other", "S7", "asset:c", "done", "ProjectB"),
-    ]
-    for item_id, source, source_ref, state, project in rows:
-        conn.execute(
-            """INSERT INTO ingestion_inbox(
-                 id,idem_key,source,source_ref,lane,payload,payload_schema,content_hash,
-                 envelope,project_snapshot,project_candidates,state,created_at,source_v2,project_hint
-               ) VALUES(?,?,?,?,?,'{}','v','h','{}','{}','[]',?,?,?,?)""",
-            (item_id, item_id, source, source_ref, "scheduled", state, _at(-1), source, project),
-        )
-    assert bootstrap_progress(conn, "ProjectA") == {
-        "project": "ProjectA", "terminal": 2, "total": 3, "pending": 1,
-        "s7": {"terminal": 1, "total": 2},
-        "s4_backfill": {"terminal": 1, "total": 1},
-    }
-    assert bootstrap_progress(conn, "Missing")["total"] == 0
 
 
 def test_missing_section_parks_without_retry_then_requeues_and_writes(

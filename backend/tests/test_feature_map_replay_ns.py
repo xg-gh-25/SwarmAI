@@ -383,14 +383,14 @@ def test_only_a_plain_file_inside_the_sandbox_is_evidence(tmp_path):
 def test_results_are_read_as_data(tmp_path):
     good = {"feature": "a", "result": "pass", "walk": "w" * 900, "project": "regular", "reason": None,
             "error": {"x": 1}, "duration_s": "soon", "evidence": "/etc/passwd", "retries": 1,
-            "last_status": "passed", "commit": "made up"}
+            "commit": "made up"}
     raw = [good, {**good, "feature": "not-asked"}, {**good, "result": "certified"}, "x", None,
            {**good, "feature": []}, {**good, "feature": {}}, {**good, "result": ["pass"]}]
     [one] = replay_ns.checked(raw, {"a"}, tmp_path)
     assert one == {"feature": "a", "result": "pass", "walk": "w" * 500, "project": "regular", "reason": "",
-                   "error": "", "duration_s": 0.0, "evidence": [], "retries": 1, "last_status": "passed"}
+                   "error": "", "duration_s": 0.0, "evidence": []}
     assert replay_ns.checked({"feature": "a"}, {"a"}, tmp_path) == []
-    [odd] = replay_ns.checked([{**good, "walk": "a\ud800b", "last_status": "\ud800"}], {"a"}, tmp_path)
+    [odd] = replay_ns.checked([{**good, "walk": "a\ud800b"}], {"a"}, tmp_path)
     assert odd["walk"] == "a?b" and json.dumps(odd, ensure_ascii=False).encode("utf-8")
     for seconds, want in ((10 ** 400, 0.0), (float("nan"), 0.0), (float("inf"), 0.0), (-1, 0.0), (2, 2.0)):
         assert replay_ns.checked([{**good, "duration_s": seconds}], {"a"}, tmp_path)[0]["duration_s"] == want

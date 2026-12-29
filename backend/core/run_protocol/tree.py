@@ -23,7 +23,7 @@ from typing import Any
 
 from core.run_protocol.identifiers import IdentifierError, validate_run_id
 
-TreeWriter = Callable[[str, tuple[str, ...], Mapping[str, bytes]], str]
+TreeWriter = Callable[[str, tuple[str, ...]], str]
 TreeDiffer = Callable[[str, str, str], list[dict[str, Any]]]
 ReservedLister = Callable[[str, str], list[str]]
 RESERVED_TEMPLATE = ".aidlc/deliverables/{run_id}/"
@@ -79,15 +79,15 @@ def build_code_trees(
 ) -> dict[str, str]:
     """Build every repo's code tree, excluding this run's reserved directory.
 
-    ``write_tree(root, excludes, overlays)`` must behave like a temporary git index:
+    ``write_tree(root, excludes)`` must behave like a temporary git index:
     the worktree's index with its tracked files as on disk (what git was told; an
     untracked file nobody added is not part of the change), exclude every listed
-    repo-relative path, overlay the supplied bytes, then return ``git write-tree``. No
+    repo-relative path, then return ``git write-tree``. No
     caller may substitute a diff for it.
     """
     excluded = (_reserved_empty(repos, run_id, list_reserved),)
     return {
-        name: _tree(write_tree(root, excluded, {}), name)
+        name: _tree(write_tree(root, excluded), name)
         for name, root in _repos(repos)
     }
 

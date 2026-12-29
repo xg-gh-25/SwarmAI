@@ -7,7 +7,7 @@ import pytest
 
 from core.inbox.models import SourceCategory, ThreadRef
 from core.inbox.sources.base import SendFailed, SourceConfig
-from core.inbox.sources.feeds import FEED_SOURCE_CLASSES, create
+from core.inbox.sources.feeds import FEED_SOURCE_CLASSES, AllFeedsSource
 from core.inbox.feeds import ADAPTER_MAP
 from jobs.models import RawSignal
 
@@ -31,9 +31,7 @@ _signals.calls = []
 
 def _source(feed=FEED):
     cfg = SourceConfig(id="feed-x", kind=f"feed:{feed['type']}", backend="feed", options={"feed": feed})
-    src = create(cfg)
-    src._fetcher = _signals
-    return src
+    return FEED_SOURCE_CLASSES[cfg.kind](cfg, fetcher=_signals)
 
 
 def test_every_adapter_map_fetcher_is_a_feed_kind():
@@ -54,18 +52,12 @@ async def test_pull_wraps_the_fetcher_and_filters_by_cursor():
 
 
 async def test_feeds_are_read_only():
-    src = _source()
+    src = AllFeedsSource(SourceConfig(id="feed", kind="feed", backend="feed", options={"feeds": [FEED]}))
     assert not await src.can_send()
     with pytest.raises(SendFailed):
         await src.reply(ThreadRef("feed:hacker-news", {"url": "https://news.example/1"}), "hi")
     assert await src.find_sent(ThreadRef("feed:hacker-news", {"url": "u"}), NOW, "hi") is None
     assert (await src.thread(ThreadRef("feed:hacker-news", {"url": "u"}))).target is None
-
-
-async def test_feed_of_another_type_is_refused():
-    cfg = SourceConfig(id="f", kind="feed:rss", backend="feed", options={"feed": FEED})
-    with pytest.raises(Exception, match="not rss"):
-        await create(cfg).pull(None)
 
 
 # The store keeps ONE source row for every enabled feed: id and kind "feed", with the feeds
@@ -74,7 +66,6 @@ async def test_feed_of_another_type_is_refused():
 
 from jobs.models import FeedType  # noqa: E402
 from core.inbox.sources.base import create_source  # noqa: E402
-from core.inbox.sources.feeds import AllFeedsSource  # noqa: E402
 
 RSS = {"id": "blog", "name": "A blog", "type": "rss", "config": {"url": "https://blog.example/feed"}}
 COMMUNITY = {"id": "gh-tier1", "name": "Community tier 1", "type": "github-community", "config": {}}

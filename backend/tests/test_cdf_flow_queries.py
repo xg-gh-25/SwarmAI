@@ -98,16 +98,6 @@ def test_overview_stats_and_health_queries(seeded: Path, monkeypatch: pytest.Mon
     assert "recurrence" not in health   # replaced by the correction ledger
 
 
-def test_list_filters_page_cap_and_window_cap(seeded: Path):
-    result = queries.list_items({"source": "remember", "store": "MEMORY", "state": "written",
-                                 "reason": _REDACTABLE_REASON, "keyword": "keep",
-                                 "time": 1000, "page_size": 500}, 1)
-    assert result["total"] == 1
-    assert result["page_size"] == 50
-    assert result["window_days"] == 30
-    assert result["items"][0]["id"] == "c1"
-
-
 def test_detail_is_capped_redacted_complete_and_path_confined(seeded: Path, tmp_path: Path):
     conn = sqlite3.connect(seeded)
     huge = "x" * (20 * 1024)
@@ -135,7 +125,6 @@ def test_detail_is_capped_redacted_complete_and_path_confined(seeded: Path, tmp_
 def test_every_query_preserves_database_bytes(seeded: Path, tmp_path: Path):
     before = digest(seeded)
     queries.flow_overview("7d")
-    queries.list_items({"time": 30}, 1)
     queries.item_detail("c1", tmp_path)
     queries.daily_stats(30)
     queries.health()

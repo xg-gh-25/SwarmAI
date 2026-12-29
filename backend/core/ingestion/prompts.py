@@ -2,7 +2,7 @@
 
 - ``UntypedOutput``: a reply that is not the declared typed answer (truncated, missing,
   invalid); deterministic for the same input, so it is not retried.
-- ``prompt_hash``: the stable hash a version vector records for a prompt.
+- ``prompt_hash``: the stable hash a prompt is recorded by.
 """
 from __future__ import annotations
 

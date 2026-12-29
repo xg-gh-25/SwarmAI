@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Sequence
+from typing import Sequence
 
 from core import transcript_usage
 from core.run_protocol.store import AuditStore
@@ -56,7 +56,7 @@ def _ledger_attribution(store: AuditStore, by_model: dict, stage: str) -> "float
 
 
 def measure(store: AuditStore, *, transcript_ids: Sequence[str], created_at: str,
-            finished_at: str | None = None, stage: str = "reflect") -> dict[str, Any]:
+            finished_at: str | None = None, stage: str = "reflect") -> None:
     paths = transcript_usage.resolve_transcripts(transcript_ids)
     if not paths:
         raise UsageError("no trusted transcript resolved for this run")
@@ -93,5 +93,3 @@ def measure(store: AuditStore, *, transcript_ids: Sequence[str], created_at: str
                          stage=stage, attempt=attempt,
                          payload={"name": name, "value": number})
         existing = store.read_events()
-    return {**value, "input_tokens_with_cache_creation": combined_input,
-            "transcripts": len(paths)}

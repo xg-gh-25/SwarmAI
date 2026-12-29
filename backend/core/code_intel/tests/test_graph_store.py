@@ -549,24 +549,6 @@ class TestIncrementalUpdate:
         assert len(nodes) == 0
 
 
-# ── Batch query with >450 items ─────────────────────────────────────────
-
-
-class TestBatchQuery:
-    def test_large_batch(self, store):
-        """Verify _batch_query correctly handles >450 items."""
-        nodes = [
-            _make_node(f"n{i}", name=f"fn_{i}", file_path=f"src/f{i}.py")
-            for i in range(600)
-        ]
-        store.upsert_nodes(nodes)
-
-        ids = [f"n{i}" for i in range(600)]
-        tmpl = "SELECT id FROM code_nodes WHERE id IN ({placeholders})"
-        results = GraphStore._batch_query(store._conn, tmpl, ids)
-        assert len(results) == 600
-
-
 # ── Transaction rollback on error ────────────────────────────────────────
 
 
@@ -589,29 +571,6 @@ class TestTransactionRollback:
             "SELECT COUNT(*) FROM code_nodes WHERE id = 'safe'"
         ).fetchone()[0]
         assert count == 1
-
-
-# ── find_dependents ──────────────────────────────────────────────────────
-
-
-class TestFindDependents:
-    def test_finds_importing_files(self, store):
-        store.upsert_nodes([
-            _make_node("lib_fn", file_path="lib/utils.py", name="helper"),
-            _make_node("app_fn", file_path="app/main.py", name="run"),
-        ])
-        store.upsert_edges([_make_edge("app_fn", "lib_fn", edge_type="imports")])
-        deps = store.find_dependents("lib/utils.py")
-        assert "app/main.py" in deps
-
-    def test_excludes_self(self, store):
-        store.upsert_nodes([
-            _make_node("a", file_path="x.py"),
-            _make_node("b", file_path="x.py"),
-        ])
-        store.upsert_edges([_make_edge("a", "b")])
-        deps = store.find_dependents("x.py")
-        assert "x.py" not in deps
 
 
 # ── Codebase summary ────────────────────────────────────────────────────

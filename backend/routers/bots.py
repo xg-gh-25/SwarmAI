@@ -149,7 +149,7 @@ def _bot_or_404(bot_id: str) -> str:
     return bot_id
 
 
-#: the replies-waiting keys of a Bot that is not the Inbox Bot: none apply (cards.attention)
+#: the replies-waiting keys of a Bot that is not the Inbox Bot: none apply (cards.waiting_keys)
 _NO_REPLIES: frozenset = frozenset()
 
 
@@ -247,7 +247,7 @@ def _list(reply_threads: Optional[frozenset] = None) -> list[dict]:
 
 
 async def _reply_threads() -> Optional[frozenset]:
-    """The attention keys of what waits for the person in the Inbox (cards.attention): a
+    """The attention keys of what waits for the person in the Inbox (cards.waiting_keys): a
     thread that waits on their reply, and what they must do within the week
     (``core.inbox.agenda``: notices that are one thing to do count once). None when they
     cannot be read."""

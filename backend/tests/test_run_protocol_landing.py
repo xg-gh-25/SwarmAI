@@ -6,6 +6,7 @@ oracle, and actual commit-tree/ff-only integration. No production repositories.
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -197,9 +198,12 @@ def test_a_request_prepared_with_the_report_in_its_delivery_tree_is_refused_clea
     def old_shape(repos, run_id, code_trees, report, report_sha, list_reserved):
         out = real(repos, run_id, code_trees, report, report_sha, list_reserved)
         for name, root in repos.items():
-            out[name]["delivery_tree"] = git_tree.write_tree(
-                root, (tree.reserved_dir(run_id),),
-                {tree.reserved_dir(run_id) + "REPORT.md": report})
+            path = Path(root) / tree.reserved_dir(run_id) / "REPORT.md"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(report)
+            _git(root, "add", "-f", str(path))
+            out[name]["delivery_tree"] = git_tree.write_tree(root, ())
+            _git(root, "rm", "-q", "-f", str(path))
         return out
     monkeypatch.setattr(tree, "build_delivery_trees", old_shape)
     monkeypatch.setattr(checks, "evaluate", lambda cid, ctx: (True, "old landing"))

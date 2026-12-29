@@ -61,8 +61,11 @@ def test_lg3_on_git_fails_for_a_delivery_tree_carrying_the_report(tmp_path):
     code = build_code_trees({"repo": str(repo)}, "run_one", write_tree, list_reserved)
     report = b"# Audit\n"
     digest = hashlib.sha256(report).hexdigest()
-    with_report = write_tree(str(repo), (".aidlc/deliverables/run_one/",),
-                             {".aidlc/deliverables/run_one/REPORT.md": report})
+    path = repo / ".aidlc/deliverables/run_one/REPORT.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(report)
+    _git(repo, "add", "-f", str(path))
+    with_report = write_tree(str(repo), ())
     binding = {"code_tree": code["repo"], "delivery_tree": with_report, "report_sha": digest}
     ok, detail = check_lg3(repo=str(repo), run_id="run_one", binding=binding,
                            rendered_report_sha=digest, diff_trees=diff_trees)

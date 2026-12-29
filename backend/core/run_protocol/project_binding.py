@@ -1,7 +1,7 @@
 """Which DDD project a run belongs to (design docs/design/2026-10-26-run-knowledge.md
 §3.2): decided by the repos' bindings, never by a name the agent types.
 
-- ``resolve(project, repos)`` -> ``Binding(project, has_ddd, bound_repos, notes)``.
+- ``resolve(project, repos)`` -> ``Binding(project, has_ddd, notes)``.
   A repo is bound when some ``Projects/<P>/bindings.yaml`` names its main checkout
   (``repo_changes.bound_projects``; a linked worktree counts as its main checkout).
   ``--project`` is first given the existing folder's spelling (case ignored,
@@ -25,7 +25,6 @@ from typing import Mapping
 class Binding:
     project: str
     has_ddd: bool
-    bound_repos: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
 
@@ -64,9 +63,8 @@ def resolve(project: str, repos: Mapping[str, str]) -> Binding:
                              f"are bound to project {owner}. Use --project {owner}")
         notes = [f"repo {n} is not bound to project {owner}; this run still belongs to "
                  f"{owner}" for n in unbound]
-        return Binding(owner, has_ddd_docs(owner),
-                       sorted(n for n, p in by_repo.items() if p), notes)
+        return Binding(owner, has_ddd_docs(owner), notes)
     notes = [f"repo {n} is not bound to any project, so this run uses the project you "
              f"named ({project}); bind it in Projects/<P>/bindings.yaml to give its runs a "
              "DDD" for n in unbound]
-    return Binding(project, has_ddd_docs(project), [], notes)
+    return Binding(project, has_ddd_docs(project), notes)

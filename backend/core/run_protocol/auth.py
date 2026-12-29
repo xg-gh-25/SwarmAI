@@ -23,8 +23,6 @@ from core.run_protocol.identifiers import IdentifierError, validate_run_id
 
 ACTIONS = frozenset({"land", "land_skip_tests", "discard_snapshot", "accept_finding",
                      "confirm_landed"})
-_HEX40 = set("0123456789abcdef")
-_HEX64 = set("0123456789abcdef")
 
 
 class AuthorizationError(ValueError):
@@ -268,14 +266,3 @@ class AuthorizationOracle:
             if payload != expected:
                 raise AuthorizationError("Consumption was not issued by this oracle")
             return copy.deepcopy(payload)
-
-    def clear(self) -> None:
-        """Daemon restart semantics: every unconsumed grant becomes invalid."""
-        with self._lock:
-            self._grants.clear()
-            self._consumptions.clear()
-
-    def pending(self) -> int:
-        """Number of registered, not-yet-consumed grants (diagnostics only)."""
-        with self._lock:
-            return sum(not grant.consumed for grant in self._grants.values())

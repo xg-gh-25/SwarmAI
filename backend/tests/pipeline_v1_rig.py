@@ -529,7 +529,7 @@ class Rig:
         if stage == "reflect":
             # the daemon's background REFLECT (D1), as the hook schedules it
             from core.run_protocol import reflect_job
-            reflect_job.process_run(self.engine())
+            reflect_job.finish_in_cli(self.engine())
             return self.v1("status")
         raise AssertionError(f"no happy step for stage {stage!r}")
 

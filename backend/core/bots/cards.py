@@ -37,7 +37,7 @@ measure's weekly-report row (``report.rows``: baseline, current reading, what it
 compared with, the change and its ``trend``); a share's change is in points. No reading of
 it: no headline (an unknown is never a 0).
 
-Public: ``DEFAULT_HEADLINE_BY_INPUT``, ``headline_measure``, ``headline``, ``attention``,
+Public: ``DEFAULT_HEADLINE_BY_INPUT``, ``headline_measure``, ``headline``,
 ``waiting_keys``, ``card_facts``.
 """
 from __future__ import annotations
@@ -90,12 +90,6 @@ def waiting_keys(bot_id: str, *, draft: bool, open_escalations: Optional[Iterabl
     if changed:
         keys.add(f"records:{bot_id}")
     return keys
-
-
-def attention(bot_id: str, **facts) -> Optional[int]:
-    """How many things wait for the person (module docstring)."""
-    keys = waiting_keys(bot_id, **facts)
-    return None if keys is None else len(keys)
 
 
 def by_kind(keys: Optional[Iterable[str]]) -> dict[str, int]:

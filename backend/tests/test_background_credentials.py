@@ -250,7 +250,7 @@ def _extract_ok(session="s2"):
 
     class _Empty:
         def extract(self, prompt):
-            return llm.JudgeResult({}, {}, "{}")
+            return llm.JudgeResult({})
 
     common.extract_and_enqueue("S2", f"session:{session}", "text", (), evidence_range={"from": 1},
                                session_id=session, allowed_kinds=("cognition",), llm=_Empty())

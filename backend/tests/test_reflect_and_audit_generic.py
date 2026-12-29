@@ -5,6 +5,8 @@ What is tested:
 - the REPORT lists the lessons kept in the run, escaped, as plain text;
 - the trace matrix has no result column (no runner, no pass semantics); the audit
   details and the REPORT list each TEST report's commands and results;
+- Quality counts a finding closed by a reported test as closed only when R2 judged
+  the test ADEQUATE, and reports how many were confirmed by review;
 - a TEST report whose blob cannot be read is shown as unreadable, never raised.
 
 ``_audit`` builds a minimal audit; other audit tests import it.
@@ -50,6 +52,16 @@ def test_trace_matrix_has_no_result_and_reports_list_commands():
     assert audit["details"]["test_reports"]["repo"][1]["result"] == "fail"
     report = render(audit, fmt="report")
     assert "go test ./pkg" in report and "go vet ./..." in report and "shadowed err" in report
+
+
+def test_quality_counts_a_reported_test_closure_only_when_review_confirmed_it():
+    base = {"kind": "behavior", "severity": "HIGH", "file": "a.go", "line": 1,
+            "claim": "c", "expert": "correctness"}
+    confirmed = {**base, "canonical_id": "CF-1", "status": "closed_proven", "r2_status": "ADEQUATE"}
+    pending = {**base, "file": "b.go", "canonical_id": "CF-2", "status": "closed_proven", "r2_status": None}
+    q = _audit(findings=[confirmed, pending])["summary"]["quality"]
+    assert (q["findings_closed"], q["findings_confirmed"], q["findings_total"]) == (1, 1, 2)
+    assert q["verdict"] == "WARN"
 
 
 def test_an_unreadable_test_report_blob_does_not_break_the_completed_audit(tmp_path):

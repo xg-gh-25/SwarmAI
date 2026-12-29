@@ -1726,16 +1726,13 @@ def _listed(page: str, host: str, package: str, commit: str, folder: str) -> lis
     return out
 
 
-async def set_alias(alias: str, *, host: Optional[str] = None, server_id: Optional[str] = None,
-                    own_changes: Optional[bool] = None, state_dir: Optional[Path] = None,
-                    client: Any = None) -> dict:
+async def set_alias(alias: str, *, host: Optional[str] = None, own_changes: Optional[bool] = None,
+                    state_dir: Optional[Path] = None, client: Any = None) -> dict:
     """Validate *alias* and the review *host* (the saved one when none is given) by one
     read of the queue, save them in the source options and return them. *own_changes*,
     when given, sets whether the person's own queue page is read too (the saved choice
     is kept when None); when on, the validating read reads that page as well."""
     options = load_options(state_dir)
-    if server_id:
-        options["server_id"] = server_id
     if own_changes is not None:
         options["own_changes"] = bool(own_changes)
     probe = CruxReviewSource(options, client=client, state_dir=state_dir)

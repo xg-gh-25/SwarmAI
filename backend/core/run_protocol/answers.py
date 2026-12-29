@@ -39,10 +39,8 @@ class ParsedAnswer:
     verdict: str | None
     findings: tuple[dict[str, Any], ...]
     statuses: tuple[dict[str, Any], ...]
-    missing_statuses: tuple[str, ...]
     integrity: tuple[str, ...]
     errors: tuple[str, ...]
-    raw: str
 
     @property
     def answer_payload(self) -> dict[str, Any]:
@@ -228,6 +226,6 @@ def parse_answer(
         state = "parsed"
     return ParsedAnswer(
         state=state, verdict=verdict, findings=tuple(findings),
-        statuses=tuple(statuses), missing_statuses=missing,
-        integrity=tuple(integrity), errors=tuple(errors), raw=text,
+        statuses=tuple(statuses),
+        integrity=tuple(integrity), errors=tuple(errors),
     )

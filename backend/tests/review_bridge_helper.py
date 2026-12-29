@@ -17,11 +17,22 @@ class ReviewHookBridge:
         return prompt if hb.bind_spawn(self.store, prompt, tool_use_id) else None
 
     def record_answer(self, prompt: str, final_text: str, *, completed_at: str):
-        return hb.record_answer(self.store, prompt, final_text, completed_at=completed_at,
-                                session_id=self.session_id)
+        return hb.record_answer(self.store, prompt, final_text, completed_at=completed_at)
 
     def record_usage(self, usage, *, completed_at: str) -> None:
         hb.record_usage(self.store, usage, completed_at=completed_at)
+
+
+def record_fix_pass(review, value, *, at: str, attempt: int):
+    """Write the events of the fixing pass *value* (``plan_fix_handoff``) one by one, with no
+    R2 handout: the log a pass left half-written has. Returns the plan's result."""
+    result, specs = review.plan_fix_handoff(value, at=at, attempt=attempt)
+    for spec in specs:
+        spec = dict(spec)
+        review.store.append_new(writer=review.store.authority.writer("cli"),
+                                kind=spec.pop("kind"), at=spec.pop("at"),
+                                payload=spec.pop("payload"), **spec)
+    return result
 
 
 def answer_review(engine, started, text: str = "NO FINDINGS", *, session_id: str = "s",

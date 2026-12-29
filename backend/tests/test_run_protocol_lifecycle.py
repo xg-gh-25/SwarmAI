@@ -451,12 +451,6 @@ def test_terminal_events_end_active_without_human_question(kind):
                                                else "abandoned")
 
 
-def test_every_not_landed_reason_has_one_quality_result():
-    got = {reason: lc.quality_result(reason) for reason in lc.NOT_LANDED_REASONS}
-    assert {r for r, result in got.items() if result == "BLOCK"} == lc.QUALITY_BLOCK_REASONS
-    assert set(got.values()) == {"BLOCK", "N/A"}
-
-
 def test_only_decision_can_enter_awaiting_human():
     stream = Stream("full")
     candidates = [

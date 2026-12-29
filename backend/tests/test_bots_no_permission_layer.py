@@ -433,7 +433,7 @@ def test_old_stored_policy_loads_harmlessly(tmp_path, monkeypatch):
     try:
         with conn:
             record_hashes._insert(conn, BOT, "policy", "0" * 64)
-            record_hashes._insert(conn, record_hashes.GLOBAL, "visibility", "1" * 64)
+            record_hashes._insert(conn, "*", "visibility", "1" * 64)
     finally:
         conn.close()
     # an older version's ledger: an open reply-class proposal, a class change, an automatic send

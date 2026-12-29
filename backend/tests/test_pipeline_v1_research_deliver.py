@@ -5,9 +5,7 @@ What is tested:
 - 1: after reflect-prepare, `next` on a research run says stage-complete, never
   report-tests; following `next` to the end gives landing == "no_code";
 - 2: `land` on a research run is refused before any event is written, and the run
-  still ends no_code;
-- 3: reflect.prepare accepts relation "new" when dedup candidates exist and keeps the
-  candidates on the lesson; a relation target outside the candidates names them.
+  still ends no_code.
 Driven through the CLI rig (a separate pipeline-v1 process per command).
 """
 import pytest

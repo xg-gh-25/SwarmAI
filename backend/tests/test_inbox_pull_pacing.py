@@ -242,7 +242,6 @@ async def test_new_conversation_sources_default_to_150_and_existing_rows_keep_th
     assert store.default_interval_s("slack") == 150
     assert store.default_interval_s("github") == 150
     assert store.default_interval_s("mail") == 900, "mail stays at 15 minutes"
-    assert store.default_interval_s("feed", "feed") == 21_600
 
     monkeypatch.setattr(store, "_enabled_feeds", lambda: [])
     await fx.add_source("old", interval_s=900)                  # the person's existing source

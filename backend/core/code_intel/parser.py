@@ -739,10 +739,10 @@ def _tree_sitter_live(language: str) -> bool:
 
 # ── Utility ─────────────────────────────────────────────────────────────
 
-def _sanitize_name(s: str, max_len: int = 256) -> str:
+def _sanitize_name(s: str) -> str:
     """Strip control characters, cap length. Prevents adversarial identifiers."""
     cleaned = "".join(ch for ch in s if ch in ("\t", "\n") or ord(ch) >= 0x20)
-    return cleaned[:max_len]
+    return cleaned[:256]
 
 
 def _qualify(name: str, file_path: str, enclosing_class: str | None = None) -> str:
@@ -1017,7 +1017,6 @@ def _build_file_scope_regex(content: str, language: str) -> tuple[dict[str, str]
 
 def _resolve_call_target(
     call_name: str, file_path: str, import_map: dict, defined_names: set,
-    enclosing_class: str | None = None,
 ) -> str:
     """Priority: local definition > imported symbol > leave bare."""
     if call_name in defined_names:
@@ -1441,7 +1440,6 @@ def _extract_from_tree(tree, path_str: str, language: str,
                             continue  # a class cannot extend itself (self-edge guard)
                         target = _resolve_call_target(
                             base_name, path_str, import_map, defined_names,
-                            enclosing_class=None,
                         )
                         edges.append(CodeEdge(
                             source_id=qn, target_id=target,
@@ -1522,7 +1520,7 @@ def _extract_from_tree(tree, path_str: str, language: str,
                         conf = BUILTIN_NAME_CONFIDENCE
                 else:
                     target = _resolve_call_target(call_name, path_str, import_map,
-                                                 defined_names, enclosing_class)
+                                                 defined_names)
                     conf = 1.0 if QUALIFIED_SEPARATOR in target else 0.5
                 if target is not None:
                     edges.append(CodeEdge(
@@ -1981,11 +1979,6 @@ _SQL_DYNAMIC_ASSIGN = re.compile(
              |\bTABLESPACE\b|\bENABLE\b|\bDISABLE\b|\bTRUNCATE\b)""",
     re.IGNORECASE | re.VERBOSE)
 
-# Map the matched multi-word verb → a compact operation token for the edge_type.
-_SQL_OP_TOKEN = {
-    "CREATE": "CREATE", "INSERT": "INSERT", "UPDATE": "UPDATE", "DELETE": "DELETE",
-    "ALTER": "ALTER", "TRUNCATE": "TRUNCATE", "DROP": "DROP", "MERGE": "MERGE",
-}
 
 # Sentinel target for a dynamic write whose table name is a RUNTIME-CONCATENATED
 # variable rather than a literal (run_28a8f99d G3). Real HLR:
@@ -2059,8 +2052,7 @@ def _sql_dynamic_sql_edges(content, rel_path, headers):
 
     seen_tables: set[str] = set()
     for m in _SQL_DYNAMIC_ASSIGN.finditer(scan):
-        op_word = m.group(2).split()[0].upper()
-        op = _SQL_OP_TOKEN.get(op_word, op_word)
+        op = m.group(2).split()[0].upper()
         table = _sanitize_name(m.group(3))
         if not table:
             continue
@@ -2105,8 +2097,7 @@ def _sql_dynamic_sql_edges(content, rel_path, headers):
             continue
         seen_unresolved_procs.add(proc)
         line = scan[:m.start()].count("\n") + 1
-        op_word = m.group(2).split()[0].upper()
-        op = _SQL_OP_TOKEN.get(op_word, op_word)
+        op = m.group(2).split()[0].upper()
         if _SQL_DYNAMIC_UNRESOLVED not in seen_tables:
             seen_tables.add(_SQL_DYNAMIC_UNRESOLVED)
             nodes.append(CodeNode(
@@ -2122,7 +2113,7 @@ def _sql_dynamic_sql_edges(content, rel_path, headers):
     return nodes, edges
 
 
-def _sql_call_edges(content: str, rel_path: str, import_map: dict,
+def _sql_call_edges(content: str, rel_path: str,
                     defined_names: set) -> list["CodeEdge"]:
     """Extract SQL call edges, denoised via the DEFINED-NAMES WHITELIST.
 
@@ -2238,7 +2229,7 @@ def _regex_fallback(path: Path, repo_root: Path) -> ParseResult:
     # body model (see _sql_call_edges); every other language keeps the original
     # def|function|func window scan BYTE-IDENTICALLY (AC7 — no behavior change).
     if lang == "sql":
-        edges.extend(_sql_call_edges(content, rel_path, import_map, defined_names))
+        edges.extend(_sql_call_edges(content, rel_path, defined_names))
         # Run2: dynamic-SQL write targets (invisible to the static call graph).
         # Reuse the SAME procedure segmentation the def-extraction used.
         _dyn_headers = list(_SQL_DEF_HEADER.finditer(def_scan))
@@ -2394,9 +2385,7 @@ def parse_file_with_status(path: Path, repo_root: Path) -> tuple[ParseResult, st
     return fallback, "ok"
 
 
-def parse_repo_with_coverage(
-    repo_root: Path, languages: list[str] | None = None
-) -> ParseRepoResult:
+def parse_repo_with_coverage(repo_root: Path) -> ParseRepoResult:
     """
     Walk repo, parse all source files, and account for EVERY file seen (Run AB).
 
@@ -2427,7 +2416,6 @@ def parse_repo_with_coverage(
         })
         return ParseRepoResult(results=[], coverage_holes=coverage_holes, status="partial")
 
-    lang_filter = set(languages) if languages else None
     files_to_parse: list[Path] = []
     unknown_ext_counts: dict[str, int] = {}
     unknown_ext_examples: dict[str, list[str]] = {}
@@ -2451,8 +2439,6 @@ def parse_repo_with_coverage(
             continue
         suffix = path.suffix
         if suffix in LANGUAGE_MAP:
-            if lang_filter and LANGUAGE_MAP[suffix] not in lang_filter:
-                continue
             files_to_parse.append(path)
         elif path.name in _EXTENSIONLESS_SOURCE_NAMES:
             # DoD-C (run_dd13fb03, §24.3): a source-like build/config file with no

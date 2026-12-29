@@ -131,7 +131,6 @@ from core.hive_records import ROUND_MARK, ROUNDS_DIR  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
-KIND = AGENTCORE
 SERVICE = "bedrock-agentcore"
 CONTROL_SERVICE = "bedrock-agentcore-control"
 #: the port the Hive backend listens on in the microVM (the supervisor serves 8080)
@@ -140,8 +139,6 @@ BACKEND_PORT = 8081
 MAX_RUN_S = 28800
 #: how long until a new session can take work: first call ~17 s + backend start ~35 s
 START_S = 60.0
-#: the platform's minimum runtime session id length
-SID_MIN_LEN = 33
 AUTH_HEADER = "X-Swarm-Hive-Auth"
 ENDPOINT_HEADER = "x-amzn-bedrock-agentcore-runtime-session-endpoint-url"
 RUN_USER = "swarm-run"
@@ -350,11 +347,6 @@ def _boto_config(timeout: float):
                                      retries={"max_attempts": 1, "mode": "standard"})
 
 
-def _resolve_session(acct: dict, region: str, purpose: str):
-    """``_session_for``, looked up when called (what LocationSessions resolves through)."""
-    return _session_for(acct, region, purpose)
-
-
 def _session_key(location_id: str, acct: dict, region: str, purpose: str) -> Optional[tuple]:
     """What a kept session is reused for: the location, then what ``hive.accounts.session_for``
     decides on (core/swarm_out ``_s3_key``: the account row with its credentials hashed, the
@@ -384,8 +376,7 @@ class LocationSessions:
     session whose credentials were refused is dropped (``forget``): kept, it would be handed
     out for the rest of SESSION_CACHE_S without session_for's check."""
 
-    def __init__(self, resolve: Any = _resolve_session) -> None:
-        self._resolve = resolve
+    def __init__(self) -> None:
         self._kept: dict[tuple, tuple[float, Any]] = {}
         #: (id of the session, service, region, timeout) -> (that session, its client)
         self._clients: dict[tuple, tuple[Any, Any]] = {}
@@ -403,7 +394,7 @@ class LocationSessions:
         from core import executors
         key = _session_key(location_id, acct, region, purpose)
         if key is None:
-            return await executors.run_in("elastic_session", self._resolve, acct, region, purpose)
+            return await executors.run_in("elastic_session", _session_for, acct, region, purpose)
         got = self._kept.get(key)
         if got is not None and time.monotonic() - got[0] < SESSION_CACHE_S:
             return got[1]
@@ -420,7 +411,7 @@ class LocationSessions:
     async def _resolved(self, key: tuple, acct: dict, region: str, purpose: str) -> Any:
         from core import executors
         try:
-            session = await executors.run_in("elastic_session", self._resolve, acct, region, purpose)
+            session = await executors.run_in("elastic_session", _session_for, acct, region, purpose)
         finally:
             got = self._pending.get(key)
             if got is not None and got[1] is asyncio.current_task():
@@ -519,7 +510,7 @@ MAX_ATTEMPTS = 20
 
 def session_id_for(dispatch_id: str, round: int, attempt: int = 1) -> str:
     """The runtime session id of one attempt at one round of a dispatch: derived from the
-    three, at least SID_MIN_LEN characters. Each start of a round is a new attempt
+    three (36 characters or more: the platform wants at least 33). Each start of a round is a new attempt
     (``AgentCoreLocation.open_run``): a session id that was asked for once is never asked
     for again, because its microVM's supervisor refuses a second start (``started``) and a
     released one is marked ended here."""
@@ -528,8 +519,6 @@ def session_id_for(dispatch_id: str, round: int, attempt: int = 1) -> str:
             or type(attempt) is not int or not 1 <= attempt <= MAX_ATTEMPTS:
         raise ValueError("not a dispatch id, round and attempt")
     sid = f"swarm-out-{dispatch_id}-round-{round:04d}" + (f"-try-{attempt:02d}" if attempt > 1 else "")
-    if len(sid) < SID_MIN_LEN:
-        sid += "-" + "0" * (SID_MIN_LEN - len(sid) - 1)
     return sid
 
 
@@ -1348,11 +1337,9 @@ class AgentCoreLocation:
     carrier = AGENTCORE
 
     def __init__(self, location_id: str, name: Optional[str] = None,
-                 row: Optional[tuple[dict, Optional[dict]]] = None,
                  sessions: Optional[LocationSessions] = None):
         self.id = location_id
         self.name = name or location_id
-        self._row = row
         #: the carrier's kept sessions (``AgentCoreCarrier.location``); a location made on
         #: its own resolves its own
         self._sessions = sessions if sessions is not None else LocationSessions()
@@ -1367,7 +1354,6 @@ class AgentCoreLocation:
         if acct is None or arn is None or not BUCKET_RE.fullmatch(inst.get("s3_bucket") or ""):
             raise AgentCoreError(f"Elastic Workers {inst.get('name')} has no account, runtime or bucket")
         self.name = str(inst.get("name") or self.id)
-        self._row = (inst, acct)
         return inst, acct, arn
 
     def _readiness(self, session: Any, inst: dict, arn: dict) -> dict[str, Any]:
@@ -1416,16 +1402,6 @@ class AgentCoreLocation:
         elif out["active"] >= out["quota"]:
             out["blocked"] = "at_quota"
         return out
-
-    async def probe(self) -> dict[str, Any]:
-        """The runtime's state and session count; touches no run. The session is kept
-        (``LocationSessions``), the runtime read on the elastic_probe pool: never the
-        default executor."""
-        from core import executors
-        inst, acct, arn = await self._load()
-        session = await self._sessions.session(self.id, acct, arn["region"], "read")
-        got = await executors.run_in("elastic_probe", self._readiness, session, inst, arn)
-        return {"carrier": AGENTCORE, "name": self.name, **got}
 
     async def open_run(self, dispatch_id: str, round: int, deadline: Any,
                        needs: Optional[Needs] = None) -> RunHandle:
@@ -1674,8 +1650,7 @@ class AgentCoreCarrier:
             arn = parse_runtime_arn(inst.get("runtime_arn"))
             if acct is None or arn is None or not BUCKET_RE.fullmatch(inst.get("s3_bucket") or ""):
                 continue
-            loc = AgentCoreLocation(str(inst["id"]), str(inst.get("name") or inst["id"]), (inst, acct),
-                                    self._located)
+            loc = AgentCoreLocation(str(inst["id"]), str(inst.get("name") or inst["id"]), self._located)
             try:
                 # kept (LocationSessions): placement runs on every dispatch, and a session plus
                 # client built per call took 28 s with one CPU-bound thread
@@ -1894,7 +1869,7 @@ class AgentCoreCarrier:
                          event_hooks={"response": swarm_out.hive_event_hooks()["response"]},
                          **({"transport": self._transport} if self._transport is not None else {}))
 
-    async def outputs(self, handle: RunHandle, dispatch_id: str, row: Optional[dict] = None) -> dict[str, Any]:
+    async def outputs(self, handle: RunHandle, dispatch_id: str, row: dict) -> dict[str, Any]:
         """Take the round's new record entries from S3 into this machine's kept record
         (``hive_records.pull``'s result: ``{supported, seq, closed, last_at, error}``) and
         its check records (``check_records``, None when it wrote none or it did not read).
@@ -1904,9 +1879,6 @@ class AgentCoreCarrier:
         sid, did, rnd = _parse_handle(handle)
         if did != dispatch_id:
             raise ValueError("the handle is not this dispatch's")
-        if row is None:
-            from core import swarm_out
-            row = await asyncio.to_thread(swarm_out._log_row_of, dispatch_id)
         bucket = _bucket_of(handle)
         try:
             s3 = await self._s3(handle)

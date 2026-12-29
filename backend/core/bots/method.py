@@ -87,7 +87,7 @@ def read_method(name: str) -> dict:
 
 def drift(accepted: dict, name: str) -> Optional[dict]:
     """What the Bots page says of method *name* against the accepted copy:
-    ``{"name", "accepted_sha", "upstream_sha", "newer", "why"}``; None when the Bot has no
+    ``{"name", "upstream_sha", "newer", "why"}``; None when the Bot has no
     method. ``newer``: the skill's file differs from the copy that runs. Never raises."""
     if not name:
         return None
@@ -98,7 +98,7 @@ def drift(accepted: dict, name: str) -> Optional[dict]:
         why = ""
     except MethodError as exc:
         upstream, why = None, str(exc)
-    return {"name": name, "accepted_sha": copy.get("sha"), "upstream_sha": upstream,
+    return {"name": name, "upstream_sha": upstream,
             "newer": bool(copy.get("sha") and upstream and upstream != copy.get("sha")),
             "why": why}
 

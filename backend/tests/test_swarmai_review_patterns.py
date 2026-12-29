@@ -38,8 +38,7 @@ class sp:
 
     @staticmethod
     def parse_review_patterns(text):
-        guide = review_md.parse(text)
-        return list(guide.header), [_d(r) for r in guide.rows]
+        return [_d(r) for r in review_md.parse(text).rows]
 
     @staticmethod
     def row_applies(row, paths, diff=""):
@@ -61,7 +60,7 @@ _TSX = "desktop/src/pages/ChatPage.tsx"
 
 
 def _rows():
-    return sp.parse_review_patterns(_PATTERNS.read_text(encoding="utf-8"))[1]
+    return sp.parse_review_patterns(_PATTERNS.read_text(encoding="utf-8"))
 
 
 def _selected(paths, diff=""):
@@ -70,12 +69,11 @@ def _selected(paths, diff=""):
 
 
 
-def test_real_review_patterns_parses_with_header_and_every_row():
+def test_real_review_patterns_parses_every_row():
     text = _PATTERNS.read_text(encoding="utf-8")
-    header, rows = sp.parse_review_patterns(text)
+    rows = sp.parse_review_patterns(text)
     raw = [l for l in text.splitlines() if l.startswith("| RP")]
     assert len(rows) == len(raw) >= 80
-    assert header[0].startswith("| # |") and set(header[1]) <= set("|-: ")
 
 
 def test_every_row_has_exactly_one_match_token():

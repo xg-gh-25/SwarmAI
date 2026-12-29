@@ -161,5 +161,5 @@ def sync_repo_after_head_move(project_dir: str | Path, repo_root: str | Path,
         return None
     files = rr.list_files(Path(root))
     result = index_repo_docs(project_dir.name, match["name"], root, files=files)
-    result["survey_refreshed"] = refresh_repo_docs(project_dir, match["name"], root, files=files)
+    refresh_repo_docs(project_dir, match["name"], root, files=files)
     return result

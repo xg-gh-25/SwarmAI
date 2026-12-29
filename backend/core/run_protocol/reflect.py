@@ -10,8 +10,6 @@
   section and ``closes`` on its events: the section is dropped and the field taken off
   the event, each named, the rest kept. Only a report that is not the five-part form at
   all (the old lesson list) is refused.
-- ``prepare`` is the strict form: the same validation, and any dropped entry raises
-  (the RF re-check of a report already prepared).
 - ``ReflectError`` reports malformed, cross-section, or foreign-evidence content.
 
 Old lesson-list artifacts are intentionally incompatible.
@@ -133,16 +131,3 @@ def prepare_lenient(report: Mapping[str, Any], *, allowed_anchors: set[str]) -> 
             rows.append(unit)
         sections[section] = rows
     return {"schema": SCHEMA, "sections": sections, "dropped": dropped}
-
-
-def prepare(report: Mapping[str, Any], *, allowed_anchors: set[str]) -> dict[str, Any]:
-    """Validate and normalize one complete five-part report; any entry that
-    ``prepare_lenient`` would drop raises instead."""
-    if not isinstance(report, Mapping) or set(report) != set(SECTIONS):
-        raise ReflectError(f"reflect report must contain exactly: {', '.join(SECTIONS)}")
-    document = prepare_lenient(report, allowed_anchors=allowed_anchors)
-    if document["dropped"]:
-        first = document["dropped"][0]
-        where = first["section"] + (f"[{first['index']}]" if first["index"] is not None else "")
-        raise ReflectError(f"{where} {first['reason']}")
-    return {"schema": document["schema"], "sections": document["sections"]}

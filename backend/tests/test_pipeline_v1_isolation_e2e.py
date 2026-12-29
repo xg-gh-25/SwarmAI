@@ -42,7 +42,7 @@ def test_two_runs_editing_same_file_have_distinct_trees_and_events(tmp_path, mon
     roots = [engine.effective_repos()["repo"] for engine in (a,b)]
     for root, value in zip(roots, ("a", "b")):
         __import__("pathlib").Path(root, "same.py").write_text(f"value='{value}'\n")
-    trees = [git_tree.write_tree(root, (f".aidlc/deliverables/{engine.run_id}/",), {})
+    trees = [git_tree.write_tree(root, (f".aidlc/deliverables/{engine.run_id}/",))
              for root, engine in zip(roots, (a,b))]
     assert trees[0] != trees[1]
     assert (repo / "same.py").read_text() == "value='base'\n"
@@ -57,9 +57,9 @@ def test_two_runs_editing_same_file_have_distinct_trees_and_events(tmp_path, mon
 def test_shared_checkout_changes_never_enter_isolated_tree(tmp_path, monkeypatch):
     repo, (engine, _other) = _engines(tmp_path, monkeypatch)
     root = engine.effective_repos()["repo"]
-    before = git_tree.write_tree(root, (f".aidlc/deliverables/{engine.run_id}/",), {})
+    before = git_tree.write_tree(root, (f".aidlc/deliverables/{engine.run_id}/",))
     (repo / "same.py").write_text("value='shared'\n")
-    after = git_tree.write_tree(root, (f".aidlc/deliverables/{engine.run_id}/",), {})
+    after = git_tree.write_tree(root, (f".aidlc/deliverables/{engine.run_id}/",))
     assert before == after
 
 

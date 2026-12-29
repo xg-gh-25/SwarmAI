@@ -27,8 +27,6 @@ def test_direct_registers_no_document_or_decision_check():
     ids = {spec.check_id for spec in checks._for("direct")}
     gone = {i for i in ids if i.startswith(("RQ-", "DS-", "DC-"))} | (ids & {"TS-4"})
     assert not gone, gone
-    for check_id in ("RQ-1", "DS-9a", "TS-4", "DC-2"):
-        assert "direct" in checks.EXEMPTIONS[("direct", check_id)].lower()
     assert [s.check_id for s in checks.stage_checks("direct", "build")] == ["BX-3"]
 
 

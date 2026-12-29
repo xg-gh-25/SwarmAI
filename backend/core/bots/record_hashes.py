@@ -51,9 +51,9 @@ until it has been unreadable for ``UNREADABLE_BOUND_S``: then it is reported as 
 the person sees it in Needs You. When the database cannot be read, ``RecordsUnchecked`` is
 raised.
 
-Public: ``KINDS``, ``STORE_KINDS``, ``GLOBAL``, ``RecordsUnchecked``, ``WRITE_LOCK``,
+Public: ``KINDS``, ``STORE_KINDS``, ``RecordsUnchecked``, ``WRITE_LOCK``,
 ``record_path``, ``note``, ``standing``, ``changed``, ``confirm``, ``baseline``, ``baseline_v32``,
-``WORDS`` (``WORDS_EN``; ``WORDS_ZH`` the same words in Chinese), ``UNREADABLE_BOUND_S``.
+``WORDS``, ``UNREADABLE_BOUND_S``.
 """
 from __future__ import annotations
 
@@ -73,8 +73,6 @@ KINDS = ("goal", "accepted", "state", "watch", "definition")
 STORE_KINDS = ("goal", "accepted", "state", "watch")
 #: the kinds of schema v31 still checked (``baseline``); v32 added the others (``baseline_v32``)
 V31_KINDS = ("goal", "accepted")
-#: the Bot id the global ``visibility`` row of earlier versions is kept under (never checked)
-GLOBAL = "*"
 _FILES = {"goal": "goal.jsonl", "accepted": "accepted.json",
           "state": "state.json", "watch": "watch.json",
           "auto_reply": "auto_reply.json"}
@@ -82,27 +80,16 @@ _FILES = {"goal": "goal.jsonl", "accepted": "accepted.json",
 #: ``state.json`` would resume a paused Bot; every acceptance writes one, ``store.accept``)
 _MISSING_IS_CHANGE = frozenset({"state"})
 #: how the Bot page and Needs You name a record
-WORDS_EN = {"goal": "its goal",
-            "accepted": "what you accepted (SOP, inputs)",
-            "state": "whether it is paused", "watch": "the people and projects it watches",
-            "definition": "its definition (bot.yaml)"}
-#: the same words in Chinese, for the Needs You item when the app runs in Chinese
-#: (core/ui_language; the Bot's own status reason stays English)
-WORDS_ZH = {"goal": "它的目标",
-            "accepted": "你接受过的内容（SOP、输入）",
-            "state": "它是否暂停", "watch": "它关注的人和项目",
-            "definition": "它的定义（bot.yaml）"}
-WORDS = WORDS_EN
+WORDS = {"goal": "its goal",
+         "accepted": "what you accepted (SOP, inputs)",
+         "state": "whether it is paused", "watch": "the people and projects it watches",
+         "definition": "its definition (bot.yaml)"}
 #: how long a record file may be unreadable before it is reported as changed
 UNREADABLE_BOUND_S = 15 * 60
 
 
 class RecordsUnchecked(RuntimeError):
     """The database could not be read or written: the records were not checked."""
-
-
-def _owner(bot_id: str, kind: str) -> str:
-    return bot_id
 
 
 def record_path(bot_id: str, kind: str) -> Path:
@@ -129,7 +116,6 @@ def _connect() -> sqlite3.Connection:
 
 
 def _insert(conn: sqlite3.Connection, bot_id: str, kind: str, sha: Optional[str]) -> None:
-    bot_id = _owner(bot_id, kind)
     conn.execute(
         "INSERT INTO bot_record_hashes (bot_id, kind, version, sha256, at) "
         "SELECT ?, ?, COALESCE(MAX(version), 0) + 1, ?, ? FROM bot_record_hashes "
@@ -221,7 +207,7 @@ def changed(bot_id: str) -> list[str]:
         for kind in KINDS:
             if kind == "definition" and not accepted:
                 continue        # a draft's definition: checked by the enable form, not here
-            key = (_owner(bot_id, kind), kind)
+            key = (bot_id, kind)
             try:
                 sha = _sha(bot_id, kind)
             except OSError as exc:

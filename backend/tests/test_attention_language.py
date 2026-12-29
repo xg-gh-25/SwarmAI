@@ -7,7 +7,7 @@ is built with the ``ui_language`` setting unset, ``en`` and ``zh``:
   they were before the text moved into tables (tests/fixtures/attention_text_en.json,
   recorded from the code before the change);
 - ``zh``: title, summary and detail are the ``_TEXT_ZH`` entries (and core/carriers/ssh
-  ``_WORDS_ZH``, core/bots/record_hashes ``WORDS_ZH``) with the values filled in, values
+  ``_WORDS_ZH``) with the values filled in, values
   from the source unchanged; no fixed English sentence of the tables is left in them;
 - the language changes nothing but those three fields: ids, ``dispatch.message``,
   ``dispatch.context``, tier, source and brain are the same in both.
@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from core import attention_authority as aa
-from core.bots import ledger, record_hashes
+from core.bots import ledger
 from core.carriers import ssh
 from hive import ssh_provisioner as sp
 from schemas.todo import TODO_LIFECYCLE
@@ -237,7 +237,7 @@ def test_chinese_text_and_nothing_else_changes(name, monkeypatch, tmp_path):
 def _fragments():
     """Every fixed English run of words in the tables (the text between placeholders)."""
     out = set()
-    for table in (aa._TEXT_EN, ssh._WORDS_EN, record_hashes.WORDS_EN):
+    for table in (aa._TEXT_EN, ssh._WORDS_EN):
         for value in table.values():
             for literal, *_ in string.Formatter().parse(value):
                 piece = literal.strip(" .:;,·—()\"'")
@@ -256,15 +256,13 @@ def test_no_fixed_english_left_in_chinese(name, monkeypatch, tmp_path):
 
 
 def test_tables_are_paired():
-    for en, zh in ((aa._TEXT_EN, aa._TEXT_ZH), (ssh._WORDS_EN, ssh._WORDS_ZH),
-                   (record_hashes.WORDS_EN, record_hashes.WORDS_ZH)):
+    for en, zh in ((aa._TEXT_EN, aa._TEXT_ZH), (ssh._WORDS_EN, ssh._WORDS_ZH)):
         assert set(en) == set(zh)
         for key in en:
             fields = [{f for _l, f, _s, _c in string.Formatter().parse(t[key]) if f is not None}
                       for t in (en, zh)]
             assert fields[0] == fields[1], key
             assert not _CJK.search(en[key]), key
-    assert record_hashes.WORDS is record_hashes.WORDS_EN   # the Bot's own status reason
 
 
 def test_a_language_change_reaches_the_next_read(monkeypatch, tmp_path):

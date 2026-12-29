@@ -18,8 +18,7 @@
   review (measured 2026-11-02: up to 1.7M tokens written per call, 97% of CDF spend), and
   it left what to read to the model. The record is cut into windows of ``WINDOW_CHARS``
   (``s2_session.windows``).
-- Turn one: the agent writes the units (cognition, reference, event; on a worker Hive
-  also todo, ``allowed_kinds``), each citing
+- Turn one: the agent writes the units (cognition, reference, event), each citing
   what it rests on (the index's user messages and declared checks' Bash exit status, or the record's
   items) and, for the user's words, a ``user_quote`` copied verbatim.
 - Turn two, in the same conversation: for each unit, code retrieves the entries it may
@@ -56,10 +55,8 @@ from . import extract_llm, s2_session
 logger = logging.getLogger(__name__)
 
 REVIEW_VERSION = "cdf-review-r20-v1"
+# no todo: a ToDo is made only when the person asks for one (the person's rule, 2026-12-24)
 ALLOWED_KINDS = ("cognition", "reference", "event")
-# A worker Hive's review records the same kinds: no review leaves a todo, since a ToDo is
-# made only when the person asks for one (the person's rule, 2026-12-24).
-WORKER_KINDS = ALLOWED_KINDS
 # the General Brain's corrections closest to a new correction; EVOLUTION's are all shown (a
 # class entry is long and ranks badly: 26 of 36 corrections of an existing class were never
 # shown it, so they were declared new)
@@ -78,12 +75,6 @@ REVIEW_TIMEOUT_S = 1800
 
 # (session to resume or None, cwd, prompt, schema, model) -> (answer, session id)
 Runner = Callable[..., Any]
-
-
-def allowed_kinds() -> tuple[str, ...]:
-    """The kinds this machine's review records: a worker Hive's include todo."""
-    from core.app_role import is_worker
-    return WORKER_KINDS if is_worker() else ALLOWED_KINDS
 
 
 def _key(item: dict[str, Any]) -> str:
@@ -177,7 +168,6 @@ def _measured(session_id: str, rows: list[dict[str, Any]],
 # a call's outcome line: what the work concluded is in what the agent said, and the
 # record holds no tool output body; a declared check's Bash exit status is read (design
 # 2026-11-02-cdf-extraction-input).
-_UNREAD_BLOCKS = frozenset({"thinking", "redacted_thinking"})
 _TOOL_BLOCKS = frozenset({"tool_use", "tool_result"})
 _CHANGE_FIELDS = ("path", "status")
 
@@ -401,19 +391,6 @@ _WHERE = """Where a unit goes follows from what you declare and what it rests on
   customer, an outside product) goes under its own name."""
 
 
-def _left_work(allowed: tuple[str, ...]) -> str:
-    """What the review does with work the session leaves for later."""
-    if "todo" not in allowed:
-        return ("Work left for later is not recorded here: the session's activity row says "
-                "where it stopped.")
-    return ("Work you said in the record that you leave for later is a todo: one piece of "
-            "work of one project, what is to be done and why it is not done yet, its first concrete step, "
-            "what counts as done (acceptance), its priority with one sentence why, citing "
-            "the item of what you said where you left it for later. Never a release step "
-            "(push, build, restart, deploy), never work you only inferred was unfinished, never "
-            "a correction of a Brain entry (that is a cognition unit's overrides).")
-
-
 def build_prompt(allowed: tuple[str, ...], sig: dict[str, Any], index: str, record: str,
                  part: tuple[int, int] = (1, 1), projects: list[str] | None = None,
                  general: list[str] | None = None, left_out: list[str] | tuple[str, ...] = ()) -> str:
@@ -441,7 +418,8 @@ def build_prompt(allowed: tuple[str, ...], sig: dict[str, Any], index: str, reco
         "A weak point the record leaves that stays true until it is fixed is a pitfall: the "
         "condition it goes wrong under and how to recognise it; one opened and solved within "
         "the record is not. A state of the moment (a test red on main, a review still "
-        "running, a choice waiting for the person) is written nowhere. " + _left_work(allowed),
+        "running, a choice waiting for the person) is written nowhere. Work left for later is "
+        "not recorded here: the session's activity row says where it stopped.",
         "A decision, milestone or incident is an event, worded as it stands now "
         '("the outage of X resolved by Y", not "root cause of X found" when the fix followed); '
         "a later step of work an event already records is that event, declared in the next "
@@ -450,8 +428,7 @@ def build_prompt(allowed: tuple[str, ...], sig: dict[str, Any], index: str, reco
         "own: it is a step of the work it belonged to, and a lesson is only the general rule "
         "that would have caught it, when that rule holds beyond this one piece of code.",
         *ks.NOT_KNOWLEDGE[1:]]))
-    later = ("Work you said you leave for later is a todo (item 7)." if "todo" in allowed else
-             "The next steps of the work are not recorded here: the session's own activity "
+    later = ("The next steps of the work are not recorded here: the session's own activity "
              "row says where it stopped.")
     return f"""A conversation you had with the person has been quiet for an hour; it may go on
 later, and an earlier review of it may already have recorded part of it. Review the work
@@ -535,7 +512,7 @@ def review_schema() -> dict[str, Any]:
     the tool block opens the cached prefix, so with two schemas turn two re-sent all of turn
     one uncached (measured 2026-11-02: cache read 592 tokens of a 51K-77K turn). Each turn's
     prompt says which part to fill; the other is left empty."""
-    schema = extract_llm.unit_schema(allowed_kinds(), extra=())
+    schema = extract_llm.unit_schema(ALLOWED_KINDS)
     return {**schema, "properties": {**schema["properties"], "relations": RELATIONS}}
 
 
@@ -979,9 +956,6 @@ def _candidates(units: list[Any], workspace: Path, project: str | None,
     general = [e for e in corrections if e.path != relations_v2.EVOLUTION_FILE]
     out = []
     for unit in units:
-        if getattr(unit, "kind", "") == "todo":
-            out.append([])           # a todo is no entry: it relates to none of them
-            continue
         text = relations_v2.unit_text(unit)
         # ranked like every other pool: the earlier unit a unit restates or finishes is
         # about the same thing, so it is among the closest
@@ -998,42 +972,6 @@ def _candidates(units: list[Any], workspace: Path, project: str | None,
             out.append(relations_v2.candidates(text, events, also=also))
         else:
             out.append(relations_v2.candidates(text, pool, also=also))
-    return out
-
-
-def _own_words(session_id: str, evidence: list[str]) -> bool:
-    """Whether *evidence* cites an item of what the agent itself said in this session
-    (a text block of its reply, ``s2_session.window_roots``), read from the record of
-    the session's inputs; the kind of the item decides, never its text."""
-    from core import session_inputs
-    ids = [a[len("event:"):] for a in evidence if a.startswith("event:")]
-    path = session_inputs._db_path()
-    if not ids or not path.exists():
-        return False
-    marks = ",".join("?" for _ in ids)
-    try:
-        with sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True, timeout=5.0) as conn:
-            return conn.execute(
-                f"SELECT 1 FROM session_inputs WHERE session_id=? AND kind='agent_message' "
-                f"AND ref LIKE '%:text' AND event_id IN ({marks}) LIMIT 1",
-                (session_id, *ids)).fetchone() is not None
-    except sqlite3.Error:
-        logger.warning("s7_review: session inputs unreadable; todo not kept", exc_info=True)
-        return False
-
-
-def _todos_kept(units: list[Any], result: Any, session_id: str) -> list[Any]:
-    """*units* with only the todos a worker review may record: each citing the agent's own
-    words (the rest recorded invalid, with why)."""
-    out = []
-    for unit in units:
-        if getattr(unit, "kind", "") != "todo":
-            out.append(unit)
-        elif _own_words(session_id, list(unit.evidence)):
-            out.append(unit)
-        else:
-            result.invalid_units.append({"raw": unit.model_dump(mode="json"),
-                                         "reason": "todo_without_own_words"})
     return out
 
 
@@ -1093,7 +1031,6 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
     from core.session_inputs import tool_calls
     calls = tool_calls(transcript)
     schema = review_schema()
-    allowed = allowed_kinds()
     from core.project_registry import list_project_names
     projects = list_project_names()
     from core.ingestion.queries import read_general_subjects
@@ -1112,7 +1049,7 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
                                         lead, lead_reply)
         record, shown_anchors, aliases = _record(window, roots, user_events)
         anchors = tuple(dict.fromkeys(anchors + shown_anchors))
-        prompt = build_prompt(allowed, sig, index, record, (number, len(chunks)), projects, general,
+        prompt = build_prompt(ALLOWED_KINDS, sig, index, record, (number, len(chunks)), projects, general,
                               covered.left_out)
         attempt = api_v2.ExtractionAttempt(
             source="S7", attempt_id=f"attempt:{uuid.uuid4().hex}", extractor_version=REVIEW_VERSION,
@@ -1127,18 +1064,17 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
             with attribute("S7"):
                 answer, fork_id = _turn(run, None, cwd, prompt, schema, model=model)
                 result = extract_llm._validate(
-                    extract_llm.units_from_answer(_cited(answer, aliases), allowed), allowed)
-                if "todo" not in allowed:
-                    # a todo list in a host review's answer: no ToDo is left this way here
-                    result.invalid_units += [{"raw": raw, "reason": "todo_not_on_host"} for raw in
-                                             (answer or {}).get("todo_units") or []]
+                    extract_llm.units_from_answer(_cited(answer, aliases), ALLOWED_KINDS),
+                    ALLOWED_KINDS)
+                # a todo list in the answer: no ToDo is left this way
+                result.invalid_units += [{"raw": raw, "reason": "todo_not_on_host"} for raw in
+                                         (answer or {}).get("todo_units") or []]
                 bad = [u for u in result.units if not set(u.evidence) <= set(anchors)]
                 for unit in bad:
                     result.invalid_units.append({"raw": unit.model_dump(mode="json"),
                                                  # cites an anchor it was not shown
                                                  "reason": "evidence_not_in_index"})
                 units = [u for u in result.units if u not in bad]
-                units = _todos_kept(units, result, session_id)
                 if units:
                     own = _earlier_units(session_id, workspace, project)
                     shown = _candidates(units, workspace, project, own + recorded)

@@ -30,7 +30,7 @@ import fnmatch
 import os
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
@@ -57,11 +57,7 @@ class Row:
 
 @dataclass(frozen=True)
 class Guide:
-    text: str
-    header: tuple[str, ...] = ()
     rows: tuple[Row, ...] = ()
-    security: Row | None = None
-    ids: frozenset[str] = field(default_factory=frozenset)
 
 
 def _spec(rid: str, line: str, spec: str) -> Row:
@@ -101,11 +97,9 @@ def security_line(text: str) -> Row | None:
 def parse(text: str) -> Guide:
     """The guide in *text*. Raises GuideError on a malformed row or security line, so
     a typo cannot silently turn a row into one that never applies."""
-    security = security_line(text)
-    lines = text.splitlines()
-    header: tuple[str, ...] = ()
+    security_line(text)
     rows: list[Row] = []
-    for i, line in enumerate(lines):
+    for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("security:"):
             continue
@@ -119,19 +113,11 @@ def parse(text: str) -> Guide:
         rid = stripped.split("|", 2)[1].strip()
         if not rid:
             raise GuideError(f"a pattern row has no id: {stripped[:60]}")
-        if not header:
-            # the table's header: the line before its |---| separator
-            j = i - 1
-            while j >= 1 and lines[j].strip().startswith("|"):
-                if re.fullmatch(r"\|[\s:|-]+\|", lines[j].strip()):
-                    header = (lines[j - 1].strip(), lines[j].strip())
-                    break
-                j -= 1
         rows.append(_spec(rid, stripped, specs[0].strip()))
     ids = [r.id for r in rows]
     if len(ids) != len(set(ids)):
         raise GuideError("two pattern rows share an id")
-    return Guide(text, header, tuple(rows), security, frozenset(ids))
+    return Guide(tuple(rows))
 
 
 def read_at(repo: str | Path, rev: str) -> str | None:

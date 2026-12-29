@@ -46,7 +46,6 @@ class FreshnessResult:
     stale: bool
     changed_files: list[str] = field(default_factory=list)
     commits_behind: int = 0
-    last_indexed: str | None = None
     current_head: str | None = None
     suggest_full_rebuild: bool = False
     reason: str = ""
@@ -71,11 +70,10 @@ def check_freshness(graph_store: GraphStore) -> FreshnessResult:
     # update would mix two parsers' output in one graph.
     if parser_outdated(graph_store):
         return FreshnessResult(stale=True, suggest_full_rebuild=True,
-                               last_indexed=graph_store.get_meta("last_indexed_commit"),
                                reason=OUTDATED_REASON)
 
     # Check if it's a git repo
-    if not (repo_root / ".git").exists() and not _is_git_worktree(repo_root):
+    if not (repo_root / ".git").exists():
         return _mtime_freshness(graph_store, repo_root)
 
     last_commit = graph_store.get_meta("last_indexed_commit")
@@ -129,7 +127,6 @@ def check_freshness(graph_store: GraphStore) -> FreshnessResult:
                 stale=True,
                 suggest_full_rebuild=True,
                 current_head=current_head,
-                last_indexed=last_commit,
                 reason=f"Base commit {last_commit[:8]} rebased away — incremental impossible"
             ))
     except (subprocess.TimeoutExpired, FileNotFoundError):
@@ -160,7 +157,6 @@ def check_freshness(graph_store: GraphStore) -> FreshnessResult:
             stale=True,
             suggest_full_rebuild=True,
             current_head=current_head,
-            last_indexed=last_commit,
             reason=f"git error: {e}"
         )
 
@@ -168,7 +164,6 @@ def check_freshness(graph_store: GraphStore) -> FreshnessResult:
         stale=True,
         changed_files=changed_files,
         commits_behind=commit_count,
-        last_indexed=last_commit,
         current_head=current_head,
         suggest_full_rebuild=(len(changed_files) > FULL_REBUILD_FILES or commit_count > 50),
     ))
@@ -196,18 +191,6 @@ def _git(cwd: Path, args: list[str], timeout: int = 5) -> str:
     if result.returncode != 0:
         raise GitError(f"git {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout
-
-
-def _is_git_worktree(path: Path) -> bool:
-    """Check if path is a git worktree (has .git file pointing to main repo)."""
-    git_file = path / ".git"
-    if git_file.is_file():
-        try:
-            content = git_file.read_text().strip()
-            return content.startswith("gitdir:")
-        except Exception:
-            pass
-    return False
 
 
 def _mtime_freshness(graph_store: GraphStore, repo_root: Path) -> FreshnessResult:

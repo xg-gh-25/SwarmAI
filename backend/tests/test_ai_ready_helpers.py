@@ -778,7 +778,7 @@ class TestBusinessRulesDimension:
 
     Coverage = domains-that-produced-rules / total domains. Traceability (optional,
     only when specs are passed) = fraction of domains whose spec passes
-    verify_traceability. Score = round(coverage * traceability_factor * 10).
+    the traceability check. Score = round(coverage * traceability_factor * 10).
     A doc with NO domain_rules layer scores N/A and is EXCLUDED from overall — a
     repo without business rules must not be penalized (the honesty requirement).
     """
@@ -830,7 +830,7 @@ class TestBusinessRulesDimension:
         from ai_ready_helpers import compute_business_rules_dimension
         # 2 domains both have rules (coverage 1.0). specs provided: d1 references its
         # rule in the behavioral section (passes), d2 only lists it in the §9 matrix
-        # (fails verify_traceability) → traceability 0.5 → score = round(1.0*0.5*10)=5.
+        # (fails the traceability check) → traceability 0.5 → score = round(1.0*0.5*10)=5.
         doc = self._doc(
             [{"domain_id": "d1", "rule_count": 1}, {"domain_id": "d2", "rule_count": 1}],
             [{"rule_id": "BR-d1-1", "domain_id": "d1"}, {"rule_id": "BR-d2-1", "domain_id": "d2"}],

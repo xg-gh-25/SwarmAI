@@ -30,8 +30,7 @@ def test_offer_and_blocked_reasons(tmp_path, monkeypatch):
     probes: dict = {"s1": dict(GOOD), "s2": None}
     built: list = []
 
-    async def admission(self, build=True):
-        assert build is False                       # offers only look
+    async def admission(self):
         return probes[self.id]
     monkeypatch.setattr(ssh.SshLocation, "admission", admission)
     monkeypatch.setattr(ssh_tunnel, "ensure_soon", lambda lid, *a: built.append(lid))

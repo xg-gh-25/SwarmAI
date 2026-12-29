@@ -95,7 +95,7 @@ import httpx
 from core import hive_pids
 from core.carriers import capacity, ssh_tunnel
 from core.carriers.base import (BRAIN_SYNC, DIAGNOSTICS, FLEET, FOLLOW_HOST, SSH, TIER_WARM, USAGE_SYNC,
-                                LocationUnavailable, Needs, Offer, RunHandle)
+                                Needs, Offer, RunHandle)
 
 logger = logging.getLogger(__name__)
 
@@ -344,36 +344,21 @@ class SshLocation:
             raise swarm_out.SwarmOutError(str(e)) from None
         return rec
 
-    async def up(self, deadline: Any = None, held: frozenset = frozenset()) -> dict[str, Any]:
-        """``hive``: an SSH machine is never started by the Host. One that another Swarm
-        Run holds the task's Brain on (*held*) is refused before anything is asked of it."""
-        from core import swarm_out
-        if self.id in held or self.name in held:
-            raise swarm_out._held_refusal(self.name)
-        rec = await self.hive()
-        if rec["id"] in held or rec["name"] in held:
-            raise swarm_out._held_refusal(rec["name"])
-        return rec
-
-    def client(self, timeout: Optional[float] = None) -> "_MachineClient":
-        return _MachineClient(self.id, timeout)
-
     async def sessions(self) -> Optional[dict[str, dict[str, Any]]]:
         from core import swarm_out
         return await swarm_out._session_states(await self.hive())
 
-    async def admission(self, build: bool = False) -> Optional[dict[str, Any]]:
+    async def admission(self) -> Optional[dict[str, Any]]:
         """The machine's admission state (``parse_admission``), or None when it did not
         answer properly within PROBE_TIMEOUT_S. A probe (the fleet, placement's offers) only
         looks: a tunnel that is not up is started in the background and this answers None,
-        so a dead machine never holds a probe for the tunnel's wait. *build*: wait for the
-        tunnel first (a caller about to use the machine). Every answer is kept with its time
+        so a dead machine never holds a probe for the tunnel's wait. Every answer is kept with its time
         (``last_admission``), with why there was none (``no_answer``): the settings list shows
         it without probing again, and the machine's blocked clock reads it (``observe``)."""
         self._starting = False
         self._look: Optional[str] = None
         self._why: Optional[str] = None
-        got = await self._admission(build)
+        got = await self._admission()
         now = _now()
         if self._why == NOT_RUNNING:              # updating, restarting: nothing known of it now
             _LAST.pop(self.id, None)
@@ -390,7 +375,7 @@ class SshLocation:
             observe(self.id, now)
         return got
 
-    async def _admission(self, build: bool) -> Optional[dict[str, Any]]:
+    async def _admission(self) -> Optional[dict[str, Any]]:
         from core import swarm_out
         try:
             row, acct, cfg = await self._row()
@@ -398,9 +383,7 @@ class SshLocation:
                 self._why = NOT_RUNNING
             rec = self._record(row, acct, cfg)
             self._why = TUNNEL_DOWN
-            if build:
-                await ssh_tunnel.ensure(self.id, cfg["ssh_host"], cfg["local_port"], cfg["remote_port"])
-            elif not await asyncio.to_thread(ssh_tunnel.alive, self.id, cfg["local_port"]):
+            if not await asyncio.to_thread(ssh_tunnel.alive, self.id, cfg["local_port"]):
                 ssh_tunnel.ensure_soon(self.id, cfg["ssh_host"], cfg["local_port"], cfg["remote_port"])
                 # not an answer yet while a first build runs; once a build failed (and none
                 # came up since) it is one: unreachable, with ssh's error, while it retries
@@ -421,21 +404,6 @@ class SshLocation:
         if got is not None and got["cert_missing"] and not await asyncio.to_thread(uses_certificates, cfg):
             got["cert_missing"] = False
         return got
-
-    async def probe(self) -> dict[str, Any]:
-        from core import swarm_out
-        row, _ = await swarm_out._row_and_account(self.id)
-        out: dict[str, Any] = {"status": row.get("status"), "reachable": None, "streaming": None,
-                               "saturated": None, "memory_percent": None, "capable": None,
-                               "cert_valid_until": None}
-        if row.get("status") != "running":
-            return out
-        p = await self.admission()
-        out["reachable"] = p is not None
-        if p is not None:
-            out.update(p)
-        out["blocked"] = shown_reason(self.id)
-        return out
 
     async def open_run(self, dispatch_id: str, round: int, deadline: Any = None,
                        needs: Optional[Needs] = None) -> RunHandle:
@@ -571,7 +539,7 @@ class SshCarrier:
                 logger.warning("carriers.ssh: %s left out (%s)", r.get("name"), e)
                 continue
             loc = SshLocation(str(r["id"]), str(r["name"]))
-            probe = await loc.admission(build=False)
+            probe = await loc.admission()
             if probe is None:
                 ssh_tunnel.ensure_soon(loc.id, cfg["ssh_host"], cfg["local_port"], cfg["remote_port"])
             name = str(r["name"])
@@ -599,34 +567,6 @@ class SshCarrier:
     async def running(self) -> list[SshLocation]:
         """The running SSH machines: the locations a timer of this carrier visits."""
         return [SshLocation(str(r["id"]), str(r["name"])) for r in await _rows() if r.get("status") == "running"]
-
-    async def outputs(self, handle: RunHandle, dispatch_id: str) -> dict[str, Any]:
-        """The run's kept result after one check on its machine, as an EC2 Hive's
-        (``swarm_out_results.fetch``, which reaches it through this carrier's ``connect``).
-        Never raises for the machine: a failure is the record's ``fetch_error``."""
-        from core import swarm_out, swarm_out_results
-        loc_id = _ssh_handle(handle)
-        row = await asyncio.to_thread(swarm_out._log_row_of, dispatch_id)
-        row = {**row, "hive_id": loc_id, "session_id": handle.run_ref or row.get("session_id")}
-        return await swarm_out_results.fetch(row)
-
-    async def state(self, handle: RunHandle) -> tuple[str, str]:
-        """(state, reason) of the round's session from its machine, as an EC2 Hive's
-        (``swarm_out.run_state`` over the row's status and the machine's session report)."""
-        from core import swarm_out
-        loc_id = _ssh_handle(handle)
-        try:
-            status: Optional[str] = (await swarm_out._hive_statuses()).get(loc_id, "gone")
-        except Exception as e:  # noqa: BLE001 — store unreadable: the machine is asked anyway
-            logger.warning("carriers.ssh: reading the statuses failed (%s)", type(e).__name__)
-            status = None
-        sessions = None
-        if status in ("running", None):
-            try:
-                sessions = await self.location(loc_id).sessions()
-            except Exception as e:  # noqa: BLE001 — the machine did not say: unknown
-                logger.warning("carriers.ssh: session states of %s failed (%s)", loc_id, type(e).__name__)
-        return swarm_out.run_state({"session_id": handle.run_ref}, status, sessions, False)
 
     async def release(self, handle: RunHandle, dispatch_id: str) -> None:
         """Tell the machine's Hive to remove the task's workspace (404: no such order there,
@@ -857,7 +797,7 @@ async def probe_all() -> list[str]:
 
     async def one(r: dict[str, Any]) -> None:
         try:
-            await SshLocation(str(r["id"]), str(r["name"])).admission(build=False)
+            await SshLocation(str(r["id"]), str(r["name"])).admission()
         except Exception as e:  # noqa: BLE001 — admission records what it can
             logger.info("carriers.ssh: probe of %s failed (%s)", r.get("name"), type(e).__name__)
     running = [r for r in rows if r.get("status") == "running"]
@@ -881,7 +821,7 @@ def probe_soon(location_id: str, name: str) -> None:
 
     async def go() -> None:
         try:
-            await SshLocation(str(location_id), name).admission(build=False)
+            await SshLocation(str(location_id), name).admission()
         except Exception as e:  # noqa: BLE001 — admission records what it can; the next read retries
             logger.info("carriers.ssh: background probe of %s failed (%s)", name, type(e).__name__)
     _PROBING[str(location_id)] = asyncio.get_running_loop().create_task(go(), name=f"ssh-probe-{location_id}")

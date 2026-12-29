@@ -13,6 +13,12 @@ import pytest
 from core.code_intel.graph_store import GraphStore
 from core.code_intel.parser import _build_file_scope_regex, parse_file, parse_repo_with_coverage
 
+def _imported_files(g: GraphStore, src_file: str) -> set[str]:
+    """The repo files (Go: ``dir/``) *src_file* imports, from the graph's own table."""
+    return {r[0] for r in g._conn.execute(
+        "SELECT DISTINCT dst_file FROM code_imports WHERE src_file = ? AND dst_file IS NOT NULL",
+        (src_file,))}
+
 
 def _parse(tmp_path: Path, name: str, src: str):
     p = tmp_path / name
@@ -120,23 +126,23 @@ def test_an_ambiguous_call_resolves_through_the_import(tmp_path) -> None:
 ])
 def test_imports_resolve_to_repo_files(tmp_path, files, src_file, dst) -> None:
     g = _repo(tmp_path, files)
-    assert dst in g.imported_files(src_file)
+    assert dst in _imported_files(g, src_file)
 
 
 def test_external_imports_resolve_to_nothing(tmp_path) -> None:
     g = _repo(tmp_path, {"app.py": "import os\nfrom requests import get\n\ndef run():\n    get()\n"})
-    assert g.imported_files("app.py") == set()
+    assert _imported_files(g, "app.py") == set()
 
 
 def test_imports_follow_incremental_updates_and_deletes(tmp_path) -> None:
     g = _repo(tmp_path, {"pkg/a.py": "def x():\n    pass\n", "pkg/c.py": "def y():\n    pass\n",
                          "app.py": "from pkg.a import x\n\ndef run():\n    x()\n"})
-    assert g.imported_files("app.py") == {"pkg/a.py"}
+    assert _imported_files(g, "app.py") == {"pkg/a.py"}
     (tmp_path / "app.py").write_text("from pkg.c import y\n\ndef run():\n    y()\n", encoding="utf-8")
     g.incremental_update(tmp_path, ["app.py"])
-    assert g.imported_files("app.py") == {"pkg/c.py"}
+    assert _imported_files(g, "app.py") == {"pkg/c.py"}
     g.remove_file("pkg/c.py")
-    assert g.imported_files("app.py") == set()
+    assert _imported_files(g, "app.py") == set()
     g.clear()
     assert g._conn.execute("SELECT COUNT(*) FROM code_imports").fetchone()[0] == 0
 
@@ -279,7 +285,7 @@ def test_an_import_only_edit_refreshes_the_import_table(tmp_path, monkeypatch) -
     monkeypatch.setattr(build, "_sync_docs", lambda *a: None)
     ref = CodeIntelDb(db_path=tmp_path / "g.db", repo="repo", repo_root=repo)
     assert build.ensure_fresh(tmp_path, ref, g).state == "updated"
-    assert g.imported_files("cosmetic.py") == {"structural.py"}
+    assert _imported_files(g, "cosmetic.py") == {"structural.py"}
 
 
 def test_a_go_call_resolves_through_the_imported_package(tmp_path) -> None:
@@ -325,13 +331,13 @@ def test_a_value_call_never_links_to_the_same_files_function(tmp_path) -> None:
 def test_incremental_import_resolution_is_scoped_and_a_full_pass_catches_up(tmp_path) -> None:
     g = _repo(tmp_path, {"app.py": "from pkg.c import y\n\ndef run():\n    y()\n",
                          "other.py": "def z():\n    pass\n"})
-    assert g.imported_files("app.py") == set()
+    assert _imported_files(g, "app.py") == set()
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "c.py").write_text("def y():\n    pass\n", encoding="utf-8")
     g.incremental_update(tmp_path, ["pkg/c.py"])
-    assert g.imported_files("app.py") == set()      # another file's row: not this batch
+    assert _imported_files(g, "app.py") == set()      # another file's row: not this batch
     g.resolve_imports()
-    assert g.imported_files("app.py") == {"pkg/c.py"}
+    assert _imported_files(g, "app.py") == {"pkg/c.py"}
 
 
 def test_full_import_resolution_scales(tmp_path) -> None:

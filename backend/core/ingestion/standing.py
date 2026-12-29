@@ -42,8 +42,6 @@ class Selection:
     file_hash: str
     anchors: tuple[str, ...]
     version: str
-    computed_at: str
-    omitted: int
 
 
 def latest_selection(conn: Optional[sqlite3.Connection], file_path: str) -> Optional[Selection]:
@@ -52,31 +50,31 @@ def latest_selection(conn: Optional[sqlite3.Connection], file_path: str) -> Opti
         return None
     try:
         row = conn.execute(
-            "SELECT file_hash,selected_anchors,score_snapshot_version,computed_at,omitted_count "
+            "SELECT file_hash,selected_anchors,score_snapshot_version "
             "FROM injection_selection WHERE file_path=? ORDER BY id DESC LIMIT 1",
             (file_path,),
         ).fetchone()
         if row is None:
             return None
         return Selection(str(row[0]), tuple(str(a) for a in json.loads(str(row[1]))),
-                         str(row[2]), str(row[3]), int(row[4]))
+                         str(row[2]))
     except (sqlite3.Error, TypeError, ValueError, json.JSONDecodeError):
         logger.debug("CDF injection selection lookup failed", exc_info=True)
         return None
 
 
 def record_selection(conn: Optional[sqlite3.Connection], *, file_path: str, file_hash: str,
-                     anchors: tuple[str, ...], version: str, computed_at: str, omitted: int) -> None:
+                     anchors: tuple[str, ...], version: str, computed_at: str) -> None:
     """Record one injection selection (best effort: a failure is logged, not raised)."""
     if conn is None:
         return
     try:
         conn.execute(
             """INSERT INTO injection_selection(
-                 file_path,file_hash,selected_anchors,score_snapshot_version,computed_at,omitted_count
-               ) VALUES(?,?,?,?,?,?)""",
+                 file_path,file_hash,selected_anchors,score_snapshot_version,computed_at
+               ) VALUES(?,?,?,?,?)""",
             (file_path, file_hash, json.dumps(list(anchors), ensure_ascii=False),
-             version, computed_at, omitted),
+             version, computed_at),
         )
         conn.commit()
     except sqlite3.Error:

@@ -49,11 +49,10 @@ def _selected_option(store: Any, decisions: Mapping[str, Mapping[str, Any]],
     return None
 
 
-def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> dict[str, str]:
+def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> None:
     """Idempotently register every supported evidence artifact currently in a run."""
     run_id = str(store.paths.run_id)
     events = store.read_events()
-    roots: dict[str, str] = {}
     decisions = {
         str(event.get("payload", {}).get("request_id")): event for event in events
         if event.get("kind") == "decision"
@@ -79,38 +78,34 @@ def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> dict[str
                 "file": payload.get("file"), "line": payload.get("line"),
                 "severity": payload.get("severity"), "kind": payload.get("finding_kind"),
             })
-            root = register_root(
+            register_root(
                 "run_finding", f"{run_id}:{finding_id}", text, "external",
                 observed_at=event.get("at"))
-            roots[f"finding:{run_id}:{finding_id}"] = root
             answer = answers.get(str(payload.get("answer_event_id")))
             verdict = finding_status.get(finding_id)
             if verdict is None and answer is not None:
                 verdict = str(answer.get("payload", {}).get("verdict") or "OPEN")
             verdict = verdict or "OPEN"
             # a review expert's verdict is a model's statement, not a measurement
-            verdict_root = register_root(
+            register_root(
                 "measured_field", f"{run_id}:{finding_id}:verdict-reported", verdict,
                 "inferred", observed_at=event.get("at"))
-            roots[f"run_event:{run_id}:{finding_id}:verdict"] = verdict_root
         elif kind in ("human_answer", "host_answer"):
             # the host's answer (on a Hive, the agent that dispatched the run) has its own
             # root kind and is not the user's: it never enters the trusted pass as theirs
             answer = {"request_id": payload.get("request_id"), "option_id": payload.get("option_id")}
-            root = register_root(
+            register_root(
                 kind, f"{run_id}:{event_id}", _canonical(answer),
                 "user" if kind == "human_answer" else "external",
                 observed_at=event.get("at"))
-            roots[f"run_event:{run_id}:{event_id}"] = root
             option = _selected_option(
                 store, decisions, str(payload.get("request_id")), str(payload.get("option_id")))
             if option is not None:
-                option_root = register_root(
+                register_root(
                     "agent_document",
                     f"{run_id}:decision-option:{payload.get('request_id')}:{payload.get('option_id')}",
                     option, "external", parent_root_ids=(_context_root(run_id),),
                     observed_at=event.get("at"))
-                roots[f"doc:{option_root}"] = option_root
         elif kind == "validation_report":
             measured = {
                 key: payload.get(key) for key in
@@ -119,10 +114,9 @@ def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> dict[str
             # the agent's own report of its tests, never a measurement: only a Bash
             # call's exit status is one (core/declared_checks). The locator names the
             # trust, so a root registered before (as measured) never conflicts.
-            root = register_root(
+            register_root(
                 "run_validation", f"{run_id}:{event_id}:reported", _canonical(measured),
                 "inferred", observed_at=event.get("at"))
-            roots[f"run_event:{run_id}:{event_id}"] = root
         elif kind in {"land", "partial_land"}:
             commits = payload.get("commits") if kind == "land" else payload.get("landed")
             commits = commits if isinstance(commits, Mapping) else {}
@@ -131,10 +125,9 @@ def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> dict[str
             for repo, sha in sorted(commits.items()):
                 if not isinstance(sha, str) or not sha:
                     continue
-                root = register_root(
+                register_root(
                     "commit", f"{run_id}:{sha}", sha, "external",
                     observed_at=event.get("at"))
-                roots[f"commit:{sha}"] = root
 
     if run_dir is not None:
         parent = _context_root(run_id)
@@ -145,11 +138,9 @@ def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> dict[str
                 content = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            root = register_root(
+            register_root(
                 "agent_document", f"{run_id}:doc:{name}", content, "external",
                 parent_root_ids=(parent,))
-            roots[f"doc:{root}"] = root
-    return roots
 
 
 def run_roots(run_id: str) -> dict[str, str]:

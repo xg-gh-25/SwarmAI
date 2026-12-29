@@ -69,7 +69,6 @@ def test_extract_fastapi_routes():
     for r in routes:
         assert r.framework == "fastapi"
         assert r.file_path == "api/users.py"
-        assert r.confidence == 0.8
 
 
 def test_extract_fastapi_app_routes():
@@ -117,7 +116,6 @@ def test_extract_express_routes():
     for r in routes:
         assert r.framework == "express"
         assert r.file_path == "server.js"
-        assert r.confidence == 0.8
 
 
 # ── test_extract_nextjs_routes ──────────────────────────────────────────
@@ -148,7 +146,6 @@ def test_extract_nextjs_routes():
     for r in routes:
         assert r.framework == "nextjs"
         assert r.path == "/api/items"
-        assert r.confidence == 0.8
 
 
 # ── test_detect_framework ───────────────────────────────────────────────

@@ -124,7 +124,7 @@ need the person (the page's first group).
 group) and ``wakes`` (the Bot's wakes in the window).
 
 Public: ``rows``, ``items``, ``advice``, ``latest``, ``read_live``, ``needs_live``, ``settled_entry``,
-``ADVICES``, ``NEED_YOU``, ``STATES``, ``KINDS``, ``CHOICES``, ``DAYS``, ``MAX_DAYS``.
+``NEED_YOU``, ``CHOICES``, ``DAYS``, ``MAX_DAYS``.
 """
 from __future__ import annotations
 
@@ -136,10 +136,7 @@ from typing import Any, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
-ADVICES = ("fix_after_merge", "wait", "dont_approve", "approve", "none")
 NEED_YOU = frozenset({"fix_after_merge", "wait", "dont_approve"})
-STATES = ("open", "fixed", "kept", "unknown")
-KINDS = ("summary", "blocking", "comment")
 STATUSES = ("open", "merged", "abandoned", "unknown")
 #: an abandoned change is read this seldom, to see whether it was opened again
 GIVEN_UP_EVERY_S = 3600.0

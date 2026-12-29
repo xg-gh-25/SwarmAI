@@ -76,10 +76,8 @@ def test_pipeline_code_review_never_picks_a_content_expert():
     changed = [{"path": "backend/skills/s_pollinate/SKILL.md", "insertions": 200,
                 "deletions": 0},
                {"path": "backend/core/auth.py", "insertions": 80, "deletions": 0}]
-    for profile in ("full", "bugfix", "trivial", "direct"):
-        ids = {row["id"] for row in reviewers(profile=profile, changed=changed,
-                                              security=["declared"])}
-        assert not ids & CONTENT, (profile, ids)
+    ids = {row["id"] for row in reviewers(changed=changed, security=["declared"])}
+    assert not ids & CONTENT, ids
     with pytest.raises(FileNotFoundError):
         expert_prompt("content-copy")
 

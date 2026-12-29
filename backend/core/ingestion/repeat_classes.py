@@ -52,7 +52,6 @@ import json
 import logging
 import re
 import sqlite3
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -115,7 +114,7 @@ def class_index(workspace: Path) -> ClassIndex:
 
     index = ClassIndex()
     context = Path(workspace) / ".context"
-    blocks = [u.text for u in _parse_evolution(_read(context / "EVOLUTION.md"), EVOLUTION_PATH, {})]
+    blocks = [u.text for u in _parse_evolution(_read(context / "EVOLUTION.md"), EVOLUTION_PATH)]
     held: dict[str, str] = {}
     for text in blocks:
         head = _HEAD.match(text)
@@ -138,7 +137,7 @@ def class_index(workspace: Path) -> ClassIndex:
             index.by_unit[own] = cid
     index.by_entry.update(held)                  # a held number belongs to its class
     for shard in sorted(context.glob("EVOLUTION-archive*.md")):
-        for unit in _parse_evolution(_read(shard), "", {}):
+        for unit in _parse_evolution(_read(shard), ""):
             head, own = _HEAD.match(unit.text), cand_marker(unit.text)
             if head is None or not own or own in index.by_unit:
                 continue

@@ -45,7 +45,7 @@ def test_r2_exact_roster_missing_is_partial_and_foreign_is_integrity():
     result = parse_answer(text, expert_id="correctness", round=2, finding_ids=[A, B])
     assert result.state == "partial"
     assert result.statuses[0]["finding_id"] == A
-    assert result.missing_statuses == (B,)
+    assert B not in {row["finding_id"] for row in result.statuses}
     assert result.integrity == ("foreign R2 status ignored: CF-cccccccc",)
 
 

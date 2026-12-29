@@ -46,7 +46,7 @@ def carriers() -> list[Carrier]:
 
 
 def with_duty(duty: str) -> list[Carrier]:
-    """The carriers that have *duty* (``base.DUTIES``), in ``carriers()`` order: a timer or
+    """The carriers that have *duty* (core/carriers/base), in ``carriers()`` order: a timer or
     machine operation runs for these and skips the others."""
     return [c for c in carriers() if duty in getattr(c, "duties", ())]
 

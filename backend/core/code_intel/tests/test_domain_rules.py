@@ -5,13 +5,12 @@ extraction_candidates + dynamic_sql_write edges) and, per bounded domain, emits
 machine-readable business rules with graph-derived anchors, a disposition joined
 from recon-call literal args BY TABLE-NAME EQUALITY (Gate-1 C1: NOT proximity),
 and an ADVISORY engine_status that NEVER suppresses a rule (Gate-1 H1: false-100%
-banking red line). verify_traceability enforces every rule_id appears in the
-spec's behavioral chapters §1-8, not only the §9 matrix (fail-closed).
+banking red line).
 
 Tests are mutation-oriented: each asserts a behavior that a plausible wrong
 implementation would fail.
 """
-from core.code_intel.domain_rules import compute_domain_rules, verify_traceability
+from core.code_intel.domain_rules import compute_domain_rules
 
 
 class _FakeGraph:
@@ -120,45 +119,6 @@ def test_disposition_null_when_no_recon_call():
     r = compute_domain_rules(g, source_reader=lambda f: "PROCEDURE RUN_RECON IS BEGIN NULL; END;")
     assert r["rules"], "rules dropped when no disposition — should stay"
     assert all(x["disposition"] is None for x in r["rules"])
-
-
-def test_verify_traceability_fail_closed_matrix_only():
-    """AC4: a rule_id referenced ONLY in the §9 matrix (not §1-8) = uncovered."""
-    manifest = {"rules": [{"rule_id": "BR-1"}, {"rule_id": "BR-2"}]}
-    spec = """\
-## 4. Business Rules
-BR-1 — subscribers in SV not in HLR are activated.
-
-## 9. Traceability Matrix
-| BR-1 | ... |
-| BR-2 | ... |
-"""
-    v = verify_traceability(spec, manifest)
-    assert v["ok"] is False
-    assert "BR-2" in v["uncovered_rule_ids"]
-    assert "BR-1" not in v["uncovered_rule_ids"]  # BR-1 is in §4 behavioral
-
-
-def test_verify_traceability_no_matrix_section_fails_closed():
-    """AC4/Gate-1 H2: a spec with NO §9/matrix section fails CLOSED, not open."""
-    manifest = {"rules": [{"rule_id": "BR-1"}]}
-    v = verify_traceability("## 4. Rules\nBR-1 discussed here.", manifest)
-    assert v["ok"] is False
-    assert v.get("reason")
-
-
-def test_verify_traceability_word_boundary_no_substring_match():
-    """AC4/Gate-1 H2: BR-1 must not be counted 'covered' by BR-12 appearing in prose."""
-    manifest = {"rules": [{"rule_id": "BR-1"}]}
-    spec = """\
-## 4. Business Rules
-Only BR-12 is discussed in the behavioral text.
-
-## 9. Traceability Matrix
-| BR-1 | ... |
-"""
-    v = verify_traceability(spec, manifest)
-    assert "BR-1" in v["uncovered_rule_ids"], "substring match falsely counted BR-1 covered"
 
 
 def test_empty_graph_no_crash():

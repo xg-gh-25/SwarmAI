@@ -51,7 +51,7 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable
 
 from core.inbox import agenda, feedback, store
 from core.inbox.ask import ask, plain, said

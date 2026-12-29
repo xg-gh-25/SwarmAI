@@ -25,8 +25,8 @@ class Writer:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, root, excludes, overlays):
-        self.calls.append((root, excludes, dict(overlays)))
+    def __call__(self, root, excludes):
+        self.calls.append((root, excludes))
         return R1 if root.endswith("api") else R2
 
 
@@ -44,7 +44,6 @@ def test_code_trees_exclude_the_complete_reserved_directory():
     assert out == {"api": R1, "web": R2}
     assert [call[0] for call in writer.calls] == ["/work/api", "/work/web"]
     assert all(call[1] == (".aidlc/deliverables/run_abc/",) for call in writer.calls)
-    assert all(call[2] == {} for call in writer.calls)
 
 
 def test_delivery_trees_are_the_code_trees_with_no_report_overlay():
@@ -104,13 +103,13 @@ def test_lg3_accepts_a_delivery_tree_equal_to_the_code_tree():
 
 @pytest.mark.parametrize("entries", [
     # the delivery tree of a landing before 2026-12-15: code + the REPORT
-    [{"status": "A", "path": ".aidlc/deliverables/run_x/REPORT.md", "blob_sha256": SHA}],
-    [{"status": "A", "path": "extra.py", "blob_sha256": SHA}],
+    [{"status": "A", "path": ".aidlc/deliverables/run_x/REPORT.md"}],
+    [{"status": "A", "path": "extra.py"}],
     [{"status": "M", "path": "README.md"}],
     [{"status": "D", "path": "README.md"}],
     [{"status": "R100", "old_path": "a.py", "path": "b.py"}],
-    [{"status": "A", "path": ".aidlc/deliverables/run_x/REPORT.md", "blob_sha256": SHA},
-     {"status": "A", "path": "extra.py", "blob_sha256": SHA}],
+    [{"status": "A", "path": ".aidlc/deliverables/run_x/REPORT.md"},
+     {"status": "A", "path": "extra.py"}],
 ])
 def test_lg3_rejects_a_delivery_tree_with_any_extra_or_changed_path(entries):
     binding = {**_binding(), "delivery_tree": D1}
@@ -173,8 +172,7 @@ def test_all_lg3_requires_and_checks_every_repo():
 
     def differ(repo, _code, _delivery):
         return [] if repo.endswith("api") else [
-            {"status": "A", "path": ".aidlc/deliverables/run_x/REPORT.md",
-             "blob_sha256": SHA}]
+            {"status": "A", "path": ".aidlc/deliverables/run_x/REPORT.md"}]
 
     ok, details = tree.check_all_lg3(
         repos=REPOS, run_id="run_x", bindings=bindings,

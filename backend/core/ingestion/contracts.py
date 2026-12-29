@@ -6,7 +6,6 @@
   stored JSON as plain keys (writer._decision_value), never through these models.
 - ``DDD_MATRIX`` / ``validate_ddd_matrix``: which project document and section a project
   unit of a topic and type goes to (contracts_v2.route_unit).
-- The version strings a model call records (llm.BedrockJudge.version_vector).
 """
 
 from __future__ import annotations
@@ -19,14 +18,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.ddd_entry_lifecycle import VALID_TYPES
 
-CONTRACT_VERSION = "cdf-contract-r15.1-v1"
-NORMALIZER_VERSION = "cdf-normalizer-v1"
-RULES_VERSION = "cdf-rules-r15.1-v1"
-PROMPT_VERSION = "cdf-prompts-r15.1-v4"
-VALID_TYPE = Literal["guideline", "pitfall", "decision", "model", "process", "principle", "correction"]
-Topic = Literal["decision", "product", "architecture", "lesson"]
-ContentForm = Literal["rule", "reference"]
-EvidenceStrength = Literal["inferred", "run_lesson", "review", "measured", "user_explicit"]
 class StrictModel(BaseModel):
     """Forbid accidental fields in persisted or judged structures."""
 
@@ -53,12 +44,11 @@ class UnitDecision(StrictModel):
     """Complete audit result for one Phase A claim-group."""
 
     unit_id: str
-    decision: Literal["write", "reinforce", "reject", "defer", "merged"]
+    decision: Literal["write", "reinforce", "reject", "defer"]
     destination: Destination | None = None
     action: str
     reason: str
     card0: Card0Answer | None = None
-    reroutes: int = 0
     version_vector: dict = Field(default_factory=dict)
 
 

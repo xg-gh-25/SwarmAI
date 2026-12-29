@@ -46,7 +46,7 @@ def test_bound_repo_puts_the_run_in_its_project(tmp_path, monkeypatch):
     out = _create(r, "--project", "Bound", "--repo", f"repo={r.repo}")
     assert out.get("ok") is True, out
     c = _contract(r)
-    assert c["project"] == "Bound" and c["has_ddd"] is True and c["bound_repos"] == ["repo"]
+    assert c["project"] == "Bound" and c["has_ddd"] is True
 
 
 def test_project_other_than_the_binding_is_refused(tmp_path, monkeypatch):
@@ -77,7 +77,7 @@ def test_unbound_repo_needs_project_and_says_it_is_unbound(tmp_path, monkeypatch
     assert out.get("ok") is True, out
     assert "not bound" in json.dumps(out.get("notes") or []), out
     c = _contract(r)
-    assert c["project"] == PROJECT and c["has_ddd"] is False and c["bound_repos"] == []
+    assert c["project"] == PROJECT and c["has_ddd"] is False
 
 
 def test_linked_worktree_binds_like_its_main_checkout(tmp_path, monkeypatch):
@@ -89,7 +89,7 @@ def test_linked_worktree_binds_like_its_main_checkout(tmp_path, monkeypatch):
     out = _create(r, "--project", "Bound", "--repo", f"repo={wt}")
     assert out.get("ok") is True and not out.get("notes"), out
     c = _contract(r)
-    assert c["project"] == "Bound" and c["bound_repos"] == ["repo"], c
+    assert c["project"] == "Bound" and c["has_ddd"] is True, c
 
 
 def test_research_without_repos_has_ddd_from_the_project_docs(tmp_path, monkeypatch):

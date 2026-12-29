@@ -47,15 +47,13 @@ def test_a_bound_spawn_becomes_answer_and_finding_events(tmp_path):
     store = _store(tmp_path)
     prompt = _handout(store)
     assert hb.bind_spawn(store, prompt, "tool-1")
-    result = hb.record_answer(store, prompt, FINDING, completed_at=AT, session_id="session_1")
+    result = hb.record_answer(store, prompt, FINDING, completed_at=AT)
     assert result and result["parsed"].state == "parsed"
     chain = store.read_events()
     assert _kinds(store) == ["handout", "spawn", "answer", "finding_occ"]
     assert chain[2]["payload"]["tool_use_id"] == "tool-1"
     assert chain[2]["payload"]["source"] == "host"
     assert chain[3]["payload"]["answer_event_id"] == chain[2]["event_id"]
-    session = store.paths.session("session_1") / "events.jsonl"
-    assert len(session.read_text().splitlines()) == 1
 
 
 def test_a_changed_prompt_binds_nothing_and_an_unbound_answer_is_dropped(tmp_path):
@@ -187,7 +185,7 @@ def test_a_record_failure_leaves_an_answer_rejected_instead_of_nothing(tmp_path,
     store = _store(tmp_path)
     prompt = _handout(store)
     hb.bind_spawn(store, prompt, "tool-1")
-    monkeypatch.setattr(hb, "store_for", lambda text: (store, ""))
+    monkeypatch.setattr(hb, "store_for", lambda text: store)
     monkeypatch.setattr(hb, "_refusal", lambda *a, **k: None)
 
     def boom(*args, **kwargs):

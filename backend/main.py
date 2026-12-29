@@ -1839,7 +1839,7 @@ async def lifespan(app: FastAPI):
                 from config import get_app_data_dir
                 from core.project_registry import get_swarmws as _ws
                 from core.run_protocol.engine import recover_incomplete_creates
-                await asyncio.to_thread(recover_incomplete_creates, get_app_data_dir(), _ws())
+                await asyncio.to_thread(recover_incomplete_creates, get_app_data_dir())
             except Exception:  # noqa: BLE001
                 logger.warning("startup create recovery failed", exc_info=True)
             try:

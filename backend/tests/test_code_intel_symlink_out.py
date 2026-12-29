@@ -6,6 +6,7 @@ leaves the graph. Real repos, real symlinks, real graphs.
 """
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -48,11 +49,11 @@ def test_the_full_parse_never_reads_a_symlink_out_of_the_repo(tmp_path):
     (repo / "api.py").symlink_to(outside / "api.py")
     g = GraphStore(tmp_path / "g.db")
     try:
-        built = rebuild(g, repo, head="h")
+        rebuild(g, repo, head="h")
         assert "leaked_secret_function" not in _symbols(g)
         assert {"app", "inner"} <= _symbols(g)
         assert g._conn.execute("SELECT COUNT(*) FROM code_routes").fetchone()[0] == 0
-        holes = {h["ref"] for h in built.coverage_holes if h["kind"] == "outside_repo"}
+        holes = {h["ref"] for h in json.loads(g.get_meta("coverage_holes")) if h["kind"] == "outside_repo"}
         assert holes == {"creds.py", "api.py"}
     finally:
         g.close()

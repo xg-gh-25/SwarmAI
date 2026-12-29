@@ -26,8 +26,6 @@ def _make_mock_graph():
         "languages": {"python": 120, "typescript": 40},
         "total_nodes": 160,
         "total_edges": 350,
-        "total_files": 45,
-        "module_count": 8,
         "modules": {
             "backend/core": {"function_count": 45, "class_count": 12, "file_count": 15},
             "backend/routers": {"function_count": 30, "class_count": 5, "file_count": 10},
@@ -35,9 +33,6 @@ def _make_mock_graph():
         "top_connected": [
             {"name": "handle_request", "file_path": "backend/core/handler.py", "callers": 22},
         ],
-        "entry_point_count": 14,
-        "dead_code_count": 5,
-        "last_indexed": "1717000000.0",
     }
 
     # get_module_map (carries is_entry_point — run_4344d341)

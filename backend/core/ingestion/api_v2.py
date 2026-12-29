@@ -14,8 +14,7 @@ Owners:
 
 Public symbols: ``SCHEMA_V2_DDL``, ``EvidenceRoot``, ``ResolvedEvidence``,
 ``ExtractionAttempt``, ``register_root``, ``resolve_evidence``,
-``record_extraction_attempt``, ``enqueue_unit``, ``ingest_link_status``,
-``requeue_parked``.
+``record_extraction_attempt``, ``enqueue_unit``.
 """
 from __future__ import annotations
 
@@ -245,25 +244,6 @@ def enqueue_stored(*args: Any, **kwargs: Any) -> EnqueueResult:
             raise EnqueueBusy(f"ingestion store busy for {STORE_WAIT_S:.0f} s")
         time.sleep(pause)
         pause = min(pause * 2, 4.0)
-
-
-def ingest_link_status(url_root_id: str, status: str, *, http_status: int | None = None) -> None:
-    """Scheduled lane, only when the user enabled link checks (off by default). Records a
-    HEAD result (no file change): 404/410/NXDOMAIN -> 'dead'; A2-blocked, 401/403/405,
-    timeout -> 'unreachable'."""
-    from .provenance import ingest_link_status as _impl
-    _impl(url_root_id, status, http_status=http_status)
-
-
-def requeue_parked(reason: str, key: str) -> int:
-    """Re-queue units parked on ``reason`` once the awaited thing exists.
-
-    ``missing_section`` uses a canonical JSON object with ``relative_path`` and
-    ``section``; ``brain_setting_up`` the name of the project whose setup is finished.
-    Parked units consume no retry.
-    """
-    from .pipeline_v2 import requeue_parked as _impl
-    return _impl(reason, key)
 
 
 def requeue_units(reason: str) -> int:

@@ -9,9 +9,8 @@ from __future__ import annotations
 import pytest
 
 from core.run_protocol import events as ev
-from tests.review_bridge_helper import ReviewHookBridge
-from core.run_protocol.review import (OUTPUT_CONTRACT, ReviewError, ReviewOrchestrator,
-                                      lint_prompt, reviewers)
+from tests.review_bridge_helper import ReviewHookBridge, record_fix_pass
+from core.run_protocol.review import OUTPUT_CONTRACT, ReviewError, ReviewOrchestrator, reviewers
 from core.run_protocol.store import AuditStore
 
 AT = "2026-10-22T00:00:00+00:00"
@@ -25,17 +24,17 @@ def _rig(tmp_path):
 
 def test_roster_is_lightweight_and_security_is_risk_triggered():
     plain = [{"path": "backend/core/a.py", "insertions": 80, "deletions": 0}]
-    assert [row["id"] for row in reviewers(profile="full", changed=plain)] == ["correctness"]
+    assert [row["id"] for row in reviewers(changed=plain)] == ["correctness"]
     risky = [{"path": "backend/core/security_hooks.py", "insertions": 60, "deletions": 0}]
     # no built-in path rule (§3.5.2): undeclared, a security-named file is plain code
-    assert [row["id"] for row in reviewers(profile="full", changed=risky)] == ["correctness"]
-    assert [row["id"] for row in reviewers(profile="full", changed=risky,
+    assert [row["id"] for row in reviewers(changed=risky)] == ["correctness"]
+    assert [row["id"] for row in reviewers(changed=risky,
                                            security=["declared"])] == ["correctness", "security"]
     small_risk = [{"path": "backend/auth.py", "insertions": 15, "deletions": 0}]
     # correctness reviews every change, whatever its size; security on declared risk
-    assert [row["id"] for row in reviewers(profile="direct", changed=small_risk,
+    assert [row["id"] for row in reviewers(changed=small_risk,
                                            security=["declared"])] == ["correctness", "security"]
-    assert reviewers(profile="full", changed=[], security=[]) == []
+    assert reviewers(changed=[], security=[]) == []
 
 
 def test_handout_has_exact_contract_and_is_hash_bound(tmp_path):
@@ -44,7 +43,6 @@ def test_handout_has_exact_contract_and_is_hash_bound(tmp_path):
                              attempt=1, at=AT, expert_instructions="Check correctness",
                              review_input="diff --git a/x b/x")
     full = open(handout["path"], encoding="utf-8").read()
-    assert lint_prompt(full, expert_id="correctness", round=1) == []
     assert OUTPUT_CONTRACT in full
     assert handout["event"]["payload"]["prompt_sha"] == handout["sha"]
     # the agent dispatches the four spawn lines; the expert reads the full prompt file
@@ -64,7 +62,7 @@ def test_r1_finding_clusters_and_minimal_r2_flow(tmp_path):
         '{"severity":"MEDIUM","kind":"contract","file":"a.py","line":17,"claim":"reader stale","fix":"migrate"}',
         completed_at="2026-10-22T00:01:00+00:00")
     findings = review.findings()
-    assert len(findings) == 2 and len(review.clusters()) == 1
+    assert len(findings) == 2
     addressed = {row["canonical_id"] for row in findings}
     assert review.r2_roster(addressed) == {"correctness": sorted(addressed)}
     r2_input = review.r2_input("correctness", sorted(addressed),
@@ -96,8 +94,8 @@ def test_review_document_is_generated_from_events(tmp_path):
     assert bound
     bridge.record_answer(bound, "NO FINDINGS",
                          completed_at="2026-10-22T00:01:00+00:00")
-    written = review.write_documents()
-    assert written == [str(tmp_path / "run" / "REVIEW.md")]
+    assert review.write_review() == str(tmp_path / "run" / "REVIEW.md")
+    assert review.write_fixing_spec() is None
     assert "tool" not in (tmp_path / "run" / "REVIEW.md").read_text()
     assert "parsed" in (tmp_path / "run" / "REVIEW.md").read_text()
 
@@ -106,9 +104,9 @@ def test_review_document_is_generated_from_events(tmp_path):
 
 def test_triggered_review_patterns_dispatch_correctness_even_for_a_small_change():
     small = [{"path": "backend/core/a.py", "insertions": 2, "deletions": 0}]
-    got = reviewers(profile="direct", changed=small, patterns=["RP1", "RP13"])
+    got = reviewers(changed=small, patterns=["RP1", "RP13"])
     assert [r["id"] for r in got] == ["correctness"] and "RP1, RP13" in got[0]["reason"]
-    plain = reviewers(profile="direct", changed=small, patterns=[])
+    plain = reviewers(changed=small, patterns=[])
     assert [r["id"] for r in plain] == ["correctness"] and "RP1" not in plain[0]["reason"]
 
 
@@ -167,10 +165,11 @@ def test_a_fix_pass_addresses_a_whole_cluster_or_nothing(tmp_path):
         completed_at=AT)
     first, second = [row["canonical_id"] for row in review.findings()]
     with pytest.raises(ReviewError, match="fixed as one"):
-        review.record_fix_handoff({"pass": 1, "items": [{"finding_id": first, "hunk": "@@"}]},
+        record_fix_pass(review, {"pass": 1, "items": [{"finding_id": first, "hunk": "@@"}]},
                                   at=AT, attempt=1)
     assert not any(e["kind"] == "address" for e in review.store.read_events())
-    done = review.record_fix_handoff(
+    done = record_fix_pass(
+        review,
         {"pass": 1, "items": [{"finding_id": first, "hunk": "@@"},
                               {"finding_id": second, "hunk": "@@"}]}, at=AT, attempt=1)
     assert done["addressed"] == sorted([first, second])
@@ -187,10 +186,10 @@ def test_fixing_spec_is_rendered_from_the_pass_events(tmp_path):
                          '"claim":"crash","fix":"guard"}', completed_at=AT)
     cid = review.findings()[0]["canonical_id"]
     assert review.render_fixing_passes() is None
-    review.record_fix_handoff({"pass": 1, "items": [
+    record_fix_pass(review, {"pass": 1, "items": [
         {"finding_id": cid, "hunk": "@@ -3 +3 @@\n-x\n+y", "cause": "no guard"}]},
         at=AT, attempt=1)
-    review.write_documents()
+    review.write_fixing_spec()
     text = (tmp_path / "run" / "FIXING_SPEC.md").read_text()
     assert "## Pass 1" in text and cid in text and "no guard" in text and "a.py:3" in text
 
@@ -206,7 +205,7 @@ def test_a_bad_item_records_no_part_of_the_pass(tmp_path):
         completed_at=AT)
     first, second = [row["canonical_id"] for row in review.findings()]
     with pytest.raises(ReviewError):
-        review.record_fix_handoff({"pass": 1, "items": [
+        record_fix_pass(review, {"pass": 1, "items": [
             {"finding_id": first, "hunk": "@@", "reclassify": {"from": "behavior",
                                                               "to": "docs", "reason": "r"}},
             {"finding_id": second, "hunk": ""}]}, at=AT, attempt=1)

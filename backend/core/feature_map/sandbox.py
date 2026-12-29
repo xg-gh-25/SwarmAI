@@ -476,8 +476,7 @@ class Sandbox:
     sb.setup(fmap, target, "home")``."""
 
     def __init__(self, root: Path, *, keep: bool = False, real_home: Path | None = None,
-                 folder_copy: Path | None = None, user: ReplayUser | None = None,
-                 contained: bool = False):
+                 user: ReplayUser | None = None, contained: bool = False):
         self.root = Path(root)
         self.keep = keep
         self.user = user                        # who its processes run as (None: the person)
@@ -487,7 +486,6 @@ class Sandbox:
         self.prepare_env: dict[str, str] = {}   # added to the prepare commands' environment only
         self.real_home = Path(user.home if user else (real_home or Path.home()))
         self._spawns = 0
-        self.folder_copy = folder_copy          # a Brain-home feature folder to copy in
         self.dir: Path | None = None
         self.checkout: Path | None = None
         self.ports: dict[str, int] = {}

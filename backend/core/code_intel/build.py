@@ -90,10 +90,6 @@ def parser_outdated(graph: GraphStore) -> bool:
 class RebuildResult:
     empty: bool
     nodes: int = 0
-    files: int = 0
-    routes: int = 0
-    parse_status: str = ""
-    coverage_holes: list = field(default_factory=list)
 
 
 @dataclass
@@ -154,7 +150,7 @@ def rebuild(graph: GraphStore, repo_root: str | Path, *, head: str | None,
         # the directory was swapped (e.g. for a symlink) while it was read: what was
         # parsed is not the checked directory, so nothing is written
         logger.warning("code intel: %s changed while it was read; not written", repo_root)
-        return RebuildResult(empty=True, parse_status="root-changed")
+        return RebuildResult(empty=True)
     if not results:
         if graph.get_meta("repo_root") is None:
             graph.set_meta("repo_root", str(root))
@@ -169,8 +165,7 @@ def rebuild(graph: GraphStore, repo_root: str | Path, *, head: str | None,
             graph.set_meta("coverage_holes", json.dumps(out.coverage_holes))
             if head:
                 graph.set_meta("coverage_commit", head)
-        return RebuildResult(empty=True, parse_status=out.status,
-                             coverage_holes=out.coverage_holes)
+        return RebuildResult(empty=True)
     found = [r for p in results for r in (_file_routes(root, p.file_path) if routes else [])]
     # One transaction: a reader in another process sees the old graph or the new one,
     # and a writer killed half-way leaves the old one (clear() used to commit alone).
@@ -193,9 +188,7 @@ def rebuild(graph: GraphStore, repo_root: str | Path, *, head: str | None,
         # seeing the bare decorator paths for a moment is harmless.
         _apply_prefixes(graph, root)
     graph.checkpoint_truncate()
-    return RebuildResult(empty=False, nodes=sum(len(p.nodes) for p in results),
-                         files=len(results), routes=len(found), parse_status=out.status,
-                         coverage_holes=out.coverage_holes)
+    return RebuildResult(empty=False, nodes=sum(len(p.nodes) for p in results))
 
 
 def routes_for(graph: GraphStore, repo_root: str | Path, files: list[str]) -> int:
@@ -696,7 +689,6 @@ def ensure_fresh(project_dir: str | Path, ref, graph: GraphStore, *,
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
-    import sys
     ap = argparse.ArgumentParser(prog="python -m core.code_intel.build",
                                  description="Build the code graphs a project owns.")
     ap.add_argument("--project", required=True)

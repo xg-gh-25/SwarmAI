@@ -36,7 +36,7 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping
 
 import yaml
 
@@ -66,11 +66,8 @@ class Feature:
     id: str
     title: str
     target: str
-    reach: str = ""
-    expect: str = ""
     spec: str | None = None              # folder-relative spec path (web walks)
     run: tuple[str, ...] | None = None   # argv of a command walk
-    notes: tuple[str, ...] = ()
     owns: tuple[str, ...] = ()           # repo-relative prefixes only this feature depends on
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
@@ -102,7 +99,6 @@ class Target:
     base_url: str | None = None
     env: Mapping[str, str] = field(default_factory=dict)
     start_states: Mapping[str, StartState] = field(default_factory=dict)
-    teardown: tuple[tuple[str, ...], ...] = ()
     locale: str = "en-US"
     ready_timeout_s: int = 120
     ignore: tuple[str, ...] = ()         # repo-relative globs that are no change to it
@@ -297,6 +293,7 @@ def _parse_target(obj: Any, file: str, schema: int = SCHEMA_MAJOR) -> Target:
     timeout = d.get("ready_timeout_s", 120)
     if not isinstance(timeout, int) or not 1 <= timeout <= 1800:
         raise FeatureMapError(file, "ready_timeout_s", "must be an integer from 1 to 1800")
+    _argvs(d.get("teardown"), file, "teardown")      # accepted and checked, never run
     return Target(
         id=tid, kind=kind, root=root,
         paths=tuple(_rel(p, file, "paths") for p in _strs(d.get("paths"), file, "paths")),
@@ -305,7 +302,6 @@ def _parse_target(obj: Any, file: str, schema: int = SCHEMA_MAJOR) -> Target:
         services=tuple(services),
         base_url=_str(d["base_url"], file, "base_url") if d.get("base_url") else None,
         env=dict(env), start_states=states,
-        teardown=_argvs(d.get("teardown"), file, "teardown"),
         locale=_str(d.get("locale", "en-US"), file, "locale"),
         ready_timeout_s=timeout,
         ignore=_globs(d.get("ignore"), file))
@@ -325,15 +321,16 @@ def _parse_feature(obj: Any, file: str, i: int, folder: Path,
         spec = _rel(_str(d["spec"], file, f"{where}.spec"), file, f"{where}.spec")
         if not (folder / spec).is_file():
             raise FeatureMapError(file, f"{where}.spec", f"no such file: {spec}")
+    # words for a person or an agent reading the file: checked here, read from ``raw``
+    for key in ("reach", "expect"):
+        _str(d.get(key, ""), file, f"{where}.{key}", empty=True)
+    _strs(d.get("notes"), file, f"{where}.notes")
     return Feature(
         id=_ident(d["id"], file, f"{where}.id"),
         title=_str(d["title"], file, f"{where}.title"),
         target=_ident(d["target"], file, f"{where}.target"),
-        reach=_str(d.get("reach", ""), file, f"{where}.reach", empty=True),
-        expect=_str(d.get("expect", ""), file, f"{where}.expect", empty=True),
         spec=spec,
         run=_argv(d["run"], file, f"{where}.run") if has_run else None,
-        notes=_strs(d.get("notes"), file, f"{where}.notes"),
         owns=tuple(_rel(o, file, f"{where}.owns")
                    for o in _strs(d.get("owns"), file, f"{where}.owns")),
         raw=dict(d))

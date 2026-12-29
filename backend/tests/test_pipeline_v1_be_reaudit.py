@@ -62,7 +62,7 @@ def test_startup_removes_staging_of_a_dead_process_only(tmp_path):
     stage = tmp_path / "data/state/pipeline_agent_audit/.creating"
     (stage / "1-0-abcd/state").mkdir(parents=True)
     (stage / f"{engine._PROCESS_BOOT}-ffff").mkdir(parents=True)
-    assert engine.recover_incomplete_creates(tmp_path / "data", tmp_path / "ws") == ["1-0-abcd"]
+    assert engine.recover_incomplete_creates(tmp_path / "data") == ["1-0-abcd"]
     assert not (stage / "1-0-abcd").exists() and (stage / f"{engine._PROCESS_BOOT}-ffff").exists()
 
 

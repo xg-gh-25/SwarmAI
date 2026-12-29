@@ -288,45 +288,6 @@ def test_release(hive):
     assert hive["requests"] == []
 
 
-def test_state(hive, monkeypatch):
-    statuses = {"h-free": "running"}
-
-    async def hive_statuses():
-        return statuses
-
-    async def session_states(inst):
-        return {"s-1": {"streaming": True, "waiting_input": False, "activity": None, "background_work": False}}
-    monkeypatch.setattr(so, "_hive_statuses", hive_statuses)
-    monkeypatch.setattr(so, "_session_states", session_states)
-    car = ec2.Ec2Carrier()
-    assert asyncio.run(car.state(H)) == ("running", "streaming")
-    statuses.clear()
-    assert asyncio.run(car.state(H)) == ("stopped", "hive_gone")
-
-    async def silent(inst):
-        raise httpx.ConnectError("down")
-    statuses["h-free"] = "running"
-    monkeypatch.setattr(so, "_session_states", silent)
-    assert asyncio.run(car.state(H)) == ("unknown", "hive_silent")
-    unnamed = RunHandle(carrier=EC2, location_id="h-free", round=1, run_ref=None)
-    assert asyncio.run(car.state(unnamed)) == ("unknown", "no_session_id")
-
-
-def test_outputs_reads_todays_result(monkeypatch):
-    from core import swarm_out_results
-    seen = []
-    monkeypatch.setattr(so, "_log_row_of", lambda did: {"dispatch_id": did, "hive_id": "h-free",
-                                                        "session_id": None, "title": "t"})
-
-    async def fetch(row):
-        seen.append(row)
-        return {"dispatch_id": row["dispatch_id"], "fetch_error": None}
-    monkeypatch.setattr(swarm_out_results, "fetch", fetch)
-    got = asyncio.run(ec2.Ec2Carrier().outputs(H, "so_0123456789ab"))
-    assert got["dispatch_id"] == "so_0123456789ab"
-    assert seen[0]["session_id"] == "s-1" and seen[0]["hive_id"] == "h-free" and seen[0]["title"] == "t"
-
-
 # -- registry ------------------------------------------------------------------------------
 
 def test_registry():

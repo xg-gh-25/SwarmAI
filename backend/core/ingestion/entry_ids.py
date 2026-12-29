@@ -51,7 +51,7 @@ def evolution_ids(content: str) -> dict[str, dict[str, Any]]:
     from .writer import _FOLD_LINE, _HOLDS_LISTS
 
     out: dict[str, dict[str, Any]] = {}
-    for unit in _parse_evolution(content or "", "", {}):
+    for unit in _parse_evolution(content or "", ""):
         head = _HEAD.match(unit.text)
         if head is None:
             continue

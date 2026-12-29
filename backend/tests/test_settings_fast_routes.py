@@ -29,7 +29,7 @@ def test_the_ssh_list_answers_from_the_last_probe(tmp_path, monkeypatch):
     calls: list = []
     gate = {"answer": {"capable": True, "cert_valid_until": 1798172855.0}}
 
-    async def admission(self, build):
+    async def admission(self):
         calls.append(self.id)
         await gate["release"].wait()
         return gate["answer"]

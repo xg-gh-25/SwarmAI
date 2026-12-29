@@ -133,7 +133,7 @@ def _atomic_json(path: Path, value: Any) -> None:
 FEATURE_COPY_DAYS = 7
 
 
-def _sweep_feature_copies(runs_dir: Path, own_run: str, now: "float | None" = None) -> int:
+def _sweep_feature_copies(runs_dir: Path, own_run: str) -> int:
     """Delete ``artifacts/feature-checks/`` of the runs in *runs_dir* (but *own_run*)
     whose run.json reads a terminal status with a ``finished_at`` more than
     ``FEATURE_COPY_DAYS`` ago (design 2026-12-03-feature-map-evidence-retention §3.3).
@@ -141,7 +141,7 @@ def _sweep_feature_copies(runs_dir: Path, own_run: str, now: "float | None" = No
     ``feature-checks.json`` always stays. A symlinked run folder or copy is never
     followed. Returns how many copies were removed."""
     import shutil
-    now = time.time() if now is None else now
+    now = time.time()
     try:
         root = runs_dir.resolve()
         with os.scandir(root) as it:
@@ -307,13 +307,11 @@ def _agent_after_cap(requirements: Any, design: Any) -> bool:
                for row in chosen.get("decisions") or []))
 
 
-def _store(root: Path, run_id: str, authority: EventAuthority,
-           producer: str = "cli") -> AuditStore:
+def _store(root: Path, run_id: str, authority: EventAuthority) -> AuditStore:
     """The run's store, refusing any event after which the log would not fold.
 
     One rule for every writer (fixing spec A, K3 review r2): an event the lifecycle or the finding ledger cannot apply is never
-    written, and the transition an event triggers is appended in the same lock, logged
-    by the *producer* that wrote the trigger."""
+    written, and the transition an event triggers is appended in the same lock."""
     from core.run_protocol import findings as finding_protocol
 
     def validate(chain: list[dict[str, Any]]) -> Any:
@@ -322,7 +320,7 @@ def _store(root: Path, run_id: str, authority: EventAuthority,
             finding_protocol.fold(chain, authority)
         return state.get("expected_transition")
     return AuditStore(root, run_id, authority, validator=validate,
-                      transition_writer=authority.writer(producer))
+                      transition_writer=authority.writer("cli"))
 
 
 _FINDING_KINDS = frozenset({"answer", "finding_occ", "finding_status",
@@ -382,7 +380,7 @@ def _fsync_dir(path: Path) -> None:
 _PROCESS_BOOT = f"{os.getpid()}-{time.time_ns()}"
 
 
-def recover_incomplete_creates(data_dir: str | Path, workspace: str | Path) -> list[str]:
+def recover_incomplete_creates(data_dir: str | Path) -> list[str]:
     """Remove the staging directories of creates whose process died before the rename
     that makes a run exist (``RunEngine._create``). They live only under the audit
     area's ``.creating/`` and are never a run, so nothing else is touched (no path is
@@ -395,7 +393,6 @@ def recover_incomplete_creates(data_dir: str | Path, workspace: str | Path) -> l
             continue
         shutil.rmtree(entry, ignore_errors=True)
         removed.append(entry.name)
-    del workspace       # an empty run directory left behind is reused by the next create
     return removed
 
 
@@ -464,13 +461,12 @@ class RunEngine:
     """One v1 run, projected from logged events and immutable contract metadata."""
 
     def __init__(self, *, data_dir: Path, workspace: Path, project: str,
-                 run_id: str, authority: EventAuthority, producer: str = "cli"):
+                 run_id: str, authority: EventAuthority):
         self.data_dir, self.workspace = data_dir, workspace
         self.project, self.run_id = project, run_id
         self.run_dir = workspace / "Projects" / project / ".artifacts" / "runs" / run_id
         self.audit_root = data_dir / "state" / "pipeline_agent_audit"
-        # *producer*: who this process signs as (C3)
-        self.store = _store(self.audit_root, run_id, authority, producer=producer)
+        self.store = _store(self.audit_root, run_id, authority)
         self.authority = authority
         try:
             self.contract = json.loads(self.store.paths.contract.read_text(encoding="utf-8"))
@@ -480,18 +476,16 @@ class RunEngine:
     @classmethod
     def create(cls, *, data_dir: str | Path, workspace: str | Path, project: str,
                profile: str, session_id: str, repos: Mapping[str, str] | None = None,
-               decision_cap: int = 2,
                run_id: str | None = None,
                transcript_ids: Sequence[str] = (),
                requirement: str | None = None, has_ddd: bool = False,
-               bound_repos: Sequence[str] = (),
                knowledge: Mapping[str, Any] | None = None,
                owner_source: str = "host", review_answers: str = "host",
                project_agent: Mapping[str, Any] | None = None) -> "RunEngine":
         """Create a run. Every run's code is in its own git worktree per repo (S6-5: the
-        shared mode, where a run edited the main checkout, is gone). *has_ddd* and
-        *bound_repos* come from the repos' bindings (project_binding.resolve,
-        run-knowledge §3.2) and are fixed in the contract; so is *knowledge* (the status
+        shared mode, where a run edited the main checkout, is gone). *has_ddd*
+        comes from the repos' bindings (project_binding.resolve,
+        run-knowledge §3.2) and is fixed in the contract; so is *knowledge* (the status
         and entry ids of artifacts/knowledge.md, §3.3), which knowledge_refs are checked
         against."""
         repos = repos or {}
@@ -556,8 +550,8 @@ class RunEngine:
                         "session_id": session_id, "mode": "isolated",
                         "expected_repos": sorted(repos),
                         "repo_roots": {name: str(Path(root).resolve()) for name, root in repos.items()},
-                        "decision_cap": decision_cap,
-                        "has_ddd": bool(has_ddd), "bound_repos": sorted(bound_repos),
+                        "decision_cap": 2,
+                        "has_ddd": bool(has_ddd),
                         "owner_source": owner_source, "review_answers": review_answers,
                         "knowledge": {"purpose": str((knowledge or {}).get("purpose") or "requirement"),
                                       "status": str((knowledge or {}).get("status") or "none"),
@@ -594,7 +588,7 @@ class RunEngine:
             engine.store.write_contract_once(contract)
             engine.store.append_new(
                 writer=authority.writer("cli"), kind="run_create", at=contract["created_at"],
-                payload={"run_id": run_id, "profile": profile, "decision_cap": decision_cap})
+                payload={"run_id": run_id, "profile": profile, "decision_cap": 2})
             audit.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             _fsync_dir(stage_audit_root / "runs" / run_id)
             try:
@@ -624,7 +618,7 @@ class RunEngine:
 
     @classmethod
     def load(cls, *, data_dir: str | Path, workspace: str | Path,
-             project: str, run_id: str, producer: str = "cli") -> "RunEngine":
+             project: str, run_id: str) -> "RunEngine":
         workspace_path = Path(workspace)
         resolved_run = find_run_dir(workspace_path, run_id)
         actual_project = resolved_run.parents[2].name
@@ -632,8 +626,7 @@ class RunEngine:
             raise EngineError(f"run {run_id} belongs to project {actual_project}, not {project}")
         authority = EventAuthority()
         engine = cls(data_dir=Path(data_dir), workspace=workspace_path,
-                     project=actual_project, run_id=run_id, authority=authority,
-                     producer=producer)
+                     project=actual_project, run_id=run_id, authority=authority)
         contract_project = engine.contract.get("project")
         if contract_project is not None and contract_project != actual_project:
             raise EngineError("contract project identity mismatch")
@@ -960,7 +953,7 @@ class RunEngine:
                                 self.run_id, name)
                     continue
                 roots[name] = root
-                code_trees[name] = git_tree.write_tree(root, reserved, {})
+                code_trees[name] = git_tree.write_tree(root, reserved)
                 # the files of that tree (what git was told, new added files included)
                 known(name, _tree_paths(root, code_trees[name]))
                 bases[name] = self._fork_base(name, root)
@@ -1147,8 +1140,7 @@ class RunEngine:
         requirements = self._read_json(self.run_dir / "artifacts" / "requirements.json", {})
         for index, row in enumerate(requirements.get("analysis", []) if isinstance(requirements, Mapping) else [], 1):
             if isinstance(row, Mapping):
-                refs[f"A{index}"] = {**dict(row), "analysis_kind": row.get("kind"),
-                                     "kind": "analysis"}
+                refs[f"A{index}"] = {**dict(row), "kind": "analysis"}
         for row in review.ReviewOrchestrator(self.store, self.run_dir).findings():
             refs[row["canonical_id"]] = row
         return refs
@@ -1610,7 +1602,7 @@ class RunEngine:
             raise EngineError(f"{finding_id}: a diff_assertion needs an R2 that judged the "
                               f"finding RESOLVED (its R2 status is {row.get('r2_status')})")
         reserved = (_reserved_dir(self.run_id),)
-        now = {name: git_tree.write_tree(root, reserved, {}) for name, root in repos.items()}
+        now = {name: git_tree.write_tree(root, reserved) for name, root in repos.items()}
         names: list[str] = []
         checked: list[dict[str, Any]] = []
         executable = False
@@ -1932,7 +1924,7 @@ class RunEngine:
                 raise EngineError(f"{finding_id}: finding file resolves to {len(candidates)} repos")
             _name, root = candidates[0]
             code_tree = git_tree.write_tree(
-                root, (_reserved_dir(self.run_id),), {})
+                root, (_reserved_dir(self.run_id),))
             if evidence_type == "refuted":
                 # §A3.5: a refutation cites evidence that exists — a file:line of the
                 # tree that lands or an event of this run
@@ -2307,7 +2299,7 @@ class RunEngine:
         self._settle(); self.write_projection()
         return {"ok": ready, "event": event, "state": self.projection()}
 
-    def _commit_report(self, audit_value: Mapping[str, Any], *, guards: Sequence[str],
+    def _commit_report(self, audit_value: Mapping[str, Any], *,
                        request_id: str | None = None, note: str | None = None) -> bytes:
         """The landing's REPORT (§B8): the renderer's text only, kept in the run's records
         (the render blob, ``REPORT.md`` in the run directory) and never committed into a
@@ -2376,15 +2368,11 @@ class RunEngine:
                 findings=self._findings_whole(prior),
                 test_reports=self._test_reports(prior),
                 contract=self.contract, open_checks=open_checks, audit_through="DELIVER")
-            guards = ("LG-3", "LG-4") if action == "land_skip_tests" else (
-                "LG-1", "LG-3", "LG-4")
-            return self._commit_report(audit_value, guards=guards,
-                                       request_id=request_id, note=note)
+            return self._commit_report(audit_value, request_id=request_id, note=note)
         prepared = landing.prepare_request(
             self.store, run_id=self.run_id, session_id=self.owner_session(),
             action=action, repos=self.effective_repos(), context=context, at=_now(),
             render_report=render, note=note, request_id=request_id,
-            push_reasons=len(open_checks),    # event field kept for old logs: open checks
             integration_roots=self.contract["repo_roots"], branches=self._recorded_branches(),
             trusted=self._trusted_bases())
         # display copy only: execution reads the logged land_request event (C1)
@@ -2465,7 +2453,6 @@ class RunEngine:
         from core.run_protocol import auth, findings, retention
 
         request_id = request_id or "auth_" + secrets.token_hex(8)
-        metadata: dict[str, Any] = {}
         if action == "accept_finding":
             # the state the ledger checks the grant against: before the end-of-chain
             # R2 silence rule (design 2026-10-26-pipeline-review-closure §2.3 point 6)
@@ -2497,9 +2484,8 @@ class RunEngine:
             writer=self.authority.writer("cli"), kind="land_request", at=_now(),
             payload={"request_id": request_id, "action": action,
                      "binding_digest": request["binding_digest"], "request": request})
-        value = {"request": request, **metadata}
         path = self.run_dir / "artifacts" / "authorized-requests" / f"{request_id}.json"
-        _atomic_json(path, value)
+        _atomic_json(path, {"request": request})
         self.write_projection()
         return {"request": request, "path": str(path)}
 
@@ -3207,7 +3193,7 @@ class RunEngine:
                              "findings": len(done["parsed"].findings)}}
 
     @_one_operation
-    def review_start(self, *, attempt: int = 1) -> dict[str, Any]:
+    def review_start(self) -> dict[str, Any]:
         state = self.projection()
         if state["stage"] != "review" or state["status"] != "active":
             raise EngineError("review-start requires active REVIEW")
@@ -3244,7 +3230,7 @@ class RunEngine:
             # the run's whole change: fork point -> the code tree that would land (B6),
             # so a commit in the worktree or a new file added to git is reviewed too
             base, tree_sha = self._fork_base(name, root), git_tree.write_tree(
-                root, (_reserved_dir(self.run_id),), {})
+                root, (_reserved_dir(self.run_id),))
             mine = []
             for line in _git(root, "diff", "--numstat", "--no-renames", base, tree_sha).splitlines():
                 ins, delete, path = line.split("\t", 2)
@@ -3258,7 +3244,7 @@ class RunEngine:
                 row["path"] for row in mine if not row["is_test"]
                 and not is_doc_path(row["path"])]}
         patterns = review.review_patterns(self._repo_guidance(per_repo))
-        roster = review.reviewers(profile=state["profile"], changed=changed,
+        roster = review.reviewers(changed=changed,
                                   patterns=patterns["triggered"],
                                   security=patterns["security"] + self._declared_security())
         if patterns["error"] and not any(item["id"] == "correctness" for item in roster):
@@ -3301,7 +3287,7 @@ class RunEngine:
                                   if e.get("kind") == "handout" and e.get("stage") == "review"
                                   and e.get("round") == 1
                                   and e["payload"].get("expert_id") == item["id"]),
-                                 default=attempt - 1) + 1
+                                 default=0) + 1
             if mine:
                 # a second review-start (resume, retry): pending, answered, or asked
                 # twice already (a re-ask is written by _reask_reviews); never a third
@@ -3976,15 +3962,6 @@ class RunEngine:
                 payload={"name": "usage_not_available", "value": 1,
                          "reason": str(exc)[:300]})
 
-    @_one_operation
-    def measure_usage(self) -> dict[str, Any]:
-        from core.run_protocol import usage
-        value = usage.measure(self.store, transcript_ids=self.transcript_ids(),
-                              created_at=self.contract["created_at"])
-        if self.projection().get("status") == "completed":
-            self._refresh_completed_audit()      # REFLECT may have finished first (D3/D5)
-        return value
-
     def _resume_normal_landing(self, *, message: str) -> dict[str, Any] | None:
         from core.run_protocol import landing
         path = self.run_dir / "artifacts" / "landing-progress-normal.json"
@@ -4183,8 +4160,7 @@ class RunEngine:
                 main_paths = set(_git(root, "diff", "--name-only", "--no-renames",
                                       then["base"], now).splitlines())
                 own = set(_git(root, "diff", "--name-only", "--no-renames", now,
-                               git_tree.write_tree(root, (_reserved_dir(self.run_id),),
-                                                   {})).splitlines())
+                               git_tree.write_tree(root, (_reserved_dir(self.run_id),))).splitlines())
                 overlap = sorted(path for path in main_paths & own if path)
             except EngineError:
                 overlap = None          # unknown: never carried over
@@ -4430,8 +4406,7 @@ class RunEngine:
             audit_value = self.build_audit(
                 through="DELIVER", persist=True, event_rows=report_events,
                 open_checks=open_checks)
-            report = self._commit_report(
-                audit_value, guards=("LG-1", "LG-3", "LG-4", "DV-1"))
+            report = self._commit_report(audit_value)
             report_sha = self.store.put_blob(report)
             self.store.append_new(
                 writer=self.authority.writer("cli"), kind="render", at=_now(),

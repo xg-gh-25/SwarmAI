@@ -793,8 +793,6 @@ async def maybe_summarize_trends() -> bool:
         points = await trends.summarize(
             [store.item_message(r) for r in rows], await store.run_blocking(_user_profile),
             less=[f"{r['source_kind'].partition(':')[2]}: {r['title'] or r['excerpt'][:120]}" for r in less])
-    except NotImplementedError:
-        return False
     except Exception as exc:  # noqa: BLE001 — tried again at the next pull
         logger.info("inbox: trend summary failed (%s)", type(exc).__name__)
         return False

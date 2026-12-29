@@ -36,7 +36,7 @@ that failed in a checkout is tried again at its next passes, up to ``MAX_TRIES``
 ``assumed`` lets a dry run read what the backfill would record, without writing it.
 
 Public: ``decide``, ``record``, ``backfill``, ``own_roots``, ``assumed``, ``ensure_table``,
-``ORIGINS``, ``PER_PASS``, ``MAX_TRIES``.
+``PER_PASS``, ``MAX_TRIES``.
 """
 from __future__ import annotations
 
@@ -60,7 +60,6 @@ CREATE TABLE IF NOT EXISTS commit_origin (
 );
 """
 Origin = Literal["own", "unknown"]
-ORIGINS: tuple[Origin, ...] = ("own", "unknown")
 #: why a commit is own work, or why it is not told
 CONFIGURED_IDENTITY = "configured_identity"     # authored by the repository's user.email
 OWN_DISPATCH = "own_dispatch"                   # Swarm's, for a dispatch this machine logged
@@ -184,7 +183,7 @@ def _insert(conn: sqlite3.Connection, rows: Mapping[str, tuple[Origin, str]]) ->
                      [(root_id, origin, reason, now) for root_id, (origin, reason) in rows.items()])
 
 
-def record(repository: str, roots: Mapping[str, str], *, conn: sqlite3.Connection | None = None) -> int:
+def record(repository: str, roots: Mapping[str, str]) -> int:
     """Decide and record the origin of the commit roots *roots* ({sha: root id}) S4 just
     registered for *repository*; how many rows were recorded. Never raises: a repository
     that cannot be read, or a store that cannot be written, records nothing (the roots
@@ -197,11 +196,10 @@ def record(repository: str, roots: Mapping[str, str], *, conn: sqlite3.Connectio
     rows = {roots[sha]: got for sha, got in (decided or {}).items() if sha in roots}
     if not rows:
         return 0
-    owned = conn is None
+    conn = None
     try:
-        if owned:
-            from .store import connect_rw
-            conn = connect_rw()
+        from .store import connect_rw
+        conn = connect_rw()
         ensure_table(conn)
         _insert(conn, rows)
         conn.commit()
@@ -211,7 +209,7 @@ def record(repository: str, roots: Mapping[str, str], *, conn: sqlite3.Connectio
                        exc_info=True)
         return 0
     finally:
-        if owned and conn is not None:
+        if conn is not None:
             conn.close()
 
 

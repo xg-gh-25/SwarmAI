@@ -53,7 +53,6 @@ TYPE = "type"
 PRESS = "press"
 ACT_CONFIRMED = "act_confirmed"
 STOP = "stop"
-TOOL_NAMES = (OBSERVE, ACT, TYPE, PRESS, ACT_CONFIRMED, STOP)
 ACTIONS = ("press", "focus", "set_value")
 #: what act_confirmed does: the elements that send, delete, pay or sign in are pressed
 CONFIRMED_ACTIONS = ("press", "focus")

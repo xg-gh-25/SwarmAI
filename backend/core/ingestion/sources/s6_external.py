@@ -12,13 +12,9 @@ the generic rule ("a result that only appeared here") a run's status and counts 
 from __future__ import annotations
 
 import json
-import uuid
 from typing import Any
 
-from core.ingestion import api_v2
-
 from . import common
-from .extract_llm import EXTRACTOR_VERSION
 
 # Measured on real results of two daily jobs (2026-12-27). Six results that had given run logs,
 # ten times each: 12 of 137 units were about the job itself without this note, 0 of 144 with it,
@@ -44,39 +40,17 @@ def job_result_text(content: str) -> str:
     return body if meta else content
 
 
-def _record_empty(source_ref: str, reason: str) -> None:
-    attempt = api_v2.ExtractionAttempt(
-        source="S6", evidence_range={"external": source_ref, "reason": reason},
-        extractor_version=EXTRACTOR_VERSION,
-        attempt_id=f"attempt:{uuid.uuid4().hex}")
-    api_v2.record_extraction_attempt(attempt, status="no_unit")
-
-
 def extract_external(source_ref: str, content: str, *,
-                     evidence_anchor: str | None = None,
-                     source_url: str | None = None,
-                     session_id: str | None = None, run_id: str | None = None,
+                     evidence_anchor: str,
                      project_hint: str | None = None,
                      llm: Any | None = None, note: str | None = None) -> list[Any]:
     """Extract Reference units from content that is outside every session and run. *note*:
     what this content is, when the caller knows (``JOB_RESULT_NOTE`` for a job's result);
     without one, the prompt carries no source note (``extract_llm.SOURCE_NOTES`` has none
     for S6)."""
-    if session_id:
-        _record_empty(source_ref, "owned_by_S2")
-        return []
-    if run_id:
-        _record_empty(source_ref, "owned_by_S3")
-        return []
-    anchor = evidence_anchor or (f"web:{source_url}" if source_url else None)
-    if not anchor:
-        raise ValueError("S6 requires an external evidence anchor")
-    payload = {"content": content}
-    if source_url:
-        payload["source_url"] = source_url
     snapshot = {"project": project_hint} if project_hint else {}
     return common.extract_and_enqueue(
-        "S6", source_ref, json.dumps(payload, ensure_ascii=False), (anchor,),
-        evidence_range={"external": source_ref, "source_url": source_url},
+        "S6", source_ref, json.dumps({"content": content}, ensure_ascii=False), (evidence_anchor,),
+        evidence_range={"external": source_ref},
         project_snapshot=snapshot, extraction_pass="main",
         allowed_kinds=("reference",), llm=llm, note=note)

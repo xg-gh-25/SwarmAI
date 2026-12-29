@@ -127,7 +127,7 @@ def test_item_clears_after_a_successful_extraction(store, monkeypatch):
 
     class _Empty:
         def extract(self, prompt):
-            return llm.JudgeResult({}, {}, "{}")
+            return llm.JudgeResult({})
 
     common.extract_and_enqueue("S2", "session:s1", "text", (), evidence_range={"from": 1},
                                session_id="s1", allowed_kinds=("cognition",), llm=_Empty())
@@ -149,7 +149,7 @@ def test_a_stale_failed_job_does_not_keep_the_item_after_a_success(store, monkey
 
     class _Empty:
         def extract(self, prompt):
-            return llm.JudgeResult({}, {}, "{}")
+            return llm.JudgeResult({})
 
     common.extract_and_enqueue("S2", "session:s2", "text", (), evidence_range={"from": 1},
                                session_id="s2", allowed_kinds=("cognition",), llm=_Empty())

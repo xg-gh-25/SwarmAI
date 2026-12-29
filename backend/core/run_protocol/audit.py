@@ -77,10 +77,6 @@ def _time(value: Any) -> float | None:
         return None
 
 
-def _verdict(value: bool, warn: bool = False) -> str:
-    return "PASS" if value and not warn else "WARN" if value else "BLOCK"
-
-
 def _reason(projection: Mapping[str, Any], events: Sequence[Mapping[str, Any]]) -> Any:
     """The run's not-landed reason; a person's run-land that raced (a logged
     partial_land later than every finished landing) is the outcome too, although the
@@ -801,10 +797,6 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
         audit["card"] = render(audit, fmt="card")
         audit["card_rows"] = card_rows(audit)
     return audit
-
-
-def _n(value: Any, suffix: str = "") -> str:
-    return "unknown" if value is None else f"{value:g}{suffix}" if isinstance(value, float) else f"{value}{suffix}"
 
 
 def _duration(seconds: Any) -> str:

@@ -144,7 +144,7 @@ def resolve_after_cap(decision: Mapping[str, Any], *, option_id: str,
     result = answer(decision, request_id=decision.get("request_id"),
                     option_id=option_id, answered_by="evidence")
     result.update({"decided_by": "agent_after_cap",
-                   "evidence_refs": list(evidence_refs), "dc2_passed": False})
+                   "evidence_refs": list(evidence_refs)})
     return result
 
 

@@ -31,7 +31,7 @@ executor decides (``core.bots.actions.decide``).
   before that day is dropped;
 - ``done`` ∈ the ids of the thread's open commitments these messages report as done.
 
-Public: ``ASK_KINDS``, ``CORRECTION``, ``FEATURE``, ``fact_schema``, ``sanitize``, ``read_thread``,
+Public: ``ASK_KINDS``, ``FEATURE``, ``fact_schema``, ``sanitize``, ``read_thread``,
 ``own_schema``, ``sanitize_own``, ``read_own_messages``.
 """
 from __future__ import annotations
@@ -44,7 +44,6 @@ from core.bots.inputs import BotThread
 
 FEATURE = "bots.reader"      # the usage ledger's name for these calls
 ASK_KINDS = ("question", "review", "decision", "scheduling", "notice", "correction", "other")
-CORRECTION = "correction"
 COMMITMENT_CHARS = 200
 MAX_PROJECTS = 5
 MAX_COMMITMENTS = 10
@@ -311,8 +310,7 @@ def _ask_own(prompt: str, schema: dict) -> dict:
                               feature=FEATURE)
 
 
-async def read_own_messages(thread: BotThread, open_commitments: dict[str, dict], tz=None,
-                            ask: Optional[Any] = None) -> dict:
+async def read_own_messages(thread: BotThread, open_commitments: dict[str, dict], tz=None) -> dict:
     """The facts of the person's own messages in *thread* (its ``messages`` are theirs,
     oldest first); *open_commitments* maps each open commitment's id in this thread to
     its ``{what, to, due}``; *tz* is the local time zone the dates are read in. A failed
@@ -323,5 +321,5 @@ async def read_own_messages(thread: BotThread, open_commitments: dict[str, dict]
     first = thread.messages[0].at if thread.messages else None
     earliest = (first.astimezone(tz) if tz is not None else first).date().isoformat() if first else ""
     answer = await executors.run_in("llm", functools.partial(
-        ask or _ask_own, _own_prompt(thread, open_commitments, tz), own_schema(people, ids)))
+        _ask_own, _own_prompt(thread, open_commitments, tz), own_schema(people, ids)))
     return sanitize_own(answer, people, ids, earliest)

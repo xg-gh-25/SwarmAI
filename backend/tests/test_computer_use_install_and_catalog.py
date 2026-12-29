@@ -42,7 +42,7 @@ FAKE_PEEKABOO = b"#!/bin/sh\necho 'Peekaboo 9.9.9'\n"
 
 def _pins(blob: bytes, top="peekaboo-macos-arm64"):
     pin = pk.Pin(id="peekaboo-test-darwin-arm64", version="9.9.9", url="https://example.invalid/p.tgz",
-                 sha256=hashlib.sha256(blob).hexdigest(), size=len(blob), top=top)
+                 sha256=hashlib.sha256(blob).hexdigest(), top=top)
     return {pk._platform(): pin}, pin
 
 

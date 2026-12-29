@@ -138,10 +138,11 @@ def test_no_rp_numbers_in_expert_prompts_or_the_security_baseline():
 
 def test_swarmai_review_md_still_dispatches_security_for_its_gates():
     from core.run_protocol import review_md
-    guide = review_md.parse((REPO_ROOT / ".swarmai" / "review.md").read_text(encoding="utf-8"))
-    assert guide.security is not None and guide.rows
-    assert review_md.applies(guide.security, ["backend/core/security_hooks.py"], "")
-    assert not review_md.applies(guide.security, ["backend/core/turn_view.py"], "")
+    text = (REPO_ROOT / ".swarmai" / "review.md").read_text(encoding="utf-8")
+    security = review_md.security_line(text)
+    assert security is not None and review_md.parse(text).rows
+    assert review_md.applies(security, ["backend/core/security_hooks.py"], "")
+    assert not review_md.applies(security, ["backend/core/turn_view.py"], "")
 
 
 # --- review of 67cd437ea: a broken guide never loses security review -----------------
@@ -174,8 +175,8 @@ def test_a_malformed_security_line_is_an_error_and_dispatches_security():
 
 def test_prose_that_mentions_security_mid_line_is_not_a_declaration():
     from core.run_protocol import review_md
-    guide = review_md.parse("Our security: posture is described in SECURITY.md.\n")
-    assert guide.security is None
+    text = "Our security: posture is described in SECURITY.md.\n"
+    assert review_md.security_line(text) is None and review_md.parse(text).rows == ()
 
 
 @pytest.mark.parametrize("added", [
@@ -186,5 +187,6 @@ def test_swarmai_security_keywords_ignore_spacing_like_the_old_rule(added):
     """The old built-in _SECURITY_CODE allowed whitespace (`port\\s*=`, `eval\\s*\\(`);
     SwarmAI's declaration of the same rule must match the same code."""
     from core.run_protocol import review_md
-    guide = review_md.parse((REPO_ROOT / ".swarmai" / "review.md").read_text(encoding="utf-8"))
-    assert review_md.applies(guide.security, ["backend/core/x.py"], "+" + added + "\n"), added
+    security = review_md.security_line(
+        (REPO_ROOT / ".swarmai" / "review.md").read_text(encoding="utf-8"))
+    assert review_md.applies(security, ["backend/core/x.py"], "+" + added + "\n"), added

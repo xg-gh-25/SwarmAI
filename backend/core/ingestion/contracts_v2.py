@@ -17,10 +17,9 @@ Key public symbols:
 - ``URL_CREDENTIAL_PARAMS`` / ``sanitize_source_url`` / ``semantic_urls_have_credentials``
   — §5.12 credential handling (before secret scan).
 - ``S1_MAX_UNITS_PER_MESSAGE``, ``ExtractionPass``, ``TRUSTED_PASS_ROOT_KINDS`` — §9.1.
-- ``DeferReason`` / ``PARKED_DEFER_REASONS`` — deferrals that consume no retry.
+- ``PARKED_DEFER_REASONS`` — deferrals that consume no retry.
 - ``SOURCES_V2`` — S1..S6 lane and owned evidence-root kinds (§5.2).
 - ``EvidenceRootKind`` / ``RootTrust`` / ``ROOT_TRUST_ORDER`` — §9 provenance tiers.
-- ``UnitOutcome`` — terminal/non-terminal unit states incl. ``reinforced``.
 """
 from __future__ import annotations
 
@@ -33,7 +32,6 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from core.credential_patterns import PRESIGN_PARAMS, URL_CREDENTIAL_PARAMS  # noqa: F401 (re-exported)
 
 
-CONTRACT_V2_VERSION = "cdf-contract-r16.5-v1"
 # The heading of the CDF-managed appendix of STEERING / USER / TOOLS (writer.py). Files
 # written before it became English carry the legacy heading: both are recognised
 # (``find_system_appendix``), so an existing appendix is reused, never doubled.
@@ -52,7 +50,6 @@ def find_system_appendix(content: str) -> "re.Match[str] | None":
 # ── ontology (§5.3) ───────────────────────────────────────────────────────────
 CognitionType = Literal["principle", "correction", "decision", "model", "guideline", "pitfall", "process"]
 TYPES: tuple[str, ...] = ("principle", "correction", "decision", "model", "guideline", "pitfall", "process")
-CognitiveLayer = Literal["meta", "cognitive", "operational"]
 TYPE_TO_LAYER: dict[str, str] = {
     "principle": "meta", "correction": "meta",
     "decision": "cognitive", "model": "cognitive",
@@ -627,8 +624,6 @@ S1_MAX_UNITS_PER_MESSAGE = 3
 
 
 # ── deferrals (§5.10, §9.2, §7) ───────────────────────────────────────────────
-DeferReason = Literal["ambiguous_project", "missing_section", "brain_setting_up",
-                      "entailment_unavailable", "writer_busy", "lane_backoff"]
 # Parked: consumes no retry, never becomes failed_poison, excluded from the 24h deferred
 # age gate; re-queued when the awaited thing appears; purged at 30 days (§4.4).
 # missing_section waits for a heading of the file it goes to; brain_setting_up waits for
@@ -638,13 +633,8 @@ DeferReason = Literal["ambiguous_project", "missing_section", "brain_setting_up"
 PARKED_DEFER_REASONS: frozenset[str] = frozenset({"missing_section", "brain_setting_up"})
 
 
-UnitOutcome = Literal[
-    "queued", "merged", "judged", "writing", "written", "reinforced", "rejected",
-    "deferred", "failed_poison", "expired_unprocessed",
-]
 TERMINAL_OUTCOMES = frozenset({"merged", "written", "reinforced", "rejected", "failed_poison", "expired_unprocessed"})
 
-__all__ = [n for n in dir() if not n.startswith("_")]
 
 
 # ── routing: a pure function of what the extractor declared (cdf-refactor §3.1) ──

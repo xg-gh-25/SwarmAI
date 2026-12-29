@@ -26,7 +26,6 @@ from pathlib import Path
 
 from config import get_swarmws
 from datetime import timedelta
-import json
 import re
 import sqlite3
 from typing import Any

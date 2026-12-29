@@ -24,7 +24,7 @@ or any other action on one. Nothing in its input is a model's judgment: the acti
 checked against a fixed set and its thread against the reader's facts.
 
 Public: ``ACTIONS``, ``THREAD_ACTIONS``, ``REVIEW_ACTIONS``, ``OUTWARD``, ``PROPOSALS``,
-``ESCALATIONS``, ``Decision``, ``decide``, ``ALLOW``, ``HOLD``, ``REFUSE``.
+``Decision``, ``decide``, ``ALLOW``, ``HOLD``, ``REFUSE``.
 """
 from __future__ import annotations
 
@@ -52,7 +52,6 @@ OUTWARD = frozenset({"send_reply", "publish_review", "resolve_review"})
 #: proposal of an older ledger says ``policy-change-request``
 PROPOSALS = {"escalate": "only-person-can-decide",
              "propose_sop_change": "sop-change-request"}
-ESCALATIONS = tuple(PROPOSALS.values())
 
 _HELD = {"send_reply": "sending is yours: the reply is prepared for you to send",
          "publish_review": "publishing is yours: the comments stay drafts for you",

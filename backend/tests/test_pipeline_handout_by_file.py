@@ -69,7 +69,7 @@ def _stop(tmp_path, store, spawn, transcript, answer="NO FINDINGS"):
     """on_subagent_stop as a host calls it, against this test's store."""
     import core.run_protocol.hook_bridge as mod
     original = mod.store_for
-    mod.store_for = lambda text: (store, "") if hb.parse_binding(text) else None
+    mod.store_for = lambda text: store if hb.parse_binding(text) else None
     try:
         from core import subagent_transcript
         head = subagent_transcript.read_prompt_head(transcript)
@@ -283,7 +283,7 @@ def test_missing_transcript_is_refused(tmp_path):
     hb.bind_spawn(store, spawn, "tool-1")
     import core.run_protocol.hook_bridge as mod
     original = mod.store_for
-    mod.store_for = lambda text: (store, "")
+    mod.store_for = lambda text: store
     try:
         assert hb.on_subagent_stop(spawn, "NO FINDINGS",
                                    transcript_path=str(tmp_path / "gone.jsonl")) is None
@@ -300,7 +300,7 @@ def test_external_host_hook_records_the_same_answer(tmp_path, monkeypatch):
     store, orch = _rig(tmp_path)
     spawn = _handout(orch)["prompt"]
     import core.run_protocol.hook_bridge as mod
-    monkeypatch.setattr(mod, "store_for", lambda text: (store, "") if hb.parse_binding(text) else None)
+    monkeypatch.setattr(mod, "store_for", lambda text: store if hb.parse_binding(text) else None)
     host_hooks._handle("pre-tool-use", "claude", {
         "tool_name": "Agent", "tool_input": {"prompt": spawn}, "tool_use_id": "tool-x"})
     t = _transcript(tmp_path, spawn, [({"file_path": _prompt_file(spawn)}, False)])
@@ -326,8 +326,6 @@ def test_rejection_events_replay(tmp_path):
     assert "spawn_rejected" in kinds and "answer_rejected" in kinds
     assert {"spawn_rejected", "answer_rejected"} <= lifecycle.IGNORED
     assert lifecycle.fold(store.read_events(), store.authority)["status"] == "active"
-    for kind in ("spawn_rejected", "answer_rejected"):
-        assert kind in ev.OCCURRENCE_FIELDS
 
 
 # ── T7: what a handout is waiting for ────────────────────────────────

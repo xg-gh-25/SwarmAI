@@ -49,7 +49,7 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   local day (``why`` due | waiting, ``actions`` ``[{action, verdict, result}]``; an action
   done, held or refused settles it for the day, ``loops.done_today``);
 - ``escalation`` ``{escalation, asks, summary, thread, proposal, text_sha?}`` (``asks``: the
-  escalation kind, ``actions.ESCALATIONS``; an older ledger's SOP proposal says
+  escalation kind, ``actions.PROPOSALS``; an older ledger's SOP proposal says
   ``policy-change-request``; ``text_sha``: the proposed SOP text's sha256, on an SOP
   proposal recorded since escalations are keyed on what they are about) /
   ``escalation_closed`` ``{escalation, why}`` — something only the person can decide.

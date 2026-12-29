@@ -33,26 +33,16 @@ def test_the_agent_cannot_complete_reflect_and_the_landing_does(rig):
     assert len(complete) == 1 and complete[0]["producer"] == "hook"
 
 
-def test_measuring_after_the_daemon_completed_reflect_refreshes_the_final_audit(rig, monkeypatch):
+def test_an_unmeasured_run_says_so_in_the_final_audit(rig):
     import json
-    from core.run_protocol import reflect_job, usage
     r = rig("direct")
     r.create()
     r.drive(until="deliver")
     r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     r.v1("land", "--message", "fix: swap the operands\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")
-    reflect_job.process_run(r.engine())
     engine = r.engine()
     audit = json.loads((engine.run_dir / "run_audit.json").read_text())
     token = audit["summary"]["token_cost"]
     # the daemon found no transcript when REFLECT ended (r6 §2.3), and the review
     # expert it spawned was not metered either: sub-agent tokens are uncounted (§E5)
     assert token["verdict"] == "BLOCK" and token["not_available"], token
-    monkeypatch.setattr(usage.transcript_usage, "resolve_transcripts", lambda ids: ["t"])
-    monkeypatch.setattr(usage.transcript_usage, "usage_in_window", lambda *a, **k: {
-        "input_tokens": 10, "cache_read_tokens": 0, "cache_creation_tokens": 0,
-        "output_tokens": 5, "responses": 2})
-    engine.measure_usage()
-    audit = json.loads((engine.run_dir / "run_audit.json").read_text())
-    assert audit["summary"]["token_cost"]["verdict"] != "BLOCK", audit["summary"]["token_cost"]
-    assert audit["summary"]["token_cost"]["not_available"] is None

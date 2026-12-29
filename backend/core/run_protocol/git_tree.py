@@ -6,12 +6,11 @@ Public symbols:
 - ``untracked_files`` — the untracked, non-ignored files ``write_tree`` leaves out.
 - ``added_secrets`` — credentials on lines a tree diff adds (the landing refuses them).
 - ``list_reserved`` — list every existing item below a delivery-reserved prefix.
-- ``diff_trees`` — exact status/path/content digest for LG-3.
+- ``diff_trees`` — the exact status and path of every difference, for LG-3.
 - ``diff_text`` — one path's diff between two trees, without context lines.
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shutil
@@ -29,20 +28,19 @@ class GitTreeError(RuntimeError):
 
 
 class GitObjectWriteError(GitTreeError, InfrastructureError):
-    """git could not write objects (``add`` / ``hash-object`` / ``write-tree``): the
+    """git could not write objects (``add`` / ``write-tree``): the
     run's infrastructure failed (conformance F11)."""
 
     component = "git_objects"
 
 
-_OBJECT_WRITERS = frozenset({"add", "hash-object", "write-tree"})
+_OBJECT_WRITERS = frozenset({"add", "write-tree"})
 
 
-def _run(root: str | Path, *args: str, env: Mapping[str, str] | None = None,
-         input: bytes | None = None) -> bytes:
+def _run(root: str | Path, *args: str, env: Mapping[str, str] | None = None) -> bytes:
     try:
         result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
-            ["git", "-C", str(root), *args], input=input, stdout=subprocess.PIPE,
+            ["git", "-C", str(root), *args], stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=dict(env) if env is not None else None,
             timeout=120, check=True,
         )
@@ -99,7 +97,7 @@ def _index_path(root: Path) -> Path:
     return path if path.is_absolute() else root / path
 
 
-def write_tree(root: str, excludes: tuple[str, ...], overlays: Mapping[str, bytes]) -> str:
+def write_tree(root: str, excludes: tuple[str, ...]) -> str:
     """The run's change as one tree, without mutating the worktree's real index or files.
 
     The change is what git was told (design decision: a run's change is what git was
@@ -114,9 +112,6 @@ def write_tree(root: str, excludes: tuple[str, ...], overlays: Mapping[str, byte
         # linked worktrees use a .git file, so existence (not is_dir) is intentional.
         raise GitTreeError("root is not a git worktree")
     prefixes = tuple(_safe(path, prefix=True) for path in excludes)
-    overlay = {_safe(path): value for path, value in overlays.items()}
-    if any(not isinstance(value, bytes) for value in overlay.values()):
-        raise GitTreeError("tree overlays must be bytes")
     fd, index = tempfile.mkstemp(prefix="pipeline-v1-index-")
     os.close(fd)
     env = {**os.environ, "GIT_INDEX_FILE": index}
@@ -135,12 +130,6 @@ def write_tree(root: str, excludes: tuple[str, ...], overlays: Mapping[str, byte
         for prefix in prefixes:
             _run(root_path, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--",
                  prefix.rstrip("/"), env=env)
-        for path, data in overlay.items():
-            if any(path == prefix.rstrip("/") or path.startswith(prefix) for prefix in prefixes):
-                blob = _run(root_path, "hash-object", "-w", "--stdin", input=data).decode().strip()
-                _run(root_path, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
-            else:
-                raise GitTreeError("overlay must be inside an excluded reserved prefix")
         tree = _run(root_path, "write-tree", env=env).decode().strip()
         if len(tree) != 40:
             raise GitTreeError("git returned an invalid tree id")
@@ -184,20 +173,10 @@ def diff_trees(root: str, before: str, after: str) -> list[dict[str, str]]:
     index = 0
     while index < len(tokens) and tokens[index]:
         status = tokens[index]; index += 1
-        if status.startswith(("R", "C")):
-            if index + 1 >= len(tokens):
-                raise GitTreeError("truncated rename/copy tree diff")
-            old, path = tokens[index], tokens[index + 1]; index += 2
-            out.append({"status": status, "old_path": old, "path": path})
-            continue
         if index >= len(tokens):
             raise GitTreeError("truncated tree diff")
         path = tokens[index]; index += 1
-        row = {"status": status, "path": path}
-        if status == "A":
-            data = _run(root, "cat-file", "blob", f"{after}:{path}")
-            row["blob_sha256"] = hashlib.sha256(data).hexdigest()
-        out.append(row)
+        out.append({"status": status, "path": path})
     return out
 
 

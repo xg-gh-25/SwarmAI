@@ -86,7 +86,10 @@ def test_a_failure_building_the_r2_handouts_writes_nothing(rig, monkeypatch):
     ids = _at_review(r)
     before = _snapshot(r)
     from core.run_protocol import review
-    monkeypatch.setattr(review, "lint_prompt", lambda *a, **k: ["injected drift"])
+
+    def broken(*_a, **_k):
+        raise review.ReviewError("injected drift")
+    monkeypatch.setattr(review, "build_spawn_prompt", broken)
     engine = r.engine()
     with pytest.raises(Exception, match="injected drift"):
         engine.review_address({"pass": 1, "items": [

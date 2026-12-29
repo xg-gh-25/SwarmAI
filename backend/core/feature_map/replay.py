@@ -58,7 +58,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Callable, Mapping
 
 from core.feature_map.files import Feature, FeatureMap
 from core.feature_map import replay_user
@@ -294,7 +294,6 @@ def _run_state(target, state: str, spec_files: set[str], by_spec: dict[str, Feat
         if feature is None:
             continue
         runs = test.get("results") or []
-        last = runs[-1] if runs else {}
         error = next(((r.get("error") or {}).get("message", "") for r in runs if r.get("error")), "")
         evidence = contained([a["path"] for r in runs for a in r.get("attachments") or []
                               if a.get("path") and a.get("name") in ("screenshot", "trace")],
@@ -306,7 +305,7 @@ def _run_state(target, state: str, spec_files: set[str], by_spec: dict[str, Feat
             "reason": "skipped by the spec" if status == "skipped" else "",
             "error": re.sub(r"\x1b\[[0-9;]*m", "", error)[:1200],
             "duration_s": round(sum((r.get("duration") or 0) for r in runs) / 1000, 2) or round(elapsed, 2),
-            "evidence": evidence, "retries": len(runs) - 1, "last_status": last.get("status")})
+            "evidence": evidence})
     return results
 
 
@@ -478,8 +477,7 @@ def _inside(ns, root: Path, sb: Sandbox, features: list[Feature], folder_copy: P
     return results, ended
 
 
-def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
-           runtime: Runtime | None = None, keep: bool = False,
+def replay(fmap: FeatureMap, root: Path, sel: Selection, *, keep: bool = False,
            took: Mapping[str, float] | None = None) -> tuple[list[dict], Path | None]:
     """Replay the selected features of *fmap* against a sandbox copy of *root*. *took*: the
     seconds each walk took last time by ``ledger.walk_key``, to even the groups.
@@ -491,7 +489,7 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
         return [], None
     root = Path(root)
     needs_web = any(f.spec for f in sel.features)
-    rt = runtime
+    rt = None
     from core.feature_map import replay_ns     # not at the top: its inside part imports this module
     # the boundary first: a machine that has none for the repo's code fetches no runtime for
     # it, and every walk says why
@@ -499,7 +497,7 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
         ns, facts = replay_ns.choose()
     except replay_user.Unavailable as exc:
         return _not_run(sel.features, "runtime unavailable", exc.reason), None
-    if needs_web and rt is None:
+    if needs_web:
         try:
             rt = ensure()
         except RuntimeUnavailable as exc:
@@ -507,7 +505,7 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
             rest = [f for f in sel.features if not f.spec]
             results = _not_run(web, "runtime unavailable", exc.reason)
             if rest:
-                more, sbdir = replay(fmap, root, Selection(rest), runtime=None, keep=keep, took=took)
+                more, sbdir = replay(fmap, root, Selection(rest), keep=keep, took=took)
                 return results + more, sbdir
             return results, None
     # who the sandbox's processes run as: the person (in a private namespace, ns, where the

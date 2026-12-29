@@ -405,7 +405,7 @@ def test_close_item_still_closes_a_tracked_item(bot, monkeypatch):
     assert ledger.summary(BOT)["open_items"] == []
 
 
-# ── the list for the SOP, digest and page ────────────────────────────────────
+# ── the list for the page ────────────────────────────────────
 
 def test_open_loops_lists_both_kinds(bot, monkeypatch):
     ws, _adapter, _sent = bot
@@ -413,17 +413,12 @@ def test_open_loops_lists_both_kinds(bot, monkeypatch):
                                                          "due": FRIDAY}]})
     note_own("I'll send the deck by Friday. Approved?", MON_10)
     asyncio.run(wake(ws, MON_10 + timedelta(minutes=5)))
-    now = datetime(2026, 12, 2, 12, 0, tzinfo=LOCAL)
-    got = loops.open_loops(BOT, now)
+    got = loops.open_loops(BOT)
     [p] = got["promised"]
     [w] = got["waiting"]
-    assert (p["to"], p["what"], p["due"], p["age_days"], p["reminder_due"]) == \
-        ("U_PRIYA", "send the deck", FRIDAY, 2, False)
-    assert (w["to_name"], w["what"], w["age_days"], w["waited_working_days"], w["reminder_due"]) == \
-        ("Priya", "whether the launch plan is approved", 2, 2.1, True)
+    assert (p["to"], p["what"], p["due"]) == ("U_PRIYA", "send the deck", FRIDAY)
+    assert (w["to_name"], w["what"]) == ("Priya", "whether the launch plan is approved")
     assert set(p) >= {"item", "thread", "input", "since", "title"}
-    # without a clock: the stored fields only (what the page gets)
-    assert "age_days" not in loops.open_loops(BOT)["promised"][0]
 
 
 # ── failure ──────────────────────────────────────────────────────────────────

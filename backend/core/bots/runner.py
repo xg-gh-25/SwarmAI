@@ -211,12 +211,12 @@ def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition]
 LAST_REASON_MAX = 200
 
 
-def failure_params(summary: dict, streak: Optional[int] = None) -> dict:
+def failure_params(summary: dict) -> dict:
     """``{"failed": streak, "last_reason"}`` when the Bot's last ``ledger.FAILURE_STREAK``
-    finished wakes or more failed (*streak*, default the summary's; ``last_reason`` the
+    finished wakes or more failed (``last_reason`` the
     newest failed wake's reason, at most ``LAST_REASON_MAX`` characters, empty when none
     is listed), else ``{}`` (module docstring, 1.)."""
-    streak = summary["failure_streak"] if streak is None else streak
+    streak = summary["failure_streak"]
     if streak < ledger.FAILURE_STREAK:
         return {}
     last = next((w for w in summary.get("last_wakes") or ()

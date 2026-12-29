@@ -200,7 +200,7 @@ def test_ssh_offers_carry_their_capacity(store, monkeypatch):
     good = {"streaming": 0, "saturated": False, "memory_percent": 20.0, "capable": True,
             "cert_valid_until": None, "cert_unreadable": False}
 
-    async def admission(self, build=True):
+    async def admission(self):
         return good
     monkeypatch.setattr(ssh.SshLocation, "admission", admission)
     monkeypatch.setattr(ssh, "health_reason", lambda _id, now=None: None)

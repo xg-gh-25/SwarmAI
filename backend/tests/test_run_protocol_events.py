@@ -265,13 +265,11 @@ def test_same_id_with_different_content_records_integrity_and_keeps_first():
     first, _ = _make("decision", payload={"request_id": "q1", "decision_kind": "one"})
     chain, _, _ = ev.add_event(AUTH, [], first)
     forged, _ = _make("decision", payload={"request_id": "q1", "decision_kind": "two"})
-    out, status, blobs = ev.add_event(
-        AUTH, chain, forged, integrity_ordinal=1, detected_by="hook",
-    )
+    out, status, blobs = ev.add_event(AUTH, chain, forged)
     assert status == "integrity" and blobs == {}
     assert out[0] == first and len(out) == 2
     conflict = out[1]
-    assert conflict["kind"] == "integrity" and conflict["producer"] == "hook"
+    assert conflict["kind"] == "integrity" and conflict["producer"] == "cli"
     assert conflict["payload"]["conflict_id"] == first["event_id"]
     assert conflict["prev_hash"] == ev.event_digest(first)
     assert ev.verify_chain(out, AUTH) == []
@@ -300,17 +298,16 @@ def test_verify_chain_reports_identity_duplicate_size_and_link_errors():
     assert any("prev_hash mismatch" in e for e in errors)
 
 
-def test_bad_integrity_ordinal_does_not_silently_overwrite_a_conflict():
+def test_a_second_conflict_on_one_event_does_not_silently_overwrite_the_first():
     first, _ = _make("decision", payload={"request_id": "q1"})
     chain, _, _ = ev.add_event(AUTH, [], first)
     changed, _ = _make("decision", payload={"request_id": "q1",
                                                "document": "different"})
-    out, status, _ = ev.add_event(AUTH, chain, changed, integrity_ordinal=1)
+    out, status, _ = ev.add_event(AUTH, chain, changed)
     assert status == "integrity"
     with pytest.raises(ev.EventError, match="ordinal 1 already used"):
-        # Reusing ordinal 1 creates the same integrity identity with different chain
-        # position; the caller must allocate the next ordinal under the run lock.
-        ev.add_event(AUTH, out, changed, integrity_ordinal=1)
+        # the same integrity identity at a different chain position
+        ev.add_event(AUTH, out, changed)
 
 
 def test_writer_rejects_a_forged_event_id():

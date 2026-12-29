@@ -825,9 +825,6 @@ class GitHubReviewSource:
             raise ValueError("the thread is from another GitHub host")
         return repo, number, sha
 
-    async def personal_facts(self, thread: BotThread, kinds: tuple[str, ...]) -> list:
-        return []     # personal facts never enter a review (design §3.3)
-
     # -- fetch ------------------------------------------------------------------------
 
     @staticmethod

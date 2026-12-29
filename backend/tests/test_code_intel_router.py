@@ -77,7 +77,7 @@ def test_a_commit_after_the_build_reads_stale(client, graph):
         "a status read refreshed the graph"
 
 
-def test_the_summary_stamp_is_one_git_call_and_no_dead_code_scan(client, graph):
+def test_the_summary_stamp_is_one_git_call_and_no_module_map(client, graph):
     import core.code_intel.freshness as fr
     _repo, g = graph
     calls = []
@@ -88,7 +88,7 @@ def test_the_summary_stamp_is_one_git_call_and_no_dead_code_scan(client, graph):
         return real(root, args, *a, **k)
     with _serve(g), patch.object(fr, "_git", spy), \
          patch.object(GraphStore, "get_codebase_summary",
-                      side_effect=AssertionError("the dead-code scan ran")):
+                      side_effect=AssertionError("the module map was built")):
         assert client.get("/api/code-intel/P/summary").status_code == 200
     assert calls == [["rev-parse", "HEAD"]]
 

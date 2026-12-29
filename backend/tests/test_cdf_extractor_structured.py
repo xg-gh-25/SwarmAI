@@ -43,13 +43,10 @@ def test_schema_has_one_list_per_kind_with_its_own_fields(kinds) -> None:
                     if p["type"] == "object" and not p.get("properties")]
 
 
-def test_overrides_are_extracted_only_where_a_source_asks_for_them() -> None:
-    """Only the after-session review may declare an override (brain-driven §2.1)."""
+def test_overrides_are_never_extracted_with_a_unit() -> None:
+    """An override is declared by the after-session review's second turn only."""
     plain = extract_llm.unit_schema(("cognition",))
-    review = extract_llm.unit_schema(("cognition",), extra=("overrides",))
-    _check_schema(review)
     assert "overrides" not in plain["properties"]["cognition_units"]["items"]["properties"]
-    assert review["properties"]["cognition_units"]["items"]["properties"]["overrides"]["type"] == "array"
 
 
 def test_units_from_answer_restores_the_kind_and_drops_nulls() -> None:

@@ -17,7 +17,7 @@ import re
 from core.run_protocol import documents, events as ev, schemas
 from core.run_protocol.review import ReviewOrchestrator
 from core.run_protocol.store import AuditStore
-from tests.review_bridge_helper import ReviewHookBridge
+from tests.review_bridge_helper import ReviewHookBridge, record_fix_pass
 
 AT = "2026-10-22T00:00:00+00:00"
 
@@ -218,7 +218,7 @@ def test_fixing_spec_shows_a_prose_fix_as_text_and_a_diff_as_a_diff(tmp_path):
     review, bridge = _review(tmp_path)
     _answer(bridge, review, (3, "HIGH", "crash on empty input"), (80, "LOW", "noisy log"))
     first, second = (row["canonical_id"] for row in review.findings())
-    review.record_fix_handoff({"pass": 1, "items": [
+    record_fix_pass(review, {"pass": 1, "items": [
         {"finding_id": first, "hunk": "@@ -3 +3 @@\n-x\n+y", "cause": "no guard"},
         {"finding_id": second, "hunk": "the log now runs once per stamp"}]},
         at=AT, attempt=1)

@@ -25,7 +25,7 @@ def test_the_scope_definition_carries_the_reach():
 
 def test_every_door_shows_the_one_definition():
     from core.ingestion.sources import extract_llm, s1_user, s7_review
-    schema = extract_llm.unit_schema(("cognition",), extra=())
+    schema = extract_llm.unit_schema(("cognition",))
     descriptions = []
 
     def walk(node):

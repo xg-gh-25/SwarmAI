@@ -232,7 +232,7 @@ async def send_item(item_id: str, text: str, shown_sha: str,
             return await store.send_out(existing, item=item, source=source_row)
         await _refuse_if_removed(item, row["id"])
         handed_over = True
-        return await _deliver(source, row, item, source_row, ref)
+        return await _deliver(source, row, item, ref)
     finally:
         if not handed_over:
             await _close(source)
@@ -246,8 +246,7 @@ async def _refuse_if_removed(item: dict, send_id: str) -> None:
         raise SendRefused(409, "source_removed", "the channel was removed")
 
 
-async def _deliver(source: Source, row: dict, item: dict, source_row: dict,
-                   ref: ThreadRef) -> dict:
+async def _deliver(source: Source, row: dict, item: dict, ref: ThreadRef) -> dict:
     """Run the reply in its own task (kept in ``_IN_FLIGHT``) and wait for it shielded.
     The answer reads the source again: a failed send may have just marked it auth_failed."""
     task = asyncio.get_running_loop().create_task(_reply_and_record(source, row, item, ref))
@@ -402,8 +401,7 @@ async def resend(send_id: str) -> dict:
             return await store.send_out(existing, item=item, source=source_row)
         await _refuse_if_removed(item, send_id)
         handed_over = True
-        return await _deliver(source, {**row, "status": SendStatus.RESERVED.value, **mine}, item,
-                              source_row, ref)
+        return await _deliver(source, {**row, "status": SendStatus.RESERVED.value, **mine}, item, ref)
     finally:
         if not handed_over:
             await _close(source)

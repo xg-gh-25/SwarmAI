@@ -284,8 +284,6 @@ def check_entry(entry, evidence: Evidence, stamp: str) -> dict:
     try:
         v["block"] = render_ddd_unit(v["render"], source="bootstrap",
                                      taint=v["taint"])
-    except Rejected:
-        raise
     except ValueError as exc:  # the renderer's own shape rules (e.g. a one-line title)
         raise Rejected(str(exc), SHAPE) from exc
     return v

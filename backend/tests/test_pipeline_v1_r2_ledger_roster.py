@@ -6,7 +6,7 @@ it; addresses already in the log (an earlier call that failed half way, as in a 
 2026-10-26) never reached any R2, and the R2 silence rule then reopened them.
 
 What is tested, through real runs (``tests/pipeline_v1_rig.py``); the old half-written log
-is made with ``record_fix_handoff`` (the event-by-event writer):
+is made with ``record_fix_pass`` (events written one by one, no handout):
 - the next pass's R2 handout includes every addressed finding no R2 handout covered yet,
   each with the hunk of its own address event;
 - with such an address uncovered, ``next`` names it, REVIEW cannot complete (RV-5), and
@@ -23,6 +23,7 @@ import json
 import pytest
 
 from tests.pipeline_v1_rig import Rig
+from tests.review_bridge_helper import record_fix_pass
 from tests.test_pipeline_v1_review_address_atomic import TEST_CMD, _at_review
 
 pytestmark = pytest.mark.timeout(300)
@@ -40,7 +41,8 @@ def rig(tmp_path, monkeypatch):
 def _half_written(r: Rig, finding_id: str) -> None:
     from core.run_protocol import review
     engine = r.engine()
-    review.ReviewOrchestrator(engine.store, engine.run_dir).record_fix_handoff(
+    record_fix_pass(
+        review.ReviewOrchestrator(engine.store, engine.run_dir),
         {"pass": 1, "items": [{"finding_id": finding_id, "hunk": "@@ OLD-DOCSTRING-HUNK"}]},
         at="2026-10-26T15:56:19+00:00", attempt=1)
 

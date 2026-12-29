@@ -489,9 +489,5 @@ def checked(raw: Any, ids: set[str], sandbox: Path) -> list[dict]:
                                and 0 <= seconds <= HANG_S else 0.0)
         found = r.get("evidence") if isinstance(r.get("evidence"), list) else []
         entry["evidence"] = [p for p in (evidence_file(e, sandbox) for e in found) if p]
-        if r.get("retries") in (0, 1):                  # Playwright runs a walk at most twice
-            entry["retries"] = int(r["retries"])
-        if isinstance(r.get("last_status"), str):
-            entry["last_status"] = _text(r["last_status"], 40)
         out.append(entry)
     return out

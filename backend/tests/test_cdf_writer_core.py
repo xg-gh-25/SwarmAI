@@ -23,7 +23,6 @@ from core.ingestion.governed_edit import (
     StaleRevision,
     apply_user_edit,
     apply_user_tree_move,
-    forbid_dir_op,
     revision_of,
 )
 from core.ingestion.materializer import get_materializer, is_governed
@@ -364,13 +363,11 @@ def test_tree_move_is_journaled_and_baseline_paths_follow(corpus: dict[str, Path
     conn.close()
 
 
-def test_forbid_dir_op_and_an_out_of_band_edit_never_revise_baseline(corpus: dict[str, Path]) -> None:
+def test_an_out_of_band_edit_never_revises_the_baseline(corpus: dict[str, Path]) -> None:
     target = corpus["workspace"] / ".context/MEMORY.md"
     target.parent.mkdir()
     target.write_text("# M\n\n## Guidelines\n\n- [guideline] **Base** text\n", encoding="utf-8")
     before = json.dumps(ensure_baseline(), sort_keys=True)
-    with pytest.raises(PermissionError):
-        forbid_dir_op(target.parent)
     target.write_text("# M\n\n## Guidelines\n\n- [guideline] **Unknown** changed\n", encoding="utf-8")
     after = json.dumps(ensure_baseline(), sort_keys=True)
     assert after == before

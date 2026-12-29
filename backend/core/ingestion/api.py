@@ -8,17 +8,14 @@ below is owned (implemented) by exactly one workstream; the others import it.
 - ingestion_db_path(), connect_ro(), connect_rw(): DB access. Owner: ENGINE.
 - EnqueueResult: the outcome of handing a unit to CDF (api_v2.enqueue_unit, §4.1, §5). Owner: ENGINE.
 - wake(): nudge the owner worker (in-process event or loopback POST). Owner: ENGINE.
-- Materializer protocol + get_materializer(): the ONLY filesystem write API for
-  governed paths (§3.2). Owner: WRITER.
 - is_governed(path): governed-path classifier used at runtime. Owner: WRITER.
-- revision_of(), apply_user_edit(), apply_user_tree_move(), StaleRevision:
+- revision_of(), apply_user_edit(), StaleRevision:
   governed_edit (§3.2, §13). Owner: WRITER.
-- record_session_input(): provenance entry point in data.db (§9). Owner: SOURCES.
-- Flow read API (flow_overview / list_items / item_detail / daily_stats) is
+- Flow read API (flow_overview / item_detail / daily_stats) is
   owned by FLOW and reads the SCHEMA below only through connect_ro().
 
 Each function below DELEGATES to the owning module (store.py / wake.py
-/ materializer.py / governed_edit.py / core/session_inputs.py). Owners implement
+/ materializer.py / governed_edit.py). Owners implement
 those modules and never edit this file; signatures here are frozen. A change
 needs all owners' agreement.
 """
@@ -28,7 +25,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal
 
 SCHEMA_VERSION = 1
 DB_FILENAME = "ingestion.db"
@@ -190,21 +187,6 @@ class StaleRevision(Exception):
     """expected_revision did not match the file on disk (HTTP 409)."""
 
 
-class Materializer(Protocol):
-    """The ONLY filesystem write API for governed paths. Every call carries op_id."""
-
-    def write_bytes(self, path: Path, data: bytes, *, op_id: str) -> str: ...  # returns sha256
-    def archive(self, path: Path, *, op_id: str) -> tuple[Path, str]: ...       # (archive_path, sha256)
-    def unlink(self, path: Path, *, op_id: str) -> None: ...
-    def move(self, src: Path, dst: Path, *, op_id: str) -> None: ...
-    def copy(self, src: Path, dst: Path, *, op_id: str) -> None: ...
-
-
-def get_materializer() -> Materializer:
-    from .materializer import get_materializer as _impl
-    return _impl()
-
-
 def is_governed(path: Path) -> bool:
     """True when the resolved path is a governed corpus file (live .context/{MEMORY,EVOLUTION,
     STEERING,USER,TOOLS}.md, Projects/*/2-understanding/{PROJECT,PRODUCT,TECH,IMPROVEMENT}.md
@@ -227,23 +209,3 @@ def apply_user_edit(path: Path, new_bytes: bytes | None, *, expected_revision: s
     from .governed_edit import apply_user_edit as _impl
     return _impl(path, new_bytes, expected_revision=expected_revision, actor=actor,
                  moved_from=moved_from)
-
-
-def tree_revision_of(root: Path) -> str:
-    """Manifest digest of a project tree's governed files (expected_manifest for a move)."""
-    from .governed_edit import tree_revision_of as _impl
-    return _impl(root)
-
-
-def apply_user_tree_move(src: Path, dst: Path | None, *, expected_manifest: str,
-                         actor: str) -> None:
-    """Journaled project rename (dst) / delete (dst=None -> trash). Raises StaleRevision."""
-    from .governed_edit import apply_user_tree_move as _impl
-    return _impl(src, dst, expected_manifest=expected_manifest, actor=actor)
-
-
-def record_session_input(session_id: str, kind: str, trust: Literal["user", "external", "agent", "measured"],
-                         content: str, *, ref: str | None = None) -> str:
-    """Append one immutable input event to data.db.session_inputs; returns event_id. Owner: SOURCES."""
-    from core.session_inputs import record_session_input as _impl
-    return _impl(session_id, kind, trust, content, ref=ref)

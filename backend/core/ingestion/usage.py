@@ -2,7 +2,6 @@
 
 - ``record_usage`` appends a server-observed use against the active unit head.
 - ``record_usage_async`` queues bookkeeping on the bounded I/O executor.
-- ``last_used`` returns the newest observed use or the unit write time.
 - ``collapse_old_usage`` retains one historical row per anchor after 90 days.
 """
 from __future__ import annotations
@@ -93,37 +92,6 @@ def record_many_async(anchors: Iterable[str], kind: str, session_id: str) -> Non
     """Queue distinct exact anchors; empty and duplicate identities are skipped."""
     for anchor in dict.fromkeys(str(value) for value in anchors if value):
         record_usage_async(anchor, kind, session_id)
-
-
-def _unit_written_at(conn: sqlite3.Connection, anchor: str) -> str | None:
-    identity = anchor.rsplit("#", 1)[-1]
-    if identity.startswith("cand:"):
-        unit_id = identity[len("cand:"):]
-        row = conn.execute(
-            "SELECT updated_at FROM ingestion_writes WHERE unit_id=? AND step='done' "
-            "ORDER BY updated_at DESC LIMIT 1",
-            (unit_id,),
-        ).fetchone()
-        if row is not None:
-            return str(row[0])
-    row = conn.execute(
-        "SELECT observed_at FROM evidence_roots WHERE root_kind='corpus_unit' AND locator=? "
-        "ORDER BY observed_at DESC LIMIT 1",
-        (anchor,),
-    ).fetchone()
-    return str(row[0]) if row is not None else None
-
-
-def last_used(conn: sqlite3.Connection, anchor: str) -> str | None:
-    """Return the active head's newest use, falling back to its write time."""
-    head = _active_anchor(conn, anchor)
-    if not head:
-        return None
-    row = conn.execute(
-        "SELECT at FROM unit_usage WHERE anchor=? ORDER BY at DESC,rowid DESC LIMIT 1",
-        (head,),
-    ).fetchone()
-    return str(row[0]) if row is not None else _unit_written_at(conn, head)
 
 
 def collapse_old_usage(conn: sqlite3.Connection, *, now: datetime | None = None) -> int:

@@ -1,7 +1,7 @@
 """Read-only queries for the Cognitive Distillation Flow dashboard.
 
 - ``flow_overview`` returns bounded unit-level audit counts.
-- ``list_items`` and ``item_detail`` expose recent candidates safely.
+- ``item_detail`` exposes one candidate safely.
 - ``daily_stats`` and ``health`` expose aggregate history and health.
 - ``brain_changes`` / ``brain_change_summary``: what was added, overridden, withdrawn
   (and the judge's unresolved conflicts) in the main cognition files, from the records.
@@ -182,63 +182,6 @@ def flow_overview(window: str = "24h") -> dict[str, Any]:
     }
 
 
-def list_items(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str, Any]:
-    """List recent candidates with parameterized filters and a page-size cap of 50."""
-    filters = dict(filters or {})
-    page = max(1, int(page or 1))
-    page_size = min(50, max(1, int(filters.pop("page_size", 25) or 25)))
-    requested_days = int(filters.pop("time", filters.pop("days", 30)) or 30)
-    days = min(30, max(1, requested_days))
-    clauses = ["i.created_at >= ?"]
-    params: list[Any] = [_iso(_utc_now() - timedelta(days=days))]
-    exact = {
-        "source": "i.source",
-        "store": "json_extract(u.destination, '$.store')",
-        "state": "u.state",
-        "reason": "u.reason",
-        "lane": "i.lane",
-    }
-    for name, column in exact.items():
-        value = filters.get(name)
-        if value:
-            clauses.append(f"{column} = ?")
-            params.append(value)
-    keyword = str(filters.get("keyword") or "").strip()
-    if keyword:
-        clauses.append("(i.payload LIKE ? ESCAPE '\\' OR u.claim_group LIKE ? ESCAPE '\\')")
-        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        params.extend((f"%{escaped}%", f"%{escaped}%"))
-    where = " AND ".join(clauses)
-    base = f"""FROM ingestion_inbox i LEFT JOIN ingestion_units u ON u.candidate_id=i.id
-               WHERE {where}"""
-    with closing(connect_ro()) as conn:
-        conn.row_factory = sqlite3.Row
-        total = int(conn.execute(f"SELECT COUNT(DISTINCT i.id) {base}", params).fetchone()[0])
-        rows = conn.execute(
-            f"""SELECT i.id, i.created_at, i.source, i.lane, i.state AS candidate_state,
-                       i.payload, GROUP_CONCAT(DISTINCT u.state) AS unit_states,
-                       GROUP_CONCAT(DISTINCT json_extract(u.destination, '$.store')) AS stores,
-                       GROUP_CONCAT(DISTINCT u.reason) AS reasons
-                {base} GROUP BY i.id ORDER BY i.created_at DESC, i.id
-                LIMIT ? OFFSET ?""",
-            (*params, page_size, (page - 1) * page_size),
-        ).fetchall()
-    items = []
-    for row in rows:
-        payload = _sanitize_tree(_json(row["payload"], {}))
-        preview = json.dumps(payload, ensure_ascii=False) if not isinstance(payload, str) else payload
-        items.append({
-            "id": row["id"], "created_at": row["created_at"], "source": row["source"],
-            "lane": row["lane"], "state": row["candidate_state"],
-            "unit_states": (row["unit_states"] or "").split(",") if row["unit_states"] else [],
-            "stores": (row["stores"] or "").split(",") if row["stores"] else [],
-            "reasons": (row["reasons"] or "").split(",") if row["reasons"] else [],
-            "preview": _clip_utf8(preview, 320),
-        })
-    return {"items": items, "page": page, "page_size": page_size, "total": total,
-            "has_next": page * page_size < total, "window_days": days}
-
-
 def _workspace_link(value: Any, workspace_root: Path) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -331,49 +274,6 @@ def daily_stats(range: int = 30) -> dict[str, Any]:
         rows = conn.execute("""SELECT * FROM ingestion_daily_stats WHERE utc_day >= ?
                                ORDER BY utc_day, source, lane, store, state, reason""", (since,)).fetchall()
     return {"days": days, "rows": [dict(row) for row in rows]}
-
-
-def bootstrap_progress(conn: sqlite3.Connection, project: str) -> dict[str, Any]:
-    """Return terminal/total bootstrap candidate counts for one project."""
-    project = str(project or "").strip()
-    if not project:
-        raise ValueError("project is required")
-    rows = conn.execute(
-        """SELECT i.source_v2,i.source_ref,i.state
-           FROM ingestion_inbox i
-           WHERE (i.project_hint=? OR EXISTS (
-             SELECT 1 FROM ingestion_units u
-             WHERE u.candidate_id=i.id AND u.project=?
-           )) AND (i.source_v2='S7' OR (
-             i.source_v2='S4' AND i.source_ref LIKE 'backfill:%'
-           ))""",
-        (project, project),
-    ).fetchall()
-    counts = {
-        "s7": {"terminal": 0, "total": 0},
-        "s4_backfill": {"terminal": 0, "total": 0},
-    }
-    for row in rows:
-        key = "s7" if row["source_v2"] == "S7" else "s4_backfill"
-        counts[key]["total"] += 1
-        if row["state"] == "done":
-            counts[key]["terminal"] += 1
-    terminal = counts["s7"]["terminal"] + counts["s4_backfill"]["terminal"]
-    total = counts["s7"]["total"] + counts["s4_backfill"]["total"]
-    return {
-        "project": project,
-        "terminal": terminal,
-        "total": total,
-        "pending": max(0, total - terminal),
-        **counts,
-    }
-
-
-def read_bootstrap_progress(project: str) -> dict[str, Any]:
-    """Open the current instance read-only and return C10 progress."""
-    with closing(connect_ro()) as conn:
-        conn.row_factory = sqlite3.Row
-        return bootstrap_progress(conn, project)
 
 
 # the first review release that runs for every session with a user message and records

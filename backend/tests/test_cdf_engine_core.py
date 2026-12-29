@@ -168,7 +168,7 @@ class TestScheduling:
 
         memory = type("Memory", (), {"pressure_level": "ok"})()
         monkeypatch.setattr(resource_monitor, "system_memory", lambda: memory)
-        assert ingestion_admission("immediate").llm
+        assert ingestion_admission("immediate").run
         assert ingestion_admission("run").run
         assert ingestion_admission("session").run
 

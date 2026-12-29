@@ -34,8 +34,6 @@ def test_the_stale_session_summary_sentence_is_gone():
     """The session summary has written no ToDo since 2026-11-01: no prompt says it does."""
     import inspect
     from core.ingestion import contracts_v2
-    from core.ingestion.sources import s7_review
     text = inspect.getsource(contracts_v2)
     assert "written by the session's own activity summary" not in text
     assert "ToDo" in contracts_v2.EVENT_RULE and "todo unit" in contracts_v2.EVENT_RULE
-    assert "left_because" not in s7_review._left_work(("todo",))

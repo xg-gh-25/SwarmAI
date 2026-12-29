@@ -127,7 +127,6 @@ CHECK_NAMES = {"C1": ("every session reviewed", "都复盘了"), "C2": ("reviews
                "C10": ("knowledge is used", "知识有被用到"),
                "C11": ("overrides checked, not refused for provenance", "覆盖声明都被检查且没被来源挡下")}
 _USER_FILES = {".context/STEERING.md", ".context/USER.md", ".context/TOOLS.md"}
-EVERY_TURN_PATHS = {".context/MEMORY.md", ".context/EVOLUTION.md", *_USER_FILES}
 # payload keys that say how a unit relates, what it cites or where it was routed, not what
 # it says. ``scope`` is routing: the judge is given the destination itself, and a unit D7
 # sent to a General Brain subject document still carries ``project:<subject>``, which the

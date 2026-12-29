@@ -32,7 +32,6 @@ AGENTCORE = "agentcore"
 #: a machine of the person's own, reached over an SSH tunnel (core/carriers/ssh; design
 #: docs/design/2026-11-24-swarm-out-ssh-machine.md)
 SSH = "ssh"
-KINDS = (EC2, AGENTCORE, SSH)
 
 #: offer tiers (the ids a placement records as its layer). The order placement tries offers in
 #: is core/carriers/placement.rank, from the carrier and the tier: a running SSH machine,
@@ -58,7 +57,6 @@ DIAGNOSTICS = "diagnostics"    # a run's machine logs can be read (core/hive_dia
 #: (``async follow_host() -> list[str]``, called by core/hive_idle). The EC2 carrier keeps
 #: doing this under ``idle_stop``, as before; only another carrier lists this duty.
 FOLLOW_HOST = "follow_host"
-DUTIES = (FLEET, IDLE_STOP, USAGE_SYNC, BRAIN_SYNC, DIAGNOSTICS, FOLLOW_HOST)
 
 
 class LocationUnavailable(Exception):
@@ -212,8 +210,6 @@ class Location(Protocol):
     name: str
     carrier: str
 
-    async def probe(self) -> dict[str, Any]: ...
-
     async def open_run(self, dispatch_id: str, round: int, deadline: Any,
                        needs: Optional[Needs] = None) -> RunHandle:
         """Make the location ready for a run and return its handle. Raises
@@ -240,8 +236,8 @@ class Carrier(Protocol):
       reads as running (agentcore: its heartbeat.json); None when it does not say. A
       Hive's round has it on its streaming-state entry instead (core/swarm_out).
     - ``run_scoped``: True when every round is a machine of its own (agentcore): its
-      state and results are read per round from the carrier (``state``, ``outputs``),
-      never from a Hive's session list, and a dispatch that fails after ``open_run``
+      state and results are read per round from the carrier (``async state(handle) ->
+      (state, reason)``, ``async outputs(handle, dispatch_id, row)``), never from a Hive's session list, and a dispatch that fails after ``open_run``
       releases the round."""
     kind: str
     reaches_private: bool
@@ -255,10 +251,6 @@ class Carrier(Protocol):
         """An httpx.AsyncClient bound to the run (ec2: CloudFront + Basic; agentcore: SigV4 +
         X-Swarm-Hive-Auth). Raises before any request when the run has ended (agentcore)."""
         ...
-
-    async def outputs(self, handle: RunHandle, dispatch_id: str) -> dict[str, Any]: ...
-
-    async def state(self, handle: RunHandle) -> tuple[str, str]: ...
 
     async def release(self, handle: RunHandle, dispatch_id: str) -> None: ...
 

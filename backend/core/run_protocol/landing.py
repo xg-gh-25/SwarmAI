@@ -39,16 +39,6 @@ def _evaluate(ids: list[str], context: checks.CheckContext) -> dict[str, tuple[b
     return {check_id: checks.evaluate(check_id, context) for check_id in ids}
 
 
-def _rev(root: str, ref: str, other: str | None = None) -> str:
-    """``rev-parse <ref>`` in *root*, or the merge-base of *ref* and *other*'s HEAD."""
-    argv = (["git", "-C", str(root), "rev-parse", ref] if other is None else
-            ["git", "-C", str(root), "merge-base", ref, _rev(other, "HEAD")])
-    try:
-        return subprocess.run(argv, check=True, capture_output=True, text=True).stdout.strip()  # lifetime: a short local git command; starts no long-lived children
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise LandingError(f"git {' '.join(argv[3:])} failed in {root}: {exc}") from exc
-
-
 def _require(results: Mapping[str, tuple[bool, str]]) -> None:
     failed = {check_id: detail for check_id, (passed, detail) in results.items() if not passed}
     if failed:
@@ -96,7 +86,7 @@ def prepare_request(
     store: AuditStore, *, run_id: str, session_id: str, action: str,
     repos: Mapping[str, str], context: checks.CheckContext, at: str,
     render_report: Callable[[str, Mapping[str, tuple[bool, str]]], bytes],
-    note: str | None = None, request_id: str, push_reasons: int = 0,
+    note: str | None = None, request_id: str,
     integration_roots: Mapping[str, str] | None = None,
     branches: Mapping[str, str] | None = None,
     trusted: Mapping[str, Sequence[str]] | None = None,
@@ -190,7 +180,6 @@ def prepare_request(
             payload={"request_id": request_id, "action": action,
                      "binding_digest": request["binding_digest"], "request": request,
                      "report_sha": report_sha, "bases": bases,
-                     "push_reasons": int(push_reasons),
                      "guard_attempt_event_id": attempt_event["event_id"],
                      "guard_check_ids": guard_ids},
         )

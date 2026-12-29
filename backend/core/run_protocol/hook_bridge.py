@@ -72,8 +72,8 @@ def prompt_sha(prompt: str) -> str:
     return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
 
-def store_for(text: str) -> "tuple[AuditStore, str] | None":
-    """The run named by *text*'s binding line, as (its audit store, its owner session),
+def store_for(text: str) -> "AuditStore | None":
+    """The audit store of the run named by *text*'s binding line,
     from this backend's data dir and workspace. None when it names no readable run."""
     binding = parse_binding(text)
     if binding is None:
@@ -89,7 +89,7 @@ def store_for(text: str) -> "tuple[AuditStore, str] | None":
     workspace = get_swarmws()
     engine = RunEngine.load(data_dir=data, workspace=workspace,
                             project=str(contract["project"]), run_id=binding[0])
-    return engine.store, engine.owner_session()
+    return engine.store
 
 
 def _handout(store: AuditStore, text: str) -> "dict[str, Any] | None":
@@ -177,7 +177,6 @@ def bind_spawn(store: AuditStore, prompt: str, tool_use_id: str) -> "dict[str, A
 
 def record_answer(store: AuditStore, prompt_text: str, final_text: str, *,
                   completed_at: str, exact: bool = False, tool_use_id: str | None = None,
-                  session_id: str | None = None,
                   coverage: "Mapping[str, int] | None" = None) -> "dict[str, Any] | None":
     """Persist an expert's answer for the handout *prompt_text* names (module docstring).
     The answer and its findings are one operation on the run (r6 §2.2). *coverage*: what
@@ -188,11 +187,10 @@ def record_answer(store: AuditStore, prompt_text: str, final_text: str, *,
     # run (review f227e2ed)
     with operation(store.paths.root, store.paths.run_id, timeout=900.0):
         return _record(store, prompt_text, final_text, completed_at=completed_at,
-                       exact=exact, tool_use_id=tool_use_id, session_id=session_id,
-                       coverage=coverage)
+                       exact=exact, tool_use_id=tool_use_id, coverage=coverage)
 
 
-def _record(store, prompt_text, final_text, *, completed_at, exact, tool_use_id, session_id,
+def _record(store, prompt_text, final_text, *, completed_at, exact, tool_use_id,
             coverage=None):
     handout = _handout(store, prompt_text)
     if handout is None:
@@ -208,7 +206,7 @@ def _record(store, prompt_text, final_text, *, completed_at, exact, tool_use_id,
         if call is None:
             return None          # no host saw this spawn with the exact prompt
     return _write(store, handout, final_text, call=call, source="host", producer="hook",
-                  completed_at=completed_at, session_id=session_id, coverage=coverage)
+                  completed_at=completed_at, coverage=coverage)
 
 
 def record_relayed(store: AuditStore, handout_event_id: str, final_text: str, *,
@@ -223,8 +221,7 @@ def record_relayed(store: AuditStore, handout_event_id: str, final_text: str, *,
     if handout is None:
         return None
     return _write(store, handout, final_text, call=f"relayed:{handout['payload']['nonce']}",
-                  source="relayed", producer="cli", completed_at=completed_at,
-                  session_id=None)
+                  source="relayed", producer="cli", completed_at=completed_at)
 
 
 def _repo_paths(store: AuditStore, code_trees: Any, files: "list[str]") -> dict[str, str]:
@@ -275,7 +272,7 @@ def _repo_paths(store: AuditStore, code_trees: Any, files: "list[str]") -> dict[
     return changed
 
 
-def _write(store, handout, final_text, *, call, source, producer, completed_at, session_id,
+def _write(store, handout, final_text, *, call, source, producer, completed_at,
            coverage=None):
     payload = handout["payload"]
     expert, review_round = payload["expert_id"], handout["round"]
@@ -363,8 +360,6 @@ def _write(store, handout, final_text, *, call, source, producer, completed_at, 
         if "already answered" in str(exc) or "already recorded" in str(exc):
             return None   # a second answer of the same handout
         raise
-    if session_id:
-        store.copy_to_session(session_id, answer)
     return {"answer": answer, "parsed": parsed}
 
 
@@ -449,8 +444,8 @@ def on_spawn(prompt: str, tool_use_id: str) -> bool:
     """A host's PreToolUse on an agent spawn: bind it when its prompt is a handout's."""
     if not isinstance(prompt, str) or "PIPELINE-HANDOUT: " not in prompt:
         return False
-    found = store_for(prompt)
-    return found is not None and bind_spawn(found[0], prompt, tool_use_id) is not None
+    store = store_for(prompt)
+    return store is not None and bind_spawn(store, prompt, tool_use_id) is not None
 
 
 def _prompt_file(store: AuditStore, payload: Mapping[str, Any]) -> "str | None":
@@ -522,14 +517,12 @@ def _refusal(store: AuditStore, handout: Mapping[str, Any],
 def on_subagent_stop(prompt_head: str, final_text: str, *,
                      transcript_path: str | None = None,
                      completed_at: str | None = None) -> "dict[str, Any] | None":
-    """A host's SubagentStop: record the expert's answer (copied to the run owner's
-    session stream), then the expert's own token usage from its transcript. An answer
+    """A host's SubagentStop: record the expert's answer, then the expert's own token usage from its transcript. An answer
     that does not qualify (``_refusal``) is not recorded; an ``answer_rejected`` says
     why, and the handout can be dispatched again."""
-    found = store_for(prompt_head) if prompt_head else None
-    if found is None:
+    store = store_for(prompt_head) if prompt_head else None
+    if store is None:
         return None
-    store, owner = found
     at = completed_at or _now()
     handout = _handout(store, prompt_head)
     if handout is None:
@@ -544,7 +537,6 @@ def on_subagent_stop(prompt_head: str, final_text: str, *,
     from core.run_protocol.findings import FindingError
     try:
         recorded = record_answer(store, prompt_head, final_text, completed_at=at,
-                                 session_id=owner,
                                  coverage=coverage(store, handout, evidence))
     except (StoreError, FindingError) as exc:
         # the answer could not be written: say so on the run, never drop it silently

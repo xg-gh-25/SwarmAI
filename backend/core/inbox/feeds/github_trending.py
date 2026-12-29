@@ -35,7 +35,6 @@ _RE_DESCRIPTION = re.compile(
 )
 _RE_LANGUAGE = re.compile(r'itemprop="programmingLanguage"[^>]*>([^<]+)')
 _RE_STARS_TODAY = re.compile(r'([\d,]+)\s+stars?\s+today')
-_RE_TOTAL_STARS = re.compile(r'/stargazers[^>]*>[^<]*?([\d,]+)')
 
 
 def _parse_int(s: str) -> int:
@@ -125,10 +124,6 @@ def fetch_github_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal
             stars_today = _parse_int(stars_match.group(1)) if stars_match else 0
             # a weekly or monthly page counts its own period, not today: no heat then
             heat = float(stars_today) if stars_match else None
-
-            # Extract total stars
-            total_match = _RE_TOTAL_STARS.search(article_html)
-            total_stars = _parse_int(total_match.group(1)) if total_match else 0
 
             signals.append(RawSignal(
                 feed_id=feed.id,

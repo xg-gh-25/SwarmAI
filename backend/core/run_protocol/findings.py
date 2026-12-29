@@ -9,7 +9,7 @@ Public symbols:
 - ``GATE0_EXPERT`` / ``GATE0_PASS`` — a MEDIUM / LOW Gate-0 finding is closed
   (``closed_gate0``) by a later parsed Gate-0 answer with a passing verdict, never in
   REVIEW; a HIGH one waits for accept-finding.
-- ``cluster_findings`` / ``r2_routes`` / ``r2_experts`` — deterministic repair grouping,
+- ``cluster_findings`` / ``r2_routes`` — deterministic repair grouping,
   and R2 routing by cluster (one expert judges every finding of a ±10-line cluster).
 - ``cluster_counts`` — findings counted by cluster (the audit's Quality cell).
 - ``mutation_summary`` — the mutation_check result a behavior/contract fix's
@@ -113,19 +113,6 @@ def normalize_severity(value: str) -> str:
     return value
 
 
-PROOF_CODES = {
-    "proven": ("valid", "FAILs by assertion on the snapshot (2 of 2) and PASSes now"),
-    "old_pass": ("invalid", "PASSes on the snapshot: the test does not detect the defect"),
-    "old_flaky": ("invalid", "flaky on the snapshot: one assertion failure, one pass"),
-    "old_error": ("invalid", "errors on the snapshot before any assertion"),
-    "old_timeout": ("invalid", "times out on the snapshot"),
-    "old_skip": ("invalid", "is skipped on the snapshot"),
-    "new_not_pass": ("invalid", "does not PASS on the current code"),
-    "pending_old": ("pending", "snapshot runs not finished"),
-    "pending_new": ("pending", "current-code run not finished"),
-}
-_OLD_LABELS = frozenset({"assert_fail", "pass", "error", "timeout", "skip"})
-_OLD_INVALID = {"error": "old_error", "timeout": "old_timeout", "skip": "old_skip"}
 
 
 def _occurrence(event: Mapping[str, Any]) -> dict[str, Any]:
@@ -460,13 +447,9 @@ def cluster_findings(findings: list[Mapping[str, Any]], *, distance: int = 10) -
             groups[-1].append(row)
     result = []
     for index, group in enumerate(groups, 1):
-        severity = max((normalize_severity(row["severity"]) for row in group),
-                       key=_SEVERITY_RANK.get)
         result.append({"cluster_id": f"K{index}",
                        "findings": [row["canonical_id"] for row in group],
-                       "sites": [{"file": row["file"], "line": row["line"]} for row in group],
-                       "experts": sorted({row["expert"] for row in group}),
-                       "severity": severity})
+                       "sites": [{"file": row["file"], "line": row["line"]} for row in group]})
     return result
 
 
@@ -515,11 +498,6 @@ def r2_routes(findings: list[Mapping[str, Any]], addressed_ids: set[str], *,
                                                   -counts[expert], expert))[0]
         routes.setdefault(lead, set()).update(cluster["findings"])
     return {expert: sorted(ids) for expert, ids in sorted(routes.items())}
-
-
-def r2_experts(findings: list[Mapping[str, Any]], addressed_ids: set[str]) -> list[str]:
-    """The experts the R2 of *addressed_ids* is sent to (``r2_routes``)."""
-    return sorted(r2_routes(findings, addressed_ids))
 
 
 def cluster_counts(findings: list[Mapping[str, Any]]) -> dict[str, int]:

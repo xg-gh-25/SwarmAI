@@ -325,7 +325,7 @@ def select_context_file(
         if conn is not None:
             standing.record_selection(conn, file_path=file_path, file_hash=file_hash, anchors=anchors,
                                       version=SELECTION_VERSION,
-                                      computed_at=_utc_datetime(now).isoformat(), omitted=0)
+                                      computed_at=_utc_datetime(now).isoformat())
         return Selection(text, 0, anchors)
     finally:
         if owned and conn is not None:

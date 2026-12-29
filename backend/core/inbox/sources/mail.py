@@ -154,7 +154,6 @@ class MailRecord:
     reply_to: list[str] = field(default_factory=list)
     to: list[str] = field(default_factory=list)
     cc: list[str] = field(default_factory=list)
-    bcc: list[str] = field(default_factory=list)
     received_at: Optional[datetime] = None
     sent_at: Optional[datetime] = None  # the sender's send time: the same on every copy of one mail
     body: str = ""
@@ -254,7 +253,6 @@ def _record(d: dict, conversation: str) -> MailRecord:
         reply_to=reply_to,
         to=[a for _, a in parse_addresses(_get(d, "toRecipients", "to", "To", "ToRecipients", "recipients"))],
         cc=[a for _, a in parse_addresses(_get(d, "ccRecipients", "cc", "Cc", "CcRecipients"))],
-        bcc=[a for _, a in parse_addresses(_get(d, "bccRecipients", "bcc", "Bcc", "BccRecipients"))],
         received_at=parse_time(_get(d, *_DATE_KEYS)),
         sent_at=parse_time(_get(d, "sentDateTime", "dateTimeSent", "DateTimeSent")),
         body=_undo_latin1(_body_text(_get(d, "body", "Body", "bodyText", "textBody", "text", "content", "uniqueBody", "bodyPreview", "preview"))),
@@ -1015,7 +1013,6 @@ class ImapSmtpSource(_MailSource):
         self._imap_factory = imap_factory or _default_imap
         self._smtp_factory = smtp_factory or _default_smtp
         self._secret_reader = secret_reader
-        self._raw_cache: dict[str, bytes] = {}
 
     # -- plumbing ---------------------------------------------------------------
 

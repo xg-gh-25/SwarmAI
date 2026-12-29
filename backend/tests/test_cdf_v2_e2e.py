@@ -123,7 +123,7 @@ def _flow_is_read_only(data: Path) -> dict[str, Any]:
     from core.ingestion import queries
     path = data / "ingestion.db"
     before = hashlib.sha256(path.read_bytes()).hexdigest()
-    result = {"overview": queries.flow_overview("24h"), "items": queries.list_items({}, 1)}
+    result = {"overview": queries.flow_overview("24h")}
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before
     return result
 

@@ -33,7 +33,6 @@ class CodeRoute:
     file_path: str
     line_number: int | None = None
     middleware: list[str] | None = None
-    confidence: float = 0.8
 
 
 # ── Framework Detection ─────────────────────────────────────────────────
@@ -77,11 +76,6 @@ def _is_nextjs_route_file(file_path: str, content: str) -> bool:
 
 # ── Route Extraction ────────────────────────────────────────────────────
 
-# FastAPI patterns: @app.get("/path") or @router.post("/path")
-_FASTAPI_ROUTE_RE = re.compile(
-    r'^@(?:\w+)\.(get|post|put|delete|patch)\s*\(\s*["\']([^"\']+)["\']',
-    re.MULTILINE | re.IGNORECASE,
-)
 
 # FastAPI handler: the function defined immediately after the decorator
 _FASTAPI_HANDLER_RE = re.compile(
@@ -173,7 +167,6 @@ def _extract_fastapi_routes(file_path: str, content: str) -> list[CodeRoute]:
             framework="fastapi",
             file_path=file_path,
             line_number=line_number,
-            confidence=0.8,
         ))
 
     return routes
@@ -200,7 +193,6 @@ def _extract_express_routes(file_path: str, content: str) -> list[CodeRoute]:
             framework="express",
             file_path=file_path,
             line_number=line_number,
-            confidence=0.8,
         ))
 
     return routes
@@ -228,7 +220,6 @@ def _extract_nextjs_routes(file_path: str, content: str) -> list[CodeRoute]:
             framework="nextjs",
             file_path=file_path,
             line_number=line_number,
-            confidence=0.8,
         ))
 
     return routes

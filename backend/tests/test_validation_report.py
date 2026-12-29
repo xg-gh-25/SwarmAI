@@ -90,7 +90,7 @@ def test_build_report_is_recorded_on_the_engines_tree(build_run):
     engine.stage_complete({"reports": [_ok()]})
     (event,) = _reports(engine)
     p = event["payload"]
-    tree = git_tree.write_tree(str(wt), (f".aidlc/deliverables/{engine.run_id}/",), {})
+    tree = git_tree.write_tree(str(wt), (f".aidlc/deliverables/{engine.run_id}/",))
     assert p["stage"] == "build" and p["repo"] == "repo" and p["code_tree"] == tree
     assert (p["n_pass"], p["n_fail"], p["n_not_run"]) == (1, 0, 1)
     assert vr.read(engine.store, event)["tests_changed"] == ["src/x.test.ts"]

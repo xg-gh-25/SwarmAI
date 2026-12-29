@@ -45,11 +45,9 @@ error, "not done") is tried again at the next wake, at most ``REMIND_ATTEMPTS`` 
 date is today or earlier get the same once-a-day reminder (``notify_self`` only); they
 never start research on their own.
 
-**For the Inbox Bot's SOP and digest**: ``open_loops(bot_id, now=None)`` returns
+**For the Bot's page**: ``open_loops(bot_id)`` returns
 ``{"promised": [...], "waiting": [...]}``, oldest first, each row
-``{item, loop, thread, input, to, to_name, what, due, since, title}`` and, when *now* is
-given, ``age_days`` (calendar days since it opened), ``waited_working_days`` (working days
-waited, one decimal) and ``reminder_due`` (whether a reminder is due now). Research sees
+``{item, loop, thread, input, to, to_name, what, due, since, title}``. Research sees
 the same loops among the Bot's open items (``What the Bot keeps track of now``); it cannot
 close one (``close_item`` refuses a loop).
 
@@ -374,25 +372,13 @@ def reminders_due(records: list[dict], open_items: Iterable[dict], now: datetime
 _ROW_KEYS = ("item", "loop", "thread", "input", "to", "to_name", "what", "due", "since", "title")
 
 
-def open_loops(bot_id: str, now: Optional[datetime] = None, *,
-               records: Optional[list[dict]] = None) -> dict:
-    """The Bot's open loops for its SOP, digest and page (module docstring). Blocking (a
-    ledger read)."""
+def open_loops(bot_id: str) -> dict:
+    """The Bot's open loops for its page (module docstring). Blocking (a ledger read)."""
     from core.bots import ledger
-    records = ledger.read_ledger(bot_id) if records is None else records
-    summary = ledger.summary(bot_id, records)
-    due_now = {str(r.get("item")) for r in reminders_due(records, summary["open_items"], now)} \
-        if now is not None else set()
+    summary = ledger.summary(bot_id)
     out: dict[str, list[dict]] = {PROMISED: [], WAITING: []}
     for loop in sorted(loop_items(summary["open_items"]), key=lambda r: str(r.get("since") or "")):
         row = {k: loop.get(k) if loop.get(k) is not None else "" for k in _ROW_KEYS}
-        if now is not None:
-            since = _parse(loop.get("since"))
-            row["age_days"] = (now.date() - since.astimezone(now.tzinfo).date()).days \
-                if since is not None else None
-            row["waited_working_days"] = round(working_seconds(since, now) / 86400, 1) \
-                if since is not None and loop.get("loop") == WAITING else None
-            row["reminder_due"] = str(loop.get("item")) in due_now
         out[loop["loop"]].append(row)
     return out
 

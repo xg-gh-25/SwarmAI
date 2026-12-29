@@ -8,16 +8,15 @@ history read it here, never from the main files:
 
 - re-ingestion: a unit that restates a withdrawn entry (status ``withdrawn``, or
   ``overridden`` by a newer declared decision) is refused, so what was taken out does not come back (it did once: a withdrawn lesson was written
-  again into another file the next day). An exact restatement is refused before the judge
-  (``restates``); a near one is shown to the judge with the unit's other hits
-  (``nearest``), and a "same" or "adds" against it refuses the unit.
+  again into another file the next day). A restatement is refused
+  (``restating``).
 - recurrence: a closed gap or a done item (status ``closed`` / ``done``) that comes back is
   written again, as a new entry; it is never refused as a duplicate.
 - undone: a withdrawal whose entry was put back (status ``restored``) is no longer a
   withdrawal: it is left out of ``records`` (``UNDONE``); nor is an entry moved to its home
   (``MOVED``: in force there, under the same identity).
 
-Public: ``Record``, ``records``, ``normalize``, ``restates``, ``nearest``, ``ANCHOR_PREFIX``,
+Public: ``Record``, ``records``, ``normalize``, ``restating``, ``ANCHOR_PREFIX``,
 ``REFUSING``.
 """
 from __future__ import annotations
@@ -91,23 +90,9 @@ def records(conn: sqlite3.Connection) -> list[Record]:
     return out
 
 
-def _unit_body(unit: dict) -> str:
-    parts = [str(unit.get(k) or "") for k in ("title", "what", "text", "why", "how")]
-    return normalize(" ".join(p for p in parts if p))
-
-
-def restates(unit: dict, withdrawn: list[Record]) -> Record | None:
-    """The refusing withdrawal whose original contains the unit's body verbatim (after
-    ``normalize``), or None. A body shorter than ``MIN_RESTATED`` is never matched."""
-    body = normalize(str(unit.get("what") or unit.get("text") or ""))
-    if len(body) < MIN_RESTATED:
-        return None
-    return next((r for r in withdrawn if r.status in REFUSING and body in normalize(r.text)), None)
-
-
 def restating(unit: dict, withdrawn: list[Record]) -> list[Record]:
-    """Every refusing withdrawal whose original contains the unit's body verbatim (see
-    ``restates``, which returns the first)."""
+    """Every refusing withdrawal whose original contains the unit's body verbatim (after
+    ``normalize``). A body shorter than ``MIN_RESTATED`` is never matched."""
     body = normalize(str(unit.get("what") or unit.get("text") or ""))
     if len(body) < MIN_RESTATED:
         return []
@@ -125,14 +110,3 @@ def carried_by(unit: dict, records: list[Record], entries):
     files = {r.path for r in records}
     found = [e for e in entries if e.path in files and body in normalize(e.text)]
     return found[0] if len({e.anchor for e in found}) == 1 else None
-
-
-def nearest(unit: dict, withdrawn: list[Record], k: int = 2) -> list[Record]:
-    """The *k* withdrawals closest to the unit by keyword (BM25), best first; none that share
-    no word with it."""
-    if not withdrawn:
-        return []
-    from core.memory_index import _bm25_scores
-    scores = _bm25_scores(_unit_body(unit), {str(i): normalize(r.text) for i, r in enumerate(withdrawn)})
-    ranked = sorted((s, int(i)) for i, s in scores.items() if s > 0)[::-1]
-    return [withdrawn[i] for _s, i in ranked[:k]]

@@ -37,26 +37,22 @@ Public:
 - ``contract_record(k)``: what the contract / the knowledge_recalled event keeps (purpose,
   status, ids, the DDD entries' heads)
 - ``FILES``: purpose -> file name under artifacts/
-- ``STATUSES``: recalled / none / unavailable
 """
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
 logger = logging.getLogger(__name__)
 
-STATUSES = ("recalled", "none", "unavailable")
 # per-leg total budgets in characters (design §3.3, §3.6.12); a unit is shown whole or
 # named, so the library budget fits a p90 Library section and lessons one p99 entry
 # (the DDD leg's budget is per doc, in recall_multi.DDD_PURPOSES)
 CAPS = {"library": 4500, "memory_archive": 1200, "lessons": 2500}
 FILES = {"requirement": "knowledge.md", "design": "knowledge_design.md"}
 LIBRARY_SLOTS = {"library": 3, "memory_archive": 1}
-_FENCE = re.compile(r"</?\s*recalled\s*>", re.I)
 
 
 def _unfenced(text: str) -> str:

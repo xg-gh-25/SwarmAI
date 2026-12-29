@@ -60,7 +60,7 @@ def test_secret_in_added_line_refuses_landing(repo):
     base = _git(repo, "rev-parse", "HEAD")
     (repo / "creds.env").write_text(f"AWS_ACCESS_KEY_ID={KEY}\n")
     _git(repo, "add", "creds.env")
-    tree = write_tree(str(repo), (), {})
+    tree = write_tree(str(repo), ())
     assert git_tree.added_secrets(str(repo), base, tree) == [("creds.env", 1, "AWS access key")]
     with pytest.raises(landing.LandingError) as err:
         landing.refuse_staged_secrets("run_one", {"repo": str(repo)}, {"repo": base},
@@ -74,7 +74,7 @@ def test_existing_or_allowlisted_lines_do_not_refuse(repo):
     (repo / "fixture.py").write_text(f"KEY = '{KEY}'  # pragma: allowlist secret\n"
                                      "DOC = '" + "AKIA" + "IOSFODNN7EXAMPLE'\n")   # the AWS docs' example
     _git(repo, "add", "fixture.py")
-    tree = write_tree(str(repo), (), {})
+    tree = write_tree(str(repo), ())
     assert git_tree.added_secrets(str(repo), base, tree) == []
     landing.refuse_staged_secrets("run_one", {"repo": str(repo)}, {"repo": base},
                                   _bindings(repo, tree))
@@ -84,7 +84,7 @@ def test_commit_repos_refuses_before_any_commit(repo, tmp_path):
     base = _git(repo, "rev-parse", "HEAD")
     (repo / "id_rsa").write_text("-----BEGIN OPENSSH " + "PRIVATE KEY-----\nabc\n")
     _git(repo, "add", "id_rsa")
-    tree = write_tree(str(repo), (), {})
+    tree = write_tree(str(repo), ())
     with pytest.raises(landing.LandingError, match="id_rsa:1"):
         landing.commit_repos(run_id="run_one", integration_roots={"repo": str(repo)},
                              bases={"repo": base}, bindings=_bindings(repo, tree),
@@ -105,7 +105,7 @@ def test_run_intent_adds_a_file_the_write_tool_creates(repo, monkeypatch, tmp_pa
     assert run_intent.mark_intent(str(wt / "new.py")) is True
     assert run_intent.mark_intent(str(wt / "app.py")) is False          # already tracked
     assert run_intent.mark_intent(str(repo / "app.py")) is False        # not a run worktree
-    tree = write_tree(str(wt), (), {})
+    tree = write_tree(str(wt), ())
     assert "new.py" in _names(wt, tree) and "made_by_bash.txt" not in _names(wt, tree)
     assert run_worktree.run_for_path(str(wt / "new.py")) == ("run_abcdef12", "repo")
 
@@ -125,7 +125,7 @@ def test_a_same_size_edit_right_after_an_index_write_is_in_the_tree(repo):
     index = repo / ".git" / "index"
     os.utime(index, ns=(stamp, stamp))                # the index written in that instant
     time.sleep(0.05)
-    tree = write_tree(str(repo), (), {})
+    tree = write_tree(str(repo), ())
     assert _git(repo, "show", f"{tree}:app.py") == "x = 7"
 
 
@@ -141,7 +141,7 @@ def test_scan_reads_quoted_paths_and_dash_lines(repo):
     odd = 'we\tird "name".env'
     (repo / odd).write_text(f"K={KEY}\n")
     _git(repo, "add", "app.py", odd)
-    tree = write_tree(str(repo), (), {})
+    tree = write_tree(str(repo), ())
     hits = git_tree.added_secrets(str(repo), base, tree)
     assert ("app.py", 2, "AWS access key") in hits
     assert (odd, 1, "AWS access key") in hits

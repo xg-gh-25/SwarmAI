@@ -61,7 +61,6 @@ class Pin:
     version: str
     url: str
     sha256: str
-    size: int
     top: str        # the archive's top folder
 
 
@@ -70,12 +69,12 @@ PINS: dict[tuple[str, str], Pin] = {
         id=f"peekaboo-{VERSION}-darwin-arm64", version=VERSION,
         url=f"{_RELEASES}/v{VERSION}/peekaboo-macos-arm64.tar.gz",
         sha256="935757d19bc677755aaaeb15a4faa67a3cee3ce2de9c4aed7ffc1886b923f69f",  # pragma: allowlist secret  (public release checksum)
-        size=15682082, top="peekaboo-macos-arm64"),
+        top="peekaboo-macos-arm64"),
     ("darwin", "x64"): Pin(
         id=f"peekaboo-{VERSION}-darwin-x64", version=VERSION,
         url=f"{_RELEASES}/v{VERSION}/peekaboo-macos-x86_64.tar.gz",
         sha256="a78c9e9cfd9952c4da69541af5914d082b891b770d46af8580237f2dfbb020c3",  # pragma: allowlist secret  (public release checksum)
-        size=17030162, top="peekaboo-macos-x86_64"),
+        top="peekaboo-macos-x86_64"),
 }
 
 

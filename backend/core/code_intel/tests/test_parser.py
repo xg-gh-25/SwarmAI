@@ -309,15 +309,6 @@ class TestParseRepo:
         all_nodes = [n for r in results for n in r.nodes]
         assert all("__pycache__" not in n.file_path for n in all_nodes)
 
-    def test_language_filter(self, tmp_path):
-        (tmp_path / "code.py").write_text("def py_func():\n    pass\n")
-        (tmp_path / "code.ts").write_text("function ts_func(): void {}\n")
-        results = parse_repo_with_coverage(tmp_path, languages=["python"]).results
-        all_nodes = [n for r in results for n in r.nodes]
-        languages = {n.language for n in all_nodes}
-        assert "python" in languages
-        assert "typescript" not in languages
-
     def test_empty_repo(self, tmp_path):
         results = parse_repo_with_coverage(tmp_path).results
         assert results == []

@@ -83,11 +83,6 @@ def _remember(found: dict[str, tuple[Optional[str], bool]]) -> None:
             tmp.unlink(missing_ok=True)
 
 
-async def _remember_one(hive_id: str, version: Optional[str], probe: Optional[dict[str, Any]]) -> None:
-    if probe is not None:
-        await asyncio.to_thread(_remember, {hive_id: (version, probe["capable"] is True)})
-
-
 def stopped_blocked(hive_id: str, version: Optional[str], probes: dict[str, dict[str, Any]]) -> Optional[str]:
     """Why a stopped Hive cannot be offered as able to take a task, or None: only one whose
     last probe while running, at the version it has now, found it capable. Known incapable
@@ -321,10 +316,6 @@ class Ec2Location:
         self.name = str(inst.get("name") or self.name)
         return inst
 
-    def client(self, timeout: Optional[float] = None) -> "_HiveClient":
-        """``async with location.client() as c``: a client to this Hive."""
-        return _HiveClient(self.id, timeout)
-
     async def sessions(self) -> Optional[dict[str, dict[str, Any]]]:
         """The Hive's own report of its sessions (``swarm_out._session_states``), or None
         when it did not say. Raises SwarmOutError when it is not running."""
@@ -349,24 +340,6 @@ class Ec2Location:
         if got is not None:                             # its process table, for the trend
             hive_pids.record(str(inst.get("id") or self.id), got.get("proc"))
         return got
-
-    async def probe(self) -> dict[str, Any]:
-        """``{status, reachable, streaming, saturated, memory_percent, capable}``: today's
-        ``admission-state`` probe of a running Hive (``swarm_out._admission``), kept for
-        when it is stopped. A Hive not running is not asked (the probe fields are None)."""
-        from core import swarm_out
-        row, _ = await swarm_out._row_and_account(self.id)
-        self.name = str(row.get("name") or self.name)
-        out: dict[str, Any] = {"status": row.get("status"), "reachable": None, "streaming": None,
-                               "saturated": None, "memory_percent": None, "capable": None}
-        if row.get("status") != "running":
-            return out
-        p = await swarm_out._admission(self.id)
-        await _remember_one(self.id, row.get("version"), p)
-        out["reachable"] = p is not None
-        if p is not None:
-            out.update(p)
-        return out
 
     async def open_run(self, dispatch_id: str, round: int, deadline: Any = None,
                        needs: Optional[Needs] = None) -> RunHandle:
@@ -528,38 +501,6 @@ class Ec2Carrier:
         statuses = await swarm_out._hive_statuses()
         others = await _other_carrier_ids()
         return [Ec2Location(h) for h, st in sorted(statuses.items()) if st == "running" and h not in others]
-
-    async def outputs(self, handle: RunHandle, dispatch_id: str) -> dict[str, Any]:
-        """The run's kept result after one check on its Hive (``swarm_out_results.fetch``,
-        which takes the run records first, ``hive_records.pull``). Never raises for the
-        Hive: a failure is the record's ``fetch_error``."""
-        from core import swarm_out, swarm_out_results
-        hive_id = _ec2_handle(handle)
-        row = await asyncio.to_thread(swarm_out._log_row_of, dispatch_id)
-        row = {**row, "hive_id": hive_id, "session_id": handle.run_ref or row.get("session_id")}
-        return await swarm_out_results.fetch(row)
-
-    async def state(self, handle: RunHandle) -> tuple[str, str]:
-        """(state, reason) of the round's session from its Hive (``swarm_out.run_state``
-        over the Hive's status and its streaming-state report). Questions and decisions
-        are not read here: a run waiting on one reads as its session reports. A round
-        whose session is not named yet (``run_ref`` None) is ``unknown``/``no_session_id``
-        while its Hive runs, as a dispatch row without a session is today: whoever learns
-        the session writes it into the round's handle."""
-        from core import swarm_out
-        hive_id = _ec2_handle(handle)
-        try:
-            status: Optional[str] = (await swarm_out._hive_statuses()).get(hive_id, "gone")
-        except Exception as e:  # noqa: BLE001 — store unreadable: the Hive is asked anyway
-            logger.warning("carriers.ec2: reading the Hives' statuses failed (%s)", type(e).__name__)
-            status = None
-        sessions = None
-        if status in ("running", None):
-            try:
-                sessions = await self.location(hive_id).sessions()
-            except Exception as e:  # noqa: BLE001 — the Hive did not say: unknown, never a guess
-                logger.warning("carriers.ec2: session states of %s failed (%s)", hive_id, type(e).__name__)
-        return swarm_out.run_state({"session_id": handle.run_ref}, status, sessions, False)
 
     async def release(self, handle: RunHandle, dispatch_id: str) -> None:
         """Tell the Hive to remove the task's workspace, as ``swarm_out_settle`` does

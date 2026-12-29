@@ -53,7 +53,6 @@ class Admission:
     """One lane's current execution permissions."""
 
     run: bool
-    llm: bool
 
 
 # What holds CDF's work now, each with when the hold began and its kind ("memory" or
@@ -111,8 +110,8 @@ def ingestion_admission(lane: Lane) -> Admission:
     held = pressure in {"warning", "critical"} and lane != "immediate"
     _note_hold(lane, held, "memory", f"{lane} lane held by memory pressure ({pressure})")
     if held:
-        return Admission(False, False)
-    return Admission(True, True)
+        return Admission(False)
+    return Admission(True)
 
 
 def _note_hold(key: str, held: bool, kind: str, what: str) -> None:
@@ -344,10 +343,8 @@ def _unit_failed(conn: sqlite3.Connection, owner: Owner, unit_id: str, exc: Exce
     with a live write plan belongs to ``writer.recover``. Otherwise the unit (queued, or
     ``writing`` with no plan yet) is deferred with the error's fingerprint, so the
     bounded retries apply and it is poisoned instead of retried forever. An OS or
-    sqlite operational error, or no daemon loop for a service a CDF thread runs on it
-    (``main_loop``), is the machine's, not the unit's (``environment``)."""
+    sqlite operational error is the machine's, not the unit's (``environment``)."""
     from pydantic import ValidationError
-    from .main_loop import Unavailable
     logger.warning("CDF unit %s failed: %s: %s", unit_id, type(exc).__name__, exc)
     fresh = conn.execute("SELECT * FROM ingestion_units WHERE unit_id=?", (unit_id,)).fetchone()
     if fresh is None or fresh["state"] in TERMINAL_STATES:
@@ -368,7 +365,7 @@ def _unit_failed(conn: sqlite3.Connection, owner: Owner, unit_id: str, exc: Exce
         return
     _defer_or_poison(conn, owner, fresh, f"error:{type(exc).__name__}",
                      fingerprint=error_fingerprint(exc),
-                     environment=isinstance(exc, (OSError, sqlite3.OperationalError, Unavailable)))
+                     environment=isinstance(exc, (OSError, sqlite3.OperationalError)))
 
 
 def _json_value(value: Any, default: Any) -> Any:
@@ -414,7 +411,6 @@ def _upsert_v2_unit(conn: sqlite3.Connection, row: dict[str, Any], unit_id: str,
                     epoch: int, project: str | None) -> sqlite3.Row:
     payload = _json_value(row.get("payload"), {})
     claim = dict(payload)
-    claim["domain"] = _json_value(row.get("envelope"), {}).get("domain")
     claim["evidence_root_ids"] = _json_value(row.get("evidence_root_ids"), [])
     sources = _file_sources(conn, claim["evidence_root_ids"])
     if sources:
@@ -480,8 +476,6 @@ def _process_v2_candidate(conn: sqlite3.Connection, owner: Owner, row: sqlite3.R
                     from .pipeline_v2 import release_if_not_held
                     release_if_not_held(conn, unit_id, workspace_root,
                                         decision.destination.project, value.get("created_at"))
-            elif decision.decision == "merged":
-                owner.claim_unit_step(conn, unit_id, "queued", "merged", **fields)
             elif decision.decision in ("reinforce", "reject"):
                 state = "reinforced" if decision.decision == "reinforce" else "rejected"
                 if (owner.claim_unit_step(conn, unit_id, "queued", state, **fields)
@@ -1051,7 +1045,6 @@ class S2JobExecutor:
         self._wake.set()
 
     def _run(self) -> None:
-        from . import s2_jobs
         conn = connect_rw()
         try:
             self._recover(conn)

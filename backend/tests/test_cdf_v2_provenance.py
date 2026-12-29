@@ -301,10 +301,9 @@ def test_enqueue_rejects_credential_urls_in_semantic_text(tmp_path, monkeypatch,
     assert result.status == "rejected" and result.detail == "credentialed_url"
 
 
-def test_enqueue_rejects_presigned_source_url_and_records_link_status(tmp_path, monkeypatch):
+def test_enqueue_rejects_presigned_source_url(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
-    from core.ingestion.api_v2 import enqueue_unit, ingest_link_status, register_root
-    from core.ingestion.store import connect_ro
+    from core.ingestion.api_v2 import enqueue_unit
 
     _session_root(monkeypatch, tmp_path, "s1", "input:e1", "Save the reference")
     unit = {
@@ -315,12 +314,6 @@ def test_enqueue_rejects_presigned_source_url_and_records_link_status(tmp_path, 
     }
     result = enqueue_unit("S2", "signed", unit, session_id="s1", run_id=None)
     assert result.status == "rejected" and result.detail == "credentialed_url"
-    web = register_root("web_document", "https://example.com/doc", "page", "external")
-    ingest_link_status(web, "dead", http_status=403)
-    conn = connect_ro()
-    row = conn.execute("SELECT status,http_status FROM link_status").fetchone()
-    conn.close()
-    assert tuple(row) == ("unreachable", 403)
 
 
 def test_user_authored_text_resplits_message_and_detects_tampering(tmp_path, monkeypatch):
@@ -391,9 +384,11 @@ def test_run_evidence_registers_all_provenance_classes(tmp_path, monkeypatch):
     (run_dir / "REQUIREMENTS.md").write_text("# Requirements\n\nKeep provenance.\n")
     (run_dir / "DESIGN_SPEC.md").write_text("# Design\n\nBind every root.\n")
 
-    registered = sync_run_evidence(store, run_dir)
-    assert sync_run_evidence(store, run_dir) == registered
+    sync_run_evidence(store, run_dir)
+    registered = run_roots("run_one")
+    sync_run_evidence(store, run_dir)
     roots = run_roots("run_one")
+    assert roots == registered
     assert roots[f"finding:run_one:{finding['ckey']}"]
     assert roots[f"run_event:run_one:{human['event_id']}"]
     assert roots["commit:" + "b" * 40]

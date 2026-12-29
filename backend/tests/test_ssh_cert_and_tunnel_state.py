@@ -35,7 +35,7 @@ def machine(tmp_path, monkeypatch):
 
 def _probe():
     from core.carriers import ssh
-    got = asyncio.run(ssh.SshLocation("s1", "dev-dsk").admission(build=False))
+    got = asyncio.run(ssh.SshLocation("s1", "dev-dsk").admission())
     return got, ssh.last_admission("s1")
 
 

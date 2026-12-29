@@ -8,7 +8,7 @@ import pytest
 
 from core.run_protocol import events as ev, landing, lifecycle
 from core.run_protocol.engine import EngineError, IntegrationRequired, RunEngine
-from tests.review_bridge_helper import ReviewHookBridge
+from tests.review_bridge_helper import ReviewHookBridge, record_fix_pass
 from core.run_protocol.review import ReviewOrchestrator
 from core.run_protocol.store import AuditStore
 
@@ -99,11 +99,12 @@ def test_review_handoff_derives_minimal_r2_from_address_events(tmp_path):
         '{"severity":"HIGH","kind":"behavior","file":"a.py","line":1,'
         '"claim":"crash","fix":"guard"}', completed_at=AT)
     finding_id = review.findings()[0]["canonical_id"]
-    handoff = review.record_fix_handoff(
+    handoff = record_fix_pass(
+        review,
         {"pass": 1, "items": [{"finding_id": finding_id, "hunk": "@@ fixed"}]},
         at=AT, attempt=1)
     assert handoff["addressed"] == [finding_id]
-    assert review.r2_roster() == {"correctness": [finding_id]}
+    assert review.r2_roster({finding_id}) == {"correctness": [finding_id]}
     text = review.r2_input("correctness", [finding_id], hunks=handoff["hunks"],
                            proofs=handoff["proofs"],
                            reclassifications=handoff["reclassifications"])

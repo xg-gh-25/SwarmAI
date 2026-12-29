@@ -1394,8 +1394,7 @@ def evaluate_verification_response(
 
 # Matrix heading that opens the §9 traceability appendix — everything AT/AFTER it
 # is EXCLUDED from behavioral-coverage (a rule that appears ONLY in the matrix that
-# tracks it is NOT covered). Faithful to core.code_intel.domain_rules._MATRIX_HEADING;
-# re-inlined here so this scorer imports nothing from core.*. Keep the two in sync.
+# tracks it is NOT covered).
 _BR_MATRIX_HEADING = re.compile(
     r"^\s{0,3}#{1,6}\s*(?:9\b|traceability\s+matrix)",
     re.IGNORECASE | re.MULTILINE,
@@ -1404,14 +1403,13 @@ _BR_MATRIX_HEADING = re.compile(
 
 def _br_spec_covers_all(spec_markdown: str, rule_ids: list[str]) -> bool:
     """True iff EVERY rule_id is referenced in the behavioral chapters (before the
-    §9 matrix). Fail-closed: no matrix heading → cannot prove separation → False.
-    Mirrors core.code_intel.domain_rules.verify_traceability (inlined for portability)."""
+    §9 matrix). Fail-closed: no matrix heading → cannot prove separation → False."""
     if not rule_ids:
         # A domain with no rule_ids has nothing to trace — vacuously covered.
         return True
     m = _BR_MATRIX_HEADING.search(spec_markdown or "")
     if not m:
-        return False  # no matrix section → fail-closed (same as verify_traceability)
+        return False  # no matrix section → fail-closed
     behavioral = spec_markdown[:m.start()]
     for rid in rule_ids:
         # Word-boundary so BR-1 is not "covered" by BR-12 (hyphen is a boundary here).

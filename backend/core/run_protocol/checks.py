@@ -2,12 +2,10 @@
 
 Public symbols:
 - ``CHECKS`` — every v13 check with document, effects, stages, variants and profiles.
-- ``EXEMPTIONS`` — every non-applicable profile/check pair with a reason.
-- ``stage_checks`` / ``land_checks`` / ``audit_checks`` — effect-specific routing
+- ``stage_checks`` / ``audit_checks`` — effect-specific routing
   (``audit``: a failed result is one line in the audit's Quality cell, never a block).
 - ``ROSTER_VERSION`` / ``roster_at`` / ``recorded_rosters`` — the stage roster each
   registry version had, so a recorded attempt is judged by the roster that wrote it.
-- ``coverage_errors`` — prove each profile/check pair applies or is exempt.
 - ``evaluate`` — run a check's pure callable against supplied facts.
 """
 from __future__ import annotations
@@ -16,7 +14,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from core.run_protocol.lifecycle import PROFILE_STAGES, caps as lifecycle_caps, profiles_where
+from core.run_protocol.lifecycle import PROFILE_STAGES, profiles_where
 
 logger = logging.getLogger(__name__)
 
@@ -177,31 +175,6 @@ CHECKS: dict[str, CheckSpec] = {spec.check_id: spec for spec in _SPECS}
 if len(CHECKS) != len(_SPECS):
     raise RuntimeError("duplicate pipeline check id")
 
-# Reasons are intentionally explicit and reviewable. The table covers every profile
-# outside each spec's ``profiles``; optional DS-2 checks are still registered for every
-# code profile and their evaluator returns pass when the optional collection is absent.
-def _exemption_reason(profile: str, check_id: str) -> str:
-    if check_id in ("RQ-4", "DS-4a"):
-        return "profile is not bugfix and has no current/expected/unchanged triad"
-    caps = lifecycle_caps(profile)
-    if caps.requirements == "words" and (check_id.startswith(("RQ-", "DS-", "DC-"))
-                                or check_id == "TS-4"):
-        return ("direct writes no REQUIREMENTS / DESIGN_SPEC and has no exit criteria; its "
-                "requirement is the user's words in contract.json, an ambiguous one is "
-                "abandoned and re-run as trivial (execution plan v2 N1)")
-    if not caps.lands_code:
-        return "research produces no code, design spec, review, tests or landing"
-    if check_id in ("DS-6",) and caps.design != "full":
-        return "lite DESIGN_SPEC has no design or states section"
-    return "check does not apply to this profile's documents or stage sequence"
-
-
-EXEMPTIONS: dict[tuple[str, str], str] = {
-    (profile, spec.check_id): _exemption_reason(profile, spec.check_id)
-    for spec in _SPECS for profile in sorted(PROFILES - spec.profiles)
-}
-
-
 def _for(profile: str, effect: str | None = None) -> list[CheckSpec]:
     if profile not in PROFILES:
         raise CheckError(f"unknown profile {profile!r}")
@@ -283,11 +256,6 @@ def _stages_for(spec: CheckSpec, profile: str) -> tuple[str, ...]:
                  if stage in PROFILE_STAGES[profile] or stage in ("land", "run_land"))
 
 
-def land_checks(profile: str) -> tuple[CheckSpec, ...]:
-    """Checks evaluated only by land/run-land, never by stage-complete."""
-    return tuple(_for(profile, "land"))
-
-
 def audit_checks(profile: str) -> tuple[CheckSpec, ...]:
     """Checks whose failed result is noted in the audit (Quality), never a block."""
     return tuple(_for(profile, "audit"))
@@ -300,41 +268,6 @@ def evaluate(check_id: str, context: CheckContext) -> Result:
     except KeyError as exc:
         raise CheckError(f"unknown check {check_id!r}") from exc
     return spec.fn(context)
-
-
-def coverage_errors() -> list[str]:
-    """Return registry/exemption errors across every profile × check combination."""
-    errors: list[str] = []
-    for spec in _SPECS:
-        if not spec.effects <= EFFECTS:
-            errors.append(f"{spec.check_id}: invalid effect")
-        if not spec.profiles <= PROFILES:
-            errors.append(f"{spec.check_id}: invalid profile")
-        if not spec.variants:
-            errors.append(f"{spec.check_id}: no variants")
-        for profile in spec.profiles:
-            stages = _stages_for(spec, profile)
-            if not stages:
-                errors.append(f"{profile}/{spec.check_id}: no execution stage")
-            bad_stages = set(stages) - set(PROFILE_STAGES[profile]) - {"land", "run_land"}
-            if bad_stages:
-                errors.append(f"{profile}/{spec.check_id}: invalid stages {sorted(bad_stages)}")
-        if not callable(spec.fn):
-            errors.append(f"{spec.check_id}: fn is not callable")
-        for profile in PROFILES:
-            applies = profile in spec.profiles
-            exempt = (profile, spec.check_id) in EXEMPTIONS
-            if applies == exempt:
-                errors.append(
-                    f"{profile}/{spec.check_id}: must be applicable xor explicitly exempt"
-                )
-            if exempt and not EXEMPTIONS[(profile, spec.check_id)].strip():
-                errors.append(f"{profile}/{spec.check_id}: empty exemption reason")
-    unknown = set(EXEMPTIONS) - {
-        (profile, spec.check_id) for profile in PROFILES for spec in _SPECS
-    }
-    errors += [f"unknown exemption {item!r}" for item in sorted(unknown)]
-    return errors
 
 
 def _schema_issues(context: CheckContext):
