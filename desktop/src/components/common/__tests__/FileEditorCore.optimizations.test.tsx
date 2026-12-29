@@ -1,8 +1,7 @@
 /**
  * Tests for FileEditorCore optimizations (explorer/editor perf+UX run):
  * - A: syntax highlight is DEBOUNCED (not synchronous per keystroke).
- * - E: large files show an explicit notice + search shows a disabled state
- *      (instead of a misleading "0 of 0").
+ * - E: a large file has find like any other, and no notice of what is off.
  * - F: manual Reload guards unsaved edits (surfaces the warning instead of
  *      silently overwriting).
  *
@@ -51,15 +50,16 @@ describe('A — debounced syntax highlighting', () => {
   });
 });
 
-describe('E — large-file notice + disabled search', () => {
-  it('shows the large-file notice above the threshold', () => {
-    renderCore({ initialContent: 'x'.repeat(HIGHLIGHT_MAX_CHARS + 1) });
-    expect(screen.getByTestId('large-file-notice')).toBeInTheDocument();
-  });
-
-  it('does NOT show the notice for a normal file', () => {
-    renderCore({ initialContent: 'const a = 1;' });
-    expect(screen.queryByTestId('large-file-notice')).not.toBeInTheDocument();
+describe('E — find in a large file', () => {
+  it('counts every place in a file past the highlight limit', async () => {
+    renderCore({ initialContent: 'const a = 1;\n'.repeat(HIGHLIGHT_MAX_CHARS / 10) });
+    await screen.findByTestId('long-text');
+    fireEvent.keyDown(document, { key: 'f', metaKey: true });
+    fireEvent.change(screen.getByTestId('search-input'), { target: { value: 'CONST' } });
+    expect(screen.getByTestId('search-bar')).toHaveTextContent('1 of 10000');
+    fireEvent.keyDown(screen.getByTestId('search-input'), { key: 'Enter', shiftKey: true });
+    expect(screen.getByTestId('search-bar')).toHaveTextContent('10000 of 10000');
+    expect(screen.queryByTestId('large-file-notice')).toBeNull();
   });
 });
 
@@ -98,14 +98,14 @@ describe('F — reload guards unsaved edits', () => {
 
 describe('G — virtualized line gutter (large-file DOM explosion fix)', () => {
   it('renders a BOUNDED number of gutter line-number divs for a huge file (not lineCount)', () => {
-    // 20K lines. Un-virtualized this mounts 20K gutter <div>s. Virtualized it
+    // 9K lines, in the text box of a short file. Un-virtualized this mounts as many <div>s; it
     // must mount only the visible window (+buffer) — a small bounded count.
-    const content = Array.from({ length: 20_000 }, (_, i) => `line ${i + 1}`).join('\n');
+    const content = Array.from({ length: 9_000 }, () => 'l').join('\n');
     renderCore({ initialContent: content });
 
     const gutter = screen.getByTestId('gutter-line-numbers');
     const lineDivs = gutter.children.length;
-    // Bounded: visible window + buffer, never the full 20K.
+    // Bounded: visible window + buffer, never all of them.
     expect(lineDivs).toBeGreaterThan(0);
     expect(lineDivs).toBeLessThan(500);
   });
@@ -120,7 +120,7 @@ describe('G — virtualized line gutter (large-file DOM explosion fix)', () => {
   });
 
   it('preserves total scroll height so the scrollbar reflects the full file', () => {
-    const content = Array.from({ length: 20_000 }, (_, i) => `L${i}`).join('\n');
+    const content = Array.from({ length: 9_000 }, () => 'L').join('\n');
     renderCore({ initialContent: content });
     const gutter = screen.getByTestId('gutter-line-numbers');
     // jsdom measures nothing, so every line is one 24px row. The virtualized container
@@ -129,7 +129,7 @@ describe('G — virtualized line gutter (large-file DOM explosion fix)', () => {
     const sizer = gutter.parentElement?.querySelector('[data-testid="gutter-sizer"]');
     expect(sizer).not.toBeNull();
     // Full height = lineCount*24 + 32 (p-4 top+bottom padding).
-    expect((sizer as HTMLElement).style.height).toBe(`${20_000 * 24 + 32}px`);
+    expect((sizer as HTMLElement).style.height).toBe(`${9_000 * 24 + 32}px`);
   });
 });
 

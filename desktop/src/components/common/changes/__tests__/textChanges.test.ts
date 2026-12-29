@@ -137,3 +137,58 @@ it('a changed line with a paragraph added right above it: its own place, not the
   const changes = of(DOC, DOC.replace('First', 'New.\n\nThe first'));
   expect(placeOf(changes, 3)).toEqual({ line: 5, change: 1 });
 });
+
+describe('a turn that went through a long list', () => {
+  const list = (n: number, of: (i: number) => string) => Array.from({ length: n }, (_, i) => of(i)).join('\n');
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => ({ from: i + 1, to: i + 1 }));
+  /** Every change taken back, from the last to the first. */
+  const back = (now: string, all: ReturnType<typeof changesOf>['list']) => all.reduceRight((t, c) => takeBack(t, c), now);
+  const entry = (i: number) => `- **Entry ${i}:** what was decided and why it holds, in some words.`;
+
+  it('is one change for each entry, with its own old text, and is told in no time', () => {
+    const before = list(1000, entry);
+    const now = list(1000, (i) => `${entry(i)} (2026-12-28)`);
+    const at = performance.now();
+    const { list: all } = changesOf(before, now, lines(1000));
+    expect(performance.now() - at).toBeLessThan(1500); // 0.1 s; over a minute when each is compared with all
+    expect(all).toHaveLength(1000);
+    expect(all[700]).toMatchObject({ kind: 'changed', blocks: [{ from: 701, to: 701 }], hunks: [{ old: [entry(700)], oldFrom: 701, from: 701, to: 701 }] });
+    expect(back(now, all)).toBe(before);
+  });
+
+  it('also where every character is a word, and only a few entries in a row were changed', () => {
+    const han = '画布打开很长的文档时只画出屏幕附近的部分其余的分成小段慢慢读入不会卡住输入也不会让位置跳动';
+    const before = list(80, (i) => `- ${i} ${han.repeat(50)}`);
+    const now = before.split('\n').map((l, i) => (i % 8 ? `${l}改` : l)).join('\n');
+    const at = performance.now();
+    const { list: all } = changesOf(before, now, lines(80));
+    expect(performance.now() - at).toBeLessThan(1000); // 0.05 s; 4 s when each is compared with all
+    expect(all).toHaveLength(70);
+    expect(back(now, all)).toBe(before);
+  });
+
+  it('an entry that was put in between is new, one that is gone goes with the one before it', () => {
+    const before = list(40, entry);
+    const now = list(40, (i) => (i === 20 ? '' : `${i === 10 ? '- a new one\n' : ''}${entry(i)} More.`)).replace('\n\n', '\n');
+    const { list: all } = changesOf(before, now, lines(40));
+    expect(all.filter((c) => c.kind === 'added').map((c) => c.blocks[0].from)).toEqual([11]);
+    expect(all.find((c) => c.hunks[0].old.length === 2)!.hunks[0].old).toEqual([entry(19), entry(20)]);
+    expect(back(now, all)).toBe(before);
+  });
+
+  it('entries that all begin otherwise stand for the ones in their place', () => {
+    const now = list(300, (i) => `- [x] ${i} rewritten`);
+    const { list: all } = changesOf(list(300, entry), now, lines(300));
+    expect(all).toHaveLength(300);
+    expect(all[200].hunks[0].old).toEqual([entry(200)]);
+    expect(back(now, all)).toBe(list(300, entry));
+  });
+
+  it('more lines than the comparison follows: those that are the same are no change', () => {
+    const before = list(16_000, entry);
+    const now = list(16_000, (i) => (i % 4 ? entry(i) : `${entry(i)} More.`));
+    const { list: all } = changesOf(before, now, lines(16_000));
+    expect(all).toHaveLength(4000);
+    expect(all[1]).toMatchObject({ blocks: [{ from: 5, to: 5 }], hunks: [{ old: [entry(4)] }] });
+  });
+});

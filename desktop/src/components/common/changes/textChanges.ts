@@ -13,7 +13,7 @@
  *
  * Lines are 1-based. Pure: no DOM, no React.
  *
- * @exports changesOf, takeBack, lineNow, placeOf, linesNear, wordsOf, wordDiff, and the types
+ * @exports changesOf, takeBack, lineNow, placeOf, wordsOf, wordDiff, and the types
  */
 import { computeLineDiff, type DiffLine } from '../../../utils/lineDiff';
 import { lineSpans, type LineRange } from '../blockEdit/markdownBlocks';
@@ -58,27 +58,80 @@ function hunksOf(lines: DiffLine[]): Hunk[] {
   return out;
 }
 
+/** Each block is compared with all of the old text while that is this little work (words of the one
+ *  times words of the other), in one place and in all of them together. */
+const WORK = 60_000;
+const ALL_WORK = 3_000_000;
+
+/** The blocks that hold a line of `from`..`to`. *blocks*: in order. */
+function blocksIn(blocks: LineRange[], from: number, to: number): LineRange[] {
+  let low = 0;
+  let high = blocks.length;
+  while (low < high) { const mid = (low + high) >> 1; if (blocks[mid].to < from) low = mid + 1; else high = mid; }
+  let end = low;
+  while (end < blocks.length && blocks[end].from <= to) end += 1;
+  return blocks.slice(low, end);
+}
+
+/** Many blocks were changed that stand one under the other (a word in every entry of a list): each
+ *  has the old lines that begin as its own do, or that stood where it stands. */
+function aligned(h: Hunk, inside: LineRange[], now: string[]): Hunk[] {
+  const starts = [h.from, ...inside.map((b) => b.from).filter((from) => from > h.from)];
+  const key = (l: string) => l.slice(0, 100).replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 24);
+  const pairs = computeLineDiff(h.old.map(key).join('\n'), now.slice(h.from - 1, h.to).map(key).join('\n'))
+    .flatMap((l) => (l.type === 'unchanged' && l.content ? [[l.oldLineNumber! - 1, h.from + l.newLineNumber! - 1]] : []));
+  const share = h.old.length / (h.to - h.from + 1);
+  const cuts: number[] = [];
+  let p = 0;
+  for (const start of starts) {
+    while (p < pairs.length && pairs[p][1] < start) p += 1;
+    const last = pairs[p - 1];
+    const next = pairs[p];
+    const least = Math.max(last ? last[0] + 1 : 0, cuts[cuts.length - 1] ?? 0);
+    // between two lines that are known: as far on in the old text as it is in the new one
+    const by = last ? last[0] + (start - last[1]) : Math.round((start - h.from) * (next || !pairs.length ? share : 1));
+    cuts.push(next && next[1] === start ? Math.max(least, next[0]) : Math.max(least, Math.min(by, next ? next[0] : h.old.length)));
+  }
+  cuts[0] = 0;
+  return starts.flatMap((from, i) => {
+    const to = (starts[i + 1] ?? h.to + 1) - 1;
+    const old = h.old.slice(cuts[i], cuts[i + 1] ?? h.old.length);
+    // the diff gave up on this many lines: the ones that are the same are no change
+    if (old.length === to - from + 1 && old.every((l, k) => l === now[from - 1 + k])) return [];
+    return [{ old, oldFrom: h.oldFrom + cuts[i], from, to }];
+  });
+}
+
 /** Lines that hold several blocks, a hunk for each that was added. One paragraph that was
  *  changed with others put right before or after it: the one that says most of it is the change,
  *  the blank lines between go with the added ones. */
-function apart(h: Hunk, blocks: LineRange[], now: string[]): Hunk[] {
+function apart(h: Hunk, blocks: LineRange[], now: string[], left: { work: number }): Hunk[] {
   if (h.old.length) {
-    const whole = blocks.filter((b) => b.from >= h.from && b.to <= h.to);
-    if (whole.length < 2 || h.old.some((l) => !l.trim())) return [h];
+    const mine = blocksIn(blocks, h.from, h.to);
+    const whole = mine.filter((b) => b.from >= h.from && b.to <= h.to);
+    if (whole.length < 2) return [h];
     const old = h.old.join('\n');
+    const said = (from: number, to: number) => now.slice(from - 1, to).join('\n');
+    // (a word is a character at least)
+    const long = whole[whole.length - 1].to - whole[0].from > WORK || old.length > WORK;
+    const work = long ? Infinity : wordsOf(old).length * wordsOf(said(whole[0].from, whole[whole.length - 1].to)).length;
+    if (work > WORK || work > left.work) return aligned(h, mine, now);
+    left.work -= work;
+    if (h.old.some((l) => !l.trim())) return [h];
     const alike = whole.map((b) => {
-      const text = now.slice(b.from - 1, b.to).join('\n');
+      const text = said(b.from, b.to);
       const words = wordsOf(text).map((w) => text.slice(w.at, w.end));
       return wordDiff(old, words).added.filter((isNew) => !isNew).length / Math.max(1, words.length);
     });
     const best = Math.max(...alike);
     if (!best) return [h];
     const { from, to } = whole[alike.indexOf(best)];
-    const put = (a: number, b: number): Hunk[] => (b < a ? [] : apart({ ...h, old: [], from: a, to: b }, blocks, now));
+    const put = (a: number, b: number): Hunk[] => (b < a ? [] : apart({ ...h, old: [], from: a, to: b }, blocks, now, left));
     return [...put(h.from, from - 1), { ...h, from, to }, ...put(to + 1, h.to)];
   }
-  const starts = blocks.filter((b) => b.from > h.from && b.from <= h.to).map((b) => b.from);
-  const inside = blocks.some((b) => b.from <= h.from && b.to >= h.from);
+  const mine = blocksIn(blocks, h.from, h.to);
+  const starts = mine.filter((b) => b.from > h.from).map((b) => b.from);
+  const inside = mine.some((b) => b.from <= h.from);
   // the blank lines before the first block go with it
   const cuts = [h.from, ...(inside ? starts : starts.slice(1))];
   return cuts.map((from, i) => ({ ...h, from, to: (cuts[i + 1] ?? h.to + 1) - 1 }));
@@ -89,8 +142,9 @@ export function changesOf(before: string, now: string, blocks: LineRange[] = [])
   const nowLines = linesIn(now);
   const lines = computeLineDiff(linesIn(before).join('\n'), nowLines.join('\n'));
   const list: TextChange[] = [];
-  for (const h of hunksOf(lines).flatMap((x) => apart(x, blocks, nowLines))) {
-    const mine = blocks.filter((b) => (h.to < h.from ? b.from < h.from && b.to >= h.from : b.from <= h.to && b.to >= h.from));
+  const left = { work: ALL_WORK };
+  for (const h of hunksOf(lines).flatMap((x) => apart(x, blocks, nowLines, left))) {
+    const mine = h.to < h.from ? blocksIn(blocks, h.from, h.from).filter((b) => b.from < h.from) : blocksIn(blocks, h.from, h.to);
     if (blocks.length && !mine.length && isBlank(h, nowLines)) continue;      // nothing to see
     const last = list[list.length - 1];
     if (last && mine.length && last.blocks[last.blocks.length - 1]?.from === mine[0].from) {
@@ -135,13 +189,6 @@ export function placeOf(changes: Changes, line: number): { line: number; change:
     : c.blocks.some((b) => b.from <= at && at <= b.to)));
   const hunk = at === null ? changes.list[change]?.hunks.find((h) => h.oldFrom <= line && line < h.oldFrom + h.old.length) : undefined;
   return { line: Math.min(at ?? hunk?.from ?? 1, last), change };
-}
-
-/** The lines within *around* of a change: a long file's line view. */
-export function linesNear(lines: DiffLine[], around: number): DiffLine[] {
-  const near = new Uint8Array(lines.length);
-  lines.forEach((l, i) => { if (l.type !== 'unchanged') near.fill(1, Math.max(0, i - around), i + around + 1); });
-  return lines.filter((_, i) => near[i]);
 }
 
 /* ------------------------------ words ------------------------------ */

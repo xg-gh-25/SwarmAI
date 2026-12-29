@@ -1,5 +1,6 @@
 /**
- * usePreviewFind — find in the Markdown preview of a file, over the text as it is shown
+ * usePreviewFind — find in the Markdown preview of a file, over the text as it is shown; of a
+ * long document only a part is on the page: longMarkdown/useLongFind
  * (docs/design/2026-12-27-canvas-review-in-place.md §8). The editor owns the find bar and the
  * query; this hook finds, marks and scrolls.
  *
@@ -10,7 +11,7 @@
  * - A new query starts at the first match from where the person reads on; a new text keeps the
  *   place in the count and moves nothing.
  *
- * @exports usePreviewFind, FIND_PAUSE_MS, FIND_MAX_CHARS, FIND_BAR
+ * @exports usePreviewFind, bringIntoView, FIND_PAUSE_MS, FIND_BAR, ALL, CURRENT
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { rectToCssScale } from '../../../utils/layoutViewport';
@@ -19,11 +20,9 @@ import { highlightRegistry } from '../highlightRegistry';
 import { findIn, rangeOf, readShown, type Hit, type ShownText } from './previewText';
 
 export const FIND_PAUSE_MS = 120;
-/** Past this a search would be felt at every pause (only a file shown as plain text is as long). */
-export const FIND_MAX_CHARS = 2_000_000;
 
-const ALL = 'swarm-find';
-const CURRENT = 'swarm-find-current';
+export const ALL = 'swarm-find';
+export const CURRENT = 'swarm-find-current';
 /** How long marking may hold up the page: at once, then per slice of what is left. */
 const MARK_FIRST_MS = 30;
 const MARK_SLICE_MS = 8;
@@ -80,7 +79,7 @@ function markAll(shown: ShownText, hits: Hit[], near: number): () => void {
 }
 
 /** Scroll the range to the middle of the view when it is out of sight. */
-function bringIntoView(view: HTMLElement, range: Range) {
+export function bringIntoView(view: HTMLElement, range: Range) {
   const sc = rectToCssScale();
   // a wide table or a code block scrolls sideways by itself
   for (let el = range.startContainer.parentElement; el && el !== view; el = el.parentElement) {
@@ -96,12 +95,10 @@ function bringIntoView(view: HTMLElement, range: Range) {
   }
 }
 
-export function usePreviewFind({ on, query, text, viewRef }: {
+export function usePreviewFind({ on, query, viewRef }: {
   /** The bar is open over a Markdown preview that is on screen. */
   on: boolean;
   query: string;
-  /** The text the preview draws. */
-  text: string;
   /** The preview's scroll box. */
   viewRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -109,7 +106,6 @@ export function usePreviewFind({ on, query, text, viewRef }: {
   const found = useRef<Found | null>(null);
   const waiting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stopMarking = useRef(() => {});
-  const tooLarge = text.length > FIND_MAX_CHARS;
 
   const show = useCallback((at: number, move: boolean) => {
     const f = found.current;
@@ -135,14 +131,14 @@ export function usePreviewFind({ on, query, text, viewRef }: {
     if (!view) return;
     const last = found.current;
     const fresh = last?.query !== query;
-    const shown = query.trim() && !tooLarge ? readShown(view) : { text: '', nodes: [], starts: [] };
+    const shown = query.trim() ? readShown(view) : { text: '', nodes: [], starts: [] };
     const hits = findIn(shown.text, query);
     found.current = { query, shown, hits, at: 0 };
     stopMarking.current();
     const near = firstInView(view, shown, hits);
     stopMarking.current = markAll(shown, hits, near);
     show(fresh ? near : Math.max(0, Math.min(last.at, hits.length - 1)), fresh);
-  }, [query, show, tooLarge, viewRef]);
+  }, [query, show, viewRef]);
 
   useEffect(() => {
     if (!on) return undefined;
@@ -185,7 +181,6 @@ export function usePreviewFind({ on, query, text, viewRef }: {
 
   return {
     ...count,
-    tooLarge,
     next: useCallback(() => step(1), [step]),
     previous: useCallback(() => step(-1), [step]),
     /** The block the current match is in, for the focus when the bar closes. */

@@ -6,16 +6,15 @@
  *    a user browsing a doc sees formatted content, not source.
  *  - Code files (.ts/.py/.json) STILL open in EDIT (textarea) — preview default
  *    is markdown/svg only.
- *  - A LARGE .md (> HIGHLIGHT_MAX_CHARS) does NOT default to preview (would
- *    full-parse ReactMarkdown and jank) — it defaults to edit; and a manual
- *    preview toggle on a huge file renders a plain <pre> + notice, not
- *    MarkdownRenderer.
+ *  - A LARGE .md opens in PREVIEW like a small one, drawn in pieces (longMarkdown).
+ *  - A LARGE .svg does not (WebKit holds up the page while it draws one): it starts
+ *    in Edit, and Preview says so and shows the source.
  *
  * These drive the REAL component (no mock of the state under test). Reverting any
  * default flip turns the matching assertion RED (mutation-proven).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import FileEditorCore from '../FileEditorCore';
 import { HIGHLIGHT_MAX_CHARS } from '../FileEditorCore';
 
@@ -88,26 +87,28 @@ describe('FileEditorCore default view — toggle works both ways', () => {
 });
 
 describe('FileEditorCore default view — large-file guard (perf)', () => {
-  const huge = '# Big\n' + 'x'.repeat(HIGHLIGHT_MAX_CHARS + 100);
+  const huge = '# Big\n\n' + 'some words of a paragraph\n\n'.repeat(HIGHLIGHT_MAX_CHARS / 20);
 
-  it('AC6a: a >threshold .md does NOT default to preview (defaults to edit, avoids full ReactMarkdown parse)', () => {
+  it('AC6a: a .md past every limit opens in preview, a part of it drawn', () => {
     const { container } = renderCore({ fileName: 'archive.md', initialContent: huge });
-    expect(screen.getByTestId('file-editor-textarea')).toBeInTheDocument();
-    expect(hasMarkdownPreview(container)).toBe(false);
+    expect(screen.getByTestId('long-markdown')).toBeInTheDocument();
+    expect(container.querySelector('h1')).toHaveTextContent('Big');
+    expect(container.querySelectorAll('p').length).toBeGreaterThan(10);
+    expect(container.querySelectorAll('p').length).toBeLessThan(200);
   });
 
-  it('AC6b: manually toggling preview ON for a huge .md renders a large-file notice, NOT MarkdownRenderer', () => {
-    const { container } = renderCore({ fileName: 'archive.md', initialContent: huge });
+  it('AC6b: Edit and back', async () => {
+    renderCore({ fileName: 'archive.md', initialContent: huge });
+    fireEvent.click(screen.getByTestId('editor-view-source'));
+    expect(await screen.findByTestId('long-text')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('editor-view-preview'));
-    // Guard: large-file preview fallback is shown, MarkdownRenderer is NOT mounted.
-    expect(screen.getByTestId('large-preview-fallback')).toBeInTheDocument();
-    expect(hasMarkdownPreview(container)).toBe(false);
+    expect(screen.getByTestId('long-markdown')).toBeInTheDocument();
   });
 
-  it('AC6c: a >threshold .svg does NOT default to preview (Gate-2: symmetric with md)', () => {
+  it('AC6c: a >threshold .svg does NOT default to preview', async () => {
     const hugeSvg = '<svg xmlns="http://www.w3.org/2000/svg">' + '<rect/>'.repeat(HIGHLIGHT_MAX_CHARS / 7 + 100) + '</svg>';
     renderCore({ fileName: 'huge.svg', initialContent: hugeSvg });
-    expect(screen.getByTestId('file-editor-textarea')).toBeInTheDocument();
+    expect(await screen.findByTestId('long-text')).toBeInTheDocument();
     expect(screen.queryByTestId('svg-preview')).not.toBeInTheDocument();
   });
 

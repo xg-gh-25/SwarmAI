@@ -7,7 +7,7 @@
  * - What the app draws round the document is not its text: buttons, icons, the head of a code
  *   block or a diagram, a diagram opened over the page, the hidden copy KaTeX keeps of a formula.
  *
- * @exports readShown, findIn, rangeOf, textPieces, ShownText, Hit
+ * @exports readShown, findIn, rangeOf, ShownText, Hit
  */
 
 const SEPARATOR = '\u0000';
@@ -92,18 +92,4 @@ export function rangeOf({ nodes, starts }: ShownText, [start, end]: Hit): Static
   const a = nodeAt(start);
   const b = nodeAt(end - 1);
   return { startContainer: nodes[a], startOffset: start - starts[a], endContainer: nodes[b], endOffset: end - starts[b] };
-}
-
-/** A long text for one element, as pieces cut after a line: each becomes a text node of its own.
- *  WebKit redraws a whole text node for every mark in it, so in one node of 400 KB a thousand
- *  marks took seconds. */
-export function textPieces(text: string, size = 4000): string[] {
-  const pieces: string[] = [];
-  for (let at = 0; at < text.length;) {
-    const cut = text.indexOf('\n', at + size);
-    const end = cut < 0 ? text.length : cut + 1;
-    pieces.push(text.slice(at, end));
-    at = end;
-  }
-  return pieces;
 }

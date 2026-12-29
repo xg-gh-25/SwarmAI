@@ -509,6 +509,14 @@ features:
     owns:
       - desktop/src/components/common/previewFind/
     spec: specs/canvas-outline-find-m4xv.spec.ts
+  - id: canvas-long-document-j6tw
+    title: A Markdown file of 2 MB opens rendered and is read, searched and edited like a small one
+    reach: Open the file from Outputs, By folder; the Outline button in the bar under it, Cmd+F / Ctrl+F, and a double click on a paragraph
+    expect: Its headings, entries and links are rendered from the start; the outline has every heading and goes to the last one; find reaches a word at the end and one in the middle; an edit of the last paragraph changes that paragraph on disk and nothing else
+    target: app
+    owns:
+      - desktop/src/components/common/longMarkdown/
+    spec: specs/canvas-long-document-j6tw.spec.ts
   - id: canvas-picture-comment-n4xs
     title: A box drawn on a picture goes to the chat with the comment and the cut-out part
     reach: Open an image output in the Canvas, turn on Comment in its bar, drag a box, write and press Send in the bar

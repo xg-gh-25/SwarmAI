@@ -17,6 +17,7 @@ import { ToastContext } from '../../../contexts/ToastContext';
 import { isGone, isNotText, listVersions, restoreVersion, versionText, versionUrl, type FileVersion } from '../../../services/canvasVersions';
 import ConfirmDialog from '../../common/ConfirmDialog';
 import { canDrawPreview, PreviewBody, previewKindOf } from '../../common/filePreviews';
+import { shouldProcessSync } from '../../common/editorLimits';
 import { CanvasChat } from '../canvasChat';
 import type { FileViewType } from '../utils/fileViewTypes';
 import { ReviewContext, type FileReview } from './fileReview';
@@ -25,11 +26,10 @@ const ImageRenderer = lazy(() => import('../renderers/ImageRenderer'));
 const PdfRenderer = lazy(() => import('../renderers/PdfRenderer'));
 const HtmlRenderer = lazy(() => import('../renderers/HtmlRenderer'));
 const CsvRenderer = lazy(() => import('../renderers/CsvRenderer'));
+const LongTextEditor = lazy(() => import('../../common/longText/LongTextEditor'));
 
 const BY_ADDRESS: Partial<Record<FileViewType, true>> = { image: true, pdf: true, 'html-preview': true };
 const AS_TEXT: Partial<Record<FileViewType, true>> = { text: true, markdown: true, svg: true, csv: true };
-/** More than this in one piece of text would hold up the window. */
-const MAX_TEXT = 2_000_000;
 
 const statusOf = (e: unknown) => (e as { statusCode?: number })?.statusCode ?? (e as { response?: { status?: number } })?.response?.status;
 
@@ -83,9 +83,15 @@ function Body({ version, review, viewType, fileName, onGone }: {
     );
   }
   if (text.is === undefined) return say(t(text.not === 'gone' ? 'ui.CanvasReview.versionGone' : 'ui.CanvasReview.noView'));
-  if (text.is.length > MAX_TEXT) return say(t('ui.CanvasReview.noView'));
   if (viewType === 'csv') return <Suspense fallback={say(t('common.loading'))}><CsvRenderer key={version.id} {...about} content={text.is} /></Suspense>;
   const kind = previewKindOf(fileName);
+  if (!(kind && canDrawPreview(kind, text.is)) && !shouldProcessSync(text.is.length)) {
+    return (
+      <div className="relative h-full">
+        <Suspense fallback={say(t('common.loading'))}><LongTextEditor value={text.is} readOnly bottomPad={56} label={t('ui.CanvasReview.version', { n: version.n })} /></Suspense>
+      </div>
+    );
+  }
   return (
     <div className="h-full overflow-auto p-6 pb-14" tabIndex={0} role="document" aria-label={t('ui.CanvasReview.version', { n: version.n })}>
       {kind && canDrawPreview(kind, text.is)

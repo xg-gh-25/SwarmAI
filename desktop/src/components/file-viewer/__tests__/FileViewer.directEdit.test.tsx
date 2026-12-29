@@ -273,7 +273,7 @@ describe('editing a block where it is read', () => {
     expect(puts).toHaveLength(0);
   });
 
-  it('a reload that makes the file too large to draw leaves the open box, and its text, alone', async () => {
+  it('a reload that makes the file long leaves the open box, and its text, alone', async () => {
     await open();
     doubleClick('wrod');
     type(P1_FIXED);
@@ -572,13 +572,6 @@ describe('when nothing may be changed', () => {
     // it says that it saved, without an Undo that would write while Swarm works
     expect(await screen.findByTestId('block-edit-changed')).toBeTruthy();
     expect(screen.queryByTestId('block-edit-undo')).toBeNull();
-  });
-  it('a file too large for the preview says so', async () => {
-    disk = 'x'.repeat(HIGHLIGHT_MAX_CHARS + 1);
-    render(<FileViewer initialFile={file} {...props} />);
-    fireEvent.click(await screen.findByTestId('editor-view-preview'));
-    fireEvent.doubleClick(await screen.findByTestId('large-preview-fallback'));
-    expect(screen.getByTestId('block-edit-why').textContent).toContain('too large');
   });
 });
 

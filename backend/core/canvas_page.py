@@ -21,15 +21,22 @@ a script): an HTML parser puts what follows the end into the body. A page that e
 open comment or script, or whose own policy allows no inline script, does not run it, and the
 app then offers a comment on the whole file only; ``load.js`` has run by then.
 
-Public: ``with_script``.
+A large page is sent in parts (``in_parts``). A browser lays out what it has at one go: 2 MB
+that came at once held up the whole app for a quarter of a second (WebKit; the frame shares the
+app's thread), while the same bytes in parts are laid out part by part, no frame longer than
+50 ms, with the top of the page there first (desktop/scripts/canvas-large-files).
+
+Public: ``with_script``, ``in_parts``.
 """
 from __future__ import annotations
 
+import asyncio
 import codecs
 import functools
 import html
 import os
 import re
+from typing import AsyncIterator
 
 # What may come before the first thing in the head, in a page's first characters: white space,
 # comments, the doctype (and `<?xml …?>`, which HTML reads as a comment), then the tags of
@@ -44,6 +51,12 @@ _BEFORE_HEAD = re.compile(_SPACE + _TAG.format("html") + _SPACE + _TAG.format("h
 _LOOKED_AT = 1 << 20               # bytes; a page with more than that before its head gets it earlier
 _BOMS = ((codecs.BOM_UTF8, "latin-1", "ascii"), (codecs.BOM_UTF16_LE, "utf-16-le", "utf-16-le"),
          (codecs.BOM_UTF16_BE, "utf-16-be", "utf-16-be"))
+
+#: How much of a page a browser gets at once, and the time to lay it out before the next part.
+PART_BYTES = 200_000
+PART_PAUSE_S = 0.03
+#: A page of many megabytes comes in no more parts than this (its pauses would add up).
+MOST_PARTS = 60
 
 
 @functools.lru_cache(maxsize=2)
@@ -72,3 +85,12 @@ def with_script(page: bytes) -> bytes:
     app = html.escape(_app())
     start, end = (f'<script data-app="{app}">{_script(name)}</script>' for name in ("load.js", "page.js"))
     return b"".join((page[:at], start.encode(encoding), page[at:], f"\n{end}\n".encode(encoding)))
+
+
+async def in_parts(page: bytes) -> AsyncIterator[bytes]:
+    """*page*, a part at a time; one that is not large comes at once."""
+    size = max(PART_BYTES, -(-len(page) // MOST_PARTS))
+    for at in range(0, max(len(page), 1), size):
+        if at:
+            await asyncio.sleep(PART_PAUSE_S)
+        yield page[at:at + size]

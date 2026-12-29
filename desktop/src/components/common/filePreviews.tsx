@@ -6,7 +6,8 @@
  *
  * - `previewKindOf(name)`   — 'markdown' | 'svg' | 'notebook' | 'mermaid' | null
  * - `canDrawPreview(kind, content)` — the per-kind size guard
- * - `PreviewBody`           — draws one kind (the caller owns the scroll box)
+ * - `PreviewBody`           — draws one kind (the caller owns the scroll box, whose direct
+ *   child it is: a long Markdown document draws only what is in view of it)
  * - `NotebookView`          — a Jupyter notebook: markdown cells, code cells with
  *   their outputs (stream, text, png/jpeg images, errors). HTML and JavaScript
  *   outputs are NOT rendered (untrusted): their text/plain fallback is shown.
@@ -15,7 +16,9 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHighlighter } from '../../utils/lazyLibs';
 import MarkdownRenderer from './MarkdownRenderer';
-import { HIGHLIGHT_MAX_CHARS, shouldProcessSync } from './editorLimits';
+import { HIGHLIGHT_MAX_CHARS } from './editorLimits';
+import { LongMarkdownPreview } from './longMarkdown/LongMarkdown';
+import { isLong } from './longMarkdown/blocksOf';
 
 export type PreviewKind = 'markdown' | 'svg' | 'notebook' | 'mermaid';
 
@@ -32,12 +35,17 @@ export function previewKindOf(fileName: string): PreviewKind | null {
   return i < 0 ? null : BY_EXT[base.slice(i + 1).toLowerCase()] ?? null;
 }
 
-/** Notebooks carry their images as base64, so their size is mostly not text to
- *  parse: they get their own (larger) cap. */
-const NOTEBOOK_MAX_CHARS = 20 * 1024 * 1024;
+/** Past this a file of that kind shows its source. Markdown has no such size: a long document is
+ *  drawn in pieces (longMarkdown). Notebooks carry their images as base64, so their size is
+ *  mostly not text to parse. WebKit draws an SVG as one picture while the page waits, and again
+ *  at every other width: 84 ms at 100 KB, 146 ms at 200 KB, 457 ms at 1 MB. mermaid itself draws
+ *  nothing of a source longer than 50,000 characters. */
+const MAX_CHARS: Record<PreviewKind, number> = {
+  markdown: Infinity, notebook: 20 * 1024 * 1024, svg: 100_000, mermaid: 50_000,
+};
 
 export function canDrawPreview(kind: PreviewKind, content: string): boolean {
-  return kind === 'notebook' ? content.length <= NOTEBOOK_MAX_CHARS : shouldProcessSync(content.length);
+  return content.length <= MAX_CHARS[kind];
 }
 
 /* ------------------------------ notebook ------------------------------ */
@@ -141,6 +149,7 @@ export function PreviewBody({ kind, content, basePath }: { kind: PreviewKind; co
     );
   }
   if (kind === 'notebook') return <NotebookView content={content} />;
+  if (kind === 'markdown' && isLong(content)) return <LongMarkdownPreview text={content} basePath={basePath} />;
   const md = kind === 'mermaid' ? `\`\`\`mermaid\n${content}\n\`\`\`` : content;
   return <MarkdownRenderer content={md} className="canvas-doc max-w-4xl mx-auto" basePath={basePath} />;
 }

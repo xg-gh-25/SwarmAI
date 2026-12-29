@@ -19,11 +19,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { BlockEditValue, OpenBox } from './blockEditContext';
 import { FROM, TO, linesOf, locate, mapSelection, plainCut, replaceLines, wordNear, type LineRange, type Span } from './markdownBlocks';
+import { blocksOf, isLong } from '../longMarkdown/blocksOf';
+import type { LongView } from '../longMarkdown/LongMarkdown';
 import { clientToCssScale, rectToCssScale } from '../../../utils/layoutViewport';
 
 export interface BlockEditNote {
   id: number;
-  kind: 'changed' | 'readonly' | 'running' | 'tooLarge' | 'noBlock' | 'choose';
+  kind: 'changed' | 'readonly' | 'running' | 'noBlock' | 'choose';
 }
 
 interface Options {
@@ -42,6 +44,8 @@ interface Options {
   saved: boolean;
   /** The preview's scroll box. */
   viewRef: RefObject<HTMLDivElement | null>;
+  /** The view of a long document, of which only a part is on the page; it holds none otherwise. */
+  long?: RefObject<LongView | null>;
   /** Take *text* as the editor's text and save it. `back`: a change of the last turn was taken
    *  back (or that was undone); `edit`: the person wrote something. */
   write: (text: string, by: 'edit' | 'back') => void;
@@ -86,7 +90,7 @@ function textBefore(range: Range, el: Element): string {
 }
 
 export function useBlockEdit(options: Options) {
-  const { on, lines = false, why, content, rendered, saved, viewRef } = options;
+  const { on, lines = false, why, content, rendered, saved, viewRef, long } = options;
   const latest = useRef(options);
   latest.current = options;
 
@@ -118,8 +122,10 @@ export function useBlockEdit(options: Options) {
   /** The block on that line, else the last one before it, else the first. */
   const blockAt = useCallback((line: number) => {
     const all = blocks();
+    const there = long?.current?.element(line);
+    if (there?.matches(BLOCK)) return there;
     return all.filter((b) => linesAt(b).from <= line).pop() ?? all[0];
-  }, [blocks]);
+  }, [blocks, long]);
 
   /* ---- where the view stands before and after a box ---- */
 
@@ -256,12 +262,13 @@ export function useBlockEdit(options: Options) {
 
   /** Bring the block on that line into view. */
   const showLine = useCallback((line: number) => {
-    const el = blockAt(line);
     const view = viewRef.current;
+    if (long?.current && view) { long.current.goTo(line, view.clientHeight / 4); return; }
+    const el = blockAt(line);
     if (!el || !view) return;
     const frame = view.getBoundingClientRect();
     view.scrollTop += (el.getBoundingClientRect().top - frame.top - frame.height / 4) * rectToCssScale();
-  }, [blockAt, viewRef]);
+  }, [blockAt, long, viewRef]);
 
   /** The preview's selection changed (null: nothing is selected there). */
   const onSelect = useCallback((range: Range | null) => {
@@ -274,7 +281,7 @@ export function useBlockEdit(options: Options) {
   /** Put *draft* on *lines* of *base*, wherever they are now. False: they are not there. */
   const put = useCallback((base: string, lines: LineRange, draft: string): LineRange | null => {
     const now = latest.current.contentRef.current;
-    const place = locate(base, lines, now);
+    const place = locate(base, lines, now, isLong(base) ? blocksOf : undefined);
     if (!place) return null;
     const next = replaceLines(now, place, draft);
     setUndo({ after: next, lines: { from: place.from, to: place.from + draft.split('\n').length - 1 }, source: linesOf(now, place) });
@@ -402,11 +409,12 @@ export function useBlockEdit(options: Options) {
       else open(el);
     } else if (!byPointer.current && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       // from block to block for the keyboard; after a click the arrows scroll, as ever
+      const by = e.key === 'ArrowDown' ? 1 : -1;
       const all = blocks();
-      const next = all[all.indexOf(el) + (e.key === 'ArrowDown' ? 1 : -1)];
+      const next = long?.current ? long.current.beside(el, by) : all[all.indexOf(el) + by];
       if (next) { e.preventDefault(); next.focus(); }
     }
-  }, [on, why, blocks, canUndo, content, open, say, undo, undoNow]);
+  }, [on, why, blocks, canUndo, content, long, open, say, undo, undoNow]);
 
   const onScroll = useCallback(() => {
     if (!boxRef.current) latest.current.moveToolbar();
@@ -429,6 +437,17 @@ export function useBlockEdit(options: Options) {
   const setStop = useCallback((el: HTMLElement | undefined) => {
     for (const b of blocks()) b.tabIndex = b === el ? 0 : -1;
   }, [blocks]);
+  /** Other blocks of a long document are on the page: the Tab stop is one of them, the one that
+   *  had the focus last or else the first one in view. */
+  const redrawn = useCallback(() => {
+    const view = long?.current;
+    if (!reachable || !view) return;
+    const was = view.element(stop.current);
+    const line = view.lineAt(0);
+    const all = blocks();
+    // (the first one in view may be none that is edited here: front matter)
+    setStop(was?.matches(BLOCK) ? was : all.find((b) => linesAt(b).from >= line) ?? all[all.length - 1]);
+  }, [blocks, long, reachable, setStop]);
   useLayoutEffect(() => { if (reachable) setStop(blockAt(stop.current)); }, [reachable, shown, box, blockAt, setStop]);
   const onFocus = useCallback((e: React.FocusEvent) => {
     const el = e.target as HTMLElement;
@@ -456,6 +475,7 @@ export function useBlockEdit(options: Options) {
     onSelect,
     selectedLines,
     showLine,
+    redrawn,
     takeBack,
     drop,
     forget,
@@ -464,7 +484,6 @@ export function useBlockEdit(options: Options) {
     value,
     hintId,
     view: { onDoubleClick, onKeyDown, onMouseDownCapture, onFocus, onScroll },
-    sayTooLarge: useCallback(() => say(why === 'readonly' ? why : 'tooLarge'), [say, why]),
     /** The line above the file's bar; "Changed" only once the save is through. */
     bar: {
       note: note?.kind === 'changed' && !saved ? null : note,

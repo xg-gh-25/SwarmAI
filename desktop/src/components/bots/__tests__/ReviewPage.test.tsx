@@ -18,7 +18,7 @@
  *   - what changed since the last visit is listed once, never on the first visit; a state read
  *     long ago says when.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { BotDetail, ReviewTable } from '../../../services/bots';
 import tableFixture from '../../layout/__fixtures__/bot-reviews.json';
@@ -32,7 +32,9 @@ import { ApiError } from '../../../services/api';
 const TABLE = tableFixture as unknown as ReviewTable;
 const DETAIL = { ...(reviewPage as unknown as BotDetail), id: 'rev', name: 'Reviewer', status: 'online', status_params: {} } as BotDetail;
 const MERGED = 'Cache never evicts';
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+// the table was written on this day; read on a later one, "yesterday" is two days ago
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-28T10:00:00Z') }); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const byId = (id: string) => screen.getByTestId(id);
 
 function page(table: ReviewTable = TABLE) {

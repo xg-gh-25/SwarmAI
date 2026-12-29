@@ -48,7 +48,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, Iterator, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from send2trash import send2trash
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -1611,14 +1611,16 @@ async def get_workspace_file_raw(
     plain = raw_response(target, target.name, download=download)
     if canvas is None or download or plain.media_type != "text/html":
         return plain
-    from core.canvas_page import with_script
+    from core.canvas_page import in_parts, with_script
     # what raw_response sends, minus what describes the file's own bytes; never cached: the
     # same address shows the next version after a rewrite; and the address, which holds the
     # number the app knows the page by, is told to no page it leads to
     headers = {k: v for k, v in plain.headers.items()
                if k in ("content-security-policy", "x-content-type-options")}
-    return Response(with_script(await asyncio.to_thread(target.read_bytes)), media_type="text/html",
-                    headers={**headers, "Cache-Control": "no-store", "Referrer-Policy": "strict-origin"})
+    page = with_script(await asyncio.to_thread(target.read_bytes))
+    return StreamingResponse(in_parts(page), media_type="text/html",
+                             headers={**headers, "Content-Length": str(len(page)),
+                                      "Cache-Control": "no-store", "Referrer-Policy": "strict-origin"})
 
 
 def raw_response(target: Path, name: str, *, download: bool = False) -> FileResponse:

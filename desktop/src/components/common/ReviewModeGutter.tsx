@@ -7,6 +7,7 @@
  *
  * Key exports:
  * - `ReviewModeGutter` (default) — Gutter overlay component
+ * - `LineCommentBox` — the comment box of one line, for this gutter and a long text's
  */
 
 import { useCallback, useRef } from 'react';
@@ -76,22 +77,6 @@ export default function ReviewModeGutter({
     [onLineClick],
   );
 
-  // Find the active comment (for editing)
-  const activeComment = editingCommentId
-    ? comments.find((c) => c.id === editingCommentId)
-    : activePopoverLine
-      ? getCommentForLine(activePopoverLine)
-      : undefined;
-
-  // Determine if popover is for new comment or editing existing
-  const isEditingExisting = !!editingCommentId || (activePopoverLine != null && !!activeComment);
-
-  // Compute popover top offset relative to container
-  const popoverLine = activePopoverLine ?? activeComment?.lineStart;
-  const popoverTopOffset = popoverLine != null
-    ? lineTop(layout, popoverLine) + layout.paddingTop - scrollTop
-    : 0;
-
   return (
     <div ref={containerRef} className="relative shrink-0 select-none border-r border-[var(--color-border)] bg-[var(--color-card)] overflow-hidden" style={{ width: gutterWidth }}>
       {/* Line numbers — virtualized above GUTTER_VIRTUALIZE_MIN_LINES so a
@@ -159,43 +144,62 @@ export default function ReviewModeGutter({
         </div>
       </div>
 
-      {/* Comment Popover — rendered via Portal to avoid overflow clipping */}
       {activePopoverLine != null && (
-        <CommentPopover
-          lineNumber={activePopoverLine}
+        <LineCommentBox
+          line={activePopoverLine}
           lineText={getLineText?.(activePopoverLine)}
-          initialText={isEditingExisting && activeComment ? activeComment.text : ''}
-          onSubmit={(text) => {
-            if (isEditingExisting && activeComment) {
-              onUpdateComment(activeComment.id, text);
-            } else {
-              onAddComment(activePopoverLine, activePopoverLine, text);
-            }
-          }}
-          onCancel={onCancelPopover}
-          onDelete={
-            isEditingExisting && activeComment
-              ? () => onRemoveComment(activeComment.id)
-              : undefined
-          }
-          onSendSingle={onSendSingle ? (text) => {
-            // Sent now = no longer pending: the comment open in the box leaves the batch,
-            // a new one never joins it, so the batch Send cannot send it a second time.
-            // Nothing listened: it stays (or joins the batch), so the text is not lost.
-            const existing = isEditingExisting ? activeComment : undefined;
-            const outcome = onSendSingle(text, activePopoverLine, existing);
-            if (outcome === 'handled') onCancelPopover();
-            else if (outcome === 'none') {
-              if (existing) onUpdateComment(existing.id, text);
-              else onAddComment(activePopoverLine, activePopoverLine, text);
-            } else if (existing) onRemoveComment(existing.id);
-            else onCancelPopover();
-          } : undefined}
-          topOffset={popoverTopOffset}
+          comments={comments}
+          editingCommentId={editingCommentId}
+          getCommentForLine={getCommentForLine}
+          onAddComment={onAddComment}
+          onUpdateComment={onUpdateComment}
+          onRemoveComment={onRemoveComment}
+          onCancelPopover={onCancelPopover}
+          onSendSingle={onSendSingle}
+          topOffset={lineTop(layout, activePopoverLine) + layout.paddingTop - scrollTop}
           lineHeight={lineBoxHeight(layout, activePopoverLine)}
           anchorRef={containerRef}
         />
       )}
     </div>
+  );
+}
+
+/** The comment box of a line of the text, beside its number: for a new comment, or the one that is
+ *  there. The gutter of a long text (longText/LongTextEditor) opens the same. */
+export function LineCommentBox({
+  line, lineText, comments, editingCommentId, getCommentForLine, onAddComment, onUpdateComment, onRemoveComment, onCancelPopover, onSendSingle,
+  ...place
+}: Pick<ReviewModeGutterProps, 'comments' | 'editingCommentId' | 'getCommentForLine' | 'onAddComment' | 'onUpdateComment'
+  | 'onRemoveComment' | 'onCancelPopover' | 'onSendSingle'> & {
+  line: number;
+  lineText?: string;
+  topOffset: number;
+  lineHeight: number;
+  anchorRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const existing = editingCommentId ? comments.find((c) => c.id === editingCommentId) : getCommentForLine(line);
+  return (
+    <CommentPopover
+      lineNumber={line}
+      lineText={lineText}
+      initialText={existing?.text ?? ''}
+      onSubmit={(text) => { if (existing) onUpdateComment(existing.id, text); else onAddComment(line, line, text); }}
+      onCancel={onCancelPopover}
+      onDelete={existing ? () => onRemoveComment(existing.id) : undefined}
+      onSendSingle={onSendSingle ? (text) => {
+        // Sent now = no longer pending: the comment open in the box leaves the batch,
+        // a new one never joins it, so the batch Send cannot send it a second time.
+        // Nothing listened: it stays (or joins the batch), so the text is not lost.
+        const outcome = onSendSingle(text, line, existing);
+        if (outcome === 'handled') onCancelPopover();
+        else if (outcome === 'none') {
+          if (existing) onUpdateComment(existing.id, text);
+          else onAddComment(line, line, text);
+        } else if (existing) onRemoveComment(existing.id);
+        else onCancelPopover();
+      } : undefined}
+      {...place}
+    />
   );
 }

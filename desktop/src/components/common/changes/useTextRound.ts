@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { versionText } from '../../../services/canvasVersions';
 import { sameFile } from '../../../services/canvasComments';
 import { useReview, useReviewEscape } from '../../file-viewer/review/fileReview';
-import { drawnBlocks } from '../blockEdit/markdownBlocks';
+import { blocksOf } from '../longMarkdown/blocksOf';
 import { changesOf, placeOf, type Changes } from './textChanges';
 
 /** Up to this many characters, both texts together, it takes a few milliseconds. */
@@ -29,21 +29,23 @@ function whenIdle(run: () => void): () => void {
 }
 
 /** The changes from *base* to *text*; null while there are none to tell. */
-function useChanges(base: string | null, text: string, blocks: boolean, needed: boolean): Changes | null {
-  const same = base === null || base === text;
+function useChanges(base: string | null, text: string, blocks: boolean, needed: boolean, read: boolean): Changes | null {
+  const same = base === null || base === text || !read;
   const soon = !same && (needed || base.length + text.length <= AT_ONCE);
   const [later, setLater] = useState<{ base: string; blocks: boolean; is: Changes } | null>(null);
   const known = !!later && later.base === base && later.blocks === blocks && later.is.now === text;
-  const at = useMemo(() => (soon && !known ? changesOf(base!, text, blocks ? drawnBlocks(text) : []) : null), [soon, known, base, text, blocks]);
+  const at = useMemo(() => (soon && !known ? changesOf(base!, text, blocks ? blocksOf(text) : []) : null), [soon, known, base, text, blocks]);
   useEffect(() => {
     if (same || soon || known) return undefined;
-    return whenIdle(() => setLater({ base: base!, blocks, is: changesOf(base!, text, blocks ? drawnBlocks(text) : []) }));
+    return whenIdle(() => setLater({ base: base!, blocks, is: changesOf(base!, text, blocks ? blocksOf(text) : []) }));
   }, [same, soon, known, base, text, blocks]);
   return same ? null : known ? later.is : at;
 }
 
-export function useTextRound({ text, drawable, onPlace, onLost }: {
+export function useTextRound({ text, drawable, read = true, onPlace, onLost }: {
   text: string;
+  /** All of it is read (a long document is read in the background): its blocks are known. */
+  read?: boolean;
   /** Its changes are drawn on the preview, by its blocks; else in the line view. */
   drawable: boolean;
   /** Go to a line of the text; *change*: it is in this one, to be looked at. */
@@ -56,7 +58,7 @@ export function useTextRound({ text, drawable, onPlace, onLost }: {
   const [on, setOn] = useState(false);
   const [at, setAt] = useState(0);
   const base = typeof round?.text === 'string' ? round.text : null;
-  const changes = useChanges(base, text, drawable, on);
+  const changes = useChanges(base, text, drawable, on, read);
   const count = changes?.list.length ?? 0;
   const over = !round || base === text;
   // the round is over, or nothing is left of it: it does not come back by itself
@@ -69,7 +71,7 @@ export function useTextRound({ text, drawable, onPlace, onLost }: {
   const session = review?.session;
   const went = review?.went;
   // what the round is has to be known first: the place may be a change
-  const ready = !!review && (review.running || review.missed || (review.fresh && (!round || round.text !== undefined)));
+  const ready = !!review && read && (review.running || review.missed || (review.fresh && (!round || round.text !== undefined)));
   useEffect(() => {
     if (!goTo || !went || !path || !session || !ready || !sameFile(goTo.comment.path, path)) return undefined;
     let live = true;
@@ -80,7 +82,7 @@ export function useTextRound({ text, drawable, onPlace, onLost }: {
       const { text: now, drawable: drawn, onPlace: place, onLost: lost, changes: of } = latest.current;
       if (anchor.kind === 'file') { place(1, -1); return; }
       let line = 0;
-      if (anchor.line_start && sent !== null) line = placeOf(changesOf(sent, now, drawn ? drawnBlocks(now) : []), anchor.line_start).line;
+      if (anchor.line_start && sent !== null) line = placeOf(changesOf(sent, now, drawn ? blocksOf(now) : []), anchor.line_start).line;
       else if (anchor.quote) line = lineOfQuote(now, anchor.quote);
       if (!line) { lost(); return; }
       place(line, of ? of.list.findIndex((c) => c.hunks.some((h) => h.from <= line && line <= Math.max(h.from, h.to))

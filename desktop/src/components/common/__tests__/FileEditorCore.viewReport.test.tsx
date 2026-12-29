@@ -43,12 +43,15 @@ describe('FileEditorCore onViewChange', () => {
     expect(onViewChange).toHaveBeenLastCalledWith({ path: 'docs/a.md', view: 'edit', review: true });
   });
 
-  it('a preview too large to draw reports edit', () => {
+  it('a long Markdown file reports preview, a preview too large to draw edit', () => {
     const onViewChange = vi.fn();
     const big = '# big\n' + 'line of markdown text\n'.repeat(60_000);
-    render(<FileEditorCore {...md} initialContent={big} onViewChange={onViewChange} />);
+    const { unmount } = render(<FileEditorCore {...md} initialContent={big} onViewChange={onViewChange} />);
+    expect(onViewChange).toHaveBeenLastCalledWith({ path: 'docs/a.md', view: 'preview', review: false });
+    unmount();
+    render(<FileEditorCore {...md} filePath="docs/a.svg" fileName="a.svg" initialContent={'<svg/>'.repeat(20_000)} onViewChange={onViewChange} />);
     pick('Preview');
     expect(screen.getByTestId('large-preview-fallback')).toBeTruthy();
-    expect(onViewChange).toHaveBeenLastCalledWith({ path: 'docs/a.md', view: 'edit', review: false });
+    expect(onViewChange).toHaveBeenLastCalledWith({ path: 'docs/a.svg', view: 'edit', review: false });
   });
 });

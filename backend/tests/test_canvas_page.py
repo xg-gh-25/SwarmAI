@@ -10,6 +10,7 @@ does load.js come before every script of the page, never before its doctype nor 
 a comment, and page.js last whatever the page's text says; do the sandbox headers stay; does a
 page that is not HTML stay as it is; do the scripts name only the App's origins, by one check.
 """
+import asyncio
 import re
 
 import pytest
@@ -149,3 +150,41 @@ def test_it_names_the_apps_origins_and_no_others(monkeypatch, mode, own):
     assert listed[0] == "tauri://localhost" and "&quot;" in listed[1]
     assert ("self" in listed) is own and "*" not in listed
     assert "null" not in listed                                 # every sandboxed frame has that one
+
+
+def test_a_large_page_comes_whole_with_its_length(client, tmp_path, monkeypatch):
+    from routers import workspace_api
+    monkeypatch.setattr(workspace_api, "MAX_PREVIEW_SIZE", 10_000_000)
+    monkeypatch.setattr(canvas_page, "PART_PAUSE_S", 0)
+    page = b"<!doctype html><p>" + b"x" * 450_000
+    (tmp_path / "large.html").write_bytes(page)
+    asked = client.get(RAW, params={"path": "large.html", "canvas": "abcdef0123456789"})
+    assert asked.content == canvas_page.with_script(page)
+    assert int(asked.headers["content-length"]) == len(asked.content)
+
+
+@pytest.mark.parametrize("size,parts", [(0, [0]), (3, [3]), (200_000, [200_000]), (450_000, [200_000, 200_000, 50_000])])
+def test_the_browser_gets_time_to_lay_out_each_part(monkeypatch, size, parts):
+    """A page that came at once is laid out at once, and the app waits for it."""
+    pauses = []
+
+    async def sent():
+        async def pause(seconds):
+            pauses.append(seconds)
+        monkeypatch.setattr(canvas_page.asyncio, "sleep", pause)
+        return [len(p) async for p in canvas_page.in_parts(b"x" * size)]
+    assert asyncio.run(sent()) == parts
+    assert pauses == [canvas_page.PART_PAUSE_S] * (len(parts) - 1)
+
+
+def test_a_page_of_many_megabytes_does_not_wait_longer_for_its_size(monkeypatch):
+    async def no_wait(_s: float) -> None:
+        return None
+    monkeypatch.setattr(canvas_page.asyncio, "sleep", no_wait)
+    page = bytes(range(256)) * 100_000                          # 25 MB
+
+    async def sent() -> list[bytes]:
+        return [p async for p in canvas_page.in_parts(page)]
+    parts = asyncio.run(sent())
+    assert len(parts) <= canvas_page.MOST_PARTS
+    assert b"".join(parts) == page

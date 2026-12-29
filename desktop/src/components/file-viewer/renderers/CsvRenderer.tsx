@@ -9,10 +9,12 @@
  * with large datasets. Files exceeding 10,000 rows are truncated with a warning.
  */
 
-import React, { useState, useMemo, useCallback, useRef, useEffect, memo } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect, memo, lazy, Suspense } from 'react';
 import Papa from 'papaparse';
 import { useTranslation } from 'react-i18next';
 import { BarButton, BarControls } from '../ViewerBar';
+
+const LongTextEditor = lazy(() => import('../../common/longText/LongTextEditor'));
 
 interface RendererProps {
   filePath: string;
@@ -182,6 +184,10 @@ const CsvRenderer = memo(function CsvRenderer({
     );
   }
 
+  // The file's own text, of which only the lines near the screen are on the page: a row for each
+  // of 10,000 lines held up the page for a second.
+  const raw = <Suspense fallback={null}><LongTextEditor value={content} readOnly label={fileName} bottomPad={56} /></Suspense>;
+
   // --- Parse error ---
   if (parseResult && parseResult.errors.length > 0 && headers.length === 0) {
     return (
@@ -198,9 +204,7 @@ const CsvRenderer = memo(function CsvRenderer({
           </p>
         </div>
         {/* Fallback: raw content */}
-        <div className="flex-1 overflow-auto font-mono text-xs p-4 bg-[var(--color-bg)]">
-          {renderRawLines(content)}
-        </div>
+        <div className="flex-1 relative">{raw}</div>
       </div>
     );
   }
@@ -243,9 +247,7 @@ const CsvRenderer = memo(function CsvRenderer({
 
       {/* Content area */}
       {showRaw ? (
-        <div className="flex-1 overflow-auto font-mono text-xs p-0 bg-[var(--color-bg)]">
-          {renderRawLines(content)}
-        </div>
+        <div className="flex-1 relative" data-testid="csv-raw">{raw}</div>
       ) : (
         <div
           ref={scrollContainerRef}
@@ -348,32 +350,6 @@ function formatCellValue(value: unknown): string {
   if (value == null) return '—';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   return String(value);
-}
-
-/** Render raw text content with line numbers. */
-function renderRawLines(text: string): React.JSX.Element {
-  const lines = text.split('\n');
-  const gutterWidth = String(lines.length).length;
-  return (
-    <div className="flex">
-      {/* Line numbers gutter */}
-      <div className="shrink-0 pr-3 pl-3 py-3 text-right select-none border-r border-[var(--color-border)]">
-        {lines.map((_, idx) => (
-          <div key={idx} className="text-[var(--color-text-muted)] leading-5" style={{ minWidth: gutterWidth + 'ch' }}>
-            {idx + 1}
-          </div>
-        ))}
-      </div>
-      {/* Content */}
-      <pre className="flex-1 py-3 px-3 overflow-x-auto">
-        {lines.map((line, idx) => (
-          <div key={idx} className="text-[var(--color-text)] leading-5 whitespace-pre">
-            {line}
-          </div>
-        ))}
-      </pre>
-    </div>
-  );
 }
 
 export default CsvRenderer;

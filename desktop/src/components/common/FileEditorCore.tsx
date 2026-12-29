@@ -7,13 +7,17 @@
  * - `FileEditorCore`      — Main component (default export)
  * - `FileEditorCoreProps`  — Public prop interface
  *
+ * What is long has parts of its own: a long Markdown document is drawn in pieces
+ * (longMarkdown), the text of a long file is edited in longText, a long comparison draws the
+ * lines near the screen (DiffView, windowed).
+ *
  * Sub-components (module-private):
  * - `LineGutter`     — Synchronized line-number gutter
  * - `DiffView`       — Inline diff renderer
  * - `SearchBar`      — Floating Cmd+F search bar
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useContext, type ReactNode } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useContext, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { useHighlighter } from '../../utils/lazyLibs';
@@ -30,11 +34,17 @@ import { BlockEditSurface } from './blockEdit/BlockEditSurface';
 import { BlockEditBar } from './blockEdit/BlockEditBar';
 import { PreviewOutline } from './previewFind/PreviewOutline';
 import { FIND_BAR, usePreviewFind } from './previewFind/usePreviewFind';
-import { textPieces } from './previewFind/previewText';
+
+import { rangeOf, readShown } from './previewFind/previewText';
+import type { Block } from './longMarkdown/markdownDocument';
+import { LongMarkdown, useMarkdownDocument, useReadText, type LongView } from './longMarkdown/LongMarkdown';
+import { useLongFind } from './longMarkdown/useLongFind';
+import { isLong } from './longMarkdown/blocksOf';
 import { highlightRegistry } from './highlightRegistry';
 import { ChangesStep, SHOWS_CHANGES, TakeBackButton } from './changes/ChangeParts';
-import { linesNear, takeBack } from './changes/textChanges';
+import { takeBack } from './changes/textChanges';
 import { useTextRound } from './changes/useTextRound';
+import { useReview } from '../file-viewer/review/fileReview';
 import { openInSystemApp } from '../../utils/openExternal';
 import { isMac } from '../../utils/platform';
 import { subscribeFileChanged } from '../../hooks/fileChangedBroker';
@@ -44,7 +54,8 @@ import { useReviewMode } from '../../hooks/useReviewMode';
 import type { DiffContext, ReviewComment } from '../../hooks/useReviewMode';
 import { quoted } from '../../utils/reviewMessage';
 import { lineBoxHeight, lineTop, textHeight, useLineLayout, type LineLayout } from './lineLayout';
-import ReviewModeGutter from './ReviewModeGutter';
+import ReviewModeGutter, { LineCommentBox } from './ReviewModeGutter';
+import type { LineMark, LongText, LongTextMarks } from './longText/LongTextEditor';
 import ReviewCommentsTray from './ReviewCommentsTray';
 import SessionCommentsTray, { useSayOutcome, useSendComments } from './SessionCommentsTray';
 import SelectionToolbar from './SelectionToolbar';
@@ -55,6 +66,7 @@ import {
 import { CanvasShown } from '../file-viewer/CanvasBeside';
 import { SendOut } from '../file-viewer/SendOut';
 import { useCommentList } from '../file-viewer/canvasChat';
+import { useWindowedRows } from './windowed/useWindowedRows';
 import { SaveConflict } from './saveConflict';
 import SaveQuestion from './SaveQuestion';
 import CommentPopover, { CommentBox, type PopoverTarget } from './CommentPopover';
@@ -65,7 +77,7 @@ import { rectToCssScale, layoutViewportWidth } from '../../utils/layoutViewport'
 // HIGHLIGHT_MAX_CHARS / shouldProcessSync live in ./editorLimits (shared with the
 // preview table, ./filePreviews, which FileEditorCore imports — no import cycle).
 export { HIGHLIGHT_MAX_CHARS, shouldProcessSync } from './editorLimits';
-import { shouldProcessSync } from './editorLimits';
+import { shouldProcessSync, TEXT_BOX_MAX_CHARS } from './editorLimits';
 import type { CanvasFileViewReport, CanvasFileView } from '../../utils/uiContext';
 
 /**
@@ -76,6 +88,9 @@ import type { CanvasFileViewReport, CanvasFileView } from '../../utils/uiContext
  * settles a beat after you pause; the textarea text/caret is never delayed.
  */
 export const HIGHLIGHT_DEBOUNCE_MS = 150;
+
+// CodeMirror: a chunk of its own, loaded when a long text is first shown as text
+const LongTextEditor = lazy(() => import('./longText/LongTextEditor'));
 
 /** Bottom padding of every content scroll layer, so the last lines
  *  scroll clear of the floating bar (a ~30px group + 10px inset + breathing room); more
@@ -119,6 +134,15 @@ export function matchParts(content: string, matches: SearchMatch[]): Array<{ tex
   return out;
 }
 
+/** Every place the words stand in a long text, in order, none over another; case is ignored. */
+export function findPlaces(content: string, query: string): [number, number][] {
+  if (!query) return [];
+  const out: [number, number][] = [];
+  const words = new RegExp(query.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'gi');
+  for (let m = words.exec(content); m; m = words.exec(content)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+
 /** The boxes drawn over the text end with their last mark, so they need room below it to
  *  scroll as far as the text does (more px than any panel is high). */
 const OVERLAY_STYLE: React.CSSProperties = { scrollBehavior: 'auto', tabSize: 4, paddingBottom: 4000 };
@@ -141,6 +165,44 @@ function withoutGone(range: Range): string | null {
   gone.forEach((el) => el.remove());
   return gone.length ? part.textContent : null;
 }
+
+/** A selection in a long document, block by block: its blocks go off the page and come back.
+ *  *words*: what of the block's text it is, from *at* on; null: all of it. */
+interface Piece { block: Block; words: string | null; at: number }
+
+function piecesOf(view: LongView, range: Range): Piece[] {
+  const there = new Map(view.shown().filter(({ el }) => range.intersectsNode(el)).map(({ block, el }) => [block, el]));
+  const [first, ...more] = there.keys();
+  if (!first) return [];
+  const last = more[more.length - 1] ?? first;
+  return view.blocks.slice(view.blocks.indexOf(first), view.blocks.indexOf(last) + 1).flatMap((block): Piece[] => {
+    const el = there.get(block);
+    if (!el) return [{ block, words: null, at: 0 }];
+    const { text, nodes, starts } = readShown(el);
+    const own = nodes.map((_, i) => i).filter((i) => range.intersectsNode(nodes[i]));
+    if (!own.length) return [];
+    const [a, b] = [own[0], own[own.length - 1]];
+    const at = starts[a] + (nodes[a] === range.startContainer ? range.startOffset : 0);
+    const end = starts[b] + (nodes[b] === range.endContainer ? range.endOffset : nodes[b].data.length);
+    return end > at ? [{ block, words: text.slice(at, end), at }] : [];
+  });
+}
+/** Where they are now, of those that are on the page and still say it. */
+const rangesOf = (view: LongView, pieces: Piece[]): Range[] => pieces.flatMap(({ block, words, at }) => {
+  const el = view.elementOf(block);
+  if (!el) return [];
+  const shown = readShown(el);
+  const last = shown.nodes.length - 1;
+  if (last < 0) return [];
+  const from = words === null ? shown.starts[0] : shown.text.startsWith(words, at) ? at : shown.text.indexOf(words);
+  if (from < 0) return [];
+  const to = words === null ? shown.starts[last] + shown.nodes[last].data.length : from + words.length;
+  const place = rangeOf(shown, [from, to]);
+  const r = document.createRange();
+  r.setStart(place.startContainer, place.startOffset);
+  r.setEnd(place.endContainer, Math.min(place.endOffset, (place.endContainer as Text).data.length));
+  return r;
+});
 
 export interface FileEditorCoreProps {
   filePath: string;
@@ -330,6 +392,24 @@ interface DiffViewProps {
   round?: { at: [number, number] | null; moves: number; ends: Map<number, number>; takeBack?: (k: number) => void } | null;
 }
 
+/** A comparison of more lines than this draws only those near the screen: a thousand rows take
+ *  about 60 ms (WebKit), and they are drawn again with every comment. */
+const DIFF_WHOLE = 1000;
+const DIFF_CHARS = 100_000;
+/** A line that is longer (a file on one line) is not drawn whole, but from a little before what changed on. */
+const LINE_WHOLE = 6_000;
+const LINE_SHOWN = 2_000;
+function shownOf(lines: DiffLine[], i: number): DiffLine {
+  const line = lines[i];
+  if (line.content.length <= LINE_WHOLE) return line;
+  const other = [lines[i + 1], lines[i - 1]].find((l) => l && l.type !== 'unchanged' && l.type !== line.type)?.content;
+  let same = 0;
+  if (other && line.type !== 'unchanged') while (same < line.content.length && line.content.charCodeAt(same) === other.charCodeAt(same)) same += 1;
+  const from = Math.min(Math.max(0, same - 500), line.content.length - LINE_SHOWN);
+  const to = from + LINE_SHOWN;
+  return { ...line, content: `${from ? '… ' : ''}${line.content.slice(from, to)}${to < line.content.length ? ' …' : ''}` };
+}
+
 function DiffView({
   lines,
   activePopoverIndex,
@@ -346,6 +426,11 @@ function DiffView({
   const gutterW = diffGutterWidth(lines);
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLPreElement>(null);
+  // Of a long comparison only the lines near the screen are on the page.
+  const long = useMemo(() => { let n = 0; for (const l of lines) n += l.content.length; return n > DIFF_CHARS; }, [lines]);
+  const estimate = useCallback((i: number, width: number) => 24 * Math.max(1, Math.ceil((lines[i].content.length > LINE_WHOLE ? LINE_SHOWN : lines[i].content.length) / Math.max(10, (width - 110) / 6.9))), [lines]);
+  const { rows, inner, win } = useWindowedRows({ on: lines.length > DIFF_WHOLE || long, count: lines.length, estimate, keep: activePopoverIndex });
+  const rowOf = (i: number) => (rows ? win.element(i) : inner.current?.children[i] as HTMLElement | undefined) ?? undefined;
   const isInteractive = !!onLineClick;
 
   // Track scroll position as state so CommentPopover re-renders on scroll
@@ -359,16 +444,46 @@ function DiffView({
   // The change that was stepped to comes into view.
   const from = round?.at?.[0];
   useEffect(() => {
-    const row = from === undefined ? undefined : scrollRef.current?.children[from] as HTMLElement | undefined;
-    if (row && scrollRef.current) scrollRef.current.scrollTop = Math.max(0, row.offsetTop - scrollRef.current.clientHeight / 4);
-  }, [from, round?.moves]);
+    const view = scrollRef.current;
+    if (from === undefined || !view) return;
+    if (rows) { queueMicrotask(() => win.goTo(from, view.clientHeight / 4)); return; }
+    const row = inner.current?.children[from] as HTMLElement | undefined;
+    if (row) view.scrollTop = Math.max(0, row.offsetTop - view.clientHeight / 4);
+  }, [from, round?.moves]); // eslint-disable-line react-hooks/exhaustive-deps -- when it is stepped to
 
   // Active line for popover
   const activeLine = activePopoverIndex != null ? lines[activePopoverIndex] : null;
   // Its row as drawn: a long line wraps, so an index says nothing about where it is.
-  const activeRow = activePopoverIndex != null
-    ? scrollRef.current?.children[activePopoverIndex] as HTMLElement | undefined
-    : undefined;
+  const activeRow = activePopoverIndex != null ? rowOf(activePopoverIndex) : undefined;
+  const topOfRow = (el: HTMLElement | undefined) => (el ? el.offsetTop + (el.offsetParent === inner.current ? inner.current!.offsetTop : 0) : 0);
+
+  const drawRow = (i: number) => {
+    const hasComment = getCommentForDiffIndex ? !!getCommentForDiffIndex(i) : false;
+    const isPopoverTarget = activePopoverIndex === i;
+    const change = round?.takeBack ? round.ends.get(i) : undefined;
+    return (
+      <DiffRow
+        key={i}
+        line={shownOf(lines, i)}
+        gutterWidth={gutterW}
+        className={clsx(
+          isInteractive && 'cursor-pointer',
+          isInteractive && !hasComment && !isPopoverTarget && 'hover:brightness-95 dark:hover:brightness-110',
+          isPopoverTarget && 'ring-1 ring-[var(--color-primary)]/40',
+          hasComment && !isPopoverTarget && 'ring-1 ring-amber-500/30',
+          round?.at && i >= round.at[0] && i <= round.at[1] && 'diff-row-current',
+        )}
+        onClick={isInteractive ? () => onLineClick!(i) : undefined}
+        label={isInteractive && change === undefined ? t('ui.FileEditorCore.commentOnDiffLine', { line: i + 1 }) : undefined}
+        tail={(hasComment || change !== undefined) && (
+          <>
+            {hasComment && <span className="shrink-0 pr-2 text-[11px] self-center" title={t('ui.FileEditorCore.hasComment')}>💬</span>}
+            {change !== undefined && <TakeBackButton k={change} onTakeBack={round!.takeBack!} />}
+          </>
+        )}
+      />
+    );
+  };
 
   return (
     <pre
@@ -378,33 +493,12 @@ function DiffView({
       style={bottomPad ? { paddingBottom: bottomPad } : undefined}
       data-testid="diff-view"
     >
-      {lines.map((line, i) => {
-        const hasComment = getCommentForDiffIndex ? !!getCommentForDiffIndex(i) : false;
-        const isPopoverTarget = activePopoverIndex === i;
-        const change = round?.takeBack ? round.ends.get(i) : undefined;
-        return (
-          <DiffRow
-            key={i}
-            line={line}
-            gutterWidth={gutterW}
-            className={clsx(
-              isInteractive && 'cursor-pointer',
-              isInteractive && !hasComment && !isPopoverTarget && 'hover:brightness-95 dark:hover:brightness-110',
-              isPopoverTarget && 'ring-1 ring-[var(--color-primary)]/40',
-              hasComment && !isPopoverTarget && 'ring-1 ring-amber-500/30',
-              round?.at && i >= round.at[0] && i <= round.at[1] && 'diff-row-current',
-            )}
-            onClick={isInteractive ? () => onLineClick!(i) : undefined}
-            label={isInteractive && change === undefined ? t('ui.FileEditorCore.commentOnDiffLine', { line: i + 1 }) : undefined}
-            tail={(hasComment || change !== undefined) && (
-              <>
-                {hasComment && <span className="shrink-0 pr-2 text-[11px] self-center" title={t('ui.FileEditorCore.hasComment')}>💬</span>}
-                {change !== undefined && <TakeBackButton k={change} onTakeBack={round!.takeBack!} />}
-              </>
-            )}
-          />
-        );
-      })}
+      <div ref={inner} className={rows ? 'relative' : undefined}>
+        {rows ? rows.flatMap((i, k) => [
+          ...(i !== (k ? rows[k - 1] + 1 : 0) ? [<div key={`gap-${i}`} data-gap="" aria-hidden="true" />] : []),
+          <div key={i} data-row={i}>{drawRow(i)}</div>,
+        ]) : lines.map((_, i) => drawRow(i))}
+      </div>
 
       {/* CommentPopover for diff lines */}
       {activePopoverIndex != null && activeLine && onAddComment && onCancelPopover && scrollRef.current && (
@@ -432,7 +526,7 @@ function DiffView({
               : undefined
           }
           lineText={activeLine.content}
-          topOffset={(activeRow?.offsetTop ?? 0) - diffScrollTop}
+          topOffset={topOfRow(activeRow) - diffScrollTop}
           lineHeight={activeRow?.offsetHeight}
           anchorRef={scrollRef as unknown as React.RefObject<HTMLDivElement>}
           anchorEdge="left"
@@ -451,21 +545,21 @@ function SearchBar({
   onSearchChange,
   currentMatch,
   totalMatches,
+  reading,
   onNext,
   onPrevious,
   onClose,
-  disabled = false,
   inputRef,
 }: {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   currentMatch: number;
   totalMatches: number;
+  /** The document is still being read. */
+  reading?: boolean;
   onNext: () => void;
   onPrevious: () => void;
   onClose: () => void;
-  /** True when search is unavailable (file too large for sync scan). */
-  disabled?: boolean;
   inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const { t } = useTranslation();
@@ -489,12 +583,9 @@ function SearchBar({
     }
   };
 
-  const matchDisplay = disabled
-    ? t('ui.FileEditorCore.searchDisabled')
-    : t('ui.FileEditorCore.matchCount', {
-        current: totalMatches > 0 ? currentMatch + 1 : 0,
-        total: totalMatches,
-      });
+  const count = t('ui.FileEditorCore.matchCount', { current: totalMatches > 0 ? currentMatch + 1 : 0, total: totalMatches });
+  // what is not there yet may be in the rest
+  const matchDisplay = reading && searchQuery ? t('ui.LongMarkdown.findReading', { shown: count }) : count;
 
   return (
     <div
@@ -685,7 +776,9 @@ export default function FileEditorCore({
   // The markdown preview renders from a deferred copy (C5): parsing a large document
   // or one the agent is rewriting never blocks typing, scrolling or the panel; React
   // renders the newest content as soon as it is idle. Nothing is skipped.
-  const previewContent = useDeferredValue(content);
+  const drawnSoon = useDeferredValue(content);
+  // a long document that was written anew is drawn once it is read
+  const previewContent = useReadText(drawnSoon, filePath, inPreview);
   const isDirty = isDirtyState(content, originalContent);
   const hasUnsavedEdits = isDirtyState(content, savedContent ?? initialContent);
   const language = detectLanguage(fileName);
@@ -836,11 +929,33 @@ export default function FileEditorCore({
   };
   const markdownDrawn = previewKind === 'markdown';
   const endRoundRef = useRef<(() => void) | undefined>(undefined);
+  // The view of a long Markdown document, of which only a part is on the page; null for others.
+  const longRef = useRef<LongView | null>(null);
+  // The same of the text of a long file in Edit. Which of the two editors has the text is decided
+  // when it comes (a file, a reload, another view), never while it is typed in: the caret would go.
+  const longTextRef = useRef<LongText | null>(null);
+  // Its code is loaded when it is first needed: what it is asked until then, it does once it is there.
+  const forLongText = useRef<((it: LongText) => void) | null>(null);
+  const setLongText = useCallback((it: LongText | null) => {
+    longTextRef.current = it;
+    if (it) forLongText.current?.(it);
+    forLongText.current = null;
+  }, []);
+  const inLongTextOnce = useCallback((run: (it: LongText) => void) => {
+    if (longTextRef.current) run(longTextRef.current); else forLongText.current = run;
+  }, []);
+  const typedRef = useRef<string | null>(null);
+  const inLongText = useRef(false);
+  const editShown = !showDiff && !(previewOn && previewKind);
+  const editWasShown = useRef(false);
+  if (!editShown || !editWasShown.current || typedRef.current !== content) inLongText.current = content.length > TEXT_BOX_MAX_CHARS;
+  editWasShown.current = editShown;
+  const longText = inLongText.current;
   const direct = useBlockEdit({
     on: markdownDrawn && previewOn && !showDiff && !review.isReviewMode && !over,
-    lines: !(markdownDrawn && canDrawPreview('markdown', content)) && !over,
+    lines: !markdownDrawn && !over,
     why: readonly ? 'readonly' : turnRunning ? 'running' : null,
-    content, contentRef, rendered: previewContent, saved: !hasUnsavedEdits, viewRef: previewRef,
+    content, contentRef, rendered: previewContent, saved: !hasUnsavedEdits, viewRef: previewRef, long: longRef,
     write: (text, by) => { if (by === 'edit') endRoundRef.current?.(); takeText(text); void save(false); },
     ask: (mine) => { refusedEditRef.current = mine; askWhichStays('conflict'); },
     placeToolbar: (top) => {
@@ -851,7 +966,15 @@ export default function FileEditorCore({
   });
   // Find over the Markdown preview as it is shown; the bar and the query are the ones Edit has.
   const boxOpen = direct.bar.open;
-  const find = usePreviewFind({ on: showSearch && inPreview && shown, query: searchQuery, text: direct.shown, viewRef: previewRef });
+  const long = previewKind === 'markdown' && isLong(direct.shown);
+  // it is read for the preview, and to say what a turn changed in it (its blocks are asked for then)
+  const canvas = useReview();
+  const { doc: readDoc, read: longRead } = useMarkdownDocument(long && (inPreview || canvas?.round || canvas?.goTo) ? direct.shown : null);
+  const longDoc = inPreview ? readDoc : null;
+  const finding = showSearch && inPreview && shown;
+  const shortFind = usePreviewFind({ on: finding && !long, query: searchQuery, viewRef: previewRef });
+  const longFind = useLongFind({ on: finding && long, query: searchQuery, doc: longDoc, read: longRead, view: longRef, viewRef: previewRef });
+  const find = long ? longFind : shortFind;
   const { block: foundBlock } = find;
   useEffect(() => {
     if (!boxOpen) return;
@@ -889,10 +1012,11 @@ export default function FileEditorCore({
   );
 
   // What the last turn changed: on the preview of a Markdown file, else in the line view.
-  const onPreview = markdownDrawn && canDrawPreview('markdown', direct.shown);
+  const onPreview = markdownDrawn;
   const round = useTextRound({
     text: onPreview ? direct.shown : content,
     drawable: onPreview,
+    read: !(onPreview && long) || !!readDoc?.done,
     onPlace: (line, change) => {
       if (review.isReviewMode) review.toggleReviewMode();
       setShowDiff(!onPreview && change >= 0);
@@ -927,12 +1051,11 @@ export default function FileEditorCore({
     if (direct.takeBack(now, takeBack(now, list[k]), list[k].hunks[0].from) && roundInLines) tookBack.current = k;
   };
 
-  // Compute diff lines — declared early because callbacks and memos below depend on it.
-  // Skip on large files: computeLineDiff is an O(n) LCS that blocks the main thread.
+  // Compute diff lines — declared early because callbacks and memos below depend on it. Its cost
+  // grows with what changed, not with the file (utils/lineDiff): 1.5 MB takes about 20 ms.
   const diffLines = useMemo(() => {
     if (!showDiff) return [];
-    if (roundInLines && round.changes) return shouldProcessSync(content.length) ? round.changes.lines : linesNear(round.changes.lines, 3);
-    if (!shouldProcessSync(content.length) || !shouldProcessSync(originalContent.length)) return [];
+    if (roundInLines && round.changes) return round.changes.lines;
     return computeLineDiff(originalContent, content);
   }, [showDiff, originalContent, content, roundInLines, round.changes]);
   // the rows of each change: runs of changed lines, one after the other
@@ -1040,6 +1163,7 @@ export default function FileEditorCore({
   // pending highlight. Session-only: a range is dropped once it no longer covers its
   // comment's quote, and the comment itself (with its quote) stays in the list.
   const pendingRangesRef = useRef(new Map<string, Range>());
+  const pendingPiecesRef = useRef(new Map<string, Piece[]>());
   const [pendingRangesVersion, setPendingRangesVersion] = useState(0);
 
   // Where the selection under comment is now: the box sits next to it, never on it,
@@ -1055,6 +1179,9 @@ export default function FileEditorCore({
         const sc = rectToCssScale();
         return { top: r.top * sc, bottom: r.bottom * sc, left: pos.left };
       }
+    }
+    if (commentMark?.kind === 'source' && longTextRef.current) {
+      return { ...(longTextRef.current.rectOf(commentMark.start, commentMark.end) ?? { top: pos.selTop, bottom: pos.selBottom }), left: pos.left };
     }
     const shift = commentMark?.kind === 'source' && textareaRef.current
       ? textareaRef.current.scrollTop - commentOpenScrollRef.current
@@ -1076,7 +1203,8 @@ export default function FileEditorCore({
       const added = review.addSelectionComment(selectionText, text, selectionLines);
       const mark = commentMark;
       if (mark?.kind === 'preview') {
-        pendingRangesRef.current.set(added.id, mark.range);
+        if (longRef.current) pendingPiecesRef.current.set(added.id, piecesOf(longRef.current, mark.range));
+        else pendingRangesRef.current.set(added.id, mark.range);
         setPendingRangesVersion((v) => v + 1);
       }
       closeSelection();
@@ -1100,19 +1228,31 @@ export default function FileEditorCore({
     // A range leaves with its comment, and when it no longer covers the quoted text
     // (the preview re-rendered: React may update text nodes in place).
     const norm = (x: string) => x.replace(/\s+/g, ' ').trim();
+    const view = longRef.current;
     for (const [id, r] of [...ranges]) {
       const q = quotes.get(id);
       if (q === undefined || norm(r.toString()) !== norm(q)) ranges.delete(id);
     }
+    const pieces = pendingPiecesRef.current;
+    for (const id of [...pieces.keys()]) if (!quotes.has(id)) pieces.delete(id);
+    const all = [...ranges.values(), ...(view ? [...pieces.values()].flatMap((p) => rangesOf(view, p)) : [])];
     const hl = highlightRegistry();
     if (!hl) return;
-    if (ranges.size === 0) { hl.registry.delete(PENDING_COMMENT_HIGHLIGHT); return; }
-    hl.registry.set(PENDING_COMMENT_HIGHLIGHT, new hl.Highlight(...ranges.values()));
+    if (!all.length) { hl.registry.delete(PENDING_COMMENT_HIGHLIGHT); return; }
+    hl.registry.set(PENDING_COMMENT_HIGHLIGHT, new hl.Highlight(...all));
   }, [review.comments, pendingRangesVersion, previewContent]);
+  // Other blocks of a long document are on the page: their marks and their Tab stop come too.
+  const { redrawn } = direct;
+  useEffect(() => {
+    if (!longDoc) return undefined;
+    redrawn();
+    return longRef.current?.subscribe(() => { redrawn(); if (pendingPiecesRef.current.size) setPendingRangesVersion((v) => v + 1); });
+  }, [longDoc, longRead, redrawn]);
   useEffect(() => () => highlightRegistry()?.registry.delete(PENDING_COMMENT_HIGHLIGHT), []);
   // Another file: its preview is a different document, so the old ranges are meaningless.
   useEffect(() => {
     pendingRangesRef.current.clear();
+    pendingPiecesRef.current.clear();
     setPendingRangesVersion((v) => v + 1);
   }, [filePath]);
 
@@ -1173,7 +1313,7 @@ export default function FileEditorCore({
       const sc = rectToCssScale();
       lastSelectionRef.current = { kind: 'preview', range: range.cloneRange() };
       onDirectSelect(range);
-      setSelectionText(withoutGone(range) ?? text);
+      setSelectionText(longRef.current?.textOf(range) ?? withoutGone(range) ?? text);
       setSelectionLines(linesOfSelection(range, content));
       setSelectionPopoverPos({ top: r.bottom * sc + 4, left: Math.max(8, Math.min(r.left * sc, layoutViewportWidth() - 240)), selTop: r.top * sc, selBottom: r.bottom * sc });
     } else if (!showSelectionComment) {
@@ -1347,12 +1487,13 @@ export default function FileEditorCore({
     // the person went on in the preview, by the outline or a click: they stay there
     const at = document.activeElement;
     const bar = searchInputRef.current?.parentElement;
-    if (!textareaRef.current && at !== rootRef.current && rootRef.current?.contains(at) && !bar?.contains(at)) return;
+    if (!textareaRef.current && !longTextRef.current && at !== rootRef.current && rootRef.current?.contains(at) && !bar?.contains(at)) return;
     // In the preview: on the part that was found, so reading (or Enter to edit) goes on there;
     // nothing found, where it was before.
     const places = [foundBlock(), beforeSearchRef.current].filter((el): el is HTMLElement =>
       el instanceof HTMLElement && el !== document.body && el.isConnected && el.matches('[tabindex], button, input, textarea, a'));
-    (textareaRef.current ?? places[0] ?? rootRef.current)?.focus({ preventScroll: true });
+    if (longTextRef.current) longTextRef.current.focus();
+    else (textareaRef.current ?? places[0] ?? rootRef.current)?.focus({ preventScroll: true });
   }, [foundBlock]);
 
   // --- Reset state when another file is shown in this editor ---
@@ -1401,13 +1542,8 @@ export default function FileEditorCore({
   useEffect(() => {
     if (!highlightRef.current || showDiff) return;
 
-    // Large files: do NOT paint content here at all. This <pre> is the visible
-    // text layer (the textarea is text-transparent), but a full-content text node
-    // is exactly what froze WKWebView on a 17MB file — the old guard skipped hljs
-    // *markup* yet still wrote the whole raw string into this node (the real
-    // freeze, run_f71e5920). Leave it EMPTY; on large files the textarea below is
-    // made visible (see `largeContent` / textarea className) and paints its own
-    // text, which the browser virtualizes internally. No debounce needed.
+    // A short file typed past the limit: this <pre> stays empty, not even plain text (a node with
+    // 17 MB of it stopped WebKit for good); the textarea shows its own text then (largeContent).
     if (!shouldProcessSync(content.length)) {
       highlightRef.current.textContent = '';
       return;
@@ -1537,7 +1673,7 @@ export default function FileEditorCore({
   }, []);
   // WebKit focuses no button on a click, so after the Save button there is nothing to go
   // back to but the text itself.
-  useDialogLayer(showUnsavedWarning, unsavedRef, handleContinueEditing, { first: true, fallback: () => textareaRef.current });
+  useDialogLayer(showUnsavedWarning, unsavedRef, handleContinueEditing, { first: true, fallback: () => textareaRef.current ?? rootRef.current?.querySelector<HTMLElement>('.cm-content') ?? null });
   // After the question gave the focus back: to the block's box, when that is what asked.
   const backToBox = direct.backToBox;
   useEffect(() => { if (!showUnsavedWarning) backToBox(); }, [showUnsavedWarning, backToBox]);
@@ -1548,6 +1684,7 @@ export default function FileEditorCore({
   useEffect(() => {
     if (commentWasOpen.current && !commentOpen && document.activeElement === document.body) {
       const ta = textareaRef.current;
+      if (longTextRef.current) { longTextRef.current.deselect(); longTextRef.current.focus(); commentWasOpen.current = commentOpen; return; }
       // the comment is done with its selection; left in place, the closing key's own keyup
       // would select it again and bring its toolbar back
       ta?.setSelectionRange(ta.selectionEnd, ta.selectionEnd);
@@ -1598,24 +1735,24 @@ export default function FileEditorCore({
   // --- Computed ---
 
   // Where each line sits, for everything placed beside the text by line number.
-  const layout = useLineLayout(textareaRef, content, showDiff || previewOn);
+  const layout = useLineLayout(textareaRef, longText ? '' : content, `${showDiff || previewOn} ${longText}`);
 
-  // True when the file is too large for synchronous highlight/diff/search — those
-  // features degrade silently, so the UI surfaces this flag as an explicit notice
-  // (a matching search otherwise shows a misleading "0 of 0").
-  const syncDisabled = !shouldProcessSync(content.length);
-  // On a large file the highlight <pre> is intentionally left EMPTY (it would
-  // otherwise be a freeze-causing full-content node), so the textarea must paint
-  // its own text — flip it from text-transparent to visible. Small files keep the
-  // transparent textarea + highlight-<pre> overlay (syntax colors preserved).
-  const largeContent = syncDisabled;
+  // The text box of a short file whose text was typed past the limit: the highlight <pre> is
+  // left empty (a full-content node there stops WebKit), so the textarea shows its own text
+  // until the file is shown again, then in longText.
+  const largeContent = !longText && !shouldProcessSync(content.length);
 
-  const searchMatches = useMemo(() => {
-    if (!searchQuery || inPreview) return [];
-    // Skip on large files: findAllMatches is an O(n) per-line scan on every keystroke.
-    if (!shouldProcessSync(content.length)) return [];
-    return findAllMatches(content, searchQuery);
-  }, [content, searchQuery, inPreview]);
+  const searchMatches = useMemo(
+    () => (!searchQuery || inPreview || longText ? [] : findAllMatches(content, searchQuery)),
+    [content, searchQuery, inPreview, longText],
+  );
+  // The same in a long file, as places in the text.
+  const foundInLong = useMemo(() => (showSearch && longText && editShown ? findPlaces(content, searchQuery) : []), [content, searchQuery, showSearch, longText, editShown]);
+  const matchCount = longText ? foundInLong.length : searchMatches.length;
+  const longMarks = useMemo<LongTextMarks>(() => ({
+    found: foundInLong, at: currentMatchIndex, changed: highlightedLines,
+    comment: commentMark?.kind === 'source' ? [commentMark.start, commentMark.end] : null,
+  }), [foundInLong, currentMatchIndex, highlightedLines, commentMark]);
 
   // To the place of a comment that is in no change, and to the change that was stepped to.
   const showLine = direct.showLine;
@@ -1623,21 +1760,28 @@ export default function FileEditorCore({
   layoutRef.current = layout;
   useEffect(() => {
     if (!place || place.change >= 0) return undefined;
-    if (onPreview) { showLine(place.line); return undefined; }
+    // not from within an effect: a long document draws the place it goes to at once
+    if (onPreview) { queueMicrotask(() => showLine(place.line)); return undefined; }
     // the text may have come up only now: its lines are measured a frame later
     const id = requestAnimationFrame(() => {
       const ta = textareaRef.current;
       if (ta) ta.scrollTop = Math.max(0, lineTop(layoutRef.current, place.line) - ta.clientHeight / 4);
+      else inLongTextOnce((it) => it.showLine(place.line, 0.25));
     });
     return () => cancelAnimationFrame(id);
-  }, [place, onPreview, showLine]);
-  const { on: roundOn, at: roundAt, moves } = round;
+  }, [place, onPreview, showLine, inLongTextOnce]);
+  const { on: roundOn, at: roundAt, moves, changes } = round;
   useEffect(() => {
-    const view = previewRef.current;
-    const el = roundOn ? view?.querySelector(`[data-change="${roundAt}"]`) : null;
-    if (!view || !el) return;
-    const frame = view.getBoundingClientRect();
-    view.scrollTop += (el.getBoundingClientRect().top - frame.top - frame.height / 4) * rectToCssScale();
+    if (!roundOn) return;
+    const change = changes?.list[roundAt];
+    queueMicrotask(() => {
+      const view = previewRef.current;
+      if (view && change) longRef.current?.goTo(change.blocks[0]?.from ?? change.hunks[0].from, view.clientHeight / 4);
+      const el = view?.querySelector(`[data-change="${roundAt}"]`);
+      if (!view || !el) return;
+      const frame = view.getBoundingClientRect();
+      view.scrollTop += (el.getBoundingClientRect().top - frame.top - frame.height / 4) * rectToCssScale();
+    });
   }, [roundOn, moves]); // eslint-disable-line react-hooks/exhaustive-deps -- when it is stepped to; not when one before it was taken back
 
   const handleSelect = useCallback(() => {
@@ -1689,31 +1833,64 @@ export default function FileEditorCore({
   // Does NOT steal focus — the search input keeps focus so user can
   // press Enter repeatedly to navigate matches.
   const scrollToMatch = useCallback((matchIndex: number) => {
+    const found = foundInLong[matchIndex];
+    if (found) inLongTextOnce((it) => it.showPlace(found[0], 1 / 3));
     if (!textareaRef.current || searchMatches.length === 0) return;
     if (!searchMatches[matchIndex]) return;
     const ta = textareaRef.current;
     // About a third from the top. The mark itself says where the match is: the overlay
     // is laid out like the text, so a match deep in a wrapped line is found too.
     ta.scrollTop = Math.max(0, (currentMatchRef.current?.offsetTop ?? 0) - ta.clientHeight / 3);
-  }, [searchMatches]);
+  }, [searchMatches, foundInLong, inLongTextOnce]);
 
   // When currentMatchIndex changes, scroll the viewport to that match.
   // Separated from the state setter to avoid side effects inside updaters.
   useEffect(() => {
-    if (showSearch && searchMatches.length > 0) {
+    if (showSearch && matchCount > 0) {
       scrollToMatch(currentMatchIndex);
     }
-  }, [currentMatchIndex, showSearch, searchMatches.length, scrollToMatch]);
+  }, [currentMatchIndex, showSearch, matchCount, scrollToMatch]);
 
   const handleSearchNext = useCallback(() => {
-    if (searchMatches.length === 0) return;
-    setCurrentMatchIndex((prev) => (prev + 1) % searchMatches.length);
-  }, [searchMatches.length]);
+    if (matchCount === 0) return;
+    setCurrentMatchIndex((prev) => (prev + 1) % matchCount);
+  }, [matchCount]);
 
   const handleSearchPrevious = useCallback(() => {
-    if (searchMatches.length === 0) return;
-    setCurrentMatchIndex((prev) => (prev - 1 + searchMatches.length) % searchMatches.length);
-  }, [searchMatches.length]);
+    if (matchCount === 0) return;
+    setCurrentMatchIndex((prev) => (prev - 1 + matchCount) % matchCount);
+  }, [matchCount]);
+
+  // A selection in the text of a long file: what the textarea's handleSelect does for a short one.
+  const handleLongSelect = useCallback((start: number, end: number, text: string, lines: [number, number]) => {
+    if (text) {
+      lastSelectionRef.current = { kind: 'source', start, end };
+      setSelectionText(text);
+      setSelectionLines(lines);
+      const frame = rootRef.current?.getBoundingClientRect();
+      const at = longTextRef.current?.rectOf(start, end);
+      if (!at || !frame) return;
+      const sc = rectToCssScale();
+      setSelectionPopoverPos({
+        top: Math.max(frame.top * sc + 8, Math.min(at.bottom, frame.bottom * sc - 40)),
+        left: Math.min(frame.left * sc + Math.min(frame.width * sc * 0.4, 200), frame.right * sc - 100), selTop: at.top, selBottom: at.bottom,
+      });
+    } else if (!showSelectionComment) {
+      setSelectionText('');
+      setSelectionPopoverPos(null);
+    }
+  }, [showSelectionComment]);
+  const { getCommentForLine, isCommentApplied, activePopoverLine } = review;
+  const lineMark = useMemo(() => (longText && review.isReviewMode ? (line: number): LineMark => {
+    const comment = getCommentForLine(line);
+    const done = !!comment && isCommentApplied(comment);
+    return {
+      tone: activePopoverLine === line ? 'open' : done ? 'done' : comment ? 'said' : 'none',
+      title: comment ? t(done ? 'ui.ReviewModeGutter.applied' : 'ui.ReviewModeGutter.comment', { text: comment.text }) : t('ui.ReviewModeGutter.addComment', { line }),
+      label: t(comment ? 'ui.ReviewModeGutter.editComment' : 'ui.ReviewModeGutter.addComment', { line }),
+    };
+  } : null), [longText, review.isReviewMode, getCommentForLine, isCommentApplied, activePopoverLine, t]);
+  const besideLine = longText && activePopoverLine !== null ? longTextRef.current?.besideLine(activePopoverLine) ?? null : null;
 
   // File actions of the floating bar.
   const reviewBtn = noChat ? null : (
@@ -1874,21 +2051,12 @@ export default function FileEditorCore({
             onClose={round.close} />
         )}
         <span className="w-px h-4 bg-[var(--color-border)] mx-0.5 shrink-0" aria-hidden="true" />
-        <PreviewOutline key={filePath} on={inPreview && shown} busy={boxOpen} under={showSearch ? FIND_BAR : undefined} text={direct.shown} viewRef={previewRef} className={toolBtn} />
+        <PreviewOutline key={filePath} on={inPreview && shown} busy={boxOpen} under={showSearch ? FIND_BAR : undefined} text={direct.shown} long={longRef} read={longRead} viewRef={previewRef} className={toolBtn} />
         {reloadBtn}
         {reviewBtn}
         {openExternalBtn}</>}
         {bar}
         {!over && <SendOut filePath={filePath} fileName={fileName} unsaved={hasUnsavedEdits} />}
-        {syncDisabled && (
-          <span
-            className="px-1.5 text-[11px] text-[var(--color-warning,#d97706)] whitespace-nowrap"
-          title={t('ui.FileEditorCore.largeFileTitle')}
-            data-testid="large-file-notice"
-          >
-            {t('ui.FileEditorCore.largeFile')}
-          </span>
-        )}
         {showDiff && !over && review.comments.length === 0 && (
           <span className="px-1.5 text-[11px] text-[var(--color-text-muted)] whitespace-nowrap" data-testid="diff-comment-hint">
             {t('ui.FileEditorCore.clickLineToComment')}
@@ -1916,6 +2084,48 @@ export default function FileEditorCore({
         </Button>
       )}
     </div>
+    </div>
+  );
+
+  const cancelLineComment = () => { review.setActivePopoverLine(null); review.setEditingCommentId(null); };
+  // How many lines a reload changed: seen (✓), or to be changed again (Redo)
+  const changedBar = highlightedLines.size > 0 && (
+    <div className="absolute top-2 right-2 z-[2] flex items-center gap-1 px-2 py-1 rounded-lg bg-green-500/15 border border-green-500/30 backdrop-blur-sm">
+      <span className="text-xs text-green-600 dark:text-green-400 font-medium">
+        {t('ui.FileEditorCore.linesChanged', { count: highlightedLines.size })}
+      </span>
+      <button
+        onClick={() => setHighlightedLines(new Set())}
+        className="btn-sm btn-success dark:text-green-300 transition-colors"
+        title={t('ui.FileEditorCore.dismissHighlights')}
+      >
+        ✓
+      </button>
+      <button
+        onClick={() => {
+          // Redo: pre-select the changed text and open comment
+          const lines = content.split('\n');
+          const changedText = [...highlightedLines]
+            .sort((a, b) => a - b)
+            .map(n => lines[n - 1] ?? '')
+            .join('\n');
+          if (!changedText.trim()) return; // Guard: no empty selection → stuck UI
+          const changed = [...highlightedLines].sort((a, b) => a - b);
+          setSelectionText(changedText);
+          setSelectionLines([changed[0], changed[changed.length - 1]]);
+          lastSelectionRef.current = null; // nothing selected on screen to mark
+          setShowSelectionComment(true);
+          const rootRect = rootRef.current?.getBoundingClientRect();
+          const sc = rectToCssScale();
+          const top = (rootRect?.top ?? 0) * sc + 50;
+          setSelectionPopoverPos({ top, left: (rootRect?.left ?? 0) * sc + 100, selTop: top, selBottom: top });
+          setHighlightedLines(new Set());
+        }}
+        className="btn-sm btn-warning dark:text-amber-300 transition-colors"
+        title={t('ui.FileEditorCore.requestChanges')}
+      >
+        ↩ {t('ui.FileEditorCore.redo')}
+      </button>
     </div>
   );
 
@@ -1970,8 +2180,8 @@ export default function FileEditorCore({
               searchQuery={searchQuery}
               onSearchChange={(q) => { setSearchQuery(q); setCurrentMatchIndex(0); }}
               currentMatch={inPreview ? find.at : currentMatchIndex}
-              totalMatches={inPreview ? find.total : searchMatches.length}
-              disabled={inPreview ? find.tooLarge : syncDisabled}
+              totalMatches={inPreview ? find.total : matchCount}
+              reading={!!longDoc && !longDoc.done}
               onNext={inPreview ? find.next : handleSearchNext}
               onPrevious={inPreview ? find.previous : handleSearchPrevious}
               onClose={handleSearchClose}
@@ -2011,34 +2221,72 @@ export default function FileEditorCore({
               >
                 <BlockEditSurface edit={direct} markdown={previewKind === 'markdown'}
                   changes={round.on && round.changes ? { of: round.changes, at: round.at, takeBack: takeBackChange } : null}>
+                  {longDoc ? (
+                    <LongMarkdown doc={longDoc} read={longRead} viewRef={previewRef} handle={longRef}
+                      basePath={filePath.includes('/') ? filePath.replace(/\/[^/]*$/, '') : ''}
+                      changes={round.on && round.changes ? { of: round.changes, at: round.at, takeBack: takeBackChange } : null}
+                      keep={commentMark?.kind === 'preview' ? selectionLines : null} />
+                  ) : (
                   <PreviewBody
                     kind={previewKind}
                     content={direct.shown}
                     basePath={filePath.includes('/') ? filePath.replace(/\/[^/]*$/, '') : ''}
                   />
+                  )}
                 </BlockEditSurface>
               </div>
             ) : (
-              // Large-file guard (one for every kind): drawing a huge preview would
-              // block the panel, so the raw source shows with a notice (a manual
-              // Preview click on a huge file; the default never lands here, it
-              // starts in Edit via canPreviewInitial).
-              <div
-                ref={previewRef}
-                className="flex-1 relative overflow-auto bg-[var(--color-card)]"
-                style={floatPad}
-                onDoubleClick={previewKind === 'markdown' ? direct.sayTooLarge : undefined}
-                data-testid="large-preview-fallback"
-              >
+              // Drawing it would hold up the page (filePreviews says at which size): its source,
+              // with a line that says so. The default never lands here, it starts in Edit.
+              <div className="flex-1 flex flex-col overflow-hidden bg-[var(--color-card)]" data-testid="large-preview-fallback">
                 <div className="flex items-center gap-2 px-4 py-2 text-xs border-b border-[var(--color-border)] bg-amber-500/10 text-amber-700 dark:text-amber-300 shrink-0">
                   <span className="material-symbols-outlined icon-xs">info</span>
                   <span>{t('ui.FileEditorCore.largePreviewNotice')}</span>
                 </div>
-                <pre className="m-0 p-4 font-mono text-sm leading-6 whitespace-pre-wrap break-words [word-break:break-all]">
-                  {textPieces(content)}
-                </pre>
+                <div className="flex-1 relative">
+                  <Suspense fallback={null}>
+                    <LongTextEditor handle={setLongText} value={content} readOnly label={fileName} bottomPad={floatPad?.paddingBottom} onSelect={handleLongSelect} />
+                  </Suspense>
+                </div>
               </div>
             )
+          ) : longText ? (
+            <div className="flex-1 relative overflow-hidden" data-testid="long-text-box">
+              <Suspense fallback={<div className="p-4 text-sm text-[var(--color-text-muted)]" role="status">{t('common.loading')}</div>}>
+                <LongTextEditor
+                  handle={setLongText}
+                  value={content}
+                  language={language}
+                  readOnly={readonly || review.isReviewMode}
+                  label={fileName}
+                  bottomPad={floatPad?.paddingBottom}
+                  marks={longMarks}
+                  lineMark={lineMark}
+                  onLine={handleReviewLineClick}
+                  onChange={(text) => { typedRef.current = text; endRoundRef.current?.(); setContent(text); }}
+                  onSelect={handleLongSelect}
+                />
+              </Suspense>
+              {changedBar}
+              {besideLine && activePopoverLine !== null && (
+                <LineCommentBox
+                  key={activePopoverLine}
+                  line={activePopoverLine}
+                  lineText={contentLinesForReview[activePopoverLine - 1] ?? ''}
+                  comments={review.comments}
+                  editingCommentId={review.editingCommentId}
+                  getCommentForLine={getCommentForLine}
+                  onAddComment={review.addComment}
+                  onUpdateComment={review.updateComment}
+                  onRemoveComment={review.removeComment}
+                  onCancelPopover={cancelLineComment}
+                  onSendSingle={handleGutterSendNow}
+                  topOffset={besideLine.top}
+                  lineHeight={besideLine.height}
+                  anchorRef={{ current: besideLine.anchor }}
+                />
+              )}
+            </div>
           ) : (
             <>
               {review.isReviewMode ? (
@@ -2053,10 +2301,7 @@ export default function FileEditorCore({
                   onAddComment={review.addComment}
                   onUpdateComment={review.updateComment}
                   onRemoveComment={review.removeComment}
-                  onCancelPopover={() => {
-                    review.setActivePopoverLine(null);
-                    review.setEditingCommentId(null);
-                  }}
+                  onCancelPopover={cancelLineComment}
                   getCommentForLine={review.getCommentForLine}
                   onSendSingle={handleGutterSendNow}
                   isCommentApplied={review.isCommentApplied}
@@ -2079,18 +2324,14 @@ export default function FileEditorCore({
                     'font-mono text-sm leading-6 whitespace-pre-wrap break-words',
                     'pointer-events-none',
                     'bg-[var(--color-card)]',
-                    '[word-break:break-all]'
                   )}
                   style={{ tabSize: 4, ...floatPad }}
                   aria-hidden="true"
                 />
                 {/* Diff highlight overlay — shows green border on changed lines after
-                    reload. Gated on !syncDisabled: on a large file this maps
-                    content.split('\n') into a full-content DOM node (the same freeze
-                    class as the highlight <pre>), so it must not build for big files
-                    (run_f71e5920). highlightedLines only ever populates post-reload
-                    diff, which is itself sync-gated, so this loses nothing on large files. */}
-                {!syncDisabled && highlightedLines.size > 0 && (
+                    reload. Not when the text was typed past the limit: this is one more node
+                    with all of it. (A long file's are drawn by longText.) */}
+                {!largeContent && highlightedLines.size > 0 && (
                   <>
                     <pre
                       ref={overlayRef}
@@ -2098,7 +2339,6 @@ export default function FileEditorCore({
                         'absolute inset-0 m-0 p-4 overflow-y-scroll overflow-x-hidden',
                         'font-mono text-sm leading-6 whitespace-pre-wrap break-words',
                         'pointer-events-none z-[1]',
-                        '[word-break:break-all]'
                       )}
                       style={OVERLAY_STYLE}
                       aria-hidden="true"
@@ -2117,44 +2357,7 @@ export default function FileEditorCore({
                         )
                       ))}
                     </pre>
-                    {/* Confirm/Redo floating bar */}
-                    <div className="absolute top-2 right-2 z-[2] flex items-center gap-1 px-2 py-1 rounded-lg bg-green-500/15 border border-green-500/30 backdrop-blur-sm">
-                      <span className="text-xs text-green-600 dark:text-green-400 font-medium">
-                        {t('ui.FileEditorCore.linesChanged', { count: highlightedLines.size })}
-                      </span>
-                      <button
-                        onClick={() => setHighlightedLines(new Set())}
-                        className="btn-sm btn-success dark:text-green-300 transition-colors"
-                        title={t('ui.FileEditorCore.dismissHighlights')}
-                      >
-                        ✓
-                      </button>
-                      <button
-                        onClick={() => {
-                          // Redo: pre-select the changed text and open comment
-                          const lines = content.split('\n');
-                          const changedText = [...highlightedLines]
-                            .sort((a, b) => a - b)
-                            .map(n => lines[n - 1] ?? '')
-                            .join('\n');
-                          if (!changedText.trim()) return; // Guard: no empty selection → stuck UI
-                          const changed = [...highlightedLines].sort((a, b) => a - b);
-                          setSelectionText(changedText);
-                          setSelectionLines([changed[0], changed[changed.length - 1]]);
-                          lastSelectionRef.current = null; // nothing selected on screen to mark
-                          setShowSelectionComment(true);
-                          const rootRect = rootRef.current?.getBoundingClientRect();
-                          const sc = rectToCssScale();
-                          const top = (rootRect?.top ?? 0) * sc + 50;
-                          setSelectionPopoverPos({ top, left: (rootRect?.left ?? 0) * sc + 100, selTop: top, selBottom: top });
-                          setHighlightedLines(new Set());
-                        }}
-                        className="btn-sm btn-warning dark:text-amber-300 transition-colors"
-                        title={t('ui.FileEditorCore.requestChanges')}
-                      >
-                        ↩ {t('ui.FileEditorCore.redo')}
-                      </button>
-                    </div>
+                    {changedBar}
                   </>
                 )}
                 {/* Search highlight overlay */}
@@ -2165,7 +2368,6 @@ export default function FileEditorCore({
                       'absolute inset-0 m-0 p-4 overflow-y-scroll overflow-x-hidden',
                       'font-mono text-sm leading-6 whitespace-pre-wrap break-words',
                       'pointer-events-none z-[1]',
-                      '[word-break:break-all]'
                     )}
                     style={OVERLAY_STYLE}
                     aria-hidden="true"
@@ -2198,7 +2400,6 @@ export default function FileEditorCore({
                       'absolute inset-0 m-0 p-4 overflow-y-scroll overflow-x-hidden',
                       'font-mono text-sm leading-6 whitespace-pre-wrap break-words',
                       'pointer-events-none z-[1]',
-                      '[word-break:break-all]'
                     )}
                     style={OVERLAY_STYLE}
                     aria-hidden="true"
@@ -2213,7 +2414,7 @@ export default function FileEditorCore({
                 <textarea
                   ref={textareaRef}
                   value={content}
-                  onChange={(e) => { if (!readonly && !review.isReviewMode) { endRoundRef.current?.(); setContent(e.target.value); } }}
+                  onChange={(e) => { if (!readonly && !review.isReviewMode) { typedRef.current = e.target.value; endRoundRef.current?.(); setContent(e.target.value); } }}
                   onScroll={handleScroll}
                   onSelect={handleSelect}
                   onClick={handleSelect}
@@ -2229,7 +2430,6 @@ export default function FileEditorCore({
                     largeContent ? 'text-[var(--color-text)]' : 'text-transparent',
                     'border-none outline-none',
                     'overflow-y-scroll overflow-x-hidden',
-                    '[word-break:break-all]',
                     readonly && 'cursor-default'
                   )}
                   style={{ tabSize: 4, ...floatPad }}

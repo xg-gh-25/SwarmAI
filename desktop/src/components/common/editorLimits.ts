@@ -1,28 +1,26 @@
 /**
- * editorLimits — the size limits of the text editor and its previews, in one
- * module so FileEditorCore and filePreviews share them without an import cycle.
+ * editorLimits — the sizes at which the text editor works another way, in one module so
+ * FileEditorCore and filePreviews share them without an import cycle. Measured in WebKit with
+ * scripts/canvas-large-files.
  *
- * @exports HIGHLIGHT_MAX_CHARS, shouldProcessSync
+ * @exports HIGHLIGHT_MAX_CHARS, shouldProcessSync, TEXT_BOX_MAX_CHARS
  */
 
 /**
- * Character-count ceiling above which O(n) main-thread text work is skipped to
- * avoid freezing the UI. `hljs.highlight`, `computeLineDiff`, and
- * `findAllMatches` all run synchronously over the full content on the render
- * path; on a large file (e.g. a 379K-char doc) each blocks the main thread for
- * hundreds of ms — on every keystroke while editing. Above this threshold the
- * editor degrades gracefully (plaintext, diff/search disabled) rather than hang.
- *
- * 100K chars: a typical source file is well under (fast to highlight); the files
- * that froze the UII in practice were far above. `content.length` (not line
- * count) is the right metric — hljs/diff/search cost scales with total
- * characters, and a single-line minified/base64 blob freezes just as hard as a
- * many-line file of the same size.
+ * Longer than this, a text gets no syntax colours. highlight.js reads all of it at one go, on the
+ * page's own thread: about 60 ms for 100,000 characters and 0.4 to 0.9 s for 1 to 2 MB, each time
+ * after somebody typed.
  */
 export const HIGHLIGHT_MAX_CHARS = 100_000;
 
-/** Whether synchronous main-thread text processing (highlight/diff/search) is
- *  safe for content of this length. Pure — exported for testing. */
+/** Whether a text of this length gets its colours. */
 export function shouldProcessSync(contentLength: number): boolean {
   return contentLength <= HIGHLIGHT_MAX_CHARS;
 }
+
+/**
+ * Longer than this, a text is edited in longText and not in the browser's text box, which lays out
+ * all of it (and the coloured copy under it) for every key and every width. At 20,000 characters
+ * that takes up to 97 ms, at 30,000 134 ms, at 97,000 400 ms; in longText under 50 ms at any size.
+ */
+export const TEXT_BOX_MAX_CHARS = 20_000;

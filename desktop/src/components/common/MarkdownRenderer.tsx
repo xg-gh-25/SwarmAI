@@ -36,6 +36,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { MarkdownLiveContext } from './markdownLive';
 import { MarkdownExtensionContext } from './markdownExtension';
 import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
+import { HIGHLIGHT_MAX_CHARS } from './editorLimits';
 import { copyToClipboard } from '../../utils/clipboard';
 import { openExternal } from '../../utils/openExternal';
 import { FileTypeIcon } from './FileTypeIcon';
@@ -614,7 +615,8 @@ const CodeBlock = memo(function CodeBlock({
   useLayoutEffect(() => {
     // `math`: a formula waiting for KaTeX (utils/lazyLibs useKatexPlugin); highlight.js has
     // no such language, so it is left plain until KaTeX replaces it
-    if (isMermaid || !language || language === 'math') return;
+    // a very long one stays plain: highlight.js reads all of it at one go (editorLimits)
+    if (isMermaid || !language || language === 'math' || children.length > HIGHLIGHT_MAX_CHARS) return;
     let cancelled = false;
     const run = () => {
       const el = codeRef.current;
@@ -1177,12 +1179,14 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
 
   const katexPlugin = useKatexPlugin(content);
   const extraPlugins = extension?.rehypePlugins ?? NO_REHYPE_PLUGINS;
+  const extraRemark = extension?.remarkPlugins;
+  const remark = useMemo(() => (extraRemark ? [...remarkPlugins, ...extraRemark] : remarkPlugins), [extraRemark]);
   const rehypePlugins = useMemo<PluggableList>(
     () => (katexPlugin ? [...extraPlugins, katexPlugin] : extraPlugins), [extraPlugins, katexPlugin]);
 
   return (
     <div className={`markdown-content min-w-0 ${className}`}>
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+      <ReactMarkdown remarkPlugins={remark} rehypePlugins={rehypePlugins} components={components}>
         {content}
       </ReactMarkdown>
     </div>

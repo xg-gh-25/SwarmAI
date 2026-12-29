@@ -72,13 +72,25 @@ export function replaceLines(text: string, r: LineRange, source: string): string
  *  first line is a rule, and what follows is the document. */
 export function frontMatterEnd(text: string): number {
   if (!/^\uFEFF?---[ \t]*(?:\r\n|\n|\r)/.test(text)) return 0;
-  const lines = text.split(EOL);
-  if (!lines[1]?.trim()) return 0;
-  const first = lines.slice(1).find((l) => l.trim() && !l.startsWith('#')) ?? '';
-  if (!/^(?:\{|["']?[^\s"'#:-][^:]*:(?:\s|$))/.test(first)) return 0;
-  const close = lines.findIndex((l, i) => i > 0 && /^---[ \t]*$/.test(l));
-  return close + 1; // -1 (never closed) becomes 0
+  // line by line: a long document is not cut up for the few lines at its top
+  let line = 0;
+  let at = 0;
+  let first: string | null = null;
+  for (const m of text.matchAll(EOL)) {
+    line += 1;
+    const l = text.slice(at, m.index);
+    at = m.index + m[0].length;
+    if (line === 1) continue;
+    if (line === 2 && !l.trim()) return 0;
+    if (first === null && l.trim() && !l.startsWith('#')) {
+      if (!METADATA.test(l)) return 0;
+      first = l;
+    } else if (first !== null && RULE.test(l)) return line;
+  }
+  return first !== null && RULE.test(text.slice(at)) ? line + 1 : 0;
 }
+const METADATA = /^(?:\{|["']?[^\s"'#:-][^:]*:(?:\s|$))/;
+const RULE = /^---[ \t]*$/;
 
 /** A node's lines; null when it has none or starts in the front matter. */
 function linesOfNode(node: TreeNode, frontMatter: number): LineRange | null {
@@ -100,6 +112,13 @@ export const FROM = 'data-md-from';
 export const TO = 'data-md-to';
 export const KIND = 'data-md-kind';
 
+const kindOf = (node: TreeNode) => {
+  const name = node.type === 'raw' ? 'html' : node.tagName ?? '';
+  return KINDS.includes(name) ? name : 'other';
+};
+/** The name of the element round a block that is this node. */
+export const kindOfElement = (node: TreeNode) => TAG + kindOf(node);
+
 /** The document drawn last, and where its blocks are. */
 let drawn: { text: string; blocks: LineRange[] } | null = null;
 /** The blocks a preview draws of *text*: known when it was drawn last, else parsed again. */
@@ -116,8 +135,7 @@ export function rehypeSourceBlocks() {
       const lines = node.type === 'element' || node.type === 'raw' ? linesOfNode(node, frontMatter) : null;
       if (!lines) return node;
       blocks.push(lines);
-      const name = node.type === 'raw' ? 'html' : node.tagName ?? '';
-      const kind = KINDS.includes(name) ? name : 'other';
+      const kind = kindOf(node);
       return {
         type: 'element', tagName: TAG + kind, children: [node], position: node.position,
         properties: { [FROM]: lines.from, [TO]: lines.to, [KIND]: kind },
@@ -170,12 +188,13 @@ function movedLines(a: string[], b: string[], r: LineRange): LineRange | null {
 }
 
 /** Where the lines read in *base* are in *now*, unchanged and still whole blocks of their
- *  own (a line added right under a paragraph is part of it); null when that is not certain. */
-export function locate(base: string, r: LineRange, now: string): LineRange | null {
+ *  own (a line added right under a paragraph is part of it); null when that is not certain.
+ *  *blocks*: what a block is there (the entries of a list, in a long document). */
+export function locate(base: string, r: LineRange, now: string, blocks: (text: string, upTo: number) => LineRange[] = blockLines): LineRange | null {
   if (base === now) return r;
   const place = movedLines(base.split(EOL), now.split(EOL), r);
   if (!place) return null;
-  const cut = blockLines(now).some((b) => b.from <= place.to && b.to >= place.from
+  const cut = blocks(now, place.to).some((b) => b.from <= place.to && b.to >= place.from
     && (b.from < place.from || b.to > place.to));
   return cut || place.from <= frontMatterEnd(now) ? null : place;
 }

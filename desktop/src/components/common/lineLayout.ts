@@ -10,8 +10,7 @@
  * there is) is one row without being measured; the others are laid out together in one
  * hidden box, and a line measured once at this width is not measured again, so a key
  * press measures the line it changed. While the width moves (the Canvas is dragged) the
- * last layout stays until it rests for WIDTH_SETTLE_MS. Past MEASURE_MAX_CHARS nothing is
- * measured and every line counts as one row.
+ * last layout stays until it rests for WIDTH_SETTLE_MS.
  *
  * @exports useLineLayout, LineLayout, lineTop, lineBoxHeight, textHeight, lineAt, uniformLayout
  */
@@ -21,7 +20,6 @@ import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'reac
  *  both are rem, so their px follow the app's root font size. */
 const FALLBACK_LINE_HEIGHT = 24;
 const FALLBACK_PADDING_TOP = 16;
-const MEASURE_MAX_CHARS = 1_000_000;
 const WIDTH_SETTLE_MS = 120;
 /** No character is wider than this many ems (CJK is 1, an emoji about 1.4). */
 const WIDEST_EM = 1.5;
@@ -147,10 +145,6 @@ export function useLineLayout(ref: RefObject<HTMLTextAreaElement | null>, conten
       known.current = { style, lineHeight: probe || cssLineHeight, rows: new Map() };
     }
     const { rows, lineHeight } = known.current;
-    if (content.length > MEASURE_MAX_CHARS) {
-      put(uniformLayout(lines.length, lineHeight, paddingTop || 0));
-      return;
-    }
     const fits = Math.floor(width / (em * WIDEST_EM));
     const todo = new Set<string>();
     for (const l of lines) {

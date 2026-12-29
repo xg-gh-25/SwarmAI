@@ -13,7 +13,6 @@ const TEXT: Record<BlockEditNote['kind'], string> = {
   changed: 'ui.BlockEdit.changed',
   readonly: 'ui.BlockEdit.readonly',
   running: 'ui.BlockEdit.running',
-  tooLarge: 'ui.BlockEdit.tooLarge',
   noBlock: 'ui.BlockEdit.noBlock',
   choose: 'ui.PageEdit.choose',
 };

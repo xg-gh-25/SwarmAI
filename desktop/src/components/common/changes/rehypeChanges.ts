@@ -90,7 +90,13 @@ function wordsIn(block: TreeNode): Word[] {
 
 const gone = (value: string) => el(GONE_TAG, [text(value)]);
 /** Lines that are gone and have no block they were in: each block of theirs on its own line. */
-const goneBlock = (value: string, mono: boolean) => el(GONE_TAG, [text(value)], { 'data-block': mono ? 'mono' : 'text' });
+const goneBlock = (value: string, mono: boolean) => el(GONE_TAG, [text(inShort(value))], { 'data-block': mono ? 'mono' : 'text' });
+/** A whole chapter that is gone is told by its beginning, and how many lines more there were. */
+function inShort(value: string): string {
+  if (value.length <= MAX_PLAIN) return value;
+  const end = Math.max(value.lastIndexOf('\n', MAX_PLAIN), MAX_PLAIN / 2);
+  return `${value.slice(0, end)}\n… +${value.slice(end + 1).split('\n').length}`;
+}
 
 /** An item or a row that is gone, where it was in its list or table; false: neither. */
 function putRow(block: TreeNode, h: Hunk, said: string): boolean {
@@ -164,16 +170,17 @@ function apply(words: Word[]) {
   }
 }
 
-/** rehype step. *changes*: `changesOf` this very text, or nothing is drawn. */
-export function rehypeChanges({ now, list }: { now: string; list: TextChange[] }) {
+/** rehype step. *changes*: `changesOf` this very text, or nothing is drawn. *only*: the tree is a
+ *  part of that text (with the text's line numbers), and these are the changes in it. */
+export function rehypeChanges({ now, list }: { now: string; list: TextChange[] }, only?: number[]) {
   return (tree: TreeNode, file: { value: unknown }) => {
-    if (String(file.value) !== now) return;
+    if (!only && String(file.value) !== now) return;
     const top = tree.children ?? [];
     const lines = (n: TreeNode) => [Number(n.properties?.[FROM] ?? NaN), Number(n.properties?.[TO] ?? NaN)];
     /** Where what was framed already begins. */
     const begins = new Map<TreeNode, number>();
     // from the last to the first: what is put in moves nothing that is still to be done
-    for (let k = list.length - 1; k >= 0; k--) {
+    for (const k of (only ?? list.map((_, i) => i)).slice().reverse()) {
       const change = list[k];
       const mine = top.flatMap((n, i) => (change.blocks.some((b) => b.from === lines(n)[0] && b.to === lines(n)[1]) ? [i] : []));
       const props = { [CHANGE]: k, [WHAT]: change.kind };

@@ -9,7 +9,7 @@ import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import FileViewer from '../../../file-viewer/FileViewer';
 import { CanvasShown } from '../../../file-viewer/CanvasBeside';
 import { ThemeProvider } from '../../../../contexts/ThemeContext';
-import { findIn, readShown, textPieces } from '../previewText';
+import { findIn, readShown } from '../previewText';
 
 let disk = '';
 vi.mock('../../../../services/api', () => ({
@@ -307,12 +307,12 @@ describe('find in the preview', () => {
     expect(marked('swarm-find')).toEqual(['cat']);
   });
 
-  it('goes on in a document that grew too long to be drawn, and back', async () => {
+  it('goes on in a document that grew long, and back', async () => {
     await open('cat');
     await find('cat', '1 of 1');
-    await rewrite('cat\n'.repeat(30_000));
-    expect(screen.getByTestId('large-preview-fallback')).toBeTruthy();
-    await waitFor(() => expect(count()).toBe('1 of 30000'));
+    await rewrite('cat\n\n'.repeat(20_000));
+    expect(screen.getByTestId('long-markdown')).toBeTruthy();
+    await waitFor(() => expect(count()).toBe('1 of 20000'), { timeout: 12_000 });
     await rewrite('cat cat');
     await waitFor(() => expect(count()).toBe('1 of 2'));
   });
@@ -496,14 +496,5 @@ describe('the text to search', () => {
     const shown = readShown(root);
     expect(shown.text.length).toBeGreaterThan(400_000);
     expect(findIn(shown.text, '中文')).toHaveLength(4000);
-  });
-
-  it('a long plain text is drawn in pieces, cut after a line, nothing lost', () => {
-    const text = Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n');
-    const pieces = textPieces(text, 100);
-    expect(pieces.length).toBeGreaterThan(10);
-    expect(pieces.join('')).toBe(text);
-    expect(pieces.slice(0, -1).every((p) => p.endsWith('\n'))).toBe(true);
-    expect(textPieces('')).toEqual([]);
   });
 });

@@ -1828,6 +1828,37 @@ body {
   line-height: 1.55;
 }
 
+/* A block of a long Markdown document that is cut into several (common/longMarkdown): they stand
+   together as one, and a table's columns keep their places from one part to the next. */
+[data-goes-on] > .md-block > .markdown-content > *, [data-goes-on] > .markdown-content > * { margin-bottom: 0; }
+[data-went-on] > .md-block > .markdown-content > *, [data-went-on] > .markdown-content > * { margin-top: 0; }
+[data-goes-on] table, [data-went-on] table { table-layout: fixed; width: 100%; }
+[data-goes-on] :is(td, th), [data-went-on] :is(td, th) { overflow-wrap: break-word; }
+
+/* The Edit view of a long file (common/longText): the box, the type and the line numbers the
+   text box of a short one has. */
+.long-text .cm-editor { height: 100%; background: var(--color-card); color: var(--color-text); outline: none; }
+.long-text .cm-scroller { overflow-x: hidden; overflow-y: scroll; font-family: var(--font-family-mono); font-size: 0.875rem; line-height: 1.5rem; }
+.long-text .cm-content { padding: 1rem 0 var(--long-text-pad, 1rem); caret-color: var(--color-text); tab-size: 4; }
+.long-text .cm-line { padding: 0 1rem; overflow-wrap: break-word; word-break: normal; }
+.long-text .cm-gutters { background: var(--color-card); border-right: 1px solid var(--color-border); color: var(--color-text-muted); }
+.long-text .cm-gutterElement { padding: 0; font-size: 0.75rem; text-align: right; }
+.long-text-number { padding: 0 0.5rem 0 1ch; }
+.long-text-number.is-active { background: var(--color-hover); color: var(--color-text); }
+.long-text-gutter.takes-press .long-text-number { position: relative; cursor: pointer; height: 100%; padding-left: 1.6rem; }
+.long-text-gutter.takes-press .long-text-number:hover { background: var(--color-hover); color: var(--color-text); }
+.long-text-number[data-tone="open"] { background: color-mix(in srgb, var(--color-primary) 15%, transparent); color: var(--color-primary); }
+.long-text-number[data-tone="said"] { background: color-mix(in srgb, var(--color-warning) 14%, transparent); color: var(--color-warning); }
+.long-text-number[data-tone="done"] { background: color-mix(in srgb, var(--color-success) 14%, transparent); color: var(--color-success); }
+.long-text-number[data-tone="said"]::before, .long-text-number[data-tone="done"]::before {
+  content: 'chat'; position: absolute; left: 0.25rem; font-family: 'Material Symbols Outlined Variable', 'Material Symbols Outlined'; font-size: 0.9rem;
+}
+.long-text-number[data-tone="done"]::before { content: 'check'; }
+.long-text-found { background: color-mix(in srgb, var(--color-warning) 30%, transparent); border-radius: 2px; }
+.long-text-found-at { background: var(--color-warning); color: var(--find-ink); border-radius: 2px; }
+.long-text-comment { background: color-mix(in srgb, var(--color-primary) 25%, transparent); border-radius: 2px; }
+.long-text .cm-line.long-text-changed { background: color-mix(in srgb, var(--color-git-added) 10%, transparent); box-shadow: inset 3px 0 0 var(--color-git-added); }
+
 /* Canvas markdown preview (FileEditorCore): one step below chat's reading size.
    Chat is the primary reading surface; Canvas is the side reference panel, narrower
    and denser (tables, code, paths), so it reads at 13px and its headings scale with

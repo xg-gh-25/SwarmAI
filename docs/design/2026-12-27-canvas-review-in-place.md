@@ -17,8 +17,8 @@ Canvas (27) was on Markdown, none on HTML, because HTML cannot be commented on. 
 of 138 comments were one-glance edits ("remove", a name), each costing a whole turn. After
 a round nothing says what changed, and there is no version to go back to.
 
-Speed is not the problem (production build, WebKit: Markdown of 40–400 KB opens in
-42–56 ms, a key press costs 5–24 ms), so nothing here is a performance rewrite.
+Speed was not the reason (nothing here began as a performance rewrite). Files of megabytes
+came later: section 9.
 
 ## One rule
 
@@ -145,8 +145,8 @@ As built (`file-viewer/review/`, `common/changes/`, `common/RoundComments.tsx`):
 - **Escape** goes back from an older version to the newest first, then closes the changes, then
   does what it did before. The focus goes to the control that opened what was closed. (An
   older page has no script of the app's: once the keys are in it, Escape is the page's.)
-- **Any other text** has them in the existing line view, each with its Take back; past 100,000
-  characters only the lines around a change.
+- **Any other text** has them in the existing line view, each with its Take back, at any size
+  (section 9).
 - **Take back** gives exactly the changed lines their old text, in the file's own line ends,
   through the editor's one save.
 - **HTML:** both versions are parsed in the app (`DOMParser`: nothing runs, nothing loads). One
@@ -199,6 +199,8 @@ As built (`file-viewer/review/`, `common/changes/`, `common/RoundComments.tsx`):
   comment box with why; when nothing may be edited now, the word stays picked for a comment.
   By keyboard: Comment, ↑ ↓ to a block, Edit in the file's bar; again for its next text. Undo
   stays in that bar until the next edit, a turn, or leaving the page.
+- In a long document every entry of a list is a block of its own (section 9), so an edit there
+  opens and writes that entry.
 - Not while this chat's turn runs. Every save checks the revision it was read at; a file that
   changed on disk is never overwritten. Files outside the workspace stay read-only.
 
@@ -336,11 +338,58 @@ one user's messages:
   headings on and reads them off the blocks the preview marked from the parsed document; find
   shares the bar and the word with Edit, starts at the first match from what is in view, and
   paints its marks without touching the page. A heading in a quote or a list is not listed.
+  In a long document both read the whole file, not the page (section 9).
 - **Page number of an HTML deck** in the bar, a jump, and the page in every comment.
 
 Not now: opening a running web page in the Canvas. Many pages refuse to be framed, their
 sign-in does not carry over, and an element of another origin cannot be named. Screenshots
 come first.
+
+## 9. Large files
+
+Added 2026-12-28 at the person's request: a Markdown file of 2 MB opens rendered and is read,
+searched, commented on and edited like a small one. It replaces the rule of the outline and find
+part "files over 100,000 characters show as plain text: find works, no outline". The bar: no
+frame longer than 100 ms in WebKit, whatever the person does. `desktop/scripts/canvas-large-files`
+makes the files and measures it, for every kind of file.
+
+- **Markdown** (`common/longMarkdown/`), from 30,000 characters on. The text is read in pieces
+  from the top, a few milliseconds at a time, each piece by the parser of a short document; every
+  entry of a list is a block. What a piece cannot know by itself is given to it: the addresses of
+  links by name, the numbers of footnotes and entries, whether a list is loose. After an edit
+  only what changed is read again. Only the blocks near the screen are drawn (`common/windowed/`,
+  also the long line view), each by the renderer of a short document. The height of a block is a
+  guess until it was drawn; when it turns out otherwise what is read does not move.
+- **What asked the page asks the document** (`LongView`): the outline, find, a comment's lines, an
+  edit's block, the changes of a turn, the copied text. A block with the focus, a selection or an
+  open box stays on the page.
+- **Edit** (`common/longText/`), from 20,000 characters on: CodeMirror, which draws the lines near
+  the screen; loaded when it is first needed. Save, find, comments, review and shortcuts stay the
+  editor's. A file with Windows line ends keeps them. Text wraps between words, here and in the
+  text box of a short file.
+- **An HTML preview** gets its page in parts of 200 KB with a short pause between them, so the
+  browser lays it out part by part. The sandbox is what it was.
+- **Changes** of a long file: compared at any size, the rows near the screen drawn.
+
+- **What a turn changed** in a long list is one change for each entry, with that entry's own old
+  text (`changes/textChanges.ts`): compared with all of the old text one by one, a thousand
+  entries took over a minute.
+- **While a file is still being read** (a few seconds for 2 MB) the find bar and the outline say so.
+
+What is not as in a small file, and why:
+
+- The browser's own select-all and its text-to-speech reach what is on the page only; what is
+  selected across blocks that are not there is still copied and quoted whole.
+- Code, a comment or a formula of more than 30,000 characters is shown in parts and without
+  colours; a line of more than 12,000 characters is shown as its source and edited in Edit.
+- A table of more than 8,000 characters is drawn in several parts with columns of one width; a
+  screen reader hears the column names with the first part only.
+- In the line view, a line of more than 6,000 characters shows 2,000 of them, round what changed.
+- Syntax colours in Edit stop at 100,000 characters, an SVG or a diagram past its own limit is
+  shown as its source: each is drawn at one go by a library or the browser (`editorLimits.ts`,
+  `filePreviews.tsx` hold the measured reasons).
+- Still over 100 ms: the first Enter inside one line of 2 MB (about half a second, in the editor
+  library, once), and "Copy with formatting" of a very long document, which is made in the click.
 
 ## Not done
 
@@ -382,3 +431,5 @@ Outline and find belong to part 3; screenshots, changed lines and deck pages to 
    and Canvas changes do not re-render a streaming message list.
 8. In a session that dispatched to a Hive the Hive Runs tab, its count and its amber are as
    they were before this work; in one that did not, there is no such tab.
+9. Every block of a long document can be reached, drawn as in a short one; what is read stands
+   still while one scrolls, drags the divider, or the file is written anew.

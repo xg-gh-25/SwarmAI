@@ -5,6 +5,8 @@
  * - The headings are the blocks the preview marked as such from the parsed document
  *   (blockEdit/markdownBlocks), levels 1 to 4: a `#` in a code block is none, and two headings
  *   of one text are two places. Under three there is no button.
+ * - Of a long document (*long*) they are the headings of all of it, on the page or not, and it
+ *   says where they stand; the list grows while the document is read.
  * - The one being read is marked and followed while the preview scrolls, once per frame, and
  *   only while the list is open; the row the keys go on from moves with it.
  * - The list has the focus: ↑/↓, Page Up/Down, Home and End move, Enter goes, Escape and Tab give the focus
@@ -18,10 +20,12 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { useEscape } from '../../../hooks/useLayer';
 import { rectToCssScale } from '../../../utils/layoutViewport';
-import { KIND } from '../blockEdit/markdownBlocks';
+import { FROM, KIND } from '../blockEdit/markdownBlocks';
 import { FLOATS } from '../blockEdit/useBlockEdit';
 import { placedStyle, usePopoverPlacement, type PopoverTarget } from '../CommentPopover';
+import type { LongView } from '../longMarkdown/LongMarkdown';
 import { readShown } from './previewText';
+import { useWindowedRows } from '../windowed/useWindowedRows';
 
 /** A document with fewer headings is seen at a glance. */
 export const OUTLINE_FROM = 3;
@@ -30,36 +34,45 @@ const HEADINGS = [1, 2, 3, 4].map((n) => `[${KIND}="h${n}"]`).join();
 const UNDER_TOP = 8;
 /** Rows a Page key goes. */
 const PAGE = 10;
+/** More headings than this are on the page only where the list is looked at. */
+const ROWS_WHOLE = 200;
+const rowHeight = () => 27;
 
-interface Heading { el: HTMLElement; level: number; name: string }
+interface Heading { el?: HTMLElement; line: number; level: number; name: string }
+const oneLine = (shown: string) => shown.replace(/[\s\u0000]+/g, ' ').trim(); // eslint-disable-line no-control-regex -- the cut between blocks
 
-function readHeadings(view: HTMLElement | null): Heading[] {
+function readHeadings(view: HTMLElement | null, long: LongView | null): Heading[] {
+  if (long) {
+    return long.blocks.flatMap((b) => (/^h[1-4]$/.test(b.kind) && !b.fixed && oneLine(b.shown)
+      ? [{ line: b.from, level: Number(b.kind[1]), name: oneLine(b.shown) }] : []));
+  }
   return [...(view?.querySelectorAll<HTMLElement>(HEADINGS) ?? [])].flatMap((el) => {
-    const name = readShown(el).text.replace(/[\s\u0000]+/g, ' ').trim(); // eslint-disable-line no-control-regex -- the cut between blocks
-    return name ? [{ el, level: Number(el.getAttribute(KIND)!.slice(1)), name }] : [];
+    const name = oneLine(readShown(el).text);
+    return name ? [{ el, line: Number(el.getAttribute(FROM)), level: Number(el.getAttribute(KIND)!.slice(1)), name }] : [];
   });
 }
 
+/** Where a heading stands, CSS px under the view's top edge. */
+const topOf = (view: HTMLElement, h: Heading, long: LongView | null) => (h.el || !long
+  ? ((h.el?.getBoundingClientRect().top ?? 0) - view.getBoundingClientRect().top) * rectToCssScale() : long.topOf(h.line));
+
 /** The heading whose part is at the top of the view, -1 above the first one. The two ends of the
  *  document cannot be scrolled to that line: there it is the first or the last heading in view. */
-function readingAt(view: HTMLElement, headings: Heading[], under: number): number {
-  const frame = view.getBoundingClientRect();
-  const sc = rectToCssScale();
+function readingAt(view: HTMLElement, headings: Heading[], under: number, long: LongView | null): number {
   const left = view.scrollHeight - view.clientHeight - view.scrollTop;
   const line = view.scrollTop <= 1 ? 0 : left <= 1 ? view.clientHeight - FLOATS : under + 2 * UNDER_TOP;
-  const top = frame.top + line / sc;
   let low = 0;
   let high = headings.length;
   while (low < high) {
     const mid = (low + high) >> 1;
-    if (headings[mid].el.getBoundingClientRect().top <= top) low = mid + 1;
+    if (topOf(view, headings[mid], long) <= line) low = mid + 1;
     else high = mid;
   }
-  if (view.scrollTop <= 1 && !low && headings[0].el.getBoundingClientRect().top < frame.bottom - FLOATS / sc) return 0;
+  if (view.scrollTop <= 1 && !low && topOf(view, headings[0], long) < view.clientHeight - FLOATS) return 0;
   return low - 1;
 }
 
-export function PreviewOutline({ on, busy, under = UNDER_TOP, text, viewRef, className }: {
+export function PreviewOutline({ on, busy, under = UNDER_TOP, text, long, read, viewRef, className }: {
   /** The file's Markdown preview is what is on screen. */
   on: boolean;
   /** A block is being edited in place: the list stays closed. */
@@ -68,6 +81,10 @@ export function PreviewOutline({ on, busy, under = UNDER_TOP, text, viewRef, cla
   under?: number;
   /** The text the preview draws. */
   text: string;
+  /** The view of a long document; it holds none for a short one. */
+  long?: RefObject<LongView | null>;
+  /** Another value when more of a long document was read. */
+  read?: number;
   /** The preview's scroll box. */
   viewRef: RefObject<HTMLDivElement | null>;
   className?: string;
@@ -78,10 +95,10 @@ export function PreviewOutline({ on, busy, under = UNDER_TOP, text, viewRef, cla
   const button = useRef<HTMLButtonElement>(null);
   // The headings jumped to near the end of a document cannot reach the top: where the last jump
   // went, and the scroll place it gave.
-  const went = useRef<{ el: HTMLElement; scrollTop: number } | null>(null);
+  const went = useRef<{ line: number; scrollTop: number } | null>(null);
   // After the paint: set in a layout effect, this would run the editor's own mount effects
   // before the person sees it (FileEditorCore.mountEdit.test).
-  useEffect(() => { if (on) setHeadings(readHeadings(viewRef.current)); }, [on, text, viewRef]);
+  useEffect(() => { if (on) setHeadings(readHeadings(viewRef.current, long?.current ?? null)); }, [on, text, read, long, viewRef]);
   const available = on && headings.length >= OUTLINE_FROM;
   const open = wanted && available && !busy;
   useEffect(() => { if (!open) setWanted(false); }, [open]);
@@ -91,11 +108,11 @@ export function PreviewOutline({ on, busy, under = UNDER_TOP, text, viewRef, cla
     if (!view) return -1;
     const last = went.current;
     if (last && Math.abs(view.scrollTop - last.scrollTop) <= 1) {
-      const at = headings.findIndex((h) => h.el === last.el);
+      const at = headings.findIndex((h) => h.line === last.line);
       if (at >= 0) return at;
     }
-    return readingAt(view, headings, under);
-  }, [headings, under, viewRef]);
+    return readingAt(view, headings, under, long?.current ?? null);
+  }, [headings, long, under, viewRef]);
 
   const close = useCallback((focus: HTMLElement | null) => {
     setWanted(false);
@@ -103,12 +120,15 @@ export function PreviewOutline({ on, busy, under = UNDER_TOP, text, viewRef, cla
   }, []);
   const go = (h: Heading) => {
     const view = viewRef.current;
+    const there = long?.current ?? null;
+    let { el } = h;
     if (view) {
-      view.scrollTop += (h.el.getBoundingClientRect().top - view.getBoundingClientRect().top) * rectToCssScale() - under;
-      went.current = { el: h.el, scrollTop: view.scrollTop };
+      if (there) el = there.goTo(h.line, under) ?? undefined;
+      else view.scrollTop += topOf(view, h, null) - under;
+      went.current = { line: h.line, scrollTop: view.scrollTop };
     }
     // reading goes on there by the keyboard too; a read-only preview's blocks take no focus
-    close(h.el.hasAttribute('tabindex') ? h.el : button.current);
+    close(el?.hasAttribute('tabindex') ? el : button.current);
   };
 
   if (!available) return null;
@@ -131,13 +151,15 @@ export function PreviewOutline({ on, busy, under = UNDER_TOP, text, viewRef, cla
       >
         <span className="material-symbols-outlined icon-sm" aria-hidden="true">toc</span>
       </button>
-      {open && <OutlineList headings={headings} reading={reading} viewRef={viewRef} button={button} onGo={go} onClose={close} />}
+      {open && <OutlineList headings={headings} more={!!long?.current && !long.current.doc.done} reading={reading} viewRef={viewRef} button={button} onGo={go} onClose={close} />}
     </>
   );
 }
 
-function OutlineList({ headings, reading, viewRef, button, onGo, onClose }: {
+function OutlineList({ headings, more, reading, viewRef, button, onGo, onClose }: {
   headings: Heading[];
+  /** The document is still being read: there may be others. */
+  more: boolean;
   reading: () => number;
   viewRef: RefObject<HTMLDivElement | null>;
   button: RefObject<HTMLButtonElement | null>;
@@ -153,7 +175,8 @@ function OutlineList({ headings, reading, viewRef, button, onGo, onClose }: {
   const [picked, setPicked] = useState<number | null>(null);
   useEffect(() => setPicked(null), [current]);
   const active = Math.min(picked ?? Math.max(0, current), headings.length - 1);
-  const top = Math.min(...headings.map((h) => h.level));
+  const top = headings.reduce((least, h) => Math.min(least, h.level), 6);
+  const { rows, inner } = useWindowedRows({ on: headings.length > ROWS_WHOLE, count: headings.length, estimate: rowHeight, keep: active });
   useEscape(true, () => onClose(button.current), list);
 
   const getTarget = useCallback((): PopoverTarget | null => {
@@ -207,9 +230,14 @@ function OutlineList({ headings, reading, viewRef, button, onGo, onClose }: {
       className="max-h-[min(26rem,50vh)] overflow-y-auto p-1 text-small outline-none"
       data-testid="preview-outline"
     >
-      {headings.map((h, i) => (
+      <div ref={inner} role="presentation">
+      {(rows ?? headings.map((_, i) => i)).flatMap((i, k, all) => { const h = headings[i]; return !h ? [] : [
+        ...(rows && i !== (k ? all[k - 1] + 1 : 0) ? [<div key={`gap-${i}`} data-gap="" role="presentation" />] : []),
         <div
           key={i}
+          data-row={i}
+          aria-posinset={i + 1}
+          aria-setsize={more ? -1 : headings.length}
           id={`${uid}-${i}`}
           role="option"
           aria-selected={i === active}
@@ -228,8 +256,10 @@ function OutlineList({ headings, reading, viewRef, button, onGo, onClose }: {
         >
           <span className="min-w-0 flex-1 truncate">{h.name}</span>
           {i === current && <span className="shrink-0 text-meta font-normal text-[var(--color-text-muted)]">{t('ui.PreviewOutline.here')}</span>}
-        </div>
-      ))}
+        </div>,
+      ]; })}
+      </div>
+      {more && <div role="presentation" className="px-2 py-1 text-meta text-[var(--color-text-muted)]" data-testid="outline-reading">{t('ui.LongMarkdown.reading')}</div>}
     </div>
     </div>,
     document.body,
