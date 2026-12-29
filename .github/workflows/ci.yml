@@ -170,9 +170,10 @@ jobs:
 
       - name: Run BVT tests (macOS)
         # Blocking gate, the same allowlist as the Linux job (tests/bvt_manifest.txt). The cap
-        # is a hang guard: the run took ~5 min on the Linux runner and ~7 min on a loaded Mac.
+        # is a hang guard, so well above a slow run: green ones take 9-11 min serially here,
+        # and one whose every test had passed was cut at 12.
         run: bash scripts/run_bvt.sh
-        timeout-minutes: 12
+        timeout-minutes: 25
 
   # ── Backend Windows: smoke import (~1min) ────────────────────
   # Catches Unix-only imports (fcntl, resource, grp) that crash on Windows.
