@@ -1849,7 +1849,7 @@ body {
 .long-text-gutter.takes-press .long-text-number:hover { background: var(--color-hover); color: var(--color-text); }
 .long-text-number[data-tone="open"] { background: color-mix(in srgb, var(--color-primary) 15%, transparent); color: var(--color-primary); }
 .long-text-number[data-tone="said"] { background: color-mix(in srgb, var(--color-warning) 14%, transparent); color: var(--color-warning); }
-.long-text-number[data-tone="done"] { background: color-mix(in srgb, var(--color-success) 14%, transparent); color: var(--color-success); }
+.long-text-number[data-tone="done"] { background: color-mix(in srgb, var(--color-status-success) 14%, transparent); color: var(--color-status-success); }
 .long-text-number[data-tone="said"]::before, .long-text-number[data-tone="done"]::before {
   content: 'chat'; position: absolute; left: 0.25rem; font-family: 'Material Symbols Outlined Variable', 'Material Symbols Outlined'; font-size: 0.9rem;
 }
