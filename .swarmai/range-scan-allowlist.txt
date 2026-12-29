@@ -299,3 +299,4 @@ ab8a0e3843da568b  # f774343b1 docs/decks/autonomous-factory/en.html:1817: the de
 5e1bc7d9b4f05f6b  # f774343b1 docs/decks/autonomous-factory/en.html:2346: the decimals of an SVG path coordinate, no account
 34426a42c3a4a30d  # f774343b1 docs/decks/autonomous-factory/zh.html:1827: the decimals of an SVG path coordinate, no account
 984127b3c280f349  # f774343b1 docs/decks/autonomous-factory/zh.html:2362: the decimals of an SVG path coordinate, no account
+c48c395a5c1c0f63  # 15b6dab49 commit message: the example coordinate the message quotes, no account
