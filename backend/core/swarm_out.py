@@ -1902,7 +1902,8 @@ async def _dispatch_spec_on(deadline: "_Deadline", ws: Path, lead: Any, handle: 
 
 
 async def _release_failed_round(car: Any, handle: RunHandle, dispatch_id: str) -> None:
-    """Release a round whose dispatch failed (the carrier's ``release``), whatever happens
+    """Release a round whose dispatch failed, or that a correction left behind silent (the
+    carrier's ``release``), whatever happens
     to the request meanwhile: a cancel does not stop it. Never raises: a round that was
     not released ends on its own when idle (logged)."""
     task = asyncio.ensure_future(asyncio.wait_for(car.release(handle, dispatch_id), 4 * RELEASE_WAIT_S))
@@ -1913,7 +1914,7 @@ async def _release_failed_round(car: Any, handle: RunHandle, dispatch_id: str) -
     except asyncio.CancelledError:
         raise                     # the caller was cancelled meanwhile: the release goes on alone
     except Exception as e:  # noqa: BLE001 — logged; the dispatch's own failure is what is raised
-        logger.warning("swarm_out: releasing the failed round of %s failed (%s)", dispatch_id, type(e).__name__)
+        logger.warning("swarm_out: releasing a round of %s failed (%s)", dispatch_id, type(e).__name__)
 
 
 #: releases of failed rounds in progress (a reference keeps each alive until it ends)
@@ -3617,6 +3618,13 @@ async def _compute_runs() -> dict[str, Any]:
             r["state"], r["state_reason"] = state, reason
             if state == "running" and event_at is not None:
                 r["last_event_at"] = event_at
+            silent_since = getattr(scoped[id(r)][1], "silent_since", None)
+            if state == "stopped" and id(r) in scoped_state and silent_since is not None:
+                # it stopped only because its machine fell silent: since when (a dead machine
+                # and one whose writes fail look the same: core/swarm_out_settle machine_silent)
+                sign = silent_since(scoped[id(r)][0])
+                if sign is not None:
+                    r["silent_since"] = sign
             continue
         at = (r["hive_id"], r.get("session_id"))
         state, reason = run_state(r, status_of.get(r["hive_id"]),
@@ -3920,7 +3928,7 @@ async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _
         async with _round_lock(dispatch_id):
             target = await reopen(handle, dispatch_id, deadline)
             if target != handle:
-                took: dict[str, bool] = {"kept": False}
+                took: dict[str, bool] = {"kept": False, "recorded": False}
                 try:
                     # the new round's own DISPATCH_DEADLINE_S from when it opened, as before
                     return await _rerun_on_new_round(row, dispatch_id, target, text, kept, origin, took,
@@ -3931,6 +3939,15 @@ async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _
                     if getattr(registry.carrier(target.carrier), "run_scoped", False) and not took["kept"]:
                         await _release_failed_round(registry.carrier(target.carrier), target, dispatch_id)
                     raise
+                finally:
+                    may_run = getattr(car, "may_still_run", None)
+                    if took["recorded"] and may_run is not None and may_run(handle):
+                        # the round before only fell silent (its heartbeat may be back by now):
+                        # nothing proves its machine is gone, and nothing reads it any more.
+                        # Stopped, it does not work on unseen
+                        task = asyncio.ensure_future(_release_failed_round(car, handle, dispatch_id))
+                        _REFRESHES.add(task)
+                        task.add_done_callback(_REFRESHES.discard)
     conn = await registry.carrier(target.carrier).connect(target)
     pin = None
     if _pipeline_task(row):
@@ -4054,8 +4071,8 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
     returned commits, already in its inbox), and a new session with the original task,
     the last round's report and the correction, pinned to the run's Project Agent. The
     round is kept as the run's current one once its session took the correction
-    (``_add_round``, ``took["kept"]`` set just before); the caller releases it when this
-    fails before that."""
+    (``_add_round``, ``took["kept"]`` set just before, ``took["recorded"]`` once it is); the
+    caller releases it when this fails before that."""
     from core import swarm_out_results
     from core.carriers import registry
     from core.project_registry import get_swarmws
@@ -4124,13 +4141,16 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
             # it may be running the correction: kept as the current round, unnamed
             took["kept"] = True
             await asyncio.to_thread(_add_round, dispatch_id, target, None)
+            took["recorded"] = True
             raise SwarmOutMaybeSent(f"Hive {conn['name']} took the correction but did not name its session; "
                                     "it may be running there") from None
     took["kept"] = True
     if not isinstance(sid, str) or not KEY_RE.match(sid):
         await asyncio.to_thread(_add_round, dispatch_id, target, None)
+        took["recorded"] = True
         raise SwarmOutMaybeSent("the new round did not name its session; the correction may be running there")
     await asyncio.to_thread(_add_round, dispatch_id, target, sid)
+    took["recorded"] = True
     await asyncio.to_thread(swarm_out_results.turn_started, dispatch_id)
     _refresh_soon()
     out: dict[str, Any] = {"sent": True, "round": target.round}

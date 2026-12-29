@@ -372,3 +372,47 @@ def test_the_command_stops_on_the_hive_after_its_timeout(monkeypatch):
     assert hd._ssm_run(Session(), "us-east-1", "i-0abc", "echo") == "@@ state 0 0\n"
     assert seen["Parameters"]["executionTimeout"] == [str(hd.SSM_TIMEOUT_S)]
     assert seen["Parameters"]["commands"] == ["echo"] and seen["InstanceIds"] == ["i-0abc"]
+
+
+def test_a_memory_surge_in_the_journal_before_an_unannounced_start(tmp_path):
+    """Run for real: the surge and the command ended for memory are told when the daemon came
+    back without having been stopped, however many samples it wrote since, and no surge is
+    when it was stopped."""
+    bin_dir, journal = tmp_path / "bin", tmp_path / "journal.txt"
+    bin_dir.mkdir()
+    _stub(bin_dir, "journalctl", f'''for a in "$@"; do case "$a" in -k|_PID=1) exit 0;; esac; done
+exec cat "{journal}"
+''')
+    for name in ("systemctl", "free", "uptime"):
+        _stub(bin_dir, name, "echo ok\n")
+    if subprocess.run(["bash", "-c", "command -v tac"], capture_output=True).returncode != 0:
+        _stub(bin_dir, "tac", 'exec tail -r "$@"\n')          # macOS has no tac
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    def line(minute, text):
+        return f"2026-11-02T{6 + minute // 60:02d}:{minute % 60:02d}:00+0000 ip-10 swarmai-hive[9]: {text}\n"
+
+    def sample(minute, mb):
+        return line(minute, f"lifecycle_manager.memory_sample total={mb}MB sessions=[{SID[:8]}={mb}MB(peak={mb}MB,IDLE)]")
+
+    def found(*lines):
+        journal.write_text("".join(lines))
+        r = subprocess.run(["sh", "-c", hd.script(SID, T0, T1)], env=env, capture_output=True, text=True, timeout=60)
+        assert (r.returncode, r.stderr) == (0, "")
+        return hd.findings(hd.parse(r.stdout), SID)
+    before = [*(sample(m, 300) for m in range(20)), sample(20, 400), sample(21, 15100)]
+    ended = line(21, "command_memory.ended pid=7 name=node rss=15000MB available=9MB total=16000MB session=another-run")
+    after = [line(40, "INFO:     Started server process [12]"), *(sample(m, 500) for m in range(41, 100))]
+    oom, surge = found(*before, ended, *after)
+    assert (oom["kind"], oom["by"], oom["own"]) == ("oom_kill", "swarmai", False)
+    assert (surge["kind"], surge["peak_mb"], surge["from_mb"], surge["at"], surge["next_line_at"]) == (
+        "memory_surge", 15100, 300, "2026-11-02T06:21:00", "2026-11-02T06:40:00")
+    # an earlier stop explains nothing once the daemon had started again
+    early = [line(1, "session_router.disconnect_all: killing 1 units"), line(2, "INFO:     Started server process [8]")]
+    assert [f["kind"] for f in found(*before[:1], *early, *before[3:], *after)] == ["memory_surge"]
+    # it went down again, and the daemon was cut off for another reason later
+    assert found(*before, *(sample(m, 300) for m in range(22, 40)), *after) == [{"kind": "none_seen"}]
+    for minute in (22, 39):
+        stopped = line(minute, "session_router.disconnect_all: killing 1 units")
+        closed = line(minute, "session_router.disconnect_all: closed 1 units in 40 ms")     # it logs on as it stops
+        assert found(*before, stopped, closed, *after) == [{"kind": "none_seen"}], minute

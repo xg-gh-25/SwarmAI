@@ -318,7 +318,7 @@ class TestMemoryPressureKillIsNotCoordinated:
         mgr._router.list_units.return_value = [unit]
 
         with patch("core.resource_monitor.resource_monitor") as rm:
-            rm.system_memory.return_value = SimpleNamespace(percent_used=95.0)
+            rm.system_memory.return_value = SimpleNamespace(percent_used=95.0, measured=True)
             rm.process_tree_rss.return_value = 3 * 1024**3
             await mgr._check_memory_pressure()
 

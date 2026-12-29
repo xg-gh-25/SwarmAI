@@ -84,6 +84,7 @@ check "^backend/skills/"               "skills/ directory"
 check "^backend/context/"              "context/ templates"
 check "^backend/hive/"                 "hive/ module (provisioner, etc.)"
 check "^backend/generated/apps_index.json$" "generated App index (hive/release.sh renders it)"
+check "^desktop/resources/default-agent.json$" "default-agent.json (the default agent's settings)"
 
 echo ""
 echo "Frontend:"

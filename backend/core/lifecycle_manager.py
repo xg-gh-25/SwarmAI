@@ -29,7 +29,7 @@ import os
 import re
 import subprocess
 import time
-from core import executors
+from core import command_memory, executors
 from core.awake_clock import awake_time  # liveness durations exclude sleep
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
@@ -171,6 +171,9 @@ class LifecycleManager:
         # (core.ingestion.main_loop; the in-process Brain setup resume job reads it).
         from core.ingestion.main_loop import set_loop
         set_loop(asyncio.get_running_loop())
+        # the command that fills the machine goes, not the machine: this loop looks once a
+        # minute, a command can take all of it in less (Linux only)
+        command_memory.start()
         # Defer reaping to background — never block startup
         asyncio.create_task(self._startup_background_tasks())
         self._loop_task = asyncio.create_task(
@@ -201,6 +204,7 @@ class LifecycleManager:
                 await self._loop_task
             except asyncio.CancelledError:
                 pass
+        command_memory.stop()
         if self._hook_executor:
             await self._hook_executor.drain(timeout=10.0)
         logger.info("LifecycleManager stopped")
@@ -1403,8 +1407,10 @@ class LifecycleManager:
         Tier 1 (>90%): Evict ALL IDLE units (heaviest first) until memory
           drops below threshold or no IDLE units remain.  Previous behavior
           evicted only one per 60s cycle — too slow when memory spikes.
-        Last resort (>90%, no IDLE unit was left to evict this cycle): kill the
-          heaviest STREAMING session, one per cycle. It is the only kill of a
+        Last resort (>90%, no IDLE unit was left to evict this cycle): end the
+          largest command process when it makes up at least half of the heaviest
+          STREAMING session (its session goes on and is told: core/command_memory,
+          Linux), else kill that session, one per cycle. It is the only kill of a
           working session for memory: a session's own size never ends it, since
           its process tree holds the tests and builds it runs. It keeps the
           session id, so the next message resumes.
@@ -1501,7 +1507,10 @@ class LifecycleManager:
             mem = resource_monitor.system_memory()
             if rss_map and mem.percent_used >= self.MEMORY_EVICT_PCT:
                 heaviest = max(rss_map, key=rss_map.get)
-                if heaviest.state == SessionState.STREAMING:  # TOCTOU across the read
+                if mem.measured and await asyncio.to_thread(
+                        command_memory.end_largest, rss_map[heaviest] // 1024 // 2):
+                    return  # the next cycle sees the freed memory
+                if heaviest.state == SessionState.STREAMING:  # TOCTOU across the reads
                     logger.warning(
                         "lifecycle.streaming_pressure_kill session=%s "
                         "system_used=%.1f%% > evict_pct=%.0f%% rss=%dMB "

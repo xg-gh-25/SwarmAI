@@ -57,6 +57,14 @@ run summary (core/swarm_out_follow) carry a ``note`` saying what came back (``lo
 the desktop panel shows the stage and the ``no_result`` why text, not the note): the
 dispatching agent may discard it (core/swarm_out_actor), as nothing can arrive any more.
 
+A round whose machine fell silent (no heartbeat, nothing written) reads as stopped, but
+nothing proves it is gone: its store may only refuse its writes for a while. Once its store
+was read whole for INTERRUPTED_AFTER_S and still brought no final result
+(``machine_silent``), the run is ``stopped`` / ``no_result`` too, with its own ``note``
+(``silent_note``): its agent is woken and may re-run or discard it. This is no record: no
+``end`` is written, and a round that shows itself again (or its result) puts the run back
+where it stands.
+
 Settling tells the Hive to remove the task's workspace (``Hive/work/<id>/`` and
 ``Outputs/<id>/``), so code and files must have left it first: for a task that delivers
 commits, commits the Hive could not seal into a bundle (``unsealed``) and a repository
@@ -966,9 +974,25 @@ def interrupted(row: dict, res: Optional[dict], kept: Optional[dict]) -> bool:
     return since is not None and (datetime.now(timezone.utc) - since).total_seconds() >= INTERRUPTED_AFTER_S
 
 
+def machine_silent(row: dict, kept: Optional[dict]) -> Optional[dict]:
+    """``{"since"}`` (the last sign of life) when the run's machine fell silent and what it
+    had written was read whole, again and again for INTERRUPTED_AFTER_S, with no final result
+    (core/swarm_out_results ``silence_of``); None otherwise, and at once when the round shows
+    itself again or its result comes."""
+    from core import swarm_out_results
+    res = row.get("result") if isinstance(row.get("result"), dict) else None
+    if row.get("state") != "stopped" or _final(res):
+        return None
+    mark = swarm_out_results.silence_of(row, kept) or {}
+    first, last = _iso(mark.get("since")), _iso(mark.get("last"))
+    if first is None or last is None or (last - first).total_seconds() < INTERRUPTED_AFTER_S:
+        return None
+    return {"since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mark["sign"]))}
+
+
 def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     """``{"stage", "actions", "why", "verdict", "code", "settles", "why_not", "settled",
-    "result_lost", "note"}``
+    "result_lost", "machine_silent", "note"}``
     for one row with its public ``result`` attached; ``kept`` is the run's kept record
     (core/swarm_out_results.load: its ``records`` and its whole ``result``), or None.
 
@@ -1050,10 +1074,14 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     # the round's result can no longer come: its store was read whole after its machine
     # could write nothing more (``result_lost``); nothing else will be pulled for it
     lost = result_lost(row, kept)
+    # its machine fell silent with nothing back: most likely gone, but nothing proves it
+    silent = None if lost else machine_silent(row, kept)
+    # its turn was cut off: that is why it stopped, silent or not
+    cut_off = interrupted(row, res, kept)
     # nothing more is pulled: the Hive is stopped or gone, the round's machine can write
     # nothing more (also when its result did come but its record was never closed: its
-    # lessons never come), or the records backstop passed
-    pulled_out = gone or bool(_round_end(row, kept)) or row.get("state_reason") == "hive_stopped" or (
+    # lessons never come) or fell silent, or the records backstop passed
+    pulled_out = gone or bool(_round_end(row, kept) or (silent and not cut_off)) or row.get("state_reason") == "hive_stopped" or (
         recs is not None and recs.get("closed") is not True
         and hive_records.backstop_passed(recs.get("last_at") or row.get("sent_at")))
     closed = recs.get("closed") if recs else None           # None: this run keeps no record
@@ -1100,8 +1128,10 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
         # no session runs on a stopped Hive, and its result was not fetched before it
         # stopped: stopped, never "running" (the result is read once the Hive runs again)
         stage, why = "stopped", "hive_stopped"
-    elif interrupted(row, res, kept):
+    elif cut_off:
         stage, why = "stopped", "no_record"                # cut off: re-run it
+    elif silent:
+        stage, why = "stopped", "no_result"                # until the round shows itself again
     elif state == "running" or res is None or not _final(res):
         stage = "running"
     elif verdict == "reverted":
@@ -1150,8 +1180,9 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
            "settles": not why_not and (state == "stopped" or (abandoned and state != "running")
                                        or (run_end and state == "waiting")),
            "why_not": why_not, "settled": settled,
-           "result_lost": lost,
-           "note": start_failed_note(row) if why == "start_failed" else lost_note(row, lost) if lost else None}
+           "result_lost": lost, "machine_silent": silent,
+           "note": start_failed_note(row) if why == "start_failed" else lost_note(row, lost) if lost
+           else silent_note(row, silent) if silent and why == "no_result" else None}
     if child:
         # the lead run's commands on its child (core/swarm_out_actor reads these for it):
         # take it (accept, variant child), correct it (rerun), stop, discard
@@ -1329,9 +1360,25 @@ def lost_note(row: dict, lost: dict) -> str:
     ended, that nothing more can arrive, and what did come back (the files placed in the
     Brain, files that came back but could not be placed, commit bundles with no result to
     land them by). Blocking (small file reads)."""
+    how = _END_WORDS.get(lost.get("why") or "", f"ended ({lost.get('why')})")
+    return (f"The worker's session {how} before its final result came back. Its result store was "
+            f"read after the session could write nothing more, so nothing more will arrive. "
+            f"What came back: {_came_back(row)}. Discard it, or re-run it to finish the work.")
+
+
+def silent_note(row: dict, silent: dict) -> str:
+    """The ``note`` of a run whose machine fell silent (``machine_silent``; read where
+    ``lost_note`` is): since when, what came back, and that it may still come back."""
+    return (f"Its machine has shown no sign of life since {silent['since']} and brought no final result: it is "
+            f"most likely gone. What came back: {_came_back(row)}. `diagnose` it first: log lines newer than that "
+            "mean it still works and only its writes fail (then wait: the run reads as running again by itself). "
+            "Else re-run it, or discard it and send the task again: either one gives this machine up and stops it.")
+
+
+def _came_back(row: dict) -> str:
+    """What a run with no final result brought here, in words (``lost_note``). Blocking."""
     from core import hive_files, hive_records
     did = str(row.get("dispatch_id") or "")
-    how = _END_WORDS.get(lost.get("why") or "", f"ended ({lost.get('why')})")
     placed = [p for p in hive_files.placed(did) if isinstance(p, dict)]
     here = sorted({p["local"] for p in placed if isinstance(p.get("local"), str) and p["local"]})
     unplaced = sum(1 for p in placed if not p.get("local"))
@@ -1351,10 +1398,7 @@ def lost_note(row: dict, lost: dict) -> str:
         parts.append(f"{bundles} commit bundle{'' if one else 's'} with no result naming "
                      f"{'its' if one else 'their'} repository, so not landed (kept on this host with "
                      f"the run's records, {_shown(str(hive_records.local_dir(did)), 200)}, until they expire)")
-    came = "; ".join(parts) if parts else "nothing"
-    return (f"The worker's session {how} before its final result came back. Its result store was "
-            f"read after the session could write nothing more, so nothing more will arrive. "
-            f"What came back: {came}. Discard it, or re-run it to finish the work.")
+    return "; ".join(parts) if parts else "nothing"
 
 
 def _iso(v: Any) -> Optional[datetime]:
@@ -1456,7 +1500,7 @@ def annotate(rows: list[dict], can_tell: bool = True) -> list[dict]:
                 if "lead_actions" in d:
                     r["lead_actions"] = d["lead_actions"]
                 r["settle"] = {"code": d["code"], "why_not": d["why_not"], "settled": None,
-                               "result_lost": d["result_lost"]}
+                               "result_lost": d["result_lost"], "machine_silent": d["machine_silent"]}
                 r["note"] = d["note"]
                 r["funnel"], r["person_decisions"] = d["funnel"], d["person_decisions"]
                 r["person_handled"] = d["person_handled"]

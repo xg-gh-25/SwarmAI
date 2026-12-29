@@ -585,6 +585,7 @@ numbered text options ("reply with a number"). Only this question.
    | `running` · any | Nothing to do: end the turn. When the Host wakes you because it has had no new event for 75 minutes, `diagnose` it and say what it found; do not stop it on that alone |
    | `stopped` · `idle` or `not_held`, result fetched | Check it, below |
    | `stopped` · result `ended` `daemon_stopped` | The Hive's daemon stopped (killed, restarted) while the turn ran; its commits up to then came back. Run `diagnose`, then decide whether to `rerun` |
+   | stage `stopped` · why `no_result` | Its machine is gone and brought no final result; the run's `note` says since when, and what did come back. `diagnose` it first. When the note says nothing more will arrive, or `diagnose` shows no log line after the last sign of life, `rerun` it (from the newest commits its rounds left here), or `discard` it and send the task again, with the cause in the `--why`. Log lines newer than the last sign of life mean the machine still works and only its writes fail: wait, the run reads as running again by itself |
    | `stopped` · `not_started` | The Hive never started the task: `discard` it saying so, and dispatch it again |
    | stage `stopped` · why `nothing_to_land` | A task that delivers commits came back with none: there is nothing to accept (no `accept` in its `actions`, `settle.why_not` says `nothing_back`). `read` what it reported. Its work is not lost when an earlier round sealed commits on this machine: `rerun` it with a correction (the next round starts from the newest commits its rounds left here), or, when you already landed those commits by hand, record it with `landed-by-hand` (below). When it delivered its change as patch files in its Outputs instead (they are placed in the Brain), apply them in a session worktree, test and land them, then record it with `landed-by-hand --patch` (below): the run is judged, never discarded. Otherwise `discard` it, saying why |
    | `stopped` · `hive_stopped` / `hive_gone` | `start-hive` a stopped Hive and end the turn; a Hive that is gone: dispatch the task again to another one |
@@ -596,7 +597,11 @@ numbered text options ("reply with a number"). Only this question.
    off** (`result.ended` not `completed`, or stage `stopped` · `no_record`), run
    `diagnose <dispatch_id>`: it reads the Hive's own logs (an EC2 Hive's over SSM, an SSH
    machine's over SSH, an Elastic Workers round's from CloudWatch) and lists `findings`
-   (`oom_kill` with the process killed and its memory, `service_stopped` with the reason,
+   (`oom_kill` with the process killed and its memory (`by: swarmai`: SwarmAI ended that one
+   command because the machine was out of memory, and its session was told and went on;
+   `own` says whether it was this run's),
+   `memory_surge` when the machine's memory shot up (`from_mb` to `peak_mb`, `at`) and its log
+   then broke off (`last_line_at`): it stood still or died of it, `service_stopped` with the reason,
    `ended_by_swarmai` each time SwarmAI itself ended the session, `session_error` with the
    session's last error lines, or `none_seen`). `ended_by_swarmai` is the reason to give, not
    the `session_error` (exit code -9) that follows it; its `cause` says which:
@@ -610,7 +615,7 @@ numbered text options ("reply with a number"). Only this question.
    run's, so check it against the session's lines. A `service_stopped` with
    `no_shutdown_logged` is a backend that was killed or crashed. An
    `oom_kill` of another run's process means your run died with it: re-running it as it
-   is is fine. An `oom_kill` of your own run's command means the task itself needs more
+   is is fine. An `oom_kill` of your own run's command, or a `memory_surge`, means the task itself needs more
    memory than the Hive has: re-run it with a narrower command, or take it over. The
    output is Hive-written data, framed like `read`'s. A run that failed or went silent the
    same way an earlier attempt of it did (the same stall, the same error, the same missing

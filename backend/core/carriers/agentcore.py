@@ -40,7 +40,10 @@ and its ``runtime_arn`` (one per account, §6.8). A run round is one runtime ses
   fail for a while look the same). A round without one (an image older than the
   heartbeat) that reads ``running`` (or nothing) and has written nothing to its bridge
   for ``QUIET_END_S`` (S3's own times, ``_quiet_since``) reads as stopped the same way
-  (``quiet``, reason ``idle``), never recorded either: the platform has no read of a
+  (``quiet``, reason ``idle``), never recorded either. ``silent_since`` gives the last sign
+  of life of a round ended so: once its store was read whole and still brought nothing for a
+  while, the run is shown stopped (core/swarm_out_settle ``machine_silent``), and as running
+  again when the round shows itself. The platform has no read of a
   runtime session's status (``InvokeAgentRuntime`` on a stopped one boots a new microVM),
   so S3 is the only witness. A round whose dispatched session was refused before it named
   itself ends at once (state.json's final ``crashed`` with ``why`` ``start_failed``:
@@ -971,8 +974,28 @@ def event_time_of(hb: Any, now: float) -> Optional[float]:
     return float(t) if _finite(t) and t > 0 else None
 
 
+#: sid -> the round's last sign of life (epoch seconds), while the latest read of its S3
+#: prefix ends it only by silence (UNRECORDED_ENDS); gone once a read shows it open, or
+#: ended by its own word. Read by ``AgentCoreCarrier.silent_since``
+_silent_signs: dict[str, float] = {}
+
+
 def _ended_in_s3(s3: Any, bucket: str, sid: str, opened_at: Any = None) -> Optional[str]:
-    """Why the round's S3 prefix says it ended, else None: ``carrier_replaced`` / ``ended``
+    """``_read_end``'s reason, its last sign of life kept in ``_silent_signs`` when the end is
+    only silence. A read that raises leaves what the last one kept. So does one past the
+    lifetime that shows no end: ``quiet`` is not looked for there, and the round did not come
+    back."""
+    why, sign = _read_end(s3, bucket, sid, opened_at)
+    if sign is not None:
+        _silent_signs[sid] = sign
+    elif why or not _finite(opened_at) or _now() - float(opened_at) <= MAX_RUN_S - END_MARGIN_S:
+        _silent_signs.pop(sid, None)
+    return why
+
+
+def _read_end(s3: Any, bucket: str, sid: str, opened_at: Any) -> tuple[Optional[str], Optional[float]]:
+    """(why the round's S3 prefix says it ended, its last sign of life when that end is only
+    silence), (None, None) when it shows no end: ``carrier_replaced`` / ``ended``
     / ``expired_sealed`` / ``crashed`` (final) / ``start_failed`` (a final ``crashed`` whose
     ``why`` says the dispatched session was refused before it named itself: ``ended``
     reads its ``reason``, ``_start_failed_reason``) from state.json, ``closed`` when its records
@@ -987,15 +1010,15 @@ def _ended_in_s3(s3: Any, bucket: str, sid: str, opened_at: Any = None) -> Optio
     st = _get_json(s3, bucket, f"bridge/{sid}/state.json", SMALL_OBJECT_MAX)
     word = st.get("state") if isinstance(st, dict) else None
     if word == "replaced":
-        return "carrier_replaced"
+        return "carrier_replaced", None
     if word == "ended":
-        return "ended"
+        return "ended", None
     if word == "expired":
-        return "expired_sealed"
+        return "expired_sealed", None
     if word == "crashed" and st.get("restarting") is False:
         if st.get("why") == "start_failed":
-            return "start_failed"
-        return "crashed"
+            return "start_failed", None
+        return "crashed", None
     prefix = f"bridge/{sid}/records/manifest/"
     after = _manifest_seen.get(sid, prefix)
     for _ in range(LIST_PAGES_MAX):
@@ -1008,7 +1031,7 @@ def _ended_in_s3(s3: Any, bucket: str, sid: str, opened_at: Any = None) -> Optio
             except ValueError:
                 e = None
             if isinstance(e, dict) and e.get("kind") == "closed":
-                return "closed"
+                return "closed", None
             after = key
             _manifest_seen[sid] = key
         if not page.get("IsTruncated") or not keys:
@@ -1017,14 +1040,14 @@ def _ended_in_s3(s3: Any, bucket: str, sid: str, opened_at: Any = None) -> Optio
         raise AgentCoreError("the round's record manifest is too long to read in one check")
     alive = _alive_at(s3, bucket, sid, st)
     if alive is not None and _now() - alive[0] > alive[1] + IDLE_TIMEOUT_S + END_MARGIN_S:
-        return "heartbeat_lost"
+        return "heartbeat_lost", alive[0]
     # before the lifetime only: past it the round's age decides (``ended``)
     if alive is None and word in (None, "running") and _finite(opened_at) \
             and QUIET_END_S < _now() - float(opened_at) <= MAX_RUN_S - END_MARGIN_S:
         last = _quiet_since(s3, bucket, sid)
         if last is not None and _now() - max(last, float(opened_at)) > QUIET_END_S:
-            return "quiet"
-    return None
+            return "quiet", max(last, float(opened_at))
+    return None, None
 
 
 def _start_failed_reason(s3: Any, bucket: str, sid: str) -> Optional[str]:
@@ -1794,6 +1817,7 @@ class AgentCoreCarrier:
         from core import executors
         why = await executors.run_in("elastic_s3", _marked_end, sid)
         if why:
+            _silent_signs.pop(sid, None)      # it ended by more than silence
             return why
         try:
             s3 = await self._s3(handle)
@@ -1930,6 +1954,23 @@ class AgentCoreCarrier:
         if word in _STATES:
             return _STATES[word]
         return ("unknown", "starting") if _now() - float(handle.opened_at or 0) < 10 * START_S else ("unknown", "hive_silent")
+
+    def may_still_run(self, handle: RunHandle) -> bool:
+        """No end of the round is recorded here: it is open, or it only fell silent (an end
+        that is never recorded, UNRECORDED_ENDS), so its machine may still work. One small
+        file; asks S3 nothing."""
+        return _marked_end(handle.run_ref or "") is None
+
+    def silent_since(self, handle: RunHandle) -> Optional[float]:
+        """The round's last sign of life (epoch seconds) when its latest read ended it only by
+        silence (a stale heartbeat, nothing written: UNRECORDED_ENDS), else None. Such an end
+        is an observation of now: a round that shows itself again has none, and one that goes
+        silent again has another. Memory only; asks S3 nothing (``state`` just did)."""
+        try:
+            sid, _did, _rnd = _parse_handle(handle)
+        except ValueError:
+            return None
+        return _silent_signs.get(sid)
 
     def end_detail(self, handle: RunHandle) -> Optional[str]:
         """Why the round ended, in the words its Hive gave, when its end carries them (a

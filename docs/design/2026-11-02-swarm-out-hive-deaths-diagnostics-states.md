@@ -2,7 +2,7 @@
 title: "Swarm Out: why Hive runs die, a diagnostics read, run states to merge"
 date: 2026-11-02
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-29
 project: SwarmAI
 status: r2, review findings folded in; waiting for XG
 ---
@@ -62,9 +62,30 @@ the time of writing. After it publishes, `update-hive` both Hives, then check
 **What still holds after the fix (not addressed here).** Admission is decided once, at
 spawn (`core/resource_monitor.py:178`, 90% of memory); growth after that is not bounded,
 and there is no swap. Two heavy commands can still fill the machine; it can stall before
-the kernel kills, and the largest process can be a run's own `claude` CLI. No case has
-been observed with the new unit; per P9 nothing is built for it until one is. Round 3
-(§4) expects a Hive that may stop answering for a while.
+the kernel kills, and the largest process can be a run's own `claude` CLI. No case had
+been observed with the new unit, so nothing was built for it then.
+
+**The case came on 2026-12-29** (an Elastic Workers run, 32 GB, no swap set up in its
+image). The session's process tree was 325 MB at 07:35:54 and 14.8 GB at 07:36:54; the
+backend wrote its last line within the next minute, and neither it nor the supervisor, a
+process of its own, wrote anything until the platform's SIGTERM at 08:12. At that rate the
+memory was full before the lifecycle loop's next look (one a minute). A kill by the kernel
+would have left one of the two writing, so the machine most likely stood still, dropping
+and re-reading the pages of running programs (inferred: a microVM's kernel log is not
+readable). Built for it, `core/command_memory` (its module doc has the rules):
+
+- every agent Bash command raises its own `oom_score_adj` (the exec shims' env file), so the
+  kernel takes a command before the backend, the CLI or the person's programs;
+- a thread of the backend reads `/proc/meminfo` up to ten times a second and, below 5% (at
+  most 1.5 GB) available, ends the largest marked process before the machine stands still,
+  and looks again once that process is gone. It never looks at a command's size while there
+  is memory left: a large build runs through;
+- the session is told in that command's result, and `diagnose` lists it as an `oom_kill`
+  with `by: swarmai`;
+- above 90% the lifecycle loop ends such a command before it ends the session, when the
+  command is at least half of it.
+
+Not covered: the CLI itself growing, and macOS and Windows, which page to disk.
 
 ## 2. Diagnostics the dispatching agent can read
 
@@ -100,7 +121,9 @@ an other-account purpose, `accounts.py:49`, so it must not be used here.)
      _PID=1`): `Failed with result`, `killed by the OOM killer`, `Started`, `Stopped`.
   3. kernel lines in the window matching the OOM killer.
   4. the daemon's service-level lines (`memory_sample`, `memory_warning`,
-     `disconnect_all`, startup): the newest 40.
+     `disconnect_all`, startup): the newest 40. In a section of their own, so that later
+     samples do not push them out: the samples that show a jump, the last one before each
+     start, commands ended for memory, stops and starts.
   5. the lines in which SwarmAI itself ended this session (memory pressure, a timeout, a
      Stop), apart so that later work does not push them out.
   6. the daemon's lines naming this session id, without uvicorn access lines (they name
@@ -110,7 +133,11 @@ an other-account purpose, `accounts.py:49`, so it must not be used here.)
 - `findings`: a deterministic list from those sections, no model: `oom_kill` (from 3:
   victim name, RSS, memcg, time), `service_stopped` (from 2: the result and the time, one
   per stop, so a later restart does not hide an earlier one), `ended_by_swarmai` (from 5,
-  with its cause), `session_error` (the session's own error lines, from 6), `none_seen`.
+  with its cause), `memory_surge` (from 4: the memory at least doubled to 2.5 GB or more
+  within five minutes and the log then broke off: the peak, its time, from what, and the
+  last line before the break; never after a stop the backend logged), `session_error` (the session's own error lines, from 6),
+  `none_seen`. On an EC2 or SSH machine a break is a backend start with no stop before it;
+  an Elastic round's own lines are all read, so there any silence of five minutes is one.
 - Route `GET /api/swarm-out/runs/{dispatch_id}/diagnostics`; a row in `swarm_out_ops`
   with callers `(person, owner_agent)`, weight `read`; CLI `swarm_out diagnose
   <dispatch_id>` (and its entry in the CLI-ops test). One SSM call per run per minute: a

@@ -24,14 +24,19 @@ each section within its own byte budget (the whole under 22 KB): a section keeps
 newest WHOLE lines and says how many it left out. Sections, in order: ``state`` (the
 service's memory settings and restarts, ``free``, ``uptime``), ``systemd`` (systemd's own
 lines for the unit: failures, stops, starts), ``kernel`` (OOM killer lines), ``service``
-(the daemon's memory samples and warnings, ``disconnect_all``, startup), ``ends`` (the
+(the daemon's memory samples and warnings, ``disconnect_all``, startup), ``memory`` (apart, so
+that later samples do not push them out: the samples that show a jump, the last one before
+each start, commands ended for memory, stops and starts), ``ends`` (the
 lines in which SwarmAI ended this session, ``ENDS_RE``, apart so that a session that went on
 working does not push its own end out of the budget) and ``session``
 (the daemon's lines naming this run's session, without uvicorn access lines, which name
 it on every records poll). ``findings`` is a deterministic list built from them, no
 model: ``oom_kill``, ``service_stopped`` (one per stop), ``ended_by_swarmai`` (one per time
 SwarmAI itself ended the session's process or turn, with its ``cause``: ``_ended``),
-``session_error``, or ``none_seen``. A repeat within ``CACHE_S`` returns the kept answer
+``memory_surge`` (the backend's memory shot up and its log then broke off: the machine stood
+still or died before anything could say why, ``_memory_surge``), ``session_error``, or
+``none_seen``. A command SwarmAI ended because the machine ran out of memory
+(core/command_memory) is an ``oom_kill`` with ``by`` ``swarmai``. A repeat within ``CACHE_S`` returns the kept answer
 without SSM. Every line is cleaned before it is returned or judged (``_clean``):
 credential-shaped values replaced, terminal colours and control characters dropped. A section
 is read by the count its header gives, so no text in a log line can pass for a header.
@@ -42,7 +47,7 @@ down. ``MACHINE_SCRIPT`` is fixed text too; the session id and the window are it
 arguments. It reads the Hive's own log files (``backend.log`` and its rotated ones), writes
 nothing (the machine's disk may be full), and gives the same shape: ``state`` (the container,
 its cgroup's ``oom_kill`` count, memory), ``starts`` (the backend's stops and starts),
-``service`` (memory pressure), ``ends`` and ``session`` (this session's errors, warnings and
+``service`` (memory pressure, commands ended for it, and the samples that show a jump), ``ends`` and ``session`` (this session's errors, warnings and
 state changes). The cgroup
 count is the container's since it started: its ``oom_kill`` finding has ``count`` and
 ``since``, no victim. A log whose oldest line is newer than the window's start says
@@ -82,7 +87,8 @@ SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,79}")
 CACHE_S = 60
 #: each section's byte budget on the Hive (newest whole lines within it); with the
 #: section headers the whole stays under 22 KB, below SSM's 24,000-character output limit
-BUDGETS = (("state", 2000), ("systemd", 3000), ("kernel", 3000), ("service", 4000), ("ends", 2500), ("session", 7000))
+BUDGETS = (("state", 2000), ("systemd", 3000), ("kernel", 3000), ("service", 2200), ("memory", 1800), ("ends", 2500),
+           ("session", 7000))
 MAX_OUTPUT = 22_000
 #: the window around the run the journals are read for
 PAD = timedelta(minutes=5)
@@ -119,6 +125,24 @@ ENDS_RE = (r"lifecycle\.(streaming_pressure_kill|streaming_rss_kill) "
            r"|session_unit\.transition .* to=(dead|cold) "
            r"|lifecycle_manager\.(ttl_kill|orphan_reap) |session_router\.evict |Received stop request for session ")
 
+#: a jump in the backend's memory (all its sessions' processes, sampled once a minute): to at
+#: least this much, and at least this many times what it was within SURGE_WITHIN_S
+SURGE_MB = 2500
+SURGE_TIMES = 2
+SURGE_WITHIN_S = 300
+
+#: awk, for both scripts: ``sample(line)`` keeps, through the script's own ``keep(line)``, the
+#: memory samples that show a jump (``_memory_surge``'s rule against the lowest of the five
+#: before it, about SURGE_WITHIN_S) with the one it jumped from. Every sample would push what
+#: matters out of the section's budget within minutes
+_SAMPLES_AWK = r"""function once(line) { if (!(line in kept)) { kept[line] = 1; keep(line) } }
+function sample(line,   mb, i, low) {
+  mb = line; sub(/.*memory_sample total=/, "", mb); mb += 0
+  for (i = 0; i < 5; i++) if ((i in was) && (low == "" || val[i] < val[low])) low = i
+  if (mb >= @MB@ && low != "" && mb >= @TIMES@ * val[low]) { once(was[low]); once(line) }
+  val[nsample % 5] = mb; was[nsample % 5] = line; nsample++; lastline = line
+}""".replace("@MB@", str(SURGE_MB)).replace("@TIMES@", str(SURGE_TIMES))
+
 # The script, as pinned text. ``{since}`` / ``{until}`` / ``{sid}`` are the only holes;
 # ``script`` fills them after checking each. A section prints ``@@ <name> <total> <kept>``
 # then its kept lines, newest last. The lifecycle loop names a session by its id's first 8
@@ -135,6 +159,13 @@ journalctl -u swarmai-hive _PID=1 --since "$S" --until "$U" --no-pager -o short-
 journalctl -k --since "$S" --until "$U" --no-pager -o short-iso 2>/dev/null | grep -iE 'oom-kill|killed process|out of memory' > "$T/kernel"
 journalctl -u swarmai-hive --since "$S" --until "$U" --no-pager -o short-iso 2>/dev/null > "$T/all"
 grep -E 'lifecycle_manager\.memory_(sample|warning)|disconnect_all|Application startup complete|Started server process' "$T/all" > "$T/service"
+awk '
+{samples}
+function keep(line) {{ print line }}
+/command_memory\.ended|disconnect_all: killing/ {{ keep($0) }}
+/Started server process/ {{ if (lastline != "") once(lastline); keep($0) }}
+/lifecycle_manager\.memory_sample total=/ {{ sample($0) }}
+' "$T/all" > "$T/memory"
 SHORT=$(printf '%.8s' "$SID")
 grep -F -e "$SID" -e "session=$SHORT " "$T/all" | grep -vE 'HTTP/1\.[01]" [0-9]{{3}}|uvicorn\.access' > "$T/session"
 grep -E '{ends}' "$T/session" > "$T/ends"
@@ -155,7 +186,8 @@ def script(session_id: str, since: datetime, until: datetime) -> str:
     if not (isinstance(since, datetime) and isinstance(until, datetime)) or since >= until:
         raise ValueError("the window must be two datetimes, the first earlier")
     budgets = " ".join(f"{n}:{b}" for n, b in BUDGETS)
-    return _TEMPLATE.format(since=_ts(since), until=_ts(until), sid=session_id, budgets=budgets, ends=ENDS_RE)
+    return _TEMPLATE.format(since=_ts(since), until=_ts(until), sid=session_id, budgets=budgets, ends=ENDS_RE,
+                            samples=_SAMPLES_AWK)
 
 
 #: an SSH machine's sections: no SSM output limit there, and several kills with their retries
@@ -204,6 +236,8 @@ function cut(line) {
   sub(/[^ ]*$/, "", line)
   return line "[cut]"
 }
+''' + _SAMPLES_AWK + r'''
+function keep(line) { service[++nservice] = cut(line) }
 function first_kept(a, n, b,   i, c, from) {
   from = n + 1
   for (i = n; i > 0; i--) { c += length(a[i]) + 1; if (c > b) break; from = i }
@@ -222,12 +256,15 @@ t > u { next }
 # unless an earlier line shows it at work: any before the window, or one of this session
 /session_router\.disconnect_all: killing|LifecycleManager started \(TTL/ {
   if (t >= s) { starts[++nstarts] = cut($0); before[nstarts] = up + 0 }
+  # a start with no stop before it: what the memory was when the log broke off
+  if (/LifecycleManager started/ && (up == "" || up == 1) && lastline != "") once(lastline)
   up = /LifecycleManager started/ ? 1 : 0
   next
 }
 up == "" && (t < s || mine($0)) { up = 1 }
 t < s { next }
-/lifecycle\.memory_|lifecycle\.streaming_pressure_kill/ { service[++nservice] = cut($0) }
+/lifecycle\.memory_|lifecycle\.streaming_pressure_kill|command_memory\.ended/ { service[++nservice] = cut($0) }
+/lifecycle_manager\.memory_sample total=/ { sample($0) }
 !mine($0) { next }
 /''' + ENDS_RE + r'''/ { ends[++nends] = cut($0) }
 / - (WARNING|ERROR|CRITICAL) - |session_unit\.(transition|interrupt|retry_stopped|stop_background|force_kill)|stream_error|core\.retry_manager|Received stop request|lifecycle_manager\.(ttl_kill|orphan_reap)|session_router\.(evict|release)/ {
@@ -391,11 +428,63 @@ def findings(sections: dict[str, dict], *sids: str) -> list[dict]:
             if s is None or not any(0 <= s - t <= 60 for t in failed_at):
                 out.append({"kind": "service_stopped", "at": at, "result": "stopped"})
     session = sections.get("session", {}).get("lines", [])
+    memory = [x for name in ("service", "memory", "starts") for x in sections.get(name, {}).get("lines", [])]
+    out += _commands_ended(memory, sids)
+    out += _memory_surge(memory + session)
     out += _ended(sections.get("ends", {}).get("lines", []), sids)
     errors = [line for line in session if _ERROR_RE.search(line)]
     if errors:
         out.append({"kind": "session_error", "count": len(errors), "last": errors[-5:]})
     return out or [{"kind": "none_seen"}]
+
+
+_SAMPLE_RE = re.compile(r"lifecycle_manager\.memory_(?:sample total=|warning session=\S+ tree_rss=)(\d+)MB")
+_START_RE = re.compile(r"Started server process|LifecycleManager started")
+_STOP_RE = re.compile(r"session_router\.disconnect_all: killing|LifecycleManager stopped")
+_COMMAND_ENDED_RE = re.compile(r"command_memory\.ended pid=(\d+) name=(.*?) rss=(\d+)MB.* session=(\S+)")
+#: the backend writes at least a sample a minute while a session is open: a silence this long is
+#: a break, and a sample this recent before it is the last the machine said of its memory
+LOG_BREAK_S = 300
+LAST_SAMPLE_S = 180
+
+
+def _commands_ended(lines: list[str], sids: tuple[str, ...]) -> list[dict]:
+    """The commands SwarmAI ended because the machine ran out of memory; ``own``: whether it was
+    this run's (None: the log does not say whose)."""
+    return [{"kind": "oom_kill", "at": _time(x), "pid": int(m.group(1)), "victim": m.group(2),
+             "rss_mb": int(m.group(3)), "by": "swarmai", "own": None if m.group(4) == "-" else m.group(4) in sids}
+            for x in dict.fromkeys(lines) if (m := _COMMAND_ENDED_RE.search(x))]
+
+
+def _memory_surge(lines: list[str], until: Optional[datetime] = None) -> list[dict]:
+    """One ``memory_surge`` per break in the backend's log that came right after its memory shot
+    up: ``at`` and ``peak_mb``, from what (``from_mb``, ``from_at``), the last line before the
+    break and the first after it (None: none came). *until*: *lines* are all the backend wrote
+    up to then, so any silence in them is a break; without it they are a selection (its memory
+    samples, stops and starts among them), and only a start shows one. Never a silence after a
+    stop the backend logged."""
+    timed = sorted(((t, x) for x in dict.fromkeys(lines) if (t := _seconds(_time(x))) is not None), key=lambda p: p[0])
+    samples = [(t, int(m.group(1)), x) for t, x in timed if (m := _SAMPLE_RE.search(x))]
+    end = _seconds(until.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")) if until else None
+    out = []
+    stopped = False                                 # it goes on logging while it shuts down
+    for i, (t, line) in enumerate(timed):
+        stopped = bool(_STOP_RE.search(line)) or (stopped and not _START_RE.search(line))
+        after, following = timed[i + 1] if i + 1 < len(timed) else (end, None)
+        if after is None or after - t < LOG_BREAK_S or stopped \
+                or (end is None and not _START_RE.search(following or "")):
+            continue
+        near = [s for s in samples if t - SURGE_WITHIN_S <= s[0] <= t]
+        if not near or t - near[-1][0] > LAST_SAMPLE_S:
+            continue
+        peak = max(near, key=lambda s: s[1])
+        # a warning names one session's size: a peak it may be, never what all of them had
+        low = min((s for s in near if s[0] <= peak[0] and "memory_sample" in s[2]), key=lambda s: s[1], default=None)
+        if low and peak[1] >= SURGE_MB and peak[1] >= SURGE_TIMES * low[1]:
+            out.append({"kind": "memory_surge", "at": _time(peak[2]), "peak_mb": peak[1], "from_mb": low[1],
+                        "from_at": _time(low[2]), "last_line_at": _time(line),
+                        "next_line_at": _time(following) if following else None})
+    return out
 
 
 async def _window(dispatch_id: str, row: dict) -> tuple[datetime, datetime]:
@@ -492,6 +581,8 @@ CARRIER_BUDGET = dict(BUDGETS)["session"]
 #: daemon section's budget, so neither kind of line crowds the other out
 BACKEND_PREFIX = "backend: "
 BACKEND_BUDGET = dict(BUDGETS)["service"]
+#: the words a round's state.json ends with when it ended in order
+ROUND_OVER = ("ended", "replaced", "expired")
 #: the round's state.json as diagnose shows it: its log tail's newest lines, within bytes
 STATE_TAIL_LINES = 40
 STATE_TAIL_BYTES = 4000
@@ -661,7 +752,12 @@ async def _read_carrier(dispatch_id: str, row: dict, handle: Any, car: Any) -> d
     # every line read is the round's own: errors are counted over all of them, not only
     # the kept ones (the EC2 script's session section is cut on the Hive the same way)
     errors = [x for x in lines if _ERROR_RE.search(x)]
-    found = _ended(lines, tuple(terms))
+    said_by_backend = [x for x in lines if BACKEND_PREFIX in x]
+    found = _commands_ended(said_by_backend, tuple(terms))
+    if (view or {}).get("state") not in ROUND_OVER:
+        # the round never said it ended: a silence of its backend is one nobody explained
+        found += _memory_surge(said_by_backend, datetime.fromtimestamp(until, timezone.utc))
+    found += _ended(lines, tuple(terms))
     if errors:
         found.append({"kind": "session_error", "count": len(errors), "last": errors[-5:]})
     found = found or [{"kind": "none_seen"}]

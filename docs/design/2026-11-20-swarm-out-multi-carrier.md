@@ -451,6 +451,11 @@ sequenceDiagram
 
 没有 `heartbeat.json` 的 round（比这个改动旧的镜像）不按心跳判断，照旧。心跳过期时 Host 立刻读 S3、run 显示停了，但不把它
 记成定论：心跳和结果走同一条 S3 路，S3 写入失败一阵子看起来一样，心跳回来 round 就算还开着；"结果不会再来"仍按寿命上限判断。
+**没了心跳、又什么都没交回**（2026-12-29，`swarm_out_settle.machine_silent`）：载体记下最后一次生命迹象的时间（`silent_since`），
+Host 每次整份读完 S3 后把它和读的时间一起记在结果记录里（`silence`）。连续 `INTERRUPTED_AFTER_S`（5 分钟）读完都没有最终结果、
+也没有新条目，run 就显示「已停 · 机器中途没了，没交回结果」（stage `stopped`，why `no_result`），叫醒负责的会话，可以重发修改，
+也可以丢弃后重派；两种都算放弃那台机器，会把它停掉（它也可能只是写不进 S3，不能让它没人看着继续跑）。这同样不是定论：不写 `end`；心跳或结果回来，run 就回到它该在的状态；再次没了心跳从头等起。读失败、没读完、
+还在来新条目时都不算。没有心跳的旧镜像按"一直没写东西"（`quiet`）走同一条规则。
 `expired` 和不再重启的 `crashed` 是 supervisor 停掉后端、封存之后写的最后一句，之后 round 不会再写任何东西：Host 记下读到的
 时间，`writes_end_at` 取它和寿命上限里早的那个，结果没来的 run 几分钟内就能判定"结果不会再来"，不用等 8 小时。按年龄判定的
 结束，过了 `writes_end_at` 才记下（之前 S3 里仍可能来一条 `closed`）。
@@ -546,7 +551,7 @@ sequenceDiagram
 | 全部候选都不行 | 拒收，拒收记录和错误里有每个候选的原因 |
 | AgentCore run 跑过 8 小时 | 上限前 20 分钟 supervisor 封存打开的 turn 和提交（§6.5）；microVM 终止，已写进 S3 的还在；"载体到期"，可接着跑（§6.6）或丢掉重派 |
 | AgentCore 后端中途死掉 | supervisor 上传、封存 turn 和提交、写 `crashed`、再起一次后端（§6.5） |
-| AgentCore microVM 整个没了 | 心跳停了，空闲超时 + 余量之后 Host 读 S3、显示停了；"结果不会再来"仍等寿命上限 |
+| AgentCore microVM 整个没了 | 心跳停了，空闲超时 + 余量之后 Host 读 S3；再读 5 分钟仍什么都没有，run 显示已停并叫醒负责的会话，可重发或丢弃；"结果不会再来"仍等寿命上限 |
 | AgentCore microVM 被平台换掉 | 在跑的 turn 没了；`replaced`，同上 |
 | Host 合盖几天 | EC2：同今天。AgentCore：结果在 S3，microVM 在 `closed` 后 15 分钟内就停了 |
 | 写 S3 失败 | 算忙，一直重试；到 8 小时还没写完，那部分结果丢失；每次失败记日志 |

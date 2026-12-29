@@ -968,7 +968,8 @@ async def _fetch(row: dict) -> dict:
            "summary_version": prev.get("summary_version"), "lessons": prev.get("lessons"),
            "records": prev.get("records"), "no_record_since": prev.get("no_record_since"),
            "no_record_of": prev.get("no_record_of"), "resent_at": prev.get("resent_at"),
-           "check_records": prev.get("check_records"), "round_end": prev.get("round_end")}
+           "check_records": prev.get("check_records"), "round_end": prev.get("round_end"),
+           "silence": prev.get("silence")}
     if not isinstance(sid, str) or not swarm_out.KEY_RE.fullmatch(sid):
         rec["fetch_error"] = "no session"
         return rec
@@ -1082,6 +1083,7 @@ async def _from_round(row: dict, rec: dict, prev: dict, car: Any, handle: Any) -
     # yet leaves the previous result, and the next check reads it again
     await _from_records(row, rec, prev, pulled, only_way=True)
     _note_round_end(rec, car, handle, started, pulled)
+    _note_silence(rec, handle, row.get("silent_since"), pulled)
     return rec
 
 
@@ -1108,11 +1110,40 @@ def _note_round_end(rec: dict, car: Any, handle: Any, started: float, pulled: di
     rec["round_end"] = {"round": handle.round, "run_ref": handle.run_ref, "checked_at": rec["checked_at"]}
 
 
+def _note_silence(rec: dict, handle: Any, sign: Any, pulled: dict) -> None:
+    """Keep ``silence`` (``{round, run_ref, sign, seq, since, last}``): the first and the
+    latest read that took everything a silent round had written. *sign*: the round's last sign
+    of life as this refresh read it (the row's ``silent_since``); None (the round is not
+    silent, or the caller did not ask) keeps what is there, as a read that failed or stopped
+    short does: neither says anything about the silence. Another sign, another round or a new
+    entry begins it again, so a round that came back and fell silent anew is waited for
+    anew. Read by ``silence_of``."""
+    if sign is None or pulled.get("error") or pulled.get("drained") is not True:
+        return
+    of = {"round": handle.round, "run_ref": handle.run_ref, "sign": sign,
+          "seq": (rec.get("records") or {}).get("seq")}
+    mark = rec.get("silence") if isinstance(rec.get("silence"), dict) else {}
+    same = all(mark.get(k) == v for k, v in of.items())
+    rec["silence"] = {**of, "since": mark["since"] if same else rec["checked_at"], "last": rec["checked_at"]}
+
+
+def silence_of(row: dict, kept: Optional[dict]) -> Optional[dict]:
+    """The kept record's ``silence`` (``_note_silence``) when it is of the silence the row
+    reads now (its current round, the same last sign of life), else None."""
+    mark = _mark_of_round(row, kept, "silence")
+    sign = row.get("silent_since")
+    return mark if mark and sign is not None and mark.get("sign") == sign else None
+
+
 def round_end_of(row: dict, kept: Optional[dict]) -> Optional[dict]:
     """The kept record's ``round_end`` (``_note_round_end``) when it is of the row's
     current round (its number and session), else None: an earlier round's mark says
     nothing of the round that runs now."""
-    mark = (kept or {}).get("round_end") if isinstance(kept, dict) else None
+    return _mark_of_round(row, kept, "round_end")
+
+
+def _mark_of_round(row: dict, kept: Optional[dict], key: str) -> Optional[dict]:
+    mark = (kept or {}).get(key) if isinstance(kept, dict) else None
     if not isinstance(mark, dict):
         return None
     from core.carriers.base import current_handle

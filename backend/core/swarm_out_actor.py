@@ -54,7 +54,9 @@ agent the routes refuse what is the person's to decide:
   or ``start_failed``: the start was refused), or whose Elastic Workers round ended with no
   session ever named (nothing of it is ever read here), has nothing to lose, and neither has one whose result can no longer come (its settle's
   ``result_lost``: an Elastic Workers round read whole after its machine could write
-  nothing more, core/swarm_out_settle): what came back is here, nothing else can.
+  nothing more, core/swarm_out_settle): what came back is here, nothing else can. A run whose
+  machine fell silent with no final result (its settle's ``machine_silent``) may be discarded
+  too: nothing proves the machine is gone, so its note asks for ``diagnose`` first.
 
 The agent lands commits that change the repository's own protected paths once it has
 reviewed them (design 2026-11-02-hive-run-decision-record §2: the funnel lands on this
@@ -626,14 +628,16 @@ def discard_blocker(row: Optional[dict[str, Any]]) -> Optional[str]:
                 "or wait (`swarm_out diagnose` says why its Hive does not answer)")
     res = row.get("result")
     settle = row.get("settle") if isinstance(row.get("settle"), dict) else {}
-    if not _final(res if isinstance(res, dict) else None) and not settle.get("result_lost"):
+    if not _final(res if isinstance(res, dict) else None) \
+            and not (settle.get("result_lost") or settle.get("machine_silent")):
         return "its final result is not here yet"
     funnel = row.get("funnel") if isinstance(row.get("funnel"), dict) else {}
     if isinstance(funnel.get("ask"), dict) and funnel["ask"].get("state") == "revert":
         return ("the person asked for a revert: undo what landed and report it with "
                 "`swarm_out reverted`; when it cannot match exactly, say so in the session "
                 "(the run stays open until its records expire)")
-    why_not = list(settle.get("why_not") or [])
+    why_not = [w for w in settle.get("why_not") or []
+               if not (w == "lessons" and settle.get("machine_silent"))]     # they went with its machine
     if "code" in why_not and commits_here(str(row.get("dispatch_id") or ""), res):
         why_not.remove("code")       # every returned tip is in refs/hive here: nothing is lost
     taken = [_LOST[w] for w in why_not if w in _LOST and w != "lessons"]   # the agent takes these

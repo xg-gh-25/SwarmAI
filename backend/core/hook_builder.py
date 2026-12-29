@@ -827,6 +827,17 @@ async def build_hooks(
                           create_placement_nudge_hook(session_context, "PostToolUseFailure"),
                           "placement_nudge_failure")
 
+    # ── PostToolUse/PostToolUseFailure: a command ended for memory (Bash) ──
+    # Inject-only, never a deny (core/command_memory). Admission: (1) universal: any command of
+    # any project on a Linux machine; (2) right layer: only a tool result reaches the agent when
+    # its command was killed, and a kill arrives as PostToolUseFailure; (3) fail-safe: {} on any
+    # error, memory reads only.
+    if session_context is not None:
+        from core.command_memory import create_notice_hook
+        registry.register("PostToolUse", create_notice_hook(session_context), "command_memory", matcher="Bash")
+        registry.register("PostToolUseFailure", create_notice_hook(session_context, "PostToolUseFailure"),
+                          "command_memory_failure", matcher="Bash")
+
     # ── PostToolUse/PostToolUseFailure: repeat-run reminder (Bash) ──
     # Inject-only, never a deny: when a slow command runs again and its earlier run sent
     # its output through a filter (tail/head/grep), say so and how to keep the whole

@@ -290,3 +290,64 @@ async def test_health_ping_access_lines_never_crowd_out_the_sessions_lines(diag)
     assert any(" 503 " in x for x in sec["lines"])
     assert sec["access_lines_dropped"] == 1200
     assert out["findings"][0]["kind"] == "session_error"
+
+
+def _mem(at: float, mb: int, before: str = "") -> str:
+    return (f"backend: {before}core.lifecycle_manager - INFO - lifecycle_manager.memory_sample total={mb}MB "
+            f"sessions=[chat-000={mb}MB(peak={mb}MB,STREAMING)]")
+
+
+async def test_a_memory_surge_after_which_the_log_broke_off_is_a_finding(diag, world):        # noqa: F811
+    """The case: 325 MB, a minute later 14.8 GB, a few lines more, then nothing from the backend
+    until the platform ended the machine 35 minutes later (the supervisor's own line)."""
+    logs, make = diag
+    h = await make()
+    now = time.time()
+    stream = f"2026/11/24/[runtime-logs]{h.run_ref}"
+    logs.streams = [stream]
+
+    def says(*events):
+        hd._cache.clear()
+        logs.events = [_ev(now - ago, text, stream=stream) for ago, text in events]
+    surge = [(2340, _mem(0, 310)), (2280, _mem(0, 325)),
+             (2220, "backend: core.lifecycle_manager - WARNING - lifecycle_manager.memory_warning session=chat-000 "
+                    "tree_rss=14840MB — crossed 2.5GB advisory threshold"),
+             (2214, "backend: core.x - INFO - the last line"), (30, "supervisor: SIGTERM, stopping the backend")]
+
+    def at(ago):
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(int((now - ago) * 1000) / 1000))
+    says(*surge)
+    assert (await hd.read(DID))["findings"] == [
+        {"kind": "memory_surge", "at": at(2220), "peak_mb": 14840, "from_mb": 310, "from_at": at(2340),
+         "last_line_at": at(2214), "next_line_at": None}]
+    # the log went on: a large build, no more
+    says(*surge[:-1], *((2214 - 60 * k, _mem(0, 9000)) for k in range(1, 37)))
+    assert (await hd.read(DID))["findings"] == [{"kind": "none_seen"}]
+    # stopped in order right after it, or ended by its own word: explained
+    says(*surge[:3], (2214, "backend: core.lifecycle_manager - INFO - LifecycleManager stopped"),
+         (2213, "backend: main - INFO - backend.json removed"))
+    assert (await hd.read(DID))["findings"] == [{"kind": "none_seen"}]
+    says(*surge)
+    world.s3.put(f"bridge/{h.run_ref}/state.json", {"state": "ended"})
+    assert (await hd.read(DID))["findings"] == [{"kind": "none_seen"}]
+    world.s3.put(f"bridge/{h.run_ref}/state.json", {"state": "running"})
+    # one session's size in a warning is no smaller figure all of them had before
+    says((2280, _mem(0, 7900)), (2221, surge[2][1].replace("14840", "2501")), (2220, _mem(0, 8000)))
+    assert (await hd.read(DID))["findings"] == [{"kind": "none_seen"}]
+    # large all along, and small when the log ended: neither is a surge
+    for mb in (6000, 900):
+        says(*((3000 - 60 * k, _mem(0, mb)) for k in range(8)))
+        assert (await hd.read(DID))["findings"] == [{"kind": "none_seen"}], mb
+
+
+async def test_a_command_ended_for_memory_is_told_with_its_size(diag):
+    logs, make = diag
+    h = await make()
+    now = time.time()
+    stream = f"2026/11/24/[runtime-logs]{h.run_ref}"
+    logs.streams = [stream]
+    logs.events = [_ev(now - 60, "backend: core.command_memory - WARNING - command_memory.ended pid=77 name=node "
+                                 "rss=28900MB available=1400MB total=32000MB session=chat-0000000001", stream=stream)]
+    [f] = (await hd.read(DID))["findings"]
+    assert {k: v for k, v in f.items() if k != "at"} == {
+        "kind": "oom_kill", "pid": 77, "victim": "node", "rss_mb": 28900, "by": "swarmai", "own": True}

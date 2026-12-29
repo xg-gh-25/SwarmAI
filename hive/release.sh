@@ -153,6 +153,13 @@ echo "[release] Copying pre-built frontend..."
 mkdir -p "${STAGING}/desktop/dist"
 rsync -a "${PROJECT_ROOT}/desktop/dist/" "${STAGING}/desktop/dist/"
 
+# The default agent's settings, read by the backend from where a checkout has them
+# (backend/core/agent_defaults.py). Without the file every session start on a Hive logs two
+# errors and runs on the database's marker row instead.
+echo "[release] Copying the default agent's settings..."
+mkdir -p "${STAGING}/desktop/resources"
+cp "${PROJECT_ROOT}/desktop/resources/default-agent.json" "${STAGING}/desktop/resources/"
+
 # The files of hive/ the repo ships (same rule as the backend above, so an ignored hive/.env
 # stays out and a source tarball still works), minus the packaging scripts and any
 # leftover hive/seed/ in this checkout: the seed is built below.

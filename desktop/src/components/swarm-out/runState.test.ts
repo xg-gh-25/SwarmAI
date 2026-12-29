@@ -136,7 +136,7 @@ describe('one row of the table each', () => {
 describe('the second line', () => {
   it('says why it stopped once: its ending, else the why; nothing back never twice', () => {
     expect(at(run({ stage: 'stopped', why: 'crashed', end: { reason: 'crashed', at: before(60) } }), owner()).sub).toBe('已等 1 小时 · 结束：出错中断');
-    expect(at(run({ stage: 'stopped', why: 'no_result', end: null }), owner()).sub).toContain('停了，没交回结果');
+    expect(at(run({ stage: 'stopped', why: 'no_result', end: null }), owner()).sub).toBe('已等 1 小时 · 机器中途没了，没交回结果');
     const none = { code: 'none' as const, why_not: ['nothing_back' as const], settled: null };
     expect(at(run({ stage: 'stopped', why: 'nothing_to_land', settle: none }), owner()).sub).toBe('已等 1 小时 · 没有带回可合入的提交：发回修改，或丢弃');
     expect(at(run({ stage: 'stopped', why: 'crashed', end: { reason: 'crashed', at: before(1) }, settle: none }), owner()).sub).toContain('没有带回提交');

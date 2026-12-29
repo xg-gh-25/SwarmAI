@@ -338,3 +338,43 @@ def test_the_read_writes_nothing_on_the_machine(machine):
     before = tree()
     assert machine.read()["reachable"] is True and tree() == before
     assert "mktemp" not in hd.MACHINE_SCRIPT
+
+
+def _sample(at: str, mb: int) -> str:
+    return _l(at, f"lifecycle_manager.memory_sample total={mb}MB sessions=[91d712dc={mb}MB(peak={mb}MB,STREAMING)]",
+              name="core.lifecycle_manager")
+
+
+_START = "LifecycleManager started (TTL=86400s, interval=60s)"
+
+
+def test_a_memory_surge_before_the_backend_was_cut_off_is_told(machine):
+    calm = "".join(_sample(f"13:{m:02d}:00", 300) for m in range(5, 28))
+    surge = _sample("13:28:00", 325) + _sample("13:29:00", 90_000)
+    back = _l("13:50:00", _START, name="core.lifecycle_manager")
+    machine.write(calm + surge + back)
+    [f] = _of(machine.read(), "memory_surge")
+    assert (f["at"], f["peak_mb"], f["from_mb"], f["next_line_at"]) == (
+        "2026-12-28T13:29:00", 90_000, 300, "2026-12-28T13:50:00")
+    # only the samples that say something reach the section (the last one before a start too)
+    assert len(machine.read()["sections"]["service"]["lines"]) <= 4
+    # the memory went down again before the backend was cut off, or it was stopped in order: no surge
+    down = "".join(_sample(f"13:{m}:00", 400) for m in range(30, 50))
+    machine.write(calm + surge + down + back)
+    assert not _of(machine.read(), "memory_surge")
+    for at in ("13:49:58", "13:29:30"):
+        machine.write(calm + surge + _l(at, "session_router.disconnect_all: killing 1 units",
+                                        name="core.session_router")
+                      + _l(at, f"session_unit.transition session_id={SID} from=streaming to=dead pid=9") + back)
+        assert not _of(machine.read(), "memory_surge"), at
+    # a surge that takes several samples
+    machine.write(calm + "".join(_sample(f"13:{28 + i}:00", mb) for i, mb in enumerate((1500, 2900, 5600, 11_000))) + back)
+    [f] = _of(machine.read(), "memory_surge")
+    assert (f["at"], f["peak_mb"], f["from_mb"]) == ("2026-12-28T13:31:00", 11_000, 300)
+
+
+def test_a_command_the_hive_ended_for_memory_is_told(machine):
+    machine.write(_l("13:29:00", f"command_memory.ended pid=77 name=tsc rss=28900MB available=1400MB total=32000MB "
+                                 f"session={SID}", "WARNING", "core.command_memory"))
+    [f] = _of(machine.read(), "oom_kill")
+    assert (f["victim"], f["rss_mb"], f["by"], f["own"]) == ("tsc", 28900, "swarmai", True)

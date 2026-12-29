@@ -119,6 +119,11 @@ def fingerprint(row: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         # running with no new event for QUIET_AFTER_S: a change once per stall (its last
         # event's time: a later stall has another), the key there only then, as ``silent``
         fp["quiet"] = int(float(row["last_event_at"]))
+    if row.get("silent_since") and row.get("why") == "no_result":
+        # its machine fell silent with nothing back: one silence is one change (its last sign
+        # of life: a later silence has another), also once its lifetime passed and nothing can
+        # come any more; the key there only then, as ``silent``
+        fp["machine_silent"] = int(row["silent_since"])
     took = swarm_run.handed_over(row.get("dispatch_id"))
     if took:
         # moved to another session by SwarmAI: news to the one that has it now, whatever it
@@ -480,6 +485,11 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
         if swarm_out_silence.is_quiet(r):
             bits.append(f"no new event from its Hive for {swarm_out_silence.quiet_minutes(r)} minutes: "
                         f"run `swarm_out diagnose {s['dispatch_id']}` first, and do not stop the run on this alone")
+        gone = (r.get("settle") or {}).get("machine_silent") if isinstance(r.get("settle"), dict) else None
+        if gone:
+            bits.append(f"its machine has shown no sign of life since {gone.get('since')} and no result came back: "
+                        f"run `swarm_out diagnose {s['dispatch_id']}` first, then re-run it, or discard it and "
+                        "send the task again")
         if _NEXT.get(str(r.get("why") or "")):
             bits.append(_NEXT[str(r.get("why"))])
         waits = [f"{w['kind']} {w['phase']}"

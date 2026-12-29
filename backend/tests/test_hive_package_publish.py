@@ -48,7 +48,7 @@ def _verify(*args: str) -> subprocess.CompletedProcess:
 BASE = ["VERSION", "BUILD.json", "backend/main.py", "backend/pyproject.toml", "backend/requirements.lock.txt", "backend/core/a.py",
         "backend/database/a.py", "backend/routers/a.py", "backend/skills/s_x/SKILL.md",
         "backend/context/SOUL.md", "backend/hive/a.py", "backend/generated/apps_index.json",
-        "desktop/dist/index.html",
+        "desktop/dist/index.html", "desktop/resources/default-agent.json",
         "desktop/dist/assets/a.js", "hive/swarmai-hive.sh", "hive/swarmai-hive.service",
         "hive/Caddyfile", "hive/bin/task-tools", "hive/replay-host.sh", "hive/install-backend.sh", "hive/init.py",
         "hive/seed/config-hive.json",
@@ -67,6 +67,21 @@ def test_a_package_without_the_app_index_fails(tmp_path):
     r = _verify(str(_tar(tmp_path, [f for f in BASE if f != "backend/generated/apps_index.json"])))
     assert r.returncode == 1, r.stdout
     assert "generated App index" in r.stdout and "MISSING" in r.stdout
+
+
+def test_the_package_carries_the_default_agents_settings(tmp_path, monkeypatch):
+    """Without them every session start on a Hive logged "Failed to read default-agent.json"
+    twice and ran on the database's marker row. The release step puts the file where the
+    backend of an unpacked package reads it, and a package without it does not pass."""
+    from core import agent_defaults
+    step = [x for x in RELEASE.read_text().splitlines() if "desktop/resources" in x and x.startswith(("mkdir", "cp"))]
+    subprocess.run(["bash", "-ec", "\n".join(step)], check=True, timeout=20,
+                   env={"PATH": os.environ["PATH"], "PROJECT_ROOT": str(REPO), "STAGING": str(tmp_path / "pkg")})
+    monkeypatch.setattr(agent_defaults, "__file__", str(tmp_path / "pkg" / "backend" / "core" / "agent_defaults.py"))
+    monkeypatch.setattr(agent_defaults, "_default_agent_json_cache", None)
+    assert agent_defaults._load_default_agent_json()["permission_mode"] == "bypassPermissions"
+    r = _verify(str(_tar(tmp_path, [f for f in BASE if f != "desktop/resources/default-agent.json"])))
+    assert r.returncode == 1 and "default-agent.json" in r.stdout and "MISSING" in r.stdout, r.stdout
 
 
 @pytest.mark.parametrize("extra", [

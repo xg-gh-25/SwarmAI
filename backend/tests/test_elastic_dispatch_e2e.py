@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import time
 import sqlite3
 import subprocess
 from collections import namedtuple
@@ -475,6 +476,47 @@ def test_a_correction_after_the_session_ended_opens_round_two(world):
     assert len(swarm_out_settle.load(did)["rounds"]) == 1
     assert world.data.stops == []
     _no_credential(json.dumps(swarm_out_settle.load(did)), ac.run_credential(did, 2))
+
+
+@pytest.mark.parametrize("back,recorded", [(False, True), (True, True), (False, False)])
+def test_a_correction_stops_the_silent_round_it_leaves_behind(world, monkeypatch, back, recorded):
+    """Nothing proves a silent machine is gone, and nothing reads its round once another one is
+    the run's: it is stopped, never left working (and billed) unseen, also when its heartbeat
+    comes back while the new round opens. Never when the new round was not recorded: the silent
+    one is still the run's then."""
+    did = _dispatch(world)["dispatch_id"]
+    sid1 = ac.session_id_for(did, 1)
+    world.s3.put(f"bridge/{sid1}/state.json", {"state": "running"})
+    world.s3.put(f"bridge/{sid1}/heartbeat.json", {"at": time.time() - ac.QUIET_END_S - 60, "every": ac.HEARTBEAT_S})
+
+    if back:
+        opened = ac.AgentCoreCarrier._open_next
+
+        async def open_next(self, row, prev, deadline):
+            got = await opened(self, row, prev, deadline)
+            world.s3.put(f"bridge/{sid1}/heartbeat.json", {"at": time.time(), "every": ac.HEARTBEAT_S})
+            assert await self.state(prev) == ("running", "streaming")          # a refresh meanwhile
+            return got
+        monkeypatch.setattr(ac.AgentCoreCarrier, "_open_next", open_next)
+    if not recorded:
+        def fail(*a):
+            raise OSError("disk full")
+        monkeypatch.setattr(so, "_add_round", fail)
+
+    async def go():
+        try:
+            got = await so.rerun(did, "again")
+        except OSError:
+            got = {"round": None}
+        while so._REFRESHES or so._FAILED_RELEASES:
+            await asyncio.gather(*so._REFRESHES, *so._FAILED_RELEASES, return_exceptions=True)
+        return got
+    assert asyncio.run(go())["round"] == (2 if recorded else None)
+    if not recorded:
+        assert world.data.stops == [] and ac._marked_end(sid1) is None
+        return
+    assert world.data.stops == [sid1]
+    assert ac._marked_end(sid1) == "released"
 
 
 def test_a_new_round_is_sent_from_the_whole_row_after_a_poll_that_left_parts_out(world, monkeypatch):

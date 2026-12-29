@@ -306,7 +306,7 @@ Replaced a monolithic AgentManager (5,428 lines) with seven focused components d
 - Hooks fire via BackgroundHookExecutor — never block the request path
 - **Spawn admission is RAM-gated**: admission is gated by `ResourceMonitor.spawn_budget()` (real available RAM, with a concurrent-peak penalty) — not by a fixed tab-count ceiling. When RAM is exhausted, a request evicts an idle peer or queues until a slot frees. (`compute_max_tabs` sizes the frontend's tab limit.)
 - **Proactive restart**: when an IDLE session's RSS exceeds 3.5GB, compact → kill → lazy resume (prevents jetsam OOM kills)
-- **Memory pressure**: when the machine is over 90% used, IDLE sessions are evicted first; with none left, the heaviest STREAMING session is killed, one per maintenance cycle. A working session is never killed for its own size: its process tree holds the tests and builds it runs
+- **Memory pressure**: when the machine is over 90% used, IDLE sessions are evicted first; with none left, the largest command an agent started is ended when it is at least half of the heaviest STREAMING session (Linux), else that session is killed, one per maintenance cycle. On Linux a command also goes first when memory is nearly gone (under 5% available, looked at several times a second: `core/command_memory`), and its session is told in the command's result. A working session is never killed for its own size: its process tree holds the tests and builds it runs
 
 ---
 

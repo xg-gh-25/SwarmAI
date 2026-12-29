@@ -1037,6 +1037,17 @@ def _isolate_app_data_dir(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _never_end_a_real_command(tmp_path_factory, monkeypatch):
+    """core/command_memory ends the largest command an agent started on this machine: a test
+    must never reach one (on a Hive the test run's neighbours are other sessions' builds). No
+    guard thread starts, and what it reads is a /proc with nothing in it; its own tests give it
+    one that holds only their children."""
+    from core import command_memory
+    monkeypatch.setattr(command_memory, "_PROC", tmp_path_factory.getbasetemp() / "no-proc")
+    monkeypatch.setattr(command_memory, "start", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def _no_live_bound_repos_for_landings(monkeypatch):
     """core.session_landings reads the bound repos of get_swarmws(), which in tests is
     the LIVE ~/.swarm-ai/SwarmWS unless SWARM_WORKSPACE is set: every turn card and Canvas read

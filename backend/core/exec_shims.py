@@ -44,8 +44,9 @@ executor's ``_build_cli_env``). It points ``CLAUDE_ENV_FILE`` at ``env.sh``, whi
 runs before each Bash command and which puts ``bin/`` first on ``PATH``. A spawn that
 already names a ``CLAUDE_ENV_FILE`` (a Hive work order's session,
 ``hive_workspace.task_session_env``) gets one combined file that sources that file first,
-then puts ``bin/`` first. The CLI reads the file once per session, so its text never
-changes. A warm-up spawn, ``--version`` and ``doctor`` run no agent Bash and get nothing.
+then puts ``bin/`` first. Both also mark the command as the first to go when the machine
+runs out of memory (core/command_memory ``ENV_LINE``). The CLI reads the file once per session,
+so its text never changes. A warm-up spawn, ``--version`` and ``doctor`` run no agent Bash and get nothing.
 
 Windows: Claude Code's Bash runs in Git Bash, so the same ``sh`` scripts serve; every path
 the scripts and the list hold is written in its MSYS form (``/c/Users/...``, ``sh_path``).
@@ -65,6 +66,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Iterable
+
+from core.command_memory import ENV_LINE
 
 logger = logging.getLogger(__name__)
 
@@ -558,7 +561,7 @@ def install() -> Path:
         _write_if_changed(root / PROTECTED_FILE, _protected_text(protected_roots()))
         env_file = root / "env.sh"
         _write_if_changed(env_file, "# SwarmAI exec shims (core/exec_shims.py)\n"
-                          + _prepend_line(sh_path(b)))
+                          + ENV_LINE + _prepend_line(sh_path(b)))
     return env_file
 
 
@@ -569,7 +572,7 @@ def _combined_file(existing: str) -> Path:
     path = root / "env" / name
     text = ("# SwarmAI exec shims (core/exec_shims.py), after the session's own env file\n"
             f"if [ -f {_q(existing)} ]; then . {_q(existing)}; fi\n"
-            + _prepend_line(sh_path(bin_dir())))
+            + ENV_LINE + _prepend_line(sh_path(bin_dir())))
     with _lock:
         _write_if_changed(path, text)
     return path
