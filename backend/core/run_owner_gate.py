@@ -712,6 +712,10 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
                          f"{_SESSION_ENV} or {_TURN_ENV}, and do not run it from a sub-agent.")
         swarm_out_cli = phase == "check" and isinstance(command, str) and (
             _SO_MODULE in command or _FM_MODULE in command or withdraw_cli)
+        if phase == "check" and isinstance(command, str) and _SW_MODULE in command:
+            # it may create a worktree of this session, a sub-agent's call too: TurnChanges
+            # looks for one at the turn's end (core/turn_changes)
+            session_context["_turn_worktree"] = True
         if lands or swarm_out_cli:
             # pure string work, no IO
             sub_agent = bool(input_data.get("agent_id"))

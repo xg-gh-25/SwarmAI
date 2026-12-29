@@ -123,6 +123,17 @@ start_states:
       - [curl, -sf, -X, POST, -H, "content-type: application/json", -d, '{"method": "bedrock_api_key"}',
          "http://127.0.0.1:{port.api}/api/system/auth-method"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
+  # the same, with a repository bound to a Brain (fixtures/bound_repo/seed.py)
+  bound-repo:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [curl, -sf, -X, POST, -H, "content-type: application/json", -d, '{"bearer_token": "fm-fake-token"}',
+         "http://127.0.0.1:{port.api}/api/system/bedrock-api-key"]
+      - [curl, -sf, -X, POST, -H, "content-type: application/json", -d, '{"method": "bedrock_api_key"}',
+         "http://127.0.0.1:{port.api}/api/system/auth-method"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/bound_repo/seed.py"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
   # the same, in an app that knows things: two documents, two earlier chats and a Brain, all
   # about an export button (fixtures/what_swarm_sees/seed.py)
   known:

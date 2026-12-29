@@ -1,0 +1,20 @@
+# A turn that makes its own worktree of the repository beside the workspace (made by the walk)
+# and changes it by program: three files with a script, one with sed, a picture copied in; two
+# commits, and one file left uncommitted.
+steps:
+  - text: "I will make the change in a worktree of my own."
+    tool_use:
+      name: Bash
+      input:
+        description: Change the pages in a worktree
+        command: |-
+          set -e
+          R="$(cd ../walk-repo && pwd)"
+          "$SWARM_BACKEND_BIN" py -m scripts.session_worktree create "$R" --name "walk-$(date +%s)" > ../walk-made.json
+          cd "$(sed -n 's/.*"path": "\([^"]*\)".*/\1/p' ../walk-made.json)"
+          for n in one two three; do printf 'page %s, new words\n' "$n" > "$n.md"; done
+          git add -A && git commit -qm "Reword the three pages"
+          cp "$R/../walk.png" cover.png && sed -i.bak 's/old/new/' README.md && rm README.md.bak
+          git add cover.png && git commit -qm "Add the cover picture"
+          echo changed
+  - text: "The pages are changed in my own worktree; nothing is merged yet."

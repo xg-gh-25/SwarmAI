@@ -137,7 +137,7 @@ _POOL_SPECS: dict[str, int] = {
                       # and the stores beside it, core/output_versions and
                       # core/canvas_comments (a turn's end is one short job per file).
     "canvas_changes": 2,  # core/canvas_session Changes: read-only git over the session's
-                      # run worktrees and commits. Apart from canvas_session so an
+                      # own worktrees and landings. Apart from canvas_session so an
                       # Artifacts refresh never waits for git, and from turn_changes so
                       # it never queues ahead of a streaming turn's finish diff.
     "turn_changes": 2,  # core/turn_changes finish diffs + GET /api/chat/turn-diff. Both

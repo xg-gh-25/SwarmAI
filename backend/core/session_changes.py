@@ -1,10 +1,15 @@
-"""session_changes — Canvas Changes: what ONE session's own transcript says it changed.
+"""session_changes — Canvas Changes: what ONE session changed in code, and whether it is merged.
 
-Design: docs/design/canvas-changes-from-turns.md (v4). The session's persisted
-messages are the only source of its file changes; how a change was made (native edit,
-pipeline worktree, sub-agent, Bash) is never asked, and no run.json is read. Landings
-come from git's stamp, feature checks from the Feature Map ledgers (below).
+Design: docs/design/canvas-changes-from-turns.md (v4). What each turn changed is read from
+the session's persisted messages only; how a change was made (native edit,
+pipeline worktree, sub-agent, Bash) is never asked, and no run.json is read. What is not
+merged yet and the landings come from git, feature checks from the Feature Map ledgers (below).
 
+- **Not merged yet** — per worktree of this session that still exists
+  (turn_changes.session_trees): its branch's commits ahead of where it lands and its
+  uncommitted files, each file from that base to the working state (``_unmerged``). Read
+  from git at every read, never stored; a landed branch with nothing new is not listed, so
+  work moves from here to **Landed**.
 - **Files changed** — each persisted ``turn_changes`` block (the turn's "N files
   changed" card, core/turn_changes), exactly as recorded: one group per turn.
 - **Landed** — the session's landings, read from the stamp ``session_worktree land``
@@ -63,6 +68,8 @@ LANDED_MAX = 20
 LANDED_DAYS = 30
 LANDED_BUDGET_S = 10.0
 LANDED_TTL_S = 60.0
+UNMERGED_BUDGET_S = 10.0          # no worktree, and no long step of one, is started after it (it is said)
+UNMERGED_MAX_FILES = 500          # per worktree; the rest counted (``omitted``)
 
 #: the card fields Changes shows (the rest of a block row is not kept)
 _FILE_FIELDS = ("path", "absolutePath", "repo", "status", "added", "deleted", "binary",
@@ -351,19 +358,93 @@ def _landed(session_id: str) -> dict:
     return out
 
 
+# ── not merged yet (the session's own worktrees, git now) ─────────────────────
+
+def _unmerged(session_id: str) -> dict:
+    """``{unmerged, unmergedUnknown}``: one entry per worktree of this session with work that
+    is not merged (``_unmerged_tree``); a worktree that could not be read is said
+    (``{repo, branch, reason}``: ``timeout`` / ``unreadable``)."""
+    from core import turn_changes
+    until = time.monotonic() + UNMERGED_BUDGET_S
+    out: list[dict] = []
+    unknown: list[dict] = []
+    for top, branch in turn_changes.session_trees(session_id):
+        why = "timeout"
+        if time.monotonic() < until:
+            try:
+                try:
+                    entry = _unmerged_tree(top, branch, until)
+                except turn_changes.HeadMoved:       # a rebase runs there: once more
+                    entry = _unmerged_tree(top, branch, until)
+                if entry:
+                    out.append(entry)
+                continue
+            except TimeoutError:
+                pass
+            except Exception as exc:  # noqa: BLE001 — said in the section, never a failed read
+                logger.warning("session_changes: worktree %s not read: %s", top, exc)
+                why = "unreadable"
+        unknown.append({"repo": os.path.basename(top), "branch": branch, "reason": why})
+    return {"unmerged": out, "unmergedUnknown": unknown}
+
+
+def _unmerged_tree(top: str, branch: str, until: float) -> Optional[dict]:
+    """One worktree's work that is not merged, or None: the commits of its HEAD that neither
+    the branch it lands on nor that branch's upstream has, and every file that differs
+    between where they start and the working state (``uncommitted``: git status names it).
+    Commits whose change is there under another commit (a squash) are merged:
+    session_worktree's own judgment (``landed_on``). TimeoutError once *until* (monotonic)
+    has passed: looked at before each of the two long steps; HeadMoved: tree_rows."""
+    from core import turn_changes as tc
+    from core.review_order import ordered
+    from core.session_landings import MAX_SUBJECTS
+    from scripts.session_worktree import landed_on
+
+    def in_time() -> None:
+        if time.monotonic() >= until:
+            raise TimeoutError(top)
+    refs = tc.base_refs(top)
+    now = tc._state(top)
+    if not now.head:
+        raise RuntimeError("no commit checked out")
+    ahead = (now.head, "--not", *refs, "--")
+    count = int(tc._git(top, "rev-list", "--count", *ahead).strip() or 0)
+    git_root = tc._main_checkout(top)
+    in_time()
+    if count and landed_on(Path(git_root), now.head, refs[0]):
+        count = 0
+    if not count and not now.entries:
+        return None
+    in_time()
+    base = tc.fork(top, now.head, refs) if count else now.head
+    rows, left = tc.tree_rows(top, tc._git(top, "rev-parse", f"{base}^{{tree}}").strip(), now.head, now.new)
+    if not count and not rows:
+        return None                     # only a repository of its own inside it
+    dirty = {e[3:] for e, _st in now.entries}
+    files = [{**f, "uncommitted": f["path"] in dirty} for f in ordered(rows)]
+    log = tc._git(top, "log", f"--max-count={MAX_SUBJECTS}", "--format=%h%x00%s", *ahead) if count else ""
+    omitted = max(0, len(files) - UNMERGED_MAX_FILES) + left
+    return {"id": f"unmerged:{top}", "repo": os.path.basename(git_root), "gitRoot": git_root,
+            "branch": branch, "dest": refs[0].removeprefix("refs/heads/"), "count": count,
+            "subjects": [dict(zip(("sha", "subject"), line.split("\0", 1)))
+                         for line in log.splitlines() if "\0" in line],
+            "files": files[:UNMERGED_MAX_FILES], "omitted": omitted}
+
+
 # ── the read ─────────────────────────────────────────────────────────────────
 
 def read(session_id: str, db_path: str) -> dict[str, Any]:
-    """The session's Changes: ``{turns, olderTurns, scannedAll, landed,
-    landedTruncated, unverified, unknown, featureChecks}`` — turns newest first (each one
-    card: ``{id, at, files, omitted}``), landings newest first, the walks the session
+    """The session's Changes: ``{turns, olderTurns, scannedAll, unmerged, unmergedUnknown,
+    landed, landedTruncated, unverified, unknown, featureChecks}`` — turns newest first (each one
+    card: ``{id, at, files, omitted}``), its worktrees' work that is not merged, landings
+    newest first, the walks the session
     replayed per repo (``[]``: none). Blocking: run it on the ``canvas_changes`` pool."""
     rows, scanned_all = _window(session_id, db_path)
     # display cards only: a card that only landed is listed under "Landed", never as
     # a "0 files" turn (its roots still name the working repo)
     cards = [_display(c) for r in rows for c in reversed(r["cards"]) if c["files"]]
     return {"turns": cards[:MAX_TURNS], "olderTurns": max(0, len(cards) - MAX_TURNS),
-            "scannedAll": scanned_all, **_landed(session_id),
+            "scannedAll": scanned_all, **_unmerged(session_id), **_landed(session_id),
             "featureChecks": _feature_checks(session_id, db_path)}
 
 

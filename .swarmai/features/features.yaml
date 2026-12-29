@@ -490,6 +490,19 @@ features:
       - desktop/src/components/file-viewer/CanvasChanges.tsx
       - desktop/src/components/layout/FeatureChecks.tsx
     spec: specs/canvas-feature-checks-w3nq.spec.ts
+  - id: canvas-not-merged-h7tw
+    title: Work a chat did in its own worktree by script shows in Canvas Changes before it is merged
+    reach: In a chat that changed files of its own worktree with a script, open the Canvas Changes tab and click a file under Not merged yet; then let the chat merge it
+    expect: The turn's card lists all five files; Not merged yet names the branch and where it goes, its 2 commits and all five files with the one not committed marked, and a file shows its difference; after the merge the same work stands once, under Landed
+    target: app
+    owns:
+      - .swarmai/features/fixtures/bound_repo/
+      - .swarmai/features/fixtures/model/scripts/not-merged.yaml
+      - .swarmai/features/fixtures/model/scripts/not-merged-land.yaml
+      - backend/core/session_changes.py
+      - backend/core/turn_changes.py
+      - desktop/src/components/file-viewer/CanvasChanges.tsx
+    spec: specs/canvas-not-merged-h7tw.spec.ts
   - id: canvas-search-r8md
     title: The Canvas search opens an output of an earlier chat, under the name the Outputs page gives it
     reach: Open the Canvas of a chat, click the magnifier in its header, type part of an earlier output's name and press Enter

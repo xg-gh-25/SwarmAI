@@ -4,8 +4,8 @@
  *
  * The backend is the only source: Artifacts = the session's attribution record
  * (core/session_outputs, written as its turns run) joined with the product catalog;
- * Changes = each turn's "files changed" card from the session's own transcript, and
- * the session's landings read from git's stamp, and the Feature Map walks it replayed
+ * Changes = each turn's "files changed" card from the session's own transcript, the work of
+ * its worktrees that is not merged yet and the session's landings, both read from git, and the Feature Map walks it replayed
  * (core/session_changes). The two are
  * separate requests and separate slots
  * of the cache (a part never waits for the other); the store keeps them per session
@@ -70,6 +70,23 @@ export interface ChangedFile {
   gitRoot: string;
   start: string;
   end: string;
+  /** in a worktree's unmerged work: not in a commit yet */
+  uncommitted?: boolean;
+}
+
+/** The work of one worktree of this session that is not merged yet: the commits of `branch`
+ *  that `dest` (and its upstream) does not have, and every file from there to the working
+ *  state (`start` / `end` trees). Read from git at each request (core/session_changes). */
+export interface UnmergedWork {
+  id: string;
+  repo: string;
+  gitRoot: string;
+  branch: string;
+  dest: string;
+  count: number;
+  subjects: { sha: string; subject: string }[];
+  files: ChangedFile[];
+  omitted: number;
 }
 
 /** One turn's "files changed" card (core/session_changes). */
@@ -116,6 +133,10 @@ export interface SessionChanges {
   olderTurns: number;
   /** false: earlier messages of the session were not scanned */
   scannedAll: boolean;
+  /** per worktree of this session that has any: its work that is not merged */
+  unmerged: UnmergedWork[];
+  /** worktrees that could not be read, and why */
+  unmergedUnknown: { repo: string; branch: string; reason: string }[];
   /** this session's landings, newest first (last 30 days, at most 20) */
   landed: SessionLanding[];
   /** more landings may exist than listed */
@@ -138,7 +159,7 @@ export interface SessionOutputs {
 type Part = 'artifacts' | 'changes';
 
 const NO_CHANGES: SessionChanges = {
-  turns: [], olderTurns: 0, scannedAll: true, landed: [], landedTruncated: false, unverified: 0, unknown: [],
+  turns: [], olderTurns: 0, scannedAll: true, unmerged: [], unmergedUnknown: [], landed: [], landedTruncated: false, unverified: 0, unknown: [],
   featureChecks: [],
 };
 

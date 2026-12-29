@@ -1,10 +1,13 @@
 /**
- * CanvasChanges — the Canvas "Changes" tab: what THIS session's own transcript says it
- * changed (services/canvasSession → core/session_changes), read-only. How a change
+ * CanvasChanges — the Canvas "Changes" tab: what THIS session changed in code and whether it
+ * is merged (services/canvasSession → core/session_changes), read-only. How a change
  * was made (native, a pipeline run, a sub-agent) is not asked.
  *
  * Two layers, like the Artifacts tab: `ChangesNav` is the navigation list in the
  * Canvas header —
+ *   - Not merged yet: per worktree of the session, its branch → where it lands, the commits
+ *     ahead and every file from there to the working state, the uncommitted ones marked; read
+ *     from git each time, and gone once landed; no section without one;
  *   - Files changed: each turn's "files changed" card, newest first, as recorded
  *     (what a card left off, older turns past the cap, and earlier messages that were
  *     not scanned are said, not guessed);
@@ -36,7 +39,7 @@ import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import {
   canvasSessionService, refreshCanvasChanges, useCanvasSession,
-  type ChangedFile, type SessionChanges, type SessionFeatureCheck, type SessionLanding, type TurnChangeCard,
+  type ChangedFile, type SessionChanges, type SessionFeatureCheck, type SessionLanding, type TurnChangeCard, type UnmergedWork,
 } from '../../services/canvasSession';
 import { FC_MARK, FC_TONE, FeatureChecks } from '../layout/FeatureChecks';
 import { FileTypeIcon } from '../common/FileTypeIcon';
@@ -51,7 +54,8 @@ import { cutText } from '../../utils/wellFormed';
 import { CanvasChat, useCommentList } from './canvasChat';
 
 export type ChangesSelection =
-  | { kind: 'file'; turn: string; root: string; path: string }   // root: a turn spans repos
+  // turn: the id of the group it is listed in (a turn's card, a worktree's unmerged work); root: a turn spans repos
+  | { kind: 'file'; turn: string; root: string; path: string }
   | { kind: 'landing'; root: string; sha: string }
   | { kind: 'features'; repo: string }
   | null;
@@ -68,6 +72,7 @@ const CHIP = 'shrink-0 text-[10.5px] px-1.5 rounded border border-[var(--color-b
 const SECTION = 'sticky top-0 z-[1] flex items-center gap-2 h-6 px-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] bg-[var(--color-bg)]';
 const NOTE = 'pl-[18px] pr-2 py-1 text-[11.5px] text-[var(--color-text-muted)]';
 const SHOWN = 10;
+const SHOWN_COMMITS = 3;
 
 /** `src/a/b.ts` → ['b.ts', 'src/a']. */
 function splitPath(p: string): [string, string] {
@@ -89,14 +94,15 @@ function useChanges(): SessionChanges | null {
   return data?.changes ?? null;
 }
 
-/** The Changes tab's count badge: distinct files across the listed turns and landings;
+/** The Changes tab's count badge: distinct files across the listed turns, unmerged work and landings
+ *  (a file by its repo, so one changed in a worktree and then landed in main is one);
  *  next to it, the walks of this session that failed (the Feature checks section is the
  *  nav's last, often below the fold). */
 export function ChangesCount() {
   const { t } = useTranslation();
   const c = useChanges();
-  const files = [...(c?.turns ?? []).flatMap((t) => t.files), ...(c?.landed ?? []).flatMap((l) => l.files)];
-  const n = new Set(files.map((f) => f.absolutePath || `${f.gitRoot}:${f.path}`)).size;
+  const files = [...(c?.turns ?? []), ...(c?.unmerged ?? []), ...(c?.landed ?? [])].flatMap((g) => g.files);
+  const n = new Set(files.map((f) => `${f.gitRoot}:${f.path}`)).size;
   const failed = (c?.featureChecks ?? []).reduce((k, fc) => k + fc.rows.filter((r) => r.result === 'fail').length, 0);
   return (
     <>
@@ -139,6 +145,7 @@ const STATUS_LETTER = { added: 'A', modified: 'M', deleted: 'D' } as const;
 function FileRow({ turn, f, multiRepo, on, onSelect }: {
   turn: string; f: ChangedFile; multiRepo: boolean; on: boolean; onSelect: (s: ChangesSelection) => void;
 }) {
+  const { t } = useTranslation();
   const [name, dir] = splitPath(f.path);
   const pick = () => onSelect({ kind: 'file', turn, root: f.gitRoot, path: f.path });
   return (
@@ -153,6 +160,7 @@ function FileRow({ turn, f, multiRepo, on, onSelect }: {
       <span className="flex-1 min-w-0 truncate text-[11px] text-[var(--color-text-faint,var(--color-text-muted))]">
         {multiRepo ? `${f.repo} · ${dir}` : dir}
       </span>
+      {f.uncommitted && <span data-testid="changes-uncommitted" className={CHIP}>{t('ui.CanvasChanges.uncommitted')}</span>}
       <CopyPathButton
         path={f.absolutePath || f.path}
         testId="changes-row-copy"
@@ -163,32 +171,80 @@ function FileRow({ turn, f, multiRepo, on, onSelect }: {
   );
 }
 
-function TurnBlock({ turn, multiRepo, selected, onSelect }: {
-  turn: TurnChangeCard; multiRepo: boolean; selected: ChangesSelection; onSelect: (s: ChangesSelection) => void;
-}) {
+type GroupProps = { multiRepo: boolean; selected: ChangesSelection; onSelect: (s: ChangesSelection) => void };
+
+/** The file rows of one group (a turn's card, a worktree's unmerged work): the first SHOWN, the rest on demand. */
+function FileRows({ group, multiRepo, selected, onSelect }: GroupProps & { group: { id: string; files: ChangedFile[] } }) {
   const { t } = useTranslation();
   const [more, setMore] = useState(false);
   const key = changesKey(selected);
-  const files = more ? turn.files : turn.files.slice(0, SHOWN);
-  const count = turn.files.length + turn.omitted;
+  const files = more ? group.files : group.files.slice(0, SHOWN);
   return (
-    <div data-testid="changes-turn" className="mb-1">
-      <div className="flex items-center gap-2 min-w-0 pl-2 pr-2 pt-1 text-[11.5px] text-[var(--color-text-muted)]" title={turn.at}>
-        <span className="font-semibold text-[var(--color-text)]">{when(turn.at)}</span>
-        <span>· {t('ui.CanvasChanges.fileCount', { count })}</span>
-      </div>
+    <>
       {files.map((f) => (
-        <FileRow key={`${f.gitRoot}:${f.path}`} turn={turn.id} f={f} multiRepo={multiRepo}
-          on={key === changesKey({ kind: 'file', turn: turn.id, root: f.gitRoot, path: f.path })}
+        <FileRow key={`${f.gitRoot}:${f.path}`} turn={group.id} f={f} multiRepo={multiRepo}
+          on={key === changesKey({ kind: 'file', turn: group.id, root: f.gitRoot, path: f.path })}
           onSelect={onSelect} />
       ))}
-      {turn.files.length > SHOWN && (
+      {group.files.length > SHOWN && (
         <button type="button" onClick={() => setMore((m) => !m)}
           className={`w-full text-left pl-[18px] pr-2 py-1 rounded-md text-[11.5px] ${HOVER}`}>
-          {more ? t('ui.CanvasChanges.fewer') : t('ui.CanvasChanges.moreFiles', { count: turn.files.length - SHOWN })}
+          {more ? t('ui.CanvasChanges.fewer') : t('ui.CanvasChanges.moreFiles', { count: group.files.length - SHOWN })}
         </button>
       )}
+    </>
+  );
+}
+
+const GROUP_HEAD = 'flex items-center gap-2 min-w-0 pl-2 pr-2 pt-1 text-[11.5px] text-[var(--color-text-muted)]';
+
+function TurnBlock({ turn, ...rest }: GroupProps & { turn: TurnChangeCard }) {
+  const { t } = useTranslation();
+  return (
+    <div data-testid="changes-turn" className="mb-1">
+      <div className={GROUP_HEAD} title={turn.at}>
+        <span className="font-semibold text-[var(--color-text)]">{when(turn.at)}</span>
+        <span>· {t('ui.CanvasChanges.fileCount', { count: turn.files.length + turn.omitted })}</span>
+      </div>
+      <FileRows group={turn} {...rest} />
       {turn.omitted > 0 && <div className={NOTE}>{t('ui.CanvasChanges.omittedOnCard', { count: turn.omitted })}</div>}
+    </div>
+  );
+}
+
+/** One worktree's work that is not merged: branch → where it lands, its commits, its files. */
+function UnmergedBlock({ work, ...rest }: GroupProps & { work: UnmergedWork }) {
+  const { t } = useTranslation();
+  const [more, setMore] = useState(false);
+  const open = work.files.filter((f) => f.uncommitted).length;
+  const commits = more ? work.subjects : work.subjects.slice(0, SHOWN_COMMITS);
+  const hidden = work.count - commits.length;
+  return (
+    <div data-testid="changes-unmerged" className="mb-1">
+      <div className={GROUP_HEAD} title={`${work.branch} → ${work.dest}`}>
+        <span className="min-w-0 truncate font-mono text-[var(--color-text)]">
+          {work.branch} <span className="text-[var(--color-text-muted)]">→ {work.dest}</span>
+        </span>
+        <span className="ml-auto shrink-0">
+          {[...(work.count ? [t('ui.CanvasChanges.commitCount', { count: work.count })] : []),
+            ...(open ? [t('ui.CanvasChanges.uncommittedCount', { count: open })] : [])].join(' · ')}
+        </span>
+      </div>
+      {commits.map((s) => (
+        <div key={s.sha} data-testid="changes-commit" title={s.subject}
+          className="pl-[18px] pr-2 py-0.5 truncate text-[12px] text-[var(--color-text-secondary)]">
+          <span className="font-mono text-[11px] text-[var(--color-text-muted)]">{s.sha}</span> {s.subject}
+        </div>
+      ))}
+      {hidden > 0 && more && <div className={NOTE}>{t('ui.CanvasChanges.moreCommits', { count: hidden })}</div>}
+      {work.subjects.length > SHOWN_COMMITS && (
+        <button type="button" onClick={() => setMore((m) => !m)} data-testid="changes-more-commits"
+          className={`w-full text-left pl-[18px] pr-2 py-1 rounded-md text-[11.5px] ${HOVER}`}>
+          {more ? t('ui.CanvasChanges.fewer') : `▸ ${t('ui.CanvasChanges.moreCommits', { count: hidden })}`}
+        </button>
+      )}
+      <FileRows group={work} {...rest} />
+      {work.omitted > 0 && <div className={NOTE}>{t('ui.CanvasChanges.moreFilesNotListed', { count: work.omitted })}</div>}
     </div>
   );
 }
@@ -285,13 +341,20 @@ export function ChangesNav({ selected, onSelect }: {
   if (!c) return <div className={msg}>{t('ui.CanvasChanges.loading')}</div>;
   const notes = landedNotes(c);
   const checks = c.featureChecks ?? [];
-  if (!c.turns.length && !c.landed.length && !notes.length && !checks.length) {
+  const unmerged = c.unmerged ?? [];
+  const unread = c.unmergedUnknown ?? [];
+  if (!unmerged.length && !unread.length && !c.turns.length && !c.landed.length && !notes.length && !checks.length) {
     return <div className={msg}>{t('ui.CanvasChanges.noChanges')}{!c.scannedAll && ` ${t('ui.CanvasChanges.onlyRecentScanned')}`}</div>;
   }
   const key = changesKey(selected);
-  const multiRepo = new Set(c.turns.flatMap((t) => t.files.map((f) => f.gitRoot))).size > 1;
+  const multiRepo = new Set([...unmerged, ...c.turns].flatMap((g) => g.files.map((f) => f.gitRoot))).size > 1;
   return (
     <div data-testid="changes-nav" aria-busy={loading.changes}>
+      {(unmerged.length > 0 || unread.length > 0) && <div className={SECTION}>{t('ui.CanvasChanges.notMerged')}</div>}
+      {unmerged.map((w) => <UnmergedBlock key={w.id} work={w} multiRepo={multiRepo} selected={selected} onSelect={onSelect} />)}
+      {unread.map((u) => (
+        <div key={`${u.repo}:${u.branch}`} data-testid="changes-unmerged-note" className={NOTE}>{t('ui.CanvasChanges.unmergedUnreadable', u)}</div>
+      ))}
       {c.turns.length > 0 && <div className={SECTION}>{t('ui.CanvasChanges.filesChanged')}</div>}
       {c.turns.map((t) => <TurnBlock key={t.id} turn={t} multiRepo={multiRepo} selected={selected} onSelect={onSelect} />)}
       {c.olderTurns > 0 && <div data-testid="changes-older" className={NOTE}>{t('ui.CanvasChanges.olderTurns', { count: c.olderTurns })}</div>}
@@ -516,7 +579,7 @@ function usePatch(load: () => Promise<{ diff: string; truncated: boolean } | nul
   return state;
 }
 
-/** A turn file's diff: its card row's two trees, read in the row's repo. A binary or
+/** A listed file's diff: its row's two trees, read in the row's repo. A binary or
  *  "file only" row (the card's own `binary` / `diffable`) is not requested. */
 function FileDiff({ f }: { f: ChangedFile }) {
   const { t } = useTranslation();
@@ -606,7 +669,8 @@ function ChangesView({ selected }: { selected: ChangesSelection }) {
   const { t } = useTranslation();
   const c = useChanges();
   const turn = selected?.kind === 'file' ? c?.turns.find((t) => t.id === selected.turn) : undefined;
-  const file = selected?.kind === 'file' ? turn?.files.find((f) => f.path === selected.path && f.gitRoot === selected.root)
+  const work = selected?.kind === 'file' ? c?.unmerged?.find((w) => w.id === selected.turn) : undefined;
+  const file = selected?.kind === 'file' ? (turn ?? work)?.files.find((f) => f.path === selected.path && f.gitRoot === selected.root)
     : undefined;
   const landing = selected?.kind === 'landing'
     ? c?.landed.find((l) => l.gitRoot === selected.root && l.new === selected.sha) : undefined;
@@ -623,7 +687,8 @@ function ChangesView({ selected }: { selected: ChangesSelection }) {
   // One title line: what (icon + name, or branch → destination) · repo / state · +/−.
   const name = file ? splitPath(file.path)[0] : '';
   const state = file
-    ? `${file.repo} · ${t('ui.CanvasChanges.turnAt', { when: when(turn!.at) })}`
+    ? [file.repo, ...(turn ? [t('ui.CanvasChanges.turnAt', { when: when(turn.at) })]
+      : [t('ui.CanvasChanges.fileNotMerged'), ...(file.uncommitted ? [t('ui.CanvasChanges.uncommitted')] : [])])].join(' · ')
     : `${landing!.repo} · ${t('ui.CanvasChanges.commitCount', { count: landing!.count })} · ${landing!.state === 'on'
       ? t('ui.CanvasChanges.onDest', { dest: landing!.dest }) : t('ui.CanvasChanges.notOnDest', { dest: landing!.dest })}`;
   return (

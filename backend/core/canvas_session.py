@@ -11,7 +11,8 @@ Never shows another session's work, and is the same live, after a reload or a re
   session recorded before that store existed is imported once from its
   ``turn_deliverables`` blocks.
 - **Changes** ← core/session_changes: each persisted ``turn_changes`` card of the
-  session's own transcript, and the session's landings read from the stamp
+  session's own transcript, what its worktrees hold that is not merged yet (git, now), and
+  the session's landings read from the stamp
   ``session_worktree land`` writes into git (core/session_landings). How a change was
   made is not asked; no run.json is read (docs/design/canvas-changes-from-turns.md,
   docs/design/2026-10-25-turn-result-card.md).

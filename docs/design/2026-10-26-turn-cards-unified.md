@@ -2,7 +2,7 @@
 title: One look for every turn card, and the code-changes card after native coding
 date: 2026-10-26
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-29
 status: v4.2 implemented (steps 1-4: 446c0c526, f4c9fc3d0, 1104a6aa6, f45cc31c7, 1c5c2f082, d1afcb8ad, 8a133c475; step 6 residuals: 3df346e60); awaiting Gawan's visual check
 owner: Gawan
 ---
@@ -145,7 +145,8 @@ worktree list --porcelain` per bound repo (15-25 ms measured) finds worktrees on
 snapshot finished after the turn's first tool call is not used). A worktree created
 during the turn: start = the commit of the branch reflog's `branch: Created from` entry
 (`git reflog show refs/heads/<branch>`, through git). No such entry → left off. Rows
-are limited to the files the turn wrote (`note` / `note_tool`, as today). A detached
+were limited to the files the turn wrote (`note` / `note_tool`); since 2026-12-29 every file
+that changed there is a row (`canvas-changes-from-turns.md`, addendum 2026-12-29). A detached
 session worktree and a rebase of an unlanded one: §3.6.
 
 ### 3.5 Pipeline runs
@@ -170,7 +171,7 @@ create, and the branch must exist.
 the end tree E, so after `git rebase <base>` it also held what the base gained (other
 sessions' lines in the same files). For a session tree, the start is moved onto the new
 base first: B_s = merge-base(HEAD at start, base), B_e = merge-base(HEAD at end, base),
-where base is the main checkout's branch (`session_worktree._branch_of_main`). If B_s =
+where base is the main checkout's branch and, since 2026-12-29, its upstream (`base_refs`). If B_s =
 B_e nothing moved and S is used as today. Otherwise S' = `git merge-tree --write-tree
 --merge-base=B_s B_e <S as a commit>` (S is committed with `commit-tree`, unreferenced),
 and the row diffs S'..E: exactly this turn's edits on the new base. A conflict (exit 1) or

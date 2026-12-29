@@ -581,9 +581,13 @@ def landed_on(main: Path, tip: str, branch: str) -> "str | None":
     up = upstream(main, branch)
     if up:
         targets.append(f"{up['ref']}^{{commit}}")
+    asked = set()
     for ref in targets:
         p = _git(main, "rev-parse", "--verify", "-q", ref)
         base = p.stdout.strip() if p.returncode == 0 else ""
+        if base in asked:           # both on one commit: the same answer
+            continue
+        asked.add(base)
         proof = landed(main, tip, base) if base else None
         if proof:
             return proof

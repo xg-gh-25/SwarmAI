@@ -1558,6 +1558,7 @@ class SessionUnit:
             ctx["_turn_started_at"] = awake_time()
             ctx["_turn_started_wall"] = time.time()
             ctx["_turn_sw"] = False     # set by run_owner_gate: this turn ran a landing command
+            ctx["_turn_worktree"] = False  # and: this turn ran a session_worktree command
         # Clear last turn's spawn timing at the new-turn admission point
         # (same lifecycle as the per-turn fields around it). A warm turn never
         # reaches _spawn, so this reset is what guarantees it relays None — not a

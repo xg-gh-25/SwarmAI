@@ -3,7 +3,7 @@ title: Canvas Changes from the session's own transcript
 status: v4 (v3 + skeptic review 3 fixes; v1 and v2 rejected)
 date: 2026-10-24
 created: 2026-10-24
-updated: 2026-12-03
+updated: 2026-12-29
 owner: Gawan
 ---
 
@@ -28,7 +28,8 @@ natively shows an empty Changes tab.
   It does not know how a change was made. No run.json, no "is this a pipeline" branch.
   (Later section, not from the transcript: *Feature checks* reads the Feature Map ledgers,
   whose lines carry the session's key; design
-  `2026-12-03-feature-map-evidence-retention-and-native-review.md` §5.2.)
+  `2026-12-03-feature-map-evidence-retention-and-native-review.md` §5.2. *Not merged yet*
+  and *Landed* read git: "Addendum 2026-12-29" below.)
 
 ## Reference: how KiroCrew does it
 
@@ -188,11 +189,11 @@ Consumers to update: `test_canvas_session.py`, `test_session_outputs.py` (stubs
 
 ## Invariants
 
-- I1 The transcript is the only source; the cache is a view of it at a rev and is
-  dropped on `reset`.
+- I1 The transcript is the only source of what a turn changed; the cache is a view of it at
+  a rev and is dropped on `reset`. What is merged and what is not is read from git.
 - I2 Changes never reads run.json and never branches on how a change was made.
-- I3 No git, JSON decode or regex on the event loop; git only reads objects, never the
-  index or working tree.
+- I3 No git, JSON decode or regex on the event loop; git never writes the index or the
+  working tree (*Not merged yet* reads both, through a private copy of the index).
 - I4 Nothing inferred: cards as recorded; a commit only when git confirms it in exactly
   one bound repo; what is left off is said ("+N more", "N older").
 
@@ -200,9 +201,10 @@ Consumers to update: `test_canvas_session.py`, `test_session_outputs.py` (stubs
 
 - L1 Code roots only (bound repos + live run worktrees), as for the card.
 - L2 Same-file edits by another session within one turn show in that turn's row, as on
-  the card.
-- L3 Writes the card never saw (a sub-agent write without `file_changed`, a process
-  after the turn) are not in Files changed; a commit is listed only if a message names it.
+  the card (a shared checkout; a session worktree is one session's).
+- L3 Writes the card never saw (in a shared checkout a write without `file_changed`; anywhere
+  a process after the turn) are not in Files changed. In a session worktree they are in Not
+  merged yet until they land.
 - L4 A mentioned commit may be someone else's (the section says "mentioned", as
   KiroCrew's panel does).
 - L5 Diffs of trees git has pruned cannot be opened (rows stay).
@@ -274,3 +276,51 @@ with a test that its revert turns red:
   and sends exactly one when it ends; the refresh button is disabled meanwhile.
 - A binary or "file only" row asks for no diff; bad sha / path are refused before any
   git call; the read-only connection is closed if its setup fails.
+
+## Addendum 2026-12-29: the session's own worktrees, whole
+
+**What was wrong.** A chat worked for an hour in its own session worktree and committed 17
+files, written by scripts, `sed` and `cp`. Changes showed one earlier landing and nothing
+else: a turn's card covered only paths it was told about, and nothing on the tab said what
+stands in a worktree before it is merged.
+
+**The turn's card** (`core/turn_changes.py`). A worktree of this session (`session_trees`, or
+one created during the turn) belongs to it alone, so every file that differs between the
+turn's start and its end is the turn's. Its start snapshot holds the untracked files too, so
+an earlier one is not taken for new. A shared checkout keeps the rule of noted files: other
+sessions edit there.
+
+- *Did anything move?* `_state`: HEAD, `git status`, and the stat of every file status names.
+  Status alone does not tell it: a changed file changed again reads the same. Equal: no diff.
+- *Whose is it?* The start is moved onto the base the branch sits on now (turn cards design
+  §3.6). That base is the nearest commit the main checkout's branch **or its upstream** has
+  (`base_refs`, `fork`): after a rebase onto an upstream the main checkout is behind, the
+  upstream's files are not the turn's. When those two went apart and the branch holds both,
+  the base is their merge. A turn that pushed or merged its commits has them in that base, where
+  others' may stand before and after them: the commits this worktree made (its own HEAD
+  reflog, `_without_own`) are taken out of it, so they stay the turn's.
+- *One moment.* A rebase can run while the tree is read (a Stop, a background shell): HEAD is
+  looked at again after the files, and the tree is read once more, then left off.
+- *Never waits.* A turn without a tool call, or a session without a worktree, runs no git for
+  this. A start snapshot that is not there at the turn's end was not taken before the first
+  tool call, so it is of no use and is not waited for.
+- *A flood* (a build output git does not ignore): past `MAX_NEW_FILES` / `MAX_NEW_BYTES` the
+  smallest new files are read; the others are rows without a diff, up to a card's, and the rest
+  are counted in `omitted`. One film too large to read is therefore still a row.
+
+**Not merged yet** (`core/session_changes._unmerged`). Per worktree of the session with any:
+the commits neither the branch it lands on nor that branch's upstream has, and every file from
+there to the working state, the uncommitted ones marked. A file opens through the same
+`tree-diff` route. It is the first section, as it answers "is it merged yet". Read from git at
+each read of Changes (tab open, refresh button, a turn's end), on `canvas_changes`; nothing is
+stored or polled, so a restart changes nothing. A branch whose change is on the base already,
+a squash included, is merged (`session_worktree.landed_on`, the judgment `remove` uses).
+
+**Cost** (this repo, 6,300 files): a turn that only read, 25 ms per worktree; one that changed
+files, 115 ms; a start snapshot of a session worktree, 58 ms (38 ms before). The section: about
+0.15 s per worktree plus, when it has commits ahead, 0.25 s for the landed judgment (0.8 s for a
+branch 3,000 commits behind). `UNMERGED_BUDGET_S` is looked at before each worktree and each of
+its long steps; one git call keeps its own hang guard.
+
+**Not told apart.** A file that a tool the session started rewrote (a generated document that a
+test run refreshes, for example) is listed like any other: git does not say who wrote it.

@@ -1,0 +1,14 @@
+# The turn after not-merged.yaml: the last file is committed and the branch is landed.
+steps:
+  - text: "I will commit the last file and merge."
+    tool_use:
+      name: Bash
+      input:
+        description: Commit and merge the worktree
+        command: |-
+          set -e
+          W="$(sed -n 's/.*"path": "\([^"]*\)".*/\1/p' ../walk-made.json)"
+          git -C "$W" commit -qam "Say new in the README"
+          "$SWARM_BACKEND_BIN" py -m scripts.session_worktree land "$W" > /dev/null
+          echo merged
+  - text: "Merged into main."

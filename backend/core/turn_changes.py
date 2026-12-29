@@ -19,7 +19,14 @@ Flow (one ``TurnChanges`` per turn, owned by the SessionUnit):
   the turn and every Edit/Write tool path (a dot-directory file such as
   ``.github/…`` has no ``file_changed``). Bash and interpreter writes are in the
   ``file_changed`` stream (streaming_orchestrator emits them).
-- ``finish()`` — at ``result``: for each tree the turn touched, snapshot again (plus
+- ``finish()`` — at ``result``. **This session's own worktrees** (``session_trees``; one
+  created during the turn too) belong to it alone, so whatever changed there is this turn's,
+  named or not (a script, sed, cp): the whole tree at the start is compared with the whole
+  tree now (``_own_rows``), untracked files included on both sides. A worktree where nothing
+  moved (``_state``: HEAD, ``git status`` and the stat of every file it names) costs that one
+  look and no diff; a turn that called no tool, and a session without a worktree, not even
+  that. **Any other tree** is shared with other sessions, so only the files the turn is known
+  to have written are its own: for each tree the turn touched, snapshot again (plus
   its new untracked files) and diff the two trees limited to the touched files, so
   another session's edits elsewhere in the repo never show. A tree that went live
   during the turn (a run worktree the turn created) diffs from its HEAD — the run's
@@ -37,13 +44,17 @@ store; git gc prunes them after its grace period (two weeks by default), after
 which a row still shows its counts but its diff is gone.
 
 Content-based: a commit made during the turn does not hide its changes. Known
-limit: an untracked file that existed before the turn and was rewritten shows as
-added. A display aid: every failure degrades to "no card" and never holds the
+limits: in a shared tree an untracked file that existed before the turn and was rewritten
+shows as added; in a session worktree a file a tool the session started rewrote (a
+generated document, a formatter) is listed like any other, as git does not say who wrote
+it; past MAX_NEW_FILES / MAX_NEW_BYTES only the smallest new files are read, the others are
+rows without a diff, up to a card's, and the rest counted (``omitted``). A display aid: every failure degrades to "no card" and never holds the
 turn — ``finish`` is bounded by ``FINISH_BUDGET_S`` (a hang guard for a git call
 stuck on a dead network mount; on expiry the result goes out with the trees diffed
 so far).
 
 Key public symbols: ``TurnChanges``, ``diff_text``, ``diff_trees``, ``allowed_repo``, ``code_roots``,
+``session_trees``, ``base_refs``, ``fork``, ``tree_rows``, ``HeadMoved``,
 ``MAX_FILES``, ``MAX_DIFF_LINES``.
 """
 from __future__ import annotations
@@ -58,7 +69,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +86,10 @@ FINISH_BUDGET_S = 10.0
 # Landings expanded on one card (core/session_landings, ~9 git calls each); a turn
 # with more says so (landed_truncated) and Canvas lists them.
 MAX_LANDINGS = 4
+# A session worktree's untracked files are read whole up to this much (at the turn's start and
+# at its end); beyond it (a build output git does not ignore) only a few of the turn's are.
+MAX_NEW_FILES = 2000
+MAX_NEW_BYTES = 50 * 1024 * 1024
 # The tools whose input names the file they write (dot paths have no file_changed).
 WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 
@@ -127,15 +142,22 @@ def _tree(top: str, add: Iterable[str] = ()) -> str:
         new = [r for r in add if os.path.lexists(os.path.join(top, r))]
         if new:
             # One call for all new files (a scaffold turn writes hundreds); an ignored
-            # path is skipped (exit 1). A path inside a submodule aborts the whole call
-            # (128) — then one at a time, skipping the refused ones.
-            listed = "\0".join(new).encode("utf-8", "surrogateescape")
-            try:
-                _git(top, "add", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul",
-                     env=env, ok=(0, 1), stdin=listed)
-            except RuntimeError:
-                for rel in new:
-                    _git(top, "add", "--", rel, env=env, ok=(0, 1, 128))
+            # path is skipped (exit 1). A path that is gone by now, or one inside a
+            # submodule, aborts the whole call (128): again without the gone ones, and only
+            # when none is gone one at a time, skipping the refused ones.
+            while new:
+                listed = "\0".join(new).encode("utf-8", "surrogateescape")
+                try:
+                    _git(top, "add", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul",
+                         env=env, ok=(0, 1), stdin=listed)
+                    break
+                except RuntimeError:
+                    still = [r for r in new if os.path.lexists(os.path.join(top, r))]
+                    if len(still) == len(new):
+                        for rel in new:
+                            _git(top, "add", "--", rel, env=env, ok=(0, 1, 128))
+                        break
+                    new = still
         return _git(top, "write-tree", env=env).strip()
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -266,11 +288,16 @@ def _created_commit(top: str, branch: str) -> Optional[str]:
     return created[-1] if created else None
 
 
-# A fixed identity for the throwaway commit _rebased_start makes of a start tree
-# (unreferenced; gc removes it). Never the user's.
+# A fixed identity for the throwaway commits (_throwaway). Never the user's.
 _REPLAY_ID = {"GIT_AUTHOR_NAME": "swarm-turn", "GIT_AUTHOR_EMAIL": "turn@swarm.invalid",
               "GIT_COMMITTER_NAME": "swarm-turn", "GIT_COMMITTER_EMAIL": "turn@swarm.invalid",
               "GIT_AUTHOR_DATE": "@0 +0000", "GIT_COMMITTER_DATE": "@0 +0000"}
+
+
+def _throwaway(top: str, tree: str, *parents: str) -> str:
+    """An unreferenced commit of *tree*: git's merges want commits; gc removes it."""
+    return _git(top, "commit-tree", tree.strip(), *(x for p in parents for x in ("-p", p)), "-m", "turn",
+                env=_REPLAY_ID).strip()
 
 
 def _rebased_start(top: str, start: str, head_s: str, base_s: str, base_e: str) -> Optional[str]:
@@ -281,8 +308,7 @@ def _rebased_start(top: str, start: str, head_s: str, base_s: str, base_e: str) 
     if base_s == base_e:
         return start
     try:
-        commit = _git(top, "commit-tree", start, "-p", head_s, "-m", "turn start",
-                      env=_REPLAY_ID).strip()
+        commit = _throwaway(top, start, head_s)
         out = _git(top, "merge-tree", "--write-tree", f"--merge-base={base_s}", base_e, commit)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         logger.info("turn_changes: start of %s not replayable onto the new base (%s) — left off", top, exc)
@@ -290,17 +316,82 @@ def _rebased_start(top: str, start: str, head_s: str, base_s: str, base_e: str) 
     return out.splitlines()[0].strip() if out.strip() else None
 
 
-def _start_on_base(top: str, start: str, head_s: Optional[str]) -> Optional[str]:
-    """_rebased_start for a session tree: the bases are its merge-bases with the main
-    checkout's branch (where ``land`` lands it) at the start and now. Unknown head or
-    base: *start*, as before (nothing to correct with)."""
-    if not head_s:
+def base_refs(top: str) -> list[str]:
+    """What a session worktree's own work is measured against: the main checkout's branch
+    (where ``land`` lands it) and that branch's upstream when it is fetched (the main
+    checkout may be behind it, and the worktree start from it: core/upstream_start). Raises
+    RuntimeError when the main checkout is on no branch."""
+    from core.upstream_start import upstream
+    main = _main_checkout(top)
+    ref = _git(main, "symbolic-ref", "-q", "HEAD").strip()
+    up = upstream(main, ref)
+    fetched = up and _git(main, "for-each-ref", "--format=%(refname)", up["ref"]).strip()
+    return [ref, up["ref"]] if fetched else [ref]
+
+
+def fork(top: str, commit: str, refs: list[str]) -> str:
+    """The commit *commit*'s own work sits on: its nearest ancestor that any of *refs* has.
+    When there are several (it holds commits of two *refs* that went apart), a throwaway
+    commit of their merge, so none of those commits is taken for its own work; of the first
+    when they do not merge cleanly."""
+    bases = _git(top, "merge-base", "--all", commit, *refs).split()
+    base = bases[0]
+    for other in bases[1:]:
+        try:
+            tree = _git(top, "merge-tree", "--write-tree", base, other).splitlines()[0].strip()
+            base = _throwaway(top, tree, base, other)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            logger.info("turn_changes: bases of %s do not merge (%s)", top, exc)
+    return base
+
+
+# What git writes in a worktree's HEAD reflog when a commit is MADE there; a checkout, a reset,
+# a fast-forward or a rebase's own start and finish only go to a commit that was there.
+_MADE = re.compile(r"^(commit|cherry-pick|revert|am|swarm-commit)\b"
+                   r"|^[^:]*\((pick|squash|fixup|reword|edit|continue|amend)\)")
+
+
+def _without_own(top: str, base: str, since: str) -> str:
+    """*base* without the commits this worktree made (its own HEAD reflog says which): a turn
+    that pushed or merged its work has it in *base*, between others' commits when it did so
+    more than once, and it is the turn's work all the same. An earlier turn's commit is taken
+    out too, which changes nothing: it is in the tree the turn started from. *since*: the base
+    at the turn's start. A commit that cannot be taken out (others changed the same lines
+    since) stays."""
+    moves = _git(top, "log", "-g", "--format=%H%x00%gs", "HEAD", "--", ok=(0, 128))     # 128: no reflog
+    made = {sha for sha, _, why in (m.partition("\0") for m in moves.splitlines()) if _MADE.match(why)}
+    if not made:
+        return base
+    runs: list[list[str]] = []          # [newest, the parent of its oldest], newest run first
+    for line in _git(top, "rev-list", "--topo-order", "--no-merges", "--parents", base, "--not", since).splitlines():
+        sha, *parents = line.split()
+        if sha in made and parents:
+            if runs and runs[-1][1] == sha:
+                runs[-1][1] = parents[0]
+            else:
+                runs.append([sha, parents[0]])
+    for newest, before in runs:
+        if base == newest:
+            base = before
+            continue
+        try:
+            tree = _git(top, "merge-tree", "--write-tree", f"--merge-base={newest}", base, before).splitlines()[0]
+            base = _throwaway(top, tree, base)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            logger.info("turn_changes: %s cannot be taken out of the base of %s (%s)", newest[:12], top, exc)
+    return base
+
+
+def _start_on_base(top: str, start: str, head_s: Optional[str], head_e: Optional[str]) -> Optional[str]:
+    """_rebased_start for a session tree: the bases are where its own work sits (``fork``)
+    at the start (HEAD *head_s*) and now (*head_e*), the latter without what the turn itself
+    pushed or merged. Unknown head or base: *start*, as before (nothing to correct with)."""
+    if not head_s or not head_e or head_s == head_e:
         return start
     try:
-        ref = _git(_main_checkout(top), "symbolic-ref", "-q", "HEAD").strip()
-        head_e = _git(top, "rev-parse", "HEAD").strip()
-        base_s = _git(top, "merge-base", head_s, ref).strip()
-        base_e = _git(top, "merge-base", head_e, ref).strip()
+        refs = base_refs(top)
+        base_s, base_e = fork(top, head_s, refs), fork(top, head_e, refs)
+        base_e = _without_own(top, base_e, base_s)
     except (RuntimeError, OSError, subprocess.SubprocessError):
         return start
     return _rebased_start(top, start, head_s, base_s, base_e)
@@ -336,8 +427,62 @@ def _head(top: str) -> Optional[str]:
         return None
 
 
-def _snapshot_root(root: str) -> tuple[str, str, float, Optional[str]]:
-    """(toplevel, start tree, monotonic time it was taken) of one code tree. A job that ran as long as a git
+class _State(NamedTuple):
+    """What tells that something in a tree moved, without reading a file: two equal states
+    have the same content. ``git status`` alone does not tell it (a changed file changed
+    again reads the same), so each file it names has its stat beside it."""
+    head: Optional[str]
+    entries: tuple          # (``XY path``, (mtime, ctime, inode, size) or None), as git status lists them
+
+    @property
+    def new(self) -> dict[str, int]:
+        """The untracked files (never an ignored one, or a repository inside): path -> size."""
+        return {e[3:]: st[-1] for e, st in self.entries if st and e.startswith("?? ") and not e.endswith("/")}
+
+
+def _state(top: str) -> _State:
+    entries = []
+    for e in _git(top, "status", "--porcelain", "-z", "-uall", "--no-renames",
+                  "--ignore-submodules=dirty").split("\0"):
+        if e:
+            try:
+                st = os.lstat(os.path.join(top, e[3:]))
+                entries.append((e, (st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_size)))
+            except OSError:         # deleted
+                entries.append((e, None))
+    return _State(_head(top), tuple(entries))
+
+
+def _fits(new: dict[str, int]) -> bool:
+    return len(new) <= MAX_NEW_FILES and sum(new.values()) <= MAX_NEW_BYTES
+
+
+def new_files_to_read(new: dict[str, int]) -> list[str]:
+    """The untracked files of *new* (path -> size) a snapshot reads: all of them, or, beyond
+    MAX_NEW_FILES / MAX_NEW_BYTES, the smallest ones up to a card's rows."""
+    if _fits(new):
+        return list(new)
+    out, size = [], 0
+    for p in sorted(new, key=lambda p: (new[p], p))[:MAX_FILES]:
+        size += new[p]
+        if size > MAX_NEW_BYTES:
+            break
+        out.append(p)
+    return out
+
+
+class _Start(NamedTuple):
+    """One code tree at the turn's start. ``state``: only for this session's own worktree,
+    whose ``tree`` then holds its untracked files too (none when they do not fit)."""
+    top: str
+    tree: str
+    taken: float            # monotonic time the snapshot was done
+    head: Optional[str]
+    state: Optional[_State] = None
+
+
+def _snapshot_root(root: str, own: bool = False) -> _Start:
+    """The start of one code tree (*own*: a worktree of this session). A job that ran as long as a git
     timeout — whatever it raised: _toplevel turns a timeout into "not a tree" —
     puts the root in cool-off."""
     if _cooling(root):
@@ -347,8 +492,11 @@ def _snapshot_root(root: str) -> tuple[str, str, float, Optional[str]]:
         top = _toplevel(root)
         if not top:
             raise RuntimeError("not a git tree")
-        head = _head(top)
-        return top, _tree(top), time.monotonic(), head
+        # the state first: an edit made while the tree is written then reads as a change
+        state = _state(top) if own else None
+        head = state.head if state else _head(top)
+        new = state.new if state else {}
+        return _Start(top, _tree(top, add=new if _fits(new) else ()), time.monotonic(), head, state)
     except Exception:
         if time.monotonic() - began >= GIT_TIMEOUT_S * 0.9:
             _cool_off[root] = time.monotonic() + _COOL_OFF_S
@@ -363,7 +511,8 @@ def _retrieve(fut: "asyncio.Future") -> None:
 
 
 class TurnChanges:
-    """One turn's code changes: a start snapshot per tree + the files the turn wrote."""
+    """One turn's code changes: a start snapshot per tree, the files the turn is known to have
+    written, and this session's own worktrees whole."""
 
     def __init__(self, roots: Optional[Iterable[str]] = None, *,
                  session_id: Optional[str] = None, turn_id: Optional[str] = None,
@@ -374,14 +523,17 @@ class TurnChanges:
         # a landing writes (core/session_landings.stamp); no turn id, none.
         # *context* is the session's hook context: run_owner_gate marks there that the
         # turn ran a landing command, session_worktree or a pipeline landing
-        # (``_turn_sw``); none, no read.
+        # (``_turn_sw``); none, no read; and that it ran a session_worktree command
+        # (``_turn_worktree``).
         self._session_id, self._turn_id, self._context = session_id, turn_id, context
+        self._made = self._landed = False       # what the context says of the turn, read as it ends
         # The card, computed once per turn: result and Stop may both finish it.
         self._result: Optional[asyncio.Future] = None
-        self._jobs: dict[str, asyncio.Future] = {}      # root -> (toplevel, start tree)
+        self._jobs: dict[str, asyncio.Future] = {}      # root -> its _Start
         self._discovery: Optional[asyncio.Future] = None
         self._raw: dict[str, None] = {}                 # the paths as noted, in order
         self._partial: list[dict] = []
+        self._left = 0                                  # new files counted, not read (_own_rows)
         self._skipped: set[str] = set()                 # live at the start, not snapshotted
         self._session_roots: set[str] = set()           # this session's worktrees at the start
         # When the turn's first tool call was seen: a start snapshot taken after it
@@ -403,12 +555,13 @@ class TurnChanges:
                 found = await loop.run_in_executor(pool, code_roots)
                 own = await loop.run_in_executor(pool, session_trees, tc._session_id)
                 tc._session_roots = {p for p, _b in own}
-                found = [*found, *(p for p, _b in own if p not in found)]
+                # its own first: a snapshot taken after the first tool call is of no use
+                found = [*(p for p, _b in own), *(p for p in found if p not in tc._session_roots)]
             tc._skipped = set(found[MAX_START_SNAPSHOTS:])
             if tc._skipped:
                 logger.warning("turn_changes: %d code trees not snapshotted (cap %d)", len(tc._skipped), MAX_START_SNAPSHOTS)
             for root in found[:MAX_START_SNAPSHOTS]:
-                fut = loop.run_in_executor(pool, _snapshot_root, root)
+                fut = loop.run_in_executor(pool, _snapshot_root, root, root in tc._session_roots)
                 fut.add_done_callback(_retrieve)
                 tc._jobs[root] = fut
 
@@ -464,20 +617,33 @@ class TurnChanges:
         from core.session_landings import Deadline
         deadline = Deadline(FINISH_BUDGET_S)    # one budget for rows and landings
         raw, self._raw = self._raw, {}
-        self._partial = []
+        self._partial, self._left = [], 0
+        # read before the first await: the context is the session's, and after a Stop the next
+        # turn resets it while this one still finishes. A session_worktree command (a
+        # sub-agent's too) may have made a worktree that was not there at the start.
+        said = self._context
+        self._made = bool(self._session_id) and (said is None or bool(said.get("_turn_worktree")))
+        self._landed = said is None or bool(said.get("_turn_sw"))
         landings: Optional[dict] = None
-        if raw:
+        if raw or self._own_started() or self._made:
             try:
                 await asyncio.wait_for(self._finish(raw), max(deadline.left(), 0))
             except asyncio.TimeoutError:
                 logger.warning("turn_changes: finish exceeded %.0fs — showing %d rows", FINISH_BUDGET_S, len(self._partial))
-        if self._session_id and self._turn_id and (
-                self._context is None or self._context.get("_turn_sw")):
+        if self._session_id and self._turn_id and self._landed:
             landings = await self._landings(deadline)   # no landing command: no git
-        block = _block(self._partial, landings)
+        block = _block(self._partial, landings, self._left)
         if block is not None and self._turn_id:
             block["turn_id"] = self._turn_id
         return block
+
+    def _own_started(self) -> list[str]:
+        """This session's worktrees to compare whole: none for a turn that called no tool,
+        and only those whose start snapshot is there. One still running was not taken before
+        the first tool call, so it is of no use and the turn's end does not wait for it."""
+        if self._first_tool_at is None:
+            return []
+        return [r for r in self._session_roots if r in self._jobs and self._jobs[r].done()]
 
     async def _landings(self, deadline) -> Optional[dict]:
         """This turn's landings (core/session_landings.read_turn: an exact search by
@@ -501,51 +667,52 @@ class TurnChanges:
             await self._discovery
         known = sorted([*self._jobs, *self._skipped], key=len, reverse=True)
         by_root, later = await loop.run_in_executor(pool, _group, raw, known,
-                                                    self._session_id)
+                                                    self._session_id, self._made)
+        for root in self._own_started():
+            by_root.setdefault(root, [])
         for root, paths in sorted(by_root.items()):
             if root not in self._jobs:
                 logger.info("turn_changes: %s was not snapshotted (cap) — left off", root)
                 continue
             try:
                 # shield: a timed-out finish must not cancel the shared job
-                top, start, taken, head_s = await asyncio.shield(self._jobs[root])
+                start = await asyncio.shield(self._jobs[root])
             except Exception as exc:  # noqa: BLE001 — no start: this tree stays off
                 logger.info("turn_changes: no start snapshot for %s (%s) — left off", root, exc)
                 continue
-            if self._first_tool_at is not None and taken > self._first_tool_at:
+            if self._first_tool_at is not None and start.taken > self._first_tool_at:
                 logger.info("turn_changes: start snapshot of %s came after the first tool call — left off", root)
                 continue
-            if root in self._session_roots:
-                start = await loop.run_in_executor(pool, _start_on_base, top, start, head_s)
-                if start is None:
-                    continue
-            await self._diff_into(loop, pool, top, paths, start)
+            await self._diff_into(loop, pool, start, paths)
         # Trees that went live during the turn: a run worktree from its HEAD, a
         # session worktree from the commit it was created at.
-        for top, (paths, start, head_s) in sorted(later.items()):
-            if head_s:
-                start = await loop.run_in_executor(pool, _start_on_base, top, start, head_s)
-                if start is None:
-                    continue
-            await self._diff_into(loop, pool, top, paths, start)
+        for _top, (paths, start) in sorted(later.items()):
+            await self._diff_into(loop, pool, start, paths)
 
-    async def _diff_into(self, loop, pool, top: str, paths: list[str], start: Optional[str]) -> None:
+    async def _diff_into(self, loop, pool, start: _Start, paths: list[str]) -> None:
+        top = start.top
         rels = sorted({rel for rel in (os.path.relpath(p, top) for p in paths if p.startswith(top + os.sep))
                        if not _excluded(rel)})
-        if not rels:
+        if not rels and start.state is None:
             return
         try:
-            self._partial.extend(await loop.run_in_executor(pool, _diff_top, top, rels, start))
+            if start.state is not None:
+                rows, left = await loop.run_in_executor(pool, _own_rows, start, rels)
+                self._left += left
+            else:
+                rows = await loop.run_in_executor(pool, _diff_top, top, rels, start.tree or None)
+            self._partial.extend(rows)
         except Exception as exc:  # noqa: BLE001 — leave this tree off the card
             logger.warning("turn_changes: diff of %s failed: %s", top, exc)
 
 
 def _group(raw: dict[str, str], known: list[str], session_id: Optional[str] = None,
-           ) -> tuple[dict[str, list[str]], dict[str, tuple[list[str], Optional[str], Optional[str]]]]:
+           made: bool = False) -> tuple[dict[str, list[str]], dict[str, tuple[list[str], _Start]]]:
     """Touched paths (realpath'd, in the pool) by the code tree that was snapshotted
-    at the start; paths in a tree that is live NOW but was not then, by toplevel,
-    with the start to diff from (None: its HEAD) and, for a session worktree, the
-    commit it was created at (to move that start onto a new base, §3.6)."""
+    at the start; paths in a tree that is live NOW but was not then, by toplevel, with the
+    start to diff from (no tree: its HEAD). A worktree of this session that was not there at
+    the start is among those whether or not a path was noted in it; *made*: look for one
+    although every noted path has its tree."""
     by_root: dict[str, list[str]] = {}
     rest: list[str] = []
     for p in raw:
@@ -555,30 +722,31 @@ def _group(raw: dict[str, str], known: list[str], session_id: Optional[str] = No
             by_root.setdefault(root, []).append(path)
         else:
             rest.append(path)
-    later: dict[str, tuple[list[str], Optional[str], Optional[str]]] = {}
-    if not rest:
+    later: dict[str, tuple[list[str], _Start]] = {}
+    if not rest and not made:
         return by_root, later
     wt_home = _run_worktree_home()
     # Only a run worktree the turn CREATED may diff from HEAD (its HEAD is the run's
     # base), and a session worktree it created from the commit it was created at. Any
     # other tree missing at the start (a binding added mid-turn) is left off: HEAD
     # would show earlier uncommitted work as this turn's.
-    starts: dict[str, tuple[Optional[str], Optional[str]]] = {}
-    for r in code_roots():
+    starts: dict[str, _Start] = {}
+    for r in code_roots() if rest else ():
         if r not in known and wt_home and r.startswith(wt_home + os.sep):
-            starts[r] = (None, None)
+            starts[r] = _Start(r, "", 0.0, None)
     for r, branch in session_trees(session_id):
         if r not in known and r not in starts:
             commit = _created_commit(r, branch)
             created = _tree_of(r, commit) if commit else None
             if created:
-                starts[r] = (created, commit)
+                starts[r] = _Start(r, created, 0.0, commit, _State(commit, ()))
+                later[r] = ([], starts[r])
     trees = sorted(starts, key=len, reverse=True)
     for path in rest:
         root = next((r for r in trees if path.startswith(r + os.sep)), None)
         top = _toplevel(root) if root else None
         if top:
-            later.setdefault(top, ([], *starts[root]))[0].append(path)
+            later.setdefault(top, ([], starts[root]._replace(top=top)))[0].append(path)
     return by_root, later
 
 
@@ -590,32 +758,99 @@ def _diff_top(top: str, rels: list[str], start: Optional[str]) -> list[dict]:
     end = _tree(top, add=[r for r in rels if r not in tracked])
     if start is None:
         start = _git(top, "rev-parse", "HEAD^{tree}").strip()
+    return diff_rows(top, start, end, rels)
+
+
+class HeadMoved(Exception):
+    """The worktree's HEAD moved while its files were read (a rebase, a commit): what was
+    read belongs to no one base."""
+
+
+def _own_rows(start: _Start, noted: list[str]) -> tuple[list[dict], int]:
+    """(rows, new files only counted) of one worktree of this session: everything that
+    changed since *start*, moved onto the base the branch sits on now. *noted*: the files
+    the turn named, read even where the untracked ones do not fit. Read a second time
+    when HEAD moved meanwhile; HeadMoved when it did again."""
+    try:
+        return _own_rows_once(start, noted)
+    except HeadMoved:
+        return _own_rows_once(start, noted)
+
+
+def _own_rows_once(start: _Start, noted: list[str]) -> tuple[list[dict], int]:
+    top = start.top
+    if not os.path.isdir(top):
+        return [], 0                        # landed and removed during the turn
+    now = _state(top)
+    if now == start.state:
+        return [], 0
+    base = _start_on_base(top, start.tree, start.head, now.head)
+    if base is None:
+        return [], 0
+    before = start.state.new
+    came = {p: size for p, size in now.new.items() if p not in before and not _excluded(p)}
+    also = list(before) if _fits(before) else []
+    if not _fits(before) or not _fits(came):        # else every noted file is among them
+        also += noted
+    rows, left = tree_rows(top, base, now.head, came, also)
+    return [f for f in rows if not _excluded(f["path"]) and not (
+        # ignored since: the end tree leaves it out, and it is still there
+        f["status"] == "deleted" and f["path"] in before and os.path.lexists(f["absolutePath"]))], left
+
+
+def tree_rows(top: str, base: str, head: Optional[str], new: dict[str, int],
+              also: Iterable[str] = ()) -> tuple[list[dict], int]:
+    """(rows, new files only counted) of everything that differs between tree *base* and the
+    working state of *top*, whose HEAD was *head* when *base* was chosen (HeadMoved when it
+    is not any more). *new*: its untracked files, path -> size: those not read
+    (``new_files_to_read``) are rows without a diff, up to a card's; *also*: more paths the
+    working state holds."""
+    also = list(also)
+    read = new_files_to_read(new)
+    end = _tree(top, add=dict.fromkeys([*also, *read]))
+    if _head(top) != head:
+        raise HeadMoved(top)
+    unread = sorted(new.keys() - {*also, *read})
+    repo, git_root = os.path.basename(top), _main_checkout(top)
+    rows = {f["path"]: f for f in diff_rows(top, base, end)}
+    for p in unread[:MAX_FILES]:        # in *base*: it was tracked, and is not any more
+        rows[p] = {**_row(top, repo, git_root, p, "modified" if p in rows else "added", None, None, base, end),
+                   "binary": False, "diffable": False}
+    return list(rows.values()), max(0, len(unread) - MAX_FILES)
+
+
+def diff_rows(top: str, start: str, end: str, rels: Optional[list[str]] = None) -> list[dict]:
+    """The card's rows for tree *start* → *end* of the checkout *top*: of the files *rels*,
+    or of every file that differs."""
     if start == end:
         return []
-    numstat = _parse_numstat(_git(top, *_DIFF, "--numstat", "-z", start, end, "--", *rels))
-    status = _parse_name_status(_git(top, *_DIFF, "--name-status", "-z", start, end, "--", *rels))
+    only = ("--", *rels) if rels is not None else ()
+    numstat = _parse_numstat(_git(top, *_DIFF, "--numstat", "-z", start, end, *only))
+    status = _parse_name_status(_git(top, *_DIFF, "--name-status", "-z", start, end, *only))
     repo, git_root = os.path.basename(top), _main_checkout(top)
-    out = []
-    for rel in rels:
-        if rel not in numstat:
-            continue   # written, but its content ended where it started
-        added, deleted = numstat[rel]
-        binary = added is None
-        out.append({
-            "path": rel, "absolutePath": os.path.join(top, rel), "repo": repo,
-            "status": status.get(rel, "modified"), "added": added, "deleted": deleted,
-            "binary": binary,
-            "diffable": not binary and (added or 0) + (deleted or 0) <= MAX_DIFF_LINES,
-            "gitRoot": git_root, "start": start, "end": end,
-        })
-    return out
+    # a file of *rels* that is not in numstat was written, but its content ended where it started
+    return [_row(top, repo, git_root, rel, status.get(rel, "modified"), *numstat[rel], start, end)
+            for rel in (rels if rels is not None else numstat) if rel in numstat]
 
 
-def _block(files: list[dict], landings: Optional[dict] = None) -> Optional[dict]:
+def _row(top: str, repo: str, git_root: str, rel: str, status: str, added: Optional[int],
+         deleted: Optional[int], start: str, end: str) -> dict:
+    binary = added is None
+    return {
+        "path": rel, "absolutePath": os.path.join(top, rel), "repo": repo,
+        "status": status, "added": added, "deleted": deleted,
+        "binary": binary,
+        "diffable": not binary and (added or 0) + (deleted or 0) <= MAX_DIFF_LINES,
+        "gitRoot": git_root, "start": start, "end": end,
+    }
+
+
+def _block(files: list[dict], landings: Optional[dict] = None, left: int = 0) -> Optional[dict]:
     """The card: in-place rows in review order (core/review_order: source files,
     largest first, then tests, then supporting files), then this turn's landings
     (core/session_landings). One row budget, MAX_FILES, spans all of them; each
-    group says how many it left out. None when there is nothing to show."""
+    group says how many it left out (*left*: files known but not read, _own_rows). None
+    when there is nothing to show."""
     landings = landings or {}
     landed = [dict(x) for x in landings.get("landed") or []]
     # a file both edited in place and landed this turn is shown once, under the landing
@@ -630,8 +865,8 @@ def _block(files: list[dict], landings: Optional[dict] = None) -> Optional[dict]
         return None
     budget = MAX_FILES
     block: dict = {"type": "turn_changes", "files": files[:budget]}
-    if len(files) > budget:
-        block["omitted"] = len(files) - budget
+    if len(files) > budget or (left and files):
+        block["omitted"] = max(len(files) - budget, 0) + left
     budget -= len(block["files"])
     for land in landed:
         rows = land.get("files") or []

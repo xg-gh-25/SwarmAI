@@ -172,3 +172,4 @@ test_agent_lands_its_run.py  # a run's agent lands it without a card; a heredoc'
 test_asked_list_at_exec_time.py  # the approval list judged by the wrappers when a program runs: asked once with its real arguments, refused where nobody can be asked, and what only names a listed call runs (the real sh wrappers, stand-in programs on PATH)
 test_finished_film_surfaces.py  # a film made by the video skill reaches the Canvas and Outputs though git ignores it and it is in out/ (watcher filter, review verdict, product registry, on a temporary git workspace)
 test_canvas_any_file.py  # a file anywhere on this computer opens for the person only, read-only; one ticket opens one file; a page in the Canvas reads no other (the full app on tmp folders)
+test_session_tree_changes.py  # a session worktree is this session's whole: the turn's card and Not merged yet list what a script wrote; a shared checkout only what was noted (throwaway git repos in tmp_path)

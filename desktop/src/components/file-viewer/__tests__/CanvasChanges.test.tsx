@@ -5,7 +5,9 @@
  * What is tested: "Files changed" lists each turn's card, newest first, as recorded
  * (status letter, name, directory, +/−), "+N more files" for a card's omitted rows,
  * "N older turns" past the cap, and says when earlier messages were not scanned; a
- * file opens its diff via tree-diff (its row's root + two trees); "Landed" lists each
+ * file opens its diff via tree-diff (its row's root + two trees); "Not merged yet" lists, above
+ * them, each worktree's branch → destination with its commits and files, the uncommitted ones
+ * marked, and is absent without one; "Landed" lists each
  * landing (branch → destination, commit count, on / not on) and opens its commits and
  * files, a file's diff via tree-diff with the landing's two trees; what could not be
  * read about landings is said; "Feature checks" lists, under Landed, each repo the
@@ -176,6 +178,58 @@ describe('Changes tab (this session\'s transcript)', () => {
     expect(btn.disabled).toBe(false);
     await act(async () => { await setCanvasStreaming('s1', false); });   // no edge: nothing
     expect(changes).toHaveBeenCalledTimes(1);
+  });
+
+  const UNMERGED = {
+    id: 'unmerged:/sw/fix/swarmai', repo: 'swarmai', gitRoot: '/r/swarmai', branch: 'session/abc-fix', dest: 'main', count: 12,
+    subjects: ['five', 'four', 'three', 'two', 'one'].map((n, i) => ({ sha: `eeeeee${i}`, subject: `docs: ${n}` })),
+    files: [file('README.md', { absolutePath: '/sw/fix/swarmai/README.md', start: 'B0', end: 'W0', uncommitted: false }),
+      file('src/open.ts', { absolutePath: '/sw/fix/swarmai/src/open.ts', start: 'B0', end: 'W0', uncommitted: true })],
+    omitted: 0,
+  };
+
+  it('not merged yet: first in the list, its commits, its files with the uncommitted ones marked, each with its diff', async () => {
+    await load({ ...CHANGES, unmerged: [UNMERGED], unmergedUnknown: [{ repo: 'other', branch: 'session/abc-x', reason: 'timeout' }] });
+    treeDiff.mockResolvedValue('@@ -1 +1 @@\n-old\n+new');
+    render(<Tab />);
+    const group = await screen.findByTestId('changes-unmerged');
+    const nav = screen.getByTestId('changes-nav');
+    expect(nav.textContent!.indexOf('Not merged yet')).toBe(0);
+    expect(group.textContent).toContain('session/abc-fix → main');
+    expect(group.textContent).toContain('12 commits · 1 uncommitted');
+    const commits = () => within(group).getAllByTestId('changes-commit').map((c) => c.textContent);
+    expect(commits()).toEqual(['eeeeee0 docs: five', 'eeeeee1 docs: four', 'eeeeee2 docs: three']);
+    const more = within(group).getByTestId('changes-more-commits');
+    expect(more.textContent).toBe('▸ 9 more commits');
+    fireEvent.click(more);
+    expect(commits()).toHaveLength(5);
+    expect(group.textContent).toContain('7 more commits');
+    const rows = within(group).getAllByTestId('changes-file');
+    expect(rows.map((r) => within(r).queryByTestId('changes-uncommitted') !== null)).toEqual([false, true]);
+    expect(screen.getByTestId('changes-unmerged-note').textContent).toBe('Could not read session/abc-x in other (timeout).');
+    fireEvent.click(rows[1]);
+    expect(treeDiff).toHaveBeenCalledWith('/r/swarmai', 'B0', 'W0', 'src/open.ts');
+    expect((await screen.findByTestId('changes-patch')).textContent).toContain('+new');
+    expect(screen.getByTestId('changes-state').textContent).toBe('· swarmai · not merged yet · uncommitted');
+    // the badge counts its files too: a.ts, new.ts, l.ts + README.md, open.ts
+    expect(screen.getByTestId('changes-count').textContent).toBe('5');
+  });
+
+  it('a file changed in a worktree and then landed counts once', async () => {
+    await load({ ...CHANGES, turns: [{ id: 'm9:0', at: 't', omitted: 0, files: [file('src/l.ts', { absolutePath: '/sw/fix/swarmai/src/l.ts' })] }] });
+    render(<ChangesCount />);
+    expect(screen.getByTestId('changes-count').textContent).toBe('1');
+  });
+
+  it('not merged yet: alone it is not an empty session; none, no section', async () => {
+    await load({ turns: [], olderTurns: 0, landed: [], landedTruncated: false, unverified: 0, unknown: [], scannedAll: true,
+      featureChecks: [], unmerged: [{ ...UNMERGED, count: 0, subjects: [], files: [UNMERGED.files[1]] }], unmergedUnknown: [] });
+    render(<Tab />);
+    expect((await screen.findByTestId('changes-unmerged')).textContent).toContain('1 uncommitted');
+    expect(screen.queryByTestId('changes-commit')).toBeNull();
+    await load(CHANGES);
+    expect(screen.queryByTestId('changes-unmerged')).toBeNull();
+    expect(screen.getByTestId('changes-nav').textContent).not.toContain('Not merged yet');
   });
 
   it('landed: branch → destination, count, on / not on; a landing opens its commits and files', async () => {
