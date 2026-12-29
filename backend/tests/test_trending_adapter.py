@@ -46,7 +46,6 @@ def _make_trending_feed(**overrides) -> Feed:
         "id": "china-trending-test",
         "name": "Chinese Hot Search Test",
         "type": FeedType.TRENDING,
-        "tier": "aggregate",
         "config": {
             "platforms": [
                 {"id": "weibo", "name": "微博"},
@@ -55,7 +54,6 @@ def _make_trending_feed(**overrides) -> Feed:
             "top_n": 10,
             "request_interval_ms": 0,  # no delay in tests
         },
-        "tags": ["trending", "china"],
         "enabled": True,
     }
     defaults.update(overrides)

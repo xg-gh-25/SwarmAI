@@ -149,3 +149,36 @@ def test_exact_text_is_written_byte_for_byte_and_back(client: TestClient, ws: Pa
     assert save(got["content"], got["revision"]).status_code == 409
     assert save(got["content"], first.json()["revision"]).status_code == 200
     assert f.read_bytes() == page
+
+
+# ── rename: the file moves as it is on disk now ──────────────────────────────
+
+def _rename(client, old, new):
+    return client.put("/api/workspace/rename", json={"old_path": old, "new_path": new})
+
+
+def test_a_rename_takes_what_another_writer_put_there_meanwhile(client: TestClient, ws: Path):
+    """Why a rename compares no revision: it writes no content of its own, so there is nothing
+    of the other writer it could overwrite."""
+    (ws / PAGE).write_text("the person saw this")
+    _get(client)
+    (ws / PAGE).write_text("the agent wrote this meanwhile")
+    assert _rename(client, PAGE, "Knowledge/Mockups/b.html").status_code == 200
+    assert (ws / "Knowledge/Mockups/b.html").read_text() == "the agent wrote this meanwhile"
+    assert not (ws / PAGE).exists()
+
+
+def test_a_rename_never_replaces_a_file_that_appears_under_the_new_name(client: TestClient, ws: Path, monkeypatch):
+    """The name was free when asked, and another writer takes it before the move."""
+    import routers.workspace_api as wapi
+    new = ws / "Knowledge/Mockups/b.html"
+    (ws / PAGE).write_text("mine")
+    real = wapi._cdf_is_governed
+
+    def _taken_meanwhile(path):
+        new.write_text("another writer's")
+        return real(path)
+    monkeypatch.setattr(wapi, "_cdf_is_governed", _taken_meanwhile)
+    assert _rename(client, PAGE, "Knowledge/Mockups/b.html").status_code == 409
+    assert new.read_text() == "another writer's"
+    assert (ws / PAGE).read_text() == "mine"

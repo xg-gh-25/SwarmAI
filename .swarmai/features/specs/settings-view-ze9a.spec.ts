@@ -50,3 +50,22 @@ test('what is changed on another page is a tile that leads there, and a typed fo
   await expect(page.getByTestId('settings-page-account')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('aws-account-state')).toBeVisible();
 });
+
+test('a way to sign in picked before detection comes back stays picked', { tag: '@start:home' }, async ({ page }, info) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((u) => u.pathname.endsWith('/system/auth-hint'), async (route) => { await held; await route.continue(); });
+  await page.goto('/');
+  await page.getByTestId('nav-settings').click();
+  await page.getByTestId('settings-page-account').click();
+  const key = page.getByTestId('auth-method-bedrock_api_key');
+  await key.click();
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  const answered = page.waitForResponse((r) => r.url().includes('/system/auth-hint'));
+  release();
+  await (await answered).finished();
+  // what detection found is drawn with the next frames
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  await info.attach('still picked', { body: await page.screenshot(), contentType: 'image/png' });
+});

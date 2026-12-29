@@ -425,40 +425,23 @@ class TestScheduler:
         assert ran == ["flaky"]
 
 
-# ── Tier System ──────────────────────────────────────────────────────
+# ── Feeds of an older config.yaml ────────────────────────────────────
 
-class TestTierSystem:
-    """Tests for the per-feed tier field."""
+def test_a_feed_that_still_carries_tier_and_tags_loads():
+    """Both were settings nothing read; a value no version knew does not stop the feed either."""
+    from jobs.models import Feed
+    from jobs.scheduler import load_feeds
+    saved = {"id": "a", "name": "A", "type": "rss", "tier": "no-such-tier", "tags": "not a list"}
+    assert [f.id for f in load_feeds({"feeds": [saved]})] == ["a"]
+    assert Feed(**saved).model_dump().keys().isdisjoint({"tier", "tags"})
 
-    def test_tier_type_enum_values(self):
-        from jobs.models import TierType
-        assert TierType.FRONTIER == "frontier"
-        assert TierType.RESEARCH == "research"
-        assert TierType.ENGINEERING == "engineering"
-        assert TierType.OPINION == "opinion"
-        assert TierType.AGGREGATE == "aggregate"
 
-    def test_feed_default_tier(self):
-        from jobs.models import Feed, TierType
-        feed = Feed(id="test", name="Test", type="rss")
-        assert feed.tier == TierType.ENGINEERING
-
-    def test_feed_custom_tier(self):
-        from jobs.models import Feed, TierType
-        feed = Feed(id="test", name="Test", type="rss", tier="frontier")
-        assert feed.tier == TierType.FRONTIER
-
-    def test_config_yaml_has_tiers(self):
-        """config.yaml should have tier field on every feed."""
-        import yaml
-        config_path = Path(__file__).parent.parent.parent.parent / ".swarm-ai" / "SwarmWS" / "Services" / "swarm-jobs" / "config.yaml"
-        if not config_path.exists():
-            pytest.skip("config.yaml not found (not running from full workspace)")
-        config = yaml.safe_load(config_path.read_text())
-        for feed in config.get("feeds", []):
-            assert "tier" in feed, f"Feed '{feed['id']}' missing tier field"
-            assert feed["tier"] in ("frontier", "research", "engineering", "opinion", "aggregate"), \
-                f"Feed '{feed['id']}' has invalid tier: {feed['tier']}"
+def test_the_starter_feeds_carry_no_key_nothing_reads():
+    import yaml
+    from core.swarm_workspace_manager import _DEFAULT_JOB_CONFIG
+    from jobs.models import Feed
+    feeds = yaml.safe_load(_DEFAULT_JOB_CONFIG)["feeds"]
+    assert feeds and [set(f) - set(Feed.model_fields) for f in feeds] == [set()] * len(feeds)
 
 
 # ── Workspace Provisioning ─────────────────────────────────────────────

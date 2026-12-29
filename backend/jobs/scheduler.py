@@ -84,7 +84,6 @@ def load_feeds(config: dict) -> list[Feed]:
                 name=fd["name"],
                 type=FeedType(fd["type"]),
                 config=fd.get("config", {}),
-                tags=fd.get("tags", []),
                 enabled=fd.get("enabled", True),
                 managed_by=fd.get("managed_by", "manual"),
             ))

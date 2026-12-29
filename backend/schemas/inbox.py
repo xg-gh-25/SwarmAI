@@ -379,7 +379,6 @@ class FeedOut(BaseModel):
     id: str
     name: str
     type: str
-    tier: str = "engineering"
     enabled: bool = True
     managed_by: str = "manual"
     member_kind: Optional[str] = None

@@ -293,7 +293,6 @@ feeds:
   - id: ai-engineering
     name: AI Engineering Blogs
     type: rss
-    tier: engineering
     config:
       urls:
         - https://simonwillison.net/atom/everything/
@@ -301,26 +300,22 @@ feeds:
         - https://www.latent.space/feed
         - https://blog.langchain.com/rss/
         - https://huggingface.co/blog/feed.xml
-    tags: [ai, engineering]
     enabled: true
 
   - id: frontier-labs
     name: Frontier Lab Official Blogs
     type: rss
-    tier: frontier
     config:
       urls:
         - https://openai.com/blog/rss.xml
         - https://blog.google/technology/ai/rss/
         - https://deepmind.google/blog/rss.xml
         - https://blogs.microsoft.com/ai/feed/
-    tags: [frontier, ai, official]
     enabled: true
 
   - id: ai-builders
     name: AI Builder Podcasts (YouTube RSS, zero-API)
     type: rss
-    tier: leaders
     # Curated top-AI-builder podcasts (from follow-builders watchlist). YouTube
     # channel RSS is free/keyless — the digest summarizes new episode titles.
     config:
@@ -331,24 +326,20 @@ feeds:
         - https://www.youtube.com/feeds/videos.xml?channel_id=UCQID78IY6EOojr5RUdD47MQ   # MAD Podcast (Matt Turck)
         - https://www.youtube.com/feeds/videos.xml?channel_id=UCWrF0oN6unbXrWsTN7RctTw   # Training Data (Sequoia)
         - https://www.youtube.com/feeds/videos.xml?channel_id=UCjIMtrzxYc0lblGhmOgC_CA   # AI & I (Every)
-    tags: [ai, builders, podcasts, leaders]
     enabled: true
 
   - id: ai-newsletters
     name: AI Newsletters & Aggregators
     type: rss
-    tier: aggregate
     config:
       urls:
         - https://importai.substack.com/feed
         - https://techcrunch.com/category/artificial-intelligence/feed/
-    tags: [newsletter, aggregate, ai]
     enabled: true
 
   - id: tool-releases
     name: AI Tool Releases
     type: github-releases
-    tier: engineering
     config:
       repos:
         - anthropics/anthropic-sdk-python
@@ -356,42 +347,35 @@ feeds:
         - pydantic/pydantic
         - fastapi/fastapi
       include_prereleases: false
-    tags: [releases, tools]
     enabled: true
 
   - id: hn-ai
     name: HN AI Discussions
     type: hacker-news
-    tier: aggregate
     config:
       keywords: [Claude, LLM agent, AI coding, Anthropic]
       min_score: 50
       max_stories: 30        # the best of the last 48 hours, read again at every pull
-    tags: [ai, community]
     enabled: true
 
   - id: github-rising
     name: GitHub Rising
     type: github-rising
-    tier: aggregate
     # New repositories gaining stars fastest (public search API, no token).
     config:
       queries: [agent, llm, mcp, ai, model, inference]
       created_within_days: 30
       min_stars: 300
       top_n: 25
-    tags: [github, open-source]
     enabled: true
 
   - id: hugging-face
     name: Hugging Face
     type: hugging-face
-    tier: aggregate
     config:
       top_n: 15
       papers: true
       min_upvotes: 20
-    tags: [ai, models]
     enabled: true
 """
 

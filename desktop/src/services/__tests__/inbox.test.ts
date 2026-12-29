@@ -112,7 +112,7 @@ describe('inbox client: writes carry no constant app header', () => {
     await inboxService.retrySource('mail');
     await inboxService.refresh();
     await inboxService.addFeed({ id: 'f', name: 'F', type: 'rss' });
-    await inboxService.updateFeed('f', { tier: 'x' });
+    await inboxService.updateFeed('f', { enabled: false });
     await inboxService.deleteFeed('f');
     await inboxService.addFeedMember('f', 'v');
     await inboxService.deleteFeedMember('f', 'v');
@@ -201,7 +201,7 @@ describe('inbox client: tolerant reads', () => {
 
   it('feeds are read from {sources} and mapped to the FeedSource shape', async () => {
     respond.mockImplementation(() => ({ status: 200, data: { sources: [{ id: 'a', name: 'A', type: 'rss', tier: 't', enabled: true, managed_by: 'user', member_kind: 'urls', members: ['u'], member_count: 1 }] } }));
-    expect(await inboxService.listFeeds()).toEqual([{ id: 'a', name: 'A', type: 'rss', tier: 't', enabled: true, managedBy: 'user', members: ['u'], memberCount: 1, membersTruncated: false, memberKind: 'urls' }]);
+    expect(await inboxService.listFeeds()).toEqual([{ id: 'a', name: 'A', type: 'rss', enabled: true, managedBy: 'user', members: ['u'], memberCount: 1, membersTruncated: false, memberKind: 'urls' }]);
   });
 
   it('channelKey maps every source kind to a channel colour family', () => {

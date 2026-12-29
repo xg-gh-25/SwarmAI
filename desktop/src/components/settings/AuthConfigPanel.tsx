@@ -16,6 +16,10 @@ import { Pick, Seg } from './kit';
 import './settings.css';
 
 type AuthMethod = 'sso' | 'ada' | 'bedrock_api_key';
+type Context = 'internal' | 'external';
+
+/** The backend's suggestion as one of the methods here (a Hive's instance role verifies like SSO). */
+const SUGGESTED: Record<string, AuthMethod> = { ada: 'ada', sso: 'sso', iam_role: 'sso' };
 
 interface AuthConfigPanelProps {
   mode: 'onboarding' | 'settings';
@@ -28,8 +32,12 @@ interface AuthConfigPanelProps {
 
 export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySuccess, onVerifyFail }: AuthConfigPanelProps) {
   const { t } = useTranslation();
-  const [method, setMethod] = useState<AuthMethod>('sso');
-  const [region, setRegion] = useState(mainRegion ?? 'us-east-1');
+  // What the person picked by hand is kept apart from what was found: detection and the saved
+  // region are read when the panel opens and may come back after a pick, which stands.
+  const [pickedMethod, setPickedMethod] = useState<AuthMethod | null>(null);
+  const [pickedContext, setPickedContext] = useState<Context | null>(null);
+  const [pickedRegion, setPickedRegion] = useState<string | null>(null);
+  const [foundRegion, setFoundRegion] = useState(mainRegion ?? 'us-east-1');
   const [accountId, setAccountId] = useState('');
   const [adaAccount, setAdaAccount] = useState('');
   const [adaRole, setAdaRole] = useState('');
@@ -40,34 +48,33 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
   // Deployment context drives which methods show. Detected by the backend
   // (internal iff ~/.ada|~/.midway), overridable by the user via a one-click
   // toggle (an internal employee on a fresh machine, or vice versa).
-  const [context, setContext] = useState<'internal' | 'external'>('external');
-  const [contextOverridden, setContextOverridden] = useState(false);
+  // On a Hive with its instance role nothing is picked: the one way in is fixed and shown
+  // without controls, so a pick made before that was known is not used unseen.
+  const isHiveIam = authHint?.runMode === 'hive' && authHint?.suggestedMethod === 'iam_role';
+  const iam = authHint?.iamDetails;
+  const context: Context = (isHiveIam ? null : pickedContext) ?? authHint?.deploymentContext ?? 'external';
+  // there, the region of the role is the one shown, so it is the one used
+  const region = isHiveIam ? (!mainRegion && iam?.region) || foundRegion : pickedRegion ?? foundRegion;
 
   // Auto-detect best auth method and load real credential details
   useEffect(() => {
     systemService.getAuthHint()
       .then((hint) => {
         setAuthHint(hint);
-        // Adopt detected context unless the user already toggled it.
-        if (!contextOverridden && hint.deploymentContext) {
-          setContext(hint.deploymentContext);
-        }
-        // Map backend suggestion to UI method (iam_role → sso for Hive)
-        const methodMap: Record<string, AuthMethod> = {
-          'ada': 'ada', 'sso': 'sso', 'iam_role': 'sso',
-        };
-        setMethod(methodMap[hint.suggestedMethod] || 'sso');
         // Pre-fill from probed credentials — IAM details take priority (Hive),
         // then Ada details (Amazon internal), so the user sees real values on load
         if (hint.iamDetails) {
           if (hint.iamDetails.accountId) setAccountId(hint.iamDetails.accountId);
-          if (hint.iamDetails.region && !mainRegion) setRegion(hint.iamDetails.region);
         } else if (hint.adaDetails) {
           if (hint.adaDetails.accountId) {
-            setAccountId(hint.adaDetails.accountId);
-            setAdaAccount(hint.adaDetails.accountId);
+            const found = hint.adaDetails.accountId;
+            setAccountId((typed) => typed || found);
+            setAdaAccount((typed) => typed || found);
           }
-          if (hint.adaDetails.roleName) setAdaRole(hint.adaDetails.roleName);
+          if (hint.adaDetails.roleName) {
+            const found = hint.adaDetails.roleName;
+            setAdaRole((typed) => typed || found);
+          }
         }
       })
       .catch(() => { /* default sso is fine */ });
@@ -76,8 +83,10 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
   // changed on the page: verifying writes the region back, so it must be the one there now, and
   // what was verified in another one is no longer said
   useEffect(() => {
-    if (!mainRegion || mainRegion === region) return;
-    setRegion(mainRegion);
+    if (!mainRegion) return;
+    setPickedRegion(null);
+    setFoundRegion(mainRegion);
+    if (mainRegion === region) return;
     setVerifyState('idle');
     setVerifyResult(null);
   }, [mainRegion]);
@@ -87,7 +96,7 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
     if (mainRegion) return;
     settingsService.getAPIConfiguration()
       .then((config) => {
-        if (config.awsRegion) setRegion(config.awsRegion);
+        if (config.awsRegion) setFoundRegion(config.awsRegion);
       })
       .catch(() => {});
   }, []);
@@ -128,6 +137,7 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
         // Only the region goes through PUT /settings; the method and context have their
         // own checked writer (POST /system/auth-method).
         await settingsService.updateAPIConfiguration({ aws_region: region });
+        setFoundRegion(region);   // the saved one now, whatever detection answered meanwhile
         await systemService.setAuthMethod(method, context);
         if (onVerifySuccess) onVerifySuccess();
       } else if (onVerifyFail) {
@@ -164,28 +174,17 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
           bedrockKey,
         ];
 
-  // If the current method isn't valid for this context, snap to the first one.
-  useEffect(() => {
-    if (!methods.some(m => m.id === method)) {
-      setMethod(methods[0].id);
-      setVerifyState('idle');
-      setVerifyResult(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context]);
+  // a method that is not in this context's set gives way to its first one
+  const wanted = (isHiveIam ? null : pickedMethod) ?? SUGGESTED[authHint?.suggestedMethod ?? ''] ?? 'sso';
+  const method = methods.some((m) => m.id === wanted) ? wanted : methods[0].id;
 
   const toggleContext = () => {
-    setContextOverridden(true);
-    setContext(c => (c === 'internal' ? 'external' : 'internal'));
+    setPickedContext(context === 'internal' ? 'external' : 'internal');
     setVerifyState('idle');
     setVerifyResult(null);
   };
 
-  // Hive mode: single fixed auth method, no choices
-  const isHiveIam = authHint?.runMode === 'hive' && authHint?.suggestedMethod === 'iam_role';
-  const iam = authHint?.iamDetails;
-
-  const choose = (id: AuthMethod) => { setMethod(id); setVerifyState('idle'); setVerifyResult(null); };
+  const choose = (id: AuthMethod) => { setPickedMethod(id); setVerifyState('idle'); setVerifyResult(null); };
   const code = (text: string) => <span className="st-code">{text}</span>;
 
   // Shared verify button + result: used by both the Hive and the desktop layout
@@ -240,7 +239,7 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
     <label>{t('ui.AuthConfigPanel.awsRegion')}
       <Pick testid="auth-region" label={t('ui.AuthConfigPanel.awsRegion')} value={AWS_REGION_OPTIONS.some((r) => r.id === region) ? region : ''}
         rest={AWS_REGION_OPTIONS.some((r) => r.id === region) ? undefined : region || t('ui.AuthConfigPanel.selectRegion')}
-        items={AWS_REGION_OPTIONS.map((r) => ({ id: r.id, name: t(`ui.Settings.region_${r.id}`, { defaultValue: r.name }) }))} onChange={setRegion} />
+        items={AWS_REGION_OPTIONS.map((r) => ({ id: r.id, name: t(`ui.Settings.region_${r.id}`, { defaultValue: r.name }) }))} onChange={setPickedRegion} />
     </label>
   );
 

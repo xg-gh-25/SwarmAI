@@ -4,7 +4,7 @@
  * The old Community page's Watching tab, moved here (design docs/design/2026-11-20-inbox.md
  * §7 and §10; the Community page is deleted), pointed at `/api/inbox/feeds`.
  *
- * Add / toggle / tier / delete a feed, and edit a feed's members. Every write refetches
+ * Add / toggle / delete a feed, and edit a feed's members. Every write refetches
  * so the page shows what was persisted; a backend refusal shows its reason.
  */
 import { useCallback, useState, type ReactNode } from 'react';
@@ -100,7 +100,7 @@ export function FeedEditor() {
         {sources.map((s) => (
           <div key={s.id} data-testid="inbox-feed-row">
           <div
-            className="rounded-lg px-2 py-2 hover:bg-[var(--color-hover)] transition-colors grid grid-cols-[auto_1fr_auto_auto_auto_auto] items-center gap-3"
+            className="rounded-lg px-2 py-2 hover:bg-[var(--color-hover)] transition-colors grid grid-cols-[auto_1fr_auto_auto] items-center gap-3"
           >
             {/* expand toggle — only for feeds that HAVE editable members */}
             {s.memberKind !== null ? (
@@ -129,18 +129,6 @@ export function FeedEditor() {
                 {` · ${s.managedBy}`}
               </div>
             </div>
-            {/* tier editor */}
-            <select
-              data-testid="source-tier"
-              value={s.tier}
-              disabled={busy === s.id}
-              onChange={(e) => mutate(s.id, () => inboxService.updateFeed(s.id, { tier: e.target.value }))}
-              className="text-meta bg-transparent border border-[var(--color-border)] rounded px-1.5 py-1 text-[var(--color-text-muted)]"
-            >
-              {['frontier', 'leaders', 'research', 'engineering', 'opinion', 'aggregate'].map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </select>
             {/* enabled toggle */}
             <button
               type="button"
@@ -302,7 +290,6 @@ function AddSourceForm({ onAdded, busy }: { onAdded: () => void; busy: boolean }
   const [id, setId] = useState('');
   const [name, setName] = useState('');
   const [type, setType] = useState('rss');
-  const [tier, setTier] = useState('engineering');
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -311,7 +298,7 @@ function AddSourceForm({ onAdded, busy }: { onAdded: () => void; busy: boolean }
     if (!id.trim() || !name.trim()) { setErr(t('ui.InboxOverlay.feeds.idNameRequired')); return; }
     setSaving(true);
     try {
-      await inboxService.addFeed({ id: id.trim(), name: name.trim(), type, tier });
+      await inboxService.addFeed({ id: id.trim(), name: name.trim(), type });
       setId(''); setName(''); setOpen(false);
       onAdded();
     } catch {
@@ -319,7 +306,7 @@ function AddSourceForm({ onAdded, busy }: { onAdded: () => void; busy: boolean }
     } finally {
       setSaving(false);
     }
-  }, [id, name, type, tier, onAdded, t]);
+  }, [id, name, type, onAdded, t]);
 
   if (!open) {
     return (
@@ -347,12 +334,6 @@ function AddSourceForm({ onAdded, busy }: { onAdded: () => void; busy: boolean }
         <select data-testid="add-type" value={type} onChange={(e) => setType(e.target.value)}
           className="text-meta bg-transparent border border-[var(--color-border)] rounded px-1.5 py-1">
           {FEED_TYPES.map((t) => (
-            <option key={t} value={t}>{t}</option>
-          ))}
-        </select>
-        <select data-testid="add-tier" value={tier} onChange={(e) => setTier(e.target.value)}
-          className="text-meta bg-transparent border border-[var(--color-border)] rounded px-1.5 py-1">
-          {['frontier', 'leaders', 'research', 'engineering', 'opinion', 'aggregate'].map((t) => (
             <option key={t} value={t}>{t}</option>
           ))}
         </select>

@@ -133,3 +133,9 @@ start_states:
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/what_swarm_sees/seed.py"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
+  # one thing learned today, its text longer than is sent at once (fixtures/long_unit/seed.py)
+  long-unit:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/long_unit/seed.py"]

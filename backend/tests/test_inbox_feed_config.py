@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from core.inbox.feeds.config import parse_sources
 
@@ -78,7 +79,7 @@ def test_parse_sources_carries_core_fields(config_file: Path) -> None:
     s = sources[0]
     assert s["name"] == "AI Engineering Blogs"
     assert s["type"] == "rss"
-    assert s["tier"] == "engineering"
+    assert "tier" not in s and "tags" not in s   # an older config's keys, read by nothing
     assert s["enabled"] is True
     # member_count is the accurate per-type count (rss → urls) — replaced the old
     # urls-only source_count field (deleted: 0 readers, misleading for non-rss feeds).
@@ -221,7 +222,8 @@ def tmp_config(tmp_path: Path, monkeypatch) -> Path:
     cfg.write_text(
         config_io.CONFIG_HEADER
         + yaml.dump({"feeds": [
-            {"id": "existing", "name": "Existing", "type": "rss", "tier": "engineering", "enabled": True},
+            {"id": "existing", "name": "Existing", "type": "rss", "tier": "no-such-tier",
+             "tags": ["ai"], "enabled": True},
         ], "defaults": {}}, sort_keys=False)
     )
     monkeypatch.setattr(config_io, "CONFIG_FILE", cfg)
@@ -246,23 +248,17 @@ def _run(coro):
 
 
 def test_add_feed_writes_managed_by_user(tmp_config: Path) -> None:
-    _run(add_feed(NewFeed(id="new1", name="New", type="rss", tier="leaders"), _PERSON_REQ))
+    _run(add_feed(NewFeed(id="new1", name="New", type="rss"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config.read_text())
     new = next(f for f in data["feeds"] if f["id"] == "new1")
     assert new["managed_by"] == "user"  # an edit made in the Inbox feed settings
     assert new["enabled"] is True
-    assert new["tier"] == "leaders"
+    assert set(new) == {"id", "name", "type", "config", "enabled", "managed_by"}
 
 
 def test_add_feed_rejects_invalid_type(tmp_config: Path) -> None:
     with pytest.raises(HTTPException) as ei:
         _run(add_feed(NewFeed(id="x", name="X", type="not-a-real-type"), _PERSON_REQ))
-    assert ei.value.status_code == 422
-
-
-def test_add_feed_rejects_invalid_tier(tmp_config: Path) -> None:
-    with pytest.raises(HTTPException) as ei:
-        _run(add_feed(NewFeed(id="x", name="X", type="rss", tier="platinum"), _PERSON_REQ))
     assert ei.value.status_code == 422
 
 
@@ -272,13 +268,15 @@ def test_add_feed_rejects_duplicate_id(tmp_config: Path) -> None:
     assert ei.value.status_code == 409  # feeds is a list — no silent dup
 
 
-def test_update_feed_toggle_and_tier(tmp_config: Path) -> None:
-    _run(update_feed("existing", FeedPatch(enabled=False, tier="frontier"), _PERSON_REQ))
+def test_update_feed_toggle_leaves_the_other_keys(tmp_config: Path) -> None:
+    """``tier`` and ``tags`` were settings once: what a config still carries stays as it is,
+    a value no version knew included, and an older client that sends them is not refused."""
+    before = yaml.safe_load(tmp_config.read_text())["feeds"][0]
+    assert before["tier"] == "no-such-tier" and before["tags"] == ["ai"]
+    _run(update_feed("existing", FeedPatch(**{"enabled": False, "tier": "frontier"}), _PERSON_REQ))
     data = yaml.safe_load(tmp_config.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "existing")
-    assert f["enabled"] is False
-    assert f["tier"] == "frontier"
-    assert f["managed_by"] == "user"  # edit takes ownership
+    assert f == {**before, "enabled": False, "managed_by": "user"}  # edit takes ownership
 
 
 # ── F4: add_feed must apply the SAME url validation as add_member ─────────────
@@ -334,10 +332,10 @@ def test_update_feed_404_missing(tmp_config: Path) -> None:
     assert ei.value.status_code == 404
 
 
-def test_update_feed_422_invalid_tier(tmp_config: Path) -> None:
-    with pytest.raises(HTTPException) as ei:
-        _run(update_feed("existing", FeedPatch(tier="platinum"), _PERSON_REQ))
-    assert ei.value.status_code == 422
+def test_a_patch_that_changes_nothing_is_refused() -> None:
+    """An older client that changes only the level must not hear that it was saved."""
+    with pytest.raises(ValidationError):
+        FeedPatch(**{"tier": "frontier"})
 
 
 def test_delete_feed_removes(tmp_config: Path) -> None:

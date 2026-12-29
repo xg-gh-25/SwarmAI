@@ -328,7 +328,6 @@ _FEED_STEPS = [
     ("post", "/feeds", {"id": "y", "name": "Y", "type": "rss", "config": {"urls": ["http://10.0.0.1/x"]}}),
     ("put", "/feeds/ai", {"enabled": False}),
     ("put", "/feeds/missing", {"enabled": True}),
-    ("put", "/feeds/ai", {"tier": "nope"}),
     ("post", "/feeds/ai/members", {"value": "https://b.example/feed"}),
     ("post", "/feeds/ai/members", {"value": "https://b.example/feed"}),
     ("post", "/feeds/ai/members", {"value": "http://insecure.example/feed"}),
@@ -342,7 +341,7 @@ _FEED_STEPS = [
 
 # the status codes the deleted Community page's feed routes gave for _FEED_STEPS (the
 # member count after a successful member add is listed after its 200)
-_FEED_CODES = [200, 409, 422, 422, 200, 404, 422, 200, 1, 409, 422, 422, 200, 200, 200, 200]
+_FEED_CODES = [200, 409, 422, 422, 200, 404, 200, 1, 409, 422, 422, 200, 200, 200, 200]
 
 
 async def _apply(http, prefix: str, headers: dict | None = None) -> list[int]:

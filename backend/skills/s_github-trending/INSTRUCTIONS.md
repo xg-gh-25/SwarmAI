@@ -50,7 +50,6 @@ Feed config in `Services/swarm-jobs/config.yaml` (also editable in the Inbox fee
 - id: github-trending
   name: GitHub Trending
   type: github-trending
-  tier: engineering
   config:
     spoken_language: ''  # '' = all languages
     since: daily         # daily | weekly | monthly

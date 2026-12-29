@@ -48,11 +48,17 @@ function joined(parts: unknown[]): unknown {
   return Object.fromEntries(Object.keys(first).map((k) => [k, at(k)]));
 }
 
+/** Whether a part of a record leaves a text to go on with: the backend's `hasMore` also counts
+ *  the texts of the candidate that are not shown here (its payload, its other units). */
+const unfinished = (part: unknown): boolean => typeof part === 'object' && part !== null
+  && (('nextOffset' in part && part.nextOffset !== null) || Object.values(part).some(unfinished));
+
 export function BetterTrace({ unit, place }: { unit: FlowUnit; place: string }) {
   const { t, i18n } = useTranslation();
   const { open } = usePageCanvas();
   const q = useInfiniteQuery(overlayQuery.learnedDetail(unit.candidateId));
   const pages = q.data?.pages ?? [];
+  const shown = pages.map((p) => ({ unit: p.units.find((row) => row.unitId === unit.unitId) ?? p.units[0], envelope: p.envelope, writes: p.writes, relations: p.relations }));
   const writes = pages[0]?.writes ?? [];
   const kept = ['new', 'adds', 'reinforced'].includes(unit.group);
   const kind = kindLabel(t, unit).toLowerCase();
@@ -80,8 +86,8 @@ export function BetterTrace({ unit, place }: { unit: FlowUnit; place: string }) 
         {q.isPending && <p className="bv-none">{t('cdf.trace.loading')}</p>}
         {pages.length > 0 && (
           <>
-            <pre>{JSON.stringify(joined(pages.map((p) => ({ unit: p.units.find((row) => row.unitId === unit.unitId) ?? p.units[0], envelope: p.envelope, writes: p.writes, relations: p.relations }))), null, 2)}</pre>
-            {q.hasNextPage && <Unfold disabled={q.isFetchingNextPage} onClick={() => { void q.fetchNextPage(); }} testid="better-trace-more">{t('cdf.trace.loadMore')}</Unfold>}
+            <pre>{JSON.stringify(joined(shown), null, 2)}</pre>
+            {q.hasNextPage && unfinished(shown[shown.length - 1]) && <Unfold disabled={q.isFetchingNextPage} onClick={() => { void q.fetchNextPage(); }} testid="better-trace-more">{t('cdf.trace.loadMore')}</Unfold>}
           </>
         )}
       </details>

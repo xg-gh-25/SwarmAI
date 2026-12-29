@@ -90,16 +90,6 @@ DEFAULT_MEMBERS: dict["FeedType", tuple[str, ...]] = {
 }
 
 
-class TierType(str, Enum):
-    """Feed source authority tier, set per feed in config.yaml and shown in the Inbox feed settings."""
-    FRONTIER = "frontier"       # Official labs (OpenAI, Anthropic, Google, etc.)
-    LEADERS = "leaders"         # AI leaders & thinkers (Sam Altman, Karpathy, etc.)
-    RESEARCH = "research"       # Academic/research (arXiv, research blogs)
-    ENGINEERING = "engineering"  # Engineering blogs, frameworks (default)
-    OPINION = "opinion"         # Thought leaders, commentary
-    AGGREGATE = "aggregate"     # Newsletters, aggregators (second-hand signal)
-
-
 # ── Signal Models ─────────────────────────────────────────────────────
 
 class RawSignal(BaseModel):
@@ -117,17 +107,16 @@ class RawSignal(BaseModel):
 
 
 class Feed(BaseModel):
-    """A signal feed source definition."""
+    """A signal feed source definition. A key it does not name is ignored: an older
+    config.yaml still carries ``tier`` and ``tags``, which nothing read."""
     id: str
     name: str
     type: FeedType
     config: dict[str, Any] = {}
-    tags: list[str] = []
     enabled: bool = True
     # "user" = created/edited in the Inbox feed settings; "self-tune" is a value an
     # older config.yaml may still carry (the feed auto-tuner is gone) and is kept as is.
     managed_by: Literal["manual", "self-tune", "user"] = "manual"
-    tier: TierType = TierType.ENGINEERING
 
 
 # ── Job Models ────────────────────────────────────────────────────────

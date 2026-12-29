@@ -677,14 +677,11 @@ class NewFeed(BaseModel):
     id: str
     name: str
     type: str
-    tier: str = "engineering"
     config: dict = {}
-    tags: list[str] = []
 
 
 class FeedPatch(BaseModel):
-    enabled: bool | None = None
-    tier: str | None = None
+    enabled: bool
 
 
 class MemberBody(BaseModel):
@@ -701,15 +698,6 @@ def _valid_type(t: str) -> bool:
     from jobs.models import FeedType
     try:
         FeedType(t)
-        return True
-    except ValueError:
-        return False
-
-
-def _valid_tier(t: str) -> bool:
-    from jobs.models import TierType
-    try:
-        TierType(t)
         return True
     except ValueError:
         return False
@@ -745,7 +733,7 @@ def _validate_member(key: str, value: str) -> None:
 
 @router.post("/feeds")
 async def add_feed(feed: NewFeed, request: Request) -> dict:
-    """Add a feed (managed_by:user). 422 on an empty id, an unknown type or tier, or an
+    """Add a feed (managed_by:user). 422 on an empty id, an unknown type, or an
     invalid url in config.urls; 409 on a duplicate id. A feed sent without its members starts
     with its type's own (``jobs.models.DEFAULT_MEMBERS``)."""
     _no_job(request)
@@ -753,8 +741,6 @@ async def add_feed(feed: NewFeed, request: Request) -> dict:
         raise HTTPException(status_code=422, detail="Feed id cannot be empty")
     if not _valid_type(feed.type):
         raise HTTPException(status_code=422, detail=f"Invalid feed type '{feed.type}'")
-    if not _valid_tier(feed.tier):
-        raise HTTPException(status_code=422, detail=f"Invalid tier '{feed.tier}'")
     urls = feed.config.get("urls") if isinstance(feed.config, dict) else None
     if isinstance(urls, list):
         for u in urls:
@@ -780,8 +766,8 @@ async def add_feed(feed: NewFeed, request: Request) -> dict:
         if any(isinstance(f, dict) and f.get("id") == feed.id for f in feeds):
             raise _Dup()
         feeds.append({
-            "id": feed.id, "name": feed.name, "type": feed.type, "tier": feed.tier,
-            "config": feed_config, "tags": feed.tags, "enabled": True, "managed_by": "user",
+            "id": feed.id, "name": feed.name, "type": feed.type,
+            "config": feed_config, "enabled": True, "managed_by": "user",
         })
 
     try:
@@ -794,11 +780,8 @@ async def add_feed(feed: NewFeed, request: Request) -> dict:
 
 @router.put("/feeds/{feed_id}")
 async def update_feed(feed_id: str, patch: FeedPatch, request: Request) -> dict:
-    """Toggle enabled and/or change tier. 404 if absent, 422 on an invalid tier; the edit
-    stamps managed_by:user."""
+    """Toggle enabled. 404 if absent; the edit stamps managed_by:user."""
     _no_job(request)
-    if patch.tier is not None and not _valid_tier(patch.tier):
-        raise HTTPException(status_code=422, detail=f"Invalid tier '{patch.tier}'")
 
     from jobs.config_io import mutate_config
 
@@ -808,10 +791,7 @@ async def update_feed(feed_id: str, patch: FeedPatch, request: Request) -> dict:
     def _mutator(config: dict) -> None:
         for f in config.get("feeds", []):
             if isinstance(f, dict) and f.get("id") == feed_id:
-                if patch.enabled is not None:
-                    f["enabled"] = patch.enabled
-                if patch.tier is not None:
-                    f["tier"] = patch.tier
+                f["enabled"] = patch.enabled
                 f["managed_by"] = "user"
                 return
         raise _NotFound()

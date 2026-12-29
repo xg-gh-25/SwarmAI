@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { FeedSource } from '../../services/inbox';
 
-const svc = vi.hoisted(() => ({ listFeeds: vi.fn() }));
+const svc = vi.hoisted(() => ({ listFeeds: vi.fn(), addFeed: vi.fn() }));
 vi.mock('../../services/inbox', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/inbox')>();
   return { ...actual, inboxService: svc };
@@ -16,7 +16,7 @@ vi.mock('../../services/inbox', async (importOriginal) => {
 import { FeedEditor } from './FeedEditor';
 
 const feed = (id: string, type: string): FeedSource => ({
-  id, name: id, type, tier: 'aggregate', enabled: true, managedBy: 'user', members: [],
+  id, name: id, type, enabled: true, managedBy: 'user', members: [],
   memberCount: 0, membersTruncated: false, memberKind: null,
 });
 
@@ -44,4 +44,17 @@ it('asks for one word of a GitHub Rising feed by its singular name', async () =>
   fireEvent.click(await screen.findByTestId('source-expand'));
   const hint = screen.getByTestId('member-add-input').getAttribute('placeholder') ?? '';
   expect(hint).toMatch(/query/);
+});
+
+it('asks for no level: a feed has only what is read of it', async () => {
+  svc.listFeeds.mockResolvedValue([feed('blog', 'rss')]);
+  svc.addFeed.mockResolvedValue(undefined);
+  render(<QueryClientProvider client={new QueryClient()}><FeedEditor /></QueryClientProvider>);
+  expect(within(await screen.findByTestId('inbox-feed-row')).queryByRole('combobox')).toBeNull();
+  fireEvent.click(screen.getByTestId('source-add-open'));
+  expect(screen.getAllByRole('combobox')).toEqual([screen.getByTestId('add-type')]);
+  fireEvent.change(screen.getByTestId('add-id'), { target: { value: 'x' } });
+  fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'X' } });
+  fireEvent.click(screen.getByTestId('add-submit'));
+  await vi.waitFor(() => expect(svc.addFeed).toHaveBeenCalledWith({ id: 'x', name: 'X', type: 'rss' }));
 });

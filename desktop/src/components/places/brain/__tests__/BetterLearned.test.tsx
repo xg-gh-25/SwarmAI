@@ -187,6 +187,28 @@ describe('every unit', () => {
     expect(within(row).getByTestId('better-trace-file')).toBeInTheDocument();
   });
 
+  it('"Load more" is offered only while the record shown has more, not for texts it does not show', async () => {
+    const part = data.detail as { units: Array<Record<string, unknown>> } & Record<string, unknown>;
+    const piece = (text: string, next: number | null) => ({ text, offset: 0, next_offset: next, total_bytes: 40000, path: 'x' });
+    // another unit of the same candidate, and the candidate's own payload, are longer than this one
+    const answer = (offset: number) => ({ ...part, has_more: offset < 32768, next_offset: offset < 32768 ? offset + 16384 : null,
+      candidate: { payload: { body: piece('hidden', offset < 32768 ? offset + 16384 : null) } },
+      units: [{ ...part.units[0], unit_id: 'u-1', reason: offset ? piece('end', null) : piece('start-', 16384) },
+        { ...part.units[0], unit_id: 'other', reason: piece('other', offset < 32768 ? offset + 16384 : null) }] });
+    data.units = page([{ ...UNIT, unit_id: 'u-1' }]) as never;
+    serve(get, data);
+    const before = get.getMockImplementation()!;
+    get.mockImplementation((url: string, cfg?: { params?: { offset?: number } }) => (/ingestion\/items/.test(url)
+      ? Promise.resolve({ data: answer(cfg?.params?.offset ?? 0) }) : before(url, cfg)));
+    start();
+    const [row] = await units();
+    act(() => head(row).click());
+    const more = await within(row).findByTestId('better-trace-more');
+    await act(async () => { more.click(); });
+    await waitFor(() => expect(row.querySelector('pre')?.textContent).toContain('"reason": "start-end"'));
+    expect(within(row).queryByTestId('better-trace-more')).toBeNull();
+  });
+
   it('one taken out already says so and offers nothing', async () => {
     data.units = page([{ ...CORRECTION, can_redact: false, redaction_anchor: null, withdrawn_as: 'overridden' }]) as never;
     open();

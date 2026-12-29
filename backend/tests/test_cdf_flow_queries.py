@@ -119,6 +119,26 @@ def test_detail_is_capped_redacted_complete_and_path_confined(seeded: Path, tmp_
     assert detail["writes"][0]["open_archive"] is None
 
 
+@pytest.mark.parametrize("text", ["汉" * 20_000, "a" + "汉" * 20_000, "ab" + "😀" * 12_000, "é" * 30_000],
+                         ids=["chinese", "chinese_shifted", "emoji", "accents"])
+def test_a_long_text_of_wide_characters_comes_whole_page_by_page(seeded: Path, tmp_path: Path, text: str):
+    """A page starts where the one before ended, also when the fixed offset falls inside a
+    character: such a page once came back empty and the text after it was never shown."""
+    conn = sqlite3.connect(seeded)
+    conn.execute("UPDATE ingestion_units SET claim_group=? WHERE unit_id='c1.lesson'", (json.dumps({"text": text}),))
+    conn.commit(); conn.close()
+    parts, offset = [], 0
+    while offset is not None:
+        page = queries.item_detail("c1", tmp_path, offset)
+        piece = page["units"][0]["claim_group"]["text"]
+        assert piece["offset"] == len("".join(parts).encode())
+        parts.append(piece["text"])
+        assert page["has_more"] is (page["next_offset"] is not None)
+        offset = page["next_offset"]
+    assert all(parts)
+    assert "".join(parts) == text
+
+
 def test_every_query_preserves_database_bytes(seeded: Path, tmp_path: Path):
     before = digest(seeded)
     queries.flow_overview("7d")

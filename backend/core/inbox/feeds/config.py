@@ -4,7 +4,7 @@ Design: ``docs/design/2026-11-20-inbox.md`` §2 (the feed configuration stays in
 ``Services/swarm-jobs/config.yaml``; writes go through ``jobs.config_io.mutate_config``).
 Read only and never raises: a missing, empty or unparseable file is ``[]``.
 
-Each row: ``{id, name, type, tier, enabled, managed_by, member_kind, member_count,
+Each row: ``{id, name, type, enabled, managed_by, member_kind, member_count,
 members, members_truncated}``. ``managed_by`` is ``"manual"`` when the key is absent
 (lower-cased otherwise). A feed's members are the editable strings at its type's config key
 (``jobs.models.MEMBER_KEY``: an RSS feed's ``urls``, a Hacker News feed's ``keywords``, ...);
@@ -77,7 +77,6 @@ def parse_sources(config_path: Path) -> list[dict]:
             "id": fid,
             "name": fd.get("name", fid),
             "type": ftype,
-            "tier": fd.get("tier", "engineering"),
             "enabled": bool(fd.get("enabled", True)),
             "managed_by": managed_by,
             "member_kind": member_key(ftype),

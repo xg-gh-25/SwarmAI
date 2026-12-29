@@ -33,7 +33,6 @@ export interface FeedSource {
   id: string;
   name: string;
   type: string;
-  tier: string;
   enabled: boolean;
   /** "manual" (default when absent) | "user" (edited in the Inbox) | an older config's value. */
   managedBy: string;
@@ -337,7 +336,7 @@ export interface SourceRefusal {
 export type AddSourceResult = { ok: true; source: SourceOut } | { ok: false; refusal: SourceRefusal };
 
 export interface FeedOut {
-  id: string; name: string; type: string; tier: string; enabled: boolean; managed_by: string;
+  id: string; name: string; type: string; enabled: boolean; managed_by: string;
   member_kind: string | null; member_count: number; members: string[]; members_truncated: boolean;
 }
 
@@ -563,11 +562,10 @@ export const inboxService = {
   // ── feed configuration (config.yaml `feeds:`) ──
   async listFeeds(): Promise<FeedSource[]> {
     const d = (await api.get('/inbox/feeds')).data as Partial<FeedsOut> | undefined;
-    return list<Partial<FeedOut> & Pick<FeedOut, 'id' | 'name' | 'type' | 'tier' | 'enabled'>>(d?.sources).map((s) => ({
+    return list<Partial<FeedOut> & Pick<FeedOut, 'id' | 'name' | 'type' | 'enabled'>>(d?.sources).map((s) => ({
       id: s.id,
       name: s.name,
       type: s.type,
-      tier: s.tier,
       enabled: s.enabled,
       managedBy: s.managed_by ?? 'manual',
       members: s.members ?? [],
@@ -576,10 +574,10 @@ export const inboxService = {
       memberKind: s.member_kind ?? null,
     }));
   },
-  async addFeed(feed: { id: string; name: string; type: string; tier?: string }): Promise<void> {
+  async addFeed(feed: { id: string; name: string; type: string }): Promise<void> {
     await api.post('/inbox/feeds', feed);
   },
-  async updateFeed(id: string, patch: { enabled?: boolean; tier?: string }): Promise<void> {
+  async updateFeed(id: string, patch: { enabled: boolean }): Promise<void> {
     await api.put(`/inbox/feeds/${enc(id)}`, patch);
   },
   async deleteFeed(id: string): Promise<void> {

@@ -58,19 +58,19 @@ def _clip_utf8(value: str, maximum: int = _MAX_FIELD_BYTES) -> str:
     return raw[:maximum].decode("utf-8", errors="ignore")
 
 
-def _page_utf8(value: str, offset: int, maximum: int = _MAX_FIELD_BYTES) -> tuple[str, int | None, int]:
+def _page_utf8(value: str, offset: int, maximum: int = _MAX_FIELD_BYTES) -> tuple[str, int, int | None, int]:
+    """(the page of *value* at byte *offset*, where it starts, where the next one starts, the
+    total bytes). Both ends move back to the start of the character they fall inside, so the
+    pages of a fixed stride hold every character once."""
     raw = value.encode("utf-8")
-    start = min(max(0, offset), len(raw))
-    end = min(len(raw), start + maximum)
-    while end > start:
-        try:
-            text = raw[start:end].decode("utf-8")
-            break
-        except UnicodeDecodeError:
-            end -= 1
-    else:
-        text = ""
-    return text, (end if end < len(raw) else None), len(raw)
+
+    def whole(at: int) -> int:
+        at = min(max(0, at), len(raw))
+        while 0 < at < len(raw) and raw[at] & 0xC0 == 0x80:   # inside a character
+            at -= 1
+        return at
+    start, end = whole(offset), whole(offset + maximum)
+    return raw[start:end].decode("utf-8"), start, (end if end < len(raw) else None), len(raw)
 
 
 def _sanitize_text(value: Any, *, offset: int = 0, pages: list[dict[str, Any]] | None = None,
@@ -78,10 +78,10 @@ def _sanitize_text(value: Any, *, offset: int = 0, pages: list[dict[str, Any]] |
     if not isinstance(value, str):
         return value
     clean = MemoryGuard().scan(value).sanitized_content
-    text, next_offset, total = _page_utf8(clean, offset)
+    text, start, next_offset, total = _page_utf8(clean, offset)
     if total <= _MAX_FIELD_BYTES:
         return clean
-    page = {"text": text, "offset": offset, "next_offset": next_offset,
+    page = {"text": text, "offset": start, "next_offset": next_offset,
             "total_bytes": total, "path": path}
     if pages is not None:
         pages.append(page)

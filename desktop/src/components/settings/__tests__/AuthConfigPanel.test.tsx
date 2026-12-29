@@ -83,6 +83,119 @@ describe('AuthConfigPanel — AC2 context-filtered method cards', () => {
     expect(screen.getByText('Ada')).toBeInTheDocument();
   });
 
+  describe('what the person set before detection came back stays', () => {
+    const late = (hint: Record<string, unknown>) => {
+      let answer: (h: unknown) => void = () => {};
+      mockGetAuthHint.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      return () => act(async () => { answer({ hasAdaDir: false, runMode: 'desktop', ...hint }); });
+    };
+    const checked = (name: string) => screen.getByText(name).closest('button')!.getAttribute('aria-pressed');
+    const press = (el: HTMLElement) => act(async () => { fireEvent.click(el); });
+
+    it('switched to internal: a late "external" does not switch it back', async () => {
+      const arrives = late({ deploymentContext: 'external', suggestedMethod: 'sso' });
+      render(<AuthConfigPanel mode="onboarding" />);
+      await press(screen.getByText(/internal \(ADA\) setup/i));
+      await arrives();
+      expect(screen.getByText('Ada')).toBeInTheDocument();
+    });
+
+    it('switched to internal and back: a late "internal" changes neither the set nor the method', async () => {
+      const arrives = late({ deploymentContext: 'internal', suggestedMethod: 'ada' });
+      render(<AuthConfigPanel mode="onboarding" />);
+      await press(screen.getByText(/internal \(ADA\) setup/i));
+      await press(screen.getByRole('button', { name: /external/i }));
+      await arrives();
+      expect(screen.queryByText('Ada')).not.toBeInTheDocument();
+      expect(checked('AWS SSO')).toBe('true');
+    });
+
+    it('a method picked by hand stays, and where this computer is is still taken from detection', async () => {
+      const arrives = late({ deploymentContext: 'internal', suggestedMethod: 'ada' });
+      render(<AuthConfigPanel mode="onboarding" />);
+      await press(screen.getByText('Bedrock API Key').closest('button')!);
+      await arrives();
+      expect(checked('Bedrock API Key')).toBe('true');
+      expect(screen.getByText('Ada')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['in Settings', 'settings' as const, 'us-west-2', { accountId: '123456789012', region: 'us-west-2' }],
+      ['in the setup, the role unread', 'onboarding' as const, undefined, null],
+    ])('but a Hive with its instance role has one way in, %s: an earlier pick is not used unseen', async (_where, mode, region, iamDetails) => {
+      mockGetAPIConfiguration.mockResolvedValue({ awsRegion: 'us-west-2' });
+      const arrives = late({ deploymentContext: 'external', suggestedMethod: 'iam_role', runMode: 'hive', iamDetails });
+      render(<AuthConfigPanel mode={mode} region={region} />);
+      fireEvent.change(screen.getByTestId('auth-region'), { target: { value: 'eu-west-1' } });
+      await press(screen.getByText('Bedrock API Key').closest('button')!);
+      await arrives();
+      await press(screen.getByText('Verify Connection').closest('button')!);
+      expect(mockVerifyAuth).toHaveBeenCalledWith({ aws_region: 'us-west-2', auth_method: 'sso' });
+    });
+
+    const HIVE = { deploymentContext: 'external', suggestedMethod: 'iam_role', runMode: 'hive', iamDetails: { accountId: '123456789012', region: 'us-west-2' } };
+    const verify = () => press(screen.getByText('Verify Connection').closest('button')!);
+    const pickRegion = (id: string) => fireEvent.change(screen.getByTestId('auth-region'), { target: { value: id } });
+
+    it('a region picked here and then made the main one is still used once this proves to be a Hive', async () => {
+      const arrives = late(HIVE);
+      const { rerender } = render(<AuthConfigPanel mode="settings" region="us-west-2" />);
+      pickRegion('eu-west-1');
+      rerender(<AuthConfigPanel mode="settings" region="eu-west-1" />);
+      await arrives();
+      await verify();
+      expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({ aws_region: 'eu-west-1' }));
+    });
+
+    it('a check that ends after that says it worked, also when the page then shows the region it saved', async () => {
+      const arrives = late(HIVE);
+      let checked: (r: unknown) => void = () => {};
+      mockVerifyAuth.mockReturnValue(new Promise((resolve) => { checked = resolve; }));
+      const { rerender } = render(<AuthConfigPanel mode="settings" region="us-west-2" />);
+      pickRegion('eu-west-1');
+      await verify();
+      await arrives();
+      await act(async () => { checked({ success: true, model: 'claude-opus-4-8', latencyMs: 100 }); });
+      rerender(<AuthConfigPanel mode="settings" region="eu-west-1" />);
+      expect(screen.getByText(/claude-opus-4-8/)).toBeInTheDocument();
+    });
+
+    it('a Hive uses the region it shows, also when the saved one is read last', async () => {
+      const arrives = late(HIVE);
+      let saved: (c: unknown) => void = () => {};
+      mockGetAPIConfiguration.mockReturnValue(new Promise((resolve) => { saved = resolve; }));
+      render(<AuthConfigPanel mode="onboarding" />);
+      await arrives();
+      await act(async () => { saved({ awsRegion: 'us-east-1' }); });
+      expect(screen.getByText('us-west-2')).toBeInTheDocument();
+      await verify();
+      expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({ aws_region: 'us-west-2' }));
+    });
+
+    it('an account and a role typed by hand stay; what was left empty is still filled in', async () => {
+      const arrives = late({ deploymentContext: 'internal', suggestedMethod: 'ada', adaDetails: { accountId: '111111111111', roleName: 'Found' } });
+      render(<AuthConfigPanel mode="onboarding" />);
+      await press(screen.getByText(/internal \(ADA\) setup/i));
+      await press(screen.getByText('Ada').closest('button')!);
+      const account = screen.getByPlaceholderText(/12-digit AWS account ID/i);
+      await act(async () => { fireEvent.change(account, { target: { value: '222222222222' } }); });
+      await arrives();
+      expect(account).toHaveValue('222222222222');
+      expect(screen.getByDisplayValue('Found')).toBeInTheDocument();
+    });
+
+    it('a region picked by hand stays when the saved one is read after it', async () => {
+      const arrives = late({ deploymentContext: 'external', suggestedMethod: 'sso' });
+      let saved: (c: unknown) => void = () => {};
+      mockGetAPIConfiguration.mockReturnValue(new Promise((resolve) => { saved = resolve; }));
+      render(<AuthConfigPanel mode="onboarding" />);
+      fireEvent.change(screen.getByTestId('auth-region'), { target: { value: 'eu-west-1' } });
+      await act(async () => { saved({ awsRegion: 'us-west-2' }); });
+      await arrives();
+      expect(screen.getByTestId('auth-region')).toHaveValue('eu-west-1');
+    });
+  });
+
   // ── AC6: Bedrock API Key card in BOTH contexts + short-term guidance ──
   it('shows Bedrock API Key card in EXTERNAL context', async () => {
     mockGetAuthHint.mockResolvedValue({
@@ -237,5 +350,14 @@ describe('AuthConfigPanel — AC5 verify then persist', () => {
     expect(await screen.findByText(/claude-opus-4-8/)).toBeInTheDocument();
     rerender(<AuthConfigPanel mode="settings" region="us-west-2" />);
     expect(screen.queryByText(/claude-opus-4-8/)).not.toBeInTheDocument();   // that was another region
+  });
+
+  it('a region changed on the page after one was picked here is the one used', async () => {
+    mockGetAuthHint.mockResolvedValue({ suggestedMethod: 'sso', hasAdaDir: false, runMode: 'desktop' });
+    const { rerender } = render(<AuthConfigPanel mode="settings" region="us-east-1" />);
+    await waitFor(() => screen.getByText('Verify Connection'));
+    fireEvent.change(screen.getByTestId('auth-region'), { target: { value: 'eu-west-1' } });
+    rerender(<AuthConfigPanel mode="settings" region="us-west-2" />);
+    expect(screen.getByTestId('auth-region')).toHaveValue('us-west-2');
   });
 });

@@ -77,7 +77,7 @@ features:
   - id: settings-view-ze9a
     title: Settings shows its eight pages and saves a change when it is made
     reach: Click Settings in the left nav; choose who turns speech into text; type a folder that cannot be used; follow an older link to About; in Who may do what, press the AWS account tile
-    expect: Settings opens inside the window with its pages listed at the left; the row says Saved with no save button; the folder says why it was not saved and shows the old one; the link opens This app at the version; the tile leads to Account and model; Escape closes it
+    expect: Settings opens inside the window with its pages listed at the left; the row says Saved with no save button; the folder says why it was not saved and shows the old one; the link opens This app at the version; the tile leads to Account and model; a way to sign in picked while detection still runs stays; Escape closes it
     target: app
     owns:
       - backend/hive/
@@ -137,7 +137,7 @@ features:
   - id: better-view-t9kc
     title: Learning and Health answer whether it is getting better
     reach: Click Brain in the left nav, then the cell that asks whether it is getting better
-    expect: On a fresh install it says it is too early to tell, with no number; what was learned and how it learns open under it
+    expect: On a fresh install it says it is too early to tell, with no number; what was learned and how it learns open under it; a record longer than is sent at once is read to its end, piece by piece
     target: app
     owns:
       - desktop/src/components/layout/cdfText.ts
@@ -752,3 +752,12 @@ features:
       - desktop/src/services/tscc.ts
       - .swarmai/features/fixtures/what_swarm_sees/
     spec: specs/chat-what-swarm-sees-t4vk.spec.ts
+  - id: bots-feed-settings-k5hd
+    title: The feeds of External Signals are added, switched off and removed
+    reach: Click Bots in the left nav, then External Signals and its settings (the gear)
+    expect: Every feed has its name, a switch and a delete, and no setting without an effect; a feed added by id, name and type is listed, can be switched off and removed
+    target: app
+    owns:
+      - backend/core/inbox/feeds/
+      - desktop/src/components/inbox/FeedEditor.tsx
+    spec: specs/bots-feed-settings-k5hd.spec.ts

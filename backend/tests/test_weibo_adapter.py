@@ -35,7 +35,6 @@ def weibo_feed() -> Feed:
             "top_n": 30,
             "keyword_search": False,
         },
-        tags=["test"],
     )
 
 

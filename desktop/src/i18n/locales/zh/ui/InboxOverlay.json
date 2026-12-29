@@ -192,7 +192,7 @@
     "memberFallback": "成员",
     "add": "添加",
     "idNameRequired": "id 和名称为必填项",
-    "addSourceError": "无法添加（id 重复，或 type/tier 无效？）",
+    "addSourceError": "无法添加（id 重复，或 type 无效？）",
     "addSource": "＋ 添加信息源",
     "idPlaceholder": "id（唯一）",
     "namePlaceholder": "名称",

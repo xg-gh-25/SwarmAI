@@ -71,13 +71,11 @@ def _make_github_trending_feed(**overrides) -> Feed:
         "id": "github-trending-test",
         "name": "GitHub Trending Test",
         "type": FeedType.GITHUB_TRENDING,
-        "tier": "engineering",
         "config": {
             "spoken_language": "",
             "since": "daily",
             "top_n": 25,
         },
-        "tags": ["github", "trending", "open-source"],
         "enabled": True,
     }
     defaults.update(overrides)

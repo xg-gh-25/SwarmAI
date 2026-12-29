@@ -2335,9 +2335,15 @@ async def rename_item(request: FolderRenameRequest, http: Request):
             raise HTTPException(status_code=400, detail=error_msg)
 
     # mkdir + rename are blocking FS I/O — off the loop in one worker thread (run_6ea3cb12).
+    # No revision is compared: a rename writes no content, the file moves as it is now. The new
+    # name is asked again right before the move, under the lock saves write under: ``rename``
+    # replaces a file that took the name since the check above.
     def _rename():
-        new_target.parent.mkdir(parents=True, exist_ok=True)
-        old_target.rename(new_target)
+        with _SAVE_LOCK:
+            if new_target.exists():
+                raise HTTPException(status_code=409, detail=f"Destination already exists: {request.new_path}")
+            new_target.parent.mkdir(parents=True, exist_ok=True)
+            old_target.rename(new_target)
 
     await asyncio.to_thread(_rename)
 

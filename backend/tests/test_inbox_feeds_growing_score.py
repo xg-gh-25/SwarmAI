@@ -238,7 +238,7 @@ def repo(slug: str, stars: int, days: float, **over) -> dict:
 
 
 def rising(**config) -> Feed:
-    return Feed(id="rising", name="Rising", type="github-rising", tags=["github"], config=config)
+    return Feed(id="rising", name="Rising", type="github-rising", config=config)
 
 
 def answer(*repos: dict, total: int | None = None) -> httpx.Response:
