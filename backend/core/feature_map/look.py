@@ -53,14 +53,20 @@ def plan(fmap: files.FeatureMap, ui: Sequence[str], root: Path) -> tuple[list[fi
     """``(features whose page shows a file of *ui*, the files no walk shows)``."""
     web = {t.id for t in fmap.targets.values() if t.kind == "web"}
     walks = [f for f in fmap.features if f.spec and f.target in web]
-    live = {f.id: [o for o in f.owns if (Path(root) / o).exists()] for f in walks}
+    live = {f.id: [o for o in f.owns if o == reach.REST or (Path(root) / o).exists()] for f in walks}
     shown, unshown = set(), []
     for p in ui:
-        mine = [f.id for f in walks if not live[f.id] or any(reach._under(p, o) for o in live[f.id])]
+        mine = [f.id for f in walks if not live[f.id] or any(reach._under(p, o) for o in live[f.id])
+                or (reach.REST in live[f.id] and _unowned(fmap, p))]
         shown.update(mine)
         if not mine:
             unshown.append(p)
     return [f for f in walks if f.id in shown], unshown
+
+
+def _unowned(fmap: files.FeatureMap, path: str) -> bool:
+    """No feature owns *path* by a prefix: it is the core's (``reach.REST``)."""
+    return not any(reach._under(path, o) for f in fmap.features for o in f.owns)
 
 
 def _end_picture(row: Mapping[str, Any]) -> Optional[bytes]:
@@ -168,9 +174,10 @@ def _covering(fmap: files.FeatureMap, ui: Sequence[str], root: Path, main: str,
     return out
 
 
-def _edited_since(f: files.Feature, ui: Sequence[str], root: Path, at: float) -> bool:
+def _edited_since(fmap: files.FeatureMap, f: files.Feature, ui: Sequence[str], root: Path, at: float) -> bool:
     """Whether one of *ui* that *f* shows was written after *at*."""
-    mine = [p for p in ui if any(reach._under(p, o) for o in f.owns)] or (list(ui) if not f.owns else [])
+    mine = [p for p in ui if not f.owns or any(reach._under(p, o) for o in f.owns)
+            or (reach.REST in f.owns and _unowned(fmap, p))]
     return any(_newer(str(Path(root) / p), at) for p in mine)
 
 
@@ -203,7 +210,7 @@ def after_replay(*, fmap: files.FeatureMap, root: Path, main: str, ui: Sequence[
     others = {r["id"]: r for r in known if r.get("id") not in ids}
     return _covering(fmap, ui, root, main, [*others.values(), *rows],
                      (lambda _f, r: r.get("tree") == tree) if tree else
-                     (lambda f, r: not _edited_since(f, ui, root, float(r.get("at") or 0))))
+                     (lambda f, r: not _edited_since(fmap, f, ui, root, float(r.get("at") or 0))))
 
 
 # ── a pipeline run's TEST ────────────────────────────────────────────────────
@@ -259,7 +266,7 @@ def of_turn(code: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]]
         if ui:
             here = [str(f.get("path")) for f in changed if not f.get("landed")]     # a landing writes them anew
             out += _covering(fmap, ui, Path(root), _main_checkout(root), use, lambda f, r: not _edited_since(
-                f, [p for p in ui if p in here], Path(root), float(r.get("at") or 0)))
+                fmap, f, [p for p in ui if p in here], Path(root), float(r.get("at") or 0)))
     return out
 
 

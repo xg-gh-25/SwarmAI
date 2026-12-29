@@ -6,6 +6,7 @@
 #   ./prod.sh release        — Full release (backend + DMG + tag + publish)
 #   ./prod.sh verify         — Verify existing binary capabilities
 #   ./prod.sh status         — Show daemon health, binary versions, staleness
+#   ./prod.sh walks          — Replay every page walk once (before a release)
 #   ./prod.sh deploy         — Auto-scope deploy (detects changes + builds + E2E smoke)
 #
 # Daemon management:
@@ -279,6 +280,15 @@ cmd_release() {
         fi
         preflight_ok=false
     fi
+
+    # 1d-2. Every page walk, once per release (a change replays only what it reaches)
+    local _wg_rc=0
+    _walks_gate || _wg_rc=$?
+    case "$_wg_rc" in
+        0) ;;
+        2) preflight_ok=false ;;
+        *) return 1 ;;
+    esac
 
     # 1e. Eval gate (git-bound) — RELEASE-only (see _eval_gate). Capture rc under
     # set -e: 0=proceed, 1=BLOCK (return), 2=proceed-with-warning (mark degraded).
@@ -810,6 +820,63 @@ print(f'  Uptime: {h}h {m}m {s}s  |  Sessions: {tabs}')
 
 # ── Preflight (standalone) ─────────────────────────────────
 
+# Every page walk of the Feature Map, once, before a release. A change replays only what it
+# reaches (.swarmai/features/features.yaml), so this is where a walk nothing named is found.
+# Judged from the answer, not the replay's own code, which lets a walk that never ran pass.
+# Returns 0 all passed, 3 one passed only on its second try, 1 a walk failed, 2 not judged.
+cmd_walks() {
+    cd "$PROJECT_ROOT"
+    local out rc=0 runner="${SWARM_BACKEND_BIN:-$BACKEND_DIR/bin/python-backend}"
+    out=$(mktemp "${TMPDIR:-/tmp}/swarmai-walks.XXXXXX") || return 2
+    _log "Replaying every page walk (about 8 minutes)... output: $out"
+    "$runner" py -m scripts.feature_map replay --repo-root "$PROJECT_ROOT" > "$out" || true
+    python3 -I - "$out" <<'PY' || rc=$?
+import json, sys
+try:
+    d = json.loads(open(sys.argv[1], encoding="utf-8").read().strip().splitlines()[-1])
+except (IndexError, ValueError):
+    print("  the replay gave no answer")
+    sys.exit(2)
+rows = d.get("results") or []
+for why in (d.get("error"), d.get("listed")):
+    if why:
+        print("  " + str(why)[:400])
+of = {k: [r for r in rows if r.get("result") == k] for k in ("pass", "flaky", "fail", "not_run")}
+print("  " + ", ".join(f"{len(v)} {k}" for k, v in of.items()))
+for r in of["fail"] + of["not_run"]:
+    print(f"  {r['result']}: {r['feature']} · {r['walk']} ({r['project']}) {str(r.get('reason') or '')[:120]}")
+sys.exit(1 if of["fail"] else 2 if of["not_run"] or not rows else 3 if of["flaky"] else 0)
+PY
+    case "$rc" in
+        0) _ok "Every page walk passed" ;;
+        3) _warn "No walk failed; one passed only on its second try" ;;
+        1) _err "A page walk FAILED" ;;
+        *) rc=2; _err "Not every page walk was judged" ;;
+    esac
+    return "$rc"
+}
+
+# The walks as a step of a release: once per process (release-all runs two releases), and the
+# person decides when not all passed. Returns 0 passed, 2 go on without, 1 stop.
+_walks_gate() {
+    [ "${_WALKS_DONE:-}" = "1" ] && return 0
+    local rc=0 answer
+    cmd_walks || rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+        echo -n "  Continue although not every page walk passed? [y/N] "
+        read -r answer || answer=""
+        if [[ ! "$answer" =~ ^[Yy] ]]; then
+            _err "Aborted — fix the walks first"
+            return 1
+        fi
+        rc=2
+    else
+        rc=0
+    fi
+    _WALKS_DONE=1
+    return "$rc"
+}
+
 cmd_preflight() {
     echo ""
     echo -e "${BOLD}Release Preflight Check${NC}"
@@ -907,6 +974,9 @@ cmd_release_hive() {
     local _eg_rc
     set +e; _eval_gate; _eg_rc=$?; set -e
     [ "$_eg_rc" = "1" ] && return 1
+    local _wg_rc=0
+    _walks_gate || _wg_rc=$?
+    [ "$_wg_rc" = "1" ] && return 1
 
     # Step 1: Package. Extra arguments go to hive/release.sh: --with-live-ddd seeds a fresh
     # Hive with this machine's own DDD (private; never published).
@@ -1044,6 +1114,7 @@ case "${1:-help}" in
     verify)         shift; cmd_verify "$@" ;;
     preflight)      cmd_preflight ;;
     status)         cmd_status ;;
+    walks)          cmd_walks ;;
     daemon)         shift; cmd_daemon "$@" ;;
     *)
         echo "SwarmAI Production Operations"
@@ -1058,6 +1129,7 @@ case "${1:-help}" in
         echo "  verify           Run post-build capability verification"
         echo "  preflight        Check readiness (tests, dirty tree, version) without building"
         echo "  status           Show daemon health, binary versions, staleness"
+        echo "  walks            Replay every page walk once (before a release)"
         echo "  deploy [--backend|--frontend|--all]"
         echo "                   Build + E2E verify; scope auto-detected when no flag is given"
         echo ""

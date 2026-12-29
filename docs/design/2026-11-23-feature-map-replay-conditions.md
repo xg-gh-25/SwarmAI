@@ -181,7 +181,8 @@ the selection rule and points here, §8 "Native work" points to §4 here.
 
 **Invariants (the final test set, written with P1-P2):**
 
-1. A changed path owned by no feature selects every feature of its target.
+1. A changed path owned by no feature selects every feature of its target (since
+   2026-12-29: of a target without a core, §8).
 2. A change narrows only when every one of its paths is owned.
 3. A path matching a target's `ignore` does not reach it, and is listed as `ignored`.
 4. A declared prefix that matches nothing is listed as `stale` and treated as not declared.
@@ -223,3 +224,39 @@ The alternative is computing each feature's dependencies from the code graph; th
 2026-11-18 design rejected that (the graph does not see JSX or test ids, and lags a run's
 worktree) and it is not proposed again. Recommended: accept both, with the fail-safe rules
 above and the writing standard.
+
+## 8. The core (2026-12-29)
+
+**What was found.** The map grew from a few features to 51, and "a path no feature owns
+replays every feature" became the normal case: about half of the desktop and backend files
+have no owner, so of the 686 commits since 2026-12-15, 395 reached 40 features or more. A
+pipeline run's TEST demands every reached walk, so its replay was a full one. Adding owners
+file by file (twice, on one day) does not end: every new file starts unowned.
+
+**The rule.** A feature may own `"**"`: whatever no other feature of the target owns. Those
+features are the target's core. A path without an owner replays the core instead of
+everything; so does a changed target file, and a changed file several walks share, with the
+walks that name it. A target without a core behaves as before, so no other map changes.
+
+A feature that owns nothing still runs for every change; the check that every page keeps its
+content inside itself was one (62 walks, two fifths of all the walking time since
+2026-12-15, also for backend changes) and now owns the pages. On those 686 commits the
+walks a commit asks for fall from a median of 187 (18 minutes, one after another) to about
+fifteen (about a minute).
+
+- *Why a value of `owns` and not a new key:* a reader refuses a folder with a key it does not
+  know, so a new key would stop every walk on each install and Hive not updated yet. An
+  older version reads `"**"` as a prefix that is not there: listed as stale, and all walks
+  replayed as before.
+- *A walk that looks at every page* must not count as those pages' only owner: a broken shell
+  would then replay the look at the pages and no message. In SwarmAI's map two core walks own
+  the shell, the shared page parts and the style sheet beside it (a test holds this).
+- *A shared file of the folder* reaches the walks that use it: by import, by the start state
+  its script fills, or by name.
+- *Before a release* the step reads the replay's answer: a walk that did not run is not a pass.
+- *What it gives up:* a walk that breaks through an unowned file is no longer found by the
+  change that broke it. It is found by the replay of every walk before a release
+  (`./prod.sh walks`, part of `./prod.sh release`).
+- *Rejected:* a line in `owns` for each file that replays too much (never done); dropping
+  unowned files altogether (a broken start would pass); a full replay every night (nobody
+  needs it between releases).

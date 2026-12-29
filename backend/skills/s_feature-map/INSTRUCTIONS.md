@@ -91,8 +91,9 @@ ignore: ["desktop/**/__tests__/**", "desktop/**/*.test.ts"]   # globs, repo-rela
   `app/tests`), `*` stays inside one name; a pattern with neither is a prefix.
 - **`owns`** names what is this feature's alone: its page, its route, its handler. Never
   shared code (the app shell, the API client, a component another feature also renders).
-  A path some feature owns replays only its owners; a path no feature owns replays every
-  feature of the target; a feature that owns nothing is always replayed. A prefix that no
+  A path some feature owns replays only its owners; a path no feature owns replays the
+  target's core (below), or every feature of the target when it has none; a feature that
+  owns nothing is always replayed. A prefix that no
   longer exists is listed as stale and treated as not declared, so moved code replays
   more, never less. `owns` is not part of a walk's identity: changing it keeps the walk's
   history.
@@ -102,8 +103,17 @@ exercises can be owned by the walk that proves the part still starts: back-end c
 only runs at start-up by a health walk, a view no walk opens by the walk that loads the
 UI. A change there then replays that one walk instead of all of them.
 
-The risk you accept: a feature that depends on a file another feature owns is not
-replayed when only that file changes. When in doubt, leave a path unowned.
+**The core.** Once a target has more than about ten features, give it a core: put `"**"`
+(whatever no other feature owns) in the `owns` of the three to six quick walks that prove
+the product still works (it starts, its main action, going from one place to another).
+Without one, any file nobody listed replays everything, and in a large map most changes
+touch such a file. With one, never list a file only to keep it from replaying everything.
+Then replay all of them once before a release (`replay` with no feature named), not for a
+change.
+
+The risk you accept: a feature that depends on a file another feature owns, or on an
+unowned one, may not be replayed when only that file changes; the replay before a release
+finds it. When in doubt, leave a path unowned.
 
 After a `git commit` outside a pipeline run, a line in your context names the features
 the session's commits reached since the last replay in that repo, with the command to
@@ -167,6 +177,7 @@ test('from home', { tag: '@start:home' }, async ({ page }) => {
 "$SWARM_BACKEND_BIN" py -m scripts.feature_map verify <feature>      # before committing a new or edited walk
 "$SWARM_BACKEND_BIN" py -m scripts.feature_map affected              # which features your change reaches
 "$SWARM_BACKEND_BIN" py -m scripts.feature_map replay --affected     # replay them
+"$SWARM_BACKEND_BIN" py -m scripts.feature_map replay                # every feature: once, before a release
 "$SWARM_BACKEND_BIN" py -m scripts.feature_map status [<feature>]    # last result, at which commit, commits since
 ```
 

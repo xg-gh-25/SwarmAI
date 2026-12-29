@@ -1,9 +1,15 @@
-# owns (schema 2): which changes replay which walk. A path no feature owns replays all of
-# them (the app shell, chat page, i18n, services, packages, most of backend/core). Two
-# groups own code no walk exercises past start-up: api-health-q56c owns backend parts
-# that only load at start-up (Inbox, Hive and Swarm Out, eval, job handlers, CLI
-# scripts), and no-account-banner-6atk, the walk that loads the UI, owns the pages no
-# walk opens (each a lazy chunk; the Bots page and the Inbox in it are the bots-* walks').
+# owns (schema 2): which changes replay which walk. A path no feature owns replays the core,
+# the five walks that own "**" (the backend answers, a message and its reply, stopping it,
+# two chats, a file opened beside a page): the app shell, i18n, services, packages, most of
+# backend/core. A walk with no owns at all runs for every change: give each one. All the
+# walks run once before a release (`./prod.sh walks`), never for one change; so a new file
+# needs no line here. Keep the core this small. overlays-fit-window looks at every page, so it
+# owns pages other walks own too; what only it would own (the shell, the shared page parts,
+# the style sheet) two core walks own beside it. Two groups own code no walk exercises past
+# start-up: api-health-q56c owns backend parts that only load at start-up (Inbox, Hive and
+# Swarm Out, eval, job handlers, CLI scripts), and no-account-banner-6atk, the walk that
+# loads the UI, owns the pages no walk opens (each a lazy chunk; the Bots page and the Inbox
+# in it are the bots-* walks').
 # The chat walks co-own the turn path's gates, recall
 # and prompt sources (run_protocol, ingestion, feature_map, skills, context).
 # A new walk goes at the end, with `spec` (or `run`) its last line. Git joins this file by
@@ -180,6 +186,7 @@ features:
     expect: The new tab starts empty; the first tab still holds what was typed
     target: app
     owns:
+      - "**"
       - backend/context/
       - backend/core/feature_map/
       - backend/core/ingestion/
@@ -210,6 +217,7 @@ features:
     title: The backend answers health checks
     target: app
     owns:
+      - "**"
       - backend/core/build_workspace.py
       - backend/core/carriers/
       - backend/core/dispatch_plan.py
@@ -299,6 +307,11 @@ features:
     expect: The reply appears in full, the input is free again, and the reply is still there after a reload
     target: app
     owns:
+      - desktop/src/components/layout/
+      - desktop/src/components/look/
+      - desktop/src/components/places/kit.tsx
+      - desktop/src/index.css
+      - "**"
       - backend/context/
       - backend/core/feature_map/
       - backend/core/ingestion/
@@ -335,6 +348,7 @@ features:
     expect: Streaming ends at once, the turn says Stopped by you, nothing more is added to it, and the next message gets its answer
     target: app
     owns:
+      - "**"
       - backend/context/
       - backend/core/feature_map/
       - backend/core/ingestion/
@@ -669,6 +683,8 @@ features:
     expect: The Bots and the Inbox (the first message, its draft and who it goes to) are there within 1.5 seconds, and a reply can be written and another message opened; the sixth chat is written too
     target: app
     owns:
+      - desktop/src/components/bots/
+      - desktop/src/index.css
       - backend/core/swarm_out_answer.py
       - backend/routers/bots.py
       - backend/routers/inbox.py
@@ -697,6 +713,11 @@ features:
     expect: The file is shown beside the page, Down walks to the next card, Escape closes the file and the page is where it was; Decks and videos and By folder are views of the same page; By folder, files of the computer are added to the selected folder or dropped on one, and a taken name gets a number
     target: app
     owns:
+      - desktop/src/components/layout/
+      - desktop/src/components/look/
+      - desktop/src/components/places/kit.tsx
+      - desktop/src/index.css
+      - "**"
       - backend/routers/pollinate.py
       - desktop/src/components/layout/outcomes.ts
       - desktop/src/components/places/PageCanvas.tsx
@@ -711,6 +732,14 @@ features:
     reach: Open each page of the left nav and each of its views, and each Swarm Out view, with long real-shaped data
     expect: No content runs past the page's edge or is cut off where no scroll reaches it, in both viewports
     target: app
+    owns:
+      - desktop/src/components/bots/
+      - desktop/src/components/inbox/
+      - desktop/src/components/layout/
+      - desktop/src/components/look/
+      - desktop/src/components/places/
+      - desktop/src/components/settings/
+      - desktop/src/index.css
     spec: specs/overlays-fit-window-wmag.spec.ts
   - id: bots-inbox-by-itself-w5ne
     title: The Inbox Bot answers by itself what is certain, and the person can stop it

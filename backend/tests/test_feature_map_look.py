@@ -297,3 +297,18 @@ def test_page_for_goes_from_the_plan_to_the_hives_request():
     agent = {"brain": "B", "mode": "m", "revision": "r", "execution": "native", "page_for": who}
     assert swarm_out._pin_request(agent)["page_for"] == who
     assert "page_for" not in swarm_out._pin_request({**agent, "page_for": ""})
+
+
+def test_a_file_nobody_owns_is_looked_at_with_the_core(repo):
+    y = repo.root / ".swarmai/features/features.yaml"
+    y.write_text(y.read_text().replace("owns: [site/list/]", 'owns: ["**", site/list/]'))
+    fmap = files.load_folder(y.parent)
+    walks, unshown = look.plan(fmap, ["site/shell.txt"], repo.root)
+    assert ([f.id for f in walks], unshown) == (["list-a1"], [])
+    walks, unshown = look.plan(fmap, ["site/item/b.txt"], repo.root)
+    assert ([f.id for f in walks], unshown) == (["item-b2"], [])
+    core, item = fmap.features[0], fmap.features[1]
+    at = time.time() - 60
+    assert look._edited_since(fmap, core, ["site/shell.txt"], repo.root, at)
+    assert not look._edited_since(fmap, item, ["site/shell.txt"], repo.root, at)
+    assert not look._edited_since(fmap, core, ["site/item/b.txt"], repo.root, at)

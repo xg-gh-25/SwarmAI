@@ -77,6 +77,99 @@ def test_a_target_reached_through_needs_selects_all_its_features(tmp_path):
     assert a["features"] == ["chat-a1"]
 
 
+def _core(tmp_path: Path) -> files.FeatureMap:
+    """Two targets; app has a core (home), tool has none. chat's walk imports a helper."""
+    for d in ("app/pages/chat", "app/pages/settings", "tool"):
+        (tmp_path / d).mkdir(parents=True, exist_ok=True)
+    specs = tmp_path / REL / "specs"
+    specs.mkdir(parents=True)
+    (specs / "chat.spec.ts").write_text("import { open } from './chat-helpers';\n")
+    (specs / "set.spec.ts").write_text("// my-chat-helpers-old is another file\ntest('a', { tag: '@start:full' });\n")
+    (specs / "home.spec.ts").write_text("// home\n")
+    f = _folder(tmp_path, {
+        "app": "id: app\nkind: web\nroot: app/\npaths: [api/]\nstart_states:\n"
+               "  full: {setup: [[python3, \"{checkout}/.swarmai/features/fixtures/full/seed.py\"]]}\n",
+        "tool": "id: tool\nkind: command\nroot: tool/\n"},
+        "  - {id: chat-a1, title: Chat, target: app, spec: specs/chat.spec.ts, owns: [app/pages/chat/]}\n"
+        "  - {id: set-b2, title: Settings, target: app, spec: specs/set.spec.ts, owns: [app/pages/settings/]}\n"
+        "  - {id: home-c3, title: Home, target: app, spec: specs/home.spec.ts, owns: [app/pages/home/, \"**\"]}\n"
+        "  - {id: tool-d4, title: Tool, target: tool, run: [\"true\"], owns: [tool/a/]}\n"
+        "  - {id: tool-e5, title: Tool 2, target: tool, run: [\"true\"], owns: [tool/b/]}\n")
+    return files.load_folder(f)
+
+
+def _of(fmap, tmp_path, *paths):
+    return reach.affected(fmap, paths, root=tmp_path, folder_rel=REL)["features"]
+
+
+def test_a_path_without_an_owner_replays_the_core_not_everything(tmp_path):
+    fmap = _core(tmp_path)
+    assert _of(fmap, tmp_path, "app/shell/App.tsx") == ["home-c3"]
+    assert _of(fmap, tmp_path, "api/main.py", "app/pages/chat/Chat.tsx") == ["chat-a1", "home-c3"]
+    # an owned path replays its owner only: the core is for what nobody owns
+    assert _of(fmap, tmp_path, "app/pages/chat/Chat.tsx") == ["chat-a1"]
+    # a target without a core replays everything for it, as before; one target's core is not another's
+    assert _of(fmap, tmp_path, "tool/c/x.go") == ["tool-d4", "tool-e5"]
+
+
+def test_a_file_the_walks_share_replays_the_core_and_the_walks_that_use_it(tmp_path):
+    fmap = _core(tmp_path)
+    (tmp_path / REL / "specs/chat-helpers.ts").write_text("import { x } from './deep';\n")
+    (tmp_path / REL / "specs/deep.ts").write_text("export const x = 1;\n")
+    # tool has no core: every one of its features, whatever app has
+    tool = ["tool-d4", "tool-e5"]
+    assert _of(fmap, tmp_path, f"{REL}/specs/chat-helpers.ts") == ["chat-a1", "home-c3", *tool]
+    assert _of(fmap, tmp_path, f"{REL}/specs/deep.ts") == ["chat-a1", "home-c3", *tool]
+    # the script that fills a start state, and its data: the walks that start there
+    for name in ("seed.py", "rows.json"):
+        assert _of(fmap, tmp_path, f"{REL}/fixtures/full/{name}") == ["set-b2", "home-c3", *tool]
+    assert _of(fmap, tmp_path, f"{REL}/fixtures/model/replies.json") == ["home-c3", *tool]
+    assert _of(fmap, tmp_path, f"{REL}/specs/chat.spec.ts") == ["chat-a1"]
+
+
+def test_a_changed_target_file_replays_its_core_and_what_needs_it(tmp_path):
+    fmap = _core(tmp_path)
+    assert _of(fmap, tmp_path, f"{REL}/targets/app.yaml") == ["home-c3"]
+    assert _of(fmap, tmp_path, f"{REL}/targets/tool.yaml") == ["tool-d4", "tool-e5"]
+    # with an owned path too: the owner beside the core, or everything without a core
+    assert _of(fmap, tmp_path, f"{REL}/targets/app.yaml", "app/pages/chat/x.tsx") == ["chat-a1", "home-c3"]
+    for owned in ("a", "b"):
+        (tmp_path / "tool" / owned).mkdir()
+    assert _of(fmap, tmp_path, f"{REL}/targets/tool.yaml", "tool/a/x.go") == ["tool-d4", "tool-e5"]
+    p = tmp_path / REL / "targets/tool.yaml"
+    p.write_text(p.read_text() + "needs: [app]\n")
+    assert _of(files.load_folder(tmp_path / REL), tmp_path, f"{REL}/targets/app.yaml") == ["home-c3", "tool-d4", "tool-e5"]
+
+
+def test_moved_code_still_replays_the_walk_whose_prefix_went_missing(tmp_path):
+    fmap = _core(tmp_path)
+    y = tmp_path / REL / "features.yaml"
+    y.write_text(y.read_text().replace("owns: [app/pages/chat/]", "owns: [app/pages/chat/, app/pages/chat-old/]"))
+    assert _of(files.load_folder(y.parent), tmp_path, "app/chat-new/x.tsx") == ["chat-a1", "home-c3"]
+    assert _of(fmap, tmp_path, "app/chat-new/x.tsx") == ["home-c3"]
+
+
+def test_the_shell_of_this_repositorys_app_replays_a_message(tmp_path):
+    """The walk that looks at every page is never the only one for what every page stands on."""
+    repo = Path(__file__).resolve().parents[2]
+    fmap = files.load_folder(repo / REL)
+    core = {f.id for f in fmap.features if reach.REST in f.owns}
+    assert 3 <= len(core) <= 6
+    assert not [f.id for f in fmap.features if not f.owns]          # it would run for every change
+    for path in ("desktop/src/components/layout/ThreeColumnLayout.tsx", "desktop/src/components/look/index.ts",
+                 "desktop/src/components/places/kit.tsx", "desktop/src/index.css", "desktop/src/App.tsx",
+                 "backend/main.py"):
+        got = set(reach.affected(fmap, [path], root=repo, folder_rel=REL)["features"])
+        assert "chat-send-stream-h4kw" in got and len(got) < 25, (path, got)
+    got = reach.affected(fmap, [f"{REL}/fixtures/inbox_auto/seed.py"], root=repo, folder_rel=REL)["features"]
+    assert "bots-inbox-by-itself-w5ne" in got and "canvas-search-r8md" not in got
+
+
+def test_the_core_is_never_listed_as_a_missing_path(tmp_path):
+    a = reach.affected(_core(tmp_path), ["app/shell/App.tsx"], root=tmp_path, folder_rel=REL)
+    assert {"feature": "home-c3", "path": "**"} not in a["stale"]
+
+
 def test_ignore_drops_a_path_and_lists_it(tmp_path):
     fmap = _web(tmp_path)
     # R1.1: an ignored path reaches nothing and is listed

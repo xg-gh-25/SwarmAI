@@ -23,6 +23,8 @@ def test_the_skill_states_how_to_write_ignore_and_owns():
     flat = " ".join(fm.split())
     for must in ("schema: 2", "**`ignore`** names files the target does not build or serve",
                  "**`owns`** names what is this feature's alone", "Never shared code",
-                 "a path no feature owns replays every feature of the target",
+                 "a path no feature owns replays the target's core (below), or every feature of the "
+                 "target when it has none",
+                 'put `"**"` (whatever no other feature owns) in the `owns`',
                  "treated as not declared", "When in doubt, leave a path unowned"):
         assert must in flat, must

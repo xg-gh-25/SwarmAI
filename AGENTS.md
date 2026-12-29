@@ -775,6 +775,7 @@ to investigate, not a budget to plan around.)
 ./prod.sh build                 # PyInstaller + verify + deploy to daemon
 ./prod.sh release               # Full release cycle
 ./prod.sh status                # Daemon health + versions
+./prod.sh walks                 # Every page walk once, before a release (never for one change)
 cd desktop && npm run build:all # Frontend production build (embedded in the .app)
 ```
 

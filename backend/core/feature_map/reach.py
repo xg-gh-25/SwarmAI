@@ -8,27 +8,38 @@ root that does not ignore it, and the answer lists it, never "none". A path ever
 that would reach it ignores is listed as **ignored**.
 
 Within a target reached by changed paths, each such path selects the features that
-``owns`` it; a path no feature owns selects every feature of the target, and a feature
-that owns nothing is always selected. A target reached only through ``needs`` selects all
-its features. A declared ``owns`` prefix missing from the checkout is listed as
-**stale** and treated as not declared, so a moved directory replays more, never less. A
-change to the feature folder itself reaches the features whose files changed: a target file
-reaches all features of that target, ``features.yaml`` the features whose own entry differs
-from the one at *base* (all of them when that cannot be read: no base given, not in git, not
-valid there). With no
-``ignore`` and no ``owns`` the answer is the target-level one.
+``owns`` it, and a feature that owns nothing is always selected. A path no feature owns
+selects the target's **core**: the features that own ``REST`` (``**``, whatever no other
+feature owns). A target without a core selects every feature for it. Before there was a core
+most files of a large map had no owner, so most changes replayed everything; what a core
+misses, the replay of every feature before a release finds. A target reached only through
+``needs`` selects all its features. A declared ``owns`` prefix missing from the checkout is
+listed as **stale** and treated as not declared, and its feature is selected for every path
+without an owner, so a moved directory replays more, never less.
 
-Exports: changed_paths, affected, glob_match.
+A change to the feature folder itself reaches the features whose files changed: a spec its feature, ``features.yaml`` the features whose own entry differs from the one at
+*base* (all of them when that cannot be read: no base given, not in git, not valid there),
+a target file the target's core, and a file the walks share (a helper, a fixture) each
+target's core and the walks that use it (``_uses``); every feature of a target without a core.
+With no ``ignore`` and no ``owns`` the answer is the target-level one.
+
+Exports: changed_paths, affected, glob_match, REST.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Iterable
 
 import yaml
 
-from core.feature_map.files import FeatureMap
+from core.feature_map.files import Feature, FeatureMap, _local_imports
+
+
+#: in a feature's ``owns``: whatever no feature of the target owns by a prefix. A version
+#: that does not know it reads a prefix that is not there (stale), so the file stays readable
+REST = "**"
 
 
 def _git(root: Path, *args: str) -> str:
@@ -106,6 +117,30 @@ def _entries_at(root: Path | None, base: str | None, path: str) -> dict[str, Any
         return None
 
 
+def _uses(fmap: FeatureMap, feature: Feature, rel: str) -> bool:
+    """Whether *feature*'s walk uses *rel*, a file of the feature folder: its spec imports it
+    (a helper's imports too), starts in a state set up from it, or says its name (a scripted
+    reply, a stubbed answer). A spec that cannot be read counts as using it."""
+    if not feature.spec:
+        return False
+    spec = fmap.folder / feature.spec
+    try:
+        text = spec.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return True
+    if any(p == (fmap.folder / rel).resolve() for p in _local_imports(fmap.folder, spec)):
+        return True
+    # a state names the script that fills it; what lies beside the script is its data
+    parts = Path(rel).parts
+    source = "/".join(parts[:2]) + "/" if len(parts) > 2 else rel
+    states = [name for name, st in fmap.targets[feature.target].start_states.items()
+              if any(source in arg for argv in st.setup for arg in argv)
+              or st.fixture and (_under(rel, st.fixture) or st.fixture.startswith(source))]
+    if states:
+        return any(re.search(rf"@start:{re.escape(name)}(?![\w-])", text) for name in states)
+    return re.search(rf"(?<![\w-]){re.escape(Path(rel).name.split('.')[0])}(?![\w-])", text) is not None
+
+
 def affected(fmap: FeatureMap, changed: Iterable[str], *,
              root: Path | str | None = None,
              folder_rel: str | None = None,
@@ -121,6 +156,8 @@ def affected(fmap: FeatureMap, changed: Iterable[str], *,
     reached: dict[str, str] = {}
     by_path: dict[str, list[str]] = {}          # target id -> changed paths that reached it
     features: dict[str, str] = {}
+    cores = {f.target for f in fmap.features if REST in f.owns}
+    by_file: set[str] = set()                   # targets whose own file changed
     unplaced: list[str] = []
     ignored: list[str] = []
     folder = (folder_rel or "").rstrip("/")
@@ -140,9 +177,11 @@ def affected(fmap: FeatureMap, changed: Iterable[str], *,
             tid = rel[len("targets/"):-len(".yaml")]
             if tid in fmap.targets:
                 reached.setdefault(tid, f"its target file {rel} changed")
+                by_file.add(tid)
         else:
             for f in fmap.features:
-                features.setdefault(f.id, f"{rel} in the feature folder changed")
+                if f.target not in cores or REST in f.owns or _uses(fmap, f, rel):
+                    features.setdefault(f.id, f"{rel} in the feature folder changed")
 
     def reach_from(path: str, targets: list, unplaced_path: bool) -> bool:
         """Reach each of *targets* *path* is not ignored by; False when all ignore it."""
@@ -189,7 +228,7 @@ def affected(fmap: FeatureMap, changed: Iterable[str], *,
     for f in fmap.features:
         keep = []
         for prefix in f.owns:
-            if root_path is None or (root_path / prefix).exists():
+            if prefix == REST or root_path is None or (root_path / prefix).exists():
                 keep.append(prefix)
             else:
                 stale.append({"feature": f.id, "path": prefix})
@@ -198,22 +237,27 @@ def affected(fmap: FeatureMap, changed: Iterable[str], *,
         tid: [p for p in paths if not any(_under(p, o) for g in fmap.features
                                           if g.target == tid for o in live[g.id])]
         for tid, paths in by_path.items()}
+    moved = {s["feature"] for s in stale}
     for f in fmap.features:
         if f.target not in reached or f.id in features:
             continue
         paths = by_path.get(f.target)
-        if not paths or f.target in via_needs:        # through needs, or its target file
+        cored, own_file = f.target in cores, f.target in by_file
+        if f.target in via_needs or (not cored and (own_file or not paths)):
             features[f.id] = f"its target {f.target} is reached: {reached[f.target]}"
         elif not live[f.id]:
-            features[f.id] = f"its target {f.target} is reached ({paths[0]}) and it owns nothing"
+            features[f.id] = (f"its target {f.target} is reached "
+                              f"({paths[0] if paths else reached[f.target]}) and it owns nothing")
         else:
-            mine = next((p for p in paths if any(_under(p, o) for o in live[f.id])), None)
+            mine = next((p for p in paths or () if any(_under(p, o) for o in live[f.id])), None)
             if mine is not None:
                 features[f.id] = f"it owns {mine}"
                 continue
             unowned = unowned_by_target.get(f.target) or []
-            if unowned:
+            if unowned and (REST in live[f.id] or not cored or f.id in moved):
                 features[f.id] = f"{unowned[0]} is owned by no feature of {f.target}"
+            elif own_file and REST in live[f.id]:
+                features[f.id] = f"its target {f.target} is reached: {reached[f.target]}"
     return {"targets": sorted(reached), "features": [f.id for f in fmap.features
                                                        if f.id in features],
             "unplaced": unplaced, "ignored": ignored, "stale": stale,
