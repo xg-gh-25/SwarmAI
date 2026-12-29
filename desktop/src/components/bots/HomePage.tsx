@@ -12,6 +12,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
+import { isPublisher } from '../../services/social';
 import { inboxService, type ItemOut, type TrendSummaryOut } from '../../services/inbox';
 import { statusReason } from '../layout/botsText';
 import { channelIcon, clockTime, relTime, webUrl } from '../inbox/parts';
@@ -25,6 +26,7 @@ import { useDiscuss, useDraft } from './reply';
 import { useReviewGroups } from './ReviewPage';
 import { changeId, readText, titleOf, unfixedId, unfixedLine } from './reviewGroups';
 import { settingsOf } from './stopped';
+import { mainOf } from './publish/model';
 import { INBOX_BOT, JOBS, waitsLong, type BotRow } from './roster';
 import { jobHealth } from './jobHealth';
 import { Calm, Mark, PageHead, StopLine, useBots } from './kit';
@@ -49,6 +51,9 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   const { go, openGear } = useBots();
   const trends = useQuery({ ...overlayQuery.inboxTrends(), enabled: rows.some((r) => r.key === 'signals') });
   const jobs = useQuery(overlayQuery.jobsRoster());
+  // the title of the note a publishing Bot has ready
+  const publisher = rows.find((r) => isPublisher(r.key) && (r.row?.status_params?.ready || r.row?.status_params?.uploading));
+  const published = useQuery({ ...overlayQuery.socialPage(publisher?.key ?? ''), enabled: !!publisher });
   const body = useRef<HTMLDivElement | null>(null);
   const waiting = rows.filter((r) => r.count > 0);
   const unknown = rows.filter((r) => r.unknown);
@@ -113,6 +118,16 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   function newsOf(r: BotRow, picks: TrendSummaryOut | undefined): { text: string; sub: string } {
     if (r.group !== 'external' || !r.row) return { text: '', sub: '' };
     if (r.key === 'signals') return { text: r.row.fresh > 0 ? picks?.points[0]?.title ?? '' : '', sub: r.line };
+    if (isPublisher(r.key)) {
+      // only what the person can do something with; that today's is out is said on its row
+      const p = r.row.status_params ?? {};
+      const note = published.data && mainOf(published.data, null);
+      if (p.ready || p.uploading) {
+        const what = p.uploading ? t('ui.Bots.publish_uploading') : t('ui.Publish.head_ready', { count: Number(p.ready) });
+        return note && 'note' in note ? { text: note.note.title, sub: what } : { text: what, sub: '' };
+      }
+      return { text: p.comments ? t('ui.Bots.publish_comments', { count: Number(p.comments) }) : '', sub: '' };
+    }
     const { post = 0, answer = 0 } = r.row.waits;
     return post ? { text: waitsLong({ ...r.row, waits: { post } }, t), sub: answer ? waitsLong({ ...r.row, waits: { answer } }, t) : '' }
       : { text: waitsLong({ ...r.row, waits: { answer } }, t), sub: '' };

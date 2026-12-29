@@ -138,7 +138,6 @@ export function useBotsApi({ close, onDispatch, go, openGear }: {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [edits, setEdits] = useState<Record<string, DraftEdit>>(heldEdits);
-  useEffect(() => { heldEdits = edits; }, [edits]);
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const [leaving, setLeaving] = useState<Leaving[]>([]);
   const [picked, setPicked] = useState<BotsApi['picked']>({});
@@ -177,10 +176,11 @@ export function useBotsApi({ close, onDispatch, go, openGear }: {
 
   const editsNow = useRef(edits);
   const setEdit = useCallback((id: string, edit: DraftEdit | null) => {
-    const next = { ...editsNow.current };
-    if (edit) next[id] = edit; else delete next[id];
-    editsNow.current = next;
-    setEdits(next);
+    const put = ({ [id]: _old, ...rest }: Record<string, DraftEdit>) => (edit ? { ...rest, [id]: edit } : rest);
+    editsNow.current = put(editsNow.current);
+    // held also when the page was closed meanwhile: a save that ends then takes its words away
+    heldEdits = put(heldEdits);
+    setEdits(editsNow.current);
   }, []);
   const editOf = useCallback((id: string) => editsNow.current[id], []);
   const open = useRef(picked);

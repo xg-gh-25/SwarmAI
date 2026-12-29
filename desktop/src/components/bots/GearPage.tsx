@@ -4,11 +4,11 @@
  * settings never share a page (docs/design/2026-12-27-bots-redesign.md).
  *
  * A channel Bot (GitHub Community, External Signals) has no definition and no wakes: only its
- * channels, and for GitHub what was sent.
+ * channels, and for GitHub what was sent. A Bot that publishes has settings of its own.
  *
  * @exports GearPage, gearTabs
  */
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ChannelSettings } from '../inbox/ChannelSettings';
@@ -28,7 +28,10 @@ import type { InboxBot } from '../../services/inbox';
 import { AutoReplySettings } from './AutoReplySettings';
 import { INBOX_BOT } from './roster';
 import { useBots, type GearTab } from './kit';
+import { isPublisher } from '../../services/social';
 import { useRun } from './decisions';
+
+const PublishSettings = lazy(() => import('./publish/Settings').then((m) => ({ default: m.PublishSettings })));
 
 /** The Inbox sources' owner this Bot is, when it is one. */
 const ownerOf = (id: string): InboxBot | null => (id === INBOX_BOT || id === 'github' || id === 'signals' ? id : null);
@@ -58,14 +61,15 @@ export function GearPage({ id, name, bot, tab, onTab, onGotoItem }: {
 
   return (
     <div data-testid="bot-gear" data-tab={shown}>
-      <div className="bt-gear-head">
+      {!isPublisher(id) && <div className="bt-gear-head">
         <h2>{name}</h2>
         {tabs.length > 1 && <ViewSwitch label={t('ui.Bots.gear')} value={shown} onChange={onTab}
           items={tabs.map((k) => ({ key: k, label: t(`ui.Bots.gear_${k}`), testid: `bot-gear-${k}` }))} />}
-      </div>
+      </div>}
       {error && <p className="bt-note" data-tone="error" role="alert" data-testid="bot-error">{error}</p>}
       {shown === 'settings' && (
         <>
+          {isPublisher(id) && <Suspense fallback={<OverlayLoading />}><PublishSettings platform={id} /></Suspense>}
           {bot && <BotSettingsPanel bot={bot} busy={busy} run={run} goalRef={goalRef} canPause={!!bot.accepted.at && !bot.draft}
             isInbox={id === INBOX_BOT} t={t} verdict={statusReason(bot, t)
               || (bot.last_wake_at ? t('ui.BotsOverlay.workingSince', { time: fmtTs(bot.last_wake_at) }) : t('ui.BotsOverlay.workingNoWake'))} />}

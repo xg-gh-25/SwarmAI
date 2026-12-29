@@ -3,7 +3,8 @@
  * Bot on the left (./roster), and on the right the overview, one Bot, the scheduled jobs or
  * the page to add one. Each Bot is laid out for what the person does there: the Inbox answers
  * (./InboxPage), a review Bot approves (./ReviewPage), GitHub Community posts (./GithubPage),
- * External Signals is read (./SignalsPage), any other Bot asks (./WorkPage). What is not its
+ * External Signals is read (./SignalsPage), a publishing Bot has one post a day to look at
+ * (./publish/PublishPage), any other Bot asks (./WorkPage). What is not its
  * work (settings, sent, runs, weekly report) is behind the gear in the bar (./GearPage).
  *
  * It opens on the overview. The page's name in the bar goes back there (PAGE_HOME_EVENT); the
@@ -21,7 +22,7 @@
  * @exports BotsContent
  */
 import './bots.css';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEscape } from '../../hooks/useLayer';
@@ -36,6 +37,7 @@ import { inboxService, type InboxBot, type LaneName } from '../../services/inbox
 import { showPart } from '../../services/reads';
 import { whereShown } from './agenda';
 import { botsService, type BotCard } from '../../services/bots';
+import { isPublisher } from '../../services/social';
 import { ADD, HOME, INBOX_BOT, JOBS, Roster, rosterRows } from './roster';
 import { BarButton, BarControls, BotsApiContext, Calm, StopLine, ToastLines, useBotsApi, without, type GearTab } from './kit';
 import { AddPage } from './AddPage';
@@ -48,6 +50,9 @@ import { ReviewPage } from './ReviewPage';
 import { SignalsPage } from './SignalsPage';
 import { settingsOf } from './stopped';
 import { WorkPage } from './WorkPage';
+
+/** Loaded when it is opened: Bots opens as fast for everybody who has no such Bot. */
+const PublishPage = lazy(() => import('./publish/PublishPage').then((m) => ({ default: m.PublishPage })));
 
 /** How often the roster and a Bot's page are read again while a status settles by itself. */
 const SETTLE_POLL_MS = 3000;
@@ -180,7 +185,7 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
   };
 
   const messages = current === INBOX_BOT || current === 'github' || current === 'signals';
-  const hasGear = messages || (isBot && !card?.draft);
+  const hasGear = messages || isPublisher(current) || (isBot && !card?.draft);
   const noDetail = detailQ.isError && !detail
     ? <OverlayError testid="bot-load-error" message={botsLoadError(detailQ.error, 'bot', t)} onRetry={() => { void detailQ.refetch(); }} />
     : <OverlayLoading />;
@@ -203,6 +208,7 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
     if (current === INBOX_BOT) return <InboxPage bot={detail} onConnect={() => open(ADD)} />;
     if (current === 'github') return <GithubPage />;
     if (current === 'signals') return <SignalsPage />;
+    if (isPublisher(current)) return <Suspense fallback={<OverlayLoading />}><PublishPage platform={current} /></Suspense>;
     if (!detail) return noDetail;
     return reviews ? <ReviewPage key={detail.id} bot={detail} /> : <WorkPage bot={detail} />;
   };

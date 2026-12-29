@@ -7,7 +7,7 @@ status: active
 # The publishing Bot, first for Xiaohongshu
 
 Status: accepted, being built. Code: `backend/core/social/`, `backend/routers/social.py`,
-`desktop/src/components/bots/PublishPage.tsx` and what it imports.
+`desktop/src/components/bots/publish/PublishPage.tsx` and what it imports.
 
 A Bot in the group External that writes one post a day from the person's own published
 material, lets the person pick topics and edit, fills the platform's publish page in a visible
@@ -333,12 +333,29 @@ as fenced data.
 
 ## The page
 
-As in the mockup, in the look of `2026-12-28-page-look.md`: one coloured main card per state (a
-note to look at, the window waiting, nothing today with its reason, writing now with its step),
-then topics, comments worth answering and what was learned once there is something, published notes
-as a table with a page for each, "Not now" (rejected, dropped, finished but unsent). Settings behind
-the gear. Setup is a form on the "Add" page: what to write about, sources, time, then one
-sign-in. Texts in English and Chinese. Nothing is shown with example data.
+As in the mockup, in the look of `2026-12-28-page-look.md`; all its marks in the Bot's own hue. One
+coloured main card per state (a note to look at, the window with what is left to the person,
+nothing today with its reason, writing now with its step, just published), then the last 30 days in
+five numbers, comments worth answering, what was learned, topics, published notes as a table with a
+page for each, "Not now" (sent back, put away, finished but unsent). Settings behind the gear, a
+row each: a name, what it is now in words, and "change". Setup is a form on the "Add" page, then
+one sign-in. Texts in English and Chinese. Nothing is shown with example data.
+
+What the page decides by itself:
+
+- **The next topic** is the one marked `next`, or the first open one when none is marked; the page
+  marks that one. Going up over the marked one marks it instead.
+- **The ids of the lines** are made by the page (`line-<hex>`) and never used twice: old notes and
+  topics belong to a line by it, also under a new name.
+- **What is typed is not lost**: it is saved when its field is left and before an upload, and stays
+  through a refusal, a change made elsewhere and a look at another page. A change of a note goes out
+  again by itself when another field was changed meanwhile; in the same field the person picks.
+- **When the next post is written**: an hour that has passed is never promised again for the same day.
+- **A read is "as you uploaded"** when the window is open for an upload and the read was stored within
+  a minute of its `last_read_at`; else it is named after its `how`.
+- **Comments worth answering** are the open questions and objections, as the roster counts them; all
+  others, also those nobody read yet, are on their post's own page.
+- **An unknown number** is a dash, never 0.
 
 ## Limits
 

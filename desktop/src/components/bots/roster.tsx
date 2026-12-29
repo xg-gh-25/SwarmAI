@@ -8,7 +8,7 @@
  *
  * Above ten rows it has a search; Alt+Up / Alt+Down walk it; it folds to its marks.
  *
- * @exports BotRow, rosterRows, waitsShort, waitsLong, HOME, ADD, JOBS, Roster, INBOX_BOT
+ * @exports BotRow, rosterRows, waitsShort, waitsLong, publishes, markOf, HOME, ADD, JOBS, Roster, INBOX_BOT
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +18,7 @@ import type { T } from '../layout/botsText';
 import { jobHealth } from './jobHealth';
 import { Ic, Mark, isTextField } from './kit';
 import { isMac } from '../../utils/platform';
+import { isPublisher } from '../../services/social';
 
 /** The Inbox Bot's id (backend core/bots/templates.INBOX_BOT). */
 export const INBOX_BOT = 'inbox';
@@ -51,11 +52,12 @@ export interface BotRow {
 
 const OWN_MARK: Record<string, [string, number]> = {
   [INBOX_BOT]: ['inbox', 0], github: ['forum', 2], signals: ['newspaper', 3], [JOBS]: ['schedule', 5],
+  xiaohongshu: ['auto_stories', 4],
 };
 const ICONS = ['shield', 'person_search', 'visibility', 'deployed_code', 'smart_display', 'bar_chart', 'notifications',
   'database', 'factory', 'flag', 'rocket_launch', 'menu_book', 'groups', 'receipt_long', 'verified_user', 'science'];
 
-function markOf(id: string, waits: Record<string, number>): [string, number] {
+export function markOf(id: string, waits: Record<string, number>): [string, number] {
   const own = OWN_MARK[id];
   if (own) return own;
   let n = 0;
@@ -71,7 +73,17 @@ function phrases(waits: Record<string, number>, form: 'short' | 'long', t: T): s
     unfixed: waits.unfixed ?? 0, post: waits.post ?? 0, answer: waits.answer ?? 0, draft: waits.draft ?? 0, asks };
   return Object.entries(n).filter(([, count]) => count > 0).map(([k, count]) => (form === 'short' ? t(`ui.Bots.short_${k}`, { count }) : t(`ui.Bots.long_${k}`, { count })));
 }
-export const waitsShort = (r: RosterRow, t: T) => (r.fresh > 0 && r.id === 'signals'
+/** What a publishing Bot has, in words: it adds nothing to a number. */
+export function publishes(r: RosterRow, t: T): string {
+  const p = r.status_params ?? {};
+  const n = (k: string) => Number(p[k] ?? 0) || 0;
+  if (n('uploading')) return t('ui.Bots.publish_uploading');
+  const comments = n('comments') > 0 && t('ui.Bots.publish_comments', { count: n('comments') });
+  if (n('ready')) return [t('ui.Bots.publish_ready', { count: n('ready') }), comments].filter(Boolean).join(' · ');
+  if (p.today === 'writing' || p.today === 'done' || p.today === 'none') return t(`ui.Bots.publish_${p.today}`);
+  return comments || '';
+}
+export const waitsShort = (r: RosterRow, t: T) => (isPublisher(r.id) ? publishes(r, t) : r.fresh > 0 && r.id === 'signals'
   ? t('ui.Bots.short_picks', { count: r.fresh }) : phrases(r.waits, 'short', t).join(' · '));
 export const waitsLong = (r: RosterRow, t: T) => phrases(r.waits, 'long', t).join(t('ui.Bots.comma'));
 

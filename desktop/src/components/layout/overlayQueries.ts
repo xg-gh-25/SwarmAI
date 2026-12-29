@@ -63,12 +63,14 @@ type Ctx = { signal?: AbortSignal } | void;
  *  signal, so leaving a page ends what it was still waiting for. `slow`: the page is there
  *  without it. */
 const asks = <T,>(fn: () => Promise<T>, slow = false) => (ctx: Ctx): Promise<T> => asking({ signal: ctx?.signal, slow }, fn);
-/** The same of the Bots service, once it is loaded. */
-const ofBots = <T,>(fn: (s: BotsService) => Promise<T>) => async (ctx: Ctx): Promise<T> => {
+/** The same of a service that is loaded with its page. */
+const ofLoaded = <S,>(load: () => Promise<S>) => <T,>(fn: (s: S) => Promise<T>) => async (ctx: Ctx): Promise<T> => {
   const how = asked();        // said of this read, not of what runs once the service is here
-  const s = await bots();
+  const s = await load();
   return asking(how ?? {}, () => asks(() => fn(s))(ctx));
 };
+const ofBots = ofLoaded(bots);
+const ofSocial = ofLoaded(() => import('../../services/social').then((m) => m.socialService));
 
 /** A JSON GET whose body is the data (typed by the overlay that reads it). */
 const getJson = <T,>(url: string) => asks(async (): Promise<T> => (await api.get<T>(url)).data);
@@ -413,6 +415,18 @@ export const overlayQuery = {
     queryKey: ['overlay', 'bots', 'detail', id] as const,
     queryFn: ofBots((s) => s.detail(id)),
     staleTime: OVERLAY_STALE_MS,
+  }),
+  /** A publishing Bot's page and one of its notes whole. Read anew at every opening: a chat may
+   *  have changed a note or the topics. Under 'bots', so an action there refreshes the roster too. */
+  socialPage: (platform: string) => ({
+    queryKey: ['overlay', 'bots', 'social', platform] as const,
+    queryFn: ofSocial((s) => s.page(platform)),
+    staleTime: 0,
+  }),
+  socialNote: (platform: string, id: string) => ({
+    queryKey: ['overlay', 'bots', 'social-note', platform, id] as const,
+    queryFn: ofSocial((s) => s.note(platform, id)),
+    staleTime: 0,
   }),
   /** A Bot's wakes, newest first, for useInfiniteQuery: a page asks after the last one's end. */
   botWakes: (id: string) => ({
