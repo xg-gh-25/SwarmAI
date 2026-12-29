@@ -210,22 +210,38 @@ features:
     title: The backend answers health checks
     target: app
     owns:
+      - backend/core/build_workspace.py
       - backend/core/carriers/
+      - backend/core/dispatch_plan.py
       - backend/core/feature_map/
       - backend/core/hive_agentcore.py
+      - backend/core/hive_alias.py
       - backend/core/hive_boot.py
       - backend/core/hive_bundle.py
       - backend/core/hive_diagnostics.py
+      - backend/core/hive_exec.py
       - backend/core/hive_files.py
       - backend/core/hive_idle.py
       - backend/core/hive_lessons.py
+      - backend/core/hive_pids.py
       - backend/core/hive_records.py
       - backend/core/hive_repo_inbox.py
+      - backend/core/hive_rescue.py
       - backend/core/hive_return.py
+      - backend/core/hive_review.py
+      - backend/core/hive_ssh_mode.py
       - backend/core/hive_workspace.py
       - backend/core/inbox/
       - backend/core/ingestion/
+      - backend/core/return_ways.py
       - backend/core/run_protocol/
+      - backend/core/ship_ci.py
+      - backend/core/ship_cli.py
+      - backend/core/ship_engine.py
+      - backend/core/ship_git.py
+      - backend/core/ship_ledger.py
+      - backend/core/ship_policy.py
+      - backend/core/ship_sets.py
       - backend/core/swarm_out.py
       - backend/core/swarm_out_actor.py
       - backend/core/swarm_out_bridge.py
@@ -235,16 +251,24 @@ features:
       - backend/core/swarm_out_live.py
       - backend/core/swarm_out_model.py
       - backend/core/swarm_out_ops.py
+      - backend/core/swarm_out_owner.py
+      - backend/core/swarm_out_plans.py
       - backend/core/swarm_out_record.py
       - backend/core/swarm_out_relay.py
       - backend/core/swarm_out_remote.py
       - backend/core/swarm_out_results.py
       - backend/core/swarm_out_settle.py
+      - backend/core/swarm_out_silence.py
       - backend/core/swarm_out_wait_card.py
       - backend/core/swarm_out_wake.py
       - backend/core/swarm_run.py
       - backend/core/swarm_run_card.py
       - backend/core/swarm_run_conductor.py
+      - backend/core/task_check_calls.py
+      - backend/core/task_repos.py
+      - backend/core/task_spec.py
+      - backend/core/task_upstream.py
+      - backend/core/toolkit_sync.py
       - backend/hive/
       - backend/jobs/handlers/
       - backend/routers/attention.py
@@ -408,8 +432,10 @@ features:
     expect: One card named after the work lists both runs, each with its way in five steps; a run opens its pop-up saying the work and 1 / 2, with its state and commands in one card; J goes to the second run
     target: app
     owns:
-      - desktop/src/components/swarm-out/runGroups.ts
+      - backend/core/dispatch_plan.py
+      - backend/core/swarm_out_plans.py
       - desktop/src/components/swarm-out/list/
+      - desktop/src/components/swarm-out/runGroups.ts
     spec: specs/runs-grouped-plan-g7k2.spec.ts
   - id: run-popup-changes-n5xw
     title: A finished Hive run is read on its page, changes included, with its session beside it
@@ -560,12 +586,14 @@ features:
     expect: One plan card (no dispatch card) says what was sent by name and lists both runs, still there after a reload; a run opens its pop-up saying the work and 1 / 2, J goes to the other; while the Canvas shows Hive Runs the card is its title and counts
     target: app
     owns:
-      - backend/core/swarm_out_plan_card.py
+      - backend/core/dispatch_plan.py
       - backend/core/swarm_out_dispatch_index.py
+      - backend/core/swarm_out_plan_card.py
+      - backend/core/swarm_out_plans.py
       - desktop/src/components/swarm-out/list/
-      - desktop/src/pages/chat/components/PlanCard.tsx
-      - desktop/src/pages/chat/components/PlanCallSaid.tsx
       - desktop/src/pages/chat/components/PlanCallNotes.tsx
+      - desktop/src/pages/chat/components/PlanCallSaid.tsx
+      - desktop/src/pages/chat/components/PlanCard.tsx
       - desktop/src/pages/chat/planCards.ts
       - desktop/src/utils/canvasRuns.ts
     spec: specs/plan-card-dag-p4c8.spec.ts
