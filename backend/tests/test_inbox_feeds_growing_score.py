@@ -29,7 +29,10 @@ HN = {"id": "hn", "name": "HN", "type": "hacker-news", "enabled": True,
 
 
 def serve(monkeypatch, module, handler) -> list[httpx.Request]:
-    """*module*'s HTTP client answers from *handler*; returns the requests it gets."""
+    """*module*'s HTTP client answers from *handler*; returns the requests it gets. Its clock
+    stands at NOW: a repository's age is measured from there, however long the suite ran."""
+    if hasattr(module, "datetime"):
+        monkeypatch.setattr(module, "datetime", type("At", (datetime,), {"now": classmethod(lambda cls, tz=None: NOW)}))
     seen: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
