@@ -1009,7 +1009,12 @@ def read_owner(pid: int) -> str | None:
     """The owner of a process, as a core/owner_id token: ``SWARMAI_OWNER`` from its
     environment (pid and start time of the backend that started it), or, for a child of a
     backend from before that tag, ``"<SWARMAI_OWNER_PID>:"`` (its pid alone). None when the
-    process carries neither or its environment cannot be read (the callers never kill on it).
+    process carries neither or its environment cannot be read (the callers never kill on it),
+    and when it runs in another PID namespace: its tag names its backend by the pid that one
+    has in there (SwarmAI in a container, a Feature Map replay), which out here is somebody
+    else's or nobody's, so its owner would look dead and a session at work would be killed.
+    (A child this backend itself put into a namespace of its own is not told apart: it ends
+    with what made the namespace, as the replay's does, not by the reaper.)
 
     This is the single source of truth — used by ``lifecycle_manager._is_owned_orphan()``,
     ``session_registry.kill_all_claude_processes()`` and the session health probe.
@@ -1020,6 +1025,8 @@ def read_owner(pid: int) -> str | None:
     if not owner_pid or not owner_pid.isdigit():
         return None
     from core import owner_id
+    if not owner_id.same_pids(pid):
+        return None
     t_pid, _ = owner_id.parse(token)
     if t_pid is not None and str(t_pid) == owner_pid:
         return token

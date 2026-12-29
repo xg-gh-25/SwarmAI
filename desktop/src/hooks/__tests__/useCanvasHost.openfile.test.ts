@@ -297,3 +297,128 @@ describe('useCanvasHost — super-canvas: canvasTab per tab, `auto` on the file'
     expect(result.current.file?.auto).toBeUndefined();
   });
 });
+
+describe('useCanvasHost — a file just clicked is not replaced by one Canvas opens by itself', () => {
+  /** Each /resolve waits until its path is answered. */
+  async function heldResolves() {
+    const api = (await import('../../services/api')).default;
+    const answer = new Map<string, (status?: number) => void>();
+    const get = api.get as ReturnType<typeof vi.fn>;
+    const before = get.getMockImplementation();
+    get.mockImplementation((_url: string, opts?: { params?: { path?: string } }) => new Promise((resolve, reject) => {
+      const path = opts?.params?.path ?? '';
+      answer.set(path, (status) => (status ? reject(Object.assign(new Error('no'), { response: { status } })) : resolve({ data: { resolved_path: path } })));
+    }));
+    return {
+      asked: (path: string) => answer.has(path),
+      answer: (path: string, status?: number) => act(async () => { answer.get(path)?.(status); await Promise.resolve(); }),
+      restore: () => get.mockImplementation(before!),
+    };
+  }
+  const auto = (path: string, tabId = 'tab-A') => act(async () => {
+    document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path, tabId, auto: true } }));
+  });
+  const click = (path: string) => act(async () => { openFile(path); });
+  const host = () => renderHook(({ t }) => useCanvasHost({ activeTabId: t, sessionId: 's-' + t, isStreaming: true }), { initialProps: { t: 'tab-A' } });
+
+  it('the click wins, though its file is still being looked up when the other open comes', async () => {
+    const held = await heldResolves();
+    try {
+      const { result } = host();
+      await click('/ws/report.html');
+      await auto('/ws/notes.md');
+      await held.answer('/ws/report.html');
+      await held.answer('/ws/notes.md');
+      expect(result.current.file?.filePath).toBe('/ws/report.html');
+      expect(result.current.file?.auto).toBeUndefined();
+    } finally { held.restore(); }
+  });
+
+  it.each([400, 404, 409])('what it held back opens after all when the click opens nothing (%i)', async (status) => {
+    const held = await heldResolves();
+    try {
+      const { result } = host();
+      await click('/ws/gone.html');
+      await auto('/ws/older.md');
+      await auto('/ws/notes.md');
+      expect(held.asked('/ws/notes.md')).toBe(false);
+      await held.answer('/ws/gone.html', status);
+      await held.answer('/ws/notes.md');
+      expect(result.current.file?.filePath).toBe('/ws/notes.md');
+      expect(result.current.file?.auto).toBe(true);
+      expect(held.asked('/ws/older.md')).toBe(false);
+    } finally { held.restore(); }
+  });
+
+  it('also after a second click that opens nothing', async () => {
+    const held = await heldResolves();
+    try {
+      const { result } = host();
+      await click('/ws/gone.html');
+      await auto('/ws/notes.md');
+      await click('/ws/gone-too.html');
+      await held.answer('/ws/gone.html', 404);
+      expect(held.asked('/ws/notes.md')).toBe(false);
+      await held.answer('/ws/gone-too.html', 404);
+      await held.answer('/ws/notes.md');
+      expect(result.current.file?.filePath).toBe('/ws/notes.md');
+    } finally { held.restore(); }
+  });
+
+  it.each(['pinned', 'on Changes'])('and stays away when the Canvas is %s by then', async (how) => {
+    const held = await heldResolves();
+    try {
+      const { result } = host();
+      await click('/ws/gone.html');
+      await auto('/ws/notes.md');
+      act(() => (how === 'pinned' ? result.current.setPinned(true) : result.current.setCanvasTab('changes')));
+      await held.answer('/ws/gone.html', 404);
+      expect(held.asked('/ws/notes.md')).toBe(false);
+    } finally { held.restore(); }
+  });
+
+  it('the click wins when it landed after the other open was sent', async () => {
+    const held = await heldResolves();
+    try {
+      const { result } = host();
+      await click('/ws/report.html');
+      await held.answer('/ws/report.html');
+      await auto('/ws/notes.md');
+      expect(held.asked('/ws/notes.md')).toBe(false);
+      expect(result.current.file?.filePath).toBe('/ws/report.html');
+    } finally { held.restore(); }
+  });
+
+  it('a click that found nothing, or was in another tab, holds back no later open', async () => {
+    const held = await heldResolves();
+    try {
+      const { result, rerender } = host();
+      await click('/ws/gone.html');
+      await held.answer('/ws/gone.html', 404);
+      await auto('/ws/notes.md');
+      await held.answer('/ws/notes.md');
+      expect(result.current.file?.filePath).toBe('/ws/notes.md');
+
+      await click('/ws/slow.html');                    // still looked up in tab A
+      await auto('/ws/other.md', 'tab-B');
+      await held.answer('/ws/other.md');
+      rerender({ t: 'tab-B' });
+      expect(result.current.file?.filePath).toBe('/ws/other.md');
+    } finally { held.restore(); }
+  });
+
+  it('an agent open after the click replaces it, and holds back what Canvas opens as before', async () => {
+    const held = await heldResolves();
+    try {
+      const { result } = host();
+      await click('/ws/report.html');
+      await act(async () => {
+        document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path: '/ws/agents.md', tabId: 'tab-A', by: 'agent', cmdId: 'c1' } }));
+      });
+      await auto('/ws/notes.md');
+      expect(held.asked('/ws/notes.md')).toBe(true);   // behind the agent's open, not dropped at once
+      await held.answer('/ws/report.html');
+      expect(result.current.file).toBeNull();
+    } finally { held.restore(); }
+  });
+});

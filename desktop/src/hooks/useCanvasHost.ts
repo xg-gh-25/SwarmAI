@@ -732,10 +732,14 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   const openGenRef = useRef<Map<string, number>>(new Map());
   // The same among what Canvas opens by itself: behind an agent's open they take no turn above.
   const autoGenRef = useRef<Map<string, number>>(new Map());
+  // The person's open that is still being resolved, by its turn above, one a tab (the newest);
+  // `held`: what Canvas would have opened by itself meanwhile, should the click open nothing.
+  const clickedRef = useRef<Map<string, { gen: number; held?: object }>>(new Map());
   useEffect(() => {
     let mounted = true;
     const handleOpenFile = async (e: Event) => {
-      const { path: filePath, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page, unfold } = (e as CustomEvent<{ page?: true; unfold?: true; path: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
+      const detail = (e as CustomEvent<{ page?: true; unfold?: true; path: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
+      const { path: filePath, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page, unfold } = detail;
       // a page is open and shows it beside itself (places/PageCanvas): no chat's Canvas changes
       if (!filePath || page) return;
       // Landing tab = the event's STAMPED origin tab if present, else the live active
@@ -763,6 +767,15 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       const settle = (result: 'applied' | 'ignored', reason?: string) => {
         if (cmdId) recordCommand(k, { id: cmdId, cmd: 'open-canvas-file', result, ...(reason ? { reason } : {}) });
       };
+      // What Canvas opens by itself never takes the place of a file the person chose: neither
+      // one just clicked that is still looked up (whoever sent this could not know of it yet),
+      // nor one that landed since it was sent.
+      if (auto) {
+        const click = clickedRef.current.get(k);
+        if (click) { click.held = { ...detail, tabId: landingTab ?? undefined }; return; }
+        const shown = mapRef.current.get(k)?.file;
+        if (shown && !shown.auto) return;
+      }
       // What Canvas opens by itself (the file an agent just wrote) does not take the turn of
       // the agent's open that waits, for its file or for the answer to end: that one comes
       // after it.
@@ -784,7 +797,10 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       let productSid: string | undefined;
       const waiting: WaitingOpen = { dropped: null, landed: false, wake: () => {}, forAnswer: false };
       // from the first request on, so that what ends it finds it at any moment
-      if (by === 'agent') waitingRef.current.set(k, waiting);
+      if (by === 'agent') {
+        waitingRef.current.set(k, waiting);
+        clickedRef.current.delete(k);        // it is newer than the click
+      } else if (!auto) clickedRef.current.set(k, { gen, held: clickedRef.current.get(k)?.held });
       /** After a 404 of the agent's open: wait for the next try. False: there is none left. */
       const waitForNext = async (tries: number, answering: boolean): Promise<boolean> => {
         const last = tries >= OPEN_AGAIN_MS.length;
@@ -801,7 +817,20 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         });
         return true;
       };
-      const stopWaiting = () => { if (waitingRef.current.get(k) === waiting) waitingRef.current.delete(k); };
+      let held: object | undefined;
+      const stopWaiting = () => {
+        if (waitingRef.current.get(k) === waiting) waitingRef.current.delete(k);
+        if (clickedRef.current.get(k)?.gen !== gen) return;
+        held = clickedRef.current.get(k)?.held;
+        clickedRef.current.delete(k);
+      };
+      /** The click opened nothing: what it held back opens now, unless the Canvas was pinned or
+       *  went to another tab meanwhile. */
+      const openHeld = () => {
+        const now = mapRef.current.get(k) ?? EMPTY;
+        const tab = k === keyFor(activeTabIdRef.current) ? shownTab(now, sessionIdRef.current) : now.canvasTab;
+        if (held && !now.pinned && tab === 'artifacts') document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: held }));
+      };
       for (let tries = 0; ; tries++) {
         const answering = isStreamingRef.current || keyFor(activeTabIdRef.current) !== k; // or may be
         try {
@@ -825,6 +854,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
           }
           stopWaiting();
           if (waiting.dropped) { settle('ignored', waiting.dropped); return; }
+          if (status === 400 || status === 404 || status === 409) openHeld();
           if (status === 400) { settle('ignored', 'invalid path'); return; } // path traversal / invalid — drop
           // 409 = several files this session wrote match the name: nothing is picked;
           // the toast names them so the user opens the one they mean from the rail.
@@ -929,11 +959,13 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
     };
     document.addEventListener('swarm:open-file', handleOpenFile);
     const waits = waitingRef.current;
+    const clicked = clickedRef.current;
     return () => {
       mounted = false;
       document.removeEventListener('swarm:open-file', handleOpenFile);
       for (const w of waits.values()) w.wake();
       waits.clear();
+      clicked.clear();
     };
   }, [recordCommand, applyAgent, writeQuiet, dropWaiting]);
 

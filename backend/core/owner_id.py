@@ -13,10 +13,12 @@ never how a dead owner's claim is given back.
 
 The daemon's boot id (core/boot_id) is the other id that dies with its owner; it fits a claim
 that only the backend owning the data dir releases at its start (hive/claims.py). A token fits
-everywhere else: any process can tell whether the owner of a token still runs.
+everywhere else: any process that counts the same pids can tell whether the owner of a token
+still runs. One in another PID namespace (a container, a sandbox) cannot: a pid of there is
+another process here, or none (``same_pids``).
 
 Public: ``start_time(pid)``, ``boot()``, ``token(pid=None)``, ``parse(token)``,
-``boot_of(token)``, ``alive(token)``.
+``boot_of(token)``, ``alive(token)``, ``same_pids(pid)``.
 """
 from __future__ import annotations
 
@@ -140,6 +142,22 @@ def alive(value: object) -> Optional[bool]:
     if start is not None and abs(now - start) >= _SAME_START_S:
         return False                # the pid now belongs to another process
     return not _zombie(pid)         # exited, not yet waited for: gone
+
+
+def same_pids(pid: int) -> bool:
+    """Whether process *pid* counts pids as this one does, so that a pid it names is the same
+    process here: always, but on Linux only in the same PID namespace (False also when that
+    cannot be read: the process is gone, or not ours to look at)."""
+    if not sys.platform.startswith("linux"):
+        return True
+    try:
+        mine = os.readlink("/proc/self/ns/pid")
+    except OSError:                         # a system without them: there is one count
+        return True
+    try:
+        return os.readlink(f"/proc/{int(pid)}/ns/pid") == mine
+    except OSError:
+        return False
 
 
 def _zombie(pid: int) -> bool:

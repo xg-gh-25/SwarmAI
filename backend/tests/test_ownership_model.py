@@ -170,3 +170,68 @@ def test_read_owner_reads_the_owner_with_its_start_time():
     finally:
         p.kill()
         p.wait()
+
+
+# ── A process of another PID namespace (a container, a sandbox) ─────────────────────────────
+# Its tag names its backend by the pid that one has in there. Read out here, that pid is
+# nobody's or anybody's, so the owner looked dead and the reaper killed a session at work.
+
+def _reaper() -> LifecycleManager:
+    router = MagicMock()
+    router.list_units.return_value = []
+    return LifecycleManager(router=router)
+
+
+def _tagged_sleep(owner: str, *before: str):
+    import subprocess as sp
+    import sys
+    return sp.Popen([*before, sys.executable, "-c", "print('up', flush=True); import time; time.sleep(30)"],
+                    env={"SWARMAI_OWNER_PID": owner.split(":")[0], "SWARMAI_OWNER": owner,
+                         "PATH": "/usr/bin:/bin"}, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True)
+
+
+def test_a_process_in_a_container_is_never_an_orphan_of_this_backend():
+    """The real thing: a process whose owner's pid counts in another PID namespace."""
+    import asyncio
+    import shutil
+    import psutil
+    from core.session_utils import read_owner
+    if not shutil.which("unshare"):
+        pytest.skip("no unshare here")
+    p = _tagged_sleep("999999:12.0", "unshare", "--user", "--map-current-user", "--pid", "--fork",
+                      "--kill-child")
+    try:
+        if p.stdout.readline().strip() != "up":
+            pytest.skip("this machine allows no PID namespace")
+        inside = psutil.Process(p.pid).children()[0].pid
+        assert read_owner(inside) is None
+        assert asyncio.run(_reaper()._is_owned_orphan(inside)) is False
+    finally:
+        p.kill()
+        p.wait()
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/ns/pid"), reason="Linux PID namespaces")
+@pytest.mark.parametrize("theirs", ["pid:[1]", OSError("denied")])
+def test_the_owner_of_a_process_counted_elsewhere_is_not_known(theirs):
+    import asyncio
+    from core.session_utils import read_owner
+    p = _tagged_sleep("999999:12.0")
+    real = os.readlink
+
+    def readlink(path, *a, **k):
+        if path == f"/proc/{p.pid}/ns/pid":
+            if isinstance(theirs, OSError):
+                raise theirs
+            return theirs
+        return real(path, *a, **k)
+    try:
+        assert p.stdout.readline().strip() == "up"
+        # in this namespace the same tag names a dead backend: still reaped
+        assert asyncio.run(_reaper()._is_owned_orphan(p.pid)) is True
+        with patch("os.readlink", readlink):
+            assert read_owner(p.pid) is None
+            assert asyncio.run(_reaper()._is_owned_orphan(p.pid)) is False
+    finally:
+        p.kill()
+        p.wait()

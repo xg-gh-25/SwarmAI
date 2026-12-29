@@ -1696,6 +1696,8 @@ class LifecycleManager:
 
         Returns False (safe — don't kill) if:
         - No SWARMAI_OWNER_PID → not a SwarmAI process
+        - It runs in another PID namespace (a container, a sandbox): its owner's pid is one
+          of there, so nothing here says whether that backend lives
         - Owner PID is alive → legitimate child of a running backend
         - Can't read env → assume not orphan (fail safe)
 
