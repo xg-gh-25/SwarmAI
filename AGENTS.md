@@ -261,10 +261,12 @@ implementations in `security_hooks.py`). By category:
    on `command_wrappers.program_forms` and its one launcher table): each item is found by
    where it stands, whatever launches it (`stdbuf`, `xargs`, `find -exec`, a launcher the
    table does not name, `sh -c`, a heredoc a shell reads), and the same words as data
-   (`echo`, `grep`, a quoted string, a heredoc written to a file) are not. What it cannot
+   (`echo`, `grep`, a quoted string, a heredoc written to a file) are not. A program an
+   expansion names (`$SHELL x.sh`, `$x`, `eval "$x"`) is what the command says the variable
+   holds; when it does not say, whatever the command wrote down is judged. What it cannot
    follow (text that does not parse, hundreds of nested command lines) is judged as text, and
    so is a command on which the gate itself fails (`judged_even_when_it_fails`). Not
-   seen: a program held in a variable, one an interpreter's code starts, what runs on another
+   seen: arguments held in a variable (`git $A`), a program an interpreter's code starts, what runs on another
    machine or in a container, a download saved to a file first. A new rule about a program
    asks that reader, never the command text. `dangerous_command_gate` (Bash) and `external_approval_gate` (non-Bash)
    route those through `PermissionManager` (`permission_manager.py`): a card in plain words
