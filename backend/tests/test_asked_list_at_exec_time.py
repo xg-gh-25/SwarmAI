@@ -145,7 +145,7 @@ SPELLINGS = {
     "a variable": "G={prog}; A='{args}'; $G $A",
     "bash -c": "bash -c '{prog} {args}'",
     "a script file": "printf '{prog} {args}\\n' > s.sh; bash s.sh",
-    "timeout": "timeout 60 {prog} {args}",
+    "nice": "nice -n 1 {prog} {args}",
     "xargs": "echo {args} | xargs {prog}",
     "a loop": "for r in x; do {prog} {args} || exit 1; done",
 }
@@ -365,8 +365,8 @@ def test_a_call_that_is_not_listed_starts_no_python(box, monkeypatch):
 
 
 def test_a_program_that_is_not_installed_stays_not_found(box):
-    """`command -v docker || use finch` answers as without wrappers."""
-    out = box.run("command -v finch || echo none; command -v docker")
+    """`command -v doas || use sudo` answers as without wrappers."""
+    out = box.run("command -v doas || echo none; command -v docker")
     assert out.stdout.splitlines()[0] == "none" and out.stdout.splitlines()[1].endswith("/docker/docker")
 
 

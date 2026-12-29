@@ -119,6 +119,9 @@ def _append(record: dict) -> None:
         if path is None:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
+        # a refused or approved call is kept with its arguments: never with a secret in them
+        from core.credential_patterns import redact_credentials
+        record = {k: redact_credentials(v, command_output=True) if isinstance(v, str) else v for k, v in record.items()}
         line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
         with _lock:
             try:

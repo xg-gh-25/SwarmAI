@@ -145,3 +145,15 @@ def test_no_legacy_force_variables_left():
             for i, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1)
             if pat.search(line)]
     assert not hits, hits
+
+
+def test_no_row_keeps_a_secret_of_the_call(tmp_path, monkeypatch):
+    """A listed call is kept with its real arguments, in ``input``, ``reason`` and ``match``."""
+    monkeypatch.setenv("SWARM_GATE_LOG", str(tmp_path / "g.jsonl"))
+    token = "ghp_" + "0123456789" * 4
+    line = f"gh api -X DELETE repos/o/r -H 'Authorization: token {token}'"
+    gdl.record_decision("g", "deny", {"tool_name": "Bash", "tool_input": {"command": line}},
+                                      f"it deletes: {line}", {"rule": "r", "match": line, "prompted": True})
+    text = (tmp_path / "g.jsonl").read_text()
+    assert token not in text and text.count("gh api -X DELETE repos/o/r") == 3
+    assert _lines(tmp_path / "g.jsonl")[0]["prompted"] is True
