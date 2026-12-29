@@ -1,0 +1,6 @@
+# The second turn of canvas-elsewhere-page.
+steps:
+  - tool_use:
+      name: mcp__swarm_ui__ui_action
+      input: {cmd: open-canvas-file, path: /tmp/fm-elsewhere/note.md}
+  - text: "The note is open."

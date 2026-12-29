@@ -144,8 +144,8 @@ Measure in the phase (fixtures generated in tests, not user files): a 5 000-row
 sheet, a 40-slide deck, a 30-page docx; budget < 1 s each on this Mac.
 
 As built: `backend/core/office_preview.py` + `GET /workspace/file/preview`
-(`format=json|html`; the session render gate is shared with GET /workspace/file via
-`_allowed_external_for`). The html response also carries
+(`format=json|html`; what may be read is GET /workspace/file's rule, both through
+`_read_target`). The html response also carries
 `Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'`.
 Measured (tests): a 10 000-row sheet previews in < 1 s. On a 504 the worker thread
 finishes in the background (threads cannot be killed). Frontend: viewType

@@ -119,7 +119,7 @@ describe('T9 — command results, one writer', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(result.current.getCanvasSnapshot()!.commands).toEqual([
-      { cmd: 'open-canvas-file', result: 'ignored', reason: 'path must be workspace-relative' },
+      { cmd: 'open-canvas-file', result: 'ignored', reason: 'write the path out: relative to the workspace, or absolute, without ~ or ..' },
       { cmd: 'open-canvas-file', result: 'ignored', reason: 'replaced by a newer open' },
       { cmd: 'open-canvas-file', result: 'ignored', reason: expect.stringMatching(/unsaved edits/) },
     ]);

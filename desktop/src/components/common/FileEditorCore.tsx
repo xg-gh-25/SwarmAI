@@ -60,6 +60,7 @@ import { lineBoxHeight, lineTop, textHeight, useLineLayout, type LineLayout } fr
 import ReviewModeGutter, { LineCommentBox } from './ReviewModeGutter';
 import type { LineMark, LongText, LongTextMarks } from './longText/LongTextEditor';
 import ReviewCommentsTray from './ReviewCommentsTray';
+import ReadOnlyNote from './ReadOnlyNote';
 import SessionCommentsTray, { useSayOutcome, useSendComments } from './SessionCommentsTray';
 import SelectionToolbar from './SelectionToolbar';
 import {
@@ -254,6 +255,8 @@ export interface FileEditorCoreProps {
   /** No chat belongs to this view (a file beside a page): no comments, no review, no quote. */
   noChat?: boolean;
   readonly?: boolean;
+  /** The file is outside the workspace: why it is `readonly`. */
+  outside?: boolean;
   committedContent?: string;
   /** The committed baseline is still loading (FileViewer renders the content first
    *  and passes `committedContent` when it lands). Changes stays off until then. */
@@ -685,6 +688,7 @@ export default function FileEditorCore({
   onClose,
   noChat,
   readonly,
+  outside,
   committedContent,
   baselinePending,
   onDirtyChange,
@@ -2255,12 +2259,7 @@ export default function FileEditorCore({
 
         {/* Readonly banner */}
         {readonly && !given && (
-          <div
-            className="flex items-center gap-2 px-4 py-2 text-xs border-b border-[var(--color-border)] bg-amber-500/10 text-amber-700 dark:text-amber-300 shrink-0"
-            data-testid="readonly-banner"
-          >
-            <span>{t('ui.FileEditorCore.readonlyBanner')}</span>
-          </div>
+          <ReadOnlyNote outside={outside} />
         )}
 
         {/* Editor area */}

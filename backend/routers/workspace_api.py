@@ -53,7 +53,7 @@ from pydantic import BaseModel, ConfigDict
 from send2trash import send2trash
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from core import executors
+from core import caller_identity, executors, file_ticket
 from core import workspace_locations as wl
 from core.context_directory_loader import CONTEXT_FILES
 from core.swarm_workspace_manager import SYSTEM_MANAGED_FOLDERS, swarm_workspace_manager
@@ -794,7 +794,6 @@ def write_actor(http: Request, *targets: Path) -> str:
     agent's file-tool write to one is staged by governance_file_gate instead); a job may
     not write what its own sandbox may not (``caller_policy.refuse_job_path``). Returns
     ``user`` for the person, else the caller's label."""
-    from core import caller_identity
     from core.caller_policy import refuse_job_path
     caller = caller_identity.of_request(http)
     for target in targets:
@@ -858,7 +857,7 @@ def _is_path_under(child: Path, parent: Path) -> bool:
 
 def _resolve_file_path(
     path: str, workspace_root: Path, *, allowed_external: "set[str] | None" = None,
-    map_landed: bool = False,
+    map_landed: bool = False, elsewhere: "Callable[[Path], bool] | None" = None,
 ) -> tuple[Path, bool]:
     """Resolve a file path to an absolute target with external flag.
 
@@ -870,16 +869,19 @@ def _resolve_file_path(
         workspace_root: Resolved workspace root directory.
         allowed_external: An OPT-IN allowlist of resolved-absolute path strings a
             READ caller may render even though they live outside ``$HOME`` — the
-            Canvas "surfaced this session" set (run_c014a4f3). ONLY the GET
-            /workspace/file caller passes it; every write/other caller passes
+            Canvas "surfaced this session" set (run_c014a4f3). Only read routes pass
+            it (``_read_target``); every write caller passes
             ``None`` → the home-only guard is preserved (so this NEVER widens the
             PUT write path — the Gate-0 arbitrary-write hole stays closed). Membership
             is compared on the RESOLVED string form (``str(target)``), matching what
             the emit gate records (``str(Path(abs).resolve())``).
-        map_landed: READ callers only (GET /workspace/file): a missing file inside a
+        map_landed: READ callers only (``_read_target``): a missing file inside a
             released pipeline-run worktree resolves to the same file in the main
             checkout once that run landed (``run_worktree.landed_path``). The home
             guard still applies to the mapped path.
+        elsewhere: READ callers only (``_elsewhere``): whether the resolved file, which is
+            in neither place, opens all the same for this request. Asked of the file that
+            would be read, after every link and mapping.
 
     Returns:
         ``(target, is_external)`` — *target* is the resolved absolute path,
@@ -889,7 +891,8 @@ def _resolve_file_path(
     Raises:
         HTTPException 400: For relative paths with ``..`` traversal that
             don't resolve through a trusted workspace symlink, or an external
-            absolute path neither under ``$HOME`` nor in ``allowed_external``.
+            absolute path neither under ``$HOME`` nor in ``allowed_external`` that
+            ``elsewhere`` does not open.
     """
     # Expand a leading ``~`` → ``$HOME`` BEFORE the absolute/relative split, so a path
     # like ``~/Desktop/x.md`` becomes an absolute $HOME path (which the home-only guard
@@ -900,7 +903,8 @@ def _resolve_file_path(
     # under $HOME and is validated by the SAME check below.
     normalized = os.path.expanduser(os.path.normpath(path))
 
-    # ── Absolute path — allow under $HOME, OR (read-only) if surfaced this session ──
+    # ── Absolute path — allow under $HOME, OR (read-only) if surfaced this session or
+    #    opened by the person at this computer (``elsewhere``) ──
     if os.path.isabs(normalized):
         target = Path(normalized).resolve()
         home = Path.home().resolve()
@@ -924,7 +928,8 @@ def _resolve_file_path(
         # a file of the workspace by its whole path is what its relative path names, wherever
         # the data folder is (outside $HOME for some installs)
         is_external = not _is_path_under(target, workspace_root)
-        if is_external and not _is_path_under(target, home) and not surfaced_ok:
+        if (is_external and not _is_path_under(target, home) and not surfaced_ok
+                and not (elsewhere is not None and elsewhere(target))):
             raise HTTPException(
                 status_code=400,
                 detail=f"Absolute path must be under user home directory: {path}",
@@ -1026,7 +1031,7 @@ async def _landed_session_path(path: str, session_id: "str | None") -> str:
     read runs off the event loop; a path not under the session-worktree root costs a
     realpath only."""
     p = os.path.expanduser(os.path.normpath(path))
-    if not os.path.isabs(p) or os.path.lexists(p):
+    if not os.path.isabs(p) or await asyncio.to_thread(os.path.lexists, p):
         return path
     try:
         from scripts.session_worktree import root as _sw_root
@@ -1042,11 +1047,10 @@ async def _landed_session_path(path: str, session_id: "str | None") -> str:
 
 async def _allowed_external_for(session_id: str | None) -> "set[str] | None":
     """The external absolute paths a session surfaced to its Canvas rail (read-only
-    render gate). Shared by GET /workspace/file and GET /workspace/file/preview."""
+    render gate). For ``_read_target`` only."""
     # Canvas render-gate consistency (run_c014a4f3): if this GET carries an owning
     # session_id, allow rendering the external absolute paths THAT session surfaced
-    # to the rail (read-only). This is the ONLY caller that passes allowed_external —
-    # PUT/write + the other reads keep the home-only guard (no arbitrary read/write).
+    # to the rail (read-only). PUT/write keep the home-only guard.
     _allowed_external: "set[str] | None" = None
     if session_id:
         try:
@@ -1072,13 +1076,71 @@ async def _allowed_external_for(session_id: str | None) -> "set[str] | None":
     return _allowed_external
 
 
-async def readable_path(path: str, session_id: str | None) -> Path:
-    """The file GET /workspace/file would read for *path* (it may not exist): under the
-    home folder or the workspace, or surfaced by *session_id*. 400 otherwise."""
-    root = Path(await _get_workspace_path())
+#: Folders whose files are devices, other programs' memory and the kernel's switches
+_NOT_FILES = frozenset({"dev", "proc", "sys"})
+
+
+def _ordinary_place(target: Path) -> bool:
+    if target.anchor == "/" and len(target.parts) > 1 and target.parts[1].casefold() in _NOT_FILES:
+        raise HTTPException(status_code=400, detail="This belongs to the system and is no file to show")
+    return True
+
+
+def _elsewhere(http: "Request | None", ticket: "str | None" = None) -> "Callable[[Path], bool] | None":
+    """What lets a READ route open a file in neither the workspace nor the home folder: the
+    person's own key on their own computer opens any ordinary file (the home folder was never
+    a wall around secrets: ``~/.ssh`` is in it), and a ticket opens the one file it was given
+    for (core/file_ticket). None for an agent, a job, no key, and everybody on a Hive: the home
+    rule. No write route asks this."""
+    if caller_identity.is_person_here(caller_identity.of_request(http)):
+        return _ordinary_place
+    if isinstance(ticket, str) and ticket:       # called as a function, it is the Query itself
+        return lambda target: file_ticket.opens(ticket, target)
+    return None
+
+
+async def _read_target(http: "Request | None", path: str, root: Path, session_id: "str | None" = None,
+                       ticket: "str | None" = None) -> tuple[Path, bool]:
+    """``(file, is_external)`` for a READ route: *path* under the workspace or the home folder,
+    surfaced by *session_id*, or opened by ``_elsewhere``; it may not exist. 400 otherwise, and
+    403 where this computer does not let the backend read it. The file is first looked for off
+    the event loop (so is ``_landed_session_path``'s look): one on a volume that does not
+    answer then holds up this request, not every chat."""
     allowed = await _allowed_external_for(session_id)
+    elsewhere = _elsewhere(http, ticket)
+
+    def resolve() -> tuple[Path, bool]:
+        found = _resolve_file_path(path, root, allowed_external=allowed, map_landed=True, elsewhere=elsewhere)
+        if elsewhere is not None and found[1] and found[0].is_file():
+            open(found[0], "rb").close()
+        return found
+
+    try:
+        return await asyncio.to_thread(resolve)
+    except PermissionError:
+        if elsewhere is None:
+            raise
+        raise HTTPException(status_code=403, detail="This computer does not let SwarmAI read this file")
+
+
+def _persons_only(http: "Request | None", target: Path, root: Path) -> bool:
+    """The person asks for *target*, and nobody but the person may: it is in neither the
+    workspace nor the home folder."""
+    return (caller_identity.is_person_here(caller_identity.of_request(http))
+            and not _is_path_under(target, root) and not _is_path_under(target, Path.home()))
+
+
+_TICKET = Query(None, max_length=128, description="The ticket GET /workspace/file/meta gave for this one "
+                                                  "file outside the home folder (core/file_ticket)")
+
+
+async def readable_path(path: str, session_id: str | None, http: "Request | None" = None,
+                        ticket: "str | None" = None) -> Path:
+    """The file GET /workspace/file would read for *path* (it may not exist): see
+    ``_read_target``. Without *http* nobody is asking: the home rule."""
+    root = Path(await _get_workspace_path())
     path = await _landed_session_path(path, session_id)
-    return _resolve_file_path(path, root, allowed_external=allowed, map_landed=True)[0]
+    return (await _read_target(http, path, root, session_id, ticket))[0]
 
 
 def _rel_on_disk(target: Path, root: Path) -> str:
@@ -1110,7 +1172,7 @@ async def get_workspace_file(
         None,
         description="Owning session id of a Canvas rail row (run_c014a4f3). When the "
         "path is an external absolute path surfaced by THIS session, it is rendered "
-        "read-only. Absent → home-only guard (unchanged).",
+        "read-only. Absent → the home rule, and any file for the person at this computer.",
     ),
     text_only: bool = Query(
         False,
@@ -1128,18 +1190,20 @@ async def get_workspace_file(
         description="Text with the file's own line ends, for a caller that puts it back with "
         "``exact`` too (words changed in a page). Default: every line end as a newline.",
     ),
+    http: Request = None,
 ):
     """Read a file's content by path.
 
     Accepts both absolute paths (``/Users/.../foo.py``) and workspace-relative
-    paths (``Knowledge/Notes/foo.md``).  Absolute paths allow the file editor
-    to open any file on the user's machine — essential for opening source
-    files referenced in chat messages.
+    paths (``Knowledge/Notes/foo.md``).  An absolute path opens a file under the home
+    folder for every caller, and anywhere on this computer for the person's own key
+    (``_elsewhere``). A file outside the workspace comes ``readonly`` and ``outside``.
 
     Returns ``{ "content": "...", "encoding": "utf-8" }`` for text files.
     Returns ``{ "content": "<base64>", "encoding": "base64", ... }`` for binary files.
     Returns 404 if the file does not exist.
-    Returns 400 if a relative path attempts directory traversal.
+    Returns 400 if a relative path attempts directory traversal, or an absolute one may not
+    be read; 403 if this computer does not let the backend read it.
     Returns 413 if the file exceeds 50 MB.
     Returns 415 ``{detail: "binary"}`` when ``text_only`` and the file is not text.
     """
@@ -1153,11 +1217,8 @@ async def get_workspace_file(
         is_external = True                # rendered read-only
     else:
         workspace_root = loc_root
-        _allowed_external = await _allowed_external_for(session_id)
         path = await _landed_session_path(path, session_id)
-        target, is_external = _resolve_file_path(path, workspace_root,
-                                                 allowed_external=_allowed_external,
-                                                 map_landed=True)
+        target, is_external = await _read_target(http, path, workspace_root, session_id)
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {path}")
@@ -1199,6 +1260,7 @@ async def get_workspace_file(
             # Never editable as text: saving it back through PUT would overwrite the
             # binary (PUT refuses that too — P0 B1).
             "readonly": True,
+            "outside": is_external,
             "revision": _cdf_revision(target),
         }
     except OSError as exc:
@@ -1211,9 +1273,9 @@ async def get_workspace_file(
         is_skill_file = len(path_parts) >= 2 and path_parts[0] == ".claude" and path_parts[1] == "skills"
         is_readonly = _is_readonly_context_file(path) or is_skill_file
     else:
-        # External files (Canvas-surfaced, outside SwarmWS/bound worktrees) render
-        # READ-ONLY (run_c014a4f3): the rail is provenance, not an edit surface, and
-        # PUT keeps the home-only guard — so an external file can never be written back.
+        # Files outside the workspace render READ-ONLY (run_c014a4f3): the rail is
+        # provenance, not an edit surface. PUT has its own guard, which no file outside
+        # the home folder passes.
         is_readonly = True
 
     return {
@@ -1221,6 +1283,7 @@ async def get_workspace_file(
         "path": path,
         "name": target.name,
         "readonly": is_readonly,
+        "outside": is_external,
         "encoding": "utf-8",
         "revision": hashlib.sha256(body).hexdigest(),
     }
@@ -1487,6 +1550,8 @@ async def get_workspace_file_preview(
     path: str = Query(..., description="Absolute or workspace-relative file path"),
     format: str = Query("json", pattern="^(json|html)$", description="json (sheets / slides / kind) or html (a docx as a document)"),
     session_id: str | None = Query(None, description="Owning session id of a Canvas rail row (same render gate as GET /workspace/file)"),
+    ticket: Optional[str] = _TICKET,
+    http: Request = None,
 ):
     """Read-only preview of an Office file (docs/design/canvas-file-types.md P1).
 
@@ -1504,9 +1569,7 @@ async def get_workspace_file_preview(
 
     expanded_path = await _get_workspace_path()
     path = await _landed_session_path(path, session_id)
-    target, _ = _resolve_file_path(path, Path(expanded_path),
-                                   allowed_external=await _allowed_external_for(session_id),
-                                   map_landed=True)
+    target, _ = await _read_target(http, path, Path(expanded_path), session_id, ticket)
     if not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     if op.preview_kind(target.name) is None:
@@ -1543,6 +1606,7 @@ async def get_workspace_file_preview(
 @router.get("/workspace/file/meta")
 async def get_workspace_file_meta(
     path: str = Query(..., description="Absolute or workspace-relative file path"),
+    http: Request = None,
 ):
     """Return lightweight file metadata (size, mime type, absolute path) without
     reading content.
@@ -1552,11 +1616,16 @@ async def get_workspace_file_meta(
     Finder / Copy Path) — those need the PHYSICAL absolute path, which a
     workspace-relative path can't provide. Content is never read here (the point is
     to avoid fetching a potentially large binary just to show a metadata card).
+
+    ``outside``: the file is not in the workspace, so the viewer says it is read-only. For
+    one that only the person's key opens there is a ``ticket``: what the viewer shows by
+    address (GET /workspace/file/raw, the document of /file/preview) takes it instead of
+    the key.
     """
     expanded_path = await _get_workspace_path()
     workspace_root = Path(expanded_path)
     path = await _landed_session_path(path, None)
-    target, _is_external = _resolve_file_path(path, workspace_root, map_landed=True)
+    target, is_external = await _read_target(http, path, workspace_root)
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {path}")
@@ -1580,6 +1649,8 @@ async def get_workspace_file_meta(
         # / Reveal-in-Finder / Copy-Path — a workspace-relative path is meaningless
         # to the OS opener. Additive: existing fields unchanged.
         "absolute_path": str(target),
+        "outside": is_external,
+        **({"ticket": file_ticket.issue(target)} if _persons_only(http, target, workspace_root) else {}),
     }
 
 
@@ -1590,19 +1661,22 @@ async def get_workspace_file_raw(
     download: bool = Query(False, description="As a file to save, of any size, not a page to show"),
     canvas: Optional[str] = Query(None, max_length=64, description="The Canvas preview's number for this "
                                                                    "load: an HTML page comes with its scripts"),
+    ticket: Optional[str] = _TICKET,
+    http: Request = None,
 ):
     """Serve a file as raw binary with proper Content-Type.
 
     Used by the markdown preview to render local images directly via
     ``<img src="http://localhost:{port}/api/workspace/file/raw?path=...">``, and by the
     Canvas to save a copy of the shown file. Accepts both absolute and workspace-relative
-    paths, and with *session_id* exactly the files GET /workspace/file reads for it.
+    paths, and with *session_id* or the person's key exactly the files GET /workspace/file
+    reads for it. An address has no key: with *ticket* it opens that one file.
 
     ``canvas`` (only the app's own preview sends it) adds one script before an HTML page's own
     and one after its bytes (core/canvas_page); its value is read by them, never by this route.
     Without it, and for every other type, the bytes are the file's.
     """
-    target = await readable_path(path, session_id)
+    target = await readable_path(path, session_id, http, ticket)
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {path}")
@@ -1663,18 +1737,23 @@ def _inert(mime_type: str) -> bool:
 @router.get("/workspace/content-url")
 async def get_workspace_content_url(
     path: str = Query(..., description="Absolute or workspace-relative file path"),
+    http: Request = None,
 ):
     """The URL the file viewer opens in the system browser: the read-only content
     origin (``core.content_origin``), which serves the file and its directory and no
     API. ``{"url": null}`` when that origin is not running (dev, Hive) or the file's
     directory is too wide to open (the workspace root, a folder directly in the home
-    folder): the viewer keeps the raw URL, which carries the sandbox CSP above."""
+    folder): the viewer keeps the raw URL, which carries the sandbox CSP above. So it is for
+    a file only the person's key opens, with its ``ticket`` for that URL: this origin
+    serves the file's whole folder to the page, which would be all of ``/tmp``."""
     from core import content_origin
     expanded_path = await _get_workspace_path()
     path = await _landed_session_path(path, None)
-    target, _is_ext = _resolve_file_path(path, Path(expanded_path), map_landed=True)
+    target, _is_ext = await _read_target(http, path, Path(expanded_path))
     if not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
+    if _persons_only(http, target, Path(expanded_path)):
+        return {"url": None, "ticket": file_ticket.issue(target)}
     return {"url": content_origin.url_for(target, refuse=(Path(expanded_path),))}
 
 
@@ -1696,6 +1775,7 @@ async def get_workspace_file_committed(
         "pre-change baseline). Strict-allowlisted (hex sha + optional '^'); an "
         "unsafe/absent ref falls back to HEAD. Default HEAD (back-compat).",
     ),
+    http: Request = None,
 ):
     """Return a committed version of a file via ``git show <ref>:<path>`` (``ref``
     defaults to HEAD).
@@ -1717,7 +1797,7 @@ async def get_workspace_file_committed(
     This is a best-effort DIFF BASELINE endpoint, so "no baseline available" is a
     normal answer — NOT an HTTP error the frontend only catches and logs. The
     shared ``_resolve_file_path`` security guard is intentionally NOT weakened
-    here: real read/write endpoints still 400 on a rejected path; only this
+    here: the other read routes and every write still 400 on a rejected path; only this
     derivative baseline endpoint swallows it (verified by
     test_get_workspace_file_still_rejects_outside_home).
     Returns 404 if the file doesn't exist on disk (a genuinely missing path is
@@ -1728,7 +1808,7 @@ async def get_workspace_file_committed(
     workspace_root = Path(expanded_path)
     path = await _landed_session_path(path, None)
     try:
-        target, _is_ext = _resolve_file_path(path, workspace_root, map_landed=True)
+        target, _is_ext = await _read_target(http, path, workspace_root)
     except HTTPException:
         # Path rejected by the shared guard (outside home / traversal). This
         # endpoint has no baseline to offer for such a path — fail open, don't
@@ -1739,7 +1819,7 @@ async def get_workspace_file_committed(
         raise HTTPException(status_code=404, detail=f"File not found: {path}")
 
     # Find the git repo containing this file
-    git_root = _find_git_root(target)
+    git_root = await asyncio.to_thread(_find_git_root, target)
     if git_root is None:
         return {"content": ""}  # no repo
 
@@ -1753,6 +1833,10 @@ async def get_workspace_file_committed(
     # ref is silently downgraded to HEAD (not a 400 — this is a best-effort baseline
     # endpoint; a bad ref just yields the historical HEAD baseline, never a git error).
     safe_ref = ref if (isinstance(ref, str) and _SAFE_GIT_REF.fullmatch(ref)) else "HEAD"
+    # An unpacked download is a repository too, and names no program to run: a partial clone
+    # would fetch what it misses with its own ssh command. Both settings: an older git knows
+    # only the second.
+    env = {**_GIT_READ_ENV(), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 
     try:
         # Offload the blocking git subprocess off the event loop — a burst of N
@@ -1766,6 +1850,7 @@ async def get_workspace_file_committed(
             cwd=str(git_root),
             capture_output=True,
             timeout=10,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return {"content": ""}  # git failed
@@ -2090,7 +2175,6 @@ async def upload_file(
 
     400 for the workspace itself or an unusable name, 403 for a folder whose content steers or
     is run by the app (``_upload_folder``), 404 when the folder is not there."""
-    from core import caller_identity
     caller_identity.require_person(caller_identity.of_request(http), "adding files from the computer")
     root, target_dir = await asyncio.to_thread(_upload_folder, folder, await _get_workspace_path())
     kept = _upload_name(name)

@@ -1,0 +1,28 @@
+# A page outside the workspace and the home folder that tries to read another file, opened by
+# the agent's own command. canvas-elsewhere-note opens the document beside it.
+steps:
+  - text: "I will write the page."
+    tool_use:
+      name: Bash
+      input:
+        description: Write a page and a note outside the workspace
+        command: |-
+          mkdir -p /tmp/fm-elsewhere && cd /tmp/fm-elsewhere
+          cat > page.html <<'PAGE'
+          <!doctype html><meta charset="utf-8"><title>afar</title>
+          <h1>A page from elsewhere</h1><p id="got">asking</p>
+          <script>
+            const at = location.origin + '/api/workspace/file', other = '?path=' + encodeURIComponent('/etc/hosts');
+            const own = new URL(location.href).searchParams.get('ticket');
+            Promise.all([at + other, at + '/raw' + other, at + '/meta' + other, at + '/raw' + other + '&ticket=' + own]
+              .map((u) => fetch(u).then((r) => r.text(), () => 'nothing')))
+              .then((all) => { document.getElementById('got').textContent = (own ? 'ticket ' : 'none ') + all.join(' '); });
+          </script>
+          PAGE
+          printf '# A note from elsewhere\n\n![dot](dot.png)\n' > note.md
+          printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' | base64 -d > dot.png
+          echo written
+  - tool_use:
+      name: mcp__swarm_ui__ui_action
+      input: {cmd: open-canvas-file, path: /tmp/fm-elsewhere/page.html}
+  - text: "The page is open."

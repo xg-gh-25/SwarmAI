@@ -2,7 +2,7 @@
 title: Caller inventory — where the daemon takes "the person" on trust
 date: 2026-11-30
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-29
 project: SwarmAI
 ---
 
@@ -314,7 +314,7 @@ The searches were run with `rg` on the repo at `1be2d0cec` (line numbers then ca
 
 - Daemon-internal jobs that call the daemon over HTTP from inside its own process: `jobs/handlers/brain_setup_resume.py`, `jobs/handlers/session_health_probe.py`, `jobs/handlers/eval_scheduled.py`. `system` is a value passed in code, not an HTTP credential, so these show up as `none` in the counts until they call the code path directly.
 - The skills' curl snippets in (c1) (`s_project-manager`, `s_job-manager`, `s_feature-map`): an agent following them sends no key. Putting the key on a curl command line would expose it in the process list, so they stay as they are for step 2 to replace with a CLI.
-- Browser sub-resource loads and every webview GET: the key is sent on POST / PUT / PATCH / DELETE only (`desktop/src/services/callerKey.ts`), so a GET does not need a CORS preflight.
+- Browser sub-resource loads and every webview GET: the key is sent on POST / PUT / PATCH / DELETE only (`desktop/src/services/callerKey.ts`), so a GET does not need a CORS preflight. Since then a few reads that answer only the person ask for the key (`callerKeyOnRead`), and a file read by its whole path always carries it (`isWholePathRead`): outside the home folder it opens for the person only. What the viewer loads by address still has no key; for such a file it has a ticket for that one file (`core/file_ticket.py`).
 - `tauri dev` on macOS: the debug shell is not the installed app and the daemon runs under launchd, so the dev webview has no person key. A source run of the daemon (`backend/core/caller_claim.py` rule c) accepts the same checkout's debug shell; nothing switched by a setting or an environment variable does.
 - Agent and job keys sit in their process's environment, which other processes of the same OS user can read (`/proc/<pid>/environ`): they tell agents and jobs from the person, not one agent from another (threat model tier 3).
 - The Bedrock thinking gateway (`POST /bedrock-gw/model/{id}/...`, `backend/core/bedrock_thinking_gateway.py`): the Claude CLI itself calls it for every model request and cannot add `X-Swarm-Caller-Key`. It already authenticates each request by its SigV4 signature, so step 2 keeps it out of the "a write with no key is 401" rule and leaves that check in place (found in the live counts after step 1 landed: 8 such POSTs, all `none`).

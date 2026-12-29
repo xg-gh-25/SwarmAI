@@ -29,6 +29,7 @@
   "saveShortcut": "Save ({{mod}}+S)",
   "comment": "Comment",
   "readonlyBanner": "System Default — This file is managed by SwarmAI and refreshed on every startup.",
+  "outsideBanner": "This file is outside the workspace, so it is read-only here.",
   "largePreviewNotice": "This file is too large to be drawn. Its source is shown; choose Edit to change it.",
   "linesChanged_one": "{{count}} line changed",
   "linesChanged_other": "{{count}} lines changed",

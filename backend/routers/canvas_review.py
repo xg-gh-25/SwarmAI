@@ -17,7 +17,8 @@ core/canvas_comments).
 
 What may be read is GET /workspace/file's rule (``workspace_api.readable_path``) on the
 version's own file: a version outside the home folder needs the ``session_id`` that
-surfaced it. What may be written back is PUT /workspace/file's
+surfaced it, and one that only the person's key opens has no versions; the person may comment on
+it all the same. What may be written back is PUT /workspace/file's
 (``workspace_api.restorable_path``), without the files outside the workspace. A write with
 no caller is refused by the middleware (401), as everywhere. The comments are the person's
 words, sent as theirs, so only the person changes them (``require_person``: 403 for an
@@ -120,10 +121,10 @@ async def _known_session(session_id: str) -> None:
         raise HTTPException(status_code=404, detail="unknown session")
 
 
-async def _readable(path: str, session_id: Optional[str]) -> FsPath:
+async def _readable(path: str, session_id: Optional[str], http: Optional[Request] = None) -> FsPath:
     if "\x00" in path:
         raise HTTPException(status_code=400, detail="Invalid path")
-    return await workspace_api.readable_path(path, session_id)
+    return await workspace_api.readable_path(path, session_id, http)
 
 
 async def _version(version_id: str) -> output_versions.Version:
@@ -265,7 +266,7 @@ async def put_comment(body: PutComment, http: Request,
     and past the session's limit."""
     await _persons_session(http, session_id)
     c = body.comment
-    await _readable(c.path, session_id)
+    await _readable(c.path, session_id, http)
     return {"comment": await _pooled(canvas_comments.put, session_id, c.path, c.text,
                                      c.anchor.model_dump(exclude_none=True), c.id)}
 
@@ -295,7 +296,7 @@ async def comments_sent(body: SentComments, http: Request,
             continue
         try:
             targets[c["path"]] = str(await _readable(c["path"], session_id))
-        except HTTPException:                 # it may be read no more: no version of it
+        except HTTPException:                 # it has no versions: read no more, or by the person only
             versions[c["path"]] = None
             continue
         versions[c["path"]] = await _pooled(output_versions.save_for_comments, targets[c["path"]])

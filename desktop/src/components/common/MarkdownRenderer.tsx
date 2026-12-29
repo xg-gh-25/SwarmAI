@@ -32,6 +32,7 @@ import { useCopied } from '../../hooks/useCopied';
 import { useEscape } from '../../hooks/useLayer';
 import { loadHighlighter, loadedHighlighter, loadMermaid, useKatexPlugin } from '../../utils/lazyLibs';
 import { getApiBaseUrl } from '../../services/tauri';
+import { isWholePath } from '../../services/callerKey';
 import { useTheme } from '../../contexts/ThemeContext';
 import { MarkdownLiveContext } from './markdownLive';
 import { MarkdownExtensionContext } from './markdownExtension';
@@ -44,6 +45,7 @@ import { openExternal } from '../../utils/openExternal';
 import { FileTypeIcon } from './FileTypeIcon';
 import { BotDraftLink, botDraftTarget } from './BotDraftLink';
 import { OFFICE_EXTENSIONS } from '../file-viewer/utils/fileViewTypes';
+import { fileTicket, rawFileUrl } from '../file-viewer/utils/rawFileUrl';
 
 interface MarkdownRendererProps {
   content: string;
@@ -940,6 +942,38 @@ export function resolveImageSrc(src: string | undefined, basePath?: string): str
   return `${apiBase}/api/workspace/file/raw?path=${encodeURIComponent(relativePath)}`;
 }
 
+/** A picture's address, and what to do when it does not load. The address carries no caller key,
+ *  so a picture outside the home folder is refused at first: then its ticket is asked for, and
+ *  again when that one ended with a restart of the backend. A path in the workspace asks nothing. */
+function useLocalPicture(url: string | undefined): { src: string | undefined; onError: () => void } {
+  const [got, setGot] = useState<{ of: string; ticket: string; src: string } | null>(null);
+  const mine = got && got.of === url ? got : null;
+  const onError = () => {
+    if (!url?.startsWith(rawFileUrl(''))) return;
+    const path = new URL(url, window.location.href).searchParams.get('path') ?? '';
+    if (!isWholePath(path)) return;
+    void fileTicket(path).then((ticket) => {
+      // the same ticket again: it is no picture, or cannot be drawn
+      if (ticket && ticket !== mine?.ticket) setGot({ of: url, ticket, src: rawFileUrl(path, undefined, ticket) });
+    });
+  };
+  return { src: mine ? mine.src : url, onError };
+}
+
+/** A picture of a document in the Canvas. */
+function DocImage({ src, alt, basePath }: { src?: string; alt?: string; basePath: string }) {
+  const picture = useLocalPicture(resolveImageSrc(src, basePath));
+  return (
+    <img
+      src={picture.src}
+      alt={alt || ''}
+      className="max-w-full h-auto my-4 rounded-lg border border-[var(--color-border)]"
+      loading="lazy"
+      onError={picture.onError}
+    />
+  );
+}
+
 /** An image of a message. One that is a file of this machine opens in the Canvas on a click,
  *  where it takes comments, as a link to it would. */
 function ChatImage({ src, alt }: { src?: string; alt?: string }) {
@@ -950,9 +984,11 @@ function ChatImage({ src, alt }: { src?: string; alt?: string }) {
     e.stopPropagation();
     document.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: { path, unfold: true } }));
   };
+  const picture = useLocalPicture(resolveImageSrc(path ?? src));
   return (
     <img
-      src={resolveImageSrc(path ?? src)}
+      src={picture.src}
+      onError={picture.onError}
       alt={alt || ''}
       className={`max-w-full h-auto my-4 rounded-lg border border-[var(--color-border)]${path ? ' chat-picture' : ''}`}
       loading="lazy"
@@ -1182,14 +1218,7 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
     if (basePath === undefined) return baseMarkdownComponents;
     return {
       ...baseMarkdownComponents,
-      img: ({ src, alt }: { src?: string; alt?: string }) => (
-        <img
-          src={resolveImageSrc(src, basePath)}
-          alt={alt || ''}
-          className="max-w-full h-auto my-4 rounded-lg border border-[var(--color-border)]"
-          loading="lazy"
-        />
-      ),
+      img: ({ src, alt }: { src?: string; alt?: string }) => <DocImage src={src} alt={alt} basePath={basePath} />,
     };
   }, [basePath, remote, inert]);
   const extraComponents = extension?.components;

@@ -36,6 +36,7 @@ import type { CanvasFileViewReport } from '../../utils/uiContext';
 import { BarButton, ViewerBarHost } from './ViewerBar';
 import { SendOut, SendOutView } from './SendOut';
 import FileEditorCore from '../common/FileEditorCore';
+import ReadOnlyNote from '../common/ReadOnlyNote';
 import SessionCommentsTray from '../common/SessionCommentsTray';
 import { SaveConflict } from '../common/saveConflict';
 import api from '../../services/api';
@@ -119,7 +120,18 @@ interface FileResponse {
   content: string;
   size?: number;
   readonly?: boolean;
+  outside?: boolean;
   revision?: string;
+}
+
+/** Response shape from GET /workspace/file/meta. `ticket`: only for a file outside the home
+ *  folder, which its renderer loads by address (utils/rawFileUrl). */
+interface FileMeta {
+  size: number;
+  mime_type: string;
+  absolute_path?: string;
+  outside?: boolean;
+  ticket?: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -200,6 +212,9 @@ function FileViewerImpl({
          *  the OS opener needs for Open-in-System-App / Reveal / Copy-Path. Only
          *  populated for the unsupported-file meta fetch; undefined elsewhere. */
         absolutePath?: string;
+        /** The file is outside the workspace, so it is read-only here. */
+        outside?: boolean;
+        ticket?: string;
       }
     >
   >({}); // React 19 requires initial value
@@ -313,7 +328,7 @@ function FileViewerImpl({
           // the renderer builds its own raw URL from filePath. (video/audio already
           // ignored the base64 content — this stops fetching it for them too.)
           try {
-            const resp = await api.get<{ size: number; mime_type: string; absolute_path?: string }>(
+            const resp = await api.get<FileMeta>(
               '/workspace/file/meta',
               { params: { path: tab.filePath } },
             );
@@ -323,6 +338,8 @@ function FileViewerImpl({
               size: resp.data.size ?? 0,
               mimeType: resp.data.mime_type,
               absolutePath: resp.data.absolute_path,
+              outside: resp.data.outside,
+              ticket: resp.data.ticket,
             };
             setFileInfo({ size: resp.data.size ?? 0 });
           } catch (err) {
@@ -344,6 +361,11 @@ function FileViewerImpl({
               setContentError(FILE_GONE_MESSAGE);
               return;
             }
+            // 403: this computer does not let the backend read it; the answer says so.
+            if (status === 403) {
+              setContentError((err as Error).message);
+              return;
+            }
             // Other metadata errors are best-effort — the renderer still streams via raw URL.
             contentCache.current[tab.filePath] = { content: '', size: 0 };
             setFileInfo({ size: 0 });
@@ -351,7 +373,7 @@ function FileViewerImpl({
         } else if (tab.viewType === 'unsupported') {
           // Unsupported — metadata only
           try {
-            const resp = await api.get<{ size: number; mime_type: string; absolute_path?: string }>(
+            const resp = await api.get<FileMeta>(
               '/workspace/file/meta',
               { params: { path: tab.filePath } },
             );
@@ -361,14 +383,20 @@ function FileViewerImpl({
               size: resp.data.size ?? 0,
               mimeType: resp.data.mime_type,
               absolutePath: resp.data.absolute_path,
+              outside: resp.data.outside,
+              ticket: resp.data.ticket,
             };
             setFileInfo({ size: resp.data.size ?? 0 });
           } catch (err) {
-            // Metadata fetch is best-effort for unsupported files, except a 404:
-            // the file is gone, so the card's "open it in its app" would mislead.
+            // Metadata fetch is best-effort for unsupported files, except a 404 (the file
+            // is gone) and a 403 (it may not be read): "open it in its app" would mislead.
             if (cancelled) return;
             if (errorStatus(err) === 404) {
               setContentError(FILE_GONE_MESSAGE);
+              return;
+            }
+            if (errorStatus(err) === 403) {
+              setContentError((err as Error).message);
               return;
             }
             contentCache.current[tab.filePath] = { content: '', size: 0 };
@@ -378,7 +406,7 @@ function FileViewerImpl({
           // Text / markdown / svg / csv — text fetch. When THIS tab is the
           // opened file AND it carries a sessionId (run_c014a4f3, an EXTERNAL
           // Canvas-surfaced row), pass session_id so the render gate allows the
-          // outside-$HOME path (read-only). Internal files omit it → home-only guard.
+          // outside-$HOME path (read-only) for everybody, not only by the person's key.
           const renderSessionId =
             initialFile && tab.filePath === initialFile.filePath
               ? initialFile.sessionId
@@ -408,6 +436,7 @@ function FileViewerImpl({
             content: d.content,
             size: d.size ?? new TextEncoder().encode(d.content).length,
             readonly: d.readonly,
+            outside: d.outside,
             revision: d.revision,
             baselinePending: isEditableType(tab.viewType),
           };
@@ -459,13 +488,15 @@ function FileViewerImpl({
         if (status === 415) {
           let size = 0;
           let absolutePath: string | undefined;
+          let outside: boolean | undefined;
           try {
-            const m = await api.get<{ size: number; absolute_path?: string }>('/workspace/file/meta', { params: { path: tab.filePath } });
+            const m = await api.get<FileMeta>('/workspace/file/meta', { params: { path: tab.filePath } });
             size = m.data.size ?? 0;
             absolutePath = m.data.absolute_path;
+            outside = m.data.outside;
           } catch { /* best effort, the card works without it */ }
           if (cancelled) return;
-          contentCache.current[tab.filePath] = { content: '', size, asCard: true, absolutePath };
+          contentCache.current[tab.filePath] = { content: '', size, asCard: true, absolutePath, outside };
           setFileInfo({ size: size });
           return;
         }
@@ -839,6 +870,7 @@ function FileViewerImpl({
           onClose={handleCloseActive}
           noChat={noChat}
           readonly={cached.readonly}
+          outside={cached.outside}
           onDirtyChange={handleEditorDirty}
           // An outside close bumps closeSignal → FileEditorCore runs its guarded close
           // (handleCloseAttempt), so the unsaved-changes dialog is preserved.
@@ -865,6 +897,7 @@ function FileViewerImpl({
       // ALL renderers (run_405d221c) — Unsupported uses it today; any future
       // renderer that adds an "open locally" action inherits it for free.
       absolutePath: cached.absolutePath,
+      ticket: cached.ticket,
     };
 
     // Reload token (bug #2): a manual refresh bumps refetchNonce, which we fold into
@@ -914,6 +947,7 @@ function FileViewerImpl({
             fileName={fileName}
             fileSize={cached.size}
             absolutePath={cached.absolutePath}
+            ticket={cached.ticket}
             sessionId={initialFile && initialFile.filePath === filePath ? initialFile.sessionId : undefined}
             onAttachToChat={(path: string) => attachFile(path, fileName)}
           />
@@ -992,7 +1026,12 @@ function FileViewerImpl({
         }
         over={versionView}
       >
-        <CanvasShown.Provider value={canvasShown && !versionView}>{content}</CanvasShown.Provider>
+        <div className="flex h-full flex-col">
+          {contentCache.current[filePath]?.outside && <ReadOnlyNote outside />}
+          <div className="min-h-0 flex-1">
+            <CanvasShown.Provider value={canvasShown && !versionView}>{content}</CanvasShown.Provider>
+          </div>
+        </div>
       </ViewerBarHost>
     );
   };

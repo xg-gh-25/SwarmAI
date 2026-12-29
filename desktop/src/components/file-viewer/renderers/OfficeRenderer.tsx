@@ -32,6 +32,8 @@ type Preview =
 
 interface Props {
   filePath: string;
+  /** Opens the file by address when it is outside the home folder (rawFileUrl). */
+  ticket?: string;
   fileName: string;
   fileSize: number;
   absolutePath?: string;
@@ -39,8 +41,8 @@ interface Props {
   onAttachToChat?: (path: string) => void;
 }
 
-export function officePreviewUrl(filePath: string, sessionId?: string): string {
-  const q = new URLSearchParams({ path: filePath, format: 'html', ...(sessionId ? { session_id: sessionId } : {}) });
+export function officePreviewUrl(filePath: string, sessionId?: string, ticket?: string): string {
+  const q = new URLSearchParams({ path: filePath, format: 'html', ...(sessionId ? { session_id: sessionId } : {}), ...(ticket ? { ticket } : {}) });
   return `${getApiBaseUrl()}/api/workspace/file/preview?${q}`;
 }
 
@@ -105,7 +107,7 @@ function SlidesView({ p }: { p: Extract<Preview, { kind: 'slides' }> }) {
 
 export default function OfficeRenderer(props: Props) {
   const { t } = useTranslation();
-  const { filePath, fileName, sessionId } = props;
+  const { filePath, fileName, sessionId, ticket } = props;
   const [state, setState] = useState<{ p: Preview } | { error: string } | null>(null);
   useEffect(() => {
     let live = true;
@@ -137,7 +139,7 @@ export default function OfficeRenderer(props: Props) {
   return (
     <iframe
       title={fileName}
-      src={officePreviewUrl(filePath, sessionId)}
+      src={officePreviewUrl(filePath, sessionId, ticket)}
       sandbox=""
       className="w-full h-full border-0 bg-white"
       data-testid="office-docx"

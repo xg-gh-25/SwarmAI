@@ -14,12 +14,15 @@ import { rawFileUrl } from '../utils/rawFileUrl';
 
 interface RendererProps {
   filePath: string;
+  /** Opens the file by address when it is outside the home folder (rawFileUrl). */
+  ticket?: string;
   fileName: string;
   onStatusInfo?: (info: { dimensions?: string }) => void;
 }
 
 export default function VideoRenderer({
   filePath,
+  ticket,
   fileName,
   onStatusInfo,
 }: RendererProps) {
@@ -36,7 +39,7 @@ export default function VideoRenderer({
     onStatusInfo?.({ dimensions });
   }, [onStatusInfo]);
 
-  const src = rawFileUrl(filePath);
+  const src = rawFileUrl(filePath, undefined, ticket);
 
   return (
     <div className="flex flex-col items-center justify-center h-full w-full p-4">

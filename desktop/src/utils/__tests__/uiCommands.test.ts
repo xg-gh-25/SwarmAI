@@ -242,7 +242,7 @@ describe('dispatchUiCommand — Canvas command results (canvas-proprioception §
     dispatchUiCommand('open-canvas-file', '/etc/passwd', 'tab-A');
     dispatchUiCommand('open-canvas-file', undefined, 'tab-A');
     expect(results(spy).map((r) => [r.result, r.reason])).toEqual([
-      ['ignored', 'path must be workspace-relative'],
+      ['ignored', 'write the path out: relative to the workspace, or absolute, without ~ or ..'],
       ['ignored', 'absolute paths are not allowed in this session'],
       ['ignored', 'no path given'],
     ]);

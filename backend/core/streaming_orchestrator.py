@@ -38,6 +38,7 @@ from .session_healing import get_process_rss_mb
 from .stream_rate import StreamRateMeter
 from .ui_actions import (
     build_ui_command_event,
+    folder_refusal,
     UI_ACTION_FULL_TOOL_NAME,
 )
 
@@ -2575,7 +2576,9 @@ class StreamingOrchestrator:
                                 allow_abs=not _has_chan,
                                 brain=block.input.get("brain"),
                             )
-                            if _ui_ev is not None:
+                            # a folder: the tool's own answer says so, and nothing opens
+                            if _ui_ev is not None and not (
+                                    _ui_ev.get("path") and await asyncio.to_thread(folder_refusal, _ui_ev["path"])):
                                 yield _ui_ev
                             # fall through: do NOT `continue` — the SDK runs the tool
                             # and returns its ack result to the agent normally.

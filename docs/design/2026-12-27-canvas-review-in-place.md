@@ -1,7 +1,7 @@
 ---
 title: Canvas — read, comment, edit and finish in one place
 created: 2026-12-27
-updated: 2026-12-28
+updated: 2026-12-29
 status: active
 ---
 # Canvas: read, comment, edit and finish in one place
@@ -203,6 +203,8 @@ As built (`file-viewer/review/`, `common/changes/`, `common/RoundComments.tsx`):
   opens and writes that entry.
 - Not while this chat's turn runs. Every save checks the revision it was read at; a file that
   changed on disk is never overwritten. Files outside the workspace stay read-only.
+  On the person's own computer one opens wherever it is, with a line above it that says so; it
+  takes comments and has no versions.
 
 ## 6. Backend contract (versions and comments)
 
@@ -307,7 +309,8 @@ As built (`file-viewer/SendOut.tsx`):
   the page has no permission to write files. The file is created, never written over. In a
   browser it is a download.
 - `GET /workspace/file/raw` takes `session_id` and then reads what `GET /workspace/file` reads
-  for that session, so a listed file outside home can be saved too; with `download` it has no
+  for that session, so a listed file outside home can be saved too, as can any file the person
+  opened on their own computer; with `download` it has no
   size limit and is sent as an attachment.
 - Attaching has no message of its own: the message box shows the file, or why it refused it.
 - Destinations are `send_out_destinations` in the app's settings (`PUT /settings`, the

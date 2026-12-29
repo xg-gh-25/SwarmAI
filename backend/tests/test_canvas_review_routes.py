@@ -85,11 +85,14 @@ def test_a_workspace_outside_the_home_folder_has_its_versions_too(client, ws, tm
     first = listed["versions"][-1]["id"]
     assert client.get(f"/api/canvas/versions/{first}/content", params={"session_id": SID}).json()["content"] == "one\n"
     assert _restore(client, first, listed["revision"]).status_code == 200 and f.read_text() == "one\n"
-    # a link in the workspace is no way to what is outside it
+    # a link in the workspace is no way to what is outside it: not for an agent, and the person,
+    # who may read any file here, cannot write through it
     secret = tmp_path / "secret.md"
     secret.write_text("s")
     (ws / "Out" / "link.md").symlink_to(secret)
-    assert client.get("/api/workspace/file", params={"path": str(ws / "Out" / "link.md")}).status_code == 400
+    link = {"path": str(ws / "Out" / "link.md")}
+    assert client.get("/api/workspace/file", params=link, headers=_agent()).status_code == 400
+    assert client.put("/api/workspace/file", params=link, json={"content": "x"}).status_code == 400
 
 
 def test_save_list_read_restore(client, ws):
@@ -350,7 +353,7 @@ def test_comments_need_a_session_a_caller_and_a_readable_file(client, ws):
     assert client.get(other).status_code == 404
     assert client.post(other + "/clear").status_code == 404
     assert client.post(other, json={"comment": {"path": str(f), "text": "x", "anchor": {"kind": "file"}}}).status_code == 404
-    assert _post(client, "/etc/passwd").status_code == 400
+    assert _post(client, "/dev/null").status_code == 400
     none = {caller_identity.HEADER: ""}
     for method, url in (("post", BASE), ("post", BASE + "/sent"), ("post", BASE + "/clear"),
                         ("delete", BASE + "/c1")):

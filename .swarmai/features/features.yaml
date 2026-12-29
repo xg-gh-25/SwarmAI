@@ -855,3 +855,15 @@ features:
     owns:
       - desktop/src/components/swarm-out/
     spec: specs/page-fit-swarm-out-x6fg.spec.ts
+  - id: canvas-file-elsewhere-u7cb
+    title: A file outside the workspace opens in the Canvas, read-only
+    reach: Ask Swarm to open a page or a document by its whole path (one in /tmp)
+    expect: It opens and says that it is outside the workspace and read-only; a picture in the document shows; a page's own scripts cannot read any other file of the computer
+    target: app
+    owns:
+      - backend/core/file_ticket.py
+      - backend/core/ui_actions.py
+      - desktop/src/components/common/ReadOnlyNote.tsx
+      - desktop/src/components/file-viewer/utils/rawFileUrl.ts
+      - desktop/src/utils/uiCommands.ts
+    spec: specs/canvas-file-elsewhere-u7cb.spec.ts

@@ -105,6 +105,8 @@ const LOGICAL_WIDTH = 1200;
 interface RendererProps {
   filePath: string;
   fileName: string;
+  /** Opens the page by address when it is outside the home folder (rawFileUrl). */
+  ticket?: string;
   /** The chat session a file outside home was surfaced in (it is readable through it). */
   sessionId?: string;
   /** Changes when the file was written again: the page is loaded again, and stays in place. */
@@ -231,6 +233,7 @@ export default function HtmlRenderer({
   filePath,
   fileName,
   sessionId,
+  ticket,
   reload = 0,
   onEscape,
   onSave,
@@ -497,7 +500,7 @@ export default function HtmlRenderer({
   // (dev=8000 / desktop=dynamic / Hive=same-origin) — never hardcode host/port —
   // and encode the path (paths contain spaces/CJK). The open-in-browser fallback uses
   // the same endpoint without the page's script.
-  const rawUrl = src ?? canvasPageUrl(filePath, load.nonce, load.hash);
+  const rawUrl = src ?? canvasPageUrl(filePath, load.nonce, load.hash, ticket);
 
   // Open the system browser (escape hatch for a report that fetches files next to
   // it, which the opaque-origin iframe sandbox blocks). It opens on the read-only

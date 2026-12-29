@@ -45,8 +45,8 @@ Import-light on purpose (stdlib only): SwarmAI's CLIs import :func:`client_heade
 Public: ``Caller``, ``HEADER``, ``ENV``, ``NONE``, ``SYSTEM``, ``HIVE``, ``PERSON``,
 ``registry``, ``start_person``, ``person_key``, ``agent_key``, ``rebind_agent``,
 ``revoke_agent``, ``issue_job``, ``revoke``, ``resolve``, ``client_headers``,
-``CallerRefused``, ``NotThePerson``, ``speaks_for_person``, ``is_script_job``,
-``require_person``, ``of_request``, ``journal_actor``.
+``CallerRefused``, ``NotThePerson``, ``speaks_for_person``, ``is_person_here``,
+``is_script_job``, ``require_person``, ``of_request``, ``journal_actor``.
 """
 from __future__ import annotations
 
@@ -308,6 +308,12 @@ def speaks_for_person(caller: "Caller") -> bool:
     if caller.kind == "person":
         return True
     return caller.kind == "hive" and caller.id is None and _hive_mode()
+
+
+def is_person_here(caller: "Caller") -> bool:
+    """*caller* is the person at this computer: the key of the installed app. Never on a Hive,
+    where the person's web login is ``person`` too, but the computer is not the person's."""
+    return caller.kind == "person" and not _hive_mode()
 
 
 def is_script_job(caller: "Caller") -> bool:

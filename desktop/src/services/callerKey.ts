@@ -17,7 +17,9 @@
  * read with the person's own review-system logins) and the versions of a Canvas file
  * (`services/canvasVersions.ts`: whether the person may restore one), the store backups
  * (`services/storeBackup.ts`) and who gets no automatic reply (`services/inboxAuto.ts`);
- * they are read when a card, page or file opens, never polled.
+ * they are read when a card, page or file opens, never polled. A file read by its whole path
+ * always carries it (`isWholePathRead`, asked by api.ts for every read): the daemon opens one
+ * outside the home folder for the person only.
  *
  * The daemon makes a new key each time it starts; the shell claims it again and sends
  * `caller-key-changed`, and this module fetches it again. Off the desktop (a Hive in a
@@ -90,6 +92,20 @@ export function callerKeyHeader(method: string | undefined, url: string, read = 
   return isDaemonUrl(url) ? { [CALLER_KEY_HEADER]: callerKey } : {};
 }
 
+/** What the viewer reads a file with (backend routers/workspace_api `_elsewhere`). */
+const FILE_READ = /^\/workspace\/(?:file(?:\/(?:raw|preview|meta|committed))?|content-url)$/;
+/** From the root of a disk or of the home folder: every path in the workspace is relative. */
+const WHOLE_PATH = /^(?:[/~\\]|[A-Za-z]:[\\/])/;
+
+export const isWholePath = (path: string): boolean => WHOLE_PATH.test(path);
+
+/** Whether an api read (`url` below /api, its `params`) names a file by its whole path. In one
+ *  place, so that no view of a file can forget the key; the preflight it costs is one a file. */
+export function isWholePathRead(url: string | undefined, params: unknown): boolean {
+  const path = (params as { path?: unknown } | null | undefined)?.path;
+  return typeof path === 'string' && isWholePath(path) && FILE_READ.test(url ?? '');
+}
+
 /** Whether a daemon answer is its refusal of a write without a valid key: 401 with a
  *  ``detail`` naming the header (not a 401 a route answers itself). */
 export function isCallerKeyRefusal(status: number | undefined, body: unknown): boolean {
@@ -106,9 +122,9 @@ export function isCallerKeyRefusal(status: number | undefined, body: unknown): b
   return typeof detail === 'string' && detail.toLowerCase().includes(CALLER_KEY_HEADER.toLowerCase());
 }
 
-/** The key to send a refused write again with, or null (do not retry). ``sentKey`` is the
- *  key the refused write carried (null: none). A key fetched since then is used as it is;
- *  else the shell claims it again, once for all the writes refused at the same time. */
+/** The key to send a refused request again with, or null (do not retry). ``sentKey`` is the
+ *  key the refused request carried (null: none). A key fetched since then is used as it is;
+ *  else the shell claims it again, once for all that was refused at the same time. */
 export async function keyForRetry(sentKey: string | null): Promise<string | null> {
   if (!isDesktop()) return null;
   if (callerKey && callerKey !== sentKey) return callerKey;

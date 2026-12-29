@@ -1,6 +1,6 @@
 ---
 created: 2026-10-31
-updated: 2026-11-01
+updated: 2026-12-29
 title: "Swarm Out 能力登记表：一张操作表、从表生成的门、写清楚它挡不住什么"
 status: r4 — 第一阶段已实现（§10 记录和设计的出入）；devtools 已默认关（human-proof §8）；第二阶段未排期，方向待重定（见 human-proof 的 status）
 related: docs/design/2026-10-30-dispatch-center.md · docs/design/2026-10-31-swarm-out-run-review.md · docs/design/2026-10-31-swarm-run.md（§5.6 Conductor、§5.8 代答、P0-c）
@@ -179,7 +179,9 @@ class Op:
   文件（解析后判断，符号链接也算）。原因：放绝对路径的话，页面可以同源 fetch 读到整个 home 下的文件
   （如 `~/.aws`）。令牌只在内存里，daemon 重启即失效。
 - **不发令牌的目录（审查后加）：** home 及以上、home 下一级（`~/Desktop`、`~/Downloads`、`~/.swarm-ai`）、工作区根；
-  这些文件回落到 raw URL。任何以 `.` 开头的路径段（`.env`、`.git/config`）不回答。
+  这些文件回落到 raw URL。主目录和工作区之外、只有本人能打开的文件也一样（2026-12-29）：目录可能是整个
+  `/tmp`，所以不发目录令牌，返回 `{url: null, ticket}`，raw URL 带上只对这一个文件有效的 `ticket`
+  （`core/file_ticket.py`）。任何以 `.` 开头的路径段（`.env`、`.git/config`）不回答。
 - **内容 origin 的响应带 `connect-src 'self'; form-action 'none'`：** 页面能 fetch 同目录的文件，不能 fetch 别的站；
   CDN 的脚本和图片照常加载，所以经图片 URL 带出数据仍可能（残留，下面"仍然存在"）。
 - 报告里的相对链接和 fetch 解析到同目录的文件，能用了。

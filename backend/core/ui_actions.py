@@ -16,11 +16,11 @@ Security model (the whole point of this module — Gate-1 hardened):
 3. **Non-destructive nav/display only.** Run 2's allowlist is limited to opening
    Canvas, switching a fullscreen nav overlay, and returning to chat — all
    `window`-target. Two carry one data field, each per-cmd and validated:
-   open-canvas-file a workspace-relative `path`, show-brain-hub a `brain` project
+   open-canvas-file a `path` (absolute only from a desktop chat), show-brain-hub a `brain` project
    name (it only selects which Brain the Hub opens). Explicitly EXCLUDED (would be a
    real hazard if reachable): `open-terminal-here` (spawns a PTY),
-   `inject-chat-input` (could self-drive the chat), `open-file` (its resolver
-   allows arbitrary host paths → information disclosure — Gate-1 BLOCK 3).
+   `inject-chat-input` (could self-drive the chat), `open-file` (a raw event with no
+   check of the session: an absolute path from a channel would disclose a host file).
 4. **Frontend owns the mapping (defense in depth).** The SSE event carries `cmd`
    (+ event/target for logging parity), but the frontend derives its dispatch
    event+target from ITS OWN cmd-keyed table — it does not trust the wire's event
@@ -39,6 +39,8 @@ SENSE snapshot → the agent verifies the effect took hold.
 """
 from __future__ import annotations
 
+import asyncio
+import glob
 import logging
 import re
 import os
@@ -66,13 +68,13 @@ class UiCommandEntry(TypedDict):
 # is NEVER added without an explicit human decision (STEERING / EVALUATE gate).
 UI_COMMAND_ALLOWLIST: dict[str, UiCommandEntry] = {
     "open-canvas": {"event": "swarm:open-canvas", "target": "window"},
-    # open-canvas-file: open a CURRENT-workspace file in Canvas (run_c0550cc2). This
-    # is DISTINCT from the dropped raw `open-file`: it carries a `path` that rides the
-    # EXISTING generic swarm:open-file → /workspace/file/resolve filter, which is
-    # workspace-scoped and rejects abs/host paths + `..` traversal (returns 400 →
-    # frontend drops). So ui_action adds NO path validation of its own — the generic
-    # canvas file filter is the single authority. document-target (all open-file
-    # dispatchers listen on document, per useCanvasHost EVENT-TARGET CONTRACT).
+    # open-canvas-file: open a file in Canvas. This is DISTINCT from the dropped raw
+    # `open-file`: build_ui_command_event decides per session whether an absolute path
+    # may go out at all. The app then opens it like a click of the person's: it reads the
+    # file with the person's own key, so what opens is decided by the read route alone
+    # (routers/workspace_api `_elsewhere`), read-only outside the workspace.
+    # document-target (all open-file dispatchers listen on document, per useCanvasHost
+    # EVENT-TARGET CONTRACT).
     "open-canvas-file": {"event": "swarm:open-file", "target": "document"},
     # Canvas layout commands (canvas-proprioception.md §4): fold to the side rail and
     # pick the Artifacts / Changes tab. Payload-less (the tab is part of the command
@@ -194,11 +196,30 @@ _CANVAS_CMDS = frozenset({"open-canvas", "open-canvas-file", "fold-canvas",
                           "canvas-tab-artifacts", "canvas-tab-changes"})
 
 # Commands that carry a `path` payload (per-cmd opt-in, mirroring the frontend's
-# "re-introduce a payload ONLY per-cmd" rule). ONLY open-canvas-file: its path is
-# NOT validated here — it rides the generic workspace-scoped swarm:open-file filter
-# (/workspace/file/resolve), which is the single authority that rejects abs/host
-# paths + `..`. A pure-nav command never gains a path key even if one is supplied.
+# "re-introduce a payload ONLY per-cmd" rule). ONLY open-canvas-file: its shape is
+# checked in build_ui_command_event, a folder in folder_refusal, and what may be read by
+# the read route. A pure-nav command never gains a path key even if one is supplied.
 _PATH_CARRYING_CMDS = frozenset({"open-canvas-file"})
+
+
+def _workspace() -> str:
+    from config import get_swarmws
+    return str(get_swarmws())
+
+
+def folder_refusal(path: object) -> Optional[str]:
+    """What the agent is told when open-canvas-file names a folder, else None (also for a
+    file that is not there yet: the app looks for it again). A relative path is looked for
+    where the app looks: in the workspace, then in each project. Asks the disk: blocking."""
+    if not isinstance(path, str) or not path:
+        return None
+    ws = _workspace()
+    places = [os.path.join(ws, path)]
+    if not os.path.isabs(path) and not os.path.lexists(places[0]):
+        places = [os.path.join(p, path) for p in glob.glob(os.path.join(glob.escape(ws), "Projects", "*"))]
+    if not any(os.path.isdir(p) for p in places) or any(os.path.isfile(p) for p in places):
+        return None
+    return f"'{path}' is a folder. open-canvas-file shows one file: give the path of a file in it."
 
 # show-brain-hub may name ONE Brain to open (e.g. the one just created). The name is a
 # project name (the create_project rule), never a path: it only selects a Brain in
@@ -221,7 +242,7 @@ def build_ui_command_event(
     and IGNORED for every other (pure-nav) command. This function IS a
     session-type security gate for the path (run_c0550cc2 / run_cbaecb86) — it is
     the *sole authority* on whether the agent may reach the resolver with an
-    absolute host path:
+    absolute host path (which file it then opens is the read route's to say):
 
       * ``..`` traversal is ALWAYS rejected (every session type).
       * an ABSOLUTE path is rejected UNLESS ``allow_abs`` is True. The caller sets
@@ -363,15 +384,17 @@ def get_ui_mcp_server():
         UI_ACTION_TOOL_NAME,
         (
             "Act on your OWN UI in the SwarmAI desktop app: open a panel, switch a "
-            "navigation view, or open one of THIS session's workspace files in Canvas. "
+            "navigation view, or open a file of this computer in Canvas. "
             "Use ONLY when the user asks you to show/open/fold something in the app. "
             f"cmd MUST be one of: {_cmd_list}. Canvas: 'open-canvas' opens and unfolds "
             "it, 'fold-canvas' folds it to the side rail, 'canvas-tab-artifacts' / "
             "'canvas-tab-changes' pick its tab (they do not open a closed or folded "
             "Canvas: for \"show me the changes\" call open-canvas, then "
             "canvas-tab-changes), 'open-canvas-file' shows a file — pass "
-            "`path` = the workspace-relative file path (e.g. 'Knowledge/Designs/foo.md'); "
-            "only files inside the workspace open. A file with unsaved edits is never "
+            "`path` = a workspace-relative file path (e.g. 'Knowledge/Designs/foo.md'), or in a "
+            "desktop chat the absolute path of any file on this computer, written out without "
+            "~ or .. (outside the workspace it opens read-only). A folder does not open. A file "
+            "with unsaved edits is never "
             "replaced (the open is ignored). 'show-brain-hub' takes an optional `brain` = a "
             "project name to open that Brain's page instead of the Hub home. Opening or folding while you are still "
             "answering applies when the answer finishes. Each outcome shows in the next "
@@ -395,6 +418,9 @@ def get_ui_mcp_server():
                 }],
                 "is_error": True,
             }
+        folder = await asyncio.to_thread(folder_refusal, path) if cmd in _PATH_CARRYING_CMDS else None
+        if folder:
+            return {"content": [{"type": "text", "text": folder}], "is_error": True}
         # The orchestrator emits the ui_command SSE event on observing this call.
         # The ack points the agent at the passive next-turn SENSE readback (what to
         # verify in "## Current UI State") — it is NOT synchronous confirmation.

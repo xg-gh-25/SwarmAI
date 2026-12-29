@@ -12,15 +12,18 @@ import { rawFileUrl } from '../utils/rawFileUrl';
 
 interface RendererProps {
   filePath: string;
+  /** Opens the file by address when it is outside the home folder (rawFileUrl). */
+  ticket?: string;
   fileName: string;
 }
 
 export default function AudioRenderer({
   filePath,
+  ticket,
   fileName,
 }: RendererProps) {
   const { t } = useTranslation();
-  const src = rawFileUrl(filePath);
+  const src = rawFileUrl(filePath, undefined, ticket);
 
   return (
     <div className="flex flex-col items-center justify-center h-full w-full gap-6 p-8">

@@ -185,6 +185,39 @@ describe('callerKey', () => {
       expect(invokeMock).not.toHaveBeenCalled();
     });
 
+    it('a file read by its whole path carries the key, whichever view asks; a workspace path does not', async () => {
+      const { api, sent } = await axiosWith(() => 200);
+      mod._setCallerKeyForTest('k-p');
+      const read = async (url: string, path: string) => {
+        await api.get(url, { params: { path } });
+        return sent.at(-1)!.key;
+      };
+      for (const url of ['/workspace/file', '/workspace/file/raw', '/workspace/file/preview', '/workspace/file/meta',
+        '/workspace/file/committed', '/workspace/content-url']) {
+        for (const path of ['/Volumes/work/a.md', '~/a.md', 'D:\\a.md', 'D:/a.md', '\\\\nas\\a.md']) expect(await read(url, path)).toBe('k-p');
+        expect(await read(url, 'Knowledge/a.md')).toBeUndefined();
+      }
+      // it only looks a name up, and other routes' paths are not files to show
+      expect(await read('/workspace/file/resolve', '/tmp/a.md')).toBeUndefined();
+      expect(await read('/workspace/tree', '/tmp/a.md')).toBeUndefined();
+    });
+
+    it('a file read refused for an old key is asked again once with a fresh one; with a good key it is not', async () => {
+      const first = await axiosWith((n) => (n === 1 ? 400 : 200));
+      mod._setCallerKeyForTest('k-old');
+      invokeMock.mockResolvedValueOnce('k-new');
+      await first.api.get('/workspace/file/meta', { params: { path: '/tmp/a.png' } });
+      expect(first.sent.map((s) => s.key)).toEqual(['k-old', 'k-new']);
+
+      const good = await axiosWith(() => 400);
+      invokeMock.mockResolvedValueOnce('k-new');
+      await expect(good.api.get('/workspace/file', { params: { path: '/dev/null' } })).rejects.toMatchObject({ statusCode: 400 });
+      expect(good.sent).toHaveLength(1);
+      invokeMock.mockClear();
+      await expect(good.api.get('/workspace/file', { params: { path: 'a/../../b' } })).rejects.toMatchObject({ statusCode: 400 });
+      expect(invokeMock).not.toHaveBeenCalled();
+    });
+
     it("a route's own 401 (not the key refusal) is not retried", async () => {
       const { default: api } = await import('../api');
       const { AxiosError } = await import('axios');

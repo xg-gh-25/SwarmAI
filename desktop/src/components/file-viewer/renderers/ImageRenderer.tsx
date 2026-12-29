@@ -39,6 +39,8 @@ import {
 
 interface RendererProps {
   filePath: string;
+  /** Opens the file by address when it is outside the home folder (rawFileUrl). */
+  ticket?: string;
   fileName: string;
   mimeType: string;
   onStatusInfo?: (info: { dimensions?: string }) => void;
@@ -74,6 +76,7 @@ const ZOOM_STEP = 0.1;
 
 export default function ImageRenderer({
   filePath,
+  ticket,
   fileName,
   mimeType,
   onStatusInfo,
@@ -342,7 +345,7 @@ export default function ImageRenderer({
   // Stream from the raw endpoint (Cycle C, run_b454ce39) — same pattern as
   // Video/AudioRenderer. Avoids the +33% base64 bloat + a decoded copy pinned in
   // the JS content cache until tab close.
-  const rawUrl = src ?? rawFileUrl(filePath);
+  const rawUrl = src ?? rawFileUrl(filePath, undefined, ticket);
   // an address of its own for every read: for one it has seen, the webview may show the picture
   // it still holds, also after the file was written again
   const read = useMemo(() => `${Date.now()}-${++reads}`, [filePath, reload]); // eslint-disable-line react-hooks/exhaustive-deps -- a new read, not its value

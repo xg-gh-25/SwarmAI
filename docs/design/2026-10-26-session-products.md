@@ -2,7 +2,7 @@
 title: What a session produced reaches the user (any task, any location, any kind)
 date: 2026-10-26
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-29
 status: v4 accepted; steps 1-4 implemented (0d3ad8802, 5c41892d6, 433710789 + 7b877d1c7, 6f62c3a55), awaiting Gawan's light/dark check; step 5 (spec v6) pending
 ---
 
@@ -139,6 +139,10 @@ instead of being dropped. `_owning_tree` / `auto_commit` are not widened.
 - `useCanvasHost` sends the tab's session id and stores it on the opened `CanvasFile`, so
   the following `GET /workspace/file` / preview reads carry it and the existing
   per-session allowlist applies. `_resolve_file_path` and every PUT path are unchanged.
+  Since 2026-12-29 the person needs no session for it: on their own computer the read routes
+  open any ordinary file for the person's caller key, read-only outside the workspace
+  (`workspace_api._elsewhere`). The allowlist still decides for an agent, a job, a request
+  without a key, and everybody on a Hive.
 - The inline file chip uses the markdown link look, title `Open in Canvas`.
 
 ## 4. Registration checklist for the new block
@@ -174,7 +178,7 @@ I/O, nothing per token, nothing on send. Resolve: one small JSON read per click 
    `turn_deliverables` as today.
 8. Resolve: one match opens it over a same-named SwarmWS or main file; several → 409; none
    → cascade; no `session_id` → today's result; an outside-home product readable only
-   with its session id.
+   with its session id (by the person at their own computer: always, §3.4).
 9. Chip: link classes, title, sends the tab's session id.
 
 Each fix gets a mutation check.

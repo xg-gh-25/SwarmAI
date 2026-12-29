@@ -3,7 +3,7 @@ title: What reads a session's landings besides the turn card
 status: implemented v4 (2026-10-25; three design reviews)
 date: 2026-10-25
 created: 2026-10-25
-updated: 2026-10-25
+updated: 2026-12-29
 owner: Gawan
 ---
 
@@ -60,7 +60,9 @@ only when all hold:
 
 The map grants no access: the mapped target passes the route's own guard on its own
 (home-only, or its own exact membership in `allowed_external`; the original path's
-membership does not carry over). A main checkout outside `$HOME` is not mapped.
+membership does not carry over). A main checkout outside `$HOME` is mapped only for the
+person at their own computer, who may read any ordinary file there (2026-12-29,
+`workspace_api._elsewhere`).
 
 The file shown is main's current version, as for a pipeline run (pipeline-run-worktree
 §6.4); a turn card's diff still shows the turn's own trees.
@@ -70,7 +72,7 @@ The file shown is main's current version, as for a pipeline run (pipeline-run-wo
 with `map_landed=True`, which tries `run_worktree.landed_path`, then
 `session_landings.landed_path(p, session_id)`. Write routes are unchanged. Of the
 callers, only `/file` and `/file/preview` already send `session_id` (the Artifacts
-rail does; a turn card's open does not; `rawFileUrl` deliberately sends none); the
+rail does; a turn card's open does not; `rawFileUrl` deliberately sends none, but the file's ticket when it is outside `$HOME`); the
 others use rule 2's "any key" and so map only an unambiguous name.
 
 **Artifacts.** `canvas_session.artifact_rows(rows, workspace, session_id)` computes

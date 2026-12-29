@@ -29,6 +29,7 @@
   "saveShortcut": "保存（{{mod}}+S）",
   "comment": "评论",
   "readonlyBanner": "系统默认 — 此文件由 SwarmAI 管理，每次启动时都会刷新。",
+  "outsideBanner": "这个文件在工作区之外，在这里只能看，不能改。",
   "largePreviewNotice": "文件太大，无法绘制预览，这里显示它的源码；要修改请切换到“编辑”。",
   "linesChanged_one": "{{count}} 行已改动",
   "linesChanged_other": "{{count}} 行已改动",

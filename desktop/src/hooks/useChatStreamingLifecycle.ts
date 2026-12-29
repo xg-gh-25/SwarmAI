@@ -2409,8 +2409,7 @@ export function useChatStreamingLifecycle(
           // Pass cmd + (for the one path-carrying cmd, open-canvas-file) the DATA
           // path. dispatchUiCommand still derives event+target from its OWN table
           // (never the wire); the path is a data arg it forwards ONLY for a
-          // path-carrying cmd, then the workspace-scoped /workspace/file/resolve
-          // filters it. Pure-nav cmds stay payload-less (run_c0550cc2).
+          // path-carrying cmd, and the read route decides what it opens. Pure-nav cmds stay payload-less (run_c0550cc2).
           const _uev = event as unknown as Record<string, unknown>;
           // Pass this stream's CAPTURED origin tab (capturedTabId — the same value
           // _stampTab aliases for the file_changed sibling above) so an agent

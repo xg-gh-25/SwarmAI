@@ -6,7 +6,7 @@ import { ErrorCodes } from '../types';
 import { getApiBaseUrl } from './tauri';
 import { asked, BACKGROUND_TIMEOUT_MS, enter, readName } from './reads';
 import { answered } from './pageWatch';
-import { CALLER_KEY_HEADER, callerKeyHeader, isCallerKeyRefusal, isDaemonUrl, isUnsafeMethod, keyForRetry } from './callerKey';
+import { CALLER_KEY_HEADER, callerKeyHeader, isCallerKeyRefusal, isDaemonUrl, isUnsafeMethod, isWholePathRead, keyForRetry } from './callerKey';
 
 // ---------------------------------------------------------------------------
 // Global rate-limit registration callback
@@ -53,10 +53,11 @@ function fullUrl(config: InternalAxiosRequestConfig): string {
 
 api.interceptors.request.use((config) => {
   config.baseURL = `${getApiBaseUrl()}/api`;
-  // the person's caller key on writes to the daemon, and on a read that asks for it
-  // (services/callerKey.ts)
+  // the person's caller key on writes to the daemon, and on a read that asks for it or names
+  // a file by its whole path (services/callerKey.ts)
   const url = fullUrl(config);
-  for (const [name, value] of Object.entries(callerKeyHeader(config.method, url, config.callerKeyOnRead === true))) {
+  const read = config.callerKeyOnRead === true || isWholePathRead(config.url, config.params);
+  for (const [name, value] of Object.entries(callerKeyHeader(config.method, url, read))) {
     config.headers[name] = value;
   }
   return config;
@@ -219,13 +220,16 @@ export class ApiError extends Error {
 /** A request config marked once it was sent again after a caller-key refusal. */
 type RetriableConfig = InternalAxiosRequestConfig & { _callerKeyRetried?: boolean };
 
-/** A write the daemon refused for want of a valid caller key, sent again once with a fresh
- *  key (services/callerKey.ts keyForRetry); null when it is not such a write or has no key. */
+/** What the daemon refused for want of a valid caller key, sent again once with a fresh key
+ *  (services/callerKey.ts keyForRetry): a write (401), or a file read by its whole path, which
+ *  the home rule refuses to anybody else (400). Null when it is neither or the key was good. */
 async function retryWithFreshKey(error: AxiosError): Promise<AxiosResponse | null> {
   const config = error.config as RetriableConfig | undefined;
   if (!config || config._callerKeyRetried) return null;
-  if (!isCallerKeyRefusal(error.response?.status, error.response?.data)) return null;
-  if (!isUnsafeMethod(config.method) || !isDaemonUrl(fullUrl(config))) return null;
+  const refused = isUnsafeMethod(config.method)
+    ? isCallerKeyRefusal(error.response?.status, error.response?.data)
+    : error.response?.status === 400 && isWholePathRead(config.url, config.params);
+  if (!refused || !isDaemonUrl(fullUrl(config))) return null;
   const sent = config.headers?.[CALLER_KEY_HEADER];
   const key = await keyForRetry(typeof sent === 'string' && sent ? sent : null);
   if (!key) return null;

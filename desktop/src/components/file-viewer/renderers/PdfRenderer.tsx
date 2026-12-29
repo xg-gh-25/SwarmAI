@@ -22,6 +22,8 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 
 interface RendererProps {
   filePath: string;
+  /** Opens the file by address when it is outside the home folder (rawFileUrl). */
+  ticket?: string;
   fileName: string;
   /** Another address than the file's: an older version of it. */
   src?: string;
@@ -42,6 +44,7 @@ type ZoomMode = 'fit-width' | 'fit-page' | 'manual';
  */
 const PdfRenderer = memo(function PdfRenderer({
   filePath,
+  ticket,
   fileName,
   src,
 }: RendererProps) {
@@ -58,7 +61,7 @@ const PdfRenderer = memo(function PdfRenderer({
   // Stream from the raw endpoint (Cycle C, run_b454ce39) — react-pdf v10 accepts
   // a URL string as `file`; avoids decoding a whole base64 PDF into a Uint8Array
   // held in memory.
-  const fileSource = src ?? rawFileUrl(filePath);
+  const fileSource = src ?? rawFileUrl(filePath, undefined, ticket);
 
   /** Calculate pixel width for current zoom mode. */
   const getPageWidth = useCallback((): number | undefined => {

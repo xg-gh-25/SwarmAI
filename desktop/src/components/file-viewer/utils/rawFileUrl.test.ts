@@ -24,7 +24,7 @@ vi.mock('../../../services/tauri', () => ({
 const get = vi.fn();
 vi.mock('../../../services/api', () => ({ default: { get: (...a: unknown[]) => get(...a) } }));
 
-import { contentFileUrl, rawFileUrl } from './rawFileUrl';
+import { canvasPageUrl, contentFileUrl, rawFileUrl } from './rawFileUrl';
 
 beforeEach(() => {
   getApiBaseUrl.mockReset();
@@ -71,6 +71,12 @@ describe('rawFileUrl', () => {
     expect(rawFileUrl('deck.pdf')).not.toContain('session_id');
     expect(rawFileUrl('/tmp/deck.pdf', 's 1')).toBe('http://localhost:18321/api/workspace/file/raw?path=%2Ftmp%2Fdeck.pdf&session_id=s%201');
   });
+
+  it('carries the ticket of a file outside home, for a page of the Canvas too', () => {
+    getApiBaseUrl.mockReturnValue('');
+    expect(rawFileUrl('/tmp/a.png', undefined, 't&1')).toBe('/api/workspace/file/raw?path=%2Ftmp%2Fa.png&ticket=t%261');
+    expect(canvasPageUrl('/tmp/a.html', 'n1', '#x', 't1')).toBe('/api/workspace/file/raw?path=%2Ftmp%2Fa.html&ticket=t1&canvas=n1#x');
+  });
 });
 
 describe('contentFileUrl (what the system browser opens)', () => {
@@ -78,6 +84,12 @@ describe('contentFileUrl (what the system browser opens)', () => {
     getApiBaseUrl.mockReturnValue('');
     get.mockResolvedValueOnce({ data: { url: null } });
     expect(new URL(await contentFileUrl('a.html')).href).toBe(`${window.location.origin}/api/workspace/file/raw?path=a.html`);
+  });
+
+  it('a page only the person may read opens by its ticket: its folder is not served', async () => {
+    getApiBaseUrl.mockReturnValue('http://localhost:18321');
+    get.mockResolvedValueOnce({ data: { url: null, ticket: 't1' } });
+    expect(await contentFileUrl('/tmp/a.html')).toBe('http://localhost:18321/api/workspace/file/raw?path=%2Ftmp%2Fa.html&ticket=t1');
   });
 
   it('a page outside home falls back to the raw file through its session', async () => {

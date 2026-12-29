@@ -15,7 +15,7 @@
  *
  * Backend counterpart: backend/core/ui_actions.py UI_COMMAND_ALLOWLIST. Run 2
  * scope = non-destructive, window-target nav/display only. Deliberately EXCLUDED:
- * open-file (its resolver allows arbitrary host paths → infoleak), toast /
+ * open-file (the raw event, with no check of which chat may name a host path), toast /
  * nav-activate (no live listener), show-library (not in ALL_SHOW_EVENTS).
  *
  * DRIFT IS STRUCTURALLY IMPOSSIBLE ON THIS SIDE (the "shared list" fix): the
@@ -69,10 +69,11 @@ const SWARM_PREFIX = 'swarm:';
 export const UI_COMMAND_TABLE: Record<string, UiCommandEntry> = {
   // Explicit non-overlay commands (NOT in ALL_SHOW_EVENTS):
   'open-canvas': { event: 'swarm:open-canvas', target: 'window' },
-  // open-canvas-file (run_c0550cc2): open a CURRENT-workspace file in Canvas. The
+  // open-canvas-file (run_c0550cc2): open a file in Canvas. The
   // ONLY path-carrying command — it rides the EXISTING document-target
-  // swarm:open-file, whose /workspace/file/resolve is the generic workspace-scoped
-  // filter (rejects abs/host paths + `..`). document-target per useCanvasHost's
+  // swarm:open-file, so the file opens as by a click of the person's: read with their
+  // own key, by the read route's rule (backend routers/workspace_api `_elsewhere`), and
+  // read-only outside the workspace. document-target per useCanvasHost's
   // EVENT-TARGET CONTRACT (all open-file dispatchers listen on document).
   'open-canvas-file': { event: 'swarm:open-file', target: 'document' },
   // Canvas layout (canvas-proprioception §4): payload-less, the tab is part of the
@@ -102,8 +103,8 @@ export const UI_COMMAND_TABLE: Record<string, UiCommandEntry> = {
  * sink for zero benefit. A payload is re-introduced ONLY per-cmd (PATH_CARRYING_CMDS
  * below): open-canvas-file forwards `{ path }` to swarm:open-file — a DATA path, not
  * an event/target (the routing is STILL derived from UI_COMMAND_TABLE, never the
- * wire), and the path is filtered downstream by the workspace-scoped
- * /workspace/file/resolve. show-brain-hub forwards `{ brain }` (a project name,
+ * wire); an absolute one only when the backend allowed this chat to send it, and what it
+ * opens is the read route's to say. show-brain-hub forwards `{ brain }` (a project name,
  * checked against the project-name rule) so the agent can open the Brain it just
  * created. The security crux (backend can't pick the event/target) is unchanged.
  */
@@ -163,14 +164,13 @@ export function dispatchUiCommand(
     // SECURITY (Gate-2 CRITICAL, run_c0550cc2 + run_cbaecb86) — defense in depth: the
     // agent channel is workspace-RELATIVE only, EXCEPT a genuine local-desktop owner
     // session where absolute paths are legitimate. The `path` arrives from the SSE
-    // wire (untrusted per this module's crux), and the downstream
-    // /workspace/file/resolve WILL resolve an absolute host path (/etc/passwd,
-    // ~/.aws/credentials). The BACKEND build_ui_command_event is the sole session-type
+    // wire (untrusted per this module's crux), and the app reads what it names with the
+    // person's own key, which opens any file of this computer. The BACKEND build_ui_command_event is the sole session-type
     // authority: it drops abs/`..` for any channel and, ONLY for local-desktop, admits
     // an absolute path and marks the event allowAbs=true.
-    //   * `~` and `..` are rejected UNCONDITIONALLY here — this ui_command channel is
-    //     workspace-relative BY POLICY, independent of whether the backend can resolve
-    //     the shape. (The backend FileViewer resolver DOES expand a leading `~`→$HOME
+    //   * `~` and `..` are rejected UNCONDITIONALLY here — a path is relative to the
+    //     workspace or written out whole BY POLICY, independent of whether the backend can
+    //     resolve the shape. (The backend FileViewer resolver DOES expand a leading `~`→$HOME
     //     for the HTTP read path; this channel still rejects it on purpose — a `~`/`..`
     //     has no legitimate session-type nuance here.) No wire flag can relax them.
     //   * a leading `/` (absolute) is relaxed ONLY when the backend authored
@@ -178,8 +178,8 @@ export function dispatchUiCommand(
     //     (session-type is backend-only knowledge), so it defers to the backend flag
     //     for that single check while keeping the independent ~/`..` guard intact.
     if (path.startsWith('~') || path.includes('..')) {
-      console.warn(`[ui_command] '${cmd}' rejected ~ or .. path (always workspace-relative)`);
-      ignore('path must be workspace-relative');
+      console.warn(`[ui_command] '${cmd}' rejected ~ or .. path`);
+      ignore('write the path out: relative to the workspace, or absolute, without ~ or ..');
       return false;
     }
     if (path.startsWith('/') && allowAbs !== true) {

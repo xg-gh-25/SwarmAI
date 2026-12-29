@@ -15,16 +15,27 @@
  *
  * @param filePath workspace-relative or absolute file path to stream.
  *
- * A file outside `$HOME` is served only for the session that surfaced it: pass its
- * `sessionId` (the same gate as `GET /workspace/file`). The media renderers do not pass one
- * yet, so such an image, PDF or page still does not show in the Canvas itself.
+ * An address carries no caller key, so a file outside `$HOME` needs one of two things in it:
+ * the `ticket` that `GET /workspace/file/meta` gave the person for this one file (backend
+ * core/file_ticket; what the renderers pass), or the `sessionId` that surfaced it (the same
+ * gate as `GET /workspace/file`).
  */
 import { getApiBaseUrl } from '../../../services/tauri';
 import api from '../../../services/api';
 
-export function rawFileUrl(filePath: string, sessionId?: string): string {
+export function rawFileUrl(filePath: string, sessionId?: string, ticket?: string): string {
   return `${getApiBaseUrl()}/api/workspace/file/raw?path=${encodeURIComponent(filePath)}${
-    sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ''}`;
+    sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ''}${ticket ? `&ticket=${encodeURIComponent(ticket)}` : ''}`;
+}
+
+/** The ticket of a file outside the home folder, for a picture that was not opened by itself
+ *  (one inside a document); undefined for any other file, and when it may not be read. */
+export async function fileTicket(filePath: string): Promise<string | undefined> {
+  try {
+    return (await api.get<{ ticket?: string }>('/workspace/file/meta', { params: { path: filePath } })).data?.ticket;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -32,24 +43,27 @@ export function rawFileUrl(filePath: string, sessionId?: string): string {
  * comments (backend core/canvas_page). `nonce` is this load's own number, which the page's
  * script repeats in every message (../htmlPage); `hash` is where in the page to open it.
  */
-export function canvasPageUrl(filePath: string, nonce: string, hash = ''): string {
-  return `${rawFileUrl(filePath)}&canvas=${nonce}${hash}`;
+export function canvasPageUrl(filePath: string, nonce: string, hash = '', ticket?: string): string {
+  return `${rawFileUrl(filePath, undefined, ticket)}&canvas=${nonce}${hash}`;
 }
 
 /**
  * The URL to open a file in the SYSTEM BROWSER: the daemon's read-only content origin
  * (a second port with no API, serving the file and its directory — backend
  * core/content_origin.py), so a page opened there cannot call the daemon's routes as
- * the App. Falls back to the raw URL when that origin is off (dev, Hive) or the lookup
+ * the App. Falls back to the raw URL when that origin is off (dev, Hive), for a file outside
+ * the home folder (its directory is not served: the answer is its ticket) or when the lookup
  * fails; the raw route sandboxes HTML/SVG with a CSP, so the fallback is opaque too.
  * Always a whole URL: on a Hive's page the raw one is relative, which openExternal refuses.
  */
 export async function contentFileUrl(filePath: string, sessionId?: string): Promise<string> {
+  let ticket: string | undefined;
   try {
-    const r = await api.get<{ url: string | null }>('/workspace/content-url', { params: { path: filePath } });
+    const r = await api.get<{ url: string | null; ticket?: string }>('/workspace/content-url', { params: { path: filePath } });
     if (r.data?.url) return r.data.url;
+    ticket = r.data?.ticket;
   } catch {
     /* fall back below */
   }
-  return new URL(rawFileUrl(filePath, sessionId), window.location.href).href;
+  return new URL(rawFileUrl(filePath, sessionId, ticket), window.location.href).href;
 }
