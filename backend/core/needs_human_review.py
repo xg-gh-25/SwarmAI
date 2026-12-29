@@ -72,6 +72,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
+from core.canvas_noise import NOISE_SEGMENTS
+
 logger = logging.getLogger(__name__)
 
 # Overflow/decay ARCHIVE shard basenames (``<STEM>-archive.md`` or a monthly
@@ -82,7 +84,7 @@ logger = logging.getLogger(__name__)
 # lesson (IMPROVEMENT.md 2026-08-15) this anchoring deliberately avoids.
 _ARCHIVE_BASENAME_RE = re.compile(r"-archive(-\d{4}-\d{2})?\.md$")
 
-__all__ = ["needs_human_review", "ReviewVerdict", "Kind"]
+__all__ = ["needs_human_review", "ReviewVerdict", "Kind", "VIDEO_EXTENSIONS", "is_finished_film"]
 
 # `source-final`: the kind of the old pipeline's finish-time PR-review batch. Nothing
 # mints it since that batch was retired (R3); it stays in the Literal while the
@@ -159,6 +161,29 @@ def _is_overflow_archive(rel_path: str) -> bool:
     parts = [p for p in Path(rel_path).parts if p not in (".", "")]
     base = parts[-1] if parts else ""
     return bool(_ARCHIVE_BASENAME_RE.search(base))
+
+
+#: Videos the Canvas plays (the desktop's fileViewTypes has the same list).
+VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".webm", ".ogv"})
+_FILM_DIRS = frozenset({"assets", "pollinate", "deliverables"})
+
+
+def is_finished_film(rel_path: str) -> bool:
+    """True for a video in a folder of finished work (``Projects/*/assets``,
+    ``Knowledge/Pollinate``, ``deliverables``), whatever git says of it.
+
+    A workspace usually ignores videos because of their size, not because they are no result,
+    and the video skill writes its film to ``<film>/out/``, a folder name that elsewhere means
+    build output. So the one rule for films is here, and the live watcher, the review verdict
+    and the product registry all read it. Its working clips (``build/``) and any vendored or
+    hidden folder stay out.
+    """
+    parts = [p.lower() for p in Path(rel_path).parts if p not in (".", "")]
+    return (Path(rel_path).suffix.lower() in VIDEO_EXTENSIONS
+            and not _FILM_DIRS.isdisjoint(parts[:-1])
+            and NOISE_SEGMENTS.isdisjoint(parts)
+            and "vendor" not in parts and "target" not in parts
+            and not _has_dot_segment(rel_path))
 
 
 def _is_automated_job_output(rel_path: str) -> bool:
@@ -461,6 +486,10 @@ def needs_human_review(
         if _has_dot_segment(rel_path):
             return ReviewVerdict(False, "process", repo)
 
+        # A finished film: ignored by git for its size, still a result.
+        if repo is None and is_finished_film(rel_path):
+            return ReviewVerdict(True, "content", repo)
+
         # Layer 1: git check-ignore in the OWNING tree, on the RELATIVE path.
         ignored = _git_ignored(tree_root, rel_path)
         if ignored is True:
@@ -547,6 +576,9 @@ def needs_human_review_batch(
                 continue
             if _has_dot_segment(rel_path):
                 out[p] = ReviewVerdict(False, "process", repo)
+                continue
+            if repo is None and is_finished_film(rel_path):
+                out[p] = ReviewVerdict(True, "content", repo)
                 continue
             pending.setdefault(tree_root, []).append((p, rel_path, repo))
         except Exception:  # noqa: BLE001 — one bad path never sinks the batch

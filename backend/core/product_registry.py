@@ -50,7 +50,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from core.needs_human_review import _classify_kind, _owning_tree
+from core.needs_human_review import _classify_kind, _owning_tree, is_finished_film
 from utils.file_lock import flock_exclusive, flock_unlock
 
 logger = logging.getLogger(__name__)
@@ -271,6 +271,8 @@ def _under_product_dir(rel_path: str) -> bool:
     secrets or vendored files, by CONSTRUCTION (positive list), not by chasing
     secret filenames (a denylist, which Red-Team proved leaky).
     """
+    if is_finished_film(rel_path):
+        return True      # the video skill's own ``<film>/out/`` is no build output
     parts = [p for p in Path(rel_path).parts if p not in (".", "")]
     # Case-insensitive segment match (macOS/APFS is case-insensitive; Assets==assets).
     lower_parts = {p.lower() for p in parts}
@@ -1007,10 +1009,13 @@ class ProductRegistry:
                     # in-place (Gate-2 meta-review Finding 2: a nested .git or an
                     # .artifacts/runs/** tree can be pathologically large — walking it
                     # fully would stat thousands of byproduct files on a pool worker).
-                    _prune = {s.lower() for s in _DEPENDENCY_SEGMENTS} | {".git", ".artifacts"}
+                    # ``out`` is walked: a finished film is there (is_finished_film)
+                    _prune = ({s.lower() for s in _DEPENDENCY_SEGMENTS} | {".git", ".artifacts"}) - {"out"}
                     dirnames[:] = [d for d in dirnames if d.lower() not in _prune]
                     for fn in filenames:
                         if Path(fn).suffix.lower() not in _SCAN_EXTENSIONS:
+                            continue
+                        if not _under_product_dir(str((Path(dirpath) / fn).relative_to(self.workspace_root))):
                             continue
                         # Layer 2 (Gate-2 HIGH): a secret-named product-extension file
                         # under a gitignored product dir is NOT surfaced.

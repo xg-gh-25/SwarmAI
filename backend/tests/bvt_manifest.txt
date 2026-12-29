@@ -170,3 +170,4 @@ test_lint_skills_ddd_paths.py  # shipped text and s_project-manager name a DDD's
 test_caller_key_static.py  # no caller key on a URL, a cookie, a command line or in a log (static scan of the repo)
 test_agent_lands_its_run.py  # a run's agent lands it without a card; a heredoc's text is data unless something runs it (the gate with a stand-in PermissionManager)
 test_asked_list_at_exec_time.py  # the approval list judged by the wrappers when a program runs: asked once with its real arguments, refused where nobody can be asked, and what only names a listed call runs (the real sh wrappers, stand-in programs on PATH)
+test_finished_film_surfaces.py  # a film made by the video skill reaches the Canvas and Outputs though git ignores it and it is in out/ (watcher filter, review verdict, product registry, on a temporary git workspace)

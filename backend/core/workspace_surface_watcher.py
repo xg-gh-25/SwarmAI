@@ -38,6 +38,7 @@ from pathlib import Path
 
 from core import executors, surface_injection
 from core.canvas_noise import NOISE_SEGMENTS
+from core.needs_human_review import VIDEO_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ _MAX_BATCH = 50  # a larger batch is a checkout/bulk op — cap what we surface
 _WATCHED_EXTENSIONS = {
     ".md", ".txt", ".html", ".htm", ".json", ".csv", ".tsv",
     ".pdf", ".docx", ".pptx", ".xlsx", ".png", ".jpg", ".jpeg", ".svg",
-}
+} | VIDEO_EXTENSIONS
 
 # Path segments that never carry a surfaceable deliverable — skip in the cheap
 # filter so their bulk writes never even reach the (more expensive) batch verdict.
