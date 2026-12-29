@@ -742,6 +742,8 @@ def _plan(args) -> int:
                 return 1
             print(str((out.get("plan") or {}).get("text") or ""))
             _print_shared(out)
+            if out.get("one_run"):
+                print("\n" + str(out["one_run"]))
             _print_decisions(out.get("decisions") or {})
             return 0
         return _call("POST", "/plans", body, reply=wrote)

@@ -730,6 +730,11 @@ def test_the_spec_shows_what_the_brain_already_decided_and_goes_on_without_it(ws
     assert out["decisions"][0]["at"].endswith("2-understanding/PROJECT.md:5")
     from core import addressing
 
+    # asked here whether the task is several: the skill that says so was read long before
+    assert next(iter(out)) == "one_run" and "Count the problems" in out["one_run"]
+    said = TestClient(app).post("/api/swarm-out/spec", json={**body, "returns": "answer", "execution": "native"})
+    assert said.status_code == 200 and "one_run" not in said.json()
+
     def broken(*_a, **_k):
         raise OSError("the DDD cannot be read")
     monkeypatch.setattr(addressing, "decisions_about", broken)

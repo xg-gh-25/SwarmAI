@@ -512,7 +512,8 @@ def _first_line(text: str) -> str:
 async def spec(body: SpecBody) -> dict[str, Any]:
     """The Task Spec the dispatch would send, its admission and the project section:
     what the confirmation shows. Nothing is sent. ``decisions``: what the Brain already
-    decided about this (``_decisions``)."""
+    decided about this (``_decisions``). ``one_run``: for a task that returns commits, the
+    question whether it is several (task_spec.ONE_RUN)."""
     _require_desktop()
     import asyncio
     from core import task_spec
@@ -535,7 +536,8 @@ async def spec(body: SpecBody) -> dict[str, Any]:
     from core.carriers import ssh as ssh_carrier
     reach = await ssh_carrier.private_reach()
     decided = await asyncio.to_thread(_decisions, body.brain, [f"{_first_line(body.task)}\n{body.acceptance}"])
-    return {"spec": {k: v for k, v in s.items() if k != "task"},
+    return {**({"one_run": task_spec.ONE_RUN} if body.returns == "commits" else {}),
+            "spec": {k: v for k, v in s.items() if k != "task"},
             "refusals": task_spec.admit(s), "segment": task_spec.segment(s),
             "private_reach": reach, "needs_check": task_spec.needs_check(s, reach),
             "decisions": decided[0],
@@ -1018,10 +1020,11 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
     names its packages; a package that went out keeps its work. ``decisions``: for each
     package not sent yet, what its Brain already decided about it (``_decisions``).
     ``overlaps`` (with ``overlap_advice``) and ``files_wanted``: what packages that would run at
-    the same time both change (core/swarm_out_plans.overlaps); advice, never a refusal."""
+    the same time both change (core/swarm_out_plans.overlaps); advice, never a refusal. ``one_run``:
+    as in ``/spec``, while a package that returns commits is not sent yet."""
     _require_desktop()
     import asyncio
-    from core import swarm_out_plans
+    from core import swarm_out_plans, task_spec
     raw = {"title": body.title, "packages": body.packages, **({"brain": body.brain} if body.brain else {})}
     session = _session_of(request, body.session)
 
@@ -1037,7 +1040,8 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
             found = _decisions(brain, [f"{p['title']}\n{p.get('acceptance') or ''}" for p in of_brain])
             decided.update({p["wp"]: d for p, d in zip(of_brain, found) if d})
         shown = swarm_out_plans.view(doc, log, swarm_out.snapshot())
-        return {"plan": shown, "decisions": decided, **swarm_out_plans.overlaps(shown)}
+        return {"plan": shown, "decisions": decided, **swarm_out_plans.overlaps(shown),
+                **({"one_run": task_spec.ONE_RUN} if any(p.get("returns") == "commits" for p in unsent) else {})}
     try:
         return {"ok": True, **await asyncio.to_thread(write)}
     except swarm_out_plans.PlanRefused as e:

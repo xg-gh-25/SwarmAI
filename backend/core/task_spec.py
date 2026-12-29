@@ -53,6 +53,16 @@ MAX_WHY_CHARS = 300
 #: repositories writable on the Hive; the others get read-only worktrees, except a
 #: repository delivered from where the work is (``delivers_in_place``)
 RETURNS = ("answer", "document", "commits")
+#: said by the check before a dispatch (``/spec``) and by ``plan write``, of tasks that return
+#: commits. The skill says to split too, but it is read hours before the dispatch and is no
+#: longer in view then; asked at the dispatch, nobody bundles. Measured on the briefs of three real
+#: runs that each joined unrelated fixes, five tries each: with the answer as it was 11 of 15 went
+#: out as one run again, with this line none; a task that is one piece of work stayed one, 5 of 5.
+ONE_RUN = (
+    "Each task goes out as one run and comes back whole: what is done first waits for the slowest part "
+    "and for every closing check. Count the problems in the task. Those that do not depend on each other "
+    "go out at the same time as packages of one plan (dispatch-many), except fixes of a few minutes each, "
+    "which stay in one run with a commit each, and changes to the same source file.")
 _DESKTOP_PLATFORMS = frozenset({"desktop", "macos"})
 
 

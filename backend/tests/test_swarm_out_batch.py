@@ -59,18 +59,18 @@ def _slow_starts(w, monkeypatch, seconds):
 # ── 1. three at once; one failure spares the rest ────────────────────────────
 
 def test_three_items_run_at_once_and_one_failure_spares_the_rest(world, monkeypatch):
-    _slow_starts(world, monkeypatch, 1.0)
+    # each start waits for the other one: sent one after another, the first breaks the barrier
+    both, fast = threading.Barrier(2, timeout=20), type(world.data).invoke_agent_runtime
+    monkeypatch.setattr(type(world.data), "invoke_agent_runtime", lambda self, **kw: (both.wait(), fast(self, **kw))[1])
     items = [_item(world, "one"), _item(world, "two", seen_revision="0" * 16), _item(world, "three")]
-    started = time.monotonic()
     got = asyncio.run(so.dispatch_batch(items))
-    wall = time.monotonic() - started
     assert len(got) == 3
     one, two, three = got
     assert isinstance(two, so.SwarmOutError) and "changed since spec" in str(two)
     assert one["title"] == "one" and three["title"] == "three"
     assert one["dispatch_id"] != three["dispatch_id"]
     assert len(world.data.invokes) == 2                   # the refused item opened nothing
-    assert wall < 2 * 1.0 * 0.9, wall                     # below the sum of the two starts
+    assert not both.broken                                # the two starts ran at the same time
     rows = [json.loads(x) for x in (world.state / "dispatches.jsonl").read_text().splitlines()]
     assert sorted(r["title"] for r in rows) == ["one", "three"]
 

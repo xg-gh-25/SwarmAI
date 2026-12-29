@@ -150,6 +150,18 @@ def test_two_brains_that_bind_one_repository_are_compared(write):
     assert go([_pkg("W1", ["a"]), _pkg("W2", ["a"], brain="Twin")], out["plan"]["plan"])["overlaps"] == []
 
 
+def test_a_plan_asks_whether_a_package_is_several_until_it_went_out(write):
+    from core import task_spec
+    go, _ws, log = write
+    code, words = _pkg("W1", ["a"]), _pkg("W2", returns="answer")
+    out = go([code, words])
+    assert out["one_run"] == task_spec.ONE_RUN
+    assert "one_run" not in go([words])                                  # nothing comes back as commits
+    pid = out["plan"]["plan"]
+    log.append({"plan": pid, "wp": "W1", "dispatch_id": "so_000000000001", "sent_at": "2026-12-28T00:00:00Z"})
+    assert "one_run" not in go([code, words], pid)                       # it is out: too late to split
+
+
 # ── the commands ─────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -191,6 +203,7 @@ def test_plan_write_then_plan_dispatch_name_them_and_send_all_the_same(cli, tmp_
     assert main(["plan", "write", "--new", "--file", _file(tmp_path, {"title": "t", "packages": packages})]) == 0
     text = capsys.readouterr().out
     assert "\noverlaps:\n  src/a.py: W1, W2\n" in text and "wait for" in text
+    assert "Count the problems in the task" in text
     assert main(["plan", "dispatch", "W1", "W3"]) == 0
     assert "overlaps" not in json.loads(capsys.readouterr().out.partition("\n\n")[0])
     assert main(["plan", "dispatch", "W1", "W2"]) == 0
