@@ -14,14 +14,15 @@ THE ATTRIBUTION RULE (what cannot be told is not listed)
 --------------------------------------------------------
 A watcher event carries no writer identity (the kernel gives path + event only), and a chat
 must never show another chat's output. So a file goes to a chat only on evidence of its own,
-and only while no other session can have written it. The evidence is its calls that RAN WHEN
+and only while no other session worked there too. The evidence is its calls that RAN WHEN
 THE FILE CHANGED (core/open_commands: sub-agents' and background commands included; a file's
 own time is compared, so neither a slow batch nor a Stop loses the call). ``owners`` answers
 twice for each file:
 
 - whose it is (``Owner.session``), recorded at once: the session whose file tool writes exactly
   this file; else the only session that WORKED AROUND it: its Bash command names the file, or
-  names or cds into a folder that holds it and is a real place of work (``_place_of_work``).
+  starts in, names or cds into a folder that holds it and is a real place of work
+  (``_place_of_work``).
   A program that only reads (``ls``, ``cat``) names nothing. Two sessions around it, whichever
   folder is deeper, and it is NOBODY's. A command left running in the background (a dev
   server) is there for hours, whoever writes: alone it does not make the file its chat's.
@@ -38,9 +39,10 @@ gone. So a file is judged ONCE per change, when it is seen, and the verdict is k
 A later touch that leaves the content's time and size alone (opening the file on macOS) is no
 new change.
 
-Residual, known: a scheduled job, a Hive's return or the person's editor is no session. What
-one of them writes while a chat's own command works in that folder goes to that chat; what it
-writes elsewhere, only if the one chat then working also hands it over.
+Residual, known: what is written into the very folder a chat's own command works in at that
+moment goes to that chat, though it came from a scheduled job, a Hive's return or the person's
+editor (no session), or from another chat's program that runs elsewhere and is named nowhere
+near it. What a job writes elsewhere, only if the one chat then working also hands it over.
 
 DESIGN
 ------
@@ -205,7 +207,7 @@ def _claim(call: Any, path: str, root: str, folders: dict[str, tuple[str, str]])
     if call.named is None:
         from core.file_change_classifier import bash_only_reads, parse_bash_named_paths
         call.only_reads = bash_only_reads(call.command)
-        call.named = parse_bash_named_paths(call.command, root, os.path.expanduser("~"))
+        call.named = parse_bash_named_paths(call.command, call.cwd or root, os.path.expanduser("~"))
     for named in call.named:
         if named not in folders:
             real = os.path.realpath(named)

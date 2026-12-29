@@ -64,8 +64,10 @@ class Chat:
         if parent is None:
             self.unit._open_tool_uses[tid] = (0.0, tool)
 
-    def bash(self, command: str, tid: str = "t1", parent: str | None = None) -> None:
+    def bash(self, command: str, tid: str = "t1", parent: str | None = None, cwd=None) -> None:
         self.call("Bash", tid, parent, command=command)
+        if cwd is not None:
+            self.unit.open_commands.starts_in(tid, str(cwd))
 
     def ended(self, tid: str = "t1", parent: str | None = None) -> None:
         self.reader._route(UserMessage(content=[ToolResultBlock(tool_use_id=tid, content="ok")],
@@ -744,6 +746,59 @@ async def test_a_command_that_ended_just_before_the_change_is_no_evidence_for_it
     await _seen(ws, f"{FILM}/page.html")
     await _answer(monkeypatch, "chat-b", f"See `{FILM}/page.html`.", datetime.now() - timedelta(hours=1))
     assert await _artifacts(ws, "chat-b") == []
+
+
+@pytest.mark.asyncio
+async def test_a_cd_of_an_earlier_call_holds_and_the_cli_says_so(ws):
+    a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
+    (ws.root / FILM).mkdir(parents=True)
+    a.bash("python make.py", cwd=ws.root / FILM)
+    b.bash("npm test", cwd=ws.root)
+    await _seen(ws, f"{FILM}/page.html")
+    assert await _artifacts(ws, "chat-a") == [f"{FILM}/page.html"]
+    # both work there now, though neither command says it
+    b.bash("node other.mjs", "t2", cwd=ws.root / FILM)
+    await _seen(ws, f"{FILM}/second.html")
+    # and a command that leaves the folder first does not work in it
+    b.ended("t2")
+    for call in b.unit.open_commands.recent():
+        call.started_at -= 10
+        call.ended_at = call.ended_at and call.ended_at - 5
+    b.bash("cd /opt && node other.mjs", "t3", cwd=ws.root / FILM)
+    await _seen(ws, f"{FILM}/third.html")
+    assert await _artifacts(ws, "chat-a") == [f"{FILM}/page.html", f"{FILM}/third.html"]
+    assert await _artifacts(ws, "chat-b") == []
+
+
+@pytest.mark.asyncio
+async def test_the_hook_notes_the_folder_before_or_after_the_calls_frame():
+    from core.open_commands import CONTEXT_KEY, OpenCommands, create_folder_note
+    commands = OpenCommands()
+    note = create_folder_note({CONTEXT_KEY: commands})
+    await note({"cwd": "/w/before"}, "x", None)
+    commands.started("x", "Bash", {"command": "make"})
+    commands.started("y", "Bash", {"command": "make"})
+    await note({"cwd": "/w/after"}, "y", None)
+    assert [c.cwd for c in commands.recent()] == ["/w/before", "/w/after"]
+    assert await create_folder_note({})({"cwd": "/w"}, "z", None) == await note(None, "z", None) == {}
+
+
+@pytest.mark.asyncio
+async def test_after_a_restart_opening_a_file_does_not_move_it_to_another_chat(ws):
+    a = Chat(ws, "chat-a")
+    (ws.root / FILM).mkdir(parents=True)
+    a.bash(f"cd {ws.root}/{FILM} && python make.py")
+    await _seen(ws, f"{FILM}/page.html")
+    await _rows("chat-a")
+    surface_injection._reset_for_test()                   # the backend started again
+    ws.units.clear()
+    page = ws.root / FILM / "page.html"
+    os.utime(page, (time.time() - 1, time.time() - 1))
+    Chat(ws, "chat-b").bash(f"cd {ws.root}/{FILM} && node other.mjs")
+    os.chmod(page, 0o600)
+    await WorkspaceSurfaceWatcher(ws.root)._handle_batch([str(page)])
+    assert await _artifacts(ws, "chat-b") == []
+    assert await _artifacts(ws, "chat-a") == [f"{FILM}/page.html"]
 
 
 @pytest.mark.asyncio

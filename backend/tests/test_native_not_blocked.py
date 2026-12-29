@@ -75,6 +75,8 @@ GATE_CLASS = {
     "file_tracker": OBSERVE, "session_checkpoint": OBSERVE,
     "agent_tool_audit": OBSERVE,
     "cdf_usage_observer": OBSERVE,
+    # notes the folder a Bash call starts in (whose file a program wrote); never refuses
+    "open_commands_folder_note": OBSERVE,
     # what an agent call wrote into a Pollinate work folder (work.py tells it from the
     # person's edits); records only
     "work_write_record_pre": OBSERVE, "work_write_record": OBSERVE,

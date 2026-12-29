@@ -41,3 +41,21 @@ test('what a script made is in the Artifacts of the chat that ran it, and of no 
   await open();
   await made();
 });
+
+// While another chat's command runs that may write anywhere, the file is this chat's only
+// because its program works in the folder an earlier call went to.
+test('a page made in the folder of an earlier cd is this chat\'s while another chat works', { tag: '@start:chat' }, async ({ page }) => {
+  test.setTimeout(120_000);
+  const { input } = await freshTab(page);
+  await input.fill('a chat that waits [fm:program-rival]');
+  await input.press('Enter');
+  await expect(page.getByText('I will wait.').filter({ visible: true })).toBeVisible({ timeout: 60_000 });
+  await newTabButton(page).click();
+  const mine = page.getByTestId('chat-input').filter({ visible: true });
+  await mine.fill('a page after a cd [fm:program-earlier-cd]');
+  await mine.press('Enter');
+  await expect(page.getByText('out/later-page.html').filter({ visible: true }).last()).toBeVisible({ timeout: 60_000 });
+  const rail = page.getByTestId('canvas-resident-rail');
+  if (await rail.isVisible()) await rail.click();
+  await expect(rows(page).filter({ hasText: /later page/i })).toHaveCount(1, { timeout: 15_000 });
+});

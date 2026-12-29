@@ -1,0 +1,7 @@
+# A chat whose command runs for a while and says nothing of where it writes.
+steps:
+  - text: "I will wait."
+    tool_use:
+      name: Bash
+      input: {description: Wait a while, command: "python3 -c 'import time; time.sleep(25)'"}
+  - text: "Waited."

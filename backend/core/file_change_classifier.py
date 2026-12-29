@@ -323,8 +323,8 @@ def bash_only_reads(command: str) -> bool:
 
 def parse_bash_named_paths(command: str, base: str, home: str, _nested: bool = False) -> list[str]:
     """The paths *command* names where it may write, absolute: for each program it runs, the
-    folder a ``cd`` before put it in and each of its words, read from there (*base* until the
-    first ``cd``; ``~`` / ``$HOME`` is *home*). A word is not known to be a path: the caller
+    folder it works in and each of its words, read from there (*base*, where the command
+    starts, until the first ``cd``; ``~`` / ``$HOME`` is *home*). A word is not known to be a path: the caller
     asks the disk. ``NAME=path`` and ``--opt=path`` give the path, a glob the folder before it,
     ``bash -c '…'`` its own words, an interpreter's heredoc the paths its writes name
     (``parse_bash_heredoc_write_candidates``); any other heredoc is text. A program that only
@@ -369,13 +369,12 @@ def parse_bash_named_paths(command: str, base: str, home: str, _nested: bool = F
             flag = next((k for k, t in enumerate(program) if re.fullmatch(r"-[a-z]*c", t)), None)
             script = program[flag + 1] if flag is not None and flag + 1 < len(program) else None
         if script is not None:
-            if cur != base and not bash_only_reads(script):
+            if not bash_only_reads(script):
                 add(cur)
             for path in parse_bash_named_paths(script, cur or "", home, True):
                 add(path)
             continue
-        if cur != base:
-            add(cur)
+        add(cur)
         for tok in tokens:
             if tok.startswith("-") or re.match(r"[A-Za-z_]\w*=", tok):
                 tok = tok.partition("=")[2]

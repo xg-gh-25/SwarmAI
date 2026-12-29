@@ -74,8 +74,8 @@ not listed; a missed row is better than a wrong one (the file is still in Output
 - **A. Its own command worked there** (`core/surface_injection`, fed by `core/open_commands`).
   Evidence is a call of the chat that ran when the file changed (the file's time is compared
   with the call's, so a slow watcher, a Stop or a crash changes nothing), background sub-agents
-  included. A chat matches when its Bash command names the file, or names or cds into a folder
-  that holds it (a named file stands for its folder), deeper than the workspace root,
+  included. A chat matches when its Bash command names the file, or starts in (the CLI says
+  where: a `cd` of an earlier call holds), names or cds into a folder that holds it (a named file stands for its folder), deeper than the workspace root,
   `Projects/<name>`, `Knowledge` and `Knowledge/<folder>`; or when its Write/Edit call writes
   exactly that file, which settles it. A program that only reads (`ls`, `cat`, `git status`)
   names nothing. The only chat that matches gets the file at once. Two that match, whichever
@@ -93,7 +93,8 @@ not listed; a missed row is better than a wrong one (the file is still in Output
 
 An answer comes long after the change, when another chat's calls are forgotten or its session
 is gone, and absence of a rival must not read as proof. So each change of a file (path, mtime,
-size) is judged once, when it is seen, and the verdict stands. One older than the calls are kept
+size) is judged once, when it is seen, and the verdict stands; after a restart, a file another
+chat's record holds as it is now stays that chat's (opening a file on macOS reports it too). One older than the calls are kept
 (60 s) that nobody judged is nobody's: the files made while the backend was down, and, on a
 desktop without the watcher (Windows, Linux), what a turn made more than a minute before its end.
 Being the only chat at work is no evidence (it once was): a scheduled job or the person may
@@ -102,12 +103,15 @@ have written the file.
 Neither lists a file git ignores whose name looks like a secret's, as the scan of old files
 already did not.
 
-Limits. A file made by a command that names neither it nor its folder (a `cd` of an earlier
-call, a script elsewhere) is listed only when no other session ran anything that may write at
-that moment, and the answer names it. Work that outlives its call without being a background
+Limits. A file made by a command that neither names it nor works in its folder (a script
+elsewhere) is listed only when no other session ran anything that may write at that moment,
+and the answer names it. If another chat's own command works in that folder just then, that
+chat gets it. A command the CLI moves to the background at its time limit counts as left
+running: what it writes after that waits for the answer. A finished file past the 50 of one
+batch that no answer names within a minute is not listed. Work that outlives its call without being a background
 task (an MCP render that returns a job id) is not listed. A job, a Hive's return or the person's
 editor is no session: what one of them writes while a chat's own command works in that very
-folder goes to that chat.
+folder goes to that chat; elsewhere, only when the one chat then working hands it over.
 
 The product rule gains one case: a document directly in a work's own `out/`
 (`Projects/X/assets/film/out/page.html`) is a product, as a film there already was. The scan

@@ -391,6 +391,15 @@ async def build_hooks(
         "background_command_guard", matcher="Bash",
     )
 
+    # ── PreToolUse: the folder a command starts in (Bash-scoped, notes only) ──
+    # Whose file a program wrote is told by the folder the chat's command works in
+    # (core/surface_injection); a cd of an earlier call holds, and only the CLI knows it.
+    from core.open_commands import create_folder_note
+    registry.register(
+        "PreToolUse", create_folder_note(hook_session_context),
+        "open_commands_folder_note", matcher="Bash",
+    )
+
     # ── PreToolUse: disk-scan guard (Bash-scoped) ──
     # Deny a recursive find / grep -r / rg / ag / ls -R / du / tree started at /, ~,
     # $HOME, /Users, /Users/<name>, /home, /home/<name>, /Volumes or /System/Volumes/Data

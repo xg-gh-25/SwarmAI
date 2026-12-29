@@ -14,19 +14,26 @@ process's stream (core/cli_stream_reader), so a sub-agent's calls count too, in 
 between turns. A call ends with its result; one left running in the background with its task;
 what never reports back ends with the turn, with the agent that made it, or with the process.
 
+The folder a Bash call starts in is the CLI's own word (``cwd`` of its PreToolUse hook,
+``create_folder_note``): a ``cd`` of an earlier call holds for the next ones, so the command
+alone does not tell it. Its hook may come before or after the call's frame.
+
 Bookkeeping on the event loop, no I/O; what a command names is read off the loop, once per call
 (core/surface_injection). Times are wall-clock (``time.time``): they are compared with files'.
 At most ``MAX_CALLS`` calls are kept: past that the ended ones go, then the oldest.
 
-Public: ``OpenCommands``, ``Call``.
+Public: ``OpenCommands``, ``Call``, ``create_folder_note``, ``CONTEXT_KEY``.
 """
 from __future__ import annotations
 
+import logging
 import time
 from collections import OrderedDict
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 KEEP_S = 60.0
 #: a file's time comes from a coarser clock than ours
@@ -52,6 +59,7 @@ class Call:
     tool that may write anywhere)."""
     command: str = ""
     path: str = ""
+    cwd: str = ""                    # the folder a Bash call starts in; "" when not known
     agent: Optional[str] = None      # the outermost Agent call it works under
     started_at: float = field(default_factory=lambda: time.time())
     ended_at: Optional[float] = None
@@ -72,6 +80,7 @@ class Call:
 class OpenCommands:
     def __init__(self) -> None:
         self._calls: "OrderedDict[str, Call]" = OrderedDict()
+        self._cwds: "OrderedDict[str, str]" = OrderedDict()     # said before the call's frame came
 
     def started(self, call_id: str, tool: str, tool_input: Any, agent: Optional[str] = None) -> None:
         if tool in _NO_WRITERS or not isinstance(tool_input, dict):
@@ -79,6 +88,7 @@ class OpenCommands:
         call = Call(agent=agent)
         if tool == "Bash":
             call.command = str(tool_input.get("command") or "")[:MAX_COMMAND]
+            call.cwd = self._cwds.pop(call_id, "")
         elif tool in _FILE_TOOLS:
             call.path = str(tool_input.get(_FILE_TOOLS[tool]) or tool_input.get("file_path") or "")
         self._calls[call_id] = call
@@ -88,6 +98,15 @@ class OpenCommands:
             ended_first = sorted(self._calls, key=lambda cid: self._calls[cid].ended_at is None)
             for cid in ended_first[:max(0, over)]:
                 del self._calls[cid]
+
+    def starts_in(self, call_id: str, cwd: str) -> None:
+        """The Bash call *call_id* starts in the folder *cwd*."""
+        if call_id in self._calls:
+            self._calls[call_id].cwd = cwd
+            return
+        self._cwds[call_id] = cwd
+        while len(self._cwds) > MAX_CALLS:
+            self._cwds.popitem(last=False)
 
     def left_running(self, call_id: str) -> None:
         """The call's work goes on as a background task, whatever its result says."""
@@ -115,3 +134,22 @@ class OpenCommands:
             if now - (call.ended_at or call.started_at + MAX_RUN_S) > KEEP_S:
                 del self._calls[cid]
         return list(self._calls.values())
+
+
+#: where a session's hook context holds its OpenCommands (SessionUnit puts it there)
+CONTEXT_KEY = "_open_commands"
+
+
+def create_folder_note(session_context: dict[str, Any]) -> Any:
+    """A PreToolUse hook for Bash that only notes the folder the call starts in. It decides
+    nothing and never raises."""
+    async def note(input_data: Any, tool_use_id: Optional[str], _context: Any) -> dict:
+        try:
+            commands = session_context.get(CONTEXT_KEY)
+            cwd = input_data.get("cwd")
+            if commands is not None and tool_use_id and isinstance(cwd, str) and cwd:
+                commands.starts_in(tool_use_id, cwd)
+        except Exception as exc:  # noqa: BLE001 — a display aid never stops a command
+            logger.debug("the folder of a call was not noted: %s", exc)
+        return {}
+    return note

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 
 from core import executors, surface_injection
@@ -51,7 +52,8 @@ _MAX_BATCH = 50  # a larger batch is a checkout/bulk op or a render's frames —
 # every binary/cache write.
 _WATCHED_EXTENSIONS = {
     ".md", ".txt", ".html", ".htm", ".json", ".csv", ".tsv",
-    ".pdf", ".docx", ".pptx", ".xlsx", ".png", ".jpg", ".jpeg", ".svg",
+    ".pdf", ".docx", ".ppt", ".pptx", ".xlsx", ".png", ".jpg", ".jpeg", ".svg",
+    ".gif", ".webp", ".avif",
 } | VIDEO_EXTENSIONS
 
 # Path segments that never carry a surfaceable deliverable — skip in the cheap
@@ -111,6 +113,24 @@ def file_events(paths: list[str], root: Path) -> list[dict]:
                        "kind": kind, "operation": "written"})
     facts = registry.lookup([e["absolutePath"] for e in events]) if events else {}
     return [{**e, "product": bool(facts[e["absolutePath"]]["product"])} for e in events]
+
+
+def _not_listed_elsewhere(events: list[dict], whose: list) -> list:
+    """*whose*, without the files another chat's record already holds as they are now. Opening
+    a file on macOS reports it too, and after a restart no verdict on it is left: the chat
+    that made it keeps it. Blocking."""
+    from core import session_outputs
+    out = []
+    for event, owner in zip(events, whose):
+        if owner.session != surface_injection.NOBODY:
+            path = event["absolutePath"]
+            try:
+                if session_outputs.listed_elsewhere(owner.session, {path: os.path.getmtime(path)}):
+                    owner = surface_injection.Owner()
+            except OSError:
+                owner = surface_injection.Owner()
+        out.append(owner)
+    return out
 
 
 def _finished_first(paths: list[str], root: Path) -> list[str]:
@@ -223,6 +243,7 @@ class WorkspaceSurfaceWatcher:
         whose = await executors.run_in(
             "io", surface_injection.owners, [e["absolutePath"] for e in events], at,
             str(self._root.resolve()))
+        whose = await executors.run_in("io", _not_listed_elsewhere, events, whose)
         for event, owner in zip(events, whose):
             if owner.session != surface_injection.NOBODY:
                 surface_injection.deliver(owner.session, event)

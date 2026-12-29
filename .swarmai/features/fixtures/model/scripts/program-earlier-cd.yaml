@@ -1,0 +1,15 @@
+# The folder is entered in one call and the program run seconds later in the next, which names no folder:
+# only the CLI knows where it works.
+steps:
+  - text: "I will go to the folder."
+    tool_use:
+      name: Bash
+      input:
+        description: Go to the folder of the film
+        command: |-
+          mkdir -p Projects/Walk/assets/later/out && cd Projects/Walk/assets/later && printf '%s\n' 'open("out/later-page.html", "w").write("<!doctype html><title>Later page</title>")' > make.py
+  - text: "Now I make the page."
+    tool_use:
+      name: Bash
+      input: {description: Make the page, command: "sleep 4 && python3 make.py"}
+  - text: "The page is `Projects/Walk/assets/later/out/later-page.html`."

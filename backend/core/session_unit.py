@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Optional
 
-from .open_commands import OpenCommands
+from .open_commands import CONTEXT_KEY as OPEN_COMMANDS_KEY, OpenCommands
 from .process_compat import is_windows, kill_pid, probe_pid
 from .retry_manager import RetryManager
 from .turn_notice import turn_notice_event
@@ -1318,6 +1318,9 @@ class SessionUnit:
             return
         from .cli_stream_reader import CliStreamReader
         from .restatement_gate import ledger_for
+        ctx, commands = getattr(self, "_hook_session_context", None), getattr(self, "open_commands", None)
+        if ctx is not None and commands is not None:     # getattr: fixtures built with __new__
+            ctx[OPEN_COMMANDS_KEY] = commands            # for the hook that notes each call's folder
         self._stream_reader = CliStreamReader(
             client, self.session_id,
             on_injected=self._on_reader_injected,
@@ -1329,8 +1332,8 @@ class SessionUnit:
             on_steer_end=lambda uuid, outcome, seen: self._steer_event("end", uuid, outcome, seen),
             # the hook context outlives this client: a respawn's reader feeds the same
             # ledger the session's restatement_gate reads
-            ledger=ledger_for(getattr(self, "_hook_session_context", None)),
-            commands=getattr(self, "open_commands", None),   # getattr: fixtures built with __new__
+            ledger=ledger_for(ctx),
+            commands=commands,
         )
         self._stream_reader.start()
 
