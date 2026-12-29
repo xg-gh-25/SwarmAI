@@ -60,8 +60,6 @@ from .session_healing import (
     HealingLoop,
     RecoveryCoordinator,
     RecoveryVerdict,
-    TaskCheckpoint,
-    build_rich_checkpoint,
 )
 
 if TYPE_CHECKING:
@@ -1130,9 +1128,6 @@ class SessionUnit:
         # breaker holds) yields the toast exactly once per episode, and a fresh
         # episode after a successful heal re-fires. (run_d8dce02a, decision #3)
         self._last_recovery_exhausted_signal: int = 0
-        # Checkpoint built before heal-kill, consumed by next spawn to
-        # inject continuation context. None = no pending heal context.
-        self._heal_checkpoint: TaskCheckpoint | None = None
         # Set True when the most recent kill was an APP-INITIATED fast recycle
         # (interrupt_recycle / poison_guard_recycle of a poisoned subprocess). Read by
         # classify_failure so the resulting "exit code -9" is treated as ZOMBIE
@@ -1668,7 +1663,7 @@ class SessionUnit:
         ``WAITING_INPUT`` AND has an outstanding tool_use AND has NO live waiter.
         In that state the prompt can never be answered (the hook that would
         receive the decision is gone), so we reap it via the blessed
-        ``force_unstick_waiting_input`` recovery (arm checkpoint →
+        ``force_unstick_waiting_input`` recovery (kill →
         crash_to_cold(clear_identity=False) → next send() resumes with --resume;
         ``_cleanup_internal`` clears ``_pending_tool_use_id`` so the drain guard
         self-heals).
@@ -2597,10 +2592,6 @@ class SessionUnit:
         # not suppress self-heal on this genuinely new turn.
         self._user_stopped_current_turn = False
         self._retrying = False   # no retry of an earlier turn is in progress now
-        # Clear stale recovery checkpoint from a prior aborted kill
-        # (e.g. RSS spike armed checkpoint → spike subsided → kill didn't fire).
-        # Prevents an unrelated later restart from injecting stale context.
-        self._heal_checkpoint = None
         # Clear any stale recycle-kill marker so a prior turn's recycle can't
         # mislabel a genuine OOM on this turn as ZOMBIE.
         self._recycle_kill_pending = False
@@ -2768,7 +2759,7 @@ class SessionUnit:
                     "recycling to COLD before reuse to avoid zombie first-send",
                     self.session_id,
                 )
-            await self._arm_recovery_checkpoint("poison_guard_recycle")
+            self._recycle_kill_pending = True   # our own -9: classify_failure → ZOMBIE
             # on the send path, a CLI in a corrupt turn-state: no grace (SIGKILL at once)
             await self._crash_to_cold_async(clear_identity=False, graceful=False)
 
@@ -2913,20 +2904,6 @@ class SessionUnit:
         _cwd = getattr(options, "cwd", None)
         self._cwd = str(_cwd) if _cwd else None
 
-        # Fix #5: Capture original query before any system injections
-        # so checkpoint stores the real user request, not modified text.
-        _original_user_query = str(query_content)[:500] if query_content else ""
-
-        # ── Heal checkpoint injection (invisible to user) ─────────
-        # If a self-heal just happened, prepend continuation context to the
-        # user's query so the agent knows to continue seamlessly.
-        if self._heal_checkpoint is not None:
-            continuation = self._heal_checkpoint.to_continuation_prompt()
-            if isinstance(query_content, str):
-                query_content = f"{continuation}\n\n---\n\n{query_content}"
-                prompt_parts.carry(self, [prompt_parts.part("resume", continuation)])
-            self._heal_checkpoint = None  # Consumed — don't re-inject
-
         # ── Stop note (core/turn_stop), once, after a user Stop ───
         query_content = self._apply_stop_note(query_content)
         try:
@@ -2967,7 +2944,7 @@ class SessionUnit:
                     state=self.state.value,
                 )
                 if decision.verdict is RecoveryVerdict.PROCEED_KILL:
-                    # Actual heal: checkpoint → kill → respawn on next send()
+                    # Actual heal: kill → respawn (--resume) on next send()
                     logger.info(
                         "session_unit.self_heal trigger=%s session_id=%s turn=%d",
                         trigger, self.session_id, self._health_sensor.turn_count,
@@ -2976,40 +2953,8 @@ class SessionUnit:
                     # same HealingLoop + manages terminal-signal state). Parity:
                     # identical breaker effect, plus the terminal flag stays in sync.
                     self._recovery_coordinator.record_heal_start(trigger=trigger)
-                    # Build rich TaskCheckpoint (git floor + history enrichment).
-                    # Workspace dir from standard path (same as context_injector)
-                    _ws_dir = str(_get_swarmws())
-                    # Every trigger (memory_growth / error_cascade /
-                    # hang_detected) kills immediately: an extra wrap-up turn
-                    # would be slow, risk OOM, likely also fail, or go
-                    # unanswered. The checkpoint is enriched from history here
-                    # (2.1, 2.4) before the kill.
-                    _enrichment = await self._derive_heal_enrichment()
-                    self._heal_checkpoint = await build_rich_checkpoint(
-                        original_request=_original_user_query,
-                        working_dir=_ws_dir,
-                        file_tracker_paths=list(getattr(self, "_files_touched", [])),
-                        turn_count=self._health_sensor.turn_count,
-                        trigger=trigger,
-                        heal_attempt=self._recovery_coordinator.heal_attempts,
-                        completed_steps=_enrichment.get("completed_steps"),
-                        pending_steps=_enrichment.get("pending_steps"),
-                        key_findings=_enrichment.get("key_findings", ""),
-                        pipeline_run_id=getattr(self, "_pipeline_run_id", None),
-                        pipeline_stage=getattr(self, "_pipeline_stage", None),
-                    )
-                    # Observability: field names + lengths only (no content/PII)
-                    _cp = self._heal_checkpoint
-                    logger.info(
-                        "session_unit.self_heal_checkpoint session_id=%s "
-                        "trigger=%s fields=[completed=%d,pending=%d,findings=%d,"
-                        "pipeline=%s,active_file=%d] approx_chars=%d",
-                        self.session_id, trigger,
-                        len(_cp.completed_steps), len(_cp.pending_steps),
-                        len(_cp.key_findings), bool(_cp.pipeline_run_id),
-                        len(_cp.active_file_context),
-                        len(_cp.to_continuation_prompt()),
-                    )
+                    # Every trigger (memory_growth / error_cascade / hang_detected) kills
+                    # immediately; the next send resumes the whole transcript.
                     # Kill subprocess but keep _sdk_session_id (for --resume).
                     # Fix #9: wrap in try/except to prevent inconsistent state
                     try:
@@ -3017,7 +2962,6 @@ class SessionUnit:
                         self._health_sensor.reset()
                         self._recovery_coordinator.record_heal_success()
                     except Exception as heal_exc:
-                        self._heal_checkpoint = None  # Discard unusable
                         self._recovery_coordinator.record_heal_failure(str(heal_exc))
                         logger.error(
                             "session_unit.self_heal_failed session_id=%s: %s",
@@ -4501,6 +4445,32 @@ class SessionUnit:
             raise SessionBusyError(
                 detail=f"Session {self.session_id} is still stopping; the message is queued.")
 
+    #: how long a Stop waits for the stopped turn's result before it recycles the process
+    STOPPED_RESULT_WAIT_S = 2.0
+
+    async def _settle_stopped_turn(self, turn: Optional[Any]) -> None:
+        """Before a Stop kills the process: let the CLI report *turn*, the one it was told to
+        stop (the reader's open turn at that time, never one it opens afterwards), and record
+        what it spent. The CLI acknowledges the interrupt first and sends the result after
+        it (12 ms later in one log). Recorded here, not left to the turn's own loop: after a
+        question, or when that loop asked for the stop, nobody reads the result any more
+        (a result is recorded once whoever sees it). Bounded: a CLI that never reports is
+        recycled all the same."""
+        reader = getattr(self, "_stream_reader", None)
+        if reader is not None:
+            reader.withdraw_steers()
+        if turn is None:
+            return
+        try:
+            await asyncio.wait_for(turn.finished.wait(), self.STOPPED_RESULT_WAIT_S)
+        except asyncio.TimeoutError:
+            logger.info("session_unit.stopped_result_missing session_id=%s — no result %.0fs "
+                        "after the interrupt; recycling", self.session_id,
+                        self.STOPPED_RESULT_WAIT_S)
+            return
+        if turn.result is not None:
+            self._streaming_orchestrator._record_token_usage_bg(turn.result)
+
     async def _interrupt_impl(self, timeout: float = 5.0, autonomous: bool = False) -> bool:
         """Interrupt active query. SDK interrupt() with kill fallback.
 
@@ -4580,6 +4550,8 @@ class SessionUnit:
         # Capture client reference — send() may replace self._client
         # with a new subprocess while we're awaiting.
         client = self._client
+        reader = getattr(self, "_stream_reader", None)
+        stopped = reader.open_turn if reader is not None else None
 
         try:
             await asyncio.wait_for(client.interrupt(), timeout=timeout)
@@ -4659,11 +4631,11 @@ class SessionUnit:
             # compaction (both end the turn); only the watchdog (keeps streaming)
             # stays warm.
             #
-            # _arm_recovery_checkpoint enriches the next send()'s resume context
-            # with "where I left off" (NO new kill — it only annotates the kill
-            # that's about to happen here).
+            # The -9 of this kill is ours: classify_failure reads it as ZOMBIE (~0.5s
+            # respawn), not OOM.
             if not autonomous:
-                await self._arm_recovery_checkpoint("interrupt_recycle")
+                await self._settle_stopped_turn(stopped)
+                self._recycle_kill_pending = True
                 # the CLI is in a corrupt turn-state and the person's next send waits
                 # for this recycle (_wait_for_stop): no graceful-close grace
                 await self._crash_to_cold_async(clear_identity=False, graceful=False)
@@ -5253,7 +5225,6 @@ class SessionUnit:
                 pid, self.session_id,
             )
             if self.is_alive:
-                await self._arm_recovery_checkpoint("watchdog")
                 await self._crash_to_cold_async(clear_identity=False)
             return False
 
@@ -5552,7 +5523,8 @@ class SessionUnit:
         self._live_task_ids = set()  # the subprocess is gone: so are its tasks
         # NOTE: self._retry_count is intentionally NOT reset here.
         # It is reset at each new turn (_reset_turn_state) and on success.
-        self._model_name = None
+        # Nor is self._model_name: it is the turn's (set by send()), not the subprocess's,
+        # and a respawn inside the turn measures its context against that model's window.
         self._peak_tree_rss_bytes = 0
         # CRITICAL (Gate-2 F3): clear the outstanding-tool_use guard on EVERY
         # teardown (kill / crash / force_unstick / eviction all route through here),
@@ -5638,53 +5610,6 @@ class SessionUnit:
                            self.session_id, trigger, exc)
             return None
 
-    async def _derive_heal_enrichment(self) -> dict:
-        """Derive completed/pending/findings for the heal checkpoint from history.
-
-        Reuses the same summary engine as ``context_injector.build_resume_context``
-        (``SummarizationPipeline`` over the session's DB messages), keyed by
-        ``_app_session_id`` (never the SDK id — 3.5). Budget-bounded (capped fetch +
-        3s timeout) and fully guarded: returns ``{}`` on ANY failure or when
-        ``_app_session_id`` is unavailable, so enrichment can never raise into the
-        streaming loop (2.6 / Property 3).
-        """
-        app_session_id = getattr(self, "_app_session_id", None)
-        if not app_session_id:
-            return {}
-        try:
-            async def _derive() -> dict:
-                from database import db
-                from .summarization import SummarizationPipeline
-
-                raw_messages = await db.messages.list_by_session_paginated(
-                    app_session_id, limit=60
-                )
-                if not raw_messages:
-                    return {}
-                summary = await SummarizationPipeline().summarize(raw_messages, enrich=False)
-                completed = [s for s in summary.decisions if s][:8]
-                pending = [
-                    s for s in (summary.open_questions or summary.topics) if s
-                ][:8]
-                findings = ""
-                if summary.decisions:
-                    findings = "; ".join(summary.decisions[:2])[:300]
-                elif summary.topics:
-                    findings = "; ".join(summary.topics[:2])[:300]
-                return {
-                    "completed_steps": completed,
-                    "pending_steps": pending,
-                    "key_findings": findings,
-                }
-
-            return await asyncio.wait_for(_derive(), timeout=3.0)
-        except Exception:
-            logger.debug(
-                "session_unit.self_heal_enrichment_failed session_id=%s",
-                self.session_id, exc_info=True,
-            )
-            return {}
-
     def _schedule_media_measure(self) -> None:
         """Start the post-turn media measure in the background (never raises).
 
@@ -5746,7 +5671,6 @@ class SessionUnit:
         t0 = time.monotonic()
         try:
             if self.is_alive:
-                await self._arm_recovery_checkpoint("media_shed_recycle")
                 await self._crash_to_cold_async(clear_identity=False)
             path = await asyncio.to_thread(find_transcript, sid)
             result = await asyncio.to_thread(shed_transcript_media, path) if path else None
@@ -5779,7 +5703,6 @@ class SessionUnit:
             return  # no --resume identity → the next spawn won't read it
         try:
             if self.is_alive:
-                await self._arm_recovery_checkpoint("glitch_clean_recycle")
                 await self._crash_to_cold_async(clear_identity=False)
             path = await asyncio.to_thread(find_transcript, sid)
             cleaned = (
@@ -5795,81 +5718,6 @@ class SessionUnit:
                 "session_unit.tool_call_glitch_clean_failed session_id=%s: %s",
                 self.session_id, exc,
             )
-
-    async def _arm_recovery_checkpoint(self, trigger: str) -> None:
-        """Arm the rich recovery checkpoint before an INVOLUNTARY keep-resume kill.
-
-        Mirrors the voluntary self-heal checkpoint so that an involuntary kill
-        of a session with work in flight or just finished (RSS proactive
-        restart, memory-pressure kill, stuck-STREAMING / stuck-WAITING_INPUT
-        recovery, watchdog death, the interrupt / poison-guard / glitch
-        recycles) gives the next ``send()`` the same structured "where I left
-        off" context the gated self-heal already builds. Kills of a unit with
-        nothing in flight do not call it: TTL and IDLE evictions (the next
-        message resumes the full transcript) and the zombie kill (its turn
-        produced nothing and retries at once). This
-        adds NO new kill — it only enriches recovery on kills that already
-        happen, so any respawn (not just gated self-heal) resumes with context.
-
-        Idempotent + additive:
-        - Returns immediately if a checkpoint is already armed — never clobbers
-          a richer voluntary checkpoint that has not yet been consumed.
-        - Keyed ONLY by this session: ``_derive_heal_enrichment`` keys off
-          ``_app_session_id``. No new module-level state.
-        - Fully guarded: enrichment failure / missing app_session_id / build
-          failure all degrade to a no-op. NEVER raises into the kill path.
-
-        Mirrors the self-heal logging style: field names + lengths only,
-        never raw content/PII.
-        """
-        # Tag fast-recycle kills so the resulting SIGKILL ("exit code -9") is
-        # classified ZOMBIE (~0.5s respawn) not OOM (30/60/120s backoff). Set
-        # BEFORE the idempotency early-return so it reflects the latest kill
-        # reason even when a checkpoint is already armed. ONLY the poisoned/
-        # corrupt-turn-state recycles (interrupt/poison_guard) — NOT
-        # rss_*/stuck_*/watchdog (those are real memory pressure / genuine
-        # hangs that keep their own 30/60/120s backoff semantics).
-        self._recycle_kill_pending = trigger in (
-            "interrupt_recycle", "poison_guard_recycle",
-        )
-
-        if self._heal_checkpoint is not None:
-            return  # Don't clobber a richer voluntary checkpoint
-        try:
-            enrich = await self._derive_heal_enrichment()
-            _ws_dir = str(_get_swarmws())
-            _turn_count = getattr(
-                getattr(self, "_health_sensor", None), "turn_count", 0
-            )
-            self._heal_checkpoint = await build_rich_checkpoint(
-                original_request=getattr(self, "_last_user_query", "") or "",
-                working_dir=_ws_dir,
-                file_tracker_paths=list(getattr(self, "_files_touched", [])),
-                turn_count=_turn_count,
-                trigger=trigger,
-                completed_steps=enrich.get("completed_steps"),
-                pending_steps=enrich.get("pending_steps"),
-                key_findings=enrich.get("key_findings", ""),
-                pipeline_run_id=getattr(self, "_pipeline_run_id", None),
-                pipeline_stage=getattr(self, "_pipeline_stage", None),
-            )
-            _cp = self._heal_checkpoint
-            logger.info(
-                "session_unit.recovery_checkpoint_armed session_id=%s "
-                "trigger=%s fields=[completed=%d,pending=%d,findings=%d,"
-                "pipeline=%s,active_file=%d] approx_chars=%d",
-                self.session_id, trigger,
-                len(_cp.completed_steps), len(_cp.pending_steps),
-                len(_cp.key_findings), bool(_cp.pipeline_run_id),
-                len(_cp.active_file_context),
-                len(_cp.to_continuation_prompt()),
-            )
-        except Exception:
-            logger.debug(
-                "session_unit.recovery_checkpoint_arm_failed session_id=%s "
-                "trigger=%s", self.session_id, trigger, exc_info=True,
-            )
-            return
 
     async def _crash_to_cold_async(self, *, clear_identity: bool = False,
                                    graceful: Optional[bool] = None) -> None:
@@ -5897,7 +5745,7 @@ class SessionUnit:
         hang-class audit flagged.
 
         The transaction now holds ``self._lock`` (previously dead code) across
-        the entire arm→DEAD→kill→cleanup→COLD sequence and is IDEMPOTENT: a unit
+        the entire DEAD→kill→cleanup→COLD sequence and is IDEMPOTENT: a unit
         already COLD (no subprocess to kill) returns immediately. Result: N
         concurrent callers ⇒ exactly ONE teardown, the rest no-op. The kill
         MECHANICS are unchanged — only the atomicity is new.
@@ -6035,7 +5883,6 @@ class SessionUnit:
                 self._consecutive_unstick_timeouts,
                 self._UNSTICK_CIRCUIT_BREAKER_THRESHOLD,
             )
-            await self._arm_recovery_checkpoint("stuck_streaming_circuit_break")
             await self._crash_to_cold_async(clear_identity=True)
             # Reset counter after clearing identity — the next session starts
             # fresh (no --resume), so it won't hit the same timeout loop.
@@ -6053,7 +5900,6 @@ class SessionUnit:
             self.streaming_stall_seconds or 0,
             self._consecutive_unstick_timeouts,
         )
-        await self._arm_recovery_checkpoint("stuck_streaming")
         # read by the retry's turn_notice: this -9 is the stall watchdog, not a crash
         self._last_unstick_at = time.monotonic()
         # and by classify_failure: not OOM (consumed once by the retry)
@@ -6079,7 +5925,6 @@ class SessionUnit:
             self.session_id,
             self.pid,
         )
-        await self._arm_recovery_checkpoint("stuck_waiting_input")
         await self._crash_to_cold_async(clear_identity=False)
 
     async def refresh_context(self) -> None:

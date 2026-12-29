@@ -48,7 +48,6 @@ def _make_unit(state: SessionState = SessionState.DEAD,
     unit = SessionUnit.__new__(SessionUnit)
     unit.session_id = session_id
     unit.state = state
-    unit._heal_checkpoint = None
     unit._wrapper = None
     unit._content_emitted = False
     unit._last_turn_clean = False

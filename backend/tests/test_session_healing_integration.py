@@ -199,11 +199,11 @@ class TestNegativeHealCycle:
 
 
 class TestE2EHealCycle:
-    """E2E smoke test: full heal cycle from degradation to checkpoint built."""
+    """E2E smoke test: full heal cycle from degradation to recovered."""
 
     @pytest.mark.asyncio
-    async def test_e2e_heal_cycle_builds_checkpoint(self):
-        """Full cycle: degrade → trigger → heal → checkpoint built → state reset."""
+    async def test_e2e_heal_cycle_resets_and_keeps_the_session(self):
+        """Full cycle: degrade → trigger → heal → state reset."""
         unit = SessionUnit(session_id="e2e-heal", agent_id="agent-1")
 
         # Simulate: unit has an active subprocess
@@ -231,32 +231,15 @@ class TestE2EHealCycle:
 
         unit._healing_loop.record_heal_start()
 
-        # Build checkpoint (same as production path)
-        from core.session_healing import TaskCheckpoint
-        unit._heal_checkpoint = TaskCheckpoint(
-            original_request="Implement feature X",
-            trigger=trigger,
-            turn_count=unit._health_sensor.turn_count,
-            heal_attempt=unit._healing_loop.heal_attempts,
-        )
-
         await unit._crash_to_cold_async(clear_identity=False)
         unit._health_sensor.reset()
         unit._healing_loop.record_heal_success()
 
         # Phase 5: Verify post-heal state
-        assert unit._heal_checkpoint is not None, "Checkpoint must be built"
-        assert unit._heal_checkpoint.trigger == "error_cascade"
-        assert unit._heal_checkpoint.original_request == "Implement feature X"
         assert unit._health_sensor.turn_count == 0, "Turn count must reset"
         assert unit._healing_loop.heal_attempts == 0, "Attempts must reset on success"
         assert unit._sdk_session_id == "sdk-e2e-session", "SDK session preserved"
 
-        # Phase 6: Verify checkpoint continuation prompt
-        prompt = unit._heal_checkpoint.to_continuation_prompt()
-        assert "Task Continuation" in prompt
-        assert "Implement feature X" in prompt
-        assert "Do not acknowledge the refresh" in prompt
 
 class TestRSSSampling:
     """Gap 3: Verify RSS sampling helper works."""

@@ -364,7 +364,7 @@ def prime() -> "tuple[tuple[str, str], ...]":
     their system, global and built-in config, in git's order, and their ``core.hooksPath``
     (``persons_hooks``). Called at daemon start for its log line and ``ship status``; what a
     fetch or the upload carries is read per checkout (``carried_for``). A read that fails is
-    tried again at the next use, never cached; a later change of their config is taken at
+    tried again at the next fetch or push (``_session``), never cached; a later change of their config is taken at
     the next start."""
     with _PERSON_LOCK:
         if _PERSON[0] is None:
@@ -584,6 +584,7 @@ def _session(real: Path) -> "Iterator[_Session]":
     rows = carried_for(real)
     if rows is None:
         raise _PersonUnread(_NO_PERSON)
+    prime()         # read at start, or now when that read failed (``persons_hooks``)
     objects, fmt, shallow = _objects(real)
     d = Path(tempfile.mkdtemp(prefix="run-", dir=str(_root())))
     try:

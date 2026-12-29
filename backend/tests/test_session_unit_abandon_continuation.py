@@ -231,44 +231,33 @@ class TestInjectAbandonContinuation:
 
 
 class TestDoubleInjectionGuard:
-    """Finding 1: Prevent double context injection (heal-checkpoint + abandon)."""
+    """The history goes in once: a query that already carries the resume block of a cold
+    resume is left alone, and nothing else in a message counts as that block."""
 
     @pytest.mark.asyncio
-    async def test_already_enriched_string_skips_injection(self):
-        """If query_content already has a heal-checkpoint separator, skip."""
+    @pytest.mark.parametrize("as_list", [False, True])
+    async def test_a_query_with_the_resume_block_is_left_alone(self, as_list):
+        from core.session_router import _prepend_resume_to_query
         unit = _make_unit()
-        # Simulate query_content that was already enriched by heal-checkpoint
-        enriched_query = "heal checkpoint context\n\n---\n\noriginal user message"
-
-        with patch(
-            "core.context_injector.build_resume_context",
-            new_callable=AsyncMock,
-            return_value="abandon context that should NOT be added",
-        ):
-            result, injected = await unit._retry_manager._inject_abandon_continuation(enriched_query)
-
-        assert injected is False
-        assert result == enriched_query  # unchanged
+        user = [{"type": "text", "text": "go on"}] if as_list else "go on"
+        query = _prepend_resume_to_query(user, "the history", True)
+        with patch("core.context_injector.build_resume_context", new_callable=AsyncMock, return_value="again"):
+            result, injected = await unit._retry_manager._inject_abandon_continuation(query)
+        assert injected is False and result == query
 
     @pytest.mark.asyncio
-    async def test_already_enriched_multimodal_skips_injection(self):
-        """If multimodal query_content already has enrichment text block, skip."""
+    @pytest.mark.parametrize("as_list", [False, True])
+    async def test_a_markdown_rule_in_the_message_does_not_drop_the_history(self, as_list):
+        """The guard once looked for "---" between blank lines, which a pasted document
+        has: the blank respawn then knew nothing of the conversation."""
         unit = _make_unit()
-        # Simulate multimodal already enriched by heal-checkpoint
-        enriched_query = [
-            {"type": "text", "text": "heal context\n\n---\n\nmore stuff"},
-            {"type": "text", "text": "actual user message"},
-        ]
-
-        with patch(
-            "core.context_injector.build_resume_context",
-            new_callable=AsyncMock,
-            return_value="abandon context",
-        ):
-            result, injected = await unit._retry_manager._inject_abandon_continuation(enriched_query)
-
-        assert injected is False
-        assert result == enriched_query
+        doc = "# Notes\n\n---\n\nplease review"
+        query = [{"type": "text", "text": doc}, {"type": "text", "text": "thanks"}] if as_list else doc
+        with patch("core.context_injector.build_resume_context", new_callable=AsyncMock, return_value="history"):
+            result, injected = await unit._retry_manager._inject_abandon_continuation(query)
+        assert injected is True
+        first = result[0]["text"] if as_list else result
+        assert first.startswith("history") and (as_list or result.endswith(doc))
 
     @pytest.mark.asyncio
     async def test_fresh_string_query_still_gets_injected(self):

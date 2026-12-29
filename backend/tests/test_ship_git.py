@@ -640,6 +640,21 @@ def test_hooks_read_while_the_config_cannot_be_read_are_unknown_and_status_never
     assert ship_git.persons_hooks() == ship_git.HOOKS_UNKNOWN and len(calls) == n   # no git
 
 
+def test_hooks_unread_at_start_are_read_at_the_next_fetch_or_push(tmp_path, monkeypatch):
+    hooks = tmp_path / "global-hooks"
+    _global(tmp_path, f'[core]\n\thooksPath = "{hooks}"\n')
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    monkeypatch.setattr(ship_git, "_HOOKS", {"value": None, "known": False, "tried": False})
+    ship_git._PERSON[0] = None
+    with monkeypatch.context() as start:
+        start.setattr(ship_git, "_read_person", lambda *a: None)
+        ship_git.prime()                                   # the daemon's start
+        assert ship_engine.status(repo)["persons_hooks_not_run"] == ship_git.HOOKS_UNKNOWN
+    assert ship_git.persons_hooks() == ship_git.HOOKS_UNKNOWN      # a status read asks git nothing
+    assert _ship_git(repo, "config", "--list")[0] == 0
+    assert ship_engine.status(repo)["persons_hooks_not_run"] == str(hooks)
+
+
 # ── Git LFS: the upload the person's pre-push hook did ───────────────────────
 
 _ATTRS = "*.bin filter=lfs diff=lfs merge=lfs -text\n"

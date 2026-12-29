@@ -22,9 +22,7 @@ the post-stream self-heal check runs it is already False. The fix uses a DURABLE
     ``_universal_guard`` returns ``SKIP / "user_stopped_current_turn"``,
   - cleared only in the next ``send()``'s Layer 0 synchronous preamble.
 
-These are structural (source-inspection) tests in the style of
-``test_recovery_checkpoint_unified.py::TestStaleCheckpointClearedOnSend`` — they lock
-the invariant at the exact code sites without spinning up the full send() machinery
+These are structural (source-inspection) tests — they lock the invariant at the exact code sites without spinning up the full send() machinery
 (which requires a live SDK subprocess).
 """
 

@@ -373,7 +373,6 @@ async def test_send_admission_resets_the_turn_products():
         raise _StopAfterDecisionError("stop")
 
     with patch.object(unit, "_crash_to_cold_async", AsyncMock()), \
-         patch.object(unit, "_arm_recovery_checkpoint", AsyncMock()), \
          patch.object(unit, "_await_streaming_slot", _capture):
         with pytest.raises(_StopAfterDecisionError):
             async for _ in unit.send("hi", MagicMock(), app_session_id="app-1"):

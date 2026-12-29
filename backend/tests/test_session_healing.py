@@ -1,9 +1,7 @@
 """Tests for session self-healing module.
 
-Tests HealthSensor trigger detection, TaskCheckpoint serialization,
-HealingLoop state management and rich checkpoint population. Pure unit
-tests — no
-subprocess spawning or SessionUnit integration.
+Tests HealthSensor trigger detection and HealingLoop state management. Pure unit
+tests — no subprocess spawning or SessionUnit integration.
 """
 
 import time
@@ -19,8 +17,6 @@ from core.session_healing import (
     RSS_WINDOW,
     HealingLoop,
     HealthSensor,
-    TaskCheckpoint,
-    build_rich_checkpoint,
 )
 
 
@@ -204,49 +200,6 @@ class TestHealthSensorReset:
         sensor.reset()
         assert sensor.turn_count == 0
 
-# ─── TaskCheckpoint Tests ─────────────────────────────────────────────────────
-
-
-class TestTaskCheckpoint:
-    """Test checkpoint creation and continuation prompt."""
-
-    def test_minimal_checkpoint(self):
-        """Minimal checkpoint with just the request."""
-        cp = TaskCheckpoint(original_request="Fix the auth bug")
-        prompt = cp.to_continuation_prompt()
-        assert "Fix the auth bug" in prompt
-        assert "Task Continuation" in prompt
-        assert "Do not acknowledge the refresh" in prompt
-
-    def test_full_checkpoint(self):
-        """Full checkpoint with all fields."""
-        cp = TaskCheckpoint(
-            original_request="Implement session healing",
-            completed_steps=["Created module", "Wrote tests"],
-            pending_steps=["Frontend changes"],
-            files_modified=["session_healing.py"],
-            uncommitted_changes="2 files changed, +200/-0",
-            pipeline_run_id="run_abc123",
-            pipeline_stage="build",
-            key_findings="HealthSensor detects 4 trigger types",
-            trigger="memory_growth",
-            turn_count=200,
-            heal_attempt=1,
-        )
-        prompt = cp.to_continuation_prompt()
-        assert "Implement session healing" in prompt
-        assert "Created module" in prompt
-        assert "Frontend changes" in prompt
-        assert "2 files changed" in prompt
-        assert "run_abc123" in prompt
-
-    def test_checkpoint_is_immutable(self):
-        """TaskCheckpoint should be frozen (immutable)."""
-        cp = TaskCheckpoint(original_request="test")
-        with pytest.raises(Exception):
-            cp.original_request = "modified"  # type: ignore[misc]
-
-
 # ─── HealingLoop Tests ────────────────────────────────────────────────────────
 
 
@@ -379,100 +332,6 @@ class TestSensorHealIntegration:
         should, trigger = sensor.should_checkpoint()
         assert should is True
         assert trigger == "error_cascade"
-
-
-# ─── Rich Checkpoint Tests ──────────────────────────────────────────────────
-
-
-class TestBuildRichCheckpoint:
-    """Test build_rich_checkpoint() populates all fields from git + context."""
-
-    @pytest.mark.asyncio
-    async def test_fills_files_modified_from_git(self):
-        """AC1: files_modified populated from git diff --name-only."""
-        mock_git_output = "backend/core/session_healing.py\nbackend/core/session_unit.py\n"
-        with patch(
-            "core.session_healing._run_git_command_async",
-            new_callable=AsyncMock,
-            side_effect=[mock_git_output, "M session_healing.py\nM session_unit.py\n"],
-        ):
-            cp = await build_rich_checkpoint(
-                original_request="Fix the auth bug",
-                working_dir="/tmp/test",
-                file_tracker_paths=["auth.py", "config.py"],
-            )
-        # git diff --name-only returns full relative paths
-        assert any("session_healing.py" in f for f in cp.files_modified)
-        assert any("session_unit.py" in f for f in cp.files_modified)
-        assert len(cp.files_modified) == 2
-
-    @pytest.mark.asyncio
-    async def test_fills_uncommitted_changes(self):
-        """AC1: uncommitted_changes populated from git status."""
-        with patch(
-            "core.session_healing._run_git_command_async",
-            new_callable=AsyncMock,
-            side_effect=["file1.py\nfile2.py\n", "M file1.py\nA file2.py\n"],
-        ):
-            cp = await build_rich_checkpoint(
-                original_request="Add feature X",
-                working_dir="/tmp/test",
-            )
-        assert cp.uncommitted_changes != ""
-        assert "file1.py" in cp.uncommitted_changes
-
-    @pytest.mark.asyncio
-    async def test_includes_file_tracker_paths(self):
-        """AC1: file_tracker_paths included in key_findings."""
-        with patch(
-            "core.session_healing._run_git_command_async",
-            new_callable=AsyncMock,
-            return_value="",
-        ):
-            cp = await build_rich_checkpoint(
-                original_request="Debug the issue",
-                working_dir="/tmp/test",
-                file_tracker_paths=["router.py", "hooks.py", "models.py"],
-            )
-        assert "router.py" in cp.key_findings
-        assert "hooks.py" in cp.key_findings
-
-    @pytest.mark.asyncio
-    async def test_graceful_on_git_failure(self):
-        """Should not crash if git commands fail."""
-        with patch(
-            "core.session_healing._run_git_command_async",
-            new_callable=AsyncMock,
-            side_effect=Exception("git not found"),
-        ):
-            cp = await build_rich_checkpoint(
-                original_request="Do something",
-                working_dir="/tmp/test",
-            )
-        # Should still have the original request
-        assert cp.original_request == "Do something"
-        assert cp.files_modified == []
-
-    @pytest.mark.asyncio
-    async def test_continuation_prompt_has_real_content(self):
-        """AC1: to_continuation_prompt() has 5+ lines of real context."""
-        with patch(
-            "core.session_healing._run_git_command_async",
-            new_callable=AsyncMock,
-            side_effect=["a.py\nb.py\n", "M a.py\nM b.py\n"],
-        ):
-            cp = await build_rich_checkpoint(
-                original_request="Implement session healing",
-                working_dir="/tmp/test",
-                file_tracker_paths=["c.py"],
-                turn_count=150,
-                trigger="memory_growth",
-            )
-        prompt = cp.to_continuation_prompt()
-        lines = [l for l in prompt.split("\n") if l.strip()]
-        assert len(lines) >= 5
-        assert "Implement session healing" in prompt
-        assert "a.py" in prompt
 
 
 # ─── Whitelist Hang Detection Tests ─────────────────────────────────────────

@@ -53,7 +53,6 @@ def _make_unit(
     unit = SessionUnit.__new__(SessionUnit)
     unit.session_id = session_id
     unit.state = state
-    unit._heal_checkpoint = None
     unit._wrapper = None
     unit._content_emitted = False
     unit._interrupted = False
@@ -76,7 +75,6 @@ def _make_unit(
     unit._pid_watchdog_task = None
     unit._stop_event = asyncio.Event()
     unit._interrupted = False
-    unit._heal_checkpoint = None
     unit._recycle_kill_pending = False
     unit._user_stopped_current_turn = False
     # Mirror the real __init__ (session_unit.py:715) — the poison-guard predicate
@@ -253,7 +251,6 @@ class TestAC2PoisonedRecycle:
             yield {}  # pragma: no cover
 
         with patch.object(unit, "_crash_to_cold_async", _recycle), \
-             patch.object(unit, "_arm_recovery_checkpoint", arm), \
              patch.object(unit, "_ensure_spawned", _spawn_stop), \
              patch.object(unit, "_await_streaming_slot", AsyncMock()):
             with pytest.raises(_StopAfterDecisionError):
@@ -285,19 +282,12 @@ class TestAC2PoisonedRecycle:
         unit._client = MagicMock()
         unit._last_turn_clean = False  # poisoned → will recycle
         unit._recycle_kill_pending = False
+        seen: list[bool] = []
 
         async def _recycle(*a, **k):
             unit._client = None
             unit.state = SessionState.COLD
-            # Mirror the real _arm_recovery_checkpoint side-effect: the recycle
-            # arms the marker True (poison_guard_recycle is in the recycle set).
-            unit._recycle_kill_pending = True
-
-        async def _arm(trigger, **k):
-            # Faithful to _arm_recovery_checkpoint: arms the marker for recycles.
-            unit._recycle_kill_pending = trigger in (
-                "interrupt_recycle", "poison_guard_recycle",
-            )
+            seen.append(unit._recycle_kill_pending)
 
         async def _spawn_ok(*a, **k):
             # Clean respawn: subprocess alive again, state back to IDLE.
@@ -312,7 +302,6 @@ class TestAC2PoisonedRecycle:
             raise _StopAfterDecisionError("stop after spawn")
 
         with patch.object(unit, "_crash_to_cold_async", _recycle), \
-             patch.object(unit, "_arm_recovery_checkpoint", _arm), \
              patch.object(unit, "_ensure_spawned", _spawn_ok), \
              patch.object(unit, "_await_streaming_slot", _slot_stop):
             with pytest.raises(_StopAfterDecisionError):
@@ -321,6 +310,8 @@ class TestAC2PoisonedRecycle:
                 ):
                     pass
 
+        # the kill's own -9 reads as ZOMBIE (fast respawn), not OOM (slow backoff)
+        assert seen == [True]
         assert unit._recycle_kill_pending is False, (
             "a clean respawn after poison-guard recycle must clear "
             "_recycle_kill_pending, else a later genuine OOM is misclassified ZOMBIE"
@@ -345,7 +336,6 @@ class TestAC2PoisonedRecycle:
         # the recycle decision — not streaming-body exception recovery.
         slot = AsyncMock(side_effect=_StopAfterDecisionError("stop after decision"))
         with patch.object(unit, "_crash_to_cold_async", recycle), \
-             patch.object(unit, "_arm_recovery_checkpoint", AsyncMock()), \
              patch.object(unit, "_await_streaming_slot", slot):
             with pytest.raises(_StopAfterDecisionError):
                 async for _ in unit.send(
@@ -386,7 +376,6 @@ class TestWarmFastPathPreserved:
             raise _StopAfterDecisionError("stop after decision")
 
         with patch.object(unit, "_crash_to_cold_async", real_crash), \
-             patch.object(unit, "_arm_recovery_checkpoint", AsyncMock()), \
              patch.object(unit, "_await_streaming_slot", _capture_at_slot):
             with pytest.raises(_StopAfterDecisionError):
                 async for _ in unit.send(
@@ -432,7 +421,6 @@ class TestTurnClientIdResetAtSendEntry:
             raise _StopAfterDecisionError("stop after decision")
 
         with patch.object(unit, "_crash_to_cold_async", AsyncMock()), \
-             patch.object(unit, "_arm_recovery_checkpoint", AsyncMock()), \
              patch.object(unit, "_await_streaming_slot", _capture_at_slot):
             with pytest.raises(_StopAfterDecisionError):
                 async for _ in unit.send(
@@ -444,40 +432,6 @@ class TestTurnClientIdResetAtSendEntry:
             "_turn_client_id must be reset to None in send()'s new-turn batch — a "
             "stale prior-turn key would attach a keyless turn's continuation content "
             "to the wrong bubble (Finding 1 root regression)"
-        )
-
-
-class TestPoisonGuardClassifiedZombie:
-    """The poison-guard recycle's SIGKILL must classify ZOMBIE (~0.5s respawn),
-    NOT OOM (30/60/120s backoff) — else 'first resume fails' becomes 'first resume
-    is 30s slow', defeating the fix's purpose.
-
-    REVIEW finding (MEDIUM-1): the recycle trigger 'poison_guard_recycle' must be
-    in _arm_recovery_checkpoint's recycle-kill set that sets _recycle_kill_pending.
-    """
-
-    @pytest.mark.asyncio
-    async def test_poison_guard_trigger_sets_recycle_kill_pending(self):
-        unit = _make_unit(state=SessionState.IDLE)
-        unit._recycle_kill_pending = False
-        # _arm_recovery_checkpoint sets the flag BEFORE the idempotency return;
-        # a pre-armed checkpoint short-circuits the rest, isolating the flag set.
-        unit._heal_checkpoint = object()  # force early return after the flag set
-        await unit._arm_recovery_checkpoint("poison_guard_recycle")
-        assert unit._recycle_kill_pending is True, (
-            "poison_guard_recycle must classify the kill ZOMBIE (fast respawn), "
-            "not OOM (slow backoff)"
-        )
-
-    @pytest.mark.asyncio
-    async def test_non_recycle_trigger_does_not_set_pending(self):
-        """Mutation anchor: a genuine-hang trigger must NOT be classified ZOMBIE."""
-        unit = _make_unit(state=SessionState.IDLE)
-        unit._recycle_kill_pending = False
-        unit._heal_checkpoint = object()
-        await unit._arm_recovery_checkpoint("rss_proactive")
-        assert unit._recycle_kill_pending is False, (
-            "rss/stuck/watchdog kills keep OOM-style backoff, not ZOMBIE"
         )
 
 
@@ -509,7 +463,6 @@ class TestAC4PrewarmPoisonGuard:
             yield {}  # pragma: no cover
 
         with patch.object(unit, "_crash_to_cold_async", _recycle), \
-             patch.object(unit, "_arm_recovery_checkpoint", AsyncMock()), \
              patch.object(unit, "_ensure_spawned", _spawn_stop), \
              patch.object(unit, "_await_streaming_slot", AsyncMock(
                  side_effect=_StopAfterDecisionError("stop at slot"))):

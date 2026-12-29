@@ -292,6 +292,20 @@ def test_a_branch_from_the_upstream_tip_stamps_onto_its_fork_not_the_lagging_mai
 
 
 # ── 7 ────────────────────────────────────────────────────────────────────────
+def test_an_already_landed_change_stays_landed_while_another_landing_runs(world, monkeypatch):
+    from core import run_worktree as rw
+    from tests.test_landing_lock import _another_landing
+    monkeypatch.setattr(rw, "INTEGRATE_LOCK_TIMEOUT_S", 0.2)
+    wt, person = world["wt"], world["person"]
+    _write_commit(wt, "fix.txt", "fix\n")
+    _push(world, "b.txt", "b\n")
+    _push(world, "fix.txt", "fix\n")                         # the same change, another commit
+    with _another_landing(person):
+        got = sw.land(str(wt))
+    assert got["already_landed"] is True and "another landing" in got["fast_forward"]
+    assert _head(person) == world["a"]
+
+
 def test_a_change_the_upstream_already_holds_is_already_landed(world):
     wt, person = world["wt"], world["person"]
     _write_commit(wt, "fix.txt", "fix\n")

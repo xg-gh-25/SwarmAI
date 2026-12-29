@@ -48,12 +48,10 @@ RUNAWAY_CHILD_CPU_S = 1800.0
 # ⚠️ These are FAILURES, NOT recovery actions (run_67a391a4). Do NOT add
 # `force_unstick` / `stuck` here: `force_unstick*` (session_unit.force_unstick /
 # force_unstick_waiting_input) is the daemon's own self-heal ACTION — it logs the
-# marker then UNCONDITIONALLY runs `_arm_recovery_checkpoint → _crash_to_cold_async`
-# (session_unit.py:4378), so the line IS the recovery, never a fault. `stuck` only
-# ever appears inside `recovery_checkpoint_armed ... trigger=stuck_*` (a recovery
-# REASON field), never a standalone failure. Both were false-positive markers that
-# flagged the daemon self-healing itself as "unrecovered failures". The recovery
-# vocab below (force_unstick / recovery_checkpoint_armed) absolves them.
+# marker then UNCONDITIONALLY runs `_crash_to_cold_async`, so the line IS the recovery,
+# never a fault. Both were false-positive markers that flagged the daemon self-healing
+# itself as "unrecovered failures". The recovery vocab below (force_unstick) absolves
+# them.
 #
 # Matched as whole EVENT NAMES, never as substrings: "streaming_timeout" also sits
 # inside routine lines (``streaming_timeout_spared``, ``_skip``, ``_circuit_break``,
@@ -69,23 +67,21 @@ _FAILURE_RE = re.compile(
 # Recovery markers (M2): specific, low-false-positive SELF-HEAL EVENTS — never a
 # bare generic transition. Two self-heal paths are absolved:
 #   • streaming_timeout → Retry N/N ... --resume  (retry path)
-#   • {streaming_timeout|force_unstick*} → recovery_checkpoint_armed → transition
-#     ... to=cold → force_kill_tree            (crash-to-COLD path, NO Retry line)
-# Both crash-to-COLD sequences carry `force_unstick` AND `recovery_checkpoint_armed`
-# for the same sid — those two specific events ARE the proof of self-heal, so we
-# match THEM, not the generic `to=cold` transition.
+#   • {streaming_timeout|force_unstick*} → transition ... to=cold → force_kill_tree
+#     (crash-to-COLD path, NO Retry line)
+# The crash-to-COLD sequence carries `force_unstick` for the same sid — that specific
+# event IS the proof of self-heal, so we match IT, not the generic `to=cold` transition.
 #
 # ⚠️ Do NOT add bare `to=cold` here (Gate-2 multi-specialist HIGH, run_67a391a4):
 # `transition ... to=cold` fires for EVERY cold transition — routine idle→cold
 # reclaim, dead→cold cleanup, user-closed-tab — not just crash-to-cold recovery.
 # Matching it would let a benign same-sid cold transition within the recovery
 # window silently absolve a GENUINE unrecovered failure (a false-negative that
-# blinds the monitor). `force_unstick`/`recovery_checkpoint_armed` are specific
-# self-heal events that a routine reclaim does NOT emit — they close the loop
-# without the blinding hole.
+# blinds the monitor). `force_unstick` is a specific self-heal event that a
+# routine reclaim does NOT emit — it closes the loop without the blinding hole.
 _RECOVERY_PATTERN = re.compile(
     r"Retry \d+/\d+|--resume|recovered|_crash_to_cold|HealingLoop"
-    r"|force_unstick|recovery_checkpoint_armed"
+    r"|force_unstick"
 )
 # How many lines AFTER a failure marker count as "the recovery window". A
 # recovery for an UNRELATED later session must not absolve an earlier failure.

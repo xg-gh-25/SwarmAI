@@ -239,10 +239,6 @@ async def test_clean_poisoned_transcript_kills_first_then_cleans(tmp_path, monke
     u.state = SessionState.IDLE
     u._transcript_poisoned = True
 
-    async def _checkpoint(trigger, **k):
-        calls.append(("checkpoint", trigger))
-
-    u._arm_recovery_checkpoint = _checkpoint
     order = []
     real_clean = clean_transcript_leaks
 
@@ -254,7 +250,7 @@ async def test_clean_poisoned_transcript_kills_first_then_cleans(tmp_path, monke
 
     await u._clean_poisoned_transcript()
 
-    assert order == [["checkpoint", "crash"]], "kill BEFORE the file is cleaned"
+    assert order == [["crash"]], "kill BEFORE the file is cleaned"
     assert ("crash", False) in calls, "identity kept for --resume"
     assert u._sdk_session_id == SID
     assert u._transcript_poisoned is False

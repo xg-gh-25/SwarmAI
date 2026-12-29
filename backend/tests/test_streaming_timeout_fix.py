@@ -137,7 +137,6 @@ class TestForceUnstickCircuitBreaker:
         unit.streaming_stall_seconds = 400.0
         unit._consecutive_unstick_timeouts = 0
         unit._UNSTICK_CIRCUIT_BREAKER_THRESHOLD = 2
-        unit._arm_recovery_checkpoint = AsyncMock()
         unit._crash_to_cold_async = AsyncMock()
         # R3d (M3): KILL-vs-KILL_HARD escalation now routes through the unit's
         # RecoveryCoordinator — give the mock a real one + a not-stopped turn.
@@ -165,7 +164,6 @@ class TestForceUnstickCircuitBreaker:
         unit.streaming_stall_seconds = 400.0
         unit._consecutive_unstick_timeouts = 1
         unit._UNSTICK_CIRCUIT_BREAKER_THRESHOLD = 2
-        unit._arm_recovery_checkpoint = AsyncMock()
         unit._crash_to_cold_async = AsyncMock()
         unit._user_stopped_current_turn = False
         from core.session_healing import HealingLoop, RecoveryCoordinator
@@ -186,7 +184,6 @@ class TestForceUnstickCircuitBreaker:
         unit.streaming_stall_seconds = 400.0
         unit._consecutive_unstick_timeouts = 2  # Already at threshold
         unit._UNSTICK_CIRCUIT_BREAKER_THRESHOLD = 2
-        unit._arm_recovery_checkpoint = AsyncMock()
         unit._crash_to_cold_async = AsyncMock()
         unit._user_stopped_current_turn = False
         from core.session_healing import HealingLoop, RecoveryCoordinator
@@ -209,7 +206,6 @@ class TestForceUnstickCircuitBreaker:
         unit.streaming_stall_seconds = 400.0
         unit._consecutive_unstick_timeouts = 2  # At threshold
         unit._UNSTICK_CIRCUIT_BREAKER_THRESHOLD = 2
-        unit._arm_recovery_checkpoint = AsyncMock()
         unit._crash_to_cold_async = AsyncMock()
         unit._user_stopped_current_turn = False
         from core.session_healing import HealingLoop, RecoveryCoordinator
@@ -320,7 +316,6 @@ class TestForceUnstickRoutesCoordinator:
         unit.streaming_stall_seconds = 400.0
         unit._consecutive_unstick_timeouts = attempt
         unit._UNSTICK_CIRCUIT_BREAKER_THRESHOLD = 2
-        unit._arm_recovery_checkpoint = AsyncMock()
         unit._crash_to_cold_async = AsyncMock()
         unit._user_stopped_current_turn = user_stopped
         unit._recovery_coordinator = RecoveryCoordinator(HealingLoop())

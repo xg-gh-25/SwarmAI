@@ -201,7 +201,7 @@ class _Deadline:
     """What is left of one dispatch's DISPATCH_DEADLINE_S, on the monotonic clock, and
     how long each step took (``timings``: ``{step, seconds}`` in order, kept on the
     dispatch's row so a slow dispatch says which step was slow). With *progress* (a
-    correction being sent: ``_SENDING``'s entry), each step is published there as it
+    correction being sent: ``_CORRECTIONS``'s entry), each step is published there as it
     starts (``begin``: ``now``) and ends (``took``: ``steps``), so the run card shows the
     step a re-run is in while its request still waits."""
 
@@ -3838,7 +3838,7 @@ async def rerun(dispatch_id: str, text: str, origin: Optional[str] = None) -> di
 #: memory only: the run card reads it (``sending_of``, GET /runs and
 #: /runs/{id}/sending) with no disk, git or network call; a restart forgets it, as it
 #: ends every request that was sending.
-_SENDING: dict[str, dict[str, Any]] = {}
+_CORRECTIONS: dict[str, dict[str, Any]] = {}
 SENDING_KEEP_S = 600
 #: a failure's text as the card shows it
 SENDING_ERROR_MAX = 400
@@ -3848,17 +3848,17 @@ def _sending_begin(dispatch_id: str) -> dict[str, Any]:
     """A new entry for a correction now being sent (it replaces an older failure)."""
     p: dict[str, Any] = {"started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "now": None,
                          "steps": [], "error": None, "ended_at": None, "_ended": None}
-    _SENDING[dispatch_id] = p
+    _CORRECTIONS[dispatch_id] = p
     return p
 
 
 def _sending_end(dispatch_id: str, p: dict[str, Any], e: Optional[BaseException]) -> None:
     """The correction was sent (its entry goes) or failed (the entry keeps the error and
     the steps it took). An entry a later correction replaced is left alone."""
-    if _SENDING.get(dispatch_id) is not p:
+    if _CORRECTIONS.get(dispatch_id) is not p:
         return
     if e is None:
-        _SENDING.pop(dispatch_id, None)
+        _CORRECTIONS.pop(dispatch_id, None)
         return
     if isinstance(e, asyncio.CancelledError):
         why = "the request was cancelled before the correction was confirmed sent"
@@ -3875,11 +3875,11 @@ def _sending_end(dispatch_id: str, p: dict[str, Any], e: Optional[BaseException]
 def sending_of(dispatch_id: str) -> Optional[dict[str, Any]]:
     """The correction being sent now on the run, or its last failure while it is recent:
     ``{started_at, now, steps, error, ended_at}``, a copy; None otherwise. Memory only."""
-    p = _SENDING.get(dispatch_id)
+    p = _CORRECTIONS.get(dispatch_id)
     if p is None:
         return None
     if p.get("_ended") is not None and time.time() - p["_ended"] > SENDING_KEEP_S:
-        _SENDING.pop(dispatch_id, None)
+        _CORRECTIONS.pop(dispatch_id, None)
         return None
     return {k: (list(v) if isinstance(v, list) else v) for k, v in p.items() if not k.startswith("_")}
 
@@ -3889,7 +3889,7 @@ def _with_sending(rows: list) -> None:
     for r in rows:
         if not isinstance(r, dict):
             continue
-        got = sending_of(str(r.get("dispatch_id") or "")) if _SENDING else None
+        got = sending_of(str(r.get("dispatch_id") or "")) if _CORRECTIONS else None
         if got is None:
             r.pop("sending", None)
         else:

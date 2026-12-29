@@ -21,6 +21,7 @@ Key public symbols: ``WorktreeError``, ``wt_root``, ``wt_path``, ``branch_ref``,
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -893,15 +894,30 @@ def _finish_rebase(run_id: str, entry: dict, wt: Path, onto: str, old_base: str)
     return {"status": "rebased", "base": onto, "patch_changed": changed}
 
 
-# ── the landing lock (core/hive_return) ──────────────────────────────────────
+# ── the landing lock ─────────────────────────────────────────────────────────
 
 
-def _integrate_lock(entry: dict):
-    """One lock per target REPO (its git common dir), whatever key each run gave it."""
+def _landing_lock_dir(repo: "str | Path") -> Path:
+    common = _common_dir(repo)
+    return wt_root() / ".integrate" / hashlib.sha256(common.encode()).hexdigest()[:16]
+
+
+@contextlib.contextmanager
+def landing_lock(*repos: "str | Path"):
+    """Held by every landing into *repos*' main checkouts (a run's: core/run_protocol/
+    landing; a Hive run's: core/hive_return; a session worktree's: scripts/
+    session_worktree) from its last look at the branch to its ``merge --ff-only``: one lock
+    per repository (its git common dir), taken in one order. Without it two merges that
+    overlap can leave the refused one's files in the checkout as uncommitted changes, and a
+    landing over several repositories can find the second one moved after the first landed.
+    Raises RunLockTimeout when they are not all free within INTEGRATE_LOCK_TIMEOUT_S (one
+    wait for all of them), WorktreeError when a repository cannot be read."""
     from core.run_lock import run_lock
-    common = str(entry.get("git_common_dir") or entry.get("repo_name"))
-    d = wt_root() / ".integrate" / hashlib.sha256(common.encode()).hexdigest()[:16]
-    return run_lock(d, timeout=INTEGRATE_LOCK_TIMEOUT_S)
+    deadline = time.monotonic() + INTEGRATE_LOCK_TIMEOUT_S
+    with contextlib.ExitStack() as held:
+        for d in sorted({_landing_lock_dir(r) for r in repos}):
+            held.enter_context(run_lock(d, timeout=max(0.0, deadline - time.monotonic())))
+        yield
 
 
 # ── the main checkout's uncommitted changes (main_dirty_scan) ─────────────────
@@ -1346,6 +1362,19 @@ def _live_summary(f: str) -> "tuple[tuple[str, str], ...]":
     return val
 
 
+def _claimable_repos(view: dict) -> "list[str]":
+    """The repositories a live run may still hold a worktree of: every one of its contract
+    (``_signed_view``; a view without one: its rows') but those that landed. Never a row's
+    own word that it was released, or a missing row: an agent can write run.json, and git
+    says whether the worktree is there. Empty for a run whose logged state is unreadable."""
+    if view.get("_unreadable"):
+        return []
+    rows = {str(e.get("repo_name")): e.get("state") for e in view.get("worktrees") or []
+            if isinstance(e, dict)}
+    names = view.get("_repos")
+    return [str(n) for n in (rows if names is None else names) if rows.get(str(n)) != "integrated"]
+
+
 def own_isolated_run(session_id: str, workspace: "str | Path",
                      ids: "set[str] | None" = None) -> "dict | None":
     """The isolated run THIS session is driving (§4.2: no time window): the most
@@ -1373,14 +1402,14 @@ def own_isolated_runs(session_id: str, workspace: "str | Path",
             continue
         rid = str(data.get("id") or f.parent.name)
         wts = []
-        for e in active_entries(data):
+        for name in _claimable_repos(data):
             try:
-                p = wt_path(rid, str(e.get("repo_name")))
+                p = wt_path(rid, name)
             except WorktreeError:
                 continue
-            main = main_of(p)
-            if main is not None and is_registered(main, rid, str(e.get("repo_name"))):
-                wts.append((str(e.get("repo_name")), str(p)))
+            main = main_of(p) if p.is_dir() else None
+            if main is not None and is_registered(main, rid, name):
+                wts.append((name, str(p)))
         if wts:
             try:
                 t = f.stat().st_mtime

@@ -210,6 +210,9 @@ class TurnStream:
         self.started = False
         self.closed = False
         self._q: asyncio.Queue = asyncio.Queue()
+        # set when the turn ended: at its result (kept here), or without one
+        self.finished = asyncio.Event()
+        self.result: Optional[ResultMessage] = None
         self._notif_mark = 0
         # A waiting claim saw the CLI start running after it was registered, and no
         # turn opened since: an idle then means the CLI went quiet without it.
@@ -228,6 +231,7 @@ class TurnStream:
             return
         self.closed = True
         self._q.put_nowait(exc if exc is not None else _END)
+        self.finished.set()
 
     def _take_buffer(self) -> list:
         out = []
@@ -321,6 +325,11 @@ class CliStreamReader:
         """The stream failed or ended on its own (not our close()): the subprocess is
         gone or unreadable. Nothing will run on it; the session must respawn."""
         return self.error is not None and not self._closed_by_us
+
+    @property
+    def open_turn(self) -> Optional[TurnStream]:
+        """The turn the CLI is inside now (its result has not come yet), or None."""
+        return self._open
 
     @property
     def notif_count(self) -> int:
@@ -461,6 +470,17 @@ class CliStreamReader:
         ts = self._claims.pop(uuid, None)
         if ts is not None:
             ts._end(TurnAbandoned("the user message was withdrawn"))
+
+    def withdraw_steers(self) -> None:
+        """The process is about to go (a Stop): every steer the CLI has not echoed ends
+        unread now, as ``close()`` ends it, so its row goes back to the queue. Left waiting,
+        the CLI would open its round right after the stopped turn, and the echo would mark
+        read a message nobody is going to answer."""
+        for uuid, ts in list(self._claims.items()):
+            if ts.kind == "steer":
+                del self._claims[uuid]
+                self._steer_ended(ts, "reader_closed")
+                ts._end(TurnAbandoned("the turn was stopped before the steer was read"))
 
     def start_sink(self, ts: TurnStream) -> bool:
         """Mark an injected stream as consumed by the session's sink. False when it was
@@ -814,6 +834,7 @@ class CliStreamReader:
                         logger.exception("cli_stream_reader.on_steer_echo_failed session_id=%s",
                                          self._session_id)
             self._steer_ended(ts, "opened")
+            ts.result = result
             ts._end()
         self._open = None
         self._merged = None

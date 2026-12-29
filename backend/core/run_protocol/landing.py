@@ -717,12 +717,40 @@ def commit_repos(
     branch checked out at phase 1; the checkout must still be on it at phase 2. A
     retry verifies recorded commits against git, and adopts a fast-forward that
     happened just before a crash (``adoptable``).
+
+    Both phases run under every repo's landing lock (``run_worktree.landing_lock``): no
+    other landing of SwarmAI moves one of these branches between them. One that stays held
+    raises ``LandingError`` and this call moved nothing. The credential scan reads git
+    objects only, so it runs before them.
     """
+    from core import run_worktree
+    from core.run_lock import RunLockTimeout
     expected = set(integration_roots)
     if not expected or set(bases) != expected or set(bindings) != expected:
         raise LandingError("landing plan must contain the exact non-empty repo set")
     refuse_staged_secrets(run_id, integration_roots, bases, bindings,
                           skip=set(adopted or {}))
+    try:
+        with run_worktree.landing_lock(*integration_roots.values()):
+            return _commit_repos(
+                run_id=run_id, integration_roots=integration_roots, bases=bases,
+                bindings=bindings, message=message, progress_path=progress_path,
+                branches=branches, adopted=adopted, trusted=trusted)
+    except RunLockTimeout as exc:
+        raise LandingError("another landing into one of these repositories is running; "
+                           "this call moved nothing, land again in a moment") from exc
+    except run_worktree.WorktreeError as exc:
+        raise LandingError(f"landing repository unreadable: {exc}") from exc
+
+
+def _commit_repos(
+    *, run_id: str, integration_roots: Mapping[str, str], bases: Mapping[str, str],
+    bindings: Mapping[str, Mapping[str, str]], message: str, progress_path: str | Path,
+    branches: Mapping[str, str | None] | None, adopted: Mapping[str, str] | None,
+    trusted: Mapping[str, Sequence[str]] | None,
+) -> dict[str, str]:
+    """``commit_repos`` under the landing locks."""
+    expected = set(integration_roots)
     path = Path(progress_path)
     old_plan = None
     if path.exists():

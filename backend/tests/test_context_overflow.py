@@ -436,7 +436,6 @@ async def test_shed_if_due_recycles_then_sheds(tmp_path, monkeypatch, caplog):
 
     monkeypatch.setattr(type(u), "is_alive", property(lambda self: True))
     u._crash_to_cold_async = _crash
-    u._arm_recovery_checkpoint = AsyncMock()
     with caplog.at_level("WARNING"):
         await u._shed_transcript_media_if_due()
     assert calls == [("crash", False, 3 * big)], "stopped before the rewrite, identity kept"

@@ -348,6 +348,7 @@ class TestP4ExplicitKillPathPreservation:
         unit = SessionUnit(session_id="test-p4", agent_id="default")
         unit.state = SessionState.IDLE
         unit._sdk_session_id = "sdk-session-123"
+        unit._model_name = "claude-opus-4-8"
 
         mock_wrapper = MagicMock()
         mock_wrapper.__aexit__ = AsyncMock(return_value=None)
@@ -371,7 +372,8 @@ class TestP4ExplicitKillPathPreservation:
         assert unit._wrapper is None
         assert unit._interrupted is False
         assert unit._retry_count == 0
-        assert unit._model_name is None
+        # the turn's, not the process's: a respawn inside the turn still needs it
+        assert unit._model_name == "claude-opus-4-8"
 
 
 # ---------------------------------------------------------------------------

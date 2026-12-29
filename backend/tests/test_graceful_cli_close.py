@@ -26,6 +26,10 @@ CLI_PID = 4242
 class _Reader:
     def __init__(self, dead: bool = False):
         self.dead = dead
+        self.open_turn = None
+
+    def withdraw_steers(self):
+        pass
 
     def close(self):
         pass
@@ -274,7 +278,6 @@ async def test_poison_guard_recycle_is_immediate():
         yield {"_abort": True}
 
     with patch.object(unit, "_force_kill", new=fake_force_kill), \
-         patch.object(unit, "_arm_recovery_checkpoint", new=AsyncMock()), \
          patch.object(unit, "_ensure_spawned", new=abort_spawn):
         async for _ in unit.send("hi", MagicMock(), app_session_id="graceful-test"):
             pass

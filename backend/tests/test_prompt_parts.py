@@ -210,15 +210,45 @@ def test_a_retry_after_a_compaction_gives_the_message_again():
 
 
 @pytest.mark.asyncio
-async def test_a_history_that_was_not_put_in_is_not_shown():
+@pytest.mark.parametrize("query, history", [
+    ("HAS-IT", "EARLIER"), ([{"type": "text", "text": "HAS-IT"}, {"type": "image"}], "EARLIER"), ("words", "")])
+async def test_a_history_that_was_not_put_in_is_not_shown(query, history):
+    """the message carries it already (a cold resume's block), or there is none"""
+    from core.session_router import _prepend_resume_to_query
     unit = _unit()
     unit._app_session_id = unit.session_id
+    if history:
+        query = _prepend_resume_to_query(query, "EARLIER", True)
     sent_with(unit, [pp.part("ui", "U")])
-    query = [{"type": "text", "text": "a\n\n---\n\nb"}, {"type": "image"}]
-    with patch("core.context_injector.build_resume_context", AsyncMock(return_value="EARLIER")):
+    with patch("core.context_injector.build_resume_context", AsyncMock(return_value=history)):
         assert await unit._retry_manager._inject_abandon_continuation(query) == (query, False)
     pp.delivered(unit)
     assert _texts(unit) == {"ui": "U"}
+
+
+@pytest.mark.asyncio
+async def test_the_history_put_in_front_of_words_is_shown():
+    unit = _unit()
+    unit._app_session_id = unit.session_id
+    sent_with(unit, [pp.part("ui", "U")])
+    with patch("core.context_injector.build_resume_context", AsyncMock(return_value="EARLIER")):
+        query, injected = await unit._retry_manager._inject_abandon_continuation("a\n\n---\n\nb")
+    pp.delivered(unit)
+    assert injected and _texts(unit) == {"ui": "U", "resume": "EARLIER"}
+    assert query.startswith("EARLIER") and query.endswith("a\n\n---\n\nb")
+
+
+@pytest.mark.asyncio
+async def test_the_history_put_in_front_of_a_picture_is_shown():
+    unit = _unit()
+    unit._app_session_id = unit.session_id
+    sent_with(unit, [pp.part("ui", "U")])
+    asked = [{"type": "text", "text": "what is this?"}, {"type": "image"}]
+    with patch("core.context_injector.build_resume_context", AsyncMock(return_value="EARLIER")):
+        query, injected = await unit._retry_manager._inject_abandon_continuation(asked)
+    pp.delivered(unit)
+    assert injected and _texts(unit) == {"ui": "U", "resume": "EARLIER"}
+    assert query == [{"type": "text", "text": "EARLIER"}, *asked]
 
 
 def test_what_a_stop_interrupted_is_a_part_too():

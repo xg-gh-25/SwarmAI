@@ -502,6 +502,13 @@ def _version_file(work_dir: Path, vid: str, name: str) -> Any:
     return _json_or_none(p) if p is not None and p.is_file() else None
 
 
+def _finding_count(f: dict) -> int:
+    """How many texts or elements a finding stands for (the skill's work.py ``_finding_count``):
+    a grouped craft finding (font_floor) says it as ``count``, every other one is one."""
+    n = f.get("count")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 1
+
+
 def _findings(checks: Any) -> list[dict]:
     raw = checks.get("findings") if isinstance(checks, dict) else None
     out = []
@@ -510,7 +517,7 @@ def _findings(checks: Any) -> list[dict]:
             continue
         out.append({"check": f["check"], "level": "fail" if f.get("level") == "fail" else "warn",
                     "slide": _s(f.get("slide")), "msg": _s(f.get("msg")) or _s(f.get("detail")),
-                    "carried": bool(f.get("carried"))})
+                    "carried": bool(f.get("carried")), "count": _finding_count(f)})
         if len(out) >= MAX_FINDINGS:
             break
     return out
@@ -532,9 +539,7 @@ def _fail_counts(findings: list[dict]) -> dict[str, int]:
     out: dict[str, int] = {}
     for f in findings:
         if f["level"] == "fail":
-            n = f.get("count")
-            n = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 1
-            out[f["check"]] = out.get(f["check"], 0) + n
+            out[f["check"]] = out.get(f["check"], 0) + _finding_count(f)
     return out
 
 

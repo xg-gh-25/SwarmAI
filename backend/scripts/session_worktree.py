@@ -77,6 +77,7 @@ quarantines anything else.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -268,7 +269,11 @@ def land(path: str) -> dict:
                 # only the upstream has it: bring the main checkout there, so it holds the
                 # change and remove / the sweep (judged against it) agree
                 from core import upstream_start
-                why = upstream_start.fast_forward(main, f"refs/heads/{base}", target)
+                try:
+                    with _landing(main):
+                        why = upstream_start.fast_forward(main, f"refs/heads/{base}", target)
+                except Refused as exc:      # the change is landed: only the catch-up waits
+                    why = str(exc)
                 out["fast_forward"] = target if why is None else f"not done: {why}"
             return out
     # a branch that already holds the target (it started from the upstream's tip, which
@@ -290,7 +295,8 @@ def land(path: str) -> dict:
                       "git's reason and run land again: " + rw._stopped(p))
     head = _out(wt, "rev-parse", "HEAD")
     try:
-        out = _merge(main, wt, branch, base, local, target, where, head, rebased, common)
+        with _landing(main):
+            out = _merge(main, wt, branch, base, local, target, where, head, rebased, common)
     except Refused as exc:
         if not rebased:
             raise
@@ -303,6 +309,19 @@ def land(path: str) -> dict:
         from core import live_build
         out.update(live_build.landing_note(main, head))
     return out
+
+
+@contextlib.contextmanager
+def _landing(main: Path):
+    """The lock every landing into *main*'s repository holds while it moves the branch
+    (core/run_worktree ``landing_lock``); Refused when another one keeps it."""
+    from core.run_lock import RunLockTimeout
+    try:
+        with rw.landing_lock(main):
+            yield
+    except RunLockTimeout:
+        raise Refused("another landing into this repository is running; nothing merged, run "
+                      "land again in a moment") from None
 
 
 def _who_watches_ci(main: Path, base: str) -> dict:

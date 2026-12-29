@@ -399,6 +399,18 @@ class StreamingOrchestrator:
             return False
         return True
 
+    def _turn_over(self) -> bool:
+        """The turn's result was read: the unit goes IDLE. False when it is past the turn
+        already: a Stop pressed just as the turn finished recycles the process while the
+        result is still being handled, and the steer fallback left it COLD. Its state is
+        then left alone (a transition from there would end the turn in an error and drop the
+        id the conversation resumes with)."""
+        from core.session_unit import SessionState
+        if self._parent.state not in (SessionState.STREAMING, SessionState.WAITING_INPUT):
+            return False
+        self._parent._transition(SessionState.IDLE)
+        return True
+
     def _record_token_usage_bg(self, message: Any) -> None:
         """Fire-and-forget usage accounting of one CLI result, on every path that sees
         one (the normal end, the turn limit, an SDK error, a leak continuation, a
@@ -1575,7 +1587,6 @@ class StreamingOrchestrator:
         # after that point is queued instead (D1).
         _awaiting_steer = False          # reading a steer's stream, no frame yet
         _held_result: Any = None         # the round's Result kept back meanwhile
-        _steer_given_up = False          # the fallback recycled the process (unit COLD)
         _steer_off = False               # no more steers in this read (a held Result finished)
         _held_state: tuple = (False, None, False)   # the held round's leak / API-error state
         # rounds absorbed this TURN (on the unit: a continuation after a question
@@ -1945,7 +1956,7 @@ class StreamingOrchestrator:
                     self._discard_sdk_read()
                     self._withdraw_awaited_steer()
                     await self._parent._crash_to_cold_async(clear_identity=False)
-                    _awaiting_steer, _steer_given_up, _steer_off = False, True, True
+                    _awaiting_steer, _steer_off = False, True
                     if _held_result is None:
                         raise TurnAbandoned("the CLI never read the steer")
                     message, _held_result = _held_result, None
@@ -2827,8 +2838,7 @@ class StreamingOrchestrator:
                     }
                     # Transition to IDLE (not error) — session is healthy,
                     # user can send the next message to continue work.
-                    if not _steer_given_up:  # the D6 fallback left the unit COLD
-                        self._parent._transition(SessionState.IDLE)
+                    self._turn_over()
                     self._parent.last_used = awake_time()
                     # The CLI does NOT exit after error_max_turns: it reports
                     # idle and keeps reading stdin (measured 2026-10-25, design
@@ -3089,7 +3099,7 @@ class StreamingOrchestrator:
                     # Transition to IDLE — session is not broken, just this
                     # turn failed.  User can retry.  Matches the interrupted
                     # path (line ~2484) which also transitions to IDLE.
-                    self._parent._transition(SessionState.IDLE)
+                    self._turn_over()
                     self._parent.last_used = awake_time()
                     # If CLI subprocess died (the error it returned may have
                     # been its dying gasp), clear client refs so next send()
@@ -3397,8 +3407,7 @@ class StreamingOrchestrator:
                 # turn-end, or the retry streams into a UI that thinks it's
                 # done). See the "Retry guards" block above the yield.
 
-                if not _steer_given_up:  # the D6 fallback left the unit COLD
-                    self._parent._transition(SessionState.IDLE)
+                ended_here = self._turn_over()
                 self._parent.last_used = awake_time()
                 self._parent._retry_count = 0
                 # Resume-poison guard: this is the ONE clean-completion point —
@@ -3407,7 +3416,8 @@ class StreamingOrchestrator:
                 # next send() may reuse it warm (fast path). Every other turn end
                 # (interrupt / disconnect / error / max_turns) leaves the flag
                 # False (set on STREAMING entry), forcing a recycle-before-reuse.
-                self._parent._last_turn_clean = True
+                if ended_here:
+                    self._parent._last_turn_clean = True
 
                 # ── Proactive RSS check (Trigger B: post-turn) ────
                 # Now in IDLE: the lifecycle's one RSS restart, for this unit

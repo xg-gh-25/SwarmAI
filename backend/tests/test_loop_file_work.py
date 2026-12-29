@@ -230,19 +230,17 @@ async def test_a_turn_that_starts_during_the_compact_is_not_killed(lifecycle, mo
     from core.resource_monitor import resource_monitor
     monkeypatch.setattr(resource_monitor, "process_tree_rss", lambda pid: 10)
     decision = SimpleNamespace(verdict=RecoveryVerdict.PROCEED_KILL)
-    for step in ("compact", "_arm_recovery_checkpoint", None):
+    for step in ("compact", None):
         unit = SimpleNamespace(session_id="sess-1", state=SessionState.IDLE, pid=1, has_background_work=False,
-                               _hooks_enqueued=True, _last_proactive_restart=0.0, _heal_checkpoint=None,
+                               _hooks_enqueued=True, _last_proactive_restart=0.0,
                                _recovery_coordinator=SimpleNamespace(decide_rss=lambda **k: decision),
-                               compact=AsyncMock(), _arm_recovery_checkpoint=AsyncMock(), kill=AsyncMock())
+                               compact=AsyncMock(), kill=AsyncMock())
         if step:
             async def turn_starts(*a, u=unit):
-                u.state, u._heal_checkpoint = SessionState.STREAMING, "armed for the kill"
+                u.state = SessionState.STREAMING
             setattr(unit, step, turn_starts)
         await mgr._proactive_rss_restart([unit])
         assert unit.kill.await_count == (0 if step else 1), step
-        if step == "_arm_recovery_checkpoint":
-            assert unit._heal_checkpoint is None
 
 
 async def test_a_cancelled_context_build_leaves_the_hooks_to_a_later_pass(lifecycle, monkeypatch):

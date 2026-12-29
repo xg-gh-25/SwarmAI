@@ -83,7 +83,7 @@ def test_routine_lines_that_merely_contain_a_marker_are_not_failures():
     log = "\n".join([
         "WARNING - lifecycle_manager.streaming_timeout_spared session_id=abcd1234 stall=900s",
         "INFO - lifecycle_manager.streaming_timeout_skip session_id=abcd1234",
-        "INFO - session_unit.recovery_checkpoint_armed session_id=abcd1234 trigger=streaming_timeout",
+        "WARNING - session_unit.force_unstick session_id=abcd1234 trigger=streaming_timeout",
         '  File "core/lifecycle_manager.py", line 9, in _check_streaming_timeout',
         "INFO - session_unit.graceful_close_fallback session_id=abcd1234 pid=7 after_ms=3 reason=X — SIGKILL",
     ])
@@ -95,7 +95,7 @@ def test_routine_lines_that_merely_contain_a_marker_are_not_failures():
 # ── run_67a391a4: the daemon's OWN self-heal must NOT be flagged as a failure ──
 #
 # Root cause of the "FAILED: no_unrecovered_events" false-positive: the
-# waiting_input self-heal path (force_unstick_waiting_input → recovery_checkpoint_armed
+# waiting_input self-heal path (force_unstick_waiting_input
 # → transition to=cold → force_kill_tree) was mis-classified as unrecovered failures,
 # because (1) force_unstick / stuck were failure markers (they are RECOVERY
 # actions / a recovery reason-field substring, not failures) and (2) _RECOVERY_PATTERN
@@ -105,7 +105,6 @@ def test_routine_lines_that_merely_contain_a_marker_are_not_failures():
 _REAL_WAITING_INPUT_SELFHEAL = (
     "2026-07-07 16:54:43,941 - core.session_unit - WARNING - session_unit.reap_dead_waiting_input session_id=ce7ab76c-f980-4581-a24c-06cbb7c59bb2 pid=82827\n"
     "2026-07-07 16:54:43,941 - core.session_unit - WARNING - session_unit.force_unstick_waiting_input session_id=ce7ab76c-f980-4581-a24c-06cbb7c59bb2 pid=82827 — frontend never answered, forcing COLD for recovery\n"
-    "2026-07-07 16:54:47,290 - core.session_unit - INFO - session_unit.recovery_checkpoint_armed session_id=ce7ab76c-f980-4581-a24c-06cbb7c59bb2 trigger=stuck_waiting_input fields=[completed=0]\n"
     "2026-07-07 16:54:47,291 - core.session_unit - INFO - session_unit.transition session_id=ce7ab76c-f980-4581-a24c-06cbb7c59bb2 from=waiting_input to=dead pid=82827\n"
     "2026-07-07 16:54:47,467 - core.session_unit - INFO - session_unit.force_kill_tree session_id=ce7ab76c-f980-4581-a24c-06cbb7c59bb2 pid=82827 tree_size=9\n"
     "2026-07-07 16:54:47,520 - core.session_unit - INFO - session_unit.transition session_id=ce7ab76c-f980-4581-a24c-06cbb7c59bb2 from=dead to=cold pid=None\n"
@@ -114,8 +113,8 @@ _REAL_WAITING_INPUT_SELFHEAL = (
 
 def test_ac1_waiting_input_selfheal_is_not_flagged():
     """AC1 (mutation-proven): the REAL waiting_input self-heal sequence is the
-    daemon recovering itself — it must scan clean. Pre-fix this flagged 2 events
-    (force_unstick_waiting_input + recovery_checkpoint_armed:trigger=stuck_*)."""
+    daemon recovering itself — it must scan clean. Pre-fix this flagged
+    force_unstick_waiting_input."""
     assert shp.scan_unrecovered_events(_REAL_WAITING_INPUT_SELFHEAL) == []
 
 
@@ -125,7 +124,6 @@ def test_ac1_streaming_timeout_selfheal_to_cold_is_not_flagged():
     log = (
         "2026-07-07 09:28:08,640 - core.lifecycle_manager - WARNING - lifecycle_manager.streaming_timeout session_id=2560c9b7-5d43-487b stall=608s > timeout=600s — forcing unstick\n"
         "2026-07-07 09:28:08,640 - core.session_unit - WARNING - session_unit.force_unstick session_id=2560c9b7-5d43-487b pid=53139 attempt=1\n"
-        "2026-07-07 09:28:15,009 - core.session_unit - INFO - session_unit.recovery_checkpoint_armed session_id=2560c9b7-5d43-487b trigger=stuck_streaming\n"
         "2026-07-07 09:28:15,100 - core.session_unit - INFO - session_unit.transition session_id=2560c9b7-5d43-487b from=streaming to=cold pid=None\n"
     )
     assert shp.scan_unrecovered_events(log) == []
@@ -177,7 +175,7 @@ def test_gate2_same_session_benign_cold_does_not_absolve_genuine_failure():
     recovery ACTUALLY FAILED must NOT be absolved by a later BENIGN same-session
     `to=cold` transition (idle→cold reclaim, dead→cold cleanup). This is why bare
     `to=cold` was removed from _RECOVERY_PATTERN — only the specific self-heal
-    events (force_unstick / recovery_checkpoint_armed) count as recovery.
+    event (force_unstick) counts as recovery.
     Mutation proof: if `|to=cold` is re-added to _RECOVERY_PATTERN, this goes RED."""
     log = (
         "2026-07-07 10:00:00,000 - core.session_unit - ERROR - subprocess SIGKILL session_id=aaaa1111 pid=111 (recovery FAILED, no self-heal)\n"

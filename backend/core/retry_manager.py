@@ -749,6 +749,7 @@ class RetryManager:
         """
         try:
             from .context_injector import build_resume_context
+            from .injected_blocks import INJECT_DELIM, RESUME_HEADER
 
             # Conservative budget: min(10% of model window, 30K tokens).
             # We're injecting into the user-turn channel, not the system
@@ -785,12 +786,11 @@ class RetryManager:
                 )
                 return query_content, False  # no history → blank respawn (3.5)
 
-            # Guard against double injection: if query_content already carries
-            # a heal-checkpoint continuation (prepended by send() at spawn time),
-            # skip — the existing context is sufficient and stacking two
-            # preambles wastes tokens without adding value.
-            _CONTINUATION_SEPARATOR = "\n\n---\n\n"
-            if isinstance(query_content, str) and _CONTINUATION_SEPARATOR in query_content:
+            # A cold-resume turn's query carries this history already
+            # (session_router._prepend_resume_to_query): not twice. Only that block's own
+            # header says so; a "---" line is markdown the user may have written.
+            if RESUME_HEADER in (query_content if isinstance(query_content, str) else "\n".join(
+                    str(b.get("text") or "") for b in query_content if isinstance(b, dict))):
                 logger.info(
                     "session_unit.abandon_continuation_skipped_already_enriched "
                     "session_id=%s",
@@ -830,27 +830,11 @@ class RetryManager:
                     logger.debug("_inject_abandon_continuation: suppressed exception on a fail-safe path", exc_info=True)
                     pass
 
-            # Prepend continuation — mirrors _heal_checkpoint shape
+            # recorded only here, once it is going in, for "What Swarm sees"
             from . import prompt_parts
-            put_in = [prompt_parts.part("resume", continuation)]     # for "What Swarm sees"
+            prompt_parts.carry(self._parent, [prompt_parts.part("resume", continuation)])
             if isinstance(query_content, str):
-                prompt_parts.carry(self._parent, put_in)
-                return f"{continuation}{_CONTINUATION_SEPARATOR}{query_content}", True
-            # Multimodal list: prepend a text block (check for existing enrichment)
-            if (
-                isinstance(query_content, list)
-                and len(query_content) >= 2
-                and isinstance(query_content[0], dict)
-                and query_content[0].get("type") == "text"
-                and _CONTINUATION_SEPARATOR in (query_content[0].get("text") or "")
-            ):
-                logger.info(
-                    "session_unit.abandon_continuation_skipped_already_enriched "
-                    "session_id=%s (multimodal)",
-                    self._parent.session_id,
-                )
-                return query_content, False
-            prompt_parts.carry(self._parent, put_in)
+                return f"{continuation}{INJECT_DELIM}{query_content}", True
             return [{"type": "text", "text": continuation}, *query_content], True
 
         except asyncio.TimeoutError:

@@ -458,8 +458,8 @@ class LifecycleManager:
         orchestrator). For each IDLE session:
         1. Check the per-unit cooldown (``decide_rss``, PROACTIVE_COOLDOWN)
         2. Measure process tree RSS
-        3. Above PROACTIVE_RSS_THRESHOLD: idle hooks → compact → recovery checkpoint
-           → kill; the next send() resumes lazily with --resume
+        3. Above PROACTIVE_RSS_THRESHOLD: idle hooks → compact → kill;
+           the next send() resumes lazily with --resume
 
         Only touches IDLE sessions — STREAMING/WAITING_INPUT are never
         interrupted.  Non-fatal — failures logged and skipped.
@@ -560,13 +560,6 @@ class LifecycleManager:
                     )
                 # a send during the compact waits for it, then runs its turn: not killed
                 if not self._still_idle(unit):
-                    continue
-                # the rich "where I left off" context for the lazy --resume
-                had_checkpoint = getattr(unit, "_heal_checkpoint", None) is not None
-                await unit._arm_recovery_checkpoint("rss_proactive")
-                if not self._still_idle(unit):
-                    if not had_checkpoint:
-                        unit._heal_checkpoint = None
                     continue
                 await unit.kill()
                 unit._last_proactive_restart = time.monotonic()
@@ -1383,8 +1376,8 @@ class LifecycleManager:
         Last resort (>90%, no IDLE unit was left to evict this cycle): kill the
           heaviest STREAMING session, one per cycle. It is the only kill of a
           working session for memory: a session's own size never ends it, since
-          its process tree holds the tests and builds it runs. It arms the recovery
-          checkpoint and keeps the session id, so the next message resumes.
+          its process tree holds the tests and builds it runs. It keeps the
+          session id, so the next message resumes.
           It is fleet arbitration, not single-unit recovery, so it does not go
           through the RecoveryCoordinator and ignores a user Stop: at that
           pressure a stopped turn does not free memory, and refusing would let
@@ -1478,7 +1471,6 @@ class LifecycleManager:
             mem = resource_monitor.system_memory()
             if rss_map and mem.percent_used >= self.MEMORY_EVICT_PCT:
                 heaviest = max(rss_map, key=rss_map.get)
-                pid, gen = heaviest.pid, getattr(heaviest, "_send_generation", None)
                 if heaviest.state == SessionState.STREAMING:  # TOCTOU across the read
                     logger.warning(
                         "lifecycle.streaming_pressure_kill session=%s "
@@ -1487,16 +1479,7 @@ class LifecycleManager:
                         heaviest.session_id[:8], mem.percent_used,
                         self.MEMORY_EVICT_PCT, rss_map[heaviest] // (1024 * 1024),
                     )
-                    had_checkpoint = getattr(heaviest, "_heal_checkpoint", None) is not None
-                    await heaviest._arm_recovery_checkpoint("rss_streaming")
-                    # the turn may have ended (or a new one started on the same
-                    # subprocess) during the checkpoint's await: kill only the
-                    # turn that was measured, else drop the checkpoint this armed.
-                    if (heaviest.state == SessionState.STREAMING and heaviest.pid == pid
-                            and getattr(heaviest, "_send_generation", None) == gen):
-                        await heaviest.kill()
-                    elif had_checkpoint is False:
-                        heaviest._heal_checkpoint = None
+                    await heaviest.kill()
                     return
 
             # ── Tier 2: log critical memory ────

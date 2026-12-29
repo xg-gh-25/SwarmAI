@@ -48,7 +48,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
     fresh = dict(at=None, data=None, task=None, task_gen=0, gen=0, body=None, whole=None)
     monkeypatch.setattr(swarm_out, "_SNAPSHOT", fresh)
-    monkeypatch.setattr(swarm_out, "_SENDING", {})
+    monkeypatch.setattr(swarm_out, "_CORRECTIONS", {})
     record_cache.clear()
     yield state
     record_cache.clear()

@@ -228,15 +228,18 @@ async def test_t4_nothing_starts_on_a_subprocess_a_stop_is_recycling(hub, monkey
     events: list[str] = []
     unit._on_cli_event = lambda sid, kind: events.append(kind)
 
-    in_checkpoint, release = asyncio.Event(), asyncio.Event()
+    in_recycle, release = asyncio.Event(), asyncio.Event()
 
-    async def gated_checkpoint(*a, **k):
-        in_checkpoint.set()
+    recycle = unit._crash_to_cold_async
+
+    async def gated_recycle(*a, **k):
+        in_recycle.set()
         await release.wait()
-    monkeypatch.setattr(unit, "_arm_recovery_checkpoint", gated_checkpoint)
+        await recycle(*a, **k)
+    monkeypatch.setattr(unit, "_crash_to_cold_async", gated_recycle)
 
     stop = asyncio.ensure_future(unit.interrupt(timeout=5.0, autonomous=False))
-    await asyncio.wait_for(in_checkpoint.wait(), 5)
+    await asyncio.wait_for(in_recycle.wait(), 5)
     # the window in which 10-22 19:20 accepted a new send onto a dying process
     assert derive_activity("s-t4", unit) == "stopping"
     assert not TurnOpener().open("s-t4", unit)

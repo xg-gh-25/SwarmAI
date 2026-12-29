@@ -25,7 +25,7 @@ from core.session_unit import SessionState, SessionUnit
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Shared helpers (same pattern as test_recovery_checkpoint_unified.py)
+# Shared helpers
 # ═══════════════════════════════════════════════════════════════════
 
 
@@ -43,7 +43,6 @@ def _make_unit(
     unit = SessionUnit.__new__(SessionUnit)
     unit.session_id = session_id
     unit.state = state
-    unit._heal_checkpoint = None
     unit._wrapper = None
     unit._last_event_time = None
     unit._streaming_start_time = None

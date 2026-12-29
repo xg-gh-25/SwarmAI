@@ -55,9 +55,9 @@ def rerun_world(world, monkeypatch):  # noqa: F811
     monkeypatch.delitem(registry._made, "fake", raising=False)
     monkeypatch.setattr(swarm_out_results, "load", lambda did: {})
     monkeypatch.setattr(swarm_out_results, "turn_started", lambda did: None)
-    so._SENDING.clear()
+    so._CORRECTIONS.clear()
     yield world
-    so._SENDING.clear()
+    so._CORRECTIONS.clear()
 
 
 def _route_view(dispatch_id: str):
@@ -113,7 +113,7 @@ def test_a_failure_shown_expires(rerun_world, monkeypatch):
     so._sending_end(DID, p, so.SwarmOutError("no"))
     assert so.sending_of(DID)["error"] == "no"
     p["_ended"] -= so.SENDING_KEEP_S + 1
-    assert so.sending_of(DID) is None and DID not in so._SENDING
+    assert so.sending_of(DID) is None and DID not in so._CORRECTIONS
 
 
 def test_the_new_round_keeps_its_own_budget(rerun_world, monkeypatch):
@@ -132,3 +132,13 @@ def test_the_new_round_keeps_its_own_budget(rerun_world, monkeypatch):
     d = seen["deadline"]
     assert d.left() > so.DISPATCH_DEADLINE_S - 30
     assert d.timings[0]["step"] == OPEN_STEP                    # one list of steps, in order
+
+
+def test_a_correction_being_sent_is_not_a_session_dispatching(rerun_world):
+    """The two marks are two tables: a dispatch id under a correction is no session of
+    ``is_sending``, and a session's mark is no correction the card shows."""
+    so._sending_begin(DID)
+    assert so.is_sending(DID) is False
+    with so.sending("s-1"):
+        assert so.is_sending("s-1") and so.sending_of("s-1") is None
+    assert so.sending_of(DID) is not None

@@ -1130,6 +1130,8 @@ def round_end_of(row: dict, kept: Optional[dict]) -> Optional[dict]:
 MAX_CHECK_LINES = 500
 #: the longest directory a ``not_affected`` line is kept with (``check_line``)
 MAX_CHECK_DIR = 300
+#: how much of the reason a check had no build directory is kept (``check_line``)
+MAX_CHECK_REASON = 300
 _COMMIT_RE = re.compile(r"[0-9a-f]{40,64}")
 
 
@@ -1147,7 +1149,10 @@ def check_line(x: Any) -> Optional[dict]:
     check task_checks did not run because the change touches nothing under its
     directory nor its declared reads: ``{"dir", "base"}``) is kept, as the same two texts, only when the line has
     it in that shape (a directory of at most ``MAX_CHECK_DIR`` characters, a commit id);
-    a line without it is kept as before."""
+    a line without it is kept as before. ``no_build_dir`` (a check task_checks did not run
+    because its repository has no build directory there: the reason) is kept as text of at
+    most ``MAX_CHECK_REASON`` characters; dropped, the check read as started and never
+    ended (``unknown``)."""
     if not isinstance(x, dict) or not isinstance(x.get("id"), str) or len(x["id"]) > 100:
         return None
     code, base = x.get("exit"), x.get("base_exit")
@@ -1161,6 +1166,8 @@ def check_line(x: Any) -> Optional[dict]:
     if (isinstance(na, dict) and isinstance(na.get("dir"), str) and 0 < len(na["dir"]) <= MAX_CHECK_DIR
             and isinstance(na.get("base"), str) and _COMMIT_RE.fullmatch(na["base"])):
         out["not_affected"] = {"dir": na["dir"], "base": na["base"]}
+    if isinstance(x.get("no_build_dir"), str):
+        out["no_build_dir"] = x["no_build_dir"][:MAX_CHECK_REASON]
     return out
 
 
@@ -1555,7 +1562,10 @@ def is_final(record: Any) -> bool:
     and nothing of it still runs on its Hive (it waits to be reviewed, landed or re-sent)."""
     res = record.get("result") if isinstance(record, dict) else None
     return isinstance(res, dict) and res.get("ended") in _FINAL and res.get("provisional") is not True
-_KINDS = ("input", "output", "cache_read", "cache_write")
+
+
+#: the kinds of token a run's ledger rows count
+_TOKEN_KINDS = ("input", "output", "cache_read", "cache_write")
 
 
 def _utc(at: Any) -> Optional[datetime]:
@@ -1603,9 +1613,9 @@ def spend_of(dispatch_ids: Iterable[str], conn: Any = None,
                 t = _utc(at)
                 if end is not None and t is not None and t > end:
                     continue
-                s = out.setdefault(did, {"tokens": dict.fromkeys(_KINDS, 0), "cost_usd": None,
+                s = out.setdefault(did, {"tokens": dict.fromkeys(_TOKEN_KINDS, 0), "cost_usd": None,
                                          "models": set(), "rows": 0})
-                for k, v in zip(_KINDS, (i, o, cr, cw)):
+                for k, v in zip(_TOKEN_KINDS, (i, o, cr, cw)):
                     s["tokens"][k] += int(v or 0)
                 if isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0:
                     s["cost_usd"] = (s["cost_usd"] or 0.0) + float(cost)
@@ -1651,7 +1661,7 @@ def _usage(res: dict, spend: Optional[dict]) -> dict[str, Any]:
                 "cost_partial": rec_partial and not (rec_cost is not None and led_cost > rec_cost + _COST_EPS),
                 "models": models}
     both: dict[str, Optional[int]] = {}
-    for k in _KINDS:
+    for k in _TOKEN_KINDS:
         r, l = (rec or {}).get(k), int(led.get(k) or 0)
         both[k] = None if (r is None and l == 0 and rec is not None) else max(l, r or 0)
     best = max((c for c in (rec_cost, led_cost) if c is not None), default=None)

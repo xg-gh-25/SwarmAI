@@ -299,3 +299,12 @@ def test_fail_counts_sum_a_grouped_finding():
     findings = [{"check": "font_floor", "level": "fail", "count": 5}, {"check": "font_floor", "level": "warn", "count": 9},
                 {"check": "overlap", "level": "fail"}, {"check": "overlap", "level": "fail", "count": "x"}]
     assert pw._fail_counts(findings) == {"font_floor": 5, "overlap": 2}
+
+
+def test_the_counts_of_a_works_checks_file_are_texts_not_findings(ws):
+    """from the file, as the versions list and the quality page read it: the reader once dropped ``count``"""
+    deck = _work(ws, "Projects/A/assets/deck", versions=[_v("v001", at="2026-11-20T00:00:00Z")],
+                 checks={"v001": [{"slide": "s-1", "check": "font_floor", "level": "fail", "count": 5}]})
+    _registry(ws, [deck])
+    assert pw.work_view(ws, "Projects/A/assets/deck")["versions"][0]["fail_counts"] == {"font_floor": 5}
+    assert [h["count"] for h in pw.eval_summary(ws, now=NOW, days=15)["check_hits"]] == [5]

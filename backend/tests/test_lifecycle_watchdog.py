@@ -309,7 +309,6 @@ class TestMemoryPressureKillIsNotCoordinated:
         unit.pid = 7777
         unit.session_id = "sess_pressure_0001"
         unit._user_stopped_current_turn = True
-        unit._arm_recovery_checkpoint = AsyncMock()
         unit.kill = AsyncMock()
         unit._recovery_coordinator = RecoveryCoordinator(HealingLoop())
         unit._recovery_coordinator.decide_bare = MagicMock(

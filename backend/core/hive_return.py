@@ -683,13 +683,6 @@ def _once_on(repo: Path, branch: str, sha: str) -> bool:
     return left.returncode != 0 or not left.stdout.strip()
 
 
-def _landing_lock(repo: Path):
-    """The lock every landing into this repository holds (core/run_worktree's, one per git
-    common dir): a run's landing and this one never move the branch at the same time."""
-    from core import run_worktree as rw
-    return rw._integrate_lock({"git_common_dir": rw._common_dir(repo)})
-
-
 def _hive_ref(local_ref: str) -> str:
     """Where the Hive's own commits are kept when they were replayed (never shipped)."""
     return f"{local_ref}-hive"
@@ -1618,8 +1611,9 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
                           f"land them by hand from {state['ref']}{by_hand}")
     branch = _target_branch(repo, state["branch"].replace("refs/heads/", ""))
     from core.run_lock import RunLockTimeout
+    from core.run_worktree import landing_lock
     try:
-        with _landing_lock(repo):
+        with landing_lock(repo):
             return _land_locked(dispatch_id, key, tip, state, repo, branch, held, allow_git_exec,
                                 summary, by_hand)
     except RunLockTimeout:
@@ -1693,6 +1687,11 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
     if c.returncode != 0 or not _SHA_RE.fullmatch(new):
         logger.warning("hive_return: commit-tree failed: %s", c.stderr.decode("utf-8", "replace")[:300])
         raise ReturnError("the landing commit could not be made")
+    # the merge below moves whatever is checked out: the person may have switched branches
+    # while this landing waited for the lock or built its commit
+    if _target_branch(repo, None) != branch:
+        raise ReturnError(f"{repo} no longer has {branch.replace('refs/heads/', '')} checked out (it was "
+                          "switched while landing); nothing landed, switch back and land again")
     # the landing's record, as session_worktree stamps it (design 2026-10-25-turn-result-card §3)
     from scripts import session_worktree as sw
     skey, turn = sw._attribution()

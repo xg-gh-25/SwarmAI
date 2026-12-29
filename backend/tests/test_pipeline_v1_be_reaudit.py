@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -162,15 +163,21 @@ def test_a_forged_row_neither_settles_a_live_run_nor_hides_its_worktree(tmp_path
         run_file.write_text(json.dumps(data))
         view = run_worktree._signed_view(run_file, data)
         assert [e["state"] for e in view["worktrees"]] == ["active"]
-        # a forged "released" row alone: the run still claims the session's writes
-        data["worktrees"] = [{"repo_name": repo, "state": "released"}]
-        run_file.write_text(json.dumps(data))
+        # a forged "released" row alone, or no row at all: git still has the worktree, so
+        # the run still claims the session's writes
         monkeypatch.setattr(run_worktree, "_iter_runs",
                             lambda _ws, _ids=None: iter([(run_file, run_worktree._signed_view(
                                 run_file, json.loads(run_file.read_text())))]))
         from tests.pipeline_v1_rig import SESSION
-        own = run_worktree.own_isolated_run(SESSION, r.ws)
-        assert own is not None and own["id"] == r.run_id
+        for forged in ([{"repo_name": repo, "state": "released"}], []):
+            data["worktrees"] = forged
+            run_file.write_text(json.dumps(data))
+            own = run_worktree.own_isolated_run(SESSION, r.ws)
+            assert own is not None and own["id"] == r.run_id and own["worktrees"], forged
+        # really released: the worktree is gone, and so is the claim
+        subprocess.run(["git", "-C", str(r.repo), "worktree", "remove", "--force", own["worktrees"][0][1]],
+                       check=True, capture_output=True)
+        assert run_worktree.own_isolated_run(SESSION, r.ws) is None
     finally:
         r.close()
 

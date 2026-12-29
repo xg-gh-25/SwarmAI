@@ -1,10 +1,10 @@
 """Execution tests for recovery paths in session_healing.py.
 
-Tests T8-T10 from design doc. Forces paths that have zero execution coverage
+Tests T8-T9 from design doc. Forces paths that have zero execution coverage
 but are critical for system stability.
 
-METHODOLOGY: Call REAL functions (get_process_rss_mb, build_rich_checkpoint,
-HealingLoop.can_heal) with mocked external deps (psutil, git, time).
+METHODOLOGY: Call REAL functions (get_process_rss_mb, HealingLoop.can_heal)
+with mocked external deps (psutil, time).
 """
 
 import time
@@ -14,8 +14,6 @@ import pytest
 
 from core.session_healing import (
     HealingLoop,
-    TaskCheckpoint,
-    build_rich_checkpoint,
     get_process_rss_mb,
 )
 
@@ -110,68 +108,3 @@ class TestT9RssMonitoringFallback:
         """PID that doesn't exist → graceful fallback to 0."""
         result = get_process_rss_mb(pid=2147483647)  # Max PID, unlikely to exist
         assert result == 0
-
-
-# ═══════════════════════════════════════════════════════════════════
-# T10: Rich Checkpoint with All Git Failures
-# Path: build_rich_checkpoint git extraction (lines 484-499)
-# ═══════════════════════════════════════════════════════════════════
-
-
-class TestT10RichCheckpointGitFailures:
-    """When all git commands fail, checkpoint is still built (degraded)."""
-
-    @pytest.mark.asyncio
-    async def test_builds_checkpoint_when_git_unavailable(self):
-        """All git ops fail → checkpoint built with empty file state."""
-        async def _git_fails(cmd, working_dir, timeout=3.0):
-            return ""  # Simulate git command failure (returns empty)
-
-        with patch("core.session_healing._run_git_command_async", side_effect=_git_fails):
-            cp = await build_rich_checkpoint(
-                original_request="Fix the parser bug",
-                working_dir="/tmp/fake-repo",
-                trigger="stuck_streaming",
-                turn_count=15,
-            )
-
-        assert isinstance(cp, TaskCheckpoint)
-        assert cp.original_request == "Fix the parser bug"
-        assert cp.files_modified == []
-        assert cp.uncommitted_changes == ""
-        assert cp.trigger == "stuck_streaming"
-        assert cp.turn_count == 15
-
-    @pytest.mark.asyncio
-    async def test_builds_checkpoint_with_no_working_dir(self):
-        """No working_dir provided → skip git entirely, still build."""
-        cp = await build_rich_checkpoint(
-            original_request="Research task (no git)",
-            working_dir=None,
-            trigger="memory_growth",
-        )
-
-        assert isinstance(cp, TaskCheckpoint)
-        assert cp.files_modified == []
-        assert cp.uncommitted_changes == ""
-
-    @pytest.mark.asyncio
-    async def test_preserves_enrichment_fields(self):
-        """Enrichment fields (key_findings, steps) survive git failure."""
-        async def _git_fails(cmd, working_dir, timeout=3.0):
-            return ""
-
-        with patch("core.session_healing._run_git_command_async", side_effect=_git_fails):
-            cp = await build_rich_checkpoint(
-                original_request="Build feature X",
-                working_dir="/tmp/fake",
-                key_findings="I was working on the parser module; found 3 edge cases in tokenizer",
-                completed_steps=["Wrote tests", "Fixed parser"],
-                pending_steps=["Update docs"],
-                trigger="latency_spike",
-            )
-
-        assert "parser module" in cp.key_findings
-        assert "3 edge cases" in cp.key_findings
-        assert cp.completed_steps == ["Wrote tests", "Fixed parser"]
-        assert cp.pending_steps == ["Update docs"]

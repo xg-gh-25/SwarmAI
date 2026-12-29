@@ -296,7 +296,7 @@ Replaced a monolithic AgentManager (5,428 lines) with seven focused components d
 | SessionRegistry | Module-level singletons, initialize() wires components, configure_hooks() |
 | StreamingOrchestrator | Owns the SDK streaming loop — sends query, parses SDK messages into SSE events |
 | RetryManager | Retry/recovery orchestration: up to 3 retries with --resume, failure-aware backoff, 10MB buffer-overflow recovery |
-| SessionHealing | Invisible self-healing — HealthSensor + TaskCheckpoint + HealingLoop (checkpoint → kill → respawn → continue) |
+| SessionHealing | Invisible self-healing — HealthSensor + HealingLoop (kill → respawn with `--resume`) |
 
 #### Key Invariants
 

@@ -96,7 +96,10 @@ async def test_one_send_one_user_row_and_its_reply():
     assert [u["content"][0]["text"] for u in users] == ["hello"]
     hist = await _history("s-one")
     assert [m["role"] for m in hist] == ["user", "assistant"]
-    assert hist[1]["content"][-1]["text"] == "reply to hello"
+    # the reply's text, then how the turn ended (core/turn_outcome closes every turn)
+    assert [b["type"] for b in hist[1]["content"]] == ["text", "turn_outcome"]
+    assert hist[1]["content"][0]["text"] == "reply to hello"
+    assert hist[1]["content"][1]["ended"] == "completed"
 
 
 # ── S2 / P1 (core/send_requests): the same client_id is one message ─────────────

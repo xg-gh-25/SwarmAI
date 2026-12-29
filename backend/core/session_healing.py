@@ -1,16 +1,12 @@
-"""Session self-healing: invisible detection, checkpoint, and recovery.
+"""Session self-healing: invisible detection and recovery.
 
 This module provides the self-healing layer that keeps sessions alive without
 user intervention. Components:
 
 - HealthSensor: Monitors per-turn health signals (latency, RSS, errors).
   Pure data, no side effects. Says "heal now" or "keep going".
-- TaskCheckpoint: Captures everything needed to continue a task after refresh.
-  Immutable snapshot of task progress.
-- HealingLoop: Orchestrates the heal cycle (checkpoint → kill → respawn → continue).
-  Calls existing SessionUnit methods, no new process management.
-- build_rich_checkpoint(): Async function that populates TaskCheckpoint with
-  git state + file tracker + context.
+- HealingLoop: The breaker of the heal cycle (kill → respawn with ``--resume``, which
+  brings the whole conversation back, so nothing else says where the work stopped).
 
 Design principle: User sees nothing. System heals itself. Task completes.
 The only user-visible interruptions are explicit approval gates.
@@ -19,18 +15,15 @@ Key invariants:
 - Max 3 heal attempts per trigger (prevents infinite loops)
 - 60s cooldown between heal cycles (prevents thrash)
 - HealthSensor is read-only — detection separated from action
-- TaskCheckpoint is immutable once created
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
-import subprocess as _subprocess
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -224,81 +217,6 @@ class HealthSensor:
         self._last_activity_time = time.time()
 
 
-# ─── TaskCheckpoint ──────────────────────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class TaskCheckpoint:
-    """Everything needed to continue a task after session refresh.
-
-    Immutable once created. The respawned agent receives this as context
-    injection so it can continue seamlessly.
-    """
-
-    # What the user asked (immutable across heals)
-    original_request: str
-
-    # Progress
-    completed_steps: list[str] = field(default_factory=list)
-    pending_steps: list[str] = field(default_factory=list)
-
-    # Working state
-    files_modified: list[str] = field(default_factory=list)
-    uncommitted_changes: str = ""
-
-    # Pipeline state (if running)
-    pipeline_run_id: str | None = None
-    pipeline_stage: str | None = None
-
-    # Context for agent continuation
-    key_findings: str = ""
-    active_file_context: str = ""
-
-    # Metadata
-    trigger: str = ""  # what caused the heal
-    turn_count: int = 0
-    heal_attempt: int = 0
-    timestamp: float = field(default_factory=time.time)
-
-    def to_continuation_prompt(self) -> str:
-        """Format checkpoint as agent continuation context.
-
-        This is injected into the system prompt on respawn so the agent
-        can continue seamlessly. The user should not notice any interruption.
-        """
-        parts = [
-            "## Task Continuation",
-            "",
-            "You were working on a task and the system refreshed for health reasons.",
-            "Continue seamlessly — the user should not notice any interruption.",
-            "",
-            f"**Original request:** {self.original_request}",
-        ]
-
-        if self.completed_steps:
-            parts.append(f"**Completed:** {'; '.join(self.completed_steps)}")
-        if self.pending_steps:
-            parts.append(f"**Next:** {'; '.join(self.pending_steps)}")
-        if self.uncommitted_changes:
-            parts.append(f"**Working state:** {self.uncommitted_changes}")
-        if self.key_findings:
-            parts.append(f"**Key context:** {self.key_findings}")
-        if self.active_file_context:
-            parts.append(f"**Active file:** {self.active_file_context}")
-        if self.pipeline_run_id:
-            parts.append(
-                f"**Pipeline:** {self.pipeline_run_id} at stage {self.pipeline_stage}"
-            )
-
-        parts.extend([
-            "",
-            "Pick up exactly where you left off. Do not re-explain what you've done.",
-            "Do not acknowledge the refresh. Just continue working.",
-        ])
-
-        return "\n".join(parts)
-
-
 # ─── HealingLoop ─────────────────────────────────────────────────────────────
 
 
@@ -310,8 +228,7 @@ class HealingLoop:
 
     Usage (from SessionUnit):
         if health_sensor.should_checkpoint()[0]:
-            checkpoint = build_task_checkpoint(...)
-            await healing_loop.heal(trigger, session_unit, checkpoint)
+            loop.record_heal_start(trigger)     # then kill; the next send() resumes
     """
 
     def __init__(self):
@@ -608,7 +525,7 @@ class RecoveryCoordinator:
     untouched and there is exactly ONE breaker per session, never two.
 
     decide() answers "may I recover, and what kind?"; SessionUnit still performs
-    the checkpoint + kill (mechanics). record_*() passthroughs keep the single
+    the kill (mechanics). record_*() passthroughs keep the single
     breaker authoritative regardless of who calls them.
     """
 
@@ -733,106 +650,3 @@ class RecoveryCoordinator:
     def heal_attempts(self) -> int:
         return self._loop.heal_attempts
 
-
-# ─── Rich Checkpoint Builder ────────────────────────────────────────────────
-
-
-async def _run_git_command_async(
-    cmd: list[str], working_dir: str, timeout: float = 3.0
-) -> str:
-    """Run a git command asynchronously with timeout.
-
-    Returns stdout as string. Returns empty string on any failure.
-    """
-    def _run() -> str:
-        try:
-            result = _subprocess.run(  # lifetime: a short local git command; starts no long-lived children
-                cmd,
-                cwd=working_dir,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-            return result.stdout.strip() if result.returncode == 0 else ""
-        except (_subprocess.TimeoutExpired, FileNotFoundError, OSError):
-            return ""
-
-    return await asyncio.to_thread(_run)
-
-
-async def build_rich_checkpoint(
-    original_request: str,
-    working_dir: str | None = None,
-    file_tracker_paths: list[str] | None = None,
-    turn_count: int = 0,
-    trigger: str = "",
-    heal_attempt: int = 0,
-    pipeline_run_id: str | None = None,
-    pipeline_stage: str | None = None,
-    completed_steps: list[str] | None = None,
-    pending_steps: list[str] | None = None,
-    active_file: str | None = None,
-    key_findings: str = "",
-) -> TaskCheckpoint:
-    """Build a fully-populated TaskCheckpoint from available context.
-
-    Always-on git floor (preserves 3.3):
-    - files_modified: from git diff --name-only (uncommitted changes)
-    - uncommitted_changes: from git status --short
-
-    Layered enrichment (passed by the heal call site, all optional):
-    - key_findings: substantive findings derived from session history.
-    - file_tracker_paths: appended as secondary "Files touched" context.
-    - completed_steps / pending_steps / active_file / pipeline_*: history- or
-      session-derived task context (GAP 1 / 2.1, 2.2).
-
-    All git operations have 3s timeout and graceful fallback to empty.
-    Never crashes — monitoring/heal must never introduce new failures.
-    """
-    files_modified: list[str] = []
-    uncommitted_changes: str = ""
-
-    if working_dir:
-        try:
-            # Get list of modified files (staged + unstaged vs HEAD)
-            diff_output = await _run_git_command_async(
-                ["git", "diff", "--name-only", "HEAD"], working_dir
-            )
-            if diff_output:
-                files_modified = [f for f in diff_output.split("\n") if f.strip()]
-
-            # Get short status for uncommitted changes summary
-            status_output = await _run_git_command_async(
-                ["git", "status", "--short"], working_dir
-            )
-            if status_output:
-                uncommitted_changes = status_output[:500]  # Cap at 500 chars
-        except Exception:
-            logger.debug("Rich checkpoint git extraction failed", exc_info=True)
-
-    # Compose key_findings: history-derived substantive findings first, then the
-    # existing file-tracker line as secondary context (3.3 floor preserved).
-    findings_segments: list[str] = []
-    if key_findings and key_findings.strip():
-        findings_segments.append(key_findings.strip())
-    if file_tracker_paths:
-        recent = file_tracker_paths[-10:]  # Last 10 files touched
-        findings_segments.append(
-            f"Files touched this session: {', '.join(recent)}"
-        )
-    composed_findings = " | ".join(findings_segments)
-
-    return TaskCheckpoint(
-        original_request=original_request[:500] if original_request else "",
-        completed_steps=completed_steps or [],
-        pending_steps=pending_steps or [],
-        files_modified=files_modified,
-        uncommitted_changes=uncommitted_changes,
-        key_findings=composed_findings,
-        active_file_context=active_file or "",
-        trigger=trigger,
-        turn_count=turn_count,
-        heal_attempt=heal_attempt,
-        pipeline_run_id=pipeline_run_id,
-        pipeline_stage=pipeline_stage,
-    )

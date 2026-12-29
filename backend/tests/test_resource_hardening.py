@@ -72,7 +72,6 @@ class TestStreamingMemoryKill:
         unit2 = _make_unit("big-stream")
         _set_streaming_with_pid(unit2, pid=22222)
         unit2.kill = AsyncMock()
-        unit2._arm_recovery_checkpoint = AsyncMock()
         mgr, mock_rm, rm_mod = self._pressure_manager(
             [unit1, unit2], {11111: int(1.0 * 1024**3), 22222: int(2.0 * 1024**3)}, 92.0)
         orig = rm_mod.resource_monitor
@@ -82,7 +81,6 @@ class TestStreamingMemoryKill:
         finally:
             rm_mod.resource_monitor = orig
         unit2.kill.assert_called_once()
-        unit2._arm_recovery_checkpoint.assert_awaited_once_with("rss_streaming")
         unit1.kill.assert_not_called()
 
     @pytest.mark.asyncio
@@ -141,7 +139,6 @@ class TestStreamingMemoryKill:
         for u in units:
             u.kill = AsyncMock()
             u.health_check = AsyncMock(return_value=True)
-            u._arm_recovery_checkpoint = AsyncMock()
         with patch.object(rm_mod, "resource_monitor", mock_rm), caplog.at_level(logging.INFO):
             await asyncio.wait_for(mgr._maintenance_loop(), timeout=20)
         mgr._router.save_session_state.assert_called_once()   # the cycle ran to its end
@@ -184,28 +181,6 @@ class TestStreamingMemoryKill:
             rm_mod.resource_monitor = orig
         stream.kill.assert_not_called()
         mock_rm.invalidate_cache.assert_called()
-
-    @pytest.mark.asyncio
-    async def test_turn_that_ends_during_the_checkpoint_is_not_killed(self):
-        stream = _make_unit("stream-ends")
-        _set_streaming_with_pid(stream, pid=77777)
-        stream.kill = AsyncMock()
-
-        stream._heal_checkpoint = None
-
-        async def _arm(trigger):
-            stream._heal_checkpoint = "armed"
-            stream._send_generation += 1  # a new turn started on the same subprocess
-        stream._arm_recovery_checkpoint = _arm
-        mgr, mock_rm, rm_mod = self._pressure_manager([stream], {77777: int(3 * 1024**3)}, 93.0)
-        orig = rm_mod.resource_monitor
-        rm_mod.resource_monitor = mock_rm
-        try:
-            await mgr._check_memory_pressure()
-        finally:
-            rm_mod.resource_monitor = orig
-        stream.kill.assert_not_called()
-        assert stream._heal_checkpoint is None  # the stale checkpoint is dropped
 
 
 # ── Fix 2: compute_max_tabs Log Level ───────────────────────────────────

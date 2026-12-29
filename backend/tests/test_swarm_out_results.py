@@ -1015,3 +1015,22 @@ def test_a_kept_check_line_carries_base_exit_and_an_old_line_is_kept_as_before()
     for bad in (True, "2", None, 2.0):
         assert "base_exit" not in res.check_line({**old, "base_exit": bad})
     assert res.check_lines([old, "junk", {"id": 3}]) == [res.check_line(old)]
+
+
+def test_the_list_row_says_what_the_run_made():
+    """``kinds`` in /runs is the run's own (its token kinds, a name of the same module,
+    once replaced the set it is checked against and it was always empty)."""
+    row = res.public({"result": summarize([U(), A(T("done"), out())])})
+    assert row["kinds"] == ["answer"]
+
+
+def test_a_check_with_no_build_dir_on_the_hive_reads_as_not_run_with_its_reason():
+    """As the Host keeps the line, not as the Hive wrote it: dropped by ``check_line``, the
+    check read ``unknown`` (started, never ended)."""
+    why = "the provider could not be run: no toolbox"
+    kept = res.check_lines([{"id": "build", "no_build_dir": why, "started_at": "a", "ended_at": "b"}])
+    assert kept == [{"id": "build", "exit": None, "started_at": "a", "ended_at": "b", "no_build_dir": why}]
+    agent = {"validations": [{"id": "build", "command": "make"}]}
+    assert res._checks([], agent, records=kept) == [{"id": "build", "status": "no_build_dir"}]
+    assert "no_build_dir" not in res.check_line({"id": "build", "no_build_dir": {"a": 1}})
+    assert len(res.check_line({"id": "build", "no_build_dir": "x" * 5000})["no_build_dir"]) == res.MAX_CHECK_REASON

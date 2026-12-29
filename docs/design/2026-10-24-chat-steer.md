@@ -512,7 +512,8 @@ v1.7 接受这两点，记在 §10；T22 覆盖"不丢 steer、不死锁"。
 E1 测的是 CLI 进程留着时的行为：`interrupt()` 后 CLI 以 `error_during_execution` 结束当前 turn，
 接着开新 turn 执行已写入、未回显的 steer。但 SwarmAI 的用户 Stop 不留进程：中断后立即回收成
 COLD（`session_unit.py` 的 PIT01 处理，`_crash_to_cold_async`），所以 E1 那条路径在我们这里
-不会发生（F10）。实际情况：
+不会发生（F10）。回收前先把未回显的 steer 收回（`withdraw_steers`，按 `reader_closed` 退回队列），
+再等被停的那一轮报完结果、记下用量（最多 2 秒，只等那一轮，`_settle_stopped_turn`）。实际情况：
 
 | Stop 时 steer 的状态 | claim 结束 | 处理 |
 |---|---|---|
