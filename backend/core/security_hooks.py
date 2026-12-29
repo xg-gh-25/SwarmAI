@@ -3540,9 +3540,14 @@ def _log_prompt(hit: dict, decision: str, input_data: Any, session_id: Any,
 _SHIM_BYPASS_RE = re.compile(
     r"(?<![\w-])(?:PATH|path)\+?=|(?<![\w-])path\["
     r"|\bGIT_(?:EXEC_PATH|INDEX_FILE)\b|\bhash\s+-[A-Za-z]*p\b"
-    r"|\benv\b[^\n;|&]*?\s(?:-[A-Za-z]*[iu]\b|--ignore-environment|--unset)"
+    r"|\benv\b[^\n;|&]*?\s(?:-[A-Za-z]*iu?\b|--ignore-environment|(?:-u\s*|--unset[=\s])PATH\b)"
     r"|\bcommand\s+-[A-Za-z]*p\b|\bexec\s+-[A-Za-z]*c\b"
     r"|\b(?:sudo|doas|busybox|toybox|chroot)\b")
+#: a variable is given rm or git: bare, by path, or found by ``which`` / ``command -v``. Only
+#: then does a program held in a variable (``"$R" -rf ~/x``) count as one of them.
+_HOLDS_RM_OR_GIT_RE = re.compile(
+    r"(?<![\w-])\w+=[\"'(]*(?:(?:\$\(|`)\s*(?:which|command\s+-v)\s+)?"
+    r"(?:[^\s;&|\"'`()=]*/)?(?:rm|git)(?![\w./-])")
 #: programs that run another program named among their arguments
 _RUNS_ITS_ARGS = frozenset({"find", "exec", *_LAUNCHERS})
 
@@ -3638,12 +3643,11 @@ def _stdin_shells(command: str) -> list[str]:
 def _shim_bypassed(command: str, _depth: int = 0) -> bool:
     """*command* may run ``git`` or ``rm`` past the exec-time shims (core/exec_shims). An
     allowlist: a call counts as seen by the shims only when every word naming rm or git is
-    the bare word, and no program is named by a variable. A bypass is a word with a path
-    whose last part is rm or git (``/bin/rm``, ``./git``, ``xargs -0 /bin/rm``), a program
-    word held in a variable or a substitution (``"$R" -rf``, ``/bin/$x``), a variable among
-    the arguments of a program that runs its arguments (``xargs $X``), PATH (or zsh's
-    ``path``) or the hash table changed, the environment reset, or an administrator
-    wrapper. A script handed to a shell is judged the same way: ``sh -c``, ``eval``, a
+    the bare word. A bypass is a word with a path whose last part is rm or git (``/bin/rm``,
+    ``./git``, ``xargs -0 /bin/rm``), PATH (or zsh's ``path``) or the hash table changed, the
+    environment reset, an administrator wrapper, or, only when the command gives a variable
+    rm or git (_HOLDS_RM_OR_GIT_RE), a program word held in one (``"$R" -rf``) or one among
+    the arguments of a program that runs its arguments (``xargs $X``). A script handed to a shell is judged the same way: ``sh -c``, ``eval``, a
     heredoc or here-string a shell reads, and the words a pipe feeds a shell
     (``_stdin_shells``). An unparseable command counts as a bypass. Over-matching only keeps
     the text fallback, whose verdict is also allow or refuse."""
@@ -3652,16 +3656,17 @@ def _shim_bypassed(command: str, _depth: int = 0) -> bool:
     segments = _gate_shell_segments(command)
     if segments is None:
         return True
+    held = bool(_HOLDS_RM_OR_GIT_RE.search(command))
     for seg in segments:
         words = _command_words(seg)
         if not words:
             continue
-        if any(c in words[0] for c in "$`"):
+        if held and any(c in words[0] for c in "$`"):
             return True
         if any("/" in t and os.path.basename(t) in ("rm", "git") for t in words):
             return True
-        if os.path.basename(words[0]) in _RUNS_ITS_ARGS and any("$" in t or "`" in t
-                                                                for t in words[1:]):
+        if held and os.path.basename(words[0]) in _RUNS_ITS_ARGS and any(
+                "$" in t or "`" in t for t in words[1:]):
             return True
     return _depth < 2 and any(_shim_bypassed(s, _depth + 1)
                               for s in _nested_command_lines(command, segments)
@@ -3779,19 +3784,20 @@ def _rm_fallback_reason(command: str, cwd: str, _depth: int = 0) -> "str | None"
     is refused, or None. ``_dangerous_rm_segment`` decides (a target it cannot resolve to a
     temporary directory or a tool cache), and the same judgment for an rm another program
     runs (``xargs -0 /bin/rm -rf``, ``find -exec rm -rf``) or a program held in a variable
-    given rm's recursive flags (``"$R" -rf ~/x``), and for a script handed to a shell (``sh
-    -c``, ``eval``, a heredoc or here-string, the words a pipe feeds it: ``_stdin_shells``),
-    judged in the same directory while the command does not change it
-    (``_script_cwd``): what the shim would have checked."""
+    given rm's recursive flags (``R=rm; "$R" -rf ~/x``: _HOLDS_RM_OR_GIT_RE), and for a
+    script handed to a shell (``sh -c``, ``eval``, a heredoc or here-string, the words a pipe
+    feeds it: ``_stdin_shells``), judged in the same directory while the command does not
+    change it (``_script_cwd``): what the shim would have checked."""
     seg = _dangerous_rm_segment(command, cwd=cwd)
     if seg is None:
         known_at = _known_vars(command)
+        held = bool(_HOLDS_RM_OR_GIT_RE.search(command))
         seps: list[str] = []
         for i, s in enumerate(_whole_commands(_gate_shell_segments(command, seps) or [], seps)):
             words = _command_words(_subst_seg(s, known_at[i] if i < len(known_at) else {}))
             if not words:
                 continue
-            cands = [["rm", *words[1:]]] if any(c in words[0] for c in "$`") else \
+            cands = [["rm", *words[1:]]] if held and any(c in words[0] for c in "$`") else \
                 [f for f in program_forms(words)[1:] if os.path.basename(f[0]) == "rm"]
             if any(_rm_segment_is_dangerous(f, "", known_at[i] if i < len(known_at) else {}) for f in cands):
                 seg = " ".join(words)
@@ -4698,65 +4704,40 @@ def create_external_approval_gate(
 # ---------------------------------------------------------------------------
 # Background-command guard — runaway/hang prevention (PreToolUse, Bash)
 # ---------------------------------------------------------------------------
-# The CLI's per-command timeout (BASH_DEFAULT_TIMEOUT_MS=120s) bounds FOREGROUND
-# commands only. Background commands (run_in_background, or shell &/nohup/disown/
-# setsid) ignore it and can run indefinitely with no visibility
-# (anthropics/claude-code#61568) — exactly how a bare `find` scanning
-# node_modules hung ~10min. Prose rules don't hold (the agent backgrounded it
-# despite AGENT.md); a PreToolUse hook is the only deterministic enforcement.
-#
-# Policy: DEFAULT-DENY backgrounding. Only a narrow allowlist of genuinely
-# long-lived services (dev servers, --watch, tail -f) may background. Everything
-# else (find/grep/pytest/build/install — all result-bearing) runs foreground,
-# where the 120s timeout applies and the agent sees the result. Truly long
-# detached work belongs on the daemon job system, not a background shell.
+# The CLI bounds every command: in the foreground by its timeout (at it the command moves to
+# the background), with run_in_background by the background timeout, at which it is stopped;
+# either way its end is reported. Refused is what leaves the call, so no limit ends it and
+# nobody sees it (anthropics/claude-code#61568): a detached process, and an `&` in a command
+# that holds no `wait` or `kill`. A help against mistakes: which job those mean, and whether
+# they are reached, is not followed.
 
 _BG_KEYWORD_RE = re.compile(r"\b(?:nohup|disown|setsid)\b")
 _BG_DETACHERS = frozenset({"nohup", "gnohup", "disown", "setsid"})
 # Cap on `<<` occurrences before the heredoc bodies are dropped: N unterminated openers make
 # the search for their terminators O(N^2), and a pathological command could exceed the <5s
-# PreToolUse budget (a Gate-2 finding). Over the cap they are kept (fail-SAFE: a body-`&` is
-# then counted as backgrounding → an extra DENY on a 64+-heredoc command, NEVER a
-# fail-open). Real commands have 0–2 heredocs.
+# PreToolUse budget (a Gate-2 finding). Over the cap they are kept: a body then counts as part
+# of the command. Real commands have 0–2 heredocs.
 _HEREDOC_MAX_OPENERS = 64
-# Narrow allowlist: deliberately long-lived services that SHOULD background.
-_BG_SERVICE_ALLOWLIST_RE = re.compile(
-    r"\b(?:npm|yarn|pnpm)\s+(?:run\s+)?(?:dev|start|serve)\b"
-    r"|\bvite\b|\bnodemon\b|\bnext\s+dev\b"
-    r"|\buvicorn\b|--reload\b|\bflask\s+run\b"
-    r"|\bhttp\.server\b|\bhttp-server\b"
-    r"|--watch\b"
-    r"|\btail\s+-[fF]\b"
-    r"|\./dev\.sh\b",
-    re.IGNORECASE,
-)
+#: the words that wait for a job or end one
+_ENDS_JOBS_RE = re.compile(r"(?<![\w-])(?:wait|kill|pkill|killall)(?![\w-])")
 
 
 def _is_backgrounded(command: str, tool_input: dict[str, Any]) -> bool:
-    """True if the Bash call would run in the background (tool flag OR shell).
+    """True if *command* leaves a process running after its call: a detach keyword that runs
+    (_detaches), or a shell ``&`` with none of _ENDS_JOBS_RE anywhere outside heredoc bodies.
+    ``run_in_background`` in *tool_input* decides nothing.
 
-    Shell detection drops every NON-backgrounding use of ``&`` — heredoc bodies (DATA, not
-    shell: _normalize_newlines_quote_aware, which ends a body only at its exact terminator
-    line, so a real ``&`` after it stays), logical-AND (``&&``), redirects (``&>``/``&>>``),
-    fd-dups (``2>&1``), and quoted literals — so any ``&`` left over is a backgrounding
-    control operator (``cmd &`` or ``cmd & next``). Plus a detach keyword that runs
-    (_detaches).
-
-    ACCEPTED RESIDUAL (documented, not fixed):
-    ``&`` inside other DATA contexts that are NOT heredocs — command substitution
-    ``$(...)``, backticks, process substitution ``<(...)`` — is still counted. These
-    are far rarer than heredocs and each added strip is a new fail-open surface on a
-    security gate (a real ``&`` inside ``<(cmd &)`` is genuinely ambiguous), so the
-    trade is deliberately declined.
+    Dropped before the ``&`` is looked for: heredoc bodies (DATA:
+    _normalize_newlines_quote_aware, which ends a body only at its exact terminator line, so a
+    real ``&`` after it stays), quoted literals, ``&&``, redirects (``&>``, ``2>&1``). An ``&``
+    in ``$(...)``, backticks or ``<(...)`` still counts.
     """
-    if tool_input.get("run_in_background") is True:
-        return True
     if _BG_KEYWORD_RE.search(command) and _detaches(command):
         return True
-    # Drop heredoc bodies (DATA) FIRST — but skip on a pathological opener count
-    # (fail-safe: a kept body-& only over-DENYs, never fail-opens).
     s = _normalize_newlines_quote_aware(command) if 0 < command.count("<<") <= _HEREDOC_MAX_OPENERS \
         else command
+    if _ENDS_JOBS_RE.search(s):
+        return False
     s = re.sub(r"'[^']*'", "", s)         # strip single-quoted literals
     s = re.sub(r'"[^"]*"', "", s)         # strip double-quoted literals
     s = s.replace("&&", "")               # logical-AND, not background
@@ -4825,37 +4806,19 @@ async def background_command_guard(
     tool_use_id: str | None,
     context: Any,
 ) -> dict[str, Any]:
-    """PreToolUse (Bash): default-deny backgrounding except long-lived services.
-
-    Closes the background-runaway hole (#61568) the foreground 120s timeout
-    cannot: a backgrounded command escapes the timeout and can hang forever.
-    """
+    """PreToolUse (Bash): refuse a command that leaves a process running after its call."""
     if input_data.get("tool_name") != "Bash":
         return {"decision": "approve"}
     tool_input = input_data.get("tool_input", {}) or {}
     command = tool_input.get("command", "") or ""
-    if not command:
+    if not command or not _is_backgrounded(command, tool_input):
         return {"decision": "approve"}
-    if not _is_backgrounded(command, tool_input):
-        return {"decision": "approve"}
-    # Backgrounded — allow only genuine long-lived services.
-    if _BG_SERVICE_ALLOWLIST_RE.search(command):
-        return {"decision": "approve"}
-    logger.warning("[BLOCKED] Background execution denied: %s", command[:80])
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": (
-                "Background execution is disabled for this command. Re-run it in "
-                "the FOREGROUND (remove run_in_background and any trailing "
-                "'&'/nohup/setsid) — the 120s timeout then bounds it and you see "
-                "the result. Background is reserved for long-lived services "
-                "(dev servers, --watch, tail -f). For genuinely long detached "
-                "work use the daemon job system, not a background shell."
-            ),
-        }
-    }
+    logger.warning("[BLOCKED] Command that leaves a process running denied: %s", command[:80])
+    return _deny_result(
+        "This command leaves a process running after it ends: no time limit stops it and nobody "
+        "is told when it ends. Run a long command or a server as a Bash call of its own with "
+        "run_in_background: true and a `timeout`, without nohup, setsid, disown or a trailing "
+        "`&`. To run several commands side by side in one call, end it with `wait` (or `kill`).")
 
 
 # ---------------------------------------------------------------------------
@@ -7261,8 +7224,8 @@ def create_audit_marker_write_gate(session_context: dict[str, Any]):
 #
 # None of the existing layers catches this: the 120s foreground timeout is
 # wall-clock disaster-recovery (O030 — it can't tell HANG from SLOW, and is
-# escaped by auto-backgrounding); background_command_guard only matches EXPLICIT
-# backgrounding; dangerous_command_gate pattern-MATCHES, it does not PARSE.
+# escaped by auto-backgrounding); background_command_guard only refuses a process that
+# leaves its call; dangerous_command_gate pattern-MATCHES, it does not PARSE.
 #
 # Fix (P7: defense outside the agent — prose "close your quotes" cannot hold):
 # run `bash -n` (parse-only, NO execution, ~ms) before the command runs. The set
@@ -7517,22 +7480,45 @@ _IMAGE_READ_EXTS: frozenset[str] = frozenset(
 )
 
 
-def create_image_read_dedup_guard() -> Callable[..., Any]:
+#: the hook session context key of the images each conversation has read:
+#: ``{agent id ("" = the main conversation): {abspath: st_mtime_ns}}``
+_IMAGES_READ_KEY = "_images_read"
+
+
+def forget_images_read(session_context: "dict[str, Any]", hook_input: Any) -> None:
+    """A conversation was compacted (*hook_input*: the PreCompact / PostCompact input): the
+    images it read are gone from it, so each may be read again. An input that names no
+    sub-agent does not say whose conversation it was (the documented input has no such
+    field), so then every conversation's reads are forgotten: a read too many costs tokens
+    once, a refusal of an image that is gone leaves the agent without it."""
+    seen = session_context.get(_IMAGES_READ_KEY)
+    if not seen:
+        return
+    agent = hook_input.get("agent_id") if isinstance(hook_input, dict) else None
+    if agent:
+        seen.pop(agent, None)
+    else:
+        seen.clear()
+
+
+def create_image_read_dedup_guard(
+    session_context: "dict[str, Any] | None" = None,
+) -> Callable[..., Any]:
     """Factory: returns a PreToolUse(Read) hook that dedupes redundant image reads.
 
-    The returned closure owns a private ``{abspath: st_mtime_ns}`` cache. Because
-    ``build_hooks`` runs once per session (``prompt_builder.build_system_prompt``),
-    a fresh closure per session means the cache is per-session BY CONSTRUCTION —
-    it can never false-deny a different session's first read (no module-global
-    mutable state, no manual session keying). Mirrors ``create_dangerous_command_gate``.
+    What was read is kept per conversation: the main one and each sub-agent (a sub-agent's
+    call carries ``agent_id``) see only their own images. The record is made here, once per
+    ``build_hooks``, so it is per-session BY CONSTRUCTION: it can never false-deny a
+    different session's first read. It lives in *session_context* so that the compaction
+    hooks can clear it (``forget_images_read``).
 
     Behavior (fail-SAFE — anything uncertain is approved, never denied):
       • non-Read tool / no file_path / non-image extension → approve
       • path cannot be stat'd (missing/permission) → approve (can't dedup what we
         can't identify; never crash, never false-deny)
       • Read carries an ``offset`` or ``limit`` param → approve. This is the
-        ESCAPE VALVE: a deliberate partial/forced re-read (e.g. the agent can no
-        longer see an image evicted by soft-compaction) is never blocked.
+        ESCAPE VALVE: a deliberate partial/forced re-read (e.g. the CLI dropped the
+        image without a compaction, which no hook reports) is never blocked.
       • image seen before at the SAME mtime → DENY with an informative stub. The
         ``permissionDecisionReason`` IS the substitute output — the SDK forwards
         it to the model (types.py "that reason is forwarded"), and the first
@@ -7544,7 +7530,9 @@ def create_image_read_dedup_guard() -> Callable[..., Any]:
     model gets the reason instead of the ~tens-of-K payload, having already seen
     the image once. Token-bloat is structurally bounded, not politely requested.
     """
-    _seen: dict[str, int] = {}
+    _seen: "dict[str, dict[str, int]]" = {}
+    if session_context is not None:
+        session_context[_IMAGES_READ_KEY] = _seen
 
     async def image_read_dedup_guard(
         input_data: dict[str, Any],
@@ -7580,7 +7568,8 @@ def create_image_read_dedup_guard() -> Callable[..., Any]:
         except (OSError, ValueError):
             return {"decision": "approve"}
 
-        if _seen.get(abspath) == mtime_ns:
+        mine = _seen.setdefault(str(input_data.get("agent_id") or ""), {})
+        if mine.get(abspath) == mtime_ns:
             logger.info("[DEDUP] redundant image re-read denied: %s", abspath[:80])
             return {
                 "hookSpecificOutput": {
@@ -7597,7 +7586,7 @@ def create_image_read_dedup_guard() -> Callable[..., Any]:
                 }
             }
 
-        _seen[abspath] = mtime_ns
+        mine[abspath] = mtime_ns
         return {"decision": "approve"}
 
     return image_read_dedup_guard

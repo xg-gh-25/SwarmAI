@@ -22,7 +22,6 @@ import pytest
 from core import placement_count as pc, placement_nudge as pn, placement_record, placement_state as ps, swarm_out
 from core import swarm_out_dispatch_index as index
 from core.awake_clock import awake_time
-from core.parallel_nudge import NUDGE
 from core.permission_manager import permission_manager
 from core.placement_state import Machine
 from core.session_unit import SessionState, SessionUnit
@@ -641,22 +640,19 @@ async def _run(hooks, event, call):
 
 
 @pytest.mark.asyncio
-async def test_a_person_without_a_hive_gets_the_hooks_output_of_before(monkeypatch):
+async def test_a_person_without_a_hive_gets_no_output(monkeypatch):
     monkeypatch.setattr(ps, "_FACTS", None)
     ps.note({"hives": [], "open_runs": 0})
     c = Chat()
     hooks = await _hooks(c.ctx)
-    assert await _run(hooks, "PostToolUse", c.use(60)) == [
-        {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": NUDGE}}]
     assert await _run(hooks, "PostToolUse", c.use(60)) == [] == await _run(hooks, "PostToolUseFailure", c.use(60))
 
 
 @pytest.mark.asyncio
-async def test_with_a_hive_the_chain_delivers_both_on_either_event():
+async def test_with_a_hive_the_chain_delivers_it_on_either_event():
     c = Chat()
     [out] = await _run(await _hooks(c.ctx), "PostToolUse", c.use(60))
-    text = _text(out)
-    assert text.startswith(NUDGE) and "[Placement]" in text
+    assert "[Placement]" in _text(out)
     c = Chat()
     [out] = await _run(await _hooks(c.ctx), "PostToolUseFailure", c.use(60))
     assert "[Placement]" in _text(out, "PostToolUseFailure")

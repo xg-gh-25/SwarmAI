@@ -206,8 +206,7 @@ leaves the check running unrecorded until it ends.
 
 **Detached calls.** A foreground call ends with the agent's Bash call, so a check longer
 than one call's time limit (a full test suite on a loaded Hive) could never be recorded,
-and the agent may not background a command (core/security_hooks
-``background_command_guard``). ``run --detach`` and ``setup --detach`` run the very same
+and one sent to the background is still stopped at a limit. ``run --detach`` and ``setup --detach`` run the very same
 call in a worker of their own: this process takes the call's lock, starts a short-lived
 process that starts the worker in a session of its own with the locked descriptor and
 exits, so the worker is no descendant of the agent's call (a kill of its group or tree,

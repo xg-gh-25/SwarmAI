@@ -646,13 +646,63 @@ def test_a_call_that_bypasses_the_shims_gets_the_text_fallback(_iso, command):
     # a process substitution that feeds no shell: the text after it is not a script
     ("diff <(cat a) <(cat b); bash build.sh; echo '/bin/rm -rf ~/x is not run'", "home"),
 ])
-def test_only_what_skips_the_shims_gets_the_text_fallback(_iso, tmp_path, command, cwd):
+def test_only_what_skips_the_shims_gets_the_text_fallback(_iso, tmp_path, monkeypatch, command, cwd):
     """A plain rm the shim checks at run time is not judged by the text, even beside a pipe
     into a shell; a script handed to a shell is judged in the directory it runs in."""
+    from core import security_hooks as sh
+    # wherever TMPDIR puts the test's directory, it stands for one under /tmp
+    monkeypatch.setattr(sh, "_SAFE_RM_PREFIXES", (*sh._SAFE_RM_PREFIXES, f"{tmp_path}/"))
     pm = _pm()
     where = _iso.home if cwd == "home" else tmp_path
     result = _bash(_gate(pm), command, cwd=where)
     assert pm.asked == [] and not _denied(result), _reason(result)
+
+
+_NO_RM = [                                  # a program in a variable that is not given rm
+    "$PY -m pytest -rfE tests/test_a.py",
+    "PY=.venv/bin/python; $PY -m pytest -rf tests/test_a.py",
+]
+
+
+@pytest.mark.parametrize("command", _NO_RM + [
+    'rm -rf build; "$PY" x.py',
+    'rm -rf build; "$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs',
+    "D=$(mktemp -d); env -u A ls; rm -rf $D",
+    "env -u A ls; rm -rf build", "env --unset=A ls; rm -rf build",
+    'find "$D" -name x; rm -rf build',
+])
+def test_a_program_in_a_variable_does_not_hide_a_plain_rm(_iso, command):
+    pm = _pm()
+    result = _bash(_gate(pm), command, cwd=_iso.home)
+    assert pm.asked == [] and not _denied(result), _reason(result)
+
+
+@pytest.mark.parametrize("command", _NO_RM)
+def test_a_program_in_a_variable_is_no_rm_without_the_shims(_iso, command):
+    assert not _denied(_bash(_gate(_pm(), shimmed=False), command, cwd=_iso.home))
+
+
+@pytest.mark.parametrize("before", ["", "ls; "])
+@pytest.mark.parametrize("command", [
+    "/bin/rm -rf ~/x",
+    'R=rm; "$R" -rf ~/x', "R=/bin/rm; $R -rf ~/x", "export R='rm'; $R -rf ~/x",
+    "R=$(which rm); $R -rf ~/x", "R=rm; ls | xargs $R -rf",
+    "PATH=/bin rm -rf ~/x", "export PATH=/bin; rm -rf ~/x",
+    "env -i rm -rf ~/x", "env -iu A rm -rf ~/x", "env -u PATH rm -rf ~/x",
+    "env --unset=PATH rm -rf ~/x",
+    "ls | xargs /bin/rm -rf", "find ~/x -exec /bin/rm -rf {} +",
+    "sh -c '/bin/rm -rf ~/x'",
+])
+def test_an_rm_the_shim_does_not_see_stays_refused(_iso, command, before):
+    pm = _pm("approve")
+    result = _bash(_gate(pm), before + command, cwd=_iso.home)
+    assert pm.asked == []
+    assert _denied(result) and "[rule: rm_unresolved_target]" in _reason(result)
+
+
+def test_an_rm_as_administrator_does_not_run_unasked(_iso):
+    pm = _pm()
+    assert _denied(_bash(_gate(pm), "ls; sudo rm -rf ~/x", cwd=_iso.home)) and len(pm.asked) == 1
 
 
 def test_a_script_after_a_cd_is_not_judged_in_the_old_directory(_iso, tmp_path):

@@ -119,15 +119,16 @@ For convenience in examples below, we use `BA` as shorthand for the full path.
 ### Step 1: Launch Browser (background)
 
 ```bash
-# Start browser server in background
-node .claude/skills/s_browser-agent/browser-agent.mjs launch &
+# Start the browser server (Bash with run_in_background: true and a timeout, no `&`)
+node .claude/skills/s_browser-agent/browser-agent.mjs launch
 
 # Or launch and navigate immediately
-node .claude/skills/s_browser-agent/browser-agent.mjs launch https://example.com &
+node .claude/skills/s_browser-agent/browser-agent.mjs launch https://example.com
 ```
 
-> The `launch` command runs in background (use `&` or run_in_background).
-> It stays alive until `close` is called.
+> Run `launch` as a Bash call of its own with `run_in_background: true` and a `timeout` that
+> covers the work (30 minutes by default). It stays alive until `close` is called or the
+> timeout ends it. A trailing `&` is refused.
 
 ### Step 2: Navigate + Read DOM
 
@@ -318,7 +319,7 @@ This is a strangler-fig safety net, not the default path.
 
 ```bash
 # Launch, go to site, find and click a link
-node BA launch &
+node BA launch          # a Bash call of its own, run_in_background: true
 sleep 2
 node BA navigate https://example.com
 # See [3] link "Pricing" in the interactive-elements list

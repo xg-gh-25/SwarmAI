@@ -9,6 +9,9 @@ What is tested (identity-based dedup, NOT content matching):
   AC4: create_image_read_dedup_guard returns an INDEPENDENT closure per call =>
        two instances (= two sessions) do not share cache (no cross-session
        false-deny of a fresh session's first read).
+  A compaction forgets the reads (the image is gone from the conversation), through the
+       real PreCompact / PostCompact hooks; the main conversation and each sub-agent have
+       reads of their own.
   AC7: A Read carrying an 'offset' or 'limit' param on an already-cached unchanged
        image -> approve (escape valve for a compaction-evicted image the agent must
        re-see deliberately).
@@ -148,3 +151,74 @@ async def test_embedded_null_byte_path_is_failsafe_not_crash():
         None,
     )
     assert not _is_deny(result)
+
+
+# ── the refusal never outlives the image ─────────────────────────────────────
+
+async def _hooks_of(ctx):
+    """The hooks of a session as build_hooks registers them."""
+    from unittest.mock import MagicMock
+    from core.hook_builder import build_hooks
+    hooks, _, _ = await build_hooks(
+        agent_config={"id": "default"}, enable_skills=False, resume_session_id=None,
+        session_context=ctx, permission_manager=MagicMock())
+    return hooks
+
+
+async def _read_in(hooks, path, **who):
+    call = {"hook_event_name": "PreToolUse", "tool_name": "Read", "session_id": "x",
+            "tool_input": {"file_path": str(path)}, **who}
+    [chain] = [m for m in hooks["PreToolUse"] if m.matcher == "Read"]
+    for fn in chain.hooks:
+        out = await fn(dict(call), "tu_1", None)
+        if _is_deny(out or {}):
+            return out
+    return {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", ["PreCompact", "PostCompact"])
+async def test_an_image_can_be_read_again_after_a_compaction(tmp_path, event):
+    img = tmp_path / "chart.png"
+    img.write_bytes(b"png")
+    hooks = await _hooks_of({"sdk_session_id": "s-img"})
+    assert not _is_deny(await _read_in(hooks, img))
+    assert _is_deny(await _read_in(hooks, img)), "still there: refused"
+
+    for matcher in hooks[event]:
+        for fn in matcher.hooks:
+            await fn({"hook_event_name": event, "trigger": "auto", "session_id": "x"}, None, None)
+
+    assert not _is_deny(await _read_in(hooks, img)), "the compaction took the image away"
+    assert _is_deny(await _read_in(hooks, img)), "and now it is there again"
+
+
+@pytest.mark.asyncio
+async def test_a_sub_agent_and_the_main_conversation_have_their_own_reads(tmp_path):
+    img = tmp_path / "chart.png"
+    img.write_bytes(b"png")
+    guard = create_image_read_dedup_guard({})
+
+    async def read(agent=None):
+        return await guard({"tool_name": "Read", "tool_input": {"file_path": str(img)},
+                            **({"agent_id": agent} if agent else {})}, "tu_1", None)
+
+    assert not _is_deny(await read())
+    assert not _is_deny(await read("agent-1")), "it has not seen the main one's image"
+    assert not _is_deny(await read("agent-2"))
+    assert _is_deny(await read()) and _is_deny(await read("agent-1"))
+
+
+@pytest.mark.asyncio
+async def test_a_compaction_that_names_its_sub_agent_forgets_only_that_one(tmp_path):
+    from core.security_hooks import forget_images_read
+    img = tmp_path / "chart.png"
+    img.write_bytes(b"png")
+    ctx: dict = {}
+    guard = create_image_read_dedup_guard(ctx)
+    call = {"tool_name": "Read", "tool_input": {"file_path": str(img)}}
+    for who in ({}, {"agent_id": "agent-1"}):
+        await guard({**call, **who}, "tu_1", None)
+    forget_images_read(ctx, {"agent_id": "agent-1"})
+    assert _is_deny(await guard(dict(call), "tu_1", None))
+    assert not _is_deny(await guard({**call, "agent_id": "agent-1"}, "tu_1", None))

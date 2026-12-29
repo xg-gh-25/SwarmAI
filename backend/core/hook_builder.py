@@ -32,6 +32,7 @@ from .security_hooks import (
     create_run_amend_gate,
     bash_syntax_guard,
     create_image_read_dedup_guard,
+    forget_images_read,
     create_ask_question_gate,
     create_governance_file_gate,
     create_skill_access_checker,
@@ -382,9 +383,10 @@ async def build_hooks(
         )
 
     # ── PreToolUse: background-command guard (Bash-scoped) ──
-    # Default-deny backgrounding (run_in_background / trailing &/nohup/setsid)
-    # except a narrow long-lived-service allowlist. Closes the background
-    # runaway hole the foreground 120s timeout can't bound (claude-code#61568).
+    # Deny a command that leaves a process running outside its call, where no limit ends
+    # it and nobody sees it (claude-code#61568): nohup / setsid / disown, and an `&` in
+    # a command that holds no `wait` or `kill`. run_in_background is allowed: the CLI
+    # stops it at its timeout and reports its end.
     registry.register(
         "PreToolUse", background_command_guard,
         "background_command_guard", matcher="Bash",
@@ -498,14 +500,16 @@ async def build_hooks(
     )
 
     # ── PreToolUse: image-read dedup guard (Read-scoped) ─────
-    # Deny a redundant re-read of an UNCHANGED image (same path+mtime) within a
-    # session — the deny reason tells the model the image is already above, so it
-    # is not re-injected as a fresh ~tens-of-K vision payload. Root-fix for the
-    # observed prompt bloat (s8/s9.png each read 5×, 155K→235-596K). Fail-safe
-    # (approve all else); offset/limit param is an explicit escape valve for a
-    # compaction-evicted image. Per-session by construction (closure-local cache).
+    # Deny a redundant re-read of an UNCHANGED image (same path+mtime) by the
+    # conversation that already holds it (the main one or one sub-agent) — the deny
+    # reason tells the model the image is already above, so it is not re-injected as a
+    # fresh ~tens-of-K vision payload. Root-fix for the observed prompt bloat
+    # (s8/s9.png each read 5×, 155K→235-596K). A compaction takes the images away, so
+    # the compaction hooks below forget the reads (forget_images_read). Fail-safe
+    # (approve all else); an offset/limit param always goes through. Per-session by
+    # construction (a fresh record per build_hooks).
     registry.register(
-        "PreToolUse", create_image_read_dedup_guard(),
+        "PreToolUse", create_image_read_dedup_guard(session_context),
         "image_read_dedup_guard", matcher="Read",
     )
 
@@ -802,17 +806,6 @@ async def build_hooks(
     registry.register("PostToolUse", create_tool_output_redaction_hook(),
                       "tool_output_redaction", matcher=_TOR_MATCHER)
 
-    # ── PostToolUse: batch-independent-calls nudge (all tools) ──
-    # Inject-only, never a deny: after a round of tool results, one sentence asks the
-    # model to request every independent item in one response (Anthropic's documented
-    # fix for one-call-per-step coding loops; core/parallel_nudge.py).
-    if session_context is not None:
-        from core.parallel_nudge import create_parallel_nudge_hook
-        registry.register(
-            "PostToolUse", create_parallel_nudge_hook(session_context),
-            "parallel_nudge",
-        )
-
     # ── PostToolUse/PostToolUseFailure: how long this chat executed here (all tools) ──
     # Inject-only, never a deny (core/placement_nudge). Admission: (1) universal: any person
     # with a Hive, whatever they work on; one without gets nothing; (2) right layer: the time of
@@ -863,6 +856,7 @@ async def build_hooks(
     if session_context is not None:
         async def _post_compact_hook(hook_input, tool_name, hook_context):
             from core.compact_summary import on_post_compact
+            forget_images_read(session_context, hook_input)
             raw = hook_input.get("compact_summary") if isinstance(hook_input, dict) else None
             await on_post_compact(session_context, raw)
             return {}
@@ -888,6 +882,7 @@ async def build_hooks(
             # user-visible `context_compacted` SSE notice. TWO INDEPENDENT flags
             # on purpose: each consumer has its own fire-once reset, so sharing one
             # flag would make them race and drop a signal.
+            forget_images_read(session_context, hook_input)
             session_context["_compacted"] = True
             session_context["_compact_notice_pending"] = True
             session_context["_compact_trigger"] = trigger

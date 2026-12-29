@@ -12,8 +12,8 @@ the caller credential the claim hands out (``core/caller_identity.py``).
 - anything else -> allowed
 
 Residual risk (accepted): a descendant that double-forks and is re-parented to init
-leaves the tree. ``background_command_guard`` already refuses long-lived background
-processes from an agent, so the path is narrow.
+leaves the tree. ``background_command_guard`` refuses an agent's command that detaches a
+process or leaves one running after it, so the path is narrow.
 
 Blocking (psutil reads the process table): call it off the event loop.
 

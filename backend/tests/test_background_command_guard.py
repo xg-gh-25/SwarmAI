@@ -1,14 +1,12 @@
 """Forcing tests for the background-command PreToolUse guard.
 
-Tests that the guard ENTERS its decision path (not just that it exists):
-- backgrounding (run_in_background flag OR shell &/nohup/setsid) is DENIED
-- foreground commands and false-positive ampersands (&&, 2>&1) are APPROVED
-- the long-lived-service allowlist (dev servers, --watch, tail -f) may background
+The guard refuses a command that leaves a process running outside its Bash call, where no
+limit ends it and nobody sees it (anthropics/claude-code#61568):
+- a detached process (nohup / setsid / disown), and an `&` in a command that holds no wait,
+  kill, pkill or killall, are DENIED, with run_in_background or without
+- run_in_background itself (the CLI bounds it and reports its end) and ampersands that are
+  data, `&&` or redirects are APPROVED
 - non-Bash tools are ignored
-
-Closes the runaway hole the foreground 120s timeout cannot bound
-(anthropics/claude-code#61568): a backgrounded find/pytest escapes the timeout
-and can hang indefinitely.
 """
 from __future__ import annotations
 
@@ -44,8 +42,25 @@ def test_detects_shell_backgrounding(command):
     assert _is_backgrounded(command, {"command": command}) is True
 
 
-def test_detects_run_in_background_flag():
-    assert _is_backgrounded("find . -name x", {"run_in_background": True}) is True
+@pytest.mark.parametrize("command", [
+    "curl -s u1 -o a & curl -s u2 -o b & wait",
+    "for u in a b; do curl $u & done; wait",
+    "./srv > log 2>&1 & PID=$!; sleep 1; curl localhost; kill $PID",
+    "./srv & sleep 1 && curl localhost && kill %1",
+    "./srv & trap 'kill $!' EXIT; npm test",
+    "./srv & npm test; pkill -f srv", "./srv & npm test; killall srv",
+])
+def test_a_command_that_waits_for_or_ends_its_jobs_is_not_flagged(command):
+    assert _is_backgrounded(command, {}) is False
+
+
+@pytest.mark.parametrize("command", [
+    "./srv & ./tool --wait 5", "./srv & ./wait-for-port 80", "./srv & ./killer",   # other words
+    "./srv & cat <<E\nwait\nE",                                                   # data
+    "nohup ./srv & wait", "setsid ./srv; kill 1",                                 # detached
+])
+def test_only_the_words_themselves_outside_data_count(command):
+    assert _is_backgrounded(command, {}) is True
 
 
 @pytest.mark.parametrize("command", [
@@ -121,14 +136,27 @@ async def test_backgrounded_find_is_denied():
         _bash("find desktop -maxdepth 2 -name 'vitest.config*' &"), None, None,
     )
     assert _denied(result)
-    assert "foreground" in result["hookSpecificOutput"]["permissionDecisionReason"].lower()
+    reason = result["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "run_in_background: true" in reason and "`timeout`" in reason and "`wait`" in reason
 
 
 @pytest.mark.asyncio
-async def test_backgrounded_pytest_is_denied():
-    result = await background_command_guard(
-        _bash("python -m pytest tests/", run_in_background=True), None, None,
-    )
+@pytest.mark.parametrize("command", [
+    "python -m pytest tests/", "npm run build", "tail -f app.log", "./server --port 8000",
+])
+async def test_run_in_background_is_allowed_for_every_command(command):
+    result = await background_command_guard(_bash(command, run_in_background=True), None, None)
+    assert result == {"decision": "approve"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flag", [None, True])
+@pytest.mark.parametrize("command", [
+    "nohup ./server", "setsid ./server", "./server & disown", "./server &", "npm run dev &",
+    "tail -f app.log &",
+])
+async def test_what_leaves_its_call_is_denied_with_the_flag_too(command, flag):
+    result = await background_command_guard(_bash(command, run_in_background=flag), None, None)
     assert _denied(result)
 
 
@@ -145,20 +173,6 @@ async def test_logical_and_not_treated_as_background():
     result = await background_command_guard(
         _bash("brazil-build && npm test"), None, None,
     )
-    assert result == {"decision": "approve"}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("command", [
-    "npm run dev &",
-    "vite &",
-    "tail -f ~/.swarm-ai/logs/backend-daemon.log &",
-    "tsc --watch &",
-    "./dev.sh &",
-])
-async def test_longlived_services_may_background(command):
-    """Genuine long-lived services are allowlisted to background."""
-    result = await background_command_guard(_bash(command), None, None)
     assert result == {"decision": "approve"}
 
 

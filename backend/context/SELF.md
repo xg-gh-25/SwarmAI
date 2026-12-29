@@ -152,9 +152,11 @@ ownership, run worktrees, the run's own landing, review-expert scope), the perso
 their request was read (`restatement_gate`: in a turn the person typed, a first tool call with
 no text before it is refused once; the second call always passes, and other turns, sub-agents
 and a run's sessions are not checked), and the session itself (`background_command_guard`: a
-backgrounded command escapes its timeout, so only long-lived services like a dev server or
-`tail -f` may run in the background; `image_read_dedup_guard`: an unchanged image is not read
-twice; a Read with offset/limit still goes through). The
+command may run in the background, where the CLI stops it at its limit and reports its end; a
+process that leaves its call is refused: `nohup`, `setsid`, `disown`, a `&` in a command
+with no `wait` or `kill`; `image_read_dedup_guard`: an unchanged image is not read
+twice while it is still in the conversation; after a compaction it can be, and a Read with
+offset/limit always goes through). The
 person is asked only about a fixed list, every time: rewriting or deleting on a remote, a
 code host's delete / visibility / transfer / collaborator verbs (declared by its code host
 profile), publishing, an off-machine tool, deleting or moving a whole Brain or store root,
@@ -177,8 +179,9 @@ write to a store file is saved first when the text fixes its path (refused when 
 not: write the path out, or use Write / Edit), a file tool's overwrite there is saved first
 too, and a Bash write to a governance file is refused (Edit stages it). The restore command
 comes with the save (`py -m core.preserve restore <id>`). The shims help against mistakes;
-they are not a boundary (`/bin/rm`, `env -i` and `sudo` pass them; the gate's text rules
-then decide, also only allow or refuse). No gate
+they are not a boundary (`/bin/rm`, an `rm` held in a variable, `env -i` and `sudo` pass them;
+the gate's text rules then decide about that `rm`, also only allow or refuse; a plain `rm`
+beside it is still the shim's). No gate
 blocks native coding, testing or committing, and none pushes work into the pipeline; a repo's
 own discipline lives in its AGENTS.md, pre-commit and CI, and its guidance files reach me
 through an inject-only hook: the first time I touch a repo (and again when one of them changes,

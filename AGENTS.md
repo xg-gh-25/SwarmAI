@@ -238,7 +238,9 @@ The "OS disposes" layer: a family of PreToolUse hooks registered per session in
 implementations in `security_hooks.py`). By category:
 
 1. **Observability** — `cdf_usage_observer` asynchronously records exact governed units reached by Read/Grep; it injects and denies nothing. Every deny / ask is logged (below).
-2. **Hang prevention (Bash)** — `background_command_guard` (default-deny backgrounding),
+2. **Hang prevention (Bash)** — `background_command_guard` (denies what leaves a process running
+   outside its call: `nohup` / `setsid` / `disown`, and an `&` in a command that holds no
+   `wait` or `kill`; `run_in_background` passes, the CLI bounds it),
    `bash_syntax_guard` (`bash -n` parse check), `disk_scan_guard` (`core/disk_scan_guard.py`:
    denies a recursive `find` / `grep -r` / `rg` / `ag` / `ls -R` / `du` / `tree` started at
    `/`, `~`, `$HOME`, `/Users`, `/Users/<name>`, `/home`, `/home/<name>`, `/Volumes` or
@@ -412,7 +414,9 @@ implementations in `security_hooks.py`). By category:
    `pipeline-expert` sub-agent type (Read/Grep/Glob/Bash only, effort medium, `maxTurns`
    the one counter of its loop). `expert_type_gate` (Agent|Task, app sessions, main
    thread) denies an `EXPERT-ID:` spawn of any other type; it fails open.
-6. **Session protection** — `image_read_dedup_guard` (a re-read of an unchanged image).
+6. **Session protection** — `image_read_dedup_guard` (a re-read of an unchanged image
+   that is still in the conversation: a compaction forgets the reads, and the main
+   conversation and each sub-agent have their own).
    **The person sees how their request was read** — `restatement_gate` (`core/restatement_gate.py`; every tool, registered first in the Bash
    and AskUserQuestion groups so its refusal comes before an approval or question card): the
    first tool call of a turn the person typed (`input_origin == "person"`), with no non-empty
@@ -830,9 +834,9 @@ live is the **release** gate, not the push gate.
    (`./prod.sh build` backend, `cd desktop && npm run build:all` frontend) belongs to the
    release gate.
    **What an agent runs itself (dev build):** `cd desktop && npm run build` (tsc + Vite +
-   bundle-size check, no backend packaging, no install, no deploy) as ONE foreground Bash
-   call with an explicit `timeout: 600000`; the 120s default is too short for it. Never
-   background it. `./prod.sh build`, `npm run build:all` (it runs `build-backend.sh`
+   bundle-size check, no backend packaging, no install, no deploy) as ONE Bash
+   call with an explicit `timeout: 600000`, in the foreground or with `run_in_background`;
+   the 120s default is too short for it. `./prod.sh build`, `npm run build:all` (it runs `build-backend.sh`
    PyInstaller, `npm install` and `tauri build`) and `build-backend.sh` stay the user's
    manual step (see the SwarmAI DDD's `s_swarm-build` skill): autonomous work never
    packages, deploys or restarts the daemon.
@@ -842,12 +846,12 @@ live is the **release** gate, not the push gate.
    the test run gets its own process group and the cap ends the whole group, children included,
    where `perl -e 'alarm N; exec @ARGV'` is cancelled by any code that sets SIGALRM and kills
    none of the children; a per-test `--timeout` alone is not a cap, and a pytest still running
-   at the Bash timeout is moved to the background and returns nothing). Frontend: `cd desktop && npm test -- --run`.
+   at the Bash timeout is moved to the background, so the call ends without its result). Frontend: `cd desktop && npm test -- --run`.
    Last-failed: add `--lf`.
    **Time budget per call:** one heavy step (tsc, a group of vitest files, a group of pytest
    files) per shell call, each with its own wall-clock cap. If you chain steps in one call,
    their caps added together must stay under the call's own timeout; otherwise the call is
-   moved to the background and returns nothing. Frontend test cap:
+   moved to the background and ends without its result. Frontend test cap:
    `cd desktop && "$SWARM_BACKEND_BIN" py -m scripts.capped 300 -- npx vitest run <files> --maxWorkers=2`.
    Never raise a per-test timeout (`--testTimeout`, `--timeout`) to get a run through: a test
    slow because the host is loaded means fewer files or wait; a test slow on its own is a bug.

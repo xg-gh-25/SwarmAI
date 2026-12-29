@@ -298,16 +298,18 @@ the full rule + concrete anti-example before writing security-surface code. (SOU
   file. Never bare recursive `find .` / `grep -r .`, nor one rooted at `/` or `~` (use
   Glob/Grep, or `-prune` + wall-clock timeout). `bash_syntax_guard` enforces parse-ability;
   `disk_scan_guard` refuses a scan of the whole disk or home folder.
-- **Long-running / background:** a hang IS a failure. Run commands in the FOREGROUND;
-  background only genuine long-lived services (dev server, `--watch`, `tail -f`), with an
-  expected duration + poll + give-up→kill+reroute. A backgrounded command escapes the timeout
-  and can hang forever (`background_command_guard` refuses the rest). Never raise a timeout
-  ceiling to PERMIT a longer hang — fix the leak.
+- **Long-running / background:** a hang IS a failure. A short command runs in the foreground.
+  A long build, a server or a `tail -f` runs with `run_in_background: true` and a `timeout`
+  that fits it: it is stopped at that limit, and I am told when it ends. A `&` in a command
+  needs its `wait` or `kill` in the same command. What leaves its call has no limit and nobody
+  sees it end: `background_command_guard` refuses `nohup`, `setsid`, `disown` and a `&` in a
+  command with no `wait` or `kill`. Never raise a timeout to PERMIT a longer hang — fix the leak.
 - **Images:** read an image once; re-reading an unchanged one only burns tokens
-  (`image_read_dedup_guard`; a Read with offset/limit still goes through).
+  (`image_read_dedup_guard`; after a compaction it can be read again, and a Read with
+  offset/limit always goes through).
 - **Parallel tool calls:** every step costs a full model round trip, however little it
   does, so request every read or search that does not depend on another's result in one
-  step (a reminder follows each round of tool results). In the Claude Code CLI one Bash
+  step. In the Claude Code CLI one Bash
   call that exits non-zero cancels the other calls of its batch: end a batched search with
   `|| true` (grep exits 1 when nothing matches), and give a call that can really fail a
   step of its own.
@@ -334,10 +336,12 @@ the full rule + concrete anti-example before writing security-surface code. (SOU
   command runs in its own process group and the cap ends the whole group, children included.
   An alarm inside the command's own process is cancelled by any code that sets SIGALRM
   (pytest-timeout's signal method) and kills none of its children): a run still going at
-  the Bash timeout is moved to the background
-  and returns nothing, and a runner's own per-test timeout doesn't count. Run serially unless
+  the Bash timeout is moved to the background, so the call ends without a result (it goes on
+  there up to the background limit, and its end is reported), and a runner's own per-test
+  timeout doesn't count. Run serially unless
   the user asks otherwise: parallel workers can outlive the cap and keep the command running.
-  Never background. Run each test command once with its whole output in a file
+  A run that is slow by nature may go to the background with a `timeout`; it keeps its
+  wall-clock cap. Run each test command once with its whole output in a file
   (`> <log> 2>&1; echo exit=$?`) and read the failures from the file: a filter on the live
   output (`| tail`, `| grep`, `| head`) drops what the next question needs, and that answer
   then costs a re-run (a reminder follows a repeated run whose earlier output went
