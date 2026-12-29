@@ -6,7 +6,6 @@ batched IN clauses, bidirectional CTE traversal for blast-radius analysis.
 Public symbols:
 
 - ``GraphStore``  — SQLite-backed graph of code nodes and dependency edges.
-- ``COMPILED_FROM`` — a compiled JavaScript extension → the source extensions it may name.
 """
 
 from __future__ import annotations
@@ -21,13 +20,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from core.compiled_names import COMPILED_FROM
+
 logger = logging.getLogger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────
-
-#: an import may name a TypeScript source by what it compiles to (``./x.js`` for ``x.ts``):
-#: the source extensions to look for when no file has the name itself
-COMPILED_FROM = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 
 # SQLite hard limit is 999 variables; stay well below.
 _BATCH_SIZE = 450

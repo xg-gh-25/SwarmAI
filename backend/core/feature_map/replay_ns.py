@@ -75,9 +75,10 @@ from core.feature_map.replay_user import Unavailable
 logger = logging.getLogger(__name__)
 
 BACKEND = Path(__file__).resolve().parents[2]
-#: the backend's modules the inside part loads (``core/feature_map`` is bound whole)
-MODULES = ("core/__init__.py", "core/process_group.py", "core/media_tools.py", "core/owner_id.py",
-           "core/feature_map")
+#: the backend's modules the inside part loads (``core/feature_map`` is bound whole); one it
+#: imports and that is not here ends every replay in a namespace (test_feature_map_inside_modules)
+MODULES = ("core/__init__.py", "core/compiled_names.py", "core/process_group.py", "core/media_tools.py",
+           "core/owner_id.py", "core/feature_map")
 SYSTEM_DIRS = ("/usr", "/bin", "/sbin")
 #: what programs need of /etc: users' names, name lookup order, the loader's cache, the
 #: alternatives' links, fonts, time, and the public certificate stores with openssl's settings

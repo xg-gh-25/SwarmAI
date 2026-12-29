@@ -40,7 +40,7 @@ from typing import Any, Mapping
 
 import yaml
 
-from core.code_intel.graph_store import COMPILED_FROM
+from core.compiled_names import COMPILED_FROM
 
 SCHEMA_MAJOR = 2
 _SCHEMA_2_KEYS = ("ignore", "owns")   # what schema 2 adds
