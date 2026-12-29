@@ -300,6 +300,8 @@ def land(path: str) -> dict:
         if rebased:
             out.update(_rebuild_hint(main, wt, old_tip, target))
         out.update(_who_watches_ci(main, base))
+        from core import live_build
+        out.update(live_build.landing_note(main, head))
     return out
 
 

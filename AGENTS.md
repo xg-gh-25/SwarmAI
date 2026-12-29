@@ -781,6 +781,9 @@ cd desktop && npm run build:all # Frontend production build (embedded in the .ap
 - `backend/pyproject.toml` is the dependency source of truth: run `uv lock` after changing it.
 - In the PyInstaller build `sys.executable` is the app, not Python: import modules directly,
   never spawn `sys.executable -m …`.
+- Is a change live? `"$SWARM_BACKEND_BIN" live <commit>` says, for the running backend and
+  the open window, each against the commit it was built from (`backend/core/live_build.py`).
+  Never compare file times. `live` alone names the running build.
 
 The step-by-step ops skills for this repo (`s_swarm-build`, `s_swarm-daemon`,
 `s_swarm-release`, `s_swarm-ci`, `s_health-check`, `s_chat-brain-check`) are not built-in

@@ -168,6 +168,13 @@ def run_ship(argv: "list[str]") -> int:
     return ship_main(argv)
 
 
+def run_live(argv: "list[str]") -> int:
+    """``live [<commit> ...]``: which build is running, and whether a commit is in it
+    (core/live_build.py)."""
+    from core.live_build import main as live_main
+    return live_main(argv)
+
+
 def run_api(argv: "list[str]") -> int:
     """``api <METHOD> <path> ...``: a skill's or job's call to the local daemon, carrying
     its caller credential from the environment (core/daemon_api.py)."""
@@ -657,6 +664,7 @@ commands:
                                  call the local daemon's API with this session's credential
   ship now | hold | release | status [--repo P]
                                  push landed work now, or hold / release a landing
+  live [<commit> ...] [--repo P] the build that is running, and whether a commit is in it
 """
 
 
@@ -684,6 +692,7 @@ _SUBCOMMANDS = {
     "inbox": lambda rest: run_inbox(rest),
     "api": lambda rest: run_api(rest),
     "ship": lambda rest: run_ship(rest),
+    "live": lambda rest: run_live(rest),
 }
 
 

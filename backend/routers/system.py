@@ -18,6 +18,7 @@ from config import get_bedrock_model_id, get_app_data_dir
 from database import db
 from core.agent_defaults import build_agent_config, DEFAULT_AGENT_ID
 from core.app_config_manager import AppConfigManager, DEFAULT_CONFIG
+from core import live_build
 from core.prerequisites import check_prerequisites
 from channels.gateway import channel_gateway
 
@@ -74,6 +75,8 @@ class SystemStatusResponse(BaseModel):
         swarm_workspace: Workspace initialization status.
         prerequisites: Machine prerequisite checks (git; Git Bash on Windows).
         data_dir: The backend's app data directory.
+        build: The commits the running backend, the window and a deployed build that waits
+            for a restart were built from (core/live_build ``status``).
     """
     database: DatabaseStatus
     agent: AgentStatus
@@ -82,6 +85,7 @@ class SystemStatusResponse(BaseModel):
     onboarding_complete: bool = False  # True after first-run onboarding wizard
     prerequisites: list[PrerequisiteItem] = []
     data_dir: str = ""
+    build: dict[str, Optional[str]] = {}
 
 
 # ── Resource observability models ──────────────────────────────────
@@ -204,6 +208,7 @@ async def get_system_status() -> SystemStatusResponse:
         onboarding_complete=onboarding_complete,
         prerequisites=prerequisites,
         data_dir=str(get_app_data_dir()),
+        build=await asyncio.to_thread(live_build.status),
     )
 
 

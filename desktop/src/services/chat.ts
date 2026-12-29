@@ -655,6 +655,8 @@ export const chatService = {
       }),
       // Correlation ID for optimistic message dedup (AC2/AC3)
       ...(request.clientId && { client_id: request.clientId }),
+      // the commit this window was built from (vite.config.ts; '' for the dev server)
+      ...(__APP_BUILD__ && { app_build: __APP_BUILD__ }),
     };
 
     // If content array is provided, use it; otherwise use message

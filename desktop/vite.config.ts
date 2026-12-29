@@ -1,12 +1,26 @@
 /// <reference types="vitest/config" />
+import { execFileSync } from "node:child_process";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { startupBudget } from "./scripts/startup-budget.mjs";
 
 const host = process.env.TAURI_DEV_HOST;
 
+/** The commit this build is made from ('' outside git, and for the dev server, whose code
+ *  changes while it runs): the window tells the backend with every message, so whether a
+ *  change is live can be read (backend/core/live_build.py). */
+function buildCommit(command: string): string {
+  if (command !== "build") return "";
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+
 // https://vite.dev/config/
-export default defineConfig(async () => ({
+export default defineConfig(async ({ command }) => ({
+  define: { __APP_BUILD__: JSON.stringify(buildCommit(command)) },
   // startupBudget: what loads before the first screen is checked at build time
   plugins: [react(), startupBudget()],
 

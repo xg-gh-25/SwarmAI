@@ -20,7 +20,7 @@ from core.agent_defaults import agent_exists
 from core.session_utils import _build_error_event
 from core.permission_manager import permission_manager as _pm
 from core.session_manager import session_manager, session_openings
-from core import surface_injection
+from core import live_build, surface_injection
 from core import session_events
 from core.task_repos import MAX_REPOS as _MAX_TASK_REPOS
 
@@ -568,6 +568,7 @@ async def chat_stream(request: Request):
         _turn_stream = None
         try:
             logger.info(f"Starting chat stream for agent {chat_request.agent_id}")
+            live_build.note_window(chat_request.app_build)
             # Closed in `finally` (docs/design/chat-turn-liveness.md S1): when this
             # POST stream is closed (a disconnect), the turn's generator closes at
             # once, so a turn claimed at admission never outlives its request.

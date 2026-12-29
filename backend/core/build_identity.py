@@ -14,6 +14,9 @@ such a Host compares versions only, and a Hive that reports none is out of date.
 
 - ``current()`` -> the identity dict or None (blocking the first time: call it off the loop).
 - ``current_id()`` -> its id or None.
+- ``known()`` -> the same when it was read already, else None: never blocks.
+- ``on_disk()`` -> the identity the desktop bundle on disk has now, or None: another one than
+  ``current()`` once a build was deployed over the running one (core/live_build).
 - ``source_root()`` -> the source checkout this build comes from, or None (a released install).
 - ``reported_id(value)`` -> the id of an identity a Hive reported, or None.
 - ``image_tag(version, build_id)`` -> the Elastic Workers image tag of that build
@@ -80,6 +83,18 @@ def current() -> Optional[dict[str, Any]]:
                 _CACHE[1] = _load()
                 _CACHE[0] = True
     return _CACHE[1]
+
+
+def known() -> Optional[dict[str, Any]]:
+    """``current()`` when it was read already, else None: never blocks (the daemon reads it at
+    start), for a caller on the event loop."""
+    return _CACHE[1]
+
+
+def on_disk() -> Optional[dict[str, Any]]:
+    """The bundle's ``BUILD.json`` read again now, or None (no bundle: run from a checkout or
+    a Hive package, or the bundle is being replaced)."""
+    return _read(Path(getattr(sys, "_MEIPASS", "") or "/nonexistent") / FILE)
 
 
 def current_id() -> Optional[str]:

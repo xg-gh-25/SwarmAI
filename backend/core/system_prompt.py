@@ -300,4 +300,9 @@ class SystemPromptBuilder:
             model = resolve_default_model()
         if model and model not in ("default", "None", None):
             parts.insert(1, f"model={model}")
+        # the build that runs, so whether a change is live is read, not guessed (core/live_build)
+        from core import build_identity
+        build = build_identity.known() or {}
+        if build.get("commit"):
+            parts.append(f"swarmai={build.get('version')} built from {build['commit'][:9]}")
         return "`" + " | ".join(parts) + "`"
