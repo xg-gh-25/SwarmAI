@@ -13,7 +13,7 @@ def test_first_start_writes_baseline_and_no_hint(tmp_path):
     assert not (tmp_path / ".context" / ".governance_audit.json").exists()
     assert ga.record_baseline(tmp_path, "m1") is True
     state = json.loads((tmp_path / ".context" / ".governance_audit.json").read_text())
-    assert state == {"baseline_model": "m1"}                  # never recorded as audited
+    assert state == {"baseline_model": "m1", "audited_cli": ga.bundled_cli()}   # no model recorded as audited
     assert ga.audit_hint(tmp_path, "m1") is None
     assert ga.record_baseline(tmp_path, "m2") is False        # baseline is written once
 
@@ -59,3 +59,18 @@ def test_unreadable_state_is_rewritten_not_silenced(tmp_path):
     assert ga.audit_hint(tmp_path, "m2") is None
     assert ga.record_baseline(tmp_path, "m1") is True
     assert "m2" in ga.audit_hint(tmp_path, "m2")
+
+
+def test_a_changed_cli_hints_until_audited(tmp_path, monkeypatch):
+    monkeypatch.setattr(ga, "bundled_cli", lambda: "2.1.1")
+    ga._write(tmp_path, {"baseline_model": "m0", "audited_model": "m1"})     # a state from before the CLI was kept
+    assert ga.audit_hint(tmp_path, "m1") is None
+    assert ga.record_baseline(tmp_path, "m1") is False                       # startup fills in the CLI, nothing else
+    assert ga._read(tmp_path) == {"baseline_model": "m0", "audited_model": "m1", "audited_cli": "2.1.1"}
+    monkeypatch.setattr(ga, "bundled_cli", lambda: "2.1.2")
+    assert ga.record_baseline(tmp_path, "m1") is False                       # a restart does not hide the change
+    hint = ga.audit_hint(tmp_path, "m1")
+    assert "2.1.1 to 2.1.2" in hint and "Default model" not in hint
+    assert ga.audit_hint(tmp_path, "m2").count("\n- ") == 1                   # both changed: two lines
+    ga.record_audit(tmp_path, "m1")
+    assert ga.audit_hint(tmp_path, "m1") is None

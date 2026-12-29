@@ -9,6 +9,10 @@ checkout. The head of this file is what an agent sees first when it starts worki
 - A change on the send / stream / file-write hot path comes with measured timings.
 - A fix's test must go red when the fix is reverted (mutation check).
 - One source per fact: find the existing store / endpoint / hook before adding one.
+- The Bash checks (`core/security_hooks.py`, `core/exec_shims.py`, `core/exec_guard.py` and the
+  other `*_gate` / `*_guard` hooks) catch an agent's honest mistakes; none is a boundary. A
+  spelling that gets past one on purpose is no finding, and a change that teaches one more
+  spelling is.
 - Never touch the user's live `~/.swarm-ai/data.db` to verify behaviour.
 
 The pattern table below is SwarmAI's runtime checklist: recurring bugs that review and

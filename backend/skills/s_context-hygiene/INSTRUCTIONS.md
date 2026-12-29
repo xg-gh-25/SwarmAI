@@ -142,11 +142,25 @@ mode and MUST never grow one (§3 + §4). Every hit is a lead for human judgment
 
 ## 7. Audit Mode — re-read the governed files for the current model
 
-**When:** the system prompt's Governance Audit line says the default model changed; the user asks for a prompt
+**When:** the system prompt's Governance Audit line says the default model or the bundled CLI
+changed (CLI only: do the mechanism part below, then step 3); the user asks for a prompt
 audit; or a batch of governance changes is about to land.
 
 **Scope:** SOUL, AGENT, SELF (edit the `backend/context/` source), STEERING, TOOLS (`.context/`).
-MEMORY / EVOLUTION are knowledge stores — use §1-§6 for them.
+MEMORY / EVOLUTION are knowledge stores — use §1-§6 for them. **And the mechanisms**: every
+gate, reminder, limit and wrapper the product puts around the agent (`core/hook_builder.py`
+registers them), because they rest on what a model or the CLI did when they were made.
+
+**The mechanism part.** For each one, three answers from facts, not from its docstring:
+1. *Does it still catch anything?* `"$SWARM_BACKEND_BIN" py -m scripts.gate_audit --since <3 months
+   ago> --samples 5`: how often it fired, and whether the samples were mistakes or ordinary work.
+2. *Does the fact it rests on still hold?* Run that fact once on this CLI and this model without
+   the mechanism (does the CLI end a background command at its timeout? does the model batch its
+   calls unasked?).
+3. *Did it grow by one more spelling at a time?* `git log --oneline -- <file>`: a chain of fixes
+   that each cover one more way to write a command means it sits at the wrong place.
+No to 1 or 2: propose deleting it with its tests and every sentence that names it. Yes to 3:
+propose moving it to where the act happens, or cutting it back to the plain form.
 
 **Look for three classes. Each candidate carries the file, the section and the evidence:**
 1. **Contradiction** — two instructions that cannot both be followed. Quote both.
@@ -165,7 +179,7 @@ skill, a better tool result or an edit to the rule that already covers it.
    The user picks.
 2. Edit through the routing in §1; re-read each whole file afterwards (AGENT R30 (6)).
 3. Record the audit: `"$SWARM_BACKEND_BIN" py -m core.governance_audit mark` (clears the
-   Governance Audit line until the default model changes again).
+   Governance Audit line until the default model or the bundled CLI changes again).
 4. System files are live only after rebuild + restart (needs the user's approval). After that,
    the deploy-triggered eval runs the golden cases whose `affected_by` names a changed file plus
    every behavior case, twice (`eval_runner run --affected-by <file> --with-behavior --repeat 2`),

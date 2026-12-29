@@ -175,14 +175,22 @@ the fix — but neither is a gate by reflex. The product builds a gate only when
 benefits from it: it guards a
 dangerous or irreversible action, an off-machine side effect, a question only a human can
 answer, the integrity of a pipeline run the user started, the person seeing how their request
-was read before work on it starts, or the session itself (a command
-that would escape its timeout and hang, a read that only burns tokens) — and only when it
-leaves normal work a way through (a dev server or `tail -f` may still run in the background,
-a changed image may be read again). A gate never blocks native coding,
+was read before work on it starts, or the session itself (a command that would hang it) — and
+only when it leaves normal work a way through. A gate never blocks native coding,
 testing or committing, and never exists to push work into the pipeline or to suit one repo,
 person or machine. A repo's own discipline (commit-time review, lint, test policy) lives in
 that repo: its AGENTS.md / CONTRIBUTING guidance, its pre-commit hooks and its CI. Before adding
 any gate, measure it: the per-run cost, and how many real problems it actually caught.
+
+**A mechanism is kept by its reason, never by its name.** A gate, reminder or limit says in its
+own code what it protects, whether it catches honest mistakes or holds a boundary, and the fact
+it rests on (what the model or the tool does wrong without it). When that fact no longer holds it
+is deleted, also when these files name it; the fact is checked again whenever the default model or
+the tool underneath changes. A check against mistakes is judged by the mistakes it catches: a
+spelling nobody would write by accident is no gap in it, and it never grows to cover one. What must
+hold against a deliberate caller is enforced where the act happens (the credential, the server,
+the program run with its real arguments), never by reading the text of a command. **Tell: I am
+about to teach a check one more spelling.**
 
 ### P8: One Brain, Many Doors
 Your cognition is the stores CDF writes — a project's DDD, MEMORY, EVOLUTION, TIMELINE and the

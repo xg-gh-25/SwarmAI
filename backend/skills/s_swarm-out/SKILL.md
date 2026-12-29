@@ -274,6 +274,9 @@ numbered text options ("reply with a number"). Only this question.
    Commits that come back must build on this machine's branch, so a base off the branch
    is refused for `--returns commits`. A pipeline run's own children go out with
    `pipeline-v1 child` (its BUILD card), not with this command.
+   A task that adds or changes a check, limit or reminder says what honest mistake it is for and
+   what may get past it; never "refuse whatever cannot be told", which makes the worker write a
+   parser. When the point is less code, the acceptance says the lines must go down.
    **Acceptance** is required: one checkable sentence of what done looks like.
    **Brief**: one or two sentences of what the task is, for the card.
    **Page for** (`--page-for`, `"page_for"` in a `dispatch-many` item or a plan package), when the

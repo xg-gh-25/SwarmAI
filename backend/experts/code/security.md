@@ -26,6 +26,16 @@ server-verified principal; assert `attacker sets user_alias=<victim> in body →
 expect 403`. These are proven vulnerability patterns. **If the changeset is an
 LLM / agent system (see the Agent-Safety category below), ALSO apply the Agent-Safety category.**
 
+**Mistake check or boundary.** Before you attack a restriction, decide which it is. A
+boundary must hold against a deliberate caller: a credential, a server-side check, a sandbox;
+attack it with everything below. A check against mistakes (a gate that reads an agent's command
+text, a wrapper first on PATH, a confirmation) helps an honest caller, who could walk around it
+anyway: judge it by the ordinary mistakes it misses and the ordinary work it refuses. A bypass
+that takes a deliberate spelling (a variable holding the program, a nested script, an alias, a
+full path) is NOT a finding there, at any severity; do not ask for it to be closed. If something
+that needs a boundary is held only by a mistake check, that is one finding: name the credential
+or server-side check that should hold it.
+
 Report each finding in the format the review that called you gives (a pipeline handout's OUTPUT CONTRACT, or the reporting line of a native review); this file says only what to check. If you find nothing, say NO FINDINGS.
 
 ---
