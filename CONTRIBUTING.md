@@ -119,10 +119,10 @@ SWARMAI_MODE=dev python main.py    # port 8000, no channels/jobs
 
 ```bash
 # Backend (with timeout safety)
-cd backend && pytest --timeout=60
+cd backend && pytest tests/test_<module>.py --timeout=60
 
 # Frontend
-cd desktop && npm test -- --run
+cd desktop && npx vitest run <the test files of what you changed>
 ```
 
 ---
@@ -261,7 +261,7 @@ A: Read the [5 core files](#five-core-files-read-these-first) (~11K total). Ever
 A: No. Skills are self-contained folders. You don't need to know how sessions, context, or streaming work. Just write `SKILL.md` + `INSTRUCTIONS.md` and test via the chat UI.
 
 **Q: What's the test philosophy?**
-A: Targeted tests with `--timeout=60`. Never run the full suite without `SWARMAI_SUITE=1` (known xdist issues). For a new skill, no test required — for core changes, tests are mandatory.
+A: The tests of what you changed, with `--timeout=60`; at most the BVT (`bash scripts/run_bvt.sh`). The whole suite is never run. For a new skill, no test required — for core changes, tests are mandatory.
 
 **Q: macOS only?**
 A: macOS + Hive (EC2 Linux) are production-grade. Windows and Linux Desktop are experimental — CI runs smoke tests but no active test environment.

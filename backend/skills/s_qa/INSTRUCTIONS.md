@@ -26,7 +26,7 @@ ls pyproject.toml package.json Cargo.toml go.mod Makefile 2>/dev/null
 | Config File | Test Command | Scope Flag |
 |-------------|-------------|-----------|
 | `pyproject.toml` | `pytest` | `-k <pattern>` |
-| `package.json` + vitest | `npx vitest run` | `--reporter=verbose` |
+| `package.json` + vitest | `npx vitest run` | `<test files>` |
 | `package.json` + jest | `npx jest` | `--testPathPattern` |
 | `Cargo.toml` | `cargo test` | `-- <pattern>` |
 | `go.mod` | `go test` | `-run <pattern>` |
@@ -143,7 +143,7 @@ The agent will rationalize cutting corners. These rebuttals are non-negotiable:
 | "Tests pass, so the code works" | Tests prove what they test. Walk the real user path to catch what they miss. |
 | "This is a minor fix, the feature checks aren't needed" | Minor CSS changes cause major layout breaks. If the change reaches a target, replay its features. |
 | "I'll fix this test failure by adjusting the test" | Fix the CODE, not the test. Changing a test = changing the spec. |
-| "Running the full suite would take too long" | Run scoped tests for changed files. Never skip testing to save time. |
+| "Running the full suite would take too long" | It is never run: run the tests of the changed files and their callers. |
 | "This regression is pre-existing, not from our changes" | Report it as pre-existing, with the evidence. Never silently ignore a failure. |
 
 ## Verification

@@ -74,7 +74,7 @@ run_part() {
   # --max-worker-restart=0 ends the run at the first such end, as a serial run does.
   if [ "$workers" != 0 ]; then extra+=(--dist loadfile --max-worker-restart=0); fi
   if [ -n "$junit_dir" ]; then extra+=("--junitxml=$junit_dir/$junit"); fi
-  SWARMAI_SUITE=1 "$py" -m pytest -n "$workers" ${extra[@]+"${extra[@]}"} --timeout=60 \
+  "$py" -m pytest -n "$workers" ${extra[@]+"${extra[@]}"} --timeout=60 \
     --timeout-method=thread -q --tb=short -p no:cacheprovider -m "not slow and not pbt" "$@"
 }
 if [ "$mode" = serial ]; then first_workers=0; else first_workers=auto; fi

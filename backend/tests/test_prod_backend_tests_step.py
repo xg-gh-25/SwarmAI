@@ -3,7 +3,7 @@
 Both piped pytest into `tail`, whose success hid pytest's failure, so a release went on
 with red tests and said "Backend tests passed".
 
-Questions answered (the function is run from prod.sh with a stand-in `python`):
+Questions answered (the function is run from prod.sh with a stand-in `bash`):
 - a failing suite fails the step, and its last lines are still shown;
 - a passing suite passes it;
 - release and preflight both run this one step, and pipe no pytest themselves.
@@ -27,7 +27,7 @@ def _body(name: str) -> str:
 
 @pytest.mark.parametrize("code", [0, 1, 2])
 def test_the_step_ends_as_the_suite_did(code: int) -> None:
-    script = (f"python() {{ echo 'the summary line'; return {code}; }}\n{_body('_backend_tests')}"
+    script = (f"bash() {{ echo 'the summary line'; return {code}; }}\nPROJECT_ROOT=.\n{_body('_backend_tests')}"
               "if _backend_tests; then echo PASSED; else echo FAILED; fi")
     out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, timeout=30)
     assert out.stdout.split("\n")[:2] == ["the summary line", "PASSED" if code == 0 else "FAILED"], out

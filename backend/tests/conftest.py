@@ -71,7 +71,6 @@ if _os.path.isdir(_VENV_DIR) and not any(
 # Kept: the suite's own control knobs, which are deliberately exported by the
 # person running the tests.
 _TEST_CONTROL_ENV = frozenset({
-    "SWARMAI_SUITE",
     "SWARMAI_REGEN_TOOL_SUMMARY_FIXTURE",
     "SWARMAI_REGEN_PIPELINE_STAGE_FIXTURE",
 })
@@ -528,29 +527,35 @@ WIDE_SCOPE_FILES = 25
 WIDE_SCOPE_TESTS = 800                # the largest single test file holds ~250
 
 
+def _bvt_files() -> "set[str]":
+    """The files of bvt_manifest.txt, as they stand in a node id."""
+    with open(os.path.join(os.path.dirname(__file__), "bvt_manifest.txt"), encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    names = (line.split("#", 1)[0].strip().removeprefix("serial:").strip() for line in lines)
+    return {f"tests/{n}" for n in names if n}
+
+
 def wide_scope_refusal(items, environ=None) -> "str | None":
     """Why a run of *items* is refused on a dev box, or None.
 
-    A wide run on a shared machine gives timeouts, not findings, and a list built from a
-    glob, a directory or ``ls`` is not a scope: the scope comes from the change
-    (``scripts/swarm_select_tests.py``). Refused when the run collects more than
-    ``WIDE_SCOPE_FILES`` files or ``WIDE_SCOPE_TESTS`` tests, counted after ``-k`` /
-    ``-m`` / ``--deselect``. Allowed: CI (``CI``), and a wide run asked for on purpose
-    (``SWARMAI_SUITE=1``: the full suite the user asked for, ``scripts/run_bvt.sh``)."""
+    Two runs are allowed: the tests of what the change touched, and the BVT
+    (``scripts/run_bvt.sh``: every file of bvt_manifest.txt). The whole suite is never run, so
+    there is no switch for it. Refused when the run collects more than ``WIDE_SCOPE_FILES``
+    files or ``WIDE_SCOPE_TESTS`` tests, counted after ``-k`` / ``-m`` / ``--deselect``, and
+    any of them is not a BVT file. CI (``CI``) is not judged."""
     env = os.environ if environ is None else environ
-    if env.get("CI") or env.get("SWARMAI_SUITE") == "1":
+    if env.get("CI"):
         return None
     files = {item.nodeid.split("::", 1)[0] for item in items}
-    if len(files) <= WIDE_SCOPE_FILES and len(items) <= WIDE_SCOPE_TESTS:
+    if len(files) <= WIDE_SCOPE_FILES and len(items) <= WIDE_SCOPE_TESTS or files <= _bvt_files():
         return None
     return (f"this run collects {len(items)} tests in {len(files)} files, wider than one "
             f"change's own tests (over {WIDE_SCOPE_FILES} files or {WIDE_SCOPE_TESTS} tests). "
             "Run the tests of what the change touched: the test files of the changed "
             "functions and of their direct callers (`python scripts/swarm_select_tests.py "
-            "--base main`, from backend/, lists candidates by import; pick from it). A wider "
-            "run asked for on purpose (the "
-            "full suite the user asked for, a design's final set): put SWARMAI_SUITE=1 in "
-            "front of the command.")
+            "--base main`, from backend/, lists candidates by import; pick from it). The widest "
+            "run is the BVT: `bash scripts/run_bvt.sh`. The whole suite is never run, in "
+            "batches either.")
 
 
 def pytest_collection_finish(session):

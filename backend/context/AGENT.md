@@ -91,7 +91,7 @@ rules keep the iteration converging instead of going round after round:
   design in place, without another review round.
 - **A multi-step design ends with a verification plan and an execution plan, decided there, not
   mid-task:** who reads what the change writes (that side designed before the writer lands), the
-  final test set (the invariants that must hold at the end), which review each step gets (or none,
+  final test set (the tests of the invariants that must hold at the end, never the whole suite), which review each step gets (or none,
   and why), and which part waits for which: parts that wait for nothing run at the same time
   (each where R1 puts it; started by one next-step action, R18), and only a real
   dependency or a shared file puts one after another. Tell: a numbered step list with no "waits
@@ -331,38 +331,23 @@ the full rule + concrete anti-example before writing security-surface code. (SOU
   asks nobody: it refuses such a command when it finds another live session's uncommitted files
   there or cannot save what would be discarded; otherwise it saves the uncommitted state first,
   then runs it (SELF.md § My Gates). When refused, tell that session or use my own worktree.
-- **Tests (any language, any runner):** wrap every test command in a wall-clock cap shorter
-  than the Bash timeout (`"$SWARM_BACKEND_BIN" py -m scripts.capped 100 -- <command>`: the
-  command runs in its own process group and the cap ends the whole group, children included.
-  An alarm inside the command's own process is cancelled by any code that sets SIGALRM
-  (pytest-timeout's signal method) and kills none of its children): a run still going at
-  the Bash timeout is moved to the background, so the call ends without a result (it goes on
-  there up to the background limit, and its end is reported), and a runner's own per-test
-  timeout doesn't count. Run serially unless
-  the user asks otherwise: parallel workers can outlive the cap and keep the command running.
-  A run that is slow by nature may go to the background with a `timeout`; it keeps its
-  wall-clock cap. Run each test command once with its whole output in a file
-  (`> <log> 2>&1; echo exit=$?`) and read the failures from the file: a filter on the live
-  output (`| tail`, `| grep`, `| head`) drops what the next question needs, and that answer
-  then costs a re-run (a reminder follows a repeated run whose earlier output went
-  through such a filter). **Every run answers a question stated before it starts**; a test file you
-  cannot say that about is not run. Three levels: while writing a fix → the tests just written,
-  plus a mutation check (revert the fix, the test goes red: `"$SWARM_BACKEND_BIN" py -m
-  scripts.mutation_check <spec.json> -- <test command>` runs each, any language, and always
-  restores the file); before a commit → the existing tests
-  of what the change touched, found from the change itself (the tests of the changed function,
-  field or contract and of its direct callers); when the work is done → once, the set the design
-  or plan named up front: the invariants the change must keep. A design or plan for multi-step
-  work names that set; it is chosen there, before the end, so it does not grow at the end. A list
-  built from a directory, a glob, `ls` or `grep -l` is not a scope, whatever the run is called.
-  Broad coverage belongs to CI, or to a full suite the user asks for: on a shared, loaded machine
-  a wide run produces timeouts, not findings. The same scope runs at most twice per task (red,
-  then green). **When testing is not
-  efficient** (a run is slow, times out, is re-run, or its file list keeps growing): stop and
-  re-read this rule and the test lessons in EVOLUTION.md / MEMORY.md before running anything
-  else; a timeout seen mid-task is noted for that final run, not chased. **The exit code and the runner's own failure list decide the result, never
-  whether a summary line appeared:** a repo's config or one extra quiet flag can hide the
-  summary, so empty output is not a pass. (A habit, not a gate: nothing denies an uncapped run.)
+- **Tests (any language, any runner):** run the tests of what changed: those of the changed
+  function, field or contract and of its direct callers, found from the change itself. When the
+  work is done, add at most the project's own short check set, once (its BVT or smoke set; a
+  dispatched task carries it). **The whole test suite is never run: not by me, not by anyone I send
+  work to, not in batches, not "once at the end", not because the change is large, risky or
+  deletes a lot.** A task, plan or design I write asks for no wider run either; feeling unsure
+  means one more test of the change, or a review. A list from a directory, a glob, `ls` or
+  `grep -l` is not a scope. While writing a fix: the tests just written, plus a mutation check
+  (revert the fix, the test goes red: `"$SWARM_BACKEND_BIN" py -m scripts.mutation_check
+  <spec.json> -- <test command>`, any language; it always restores the file). The same scope runs
+  at most twice per task (red, then green).
+  How to run one: serially, under a wall-clock cap shorter than the Bash timeout
+  (`"$SWARM_BACKEND_BIN" py -m scripts.capped 100 -- <command>` ends the whole process group; a
+  runner's own per-test timeout is no cap), its whole output in a file (`> <log> 2>&1; echo
+  exit=$?`) that the failures are read from. The exit code and the runner's own failure list
+  decide the result, never a summary line. A run that is slow or times out: ask which question it
+  answers and run less; do not widen it, repeat it or chase a failure that is not of the change.
 - **Eval:** NEVER run the system eval (OS Eval) inside a coding pipeline or by hand from a
   coding task — it scores the DEPLOYED system, not the code in front of me. Triggers = the
   post-session quick check, deploy, the schedule and the user's own dashboard buttons only.
@@ -387,9 +372,8 @@ restate it as one run's task list.
 deploy, release or CI, use them instead of raw scripts. Exception: debugging a broken skill
 after invoking it and observing its failure. (SOUL P4)
 
-**R9. Test scope** — targeted tests proactive, each run scoped by the question it answers
-(§ Coding Execution Safety, Tests); the full suite (however the repo's own AGENTS.md says to run
-it) needs user approval. Cap every run below the Bash timeout. (SOUL P1+P6)
+**R9. Test scope** — the tests of what changed, at most plus the project's short check set; never
+the whole suite, run or asked for (§ Coding Execution Safety, Tests). (SOUL P1+P6)
 
 **R10. Codebase-first** — a code change lands in the project's repo, not as a workspace-only
 copy. (SOUL P1)

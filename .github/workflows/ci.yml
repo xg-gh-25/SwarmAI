@@ -17,11 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ── Backend: smoke import on Linux ────────────────────────────
-  # Full test suite runs locally (macOS, 700+ tests, ~3min with xdist).
-  # CI only verifies all modules import cleanly on Linux — catches missing
-  # deps, syntax errors, and circular imports. DB integration tests need
-  # ~/.swarm-ai/ filesystem + async SQLite lifecycle that's flaky on CI.
+  # ── Backend: import smoke, lints and the BVT on Linux ─────────
+  # The BVT (backend/tests/bvt_manifest.txt) is the widest backend run there is.
   backend:
     runs-on: ubuntu-latest
     steps:

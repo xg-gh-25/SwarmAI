@@ -2,17 +2,6 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash backend/scripts/pytest-full-suite-guard.sh",
-            "timeout": 5,
-            "statusMessage": "Checking for a full test suite run..."
-          }
-        ]
-      },
-      {
         "matcher": "WebFetch",
         "hooks": [
           {

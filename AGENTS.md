@@ -839,7 +839,7 @@ live is the **release** gate, not the push gate.
    the test run gets its own process group and the cap ends the whole group, children included,
    where `perl -e 'alarm N; exec @ARGV'` is cancelled by any code that sets SIGALRM and kills
    none of the children; a per-test `--timeout` alone is not a cap, and a pytest still running
-   at the Bash timeout is moved to the background, so the call ends without its result). Frontend: `cd desktop && npm test -- --run`.
+   at the Bash timeout is moved to the background, so the call ends without its result). Frontend: `cd desktop && npx vitest run <files>`.
    Last-failed: add `--lf`.
    **Time budget per call:** one heavy step (tsc, a group of vitest files, a group of pytest
    files) per shell call, each with its own wall-clock cap. If you chain steps in one call,
@@ -854,14 +854,13 @@ live is the **release** gate, not the push gate.
    "N passed, 3 failed" summary is not the scope's real count, and the 3 failures may be
    one cause hiding 30 more. Before you judge a red result or report numbers, re-run that
    scope with `--maxfail=1000` (2026-10-22: a findings file showed 3 failures; all 33 of
-   its tests were red, and a 40-file "233 passed" was really 597). Full suite (`SWARMAI_SUITE=1`, cap ≥120s per
-   test) only on explicit request or when the blast radius clearly warrants it — never as a
-   reflex. **Scope comes from the change:** the test files of the changed functions and of
-   their direct callers; `python scripts/swarm_select_tests.py --base main` (from `backend/`)
-   lists candidates by import, to pick from. `tests/conftest.py` refuses a dev-box
-   run wider than one change's tests (over 25 files or 800 tests, counted after `-k`/`-m`)
-   before any test runs, so a list built from a glob, a directory or `ls` stops there; CI and
-   `SWARMAI_SUITE=1` (a wide run asked for on purpose, `scripts/run_bvt.sh`) pass.
+   its tests were red, and a 40-file "233 passed" was really 597). **The whole suite is
+   never run**, in batches either: the tests of the change, at most plus the BVT
+   (`bash scripts/run_bvt.sh`). **Scope comes from the change:** the test files of the changed
+   functions and of their direct callers; `python scripts/swarm_select_tests.py --base main`
+   (from `backend/`) lists candidates by import, to pick from. `tests/conftest.py` refuses a
+   dev-box run over 25 files or 800 tests (counted after `-k`/`-m`) that is not the BVT, before
+   any test runs. The frontend suite is CI's too: run the test files of what you changed.
 
 The eval check is not part of the push gate: it belongs to the release (Release checklist
 below). Never *run* the eval judge inside a coding change — it scores the deployed system,

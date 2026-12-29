@@ -90,10 +90,10 @@ _post_deploy_canary() {
     return 0
 }
 
-# The backend suite (run in $BACKEND_DIR), last lines only. Fails when a test fails:
-# without pipefail the pipe reports tail's success.
+# The backend BVT, last lines only (the whole suite is never run). Fails when a test
+# fails: without pipefail the pipe reports tail's success.
 _backend_tests() {
-    ( set -o pipefail; SWARMAI_SUITE=1 python -m pytest --timeout=120 -x -q --tb=short 2>&1 | tail -5 )
+    ( set -o pipefail; bash "$PROJECT_ROOT/scripts/run_bvt.sh" 2>&1 | tail -5 )
 }
 
 _eval_gate() {

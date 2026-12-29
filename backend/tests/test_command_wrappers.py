@@ -153,7 +153,7 @@ def test_a_rerun_under_another_cap_is_the_same_command():
     quoted = 'pytest -k "a or b" -q'
     assert parse_run(f"timeout 100 {quoted}")[0] == parse_run(quoted)[0] == quoted
     # an assignment or env in front changes the run: it stays in the key
-    assert parse_run("SWARMAI_SUITE=1 pytest -q")[0] != parse_run("pytest -q")[0]
+    assert parse_run("HYPOTHESIS_PROFILE=ci pytest -q")[0] != parse_run("pytest -q")[0]
     assert parse_run("env -u X pytest -q")[0] != parse_run("pytest -q")[0]
 
 

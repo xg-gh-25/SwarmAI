@@ -86,7 +86,6 @@ def count_tests() -> int:
              "--override-ini=addopts="],  # clear addopts to avoid -n 4 without xdist
             capture_output=True, text=True, timeout=60,
             cwd=str(ROOT / "backend"),
-            env={**__import__("os").environ, "SWARMAI_SUITE": "1"},
         )
         # Look for "N tests/items" in output (typically last meaningful line)
         for line in result.stdout.strip().split("\n")[::-1]:

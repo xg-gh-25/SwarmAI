@@ -76,7 +76,7 @@ cd desktop && npm run tauri:dev
 ./dev.sh backend
 
 # Frontend tests:
-cd desktop && npm test -- --run
+cd desktop && npx vitest run <the test files of what you changed>
 
 # Backend tests:
 cd backend && pytest

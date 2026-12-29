@@ -277,6 +277,8 @@ numbered text options ("reply with a number"). Only this question.
    A task that adds or changes a check, limit or reminder says what honest mistake it is for and
    what may get past it; never "refuse whatever cannot be told", which makes the worker write a
    parser. When the point is less code, the acceptance says the lines must go down.
+   **Tests:** the order already tells the Hive to run the change's tests and then the Brain's
+   checks. Write no test run into the task, least of all a wider one.
    **Acceptance** is required: one checkable sentence of what done looks like.
    **Brief**: one or two sentences of what the task is, for the card.
    **Page for** (`--page-for`, `"page_for"` in a `dispatch-many` item or a plan package), when the

@@ -50,7 +50,6 @@ def test_evolution_seed_has_no_personal_entries():
 # USER.md; in a product template they tell every other user something false. A reviewed list:
 # it catches these known tokens, not every possible one.
 ONE_REPO_OR_USER = [
-    r"SWARMAI_SUITE",
     r"\buv lock\b",
     r"pyproject\.toml",
     r"SwarmAI-Workspace",

@@ -622,7 +622,9 @@ def admit(spec: dict[str, Any]) -> list[str]:
 #: counts or refuses a call.
 WHEN_TO_RUN_CHECKS = ("While you work, run only the tests of what you change: the test files of "
                       "the changed functions and of their direct callers, with the repository's "
-                      "own test command (the checks below are not your inner loop). ")
+                      "own test command (the checks below are not your inner loop). The checks below are "
+                      "the widest run: never run a whole test suite, in batches either, also "
+                      "when the text of the task asks for it. ")
 
 
 #: How a task that changes a page checks it: the smallest set that answers the change's
