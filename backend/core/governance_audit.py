@@ -65,7 +65,7 @@ def bundled_cli() -> str | None:
     """The version of the Claude Code CLI the Agent SDK bundles, or None."""
     try:
         from claude_agent_sdk._cli_version import __cli_version__
-    except Exception:  # noqa: BLE001 — a private module: gone means "unknown", no hint
+    except ImportError:   # a private module of the SDK: gone means "unknown", no hint
         return None
     return __cli_version__
 
