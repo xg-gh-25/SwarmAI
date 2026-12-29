@@ -515,3 +515,59 @@ def test_a_rebuild_child_that_got_the_lock_after_a_bind_started_skips(tmp_path, 
     monkeypatch.setattr(db, "bind_in_progress", lambda root: next(calls))
     monkeypatch.setattr(build, "rebuild", lambda *a, **k: pytest.fail("rebuilt during a bind"))
     assert build.build_graph(_CIDb(db_path=tmp_path / "g.db", repo="r", repo_root=repo)) is None
+
+
+# ── git cannot answer: the graph is not said to be current ───────────────────
+
+@pytest.fixture
+def _mute_git(tmp_path, monkeypatch):
+    """A graph built at its repo's HEAD, whose ``git rev-parse`` then fails."""
+    import core.code_intel.build as build
+    import core.code_intel.freshness as fr
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("def old():\n    return 1\n", encoding="utf-8")
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"],
+                 ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "init"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    ref = _CIDb(db_path=tmp_path / "repo.code_intel.db", repo="repo", repo_root=repo.resolve())
+    build.build_graph(ref)
+
+    def fails(cwd, args, timeout=5):
+        raise fr.GitError("git rev-parse HEAD: timed out after 5s")
+    monkeypatch.setattr(fr, "_git", fails)
+    spawned = []
+    monkeypatch.setattr(build, "spawn_build", lambda *a, **k: spawned.append(a))
+    g = GraphStore(ref.db_path)
+    yield tmp_path / "Projects" / "P", ref, g, spawned
+    g.close()
+
+
+def test_ensure_fresh_does_not_call_a_graph_current_that_git_could_not_check(_mute_git):
+    import core.code_intel.build as build
+    project_dir, ref, g, spawned = _mute_git
+    marker = g.get_meta("last_indexed_commit")
+    fresh = build.ensure_fresh(project_dir, ref, g)
+    assert not fresh.current and "timed out" in fresh.message
+    assert fresh.commits_behind is None, "0 would say it is at HEAD"
+    assert g.get_meta("last_indexed_commit") == marker and spawned == []
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+def test_a_recall_hit_is_stamped_when_git_could_not_check_the_graph(_mute_git, refresh):
+    from core import recall_multi
+    _project_dir, ref, g, _spawned = _mute_git
+    hits = recall_multi._graph_codeintel_hits("old", ref, g, 5, project="P", refresh=refresh)
+    assert [(h["name"], h.get("graph_stale")) for h in hits] == [("old", True)]
+
+
+def test_a_recall_hit_is_stamped_when_the_check_itself_fails(_mute_git, monkeypatch):
+    import core.code_intel.freshness as fr
+    from core import recall_multi
+    _project_dir, ref, g, _spawned = _mute_git
+
+    def breaks(graph):
+        raise OSError("no more processes")
+    monkeypatch.setattr(fr, "head_stamp", breaks)
+    (hit,) = recall_multi._graph_codeintel_hits("old", ref, g, 5)
+    assert hit["graph_stale"] is True

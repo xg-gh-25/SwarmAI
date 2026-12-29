@@ -78,6 +78,21 @@ def test_cleanup_moves_every_outcome_into_the_archive(conn) -> None:
     assert live == {"fresh.a"}
 
 
+def test_cleanup_keeps_the_outcome_of_a_unit_cdf_is_through_with(conn) -> None:
+    """A unit that ended (merged, reinforced, ...) is archived and counted as what became of
+    it; only one CDF never got to the end of has expired."""
+    from core.ingestion.worker import TERMINAL_STATES, cleanup_expired
+    ended = sorted(TERMINAL_STATES)
+    _candidate(conn, "old", NOW - timedelta(days=40),
+               [(state, state, f"why {state}") for state in ended] + [("open", "queued", "")])
+    cleanup_expired(conn, now=NOW, vacuum=False)
+    want = {f"old.{state}": (state, f"why {state}") for state in ended}
+    want["old.open"] = ("expired_unprocessed", "expired_unprocessed")
+    assert {row[0]: (row[1], row[2]) for row in conn.execute(
+        "SELECT unit_id,state,reason FROM ingestion_eval_log")} == want
+    assert {row[0] for row in conn.execute("SELECT state FROM ingestion_daily_stats")} == set(ended)
+
+
 def test_failed_cleanup_rolls_back_the_archive(conn, monkeypatch) -> None:
     from core.ingestion import worker
     _candidate(conn, "old", NOW - timedelta(days=40), [("a", "rejected", "x")])

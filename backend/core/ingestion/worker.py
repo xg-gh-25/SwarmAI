@@ -271,7 +271,8 @@ def _defer_or_poison(
     if not owner.claim_unit_step(
         conn, unit["unit_id"], "queued", target, attempts=attempts,
         next_attempt_at=next_at, reason=final_reason,
-        error_class="infra", error_fingerprint=fingerprint,
+        # the cause itself: the reason of a unit out of retries only says that
+        error_class=reason, error_fingerprint=fingerprint,
     ):
         raise RuntimeError("owner epoch fence rejected deferred transition")
     if poison:
@@ -617,13 +618,14 @@ def cleanup_expired(
         if not ids:
             break
         marks = ",".join("?" for _ in ids)
+        terminal = ",".join("?" for _ in TERMINAL_STATES)
         conn.execute("BEGIN IMMEDIATE")
         try:
             conn.execute(
                 f"""UPDATE ingestion_units SET state='expired_unprocessed', reason='expired_unprocessed',
                        updated_at=? WHERE candidate_id IN ({marks})
-                       AND state NOT IN ('merged','written','rejected','failed_poison','expired_unprocessed')""",
-                (_utcnow().isoformat(), *ids),
+                       AND state NOT IN ({terminal})""",
+                (_utcnow().isoformat(), *ids, *TERMINAL_STATES),
             )
             rows = conn.execute(
                 f"""SELECT i.id AS candidate_id, i.created_at, i.source, i.lane, u.state, u.reason,

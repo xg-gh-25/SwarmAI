@@ -182,6 +182,18 @@ async def test_to_aware_moves_the_thread_and_teaches_triage(env):
     assert any(e.startswith("reply -> aware: from U_PRIYA") for e in answers["examples"])
 
 
+async def test_a_correction_is_not_pushed_out_by_what_the_person_does_after_it(env):
+    fake, http, answers = env
+    a = await _put("a", thread=1)
+    await http.post(f"/api/inbox/items/{a['id']}/action", json={"action": "to_aware"})
+    for n in range(12):                                   # more than triage takes examples
+        other = await _put(f"d{n}", thread=100 + n, minutes=n)
+        await http.post(f"/api/inbox/items/{other['id']}/action", json={"action": "dismiss"})
+    fake.messages = [fx.msg("n", thread=9)]
+    await runner.pull_source(await _source())
+    assert [e.split(":")[0] for e in answers["examples"]] == ["reply -> aware"]
+
+
 async def test_handled_elsewhere_teaches_triage_nothing(env):
     """A dismiss means the person answered outside the Inbox: it is no lane correction."""
     fake, http, answers = env

@@ -594,7 +594,7 @@ async def test_graphql_is_only_the_constant_threads_read_and_it_pages(tmp_path):
     got = await src.comment_details(_thread(), ["review:500", "review:500/comment:900", "review:500/comment:901"])
     assert {r: d["fixed"] for r, d in got.items()} == \
         {"review:500": None, "review:500/comment:900": True, "review:500/comment:901": False}
-    assert got["review:500"] == {"fixed": None, "content": "Summary", "location": "TOP", "replies": []}
+    assert got["review:500"] == {"fixed": None, "published": None, "content": "Summary", "location": "TOP", "replies": []}
     graphql = [c for c in gh.calls if c["path"] == "graphql"]
     assert [c["body"]["variables"]["after"] for c in graphql] == [None, "c1"]
     gh.calls[:] = graphql
@@ -711,7 +711,7 @@ async def test_comment_details_gives_each_inline_comment_its_body_place_and_repl
     assert got["review:500/comment:901"]["fixed"] is None, "no thread lists it: no state"
     assert got["review:500/comment:901"]["location"] == f"{REPO}:src/y.py::2::2:"
     assert got["review:500/comment:900"] == {
-        "fixed": False, "content": "**Blocking:** Unbounded cache\nIt never evicts.",
+        "fixed": False, "published": True, "content": "**Blocking:** Unbounded cache\nIt never evicts.",
         "location": f"{REPO}:src/x.py::5::7:",
         "replies": [{"author": "erin", "text": "y" * REPLY_MAX}, {"author": "dana", "text": "Done now."}]}
     # no body ref asked: the reviews are not read
@@ -731,7 +731,8 @@ async def test_comment_details_for_the_states_only_makes_the_threads_read_and_re
     src = _source(gh, tmp_path)
     refs = ["review:500", "review:500/comment:900"]
     got = await src.comment_details(_thread(), refs, text=False)
-    assert got == {"review:500/comment:900": {"fixed": True, "content": "", "location": None, "replies": []}}
+    assert got == {"review:500/comment:900": {"fixed": True, "published": True, "content": "",
+                                                "location": None, "replies": []}}
     assert [c["path"] for c in gh.calls] == ["graphql"]
     await src.comment_details(_thread(), refs)
     await src.comment_details(_thread(revision=2), refs)
@@ -746,6 +747,20 @@ async def test_comment_details_for_the_states_only_makes_the_threads_read_and_re
     n = len(gh.calls)
     await src.comment_details(_thread(), refs, text=False)
     assert [c["path"] for c in gh.calls[n:]] == ["graphql"]
+
+
+async def test_comment_details_says_which_comments_are_still_drafts(tmp_path):
+    """A comment of the person's pending review is a draft: the one threads read says so."""
+    threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None},
+        "nodes": [{"isResolved": True, "comments": {"nodes": [{"databaseId": 900, "state": "SUBMITTED"}]}},
+                  {"isResolved": False, "comments": {"nodes": [{"databaseId": 901, "state": "PENDING"}]}}]}}}}}
+    gh = FakeGh([("POST", "graphql", threads)])
+    got = await _source(gh, tmp_path).comment_details(
+        _thread(), ["review:500/comment:900", "review:500/comment:901"], text=False)
+    assert {r: (d["fixed"], d["published"]) for r, d in got.items()} == \
+        {"review:500/comment:900": (True, True), "review:500/comment:901": (False, False)}
+    assert "nodes{databaseId state}" in gh.calls[0]["body"]["query"] and len(gh.calls) == 1
 
 
 # -- time: every gh call waits up to the hang guard, never a tighter cap ---------------

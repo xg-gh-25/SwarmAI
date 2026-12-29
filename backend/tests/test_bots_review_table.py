@@ -793,6 +793,57 @@ def test_the_measures_read_fixed_from_comment_details(client, monkeypatch):
     assert asked == [False], "the measures ask for the states only"
 
 
+def test_the_fixed_share_counts_the_comments_the_person_published(client, monkeypatch):
+    """A Bot leaves drafts and the person publishes them, so the Bot's record never says
+    published: the source does. A draft still waiting for the person is not counted."""
+    class Details:
+        async def comment_details(self, thread, refs, *, text=True):
+            states = {"r2p1": (True, True), "r2p2": (False, True), "r2p3": (False, False)}
+            return {r: {"fixed": states[r][0], "published": states[r][1], "content": "",
+                        "location": None, "replies": []} for r in refs}
+    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", Details())
+    now = _now()
+    _put("review", now - timedelta(hours=1), stage="done", outcome="done", thread="crux:CR-1@2",
+         key="crux:CR-1", source="crux", change="CR-1", revision=2, status="open", published=False,
+         refs=["r2p1", "r2p2", "r2p3"])
+    got = asyncio.run(review.input_measures(BOT, now=now))
+    assert got["fixed_share_open"] == 0.5 and got["fixed_share_merged"] is None
+
+
+@pytest.mark.parametrize("seen_by", ["the ledger", "the stored reads"])
+def test_a_change_merged_after_its_review_counts_as_merged(client, monkeypatch, seen_by):
+    class Details:
+        async def comment_details(self, thread, refs, *, text=True):
+            return {r: {"fixed": True, "published": True} for r in refs}
+    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", Details())
+    now = _now()
+    _put("review", now - timedelta(hours=2), stage="done", outcome="done", thread="crux:CR-1@2",
+         key="crux:CR-1", source="crux", change="CR-1", revision=2, status="open", refs=["r2p1"])
+    if seen_by == "the ledger":
+        _put("follow", now - timedelta(hours=1), stage="stopped", key="crux:CR-1", revision=2, why="merged")
+    else:
+        monkeypatch.setattr(review_live, "load", lambda bot: {"crux:CR-1": {"state": {"status": "merged"}}})
+    got = asyncio.run(review.input_measures(BOT, now=now))
+    assert (got["fixed_share_open"], got["fixed_share_merged"]) == (None, 1.0)
+
+
+def test_the_measures_ask_a_source_whose_login_expired_once(client, monkeypatch):
+    from core.inbox.sources.base import SourceAuthError
+    asked = []
+
+    class SignedOut:
+        async def comment_details(self, thread, refs, *, text=True):
+            asked.append(thread.id)
+            raise SourceAuthError("login expired")
+    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", SignedOut())
+    now = _now()
+    for n in (1, 2, 3):
+        _put("review", now - timedelta(hours=n), stage="done", outcome="done", thread=f"crux:CR-{n}@1",
+             key=f"crux:CR-{n}", source="crux", change=f"CR-{n}", revision=1, status="open", refs=[f"r{n}"])
+    assert asyncio.run(review.input_measures(BOT, now=now))["fixed_share_open"] is None
+    assert asked == ["crux:CR-1@1"]
+
+
 def test_a_finding_kept_for_the_person_carries_its_confidence():
     """The Work page says why a finding was not written on the change: its confidence."""
     kept = {"severity": "non-blocking", "confidence": 6, "title": "t", "file": "P:a.py", "line": 1,

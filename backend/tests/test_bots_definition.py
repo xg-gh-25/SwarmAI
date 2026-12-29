@@ -52,6 +52,20 @@ def test_every_kind_of_problem_is_named(tmp_path, monkeypatch):
         assert expected in problems, expected
 
 
+def test_the_report_is_weekly_or_none_and_an_older_daily_is_the_weekly_it_always_was(tmp_path, monkeypatch):
+    """There is one report, the week's (design 2026-12-01-bot-weekly-report §4). A definition
+    that says ``daily`` got the weekly one: it keeps working and says so."""
+    from core.bots.definition import REPORTS
+    assert REPORTS == ("weekly", "none")
+    ws = make_workspace(tmp_path, monkeypatch)
+    path = ws / "Bots" / BOT / "bot.yaml"
+    text = "\n".join(ln for ln in path.read_text(encoding="utf-8").splitlines() if not ln.startswith("report:"))
+    for said, means in (("daily", "weekly"), ("weekly", "weekly"), ("none", "none")):
+        path.write_text(f"{text}\nreport: {said}\n", encoding="utf-8")
+        d = load_bot(ws, BOT)
+        assert (d.problems, d.report) == ([], means), said
+
+
 def test_measures_name_what_the_product_computes_and_an_old_script_is_ignored(tmp_path, monkeypatch):
     ws = make_workspace(tmp_path, monkeypatch)
     path = ws / "Bots" / BOT / "bot.yaml"

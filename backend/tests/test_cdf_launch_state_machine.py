@@ -271,6 +271,32 @@ def test_judge_outages_back_off_for_hours_and_do_not_poison_quickly(cdf_env):
         conn.close(); owner.release()
 
 
+def test_a_failed_unit_records_what_failed_it(cdf_env):
+    """``ingest status`` groups the units that failed for good by their error class: it is
+    the unit's own cause, also when the reason only says its retries are spent."""
+    _lesson_to(True, cdf_env)
+    from core.ingestion import status
+    from core.ingestion import worker as w
+    owner, conn = _owned(cdf_env)
+    try:
+        _worker(cdf_env, owner).run_once(conn)
+        unit_id = conn.execute("SELECT unit_id FROM ingestion_units").fetchone()[0]
+        for cause, attempts, state in (("error:KeyError", 4, "failed_poison"),
+                                       ("ambiguous_project", 4, "failed_poison"),
+                                       ("judge_unavailable:RuntimeError", 0, "deferred")):
+            conn.execute("UPDATE ingestion_units SET state='queued',attempts=?,error_fingerprint=NULL "
+                         "WHERE unit_id=?", (attempts, unit_id))
+            row = conn.execute("SELECT * FROM ingestion_units WHERE unit_id=?", (unit_id,)).fetchone()
+            w._defer_or_poison(conn, owner, row, cause, fingerprint="f")
+            assert tuple(conn.execute("SELECT state,error_class FROM ingestion_units WHERE unit_id=?",
+                                      (unit_id,)).fetchone()) == (state, cause)
+            if state == "failed_poison":
+                conn.commit()
+                assert status.status(conn)["poison_by_error"] == {cause: 1}
+    finally:
+        conn.close(); owner.release()
+
+
 def test_a_request_during_a_failed_last_attempt_is_kept(cdf_env):
     from core.ingestion import api, s2_jobs
     s2_jobs.request("s-2", "session_end")

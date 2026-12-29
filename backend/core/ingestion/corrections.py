@@ -887,7 +887,7 @@ def _hand_over(conn: sqlite3.Connection, workspace: Path, project: str, item_id:
     if got.status in ("queued", "duplicate"):
         _set_item(conn, item_id, "enqueued", candidate=got.candidate_id)
     else:
-        _set_item(conn, item_id, "refused", str(got.reason or got.status)[:300])
+        _set_item(conn, item_id, "refused", str(got.detail or got.status)[:300])
 
 
 def _retire(conn: sqlite3.Connection, workspace: Path, project: str, item_id: str,

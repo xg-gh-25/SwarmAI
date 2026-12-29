@@ -662,6 +662,6 @@ def render_hit(store: str, h, render_unit: Callable) -> str:
         body = (h.get("signature") or h.get("name") or "") + (
             f"\ncalled by: {', '.join(callers[:8])}" + (f" (+{len(callers) - 8} more)" if len(callers) > 8 else "")
             if callers else "")
-        stale = " (graph behind HEAD)" if h.get("graph_stale") else ""
+        stale = " (graph may be behind HEAD)" if h.get("graph_stale") else ""
         return f"- {h.get('repo') or ''}/{h.get('file_path')}:{h.get('line')}{stale}\n" + addressing.fence(body)
     return addressing.fence(str(h))

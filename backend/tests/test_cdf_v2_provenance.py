@@ -412,6 +412,19 @@ def test_run_evidence_registers_all_provenance_classes(tmp_path, monkeypatch):
     assert validation["trust"] == verdict["trust"] == "inferred"
 
 
+def test_an_experts_verdict_is_no_evidence_a_run_can_cite(tmp_path, monkeypatch):
+    """A verdict is a model's statement about its finding: a run cites the finding. The roots
+    an older version registered as measurements stay in the store and are not offered."""
+    monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
+    from core.ingestion.api_v2 import register_root
+    from core.run_protocol.provenance import run_roots
+
+    finding = register_root("run_finding", "run_one:CF-1", "The branch is stale.", "external")
+    register_root("measured_field", "run_one:CF-1:verdict", "CLOSED", "measured")
+    register_root("measured_field", "run_one:CF-1:verdict-reported", "CLOSED", "inferred")
+    assert run_roots("run_one") == {"finding:run_one:CF-1": finding}
+
+
 def test_bound_repo_injection_stays_external_and_out_of_per_turn_store(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
     from core.ingestion.api_v2 import register_root, resolve_evidence

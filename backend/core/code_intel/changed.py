@@ -694,7 +694,9 @@ def _report(repo: Path, *, base: str, refresh: bool, tree: str | None,
         from .freshness import head_stamp
         if parser_outdated(graph):
             rep.freshness = "built by an older parser; it is being rebuilt"
-        elif head_stamp(graph)[0]:
+        elif (stale := head_stamp(graph)[0]) is None:
+            rep.freshness = "not checked against its repo's HEAD: git could not say where it is"
+        elif stale:
             rep.freshness = "behind its repo's HEAD"
     commit = graph.get_meta("last_indexed_commit")
     rep.indexed_commit = commit

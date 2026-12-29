@@ -45,7 +45,7 @@ class GitError(Exception):
 class FreshnessResult:
     stale: bool
     changed_files: list[str] = field(default_factory=list)
-    commits_behind: int = 0
+    commits_behind: int | None = None     # None: not counted (git could not say, or was not asked)
     current_head: str | None = None
     suggest_full_rebuild: bool = False
     reason: str = ""
@@ -109,7 +109,7 @@ def check_freshness(graph_store: GraphStore) -> FreshnessResult:
         # uniform ("set whenever git succeeded"). A --full rebuild on an
         # already-fresh repo can then still refresh the marker via the
         # `if freshness.current_head:` writer (Gate-2 MED, run_9a23dd4a).
-        return FreshnessResult(stale=False, current_head=current_head)
+        return FreshnessResult(stale=False, commits_behind=0, current_head=current_head)
 
     key = (str(repo_root), current_head, last_commit)
     cached = _DIFF_CACHE.get(key)

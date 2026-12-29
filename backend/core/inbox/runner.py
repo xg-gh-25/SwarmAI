@@ -662,10 +662,10 @@ async def _context(source_id: str) -> triage.TriageContext:
     from database import db
     profile = await store.run_blocking(_user_profile)
     examples = []
-    for fb in await db.inbox_recent_feedback(source_id):
-        # only a relane says "this was not a reply": a dismiss (handled elsewhere) means the
-        # person did answer, outside the Inbox, and teaches nothing about the lane
-        if fb["action"] != "relane" or not fb["from_lane"] or not fb["to_lane"]:
+    # only a relane says "this was not a reply": a dismiss (handled elsewhere) means the
+    # person did answer, outside the Inbox, and teaches nothing about the lane
+    for fb in await db.inbox_recent_feedback(source_id, action="relane"):
+        if not fb["from_lane"] or not fb["to_lane"]:
             continue
         change = f"{fb['from_lane']} -> {fb['to_lane']}"
         item = await db.inbox_get_item(fb["item_id"]) or {}

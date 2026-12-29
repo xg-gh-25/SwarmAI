@@ -963,7 +963,9 @@ def _parse_rfc822(raw: bytes, fallback_id: str) -> MailRecord:
     invite = any(p.get_content_type() in ("text/calendar", "application/ics") for p in msg.walk())
     headers = {
         name: str(msg.get(name) or "")
-        for name in ("list-id", "list-unsubscribe", "precedence", "auto-submitted")
+        # every header _MailSource._to_message reads
+        for name in ("list-id", "list-unsubscribe", "precedence", "auto-submitted",
+                     "x-autoreply", "x-autorespond")
         if msg.get(name) is not None
     }
     return MailRecord(

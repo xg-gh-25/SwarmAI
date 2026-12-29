@@ -5586,10 +5586,14 @@ class SQLiteDatabase(BaseDatabase):
                 self._inbox_values(cols, row))
             await conn.commit()
 
-    async def inbox_recent_feedback(self, source_id: str, limit: int = 10) -> list[dict]:
+    async def inbox_recent_feedback(self, source_id: str, limit: int = 10, *,
+                                    action: str | None = None) -> list[dict]:
+        """The newest *limit* feedback rows of a source, newest first; with *action*, of that
+        action only (the others take none of the *limit*)."""
         return await self._inbox_fetch(
             f"SELECT {', '.join(self.INBOX_FEEDBACK_COLS)} FROM inbox_feedback WHERE source_id = ? "
-            "ORDER BY created_at DESC, id ASC LIMIT ?", (source_id, limit), self.INBOX_FEEDBACK_COLS)
+            "AND (? IS NULL OR action = ?) ORDER BY created_at DESC, id ASC LIMIT ?",
+            (source_id, action, action, limit), self.INBOX_FEEDBACK_COLS)
 
     async def inbox_insert_owner_feedback(self, row: dict) -> bool:
         """One row of what the person did with an item; False when the item already has a

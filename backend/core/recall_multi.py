@@ -335,8 +335,9 @@ def _graph_codeintel_hits(query: str, ref, graph, limit: int, *,
     repo's HEAD (``code_intel.build.ensure_fresh``). Otherwise (a reader in the
     daemon, which never writes a graph) one ``git rev-parse`` against the graph's
     commit marker stamps the hits: grep is always live, the graph can be behind, and
-    a stamped hit tells the agent to verify against the file."""
-    stale_flag = False
+    a stamped hit tells the agent to verify against the file. A graph git could not check
+    is stamped too: it is not known to be current."""
+    stale_flag = True
     repo_root = graph.get_meta("repo_root")
     repo = ref.repo or (Path(repo_root).name if repo_root else None)
     try:
@@ -348,7 +349,7 @@ def _graph_codeintel_hits(query: str, ref, graph, limit: int, *,
         else:
             from .code_intel.build import parser_outdated
             from .code_intel.freshness import head_stamp
-            stale_flag = parser_outdated(graph) or bool(head_stamp(graph)[0])
+            stale_flag = parser_outdated(graph) or head_stamp(graph)[0] is not False
     except Exception as exc:  # noqa: BLE001 — freshness is best-effort; never block recall
         logger.debug("codeintel recall: freshness check failed (non-fatal): %s", exc)
 

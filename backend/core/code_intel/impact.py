@@ -226,7 +226,7 @@ def render(project: str, target: str, results: list[GraphImpact]) -> str:
             changed = res.changed_since_index
             hit = sorted({c.file for c in res.callers} & set(changed) | ({target} & set(changed)))
             behind = (f"{res.commits_behind} commits behind HEAD"
-                      if res.commits_behind is not None else "behind")
+                      if res.commits_behind is not None else "how far behind HEAD is not known")
             note = (f"  graph: indexed at {(res.indexed_commit or '?')[:9]}, {behind} — "
                     f"{res.freshness}")
             if hit:

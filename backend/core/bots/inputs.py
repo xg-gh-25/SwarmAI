@@ -89,11 +89,13 @@ creation time as an ISO time when the source gives it, and ``title`` the change'
 ``pending``: ``fetch(thread, into)``, ``post_drafts(thread, comments)`` (a list of
 ``ReviewComment``: unpublished drafts only the person sees), ``POLL_EVERY_S`` and
 optionally ``comment_details(thread, refs, text=True)`` -> ``{ref: {"fixed": bool | None,
-"content": str, "location": str | None, "replies": [{"author", "text"}]}}`` (each of the
+"published": bool | None, "content": str, "location": str | None,
+"replies": [{"author", "text"}]}}`` (each of the
 Bot's comments the source lists: resolved or not, None when the source keeps no state for
-it; its text; where it sits, ``TOP`` for the change's top, None when not known; the replies
+it; published, or a draft still waiting for the person (False), None when not told; its
+text; where it sits, ``TOP`` for the change's top, None when not known; the replies
 under it, oldest first, each text at most ``REPLY_MAX`` characters; with ``text=False``
-only ``fixed`` is needed, and a source may skip the reads the rest takes),
+only ``fixed`` and ``published`` are needed, and a source may skip the reads the rest takes),
 ``change_state(thread)`` -> ``{"status": "open" | "merged" | "abandoned" | "unknown",
 "approved": bool | None}`` (None: it could not be read this time) and, when the source gives
 them, ``title``, ``author``,
@@ -582,7 +584,7 @@ class ReviewSources:
 
     async def comment_details(self, thread: BotThread, refs: list[str], *, text: bool = True) -> dict:
         """The thread's source's ``comment_details`` (module docstring) for *refs*; ``{}``
-        when the source has none. *text* False: only ``fixed`` is read."""
+        when the source has none. *text* False: only ``fixed`` and ``published`` are read."""
         fn = getattr(self._source(thread), "comment_details", None)
         if not callable(fn):
             return {}

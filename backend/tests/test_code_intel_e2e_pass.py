@@ -624,6 +624,21 @@ def test_a_moved_symbol_is_not_removed(project):
     assert c is None or not c.removed
 
 
+@pytest.mark.parametrize("refresh", [True, False])
+def test_a_report_says_when_git_could_not_check_the_graph(project, monkeypatch, refresh):
+    import core.code_intel.freshness as fr
+    from core.code_intel.changed import render, report
+
+    def fails(cwd, args, timeout=5):
+        raise fr.GitError("git rev-parse HEAD: timed out after 5s")
+    monkeypatch.setattr(fr, "_git", fails)
+    (project / "lib.py").write_text(_LIB.replace(", *, dry_run=True", ""))
+    rep = report(project, refresh=refresh)
+    assert rep.freshness and not rep.note
+    assert "lib.py::reclaim" in {c.id for c in rep.symbols}, "the report still answers"
+    assert rep.freshness in render(rep)
+
+
 def test_two_calls_of_the_name_on_the_line_are_not_judged(project):
     from core.code_intel.changed import report
     # two calls named reclaim, both passing dry_run=: which one the edge stands for is

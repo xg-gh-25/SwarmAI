@@ -1568,20 +1568,24 @@ def _p90(values: list[float]) -> Optional[float]:
     return float(ordered[min(len(ordered) - 1, int(round(0.9 * (len(ordered) - 1))))])
 
 
-def measures(records: list[dict], states: dict[str, bool], now: datetime) -> dict:
+def measures(records: list[dict], states: dict[str, bool], now: datetime,
+             merged: frozenset[str] = frozenset()) -> dict:
     """The review measures from the Bot's ``review`` records (module docstring):
 
     - ``reviewed_share``: of the revisions a wake took up in the last 7 days, the share
       with a finished review;
     - ``review_ready_p90_s``: from pending (the input's ``pending_at``, else when a wake
       first took it up) to its drafts written, p90;
-    - ``fixed_share_open`` / ``fixed_share_merged``: of the comments published in the
-      last 7 days on open / merged changes, the share *states* (ref -> resolved) says are
-      resolved. None when there is nothing to count."""
+    - ``fixed_share_open`` / ``fixed_share_merged``: of the comments written in the
+      last 7 days and published since, on open / merged changes, the share *states* (ref ->
+      resolved, of the published ones only: ``input_measures``) says are resolved. A change
+      is merged when its records say so or its key is in *merged* (it is often merged after
+      its review). None when there is nothing to count."""
     since = now - timedelta(days=MEASURE_DAYS)
     seen: dict[str, bool] = {}
     ready: list[float] = []
     fixed = {"open": [0, 0], "merged": [0, 0]}
+    merged = merged | set(_merged_at(records))
     for r in _review_records(records):
         at = _when(r.get("at"))
         if at is None or at < since or _pos(r.get("follow")) or r.get("stage") == "resolving":
@@ -1595,12 +1599,11 @@ def measures(records: list[dict], states: dict[str, bool], now: datetime) -> dic
         drafted = _when(r.get("drafted_at"))
         if r.get("outcome") == "done" and start is not None and drafted is not None:
             ready.append(max(0.0, (drafted - start).total_seconds()))
-        if r.get("published"):
-            lane = "merged" if r.get("status") == "merged" else "open"
-            for ref in r.get("refs") or []:
-                if str(ref) in states:
-                    fixed[lane][1] += 1
-                    fixed[lane][0] += 1 if states[str(ref)] else 0
+        lane = "merged" if r.get("status") == "merged" or r.get("key") in merged else "open"
+        for ref in r.get("refs") or []:
+            if str(ref) in states:
+                fixed[lane][1] += 1
+                fixed[lane][0] += 1 if states[str(ref)] else 0
     return {"reviewed_share": (sum(seen.values()) / len(seen)) if seen else None,
             "review_ready_p90_s": _p90(ready),
             "fixed_share_open": fixed["open"][0] / fixed["open"][1] if fixed["open"][1] else None,
@@ -1610,28 +1613,41 @@ def measures(records: list[dict], states: dict[str, bool], now: datetime) -> dic
 async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict:
     """``measures`` for *bot_id* from its ledger, the comment states read from each
     source (the ``fixed`` of its ``comment_details``, optional; a source that cannot say,
-    or keeps no state for a comment, gives none)."""
+    or keeps no state for a comment, gives none). The Bot leaves its comments as drafts and
+    the person publishes them, so whether one is published is the source's to say
+    (``published``), never the record's: a draft is not counted. A source whose login
+    expired is not asked again. Which changes merged since is what the Work page's stored
+    reads saw (``review_live``)."""
     from core import executors
-    from core.bots import ledger
+    from core.bots import ledger, review_live
     from core.bots.inputs import REVIEW_SOURCES, BotThread as _T
+    from core.inbox.sources.base import SourceAuthError
     now = now or datetime.now(timezone.utc)
     records = await executors.run_in("bots", ledger.read_ledger, bot_id)
     since = now - timedelta(days=MEASURE_DAYS)
+    live = await executors.run_in("bots", review_live.load, bot_id)
+    merged = frozenset(k for k, e in live.items() if (e.get("state") or {}).get("status") == "merged")
     states: dict[str, bool] = {}
+    signed_out: set[Any] = set()
     for r in _review_records(records):
         at = _when(r.get("at"))
-        if r.get("stage") != "done" or not r.get("published") or at is None or at < since:
-            continue
         refs = [str(x) for x in r.get("refs") or []]
+        if r.get("stage") != "done" or not refs or at is None or at < since or r.get("source") in signed_out:
+            continue
         thread = _T(id=str(r.get("thread") or ""), input="code_review", ref=record_ref(r))
         try:
             # only the states: a source skips the reads the text and replies take
             got = await REVIEW_SOURCES.comment_details(thread, refs, text=False)
+        except SourceAuthError:
+            logger.info("bots review: comment states of %s not read, the login expired", r.get("source"))
+            signed_out.add(r.get("source"))
+            continue
         except Exception:  # noqa: BLE001 — that change's comments are not counted
             logger.warning("bots review: comment states of %s unreadable", thread.id, exc_info=True)
             continue
-        states.update(fixed_states(got, refs))
-    return measures(records, states, now)
+        states.update(fixed_states({ref: d for ref, d in dict(got or {}).items()
+                                    if not (isinstance(d, dict) and d.get("published") is False)}, refs))
+    return measures(records, states, now, merged)
 
 
 def fixed_states(details: Any, refs: list[str]) -> dict[str, bool]:

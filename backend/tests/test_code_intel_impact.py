@@ -159,6 +159,32 @@ def test_without_refresh_a_stale_graph_says_so_and_names_changed_files(project):
     assert "1 commits behind HEAD" in text and "in this answer: api/routes.py" in text
 
 
+@pytest.mark.parametrize("refresh", [True, False])
+def test_an_answer_says_when_git_could_not_check_the_graph(project, monkeypatch, capsys, refresh):
+    """The command still answers; it says the graph was not checked, never "0 behind"."""
+    import core.code_intel.freshness as fr
+    from core.code_intel.impact import main
+
+    def fails(cwd, args, timeout=5):
+        raise fr.GitError("git rev-parse HEAD: timed out after 5s")
+    monkeypatch.setattr(fr, "_git", fails)
+    args = ["core/store.py::save", "--project", "Demo", "--repo", "app"]
+    assert main(args if refresh else [*args, "--no-refresh"]) == 0
+    out = capsys.readouterr().out
+    assert "api/routes.py: post (L3)" in out
+    assert "how far behind HEAD is not known" in out and "timed out" in out
+    assert "commits behind" not in out and "brought up to HEAD" not in out
+
+
+def test_an_older_parsers_graph_is_not_said_to_be_0_commits_behind(project, capsys):
+    from core.code_intel import project_graph
+    from core.code_intel.impact import main
+    project_graph("Demo", "app")[1].set_meta("parser_version", "1")
+    assert main(["core/store.py::save", "--project", "Demo", "--repo", "app", "--no-refresh"]) == 0
+    out = capsys.readouterr().out
+    assert "built by an older parser" in out and "commits behind" not in out
+
+
 def test_no_graph_and_no_target_are_errors(project, capsys):
     from core.code_intel.impact import main
     assert main(["save", "--project", "Nope"]) == 1

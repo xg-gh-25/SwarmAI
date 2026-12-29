@@ -1608,9 +1608,9 @@ class CruxReviewSource:
         return refs
 
     async def comment_details(self, thread: BotThread, refs: list[str], *, text: bool = True) -> dict[str, dict]:
-        """``{ref: {"fixed", "content", "location", "replies"}}`` for each of *refs* the
+        """``{ref: {"fixed", "published", "content", "location", "replies"}}`` for each of *refs* the
         thread's revision's ``get-cr-comments`` lists (one read, whatever *text* says: it
-        carries the text too): ``fixed`` its flag,
+        carries the text too): ``fixed`` its flag, ``published`` False for a draft,
         ``content`` its text, ``location`` as the source gives it (``TOP`` for the change's
         top, None when it has none), ``replies`` the rows whose ``parentRef`` is the ref,
         oldest first (by ``createdAt`` when every one has it, else as listed), each
@@ -1632,7 +1632,8 @@ class CruxReviewSource:
             if replies and all(_number(r.get("createdAt")) for r in replies):
                 replies = sorted(replies, key=lambda r: float(r["createdAt"]))
             location = c.get("location")
-            out[ref] = {"fixed": bool(c.get("fixed")), "content": str(c.get("content") or ""),
+            out[ref] = {"fixed": bool(c.get("fixed")), "published": c.get("published") is not False,
+                        "content": str(c.get("content") or ""),
                         "location": location if isinstance(location, str) and location else None,
                         "replies": [{"author": str(r.get("author") or ""),
                                      "text": str(r.get("content") or "")[:REPLY_MAX]} for r in replies]}

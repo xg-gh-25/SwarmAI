@@ -1,7 +1,7 @@
 ---
 title: "Bots 的第二种活：审一个变更"
 created: 2026-12-08
-updated: 2026-12-28
+updated: 2026-12-29
 project: SwarmAI
 status: r5（r1 经一次零上下文审查，r2 一次改完；r3 加入"直接发布"开关；r4 加入评审门槛和跟进，§3.10；r5 加入以变更为中心的工作页表和建议规则，§3.11）
 related:
@@ -153,7 +153,7 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
 
 - `reviewed_share`：最近 7 天待审的变更里，审完的比例；
 - `review_ready_p90_s`：从变成待审到评论写好，p90；
-- `fixed_share`：发布的发现里，后来标成已解决的比例。已合入的变更，作者常常不会回来点"已解决"，所以按 open 和 merged 分开显示。
+- `fixed_share`：发布的发现里，后来标成已解决的比例。已合入的变更，作者常常不会回来点"已解决"，所以按 open 和 merged 分开显示。Bot 只写草稿，由本人发布，所以一条评论有没有发布问评审系统（`comment_details` 的 `published`），不看账本；还没发布的草稿不计入。
 
 ### 3.9 Bots 页和建 Bot 的 skill
 
@@ -265,7 +265,7 @@ blocking 评论除了 `fixed` 以外的状态（open、draft、kept、unknown）
   - `post_drafts(thread, comments: list[ReviewComment]) -> list[str]`: unpublished comments on exactly `thread.ref`'s change and revision; returns each comment's ref in order. No other target argument.
   - `publish_drafts(thread, refs: list[str]) -> str`: reads the revision's comments; publishes only when the person's own unpublished comments there are exactly `refs` (as a set); otherwise does nothing and returns `"not done: <why>"`; returns `"published"` on success; an unknown outcome returns `"unknown: <why>"` and is never retried.
   - `poll() -> bool` and class attribute `POLL_EVERY_S` (CRUX 300): reads the queue, returns True when a stable revision appeared that no earlier poll reported; on expired login raises `core.inbox.sources.base.SourceAuthError(msg, fix=...)`.
-  - optional `comment_details(thread, refs, text=True) -> dict[ref, {fixed, content, location, replies}]` (resolved/fixed per ref, None when the source keeps no state; the comment's text, place and replies for the Work page; `text=False` for the `fixed_share` measure, which needs only `fixed`).
+  - optional `comment_details(thread, refs, text=True) -> dict[ref, {fixed, published, content, location, replies}]` (resolved/fixed per ref, None when the source keeps no state; `published` False for a draft the person has still to publish; the comment's text, place and replies for the Work page; `text=False` for the `fixed_share` measure, which needs only `fixed` and `published`).
 - Registration: each adapter module has `install()` calling `inputs.register("code_review", ...)`; with two sources configured, a small multiplexer adapter in core (package W1) fans out by `ref["source"]`; each source adapter registers with `core.bots.inputs.register_review_source(source: str, adapter)` (W1 adds this; `register("code_review", ...)` is W1's multiplexer).
 - Health: W1 adds `core.bots.inputs.report_health(kind, source, ok: bool, fix: str = "")`; the poll loop calls it on `SourceAuthError` and on success; an unhealthy source makes one Needs You item (same collector as other Bot items) naming the fix, and does not wake the Bot.
 - Policy: `policy.ACTIONS` gains `"draft_review"` and `"publish_review"` (both thread actions); `STRICTEST` for both new keys: `draft_review: auto`, `publish_review: person`.

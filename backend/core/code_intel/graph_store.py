@@ -832,7 +832,8 @@ class GraphStore:
         - Python: ``from a.b import c`` → ``a/b.py``, ``a/b/__init__.py`` or (``c`` a
           submodule) ``a/b/c.py``; leading dots are relative to the importing file;
         - TS/JS: a relative module (``./x``, ``../x``) → ``x.ts``/``.tsx``/``.js``/…
-          or ``x/index.*``; a package name stays outside;
+          or ``x/index.*``; one named by what it compiles to (``./x.mjs``) that is not
+          there → its source (``x.mts``); a package name stays outside;
         - Java: ``a.b.C`` → a file ending ``a/b/C.java``;
         - Go: the import path → the repo directory it ends with.
         A path matched only by its suffix must be unique; anything else stays NULL
@@ -876,11 +877,15 @@ class GraphStore:
                     return next((c for c in cands if c in pool), None)
                 cands = [f"{path}/{name}.py", f"{path}.py", f"{path}/__init__.py"]
                 return unique(cands, known)
-            if ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+            if ext in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"):
                 if not module.startswith("."):
                     return None
                 path = posixpath.normpath(posixpath.join(here, module))
-                cands = [path] + [path + e for e in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")] + \
+                stem, out = posixpath.splitext(path)
+                source = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",),
+                          ".cjs": (".cts",)}.get(out, ())
+                cands = [path] + [stem + e for e in source] + \
+                        [path + e for e in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")] + \
                         [f"{path}/index{e}" for e in (".ts", ".tsx", ".js", ".jsx")]
                 return next((c for c in cands if c in known), None)
             if ext == ".java":

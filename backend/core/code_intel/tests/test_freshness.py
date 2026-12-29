@@ -205,7 +205,7 @@ class TestFreshnessResult:
     def test_defaults(self):
         result = FreshnessResult(stale=False)
         assert result.changed_files == []
-        assert result.commits_behind == 0
+        assert result.commits_behind is None, "0 is said only when it was counted"
         assert result.suggest_full_rebuild is False
         assert result.reason == ""
 

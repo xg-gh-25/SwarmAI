@@ -123,7 +123,7 @@ keeps: you walk into every meeting knowing what it is for   # one line
 inputs: [calendar]
 triggers:
   - timer: "07:45"
-report: weekly               # weekly | daily | none
+report: weekly               # weekly | none
 ```
 
 A Bot whose inputs bring measures also names the first one the person picked, e.g.

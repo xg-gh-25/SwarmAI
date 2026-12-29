@@ -451,7 +451,7 @@ async def test_add_input_refuses_a_link_and_keeps_the_file_whole(tmp_path, monke
     with monkeypatch.context() as m:
         m.setattr(definition, "with_input",
                   lambda text, kind: text.replace("inputs: [inbox]", f"inputs: [inbox, {kind}]")
-                  .replace("report: weekly", "report: daily"))
+                  .replace("report: weekly", "report: none"))
         try:
             store.add_input(ws, INBOX_BOT, "calendar")
             raise AssertionError("not refused")

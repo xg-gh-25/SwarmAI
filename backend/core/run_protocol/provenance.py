@@ -144,7 +144,8 @@ def sync_run_evidence(store: Any, run_dir: str | Path | None = None) -> None:
 
 
 def run_roots(run_id: str) -> dict[str, str]:
-    """Return every registered S3 anchor for ``run_id`` from the provenance store."""
+    """Return every registered S3 anchor for ``run_id`` from the provenance store. An
+    expert's verdict is none: what a run cites is the finding it is about."""
     prefix = f"{run_id}:"
     try:
         conn = connect_ro()
@@ -165,8 +166,6 @@ def run_roots(run_id: str) -> dict[str, str]:
             out[f"run_event:{run_id}:{suffix}"] = str(root_id)
         elif kind == "commit":
             out[f"commit:{suffix}"] = str(root_id)
-        elif kind == "measured_field" and suffix.endswith(":verdict"):
-            out[f"run_event:{run_id}:{suffix}"] = str(root_id)
         elif kind == "agent_document":
             out[f"doc:{root_id}"] = str(root_id)
     return out

@@ -66,8 +66,9 @@ FULL_REBUILD_FILES = 100
 # Foo (none was recorded); a call in a java field initializer is its class's.
 # 8: .mjs/.cjs/.mts/.cts are read as javascript / typescript; .properties and .config
 # are configuration, not a language the graph misses; a gitignored file is never a
-# coverage hole; a parse that finds nothing records why.
-PARSER_VERSION = 8
+# coverage hole; a parse that finds nothing records why. 9: an import in an .mts / .cts
+# file, or of a TypeScript source by its compiled name (`./b.mjs` for b.mts), resolves.
+PARSER_VERSION = 9
 
 
 def parser_outdated(graph: GraphStore) -> bool:
@@ -641,6 +642,7 @@ def ensure_fresh(project_dir: str | Path, ref, graph: GraphStore, *,
     rebuild child is asked for (``request_rebuild``: one per ten minutes per graph), and
     the answer comes from the graph as it is. The same when an update leaves a file behind
     (it would fail again next time) or the graph was built from another directory.
+    Git could not say where HEAD is: answered as it is, ``stale`` with git's error.
     Another writer holding the graph, or a bind in progress: answered as it is, at once."""
     from .freshness import check_freshness
     project_dir = Path(project_dir)
@@ -672,6 +674,10 @@ def ensure_fresh(project_dir: str | Path, ref, graph: GraphStore, *,
         return _rebuild("the graph was built from another directory")
     if big:
         return _rebuild(fr.reason or "behind the repo")
+    if fr.current_head is None and not changed:
+        # git could not say where HEAD is, or the repo is gone: nothing was compared, so
+        # the graph is not known to be current, and a rebuild could not tell either
+        return Freshness("stale", behind, changed, fr.reason)
     with write_lock(ref.db_path, wait=False) as held:
         if not held:
             return Freshness("busy", behind, changed,

@@ -8,7 +8,7 @@
       - timer: "08:00"        # wake at this local time every day
     measures: [misrouted]     # optional: the measures the weekly report lists first
     headline: handled_by_hand_share   # optional: the measure the Bots list shows beside it
-    report: weekly            # weekly | daily | none
+    report: weekly            # weekly | none
     method: s_some-review/references/bot-mode.md   # optional: <skill>/<file>, a review's method
     review:                   # optional, a Bot that reviews a change: its review bar
       min_confidence: 7       # 7-10: a finding below it is never a comment
@@ -72,7 +72,7 @@ SOP_FILE = "SOP.md"
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 _MEASURE_RE = re.compile(r"[a-z0-9][a-z0-9_]{0,40}")
 _TIME_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
-REPORTS = ("weekly", "daily", "none")
+REPORTS = ("weekly", "none")
 #: the keys of ``bot.yaml``; ``runtime`` is ignored (module docstring)
 _KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report",
          "method", "review"}
@@ -280,6 +280,8 @@ def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDef
             out.headline = headline
 
     report = doc.get("report", "weekly")
+    if report == "daily":
+        report = "weekly"     # offered by an older version, which sent the weekly one for it
     if report not in REPORTS:
         problems.append(f"report is one of {', '.join(REPORTS)}")
     else:

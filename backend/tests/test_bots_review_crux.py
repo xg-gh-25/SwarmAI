@@ -1282,7 +1282,13 @@ async def test_comment_details_maps_refs_to_fixed(source, server):
     server.comments[("CR-100000001", 2)] = [_comment("r2p1"), fixed, _comment("r2p3")]
     got = await source.comment_details(thread_for(), ["r2p1", "r2p2"])
     assert {r: d["fixed"] for r, d in got.items()} == {"r2p1": False, "r2p2": True}
-    assert got["r2p1"] == {"fixed": False, "content": "c", "location": "TOP", "replies": []}
+    assert got["r2p1"] == {"fixed": False, "published": False, "content": "c", "location": "TOP", "replies": []}
+
+
+async def test_comment_details_says_which_comments_are_still_drafts(source, server):
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1", published=True), _comment("r2p2", published=False)]
+    got = await source.comment_details(thread_for(), ["r2p1", "r2p2"], text=False)
+    assert {r: d["published"] for r, d in got.items()} == {"r2p1": True, "r2p2": False}
 
 
 async def test_comment_details_gives_the_replies_under_each_ref(source, server):

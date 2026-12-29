@@ -165,7 +165,7 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _THREADS_QUERY = (
     "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){"
     "pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} "
-    "nodes{isResolved comments(first:100){nodes{databaseId}}}}}}}"
+    "nodes{isResolved comments(first:100){nodes{databaseId state}}}}}}}"
 )
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _ISSUE_REF = re.compile(r"(?<![\w/#])#(\d{1,9})\b")
@@ -1077,15 +1077,17 @@ class GitHubReviewSource:
         raise SendFailed(f"{why}; the pending review was removed, nothing was posted")
 
     async def comment_details(self, thread: BotThread, refs: list[str], *, text: bool = True) -> dict[str, dict]:
-        """``{ref: {"fixed", "content", "location", "replies"}}`` (module docstring, the Bots
+        """``{ref: {"fixed", "published", "content", "location", "replies"}}`` (module
+        docstring, the Bots
         page's table) for *refs*: an inline comment's ``fixed`` is whether its thread is
-        resolved (``fixed_share``, design §3.8; None when no thread lists it), its body,
+        resolved (``fixed_share``, design §3.8; None when no thread lists it), ``published``
+        False while it is part of a pending review (None likewise), its body,
         its place (``<repo>:<path>::<start>::<line>:``, None when not known) and the replies
         under it, oldest first, at most ``REPLY_MAX`` characters each; a ref of the review's
-        body has no thread (``fixed`` None, no replies), its content is the review's body and
+        body has no thread (``fixed`` and ``published`` None, no replies), its content is the review's body and
         its location ``TOP``. A ref the pull request does not list gets no entry. With
         *text* False only the review-threads read is made: the inline refs it lists get
-        their ``fixed`` (no text, place or replies), a body ref none. The pull request's
+        their ``fixed`` and ``published`` (no text, place or replies), a body ref none. The pull request's
         lists are reused for ``LISTS_REUSE_S`` while they hold every id asked (``_reused``)."""
         repo, number, _sha = self._target(thread)
         inline: dict[str, int] = {}
@@ -1099,11 +1101,11 @@ class GitHubReviewSource:
         out: dict[str, dict] = {}
         if inline:
             ids = set(inline.values())
-            resolved = await self._reused("threads", repo, number, lambda: self._resolved(repo, number),
-                                          lambda got: ids <= set(got))
+            states = await self._reused("threads", repo, number, lambda: self._thread_states(repo, number),
+                                        lambda got: ids <= set(got))
             if not text:
-                return {ref: {"fixed": resolved[cid], "content": "", "location": None, "replies": []}
-                        for ref, cid in inline.items() if cid in resolved}
+                return {ref: {**states[cid], "content": "", "location": None, "replies": []}
+                        for ref, cid in inline.items() if cid in states}
             listed = await self._reused("comments", repo, number, lambda: self._paged(
                 "pull_comments", f"repos/{repo}/pulls/{number}/comments"),
                 lambda got: ids <= {c.get("id") for c in got})
@@ -1111,7 +1113,7 @@ class GitHubReviewSource:
             by_id = {c["id"]: c for c in listed}
             for ref, cid in inline.items():
                 c = by_id.get(cid)
-                if c is None and cid not in resolved:
+                if c is None and cid not in states:
                     continue
                 c = c or {}
                 path = c.get("path") if isinstance(c.get("path"), str) and not _CONTROL.search(c["path"]) else ""
@@ -1119,7 +1121,7 @@ class GitHubReviewSource:
                 start = _int(c.get("start_line")) or line
                 replies = sorted((r for r in listed if r.get("in_reply_to_id") == cid),
                                  key=lambda r: (str(r.get("created_at") or ""), r["id"]))
-                out[ref] = {"fixed": resolved.get(cid),
+                out[ref] = {**states.get(cid, {"fixed": None, "published": None}),
                             "content": str(c.get("body") or ""),
                             "location": f"{repo}:{path}::{start}::{line}:" if path and line else None,
                             "replies": [{"author": str((r.get("user") or {}).get("login") or ""),
@@ -1131,7 +1133,7 @@ class GitHubReviewSource:
             reviews = {r.get("id"): r for r in listed}
             for ref, rid in bodies.items():
                 if rid in reviews:
-                    out[ref] = {"fixed": None, "content": str(reviews[rid].get("body") or ""),
+                    out[ref] = {"fixed": None, "published": None, "content": str(reviews[rid].get("body") or ""),
                                 "location": "TOP", "replies": []}
         return out
 
@@ -1150,10 +1152,11 @@ class GitHubReviewSource:
             self._lists.pop(next(iter(self._lists)))
         return got
 
-    async def _resolved(self, repo: str, number: int) -> dict[int, bool]:
-        """``{comment id: its review thread resolved}`` from the review-threads read."""
+    async def _thread_states(self, repo: str, number: int) -> dict[int, dict[str, bool]]:
+        """``{comment id: {"fixed": its review thread resolved, "published": not part of a
+        pending review}}`` from the review-threads read."""
         owner, name = repo.split("/", 1)
-        resolved: dict[int, bool] = {}
+        states: dict[int, dict[str, bool]] = {}
         after = None
         for _page in range(MAX_PAGES):
             data = await self._api("review_threads", "graphql", method="POST", body={
@@ -1164,12 +1167,13 @@ class GitHubReviewSource:
             for node in threads.get("nodes") or []:
                 for c in ((node or {}).get("comments") or {}).get("nodes") or []:
                     if isinstance((c or {}).get("databaseId"), int):
-                        resolved[c["databaseId"]] = node.get("isResolved") is True
+                        states[c["databaseId"]] = {"fixed": node.get("isResolved") is True,
+                                                   "published": c.get("state") != "PENDING"}
             info = threads.get("pageInfo") or {}
             if not info.get("hasNextPage") or not isinstance(info.get("endCursor"), str):
                 break
             after = info["endCursor"]
-        return resolved
+        return states
 
 
 def install(options: Optional[dict] = None) -> GitHubReviewSource:

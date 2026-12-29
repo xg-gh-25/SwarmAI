@@ -213,6 +213,25 @@ async def test_imap_pull_never_marks_seen():
     assert result.cursor == "7:14"
 
 
+@pytest.mark.parametrize("header", [
+    "Auto-Submitted: auto-replied", "X-Autoreply: yes", "X-Autorespond: Away", "Precedence: auto_reply"])
+async def test_imap_an_auto_reply_does_not_wait_on_the_person(header):
+    """An out-of-office answer addressed to the person is a machine's: the rules put it in
+    SKIP, whose ceiling keeps it out of the reply lane whatever the model answers."""
+    from core.inbox import triage
+    from core.inbox.models import Lane, SourceCategory
+    box = {"INBOX": {
+        11: rfc822(message_id="<oof@x.example>", from_="Lee <lee@x.example>", to=ME, subject="Away: Plan",
+                   body="I am out this week.", extra_headers=header),
+        12: rfc822(message_id="<a1@x.example>", from_="Lee <lee@x.example>", to=ME, subject="Plan", body="Read it?")}}
+    src = _imap_source(FakeImap(box))
+    away, asks = (await src.pull(None)).messages
+    me = await src.whoami()
+    assert away.is_bot and away.extra["automatic"]
+    assert triage.rule_lane(away, me, SourceCategory.CONVERSATION).lane is Lane.SKIP
+    assert not asks.is_bot and triage.rule_lane(asks, me, SourceCategory.CONVERSATION).lane is Lane.REPLY
+
+
 async def test_imap_cursor_reads_only_newer_uids():
     imap = FakeImap(_inbox())
     result = await _imap_source(imap).pull("7:13")

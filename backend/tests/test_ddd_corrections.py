@@ -892,6 +892,16 @@ def test_4_one_item_that_cannot_be_done_now_does_not_hold_up_the_others(rig, mon
     assert rig.sql("SELECT state FROM correction_runs") == [("done",)] and "Dates are local" not in rig.text()
 
 
+def test_4_a_correction_the_inbox_refuses_is_refused_with_its_reason(rig, monkeypatch):
+    from core.ingestion import api_v2
+    from core.ingestion.api import EnqueueResult
+    entry, _sha = old_and_new(rig)
+    monkeypatch.setattr(api_v2, "enqueue_stored",
+                        lambda *a, **k: EnqueueResult("rejected", None, "a secret in the text"))
+    rig.finish(rig.run(Model([fix(entry)])))
+    assert rig.sql("SELECT state, reason FROM correction_items") == [("refused", "a secret in the text")]
+
+
 def test_4_what_cannot_be_told_now_is_not_taken_for_not_merged(rig, monkeypatch):
     from core.ingestion import corrections
     from core.ingestion.sources import commit_coverage

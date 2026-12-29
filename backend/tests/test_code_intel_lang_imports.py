@@ -328,6 +328,30 @@ def test_a_value_call_never_links_to_the_same_files_function(tmp_path) -> None:
     assert e.target_id == "M" and e.confidence < 0.5
 
 
+def test_mts_and_cts_imports_resolve(tmp_path) -> None:
+    """A TypeScript module names what it imports by the file it compiles to (``./b.mjs`` is
+    ``b.mts``), so an .mts / .cts file's imports are found under their source's name."""
+    g = _repo(tmp_path, {
+        "src/a.mts": ("import { b } from './b.mjs'\nimport { c } from '../lib/c.cjs'\n"
+                      "import { d } from './d.js'\nimport { e } from './e'\n"
+                      "import { f } from './f.mjs'\nimport x from 'pkg'\n"
+                      "export function run() { return b() }\n"),
+        "src/z.cts": "import { c } from '../lib/c.cjs'\nexport function z() { return c() }\n",
+        "src/b.mts": "export function b() { return 1 }\n",
+        "lib/c.cts": "export function c() { return 1 }\n",
+        "src/d.ts": "export function d() { return 1 }\n",
+        "src/e.mts": "export function e() { return 1 }\n",
+        "src/f.mjs": "export function f() { return 1 }\n",      # really there: itself
+        "src/f.mts": "export function f() { return 1 }\n",
+        "src/g.ts": ("import { b } from './b.mts'\nimport { v } from './v.jsx'\n"
+                     "export function h() { return b() }\n"),
+        "src/v.tsx": "export function v() { return 1 }\n",
+    })
+    assert _imported_files(g, "src/a.mts") == {"src/b.mts", "lib/c.cts", "src/d.ts", "src/e.mts", "src/f.mjs"}
+    assert _imported_files(g, "src/z.cts") == {"lib/c.cts"}
+    assert _imported_files(g, "src/g.ts") == {"src/b.mts", "src/v.tsx"}
+
+
 def test_incremental_import_resolution_is_scoped_and_a_full_pass_catches_up(tmp_path) -> None:
     g = _repo(tmp_path, {"app.py": "from pkg.c import y\n\ndef run():\n    y()\n",
                          "other.py": "def z():\n    pass\n"})
