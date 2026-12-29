@@ -404,6 +404,7 @@ def _unmerged_tree(top: str, branch: str, until: float) -> Optional[dict]:
         if time.monotonic() >= until:
             raise TimeoutError(top)
     refs = tc.base_refs(top)
+    mark = tc.index_mark(top)
     now = tc._state(top)
     if not now.head:
         raise RuntimeError("no commit checked out")
@@ -417,7 +418,7 @@ def _unmerged_tree(top: str, branch: str, until: float) -> Optional[dict]:
         return None
     in_time()
     base = tc.fork(top, now.head, refs) if count else now.head
-    rows, left = tc.tree_rows(top, tc._git(top, "rev-parse", f"{base}^{{tree}}").strip(), now.head, now.new)
+    rows, left = tc.tree_rows(top, tc._git(top, "rev-parse", f"{base}^{{tree}}").strip(), now.head, mark, now.new)
     if not count and not rows:
         return None                     # only a repository of its own inside it
     dirty = {e[3:] for e, _st in now.entries}

@@ -299,8 +299,10 @@ sessions edit there.
   the base is their merge. A turn that pushed or merged its commits has them in that base, where
   others' may stand before and after them: the commits this worktree made (its own HEAD
   reflog, `_without_own`) are taken out of it, so they stay the turn's.
-- *One moment.* A rebase can run while the tree is read (a Stop, a background shell): HEAD is
-  looked at again after the files, and the tree is read once more, then left off.
+- *One moment.* A rebase can run while the tree is read (a Stop, a background shell): HEAD
+  and the index (`index_mark`: git writes the incoming files first and moves HEAD last) are
+  looked at again after the files, and the tree is read once more, then left off: nobody
+  else's file is shown as this session's.
 - *Never waits.* A turn without a tool call, or a session without a worktree, runs no git for
   this. A start snapshot that is not there at the turn's end was not taken before the first
   tool call, so it is of no use and is not waited for.

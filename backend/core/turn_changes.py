@@ -493,10 +493,14 @@ def _snapshot_root(root: str, own: bool = False) -> _Start:
         if not top:
             raise RuntimeError("not a git tree")
         # the state first: an edit made while the tree is written then reads as a change
+        mark = index_mark(top) if own else None
         state = _state(top) if own else None
         head = state.head if state else _head(top)
         new = state.new if state else {}
-        return _Start(top, _tree(top, add=new if _fits(new) else ()), time.monotonic(), head, state)
+        tree = _tree(top, add=new if _fits(new) else ())
+        if own and index_mark(top) != mark:
+            raise HeadMoved(top)
+        return _Start(top, tree, time.monotonic(), head, state)
     except Exception:
         if time.monotonic() - began >= GIT_TIMEOUT_S * 0.9:
             _cool_off[root] = time.monotonic() + _COOL_OFF_S
@@ -762,8 +766,20 @@ def _diff_top(top: str, rels: list[str], start: Optional[str]) -> list[dict]:
 
 
 class HeadMoved(Exception):
-    """The worktree's HEAD moved while its files were read (a rebase, a commit): what was
-    read belongs to no one base."""
+    """Git moved the worktree while its files were read (a rebase, a commit): what was read
+    belongs to no one base, and may be other people's."""
+
+
+def index_mark(top: str) -> tuple:
+    """What tells that git rewrote the files of *top* between two looks: a checkout or a
+    rebase writes the incoming files first and moves HEAD last, so HEAD alone shows them as
+    this session's. Git holds ``index.lock`` while it writes them (HeadMoved) and puts a new
+    index in place when it is done (another mark)."""
+    index = os.path.join(top, _git(top, "rev-parse", "--git-path", "index").strip())
+    if os.path.lexists(index + ".lock"):
+        raise HeadMoved(top)
+    st = os.stat(index)
+    return st.st_mtime_ns, st.st_ino, st.st_size
 
 
 def _own_rows(start: _Start, noted: list[str]) -> tuple[list[dict], int]:
@@ -781,6 +797,7 @@ def _own_rows_once(start: _Start, noted: list[str]) -> tuple[list[dict], int]:
     top = start.top
     if not os.path.isdir(top):
         return [], 0                        # landed and removed during the turn
+    mark = index_mark(top)
     now = _state(top)
     if now == start.state:
         return [], 0
@@ -792,23 +809,23 @@ def _own_rows_once(start: _Start, noted: list[str]) -> tuple[list[dict], int]:
     also = list(before) if _fits(before) else []
     if not _fits(before) or not _fits(came):        # else every noted file is among them
         also += noted
-    rows, left = tree_rows(top, base, now.head, came, also)
+    rows, left = tree_rows(top, base, now.head, mark, came, also)
     return [f for f in rows if not _excluded(f["path"]) and not (
         # ignored since: the end tree leaves it out, and it is still there
         f["status"] == "deleted" and f["path"] in before and os.path.lexists(f["absolutePath"]))], left
 
 
-def tree_rows(top: str, base: str, head: Optional[str], new: dict[str, int],
+def tree_rows(top: str, base: str, head: Optional[str], mark: tuple, new: dict[str, int],
               also: Iterable[str] = ()) -> tuple[list[dict], int]:
     """(rows, new files only counted) of everything that differs between tree *base* and the
-    working state of *top*, whose HEAD was *head* when *base* was chosen (HeadMoved when it
-    is not any more). *new*: its untracked files, path -> size: those not read
+    working state of *top*, whose HEAD was *head* and ``index_mark`` *mark* before *base* was
+    chosen (HeadMoved when one is not any more). *new*: its untracked files, path -> size: those not read
     (``new_files_to_read``) are rows without a diff, up to a card's; *also*: more paths the
     working state holds."""
     also = list(also)
     read = new_files_to_read(new)
     end = _tree(top, add=dict.fromkeys([*also, *read]))
-    if _head(top) != head:
+    if index_mark(top) != mark or _head(top) != head:
         raise HeadMoved(top)
     unread = sorted(new.keys() - {*also, *read})
     repo, git_root = os.path.basename(top), _main_checkout(top)

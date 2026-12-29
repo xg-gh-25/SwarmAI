@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -399,6 +400,34 @@ def test_a_rebase_during_the_read_is_never_half_counted(repo, db, tmp_path, monk
     out = sc.read(SID, db)
     assert [{f["path"] for f in g["files"]} for g in out["unmerged"]] == ([{"b.txt", "c.txt"}] if seen else [])
     assert len(out["unmergedUnknown"]) == (0 if seen else 1)
+
+
+@pytest.mark.parametrize("ends", [False, True], ids=["git still writes", "git done, HEAD not yet moved"])
+def test_a_checkout_that_wrote_its_files_and_not_yet_HEAD_shows_nobody_elses(repo, db, monkeypatch, ends):
+    """A rebase writes the incoming files first and moves HEAD last. Between the two, HEAD says
+    nothing: other people's files must not be taken for this session's."""
+    wt = _create(repo, "w7e")
+    index = os.path.join(str(wt), tc._git(str(wt), "rev-parse", "--git-path", "index").strip())
+    real, on = tc._tree, []
+
+    def halfway(top, add=()):
+        if top == str(wt) and on:
+            (wt / "theirs.txt").write_text(f"someone else {len(on)}\n")
+            on.append(1)
+            if ends:
+                shutil.copy2(index, index + ".new")
+                os.replace(index + ".new", index)
+            else:
+                open(index + ".lock", "w").close()
+        return real(top, [*add, "theirs.txt"] if on and top == str(wt) else add)
+
+    def work(t):
+        _bash(t, wt, "echo now > c.txt")
+        on.append(1)
+        monkeypatch.setattr(tc, "_tree", halfway)
+    assert _run(work) is None
+    out = sc.read(SID, db)
+    assert out["unmerged"] == [] and len(out["unmergedUnknown"]) == 1
 
 
 def test_a_start_marks_what_the_turn_ran_even_if_the_next_turn_began(repo, monkeypatch):
