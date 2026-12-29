@@ -28,7 +28,9 @@ that returns commits.
   after a landing); only what came after it is brought over.
 
 What it answers names the upstream commit, how many commits came in and the files both
-sides changed: with none in common no test of the change is due.
+sides changed: with none in common no test of the change is due. ``carried`` is that rule for
+what already passed: scripts/task_checks (a check) and scripts/feature_map (a page walk)
+report the earlier pass instead of running it on the new base.
 
 Why the upstream's commits never read as the run's afterwards: ``task_repos.run_base``
 counts the facts, the bundle and the checks from where the branch leaves the upstream, and
@@ -104,10 +106,37 @@ def _named(items: list[str]) -> str:
     return ", ".join(items[:SHOWN]) + (f" and {more} more" if more > 0 else "")
 
 
-def changed(repo: Path, a: str, b: str) -> set[str]:
-    """The paths that differ between two commits (renames as a delete and an add)."""
+def changed(repo: Path, a: str, b: str) -> Optional[set[str]]:
+    """The paths that differ between two commits or trees (renames as a delete and an add);
+    None when git cannot tell, which is never "nothing changed"."""
     rc, out, _ = _git(repo, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", a, b)
-    return {p for p in out.split("\0") if p} if rc == 0 else set()
+    return {p for p in out.split("\0") if p} if rc == 0 else None
+
+
+def carried(repo: Path, was: "tuple[Any, Any]", now: "tuple[Any, Any]") -> Optional[int]:
+    """How many upstream commits came in under a change that is still the same one, when none
+    of them changed a file of it: what passed on *was* then stands on *now*, each ``(the
+    upstream commit the change counts from, the commit or tree holding it)``. None: it does
+    not stand, so it runs (the base did not move forward, a file is in common, the change
+    itself differs, or git cannot tell). The same change: the same patch id, and every file of
+    it byte for byte the same, since a patch id leaves whitespace out. The rule a pipeline's
+    landing has for its TEST report (core/run_protocol LG-1)."""
+    from core import hive_return
+    if not all(isinstance(x, str) and task_repos._SHA_RE.fullmatch(x) for x in (*was, *now)):
+        return None
+    (base, code), (onto, moved) = was, now
+    if base == onto or not task_repos.is_ancestor(str(repo), base, onto):
+        return None
+    mine, theirs, since = changed(repo, base, code), changed(repo, base, onto), changed(repo, code, moved)
+    if mine is None or theirs is None or since is None or mine & theirs or mine & since:
+        return None
+    try:
+        if hive_return._patch_id(repo, base, code) != hive_return._patch_id(repo, onto, moved):
+            return None
+    except hive_return.ReturnError:
+        return None
+    came = _git(repo, "rev-list", "--count", f"{base}..{onto}")[1]
+    return int(came) if came.isdigit() else None
 
 
 def touching(repo: Path, span: str, paths: list[str]) -> list[str]:
@@ -179,7 +208,8 @@ def _one(workspace: Path, work_id: str, r: dict[str, Any], landed: Optional[str]
     if fork == tip:
         return {"ok": True, "lines": [f"your commits sit on {where}'s newest commit, {tip[:12]}"]}
     came = _git(repo, "rev-list", "--count", f"{fork}..{tip}")[1]
-    both = sorted(changed(repo, base, "HEAD") & changed(repo, str(fork), tip))
+    mine, theirs = changed(repo, base, "HEAD"), changed(repo, str(fork), tip)
+    both = None if mine is None or theirs is None else sorted(mine & theirs)
     if own == "0" and not landed:
         rc, _, said = _git(repo, "merge", "--ff-only", "--quiet", "--no-stat", tip)
     else:
@@ -190,8 +220,10 @@ def _one(workspace: Path, work_id: str, r: dict[str, Any], landed: Optional[str]
                                            f"{tip[:12]} with a", *_conflict(repo, tip)]}
         return {"ok": False, "lines": [f"git could not move your commits onto {tip[:12]}: {said[-300:]}"]}
     lines = [f"your commits sit on {where}'s newest commit now, {tip[:12]} ({came} commits came in)"]
-    lines.append(f"both sides changed {_named(both)}: read these files again and run the tests that reach them"
-                 if both else "no file changed on both sides")
+    lines.append("which files both sides changed could not be read: run the tests of your change again"
+                 if both is None else
+                 f"both sides changed {_named(both)}: read these files again and run the tests that reach them"
+                 if both else "no file changed on both sides: what passed on your change stands, nothing is run again")
     return {"ok": True, "lines": lines}
 
 

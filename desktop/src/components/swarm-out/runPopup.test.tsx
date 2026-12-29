@@ -892,6 +892,19 @@ describe('what came of it', () => {
     expect(screen.getByTestId('swarm-out-review-check').dataset.status).toBe('ran');
   });
 
+  it('checks not run again on the newest upstream are counted as run, with the commit they ran on', () => {
+    const at = 'a'.repeat(40);
+    show(run({ result: result({ checks: [{ id: 'tests', status: 'ran', carried: { commit: at, came: 7 } }, { id: 'lint', status: 'ran', carried: { commit: at, came: 7 } },
+      { id: 'types', status: 'ran', carried: { commit: null, came: 1 } }, { id: 'build', status: 'ran' }] }) }));
+    const tile = screen.getByTestId('swarm-out-review-checks');
+    expect(tile).toHaveAccessibleName(/4 \/ 4$/);
+    fireEvent.click(tile);
+    expect(screen.getAllByTestId('swarm-out-review-check')).toHaveLength(1);
+    expect(screen.getAllByTestId('swarm-out-review-check-carried').map((x) => x.textContent)).toEqual([
+      'tests, lint: ran on aaaaaaaaa. 7 commits came in since and change none of the same files, so not run again',
+      'types: ran before this change was committed. 1 commit came in since and changes none of the same files, so not run again']);
+  });
+
   it('checks: how they were known, in both languages', async () => {
     const checks = [{ id: 'tests', status: 'not_seen' }, { id: 'lint', status: 'ran' }];
     show(run({ result: result({ checks, checks_inferred: true }) }));

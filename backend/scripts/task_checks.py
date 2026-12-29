@@ -71,7 +71,8 @@ the bound command skips, exit 0, when it is not set). It wins over the caller's
 environment and over a variable setup collected; an order that names no commit id for
 the repository leaves it unset (removed), and so does a run of the command outside
 task_checks. A check reuses a pass only for the same task base (``task_base`` on its end
-line: a check can read it without naming it, through a script or a make target). An id the order does not have is
+line: a check can read it without naming it, through a script or a make target), or, for
+the same change on a newer base, as said below (``carried``). An id the order does not have is
 refused and nothing runs. Each check writes two lines to the record: one when it starts
 and one with its exit code when it ends, so a check cut off (the agent's own time limit,
 SIGTERM) reads as started and not ended (a pass reused and a check the change cannot
@@ -85,8 +86,14 @@ runs' reserved directory, where landings before 2026-12-15 put their REPORT),
 ``command_sha``, the check as the order declares it, and ``env_sha``, what setup collected for it. A check whose last line is a pass (exit 0) on
 the same trees, command and setup is not run again:
 ``run`` appends one end line with exit 0, the same trees, the log of the run it reuses
-and ``reused_from`` (when that run started), and says so. Anything else runs it: other
-code in any repository (main moved, a correction, a file added), a ``setup --again`` that
+and ``reused_from`` (when that run started), and says so. Nor is one whose last line is a
+pass on the same change from before newer upstream commits came in under it, none of which
+changed a file of the change (``_carried``, core/task_upstream ``carried``: from ``counts_from``,
+the commit each repository's change counts from, recorded beside its tree): its end line also
+has ``carried``, ``{"commit", "came"}``, the commit the check ran on (null when it ran on
+uncommitted work) and how many commits came in since. Anything else runs it: other
+code in any repository (a correction, a file added, an upstream commit that shares a file
+with the change), a ``setup --again`` that
 collected something else, a last line that is a failure or a start (a run cut off), or a
 line from before trees were recorded. Decided from the record and git only. The trees
 are read once per call and again after each check that ran. So a check verifies each code tree once: a pipeline run's
@@ -1410,6 +1417,60 @@ def _env_sha(state: dict[str, Any]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _bases(ws: Path, order: dict[str, Any], roots: dict[str, Path]) -> dict[str, Optional[str]]:
+    """The commit the task's change counts from in each repository (``_task_base``)."""
+    return {r["name"]: _task_base(ws, order, roots, r["name"]) for r in order.get("repos") or []
+            if isinstance(r, dict) and isinstance(r.get("name"), str)}
+
+
+def _head(root: Optional[Path]) -> Optional[str]:
+    """The commit the checkout *root* is on, or None when it has work not committed: a check
+    run there did not run on that commit."""
+    from core import hive_workspace, task_repos
+    if root is None:
+        return None
+    p = hive_workspace._git(root, "status", "--porcelain")
+    return task_repos._sha(str(root), "rev-parse", "HEAD") if hive_workspace._ok(p) and not p.stdout.strip() else None
+
+
+def _carried(ws: Path, order: dict[str, Any], roots: dict[str, Path], last: dict[str, Any],
+             trees: Optional[dict[str, str]], bases: dict[str, Optional[str]],
+             code_of: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """``{"commit", "came"}`` when the check's *last* line is a pass that stands on the code as
+    it is now: in every repository whose code differs, the same change on a newer base, with
+    no file in common with what came in (core/task_upstream ``carried``). ``came`` counts from
+    the run that really happened, over all the order's repositories. None: the check runs, as
+    it does when the task has changed nothing yet: then there is no change that passed."""
+    from core import task_upstream
+    was, on = last.get("trees"), last.get("counts_from")
+    if (not _passed(last, code_of) or trees is None or not isinstance(was, dict) or not isinstance(on, dict)
+            or set(was) != set(trees)):
+        return None
+    came, mine = 0, False
+    for name, tree in trees.items():
+        root = _root_of(ws, order, roots, name)
+        # DELIVERABLES are in no code tree: a base that tracks them is no change of the task
+        mine = mine or bool(root and bases.get(name) and any(
+            not p.startswith(DELIVERABLES + "/") for p in task_upstream.changed(root, bases[name], tree) or ()))
+        if was[name] == tree and on.get(name) == bases.get(name):
+            continue
+        n = task_upstream.carried(root, (on.get(name), was[name]), (bases.get(name), tree)) if root else None
+        if n is None:
+            return None
+        came += n
+    if not came or not mine:
+        return None
+    before = last["carried"]["came"] if isinstance(last.get("carried"), dict) else 0
+    return {"commit": last.get("commit"), "came": before + came}
+
+
+def _passed(last: dict[str, Any], code_of: dict[str, Any]) -> bool:
+    """The record line *last* is a pass (exit 0) of this command with what setup collected."""
+    code = last.get("exit")
+    return (isinstance(code, int) and not isinstance(code, bool) and code == 0
+            and last.get("command_sha") == code_of["command_sha"] and last.get("env_sha") == code_of["env_sha"])
+
+
 def _reusable(last: Optional[dict[str, Any]], trees: Optional[dict[str, str]],
               code_of: dict[str, Any]) -> bool:
     """A check's last record line is a pass on these very trees, with this command and
@@ -1421,10 +1482,7 @@ def _reusable(last: Optional[dict[str, Any]], trees: Optional[dict[str, str]],
     reusable."""
     if not isinstance(last, dict) or trees is None:
         return False
-    code = last.get("exit")
-    return (isinstance(code, int) and not isinstance(code, bool) and code == 0
-            and last.get("trees") == trees and last.get("command_sha") == code_of["command_sha"]
-            and last.get("env_sha") == code_of["env_sha"]
+    return (_passed(last, code_of) and last.get("trees") == trees
             and last.get("task_base") == code_of.get("task_base"))
 
 
@@ -1586,6 +1644,7 @@ def _run(ws: Path, order: dict[str, Any], work_id: str, by_id: dict[str, dict[st
     # the code the next check runs on: read once, and again only after a check that ran
     # (its command may have changed files); a reused pass runs nothing
     trees: Optional[dict[str, str]] = None
+    bases: dict[str, Optional[str]] = {}
     stale = True
     try:
         for cid in ids or list(by_id):
@@ -1596,14 +1655,14 @@ def _run(ws: Path, order: dict[str, Any], work_id: str, by_id: dict[str, dict[st
             record = cdir / hive_workspace.CHECKS_FILE
             # read before it runs: what a later call compares
             if stale:
-                trees, stale = _trees(ws, order, roots), False
+                trees, bases, stale = _trees(ws, order, roots), _bases(ws, order, roots), False
             code_of: dict[str, Any] = {"command_sha": _command_sha(item), "env_sha": env_sha}
             if trees is not None:
-                code_of["trees"] = trees
+                code_of.update(trees=trees, counts_from=bases)
             if run_id is not None:
                 code_of["run_id"] = run_id
             # what the check finds in TASK_BASE_ENV: a check may read it without naming it
-            at = code_of["task_base"] = _task_base(ws, order, roots, item["repo"])
+            at = code_of["task_base"] = bases.get(item["repo"])
             # decided by the program on every call, never by the agent (module doc)
             unaffected = _not_affected(ws, order, roots, trees, item, at)
             if unaffected is not None:
@@ -1618,13 +1677,21 @@ def _run(ws: Path, order: dict[str, Any], work_id: str, by_id: dict[str, dict[st
                       f"{unaffected['base'][:12]}); not run")
                 continue
             last = _last_line(ws, work_id, cid)
-            if last is not None and _reusable(last, trees, code_of):
+            same = _reusable(last, trees, code_of)
+            carried = None if last is None else last.get("carried") if same \
+                else _carried(ws, order, roots, last, trees, bases, code_of)
+            if same or carried:
                 now = _now()
                 since = last.get("reused_from") or last.get("started_at")
                 _append(record, {"id": cid, "exit": 0, "started_at": now, "ended_at": now,
-                                 "log": last.get("log"), **code_of, "reused_from": since})
-                print(f"{cid}: passed on this same code at {since} (log {last.get('log')}); "
-                      "not run again")
+                                 "log": last.get("log"), **code_of, "commit": last.get("commit"),
+                                 "reused_from": since,
+                                 **({"carried": carried} if carried else {})})
+                where = "this same code" if not carried else \
+                    f"commit {carried['commit'][:12]}" if carried["commit"] else "this change before it was committed"
+                more = f"; {carried['came']} commit(s) came in since, no file in common with your change" \
+                    if carried else ""
+                print(f"{cid}: passed on {where} at {since} (log {last.get('log')}){more}; not run again")
                 continue
             if cwd is None:
                 now = _now()
@@ -1634,6 +1701,7 @@ def _run(ws: Path, order: dict[str, Any], work_id: str, by_id: dict[str, dict[st
                 worst = 1
                 continue
             started = _now()
+            code_of["commit"] = _head(_root_of(ws, order, roots, item["repo"]))
             _append(record, {"id": cid, "started_at": started})
             stale = True
             code = _run_one(item["command"], cwd, _check_env(state, at), log)

@@ -279,7 +279,10 @@ def standing(repo: Path, branch: str, base: str, files: Optional[set[str]]) -> d
         theirs: set[str] = set()
         for s in dict.fromkeys(sides):
             fork = hive_return._git(repo, "merge-base", base, s).stdout.decode().strip()
-            theirs |= task_upstream.changed(repo, fork, s) if re.fullmatch(r"[0-9a-f]{40,64}", fork) else set()
+            got = task_upstream.changed(repo, fork, s) if re.fullmatch(r"[0-9a-f]{40,64}", fork) else set()
+            if got is None:
+                return out                     # unknown stays unknown, never "none in common"
+            theirs |= got
         both = sorted(files & theirs)
         out["common"], out["common_total"] = both[:SHOWN], len(both)
     return out

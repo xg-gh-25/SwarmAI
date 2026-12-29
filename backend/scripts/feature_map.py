@@ -37,6 +37,12 @@ where it is tagged ``@small``. ``replay`` with nothing named (everything, before
 ``open_failures`` names the walks whose last result in the small window failed and that this
 replay did not run there: ``verify`` judges them.
 
+**After newer upstream commits came in** (outside a pipeline run, whose landing has the same rule
+for its TEST report): ``replay --affected`` does not replay a feature whose walks all passed on a
+commit of this very change when what came in since changed no file of it (core/task_upstream
+``carried``). ``carried`` in the output names each with that commit, ``note`` says it in one line,
+and nothing is written to the ledger: it holds what was observed. ``replay <feature>`` replays it.
+
 The daemon never runs this; a replay is a child process (the Brain's Features actions,
 when they exist, start this CLI detached and read the ledger).
 """
@@ -386,6 +392,17 @@ def main(argv: list[str] | None = None) -> int:
     trigger = "verify" if args.command == "verify" else "replay"
     every_window = args.command == "verify" or not (args.features or args.affected)
     out["windows"] = _windows(every_window)
+    # a folder kept in the Brain changes without a commit: there the change is not git's to compare
+    if args.command == "replay" and args.affected and not run_facts and clean and mode == "repo":
+        stands = _carried(root, fmap, chosen, rows, base)
+        if stands:
+            out.update(carried=stands, note="not replayed, as they passed on this change before newer upstream "
+                       "commits that change no file of it: " + ", ".join(
+                           f"{c['feature']} (on {c['commit'][:12]}, {c['came']} commit(s) came in since)" for c in stands))
+            chosen = [f for f in chosen if f.id not in {c["feature"] for c in stands}]
+            if not chosen:
+                print(json.dumps({**out, "results": [], "exit": 0}, ensure_ascii=False))
+                return 0
     sbdir = kept = None
     try:
         took = {str(r.get("key")): float(r.get("duration_s") or 0) for r in rows
@@ -436,6 +453,28 @@ def main(argv: list[str] | None = None) -> int:
                exit=code, sandbox=str(kept) if args.keep and kept else None)
     print(json.dumps(out, ensure_ascii=False))
     return code
+
+
+def _carried(root: Path, fmap, chosen, rows, base: str) -> list[dict[str, Any]]:
+    """The features of *chosen* whose newest replay stands on the code as it is now (module
+    doc): every walk of it passed, on a commit with nothing uncommitted, of this same change on
+    an older base, and none is left failing in the small window (``open_failures``)."""
+    from core import task_repos, task_upstream
+    cwd = str(root)
+    onto, head = task_repos._sha(cwd, "merge-base", base, "HEAD"), task_repos._sha(cwd, "rev-parse", "HEAD")
+    out = []
+    for f in chosen:
+        h = files.content_hash(fmap, f)
+        mine = [r for r in rows if r.get("feature") == f.id and r.get("hash") == h and r.get("trigger") != "base"]
+        at = str(mine[-1].get("commit") or "") if mine else ""
+        last = {r.get("key"): r for r in mine if r.get("commit") == at}
+        if not at or not all(r.get("result") == "pass" and r.get("clean") is True for r in last.values()) \
+                or ledger.open_failures(mine, {f.id: h}, ()):
+            continue
+        came = task_upstream.carried(root, (task_repos._sha(cwd, "merge-base", at, onto or ""), at), (onto, head))
+        if came:
+            out.append({"feature": f.id, "result": "pass", "commit": at, "at": mine[-1].get("at"), "came": came})
+    return out
 
 
 def _default_base(root: Path) -> str:

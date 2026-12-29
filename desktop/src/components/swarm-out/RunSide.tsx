@@ -81,6 +81,13 @@ function Checks({ groups, res }: { groups: ReturnType<typeof checkGroups>; res: 
   const missed = groups.some((c) => c.missed);
   const [pick, setPick] = useState<boolean | null>(null);
   const open = pick ?? missed;
+  // the ones not run again on the newest upstream, by the commit they ran on
+  const carried = new Map<string, { ids: string[]; came: number }>();
+  for (const c of res?.checks ?? []) {
+    if (c.status !== 'ran' || !c.carried) continue;
+    const at = c.carried.commit?.slice(0, 9) ?? '';
+    carried.set(`${at} ${c.carried.came}`, { came: c.carried.came, ids: [...(carried.get(`${at} ${c.carried.came}`)?.ids ?? []), c.id] });
+  }
   const count = (ok: boolean) => groups.reduce((n, c) => n + (ok && c.missed ? 0 : c.ids.length), 0);
   // how they are known is read with the number, opened or not
   const known = res?.checks_inferred === true ? <small data-testid="swarm-out-review-checks-inferred">{t('swarmOut.review.check.inferred')}</small>
@@ -94,6 +101,11 @@ function Checks({ groups, res }: { groups: ReturnType<typeof checkGroups>; res: 
             <div key={c.status} data-testid="swarm-out-review-check" data-status={c.status} data-ok={!c.missed} data-hue={c.missed ? 'soon' : undefined} title={c.missed ? undefined : c.ids.join(', ')}>
               <span>{t(`swarmOut.pop.checks.${c.status}`)}</span><span>{t('swarmOut.pop.checks.n', { count: c.ids.length })}</span>
               {c.missed && <small>{c.ids.join(', ')}</small>}
+              {c.status === 'ran' && [...carried].map(([key, x]) => (
+                <small key={key} data-testid="swarm-out-review-check-carried">
+                  {t(key.startsWith(' ') ? 'swarmOut.pop.checks.carriedOpen' : 'swarmOut.pop.checks.carried', { ids: x.ids.join(', '), commit: key.split(' ')[0], count: x.came })}
+                </small>
+              ))}
             </div>
           ))}
         </div>

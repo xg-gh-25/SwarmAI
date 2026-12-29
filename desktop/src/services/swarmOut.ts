@@ -476,6 +476,11 @@ export interface SwarmOutAgent {
  *  a result of the code. Never "passed". */
 export type SwarmOutCheckStatus = 'ran' | 'errored' | 'pre_existing' | 'unknown' | 'not_seen' | 'not_affected' | 'not_carried' | 'no_build_dir';
 
+/** A check that ran on this change before newer upstream commits came in under it, none of
+ *  which changed a file of it, so it was not run again: the commit it ran on (null: work not
+ *  committed yet) and how many came in since. */
+export interface SwarmOutCarried { commit: string | null; came: number }
+
 export type SwarmOutExecutionDiff = 'made_a_run' | 'no_run' | 'other_profile' | 'other_run';
 
 export interface SwarmOutResult {
@@ -545,7 +550,7 @@ export interface SwarmOutResult {
   dropped: number;
   /** from this machine's dispatch record (null for a dispatch without a Project Agent) */
   project_agent?: { brain: string | null; mode: string | null; profile: string | null; delivery: string | null } | null;
-  checks?: { id: string; status: SwarmOutCheckStatus }[] | null;
+  checks?: { id: string; status: SwarmOutCheckStatus; carried?: SwarmOutCarried }[] | null;
   /** Brain gate refusals by gate ("error:<gate>": the gate could not run; "integrity":
    *  the gates were changed or unreadable); null: the Hive does not count them */
   gate_refusals?: Record<string, number> | null;

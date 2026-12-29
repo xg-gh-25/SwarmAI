@@ -207,6 +207,8 @@ output; it is not a failure of the product.
 **How much to replay for a change:** what `replay --affected` picks, once, after the last
 edit. Not every feature, not `verify` for walks the change did not edit, and no walk by hand
 in further windows, themes or zooms; each further variation needs the question it answers.
+A walk that passed on a commit of the change is not replayed after newer upstream commits that
+change none of its files (`carried` names that commit).
 `windows` in the output says what ran where. `open_failures` names walks whose last result in
 the small window failed and that were not run there now: `verify` those.
 

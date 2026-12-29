@@ -1205,7 +1205,11 @@
       "not_seen": "没看到记录",
       "unknown": "跑了，没有结果",
       "no_build_dir": "没有构建目录，没跑",
-      "pre_existing": "改动前就已失败"
+      "pre_existing": "改动前就已失败",
+      "carried_one": "{{ids}}：在 {{commit}} 上跑过，之后进来的 {{count}} 个提交没有改到相同的文件，不用重跑",
+      "carried_other": "{{ids}}：在 {{commit}} 上跑过，之后进来的 {{count}} 个提交没有改到相同的文件，不用重跑",
+      "carriedOpen_one": "{{ids}}：在改动提交前跑过，之后进来的 {{count}} 个提交没有改到相同的文件，不用重跑",
+      "carriedOpen_other": "{{ids}}：在改动提交前跑过，之后进来的 {{count}} 个提交没有改到相同的文件，不用重跑"
     },
     "record": {
       "title": "记录",

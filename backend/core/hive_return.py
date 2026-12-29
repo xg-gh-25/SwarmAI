@@ -1152,10 +1152,13 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
             state.update({"status": "taken_back", "base_rewritten": rewritten,
                           "next": taken_back_next(dispatch_id, short, rewritten["why"], base, ref)})
         _save(dispatch_id, b["key"], state)
-        from core import return_ways
-        # what the reader does next, and whether the branch moved since: of this moment, so
-        # answered and never kept
+        from core import return_ways, swarm_out_results
+        # what the reader does next, how the run's checks went (one that stands from before
+        # newer upstream commits with the commit it ran on, ``carried``) and whether the branch
+        # moved since: of this moment, so answered and never kept
+        res = (swarm_out_results.load(dispatch_id) or {}).get("result")
         return {**state, **return_ways.commands(dispatch_id, state),
+                "checks": res.get("checks") if isinstance(res, dict) else None,
                 "standing": return_ways.standing(repo, branch, base, changed_paths(repo, base, tip))}
     return await asyncio.to_thread(_work)
 

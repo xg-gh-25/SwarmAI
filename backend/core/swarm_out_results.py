@@ -396,7 +396,8 @@ def _checked(blocks: list[dict], wanted: list[dict], tests: Optional[list[dict]]
                       else "ran" if code == 0
                       else "pre_existing" if isinstance(base, int) and not isinstance(base, bool) and base == code
                       else "errored")
-            out.append({"id": v["id"], "status": status})
+            stands = _carried(line) if status == "ran" else None
+            out.append({"id": v["id"], "status": status, **({"carried": stands} if stands else {})})
         return out
     reported = [("\n".join(_norm(x) for x in str(t.get("command")).splitlines()), t.get("result"))
                 for t in tests or [] if isinstance(t, dict) and isinstance(t.get("command"), str)]
@@ -1176,7 +1177,9 @@ def check_line(x: Any) -> Optional[dict]:
     before it existed, so a kept record compares equal to a fresh read of the same one.
     What task_checks records of the code a check ran on (``trees``, ``command_sha``,
     ``run_id``) and of a pass it reused instead of running (``reused_from``) is not kept:
-    a reused pass is an exit 0 like any other, and reads ``ran``. ``not_affected`` (a
+    a reused pass is an exit 0 like any other, and reads ``ran``. One that stands from before
+    newer upstream commits came in reads ``ran`` too, and ``carried`` (``_carried``) keeps
+    the commit it ran on and how many came in since. ``not_affected`` (a
     check task_checks did not run because the change touches nothing under its
     directory nor its declared reads: ``{"dir", "base"}``) is kept, as the same two texts, only when the line has
     it in that shape (a directory of at most ``MAX_CHECK_DIR`` characters, a commit id);
@@ -1199,7 +1202,21 @@ def check_line(x: Any) -> Optional[dict]:
         out["not_affected"] = {"dir": na["dir"], "base": na["base"]}
     if isinstance(x.get("no_build_dir"), str):
         out["no_build_dir"] = x["no_build_dir"][:MAX_CHECK_REASON]
+    if _carried(x):
+        out["carried"] = _carried(x)
     return out
+
+
+def _carried(x: dict) -> Optional[dict]:
+    """``{"commit", "came"}`` of a check that passed on this change before newer upstream
+    commits came in under it and was not run again (scripts/task_checks ``_carried``): the
+    commit it ran on (None: on work not committed yet) and how many came in. None for any
+    other check, or another shape."""
+    c = x.get("carried")
+    if not isinstance(c, dict) or not isinstance(c.get("came"), int) or isinstance(c["came"], bool) or c["came"] < 1:
+        return None
+    at = c.get("commit")
+    return {"commit": at if isinstance(at, str) and _COMMIT_RE.fullmatch(at) else None, "came": c["came"]}
 
 
 def check_lines(lines: list) -> list[dict]:
@@ -1556,8 +1573,10 @@ def _public_agent(res: dict, agent: Any, dispatch_id: Optional[str] = None) -> d
     ids = [v.get("id") for v in agent.get("validations") or [] if isinstance(v, dict)]
     not_carried = [i for i in _not_carried(agent) if i not in ids]
     ids += not_carried
-    got = {c.get("id"): c.get("status") for c in res.get("checks") or [] if isinstance(c, dict)}
+    kept = {c.get("id"): c for c in res.get("checks") or [] if isinstance(c, dict)}
+    got = {i: c.get("status") for i, c in kept.items()}
     got.update({i: "not_carried" for i in not_carried})
+    stands = {i: _carried(c) for i, c in kept.items() if got[i] == "ran" and _carried(c)}
     names = {g for g in agent.get("gates") or [] if isinstance(g, str)}
     gates = names | {f"error:{g}" for g in names} | {"integrity"}
     ref = res.get("gate_refusals") if isinstance(res.get("gate_refusals"), dict) else None
@@ -1568,7 +1587,7 @@ def _public_agent(res: dict, agent: Any, dispatch_id: Optional[str] = None) -> d
                           # before the choice was made per dispatch has none
                           "execution": agent.get("execution") if agent.get("execution") in ("native", "pipeline")
                           else None},
-        "checks": [{"id": i, "status": check_status(got.get(i))}
+        "checks": [{"id": i, "status": check_status(got.get(i)), **({"carried": stands[i]} if i in stands else {})}
                    for i in ids if isinstance(i, str)] if ids else None,
         "gate_refusals": None if ref is None else {g: _int(ref.get(g)) for g in sorted(gates) if _int(ref.get(g))},
         "gate_refusals_partial": res.get("gate_refusals_partial") is True,

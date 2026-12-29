@@ -1205,7 +1205,11 @@
       "not_seen": "Not seen",
       "unknown": "No result",
       "no_build_dir": "Not run, no build directory",
-      "pre_existing": "Already failing before the change"
+      "pre_existing": "Already failing before the change",
+      "carried_one": "{{ids}}: ran on {{commit}}. {{count}} commit came in since and changes none of the same files, so not run again",
+      "carried_other": "{{ids}}: ran on {{commit}}. {{count}} commits came in since and change none of the same files, so not run again",
+      "carriedOpen_one": "{{ids}}: ran before this change was committed. {{count}} commit came in since and changes none of the same files, so not run again",
+      "carriedOpen_other": "{{ids}}: ran before this change was committed. {{count}} commits came in since and change none of the same files, so not run again"
     },
     "record": {
       "title": "Records",

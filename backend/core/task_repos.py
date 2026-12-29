@@ -359,9 +359,10 @@ def upstream_command(work_id: str) -> str:
 #: page walks (once: task_spec.PAGE_CHANGES),
 #: and what the report says
 AFTER_UPSTREAM = (
-    "Then run the tests your change reaches again on that code, and replay its page walks there "
-    "where this machine can (where it cannot, write \"not run here\" and why): outside a pipeline run "
-    "that is the one time they are replayed. Say in your report "
+    "When no file changed on both sides, nothing that passed is run again: a check or a page walk asked "
+    "for again reports its earlier pass. Otherwise run the tests your change reaches again on that code. "
+    "Replay its page walks there where this machine can (where it cannot, write \"not run here\" and why): "
+    "outside a pipeline run that is the one time they are replayed. Say in your report "
     "which upstream commit your commits sit on.")
 
 

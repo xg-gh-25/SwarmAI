@@ -741,7 +741,8 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
                             "and the replay of the page walks come first. After a check fails, "
                             "fix it and run that check again (the others keep the result they had). "
                             "When you run one again, ")
-                         + "a check whose last run passed on the same code reports that pass and runs "
+                         + "a check whose last run passed on the same code, or on the same change before "
+                         "newer upstream commits that change none of its files, reports that pass and runs "
                          "nothing, so only changed code is verified again. Call every check at the end: "
                          "the program "
                          "decides which ones the change can affect, and records a check declared in a "
