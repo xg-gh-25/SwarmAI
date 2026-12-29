@@ -714,7 +714,9 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
                             "of the suites by hand; BUILD does not call them. Before you finish, run "
                             "each once more without `--run`, on the work order's clone (after "
                             "the landing it holds the landed commit): "
-                            if pipeline else "Run each once, when the work is done; after a check fails, "
+                            if pipeline else "Run each once, when the work is done and what can still "
+                            "change a file is over: the review, your commits on the newest upstream "
+                            "and the replay of the page walks come first. After a check fails, "
                             "fix it and run that check again (the others keep the result they had). "
                             "When you run one again, ")
                          + "a check whose last run passed on the same code reports that pass and runs "

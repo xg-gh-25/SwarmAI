@@ -134,6 +134,8 @@ def test_task_text_names_task_checks(ws):  # noqa: F811 — test_task_spec's wor
     # failing check alone again after its fix
     assert task_spec.WHEN_TO_RUN_CHECKS in by_id
     assert "Run each once, when the work is done" in by_id
+    # what finds something to change comes before them, so they run once
+    assert "the replay of the page walks come first" in by_id
     assert "fix it and run that check again (the others keep the result they had)" in by_id
     piped = task_spec.segment(_build(ws, "Lib", "x", "the signer test passes", execution="pipeline:full"),
                               "run_x", work_id=W1)
