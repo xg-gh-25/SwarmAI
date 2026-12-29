@@ -27,9 +27,8 @@ are, and a small file later put at an excluded path is committed again.
 
 A negation in a ``.gitignore`` of the tree (``!big.mp4``) ranks above ``info/exclude``
 (gitignore precedence): such a file stays not ignored, its line is written once, never
-again, and the person's own rule decides. ``git clean -x`` also deletes ignored files:
-the dangerous-command gate counts a sibling session's ignored files for it
-(core/security_hooks ``_cleans_ignored``).
+again, and the person's own rule decides. ``git clean -x``, which also deletes ignored
+files, is refused for an agent (core/exec_guard ``_uncovered``).
 
 Public: ``exclude_large_new``, ``NEW_FILE_MAX_MB``, ``NEW_PASS_MAX_MB``.
 """

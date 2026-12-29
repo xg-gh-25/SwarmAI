@@ -250,7 +250,8 @@ implementations in `security_hooks.py`). By category:
    `SWARM_GATE_FORCE=disk_scan_guard`). No gate touches test commands: a pipeline run's
    tests are the agent's own, run natively and reported in a validation report.
 3. **Command safety + human-in-the-loop** — the person is asked only about a fixed list
-   (design `docs/design/2026-12-16-approval-model-redesign.md` §3.1), every time, nothing
+   (designs `docs/design/2026-12-16-approval-model-redesign.md` §3.1,
+   `docs/design/2026-12-29-asked-list-at-exec-time.md`), every time, nothing
    remembered but one answer (below): rewriting or deleting on a remote (`git push --force` / `+ref` / `--mirror` /
    `--prune` / `--delete`), a code host CLI's delete, visibility, transfer and collaborator
    verbs (declared by its code host profile, `core/code_host_profiles.py` `remote_cli`; the
@@ -259,25 +260,21 @@ implementations in `security_hooks.py`). By category:
    a whole Brain or store root (`Projects`, `Projects/<Brain>`, `Knowledge`,
    `Knowledge/Library`, `.context`), the system-level patterns (`sudo`, `chmod 777`, `kill
    -9`, `curl | sh`, …, plus the person's `dangerous_commands.json`) and a Pipeline v1
-   authorization. What a command runs is read in one place (`security_hooks._read_command`,
-   on `command_wrappers.program_forms` and its one launcher table): each item is found by
-   where it stands, whatever launches it (`stdbuf`, `xargs`, `find -exec`, a launcher the
-   table does not name, `sh -c`, a heredoc a shell reads), and the same words as data
-   (`echo`, `grep`, a quoted string, a heredoc written to a file) are not. A program an
-   expansion names (`$SHELL x.sh`, `$x`, `eval "$x"`) is what the command says the variable
-   holds; when it does not say, whatever the command wrote down is judged. Arguments in a
-   variable (`git $A`) are read as the value the command gives it, a file one line writes and
-   another runs (`bash -c ./x.sh`) as its text, and a program written with its path
-   (`/usr/bin/sudo`) by its name; with more values than are tried (thousands) the person is
-   asked. What it cannot
-   follow (text that does not parse, hundreds of nested command lines) is judged as text, and
-   so is a command on which the gate itself fails (`judged_even_when_it_fails`). Not
-   seen: arguments in a variable whose value the command does not show (`git $ARGS`, `read A`,
-   `A=$(…)`; nobody is asked for that alone), or that a nested line sets (`eval "A=…"`, a
-   sourced file), the arguments of a function or a script (`f() { git "$@"; }`), a default
-   written in an argument (`git ${A:-…}`), a program an interpreter's code starts, what runs on another
-   machine or in a container, a download saved to a file first. A new rule about a program
-   asks that reader, never the command text. `dangerous_command_gate` (Bash) and `external_approval_gate` (non-Bash)
+   authorization. What a call does on a remote, a publish and `sudo` / `doas` are judged when
+   the program runs, by its exec-time wrapper on the real arguments (`core/exec_shims`, one
+   `sh` body per program; `core/exec_guard` judges only a call whose words may be listed): not
+   approved, it does not run, a record is kept and the agent is told the one way to ask,
+   `py -m core.exec_guard ask <id>`, which `dangerous_command_gate` turns into the card. An
+   approval holds 30 minutes for that program, those arguments and that directory (a publish:
+   for the program, so a script with several uploads finishes). A push whose push URL is a
+   local path changes no remote and is not listed. Where nobody can be asked (a dispatched
+   task, `hive_exec`, a background job: `exec_shims.NOBODY_VAR`) the call is refused, as is an
+   action reserved there. What no wrapper sees stays in the gate, read from the text in its
+   plain form by one small reader (`security_hooks._gate_shell_segments`): the system patterns,
+   moving a Brain, a Pipeline v1 authorization, the person's own patterns, keys and clicks sent
+   to the Mac's apps. A variable, `bash -c`, a script file or a quoted string is not read there:
+   never teach the reader one more spelling; a rule about a program belongs in its wrapper.
+   `dangerous_command_gate` (Bash) and `external_approval_gate` (non-Bash)
    route those through `PermissionManager` (`permission_manager.py`): a card in plain words
    (what it does, the target, whether it can be undone; Deny / Approve), pending requests
    persisted to `~/.swarm-ai/pending_approvals.json`, 4h answer timeout; a cancelled card is
@@ -303,9 +300,9 @@ implementations in `security_hooks.py`). By category:
    this machine is decided without asking (design §3.2): allowed, saved first and allowed, or
    refused with what to do instead. Every agent CLI spawn (`core/exec_shims.agent_env`:
    `PromptBuilder.build_options`, each SessionUnit spawn, the job executor's
-   `_build_cli_env`) points `CLAUDE_ENV_FILE` at a file that puts SwarmAI's `git` and `rm`
-   POSIX `sh` shims first on `PATH` (a Hive work order's own env file is sourced first). The
-   `git` shim execs the real git for anything that cannot discard; a discard (`reset
+   `_build_cli_env`, `hive_exec`) points `CLAUDE_ENV_FILE` at a file that puts SwarmAI's POSIX
+   `sh` wrappers first on `PATH` (a Hive work order's own env file is sourced first). The
+   `git` shim execs the real git for anything that cannot discard or be listed; a discard (`reset
    --hard`, `checkout -- <path>`, `restore`, `clean -f`, `stash drop`, `worktree remove
    --force`) first runs `core/exec_guard.py` on git's real repository: refused when another
    live session has uncommitted files there (asked of the daemon, `GET
@@ -323,14 +320,10 @@ implementations in `security_hooks.py`). By category:
    directories, a git top-level with uncommitted, unpushed, saved or stashed work or a
    directory holding one (a list the backend writes per platform at each spawn; a repository
    under a temporary directory is scratch), and a whole Brain or store root (any directory
-   right in `Projects/`) unless the person approved that delete on its card in that
-   session. Inside git (`GIT_EXEC_PATH` / `GIT_INDEX_FILE` set: a hook) both step aside. The
-   shims are a helper, not a boundary: when a command may bypass them (a path to `rm` /
-   `git`, a program in a variable, `env -i`, `PATH=`, `sudo`, or one of these in a script
-   the text hands a shell: `sh -c`, `eval`, a heredoc, the words a pipe feeds it) or a
-   session runs without them, the gate's text rules decide instead, also only allow or
-   refuse. A script file, or what a pipe brings from elsewhere (`curl … | sh`), runs with the
-   shims on `PATH` like any other program. Bash writes to store files (`Projects/`, `Knowledge/Library/`,
+   right in `Projects/`) unless the person approved that delete (asked like a listed call).
+   Inside git (`GIT_EXEC_PATH` / `GIT_INDEX_FILE` set: a hook) both step aside. The wrappers
+   help an honest agent and are no boundary: a full path, `env -i` or a library instead of a
+   program passes them, and nothing judges the text instead. Bash writes to store files (`Projects/`, `Knowledge/Library/`,
    `.context/`): a governance file is refused (use Edit, which stages it); any other file the
    text fixes (written out, or a variable the command pins: `D=/abs; cp x $D/f.md`) is saved
    first by the same function as `overwrite_preserve_hook`, then runs; a target the text

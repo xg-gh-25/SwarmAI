@@ -22,6 +22,13 @@ from core.security_hooks import (
 from tests.helpers import PROPERTY_SETTINGS
 
 
+def _is_irreversible_external_op(command: str) -> bool:
+    """One of the plain commands of *command* is on the approval list for what it does on a
+    remote: the judgment a wrapper makes of the real arguments (core/exec_guard)."""
+    from core import security_hooks as sh
+    return any(sh._segment_remote_effect(seg) for seg in sh._gate_shell_segments(command) or ())
+
+
 class TestDangerousCommandGlobMatching:
     """Verify glob-based dangerous command detection.
 
@@ -41,8 +48,8 @@ class TestDangerousCommandGlobMatching:
         """Known dangerous commands match at least one default pattern.
 
         NOTE (fix #3): `rm -rf /tmp/old` was removed from this list — recursive
-        rm under a temp prefix is now handled by `_is_dangerous_rm` (allowed),
-        not the glob list. See TestDangerousRmPredicate.
+        rm under a temp prefix is now handled by `the rm wrapper (core/exec_shims),
+        not the glob list.
         """
         dangerous = [
             "sudo reboot",
@@ -67,66 +74,6 @@ class TestDangerousCommandGlobMatching:
             )
 
 
-class TestDangerousRmPredicate:
-    """Fix #3: narrow `rm -rf *` so harmless temp cleanups don't trigger approval.
-
-    The old glob `rm -rf *` matched EVERY recursive rm (including `rm -rf /tmp/x`),
-    forcing an approval prompt on harmless temp cleanup. A glob cannot express
-    "block / but allow /tmp", so detection moves to a fail-closed predicate:
-    dangerous UNLESS every rm target is under a known-safe temp prefix.
-    """
-
-    def test_dangerous_roots_blocked(self):
-        from core.security_hooks import _is_dangerous_rm
-        for cmd in [
-            "rm -rf /",
-            "rm -rf /*",
-            "rm -rf ~",
-            "rm -rf ~/",
-            "rm -rf ~/Documents",
-            "rm -rf $HOME",
-            "rm -rf $HOME/work",
-            "rm -fr /usr",
-            "rm -rf /etc/passwd",
-            "rm -rf .",          # cwd — unknown, fail closed
-            "rm -rf *",          # glob in cwd — unknown, fail closed
-            "rm -rf ./build ../other",  # one safe-ish + one unknown → blocked
-        ]:
-            assert _is_dangerous_rm(cmd) is True, f"Expected '{cmd}' to be dangerous"
-
-    def test_safe_temp_paths_allowed(self):
-        from core.security_hooks import _is_dangerous_rm
-        for cmd in [
-            "rm -rf /tmp/old",
-            "rm -rf /tmp/swarm-build-123",
-            "rm -rf /var/folders/xy/abc/T/tmpfile",
-            "rm -rf /private/var/folders/xy/abc/T/x",
-            "rm -rf /tmp/a /tmp/b",   # multiple, all safe
-            "rm -rf /tmp/*",
-        ]:
-            assert _is_dangerous_rm(cmd) is False, f"Expected '{cmd}' to be allowed"
-
-    def test_path_traversal_does_not_escape_safe_prefix(self):
-        """Adversarial CRITICAL: `..` inside a safe prefix must NOT be treated safe."""
-        from core.security_hooks import _is_dangerous_rm
-        for cmd in [
-            "rm -rf /tmp/../etc",
-            "rm -rf /tmp/../../etc",
-            "rm -rf /tmp/..",
-            "rm -rf /var/folders/../../../",
-            "rm -rf /tmp/foo /etc",          # one safe + one dangerous → dangerous
-            "rm -rf /tmp/x; rm -rf /",        # shlex keeps as operands incl ';'
-        ]:
-            assert _is_dangerous_rm(cmd) is True, f"Expected '{cmd}' to be dangerous (traversal/mixed)"
-
-    def test_env_and_glob_targets_fail_closed(self):
-        """$VARS and ~ are unexpanded here → unknown target → dangerous."""
-        from core.security_hooks import _is_dangerous_rm
-        assert _is_dangerous_rm("rm -rf $HOME") is True
-        assert _is_dangerous_rm("rm -rf $TMPDIR/x") is True   # unknown until expanded
-        assert _is_dangerous_rm("rm -rf ~/anything") is True
-
-
 class TestIrreplaceableStoreTargets:
     """run_a456640f (order 4): a raw rm/mv against an irreplaceable store —
     a DDD project tree, Knowledge/Library, or a .context cognition file — is
@@ -134,7 +81,7 @@ class TestIrreplaceableStoreTargets:
     Routes through the existing dangerous_command_gate approval flow."""
 
     def test_rm_or_mv_against_stores_is_dangerous(self):
-        from core.security_hooks import _targets_irreplaceable_store
+        from tests.store_rule import destroys_a_store
         for cmd in [
             "rm .context/MEMORY.md",
             "rm -f .context/EVOLUTION.md",
@@ -144,10 +91,10 @@ class TestIrreplaceableStoreTargets:
             "rm -rf Knowledge/Library",
             "rm Knowledge/Library/aws-gcr-org-chart.md",
         ]:
-            assert _targets_irreplaceable_store(cmd) is True, f"expected dangerous: {cmd}"
+            assert destroys_a_store(cmd) is True, f"expected dangerous: {cmd}"
 
     def test_ordinary_commands_and_safe_targets_not_flagged(self):
-        from core.security_hooks import _targets_irreplaceable_store
+        from tests.store_rule import destroys_a_store
         for cmd in [
             "rm /tmp/scratch.txt",
             "rm -rf /tmp/build",
@@ -157,27 +104,27 @@ class TestIrreplaceableStoreTargets:
             "rm build/artifact.o",
             "git status",
         ]:
-            assert _targets_irreplaceable_store(cmd) is False, f"expected safe: {cmd}"
+            assert destroys_a_store(cmd) is False, f"expected safe: {cmd}"
 
     def test_replaceable_cache_outside_governed_dir_not_flagged(self):
         """A rebuildable cache OUTSIDE a governed store dir is not gated (no over-ask)."""
-        from core.security_hooks import _targets_irreplaceable_store
-        assert _targets_irreplaceable_store("rm /tmp/L1_SYSTEM_PROMPTS.md") is False
-        assert _targets_irreplaceable_store("rm build/knowledge_fts.db") is False
+        from tests.store_rule import destroys_a_store
+        assert destroys_a_store("rm /tmp/L1_SYSTEM_PROMPTS.md") is False
+        assert destroys_a_store("rm build/knowledge_fts.db") is False
 
     def test_governed_dir_file_gated_regardless_of_basename(self):
         """Adversarial HIGH (run_a456640f): a file INSIDE .context / Projects is gated
         even if its basename looks rebuildable — closing the classify_store fail-OPEN.
         Gating a rebuildable cache that lives in a governed dir is a deliberate, safe
         over-ask (approval prompt) vs the destroy-evasion hole it prevents."""
-        from core.security_hooks import _targets_irreplaceable_store
-        assert _targets_irreplaceable_store("rm .context/L1_SYSTEM_PROMPTS.md") is True
-        assert _targets_irreplaceable_store("rm .context/knowledge_fts_notes.md") is True
+        from tests.store_rule import destroys_a_store
+        assert destroys_a_store("rm .context/L1_SYSTEM_PROMPTS.md") is True
+        assert destroys_a_store("rm .context/knowledge_fts_notes.md") is True
 
     def test_in_place_obliterators_are_dangerous(self):
         """Verb-scope expansion (security review): truncate/dd/shred/tee/cp/find can
         destroy a store without being rm/mv — they must also be gated."""
-        from core.security_hooks import _targets_irreplaceable_store
+        from tests.store_rule import destroys_a_store
         for cmd in [
             "truncate -s0 .context/MEMORY.md",
             "dd if=/dev/null of=.context/EVOLUTION.md",
@@ -188,32 +135,32 @@ class TestIrreplaceableStoreTargets:
             "find Projects/ACME -name '*.md' -delete",    # tree delete via find (adv review MED)
             "find .context -delete",
         ]:
-            assert _targets_irreplaceable_store(cmd) is True, f"expected dangerous: {cmd}"
+            assert destroys_a_store(cmd) is True, f"expected dangerous: {cmd}"
 
     def test_find_without_delete_not_flagged(self):
         """A read-only `find` over a store (no -delete/-exec) is not destruction."""
-        from core.security_hooks import _targets_irreplaceable_store
-        assert _targets_irreplaceable_store("find Projects/ACME -name '*.md'") is False
+        from tests.store_rule import destroys_a_store
+        assert destroys_a_store("find Projects/ACME -name '*.md'") is False
 
     def test_cp_dd_backup_from_store_source_is_allowed(self):
         """AC3 (run_d47d3e5e): cp/tee/dd DESTROY only their DESTINATION — a store as
         the SOURCE is a BACKUP and must NOT be gated. The 8-12 incident's core harm was
         the ABSENCE of a backup; gating the backup command itself is the wrong fix.
         Per-verb operand roles: cp/tee → last operand (or -t value) is dest; dd → of=."""
-        from core.security_hooks import _targets_irreplaceable_store
+        from tests.store_rule import destroys_a_store
         for cmd in [
             "cp .context/MEMORY.md /tmp/backup.md",          # store is SOURCE → backup
             "cp ~/.swarm-ai/data.db /tmp/data.db.bak",       # backup the live DB
             "cp -r Projects/ACME /tmp/snapshot",             # dir backup
             "dd if=.context/MEMORY.md of=/tmp/mem.bak",       # dd read store → /tmp
         ]:
-            assert _targets_irreplaceable_store(cmd) is False, f"backup wrongly gated: {cmd}"
+            assert destroys_a_store(cmd) is False, f"backup wrongly gated: {cmd}"
 
     def test_cp_dd_destroy_to_store_dest_still_gated(self):
         """AC3: the DESTINATION side must stay gated — cp/dd writing INTO a store
         (overwrite/zero) is destruction. Includes the `cp -t <store>` form where the
         destination is NOT the last operand (naive last-operand gating would fail-open)."""
-        from core.security_hooks import _targets_irreplaceable_store
+        from tests.store_rule import destroys_a_store
         for cmd in [
             "cp /dev/null .context/MEMORY.md",               # zero-out (dest = store)
             "cp -t .context /dev/null",                      # -t: dest is .context (NOT last operand)
@@ -224,30 +171,17 @@ class TestIrreplaceableStoreTargets:
             "mv .context/USER.md /tmp/x",                    # mv relocates store away = destroy (all-operand)
             "mv /tmp/evil .context/USER.md",                 # mv overwrites store = destroy (dest)
         ]:
-            assert _targets_irreplaceable_store(cmd) is True, f"destroy wrongly allowed: {cmd}"
+            assert destroys_a_store(cmd) is True, f"destroy wrongly allowed: {cmd}"
 
     def test_boundary_matching_no_false_positives(self):
         """Path-segment matching must not false-gate look-alike names."""
-        from core.security_hooks import _targets_irreplaceable_store
+        from tests.store_rule import destroys_a_store
         for cmd in [
             "rm /var/log/metadata.dbx",     # 'data.db' not a segment
             "rm -rf my-projects/notes",     # 'projects' not a segment
             "truncate -s0 /tmp/mydata.db",  # 'mydata.db' != 'data.db'
         ]:
-            assert _targets_irreplaceable_store(cmd) is False, f"expected safe: {cmd}"
-
-    def test_non_rm_commands_not_classified_dangerous_by_predicate(self):
-        """The predicate only judges rm commands; non-rm is not its concern."""
-        from core.security_hooks import _is_dangerous_rm
-        # A non-rm command is never "dangerous rm" — other patterns handle those.
-        assert _is_dangerous_rm("ls -la /tmp") is False
-        assert _is_dangerous_rm("echo rm -rf /") is False  # not an actual rm invocation
-
-    def test_rm_without_recursive_force_not_flagged(self):
-        """Plain `rm file` (no -rf) is not the catastrophic pattern."""
-        from core.security_hooks import _is_dangerous_rm
-        assert _is_dangerous_rm("rm foo.txt") is False
-        assert _is_dangerous_rm("rm -i bar") is False
+            assert destroys_a_store(cmd) is False, f"expected safe: {cmd}"
 
     def test_default_patterns_no_longer_contain_bare_rm_glob(self):
         """The blanket `rm -rf *` glob is removed (replaced by the predicate)."""
@@ -286,14 +220,12 @@ class TestIrreplaceableStoreTargets:
 class TestIrreversibleExternalOpPredicate:
     """C041 structural gate: an inference-driven `gh repo edit --visibility private`
     on the public product repo wiped 209 GitHub stars (irreversible). The gate had
-    ZERO coverage for irreversible EXTERNAL ops. This predicate (token-aware, mirrors
-    _is_dangerous_rm) flags them so the existing approval/auto-deny flow blocks them
-    pending sign-off. Glob is insufficient (skeptic-proven): cannot distinguish
+    ZERO coverage for irreversible EXTERNAL ops. This predicate (token-aware)
+    flags them so the wrappers of git and gh refuse them until the person approved. Glob is insufficient (skeptic-proven): cannot distinguish
     `:branch` delete from `src:dst`, `-f` from `feature-f*`, `--force-with-lease`
     from a safe push."""
 
     def test_irreversible_ops_blocked(self):
-        from core.security_hooks import _is_irreversible_external_op
         for cmd in [
             # repo visibility — the C041 op, both spaced and = forms
             "gh repo edit xg-gh-25/SwarmAI --visibility private",
@@ -318,7 +250,6 @@ class TestIrreversibleExternalOpPredicate:
             assert _is_irreversible_external_op(cmd) is True, f"Expected '{cmd}' to be blocked"
 
     def test_safe_external_ops_allowed(self):
-        from core.security_hooks import _is_irreversible_external_op
         for cmd in [
             # read-only / non-destructive gh
             "gh repo view xg-gh-25/SwarmAI",
@@ -343,55 +274,10 @@ class TestIrreversibleExternalOpPredicate:
         ]:
             assert _is_irreversible_external_op(cmd) is False, f"Expected '{cmd}' to be allowed"
 
-    def test_unparseable_gh_git_fails_closed(self):
-        """A gh/git-push command we cannot tokenize (unbalanced quotes) → dangerous.
-        A non-gh/non-push unparseable command is not this predicate's concern."""
-        from core.security_hooks import _is_irreversible_external_op
-        assert _is_irreversible_external_op('gh repo delete "unbalanced') is True
-        assert _is_irreversible_external_op('git push --force "unbalanced') is True
-
-    def test_unparseable_benign_git_not_flagged(self):
-        """Regression: an UNPARSEABLE command (apostrophe in a comment) that only
-        does a READ (git log/status/diff, gh view/list) must NOT be gated.
-
-        The original fail-closed branch returned True for ANY unparseable command
-        containing the word 'git'/'gh', so a script whose comment held an
-        apostrophe — `# Find ws_path's git repo` — forced an approval prompt on a
-        read-only `git log`. The fallback now matches a destructive SIGNATURE,
-        not the bare tool name."""
-        from core.security_hooks import _is_irreversible_external_op
-        # The exact real-world command that triggered the false positive.
-        assert _is_irreversible_external_op(
-            "# Strategy 1 runs with cwd=ws_path. Find ws_path's git repo\n"
-            "git log --oneline -8"
-        ) is False
-        for cmd in [
-            "# don't worry\n git status",
-            "echo it's fine; git diff HEAD~1",
-            "# what's new\n gh pr list",
-            "# can't tell\n gh repo view",
-        ]:
-            assert _is_irreversible_external_op(cmd) is False, (
-                f"Expected unparseable read '{cmd[:40]}' to be allowed"
-            )
-        # non-target unparseable → not flagged by THIS predicate
-        assert _is_irreversible_external_op('echo "unbalanced') is False
-
-    def test_predicate_wired_into_gate_match(self):
-        """The predicate must be OR-d into the gate's is_dangerous check, so a match
-        routes through the existing approval/deny flow (not a separate path)."""
-        from core.security_hooks import _is_irreversible_external_op, load_dangerous_patterns
-        import fnmatch
-        # The C041 op is NOT covered by globs — only the predicate catches it.
-        cmd = "gh repo edit xg-gh-25/SwarmAI --visibility private"
-        assert not any(fnmatch.fnmatch(cmd, p) for p in load_dangerous_patterns())
-        assert _is_irreversible_external_op(cmd) is True
-
     def test_adversarial_bypasses_blocked(self):
         """Gate-2 adversarial (run_73a54e70) found 5 CRITICAL + 3 HIGH bypasses of
         the first-cut predicate. Each MUST be blocked. A bypass here re-enables the
         exact C041 incident class."""
-        from core.security_hooks import _is_irreversible_external_op as f
         cases = {
             # C1 — git global flags shift the subcommand position
             "git -C /repo push --force origin main": "git -C global flag",
@@ -424,11 +310,10 @@ class TestIrreversibleExternalOpPredicate:
             "gh api -XPATCH repos/OWNER/REPO -f visibility=private": "gh api bundled -XPATCH",
         }
         for cmd, why in cases.items():
-            assert f(cmd) is True, f"BYPASS not blocked [{why}]: {cmd!r}"
+            assert _is_irreversible_external_op(cmd) is True, f"BYPASS not blocked [{why}]: {cmd!r}"
 
     def test_adversarial_false_blocks_still_safe(self):
         """The bypass fixes must NOT start over-blocking safe ops."""
-        from core.security_hooks import _is_irreversible_external_op as f
         for cmd in [
             "git -C /repo push origin main",          # global flag + SAFE push
             "git -c user.name=x push origin main",    # global flag + safe push
@@ -441,7 +326,7 @@ class TestIrreversibleExternalOpPredicate:
             "gh repo edit OWNER/REPO --add-topic visibility-stuff",  # topic, not --visibility
             "ENV_VAR=1 git push origin main",         # env prefix + safe push
         ]:
-            assert f(cmd) is False, f"FALSE-BLOCK on safe op: {cmd!r}"
+            assert _is_irreversible_external_op(cmd) is False, f"FALSE-BLOCK on safe op: {cmd!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -529,20 +414,6 @@ class TestDangerousCommandGateIntegration:
         assert result == {"decision": "approve"}
 
     @pytest.mark.asyncio
-    async def test_home_rm_without_shims_is_refused_not_asked(self):
-        """rm -rf ~ in a session whose Bash does not run through the exec-time shims is
-        refused by the text fallback, with the way through; nobody is asked (design
-        2026-12-16-approval-model-redesign §3.2; _make_gate's wait would block)."""
-        gate, _pm = self._make_gate()
-        result = await gate(
-            {"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/Documents"}},
-            None, None,
-        )
-        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
-        reason = result["hookSpecificOutput"]["permissionDecisionReason"]
-        assert "rm_unresolved_target" in reason and "plain `rm`" in reason
-
-    @pytest.mark.asyncio
     async def test_listed_command_is_asked_every_time(self):
         """A command on the approval list is asked every time it runs: no approval or
         denial is remembered (§3.1), so a retry after an APPROVE prompts again too."""
@@ -558,7 +429,7 @@ class TestDangerousCommandGateIntegration:
         pm.wait_for_permission_decision = _fake_wait  # type: ignore
         gate = create_dangerous_command_gate({"sdk_session_id": "sess-smoke"}, "sess-smoke",
                                              pm, True)
-        cmd = "git push --force origin main"
+        cmd = "kill -9 4242"
         for _ in range(2):
             result = await gate({"tool_name": "Bash", "tool_input": {"command": cmd}},
                                 None, None)
@@ -571,7 +442,7 @@ class TestDangerousCommandGateIntegration:
         """A timeout denies but with a DISTINCT 审批超时 reason, not silent."""
         gate, _pm = self._make_gate(decision_to_return="timeout")
         result = await gate(
-            {"tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}},
+            {"tool_name": "Bash", "tool_input": {"command": "kill -9 4242"}},
             None, None,
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -580,7 +451,7 @@ class TestDangerousCommandGateIntegration:
         assert "User denied" not in reason  # must be distinguishable
 
     # --- working-tree discard: asked only over another session's uncommitted work
-    #     (full matrix in test_discard_gate.py) ---
+    #     (the git wrapper: test_approval_model_invariants.py) ---
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("cmd", [
@@ -714,17 +585,15 @@ class TestTagDeleteCarveOut:
     """
 
     def test_tag_delete_is_allowed(self):
-        from core.security_hooks import _is_irreversible_external_op as f
         for cmd in [
             "git push origin :refs/tags/v1.25.0",          # colon-refspec tag delete
             "git push origin --delete refs/tags/v1.25.0",  # flag-form tag delete
             "git push origin -d refs/tags/v1",
             "git -C /repo push origin :refs/tags/v2.0.0",  # with global -C flag
         ]:
-            assert f(cmd) is False, f"tag delete must be ALLOWED (reversible): {cmd!r}"
+            assert _is_irreversible_external_op(cmd) is False, f"tag delete must be ALLOWED (reversible): {cmd!r}"
 
     def test_non_tag_deletes_stay_gated(self):
-        from core.security_hooks import _is_irreversible_external_op as f
         for cmd in [
             "git push origin :refs/heads/main",            # branch delete via colon
             "git push origin :oldbranch",                  # bare-name delete (ambiguous)
@@ -736,36 +605,34 @@ class TestTagDeleteCarveOut:
             "git push origin :refs/tags/../heads/main",     # path-traversal bypass attempt
             "git push origin :refs/tags/",                  # empty tag name
         ]:
-            assert f(cmd) is True, f"non-tag/spoofed delete must STAY gated: {cmd!r}"
+            assert _is_irreversible_external_op(cmd) is True, f"non-tag/spoofed delete must STAY gated: {cmd!r}"
 
     def test_mixed_refspec_stays_gated(self):
         """A single command deleting BOTH a tag and a branch must stay gated —
         the tag carve-out must not un-gate the branch half (Gate-1 R2)."""
-        from core.security_hooks import _is_irreversible_external_op as f
-        assert f("git push origin :refs/tags/v1 :refs/heads/main") is True
-        assert f("git push origin :refs/heads/main :refs/tags/v1") is True
+        assert _is_irreversible_external_op("git push origin :refs/tags/v1 :refs/heads/main") is True
+        assert _is_irreversible_external_op("git push origin :refs/heads/main :refs/tags/v1") is True
 
     def test_gate2_order_independent_and_failclosed(self):
         """Gate-2 findings (run_1141ea02): delete decision must be order-independent
         and fail-closed. git getopt interleaves flags/operands, so a delete flag
         AFTER the ref is still a delete; a bare delete with no operand must gate."""
-        from core.security_hooks import _is_irreversible_external_op as f
         # HIGH: flag-after-ref branch delete must STAY gated (was fail-open)
-        assert f("git push origin mybranch --delete") is True
-        assert f("git push origin main -d") is True
+        assert _is_irreversible_external_op("git push origin mybranch --delete") is True
+        assert _is_irreversible_external_op("git push origin main -d") is True
         # tag delete with flag-after-ref stays REVERSIBLE (order-independent both ways)
-        assert f("git push origin refs/tags/v1 --delete") is False
+        assert _is_irreversible_external_op("git push origin refs/tags/v1 --delete") is False
         # MED: bare --delete / -d with no ref operand → fail closed (gated)
-        assert f("git push origin --delete") is True
-        assert f("git push origin -d") is True
+        assert _is_irreversible_external_op("git push origin --delete") is True
+        assert _is_irreversible_external_op("git push origin -d") is True
         # mixed under one --delete, flag-after-ref ordering → branch half gates
-        assert f("git push origin refs/tags/v1 refs/heads/main --delete") is True
+        assert _is_irreversible_external_op("git push origin refs/tags/v1 refs/heads/main --delete") is True
         # security LOW-1: embedded ':' / whitespace in a "tag" is NOT a tag → gated
-        assert f("git push origin :refs/tags/v1:refs/heads/main") is True
+        assert _is_irreversible_external_op("git push origin :refs/tags/v1:refs/heads/main") is True
         # normal non-delete pushes unaffected (remote positional not misread)
-        assert f("git push origin main") is False
-        assert f("git push origin src:dst") is False
-        assert f("git push origin refs/tags/v1.0.0") is False  # a normal (non-delete) tag push
+        assert _is_irreversible_external_op("git push origin main") is False
+        assert _is_irreversible_external_op("git push origin src:dst") is False
+        assert _is_irreversible_external_op("git push origin refs/tags/v1.0.0") is False  # a normal (non-delete) tag push
 
 
 # ---------------------------------------------------------------------------

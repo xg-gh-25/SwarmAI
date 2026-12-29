@@ -10,8 +10,8 @@ Real files under a tmp workspace (SWARMWS), the real gate and core.preserve. Inv
     ``cd`` the command states) is refused, with the way through; nothing is saved;
   - a Bash write to a governance file (a context file read into every prompt) is refused,
     pointing to Edit;
-  - a whole Brain or store root is the approval list's (§3.1 item 6): asked, and nothing
-    is saved before the person answers;
+  - moving a whole Brain or store root is the approval list's (§3.1 item 6): asked, and nothing
+    is saved before the person answers (deleting one: tests/test_asked_list_at_exec_time.py);
   - what passed before still passes (a new file, a store file as a copy's source, mkdir).
 """
 from __future__ import annotations
@@ -138,32 +138,17 @@ def test_a_bash_write_to_a_governance_file_is_refused_pointing_to_edit(ws, tmp_p
 
 
 @pytest.mark.parametrize("cmd", [
-    "rm -rf {ws}/Projects/X",
     "mv {ws}/Projects/X /tmp/elsewhere",
-    "rm -rf Projects/X",
-    "rm -rf {ws}/Knowledge/Library",
+    "mv Projects/X /tmp/elsewhere",
     "mv .context /tmp/ctx",
-    "rm -rf Projects/X  # it's unparseable: the signature in the text counts",
 ])
-def test_a_whole_brain_or_store_root_is_asked_and_not_saved(ws, tmp_path, cmd):
+def test_moving_a_whole_brain_or_store_root_is_asked_and_not_saved(ws, tmp_path, cmd):
     asked: list = []
     result = _run(cmd.format(ws=ws), ws, asked)
     assert _denied(result) and len(asked) == 1
     assert "User denied" in _reason(result) and "[rule: store_root]" in _reason(result)
     assert preserve.list_entries() == []
     assert (ws / "Projects" / "X" / "doc.md").exists()
-
-
-def test_an_approved_brain_delete_lets_the_rm_shim_delete_that_path(ws, tmp_path):
-    """After the person approves deleting a Brain, the rm shim's approval file names it
-    (core/exec_shims.approve_deletes), and only it."""
-    from core import exec_shims
-    asked: list = []
-    result = _run(f"rm -rf {ws}/Projects/X", ws, asked, answer="approve")
-    assert result["decision"] == "approve" and len(asked) == 1
-    approved = (exec_shims.shim_root() / exec_shims.APPROVED_FILE).read_text().split()
-    # <expiry> <the session that approved> <the real path>
-    assert approved[1:] == ["s", str((ws / "Projects" / "X").resolve())]
 
 
 @pytest.mark.parametrize("cmd", [
@@ -179,7 +164,11 @@ def test_what_passed_before_still_passes(ws, tmp_path, cmd):
 
 def test_store_actions_per_verb(ws):
     """dd trips its own pattern rule first, so its store action is checked directly."""
-    from core.security_hooks import _irreplaceable_store_actions as acts
+    from core import security_hooks as sh
+
+    def acts(command):
+        return {a for seg, _cur in sh._segments_with_dirs(command)
+                for _op, a in sh._store_segment_targets(sh._command_words(seg))}
     p = f"{ws}/Projects/X"
     assert acts(f"dd if=/dev/zero of={p}/doc.md") == {"overwrite"}
     assert acts(f"tee {p}/doc.md < /dev/null") == {"overwrite"}

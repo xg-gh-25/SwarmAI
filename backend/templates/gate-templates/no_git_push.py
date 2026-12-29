@@ -36,7 +36,7 @@ a line nested too deep and a line that cannot be split into words. A commit mess
 file body that only talks about ``git push`` is not a command and passes.
 
 What it is not: a security boundary. Like the product's own check of a reserved push
-(``core.security_hooks._is_reserved_action``), it keeps a session from pushing by habit or
+(``core.exec_guard``), it keeps a session from pushing by habit or
 by mistake. It does not see an alias already in a git config file, a command git runs from
 a config file, or a program that pushes by itself (``python -c``, a script written first):
 the credentials a session gets are the control behind it. Standard library only.

@@ -12,9 +12,8 @@ These call it before they let a call through (design: the user's 2026-12-03 spli
   into the app data dir.
 - git discards of uncommitted work (``reset --hard``, ``checkout -- f``,
   ``restore``, ``clean -f``, ...) and ``git stash drop`` / ``clear``: the exec-time git
-  shim (core/exec_shims → core/exec_guard) on the repository git itself names, or, for a
-  call that bypasses the shim, ``dangerous_command_gate`` when it runs in the session's
-  own directory. Whatever the command discards, ``preserve_git_worktree`` keeps the WHOLE repository's uncommitted state
+  wrapper (core/exec_shims → core/exec_guard) on the repository git itself names. Whatever
+  the command discards, ``preserve_git_worktree`` keeps the WHOLE repository's uncommitted state
   (index, tracked changes and untracked files) as one stash-shaped commit at
   ``refs/swarm-preserved/<id>``; ``preserve_git_stashes`` keeps every current stash
   entry's commit at ``refs/swarm-preserved/<id>-stash-<n>``. The shared stash list

@@ -65,7 +65,6 @@ def _verdict(command, cwd):
     "git push ssh://git@github.com/acme/widget.git main",
     "git push ssh://jane@github.com:22/acme/widget main",
     "git status && git push origin main",
-    "git -c alias.p=push p",
     "git push origin 'refs/heads/*:refs/heads/*'",
 ])
 def test_push_of_the_bound_branch_is_routed_to_ship_now(repo, command):

@@ -129,7 +129,7 @@ def test_direct_pytest_in_a_run_passes_the_chain(ws):
 
 def test_the_strict_manager_sees_an_approval_request(ws):
     # the harness must not pass a command because a mock claimed it was approved
-    hits = _chain("git push --force origin main")
+    hits = _chain("kill -9 4242")
     assert hits, "a dangerous command must be denied or sent for approval"
 
 

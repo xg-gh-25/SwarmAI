@@ -6,11 +6,12 @@
    (the shared mirror, the Host's bundle, the hive-work root, the release: all as a task's),
    detached and never returned;
 2. gives it what a task's commands have on this Hive (``_environment``): the order's own
-   TMPDIR and cargo target, the exec-time ``git`` / ``rm`` shims and, when a task workspace of
+   TMPDIR and cargo target, the exec-time wrappers (core/exec_shims; nobody can be asked, and
+   what the product reserves for the person is refused) and, when a task workspace of
    the same repository is here and its setup succeeded, the PATH entries and variables that
    setup collected and the dependency directories the repository declares (``.swarmai/
    pipeline.toml`` ``[worktree] link``), linked from it. The daemon's credentials are taken out;
-3. asks the command policy a task's shell is under (``security_hooks.unattended_refusal``);
+3. asks what a task's gates read before a command runs (``security_hooks.unattended_refusal``);
 4. runs the argv in a process group of its own. No shell reads the argv: the only shell text
    is ``_LAUNCH``, a constant that reads the environment file and ``exec``s its arguments.
    Output goes straight into the log file, so nothing between the command and the log can
@@ -35,7 +36,6 @@ import json
 import logging
 import os
 import re
-import shlex
 import shutil
 import stat
 import subprocess
@@ -240,10 +240,9 @@ async def _run_in(ws: Path, e: _Exec) -> tuple[str, Optional[str]]:
         return wire.FAILED, f"the commit has no directory {e.cwd!r}"
     env, e.note = await asyncio.to_thread(_environment, ws, e, root)
     from core import exec_shims
-    shims: dict[str, Any] = {}
-    env = await asyncio.to_thread(exec_shims.agent_env, env, shims)
-    # the argv as the one shell line that means exactly it: what the policy reads, never run
-    why = await unattended_refusal(shlex.join(e.argv), str(cwd), shims=bool(shims.get(exec_shims.CONTEXT_KEY)))
+    from core.project_agent import RESERVED_ACTIONS
+    env = exec_shims.nobody_to_ask(await asyncio.to_thread(exec_shims.agent_env, env), RESERVED_ACTIONS)
+    why = await unattended_refusal(e.argv, str(cwd))
     if why:
         return wire.REFUSED, why
     log = _dir(e.id) / "output.log"

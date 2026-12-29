@@ -38,9 +38,8 @@ CLASSES = HOST_CLASSES | {REMOTE_CODE, OFF_MACHINE, IRREVERSIBLE_EXTERNAL, DESTR
 #: the product's own dangerous patterns (core/security_hooks DEFAULT_DANGEROUS_PATTERNS)
 #: and what each touches. A pattern the person added is not here: ``unknown``.
 _PATTERN_CLASS = {
-    # sudo can run anything: the gate gives it a host class only for a program it
-    # allows (security_hooks._host_answerable_shape), so ``sudo …`` is the person's
-    "sudo *": HIVE_LOCAL,
+    # sudo can run anything: the person's
+    "sudo *": UNKNOWN,
     "chmod 777 *": HIVE_LOCAL,
     "chmod -R 777 *": HIVE_LOCAL,
     "chown -R * /": HIVE_LOCAL,
@@ -58,6 +57,7 @@ _PATTERN_CLASS = {
     "curl *|sh*": REMOTE_CODE,
     "wget *|bash*": REMOTE_CODE,
     "wget *|sh*": REMOTE_CODE,
+    "*sh -c $(curl *": REMOTE_CODE,
 }
 
 #: the dangerous-command gate's named rules. Only the approval list of design

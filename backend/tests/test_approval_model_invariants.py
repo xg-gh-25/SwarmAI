@@ -21,7 +21,8 @@ Where each invariant is held:
   5 test_a_pre_commit_hook_discard_makes_no_save;
   6 tests/test_bash_store_files.py;
   7 tests/test_store_backup.py::test_default_reserve_is_fixed_not_a_share_of_a_large_disk;
-  8 test_each_list_item_gets_a_card, test_a_code_host_declared_in_a_profile_is_covered;
+  8 tests/test_asked_list_at_exec_time.py (the card), test_the_list_names_each_remote_effect,
+    test_a_code_host_declared_in_a_profile_is_covered;
   9 test_no_old_rule_outside_the_list_writes_a_prompted_row.
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import socket
 import subprocess
 import threading
@@ -108,8 +110,9 @@ def _repo(path: Path, *, remote: "Path | None" = None) -> Path:
 def _swarm_shim_dir(d: str) -> bool:
     """Whether *d* holds a SwarmAI exec shim (core/exec_shims writes its name on line 2)."""
     try:
-        with open(os.path.join(d, "git"), "rb") as fh:
-            return b"SwarmAI git shim" in fh.read(200)
+        with open(os.path.join(d, os.path.basename(d) if "exec-shims" in d and not d.endswith("bin") else "git"),
+                  "rb") as fh:
+            return b"SwarmAI" in fh.read(200)
     except OSError:
         return False
 
@@ -154,12 +157,17 @@ def _pm(answer="deny"):
     return pm
 
 
-def _gate(pm, ctx=None, shimmed=True):
+def _gate(pm, ctx=None):
     from core.security_hooks import create_dangerous_command_gate
-    ctx = ctx if ctx is not None else {"sdk_session_id": ME}
-    if shimmed:
-        exec_shims.agent_env({}, ctx)          # installs the shims and marks the session
-    return create_dangerous_command_gate(ctx, ME, pm, enable_human_approval=True)
+    return create_dangerous_command_gate(ctx or {"sdk_session_id": ME}, ME, pm, enable_human_approval=True)
+
+
+def _listed(command, cwd="/"):
+    """What the wrappers' judge says a call does (core/exec_guard), None when it is not listed."""
+    from core import security_hooks as sh
+    words = shlex.split(command)
+    return "administrator" if words[0] in ("sudo", "doas") else sh._segment_remote_effect(words) or (
+        "publish" if "publish_release" in sh._segment_reserved(words) else None)
 
 
 def _bash(gate, command, cwd="/"):
@@ -214,6 +222,7 @@ REPLAY = [
     ("irreversible_external", "gh api -X DELETE repos/o/r/hooks/1", "asked: item 2"),
     ("irreversible_external", "gh api -X PUT repos/o/r/collaborators/u", "asked: item 3"),
     ("other", "sudo ls /root", "asked: item 7"),
+    ("other", "kill -9 4242", "asked: item 7"),
 ]
 
 
@@ -225,11 +234,13 @@ def test_replay_maps_every_real_prompt_to_the_list_or_a_verdict(_iso, tmp_path, 
     verdicts are held by invariants 2-4)."""
     (tmp_path / "v11").mkdir(exist_ok=True)
     pm = _pm()
-    result = _bash(_gate(pm), command.format(ws=_iso.ws), cwd=tmp_path)
-    if now.startswith("asked"):
-        assert len(pm.asked) == 1, command
+    command = command.format(ws=_iso.ws)
+    result = _bash(_gate(pm), command, cwd=tmp_path)
+    listed = _listed(command) if category in ("irreversible_external", "other") and "<<" not in command else None
+    if now.startswith("asked"):       # by the gate itself, or by the wrapper when it runs
+        assert len(pm.asked) + bool(listed) == 1, command
         return
-    assert pm.asked == [], command
+    assert pm.asked == [] and listed is None, command
     if "refused" in now:
         assert _denied(result) and "absolute path" in _reason(result)
     elif "saved first" in now and "shim" not in now:
@@ -321,7 +332,7 @@ def test_an_alias_that_cannot_be_read_is_refused(tmp_path, monkeypatch):
         raise subprocess.TimeoutExpired(a[0] if a else "git", 10)
     monkeypatch.setattr(exec_guard.subprocess, "run", _hang)
     with pytest.raises(exec_guard._Unreadable):
-        exec_guard._discard_calls(["git", "undo"], str(tmp_path), "")
+        exec_guard._git_calls(["git", "undo"], str(tmp_path))
 
 
 def test_an_alias_chain_deeper_than_followed_is_refused(tmp_path, shims):
@@ -493,9 +504,11 @@ def test_rm_shim_refuses_every_protected_root(_iso, tmp_path, shims, monkeypatch
                str(preserve.store_dir()), str(exec_shims.shim_root()),
                str(exec_shims.shim_root() / exec_shims.PROTECTED_FILE), str(deep_parent)]
     preserve.store_dir().mkdir(parents=True, exist_ok=True)
+    brains = {str(late_brain), str(_iso.ws / "Projects" / "X")}
     for t in targets:
         out = shims.run(f"rm -rf '{t}'", tmp_path)
-        assert out.returncode != 0 and "SwarmAI refused" in out.stderr, (t, out.stderr)
+        why = "the person approves first" if t in brains else "SwarmAI refused"
+        assert out.returncode != 0 and why in out.stderr, (t, out.stderr)
     # run from inside the shims' own directory: nothing there is deleted
     out = shims.run("rm -rf git", exec_shims.bin_dir())
     assert out.returncode != 0 and "exec-time checks" in out.stderr
@@ -518,16 +531,17 @@ def test_rm_shim_passes_build_dirs_and_a_clean_pushed_worktree(_iso, tmp_path, s
 
 
 def test_rm_shim_lets_an_approved_brain_delete_through(_iso, tmp_path, shims):
-    """Only in the session whose person approved it, until it expires."""
-    brain = _iso.ws / "Projects" / "X"
-    assert shims.run(f"rm -rf {brain}", tmp_path, {"SWARM_APP_SESSION_ID": "s1"}).returncode != 0
-    exec_shims.approve_deletes([str(brain)], "s1")
-    assert shims.run(f"rm -rf {brain}", tmp_path, {"SWARM_APP_SESSION_ID": "s2"}).returncode != 0
-    assert shims.run(f"rm -rf {brain}", tmp_path, {"SWARM_APP_SESSION_ID": "s1"}).returncode == 0
+    """That Brain only, until the approval expires."""
+    brain, other = _iso.ws / "Projects" / "X", _iso.ws / "Projects" / "Y"
+    other.mkdir()
+    assert shims.run(f"rm -rf {brain}", tmp_path).returncode != 0
+    exec_shims.add_approval("rm", str(brain.resolve()))
+    assert shims.run(f"rm -rf {other}", tmp_path).returncode != 0
+    assert shims.run(f"rm -rf {brain}", tmp_path).returncode == 0
     assert shims.rm_ran() == [f"-rf {brain}"]
     (exec_shims.shim_root() / exec_shims.APPROVED_FILE).unlink()
-    exec_shims.approve_deletes([str(brain)], "s1", ttl=-5)          # an expired approval
-    assert shims.run(f"rm -rf {brain}", tmp_path, {"SWARM_APP_SESSION_ID": "s1"}).returncode != 0
+    exec_shims.add_approval("rm", str(brain.resolve()), ttl=-5)          # an expired approval
+    assert shims.run(f"rm -rf {brain}", tmp_path).returncode != 0
     assert shims.rm_ran() == [f"-rf {brain}"]
 
 
@@ -550,14 +564,6 @@ def test_rm_shim_refuses_directories_when_its_list_is_missing(_iso, tmp_path, sh
     out = shims.run(f"rm -rf {work}", tmp_path)
     assert out.returncode != 0 and "list of protected directories" in out.stderr
     assert shims.rm_ran() == []
-
-
-def test_covered_only_while_the_shim_files_exist(_iso):
-    ctx: dict = {}
-    exec_shims.agent_env({}, ctx)
-    assert exec_shims.covers_session(ctx)
-    (exec_shims.bin_dir() / "rm").unlink()
-    assert not exec_shims.covers_session(ctx)
 
 
 def test_rm_shim_steps_aside_inside_git(_iso, tmp_path, shims):
@@ -600,115 +606,6 @@ def test_windows_paths_are_written_in_their_git_bash_form(monkeypatch):
     assert exec_shims.sh_path("C:\\Users\\a\\.swarm-ai\\exec-shims\\bin") == \
         "/c/Users/a/.swarm-ai/exec-shims/bin"
     assert exec_shims.sh_path("D:\\") == "/d/"
-    assert "'/c/Users/a/bin:'" in exec_shims._prepend_line(exec_shims.sh_path("C:\\Users\\a\\bin"))
-
-
-@pytest.mark.parametrize("command", [
-    "/bin/rm -rf ~/Documents",
-    "PATH=/usr/bin:/bin rm -rf $X",
-    "find . -print0 | xargs -0 /bin/rm -rf ~/x",
-    'R=$(command -v rm); "$R" -rf ~/x',
-    "path=(/bin $path); rm -rf ~/x",
-    "sh -c '/bin/rm -rf ~/x'",
-    "eval '/bin/rm -rf ~/x'",
-    "echo '/bin/rm -rf ~/x' | sh",
-    "echo '/bin/rm --recursive --force ~/x' | sh",
-    "echo '/bin/rm -rf ~/x' |& sh",
-    "echo -n /bin/rm -rf ~/x | bash",
-    "{ echo '/bin/rm -rf ~/x'; } | sh",
-    "for i in 1; do echo '/bin/rm -rf ~/x'; done | sh",
-    "echo '/bin/rm -rf ~/x' | bash -",
-    "sh <(echo '/bin/rm -rf ~/x')",
-    "sh < <(echo '/bin/rm -rf ~/x')",
-    "; ".join(["echo a b c d e f g h i"] * 8) + "; echo '/bin/rm -rf ~/x' | sh",
-    "{ echo '/bin/rm -rf ~/x'; " + " ".join(f"echo a{k};" for k in range(80)) + " } | sh",
-    "bash <<< '/bin/rm -rf ~/x'",
-    "echo hi # note\n/bin/rm -rf ~/x",               # a comment ends at its own line
-    "# note\n/bin/rm -rf ~/x",
-    "echo a#b; /bin/rm -rf ~/x",                      # a # inside a word is no comment
-    "x() { echo '/bin/rm -rf ~/x'; }; x | sh",          # a function piped into a shell
-    "function x { echo '/bin/rm -rf ~/x'; }; x | sh",
-])
-def test_a_call_that_bypasses_the_shims_gets_the_text_fallback(_iso, command):
-    """The shims are a helper, not a boundary (§3.2): in a session that has them, a call
-    that would skip them is judged by the gate's text rules, still without asking."""
-    pm = _pm()
-    result = _bash(_gate(pm), command, cwd=_iso.home)
-    assert pm.asked == []
-    assert _denied(result) and "[rule: rm_unresolved_target]" in _reason(result)
-
-
-@pytest.mark.parametrize("command, cwd", [
-    ("rm -rf build && cat i.sh | sh", "home"),        # the rm is plain
-    ("echo 'rm -rf ~/x' | sh", "home"),               # the piped script's rm is plain
-    ("sh -c '/bin/rm -rf ./b'", "tmp"),               # a path to rm, in a temp directory
-    ("echo '/bin/rm -rf ./b' | sh", "tmp"),
-    # a process substitution that feeds no shell: the text after it is not a script
-    ("diff <(cat a) <(cat b); bash build.sh; echo '/bin/rm -rf ~/x is not run'", "home"),
-])
-def test_only_what_skips_the_shims_gets_the_text_fallback(_iso, tmp_path, monkeypatch, command, cwd):
-    """A plain rm the shim checks at run time is not judged by the text, even beside a pipe
-    into a shell; a script handed to a shell is judged in the directory it runs in."""
-    from core import security_hooks as sh
-    # wherever TMPDIR puts the test's directory, it stands for one under /tmp
-    monkeypatch.setattr(sh, "_SAFE_RM_PREFIXES", (*sh._SAFE_RM_PREFIXES, f"{tmp_path}/"))
-    pm = _pm()
-    where = _iso.home if cwd == "home" else tmp_path
-    result = _bash(_gate(pm), command, cwd=where)
-    assert pm.asked == [] and not _denied(result), _reason(result)
-
-
-_NO_RM = [                                  # a program in a variable that is not given rm
-    "$PY -m pytest -rfE tests/test_a.py",
-    "PY=.venv/bin/python; $PY -m pytest -rf tests/test_a.py",
-]
-
-
-@pytest.mark.parametrize("command", _NO_RM + [
-    'rm -rf build; "$PY" x.py',
-    'rm -rf build; "$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs',
-    "D=$(mktemp -d); env -u A ls; rm -rf $D",
-    "env -u A ls; rm -rf build", "env --unset=A ls; rm -rf build",
-    'find "$D" -name x; rm -rf build',
-])
-def test_a_program_in_a_variable_does_not_hide_a_plain_rm(_iso, command):
-    pm = _pm()
-    result = _bash(_gate(pm), command, cwd=_iso.home)
-    assert pm.asked == [] and not _denied(result), _reason(result)
-
-
-@pytest.mark.parametrize("command", _NO_RM)
-def test_a_program_in_a_variable_is_no_rm_without_the_shims(_iso, command):
-    assert not _denied(_bash(_gate(_pm(), shimmed=False), command, cwd=_iso.home))
-
-
-@pytest.mark.parametrize("before", ["", "ls; "])
-@pytest.mark.parametrize("command", [
-    "/bin/rm -rf ~/x",
-    'R=rm; "$R" -rf ~/x', "R=/bin/rm; $R -rf ~/x", "export R='rm'; $R -rf ~/x",
-    "R=$(which rm); $R -rf ~/x", "R=rm; ls | xargs $R -rf",
-    "PATH=/bin rm -rf ~/x", "export PATH=/bin; rm -rf ~/x",
-    "env -i rm -rf ~/x", "env -iu A rm -rf ~/x", "env -u PATH rm -rf ~/x",
-    "env --unset=PATH rm -rf ~/x",
-    "ls | xargs /bin/rm -rf", "find ~/x -exec /bin/rm -rf {} +",
-    "sh -c '/bin/rm -rf ~/x'",
-])
-def test_an_rm_the_shim_does_not_see_stays_refused(_iso, command, before):
-    pm = _pm("approve")
-    result = _bash(_gate(pm), before + command, cwd=_iso.home)
-    assert pm.asked == []
-    assert _denied(result) and "[rule: rm_unresolved_target]" in _reason(result)
-
-
-def test_an_rm_as_administrator_does_not_run_unasked(_iso):
-    pm = _pm()
-    assert _denied(_bash(_gate(pm), "ls; sudo rm -rf ~/x", cwd=_iso.home)) and len(pm.asked) == 1
-
-
-def test_a_script_after_a_cd_is_not_judged_in_the_old_directory(_iso, tmp_path):
-    pm = _pm()
-    result = _bash(_gate(pm), f"cd {_iso.home} && sh -c '/bin/rm -rf ./b'", cwd=tmp_path)
-    assert _denied(result) and "[rule: rm_unresolved_target]" in _reason(result)
 
 
 def test_a_wrapper_given_by_its_path_is_unwrapped_by_every_reader():
@@ -752,69 +649,35 @@ def test_a_non_discard_git_call_runs_the_real_git_without_the_backend(tmp_path, 
 
 # ── 8: the list, item by item ────────────────────────────────────────────────
 
-LIST_INPUTS = [
-    ("1 rewrite remote history", "git push --force origin main"),
-    ("2 delete on the remote", "git push origin --delete topic"),
-    ("2 delete on the code host", "gh repo delete o/r --yes"),
-    ("3 visibility", "gh repo edit o/r --visibility private"),
-    ("3 collaborators", "gh api -X PUT repos/o/r/collaborators/u"),
-    ("3 visibility (REST private)", "gh api -X PATCH repos/o/r -F private=true"),
-    ("3 visibility (a body from a file)", "gh api -X PATCH repos/o/r --input body.json"),
-    ("3 transfer (a body from a file)", "gh api repos/o/r/transfer --input body.json"),
-    ("3 visibility (GraphQL)",
-     "gh api graphql -f query='mutation{updateRepository(input:{repositoryId:\"x\"}){c}}'"),
-    ("1 rewrite, git by its path", "/usr/bin/git push -f origin main"),
-    ("1 rewrite, a wrapper by its path", "/usr/bin/env git push -f origin main"),
-    ("3 a GraphQL call SwarmAI cannot read", "gh api graphql -F query=@mutation.graphql"),
-    ("3 visibility, a full URL", "gh api https://api.github.com/repos/o/r -X PATCH --input f.json"),
-    ("2 delete, GraphQL at a full URL", "gh api https://api.github.com/graphql "
+LIST_CALLS = [
+    ("rewrite", "git push --force origin main"),
+    ("delete", "git push origin --delete topic"),
+    ("delete", "gh repo delete o/r --yes"),
+    ("visibility", "gh repo edit o/r --visibility private"),
+    ("collaborators", "gh api -X PUT repos/o/r/collaborators/u"),
+    ("visibility", "gh api -X PATCH repos/o/r -F private=true"),
+    ("visibility", "gh api -X PATCH repos/o/r --input body.json"),
+    ("transfer", "gh api repos/o/r/transfer --input body.json"),
+    ("visibility", "gh api graphql -f query='mutation{updateRepository(input:{repositoryId:\"x\"}){c}}'"),
+    ("unknown", "gh api graphql -F query=@mutation.graphql"),
+    ("visibility", "gh api https://api.github.com/repos/o/r -X PATCH --input f.json"),
+    ("delete", "gh api https://api.github.com/graphql "
      "-f query='mutation{deleteRepository(input:{repositoryId:\"R_x\"}){clientMutationId}}'"),
-    ("2 delete, GraphQL at /graphql",
-     "gh api /graphql -f query='mutation{deleteRepository(input:{repositoryId:\"R_x\"}){c}}'"),
-    ("2 delete, GitHub Enterprise", "gh api https://ghe.example.com/api/v3/repos/o/r -X DELETE"),
-    ("3 a GraphQL query in a variable", 'gh api graphql -f query="$Q"'),
-    ("3 a GraphQL query in a variable, apostrophes in comments",
-     "# check the repo's state\ngh api graphql -f query=\"$Q\"  # don't cache"),
-    ("2 delete, apostrophes in comments", "# the repo's done\ngh repo delete o/r --yes # don't"),
-    ("2 delete after a commented command",
-     "echo hi # it's\ngh repo delete o/r --yes # don't"),
-    ("3 a GraphQL query in a variable after a commented command",
-     "echo hi # it's\ngh api graphql -f query=\"$Q\" # don't"),
-    ("1 rewrite after a # inside a word", "curl -s https://x.test/#top && git push -f origin main"),
-    ("2 delete after $'...' quoting", "echo $'\\'' ; gh repo delete o/r --yes # '"),
-    ("3 a field name in a variable", 'gh api repos/o/r -X PATCH -f "$KV"'),
-    ("4 publish", "npm publish"),
-    ("4 publish", "gh release create v1.0 dist/*"),
-    ("6 a whole Brain", "rm -rf Projects/X"),
-    ("6 a store root", "mv Knowledge/Library /tmp/lib"),
-    ("7 system-level", "sudo ls /root"),
-    ("7 system-level", "kill -9 4242"),
+    ("delete", "gh api /graphql -f query='mutation{deleteRepository(input:{repositoryId:\"R_x\"}){c}}'"),
+    ("delete", "gh api https://ghe.example.com/api/v3/repos/o/r -X DELETE"),
+    ("publish", "npm publish"),
+    ("publish", "gh release create v1.0 dist/x"),
+    (None, "gh api graphql -f query='query($o:String!){repository(owner:$o,name:\"r\"){id}}' -f o=x"),
+    (None, "gh api repos/o/r -X PATCH -f description='was $D'"),
+    (None, "gh api graphql -f query=@x"),                      # -f sends @x as it is
 ]
 
 
-@pytest.mark.parametrize("item, command", LIST_INPUTS)
-def test_each_list_item_gets_a_card(_iso, item, command):
-    """Invariant 8: each item of §3.1 asks once, with a plain card: what it does, the
-    target, whether it can be undone (no rule id)."""
-    pm = _pm()
-    result = _bash(_gate(pm), command, cwd=_iso.ws)
-    assert _denied(result) and len(pm.asked) == 1, item
-    card = pm.asked[0]["reason"].splitlines()
-    assert len(card) == 3 and card[1].startswith("Target: ") and "[rule:" not in card[0]
-    assert pm.asked[0]["options"] == ["approve", "deny"]
-
-
-@pytest.mark.parametrize("command", [
-    "gh api graphql -f query='query($o:String!){repository(owner:$o,name:\"r\"){id}}' -f o=x",
-    'gh api repos/o/r -X PATCH -f description="$D"',   # the field is named: not visibility
-    "gh api graphql -f query=@x",                      # -f sends @x as it is
-])
-def test_code_host_calls_the_text_shows_are_not_asked(_iso, command):
-    """Invariant 9: a GraphQL read with variables in a single-quoted query, or a write
-    whose fields are named, is not on the list."""
-    pm = _pm()
-    result = _bash(_gate(pm), command, cwd=_iso.ws)
-    assert pm.asked == [] and not _denied(result), _reason(result)
+@pytest.mark.parametrize("effect, command", LIST_CALLS)
+def test_the_list_names_each_remote_effect(_iso, effect, command):
+    """Invariant 8: what the wrappers' judge finds in the real arguments of each remote item
+    of §3.1; the card is tests/test_asked_list_at_exec_time.py's."""
+    assert _listed(command) == effect
 
 
 def test_item_5_and_8_still_ask(_iso, monkeypatch):
@@ -860,19 +723,16 @@ def test_a_code_host_declared_in_a_profile_is_covered(_iso, tmp_path, monkeypatc
                            ("glab repo view g/r", 0),
                            ("glab api projects/1", 0),
                            ("gh repo delete o/r --yes", 1)):      # the shipped one still holds
-        pm = _pm()
-        _bash(_gate(pm), command)
-        assert len(pm.asked) == asked, command
-    # an unparseable command: the declared words in the text are enough
-    assert sh._is_irreversible_external_op("glab repo delete g/r # it's gone")
+        assert bool(_listed(command)) == bool(asked), command
+    exec_shims.install()                                          # and it gets a wrapper
+    assert (exec_shims.bin_dir() / "glab" / "glab").exists()
 
 
 # ── 9: nothing outside the list asks ─────────────────────────────────────────
 
 def test_no_old_rule_outside_the_list_writes_a_prompted_row(_iso, tmp_path, monkeypatch):
-    """Invariant 9: one input per old rule of §4 that left the list, in a session with the
-    shims and in one without them: no prompt, and no gate row with prompted: true. Every
-    prompted row any rule writes belongs to the list."""
+    """Invariant 9: one input per old rule of §4 that left the list: no prompt, and no gate row
+    with prompted: true. Every prompted row any rule writes belongs to the list."""
     from core import session_registry
     repo = _repo(tmp_path / "repo")
     (repo / "f.txt").write_text("sibling edit\n")
@@ -895,21 +755,20 @@ def test_no_old_rule_outside_the_list_writes_a_prompted_row(_iso, tmp_path, monk
         ("irreversible_external (narrowed)", "gh api -X PATCH repos/o/r -f has_wiki=false",
          tmp_path),
     ]
-    for shimmed in (True, False):
-        for rule, command, cwd in old_rules:
-            pm = _pm(answer="approve")
-            ctx = dict(me)
-            _bash(_gate(pm, ctx, shimmed=shimmed), command, cwd)
-            assert pm.asked == [], (rule, command, shimmed)
+    for rule, command, cwd in old_rules:
+        pm = _pm(answer="approve")
+        _bash(_gate(pm, dict(me)), command, cwd)
+        assert pm.asked == [], (rule, command)
     rows = _rows(tmp_path)
     assert rows, "the refusals and saves above are logged"
     assert not [r for r in rows if r.get("prompted")]
     # and the rows that do say prompted are list items only
     pm = _pm(answer="deny")
-    for _item, command in LIST_INPUTS:
+    asked = ("kill -9 4242", "chmod 777 x", "mv Projects/X /tmp/x")
+    for command in asked:
         _bash(_gate(pm), command, cwd=_iso.ws)
     prompted = [r for r in _rows(tmp_path) if r.get("prompted")]
-    assert len(prompted) == len(LIST_INPUTS)
+    assert len(prompted) == len(asked)
     assert all(r["rule"] in LIST_RULES or r["rule"].startswith(LIST_RULES_PREFIX)
                for r in prompted)
 
@@ -945,7 +804,7 @@ def test_a_cancelled_prompt_writes_a_row(tmp_path, monkeypatch, which):
     pm.request_decision = _cancelled  # type: ignore[method-assign]
     if which == "bash":
         gate = create_dangerous_command_gate({"sdk_session_id": ME}, ME, pm, True)
-        event = {"tool_name": "Bash", "tool_input": {"command": "git push -f origin main"}}
+        event = {"tool_name": "Bash", "tool_input": {"command": "kill -9 4242"}}
     else:
         gate = create_external_approval_gate({"sdk_session_id": ME}, ME, pm, True)
         event = {"tool_name": "mcp__slack__send_message", "tool_input": {}}
@@ -971,9 +830,6 @@ def test_agent_env_puts_the_shims_first_and_keeps_a_work_orders_env_file(tmp_pat
     assert "/order/bin" in path.split(":")
     plain = exec_shims.agent_env({})
     assert plain[exec_shims.ENV_FILE_VAR].endswith("env.sh")
-    ctx: dict = {}
-    exec_shims.agent_env({}, ctx)
-    assert exec_shims.covers_session(ctx)
 
 
 def test_every_cli_spawn_env_builder_injects_the_shims(monkeypatch):
@@ -991,4 +847,4 @@ def test_every_cli_spawn_env_builder_injects_the_shims(monkeypatch):
     import inspect
     from core import prompt_builder
     src = inspect.getsource(prompt_builder.PromptBuilder.build_options)
-    assert "exec_shims.agent_env(session_env, session_context)" in src
+    assert "exec_shims.agent_env(session_env)" in src

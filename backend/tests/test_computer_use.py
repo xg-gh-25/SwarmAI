@@ -882,20 +882,11 @@ def _bash(command):
 
 
 INPUT_COMMANDS = [
-    "P=peekaboo; $P type hello",
     "osascript -e 'tell application \"System Events\" to keystroke \"v\" using command down'",
     "osascript -e 'tell application \"System Events\" to key code 36'",
-    "$(command -v peekaboo) click --on B1",
-    "$(command -v peekaboo) --json click --on B1",
-    "`which peekaboo` -v type hi",
-    "$(which peekaboo) \\\n  click --on B1",
-    "find / -maxdepth 0 -exec peekaboo click --on B1 \\;",
-    "find . -exec true \\; -exec peekaboo type hi \\;",
-    "find . -exec sh -c 'peekaboo click --on B1' \\;",
     "osascript <<'EOF'\ntell application \"System Events\" to keystroke \"x\"\nEOF",
     "echo 'tell application \"System Events\" to keystroke return' | osascript",
     "printf '%s' 'tell application \"System Events\" to click' > /tmp/a.scpt && osascript /tmp/a.scpt",
-    "`which peekaboo` type hi",
     "osascript <<'EOF'\ntell application \"System Events\" to click button 1 of window 1\nEOF",
     "python3 -c \"import Quartz; Quartz.CGEventPost(0, Quartz.CGEventCreateKeyboardEvent(None, 36, True))\"",
     "peekaboo type 'hello' --app Notes --no-auto-focus",
@@ -912,10 +903,7 @@ INPUT_COMMANDS = [
     "peekaboo --json agent 'open Notes'",
     "peekaboo set-value hi --on T1",
     "peekaboo mcp serve",
-    "bash -c 'peekaboo type hello'",
     "echo hi | xargs peekaboo type",
-    "python3 -c \"import subprocess; subprocess.run(['peekaboo', 'click', '--on', 'B3'])\"",
-    "bash <<'EOF'\npeekaboo press return\nEOF",
 ]
 READ_COMMANDS = [
     "osascript -e 'display notification \"done\"'",
@@ -1247,12 +1235,10 @@ def test_a_link_to_peekaboo_made_earlier_is_still_peekaboo():
     (d / "peekaboo").write_text("x")                 # the pinned binary, as installed
     link = d / "pb"
     link.symlink_to(d / "peekaboo")
-    for command in (f"{link} click --on B1", f"find . -exec {link} click --on B1 \\;"):
-        assert "peekaboo" not in command.lower()
-        assert _bash(command), command
+    assert _bash(f"{link} click --on B1")
     assert not _bash(f"{link} see --app Notes")
-    assert _ui_input("./pb click --on B1", "./pb click --on B1", str(d))       # relative to the call's cwd
-    assert not _ui_input("./pb click --on B1", "./pb click --on B1", "")        # no cwd: not followed
+    assert _ui_input("./pb click --on B1", str(d))       # relative to the call's cwd
+    assert not _ui_input("./pb click --on B1", "")        # no cwd: not followed
 
 
 def test_a_program_that_dies_on_its_own_is_an_error_not_the_persons_stop():

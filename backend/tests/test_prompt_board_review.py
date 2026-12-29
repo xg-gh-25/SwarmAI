@@ -6,9 +6,8 @@
 2. Delivering a decision and switching state happen with no await in between: a
    continuation cancelled while the decision is being recorded cannot leave a
    delivered decision with nobody reading.
-3. `sh -c '...' ARGS` and `bash <<EOF` scripts are judged like the outer command.
-4. Every `tee` operand is an output (an earlier one can be a store).
-5. A permission decision while the unit waits on an unrelated QUESTION does not
+3. Every `tee` operand is an output (an earlier one can be a store).
+4. A permission decision while the unit waits on an unrelated QUESTION does not
    resume the unit or clear the question.
 """
 
@@ -19,8 +18,8 @@ import pytest
 
 from core.ask_question_manager import ask_question_manager as aqm
 from core.permission_manager import permission_manager as pm
-from core.security_hooks import _is_dangerous_rm, _targets_irreplaceable_store
 from core.session_unit import SessionState, SessionUnit
+from tests.store_rule import destroys_a_store
 
 STORE_DB = "~/.swarm-ai/SwarmWS/Projects/critical/data.db"
 
@@ -91,21 +90,9 @@ async def test_permission_while_waiting_on_a_question_does_not_resume():
         aqm.discard_waiter("tu_A")
 
 
-def test_scripts_handed_to_another_shell_are_judged():
-    for cmd in (
-        f"sh -c 'rm \"$1\"' _ {STORE_DB}",
-        f"bash -c 'cd /tmp && rm -f {STORE_DB}'",
-        f"bash <<'EOF'\necho start\nrm {STORE_DB}\nEOF",
-        f"sudo bash -s <<EOF\nmv {STORE_DB} /tmp/x\nEOF",
-    ):
-        assert _targets_irreplaceable_store(cmd) is True, cmd
-    assert _is_dangerous_rm("sh -c 'rm -rf \"$1\"' _ ~/Documents") is True
-    assert _is_dangerous_rm("bash <<'EOF'\nrm -rf ~/Documents\nEOF") is True
-
-
 def test_heredoc_fed_to_a_non_shell_is_data():
     cmd = f"cat > /tmp/notes.md <<'EOF'\nrm {STORE_DB}\nEOF"
-    assert _targets_irreplaceable_store(cmd) is False
+    assert destroys_a_store(cmd) is False
 
 
 def test_every_tee_output_is_checked(tmp_path, monkeypatch):
@@ -118,6 +105,6 @@ def test_every_tee_output_is_checked(tmp_path, monkeypatch):
     store = tmp_path / "Projects" / "critical"
     store.mkdir(parents=True)
     (store / "data.db").write_text("x")
-    assert _targets_irreplaceable_store(f"tee {store}/data.db /tmp/copy < /dev/null") is True
-    assert _targets_irreplaceable_store(f"tee -a {store}/data.db < /dev/null") is False
-    assert _targets_irreplaceable_store(f"echo x | tee {store}/new.md") is False
+    assert destroys_a_store(f"tee {store}/data.db /tmp/copy < /dev/null") is True
+    assert destroys_a_store(f"tee -a {store}/data.db < /dev/null") is False
+    assert destroys_a_store(f"echo x | tee {store}/new.md") is False

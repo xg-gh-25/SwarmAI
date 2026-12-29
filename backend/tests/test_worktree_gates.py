@@ -115,6 +115,36 @@ def test_owner_git_writes_in_main_denied(env, cmd):
                             env["own"]))
 
 
+@pytest.mark.parametrize("place, stopped, allowed", [
+    ("Hive/work/so_0123456789ab/repos/swarmai", True, True),
+    ("Hive/work/so_0123456789ab/repos/swarmai", False, False),      # nothing in progress there
+    ("elsewhere/swarmai", True, False),                             # not a task's own clone
+])
+def test_a_stopped_rebase_in_a_tasks_own_clone_can_be_finished(env, tmp_path, place, stopped, allowed):
+    """A dispatched task rebases its commits onto the newest upstream in its clone while its
+    run is open: a conflict there can be edited, added, continued and aborted."""
+    clone = Path(os.path.realpath(tmp_path)) / "ws" / place
+    clone.parent.mkdir(parents=True)
+    subprocess.run(["git", "clone", "-q", str(env["main"]), str(clone)], check=True)
+    for k, v in (("user.name", "T"), ("user.email", "t@e.com")):
+        _g(clone, "config", k, v)
+    _g(clone, "checkout", "-q", "-b", "up")
+    (clone / "a.py").write_text("a = 2\n")
+    _g(clone, "commit", "-qam", "up")
+    _g(clone, "checkout", "-q", "main")
+    (clone / "a.py").write_text("a = 3\n")
+    _g(clone, "commit", "-qam", "mine")
+    rw.create("run_clone1", "swarmai", clone)
+    own = wg._Own("run_clone1", [("swarmai", str(rw.wt_path("run_clone1", "swarmai")))])
+    if stopped:
+        assert subprocess.run(["git", "-C", str(clone), "rebase", "up"], capture_output=True).returncode
+    calls = [_call("Edit", file_path=str(clone / "a.py"))] + [
+        _call("Bash", cwd=str(clone), command=c) for c in (
+            "git add a.py", "git rebase --continue", "GIT_EDITOR=true git rebase --continue", "git rebase --abort")]
+    for call in calls:
+        assert _denied(wg.judge(call, own)) is not allowed, call
+
+
 @pytest.mark.parametrize("cmd", [
     "git stash", "git stash pop", "git update-ref refs/heads/main HEAD",
     "git branch -f main HEAD", "git config core.hooksPath /tmp/x", "git worktree remove ../x",
@@ -617,8 +647,8 @@ def test_run_branch_refs_follow_the_worktree_git_runs_in(env):
 # ── a run undoes its own change in its main checkout ─────────────────────────
 # A copy that reached the main checkout anyway (a Bash form the gate cannot resolve, such
 # as `cd $C && cp ...`) blocked the landing's fast-forward, and every way to undo it was
-# denied. A path-limited git discard of plain files now passes this gate; the discard rule
-# and the git shim still judge it (another session's files refused, the rest saved first).
+# denied. A path-limited git discard of plain files now passes this gate; the git
+# wrapper still judges it (another session's files refused, the rest saved first).
 
 def _stray(env):
     """The run's own stray change in the main checkout: a.py modified, new.py untracked."""
@@ -645,9 +675,9 @@ def test_an_owner_undoes_a_main_checkout_change_with_a_path_limited_discard(env,
     _stray(env)
     c = cmd.format(main=env["main"])
     assert wg.judge(_call("Bash", cwd=str(env["wt"]), command=c), env["own"]) is None, c
-    # still a discard the discard rule and the git shim judge (saved first, or refused
+    # still a discard the git wrapper judges (saved first, or refused
     # over another live session's uncommitted files): nothing about them changed
-    assert sh._discards_work(c), c
+    assert any(sh._segment_discards(seg) for seg in sh._gate_shell_segments(c)), c
 
 
 @pytest.mark.parametrize("cmd", [

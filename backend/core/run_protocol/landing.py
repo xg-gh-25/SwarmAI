@@ -479,8 +479,7 @@ def _in_the_way(root: str, base: str, commit: str) -> str:
     """The uncommitted files of the main checkout *root* that the landing *base*..*commit*
     also changes, each with the path-limited git discard that undoes it there
     (core.worktree_write_gate ``main_undo_command``: a run may undo its own stray copy;
-    the discard rule and the git shim save it first and refuse over another session's
-    work), as text for the refusal; '' when git cannot tell. Read-only, and never raises:
+    the git wrapper saves it first and refuses over another session's work), as text for the refusal; '' when git cannot tell. Read-only, and never raises:
     it runs inside the refusal, which must stand whatever happens here."""
     try:
         return _way_text(root, base, commit)

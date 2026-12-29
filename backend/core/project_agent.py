@@ -57,9 +57,8 @@ logger = logging.getLogger(__name__)
 PROJECT_AGENT_FILE = "project-agent.yaml"
 #: the actions reserved for the person, the same for every Brain and mode: a dispatched
 #: session refuses them without asking anyone — send_external_message by the external-tool
-#: gate (core/security_hooks.create_external_approval_gate), the others by the
-#: dangerous-command gate's dispatched-task branch, which reads the predicate
-#: core/security_hooks._is_reserved_action
+#: gate (core/security_hooks.create_external_approval_gate), the others when the program
+#: runs, by its wrapper (core/exec_shims ``NOBODY_VAR``, core/exec_guard)
 RESERVED_ACTIONS: frozenset[str] = frozenset(
     {"push", "open_pr", "publish_release", "send_external_message"})
 #: the Brain of tasks that belong to no project: its knowledge is Knowledge/Library and

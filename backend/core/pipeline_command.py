@@ -110,7 +110,7 @@ def calls(command: str) -> "tuple[list[dict], bool]":
     segments = _gate_shell_segments(command, seps)
     if segments is None:
         return [], False
-    single = len(segments) == 1 and seps == [""] and not any(m in command for m in _SUBST)
+    single = len(segments) == 1 and seps[0] == "" and not any(m in command for m in _SUBST)
     out = []
     for seg in segments:
         call = recognize(_unwrap_program(seg))

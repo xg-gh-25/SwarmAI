@@ -15,8 +15,8 @@ import asyncio
 import pytest
 
 from core.permission_manager import permission_manager as pm
-from core.security_hooks import _targets_irreplaceable_store
 from core.session_unit import SessionState, SessionUnit
+from tests.store_rule import destroys_a_store
 
 STORE = "~/.swarm-ai/SwarmWS/Projects"
 
@@ -27,7 +27,7 @@ def test_find_exec_reader_is_not_a_destroy():
         f"find {STORE} -name '*.md' -exec wc -l {{}} +",
         f"find {STORE} -name '*.md' -exec /usr/bin/grep -l foo {{}} \\;",
     ):
-        assert _targets_irreplaceable_store(cmd) is False, cmd
+        assert destroys_a_store(cmd) is False, cmd
 
 
 def test_find_that_deletes_a_store_is_still_gated():
@@ -38,7 +38,7 @@ def test_find_that_deletes_a_store_is_still_gated():
         f"find {STORE} -name x -execdir mv {{}} /tmp \\;",
         f"find {STORE} -name x -ok somebinary {{}} \\;",
     ):
-        assert _targets_irreplaceable_store(cmd) is True, cmd
+        assert destroys_a_store(cmd) is True, cmd
 
 
 @pytest.mark.asyncio

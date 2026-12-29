@@ -1083,7 +1083,8 @@ cmd_release_all() {
             "${release_files[@]}"; then
             _ok "GitHub Release v${version} created"
         else
-            _warn "GitHub release creation failed — upload manually"
+            _err "The GitHub release v${version} was NOT created. The packages above are built: run the command above to create it."
+            return 1
         fi
     else
         _log "Skipped. Run the command above to create the release."

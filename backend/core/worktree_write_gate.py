@@ -13,9 +13,12 @@ zero cost while no run worktree exists. Judgments:
    path-limited git discard of plain files there (``_main_undo``), the way a run undoes a
    change that reached its main checkout anyway (a copy through a Bash form this gate
    cannot resolve), which would otherwise stop its landing's fast-forward for good. It is
-   a discard the discard rule and the git shim judge (security_hooks, core/exec_guard):
+   a discard the git wrapper judges (core/exec_guard):
    refused over another live session's uncommitted files, everything else saved under
-   ``refs/swarm-preserved/`` first, so nothing of anyone's work is lost to it;
+   ``refs/swarm-preserved/`` first, so nothing of anyone's work is lost to it. A dispatched
+   task's own clone is not judged while a rebase, merge, cherry-pick or revert is in
+   progress in it (``_finishing``): the task brings its commits onto the newest upstream
+   there (core/task_upstream) and must be able to resolve, finish or abort it;
 2. same session → DENY writes into the worktree of a run it does not own (or a
    deregistered one). A write into the worktree of any run it owns is allowed, from
    wherever the call runs: the runs are one session's, and a run whose tree changed
@@ -153,6 +156,17 @@ def _main_run(runs: "list[_Own]", p: str) -> "tuple[_Own, tuple[str, str]] | Non
     return None
 
 
+def _finishing(main: str) -> bool:
+    """*main* is a dispatched task's own clone (core/hive_workspace) with an operation of git
+    in progress in it: nobody else works there, and what is started must be finished."""
+    from core.hive_workspace import is_order_clone_place
+    from core.run_worktree import WorktreeError, busy_state
+    try:
+        return is_order_clone_place(main) and busy_state(main) is not None
+    except WorktreeError:
+        return False
+
+
 def _v1_reserved(p: str, worktree: str, run_id: str) -> "str | None":
     """A v1 run's ``.aidlc/deliverables/`` is reserved: the run's code tree leaves it
     out and nothing writes it (its REPORT stays in the run's records, never in a
@@ -203,6 +217,8 @@ def _file_verdict(p: str, own: "_Own | list[_Own] | None") -> "dict | None":
         hit_main = _main_run(runs, p)
         if hit_main is not None:
             r, m = hit_main
+            if _finishing(r.mains[m[0]]):
+                return None
             note = _main_edit_note(r.mains[m[0]], p)
             return _deny(f"this session's run {r.id} works in its own worktree; do not "
                          f"write the main checkout. Use {m[1]} instead of {p}." + note)
@@ -311,7 +327,7 @@ def _main_edit_note(main: str, p: str) -> str:
             f"`{undo}` ({_UNDO_GUARD}). If another session wrote it, leave it alone.")
 
 
-#: what guards the undo the remedy names (the discard rule and the git shim judge it)
+#: what guards the undo the remedy names (the git wrapper judges it)
 _UNDO_GUARD = ("SwarmAI saves it first and refuses when another session's uncommitted "
                "work is there")
 
@@ -545,8 +561,8 @@ def _git_verdict(g: dict, own: "_Own | list[_Own] | None") -> "dict | None":
             return _deny(f"git {sub} changes state shared by every worktree")
     if runs and sub in _GIT_WRITES_MAIN and hit_main is not None:
         r, m = hit_main
-        if _main_undo(sub, args, d, r.mains[m[0]]):
-            return None   # rule 1's exception: the discard rule and the git shim judge it
+        if _main_undo(sub, args, d, r.mains[m[0]]) or _finishing(r.mains[m[0]]):
+            return None   # rule 1's exception: the git wrapper judges it
         return _deny(f"this session's run {r.id} works in its own worktree; run git "
                      f"{sub} in {r.wts[m[0]]}, not in the main checkout")
     return None

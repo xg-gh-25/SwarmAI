@@ -1697,10 +1697,10 @@ def _build_cli_env(aws_creds: dict[str, str] | None = None) -> dict:
 
     # Disable CLI auto-memory (SwarmAI owns the memory pipeline)
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
-    # the run's Bash goes through the exec-time git / rm shims (core/exec_shims), as a
-    # chat session's does
+    # the run's Bash goes through the exec-time wrappers (core/exec_shims), as a chat
+    # session's does; it has no gate, so nobody can be asked
     from core import exec_shims
-    return exec_shims.agent_env(env)
+    return exec_shims.nobody_to_ask(exec_shims.agent_env(env))
 
 
 def _aws_settings() -> dict:

@@ -179,13 +179,8 @@ async def test_the_hives_chat_pins_the_execution_on_the_orders_writable_clones(a
 
 
 @pytest.mark.parametrize("command", [
-    "sh -c '\"$SWARM_BACKEND_BIN\" pipeline-v1 create --project P'",
-    'bash -c "$SWARM_BACKEND_BIN pipeline-v1 create x"',
-    'eval "$SWARM_BACKEND_BIN pipeline-v1 create x"',
-    'X="$SWARM_BACKEND_BIN"; "$X" pipeline-v1 create',
-    '"$SWARM_BACKEND_BIN" py -m core.run_protocol.cli_main create',
-    'S=create; "$SWARM_BACKEND_BIN" pipeline-v1 $S',
-    '"$SWARM_BACKEND_BIN" pipeline-v1 $(echo create)',
+    '"$SWARM_BACKEND_BIN" pipeline-v1 create --project P', 'cd x && "$SWARM_BACKEND_BIN" pipeline-v1 create',
+    'timeout 60 "$SWARM_BACKEND_BIN" pipeline-v1 create', 'if true; then "$SWARM_BACKEND_BIN" pipeline-v1 create; fi',
 ])
 def test_create_is_refused_in_its_ordinary_shell_forms(command):
     from core.security_hooks import _creates_run

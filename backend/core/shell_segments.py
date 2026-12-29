@@ -1,10 +1,9 @@
 """shell_segments — the one shell-command splitter the Bash judges share.
 
-Extracted unchanged from ``security_hooks._is_irreversible_external_op`` /
-``_segment_remote_effect`` (C041) so a second reader of "what does this Bash command
-run" (``core/turn_products.remote_action``, design
-``docs/design/2026-10-26-session-products.md`` §2.2) reads it the same way instead of
-growing its own parser that drifts.
+``split_segments`` is ``core/turn_products.remote_action``'s reader of "what did this Bash
+command run" (design ``docs/design/2026-10-26-session-products.md`` §2.2); the gates' is
+``security_hooks._gate_shell_segments``. ``command_tokens`` and ``git_subcommand_index``
+serve both, and the exec-time judge of real arguments (core/exec_guard).
 
 Pure, no I/O. Wrappers in front of the command (``timeout 5 gh …``, ``env -u X``,
 ``scripts.capped``) are read by the one shared definition (core/command_wrappers).
@@ -34,10 +33,8 @@ def join_continuations(command: str) -> str:
     ends at the newline, and bash runs the next line as a new command. A ``#`` inside
     a word (``a#b``, ``$#``, ``${#a}``) starts no comment, so the line is joined.
     Quote state is tracked without heredocs: a quote char in a heredoc body can leave
-    a later continuation unjoined, as it was before (shortcut: the heredoc-aware
-    reader in security_hooks._normalize_newlines_quote_aware covers that case for the
-    rm / discard / store / commit rules; reuse it here if a ``split_segments`` rule
-    misses one)."""
+    a later continuation unjoined (the gates' reader,
+    security_hooks._normalize_newlines_quote_aware, knows heredocs)."""
     if "\\\n" not in command:
         return command
     out: list[str] = []

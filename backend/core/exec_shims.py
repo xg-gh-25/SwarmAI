@@ -1,59 +1,53 @@
-"""Exec-time ``git`` and ``rm`` shims for every agent Bash command (design
-docs/design/2026-12-16-approval-model-redesign.md §3.2, the L2 layer).
+"""Exec-time wrappers for an agent's Bash commands: programs first on its PATH that look at a
+call when it RUNS, with its arguments expanded (designs
+docs/design/2026-12-16-approval-model-redesign.md §3.2,
+docs/design/2026-12-29-asked-list-at-exec-time.md).
 
-The approval gate used to read a Bash command's TEXT before it ran and guess what it would
-destroy; when it could not tell, it asked the person, who saw the same text. These shims
-look at the call when it RUNS, with its arguments expanded and git's own view of the
-repository, and decide without asking anyone: allow, save first and allow, or refuse and
-say what to do instead.
+- ``git``, the code host CLIs the profiles declare (``gh``, …), the publishers
+  (``security_hooks._PUBLISHERS``), ``sudo`` and ``doas``: one POSIX ``sh`` body (``_SHIM``)
+  with a look per program (``_swarm_look``) at the words of the call. A call that cannot be on
+  the approval list, and a git call that cannot discard uncommitted work, execs the real
+  program at once, with no Python. Any other is judged by ``core.exec_guard run`` first
+  (over-matching only costs that check).
+- ``rm``: refuses when an operand's real path is a protected root (``protected-roots``, written
+  here at each spawn: ``/`` and its direct children, home and its direct children, every real
+  mount point, the workspace root and its ancestors, SwarmAI's data, saved-copy and shim
+  directories), a file of these shims, or a git top-level directory with uncommitted
+  changes, unpushed commits, saved or stashed work, or a directory holding one (a repository
+  under a temporary directory is scratch and not checked). A whole Brain or store root
+  (``store`` lines, and any directory right in ``Projects/``) is on the approval list. A
+  missing list refuses every directory delete. Anything else execs the real ``rm``.
+- Inside git (a hook, or a command git runs) ``GIT_EXEC_PATH`` or ``GIT_INDEX_FILE`` is set:
+  the ``git`` and ``rm`` wrappers exec the real program at once, so ``git checkout -- .`` in a
+  pre-commit hook makes no save and costs nothing. A push with only ``GIT_INDEX_FILE`` set is
+  still looked at: a script that builds a commit in an index of its own sets it too.
 
-- ``bin/git``: a POSIX ``sh`` script. A call that cannot discard uncommitted work
-  (everything but ``reset --hard``, ``checkout -- <path>`` / ``checkout <path>``,
-  ``restore``, ``clean -f``, ``switch -f``, ``stash drop`` / ``clear``,
-  ``worktree remove --force``) execs the real git at once, with no backend call. A
-  possible discard (or a non-builtin subcommand that is a git alias, or any non-builtin
-  subcommand given ``-c`` / ``--git-dir`` / ``--work-tree``) runs ``core.exec_guard``
-  first, which judges an alias as what it expands to and refuses a shell alias (``!…``),
-  refuses when another live session has uncommitted files in the real repository or the
-  save cannot cover what is discarded, and otherwise saves the repository under
-  ``refs/swarm-preserved/`` before the real git runs.
-- ``bin/rm``: a POSIX ``sh`` script. It refuses when an operand's real path is a
-  protected root (``protected-roots``, written here at each spawn: ``/`` and its direct
-  children, home and its direct children, every real mount point, the workspace root and
-  its ancestors, SwarmAI's data, saved-copy and shim directories), a file of these shims,
-  or a git top-level directory with uncommitted changes, unpushed commits, saved or
-  stashed work, or a directory holding one (a repository under a temporary directory is
-  scratch and not checked); a whole Brain or store root (``store`` lines, and any
-  directory right in ``Projects/``) is the person's decision (§3.1 item 6) and passes only
-  after the person approved deleting that path in that session (``approve_deletes``,
-  written by dangerous_command_gate when they approve the card). A missing list refuses
-  every directory delete. Anything else execs the real ``rm``.
-- Inside git (a hook, or a command git runs) ``GIT_EXEC_PATH`` or ``GIT_INDEX_FILE`` is
-  set; both shims then exec the real program at once, so ``git checkout -- .`` in a
-  pre-commit hook makes no save and costs nothing.
+The person's approvals are lines of ``approved-deletes`` (``approvals``, ``add_approval``).
 
-The shims find the real program by walking ``PATH`` past their own directory with shell
-built-ins only (about 20 ms per call, measured on CLI 2.1.302). They are a helper against
-honest mistakes, not a security boundary: ``/usr/bin/git``, ``env -i`` or a subprocess
-with its own ``PATH`` bypass them. For those, dangerous_command_gate keeps its text rules
-as a fallback (``security_hooks._shim_bypassed``), whose verdict is also allow or refuse, never a prompt.
+``git`` and ``rm`` stand in ``bin/``; every other program has a directory of its own under it,
+which the env file puts on ``PATH`` only when the real program is there: ``command -v docker``
+answers in the agent's shell and its scripts as it does without wrappers.
+
+The wrappers find the real program by walking ``PATH`` past their own directory with shell
+built-ins only. They help an honest agent and are no boundary: a full path, ``env -i``, a
+library instead of a program pass them.
 
 Injection has one entry: ``agent_env(env)``, called at every spawn of a CLI that runs an
 agent's Bash (prompt_builder.build_options, session_unit's per-spawn options, the job
-executor's ``_build_cli_env``). It points ``CLAUDE_ENV_FILE`` at ``env.sh``, which the CLI
-runs before each Bash command and which puts ``bin/`` first on ``PATH``. A spawn that
+executor's ``_build_cli_env``) and by hive_exec. It points ``CLAUDE_ENV_FILE`` at ``env.sh``,
+which the CLI runs before each Bash command. A spawn that
 already names a ``CLAUDE_ENV_FILE`` (a Hive work order's session,
 ``hive_workspace.task_session_env``) gets one combined file that sources that file first,
-then puts ``bin/`` first. Both also mark the command as the first to go when the machine
-runs out of memory (core/command_memory ``ENV_LINE``). The CLI reads the file once per session,
-so its text never changes. A warm-up spawn, ``--version`` and ``doctor`` run no agent Bash and get nothing.
+then puts the wrappers first. Both also mark the command as the first to go when the machine
+runs out of memory (core/command_memory ``ENV_LINE``). A warm-up spawn, ``--version`` and
+``doctor`` run no agent Bash and get nothing. ``nobody_to_ask(env, reserved)`` says in the
+environment that nobody can be asked there (a dispatched task, hive_exec, a background job).
 
 Windows: Claude Code's Bash runs in Git Bash, so the same ``sh`` scripts serve; every path
 the scripts and the list hold is written in its MSYS form (``/c/Users/...``, ``sh_path``).
 
-Public: ``agent_env``, ``install``, ``covers_session``, ``CONTEXT_KEY``,
-``protected_roots``, ``approve_deletes``, ``bin_dir``, ``shim_root``, ``sh_path``,
-``ENV_FILE_VAR``.
+Public: ``agent_env``, ``nobody_to_ask``, ``NOBODY_VAR``, ``install``, ``protected_roots``,
+``approvals``, ``add_approval``, ``bin_dir``, ``shim_root``, ``sh_path``, ``ENV_FILE_VAR``.
 """
 from __future__ import annotations
 
@@ -73,12 +67,13 @@ logger = logging.getLogger(__name__)
 
 #: the variable the Claude Code CLI reads a script from, run before each Bash command
 ENV_FILE_VAR = "CLAUDE_ENV_FILE"
-#: the hook session context key that says this session's Bash runs through the shims
-CONTEXT_KEY = "_exec_shims"
+#: set where nobody can be asked: ``yes``, then the actions reserved for the person there
+#: (``push``, ``open_pr``, ``publish_release``)
+NOBODY_VAR = "SWARM_NOBODY_ASKED"
 PROTECTED_FILE = "protected-roots"
 APPROVED_FILE = "approved-deletes"
-#: how long a person's approval to delete one Brain or store root holds for the rm shim
-APPROVAL_TTL_S = 120
+#: how long a person's approval holds
+APPROVAL_TTL_S = 1800
 
 _lock = threading.Lock()
 
@@ -144,19 +139,44 @@ _swarm_find() {
 }
 '''
 
-_GIT_SHIM = r'''#!/bin/sh
-# SwarmAI git shim (core/exec_shims.py; rewritten at every session start: do not edit).
-# A call that cannot discard uncommitted work runs the real git at once; a possible
-# discard is checked and saved first by core.exec_guard.
+_SHIM = r'''#!/bin/sh
+# SwarmAI @NAME@ shim (core/exec_shims.py; rewritten at every session start: do not edit).
+# A call that needs no look runs the real program at once; core.exec_guard judges the others.
 SWARM_SHIM_DIR=@DIR@
 SWARM_BIN=@BIN@
 @FIND@
-_swarm_find git
-if [ -z "$_found" ]; then echo "git: command not found" >&2; exit 127; fi
-if [ -n "${GIT_EXEC_PATH:-}${GIT_INDEX_FILE:-}" ]; then exec "$_found" "$@"; fi
+_swarm_find @NAME@
+_real=$_found
+if [ -z "$_real" ]; then echo "@NAME@: command not found" >&2; exit 127; fi
 
-# 0 when the call may discard uncommitted work (over-matching only costs one check)
-_swarm_maybe_discard() {
+@LOOK@
+if _swarm_look "$@"; then
+  "$SWARM_BIN" py -m core.exec_guard run @NAME@ -- "$@"
+  _rc=$?
+  if [ $_rc != 0 ]; then
+    if [ $_rc != 3 ]; then
+      echo "@NAME@: SwarmAI could not check this call first (exit $_rc), so it did not run. Run it again." >&2
+    fi
+    exit 1
+  fi
+fi
+exec "$_real" "$@"
+'''
+
+#: a program whose listed calls are told by their words: *@LISTED@* and, where they are
+#: reserved, *@RESERVED@* are patterns on " $*"
+_WORDS_LOOK = r'''
+_swarm_look() {
+  case " $*" in @LISTED@) return 0 ;; esac
+  case " ${SWARM_NOBODY_ASKED:-} " in *" open_pr "*) case " $*" in @RESERVED@) return 0 ;; esac ;; esac
+  return 1
+}
+'''
+
+_GIT_LOOK = r'''
+# 0 when the call may discard uncommitted work or change a remote in a listed way
+_swarm_look() {
+  if [ -n "${GIT_EXEC_PATH:-}" ]; then return 1; fi
   _st=global _prev= _dir=. _sub= _sub2= _dd=0 _npos=0 _pos1= _force=0 _create=0 _cfg=0
   _dry=0 _hard=0 _staged=0 _wtree=0 _paths=0 _skipval=0
   for _a in "$@"; do
@@ -202,6 +222,8 @@ _swarm_maybe_discard() {
         if [ $_npos = 1 ]; then _pos1=$_a; _sub2=$_a; fi ;;
     esac
   done
+  # a script may set an index of its own, then push: that push is still looked at
+  case $_sub in push|send-pack|subtree) ;; *) [ -z "${GIT_INDEX_FILE:-}" ] || return 1 ;; esac
   case $_sub in
     reset) [ $_hard = 1 ] ;;
     restore) [ $_staged = 0 ] || [ $_wtree = 1 ] ;;
@@ -213,11 +235,17 @@ _swarm_maybe_discard() {
       if [ $_force = 1 ] || [ $_paths = 1 ] || [ $_npos -ge 2 ] || [ "$_pos1" = . ]; then return 0; fi
       if [ $_create = 1 ] || [ $_npos = 0 ]; then return 1; fi
       case $_pos1 in /*) [ -e "$_pos1" ] ;; *) [ -e "$_dir/$_pos1" ] ;; esac ;;
+    push|send-pack|subtree)
+      case " ${SWARM_NOBODY_ASKED:-} " in *" push "*) return 0 ;; esac
+      for _a in "$@"; do
+        case $_a in -*f*|-*d*|--mirror|--prune|+*|:*) return 0 ;; esac
+      done
+      return 1 ;;
     add|am|apply|archive|bisect|blame|branch|bundle|cat-file|check-ignore|cherry|\
     cherry-pick|clone|commit|config|count-objects|credential|describe|diff|diff-files|\
     diff-index|diff-tree|difftool|fetch|for-each-ref|format-patch|fsck|gc|grep|\
     hash-object|help|init|log|ls-files|ls-remote|ls-tree|maintenance|merge|merge-base|\
-    mergetool|mv|name-rev|notes|pull|push|range-diff|rebase|reflog|remote|replace|\
+    mergetool|mv|name-rev|notes|pull|range-diff|rebase|reflog|remote|replace|\
     rev-list|rev-parse|revert|rm|shortlog|show|show-ref|sparse-checkout|status|\
     submodule|symbolic-ref|tag|update-index|update-ref|var|verify-commit|version|\
     write-tree|lfs|'') return 1 ;;
@@ -228,23 +256,10 @@ _swarm_maybe_discard() {
       # Configuration given on the command line (`-c alias.u=…`, `--git-dir`) is read by
       # the helper with the same options.
       [ $_cfg = 1 ] && return 0
-      _al=$("$_git" -C "$_dir" config --get "alias.$_sub" 2>/dev/null) || return 1
+      _al=$("$_real" -C "$_dir" config --get "alias.$_sub" 2>/dev/null) || return 1
       [ -n "$_al" ] ;;
   esac
 }
-
-_git=$_found
-if _swarm_maybe_discard "$@"; then
-  SWARM_SHIM_DIR=$SWARM_SHIM_DIR "$SWARM_BIN" py -m core.exec_guard git -- "$@"
-  _rc=$?
-  if [ $_rc != 0 ]; then
-    if [ $_rc != 3 ]; then
-      echo "git: SwarmAI could not check this discard first (exit $_rc), so it did not run. Commit or stash the work first, or run it again." >&2
-    fi
-    exit 1
-  fi
-fi
-exec "$_git" "$@"
 '''
 
 _RM_SHIM = r'''#!/bin/sh
@@ -254,7 +269,6 @@ SWARM_SHIM_DIR=@DIR@
 SWARM_SHIM_ROOT=@ROOT@
 SWARM_BIN=@BIN@
 SWARM_PROTECTED=@PROTECTED@
-SWARM_APPROVED=@APPROVED@
 @FIND@
 _swarm_find rm
 _rm=$_found
@@ -264,17 +278,6 @@ _nolist=0
 [ -r "$SWARM_PROTECTED" ] || _nolist=1
 # run from inside SwarmAI's own shim directory: nothing here is deleted
 case "$(pwd -P 2>/dev/null)/" in "$SWARM_SHIM_ROOT"/*) _inshim=1 ;; *) _inshim=0 ;; esac
-
-# 0 when the person approved deleting $1 in this session (its card), and it has not expired
-_swarm_approved() {
-  [ -r "$SWARM_APPROVED" ] || return 1
-  _now=$(date +%s)
-  while IFS=' ' read -r _exp _sid _p; do
-    if [ "$_p" = "$1" ] && [ "$_sid" = "${SWARM_APP_SESSION_ID:--}" ] \
-        && [ "$_exp" -ge "$_now" ] 2>/dev/null; then return 0; fi
-  done < "$SWARM_APPROVED"
-  return 1
-}
 
 # 0 when the git top-level $1 may be deleted: clean, nothing unpushed, nothing saved or
 # stashed (a linked worktree: only its uncommitted work, its branches live elsewhere)
@@ -301,10 +304,9 @@ _swarm_refuse() {
   exit 1
 }
 
+# a whole Brain or store root is on the approval list: the helper says and records it
 _swarm_store() {
-  _swarm_approved "$1" && return 0
-  _swarm_refuse "$1" "it is a whole Brain or store root, which only the person may delete" \
-    "Run rm with the path written out (rm -rf '$1') so SwarmAI asks the person, or say in your reply what should be deleted."
+  "$SWARM_BIN" py -m core.exec_guard rm-store "$1" || exit 1
 }
 
 # refuse when a git repository anywhere below $1 holds unsaved work (dependency trees
@@ -396,17 +398,55 @@ exec "$_rm" "$@"
 '''
 
 
-def _render(template: str, values: dict[str, str]) -> str:
-    out = template.replace("@FIND@", _FIND_REAL.strip("\n"))
+def _render(template: str, values: dict[str, str], name: str = "", look: str = "") -> str:
+    out = template.replace("@LOOK@", look.strip("\n")).replace("@FIND@", _FIND_REAL.strip("\n"))
     for key, value in values.items():
         out = out.replace(f"@{key}@", _q(value))
-    return out
+    return out.replace("@NAME@", name)
 
 
-def _prepend_line(d: str) -> str:
-    """The env-file line that puts *d* first on PATH (and only once)."""
-    return (f"case \"$PATH\" in {_q(d + ':')}*) ;; *) PATH={_q(d + ':')}\"$PATH\"; "
-            "export PATH ;; esac\n")
+def _word_looks() -> dict[str, str]:
+    """``{program: its _swarm_look}`` for every listed program but git, from the code host
+    profiles' declared verbs and the publishers. A pattern is the words that make a call
+    listed, in order, each matched as a prefix: over-matching costs one check."""
+    from core import security_hooks as sh
+    listed: dict[str, list[tuple[str, ...]]] = {"sudo": [("",)], "doas": [("",)]}
+    for program, verbs in sh._PUBLISHERS.items():
+        listed[program] = [(v,) for v in sorted(verbs)]
+    for cli in sh._remote_clis():
+        rows = listed.setdefault(cli.program, [])
+        for verb in cli.verbs:
+            words = tuple(w for w in verb.words if w != "*")
+            if verb.options:
+                rows += [(o,) for o in verb.options]
+            elif verb.methods or verb.writes or verb.unread_body or verb.unread_fields:
+                rows += [(*words[:1], o) for o in (*cli.method_options, *cli.field_options, *cli.body_options)]
+            else:
+                rows.append(words)
+    listed["gh"] = [*listed.get("gh", []), *(("release", v) for v in ("create", "upload", "edit"))]
+    reserved = {"gh": [("pr", v) for v in ("create", "merge", "ready")]}
+
+    def patterns(rows: list[tuple[str, ...]]) -> str:
+        return "|".join(dict.fromkeys("".join("*" + _q(" " + w) for w in row) + "*" for row in rows)) or "''"
+    return {program: _WORDS_LOOK.replace("@LISTED@", patterns(rows)).replace(
+                "@RESERVED@", patterns(reserved.get(program, [])))
+            for program, rows in listed.items()
+            if program not in ("git", "rm") and re.fullmatch(r"[\w.+-]+", program)}
+
+
+def _path_lines(b: str, programs: Iterable[str]) -> str:
+    """The env-file lines that put the wrappers' directories first on PATH (and only once):
+    *b*, then the one of each of *programs* that is there (one ``command -v`` for all; an
+    alias or a function is not the program)."""
+    names = " ".join(sorted(programs))
+    return (f"_swarm_d={_q(b + ':')}\n_swarm_n='\n'\n"
+            f"_swarm_h=\"$_swarm_n$(command -v {names} 2>/dev/null)$_swarm_n\"\n"
+            f"for _swarm_p in {names}; do\n"
+            "  case \"$_swarm_h\" in *[/\\\\]\"$_swarm_p$_swarm_n\"*)"
+            f" _swarm_d=\"$_swarm_d\"{_q(b + '/')}\"$_swarm_p:\" ;; esac\n"
+            "done\n"
+            "case \"$PATH\" in \"$_swarm_d\"*) ;; *) PATH=\"$_swarm_d$PATH\"; export PATH ;; esac\n"
+            "unset _swarm_d _swarm_n _swarm_h _swarm_p\n")
 
 
 def _write_if_changed(path: Path, text: str, mode: int = 0o644) -> None:
@@ -548,20 +588,23 @@ def _bin_value() -> str:
 
 
 def install() -> Path:
-    """Write (only what changed) ``bin/git``, ``bin/rm``, ``protected-roots`` and
-    ``env.sh``; return ``env.sh``. Raises OSError when the directory cannot be written."""
+    """Write (only what changed) the wrappers, ``protected-roots`` and ``env.sh``; return
+    ``env.sh``. Raises OSError when the directory cannot be written."""
     root = shim_root()
     b = bin_dir()
     values = {"DIR": sh_path(b), "ROOT": sh_path(_real(root)), "BIN": _bin_value(),
-              "PROTECTED": sh_path(root / PROTECTED_FILE),
-              "APPROVED": sh_path(root / APPROVED_FILE)}
+              "PROTECTED": sh_path(root / PROTECTED_FILE)}
+    looks = _word_looks()
     with _lock:
-        _write_if_changed(b / "git", _render(_GIT_SHIM, values), 0o755)
+        _write_if_changed(b / "git", _render(_SHIM, values, "git", _GIT_LOOK), 0o755)
         _write_if_changed(b / "rm", _render(_RM_SHIM, values), 0o755)
+        for name, look in looks.items():
+            _write_if_changed(b / name / name, _render(
+                _SHIM, {**values, "DIR": sh_path(b / name)}, name, look), 0o755)
         _write_if_changed(root / PROTECTED_FILE, _protected_text(protected_roots()))
         env_file = root / "env.sh"
         _write_if_changed(env_file, "# SwarmAI exec shims (core/exec_shims.py)\n"
-                          + ENV_LINE + _prepend_line(sh_path(b)))
+                          + ENV_LINE + _path_lines(sh_path(b), looks))
     return env_file
 
 
@@ -572,7 +615,7 @@ def _combined_file(existing: str) -> Path:
     path = root / "env" / name
     text = ("# SwarmAI exec shims (core/exec_shims.py), after the session's own env file\n"
             f"if [ -f {_q(existing)} ]; then . {_q(existing)}; fi\n"
-            + ENV_LINE + _prepend_line(sh_path(bin_dir())))
+            f". {_q(sh_path(root / 'env.sh'))}\n")
     with _lock:
         _write_if_changed(path, text)
     return path
@@ -587,65 +630,54 @@ def _ours(path: str) -> bool:
         return False
 
 
-def agent_env(env: "dict | None", session_context: "dict | None" = None) -> dict:
+def agent_env(env: "dict | None") -> dict:
     """*env* (a CLI spawn's environment) with ``CLAUDE_ENV_FILE`` naming the shim env file,
     combined with a ``CLAUDE_ENV_FILE`` *env* already names. Idempotent. When the files
-    cannot be written the spawn goes ahead without shims (logged), and the session's gate
-    keeps its text fallback. *session_context* (the hook session context) records whether
-    this session runs through the shims (``CONTEXT_KEY``)."""
+    cannot be written the spawn goes ahead without the wrappers (logged)."""
     out = dict(env or {})
     existing = out.get(ENV_FILE_VAR)
     try:
-        if existing and _ours(existing):
-            covered = True
-        else:
+        if not (existing and _ours(existing)):
             base = install()
             out[ENV_FILE_VAR] = str(_combined_file(existing) if existing else base)
-            covered = True
     except OSError as exc:
         logger.warning("exec shims not installed (%s): this session's Bash runs without them",
                        exc)
-        covered = False
-    if session_context is not None:
-        session_context[CONTEXT_KEY] = covered
     return out
 
 
-def covers_session(session_context: "dict | None") -> bool:
-    """This session's Bash commands run through the shims: ``agent_env`` succeeded for it
-    and the shims are still there (a deleted ``bin/rm`` or ``env.sh`` would leave its Bash
-    with the real programs; one stat each)."""
-    if not (session_context or {}).get(CONTEXT_KEY):
-        return False
+def nobody_to_ask(env: "dict | None", reserved: Iterable[str] = ()) -> dict:
+    """*env* saying that nobody can be asked there: a listed call is refused with no card,
+    and so is an action in *reserved*. Raises OSError when *env* has no wrappers (``agent_env``
+    could not write them): nobody would see that nothing is checked."""
+    if not _ours((env or {}).get(ENV_FILE_VAR) or ""):
+        raise OSError("SwarmAI's command wrappers could not be installed, and nobody is there to ask")
+    return {**(env or {}), NOBODY_VAR: " ".join(["yes", *sorted(reserved)])}
+
+
+def _approval_rows() -> list[tuple[int, str, str]]:
+    out = []
     try:
-        b = bin_dir()
-        return (b / "rm").is_file() and (b / "git").is_file() and \
-            (shim_root() / "env.sh").is_file()
-    except OSError:
-        return False
+        for line in (shim_root() / APPROVED_FILE).read_text(encoding="utf-8").splitlines():
+            exp, kind, what = (line.split(" ", 2) + ["", ""])[:3]
+            if exp.isdigit() and int(exp) >= time.time() and what:
+                out.append((int(exp), kind, what))
+    except (OSError, UnicodeDecodeError):
+        pass
+    return out
 
 
-def approve_deletes(paths: Iterable[str], session_id: "str | None" = None,
-                    ttl: float = APPROVAL_TTL_S) -> None:
-    """The person approved deleting these Brain / store roots in session *session_id*: the
-    rm shim lets that session's ``rm`` (its ``SWARM_APP_SESSION_ID``) delete each one for
-    *ttl* seconds. Expired lines are dropped; written atomically. A file the agent can
-    write, like the shims themselves: a helper against mistakes, not a boundary."""
-    root = shim_root()
-    path = root / APPROVED_FILE
-    now = int(time.time())
-    keep: list[str] = []
+def approvals() -> list[tuple[str, str]]:
+    """``(kind, what)`` of every approval of the person that still holds: ``run`` and a call
+    (core/exec_guard ``_approval``), or ``rm`` and the path of a whole Brain or store root."""
+    return [(kind, what) for _exp, kind, what in _approval_rows()]
+
+
+def add_approval(kind: str, what: str, ttl: float = APPROVAL_TTL_S) -> None:
+    """The person approved *what* (one line) for *ttl* seconds. Expired lines are dropped;
+    written atomically. A file the agent can write, like the wrappers themselves: a helper
+    against mistakes, not a boundary."""
     with _lock:
-        try:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                exp, _, rest = line.partition(" ")
-                if exp.isdigit() and int(exp) >= now and " " in rest:
-                    keep.append(line)
-        except (OSError, UnicodeDecodeError):
-            pass
-        sid = (session_id or "-").replace(" ", "_").replace("\n", "_") or "-"
-        for p in paths:
-            r = sh_path(_real(p))
-            if r and "\n" not in r:
-                keep.append(f"{now + int(ttl)} {sid} {r}")
-        _write_if_changed(path, "".join(f"{line}\n" for line in keep))
+        rows = [*_approval_rows(), (int(time.time() + ttl), kind, what)]
+        _write_if_changed(shim_root() / APPROVED_FILE,
+                          "".join(f"{exp} {k} {w}\n" for exp, k, w in rows), 0o600)

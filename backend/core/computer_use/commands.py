@@ -4,7 +4,7 @@ Input to the person's apps goes through ``swarm_computer`` and its checks. Run f
 peekaboo sends keys and clicks to whatever app has the keyboard focus, even with
 ``--app X`` (that is how the test before this design typed into the person's chat box), so
 ``dangerous_command_gate`` refuses every peekaboo command but the read-only ones below,
-judged on the parsed command (``security_hooks._ui_input``, which also refuses System
+judged on the command in its plain form (``security_hooks._ui_input``, which also refuses System
 Events keystroke / click scripts and Quartz event posting), never on what the model says
 it does. It catches the mistake, it is not a boundary: a program name built from
 fragments, or a link the same command creates, passes. An allowlist, not a denylist: a

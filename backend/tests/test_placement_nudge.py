@@ -347,7 +347,7 @@ async def test_a_sub_agents_wait_for_a_decision_is_kept_with_its_id(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("agent", [{}, {"agent_id": "a1"}])
 @pytest.mark.parametrize("gate,call", [
-    ("create_dangerous_command_gate", {"tool_name": "Bash", "tool_input": {"command": "sudo true"}}),
+    ("create_dangerous_command_gate", {"tool_name": "Bash", "tool_input": {"command": "kill -9 1"}}),
     ("create_external_approval_gate", {"tool_name": "mcp__nobody-declared__send", "tool_input": {"to": "x"}}),
 ])
 async def test_each_gate_names_the_sub_agent_that_waits(gate, call, agent, tmp_path):

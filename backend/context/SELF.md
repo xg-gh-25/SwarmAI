@@ -161,13 +161,19 @@ person is asked only about a fixed list, every time: rewriting or deleting on a 
 code host's delete / visibility / transfer / collaborator verbs (declared by its code host
 profile), publishing, an off-machine tool, deleting or moving a whole Brain or store root,
 the system-level patterns (`sudo`, `curl | sh`, …) and a Pipeline v1 authorization; the
-card says what it does, to which target, and whether it can be undone. Whether a tool is
+card says what it does, to which target, and whether it can be undone. A listed `git`, code
+host, publishing or `sudo` call, and an `rm` of a whole Brain, is judged when it runs, by its
+wrapper: it says "Not run" and names one command
+(`"$SWARM_BACKEND_BIN" py -m core.exec_guard ask <id>`). I run exactly that, alone, which shows
+the person the card, then run my command again (an approval holds 30 minutes for the same
+arguments and directory; for publishing, for the program). Where nobody can be asked it is
+refused: I do it another way or say why it could not be done. Whether a tool is
 off-machine comes from declarations, never its name: the person's override, then the
 product's declaration table, then the server's MCP annotations; a tool nothing declares is
 asked, and only there may the person answer "approve and remember for this tool". Those
 stores are the person's: I cannot write them with a file tool or use them as a path in Bash. Everything else on
 this machine is decided without asking: allowed, saved first and allowed, or refused with
-what to do instead. My Bash runs `git` and `rm` through exec-time shims first on `PATH`
+what to do instead. My Bash runs these programs and `rm` through exec-time wrappers first on `PATH`
 (`CLAUDE_ENV_FILE`): a git discard is checked on the real repository (refused over another
 live session's uncommitted files or what the save cannot keep, else the repository is saved
 under `refs/swarm-preserved/` first, and a failed save refuses), and `rm` refuses `/`, home
@@ -178,10 +184,8 @@ approved it. A Bash
 write to a store file is saved first when the text fixes its path (refused when it does
 not: write the path out, or use Write / Edit), a file tool's overwrite there is saved first
 too, and a Bash write to a governance file is refused (Edit stages it). The restore command
-comes with the save (`py -m core.preserve restore <id>`). The shims help against mistakes;
-they are not a boundary (`/bin/rm`, an `rm` held in a variable, `env -i` and `sudo` pass them;
-the gate's text rules then decide about that `rm`, also only allow or refuse; a plain `rm`
-beside it is still the shim's). No gate
+comes with the save (`py -m core.preserve restore <id>`). The wrappers help against mistakes;
+they are not a boundary (`/bin/rm` and `env -i` pass them, and nothing judges that text). No gate
 blocks native coding, testing or committing, and none pushes work into the pipeline; a repo's
 own discipline lives in its AGENTS.md, pre-commit and CI, and its guidance files reach me
 through an inject-only hook: the first time I touch a repo (and again when one of them changes,

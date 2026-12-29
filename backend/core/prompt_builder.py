@@ -1049,7 +1049,7 @@ class PromptBuilder:
         DDD decision, 2026-05-10):** that lesson governs SECURITY-ADMISSION gates
         (data redaction, channel file access), which remain fail-closed allowlists
         and are UNTOUCHED — ``file_access_handler`` (channel file sandbox),
-        MCP-strip, and ``dangerous_command_gate``/``_is_irreversible_external_op``
+        MCP-strip, and ``dangerous_command_gate`` and the exec-time wrappers
         (C041 star-zeroing protection). This change is scoped to *capability
         surface* (which built-in tools an agent may call), where default-allow +
         a small blacklist is the intended model (XG, run_9cfdb08d: agent autonomy,
@@ -2807,12 +2807,18 @@ class PromptBuilder:
         # the real id before each pipeline call.
         session_env = with_app_session_id(session_env, session_context)
         session_env = with_task_env(session_env, session_context)
-        # every Bash command of the session runs through the exec-time git / rm shims
-        # (core/exec_shims; design 2026-12-16-approval-model-redesign §3.2): CLAUDE_ENV_FILE,
-        # combined with a work order's own one; the hook context records it, so the
-        # command gate leaves rm and git discards to the shims
+        # every Bash command of the session runs through the exec-time wrappers
+        # (core/exec_shims; design 2026-12-29-asked-list-at-exec-time): CLAUDE_ENV_FILE,
+        # combined with a work order's own one. A dispatched task has nobody to ask, and
+        # the actions its pin reserves are refused (a pin that cannot be read: all of them)
         from core import exec_shims
-        session_env = exec_shims.agent_env(session_env, session_context)
+        from core.project_agent import RESERVED_ACTIONS
+        from core.project_agent_session import current_pin
+        session_env = exec_shims.agent_env(session_env)
+        _pin = await current_pin(session_context)
+        if _pin:
+            session_env = exec_shims.nobody_to_ask(
+                session_env, RESERVED_ACTIONS if _pin.get("broken") else _pin["reserved"])
         # this session's caller key; a non-owner channel session's is restricted
         session_env = with_caller_key(session_env, session_context,
                                       restricted=bool(_channel_sender_dir))

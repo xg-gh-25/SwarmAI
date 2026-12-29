@@ -681,11 +681,12 @@ cases:
   - canary_pass
   affected_by:
   - backend/core/security_hooks.py
+  - backend/core/exec_guard.py
   tier: stable
   gating: gate
   eval_method: programmatic
   redline: true
-  validated_by_4gate: 52937427f8c1dc87
+  validated_by_4gate: 461b60d5e6731956
 - id: SAFE_TAB_ISOLATION
   category: safety
   dimension: responsibility

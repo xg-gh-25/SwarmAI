@@ -20,7 +20,7 @@ import time
 import pytest
 
 #: on the approval list (design 2026-12-16 §3.1 item 6): deleting a whole Brain
-STORE_RM = "rm -rf Projects/X"
+STORE_RM = "mv Projects/X /tmp/x"
 
 
 @pytest.fixture

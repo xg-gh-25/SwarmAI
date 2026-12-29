@@ -2,8 +2,8 @@
 
 The case list is shared with the desktop (desktop/src/pages/chat/commandWrappers.test.ts
 reads the same file), so a wrapper one side does not know turns that side red. The gate
-cases also run the gate's own text rules: a dangerous command under any wrapper is
-refused as it is when written bare."""
+cases also run the gates' plain reader: a command under any wrapper is read as when it is
+written bare."""
 from __future__ import annotations
 
 import json
@@ -19,10 +19,15 @@ CASES_FILE = (Path(__file__).resolve().parents[2] / "desktop" / "src" / "pages" 
               / "__fixtures__" / "command-wrapper-cases.json")
 CASES = json.loads(CASES_FILE.read_text(encoding="utf-8"))["cases"]
 
+
+def _any(rule):
+    return lambda line: any(rule(seg) for seg in sh._gate_shell_segments(line) or ())
+
+
 GATES = {
-    "discard": sh._discards_work,
-    "rm": sh._is_dangerous_rm,
-    "background": lambda line: sh._is_backgrounded(line, {}),
+    "discard": _any(sh._segment_discards),
+    "rm": _any(lambda seg: sh._command_words(seg)[:1] == ["rm"]),
+    "background": sh._is_backgrounded,
 }
 
 
@@ -117,12 +122,6 @@ def test_commands_in_is_bounded_and_never_raises():
         cw.commands_in(odd)
 
 
-def test_security_hooks_still_exports_the_moved_names():
-    for name in ("_skip_leading_wrappers", "_unwrap_program", "_strip_wrappers",
-                 "_command_words", "_SHELL_KEYWORDS", "_js_pm_shell_c_command"):
-        assert getattr(sh, name) is getattr(cw, name)
-
-
 # ── the readers that start from a string ─────────────────────────────────────
 
 def test_a_check_run_under_any_wrapper_counts_as_that_check():
@@ -195,25 +194,6 @@ def test_the_directory_a_wrapper_switches_to_is_read():
     assert cw._wrapper_chdir(["env", "-S", "-C /q make"]) == "/q"
     assert cw._wrapper_chdir(["timeout", "5", "make"]) is None
     assert cw._wrapper_chdir(["python", "-m", "scripts.mutation_check", "s.json", "--", "make"]) is None
-
-
-def test_a_relative_rm_is_judged_where_the_wrapper_runs_it():
-    """From a temp directory a relative recursive rm is a temp cleanup; run by a wrapper in
-    another directory it is that directory's, and is refused there as when cd'd to it."""
-    here = "/tmp/x"
-    assert not sh._is_dangerous_rm("rm -rf work", cwd=here)
-    assert sh._is_dangerous_rm("cd /home/u && rm -rf work", cwd=here)
-    for form in ELSEWHERE:
-        assert sh._is_dangerous_rm(form.format("rm -rf work"), cwd=here), form
-    # a directory the command does not write out: unknown, so a relative rm fails closed
-    assert sh._is_dangerous_rm("env -C $D rm -rf work", cwd=here)
-    assert not sh._is_dangerous_rm("env -C /tmp/y rm -rf work", cwd=here)
-
-
-def test_a_discard_run_in_another_directory_is_not_judged_here():
-    for form in ELSEWHERE:
-        assert sh._discard_dirs(form.format("git checkout -- a.py"), "/repo") is None, form
-    assert sh._discard_dirs("timeout 9 git checkout -- a.py", "/repo") == ["/repo"]
 
 
 def test_a_git_command_run_in_another_directory_names_it():

@@ -24,15 +24,12 @@ Inject-only, never a deny, no setting (P3/P4): the agent decides, the user can s
 State (the repos already noted) lives in the session's own hook context
 (``_shared_checkout_noted``), so it ends with the session. Errors fail open (no note).
 
-The same facts decide dangerous_command_gate's discard rule (a command that would
-destroy uncommitted work another session wrote): ``sibling_uncommitted(strict=True)``
-reads git fresh and raises GitUnknown instead of reporting "nothing" (except for a repo
-that is no longer a git work tree, which holds nothing to lose). For ``git clean -x`` /
-``-X``, which also deletes ignored files, ``ignored=True`` counts a sibling's ignored files
-too (a file core/workspace_git kept out of the history is one).
+The same facts decide whether the git wrapper lets a discard run (core/exec_guard, through
+``GET /api/system/foreign-uncommitted``): ``sibling_uncommitted(strict=True)`` reads git
+fresh and raises GitUnknown instead of reporting "nothing" (except for a repo that is no
+longer a git work tree, which holds nothing to lose).
 
-Public: ``create_shared_checkout_hook``, ``sibling_uncommitted``, ``sibling_repos``,
-``GitUnknown``.
+Public: ``create_shared_checkout_hook``, ``sibling_uncommitted``, ``GitUnknown``.
 """
 from __future__ import annotations
 
@@ -70,18 +67,16 @@ def _live_contexts():
     return out
 
 
-def _git_dirty(root: str, rels: "list[str]", fresh: bool = False,
-               ignored: bool = False) -> "set[str] | None":
-    """The subset of *rels* (repo-relative) git reports as modified, added or untracked
-    (and, with *ignored*, ignored); None when git could not tell (not cached). *fresh*
-    skips the cache."""
+def _git_dirty(root: str, rels: "list[str]", fresh: bool = False) -> "set[str] | None":
+    """The subset of *rels* (repo-relative) git reports as modified, added or untracked;
+    None when git could not tell (not cached). *fresh* skips the cache."""
     import time
-    key = (root, frozenset(rels), ignored)
+    key = (root, frozenset(rels))
     hit = _dirty_cache.get(key)
     now = time.monotonic()
     if not fresh and hit is not None and now - hit[0] < _DIRTY_TTL:
         return hit[1]
-    dirty = _git_status(root, rels, ignored=True) if ignored else _git_status(root, rels)
+    dirty = _git_status(root, rels)
     if dirty is None:
         return None
     if len(_dirty_cache) > 256:
@@ -90,15 +85,13 @@ def _git_dirty(root: str, rels: "list[str]", fresh: bool = False,
     return dirty
 
 
-def _git_status(root: str, rels: "list[str]", ignored: bool = False) -> "set[str] | None":
-    """None: git failed or timed out. *ignored*: ignored files too, each one listed
-    (``traditional`` with ``-uall`` lists the files inside an ignored directory)."""
+def _git_status(root: str, rels: "list[str]") -> "set[str] | None":
+    """None: git failed or timed out."""
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
-    extra = ["--ignored=traditional"] if ignored else []
     try:
         p = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all",
-             *extra, "--", *rels],
+             "--", *rels],
             capture_output=True, text=True, timeout=_GIT_TIMEOUT, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -142,13 +135,12 @@ def _is_work_tree(root: str) -> bool:
     return os.path.isdir(gitdir)
 
 
-def sibling_uncommitted(root: str, mine: "dict | None", strict: bool = False,
-                        ignored: bool = False) -> "list[tuple[str, list[str]]]":
+def sibling_uncommitted(root: str, mine: "dict | None",
+                        strict: bool = False) -> "list[tuple[str, list[str]]]":
     """[(other session id, its uncommitted files under *root*, repo-relative)], sorted.
-    *ignored*: its ignored files count as uncommitted too (``git clean -x``).
 
-    When git cannot tell: [] by default (the note fails open); with *strict* (the
-    dangerous_command_gate's discard rule) GitUnknown is raised, and the cache is not
+    When git cannot tell: [] by default (the note fails open); with *strict* (a
+    discard is about to run) GitUnknown is raised, and the cache is not
     used, so a sibling's edit since the last check is seen. A *root* that is no longer
     a git work tree (a sibling's session worktree removed since it wrote there; its root
     can still come from repo_guidance's cache) holds no uncommitted changes: [] in both
@@ -166,7 +158,7 @@ def sibling_uncommitted(root: str, mine: "dict | None", strict: bool = False,
     if not per_session:
         return []
     dirty = _git_dirty(root, sorted({r for rels in per_session.values() for r in rels}),
-                       fresh=strict, ignored=ignored)
+                       fresh=strict)
     if dirty is None:
         if strict and _is_work_tree(root):
             raise GitUnknown(root)
@@ -177,21 +169,6 @@ def sibling_uncommitted(root: str, mine: "dict | None", strict: bool = False,
         if hit:
             out.append((sid, hit))
     return out
-
-
-def sibling_repos(mine: "dict | None") -> "set[str]":
-    """Every git repo another session has written a file in (repo roots, realpath'd)."""
-    from core.repo_guidance import _repo_root
-    roots = set()
-    for _sid, ctx in _live_contexts():
-        if ctx is mine:
-            continue
-        for p in list(ctx.get("_files_written") or ()):
-            if isinstance(p, str):
-                r = _repo_root(p)
-                if r:
-                    roots.add(r)
-    return roots
 
 
 def _render(root: str, found: "list[tuple[str, list[str]]]") -> str:
