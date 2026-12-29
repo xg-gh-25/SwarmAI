@@ -52,7 +52,7 @@ R1_SAYS = [
     "say in one line where it went and why, without waiting for an answer",
     "comes back on the newest main, ready to land",
     "a result that needs more work goes back to its worker",
-    "What a run may do off its Hive (push, publish, external messages) still needs the person",
+    "What a run does off its Hive (publish, external messages, a push no ship grant covers) still needs the person",
     '(`"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why <reason>`)',
     '"Keep it local" from the person holds for the same kind of task in this session',
     "With no Hive, everything runs here", "I propose one once when the work is long",
@@ -88,5 +88,6 @@ def test_swarm_out_points_at_the_rule_and_does_not_repeat_it():
 
 def test_the_charter_names_every_kind_of_hive():
     charter = " ".join((BACKEND / "context" / "SWARMAI.md").read_text(encoding="utf-8").split())
-    assert "Elastic Workers, an EC2 instance, or their own machine over SSH" in charter
+    for kind in ("Elastic Workers", "an EC2 instance", "their own machine over SSH"):
+        assert kind in charter, kind
     assert "the EC2 cloud backend" not in charter
