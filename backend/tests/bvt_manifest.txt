@@ -95,6 +95,7 @@ test_hive_locked_install.py  # every Hive install path installs the backend at e
 test_elastic_image_codebuild.py  # Elastic image built by CodeBuild: role and project made once and refused when not SwarmAI's, the buildspec checks the package's sha256, keeps the ECR password off argv and extracts only the build files (fake AWS clients, GNU tar)
 test_hive_update.py  # Hive update from the desktop: failures end running with the reason, background update, stale updates released
 test_hive_retry.py  # Retry on an errored Hive: confirmation and disk snapshots before anything holding data is deleted
+test_feature_map_windows.py  # which windows a replay runs a walk in (one for a change, both before a release), and that no reader takes a window not run for a walk not replayed (fake browser)
 test_feature_map_public_proxy.py  # the prepare steps' way out of a replay's private network: private, link-local and wrapped addresses refused, one lookup, closed for good
 test_feature_map_inside_modules.py  # the part of a replay that runs in a namespace finds every module it imports among the few it is given (one missing import once stopped every walk on every Hive)
 test_feature_map_ns_command.py  # the walls of a replay's private namespace as bwrap is told them, and its seccomp filter run on every call it must refuse (no namespace needed)

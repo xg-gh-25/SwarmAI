@@ -278,6 +278,9 @@ numbered text options ("reply with a number"). Only this question.
    **Brief**: one or two sentences of what the task is, for the card.
    **Page for** (`--page-for`, `"page_for"` in a `dispatch-many` item or a plan package), when the
    task draws or changes a page: who comes to it and the two to four questions they come to answer.
+   **What to look at**: name in such a task the one or two cases worth looking at (the one that
+   broke, the one the change is about), or none; never a table of windows, themes, zooms and
+   languages. The Hive replays the walks the change reaches; everything is replayed before a release.
 3. **Choose the mode and how it runs.** Read the `modes` of the Brain's
    `project-agent.yaml` (its directory: `Projects/<B>/`, or `Knowledge/Library/` for
    General). Pick the mode whose `when` fits; none fits → leave `--mode` out (the default

@@ -54,7 +54,7 @@ Map changes to what needs testing:
 ```
 Changed backend router → run related pytest module
 Changed React component → replay the features its target reaches (Step 4)
-Changed CSS/Tailwind → replay too: specs run at 1440×900 and 1024×640
+Changed CSS/Tailwind → replay too: the walks whose question is the window's size run in both windows
 Changed database schema → run migration + integration tests
 Changed config → verify startup still works
 ```
@@ -78,7 +78,8 @@ Map (skill `s_feature-map`):
 1. `"$SWARM_BACKEND_BIN" py -m scripts.feature_map affected` — which features the change
    reaches (by target; a path under no target is listed as unplaced, never "none").
 2. `"$SWARM_BACKEND_BIN" py -m scripts.feature_map replay --affected` — replays them in a
-   sandbox with no model; each result is recorded by the program, with screenshots.
+   sandbox with no model; each result is recorded by the program, with screenshots. Once,
+   after the last edit, and nothing beyond what it picks.
 3. Report each reached feature's result (pass / fail / flaky / not run and why) and the
    screenshot paths. Exit 2 (not run: runtime, dependencies, target could not start) is
    an environment problem, reported as such, never as a product failure.

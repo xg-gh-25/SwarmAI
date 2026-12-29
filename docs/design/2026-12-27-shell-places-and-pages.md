@@ -56,4 +56,5 @@ started by itself) leaves the first words.
 - A file or prompt sent to a chat tab waits until that tab is on screen; before that it lands
   in the tab left behind.
 - The bar must fit the app's smallest window (1024 px); what does not fit scrolls at its right
-  end and never covers the tabs. `overlays-fit-window` replays every page and view at that size.
+  end and never covers the tabs. The page-fit walks
+  (`page-fit-*`, one a place) look at every page and view at that size.

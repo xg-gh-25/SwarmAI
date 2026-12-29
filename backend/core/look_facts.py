@@ -125,9 +125,32 @@ def forget(session_id: str) -> None:
 
 # ── what is shown ────────────────────────────────────────────────────────────
 
+def _serious(mine: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(open, fixed): the serious findings of one page's rows, in their order. A later look that
+    does not have a finding closes it, and so does ``same_picture`` (the page is as it was before
+    the work), when it saw all that the look with the finding saw. ``saw`` on a row: the walks
+    and windows its pictures are of (core/feature_map/look); a row without it saw the whole page."""
+    still: dict[str, tuple[dict[str, Any], set[str]]] = {}
+    fixed: dict[str, dict[str, Any]] = {}
+    for r in mine:
+        if r.get("looked") is not True and r.get("reason") != "same_picture":
+            continue
+        found = {str(f.get("check")): dict(f) for f in r.get("findings") or [] if f.get("severity") == "HIGH"}
+        saw = set(r.get("saw") or ())
+        for check, (f, needs) in list(still.items()):
+            if check not in found and (not saw or needs <= saw):
+                fixed[check] = f
+                del still[check]
+        for check, f in found.items():
+            fixed.pop(check, None)
+            still[check] = (f, saw | (still[check][1] if check in still else set()))
+    return [f for f, _saw in still.values()], [dict(f, fixed=True) for f in fixed.values()]
+
+
 def merged(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """One entry per page, in the order they were first looked at: its latest look, with the
-    serious findings of the earlier ones that this look no longer has as ``fixed``.
+    serious findings of the earlier ones that were closed since as ``fixed`` (``_serious``). What
+    was found in a window that was not run again may still be there: it stays open.
     ``changed_since``: it could not be looked at again after that look."""
     by_id: dict[str, list[Mapping[str, Any]]] = {}
     for r in rows:
@@ -144,10 +167,9 @@ def merged(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             page.update(reason=last.get("reason") or "error", detail=last.get("detail") or "")
         else:
             now = [] if undone else [dict(f) for f in shown.get("findings") or []]
-            failing = {f.get("check") for f in now}
-            gone = {f.get("check"): dict(f, fixed=True) for r in (looks if undone else looks[:-1]) for f in r.get("findings") or []
-                    if f.get("severity") == "HIGH" and f.get("check") not in failing}
-            page.update(findings=[*now, *gone.values()], key=shown.get("key"),
+            still, gone = _serious(mine)
+            now += [f for f in still if f.get("check") not in {n.get("check") for n in now}]
+            page.update(findings=[*now, *gone], key=shown.get("key"),
                         pictures=list(shown.get("pictures") or []), fixed=len(gone),
                         serious=len(gone) + sum(1 for f in now if f.get("severity") == "HIGH"))
             if shown is not last and not undone:

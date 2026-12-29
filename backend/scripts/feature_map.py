@@ -30,6 +30,13 @@ looked at (core/feature_map/look) and ``look`` in the output says what was seen:
 part of the exit code. The change is what ``--affected`` counts, from ``--base`` or the default
 base.
 
+**Windows** (design 2026-11-23-feature-map-replay-conditions §9): ``replay`` with features named
+or ``--affected`` is for a change: each walk in the first window, and in the small one too only
+where it is tagged ``@small``. ``replay`` with nothing named (everything, before a release) and
+``verify`` (a new or edited walk) run every walk in both. ``windows`` in the output says which;
+``open_failures`` names the walks whose last result in the small window failed and that this
+replay did not run there: ``verify`` judges them.
+
 The daemon never runs this; a replay is a child process (the Brain's Features actions,
 when they exist, start this CLI detached and read the ledger).
 """
@@ -52,7 +59,7 @@ if str(BACKEND) not in sys.path:
 
 from core import process_group
 from core.feature_map import files, ledger, reach  # noqa: E402
-from core.feature_map.replay import Selection, contained, replay  # noqa: E402
+from core.feature_map.replay import SMALL_TAG, Selection, contained, replay  # noqa: E402
 from core.feature_map.replay_user import remove_tree  # noqa: E402
 
 
@@ -215,10 +222,17 @@ def _exit_code(results: list[dict], quarantined: set[str] = frozenset()) -> int:
     return 0
 
 
+def _windows(every: bool) -> dict[str, str]:
+    """What a replay runs in each window, as its output says it."""
+    return {name: "every walk" if every or name not in ledger.LATER_WINDOWS
+            else f"the walks tagged {SMALL_TAG}" for name, _w, _h in ledger.VIEWPORTS}
+
+
 def _base_replay(root: Path, base: str, fmap_rel: str | None, folder: Path, failed: list[str],
-                 brain: str, repo: str, run: str, keep: bool) -> list[dict]:
+                 brain: str, repo: str, run: str, keep: bool, every_window: bool = True) -> list[dict]:
     """Replay the walks that failed at head once at the run's base, in a temporary
-    worktree this command creates and removes (never the person's)."""
+    worktree this command creates and removes (never the person's). *every_window*: one of
+    them failed in a later window, where the base's own walk may carry no tag yet."""
     tmp = Path(tempfile.mkdtemp(prefix="swarm-feature-map-base-"))
     wt = tmp / "base"
     try:
@@ -232,7 +246,7 @@ def _base_replay(root: Path, base: str, fmap_rel: str | None, folder: Path, fail
         if bmap is None:
             return []
         feats = [f for f in (bmap.feature(fid) for fid in failed) if f]
-        results, sbdir = replay(bmap, wt, Selection(feats), keep=keep)
+        results, sbdir = replay(bmap, wt, Selection(feats, every_window), keep=keep)
         try:
             commit = _git(wt, "rev-parse", "HEAD")
             written = _record(brain, repo, bmap, results, root=wt, trigger="base", run=run,
@@ -330,6 +344,10 @@ def main(argv: list[str] | None = None) -> int:
                                                             f"{lp['commit']}..HEAD"))
                     except subprocess.SubprocessError:
                         st["commits_since_pass"] = None
+                if key.rsplit("::", 1)[-1] in ledger.LATER_WINDOWS:
+                    # an older result here is no replay that was missed
+                    st["window"] = ("run by verify and before a release; for a change only where "
+                                    f"the walk is tagged {SMALL_TAG}")
                 walks.append({"feature": f.id, "title": f.title, **st})
         out.update(walks=walks, unknown=unknown)
         print(json.dumps(out, ensure_ascii=False))
@@ -366,12 +384,14 @@ def main(argv: list[str] | None = None) -> int:
     commit, clean = _commit_clean(root)
     code_tree = (run_facts or {}).get("code_tree")
     trigger = "verify" if args.command == "verify" else "replay"
+    every_window = args.command == "verify" or not (args.features or args.affected)
+    out["windows"] = _windows(every_window)
     sbdir = kept = None
     try:
         took = {str(r.get("key")): float(r.get("duration_s") or 0) for r in rows
                 if r.get("result") == "pass"}
         look = _LookAfter(args, fmap, root, rows, run_facts, base, changed)
-        results, sbdir = replay(fmap, root, Selection(chosen), keep=args.keep, took=took)
+        results, sbdir = replay(fmap, root, Selection(chosen, every_window), keep=args.keep, took=took)
         written = _record(brain, repo, fmap, results, root=root, trigger=trigger,
                           run=args.run, code_tree=code_tree, commit=commit, clean=clean,
                           sandbox=sbdir, keep=args.keep)
@@ -380,7 +400,9 @@ def main(argv: list[str] | None = None) -> int:
         base_lines = []
         if args.run and failed and base:
             base_lines = _base_replay(root, base, folder_rel, folder, failed, brain, repo,
-                                      args.run, args.keep)
+                                      args.run, args.keep,
+                                      any(r["result"] == "fail" and r["project"] in ledger.LATER_WINDOWS
+                                          for r in results))
     except (KeyboardInterrupt, Exception) as exc:  # noqa: BLE001 — nothing judged, said as JSON
         if sbdir and not args.keep:
             remove_tree(sbdir)
@@ -399,6 +421,12 @@ def main(argv: list[str] | None = None) -> int:
     seen = look.run(written)
     if seen:
         out["look"] = seen
+    still = ledger.open_failures(rows, {f.id: files.content_hash(fmap, f) for f in chosen},
+                                 [w["key"] for w in written if w["result"] != "not_run"])
+    if still:
+        out["open_failures"] = {"walks": still, "note": "Their last result in the small window failed, "
+                                "and this replay did not run them there: run `verify` for them, and tag "
+                                f"a walk {SMALL_TAG} when the window's size is what it checks."}
     out.update(results=[{k: v for k, v in w.items() if k not in ("checkout",)} for w in written],
                base_results=[{"feature": b["feature"], "walk": b["walk"], "project": b["project"],
                               "result": b["result"]} for b in base_lines],

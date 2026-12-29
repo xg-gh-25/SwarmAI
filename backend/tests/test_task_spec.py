@@ -266,6 +266,21 @@ def test_a_native_code_change_is_reviewed_before_it_commits(ws):
     assert "s_expert-review" not in piped
 
 
+def test_a_change_is_told_the_smallest_check_of_its_pages(ws):
+    """In every task that changes a repository, in few words, and in no other."""
+    from core.task_repos import AFTER_UPSTREAM
+    _brain(ws)
+    for execution in ("native", "pipeline:bugfix"):
+        code = ts.segment(_build(ws, "Lib", "x", "the signer test passes", execution=execution))
+        assert code.count(ts.PAGE_CHANGES) == 1
+    for part in ("replay --affected", "once, after the last edit", "before and after", "at most four",
+                 "unless the task names a case", "needs the question it answers"):
+        assert part in ts.PAGE_CHANGES, part
+    assert len(ts.PAGE_CHANGES) < 500
+    assert "the one time they are replayed" in AFTER_UPSTREAM        # not before and again after it
+    assert ts.PAGE_CHANGES not in ts.segment(_build(ws, "Lib", "why", "an answer", mode="research", returns="answer"))
+
+
 def test_the_project_section_tells_the_hive_how_to_work(ws):
     _brain(ws)
     text = ts.segment(_build(ws, "Lib", "x", "the signer test passes"))

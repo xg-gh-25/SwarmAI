@@ -162,8 +162,10 @@ test('from home', { tag: '@start:home' }, async ({ page }) => {
 - **Stable handles**: `getByRole` + name where the label is product copy, `getByTestId`
   where it is not. Never a CSS path or an index.
 - **In-viewport rule**: every walk that opens a dialog, popover or menu asserts
-  `toBeInViewport({ ratio: 1 })` on it. Specs run in two viewports, `regular` 1440×900
-  and `compact` 1024×640, so something that only fits a large window fails in `compact`.
+  `toBeInViewport({ ratio: 1 })` on it. There are two windows, `regular` 1440×900 and
+  `compact` 1024×640. For a change a walk runs in `regular`; one tagged `@small` runs in
+  `compact` too. `verify` and the replay before a release run every walk in both, so
+  something that only fits a large window is found there.
 - **No fixed sleeps**: wait on elements (`expect(...).toBeVisible()`), never
   `waitForTimeout`.
 - **No network**: a page reaches only the sandbox (loopback). A response the page needs
@@ -171,13 +173,29 @@ test('from home', { tag: '@start:home' }, async ({ page }) => {
   Never capture a stub from a live call.
 - Relative URLs only (`page.goto('/')`); the product sets `baseURL`.
 
+### The smallest walk: once, the main way
+
+- **A walk goes the feature's main way once.** No loop over theme, zoom, language or window
+  in a walk, and no second test that is the first in another theme.
+- **A variation is checked where a change can break it, once, on the smallest thing that
+  shows it**: a unit test for a computed place or size (a popover's position at 120 %, a
+  colour picked by theme); one extra test in the walk only for the one case that broke
+  before, with a line saying what broke. Never two variations crossed (dark × 120 % × small).
+- **`@small` only where the window's size is the question** (the page fits its window; a menu
+  that once left it), on the test, with one line why above it:
+  `test('…', { tag: ['@start:home', '@small'] }, …)`. Few walks have it: a walk that merely
+  opens a page does not. A walk that failed in the small window for a real reason gets it.
+- **A walk that looks at many pages is split by page**, each part owning its page's folder and
+  sharing one helper: else a change to one page looks at all of them. What all pages stand on
+  belongs to the core and to the one part most likely to show a fault there.
+
 ## Checking
 
 ```
 "$SWARM_BACKEND_BIN" py -m scripts.feature_map verify <feature>      # before committing a new or edited walk
 "$SWARM_BACKEND_BIN" py -m scripts.feature_map affected              # which features your change reaches
-"$SWARM_BACKEND_BIN" py -m scripts.feature_map replay --affected     # replay them
-"$SWARM_BACKEND_BIN" py -m scripts.feature_map replay                # every feature: once, before a release
+"$SWARM_BACKEND_BIN" py -m scripts.feature_map replay --affected     # replay them: the one check of a change's pages
+"$SWARM_BACKEND_BIN" py -m scripts.feature_map replay                # every feature, both windows: once, before a release
 "$SWARM_BACKEND_BIN" py -m scripts.feature_map status [<feature>]    # last result, at which commit, commits since
 ```
 
@@ -185,6 +203,12 @@ Exit codes: 0 all passed; 1 a walk failed; 3 none failed but one was flaky (fail
 passed on the retry — reported as flaky, never as a pass); 2 nothing could be judged (a
 bad file, the runtime unavailable, the target could not start): the reason is in the
 output; it is not a failure of the product.
+
+**How much to replay for a change:** what `replay --affected` picks, once, after the last
+edit. Not every feature, not `verify` for walks the change did not edit, and no walk by hand
+in further windows, themes or zooms; each further variation needs the question it answers.
+`windows` in the output says what ran where. `open_failures` names walks whose last result in
+the small window failed and that were not run there now: `verify` those.
 
 Commit a new or edited walk only after `verify` is green. The first replay installs the
 pinned runtime (Node, Playwright, Chromium) into the app data folder; that takes a few

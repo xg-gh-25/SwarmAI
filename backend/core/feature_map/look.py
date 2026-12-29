@@ -3,7 +3,7 @@
 A replay already takes a picture at the end of every walk. When the change it was run for
 touched UI files, the pages of the walks that show those files are looked at, one look per
 feature's page: the end picture of each of its walks in the large window, and one in the small
-one. The daemon never runs a replay, so this runs in the CLI's process (``scripts.feature_map``)
+one where the replay ran it there. The daemon never runs a replay, so this runs in the CLI's process (``scripts.feature_map``)
 after the results are recorded: it can neither change nor lose one.
 
 **UI files** are what the repository's own map says: the changed paths under the ``root`` of a
@@ -17,6 +17,9 @@ beside the ones that were looked at (``_covering``).
 (``ledger.of_change`` tells them apart); its pictures are read before the replay is recorded,
 since recording sweeps old evidence. A page whose pictures are the same bytes as before is
 ``same_picture``: the change does not show there, and nothing an earlier look found is left.
+
+A row's ``saw`` is the ledger keys (walk and window) its pictures are of: what an earlier look
+found is closed only by one that saw the same (``look_facts.merged``).
 
 Rows go to ``core.look_facts`` under the session that ran the replay and, in a pipeline run,
 under the run, where TEST reads them (``run_pages``).
@@ -106,12 +109,15 @@ def commits_since(root: Path, base: Optional[str]) -> list[str]:
         return []
 
 
-def _kept_before(looks: Sequence[Mapping[str, Any]]) -> list[Picture]:
-    """The earlier pictures the page's last look had, while they are kept."""
+def _kept_before(looks: Sequence[Mapping[str, Any]], shown: Iterable[str]) -> list[Picture]:
+    """The earlier pictures the page's last look had, while they are kept: those of the states
+    *shown* now (an earlier look may have had the small window's, and this replay not)."""
+    labels = set(shown)
     for r in reversed(looks):
         named = [p for p in r.get("pictures") or [] if p.get("before")]
         if r.get("looked") and named:
-            found = [(p, first_look.picture_file(str(r.get("key")), str(p.get("name")))) for p in named]
+            found = [(p, first_look.picture_file(str(r.get("key")), str(p.get("name"))))
+                     for p in named if p.get("label") in labels]
             try:
                 return [Picture(str(p.get("label")), f.read_bytes()) for p, f in found if f]
             except OSError:             # swept since
@@ -128,26 +134,28 @@ def _job(results: Sequence[Mapping[str, Any]], before: Before, request: str, pag
     if not passed:
         here = all(r.get("reason") == "runtime unavailable" for r in results)
         return not_looked("cannot_replay" if here else "not_run", str(results[0].get("error") or ""))
-    projects = list(dict.fromkeys(str(r.get("project")) for r in passed))
-    large = [r for r in passed if r.get("project") == projects[0]][:MAX_WALKS]
-    small = [r for r in passed if r.get("project") != projects[0]
-             and r.get("walk") == large[0].get("walk")][:1]
-    now, old = [], []
+    large = [r for r in passed if r.get("project") not in ledger.LATER_WINDOWS][:MAX_WALKS]
+    small = [r for r in passed if r.get("project") in ledger.LATER_WINDOWS]
+    state = {walk: n + 1 for n, walk in enumerate(dict.fromkeys(r.get("walk") for r in [*large, *small]))}
+    # the first walk that ran there: for a change only those about the window's size do
+    small = sorted(small, key=lambda r: state[r.get("walk")])[:1]
+    now, old, saw = [], [], []
     # a walk's title says what its page is meant to show: the look gets a number instead
     for n, r in enumerate([*large, *small]):
-        label = f"state {n + 1}, large window" if n < len(large) else "state 1, small window"
+        label = f"state {state[r.get('walk')]}, {'large' if n < len(large) else 'small'} window"
         data = _end_picture(r)
         if data:
             now.append(Picture(label, data))
+            saw.append(str(r.get("key")))
         was = before.pictures.get(str(r.get("key")))
         if was:
             old.append(Picture(label, was))
     if not now:
         return not_looked("no_picture")
     if [p.data for p in now] == [p.data for p in old]:
-        return not_looked("same_picture")
-    old = old or _kept_before(looks)
-    return lambda: first_look.look(now, before=old, request=request, page_for=page_for)
+        return {**not_looked("same_picture"), "saw": saw}
+    old = old or _kept_before(looks, [p.label for p in now])
+    return lambda: {**first_look.look(now, before=old, request=request, page_for=page_for), "saw": saw}
 
 
 def _page(f: files.Feature, main: str) -> dict[str, Any]:

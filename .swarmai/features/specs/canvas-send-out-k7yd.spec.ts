@@ -7,7 +7,8 @@ import { freshTab, view } from './chat-helpers';
 // (fixtures/model/scripts/output.yaml); everything after it is the product.
 const FILE = 'Knowledge/Reports/send-out-walk.md';
 
-test('a document is handed to Swarm for Word from its menu, unsent', { tag: '@start:chat' }, async ({ page }) => {
+// @small: the menu opens upwards from the bottom bar, and has to stand whole in a low window
+test('a document is handed to Swarm for Word from its menu, unsent', { tag: ['@start:chat', '@small'] }, async ({ page }) => {
   test.setTimeout(150_000);
   const dataDir = process.env.SWARM_DATA_DIR;
   expect(dataDir, 'the app target sets SWARM_DATA_DIR').toBeTruthy();

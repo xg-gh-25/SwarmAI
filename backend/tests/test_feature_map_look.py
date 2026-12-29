@@ -52,6 +52,7 @@ def repo(tmp_path, app_data, monkeypatch, model):  # noqa: F811
     class Repo:
         shade = {"list-a1": 1, "item-b2": 2}
         result = "pass"
+        small = True            # the walks are about the window's size: a change runs both windows
 
         def edit(self, rel, text="2", commit=False):
             (root / rel).write_text(text)
@@ -70,7 +71,7 @@ def repo(tmp_path, app_data, monkeypatch, model):  # noqa: F811
         sb = tmp_path / f"sb{next(n)}"
         out = []
         for f in sel.features:
-            for i, project in enumerate(("regular", "compact")):
+            for i, project in enumerate(("regular", "compact")[:2 if sel.every_window or r.small else 1]):
                 p = sb / f.id / f"{project}.png"
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(png(r.shade.get(f.id, 0) + 100 * i))
@@ -277,6 +278,74 @@ def test_the_earlier_picture_outlives_the_ledgers_sweep_for_the_next_look(repo, 
     repo.replay("--affected", capsys=capsys)
     labels = [label for label, _ in model.calls[-1]["images"]]
     assert labels[:2] == ["EARLIER, state 1, large window:", "EARLIER, state 1, small window:"] and len(labels) == 4
+
+
+def test_a_page_whose_small_window_was_not_run_is_looked_at_in_the_large_one(repo, model, capsys):  # noqa: F811
+    import shutil
+    repo.replay(capsys=capsys)
+    repo.edit("site/list/a.txt")
+    repo.shade["list-a1"] = 5
+    repo.replay("--affected", capsys=capsys)
+    # the same page, replayed in one window: beside its earlier large picture only, which is read
+    # from the last look once the ledger's was swept
+    repo.small = False
+    shutil.rmtree(ledger.ledger_dir("B", "app") / "evidence")
+    repo.shade["list-a1"] = 6
+    out = repo.replay("--affected", capsys=capsys)[1]
+    assert [label for label, _ in model.calls[-1]["images"]] == ["EARLIER, state 1, large window:",
+                                                                 "NOW, state 1, large window:"]
+    assert "looked at 1 page" in out["look"]["line"]
+
+
+def test_what_was_found_in_the_small_window_is_open_until_it_is_looked_at_there(repo, model, capsys):  # noqa: F811
+    def said(shade, small, *says):
+        """What the session's record (a reply, a run's REPORT) says after a replay."""
+        repo.shade["list-a1"], repo.small = shade, small
+        model.says = list(says) or [answer()]
+        repo.replay("--affected", capsys=capsys)
+        return look_facts.line(look_facts.merged(look_facts.read(look_facts.session_owner(SID))))
+    repo.replay(capsys=capsys)
+    repo.edit("site/list/a.txt")
+    assert said(5, True, answer("FL7")).endswith("1 serious, none fixed")
+    assert said(6, False).endswith("1 serious, none fixed"), "the large window only: nothing is known of the small one"
+    assert said(1, False).endswith("1 serious, none fixed"), "put back as it was, as far as it was looked at"
+    assert said(7, True).endswith("1 serious, fixed")
+    assert said(8, False).endswith("1 serious, fixed"), "closed once it was looked at there, and stays so"
+    assert said(1, True).endswith("1 serious, fixed")
+
+
+@pytest.mark.parametrize("last", ["looked", "same_picture"])
+def test_a_finding_is_closed_by_a_look_that_saw_the_same(last):
+    def row(saw, *checks, **more):
+        return {"id": "p", "page": "p", "looked": True, "pictures": [], **({"saw": saw} if saw else {}), **more,
+                "findings": [{"check": c, "severity": "HIGH"} for c in checks]}
+
+    def said(*rows):
+        page, = look_facts.merged(rows)
+        return page["serious"], page["fixed"], sorted(f["check"] for f in page["findings"] if not f.get("fixed"))
+    clean = {} if last == "looked" else {"looked": False, "reason": "same_picture"}
+    assert said(row("ab", "FL1"), row("a", **clean)) == (1, 0, ["FL1"])
+    assert said(row("ab", "FL1"), row("ab", **clean), row("a", **clean)) == (1, 1, [])
+    # seen again in one window only: the other one's is still open after a clean look at the first
+    assert said(row("ab", "FL1"), row("a", "FL1"), row("a", **clean)) == (1, 0, ["FL1"])
+    # an HTML page, and a row from before this was kept: the whole page was looked at
+    assert said(row("", "FL1"), row("", **clean)) == (1, 1, [])
+    assert said(row("ab", "FL1"), row("", **clean)) == (1, 1, [])
+    assert said(row("ab", "FL1"), row("a", "FL2"), row("ab", **clean)) == (2, 2, [])
+
+
+def test_the_small_picture_is_of_the_walk_that_ran_there(monkeypatch):
+    seen = []
+    monkeypatch.setattr(look, "_end_picture", lambda r: r["evidence_files"][0].encode())
+    monkeypatch.setattr(first_look, "look", lambda now, **_k: seen.append([(p.label, p.data) for p in now]) or {})
+    rows = [{"walk": w, "project": p, "key": f"{w}{p}", "result": "pass", "evidence_files": [f]} for w, p, f in (
+        ("opens", "regular", "a"), ("fits", "regular", "b"), ("fits", "compact", "c"))]
+    before = look.Before([], [], run=None, session=None, checkout="", commits=[])
+    assert look._job(rows, before, "", "")()["saw"] == ["opensregular", "fitsregular", "fitscompact"]
+    assert seen == [[("state 1, large window", b"a"), ("state 2, large window", b"b"), ("state 2, small window", b"c")]]
+    # a walk that failed in the large window: its small picture is never called the large one
+    assert look._job([{**rows[1], "result": "fail"}, rows[2]], before, "", "")()["saw"] == ["fitscompact"]
+    assert seen[1] == [("state 1, small window", b"c")]
 
 
 def test_page_for_goes_from_the_plan_to_the_hives_request():

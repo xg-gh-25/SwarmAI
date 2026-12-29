@@ -16,7 +16,7 @@ import pytest
 from core.feature_map import files, ledger
 from core.feature_map.replay import Selection, replay
 from tests.feature_map_fixtures import (  # noqa: F401
-    app_data, cli_as_the_person, git, make_repo, pinned_runtime, runtime_env, unentered_sandbox)
+    TARGET, app_data, cli_as_the_person, git, make_repo, pinned_runtime, runtime_env, unentered_sandbox)
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the test page server is POSIX")
 
@@ -152,6 +152,38 @@ def test_verify_and_results(tmp_path, app_data, runtime_env):  # noqa: F811
     (root / "site/index.html").write_text(page.replace('data-testid="heading"', 'data-testid="title"'))
     code, out = _cli(root, "verify", "title-a1")
     assert code == 0 and all(r["result"] == "pass" for r in out["results"])
+
+
+# a walk about something else, one about the window's size, and a title that only looks like the tag
+SIZES = """\
+import { test, expect } from '@playwright/test';
+test('opens', async ({ page }) => { await page.goto('/'); });
+test('popover in window', { tag: '@small' }, async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('open').click();
+  await expect(page.getByTestId('pop')).toBeInViewport({ ratio: 1 });
+});
+test('mail to me@small.example', { tag: '@smaller' }, async ({ page }) => { await page.goto('/'); });
+"""
+
+
+@pytest.mark.parametrize("groups", [1, 2])
+def test_a_change_runs_the_small_window_for_the_walks_tagged_with_it(  # noqa: F811
+        tmp_path, app_data, runtime_env, monkeypatch, groups):
+    """In one group and in several (which pick their tests by a list)."""
+    from core.feature_map import replay as rp
+    monkeypatch.setattr(rp, "_group_count", lambda *_a: groups)
+    root = make_repo(tmp_path / "r", specs={"title.spec.ts": TITLE, "sizes.spec.ts": SIZES}, features=FEATURES
+                     + "  - {id: sizes-b2, title: Sizes, target: web, spec: specs/sizes.spec.ts}\n",
+                     target=TARGET.replace("ready:", "shared: true, ready:"))
+    fmap = files.load_folder(root / ".swarmai/features")
+    results, sb = replay(fmap, root, Selection(list(fmap.features), every_window=False))
+    shutil.rmtree(sb, ignore_errors=True)
+    got = {(r["walk"], r["project"]): r["result"] for r in results}
+    # the one the popover does not fit is found, and nothing is said of the walks not run there
+    assert got == {("title", "regular"): "pass", ("opens", "regular"): "pass",
+                   ("mail to me@small.example", "regular"): "pass",
+                   ("popover in window", "regular"): "pass", ("popover in window", "compact"): "fail"}
 
 
 def test_exit_codes_flaky_only_and_not_run(tmp_path, app_data, runtime_env):  # noqa: F811

@@ -147,7 +147,7 @@ def run(plan: dict) -> None:
             results += replay._not_run(by_target[tid], failed[tid].reason, failed[tid].detail)
         else:
             results += replay._target(fmap, fmap.targets[tid], by_target[tid], sb, rt, fmap.folder,
-                                      replay._seconds(plan.get("took") or {}))
+                                      replay._seconds(plan.get("took") or {}), plan["every_window"])
     _say("result " + sb.write_new("result", ".json", json.dumps(results)).name)
 
 

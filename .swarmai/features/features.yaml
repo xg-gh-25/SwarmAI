@@ -3,13 +3,15 @@
 # two chats, a file opened beside a page): the app shell, i18n, services, packages, most of
 # backend/core. A walk with no owns at all runs for every change: give each one. All the
 # walks run once before a release (`./prod.sh walks`), never for one change; so a new file
-# needs no line here. Keep the core this small. overlays-fit-window looks at every page, so it
-# owns pages other walks own too; what only it would own (the shell, the shared page parts,
-# the style sheet) two core walks own beside it. Two groups own code no walk exercises past
-# start-up: api-health-q56c owns backend parts that only load at start-up (Inbox, Hive and
-# Swarm Out, eval, job handlers, CLI scripts), and no-account-banner-6atk, the walk that
-# loads the UI, owns the pages no walk opens (each a lazy chunk; the Bots page and the Inbox
-# in it are the bots-* walks').
+# needs no line here. Keep the core this small. The page-fit walks look at a place's pages, one
+# a place, and own its folder beside the walks that use it; what all pages stand on (the shell,
+# the shared page parts, the style sheets) is two core walks' and the look at Bots'. Two groups
+# own code no walk exercises past start-up: api-health-q56c owns backend parts that only load at
+# start-up (Inbox, Hive and Swarm Out, eval, job handlers, CLI scripts), and no-account-banner-6atk,
+# the walk that loads the UI, owns the pages no walk opens (each a lazy chunk; the Bots page and the
+# Inbox in it are the bots-* walks').
+# Windows: a change runs a walk in the large window; one tagged @small in its spec (the window's
+# size is what it checks) in the small one too. Before a release and for a new walk, both.
 # The chat walks co-own the turn path's gates, recall
 # and prompt sources (run_protocol, ingestion, feature_map, skills, context).
 # A new walk goes at the end, with `spec` (or `run`) its last line. Git joins this file by
@@ -310,6 +312,7 @@ features:
       - desktop/src/components/layout/
       - desktop/src/components/look/
       - desktop/src/components/places/kit.tsx
+      - desktop/src/components/places/place.css
       - desktop/src/index.css
       - "**"
       - backend/context/
@@ -716,6 +719,7 @@ features:
       - desktop/src/components/layout/
       - desktop/src/components/look/
       - desktop/src/components/places/kit.tsx
+      - desktop/src/components/places/place.css
       - desktop/src/index.css
       - "**"
       - backend/routers/pollinate.py
@@ -725,22 +729,6 @@ features:
       - desktop/src/components/places/pageFiles.ts
       - desktop/src/components/workspace-explorer/
     spec: specs/outputs-file-beside-r7cp.spec.ts
-  # owns nothing: always replayed, since any UI change can push a panel's content past
-  # its edge (a flex item's default min width, a nowrap row, a fixed-width column)
-  - id: overlays-fit-window-wmag
-    title: Every page and Swarm Out keep their content inside the page
-    reach: Open each page of the left nav and each of its views, and each Swarm Out view, with long real-shaped data
-    expect: No content runs past the page's edge or is cut off where no scroll reaches it, in both viewports
-    target: app
-    owns:
-      - desktop/src/components/bots/
-      - desktop/src/components/inbox/
-      - desktop/src/components/layout/
-      - desktop/src/components/look/
-      - desktop/src/components/places/
-      - desktop/src/components/settings/
-      - desktop/src/index.css
-    spec: specs/overlays-fit-window-wmag.spec.ts
   - id: bots-inbox-by-itself-w5ne
     title: The Inbox Bot answers by itself what is certain, and the person can stop it
     reach: Click Bots in the left nav, then Inbox, with automatic replies on; press Stop on the reply about to go out; open Answered for you and mark a reply wrong; open the Bot's settings
@@ -790,3 +778,80 @@ features:
       - backend/core/inbox/feeds/
       - desktop/src/components/inbox/FeedEditor.tsx
     spec: specs/bots-feed-settings-k5hd.spec.ts
+  # page-fit-*: one a place, each owning its place's folder. For what all pages stand on (the
+  # shell, the shared page parts, the style sheets) only Bots is looked at: it has a list beside
+  # its page, so its page is the narrowest, and it draws the most of the shared parts with the
+  # longest data; it is where the small window's fault was. The others are found before a release
+  - id: page-fit-bots-r3wq
+    title: Bots and the Inbox keep their content inside the page
+    reach: Click Bots in the left nav; open each kind of page and the settings of each Bot, with long real-shaped data
+    expect: Nothing runs past the page's edge or is cut off where no scroll reaches it, in the small window either
+    target: app
+    owns:
+      - desktop/src/components/bots/
+      - desktop/src/components/inbox/
+      - desktop/src/components/layout/
+      - desktop/src/components/look/
+      - desktop/src/components/places/kit.tsx
+      - desktop/src/components/places/place.css
+      - desktop/src/index.css
+    spec: specs/page-fit-bots-r3wq.spec.ts
+  - id: page-fit-needs-c8vh
+    title: Needs You keeps its content inside the page
+    reach: Click Needs You in the left nav; open a ToDo, with long titles
+    expect: Nothing runs past the page's edge or is cut off where no scroll reaches it, in the small window either
+    target: app
+    owns:
+      - desktop/src/components/layout/needYouParts.tsx
+      - desktop/src/components/places/needs/
+    spec: specs/page-fit-needs-c8vh.spec.ts
+  - id: page-fit-chats-m5zd
+    title: All Chats keeps its content inside the page
+    reach: Click All Chats in the left nav
+    expect: Nothing runs past the page's edge or is cut off where no scroll reaches it, in the small window either
+    target: app
+    owns:
+      - desktop/src/components/places/chats/
+    spec: specs/page-fit-chats-m5zd.spec.ts
+  - id: page-fit-outputs-j2xn
+    title: Outputs keeps its content inside the page
+    reach: Click Outputs in the left nav; open Decks and videos, and By folder, with long titles and twenty repositories
+    expect: Nothing runs past the page's edge or is cut off where no scroll reaches it, in the small window either
+    target: app
+    owns:
+      - desktop/src/components/places/outputs/
+      - desktop/src/components/workspace-explorer/
+    spec: specs/page-fit-outputs-j2xn.spec.ts
+  - id: page-fit-brain-w9kt
+    title: Brain keeps its content inside the page
+    reach: Click Brain in the left nav; open a Brain and each page its cells lead to
+    expect: Nothing runs past the page's edge or is cut off where no scroll reaches it, in the small window either
+    target: app
+    owns:
+      - desktop/src/components/layout/LibraryTree.tsx
+      - desktop/src/components/layout/StarterMaterial.tsx
+      - desktop/src/components/places/brain/
+    spec: specs/page-fit-brain-w9kt.spec.ts
+  - id: page-fit-settings-h4pb
+    title: Settings keeps its content inside the page
+    reach: Click Settings in the left nav; open each of its eight pages
+    expect: Nothing runs past the page's edge or is cut off where no scroll reaches it, in the small window either
+    target: app
+    owns:
+      - desktop/src/components/settings/
+      - desktop/src/components/usage/
+      - desktop/src/components/layout/CapabilitiesOverlay.tsx
+      - desktop/src/components/layout/SettingsRail.tsx
+      - desktop/src/components/layout/UsageOverlay.tsx
+      - desktop/src/components/layout/capabilities/
+      - desktop/src/pages/SettingsPage.tsx
+      - desktop/src/pages/eval/
+    spec: specs/page-fit-settings-h4pb.spec.ts
+  - id: page-fit-swarm-out-x6fg
+    title: Swarm Out keeps its content inside the page
+    reach: Click Swarm Out in the left nav; open Settings, then Runs
+    expect: Nothing runs past the page's edge or is cut off where no scroll reaches it, in the small window either
+    target: app
+    owns:
+      - desktop/src/components/swarm-out/
+    spec: specs/page-fit-swarm-out-x6fg.spec.ts

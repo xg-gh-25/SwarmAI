@@ -12,6 +12,9 @@ and never required). At TEST the engine computes, per repo with a feature folder
   (``trigger: base``);
 - ``missing``: a reached feature with no line at the current tree (not replayed, or
   replayed before the last edit): listed, never blocking;
+- ``open_failures``: a walk whose last result in the small window failed, on whatever tree, and
+  that has none on this one (a change runs that window only for the walks tagged
+  ``@small``): listed, never blocking;
 - the **changed expectations**: lines of the run's diff of the feature folder that add,
   remove or change an ``expect(`` call or a ``reach`` / ``expect`` field — computed from
   the diff, never reported by the agent.
@@ -129,14 +132,18 @@ def facts(*, project_dir: Path | None, project: str, repo: str, root: Path, base
     payload["stale"] = list(aff["stale"])[:50]
     payload["look"] = _look(fmap, run_id=run_id, root=Path(root), changed=changed, code_tree=code_tree)
     rows = ledger.read(project, repo)
+    hashes: dict[str, str] = {}
     mine = [r for r in rows if r.get("run") == run_id]
     for fid in aff["features"]:
         feature = fmap.feature(fid)
-        h = files.content_hash(fmap, feature)
+        h = hashes[fid] = files.content_hash(fmap, feature)
         at_tree = [r for r in mine if r.get("feature") == fid and r.get("code_tree") == code_tree
                    and r.get("trigger") in ("replay", "verify")]
         if not at_tree:
-            keys = {r.get("key") for r in rows if r.get("feature") == fid and r.get("hash") == h}
+            # not the later windows' walks: a change may never run them, so their quarantine
+            # would outlast it and excuse a feature nobody replayed
+            keys = {r.get("key") for r in rows if r.get("feature") == fid and r.get("hash") == h
+                    and r.get("project") not in ledger.LATER_WINDOWS}
             quarantined = any(ledger.quarantined(rows, key, h) for key in keys if key)
             payload["missing"].append({"feature": fid, "quarantined": quarantined})
             continue
@@ -153,6 +160,8 @@ def facts(*, project_dir: Path | None, project: str, repo: str, root: Path, base
                 "pre_existing": r.get("result") == "fail" and key in base_fail,
                 "quarantined": ledger.quarantined(rows, key, h),
                 "evidence": list(r.get("evidence_files") or [])[:6]})
+    here = {f"{r['feature']}::{r['walk']}::{r['project']}" for r in payload["rows"] if r["result"] != "not_run"}
+    payload["open_failures"] = ledger.open_failures(rows, hashes, here)[:50]
     if folder_rel:
         payload["changed_expectations"] = _changed_expectations(Path(root), base, code_tree, folder_rel)
     elif brain_changes:
@@ -269,6 +278,10 @@ def report_lines(facts_list: Sequence[Mapping[str, Any]]) -> list[str]:
         for m in p.get("missing") or []:
             lines.append(f"- – {_text(m['feature'], 120)}: feature check not run on this tree"
                          + (" (quarantined)" if m.get("quarantined") else ""))
+        for key in p.get("open_failures") or []:
+            feature, _, walk = str(key).rpartition("::")[0].partition("::")
+            lines.append(f"- – {_text(feature, 120)} · {_text(walk, 200)}: failed in the small window, "
+                         "and no later result there")
         if not rows and not p.get("missing"):
             lines.append("- no feature is reached by this change")
         if p.get("unplaced"):

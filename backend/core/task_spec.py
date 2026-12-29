@@ -615,6 +615,16 @@ WHEN_TO_RUN_CHECKS = ("While you work, run only the tests of what you change: th
                       "own test command (the checks below are not your inner loop). ")
 
 
+#: How a task that changes a page checks it: the smallest set that answers the change's
+#: question. In every task that changes a repository, so it is short, and it names no window,
+#: theme or feature: what a page's walks are is the repository's own feature folder.
+PAGE_CHANGES = ("Page changes: check them with the walks `feature_map replay --affected` picks "
+                "(s_feature-map), once, after the last edit; never every walk or a table of windows, "
+                "themes, zooms and languages. Take pictures only of what changed, before and after, at "
+                "most four in all unless the task names a case. Each further variation needs the "
+                "question it answers.")
+
+
 def segment(spec: dict[str, Any], run_id: Optional[str] = None,
             work_id: Optional[str] = None, detach: bool = False) -> str:
     """The project section; ``run_id``: the pipeline run the Hive creates with the
@@ -667,6 +677,8 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
         lines.append(f"How: run the task through the pipeline (s_autonomous-pipeline) with profile "
                      f"`{spec['profile']}`. It was decided when the task was dispatched; use no "
                      "other profile.")
+    if spec["returns"] == "commits" or in_place:
+        lines.append(PAGE_CHANGES)
     if spec.get("page_for"):
         lines.append(f"The page is for: {spec['page_for']} The look at the page before it is handed "
                      "over judges it against this.")

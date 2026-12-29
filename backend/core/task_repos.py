@@ -355,11 +355,13 @@ def upstream_command(work_id: str) -> str:
     return f'"$SWARM_BACKEND_BIN" py -m scripts.task_upstream {work_id}'
 
 
-#: what follows the command wherever a task is told to run it: the tests on the new base,
+#: what follows the command wherever a task is told to run it: the tests on the new base, the
+#: page walks (once: task_spec.PAGE_CHANGES),
 #: and what the report says
 AFTER_UPSTREAM = (
-    "Then run the tests your change reaches again on that code, and its page walks where this "
-    "machine can run them (where it cannot, write \"not run here\" and why). Say in your report "
+    "Then run the tests your change reaches again on that code, and replay its page walks there "
+    "where this machine can (where it cannot, write \"not run here\" and why): outside a pipeline run "
+    "that is the one time they are replayed. Say in your report "
     "which upstream commit your commits sit on.")
 
 

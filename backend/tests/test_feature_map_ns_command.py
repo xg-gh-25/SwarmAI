@@ -167,5 +167,6 @@ def test_the_seconds_walks_took_go_in_with_the_plan_as_numbers_only(tmp_path, mo
     sb = SimpleNamespace(dir=tmp_path, person_key="k")
     took = {"a › one › regular": 12.5, "b": 3, "nan": float("nan"), "inf": float("inf"),
             "neg": -1, "text": "9", "flag": True, 7: 1.0}
-    rp._inside(object(), tmp_path, sb, [], tmp_path / "features", None, took)
+    rp._inside(object(), tmp_path, sb, rp.Selection([], every_window=False), tmp_path / "features", None, took)
     assert seen["took"] == {"a › one › regular": 12.5, "b": 3.0}
+    assert seen["every_window"] is False             # and which windows the walks run in

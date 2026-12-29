@@ -34,8 +34,8 @@ its paths, and a reader checks they exist (core/feature_map/session_view, which 
 session's lines in its Canvas Changes tab, lists only files that still exist). ``append``
 and ``sweep`` hold one exclusive lock
 (``<ledger dir>/ledger.lock``), so a rewrite never loses a line another process appends.
-Exports: UNBOUND, brain_key, ledger_dir, append, read, results_for, quarantined, status,
-sweep, walk_key, of_change.
+Exports: UNBOUND, VIEWPORTS, LATER_WINDOWS, brain_key, ledger_dir, append, read, results_for, quarantined, status,
+sweep, walk_key, of_change, open_failures.
 """
 from __future__ import annotations
 
@@ -67,6 +67,12 @@ def _safe(part: str) -> str:
 
 
 UNBOUND = "_unbound"
+
+#: the viewport projects a walk runs in: ``(project, width, height)``. The first is every
+#: replay's; a walk runs in a later one for a change only when it is tagged ``@small``
+#: (core/feature_map/replay), so an older result there is no replay that was missed
+VIEWPORTS = (("regular", 1440, 900), ("compact", 1024, 640))
+LATER_WINDOWS = frozenset(name for name, _w, _h in VIEWPORTS[1:])
 
 
 def brain_key(project: str | None) -> str:
@@ -179,6 +185,19 @@ def status(rows: Sequence[Mapping[str, Any]], key: str, content_hash: str) -> di
         "never_passed": lp is None,
         "quarantined": quarantined(rows, key, content_hash),
     }
+
+
+def open_failures(rows: Sequence[Mapping[str, Any]], hashes: Mapping[str, str],
+                  ran: Iterable[str]) -> list[str]:
+    """The walk keys in a later window whose last own result for the feature's content hash
+    (*hashes*: feature id -> hash) failed and that did not get a result since (*ran*: the keys
+    that did, when *rows* does not hold them yet): a pass in the first window says nothing of them."""
+    last: dict[str, str] = {}
+    for r in rows:
+        if r.get("project") in LATER_WINDOWS and r.get("trigger") != "base" \
+                and r.get("result") in ("pass", "fail", "flaky") and r.get("hash") == hashes.get(str(r.get("feature"))):
+            last[str(r.get("key"))] = str(r["result"])
+    return sorted(k for k, result in last.items() if result == "fail" and k not in set(ran))
 
 
 def of_change(row: Mapping[str, Any], *, run: str | None, session: str | None, checkout: str,

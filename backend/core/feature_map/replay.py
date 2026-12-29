@@ -6,9 +6,11 @@ every service stopped, an empty ``{state_dir}``, the services started again), it
 runs, and the pinned Playwright runs that state's specs with a generated config — never
 the repo's own config — that sets:
 
-- two viewport projects, ``regular`` 1440×900 and ``compact`` 1024×640, so a dialog or
-  popover that only fits a large window fails ``toBeInViewport({ ratio: 1 })`` in
-  ``compact``;
+- two viewport projects, ``regular`` 1440×900 and ``compact`` 1024×640. Every selected walk
+  runs in the first; in the other one all of them when ``Selection.every_window`` (a new or
+  edited walk, everything before a release), else only those that carry the tag ``@small``:
+  the walks whose question is the window's size (design
+  2026-11-23-feature-map-replay-conditions §9);
 - ``retries: 1``: Playwright's own ``flaky`` outcome (failed, then passed on the retry) is
   reported as ``flaky``, never as a pass;
 - ``screenshot: 'on'``, ``trace: 'retain-on-failure'``, the JSON reporter, the locale;
@@ -62,7 +64,7 @@ from typing import Callable, Mapping
 
 from core.feature_map.files import Feature, FeatureMap
 from core.feature_map import replay_user
-from core.feature_map.ledger import walk_key
+from core.feature_map.ledger import VIEWPORTS, walk_key
 from core.feature_map.runtime import Runtime, RuntimeUnavailable, ensure, headless_shell
 from core.feature_map.sandbox import KEY_ENV, MAX_GROUPS, Sandbox, SandboxError, _kill_group, loopback_url
 
@@ -71,15 +73,21 @@ GROUP_TESTS = 4                 # a group is worth an app of its own from this m
 UNKNOWN_S = 6.0                 # seconds a walk no replay timed is taken for
 GROUP_CPUS = 3                  # cores for a group's app and browser
 GROUP_MEMORY = 2 * 1024 ** 3    # and free memory
-VIEWPORTS = (("regular", 1440, 900), ("compact", 1024, 640))
 _STATE_TAG = re.compile(r"@start:([a-z0-9_-]+)")
+#: a walk whose question is the window's size: what a later project runs for a change (a
+#: JavaScript pattern, matched on Playwright's title of a test, its tags at the end)
+SMALL_TAG = "@small"
+_SMALL = rf"/(?:^|\s){SMALL_TAG}(?![\w-])/"
 
 
 @dataclass
 class Selection:
     """The features to replay. A quarantined walk is replayed like any other (so it can
-    earn its release); the ledger's keys, not this selection, keep it from blocking."""
+    earn its release); the ledger's keys, not this selection, keep it from blocking.
+    *every_window*: each walk in every viewport; else in the first, and in the others only
+    the walks tagged ``@small`` (module doc)."""
     features: list[Feature] = field(default_factory=list)
+    every_window: bool = True
 
 
 def _not_run(features: list[Feature], reason: str, detail: str = "") -> list[dict]:
@@ -157,7 +165,7 @@ def _share_out(tests: list[_Test], n: int, seconds: Callable[[_Test], float]) ->
 
 
 def _config(sb: Sandbox, folder_copy: Path, rt: Runtime, base_url: str, locale: str,
-            out_dir: Path, report: Path) -> Path:
+            out_dir: Path, report: Path, every_window: bool = True) -> Path:
     from urllib.request import pathname2url
     index = (rt.playwright_pkg / "index.mjs").resolve()
     url = "file:" + pathname2url(str(index)) if sys.platform != "win32" else index.as_uri()
@@ -176,6 +184,8 @@ def _config(sb: Sandbox, folder_copy: Path, rt: Runtime, base_url: str, locale: 
     return sb.write_new("playwright.config", ".mjs",
                         f"import {{ defineConfig }} from {json.dumps(url)};\n"
                         f"const config = {json.dumps(cfg)};\n"
+                        + ("" if every_window else
+                           f"for (const p of config.projects.slice(1)) p.grep = {_SMALL};\n") +
                         "export default defineConfig(config);\n")
 
 
@@ -248,11 +258,11 @@ def contained(paths: list[str], folder: Path) -> list[str]:
 
 
 def _list_states(target, sb: Sandbox, rt: Runtime, folder_copy: Path, base_url: str,
-                 files: list[str]) -> dict[str, list[_Test]] | None:
+                 files: list[str], every_window: bool = True) -> dict[str, list[_Test]] | None:
     """{start state: the tests tagged for it}, from Playwright's own listing
     (no service needs to run for it); None when Playwright could not list the specs."""
     listing = sb.dir / f"list-{target.id}.json"
-    cfg = _config(sb, folder_copy, rt, base_url, target.locale, sb.dir / "out-list", listing)
+    cfg = _config(sb, folder_copy, rt, base_url, target.locale, sb.dir / "out-list", listing, every_window)
     _pw(rt, sb, target, ["--config", str(cfg), "--list", *files], folder_copy)
     try:
         listed = _walk_specs(json.loads(sb.read_new(listing)))
@@ -266,13 +276,13 @@ def _list_states(target, sb: Sandbox, rt: Runtime, folder_copy: Path, base_url: 
 
 def _run_state(target, state: str, spec_files: set[str], by_spec: dict[str, Feature],
                sb: Sandbox, rt: Runtime, folder_copy: Path, base_url: str,
-               lines: list[str] | None = None) -> list[dict]:
+               lines: list[str] | None = None, every_window: bool = True) -> list[dict]:
     """Run the tests of *spec_files* tagged for *state* on the running services, or those
     *lines* of a ``--test-list`` name: their results."""
     part = f".{sb.n}" if sb.n else ""       # '.': in no state name
     report_path = sb.dir / f"report-{target.id}-{state}{part}.json"
     out_dir = sb.dir / f"out-{target.id}-{state}{part}"
-    cfg = _config(sb, folder_copy, rt, base_url, target.locale, out_dir, report_path)
+    cfg = _config(sb, folder_copy, rt, base_url, target.locale, out_dir, report_path, every_window)
     args = ["--config", str(cfg)]
     # this state's tests only (by their @start tag)
     if state != "default":
@@ -311,7 +321,7 @@ def _run_state(target, state: str, spec_files: set[str], by_spec: dict[str, Feat
 
 def _in_groups(fmap: FeatureMap, target, state: str, tests: list[_Test],
                by_spec: dict[str, Feature], sb: Sandbox, rt: Runtime, folder_copy: Path,
-               base_url: str, took: Mapping[str, float]) -> list[dict]:
+               base_url: str, took: Mapping[str, float], every_window: bool = True) -> list[dict]:
     """``_run_state`` in as many groups as fit (``_group_count``). The first group's services
     are up and set up; each later one starts and sets up its own. A test its group gives no
     result (its app did not start, Playwright died) is not run, for that group's reason."""
@@ -336,7 +346,8 @@ def _in_groups(fmap: FeatureMap, target, state: str, tests: list[_Test],
                 g.setup(fmap, target, state)
             results = _run_state(target, state, {t.file for t in parts[i]}, by_spec, g, rt,
                                  folder_copy, base_url,
-                                 sorted({t.unit for t in parts[i]}) if len(parts) > 1 else None)
+                                 sorted({t.unit for t in parts[i]}) if len(parts) > 1 else None,
+                                 every_window)
         except SandboxError as exc:
             why = (exc.reason, exc.detail)
         finally:
@@ -363,7 +374,8 @@ def _in_groups(fmap: FeatureMap, target, state: str, tests: list[_Test],
 
 
 def _target(fmap: FeatureMap, target, features: list[Feature], sb: Sandbox,
-            rt: Runtime | None, folder_copy: Path, took: Mapping[str, float]) -> list[dict]:
+            rt: Runtime | None, folder_copy: Path, took: Mapping[str, float],
+            every_window: bool = True) -> list[dict]:
     """Every selected walk of *target*: prepare once, then per start state (``default``
     first) fresh services, the state's setup, its specs and, in ``default``, the command
     walks. An environment failure is a not_run result, never raised."""
@@ -380,7 +392,8 @@ def _target(fmap: FeatureMap, target, features: list[Feature], sb: Sandbox,
     if web:
         try:
             base_url = loopback_url(sb.expand(target.base_url or "http://127.0.0.1/"), "base_url")
-            listed = _list_states(target, sb, rt, folder_copy, base_url, sorted(by_spec))
+            listed = _list_states(target, sb, rt, folder_copy, base_url, sorted(by_spec),
+                                  every_window)
         except SandboxError as exc:
             results += _not_run(web, exc.reason, exc.detail)
             web, by_spec = [], {}
@@ -420,7 +433,7 @@ def _target(fmap: FeatureMap, target, features: list[Feature], sb: Sandbox,
             continue
         if states[state]:
             results += _in_groups(fmap, target, state, states[state], by_spec, sb, rt,
-                                  folder_copy, base_url, took)
+                                  folder_copy, base_url, took, every_window)
             seen_specs |= {t.file for t in states[state]}
         if state == "default":
             for f in commands:
@@ -458,13 +471,15 @@ def _seconds(took: Mapping[str, float]) -> dict[str, float]:
     return out
 
 
-def _inside(ns, root: Path, sb: Sandbox, features: list[Feature], folder_copy: Path,
+def _inside(ns, root: Path, sb: Sandbox, sel: Selection, folder_copy: Path,
             rt: Runtime | None, took: Mapping[str, float]) -> tuple[list[dict], bool]:
     """Every selected walk in the private namespace *ns* (``replay_ns.run``), over the sandbox
     this process made: a result for each feature, and whether the namespace has ended.
     *took* goes in with the plan, so the groups are evened there as outside (``_share_out``)."""
     from core.feature_map import replay_ns
-    plan = {"features": folder_copy.relative_to(sb.dir).as_posix(), "ids": [f.id for f in features],
+    features = sel.features
+    plan = {"every_window": sel.every_window,
+            "features": folder_copy.relative_to(sb.dir).as_posix(), "ids": [f.id for f in features],
             "web": rt is not None, "key": sb.person_key, "took": _seconds(took)}
     try:
         results, ended = replay_ns.run(ns, root, sb.dir, plan,
@@ -505,7 +520,7 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *, keep: bool = False,
             rest = [f for f in sel.features if not f.spec]
             results = _not_run(web, "runtime unavailable", exc.reason)
             if rest:
-                more, sbdir = replay(fmap, root, Selection(rest), keep=keep, took=took)
+                more, sbdir = replay(fmap, root, Selection(rest, sel.every_window), keep=keep, took=took)
                 return results + more, sbdir
             return results, None
     # who the sandbox's processes run as: the person (in a private namespace, ns, where the
@@ -541,7 +556,7 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *, keep: bool = False,
             folder_copy = sb.dir / "features"
             shutil.copytree(fmap.folder, folder_copy, ignore=shutil.ignore_patterns("node_modules"))
         if ns is not None:
-            results, ended = _inside(ns, root, sb, sel.features, folder_copy, rt, took or {})
+            results, ended = _inside(ns, root, sb, sel, folder_copy, rt, took or {})
         else:
             sb.features = folder_copy               # fixtures are copied from here
             if needs_web:
@@ -551,7 +566,7 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *, keep: bool = False,
                 by_target.setdefault(f.target, []).append(f)
             for tid in sorted(by_target):
                 results += _target(fmap, fmap.targets[tid], by_target[tid], sb, rt, folder_copy,
-                                   took or {})
+                                   took or {}, sel.every_window)
     except BaseException as exc:
         # nothing is returned, so no caller can remove it: stop its services, then remove
         # it, or (keep) name it on the exception so the caller can report where it is

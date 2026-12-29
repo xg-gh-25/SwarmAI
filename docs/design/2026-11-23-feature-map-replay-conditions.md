@@ -2,7 +2,7 @@
 title: Feature Map — when a change is replayed
 date: 2026-11-23
 created: 2026-11-23
-updated: 2026-11-23
+updated: 2026-12-29
 project: SwarmAI
 ---
 
@@ -260,3 +260,84 @@ fifteen (about a minute).
 - *Rejected:* a line in `owns` for each file that replays too much (never done); dropping
   unowned files altogether (a broken start would pass); a full replay every night (nobody
   needs it between releases).
+
+## 9. The smallest set (2026-12-29)
+
+Section 8 narrowed which features a change reaches. This is how much of a reached feature is
+run, and how often. The person: 「你的走查应该基于处理的任务 到底要走什么 BVT 或者最小集合来规范
+不是无脑都做或者大范围做」. What set it off: one panel's change walked in two windows, light and
+dark and at 120 %, with 68 pictures.
+
+**What was found** (the person's machine: 9749 results, 17.8 hours of walking).
+
+- Every walk ran in both windows. Of 4863 pairs, 26 failed in the small window alone, and three
+  of those were real layout faults (Bots; a run's changes out of view; a starter card cut off).
+  The small window took 8.4 of the 17.8 hours.
+- One walk looked at every page (31 views, two windows, and each again in a third, wide one).
+  It took 5.2 hours, failed in 7 replays, and a change to one page replayed all of it.
+
+**The rules.**
+
+1. *One window for a change.* `replay` with features named or `--affected` runs a walk in the
+   first window. A walk whose question is the window's size carries the Playwright tag `@small`
+   and runs in the small one too. `replay` with nothing named (before a release) and `verify` (a
+   new or edited walk) run both. It is a tag and not a key, because a released version refuses a
+   folder with a key it does not know and ignores a tag. A map without tags runs one window for a
+   change and both before a release.
+2. *What reads the results agrees.* A run's TEST counts a feature as replayed by its lines at the
+   tree, whichever windows they are for. A quarantine in the small window no longer excuses a
+   feature that was not replayed at all: a change may never run that window, so the quarantine
+   would never end. `status` says of an older result there that it is no missed replay. The look
+   at the pictures compares only the windows run now, and what it found in a window that was not
+   run again stays open. A failure in the small window that nobody ran again is named in the
+   replay's output and a run's REPORT (`open_failures`; it blocks nothing), so a pass in one
+   window does not hide it. A walk that failed is compared with a run's base in the window it failed in. The
+   ledger's format is unchanged.
+3. *A place's pages, not every page.* The walk of every page is seven, one a place, each owning
+   its place's folder and sharing one helper (`page-fit-*`). Swarm Out's own folder and By
+   folder's, which the old walk showed but did not own, are owned now.
+4. *A walk goes the main way once*, with no loop over theme, zoom, language or window. The third,
+   wide window is gone: at 1440 px a page is about 1040 px wide even beside the Bots list, and no
+   page changes its layout above 960 px (Swarm Out's list, which is narrower, sets a run's time on
+   one line instead of two above 820 px). `chat-what-swarm-sees` still loops over themes; it is
+   rewritten in a change of its own.
+5. *A task says what to look at.* A task sent to a Hive that changes a repository is told: the
+   walks the replay picks, once, after the last edit; pictures only of what changed, at most four;
+   each further variation needs the question it answers. Whoever dispatches it names one or two
+   cases, never a table.
+
+**What every page stands on** (the shell, `look/`, `places/kit.tsx`, the style sheets) reaches the
+two core walks of section 8 and, of the seven, only Bots. The small window's fault was there, and
+for a reason that holds for shared parts: Bots alone has a list beside its page, so its page is the
+narrowest one, and it draws the most kinds of shared rows with the longest data. All seven would
+add 44 walks and 125 s to each such change, to find in six more places what mostly shows in this one.
+`places/place.css` was owned by the walk of every page alone, so a change to it replayed no message;
+the two core walks own it now.
+
+**Tagged:** the seven, the two walks that found the other two faults, and one menu that opens
+upwards from the bottom bar (`canvas-send-out`). Not tagged: walks that only assert that their page
+or pop-up is in view; they have not failed there for a reason of size.
+
+**Measured** as in section 8: today's maps over the 705 commits from 2026-12-15 on, a walk in a
+window counted as one, seconds one after another, from the medians of this machine's ledger (the
+seven from their first `verify`).
+
+| | before | after |
+|---|---|---|
+| walks a commit asks for, median / mean | 15 / 27 | 8 / 13 |
+| seconds, median / mean | 51 / 111 | 27 / 52 |
+| all 705 commits | 21.8 h | 10.2 h |
+| a change to Bots' home | 66 walks, 237 s | 20 walks, 64 s |
+| a change to Outputs' cards | 70 walks, 234 s | 10 walks, 26 s |
+| a change to the shell | 72 walks, 242 s | 23 walks, 66 s |
+| a change to the backend's `main.py` | 15 walks, 51 s | 8 walks, 27 s |
+| everything, before a release | 195 walks, 876 s | 195 walks, 840 s |
+
+**What it gives up.** Until the replay before a release nobody finds: a fault that shows only in the
+small window, in a walk without the tag; and a fault of a shared part that shows in a place other
+than Bots. By the ledger the first was three real faults in 4863 pairs, all three in walks that
+are tagged now.
+
+*Rejected:* a key in `features.yaml` (older versions stop reading the folder); running again by
+itself what failed in the small window (a second rule for what the tag says); a tag per theme or
+zoom (each is a unit test's question).

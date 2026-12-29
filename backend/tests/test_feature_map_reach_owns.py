@@ -2,6 +2,7 @@
 2026-11-23-feature-map-replay-conditions §3; requirements R1-R5, R8)."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -163,6 +164,52 @@ def test_the_shell_of_this_repositorys_app_replays_a_message(tmp_path):
         assert "chat-send-stream-h4kw" in got and len(got) < 25, (path, got)
     got = reach.affected(fmap, [f"{REL}/fixtures/inbox_auto/seed.py"], root=repo, folder_rel=REL)["features"]
     assert "bots-inbox-by-itself-w5ne" in got and "canvas-search-r8md" not in got
+
+
+def test_a_page_of_this_repositorys_app_is_looked_at_alone():
+    """A change to one page looks at that page's views; what every page stands on is looked at
+    where the small window's fault was, Bots, and not everywhere."""
+    repo = Path(__file__).resolve().parents[2]
+    fmap = files.load_folder(repo / REL)
+    fits = {f.id for f in fmap.features if f.id.startswith("page-fit-")}
+    c = "desktop/src/components"
+    for paths, place in ((("bots/HomePage.tsx", "inbox/parts.tsx", "look/look.css", "places/kit.tsx", "places/place.css",
+                           "layout/ThreeColumnLayout.tsx", "../index.css"), "bots"),
+                         (("places/brain/BrainMap.tsx",), "brain"), (("places/outputs/Cards.tsx",), "outputs"),
+                         (("places/chats/DayList.tsx",), "chats"), (("places/needs/Hero.tsx",), "needs"),
+                         (("settings/AllowPage.tsx", "../pages/eval/GuideTab.tsx"), "settings"),
+                         (("swarm-out/home/home.css",), "swarm-out")):
+        for p in paths:
+            path = f"{c}/{p}".replace("components/../", "")
+            assert (repo / path).exists(), path
+            got = set(reach.affected(fmap, [path], root=repo, folder_rel=REL)["features"]) & fits
+            assert [g.startswith(f"page-fit-{place}-") for g in got] == [True], (path, got)
+    # a part in the shell's folder that only one page draws is looked at there
+    for part, place in (("LibraryTree", "brain"), ("StarterMaterial", "brain"), ("needYouParts", "needs"),
+                        ("SettingsRail", "settings"), ("UsageOverlay", "settings")):
+        got = reach.affected(fmap, [f"{c}/layout/{part}.tsx"], root=repo, folder_rel=REL)["features"]
+        assert [g for g in got if g.startswith(f"page-fit-{place}-")], (part, got)
+    assert len(fits) == 7
+    # what they share is theirs: a change to the helper looks at every page
+    got = set(reach.affected(fmap, [f"{REL}/specs/page-fit-helpers.ts"], root=repo, folder_rel=REL)["features"])
+    assert fits <= got
+
+
+def test_this_repositorys_walks_go_the_main_way_once():
+    """No walk goes round windows, themes, zooms or languages, and the few that are about the
+    window's size say why."""
+    specs = sorted((Path(__file__).resolve().parents[2] / REL / "specs").glob("*.ts"))
+    text = {p.name: p.read_text(encoding="utf-8") for p in specs}
+    tagged = {n for n, t in text.items() if "'@small'" in t}
+    fits = {n for n in text if n.startswith("page-fit-") and n.endswith(".spec.ts")}
+    # the walks that found a real fault of the small window, and few others
+    assert fits | {"run-popup-changes-n5xw.spec.ts", "first-run-setup-q8rx.spec.ts"} <= tagged
+    assert len(fits) == 7 and len(tagged - fits) <= 5
+    assert not [n for n in tagged if not re.search(r"// @small: \S", text[n])]
+    loop = re.compile(r"for \(const [^)]*\b(theme|dark|zoom|wide|width|viewport|window|lang|language|locale)s?\b", re.I)
+    assert not [n for n, t in text.items() if loop.search(t)
+                and n != "chat-what-swarm-sees-t4vk.spec.ts"]           # rewritten in a change of its own
+    assert not [n for n, t in text.items() if "setViewportSize" in t]
 
 
 def test_the_core_is_never_listed_as_a_missing_path(tmp_path):

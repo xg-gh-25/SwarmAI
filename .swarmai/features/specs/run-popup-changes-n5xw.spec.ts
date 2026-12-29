@@ -51,7 +51,8 @@ async function stub(page: Page, posted: string[]) {
   page.on('request', (q) => { if (q.method() === 'POST' && q.url().includes(`/swarm-out/runs/${ID}/`)) posted.push(q.url()); });
 }
 
-test('a finished run: its result, its changes, its session beside it and back, all from one page', { tag: '@start:home' }, async ({ page }) => {
+// @small: in the small window the changes once stood below the edge, where no scroll reached them
+test('a finished run: its result, its changes, its session beside it and back, all from one page', { tag: ['@start:home', '@small'] }, async ({ page }) => {
   const posted: string[] = [];
   await stub(page, posted);
   await page.goto('/');

@@ -9,7 +9,8 @@ test.describe('fresh install', () => {
     expect(reset.ok()).toBeTruthy();
   });
 
-  test('setup wizard, then Configure later, then three ways to start', async ({ page }) => {
+  // @small: in the small window one of the three starter cards was once cut off
+  test('setup wizard, then Configure later, then three ways to start', { tag: '@small' }, async ({ page }) => {
     await page.goto('/');
     await expect(page.getByText('Connect your AWS account')).toBeVisible();
     // The sign-in cards follow the machine: ADA and AWS SSO where Amazon's internal tools are

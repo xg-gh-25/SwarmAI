@@ -165,6 +165,8 @@ wholly inside the viewport. The product config runs every web spec in **two view
 popover or menu that only fits a large window fails in `compact`. The writing standard
 (§4.5) asks every walk that opens a dialog, popover or menu to assert `toBeInViewport({ ratio: 1 })`
 on it. This does not see colour, contrast or overlap with a native title bar.
+Since 2026-12-29 a change runs `compact` only for the walks tagged `@small`; a new walk and
+the replay before a release run both (2026-11-23-feature-map-replay-conditions §9).
 
 ### 4.4 Where the folder lives
 
