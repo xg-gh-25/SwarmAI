@@ -167,7 +167,7 @@ def test_summary_carries_stage_fields():
     from routers.pipelines import _summary
     s = _summary(_raw(stage_timeline={"evaluate": {"entered_at": "2026-11-18T10:00:00+00:00",
                                                    "active_s": 600.0, "wait_s": 0.0},
-                                      "plan": {"entered_at": 7, "active_s": "x"}}), "SwarmAI")
+                                      "plan": {"entered_at": 7, "active_s": "x"}}))
     assert s.stage == "plan"
     assert [x["name"] for x in s.stages] == list(lc.PROFILE_STAGES["trivial"])
     assert s.stages[0] == {"name": "evaluate", "status": "completed", "attempts": 2}
@@ -181,7 +181,7 @@ def test_summary_of_an_old_run_has_no_stage_record():
     raw = _raw()
     for key in ("stage", "stages", "stage_timeline"):
         raw.pop(key, None)
-    s = _summary(raw, "SwarmAI")
+    s = _summary(raw)
     assert s.stage is None and s.stages is None and s.stage_timeline is None
 
 
@@ -236,7 +236,7 @@ def test_summary_derives_for_an_old_run(monkeypatch, tmp_path):
     monkeypatch.setattr(pipelines, "_load_v1_engine", lambda run_id: engine)
     raw = _raw(id="run_tl1")                     # projected before the fields: none in run.json
     before = (engine.run_dir / "run.json").read_text() if (engine.run_dir / "run.json").exists() else None
-    s = pipelines._summary(raw, "SwarmAI")
+    s = pipelines._summary(raw)
     assert s.stage_timeline and "evaluate" in s.stage_timeline
     assert s.knowledge is not None and s.knowledge["new"] is None
     after = (engine.run_dir / "run.json").read_text() if (engine.run_dir / "run.json").exists() else None
@@ -245,6 +245,6 @@ def test_summary_derives_for_an_old_run(monkeypatch, tmp_path):
     def broken(run_id):
         raise OSError("unreadable")
     monkeypatch.setattr(pipelines, "_load_v1_engine", broken)
-    assert pipelines._summary(raw, "SwarmAI").stage_timeline       # derived once, then kept
-    s = pipelines._summary(_raw(id="run_tl2"), "SwarmAI")
+    assert pipelines._summary(raw).stage_timeline       # derived once, then kept
+    s = pipelines._summary(_raw(id="run_tl2"))
     assert s.stage_timeline is None and s.knowledge is None   # unknown, never 0; still a summary

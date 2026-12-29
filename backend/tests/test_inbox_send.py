@@ -138,8 +138,6 @@ async def test_send_failed_with_a_fix_marks_the_source_auth_failed(env):
     assert r.json()["blocked_by_source"] is True, "resend stays off until the source works"
     source = await db.inbox_get_source("s1")
     assert source["health"] == "auth_failed" and source["fix"] == "paste a new token, then retry"
-    counts = (await http.get("/api/inbox/counts")).json()
-    assert counts["unhealthy_sources"] == ["s1"]
     again = await http.post(f"/api/inbox/sends/{r.json()['id']}/resend")
     assert again.status_code == 409 and again.json()["detail"]["code"] == "cannot_send"
     assert fake.calls["reply"] == 1

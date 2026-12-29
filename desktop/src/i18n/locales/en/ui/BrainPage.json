@@ -107,8 +107,6 @@
   "setupResume": "Finish it in a chat",
   "waits": "Waiting in Needs You: {{what}}",
   "toNeedsYou": "Go to Needs You",
-  "waitsEscalations_one": "{{count}} question to decide",
-  "waitsEscalations_other": "{{count}} questions to decide",
   "waitsJobs_one": "{{count}} failing job",
   "waitsJobs_other": "{{count}} failing jobs",
   "waitsOther_one": "{{count}} other thing",

@@ -285,16 +285,12 @@ def wake_metadata(data: Optional[dict[str, Any]], ids: list[str], kind: str) -> 
     return {"origin": "wake", "wake": {"kind": kind, "dispatches": dispatches}}
 
 
-def candidates(data: Optional[dict[str, Any]]) -> dict[str, list[str]]:
+def _candidates(data: Optional[dict[str, Any]]) -> tuple[dict[str, list[str]], set[str]]:
     """Each live session that answers for runs -> the dispatch ids of its runs that need it
     now: ``actionable``, or handled by the person in a state it has not seen
-    (``_person_handled_unseen``). Blocking (file reads)."""
-    return _candidates(data)[0]
-
-
-def _candidates(data: Optional[dict[str, Any]]) -> tuple[dict[str, list[str]], set[str]]:
-    """``candidates``, and the ids among them that only the person's decision put there:
-    those are never woken again nor counted (``_rewake``, ``rewake_due``)."""
+    (``_person_handled_unseen``); and the ids among them that only the person's decision put
+    there: those are never woken again nor counted (``_rewake``, ``rewake_due``).
+    Blocking (file reads)."""
     from core import swarm_out_record, swarm_run
     if not isinstance(data, dict):
         return {}, set()

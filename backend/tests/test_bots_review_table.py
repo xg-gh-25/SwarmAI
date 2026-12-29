@@ -48,6 +48,11 @@ def _refresh() -> dict:
     return asyncio.run(review_live.refresh(BOT))
 
 
+def _error(change: str) -> str:
+    """What the store says went wrong with the last read of *change*."""
+    return review_live.load(BOT)[f"crux:{change}"]["error"]
+
+
 def _read(client, query: str = ""):
     """The runtime's round, then the page's read (which reads no source itself)."""
     _refresh()
@@ -363,10 +368,8 @@ def test_the_table_rows_live_state_and_counts(client, monkeypatch):
     assert bug["state"] == "open" and bug["title"] == "A bug" and bug["replies"] == []
     assert first["live"] is True and first["advice"] == "wait"
     assert [x["advice"] for x in body["rows"]] == ["dont_approve", "approve", "wait"]
-    assert body["counts"] == {"reviewed": 3, "need_you": 2, "approve": 1, "done": 0,
-                              "reviewing": 2, "cancelled": 0, "unfixed": 0,
-                              "blocking": 1, "blocking_open": 1, "for_you": 0, "summaries": 1, "silent": 2,
-                              "fixed": 0, "wakes": 0}
+    assert [x["group"] for x in body["rows"]] == ["reviewing", "approve", "reviewing"]
+    assert [x["silent"] for x in body["rows"]] == [True, True, False]
     assert [x["can_approve"] for x in body["rows"]] == [False, True, False]
     assert first["stale"] is False and first["live_at"] and body["read_at"] and body["refreshing"] is False
     # the page read again: nothing is read from the source (the store answers)
@@ -398,9 +401,9 @@ def test_a_live_read_that_fails_shows_the_recorded_status(client):
     _reviewed("CR-3", at=now - timedelta(hours=2), blocking=False)
     rows = {x["change"]: x for x in _read(client).json()["rows"]}
     # merged with no comment of the Bot: final as recorded, never read
-    assert rows["CR-1"]["live"] is True and rows["CR-1"]["live_error"] == ""
+    assert rows["CR-1"]["live"] is True and "crux:CR-1" not in review_live.load(BOT)
     assert rows["CR-1"]["status"] == "merged" and rows["CR-1"]["advice"] == "none"
-    assert rows["CR-3"]["live"] is False and "could not be read" in rows["CR-3"]["live_error"]
+    assert rows["CR-3"]["live"] is False and "could not be read" in _error("CR-3")
     assert rows["CR-3"]["status"] == "open" and rows["CR-3"]["stale"] is True
     # never read: its advice says approve, yet it is not offered for approval
     assert rows["CR-3"]["advice"] == "approve" and rows["CR-3"]["can_approve"] is False
@@ -420,7 +423,7 @@ def test_a_source_that_does_not_answer_in_time_shows_the_recorded_status(client,
     inputs.register_review_source("crux", LiveSource(hang=True))
     _reviewed("CR-1", at=_now(), blocking=False, status="open")
     (row,) = _read(client).json()["rows"]
-    assert row["live"] is False and row["live_error"] == "the review source did not answer in 0.2 s"
+    assert row["live"] is False and _error(row["change"]) == "the review source did not answer in 0.2 s"
     assert row["status"] == "open" and row["advice"] == "approve" and row["can_approve"] is False
 
 
@@ -434,7 +437,6 @@ def test_rows_over_the_bound_of_a_round_are_read_by_the_next(client, monkeypatch
     rows = _read(client).json()["rows"]
     assert [x["live"] for x in rows] == [True, False]
     assert {c[1] for c in live.calls} == {"CR-2"}
-    assert rows[1]["live_error"] == "the state of this change was not read yet"
     # the next round takes the one never read first
     live.calls.clear()
     rows = _read(client).json()["rows"]
@@ -444,7 +446,7 @@ def test_rows_over_the_bound_of_a_round_are_read_by_the_next(client, monkeypatch
 def test_a_source_not_set_up_here_says_so(client):
     _reviewed("CR-1", at=_now(), blocking=False)
     (row,) = _read(client).json()["rows"]
-    assert row["live"] is False and row["live_error"] == "the review source is not set up here"
+    assert row["live"] is False and _error(row["change"]) == "the review source is not set up here"
 
 
 def test_a_record_from_before_the_table_still_has_its_blocking_comments(client):
@@ -642,7 +644,7 @@ def test_a_merged_row_without_bot_comments_is_final_and_never_read(client):
     assert {c[1] for c in live.calls} == {"CR-2", "CR-3", "CR-4"}
     # one given up on and opened again is open now
     for cid, status in (("CR-1", "merged"), ("CR-2", "open")):
-        assert rows[cid]["live"] is True and rows[cid]["live_error"] == "" and rows[cid]["status"] == status
+        assert rows[cid]["live"] is True and rows[cid]["status"] == status
         assert rows[cid]["title"] == f"Title of {cid}" and rows[cid]["author"] == "bob"
     # a later follow stop makes an open record final too
     live.calls.clear()
@@ -739,7 +741,7 @@ def test_title_author_and_created_at_come_from_the_live_read_when_the_record_lac
         ("Title of CR-5", "bob", CREATED)
 
 
-def test_the_counts_over_all_rows(monkeypatch):
+def test_what_each_row_and_finding_is():
     now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
     base = {"kind": "review", "stage": "done", "outcome": "done", "source": "crux", "revision": 2,
             "status": "merged"}
@@ -756,13 +758,14 @@ def test_the_counts_over_all_rows(monkeypatch):
     kept = {"crux:CR-1": {"state": {"status": "merged", "approved": False}, "state_at": now.isoformat(),
                           "details": {r: {"fixed": v, "content": "", "location": None, "replies": []}
                                       for r, v in states.items()}}}
-    records.append({"kind": "wake", "at": (now - timedelta(days=1)).isoformat(), "outcome": "done"})
-    records.append({"kind": "wake", "at": (now - timedelta(days=9)).isoformat(), "outcome": "done"})
-    got = review_table.rows(records, kept, now=now)
-    assert got["counts"] == {"reviewed": 3, "need_you": 1, "approve": 0, "done": 2, "blocking": 2,
-                             "reviewing": 0, "cancelled": 0, "unfixed": 1,
-                             "blocking_open": 1, "for_you": 3, "summaries": 1, "silent": 1,
-                             "fixed": 1, "wakes": 1}
+    rows = {r["change"]: r for r in review_table.rows(records, kept, now=now)["rows"]}
+    assert {c: r["group"] for c, r in rows.items()} == {"CR-1": "unfixed", "CR-2": "done", "CR-3": "done"}
+    assert {c: r["advice"] for c, r in rows.items()} == {"CR-1": "fix_after_merge", "CR-2": "none", "CR-3": "none"}
+    assert [(f["kind"], f["group"]) for f in rows["CR-1"]["findings"]] == \
+        [("summary", None), ("blocking", "fixed"), ("blocking", "unfixed")]
+    assert rows["CR-1"]["blocking_open"] == 1
+    assert {c: len(r["for_you"]) for c, r in rows.items()} == {"CR-1": 2, "CR-2": 0, "CR-3": 1}
+    assert [c for c, r in rows.items() if r["silent"]] == ["CR-2"]
 
 
 def test_fixed_states_keep_only_a_known_state_of_the_refs_asked():
@@ -900,7 +903,6 @@ def test_the_page_never_calls_the_source_and_answers_from_the_store(client):
         assert rows[cid]["stale"] is True and rows[cid]["live"] is False
         assert rows[cid]["advice"] == "approve" and rows[cid]["can_approve"] is False, cid
     assert rows["CR-2"]["live_at"] == old and rows["CR-3"]["live_at"] is None
-    assert rows["CR-3"]["live_error"] == "the state of this change was not read yet"
     # an old read of a final state still holds: a change does not leave merged, and one
     # with no comment of the Bot open has nothing left to change (never stale)
     assert rows["CR-4"]["status"] == "merged" and rows["CR-4"]["stale"] is False
@@ -922,7 +924,7 @@ def test_a_failed_round_keeps_the_old_state_with_its_old_time(client):
     assert again["details"] == first["details"] and again["details_at"] == first["details_at"]
     assert "could not be read" in again["error"] and again["tried_at"] >= first["tried_at"]
     (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
-    assert row["live_at"] == first["state_at"] and "could not be read" in row["live_error"]
+    assert row["live_at"] == first["state_at"]
 
 
 def test_a_partial_comment_read_keeps_the_comments_it_missed():
@@ -1022,8 +1024,8 @@ def test_the_persons_choices_are_recorded_and_fit_their_item(client):
     (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
     assert _by_kind(row, "blocking")[0]["choice"] == "no_follow" and row["for_you"][0]["choice"] == "ignore"
     # a ToDo made to follow it up: its id is kept; the newest choice holds
-    assert post("crux:CR-1#r2p2", "todo", todo="todo-123").status_code == 200
-    assert ledger.read_ledger(BOT, kinds=("review_choice",))[-1]["todo"] == "todo-123"
+    assert post("crux:CR-1#r2p2", "todo").status_code == 200
+    assert ledger.read_ledger(BOT, kinds=("review_choice",))[-1]["choice"] == "todo"
     (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
     assert _by_kind(row, "blocking")[0]["choice"] == "todo"
 

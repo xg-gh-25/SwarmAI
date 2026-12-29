@@ -19,7 +19,6 @@ Public symbols
 import asyncio
 import fnmatch
 import functools
-import glob
 import hashlib
 import json
 import logging
@@ -50,7 +49,7 @@ if TYPE_CHECKING:
 from .gate_force import force_enabled
 from .command_wrappers import (  # noqa: F401 -- the gate's wrapper names, kept importable here
     _after_exec, _LAUNCHERS, _strip_wrappers,
-    _env_split_string, _command_words, program_forms, shell_lines, SHELLS, ELSEWHERE,
+    _command_words, program_forms, shell_lines, SHELLS, ELSEWHERE,
     _INTERPRETER_RE, _FIND_EXEC, _launch_end,
     _skip_leading_wrappers, _SHELL_KEYWORDS, _PRECOMMAND_MODIFIERS,
     _NPM_VALUE_OPTS, _JS_PM_VALUE_OPTS, _JS_PM_EXEC_SUBCOMMANDS,
@@ -1325,11 +1324,6 @@ def _segment_remote_effect(tokens: list[str]) -> "str | None":
     if os.path.basename(tokens[0]) == "git":          # `/usr/bin/git push -f` too
         return _git_push_effect(tokens)
     return _code_host_effect(tokens)
-
-
-def _segment_is_irreversible(tokens: list[str]) -> bool:
-    """Judge ONE command segment (already split on shell separators)."""
-    return _segment_remote_effect(tokens) is not None
 
 
 def _git_push_effect(tokens: list[str]) -> "str | None":
@@ -5185,7 +5179,7 @@ def _normalize_newlines_quote_aware(command: str, inside: "_Inside | None" = Non
 def _segment_is_git_commit(tokens: list[str]) -> bool:
     """True iff this ONE already-separator-split segment is a `git commit`.
 
-    Mirrors _segment_is_irreversible's wrapper/env-assignment strip + git global-option
+    Mirrors _segment_remote_effect's wrapper/env-assignment strip + git global-option
     skip so `env X=y git -C path commit`, `sudo git commit`, `git -c k=v commit`,
     `timeout 600 git commit` all match. Only the `commit` subcommand — NOT
     add/status/log/diff/push."""
@@ -6130,7 +6124,6 @@ def _session_run_state(app_session_id: str) -> "dict[str, str] | None":
 
 
 _GATE_PUNCT_CHARS = ";&|()<>"
-_GATE_SEPARATOR_CHARS = frozenset(";|()")
 # Shells whose `-c STRING` is classified like the outer command (csh / tcsh / fish
 # take -c too).
 _SHELL_INTERPRETERS = SHELLS
@@ -7231,9 +7224,7 @@ _IMAGE_READ_EXTS: frozenset[str] = frozenset(
 )
 
 
-def create_image_read_dedup_guard(
-    session_context: dict[str, Any] | None = None,
-) -> Callable[..., Any]:
+def create_image_read_dedup_guard() -> Callable[..., Any]:
     """Factory: returns a PreToolUse(Read) hook that dedupes redundant image reads.
 
     The returned closure owns a private ``{abspath: st_mtime_ns}`` cache. Because

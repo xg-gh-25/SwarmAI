@@ -22,7 +22,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (_key: string, fallback: unknown) => fallback }),
 }));
 vi.mock('../../../../contexts/HealthContext', () => ({
-  useHealth: () => ({ health: { status: 'connected', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+  useHealth: () => ({ health: { status: 'connected' }, triggerHealthCheck: vi.fn() }),
 }));
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 

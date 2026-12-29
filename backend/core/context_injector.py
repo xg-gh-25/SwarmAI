@@ -801,13 +801,10 @@ def _trim_to_budget(
 
 
 async def _latest_compaction(db: Any, app_session_id: str) -> dict | None:
-    """The session's latest stored compaction, or None. Fail-soft: a missing
-    table or a test double without the method just means no summary layer."""
-    getter = getattr(db, "get_latest_compaction", None)
-    if getter is None:
-        return None
+    """The session's latest stored compaction, or None. Fail-soft: when it cannot be
+    read there is just no summary layer."""
     try:
-        row = await getter(app_session_id)
+        row = await db.get_latest_compaction(app_session_id)
     except Exception:  # noqa: BLE001
         logger.debug("latest compaction lookup failed", exc_info=True)
         return None

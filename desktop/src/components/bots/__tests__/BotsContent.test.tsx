@@ -28,14 +28,14 @@ const text = (id: string) => byId(id).textContent;
 const INBOX = row('inbox', { name: 'Inbox Bot', attention_count: 3, waits: { reply: 2, due: 1 } });
 const GITHUB = row('github', { kind: 'channel', group: 'external', name: undefined, waits: { post: 2, unsure: 5, answer: 1 } });
 const SIGNALS = row('signals', { kind: 'channel', group: 'external', name: undefined, fresh: 5 });
-const items = { 'inbox/reply': [item('r1'), item('r2')], 'inbox/aware': [due('a1', 1)], 'github/proposed': [item('p1', { lane: 'proposed', bot: 'github', source_kind: 'github', confidence: 8 })] };
+const items = { 'inbox/reply': [item('r1'), item('r2')], 'inbox/aware': [due('a1', 1)], 'github/proposed': [item('p1', { lane: 'proposed', source_kind: 'github', confidence: 8 })] };
 
 describe('the roster and the overview', () => {
   it('opens on the overview: what waits, by Bot, and what is new, without it', async () => {
     const { inbox } = serve({ roster: [row('ops', { attention_count: 1, waits: { escalation: 1 } }), INBOX, GITHUB, SIGNALS], items,
       details: [detail('inbox'), detail('ops')], jobs: [job('a'), job('b', { lastStatus: 'failed', name: 'Nightly (the long one)' })] });
     inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [{ title: 'A new agent runtime', why: 'w', source_label: 'rss', item_id: null, url: '', sources: [] }],
-      feeds: 1, watched_repos: 0, day: '', read_from: 9, earlier: [], repositories: [], models: [] });
+      feeds: 1, day: '', read_from: 9, earlier: [], repositories: [], models: [] });
     openBots();
     await waitFor(() => expect(text('bot-title')).toBe('4 things wait for you'));
     expect(text('bots-total')).toBe('4');

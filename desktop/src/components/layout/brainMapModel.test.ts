@@ -1,5 +1,5 @@
 /** brainMapModel: the counts come from the detail as it is, and what waits is the Brain's own
- *  items (escalations, jobs, others), never a Run. */
+ *  items (jobs, others), never a Run. */
 import { describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
 import type { BrainDetail } from '../../services/ddd';
@@ -24,7 +24,7 @@ describe('sectionCounts', () => {
 
 describe('waitsOf', () => {
   it('by kind, and the total is their sum', () => {
-    expect(waitsOf({ escalation: 2, job: 1, other_source: 3 }, 6)).toEqual({ escalations: 2, jobs: 1, other: 3, total: 6 });
+    expect(waitsOf({ job: 1, other_source: 5 }, 6)).toEqual({ jobs: 1, other: 5, total: 6 });
     expect(waitsOf(undefined, 0).total).toBe(0);
   });
 });

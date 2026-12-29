@@ -207,7 +207,7 @@ def test_reading_reused_and_kept_on_failure(env):
     result = run(env, Judge(reading="fail"))
     assert result["reading_failed"] is True
     view = health.overview("7d", now=NOW)
-    assert view["reading"]["en"]["seen"] == ["saw"] and view["reading_failed"] is True
+    assert view["reading"]["en"]["seen"] == ["saw"]
 
 
 # ── §9.6 cost: unpriced rows counted not summed, Hive rows not counted, per-useful only

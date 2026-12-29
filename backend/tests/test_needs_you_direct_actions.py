@@ -2,7 +2,7 @@
 
 - every write route a card calls refuses a caller that is not the person (403), checked
   before anything is read or changed;
-- each does what its button says, on a temporary workspace: an escalation's option, a
+- each does what its button says, on a temporary workspace: a
   context file's new version (theirs to the Trash first), a kept skill copy let go to the
   Trash, a local repository kept, a held landing released, a stale ToDo kept or cancelled,
   an isolated database discarded to the Trash or recorded for recovery;
@@ -49,10 +49,9 @@ class _Trash:
 # ── 403 for anyone but the person ────────────────────────────────────────────
 
 def _routes():
-    from routers import (context_template_drift, db_recovery, ddd_brain, escalations, pipelines,
+    from routers import (context_template_drift, db_recovery, ddd_brain, pipelines,
                          ship_push, todos)
     return [
-        (escalations.router, "", "post", "/api/escalations/P/esc_1/decide", {"option": "0"}),
         (pipelines.router, "/api/pipelines", "patch", "/api/pipelines/run_abc12345/cancel", None),
         (pipelines.router, "/api/pipelines", "patch", "/api/pipelines/run_abc12345/resume", None),
         (context_template_drift.router, "", "post", "/api/context-template-drift/SELF.md/replace",
@@ -67,13 +66,12 @@ def _routes():
 
 
 @pytest.mark.parametrize("caller", NOT_PERSON, ids=lambda c: c.kind)
-@pytest.mark.parametrize("route", range(10))
+@pytest.mark.parametrize("route", range(9))
 def test_every_card_write_refuses_anyone_but_the_person(route, caller, monkeypatch):
     router, prefix, method, url, body = _routes()[route]
     touched = []
     # anything a route would read or change records itself: a refusal reaches none of it
-    for target in ("core.escalation.load_escalation", "routers.escalations.load_escalation",
-                   "core.context_template_drift.apply", "core.context_template_drift.resolve",
+    for target in ("core.context_template_drift.apply", "core.context_template_drift.resolve",
                    "core.context_template_drift.replace_with_template",
                    "core.data_safety.find_pending", "core.data_safety.discard_isolated",
                    "core.code_intel.local_roots.remove",
@@ -87,60 +85,6 @@ def test_every_card_write_refuses_anyone_but_the_person(route, caller, monkeypat
     assert r.status_code == 403, (url, r.status_code, r.text)
     assert touched == []
 
-
-# ── escalation: one button per option ────────────────────────────────────────
-
-@pytest.fixture
-def esc_ws(tmp_path, monkeypatch):
-    (tmp_path / "Projects" / "P" / ".artifacts" / "escalations").mkdir(parents=True)
-    monkeypatch.setattr("routers.escalations._get_workspace_root", lambda: tmp_path)
-    return tmp_path
-
-
-def _esc(ws):
-    from core.escalation import Escalation, Level, Option, save_escalation
-    esc = Escalation(id="esc_00000001", level=Level.BLOCK, trigger="AMBIGUOUS_SCOPE",
-                     title="Which store?", situation="Two stores fit.", options=[
-                         Option(label="SQLite", description="local file, no server"),
-                         Option(label="Postgres", description="a server", is_recommendation=True)],
-                     project="P", recommendation="Postgres", created_at="2026-12-01T00:00:00+00:00")
-    save_escalation(ws, esc)
-    return esc
-
-
-def test_decide_records_the_stored_label_of_the_picked_option(esc_ws):
-    from core.escalation import load_escalation
-    from routers import escalations
-    esc = _esc(esc_ws)
-    client, _ = _app(escalations.router)
-    r = client.post(f"/api/escalations/P/{esc.id}/decide", json={"option": "1"})
-    assert r.status_code == 200, r.text
-    done = load_escalation(esc_ws, "P", esc.id)
-    assert (done.status, done.resolution, done.resolved_by) == ("resolved", "Postgres", "user")
-    again = client.post(f"/api/escalations/P/{esc.id}/decide", json={"option": "0"})
-    assert again.status_code == 409
-
-
-@pytest.mark.parametrize("option", ["2", "-1", "x", "01a", "²"])
-def test_decide_refuses_an_option_the_question_does_not_have(esc_ws, option):
-    from core.escalation import load_escalation
-    from routers import escalations
-    esc = _esc(esc_ws)
-    client, _ = _app(escalations.router)
-    assert client.post(f"/api/escalations/P/{esc.id}/decide", json={"option": option}).status_code == 422
-    assert load_escalation(esc_ws, "P", esc.id).status == "open"
-
-
-def test_the_escalation_item_carries_its_options_and_the_pick(esc_ws, monkeypatch):
-    esc = _esc(esc_ws)
-    monkeypatch.setattr("routers.ddd_brain._list_project_dirs", lambda: [esc_ws / "Projects" / "P"])
-    (it,) = aa._collect_escalations(esc_ws)
-    ctx = it.dispatch["context"]
-    assert ctx["options"] == [{"id": "0", "label": "SQLite"}, {"id": "1", "label": "Postgres"}]
-    assert ctx["recommended"] == "1"
-    # only what the card shows: the labels, never the options' descriptions
-    assert "local file" not in json.dumps(ctx)
-    assert ctx["escalation_id"] == esc.id and ctx["project"] == "P"
 
 
 # ── template drift: the new version, theirs to the Trash first ───────────────
@@ -405,7 +349,7 @@ def test_recover_records_the_choice_and_never_touches_the_live_store(recovery):
     app_dir, isolated, live, _trash, client = recovery
     live_before = live.read_bytes()
     r = client.post("/api/db-recovery/recover", json={"isolated_path": str(isolated)})
-    assert r.status_code == 200 and r.json()["takes_effect"] == "next_start"
+    assert r.status_code == 200
     assert live.read_bytes() == live_before and isolated.exists()
     assert recovery_choice(app_dir, str(isolated))["decision"] == "recover"
     (it,) = aa._collect_db_recovery()

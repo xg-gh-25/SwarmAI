@@ -44,7 +44,7 @@ function child(id: string, over: Partial<SwarmOutRun> = {}): SwarmOutRun {
 
 const VIEW: SwarmRunView = {
   run_id: RUN, project: 'SwarmAI', title: 'Add the export command', profile: 'full', status: 'active', stage: 'build',
-  children: 2, planned: 3, children_cost_usd: 1.25,
+  children: 2, children_cost_usd: 1.25,
 };
 
 const PLAN = {

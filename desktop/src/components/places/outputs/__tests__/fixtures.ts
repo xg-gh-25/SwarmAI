@@ -9,7 +9,7 @@ export const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString
 export const RUN = 'so_0123456789ab';
 
 export const prod = (path: string, days: number, extra: Partial<Product> = {}): Product => ({
-  path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: daysAgo(days), lastTouched: daysAgo(days),
+  path, role: 'Deliverables', kind: 'content', lastTouched: daysAgo(days),
   displayLabel: path.slice(path.lastIndexOf('/') + 1), starred: false, title: null, ...extra,
 });
 

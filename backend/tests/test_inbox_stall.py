@@ -205,7 +205,7 @@ async def test_stalled_row_shows_since_and_problem(env):
     out = store.source_out(row)
     assert out["stalled_since"] == row["last_pull_at"]
     assert out["problem"] == f'MCP server "{SERVER}" did not answer in time'
-    assert out["fix"] == row["fix"] and out["last_pull_at"] == row["last_pull_at"]
+    assert out["fix"] == row["fix"]
     SourceOut(**out)
     assert store.source_out({**row, "failing_s": 600})["stalled_since"] is None
     other = {**row, "backend": "gh", "last_error": "RuntimeError: network down"}

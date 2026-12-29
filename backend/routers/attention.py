@@ -2,8 +2,7 @@
 
 Design: Knowledge/Designs/2026-08-08-unified-need-you-channel-design.md
 
-    GET /api/attention            → aggregate all 5 sources, normalized+tiered
-    GET /api/attention?brain=<P>  → only that brain's items (governance excluded)
+    GET /api/attention            → aggregate every source, normalized+tiered
     POST /api/attention/auto/report → the Swarm Out session's report on an attempt at
                                       one of Swarm's own items (core.attention_auto)
 
@@ -32,19 +31,13 @@ router = APIRouter(prefix="/api/attention", tags=["attention"])
 
 
 @router.get("")
-async def get_attention(brain: Optional[str] = None):
+async def get_attention():
     """Return the unified attention queue.
-
-    `brain` (optional): scope to one project. Governance (OS-level, brain=None)
-    is excluded from a per-brain query — this is what makes a brain card's
-    pending count truthful (includes escalation, excludes OS-level governance).
 
     Offloaded to a thread: the paused-run source stat()s+parses every run file
     (see pipelines._load_pipeline_runs), which would block the event loop inline.
     """
-    result = await executors.run_nav(
-        attention_authority.collect, SWARMWS, brain=brain
-    )
+    result = await executors.run_nav(attention_authority.collect, SWARMWS)
     return result.to_dict()
 
 

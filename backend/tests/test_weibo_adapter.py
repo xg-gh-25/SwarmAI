@@ -66,7 +66,7 @@ def test_weibo_hot_search_filters_by_keyword(mock_client, weibo_feed):
     mock_client.return_value.__enter__ = MagicMock(return_value=mock_http)
     mock_client.return_value.__exit__ = MagicMock(return_value=False)
 
-    signals = _fetch_hot_search("test-weibo", ["AI", "云计算", "AWS"], 30)
+    signals = _fetch_hot_search(["AI", "云计算", "AWS"], 30)
 
     # Should filter out entertainment (某明星离婚, 吃瓜第一名)
     assert len(signals) == 3
@@ -90,18 +90,15 @@ def test_weibo_hot_search_output_shape(mock_client, weibo_feed):
     mock_client.return_value.__enter__ = MagicMock(return_value=mock_http)
     mock_client.return_value.__exit__ = MagicMock(return_value=False)
 
-    signals = _fetch_hot_search("test-weibo", ["AI"], 30)
+    signals = _fetch_hot_search(["AI"], 30)
 
     assert len(signals) >= 1
     sig = signals[0]
     assert isinstance(sig, RawSignal)
-    assert sig.feed_id == "test-weibo"
     assert sig.title == "AI大模型突破"
     assert "weibo.com" in sig.url
     assert sig.source == "Weibo hot search"
-    assert 0.0 <= sig.score <= 1.0
     assert sig.published is not None
-    assert "weibo" in sig.tags
 
 
 @patch("core.inbox.feeds.weibo_trending.safe_client")
@@ -126,7 +123,7 @@ def test_weibo_parse_mblog():
         "reposts_count": 100,
         "comments_count": 50,
     }
-    signal = _parse_mblog("test-feed", mblog, "AI")
+    signal = _parse_mblog(mblog, "AI")
     assert signal is not None
     assert "AI" in signal.title
     assert "大模型" in signal.title
@@ -134,13 +131,12 @@ def test_weibo_parse_mblog():
     assert "Reposts: 100" in signal.summary
     assert "Comments: 50" in signal.summary
     assert signal.source == "Weibo search" and signal.title.startswith("[Weibo] ")
-    assert signal.score == min(150.0 / 1000.0, 1.0)  # (100+50)/1000
 
 
 def test_weibo_parse_mblog_empty_text():
     """Returns None for empty text."""
-    assert _parse_mblog("test", {"text": ""}, "AI") is None
-    assert _parse_mblog("test", {"text": "<br/>"}, "AI") is None
+    assert _parse_mblog({"text": ""}, "AI") is None
+    assert _parse_mblog({"text": "<br/>"}, "AI") is None
 
 
 # ── Integration: FeedType + ADAPTER_MAP ───────────────────────────────────

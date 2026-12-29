@@ -258,7 +258,7 @@ def test_same_reinforces_and_writes_nothing(tmp_path, user_words, monkeypatch):
     entry = _entry(ws, OLD)
     seen = []
     monkeypatch.setattr(pipeline_v2, "reinforce_or_reject",
-                        lambda anchor, *a, **k: seen.append(anchor) or pipeline_v2.ReinforcementResult(True, ("r",)))
+                        lambda anchor, *a, **k: seen.append(anchor) or pipeline_v2.ReinforcementResult(True))
     decision = run_unit_v2(_row(_cog(same=entry.shown())), ws)
     assert decision.decision == "reinforce" and seen == [entry.anchor]
 
@@ -267,7 +267,7 @@ def test_same_without_new_evidence_is_already_known(tmp_path, user_words, monkey
     ws = _ws(tmp_path)
     entry = _entry(ws, OLD)
     monkeypatch.setattr(pipeline_v2, "reinforce_or_reject",
-                        lambda *a, **k: pipeline_v2.ReinforcementResult(False, ()))
+                        lambda *a, **k: pipeline_v2.ReinforcementResult(False))
     decision = run_unit_v2(_row(_cog(same=entry.shown())), ws)
     assert (decision.decision, decision.reason) == ("reject", "already_exists")
 

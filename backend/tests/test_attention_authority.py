@@ -2,7 +2,7 @@
 
 Covers the load-bearing logic (design 2026-08-08):
   - 5-source normalization into AttentionItem
-  - tier assignment (BLOCKING vs REVIEW) per source + escalation level
+  - tier assignment (BLOCKING vs REVIEW) per source
   - brain attribution + governance=None (OS-level)
   - per-brain query EXCLUDES governance (the badge-lie fix)
   - job failure-streak threshold (>=3, not >0)
@@ -37,13 +37,13 @@ def patched_sources(monkeypatch):
         return _fn
 
     state = {
-        "esc": [_item("escalation", TIER_BLOCKING, "SwarmAI", "e1"),
-                _item("escalation", TIER_REVIEW, "ACME", "e2")],
+        "bots": [_item("bot", TIER_BLOCKING, "SwarmAI", "b1"),
+                 _item("bot", TIER_REVIEW, "ACME", "b2")],
         "gov": [_item("governance", TIER_REVIEW, None, "g1")],
         "digest": [_item("job_digest", TIER_BLOCKING, "SwarmAI", "d1")],
         "jobs": [_item("job", TIER_BLOCKING, None, "j1")],
     }
-    monkeypatch.setattr(aa, "_collect_escalations", mk("esc", state["esc"]))
+    monkeypatch.setattr(aa, "_collect_bots", mk("bots", state["bots"]))
     monkeypatch.setattr(aa, "_collect_governance", mk("gov", state["gov"]))
     monkeypatch.setattr(aa, "_collect_jobs", mk("jobs", state["jobs"]))
     # a Brain-attributed item of a source that stays here (its own behaviour is
@@ -58,13 +58,13 @@ def patched_sources(monkeypatch):
 def test_aggregates_all_sources(patched_sources):
     res = collect(Path("/tmp"))
     sources = {it.source for it in res.items}
-    assert sources == {"escalation", "governance", "job_digest", "job"}
-    assert len(res.items) == 5  # 2 esc + 1 gov + 1 digest + 1 job
+    assert sources == {"bot", "governance", "job_digest", "job"}
+    assert len(res.items) == 5  # 2 bot + 1 gov + 1 digest + 1 job
 
 
 def test_counts_split_by_tier(patched_sources):
     res = collect(Path("/tmp"))
-    # BLOCKING: esc-e1, digest-d1, job-j1 = 3 ; REVIEW: esc-e2, gov-g1 = 2
+    # BLOCKING: bot-b1, digest-d1, job-j1 = 3 ; REVIEW: bot-b2, gov-g1 = 2
     assert res.counts[TIER_BLOCKING] == 3
     assert res.counts[TIER_REVIEW] == 2
 
@@ -89,30 +89,31 @@ def test_per_brain_query_excludes_governance(patched_sources):
     res = collect(Path("/tmp"), brain="SwarmAI")
     brains = {it.brain for it in res.items}
     assert brains == {"SwarmAI"}          # only SwarmAI, never None
-    # SwarmAI items: escalation e1, digest d1 = 2
+    # SwarmAI items: bot b1, digest d1 = 2
     assert len(res.items) == 2
     assert not any(it.source == "governance" for it in res.items)
 
 
-def test_per_brain_query_includes_escalation_not_just_cultivation(patched_sources):
+def test_per_brain_query_includes_every_source_of_the_brain(patched_sources):
     """Badge lie root cause was _pending_count only counting cultivation.
-    A per-brain query MUST include escalation (and the Brain's other items) too."""
+    A per-brain query MUST include the Brain's items of every other source too."""
     res = collect(Path("/tmp"), brain="SwarmAI")
-    assert any(it.source == "escalation" for it in res.items)
+    assert any(it.source == "bot" for it in res.items)
     assert any(it.source == "job_digest" for it in res.items)
 
 
 def test_broken_source_is_isolated_inside_the_collector(monkeypatch):
     """Fail-soft is enforced INSIDE each collector (its own try/except), so a
     genuinely broken source returns [] instead of propagating. Verify the REAL
-    escalation collector swallows a broken dependency and returns []."""
-    # Force the escalation source's inner dependency to raise; the collector's
+    governance collector swallows a broken dependency and returns []."""
+    # Force the governance source's inner dependency to raise; the collector's
     # own try/except must catch it and return [] (not propagate).
-    import core.escalation as esc_mod
-    monkeypatch.setattr(esc_mod, "get_open_escalations",
-                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    got = aa._collect_escalations(Path("/tmp"))
-    assert got == []  # swallowed, channel not blanked
+    import core.eval_service as es
+    called = []
+    monkeypatch.setattr(es, "get_eval_service",
+                        lambda *a, **k: called.append(1) or (_ for _ in ()).throw(RuntimeError("boom")))
+    got = aa._collect_governance()
+    assert called and got == []  # swallowed, channel not blanked
 
 
 def test_objects_with_their_own_surface_are_no_needs_you_items():
@@ -223,9 +224,9 @@ def test_sense_format_empty_queue(monkeypatch):
 def test_sense_format_groups_by_tier_then_brain(monkeypatch):
     from core.attention_authority import AttentionResult
     items = [
-        _item("escalation", TIER_BLOCKING, "SwarmAI", "e1"),
+        _item("job_digest", TIER_BLOCKING, "SwarmAI", "e1"),
         _item("job", TIER_BLOCKING, None, "j1"),
-        _item("escalation", TIER_REVIEW, "SwarmAI", "c1"),
+        _item("brain_skill", TIER_REVIEW, "SwarmAI", "c1"),
         _item("governance", TIER_REVIEW, None, "g1"),
     ]
     # give the dispatch message so the "to handle" line renders
@@ -248,7 +249,7 @@ def test_sense_format_groups_by_tier_then_brain(monkeypatch):
 def test_sense_format_per_brain_scope_label(monkeypatch):
     from core.attention_authority import AttentionResult
     _patch_collect(monkeypatch, AttentionResult(
-        items=[_item("escalation", TIER_BLOCKING, "SwarmAI", "e1")],
+        items=[_item("job_digest", TIER_BLOCKING, "SwarmAI", "e1")],
         counts={"blocking": 1, "review": 0}))
     from core.ui_actions import format_attention_for_agent
     out = format_attention_for_agent(brain="SwarmAI")
@@ -529,7 +530,7 @@ def test_every_kind_a_collector_emits_is_declared():
     emitted |= set(aa._CDF_EVENT_PROMPTS)                                 # CDF event kinds
     from core.ingestion import health_items
     emitted.add(health_items.KIND)                                         # the health pass's items
-    assert {"escalation", "ship", "inbox_auth", "poison", "user_race"} <= emitted
+    assert {"governance", "ship", "inbox_auth", "poison", "user_race"} <= emitted
     undeclared = emitted - set(aa.PERSON_KINDS) - aa.AGENT_KINDS
     assert not undeclared, undeclared
 
@@ -560,19 +561,6 @@ def test_split_kinds_are_the_persons_only_in_their_persons_states(ctx, who):
     assert aa.handler_of(it) == who
     if who == "person":
         assert aa.person_reason(it) in aa.PERSON_REASONS
-
-
-def test_a_consult_is_no_item_only_a_block_is(monkeypatch):
-    from types import SimpleNamespace
-    import core.escalation as esc_mod
-    import routers.ddd_brain as db
-    monkeypatch.setattr(db, "_list_project_dirs", lambda: [Path("/x/Alpha")])
-    mk = lambda i, lvl: SimpleNamespace(id=i, level=int(lvl), title="t", situation="s",
-                                        recommendation=None, created_at=None, options=[])
-    monkeypatch.setattr(esc_mod, "get_open_escalations", lambda ws, p: [
-        mk("e_block", esc_mod.Level.BLOCK), mk("e_consult", esc_mod.Level.CONSULT),
-        mk("e_inform", esc_mod.Level.INFORM)])
-    assert [it.id for it in aa._collect_escalations(Path("/ws"))] == ["escalation:e_block"]
 
 
 def test_a_notice_that_asks_nothing_is_not_a_source():

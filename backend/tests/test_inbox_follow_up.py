@@ -41,8 +41,7 @@ async def pull(source_id: str = "s1") -> str:
 
 
 async def one(external_id: str) -> dict:
-    from database import db
-    return await db.inbox_get_item_by_external("s1", external_id)
+    return await fx.item_by_external("s1", external_id)
 
 
 async def get(path: str):
@@ -366,7 +365,7 @@ async def test_a_reply_from_the_mail_app_closes_the_mail(env):
     await fx.add_source("m1", "mail", config={"host": "h", "username": "me@example.com"})
     from database import db
     await pull("m1")
-    item = await db.inbox_get_item_by_external("m1", "<q1@x.example>")
+    item = await fx.item_by_external("m1", "<q1@x.example>")
     assert (item["lane"], item["state"]) == ("reply", "open")
     box.folders["Sent"][1] = rfc822(
         message_id="<a1@example.com>", from_="me@example.com", to="bo@x.example", subject="Re: Budget", body="Yes.",
@@ -718,7 +717,6 @@ async def test_an_item_triage_never_answered_is_offered_to_it_again(env):
 async def test_a_mail_that_came_after_the_draft_puts_it_out_of_date_whatever_its_date(env):
     from email.utils import format_datetime
     from core.inbox.sources.mail import ImapSmtpSource
-    from database import db
     _world, models = env
     now = datetime.now(timezone.utc)
     box = FakeImap({"INBOX": {1: rfc822(message_id="<q1@x.example>", from_="Bo <bo@x.example>", to="me@example.com",
@@ -727,7 +725,7 @@ async def test_a_mail_that_came_after_the_draft_puts_it_out_of_date_whatever_its
         cfg, imap_factory=lambda h, p: box, secret_reader=lambda name: "pw"))
     await fx.add_source("m1", "mail", config={"host": "h", "username": "me@example.com"})
     await pull("m1")
-    item = await db.inbox_get_item_by_external("m1", "<q1@x.example>")
+    item = await fx.item_by_external("m1", "<q1@x.example>")
     first = await get(f"/items/{item['id']}/draft")
     models.ask["triage"] = lambda ids, text: [{"id": i, "lane": "aware", "waiting_on_reply": False, "priority": 2,
                                                "reason": "r"} for i in ids]

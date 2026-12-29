@@ -325,7 +325,7 @@ async def _stands(item: dict, messages: list[Message], digest: str, me: Identity
         if item["lane"] == Lane.REPLY.value and item["triaged_at"]:
             fields["triaged_at"] = stamp        # a Bot on the Inbox reads it again
     else:
-        values.update(due="", needs_action=False, settled=a["standing"], floor_reason=None)
+        values.update(due="", needs_action=False, settled=a["standing"])
         fields.update(lane=Lane.AWARE.value, triaged_at=stamp)
         rows = asked
     changed = 0

@@ -151,63 +151,6 @@ class TestSynthesizeSpeech:
         assert call_kwargs["LanguageCode"] == "cmn-CN"  # Polly uses cmn-CN, not zh-CN
 
     @pytest.mark.asyncio
-    async def test_synthesize_with_voice_override(self):
-        """Explicit voice_id overrides language-based selection."""
-        from core.voice_synthesize import synthesize_speech, _get_polly_client
-
-        _get_polly_client.cache_clear()
-
-        mock_client = MagicMock()
-        mock_client.synthesize_speech.return_value = self._mock_polly_response()
-
-        with patch("core.voice_synthesize._get_polly_client", return_value=mock_client):
-            await synthesize_speech("Hello", voice_id="Joanna", language="en-US")
-
-        call_kwargs = mock_client.synthesize_speech.call_args[1]
-        assert call_kwargs["VoiceId"] == "Joanna"
-
-    @pytest.mark.asyncio
-    async def test_synthesize_voice_override_sends_correct_language_code(self):
-        """When voice_id is overridden, LanguageCode must match the voice.
-
-        Bug: voice_id="Zhiyu" with language="en-US" would send
-        LanguageCode="en-US" to Polly, which rejects it because Zhiyu
-        is a zh-CN voice. Fix: reverse-lookup LanguageCode from VOICE_MAP.
-        """
-        from core.voice_synthesize import synthesize_speech, _get_polly_client
-
-        _get_polly_client.cache_clear()
-
-        mock_client = MagicMock()
-        mock_client.synthesize_speech.return_value = self._mock_polly_response()
-
-        with patch("core.voice_synthesize._get_polly_client", return_value=mock_client):
-            # Caller says "en-US" but requests Zhiyu (Chinese voice)
-            await synthesize_speech("测试", voice_id="Zhiyu", language="en-US")
-
-        call_kwargs = mock_client.synthesize_speech.call_args[1]
-        assert call_kwargs["VoiceId"] == "Zhiyu"
-        # LanguageCode should be cmn-CN (Polly's code for Zhiyu), NOT en-US (from caller)
-        assert call_kwargs["LanguageCode"] == "cmn-CN"
-
-    @pytest.mark.asyncio
-    async def test_synthesize_unknown_voice_override_keeps_caller_language(self):
-        """When voice_id is not in VOICE_MAP, fall back to caller's language."""
-        from core.voice_synthesize import synthesize_speech, _get_polly_client
-
-        _get_polly_client.cache_clear()
-
-        mock_client = MagicMock()
-        mock_client.synthesize_speech.return_value = self._mock_polly_response()
-
-        with patch("core.voice_synthesize._get_polly_client", return_value=mock_client):
-            await synthesize_speech("Hello", voice_id="CustomVoice", language="fr-FR")
-
-        call_kwargs = mock_client.synthesize_speech.call_args[1]
-        assert call_kwargs["VoiceId"] == "CustomVoice"
-        assert call_kwargs["LanguageCode"] == "fr-FR"
-
-    @pytest.mark.asyncio
     async def test_synthesize_empty_text_raises(self):
         """Empty text should raise ValueError."""
         from core.voice_synthesize import synthesize_speech

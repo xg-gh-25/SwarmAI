@@ -248,32 +248,23 @@ class ToDoManager:
     async def list(
         self,
         workspace_id: Optional[str] = None,
-        status: Optional[ToDoStatus] = None,
         limit: int = 50,
-        offset: int = 0,
     ) -> list[ToDoResponse]:
         """List ToDos with optional filtering.
 
         Args:
             workspace_id: Filter by workspace ID. If None, returns all ToDos.
-            status: Filter by status.
             limit: Maximum number of results (default 50).
-            offset: Number of results to skip for pagination.
 
         Returns:
             List of ToDoResponse objects.
 
         Validates: Requirements 6.1, 6.8
         """
-        # Validate pagination parameters
         limit = max(1, min(limit, 1000))
-        offset = max(0, offset)
 
         if workspace_id:
-            status_value = status.value if status else None
-            results = await db.todos.list_by_workspace(workspace_id, status_value)
-        elif status:
-            results = await db.todos.list_by_status(status.value)
+            results = await db.todos.list_by_workspace(workspace_id)
         else:
             results = await db.todos.list()
 
@@ -285,12 +276,9 @@ class ToDoManager:
             if not self._is_stale_terminal(r, terminal_statuses, cutoff_dt)
         ]
 
-        # Apply pagination
-        paginated = results[offset:offset + limit]
-
         # Check for overdue status on each item (secondary mechanism)
         checked_results = []
-        for result in paginated:
+        for result in results[:limit]:
             checked = await self._check_and_update_overdue_single(result)
             checked_results.append(self._dict_to_response(checked))
 
@@ -614,8 +602,7 @@ class ToDoManager:
     ) -> bool:
         """Transition a ToDo to a new lifecycle status.
 
-        Lightweight path for status-only updates (mark handled, cancelled,
-        in_discussion).  Validates the todo exists and isn't already in a
+        Lightweight path for status-only updates (mark handled, cancelled).  Validates the todo exists and isn't already in a
         terminal state.  Skips Pydantic schema overhead.
 
         Args:

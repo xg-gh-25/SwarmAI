@@ -3,7 +3,7 @@ contract an input adapter fulfils.
 
 The runner, reader, research and executor never know which channel a thread came
 from. An input kind is declared here (``INPUT_KINDS``, so a definition can be checked
-before any adapter is loaded; a kind added later is declared with ``declare_kind``) and
+before any adapter is loaded) and
 its adapter is registered by the code that owns the channel
 (``core.inbox.bot_input.install`` registers the Inbox's). With no adapter registered an
 input has nothing pending, so a Bot on it stays quiet.
@@ -130,7 +130,7 @@ that could not, each with its fix: Needs You shows one item per source
 (``attention_authority._collect_bots``). In memory: a new backend has none until its
 inputs came online (``input_health``: ``connecting`` until then).
 
-Public: ``INPUT_KINDS``, ``declare_kind``, ``LEGACY_ACCEPTED_INPUTS``, ``accepted_inputs``,
+Public: ``INPUT_KINDS``, ``LEGACY_ACCEPTED_INPUTS``, ``accepted_inputs``,
 ``Participant``, ``BotMessage``, ``BotThread``, ``PersonalFact``, ``DigestItem``,
 ``digest_rank``, ``InputAdapter``, ``BotView``, ``cursor_for``, ``check_every``,
 ``CHECK_EVERY_S``, ``register``, ``adapter_for``, ``adapters``, ``is_structured``,
@@ -149,7 +149,7 @@ from typing import Any, Optional, Protocol
 
 logger = logging.getLogger(__name__)
 
-#: the input kinds a Bot definition may name (``declare_kind`` adds one)
+#: the input kinds a Bot definition may name
 INPUT_KINDS = frozenset({"inbox", "calendar", "code_review"})
 #: what an acceptance recorded before acceptances listed their inputs accepted
 LEGACY_ACCEPTED_INPUTS = frozenset({"inbox"})
@@ -165,15 +165,6 @@ def accepted_inputs(accepted: dict) -> frozenset[str]:
 
 #: the person's own facts an input may give research about a thread (``personal_facts``)
 PERSONAL_KINDS = ("org-chart", "counterpart-history")
-
-
-def declare_kind(kind: str) -> None:
-    """Declare an input kind added after the built-in ones, so a definition may name it and
-    its adapter may register (``register``)."""
-    global INPUT_KINDS
-    if not isinstance(kind, str) or not kind.isidentifier():
-        raise ValueError(f"not an input kind name: {kind!r}")
-    INPUT_KINDS = INPUT_KINDS | {kind}
 
 
 #: the work an input brings (module docstring)

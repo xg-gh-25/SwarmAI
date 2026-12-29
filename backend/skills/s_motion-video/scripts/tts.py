@@ -62,7 +62,6 @@ import length as LEN  # noqa: E402  (stdlib only: the one film-length computatio
 from cues import CJK, MARKUP, strip_markup  # noqa: E402,F401  (the narration text tts.py speaks and cues match)
 import media as MEDIA  # noqa: E402  (ffmpeg/ffprobe: SwarmAI's media tools, core.media_tools)
 
-PAD_AFTER_VOICE, MIN_SCENE = LEN.VOICE_PAD, LEN.MIN_SCENE
 CAPTION_MAX = 16
 CAPTION_MAX_PORTRAIT = 12
 LANES = 4

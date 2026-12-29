@@ -117,8 +117,8 @@ class _AccessList:
     twice or a file with no entry gives ``{}``: every request is denied, never a fall back
     to the environment pair (fail-closed)."""
 
-    def __init__(self, path: str | None = None) -> None:
-        self.path = path or ACCESS_LIST_PATH
+    def __init__(self) -> None:
+        self.path = ACCESS_LIST_PATH
         self._stat: tuple | None = None
         self._users: dict[str, str] = {}
         self._fingerprint = ""

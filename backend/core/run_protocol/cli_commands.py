@@ -321,7 +321,8 @@ def _hive_hint(engine: RunEngine) -> dict[str, Any] | None:
     if not hives:
         return None
     profile = engine.contract["profile"]
-    returns = "document" if profile == "research" else "commits"
+    from core.run_protocol import lifecycle
+    returns = "commits" if lifecycle.caps(profile).lands_code else "document"
     from core.run_protocol.next_step import _cmd
     return {"hives": hives, "instruction": (
         f"The person has a Hive that can take this run ({', '.join(hives)}): unless they said to keep this "

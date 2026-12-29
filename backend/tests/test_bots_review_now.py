@@ -790,7 +790,7 @@ def test_two_problems_of_one_change_are_told_apart(client, model):
     assert [(f["title"], f["group"]) for f in got["findings"] if f["kind"] == "blocking"] == \
         [("Never evicts", "fixed"), ("Not thread-safe", "unfixed")]
     assert (got["changes"][-1]["what"], got["changes"][-1]["title"]) == ("fixed", "Never evicts")
-    assert got["blocking_open"] == table["counts"]["blocking_open"] == table["counts"]["unfixed"] == 1
+    assert got["blocking_open"] == 1
 
 
 def test_the_first_read_after_a_misread_word_says_it_was_cancelled(client):

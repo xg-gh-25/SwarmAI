@@ -53,7 +53,7 @@ def test_a_repeated_correction_declared_the_same_keeps_its_repeat(tmp_path, said
     ws = _ws(tmp_path)
     entry = _with_correction(ws)
     monkeypatch.setattr(pipeline_v2, "reinforce_or_reject",
-                        lambda *a, **k: pipeline_v2.ReinforcementResult(reinforced, ("r",) if reinforced else ()))
+                        lambda *a, **k: pipeline_v2.ReinforcementResult(reinforced))
     d = run_unit_v2(_row(_cog(scope="agent", type="correction", same=entry.shown(),
                               repeats=entry.shown(), adds=None)), ws)
     assert d.decision == ("reinforce" if reinforced else "reject")
@@ -270,7 +270,7 @@ def test_a_restatement_is_found_once_when_two_projects_are_in_force(tmp_path, sa
     from tests.test_cdf_refactor import _entry
     _entry(ws, "- [guideline] **Verify state** Verify current state before editing. <!-- cand:cand-v.unit -->")
     monkeypatch.setattr(pipeline_v2, "reinforce_or_reject",
-                        lambda *a, **k: pipeline_v2.ReinforcementResult(False, ()))
+                        lambda *a, **k: pipeline_v2.ReinforcementResult(False))
     row = _row(_cog(), session_project="Widget")
     row["project_hint"] = "Other"
     d = run_unit_v2(row, ws)

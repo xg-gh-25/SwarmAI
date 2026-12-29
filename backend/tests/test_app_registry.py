@@ -138,7 +138,6 @@ def test_main_application_mounts_read_only_apps_api(client, tmp_path, monkeypatc
     # or a source start writes: point it at the index rendered from this tree.
     monkeypatch.setattr(app_registry, "_index_path", _write_index(tmp_path))
     monkeypatch.setattr(app_registry, "_index", None)
-    monkeypatch.setattr(app_registry, "_by_id", None)
     response = client.get("/api/apps")
     assert response.status_code == 200
     apps = {app["app_id"]: app for app in response.json()["apps"]}

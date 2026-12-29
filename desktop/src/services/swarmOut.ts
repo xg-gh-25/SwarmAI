@@ -275,9 +275,7 @@ export interface SwarmRunView {
   title: string;
   profile: string | null;
   status: 'active' | 'paused' | 'completed' | 'abandoned' | 'failed' | string;
-  stage: string;
   children: number;
-  planned: number;
   /** the children's spend on Hives; null when the ledger has none (unknown, not 0) */
   children_cost_usd: number | null;
 }

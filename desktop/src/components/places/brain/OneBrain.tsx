@@ -152,7 +152,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
       )}
       {waits.total > 0 && (
         <StopLine testid="brain-waits" action={t('ui.BrainPage.toNeedsYou')} onAction={() => window.dispatchEvent(new CustomEvent('swarm:show-needs-you'))}>
-          {t('ui.BrainPage.waits', { what: [waits.escalations && t('ui.BrainPage.waitsEscalations', { count: waits.escalations }), waits.jobs && t('ui.BrainPage.waitsJobs', { count: waits.jobs }),
+          {t('ui.BrainPage.waits', { what: [waits.jobs && t('ui.BrainPage.waitsJobs', { count: waits.jobs }),
             waits.other && t('ui.BrainPage.waitsOther', { count: waits.other })].filter(Boolean).join(t('ui.BrainPage.comma')) })}</StopLine>
       )}
       {adding && (

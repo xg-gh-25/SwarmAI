@@ -225,7 +225,7 @@ async def _known_target(row: dict, item: dict) -> Optional[TargetOut]:
 async def _draft_out(row: dict) -> DraftOut:
     from database import db
     item = await db.inbox_get_item(row["item_id"]) or {}
-    return DraftOut(id=row["id"], item_id=row["item_id"], text=row["text"], lang=row["lang"] or "",
+    return DraftOut(id=row["id"], item_id=row["item_id"], text=row["text"],
                     note=row["note"] or "", created_at=row["created_at"],
                     evidence=_evidence(row.get("evidence")), read_at=store.draft_read_at(item, row),
                     target=await _known_target(row, item) if item else None)
@@ -540,11 +540,6 @@ async def trend_summary() -> TrendSummaryOut:
     from database import db
     latest = await db.inbox_latest_trend_summary()
     feeds = await executors.run_nav(_enabled_feed_count)
-    watched = 0
-    for s in await db.inbox_list_sources():
-        repos = json.loads(s["config"] or "{}").get("watched_repos")
-        if s["enabled"] and isinstance(repos, list):
-            watched += len(repos)
     less = {r["id"] for r in await db.inbox_less_like(
         store.ts(store.now() - timedelta(days=EARLIER_DAYS + 7)), 1_000)}
     days = [(d["day"], [_trend_point(p, less) for p in json.loads(d["points"])])
@@ -553,7 +548,7 @@ async def trend_summary() -> TrendSummaryOut:
     read_from = await db.inbox_count_since("trend", store.ts(store.now() - timedelta(hours=24)), "signals")
     return TrendSummaryOut(generated_at=latest["generated_at"] if latest else None,
                            points=days[0][1] if days else [], day=days[0][0] if days else "",
-                           feeds=feeds, watched_repos=watched, read_from=read_from,
+                           feeds=feeds, read_from=read_from,
                            earlier=[TrendDay(day=day, points=points) for day, points in days[1:]],
                            repositories=repositories, models=models)
 
@@ -675,7 +670,7 @@ async def list_feeds() -> FeedsOut:
     """Configured feeds (a view of config.yaml ``feeds:``)."""
     from core.inbox.feeds.config import parse_sources
     sources = await executors.run_nav(parse_sources, _config_path())
-    return FeedsOut(count=len(sources), sources=[FeedOut(**s) for s in sources])
+    return FeedsOut(sources=[FeedOut(**s) for s in sources])
 
 
 class NewFeed(BaseModel):

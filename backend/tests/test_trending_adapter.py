@@ -91,7 +91,7 @@ class TestTrendingAdapterBasic:
         assert all(isinstance(s, RawSignal) for s in signals)
 
     def test_signal_has_correct_fields(self):
-        """Each signal has feed_id, title, url, source (platform name)."""
+        """Each signal has title, url, source (platform name)."""
         from core.inbox.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
@@ -114,11 +114,9 @@ class TestTrendingAdapterBasic:
             signals = fetch_trending(feed)
 
         sig = signals[0]
-        assert sig.feed_id == "china-trending-test"
         assert sig.title == "习近平出席重要会议"
         assert sig.url == "https://weibo.com/1"
         assert sig.source == "微博"
-        assert sig.tags == ["trending", "china"]
 
     def test_fetches_all_configured_platforms(self):
         """Adapter makes one request per configured platform."""

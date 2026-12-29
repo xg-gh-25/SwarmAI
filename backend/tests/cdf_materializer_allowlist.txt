@@ -12,7 +12,6 @@ core/brain_sync.py:_remove  # exempt: Hive side; removes a file the synced packa
 core/brain_sync.py:_write  # exempt: Hive side; writes a file of a checked package into the Hive's cached copy (no-follow dir fds)
 core/brain_sync.py:install  # exempt: Hive side; installs a host Brain's package into the Hive's cache and records .brain.json
 core/brain_sync.py:pack  # exempt: builds the tar.gz in memory (BytesIO); writes no file
-core/brain_size_series.py:append_snapshot  # exempt: brain size series JSONL
 core/context_directory_loader.py:_atomic_write_bytes  # exempt: template seeding; governed context files are written only when absent (first run)
 core/data_safety.py:_move_with_sidecars  # exempt: renames an isolated data.db into place at start, on the person's recorded choice (app data dir)
 core/data_safety.py:_set_aside  # exempt: moves the data.db in use aside before a recovery (a rename, never a delete; app data dir)
@@ -192,7 +191,6 @@ core/library_mounts.py:main  # exempt: the mount re-index child: the mount's cod
 jobs/handlers/code_intel_reindex.py:reindex_projects  # exempt: via local_roots.migrate_once and code_intel.build: local-roots registry JSON and code graph DBs
 core/ddd_format.py:_append_moved  # exempt: writes the Brain's deep reference (2-understanding/knowledge/), not a governed file; the docs themselves go through governed_edit.apply_user_edit
 core/memory_injection.py:recorded_selection  # exempt: reads the latest injection selection from the CDF store (standing.connect, read-only here); writes no governed file
-scripts/brain_cleanup.py:_backup  # exempt: writes a tar.gz backup under <data dir>/backups before any cleanup; not a governed file
 core/attention_authority.py:_collect_template_drift  # exempt: names EVOLUTION.md only in a proposal message; via context_template_drift.pending_drifts it reads the drift state (its shared reader can move a corrupt state file aside), writes no context file
 core/brain_versions.py:_remove_at  # exempt: removes a kept Brain version or its staging dir under Hive/brains/<brain>/, never the live Brain (marker only in the module docstring)
 core/brain_versions.py:keep  # exempt: copies a Brain's files into the version cache Hive/brains/<brain>/versions/<id>/; the live Brain is only read (marker only in the module docstring)
@@ -216,6 +214,4 @@ desktop_main.py:run_hook  # exempt: via host_hooks.main: the pipeline run oplock
 desktop_main.py:run_ingest  # exempt: eval-export writes the --out JSONL; governed writes are the daemon's CDF writer (marker only in the module docstring)
 desktop_main.py:run_pipeline_v1  # exempt: via run_protocol cli_main: pipeline run state (marker only in the module docstring)
 desktop_main.py:write_startup_log  # exempt: startup.log in the log dir (marker only in the module docstring)
-scripts/meta_shape_migrate.py:_identities  # exempt: writes a copy into a TemporaryDirectory to parse it (marker only in the module docstring)
-scripts/meta_shape_migrate.py:main  # exempt: one-time; governed files go through governed_edit.apply_user_edit, os.replace only for non-governed deep-reference files, copy2 for the backup
 routers/attention.py:report_attempt  # exempt: records the Swarm Out session's report on an attempt in attention_auto.json in the app data dir (core.attention_auto.report); the module names Knowledge/ only in its design reference

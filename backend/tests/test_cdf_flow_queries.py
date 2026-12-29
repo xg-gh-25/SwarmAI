@@ -56,7 +56,6 @@ def seeded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (datetime.now(timezone.utc).date().isoformat(), "remember", "immediate", "MEMORY", "written", "-", "v1", 1, 1, 10))
     conn.execute("""INSERT INTO ingestion_llm_usage(utc_day,source,calls,input_tokens,output_tokens)
         VALUES(?,?,?,?,?)""", (datetime.now(timezone.utc).date().isoformat(), "S2", 3, 2400, 310))
-    conn.execute("INSERT INTO ingestion_lanes(lane,last_completed_at) VALUES('maintenance',?)", (iso(),))
     conn.commit()
     conn.close()
 
@@ -84,12 +83,10 @@ def test_overview_stats_and_health_queries(seeded: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(queries, "get_swarmws", lambda: workspace)
     overview = queries.flow_overview("24h")
     assert overview["total_units"] == 1
-    assert "stages" not in overview   # v1 card counts; the Cognition flow view reads flow_view
-    assert overview["written_rate"] == 1
-    assert overview["lanes"] == {"immediate": 1}
+    assert overview["outcomes"]["written"] == 1
+    assert sum(overview["outcomes"].values()) == 1
     assert queries.daily_stats(30)["rows"][0]["units"] == 1
     health = queries.health()
-    assert health["inbox_count"] == 1
     assert health["memory_bytes"] == 6
     assert health["llm_by_source"] == [{
         "utc_day": datetime.now(timezone.utc).date().isoformat(),

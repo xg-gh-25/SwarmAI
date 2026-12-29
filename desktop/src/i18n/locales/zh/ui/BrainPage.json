@@ -107,8 +107,6 @@
   "setupResume": "在会话里做完",
   "waits": "在「待你处理」里等着：{{what}}",
   "toNeedsYou": "去待你处理",
-  "waitsEscalations_one": "{{count}} 件要你定",
-  "waitsEscalations_other": "{{count}} 件要你定",
   "waitsJobs_one": "{{count}} 个定时任务失败",
   "waitsJobs_other": "{{count}} 个定时任务失败",
   "waitsOther_one": "{{count}} 件别的事",

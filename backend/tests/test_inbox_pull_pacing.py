@@ -90,13 +90,12 @@ async def test_retry_after_delays_the_next_pull_by_at_least_n(env):
     assert "rate limited" in row["last_error"]
 
     # a pull that ends early with what it read: its messages are stored, the backoff holds
-    from database import db
     runner._backoff.clear()
     env.pull_limit = None
     env.partial_limit = RateLimited("get_thread: ratelimited", retry_after=45)
     env.messages = [fx.msg("e1")]
     await runner.pull_source(await _row(), t0)
-    assert await db.inbox_get_item_by_external("s1", "e1") is not None
+    assert await fx.item_by_external("s1", "e1") is not None
     assert runner.backoff_of("s1") == t0 + timedelta(seconds=45)
     assert _due(await _row(), t0 + timedelta(seconds=150)) is True, "the interval is still the floor"
 
@@ -129,7 +128,6 @@ async def test_a_rate_limit_is_not_an_error_health(env):
     assert await runner.pull_source(await _row()) == "ok"
     row = await _row()
     assert row["health"] == "ok" and row["fix"] == ""
-    assert "s1" not in (await store.counts())["unhealthy_sources"], "nothing for Needs You"
     from database import db
     await db.inbox_update_source("s1", store.ts(store.now()), health="read_only", fix="sending is off")
     assert await runner.pull_source(await _row()) == "read_only", "the health is left as it was"
@@ -142,7 +140,7 @@ async def test_a_rate_limit_ends_an_earlier_error_but_not_an_expired_login(env):
     env.pull_error = None
     env.pull_limit = RateLimited("ratelimited")
     assert await runner.pull_source(await _row()) == "ok", "the backend answered: no longer an error"
-    assert "s1" not in (await store.counts())["unhealthy_sources"]
+    assert (await _row())["health"] == "ok"
     await db.inbox_update_source("s1", store.ts(store.now()), health="error", can_send=0)
     assert await runner.pull_source(await _row()) == "read_only", "a source that cannot send is read only"
     await db.inbox_update_source("s1", store.ts(store.now()), health="auth_failed", fix="run mwinit -f")

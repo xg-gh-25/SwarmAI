@@ -11,8 +11,8 @@
  * one number from one request.
  *
  * Principle 1 (decouple from chat/streaming): there is NO getStreamingState /
- * waiting-tab source. Need You carries only escalation / paused-decision /
- * governance / broken-job.
+ * waiting-tab source. Need You carries only what the backend's collectors
+ * list (core/attention_authority).
  *
  * Fails soft: a failed refetch keeps the last-good data (react-query keeps `data`
  * on error), and before the first success the queue is empty.

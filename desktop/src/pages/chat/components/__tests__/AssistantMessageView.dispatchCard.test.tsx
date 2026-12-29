@@ -28,7 +28,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('../../../../contexts/HealthContext', () => ({
-  useHealth: () => ({ health: { status: 'connected', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+  useHealth: () => ({ health: { status: 'connected' }, triggerHealthCheck: vi.fn() }),
 }));
 
 const SID = '0a7e6d08-f227-4795-b07d-75eb60f64450';
@@ -256,7 +256,7 @@ describe('a Swarm Run card in the turn', () => {
     vi.spyOn(swarmOutService, 'runs').mockResolvedValue({ runs: [], asks: [], answered: [] } as never);
     vi.spyOn(swarmOutService, 'swarmRun').mockResolvedValue({
       run_id: 'run_0123456789ab', project: 'SwarmAI', title: 'Add the export command', profile: 'full',
-      status: 'active', stage: 'build', children: 0, planned: 1, not_dispatched: [], children_cost_usd: null,
+      status: 'active', children: 0, children_cost_usd: null,
     });
   });
   afterEach(() => { vi.restoreAllMocks(); });
@@ -274,7 +274,7 @@ describe('a Swarm Run in the turn', () => {
   it('renders the Swarm Run card where its block is (loaded when the turn has one)', async () => {
     vi.spyOn(swarmOutService, 'swarmRun').mockResolvedValue({
       run_id: 'run_0123456789ab', project: 'SwarmAI', title: 'Fix the audit findings', profile: 'direct', status: 'active',
-      stage: 'build', children: 1, planned: 1, not_dispatched: [], children_cost_usd: null,
+      children: 1, children_cost_usd: null,
     });
     const block = { type: 'swarm_run', runId: 'run_0123456789ab', project: 'SwarmAI' } as unknown as ContentBlock;
     const { container } = render(view([bash('b1'), tr('b1'), block, tx('Split into one package.')]));

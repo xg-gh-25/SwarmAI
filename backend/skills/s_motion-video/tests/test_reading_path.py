@@ -14,7 +14,7 @@ import read as RD  # noqa: E402  (mv_fixtures puts scripts/ on the path)
 
 READS = {"all", "choose", "review", "review:explainer", "review:ad", "scenes>6", "images", "genre:explainer",
          "genre:ad", "method:*", "mode:*", "style:*", "style:digest", "layer-parts"}
-NEVER_SHORT = RD.SKIP_REASONS          # a new style, a revision turn, a film of a minute or more
+NEVER_SHORT = {"new-style", "revision", "long", "examples"}   # a new style, a revision turn, a film of a minute or more
 MAKE_BUDGET_KB = {"explainer": 98.5, "ad": 104.0}     # a ratchet: lower it when the path shrinks, never raise it
 SHORT_PATH_KB = 127.5      # choose + make + review of a 30 s principle explainer in exec-brief (was 133.8): a ratchet
 

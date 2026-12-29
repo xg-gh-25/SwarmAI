@@ -26,7 +26,7 @@ def test_an_undone_withdrawal_is_no_longer_a_withdrawal(cdf_env):
         _write(conn, "r-back", "user_redact", DOC, absent=["- [pitfall] **Back** body"],
                relations=[{"redact_anchor": f"{DOC}#C#cand:b", "status": "restored", "reason": "r"}])
         recs = withdrawn.records(conn)
-        changes = queries.brain_changes(conn, "P", "2000-01-01")
+        changes = queries.brain_changes(conn, "2000-01-01")
     finally:
         conn.close()
     assert [r.op_id for r in recs] == ["r-kept"]

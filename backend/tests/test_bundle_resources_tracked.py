@@ -126,7 +126,7 @@ def test_install_manifest_lists_only_mapped_resources(tmp_path):
         (res / rel).write_text("x")
     stage = tmp_path / "stage"
     (stage / "python-backend").mkdir(parents=True)
-    (stage / "python-backend" / "python-backend").write_text("exe")
+    (stage / "python-backend" / "SwarmAI-Agent").write_text("exe")
     paths = {f["path"] for f in mod.build(stage, res, "1.0", "aarch64-apple-darwin")["files"]}
     assert {p for p in paths if not p.startswith("python-backend/")} == {"a.json", "daemon/b.sh"}
 

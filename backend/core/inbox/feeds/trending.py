@@ -86,13 +86,11 @@ def fetch_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]:
                     mobile_url = item.get("mobileUrl", "")
 
                     signals.append(RawSignal(
-                        feed_id=feed.id,
                         title=title,
                         url=item_url or mobile_url,
                         summary=f"Top {rank} on {platform_name}",
                         published=datetime.now(timezone.utc),
                         source=platform_name,
-                        tags=feed.tags,
                     ))
 
                 logger.info(

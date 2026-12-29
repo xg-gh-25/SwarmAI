@@ -132,7 +132,7 @@ describe('inbox client: send', () => {
   it('send returns a refusal for 409 and posts once', async () => {
     respond.mockImplementation(() => ({ status: 409, data: { detail: { code: 'redacted', message: 'Looks like a key', spans: [{ start: 2, end: 5, replacement: '[x]' }, { start: 7, end: 9, replacement: '' }], target: null, reason: '' } } }));
     const r = await inboxService.send('i1', { draft_id: 'd', text: 'x', target_sha: 's' });
-    expect(r).toEqual({ ok: false, refusal: { status: 409, code: 'redacted', message: 'Looks like a key', spans: [{ start: 2, end: 5 }, { start: 7, end: 9 }] } });
+    expect(r).toEqual({ ok: false, refusal: { code: 'redacted', message: 'Looks like a key', spans: [{ start: 2, end: 5 }, { start: 7, end: 9 }] } });
     expect(calls.filter((c) => c.url.endsWith('/send'))).toHaveLength(1);
     // 403 / 409 are accepted as answers; anything else still fails the request
     const cfg = calls[0].config as { validateStatus: (s: number) => boolean };
@@ -144,13 +144,13 @@ describe('inbox client: send', () => {
     // middleware/error_handler.caller_refused_handler: {detail: <sentence>, code}
     respond.mockImplementation(() => ({ status: 403, data: { detail: "sending a message is the person's decision (asked by: agent)", code: 'not_the_person' } }));
     const r = await inboxService.send('i1', { draft_id: null, text: 'x', target_sha: 's' });
-    expect(r).toEqual({ ok: false, refusal: { status: 403, code: 'forbidden', message: "sending a message is the person's decision (asked by: agent)", spans: [] } });
+    expect(r).toEqual({ ok: false, refusal: { code: 'forbidden', message: "sending a message is the person's decision (asked by: agent)", spans: [] } });
   });
 
   it('a 403 with a sentence is a forbidden refusal carrying that sentence', async () => {
     respond.mockImplementation(() => ({ status: 403, data: { detail: 'caller is not the desktop UI' } }));
     const r = await inboxService.send('i1', { draft_id: null, text: 'x', target_sha: 's' });
-    expect(r).toEqual({ ok: false, refusal: { status: 403, code: 'forbidden', message: 'caller is not the desktop UI', spans: [] } });
+    expect(r).toEqual({ ok: false, refusal: { code: 'forbidden', message: 'caller is not the desktop UI', spans: [] } });
   });
 
   it('an error is thrown once and never retried', async () => {
@@ -162,9 +162,9 @@ describe('inbox client: send', () => {
   it('reads the SendRefusalOut body of the contract', () => {
     const target = { label: 'x', recipients: ['a@b'], public: false, flags: [], target_sha: 'n', can_send: true };
     expect(parseSendRefusal(409, { detail: { code: 'target_changed', message: 'm', spans: [], target, reason: '' } }))
-      .toEqual({ status: 409, code: 'target_changed', message: 'm', spans: [], target });
+      .toEqual({ code: 'target_changed', message: 'm', spans: [], target });
     expect(parseSendRefusal(409, { detail: { code: 'not_open', message: 'the item is done', spans: [], target: null, reason: 'x' } }))
-      .toEqual({ status: 409, code: 'not_open', message: 'the item is done', spans: [] });
+      .toEqual({ code: 'not_open', message: 'the item is done', spans: [] });
     expect(parseSendRefusal(409, null).code).toBe('conflict');
     // malformed spans are dropped, not trusted
     expect(parseSendRefusal(409, { detail: { code: 'redacted', spans: [{ start: 5, end: 2 }, { start: 'a', end: 3 }, { start: -1, end: 2 }, [0, 3]] } }).spans).toEqual([]);
@@ -175,7 +175,7 @@ describe('inbox client: sources', () => {
   it('addSource returns a refusal with the fix as a value, posting once', async () => {
     respond.mockImplementation(() => ({ status: 400, data: { detail: { code: 'whoami_failed', message: 'login expired', fix: 'run mwinit -f' } } }));
     const r = await inboxService.addSource({ kind: 'slack', backend: 'mcp:s', options: { tool_family: 'slack-mcp' } });
-    expect(r).toEqual({ ok: false, refusal: { status: 400, code: 'whoami_failed', message: 'login expired', fix: 'run mwinit -f' } });
+    expect(r).toEqual({ ok: false, refusal: { code: 'whoami_failed', message: 'login expired', fix: 'run mwinit -f' } });
     expect(calls).toHaveLength(1);
     const cfg = calls[0].config as { validateStatus: (s: number) => boolean };
     expect([200, 400, 409, 422, 503].map(cfg.validateStatus)).toEqual([true, true, true, true, true]);
@@ -201,7 +201,7 @@ describe('inbox client: tolerant reads', () => {
 
   it('feeds are read from {sources} and mapped to the FeedSource shape', async () => {
     respond.mockImplementation(() => ({ status: 200, data: { sources: [{ id: 'a', name: 'A', type: 'rss', tier: 't', enabled: true, managed_by: 'user', member_kind: 'urls', members: ['u'], member_count: 1 }] } }));
-    expect(await inboxService.listFeeds()).toEqual([{ id: 'a', name: 'A', type: 'rss', tier: 't', enabled: true, managedBy: 'user', members: ['u'], memberCount: 1, membersTruncated: false, memberKind: 'urls', tags: [] }]);
+    expect(await inboxService.listFeeds()).toEqual([{ id: 'a', name: 'A', type: 'rss', tier: 't', enabled: true, managedBy: 'user', members: ['u'], memberCount: 1, membersTruncated: false, memberKind: 'urls' }]);
   });
 
   it('channelKey maps every source kind to a channel colour family', () => {

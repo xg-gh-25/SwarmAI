@@ -26,7 +26,7 @@ import { columnOffset, contentOffset, turnRoot } from './helpers/columnOffset';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (_k: string, f: unknown) => f }) }));
 vi.mock('../../../../contexts/HealthContext', () => ({
-  useHealth: () => ({ health: { status: 'connected', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+  useHealth: () => ({ health: { status: 'connected' }, triggerHealthCheck: vi.fn() }),
 }));
 afterEach(() => { vi.useRealTimers(); });
 

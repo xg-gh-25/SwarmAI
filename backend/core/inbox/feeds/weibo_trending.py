@@ -66,7 +66,7 @@ def fetch_weibo_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]
 
     # 1. Hot search (top trending topics)
     try:
-        hot_signals = _fetch_hot_search(feed.id, keywords, top_n)
+        hot_signals = _fetch_hot_search(keywords, top_n)
         signals.extend(hot_signals)
     except Exception as e:
         logger.warning(f"Weibo hot search failed: {e}")
@@ -76,7 +76,7 @@ def fetch_weibo_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]
         seen_urls: set[str] = {s.url for s in signals}  # dedup against hot search results
         for keyword in keywords[:5]:  # Cap at 5 to stay within rate limits
             try:
-                keyword_signals = _search_keyword(feed.id, keyword)
+                keyword_signals = _search_keyword(keyword)
                 for sig in keyword_signals:
                     if sig.url not in seen_urls:
                         seen_urls.add(sig.url)
@@ -89,7 +89,7 @@ def fetch_weibo_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]
     return signals
 
 
-def _fetch_hot_search(feed_id: str, keywords: list[str], top_n: int) -> list[RawSignal]:
+def _fetch_hot_search(keywords: list[str], top_n: int) -> list[RawSignal]:
     """Fetch hot search, filtered by *keywords* when there are any."""
     signals: list[RawSignal] = []
 
@@ -113,24 +113,18 @@ def _fetch_hot_search(feed_id: str, keywords: list[str], top_n: int) -> list[Raw
             continue
 
         raw_hot = item.get("raw_hot", 0)
-        # Normalize heat to 0-1 range (1M+ heat = 1.0)
-        score = min(float(raw_hot) / 1_000_000.0, 1.0) if raw_hot else 0.0
-
         signals.append(RawSignal(
-            feed_id=feed_id,
             title=word,
             url=f"https://s.weibo.com/weibo?q=%23{quote(word)}%23",
             summary=f"Weibo hot search · heat {raw_hot:,}",
             published=datetime.now(timezone.utc),
             source="Weibo hot search",
-            tags=["weibo", "hot-search", "china"],
-            score=score,
         ))
 
     return signals
 
 
-def _search_keyword(feed_id: str, keyword: str) -> list[RawSignal]:
+def _search_keyword(keyword: str) -> list[RawSignal]:
     """Search Weibo for posts matching a keyword (top 3 results)."""
     signals: list[RawSignal] = []
 
@@ -156,7 +150,7 @@ def _search_keyword(feed_id: str, keyword: str) -> list[RawSignal]:
             # Single card with mblog
             mblog = card.get("mblog")
             if mblog:
-                signal = _parse_mblog(feed_id, mblog, keyword)
+                signal = _parse_mblog(mblog, keyword)
                 if signal:
                     signals.append(signal)
                     post_count += 1
@@ -167,7 +161,7 @@ def _search_keyword(feed_id: str, keyword: str) -> list[RawSignal]:
                 break
             mblog = sub_card.get("mblog")
             if mblog:
-                signal = _parse_mblog(feed_id, mblog, keyword)
+                signal = _parse_mblog(mblog, keyword)
                 if signal:
                     signals.append(signal)
                     post_count += 1
@@ -175,7 +169,7 @@ def _search_keyword(feed_id: str, keyword: str) -> list[RawSignal]:
     return signals
 
 
-def _parse_mblog(feed_id: str, mblog: dict, keyword: str) -> RawSignal | None:
+def _parse_mblog(mblog: dict, keyword: str) -> RawSignal | None:
     """Parse a Weibo mblog object into a RawSignal."""
     text = mblog.get("text", "")
     if not text:
@@ -191,17 +185,10 @@ def _parse_mblog(feed_id: str, mblog: dict, keyword: str) -> RawSignal | None:
     reposts = mblog.get("reposts_count", 0)
     comments = mblog.get("comments_count", 0)
 
-    # Engagement-based score (normalize: 1000+ engagement = 1.0)
-    engagement = reposts + comments
-    score = min(float(engagement) / 1000.0, 1.0)
-
     return RawSignal(
-        feed_id=feed_id,
         title=f"[Weibo] {clean_text[:80]}",
         url=f"https://m.weibo.cn/detail/{mid}" if mid else f"https://weibo.com/u/{uid}",
         summary=f"Reposts: {reposts} · Comments: {comments} · Keyword: {keyword}",
         published=datetime.now(timezone.utc),
         source="Weibo search",
-        tags=["weibo", "search", "china", keyword],
-        score=score,
     )

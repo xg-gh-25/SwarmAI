@@ -11,8 +11,7 @@ export interface StoreBackup {
   /** this SwarmAI takes one every hour */
   enabled: boolean;
   last_at: string | null;
-  /** the last run left one; null while one runs and before the first */
-  last_ok: boolean | null;
+  /** why the last run left none; null when it left one, runs now or never ran */
   last_error: 'low_disk' | 'failed' | null;
   count: number;
   oldest_at: string | null;

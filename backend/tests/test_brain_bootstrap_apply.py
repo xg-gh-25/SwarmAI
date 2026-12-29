@@ -357,7 +357,7 @@ def _valid_cognition(etype: str, section: str) -> dict:
 def _verdict(entry: dict):
     """None when the entry passes, else the refusal's kind."""
     try:
-        ap.check_entry(entry, ap.Evidence({}), "2026-10-28")
+        ap.check_entry(entry, ap.Evidence({}))
         return None
     except ap.Rejected as exc:
         return exc.kind
@@ -414,7 +414,7 @@ def test_the_value_rules_in_the_contract_are_enforced(change) -> None:
 def test_rejected_alternatives_takes_a_list_written_as_one_sentence() -> None:
     e = _valid_cognition("decision", "Recent Decisions")
     e["rejected_alternatives"] = ["gRPC", " Redis "]
-    block = ap.check_entry(e, ap.Evidence({}), "2026-10-28")["block"]
+    block = ap.check_entry(e, ap.Evidence({}))["block"]
     assert "gRPC; Redis" in block
     for bad in ([], ["x", ""], ["x", 3], 7):
         assert _verdict({**e, "rejected_alternatives": bad}) == ap.SHAPE, bad
@@ -474,7 +474,7 @@ def test_the_skills_example_follows_the_contract(tmp_path: Path) -> None:
     (repo / "docs" / "concepts.rst").write_text("x")
     (repo / "CHANGES.rst").write_text("x")
     for entry in example:
-        ap.check_entry(entry, ap.Evidence({"lib": repo}), "2026-10-28")
+        ap.check_entry(entry, ap.Evidence({"lib": repo}))
 
 
 def test_every_kind_a_report_can_carry_is_explained_in_the_contract(brain: Path) -> None:

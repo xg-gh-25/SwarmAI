@@ -507,15 +507,6 @@ async def get_auth_hint():
     # (a generic name non-Amazon tools use → false-positives, Gate-1 FIX-E).
     deployment_context = "internal" if (has_ada or has_midway) else "external"
 
-    # detection_confidence: "high" iff a POSITIVE internal signal (~/.ada|~/.midway)
-    # or an SSO cache was found — i.e. we detected something, not just defaulted.
-    # "low" when we saw NO signal and fell back to external — the frontend uses
-    # this to make the internal/external toggle discoverable for a pre-mwinit
-    # Amazon employee on a fresh machine (F3).
-    detection_confidence = (
-        "high" if (has_ada or has_midway or has_sso_cache) else "low"
-    )
-
     if has_ada:
         suggested = "ada"
     elif has_sso_cache:
@@ -544,12 +535,9 @@ async def get_auth_hint():
         suggested = "iam_role"
         ada_details = None
         aws_profiles = None
-        # Hive's auth method is unambiguous (IAM instance role) — no toggle needed.
-        detection_confidence = "high"
 
     return {
         "deployment_context": deployment_context,
-        "detection_confidence": detection_confidence,
         "suggested_method": suggested,
         "ada_details": ada_details,
         "aws_profiles": aws_profiles,

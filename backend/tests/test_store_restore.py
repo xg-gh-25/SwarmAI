@@ -62,7 +62,7 @@ def refused(code, fn, *args):
 
 def test_overview_of_a_working_backup(env):
     o = sr.overview()
-    assert (o["enabled"], o["last_ok"], o["last_error"], o["count"]) == (False, True, None, 1)
+    assert (o["enabled"], o["last_error"], o["count"]) == (False, None, 1)
     assert o["last_at"] == o["oldest_at"] == NOW.isoformat()
     assert o["snapshots"] == [{"name": env.snap, "at": NOW.isoformat()}]
     assert o["path"] == str(env.root)
@@ -83,21 +83,21 @@ def test_overview_newest_first_and_enabled_while_the_loop_runs(env, monkeypatch)
     assert sr.overview()["enabled"] is False
 
 
-@pytest.mark.parametrize("run,ok,error", [
-    ({"status": "failed", "reason": "[Errno 13] Permission denied: '/Users/me/.swarm-ai/x'"}, False, "failed"),
-    ({"status": "skipped", "reason": "low disk: 5 bytes free"}, False, "low_disk"),
-    ({"status": "skipped", "reason": "another snapshot is running"}, True, None),
-    ({"status": "running"}, None, None),
+@pytest.mark.parametrize("run,error", [
+    ({"status": "failed", "reason": "[Errno 13] Permission denied: '/Users/me/.swarm-ai/x'"}, "failed"),
+    ({"status": "skipped", "reason": "low disk: 5 bytes free"}, "low_disk"),
+    ({"status": "skipped", "reason": "another snapshot is running"}, None),
+    ({"status": "running"}, None),
 ])
-def test_the_last_run_in_words_without_its_paths(env, run, ok, error):
+def test_the_last_run_in_words_without_its_paths(env, run, error):
     (env.root / ".last-run.json").write_text(json.dumps(run))
     o = sr.overview()
-    assert (o["last_ok"], o["last_error"]) == (ok, error)
+    assert o["last_error"] == error
 
 
 def test_overview_before_the_first_one(tmp_path):
     o = sr.overview(tmp_path / "none")
-    assert (o["last_at"], o["last_ok"], o["count"], o["snapshots"]) == (None, None, 0, [])
+    assert (o["last_at"], o["last_error"], o["count"], o["snapshots"]) == (None, None, 0, [])
 
 
 def test_lists_the_stores_then_one_folder_folders_first(env):

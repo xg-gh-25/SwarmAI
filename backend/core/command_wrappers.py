@@ -384,12 +384,6 @@ def _env_split_words(glued: str, tokens: list[str], i: int) -> list[str]:
     return ["env"] + words + rest
 
 
-def _env_split_string(glued: str, tokens: list[str], i: int) -> list[str]:
-    """``env … -S STRING rest``: env runs STRING split into words (its own options
-    first, so they are read as env's), then *rest*."""
-    return _strip_wrappers(_env_split_words(glued, tokens, i))
-
-
 def _command_words(tokens: list[str]) -> list[str]:
     """*tokens* from the program that runs: leading shell keywords (``do``, ``then``,
     ``else``, ``{``, ``!``), ``exec [-cl] [-a NAME]``, the precommand modifiers

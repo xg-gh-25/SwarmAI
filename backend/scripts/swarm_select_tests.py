@@ -207,17 +207,16 @@ def _imports_module(mods: list[str], changed_mod: str, is_pkg: bool) -> bool:
     return any(m == changed_mod or (is_pkg and m.startswith(changed_mod + ".")) for m in mods)
 
 
-def _changed_module_files(repo: Path, changed: list[str],
-                          include_deleted: bool = False) -> list[tuple[str, str, bool]]:
-    """(file, module, is_package) for every changed, existing, non-test backend module.
-    ``include_deleted``: also a deleted (or renamed-away) one: its importers must still
-    run, they are the tests the deletion breaks (red-team 2026-10-19)."""
+def _changed_module_files(repo: Path, changed: list[str]) -> list[tuple[str, str, bool]]:
+    """(file, module, is_package) for every changed non-test backend module, also a deleted
+    (or renamed-away) one: its importers must still run, they are the tests the deletion
+    breaks (red-team 2026-10-19)."""
     out = []
     for f in changed:
         if f.startswith("backend/tests/") and Path(f).name.startswith(("test_", "conftest")):
             continue
         m = module_of(f)
-        if m and ((repo / f).is_file() or (include_deleted and not (repo / f).exists())):
+        if m and ((repo / f).is_file() or not (repo / f).exists()):
             out.append((f, m, f.endswith("__init__.py")))
     return out
 
@@ -416,7 +415,7 @@ def select_backend(repo: Path, changed: list[str], graph: dict[str, list[str]],
     if touches_app_index(repo, changed):
         changed_tests += [t for t in _APP_INDEX_SUITES
                           if t not in changed_tests and (repo / t).is_file()]
-    mfiles = _changed_module_files(repo, changed, include_deleted=True)
+    mfiles = _changed_module_files(repo, changed)
     mods = [(m, pkg) for _, m, pkg in mfiles]
     rank: dict[str, tuple[int, int]] = {}
     for t, tm in graph.items():
@@ -448,7 +447,7 @@ def transitive_unselected(repo: Path, sgraph: dict | None, graph: dict, changed:
                           selected) -> list[str]:
     """Test files that reach a changed module only through other modules (outside the
     direct-importer scope): not run by verify / regression, named in REPORT §10."""
-    mods = _changed_module_files(repo, changed, include_deleted=True)
+    mods = _changed_module_files(repo, changed)
     if not sgraph or not mods:
         return []
     roots = [f for f, _, _ in mods if (repo / f).is_file()]

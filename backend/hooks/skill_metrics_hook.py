@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime
 from pathlib import Path
 
 from core.session_hooks import HookContext
@@ -40,7 +39,6 @@ class SkillMetricsHook:
     2. Scans assistant messages for tool_use blocks (Skill tool invocations)
     3. Scans assistant text content for "Using Skill:" / "Launching skill:" patterns
     4. Records each detected skill invocation to SkillMetricsStore
-    5. Estimates duration from timestamps between skill invocation and next user message
     """
 
     def __init__(self) -> None:
@@ -92,7 +90,6 @@ class SkillMetricsHook:
                     skill_name=inv["skill_name"],
                     session_id=context.session_id,
                     outcome=inv["outcome"],
-                    duration_seconds=inv["duration_seconds"],
                     user_satisfaction=inv["user_satisfaction"],
                 )
 
@@ -109,18 +106,16 @@ def _detect_skill_invocations(messages: list[dict]) -> list[dict]:
     """Scan messages for skill invocations.
 
     Returns list of dicts with keys:
-        skill_name, outcome ("success": it ran), duration_seconds, user_satisfaction
-        ("unknown")
+        skill_name, outcome ("success": it ran), user_satisfaction ("unknown")
     """
     invocations: list[dict] = []
 
-    for i, msg in enumerate(messages):
+    for msg in messages:
         if msg.get("role") != "assistant":
             continue
 
         content = msg.get("content", "")
         skill_names: list[str] = []
-        msg_timestamp = msg.get("created_at", "")
 
         # 1. Check for tool_use blocks (content may be a JSON list)
         if isinstance(content, list):
@@ -164,30 +159,11 @@ def _detect_skill_invocations(messages: list[dict]) -> list[dict]:
         if not skill_names:
             continue
 
-        # 3. Duration: from this message to the next user message
-        duration_seconds = 0.0
-        next_user_msg = next((m for m in messages[i + 1:] if m.get("role") == "user"), None)
-        if next_user_msg is not None:
-            duration_seconds = _estimate_duration(msg_timestamp, next_user_msg.get("created_at", ""))
-
         for skill_name in skill_names:
             invocations.append({
                 "skill_name": skill_name,
                 "outcome": "success",            # the skill ran; satisfaction is not judged here
-                "duration_seconds": duration_seconds,
                 "user_satisfaction": "unknown",
             })
 
     return invocations
-
-
-def _estimate_duration(start_ts: str, end_ts: str) -> float:
-    """Estimate duration between two ISO timestamps."""
-    if not start_ts or not end_ts:
-        return 0.0
-    try:
-        start = datetime.fromisoformat(start_ts)
-        end = datetime.fromisoformat(end_ts)
-        return max(0.0, (end - start).total_seconds())
-    except (ValueError, TypeError):
-        return 0.0

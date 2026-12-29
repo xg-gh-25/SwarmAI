@@ -29,46 +29,6 @@ const gone = () => waitFor(() => expect(screen.queryByTestId('needs-you-card')).
 beforeEach(start);
 afterEach(() => { cleanup(); end(); });
 
-describe('a question', () => {
-  const ESC = item('escalation:esc_1', 'escalation', { kind: 'escalation', project: 'P', escalation_id: 'esc_1', level: 2,
-    options: [{ id: '0', label: 'SQLite' }, { id: '1', label: 'Postgres' }, { id: '2', label: 'Neither' }], recommended: '1' },
-  { title: 'Answer a question SwarmAI is stuck on', summary: 'Which store?', detail: 'Two stores disagree.' });
-
-  it('has a button per option, as many as it has, Swarm’s pick marked; a pick answers that option', async () => {
-    routes['POST /escalations/P/esc_1/decide'] = {};
-    show(ESC);
-    expect((await card()).textContent).toContain('Two stores disagree.');
-    expect(screen.getByTestId('needs-you-head').textContent).toBe('Which store?');
-    const picks = screen.getAllByTestId('needs-you-option');
-    expect(picks.map(words)).toEqual(['SQLite', `Postgres${en.ui.NeedsPage.swarmPick}`, 'Neither']);
-    expect(picks.map((b) => b.dataset.pick)).toEqual([undefined, 'true', undefined]);
-    fireEvent.click(picks[2]);
-    await gone();
-    expect(sent('POST', '/escalations/P/esc_1/decide')[0].body).toEqual({ option: '2' });
-    await waitFor(() => expect(sent('GET', '/attention')).toHaveLength(2));
-  });
-
-  it('a refused answer says why; nothing goes, the queue is not read again, the focus stays', async () => {
-    routes['POST /escalations/P/esc_1/decide'] = refused('Escalation esc_1 is already resolved');
-    show(ESC);
-    await card();
-    screen.getAllByTestId('needs-you-option')[1].focus();
-    fireEvent.click(screen.getAllByTestId('needs-you-option')[1]);
-    expect((await screen.findByTestId('needs-you-decide-error')).textContent).toBe('Escalation esc_1 is already resolved');
-    expect(sent('GET', '/attention')).toHaveLength(1);
-    expect(screen.queryByTestId('needs-quiet-handled')).toBeNull();
-    expect((screen.getAllByTestId('needs-you-option')[1] as HTMLButtonElement).disabled).toBe(false);
-    expect(document.activeElement).toBe(screen.getAllByTestId('needs-you-option')[1]);
-  });
-
-  it('asking about it first puts it into a chat, not sent', async () => {
-    const { dispatchPrompt } = show(ESC);
-    await card();
-    click('needs-you-ask-swarm');
-    expect(dispatchPrompt).toHaveBeenLastCalledWith('prompt of escalation:esc_1', { autoSend: false });
-  });
-});
-
 describe('a rule Swarm suggests', () => {
   const RULE = item('governance:GC1', 'governance', { kind: 'governance', proposal_id: 'GC1', rule: 'Read before writing, always and everywhere', checked: 'AGENT R15', evidence: ['e1', 'e2', 'e3', 'e4'] },
     { title: 'Read before writing', summary: 'Seen 3 times', detail: 'AGENT R15' });
@@ -85,6 +45,27 @@ describe('a rule Swarm suggests', () => {
     click(`needs-you-governance-${decision}`);
     await gone();
     expect(sent('POST', '/eval/governance/decision')[0].body).toEqual({ proposal_id: 'GC1', decision });
+    await waitFor(() => expect(sent('GET', '/attention')).toHaveLength(2));
+  });
+
+  it('a refused decision says why; nothing goes, the queue is not read again, the focus stays', async () => {
+    routes['POST /eval/governance/decision'] = refused('GC1 is already decided');
+    show(RULE);
+    await card();
+    screen.getByTestId('needs-you-governance-accept').focus();
+    click('needs-you-governance-accept');
+    expect((await screen.findByTestId('needs-you-decide-error')).textContent).toBe('GC1 is already decided');
+    expect(sent('GET', '/attention')).toHaveLength(1);
+    expect(screen.queryByTestId('needs-quiet-handled')).toBeNull();
+    expect((screen.getByTestId('needs-you-governance-accept') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(screen.getByTestId('needs-you-governance-accept'));
+  });
+
+  it('asking about it first puts it into a chat, not sent', async () => {
+    const { dispatchPrompt } = show(RULE);
+    await card();
+    click('needs-you-ask-swarm');
+    expect(dispatchPrompt).toHaveBeenLastCalledWith('prompt of governance:GC1', { autoSend: false });
   });
 });
 

@@ -141,8 +141,7 @@
     "low": -0.1711,
     "high": 0.06,
     "margin": 12,
-    "direction": "same",
-    "min_judged": 10
+    "direction": "same"
    },
    "verdict": "no visible change (±12 points)"
   },
@@ -286,8 +285,7 @@
     "low": -0.3351,
     "high": -0.1094,
     "margin": 11,
-    "direction": "better",
-    "min_judged": 10
+    "direction": "better"
    },
    "verdict": "better"
   },
@@ -431,8 +429,7 @@
     "low": 0.0809,
     "high": 0.308,
     "margin": 11,
-    "direction": "worse",
-    "min_judged": 10
+    "direction": "worse"
    },
    "verdict": "worse"
   },
@@ -576,8 +573,7 @@
     "low": -0.0484,
     "high": 0.0484,
     "margin": 5,
-    "direction": "same",
-    "min_judged": 10
+    "direction": "same"
    },
    "verdict": "no visible change (±5 points)"
   },
@@ -721,8 +717,7 @@
     "low": null,
     "high": null,
     "margin": null,
-    "direction": null,
-    "min_judged": 10
+    "direction": null
    },
    "verdict": "too few sessions for a trend"
   },
@@ -866,8 +861,7 @@
     "low": -0.0993,
     "high": 0.0993,
     "margin": 10,
-    "direction": "same",
-    "min_judged": 10
+    "direction": "same"
    },
    "verdict": "no visible change (±10 points)"
   },
@@ -1011,8 +1005,7 @@
     "low": null,
     "high": null,
     "margin": null,
-    "direction": null,
-    "min_judged": 10
+    "direction": null
    },
    "verdict": "too few sessions for a trend"
   }

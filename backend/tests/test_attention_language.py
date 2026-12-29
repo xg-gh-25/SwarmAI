@@ -98,7 +98,6 @@ def _cred(why_key, failed, last):
 
 #: case -> the (title, summary, detail) of each item it builds, in Chinese
 ZH = {
-    "escalation_block": [(z("esc_title_block"), "Which DB to use?", "Two stores disagree.")],
     "governance_counted": [("Always X", z("gov_summary_seen", n=4), "AGENT R2")],
     "governance_untitled": [(z("gov_title_fallback", id="GC8"), z("gov_summary_repeated"), "")],
     "job_failing": [(z("job_title_failing"), z("job_summary_failing", name="Nightly scan", n=5), "boom")],
@@ -191,10 +190,6 @@ ZH = {
                                      "writer_unknown", "id_collision")],
     "ingestion_alarms": [(z(f"cdf_title_{k}"), summary, json.dumps(detail, ensure_ascii=False))
                          for k, summary, detail in (
-                             ("baseline_restored_from_backup", "restored", {"summary": "restored"}),
-                             ("spawn_failed", "no process", {"summary": "no process"}),
-                             ("gave_up", "gave up", {"summary": "gave up"}),
-                             ("crash", "worker died", {"summary": "worker died"}),
                              ("recovery_failed", "stale_plan",
                               {"op_id": "op-2", "target_path": "x.md", "reason": "stale_plan"}),
                              ("summary_failed", "RuntimeError: boom", {"failures": 3, "error": "RuntimeError: boom"}),

@@ -292,7 +292,7 @@ describe('the page', () => {
 
   it('every comment kept in the last 30 days stays reachable in a quiet week', async () => {
     const s = serve({ roster: [row('rev')], details: [DETAIL] });
-    s.bots.reviews.mockResolvedValue({ days: 7, rows: [], counts: { reviewed: 0, need_you: 0, approve: 0, done: 0 }, read_at: null });
+    s.bots.reviews.mockResolvedValue({ days: 7, rows: [], read_at: null });
     s.bots.keptComments.mockResolvedValue([{ change: 'CR-7', url: null, revision: 1, at: '2026-12-08T10:00:00+00:00', file: 'PkgA:a.py', line: 2, end_line: 2, blocking: false, body: 'Name this better.' }]);
     openBots({ target: { bot: 'rev' } });
     expect((await screen.findByTestId('bot-title')).textContent).toBe('All done');
@@ -303,7 +303,7 @@ describe('the page', () => {
   it('an open question of the Bot is not "all done"', async () => {
     const asking = { ...DETAIL, summary: { ...DETAIL.summary, open_escalations: [{ escalation: 'e1', asks: 'x', summary: 'May I?', at: '2026-12-26T00:00:00Z' }] } } as BotDetail;
     const s = serve({ roster: [row('rev')], details: [asking] });
-    s.bots.reviews.mockResolvedValue({ days: 7, rows: [], counts: { reviewed: 0, need_you: 0, approve: 0, done: 0 }, read_at: null });
+    s.bots.reviews.mockResolvedValue({ days: 7, rows: [], read_at: null });
     openBots({ target: { bot: 'rev' } });
     expect((await screen.findByTestId('bot-title')).textContent).toBe('1 thing for you to decide');
     expect(screen.queryByTestId('bot-calm')).toBeNull();

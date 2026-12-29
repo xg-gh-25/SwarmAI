@@ -91,8 +91,7 @@ back as if they were theirs.
 4. **What it does.** The actions it needs, from the list above; say that anything it would
    send or publish waits for them.
 5. **How to tell it does well.** One or two of its inputs' own measures, when they bring
-   any. The first one the person picks is the Bot's headline: the Bots list shows it on
-   the Bot's row.
+   any. The weekly report lists the ones the person picks first.
 6. **How it works.** Write the SOP from the answers (what it looks at on each wake, what
    it does, when it asks the person) and show it whole. Change it until the person is
    happy.
@@ -126,8 +125,8 @@ triggers:
 report: weekly               # weekly | none
 ```
 
-A Bot whose inputs bring measures also names the first one the person picked, e.g.
-`headline: handled_by_hand_share`.
+A Bot whose inputs bring measures also names the ones the person picked, e.g.
+`measures: [handled_by_hand_share]`.
 
 A review Bot has `inputs: [code_review]`, a trigger `{input: code_review}` and, when the
 person picked a method, `method: <skill>/<file>` (check the file exists in that skill).

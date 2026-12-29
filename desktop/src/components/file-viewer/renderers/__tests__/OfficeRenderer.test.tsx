@@ -32,7 +32,7 @@ describe('routing', () => {
 
 describe('OfficeRenderer', () => {
   it('sheets: a tab per sheet, rows in the table, the truncation note', async () => {
-    get.mockResolvedValue({ data: { kind: 'sheets', totalSheets: 2, sheets: [
+    get.mockResolvedValue({ data: { kind: 'sheets', sheets: [
       { name: 'Data', rows: [['name', 'qty'], ['apple', '3']], totalRows: 900, totalCols: 2, truncated: true },
       { name: 'Other', rows: [['x'], ['other-cell']], totalRows: 2, totalCols: 1, truncated: false },
     ] } });

@@ -3,7 +3,8 @@
 ``FakeSource`` implements the ``core.inbox.sources.base.Source`` protocol in memory and
 counts every call; ``install`` registers it as the factory of kind ``fake``; ``clear``
 empties the ``inbox_*`` tables of the suite's test database (the conftest reset does not
-know them); ``add_source`` writes one source row.
+know them); ``add_source`` writes one source row; ``item_by_external`` reads one item by the id
+its source gave it.
 """
 from __future__ import annotations
 
@@ -161,3 +162,11 @@ def client(caller=None):
     http = AsyncClient(transport=ASGITransport(app=application), base_url="http://127.0.0.1:18321")
     http.caller = application.state.caller
     return http
+
+
+async def item_by_external(source_id: str, external_id: str) -> Optional[dict]:
+    from database import db
+    rows = await db._inbox_fetch(
+        f"SELECT {', '.join(db.INBOX_ITEM_COLS)} FROM inbox_items WHERE source_id = ? AND external_id = ?",
+        (source_id, external_id), db.INBOX_ITEM_COLS)
+    return rows[0] if rows else None

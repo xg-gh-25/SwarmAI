@@ -131,7 +131,6 @@ def scan_recent(kdir: Path, days: int = 7) -> dict:
             "path": path,
             "category": category,
             "mtime": st.st_mtime,
-            "size": st.st_size,
             "source": source,
             "cdf_units": cdf.get(path, 0) if source == "cdf" else 0,
         })

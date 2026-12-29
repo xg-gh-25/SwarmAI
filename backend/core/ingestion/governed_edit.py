@@ -677,12 +677,9 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
                         status: str = "withdrawn", before_hash: str | None = None,
                         fold_shard: Path | None = None,
                         carried_by: str | None = None, said: str | None = None,
-                        batch_lead: str | None = None, after_hash: str | None = None,
-                        commit: bool = True, by: str | None = None,
+                        by: str | None = None,
                         evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """One withdrawal's journal row. In a batch (``withdraw_many``) every row but the
-    lead's holds no file bytes (*intended* None, *after_hash* the batch's): the lead's
-    row writes the file once (``batch_lead`` names it, ``recover_redact_plan``)."""
+    """One withdrawal's journal row."""
     op_id = f"user-redact:{uuid.uuid4().hex}"
     now = _iso()
     owner = conn.execute("SELECT epoch FROM ingestion_owner WHERE id=1").fetchone()
@@ -709,13 +706,11 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
          baseline_patch,tree_manifest,step,step_owner,owner_epoch,created_at,updated_at)
         VALUES (?,'user_redact',NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (op_id, _relative(target), before_hash or revision_of(target), intended,
-         after_hash or _hash(intended), str(vault), _hash(original), json.dumps([]),
+         _hash(intended), str(vault), _hash(original), json.dumps([]),
          json.dumps([original.decode("utf-8")]), json.dumps([relation_payload]),
-         json.dumps(patch), json.dumps({"batch_lead": batch_lead}) if batch_lead else None,
-         "planned", "user:redact", epoch, now, now),
+         json.dumps(patch), None, "planned", "user:redact", epoch, now, now),
     )
-    if commit:
-        conn.commit()
+    conn.commit()
     return _load_plan(conn.execute("SELECT * FROM ingestion_writes WHERE op_id=?", (op_id,)).fetchone())
 
 
@@ -821,7 +816,8 @@ def _same_entry(one: str, other: str) -> bool:
 
 
 def _batch_lead(plan: Mapping[str, Any]) -> str | None:
-    """The row that writes the file of a ``withdraw_many`` row that does not itself."""
+    """The row that writes the file of a batch's row that does not itself: older installs'
+    journals hold withdrawals of many entries at once, whose first row carries the file."""
     manifest = plan.get("tree_manifest")
     return manifest.get("batch_lead") if isinstance(manifest, Mapping) else None
 
@@ -971,68 +967,6 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
             raise
         if result != "done":
             raise RuntimeError(f"redaction did not complete: {result}")
-        return revision_of(target)
-    finally:
-        conn.close()
-
-
-def withdraw_many(anchors: list[str], reason: str, *, actor: str, status: str,
-                  carried_by: str | None = None, said: str | None = None) -> str:
-    """``withdraw`` for several units of ONE file at once: the same checks for each, the
-    file read, parsed and rewritten once, and one journal row per unit (each its own
-    withdrawal record, vault copy and undo), the first row carrying the rewrite. A
-    folded EVOLUTION unit is withdrawn on its own (``withdraw``). Returns the file's new
-    revision; on a concurrent edit every row of the batch is abandoned (StaleRevision)."""
-    anchors = list(dict.fromkeys(anchors))
-    if not anchors:
-        raise ValueError("no anchor to withdraw")
-    checked = [_withdraw_checks(a, reason, actor=actor, status=status, carried_by=carried_by,
-                                said=said) for a in anchors]
-    targets = {target for _reason, target, _identity in checked}
-    if len(targets) != 1:
-        raise ValueError("withdraw_many takes the units of one file")
-    reason, target = checked[0][0], checked[0][1]
-    if target.name == "EVOLUTION.md":
-        raise ValueError("withdraw_many does not take EVOLUTION units: withdraw them one by one")
-    data = target.read_bytes()
-    before = hashlib.sha256(data).hexdigest()
-    units = {u.anchor: u for u in _units_in(data, target)}
-    spans = []
-    for anchor in anchors:
-        unit = units.get(anchor)
-        if unit is None:
-            raise ValueError(f"redaction anchor does not resolve: {anchor}")
-        spans.append((unit.byte_start, _entry_end(data, unit.byte_end), anchor, unit.identity))
-    intended = data
-    for start, end, _anchor, _identity in sorted(spans, reverse=True):
-        intended = _without(intended, start, end)
-    if not intended.strip():
-        raise WholeDocument("the batch is the whole document: edit it in the file tree")
-    after = _hash(intended)
-    conn = _connection()
-    try:
-        plans, lead = [], None
-        for start, end, anchor, identity in spans:
-            plan = _insert_redact_plan(
-                conn, anchor=anchor, reason=reason, target=target, vault=_redacted_path(anchor),
-                original=data[start:end], intended=intended if lead is None else None,
-                identity=identity, actor=actor, status=status, before_hash=before,
-                carried_by=carried_by, said=said, batch_lead=lead, after_hash=after,
-                commit=False)
-            lead = lead or plan["op_id"]
-            plans.append(plan)
-        conn.commit()
-        try:
-            for plan in plans:
-                if recover_redact_plan(conn, plan) != "done":
-                    raise RuntimeError(f"redaction did not complete: {plan['op_id']}")
-        except StaleRevision:
-            conn.execute(
-                "UPDATE ingestion_writes SET step='abandoned', updated_at=?, intended_bytes=NULL "
-                f"WHERE op_id IN ({','.join('?' * len(plans))}) AND step NOT IN ('done','abandoned')",
-                (_iso(), *[p["op_id"] for p in plans]))
-            conn.commit()
-            raise
         return revision_of(target)
     finally:
         conn.close()

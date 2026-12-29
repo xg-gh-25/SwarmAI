@@ -49,8 +49,7 @@ def test_the_pipeline_report_template_carries_them():
     report = template("reflect")["document"]
     assert report["decisions"] and all("applicability" in row for row in report["decisions"])
     from core.run_protocol import reflect
-    from core.run_protocol.templates import fill
-    filled = fill(report, {"<ANCHOR>": "event:a1", "<PROJECT>": "P"})
+    filled = json.loads(json.dumps(report).replace("<ANCHOR>", "event:a1").replace("<PROJECT>", "P"))
     assert reflect.prepare_lenient(filled, allowed_anchors={"event:a1"})["dropped"] == []
 
 

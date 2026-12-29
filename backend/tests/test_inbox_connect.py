@@ -184,7 +184,7 @@ async def test_available_detects_matching_mcp_and_logged_in_gh(env, mcp_world):
     got = {(a["kind"], a["backend"]): a for a in r.json()}
     assert set(got) == {("slack", "mcp:work-slack"), ("mail", "mcp:outlook"), ("github", "gh")}
     assert got[("slack", "mcp:work-slack")]["options"] == {"tool_family": "slack-mcp"}
-    assert got[("slack", "mcp:work-slack")]["added"] and got[("slack", "mcp:work-slack")]["source_id"] == "slack-old"
+    assert got[("slack", "mcp:work-slack")]["added"]
     assert got[("mail", "mcp:outlook")]["options"] == {"tool_family": "aws-outlook-mcp"}
     assert not got[("mail", "mcp:outlook")]["added"]
     assert got[("github", "gh")]["identity"] == "@octo"
@@ -285,7 +285,9 @@ async def test_add_stores_a_row_only_after_whoami(env):
     ok = await http.post("/api/inbox/sources", json=_add())
     assert ok.status_code == 200, ok.text
     out = ok.json()
-    assert out["identity"] == "@me" and out["health"] == "ok" and out["can_send"]
+    assert out["identity"] == "@me" and out["health"] == "ok"
+    from database import db
+    assert (await db.inbox_get_source(out["id"]))["can_send"]
     assert out["interval_s"] == 150 and out["enabled"], "a new Slack source pulls every 150 s"
     assert out["id"] in await _rows()
     assert vault.data == {f"{out['id']}:user_token": TOKEN}

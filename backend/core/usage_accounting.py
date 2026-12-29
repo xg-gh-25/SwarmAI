@@ -31,7 +31,6 @@ Writers:
 - ``rows_from_cli_json`` — the rows of one ``claude --print --output-format json`` run
   (its ``modelUsage`` covers the whole process).
 - ``bedrock_row`` — one direct Bedrock Converse call.
-- ``attribute(feature)`` — names what the calls inside a block are spent for.
 
 ``record_sync(rows)`` hands rows to one writer
 thread, which inserts them into ``usage_ledger`` (schema v18) in batches; a row whose
@@ -43,8 +42,6 @@ blocking the work they account for. A failed write is logged once a minute at mo
 """
 from __future__ import annotations
 
-import contextlib
-import contextvars
 import logging
 import queue
 import threading
@@ -52,7 +49,7 @@ import time
 import uuid
 from collections import OrderedDict
 from datetime import datetime, timezone
-from typing import Any, Iterator, Mapping, Optional
+from typing import Any, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -85,26 +82,6 @@ def cache_hit_rate(row: Mapping[str, Any]) -> Optional[float]:
     no input side."""
     side = _n(row.get("input")) + _n(row.get("cache_read")) + _n(row.get("cache_write"))
     return _n(row.get("cache_read")) / side if side else None
-
-
-# ── attribution ──────────────────────────────────────────────────────────────
-
-_FEATURE: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("usage_feature", default=None)
-
-
-@contextlib.contextmanager
-def attribute(feature: Optional[str]) -> Iterator[None]:
-    """Name what the model calls inside this block are spent for (e.g. ``judge.session``);
-    an inner block wins."""
-    token = _FEATURE.set(str(feature) if feature else None)
-    try:
-        yield
-    finally:
-        _FEATURE.reset(token)
-
-
-def current_feature() -> Optional[str]:
-    return _FEATURE.get()
 
 
 # ── rows ─────────────────────────────────────────────────────────────────────
@@ -245,7 +222,7 @@ def rows_from_cli_json(output: Mapping[str, Any], *, surface: str, run_key: Opti
     total = output.get("total_cost_usd")
     total = float(total) if isinstance(total, (int, float)) and not isinstance(total, bool) else None
     models = _model_usage(output.get("modelUsage"))
-    common = dict(surface=surface, cost_source="cli", feature=refs.pop("feature", None) or current_feature(), **refs)
+    common = dict(surface=surface, cost_source="cli", feature=refs.pop("feature", None), **refs)
     if models:
         return [_row(model=m, tokens=u, cost=u["cost"], dedup_key=f"{base}:{m}", **common)
                 for m, u in models.items() if any(u[k] for k in (*KINDS, "cost"))]
@@ -265,10 +242,10 @@ def surface_of(feature: Optional[str]) -> str:
 
 def bedrock_row(usage: Mapping[str, Any], *, model: Optional[str], feature: Optional[str] = None,
                 **refs: Any) -> dict[str, Any]:
-    """One direct Bedrock Converse call, attributed to ``feature`` (else the enclosing
-    ``attribute`` block, else "unattributed"). It carries no cost: the writer prices it."""
+    """One direct Bedrock Converse call, attributed to ``feature`` (else
+    "unattributed"). It carries no cost: the writer prices it."""
     tokens = {k: _n((usage or {}).get(src)) for k, src in _CONVERSE_KEYS.items()}
-    feat = feature or current_feature() or "unattributed"
+    feat = feature or "unattributed"
     return _row(surface=surface_of(feat), model=model, tokens=tokens, cost=None, cost_source="priced",
                 dedup_key=f"bedrock:{uuid.uuid4().hex}", feature=feat, **refs)
 

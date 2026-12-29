@@ -83,16 +83,16 @@ describe('its head', () => {
     await open();
     expect(screen.queryByTestId('brain-waits')).toBeNull();
     cleanup();
-    backend['/ddd/brains/SwarmAI'] = detail('SwarmAI', { pendingBySource: { escalation: 2, job: 1 } });
+    backend['/ddd/brains/SwarmAI'] = detail('SwarmAI', { pendingBySource: { brain_skill: 2, job: 1 } });
     resetWaits();
     const needs = heard('swarm:show-needs-you');
     await open();
     const line = screen.getByTestId('brain-waits');
-    expect(line).toHaveTextContent('2 questions to decide, 1 failing job');
+    expect(line).toHaveTextContent('1 failing job, 2 other things');
     fireEvent.click(within(line).getByRole('button'));
     expect(needs).toHaveLength(1);
   });
-  const resetWaits = () => { backend['/ddd/brains'] = { brains: [brain('SwarmAI', 7, 0, { pendingBySource: { escalation: 2, job: 1 }, health: { pending: 3, liveRun: false, lastChangeRelative: '--' } })], pinned: ['SwarmAI'], general: general() }; };
+  const resetWaits = () => { backend['/ddd/brains'] = { brains: [brain('SwarmAI', 7, 0, { pendingBySource: { brain_skill: 2, job: 1 }, health: { pending: 3, liveRun: false, lastChangeRelative: '--' } })], pinned: ['SwarmAI'], general: general() }; };
 
   it('an unfinished setup says how far it is and goes on in a chat', async () => {
     const d = { setupState: 'setting-up' as const, setupProgress: { done: 4, total: 9, next: '② Knowledge/content' }, setupParked: 2 };

@@ -124,15 +124,6 @@
    "title": "secrets.json was unreadable and has been preserved — recover or discard?"
   }
  ],
- "escalation_block": [
-  {
-   "detail": "Two stores disagree.",
-   "id": "escalation:esc_1",
-   "message": "SwarmAI is stuck and needs my answer on a question in the Alpha brain. Explain in plain words what it is asking, what the options mean and what you recommend, then wait for my decision.\n\nQuestion: Which DB to use?\nWhat happened: Two stores disagree.\nOptions: SQLite (recommended)\nSwarmAI's pick: Keep SQLite\n\nReferences: escalation esc_1",
-   "summary": "Which DB to use?",
-   "title": "Answer a question SwarmAI is stuck on"
-  }
- ],
  "governance_counted": [
   {
    "detail": "AGENT R2",
@@ -182,34 +173,6 @@
   }
  ],
  "ingestion_alarms": [
-  {
-   "detail": "{\"summary\": \"restored\"}",
-   "id": "ingestion:baseline_restored_from_backup",
-   "message": "A governed file's baseline was restored from a backup (`\"$SWARM_BACKEND_BIN\" ingest events --kind baseline_restored_from_backup`). Check the file against what Cognitive Distillation recorded and tell me what differs, changing nothing in the file; then mark it handled: `\"$SWARM_BACKEND_BIN\" ingest resolve --kind baseline_restored_from_backup --through 7`.\n\nRecorded detail: restored\n\nReferences: ingestion event 7",
-   "summary": "restored",
-   "title": "A governed file's baseline was restored from a backup"
-  },
-  {
-   "detail": "{\"summary\": \"no process\"}",
-   "id": "ingestion:spawn_failed",
-   "message": "Cognitive Distillation could not start a process it needs. Read the events (`\"$SWARM_BACKEND_BIN\" ingest events --kind spawn_failed`) and the backend log around their times, find the cause and fix it; then mark them handled: `\"$SWARM_BACKEND_BIN\" ingest resolve --kind spawn_failed --through 6`.\n\nRecorded detail: no process\n\nReferences: ingestion event 6",
-   "summary": "no process",
-   "title": "Cognitive Distillation could not start a process"
-  },
-  {
-   "detail": "{\"summary\": \"gave up\"}",
-   "id": "ingestion:gave_up",
-   "message": "Cognitive Distillation recorded that it gave up on work. Read the events (`\"$SWARM_BACKEND_BIN\" ingest events --kind gave_up`) and the backend log around their times, find the cause and fix it; then mark them handled: `\"$SWARM_BACKEND_BIN\" ingest resolve --kind gave_up --through 5`.\n\nRecorded detail: gave up\n\nReferences: ingestion event 5",
-   "summary": "gave up",
-   "title": "Cognitive Distillation gave up on some work"
-  },
-  {
-   "detail": "{\"summary\": \"worker died\"}",
-   "id": "ingestion:crash",
-   "message": "Cognitive Distillation recorded a crash of its worker. Read the events (`\"$SWARM_BACKEND_BIN\" ingest events --kind crash`) and the backend log around their times, find the cause and fix it; then mark them handled: `\"$SWARM_BACKEND_BIN\" ingest resolve --kind crash --through 4`.\n\nRecorded detail: worker died\n\nReferences: ingestion event 4",
-   "summary": "worker died",
-   "title": "Cognitive Distillation's worker crashed"
-  },
   {
    "detail": "{\"op_id\": \"op-2\", \"target_path\": \"x.md\", \"reason\": \"stale_plan\"}",
    "id": "ingestion:recovery_failed",

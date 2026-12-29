@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from config import get_swarmws
 from core import executors
@@ -30,46 +30,29 @@ class LandedRow(StrictResponse):
     reinforced: int
 
 
-class MovedRow(StrictResponse):
-    from_: str = Field(alias="from")
-    to: str
-    count: int
-
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-
 class AttentionRow(StrictResponse):
     code: str
     count: int | None = None
     example: str | None = None
     bytes: int | None = None
-    since: str | None = None
 
 
 class TrendPoint(StrictResponse):
     bucket: str
-    captured: int
     learned: int
-    reinforced: int
-    not_kept: int
     # what was learned in the bucket, per source (flow_view.SOURCE_GROUPS + "other")
     learned_by_source: dict[str, int]
 
 
 class LandedResponse(StrictResponse):
     """What the Cognition flow view shows first (core/ingestion/flow_view.py)."""
-    window: str
-    since: str
     total: int
     series: list[TrendPoint]
     previous: dict[str, int] | None
     totals: dict[str, int]
-    groups: dict[str, int]
-    reasons: dict[str, dict[str, int]]
     sources: dict[str, int]
     steps: dict[str, int]
     landed: list[LandedRow]
-    moved: list[MovedRow]
     attention: list[AttentionRow]
     store_bytes: int
     oldest_at: str | None
@@ -89,7 +72,6 @@ class UnitRow(StrictResponse):
     title: str
     text: str
     scope: str | None
-    state: str
     reason: str | None
     group: str
     store: str | None
@@ -97,7 +79,6 @@ class UnitRow(StrictResponse):
     path: str | None
     section: str | None
     moved_from: str | None
-    relation: str | None
     target: str | None
     basis: str | None
     # the entry's visible number (an Evolution C/K number) and the numbers a class holds
@@ -120,21 +101,9 @@ class UnitsResponse(StrictResponse):
 
 
 class FlowResponse(StrictResponse):
-    window: str
-    since: str
     total_units: int
-    denominator_units: int
-    written_rate: float
-    reinforced_rate: float
-    rejected_rate: float
     outcomes: dict[str, int]
     extraction_coverage: dict[str, dict[str, int]]
-    link_status: dict[str, int]
-    same_origin_reroute_count: int
-    lanes: dict[str, int]
-    sources: dict[str, int]
-    states: dict[str, int]
-    reasons: dict[str, int]
 
 
 class ItemDetailResponse(StrictResponse):
@@ -143,22 +112,16 @@ class ItemDetailResponse(StrictResponse):
     units: list[dict[str, Any]]
     writes: list[dict[str, Any]]
     relations: list[dict[str, Any]]
-    detail_offset: int
     has_more: bool
     next_offset: int | None
-    paged_fields: list[str]
 
 
 class StatsResponse(StrictResponse):
-    days: int
     rows: list[dict[str, Any]]
 
 
 class HealthResponse(StrictResponse):
     lanes: dict[str, dict[str, Any]]
-    events: list[dict[str, Any]]
-    last_cleanup_at: str | None
-    inbox_count: int
     inbox_bytes: int
     memory_bytes: int
     evolution_bytes: int
@@ -171,7 +134,7 @@ async def get_flow(window: str = Query("24h", pattern="^(24h|7d|30d)$")) -> Flow
     return FlowResponse.model_validate(await executors.run_nav(queries.flow_overview, window))
 
 
-@router.get("/landed", response_model=LandedResponse, response_model_by_alias=True)
+@router.get("/landed", response_model=LandedResponse)
 async def get_landed(window: str = Query("24h", pattern="^(24h|7d|30d)$")) -> LandedResponse:
     return LandedResponse.model_validate(await executors.run_nav(flow_view.landed_overview, window))
 

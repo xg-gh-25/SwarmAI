@@ -353,7 +353,6 @@ def _summary_to_jsonl_record(summary: StructuredSummary, context: HookContext) -
         "topics": summary.topics,
         "decisions": summary.decisions,
         "files_modified": summary.files_modified,
-        "open_questions": summary.open_questions,
         "deliverables": summary.deliverables,
         "key_outputs": summary.key_outputs,
         "validation_status": summary.validation_status,
@@ -435,7 +434,7 @@ def read_jsonl_sidecar_whole(jsonl_path: Path) -> tuple[list[dict[str, Any]], bo
 # (files_modified, git_commits, timestamps, coe_signal) are not prose sinks.
 _SUMMARY_INJECTION_FIELDS: tuple[str, ...] = (
     "session_title", "summary_sentence", "validation_status", "coe_topic",
-    "topics", "decisions", "open_questions", "deliverables", "key_outputs",
+    "topics", "decisions", "deliverables", "key_outputs",
 )
 
 

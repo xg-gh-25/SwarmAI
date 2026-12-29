@@ -82,12 +82,11 @@ def test_structured_records_a_credentials_failure(monkeypatch, exc):
     assert "security token" not in rows[0]["reason"]
 
 
-def test_text_records_too_and_the_usage_attribute_names_the_source(monkeypatch):
-    from core import usage_accounting
+def test_text_records_too_and_its_feature_names_the_source(monkeypatch):
     _fake_bedrock(monkeypatch, NoCredentialsError())
-    with usage_accounting.attribute("job.memory_health"), pytest.raises(NoCredentialsError):
+    with pytest.raises(NoCredentialsError):
         bedrock.text("p", model_id="us.anthropic.claude-sonnet-4-6", max_tokens=10,
-                     region="us-east-1")
+                     region="us-east-1", feature="job.memory_health")
     assert _sources() == ["job.memory_health"]
 
 

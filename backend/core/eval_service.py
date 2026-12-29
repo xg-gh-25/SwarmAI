@@ -269,11 +269,6 @@ class EvalService:
             if c.get("eval_method") == "behavior" and c.get("tier") != "archived"
         )
 
-    @property
-    def run_count(self) -> int:
-        """Number of eval runs loaded."""
-        return len(self._runs)
-
     # ─── Public API ───────────────────────────────────────────────────────
 
     def get_health(self) -> dict:
@@ -1524,4 +1519,3 @@ def get_eval_service() -> EvalService:
                     logger.error("eval_service: init failed: %s", e)
                     _eval_service = EvalService(workspace_root=None)
     return _eval_service
-

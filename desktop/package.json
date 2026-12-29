@@ -15,7 +15,6 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "build:backend": "bash scripts/build-backend.sh",
-    "generate-seed-db": "cd ../backend && python scripts/generate_seed_db.py",
     "build:all": "bash scripts/build.sh",
     "lint": "eslint .",
     "lint:contract": "eslint -c eslint.contract.config.js --quiet .",

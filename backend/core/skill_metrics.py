@@ -80,7 +80,6 @@ class SkillMetricsStore:
         skill_name: str,
         session_id: str,
         outcome: str,
-        duration_seconds: float,
         user_satisfaction: str = "unknown",
     ) -> None:
         """Record a skill invocation.
@@ -89,15 +88,14 @@ class SkillMetricsStore:
             skill_name: Name of the skill invoked.
             session_id: Session identifier.
             outcome: One of 'success', 'partial', 'failure', 'abandoned'.
-            duration_seconds: How long the invocation took.
             user_satisfaction: One of 'correction', 'accepted', 'unknown'.
         """
         with self._lock:
             self._conn.execute(
                 "INSERT INTO skill_metrics (skill_name, invocation_date, session_id, "
-                "outcome, duration_seconds, user_satisfaction) VALUES (?, ?, ?, ?, ?, ?)",
+                "outcome, user_satisfaction) VALUES (?, ?, ?, ?, ?)",
                 (skill_name, date.today().isoformat(), session_id, outcome,
-                 duration_seconds, user_satisfaction),
+                 user_satisfaction),
             )
             self._conn.commit()
 

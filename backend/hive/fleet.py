@@ -317,9 +317,14 @@ def _ec2_states(session, region: str, ids: list) -> dict:
 _SETTLED: set = set()
 
 
+class StillBuilding(Exception):
+    """``reconcile``'s *cleanup* did not delete a Hive whose own deploy still runs."""
+
+
 async def reconcile(db_path: Path, *, cleanup) -> dict:
     """Bring the table in line with EC2 and finish replacements. ``cleanup(id)`` deletes
-    a Hive (the old half of a finished replacement). A Hive whose last stop failed is not
+    a Hive (the old half of a finished replacement); one it finds ``StillBuilding`` is
+    deleted by a later round. A Hive whose last stop failed is not
     broken: once per process it becomes what EC2 says it is, running (the idle stop then
     tries again) or stopped."""
     if ha.swarmai_account() is None:
@@ -404,7 +409,7 @@ async def reconcile(db_path: Path, *, cleanup) -> dict:
                     if row is None or row[0] == "error":
                         done.append(new_id)  # the new one failed or is gone: the old one stays
                     elif row[0] == "running":
-                        finished.append(old_id)
+                        finished.append((new_id, old_id))
                         done.append(new_id)
             finally:
                 await conn.close()
@@ -413,9 +418,17 @@ async def reconcile(db_path: Path, *, cleanup) -> dict:
                 fleet["replacing"] = {k: v for k, v in (fleet.get("replacing") or {}).items()
                                       if k not in done}
                 _save_config(fleet)
-    for old_id in finished:
+    replaced: list = []
+    for new_id, old_id in finished:
         try:
             await cleanup(old_id)
+            replaced.append(old_id)
+        except StillBuilding:
+            async with ha.fleet_lock:
+                fleet = get_config()
+                fleet.setdefault("replacing", {})[new_id] = old_id
+                _save_config(fleet)
         except Exception:  # noqa: BLE001 — the old one stays listed; deleting it is one click
+            replaced.append(old_id)
             logger.warning("hive fleet: could not delete the replaced Hive %s", old_id, exc_info=True)
-    return {"gone": gone, "replaced": finished}
+    return {"gone": gone, "replaced": replaced}

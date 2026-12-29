@@ -61,7 +61,6 @@ from database import db
 from utils.disk_spelling import on_disk
 from utils.newlines import keep_newlines, to_lf
 from utils.text_sniff import is_text_on_disk
-from utils.diff_parser import parse_unified_diff, format_human_summary
 from schemas.workspace_config import WorkspaceConfigResponse
 
 logger = logging.getLogger(__name__)
@@ -620,12 +619,11 @@ async def list_workspace_locations() -> list[dict]:
 @router.get("/workspace/summary")
 async def get_workspace_summary(
     location: str = Query(..., description="A key from /workspace/locations"),
-    fresh: bool = Query(False, description="Rescan now instead of reusing a scan younger than 10s"),
 ) -> dict:
     """ONE location's light stats: ``changed`` (uncommitted entries on local main)
     and, for a repo, ``last_commit_at`` (epoch seconds)."""
     root, kind = await _location_root(location)
-    return await executors.run_nav(wl.summary, root, kind, fresh=fresh)
+    return await executors.run_nav(wl.summary, root, kind)
 
 
 def _repo_tree_sync(root: Path, depth: int) -> tuple[str, bytes]:
@@ -1680,77 +1678,6 @@ async def get_workspace_content_url(
     return {"url": content_origin.url_for(target, refuse=(Path(expanded_path),))}
 
 
-@router.get("/workspace/file/diff")
-async def get_workspace_file_diff(
-    path: str = Query(..., description="Absolute or workspace-relative file path"),
-):
-    """Return a structured diff summary of uncommitted changes for a file.
-
-    Used by the file editor panel's auto-diff feature (L2) to inject an
-    edit summary into the chat input after saving. Finds the containing git
-    repo automatically — works for both workspace files and external source files.
-
-    Returns ``{"path": ..., "hunks": [...], "summary": "...", "raw_diff": "..."}``.
-    """
-    expanded_path = await _get_workspace_path()
-    workspace_root = Path(expanded_path)
-    target, _is_ext = _resolve_file_path(path, workspace_root)
-
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail=f"File not found: {path}")
-
-    # Find the git repo containing this file (workspace or external)
-    git_root = _find_git_root(target)
-    if git_root is None:
-        return {"path": path, "hunks": [], "summary": "", "raw_diff": ""}
-
-    # Compute path relative to the git root for the diff command
-    try:
-        git_relative = str(target.resolve().relative_to(git_root))
-    except ValueError:
-        return {"path": path, "hunks": [], "summary": "", "raw_diff": ""}
-
-    try:
-        # Offload the blocking git subprocess off the event loop (cf :632/:682).
-        result = await asyncio.to_thread(
-            subprocess.run,  # lifetime: a short local git command; starts no long-lived children
-            ["git", "diff", "--unified=3", "--", git_relative],
-            cwd=str(git_root),
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return {"path": path, "hunks": [], "summary": "", "raw_diff": ""}
-
-    raw_diff = result.stdout or ""
-
-    hunks = parse_unified_diff(raw_diff)
-
-    # Read current file content for section-aware summary (offloaded — blocking I/O)
-    try:
-        file_content = await asyncio.to_thread(target.read_text, encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        file_content = ""
-
-    summary = format_human_summary(hunks, file_content)
-
-    # Serialize hunks to dicts for JSON response
-    hunk_dicts = [
-        {
-            "old_start": h.old_start,
-            "old_count": h.old_count,
-            "new_start": h.new_start,
-            "new_count": h.new_count,
-            "added_lines": h.added_lines,
-            "removed_lines": h.removed_lines,
-        }
-        for h in hunks
-    ]
-
-    return {"path": path, "hunks": hunk_dicts, "summary": summary, "raw_diff": raw_diff}
-
-
 # A safe git ref for the diff baseline (run_030dc98e): an abbreviated-or-full sha,
 # optionally suffixed with ONE `^` (the parent — this-run's pre-change baseline). This
 # is deliberately NARROW: it rejects a leading `-` (so a crafted ref can NEVER be
@@ -2298,7 +2225,7 @@ async def trash_item(request: FolderDeleteRequest, http: Request):
                 detail=f"Failed to remove symlink: {exc}",
             )
         logger.info("Removed symlink (target preserved): %s", request.path)
-        return {"path": request.path, "trashed": True, "was_symlink": True}
+        return {"path": request.path, "trashed": True}
 
     # Move to the OS trash (recoverable): the macOS Trash, the Windows Recycle Bin,
     # or the freedesktop trash on Linux. send2trash picks the platform's own way and
@@ -2419,4 +2346,3 @@ async def rename_item(request: FolderRenameRequest, http: Request):
     _invalidate_tree_cache()
     logger.info("Renamed '%s' → '%s'", request.old_path, request.new_path)
     return {"old_path": request.old_path, "new_path": request.new_path}
-

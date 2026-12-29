@@ -252,7 +252,6 @@ features:
       - backend/routers/code_intel.py
       - backend/routers/cognition_health.py
       - backend/routers/dev.py
-      - backend/routers/escalations.py
       - backend/routers/eval.py
       - backend/routers/hive.py
       - backend/routers/hive_brains.py

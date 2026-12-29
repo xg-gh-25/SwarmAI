@@ -58,7 +58,6 @@ class Destination(Strict):
     withdraw: int
     rate: float | None
     written: int
-    trend: list[WeekRate]
     samples: list[Sample]
 
 
@@ -82,13 +81,6 @@ class Check(Strict):
     status: Status
     value: dict[str, float | int | str] | None
     requirement: str
-
-
-class ChecksPoint(Strict):
-    at: str
-    passed: int
-    measured: int
-    total: int
 
 
 class Feature(Strict):
@@ -146,12 +138,9 @@ class HealthOverview(Strict):
     generated_at: str | None
     running: bool
     value: Value
-    used: Used
     checks: list[Check]
-    checks_trend: list[ChecksPoint]
     cost: Cost
     reading: Reading | None
-    reading_failed: bool
     agreement: Agreement
     # check id -> the Needs You item kinds that carry it (health.CARRIED_BY_KINDS)
     carried_by: dict[str, list[str]]
@@ -167,8 +156,6 @@ class LevelWeek(Strict):
     corrections: int
     repeats: int
     repeat_rate: float | None
-    record_corrected: int
-    record_clean: int
 
 
 class LevelAgreement(Strict):
@@ -214,7 +201,6 @@ class LevelTrend(Strict):
     high: float | None
     margin: int | None
     direction: Literal["better", "worse", "same"] | None
-    min_judged: int
 
 
 class MessageRate(Strict):
@@ -243,27 +229,17 @@ class LevelMark(Strict):
     label: str
 
 
-class AuditTotals(Strict):
+class Audit(Strict):
     month: str
     outcomes: dict[str, int]
     total: int
-
-
-class PreviousAudit(AuditTotals):
-    baseline: bool              # a baseline measured another way, not the month before
-
-
-class Audit(AuditTotals):
-    baseline: bool
-    previous: PreviousAudit | None
+    baseline: bool              # measured another way than a month's
 
 
 class CognitionLevel(Strict):
     weeks: list[LevelWeek]
     marks: list[LevelMark]
-    covered_from: str | None
     latest: LevelWeek | None
-    earliest: LevelWeek | None
     trend: LevelTrend | None
     messages: MessageRates | None
     audit: Audit | None

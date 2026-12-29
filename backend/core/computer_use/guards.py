@@ -204,15 +204,15 @@ class LeaseKeeper:
             return None
         return min(lease.last_used + self.idle_s, lease.started + self.max_s)
 
-    def end(self, reason: str, *, session_id: Optional[str] = None) -> Optional[Lease]:
-        """End the lease (only *session_id*'s when given): activate the previous app again
+    def end(self, reason: str) -> Optional[Lease]:
+        """End the lease: activate the previous app again
         and emit ``ended``, whatever fails on the way. ``reason``: ``stop``, ``turn_end``,
         ``error``, ``user_stop``, ``frontmost`` or ``timeout``. The previous app is
         activated only while the target still holds the front (or the front cannot be
         read): when another app is in front, the person may have moved there, and pulling
         them back would take the focus from them."""
         lease = self.lease
-        if lease is None or (session_id is not None and lease.session_id != session_id):
+        if lease is None:
             return None
         self.lease = None
         try:

@@ -85,7 +85,7 @@ def test_skill_health_counts_a_correction_against_the_skill_it_names(store, tmp_
     from routers.skills import _load_skill_success_inputs
     metrics = SkillMetricsStore(tmp_path / "data.db")
     for i in range(4):
-        metrics.record("pdf", f"s{i}", "success", 1.0)
+        metrics.record("pdf", f"s{i}", "success")
     metrics.close()
     _unit(store, "c1", skill="s_pdf")
     # outside the window; another conversation (one (session, title) counts once, its first

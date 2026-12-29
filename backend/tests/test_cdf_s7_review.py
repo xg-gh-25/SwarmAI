@@ -369,8 +369,7 @@ def test_review_health_counts_what_the_user_withdrew(cdf_env) -> None:
         out = queries.review_health(conn, "2000-01-01")
     finally:
         conn.close()
-    assert (out["agent_self_written"], out["agent_self_withdrawn"],
-            out["agent_self_withdrawn_rate"]) == (2, 1, 0.5)
+    assert (out["agent_self_written"], out["agent_self_withdrawn"]) == (2, 1)
 
 
 

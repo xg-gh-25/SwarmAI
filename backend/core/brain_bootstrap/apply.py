@@ -273,7 +273,7 @@ def validate(entry, evidence: Evidence) -> dict:
             "taint": "external" if taint else None, "sources": render["sources"]}
 
 
-def check_entry(entry, evidence: Evidence, stamp: str) -> dict:
+def check_entry(entry, evidence: Evidence) -> dict:
     """``validate`` plus the rendered block (``block``): exactly what a run does to
     one entry before it is placed. Raises Rejected; the renderer's own ValueError
     (e.g. a title that is not one line) becomes a ``shape`` refusal. The eval's
@@ -707,7 +707,7 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
     by_doc: dict[str, list[tuple[str | None, int, dict]]] = {}
     for file, i, entry in items:
         try:
-            v = check_entry(entry, evidence, stamp)
+            v = check_entry(entry, evidence)
         except Rejected as exc:
             rejected.append(_row(file, i, (entry or {}).get("title") if isinstance(entry, dict) else None,
                                  exc.kind, str(exc)))

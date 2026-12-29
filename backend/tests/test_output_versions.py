@@ -502,14 +502,14 @@ def _two(ws):
 def test_a_restore_is_a_version_and_can_be_undone(ws):
     f, first = _two(ws)
     f.write_text("unsaved by anyone\n")        # not versioned yet: the restore keeps it
-    out = ov.restore(first, saved_copies.sha256_file(f))
+    out = ov.restore(first, saved_copies.sha256_file(f), by="person")
     assert f.read_text() == "one\n" and os.stat(f).st_mode & 0o777 == 0o640
     assert out["revision"] == saved_copies.sha256_file(f)
     assert out["version"]["why"] == {"kind": "restore", "n": 1} and out["version"]["by"] == "person"
     h = _history(str(f))
     assert [_text(v) for v in h] == ["one\n", "unsaved by anyone\n", "two\n", "one\n"]
     assert h[0]["current"] and not h[3]["current"]
-    ov.restore(h[1]["id"], out["revision"])
+    ov.restore(h[1]["id"], out["revision"], by="person")
     assert f.read_text() == "unsaved by anyone\n"
     assert [p.name for p in ws.iterdir()] == ["a.md"]
 
@@ -519,9 +519,9 @@ def test_a_restore_of_a_changed_file_is_refused(ws):
     seen = saved_copies.sha256_file(f)
     f.write_text("changed on disk\n")
     with pytest.raises(ov.Stale):
-        ov.restore(first, seen)
+        ov.restore(first, seen, by="person")
     with pytest.raises(ov.Stale):
-        ov.restore(first, "")
+        ov.restore(first, "", by="person")
     assert f.read_text() == "changed on disk\n" and len(_history(str(f))) == 2
 
 
@@ -536,7 +536,7 @@ def test_a_change_while_the_restore_runs_is_refused(ws, monkeypatch):
         return out
     monkeypatch.setattr(ov, "_save", then_someone_writes)
     with pytest.raises(ov.Stale):
-        ov.restore(first, seen)
+        ov.restore(first, seen, by="person")
     assert f.read_text() == "late\n" and [p.name for p in ws.iterdir()] == ["a.md"]
 
 
@@ -547,7 +547,7 @@ def test_a_restore_whose_new_version_fails_is_still_done(ws, monkeypatch):
     def full(*_a):
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(ov, "_copy_in", full)
-    out = ov.restore(first, saved_copies.sha256_file(f))
+    out = ov.restore(first, saved_copies.sha256_file(f), by="person")
     assert out == {"revision": saved_copies.sha256_file(f), "version": None}
     assert f.read_text() == "one\n"
 
@@ -566,18 +566,18 @@ def test_a_restore_that_could_not_be_undone_is_refused(ws, monkeypatch):
     monkeypatch.setattr(ov, "MAX_FILE_BYTES", 10)
     f.write_text("larger than the limit\n")
     with pytest.raises(ov.NotVersioned):
-        ov.restore(first, saved_copies.sha256_file(f))
+        ov.restore(first, saved_copies.sha256_file(f), by="person")
     assert f.read_text() == "larger than the limit\n"
 
 
 def test_a_deleted_file_comes_back_and_the_restored_version_survives_the_cap(ws, monkeypatch):
     f, first = _two(ws)
     f.unlink()
-    ov.restore(first, "")
+    ov.restore(first, "", by="person")
     assert f.read_text() == "one\n"
     monkeypatch.setattr(ov, "MAX_PER_FILE", 3)
     f.write_text("three\n")
-    ov.restore(first, saved_copies.sha256_file(f))       # the oldest, at the cap
+    ov.restore(first, saved_copies.sha256_file(f), by="person")       # the oldest, at the cap
     assert f.read_text() == "one\n"
     assert len(_history(str(f))) == 3
 

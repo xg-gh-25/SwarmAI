@@ -45,7 +45,7 @@ function ofWork(w: PollinateWork, files: Product[]): Made {
   // nothing outside the workspace can be opened beside a page
   const opens = w.inWorkspace ? w.mainOutput ?? best?.path ?? null : null;
   const main = own.find((f) => f.path === opens)
-    ?? { path: opens ?? w.path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: at, lastTouched: at };
+    ?? { path: opens ?? w.path, role: 'Deliverables', kind: 'content', lastTouched: at };
   return {
     key: `work:${w.path}`, kind: 'deck', run: null, brain: w.brain === 'General' ? null : w.brain, title: w.title,
     files: !opens || own.includes(main) ? own : [main, ...own], main, at, work: w, opens,

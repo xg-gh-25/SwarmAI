@@ -5,20 +5,16 @@
 ``DAYS`` days:
 
 - ``wakes``: how many, by outcome (``quiet`` / ``done`` / ``failed``);
-- ``threads``: the distinct threads the Bot read;
-- ``actions``: how many of each action ran (verdict ``allow``), were prepared for the
-  person (``hold``) or refused, and ``drafts``: the drafts it prepared;
+- ``drafts``: the drafts it prepared;
 - ``reviews``: a review Bot's reviews (design docs/design/2026-12-08-bots-review.md §8: a
-  wake's ``{"kind": "review", ...}`` rows, which have no ``action`` verdict and so are not
-  in ``actions``): ``reviewed`` the revisions of changes reviewed to the end (``outcome:
-  done``); of the comments the Bot wrote in the window (the refs of its ``review``
+  wake's ``{"kind": "review", ...}`` rows): ``reviewed`` the revisions of changes reviewed
+  to the end (``outcome: done``); of the comments the Bot wrote in the window (the refs of its ``review``
   records), ``published`` the published ones and ``kept`` the drafts left on the change
   for the person to publish. The person publishes them later, so which is which is what the
   review system said at the last look, a wake's or the background round's, stored by
   ``core.bots.review_live``: opening the report reads no source, and a comment not looked up
   yet, or that the source does not tell of, is in neither;
 - ``messages``: its messages to the person that were delivered, and ``digests`` among them;
-- ``measures``: each measure's first and last reading in the window, and how many;
 - ``rows``: the weekly table (design docs/design/2026-12-01-bot-weekly-report.md), one row
   per measure: its baseline, last week's and this week's reading, and the change;
 - ``history``: the reports the Bot sent, for looking back (design
@@ -46,7 +42,7 @@ ISO week at or after Monday ``PUSH_AT`` local time, once the Bot's first wake is
 (``dm.report_week``) or the definition says ``report: none``.
 
 ``trend`` is the change's verdict a row carries (better, worse, same, or None for a measure
-of unknown direction); the Bots list's headline uses it too (core/bots/cards).
+of unknown direction).
 
 Public: ``DAYS``, ``PUSH_AT``, ``DIRECTIONS``, ``UNITS``, ``HISTORY_MAX``, ``weekly_report``,
 ``baseline``, ``rows``, ``trend``, ``history``, ``week_due``.
@@ -95,41 +91,26 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
     since = (until - timedelta(days=DAYS)).isoformat()
     wakes = [r for r in records if r.get("kind") == "wake" and str(r.get("at") or "") >= since]
     outcomes = {k: 0 for k in ("quiet", "done", "failed")}
-    threads: set[str] = set()
-    actions: dict[str, dict[str, int]] = {}
     drafts = messages = digests = 0
     reviews = {"reviewed": 0, **_comments([r for r in records if str(r.get("at") or "") >= since],
                                           review_live.load(bot_id))}
-    measures: dict[str, dict] = {}
     for w in wakes:
         if w.get("outcome") in outcomes and not w.get("blocked"):
             outcomes[w["outcome"]] += 1
-        threads.update(str(t.get("thread")) for t in w.get("threads") or [] if isinstance(t, dict))
         for a in w.get("actions") or []:
             if not isinstance(a, dict):
                 continue
             if a.get("kind") == "review":
                 reviews["reviewed"] += a.get("outcome") == "done"
-                continue
-            row = actions.setdefault(str(a.get("action")), {"allow": 0, "hold": 0, "refuse": 0})
-            if a.get("verdict") in row:
-                row[a["verdict"]] += 1
-            if a.get("action") == "draft_reply" and str(a.get("result") or "").startswith("draft prepared"):
+            elif a.get("action") == "draft_reply" and str(a.get("result") or "").startswith("draft prepared"):
                 drafts += 1
         dm = w.get("dm")
         if isinstance(dm, dict) and dm.get("delivered"):
             messages += 1
             digests += bool(dm.get("digest"))
-        for name, value in (w.get("measures") or {}).items():
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                continue
-            m = measures.setdefault(name, {"first": value, "last": value, "n": 0})
-            m["last"] = value
-            m["n"] += 1
-    return {"days": DAYS, "since": since, "wakes": outcomes, "threads": len(threads),
-            "actions": actions, "drafts": drafts, "reviews": reviews,
+    return {"wakes": outcomes, "drafts": drafts, "reviews": reviews,
             "messages": messages, "digests": digests,
-            "measures": measures, "rows": rows(records, tuple(definition_measures)),
+            "rows": rows(records, tuple(definition_measures)),
             "history": history(records, bot_id)}
 
 

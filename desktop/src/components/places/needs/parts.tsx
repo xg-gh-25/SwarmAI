@@ -32,7 +32,7 @@ export function Choices({ children }: { children: ReactNode }) {
 
 /** `sub`: what it means, in a line under its name. */
 export function Choice({ icon, label, sub, pick, danger, onClick, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'onClick'> & {
-  icon: string; label: ReactNode; sub?: ReactNode; pick?: boolean; danger?: boolean; onClick: () => void; 'data-testid'?: string; 'data-id'?: string;
+  icon: string; label: ReactNode; sub?: ReactNode; pick?: boolean; danger?: boolean; onClick: () => void; 'data-testid'?: string;
 }) {
   return (
     <button {...rest} type="button" className="ny-choice text-left" data-pick={pick || undefined} data-danger={danger || undefined} onClick={once(onClick)}>

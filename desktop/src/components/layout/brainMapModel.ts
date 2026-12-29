@@ -36,15 +36,15 @@ export function sectionCounts(detail: BrainDetail | null, t: TFunction): Record<
   return out;
 }
 
-export interface Waits { escalations: number; jobs: number; other: number; total: number }
+export interface Waits { jobs: number; other: number; total: number }
 
 /** The attention channel's own split (`bySource`; it holds no Run). A backend without the split
  *  sends only how many (`pending`): they count as one unnamed kind. */
 export function waitsOf(bySource: Record<string, number> | undefined, pending = 0): Waits {
-  if (!bySource) return { escalations: 0, jobs: 0, other: pending, total: pending };
-  const escalations = bySource.escalation ?? 0, jobs = bySource.job ?? 0;
+  if (!bySource) return { jobs: 0, other: pending, total: pending };
+  const jobs = bySource.job ?? 0;
   const total = Object.values(bySource).reduce((x, y) => x + y, 0);
-  return { escalations, jobs, other: total - escalations - jobs, total };
+  return { jobs, other: total - jobs, total };
 }
 
 /** What each setup check asks for, as the next thing to do (verify_ddd_complete.py names,

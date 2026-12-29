@@ -195,19 +195,15 @@ def test_a_mode_without_checks_is_named_in_the_warning(tmp_path, monkeypatch):
     assert out.get("ok") is True and any("mode research has no checks" in w for w in out["warnings"]), out
 
 
-def test_run_json_the_pipelines_row_and_report_name_the_project_agent(tmp_path, monkeypatch):
-    """Which Brain's Project Agent a run went under reaches run.json (the Pipelines row's
-    source), the row's summary and the REPORT head; a run without one says so."""
+def test_run_json_and_report_name_the_project_agent(tmp_path, monkeypatch):
+    """Which Brain's Project Agent a run went under reaches run.json and the REPORT head; a run without one says so."""
     import json
-    from routers import pipelines
     r = Rig(tmp_path / "a", monkeypatch, profile="full")
     _brain(r)
     r.create()
     run_json = lambda: json.loads((r.engine().run_dir / "run.json").read_text(encoding="utf-8"))
     assert run_json()["project_agent"] == {"brain": PROJECT, "mode": "code-change",
                                            "checks": 2, "policies": 0}
-    row = pipelines._summary(pipelines._normalized(run_json(), r.engine().run_id, PROJECT), PROJECT)
-    assert row.agent_mode == "code-change"
     r.drive(until="test")
     out = r.v1("stage-complete", "--artifact", r.artifact("report", _rows(("pytest -q", "pass", "unit"))))
     assert out.get("ok") is True, out
@@ -220,8 +216,6 @@ def test_run_json_the_pipelines_row_and_report_name_the_project_agent(tmp_path, 
     _brain(r, None)
     r.create()
     assert run_json()["project_agent"] is None
-    row = pipelines._summary(pipelines._normalized(run_json(), r.engine().run_id, PROJECT), PROJECT)
-    assert row.agent_mode is None
     from core.run_protocol import audit
     a = audit.build(run_id="run_x", projection={"run_id": "run_x", "status": "completed", "landing": "landed",
                                                 "reason": None, "human_decisions": 0},

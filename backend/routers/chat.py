@@ -1750,10 +1750,7 @@ async def delete_session(session_id: str):
         session = await session_manager.get_session(session_id)
         if session:
             from core.session_hooks import HookContext
-            from core.session_inputs import session_input_ids
             message_count = await db.messages.count_by_session(session_id)
-            from core import executors
-            input_ids = await executors.run_in("short_reads", session_input_ids, session_id)
             context = HookContext(
                 session_id=session_id,
                 agent_id=session.agent_id,
@@ -1761,7 +1758,6 @@ async def delete_session(session_id: str):
                 session_start_time=session.created_at,
                 session_title=session.title,
                 deleting=True,
-                input_event_ids=input_ids,
             )
             _get_router()  # Ensure initialized
             if _lifecycle_manager:

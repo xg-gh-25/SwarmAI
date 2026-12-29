@@ -26,7 +26,7 @@ const UnsupportedRenderer = lazy(() => import('./UnsupportedRenderer'));
 interface Sheet { name: string; rows: string[][]; totalRows: number; totalCols: number; truncated: boolean }
 interface Slide { index: number; title: string; body: string[]; tables: string[][][]; notes: string; images: number }
 type Preview =
-  | { kind: 'sheets'; sheets: Sheet[]; totalSheets: number }
+  | { kind: 'sheets'; sheets: Sheet[] }
   | { kind: 'slides'; slides: Slide[] }
   | { kind: 'html' };
 

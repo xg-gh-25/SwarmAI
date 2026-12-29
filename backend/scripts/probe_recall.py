@@ -29,7 +29,6 @@ def _unit():
     u = mock.MagicMock()
     u._recall_injected = False
     u.is_channel_session = False
-    u._recall_keyword_misses = 0
     u._recall_followups = 0
     u._recall_query_block = None
     return u

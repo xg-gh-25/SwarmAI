@@ -14,7 +14,6 @@ Testing methodology:
 Key properties being verified:
 - Property 2 (Preservation): Dev-Mode Fallback Unchanged
   - Test 1: Dev-mode full init — schema DDL + migrations + full init all run
-  - Test 2: Reset to defaults — full re-initialization regardless of seed DB
   - Test 3: Seed DB content consistency — same resources used at build-time
   - Test 4: Returning user data preservation — data.db not overwritten
 - Property-based: random (seed_available=False, data_db_exists) contexts
@@ -149,63 +148,6 @@ async def test_dev_mode_full_init_runs_when_no_seed(
     assert len(migration_calls) >= 1, (
         "_run_migrations() should be called when no seed.db is "
         "available (dev-mode fallback)"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Test Case 2 — Reset to Defaults
-# ---------------------------------------------------------------------------
-
-@pytest.mark.asyncio
-async def test_reset_to_defaults_performs_full_reinit(monkeypatch):
-    """Test Case 2: reset_to_defaults() performs full re-initialization.
-
-    **Validates: Requirements 3.2**
-
-    Observation on UNFIXED code:
-    - reset_to_defaults() clears initialization_complete flag
-    - reset_to_defaults() calls run_full_initialization()
-    - run_full_initialization() creates default agent, workspace,
-      skills, and MCP servers
-
-    This test confirms the reset path is unaffected by any future fix.
-    EXPECTED OUTCOME: PASSES on unfixed code (baseline behavior).
-    """
-    set_complete_calls = []
-    full_init_calls = []
-
-    from core.initialization_manager import InitializationManager
-
-    mgr = InitializationManager()
-
-    # Patch set_initialization_complete to track calls
-    async def mock_set_complete(complete: bool):
-        set_complete_calls.append(complete)
-
-    # Patch run_full_initialization to track calls
-    async def mock_full_init():
-        full_init_calls.append("called")
-        return True
-
-    mgr.set_initialization_complete = mock_set_complete
-    mgr.run_full_initialization = mock_full_init
-
-    result = await mgr.reset_to_defaults()
-
-    # Verify initialization_complete was cleared (set to False)
-    assert False in set_complete_calls, (
-        "reset_to_defaults() should clear initialization_complete flag"
-    )
-
-    # Verify run_full_initialization was called
-    assert len(full_init_calls) >= 1, (
-        "reset_to_defaults() should call run_full_initialization() "
-        "for full re-initialization of agent, workspace, skills, MCPs"
-    )
-
-    # Verify success result
-    assert result["success"] is True, (
-        "reset_to_defaults() should return success=True"
     )
 
 

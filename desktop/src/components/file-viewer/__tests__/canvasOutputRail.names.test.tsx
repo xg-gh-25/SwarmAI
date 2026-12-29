@@ -26,7 +26,7 @@ import { groupArtifacts } from '../../../hooks/useReferencedFiles';
 
 const at = '2026-12-26T10:00:00Z';
 const product = (path: string, extra: Partial<Product> = {}): Product => ({
-  path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: at, lastTouched: at,
+  path, role: 'Deliverables', kind: 'content', lastTouched: at,
   displayLabel: path.split('/').pop(), title: null, ...extra,
 });
 /** the same file as this chat's row, as the backend gives it (one test holds the fields equal:

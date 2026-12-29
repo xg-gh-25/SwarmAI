@@ -214,7 +214,7 @@ function Shown({ r, task, title, data, open, hidden, now, rootRef, onBack, onRel
       {!review && way && <div className="rl rp-way" data-testid="run-page-way"><RunWay {...way} /></div>}
       {/* its own per run: nothing typed, opened or on its way for one run is another's */}
       <RunBody key={id} page frame={frame} rootRef={rootRef} r={r} runs={data.runs} asks={data.asks ?? []} answered={data.answered ?? []} attempts={task?.attempts ?? []}
-        now={now} watch={!hidden} onReload={onReload} onClose={stay} onLeave={stay} onUnsent={holdRunPage} onReview={onReview} />
+        now={now} watch={!hidden} onReload={onReload} onClose={stay} onUnsent={holdRunPage} onReview={onReview} />
       </div>
     </div>
   );

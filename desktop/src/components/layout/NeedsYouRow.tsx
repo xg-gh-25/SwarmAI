@@ -17,7 +17,7 @@
  * its own surface, whose nav entry counts it. A SwarmAI account item (`kind` =
  * "aws_account": sign in again) opens its settings page (design
  * 2026-10-31-swarmai-aws-account §7.1). An item the Needs You page decides itself (places/needs/item `decides`: a staged
- * change, an escalation, a ToDo said to be done, ...) opens that page, where it has its own
+ * change, a rule proposal, a ToDo said to be done, ...) opens that page, where it has its own
  * buttons. A job that cannot sign in opens
  * Settings on the page where the sign-in is renewed, as an account item does.
  *

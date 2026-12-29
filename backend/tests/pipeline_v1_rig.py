@@ -198,7 +198,7 @@ class Rig:
             _git(self.repo, "add", "-A")
             _git(self.repo, "commit", "-q", "-m", "init")
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("SWARM_", "SWARMAI_"))}
+               if not k.startswith(("SWARM_", "SWARMAI_", "CLAUDE_CODE_"))}
         env.update(
             SWARM_DATA_DIR=str(self.data), SWARM_WORKSPACE=str(self.ws),
             SWARM_WORKTREE_ROOT=str(tmp_path / "wts"),

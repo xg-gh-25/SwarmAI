@@ -102,7 +102,6 @@ class AppRegistry:
         self._index_path = index_path or bundled_path("generated", "apps_index.json")
         self._lock = threading.Lock()
         self._index: AppIndex | None = None
-        self._by_id: dict[str, AppCatalogEntry] | None = None
 
     def _load(self) -> None:
         if self._index is not None:
@@ -119,23 +118,16 @@ class AppRegistry:
                 )
             raw = json.loads(self._index_path.read_text(encoding="utf-8"))
             index = AppIndex.model_validate(raw)
-            by_id = {app.app_id: app for app in index.apps}
-            if len(by_id) != len(index.apps):
+            if len({app.app_id for app in index.apps}) != len(index.apps):
                 raise RuntimeError("generated App index contains duplicate app ids")
             if any(app.binding_map_digest != index.binding_map_digest for app in index.apps):
                 raise RuntimeError("generated App index binding digest mismatch")
             self._index = index
-            self._by_id = by_id
 
     def list_apps(self) -> tuple[AppCatalogEntry, ...]:
         self._load()
         assert self._index is not None
         return self._index.apps
-
-    def get_app(self, app_id: str) -> AppCatalogEntry | None:
-        self._load()
-        assert self._by_id is not None
-        return self._by_id.get(app_id)
 
     @property
     def host_contract_version(self) -> str:

@@ -95,7 +95,6 @@ class ReinforcementResult:
     """The deterministic claim-support outcome for one duplicate/refuting hit."""
 
     reinforced: bool
-    novel_root_ids: tuple[str, ...]
 
 
 AGENT_SELF_STORES = frozenset({"EVOLUTION", "MEMORY"})
@@ -428,7 +427,7 @@ def reinforce_or_reject(target_anchor: str, resolved: api_v2.ResolvedEvidence, *
                 (target_anchor, root_id, source_unit_id, weight.get(trust, 0.3), polarity, now),
             )
         conn.commit()
-        return ReinforcementResult(bool(novel), novel)
+        return ReinforcementResult(bool(novel))
     finally:
         if owned:
             conn.close()

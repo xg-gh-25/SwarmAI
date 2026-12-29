@@ -4,7 +4,6 @@
  *  @exports RecallKnowledge, RecallWindow, LEGS */
 export interface RecallWindow { runs: number; hits: number; prev_runs: number; prev_hits: number }
 export interface RecallKnowledge {
-  window_days: number;
   contexts: Record<string, RecallWindow>;
   stores: {
     projects: { brains: number; entries: number } | null;

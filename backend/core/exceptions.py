@@ -81,20 +81,6 @@ class ConflictException(AppException):
     suggested_action = "Please refresh and try again"
 
 
-# Rate Limit Errors (429)
-class RateLimitException(AppException):
-    """Raised when rate limit is exceeded."""
-
-    code = "RATE_LIMIT_EXCEEDED"
-    message = "Too many requests. Please slow down."
-    status_code = 429
-    suggested_action = "Please wait before making more requests"
-
-    def __init__(self, retry_after: int = 60, **kwargs):
-        super().__init__(**kwargs)
-        self.retry_after = retry_after
-
-
 # Service Errors (503)
 class ServiceUnavailableException(AppException):
     """Raised when an external service is unavailable."""

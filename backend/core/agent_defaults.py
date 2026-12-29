@@ -167,7 +167,6 @@ async def build_agent_config(agent_id: str) -> dict | None:
         "allowed_tools": base.get("allowed_tools", []),
         "plugin_ids": base.get("plugin_ids", []),
         "allowed_directories": base.get("allowed_directories", []),
-        "add_dirs": base.get("add_dirs"),
     }
 
     # Overlay user-customizable fields from the DB marker row: an older version's

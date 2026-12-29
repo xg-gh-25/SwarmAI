@@ -14,7 +14,6 @@ Questions these tests answer:
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import plistlib
@@ -290,7 +289,7 @@ def _files_holding(needle: bytes, whole: set[Path], recent: set[Path], since: fl
 
 
 def test_person_key_never_on_disk(registry, peer, tmp_path, monkeypatch, caplog):
-    """After start, a claim and a counts flush, the key is in no file of the data directory
+    """After start and a claim, the key is in no file of the data directory
     (SWARM_DATA_DIR, pinned to a scratch dir by conftest) or tmp_path, in no file of the
     temp dir changed since the test started, and in no log record. The scan is then shown
     to find the key in a temp file written inside the test window."""
@@ -298,15 +297,11 @@ def test_person_key_never_on_disk(registry, peer, tmp_path, monkeypatch, caplog)
     import time
 
     from config import get_app_data_dir
-    from core.caller_log import CallerLog
     since = time.time() - _MTIME_SLACK_S
     caplog.set_level(logging.DEBUG)
     key = registry.start_person()
     r = _client().post("/api/caller/claim", json={})
     assert r.json() == {"key": key}
-    log = CallerLog()
-    log.count("POST", "/api/caller/claim", "person")
-    asyncio.run(log.flush())
     needle = key.encode()
     tmpdir = Path(os.environ.get("TMPDIR", "/tmp"))
     whole = {Path(get_app_data_dir()), tmp_path}

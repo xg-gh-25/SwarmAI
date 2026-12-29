@@ -9,7 +9,6 @@ Includes lifecycle management endpoints:
 
 Requirements: 6.1-6.8
 """
-import json
 from core import executors
 import logging
 import re
@@ -28,7 +27,7 @@ from schemas.todo import (
     ToDoStatus,
 )
 from core.todo_manager import todo_manager
-from database import db  # Still needed for session metadata update in bind-session
+from database import db
 
 logger = logging.getLogger(__name__)
 
@@ -38,20 +37,15 @@ router = APIRouter()
 @router.get("", response_model=list[ToDoResponse])
 async def list_todos(
     workspace_id: Optional[str] = Query(None, description="Filter by workspace ID"),
-    status: Optional[ToDoStatus] = Query(None, description="Filter by status"),
     limit: int = Query(50, ge=1, le=1000, description="Maximum number of results (cap aligned to todo_manager.list's min(limit,1000) authority; the Flow board fetches 500 to derive zones client-side)"),
-    offset: int = Query(0, ge=0, description="Number of results to skip"),
 ):
-    """List all ToDos with optional filtering and pagination.
+    """List the ToDos, newest first, optionally of one workspace.
 
-    Requirement 6.1: GET /api/todos with workspace_id and status filters.
-    Requirement 6.8: Support pagination with limit/offset parameters.
+    Requirement 6.1: GET /api/todos with a workspace_id filter.
     """
     todos = await todo_manager.list(
         workspace_id=workspace_id,
-        status=status,
         limit=limit,
-        offset=offset,
     )
     return todos
 
@@ -408,8 +402,7 @@ async def dispatch_todo(todo_id: str, request: DispatchTodoRequest):
     dispatched_session_id too. A NEW tab has no session_id until first send, so
     the frontend calls this again (or PUT) to backfill it then.
 
-    CRITICAL: status STAYS 'pending' — dispatch does NOT
-    set 'in_discussion' (that's the separate drag-to-chat bind-session concern).
+    CRITICAL: status STAYS 'pending' — dispatch does NOT set 'in_discussion'.
     A dispatched todo is derived into ② by (dispatched_session_id OR
     dispatched_tab_label) non-null AND review_state NULL.
     """
@@ -491,15 +484,15 @@ async def hand_off_todo(todo_id: str, body: HandOffRequest, request: Request):
 @router.post("/{todo_id}/retreat")
 async def retreat_todo(todo_id: str):
     """↩ Retreat ②→①: return an In-Progress todo to the To Do zone. Clears the
-    dispatch snapshot AND, if the todo reached ② via drag-to-chat (status set to
-    'in_discussion' by bind-session, WITHOUT a dispatched_* snapshot), resets status
+    dispatch snapshot AND, if the todo reached ② by its status ('in_discussion', set by
+    the ToDo command line, WITHOUT a dispatched_* snapshot), resets status
     back to 'pending'. Without the status reset, deriveStatus still keys In Progress
     off status=='in_discussion' (places/needs/todo.ts) → retreat would be a silent no-op for
     that path (adversarial run: reworked-status-dropdown, 2026-08-10).
 
     Two ways a todo is In Progress, both handled here:
       • dispatched_* set (job/tab inject, status stays 'pending') → clear snapshot.
-      • status=='in_discussion' (bind-session) → reset to 'pending'.
+      • status=='in_discussion' → reset to 'pending'.
     Terminal todos (handled/cancelled) are left untouched — status is only reset
     from the in_discussion progress state, never resurrected from a terminal one."""
     todo = await todo_manager.get(todo_id)
@@ -516,64 +509,6 @@ async def retreat_todo(todo_id: str):
         patch["status"] = ToDoStatus.PENDING.value
     await db.todos.update(todo_id, patch)
     return await todo_manager.get(todo_id)
-
-
-# ---------------------------------------------------------------------------
-# Session ↔ ToDo binding (drag-to-chat)
-# ---------------------------------------------------------------------------
-
-class BindTodoRequest(BaseModel):
-    """Request body for binding a todo to a session."""
-    todo_id: str
-
-
-@router.post("/bind-session/{session_id}")
-async def bind_todo_to_session(session_id: str, request: BindTodoRequest):
-    """Bind a ToDo to a chat session.
-
-    Called when user drags a todo into a chat tab.  Stores the todo_id
-    in the session's metadata JSON so the post-session TodoLifecycleHook
-    can auto-complete it.  Also transitions the todo to ``in_discussion``.
-    """
-    # Validate todo exists
-    todo = await todo_manager.get(request.todo_id)
-    if not todo:
-        raise HTTPException(status_code=404, detail=f"ToDo {request.todo_id} not found")
-
-    # Validate session exists
-    session = await db.sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-
-    # Update session metadata with todo_id
-    metadata = session.get("metadata") or "{}"
-    if isinstance(metadata, str):
-        try:
-            metadata = json.loads(metadata)
-        except (json.JSONDecodeError, TypeError):
-            metadata = {}
-
-    metadata["todo_id"] = request.todo_id
-    await db.sessions.update(session_id, {
-        "metadata": json.dumps(metadata),
-        "updated_at": datetime.now().isoformat(),
-    })
-
-    # Transition todo to in_discussion if pending
-    transitioned = await todo_manager.transition_status(
-        request.todo_id, "in_discussion", source="drag_to_chat",
-    )
-    new_status = "in_discussion" if transitioned else todo.status
-    logger.info(
-        "ToDo %s bound to session %s (status=%s)",
-        request.todo_id[:8], session_id[:8], new_status,
-    )
-
-    return {
-        "session_id": session_id,
-        "todo_id": request.todo_id,
-        "todo_status": new_status,
-    }
 
 
 # ── ToDo Attachments (run_162b8817) ──────────────────────────────────

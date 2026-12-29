@@ -6,5 +6,5 @@
   "routers/library_api.py": 1,
   "routers/mcp.py": 2,
   "routers/workspace.py": 1,
-  "routers/workspace_api.py": 4
+  "routers/workspace_api.py": 3
 }

@@ -22,12 +22,12 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const byId = (id: string) => screen.getByTestId(id);
 
 const GITHUB = row('github', { kind: 'channel', group: 'external', name: undefined });
-const post = (id: string, confidence: number | null, over: Partial<ItemOut> = {}) => item(id, { lane: 'proposed', source_kind: 'github', bot: 'github',
+const post = (id: string, confidence: number | null, over: Partial<ItemOut> = {}) => item(id, { lane: 'proposed', source_kind: 'github',
   channel_label: 'GitHub', where: 'o/r', confidence, excerpt: `### Description\n\nPost ${id} body`, ...over });
 
 describe('GitHub Community', () => {
   const items = () => ({ 'github/proposed': [post('low', 5), post('p7', 7), post('p9', 9), post('none', null)],
-    'github/aware': [item('w1', { lane: 'aware', source_kind: 'github', bot: 'github', where: 'o/r', ask: 'shares a tool', ask_sub: 'A thread' })] });
+    'github/aware': [item('w1', { lane: 'aware', source_kind: 'github', where: 'o/r', ask: 'shares a tool', ask_sub: 'A thread' })] });
   const page = () => { const s = serve({ roster: [GITHUB], items: items() }); return { ...s, ...openBots({ target: { bot: 'github' } }) }; };
 
   it('the surest first beside its post; the unsure ones only counted', async () => {
@@ -130,7 +130,7 @@ describe('External Signals', () => {
   function page(points = [pick('1'), pick('2', { url: 'javascript:alert(1)' })], lists: Lists = {}) {
     const s = serve({ roster: [row('signals', { kind: 'channel', group: 'external', name: undefined, fresh: 2 })],
       items: { 'signals/trend': [item('t1', { ask: 'Claude news' }), item('t2', { ask: 'Other' })] } });
-    s.inbox.trendSummary.mockImplementation(async () => ({ generated_at: null, points, feeds: 3, watched_repos: 0, day: dayKey(new Date().toISOString()), read_from: 264,
+    s.inbox.trendSummary.mockImplementation(async () => ({ generated_at: null, points, feeds: 3, day: dayKey(new Date().toISOString()), read_from: 264,
       earlier: [{ day: '2026-01-02', points: [pick('old')] }], repositories: [], models: [], ...lists }));
     return { ...s, ...openBots({ target: { bot: 'signals' } }), points };
   }

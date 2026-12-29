@@ -22,7 +22,7 @@ a bundle id, becomes LaunchServices' canonical bundle id (``osascript``, the nam
 an argument, never inside the script), the id every check and call then uses.
 
 Public: ``VERSION``, ``PINS``, ``Pin``, ``PEEKABOO_ENV``, ``Stopped``, ``ComputerUseUnavailable``,
-``install_dir``, ``pin_for_platform``, ``installed``, ``ensure``, ``PeekabooBackend``.
+``install_dir``, ``pin_for_platform``, ``ensure``, ``PeekabooBackend``.
 """
 from __future__ import annotations
 
@@ -108,19 +108,6 @@ def _read_ready(folder: Path, pin: Pin) -> Optional[dict]:
     if not isinstance(ready, dict) or ready.get("pin") != pin.id:
         return None
     return ready if (folder / "peekaboo").is_file() else None
-
-
-def installed(pins: Optional[Mapping[tuple[str, str], Pin]] = None) -> Optional[Path]:
-    """The pinned binary when it is ready on this machine (or the override), else None."""
-    override = os.environ.get(PEEKABOO_ENV)
-    if override:
-        path = Path(override).expanduser()
-        return path if path.is_file() else None
-    pin = pin_for_platform(pins)
-    if pin is None:
-        return None
-    folder = install_dir() / pin.id
-    return folder / "peekaboo" if _read_ready(folder, pin) is not None else None
 
 
 _FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}")

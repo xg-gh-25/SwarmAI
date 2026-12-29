@@ -44,7 +44,7 @@ function useAdd(notify: (msg: string) => void) {
       }));
       return true;
     } catch {
-      setRefusal({ key, r: { status: 0, code: 'error', message: t('ui.InboxOverlay.actionError'), fix: '' } });
+      setRefusal({ key, r: { code: 'error', message: t('ui.InboxOverlay.actionError'), fix: '' } });
       return false;
     } finally {
       setBusy(null);

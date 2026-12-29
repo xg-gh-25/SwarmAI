@@ -211,7 +211,7 @@ async def test_an_item_without_a_heat_carries_none():
         SourceConfig(id="feed", kind="feed", backend="feed",
                      options={"feeds": [{"id": "blog", "name": "Blog", "type": "rss"}]}),
         fetchers={FeedType.RSS: lambda feed, max_age_hours: [RawSignal(
-            feed_id="blog", title="Post", url="https://b.example/1", published=NOW)]})
+            title="Post", url="https://b.example/1", published=NOW)]})
     (message,) = (await src.pull(None)).messages
     assert "heat" not in message.extra and message.received_at == NOW
 

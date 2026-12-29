@@ -29,7 +29,7 @@ def _s(**o) -> PipelineRunSummary:
     base = dict(id="run_a", requirement="r", status="running", profile="direct", progress="1/3",
                 cycle_time_min=None, tokens_actual=None, created_at="", updated_at="",
                 pause_kind=None, needs_you=False, landed_as=None, checkpoint_reason=None,
-                owner_session_id="s1", not_landed=False, report_path=None, audit_card=None)
+                owner_session_id="s1", not_landed=False)
     return PipelineRunSummary(**{**base, **o})
 
 

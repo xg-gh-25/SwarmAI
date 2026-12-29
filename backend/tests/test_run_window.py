@@ -83,7 +83,7 @@ def test_pipeline_list_and_its_need_you_count_read_the_window(ws, monkeypatch):
     runs = pipelines._load_pipeline_runs()
     assert sorted(r["id"] for r in runs) == ["run_new", "run_new_paused"]
     # the Pipeline card counts what needs the person from the same windowed read
-    waiting = [r["id"] for r in runs if pipelines._summary(r, r["_project"]).needs_you]
+    waiting = [r["id"] for r in runs if pipelines._summary(r).needs_you]
     assert waiting == ["run_new_paused"]
     # and Needs You puts no pipeline run before the person, recent or old; what is Swarm's
     # to carry (it is not the run's question) reads the same window, on Swarm's list

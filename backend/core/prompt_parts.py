@@ -17,7 +17,7 @@ Two kinds, by how they reach the model:
   carried them, so they are kept on the unit (``_given_parts``), the newest copy of each id,
   until a compaction or a process without the transcript takes them away.
 
-A part is a dict: ``id``, ``group`` (``GROUPS``), ``name_key`` (what the UI names it by),
+A part is a dict: ``id``, ``group`` (chat, works, you, learned), ``name_key`` (what the UI names it by),
 ``file`` (a context file's name), ``tokens``, ``text``, ``missing`` (it should be there and
 did not go in; no text, no tokens), ``facts`` (small values its line shows: a count, the
 Brain's name) and, on ``looked`` only, ``recall`` (the search: its words and its hits).
@@ -62,7 +62,6 @@ _CHAT = ("looked", "brain", "resume", "days", "runs", "hives", "chats", "north",
 _ORDER = {pid: i for i, pid in enumerate(
     (*_CHAT, "soul", "agent", "swarmai", "self", "identity", "frame",
      "steering", "tools", "user", "evolution", "memory", "timeline"))}
-GROUPS = ("chat", "works", "you", "learned")
 #: the sections only a subprocess's first query carries: a new first query replaces them
 #: all, so one that has nothing to say this time does not leave its old copy standing
 SESSION_SECTIONS = frozenset({"onboarding", "days", "north", "audit", "chats", "mcp"})

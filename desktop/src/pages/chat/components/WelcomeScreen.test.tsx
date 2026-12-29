@@ -62,7 +62,7 @@ import { en, zh } from '../../../i18n/locales';
 const WelcomeScreen = WelcomeScreenImpl as React.ComponentType<Record<string, unknown>>;
 
 const item = (i: number, brain: string | null = 'SwarmAI') => ({
-  id: `a${i}`, source: 'escalation' as const, tier: 'blocking' as const, brain,
+  id: `a${i}`, source: 'governance' as const, tier: 'blocking' as const, brain,
   title: `Item ${i}`, summary: `Summary ${i}`, detail: '', dispatch: { message: `Prompt for item ${i}` },
 });
 
@@ -162,7 +162,7 @@ describe('WelcomeScreen v2', () => {
     const row = await screen.findByTestId('welcome-needs-row');
     expect(row.textContent).toContain('Item 1');
     expect(row.textContent).toContain('Summary 1');
-    expect(row.textContent).toContain('Question');
+    expect(row.textContent).toContain('Rule proposal');
   });
 
   it('clicking a row fills the input with its prompt and does not send', async () => {

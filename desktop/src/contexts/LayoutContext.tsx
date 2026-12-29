@@ -1,22 +1,9 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useState, useMemo, ReactNode } from 'react';
 
-// Session metadata displayed in the TopBar context bar
+// What the layout reads of the active session
 export interface ActiveSessionMeta {
-  topic: string;
-  contextPct: number | null;
-  fileCount: number;
   agentName: string;
-  /** Active-tab backend session id — undefined before a session exists.
-   *  Lets layout-level consumers (Canvas output surface) key on the current
-   *  session without prop-threading through ChatPage. Reuses this existing
-   *  context rather than adding a new provider (Canvas run M1, 2026-08-02). */
-  sessionId?: string;
-  /** Active-tab id — STABLE per tab (exists before the session resolves), unlike
-   *  sessionId which also changes undefined→resolved on a new tab's first message.
-   *  Canvas uses tabId (not sessionId) as the "tab switched" signal to reset its
-   *  state, so it can't falsely clear the open file mid-first-message. */
-  tabId?: string;
 }
 
 // ── Session Meta Context (separate to avoid re-rendering layout consumers) ──

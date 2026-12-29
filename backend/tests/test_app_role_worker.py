@@ -213,7 +213,6 @@ def test_the_worker_startup_replay_skips_sessions_with_a_job(as_role, tmp_path, 
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(database, "db", SimpleNamespace(messages=SimpleNamespace(
         count_by_session=lambda sid: _async(5))))
-    monkeypatch.setattr("core.session_inputs.session_input_ids", lambda sid: [])
     fired: list[str] = []
     mgr = _scanner(fired)
     as_role("hive")
@@ -377,7 +376,6 @@ def test_the_startup_replay_queues_every_session_that_missed_its_hooks(as_role, 
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(database, "db", SimpleNamespace(messages=SimpleNamespace(
         count_by_session=lambda sid: _async(5))))
-    monkeypatch.setattr("core.session_inputs.session_input_ids", lambda sid: [])
     fired: list[str] = []
     mgr = _scanner(fired)
     as_role(None)

@@ -23,8 +23,8 @@ The rows travel as a table (``pack``), because the names of the fields in front 
 of 800 rows weigh more than the values: ``{"n": rows, "cols": {field: [value per row]},
 "same": {field: [values]}}``. A field inside a part is named by its path (``result.ended_at``);
 a column under ``same`` holds each value's place in that list instead of the value (a Hive's
-name, a stage). null: the row does not say. ``unpack`` is the way back (desktop
-services/runsTable).
+name, a stage). null: the row does not say. desktop services/runsTable is
+the way back.
 
 An answer carries a ``token`` (a hash of what it says), and a reader that sends the token of
 the answer it holds gets only the difference (``Answer.since``):
@@ -36,7 +36,7 @@ the answer it holds gets only the difference (``Answer.since``):
   (desktop services/swarmOut ``mergeRuns``);
 - any other token (an older answer, another process): the whole answer.
 
-Exports: encode_answer, encode_whole, Answer, list_row, whole_row, pack, unpack, ROW_FIELDS,
+Exports: encode_answer, encode_whole, Answer, list_row, whole_row, pack, ROW_FIELDS,
 AGENT_FIELDS, RESULT_FIELDS, ROW_LEFT_OUT, AGENT_LEFT_OUT.
 """
 from __future__ import annotations
@@ -206,22 +206,6 @@ def pack(rows: list[dict[str, Any]]) -> dict[str, Any]:
             same[field] = values
             cols[field] = at
     return {"n": len(rows), "cols": cols, "same": same}
-
-
-def unpack(table: dict[str, Any]) -> list[dict[str, Any]]:
-    """The rows of a table, without the fields a row does not have."""
-    rows: list[dict[str, Any]] = [{} for _ in range(table["n"])]
-    for field, col in table["cols"].items():
-        values = table["same"].get(field)
-        *parents, leaf = field.split(".")
-        for row, cell in zip(rows, col):
-            value = cell if values is None else values[cell]
-            if value is None:
-                continue
-            for p in parents:
-                row = row.setdefault(p, {})
-            row[leaf] = value
-    return rows
 
 
 # ── the answer ───────────────────────────────────────────────────────────────

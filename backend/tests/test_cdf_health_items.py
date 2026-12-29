@@ -116,22 +116,22 @@ def test_resolve_refuses_an_event_newer_than_the_attempt_named(env, monkeypatch,
 
 
 @pytest.mark.parametrize("content", ["{not json", json.dumps(["x"]),
-                                     json.dumps({"ingestion:crash": {"attended": {"n": 1}}})])
+                                     json.dumps({"ingestion:summary_failed": {"attended": {"n": 1}}})])
 def test_resolve_refuses_when_the_attempt_cannot_be_read(env, monkeypatch, tmp_path, content):
     """An unreadable records file, or an attempt that names no event, never opens the cap."""
-    eid = _event(env, "crash", {"summary": "x"})
+    eid = _event(env, "summary_failed", {"summary": "x"})
     records = tmp_path / "attention_auto.json"
     records.write_text(content)
     monkeypatch.setattr(auto, "_records_path", lambda: records)
     with pytest.raises(ValueError):
-        events.resolve("crash", eid)
-    assert [e["id"] for e in events.unresolved("crash")] == [eid]
+        events.resolve("summary_failed", eid)
+    assert [e["id"] for e in events.unresolved("summary_failed")] == [eid]
 
 
 def test_the_item_names_the_highest_event_id_whatever_its_time(env):
-    late = _event(env, "crash", {"summary": "recorded first"}, at=timedelta(hours=-1))
-    skewed = _event(env, "crash", {"summary": "recorded second, earlier clock"}, at=timedelta(hours=-5))
-    (it,) = [i for i in aa._collect_ingestion() if i.dispatch["context"]["kind"] == "crash"]
+    late = _event(env, "summary_failed", {"summary": "recorded first"}, at=timedelta(hours=-1))
+    skewed = _event(env, "summary_failed", {"summary": "recorded second, earlier clock"}, at=timedelta(hours=-5))
+    (it,) = [i for i in aa._collect_ingestion() if i.dispatch["context"]["kind"] == "summary_failed"]
     assert it.dispatch["context"]["event_id"] == skewed > late
 
 

@@ -17,7 +17,7 @@ import { FeedEditor } from './FeedEditor';
 
 const feed = (id: string, type: string): FeedSource => ({
   id, name: id, type, tier: 'aggregate', enabled: true, managedBy: 'user', members: [],
-  memberCount: 0, membersTruncated: false, memberKind: null, tags: [],
+  memberCount: 0, membersTruncated: false, memberKind: null,
 });
 
 afterEach(cleanup);

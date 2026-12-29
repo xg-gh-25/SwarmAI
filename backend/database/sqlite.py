@@ -1225,30 +1225,22 @@ class WorkspaceScopedTable(SQLiteTable[T], Generic[T]):
     """Base class for tables with workspace_id filtering.
     
     Subclasses should set:
-    - filter_field: The column name to filter by (e.g., 'status', 'focus_type', 'artifact_type')
     - order_by: The ORDER BY clause (default: 'created_at DESC')
     
     This eliminates code duplication across workspace-scoped tables.
     """
     
-    filter_field: ClassVar[Optional[str]] = None
     order_by: ClassVar[str] = "created_at DESC"
     
     async def list_by_workspace(
         self, 
         workspace_id: str, 
-        filter_value: Optional[str] = None
     ) -> list[T]:
-        """List all items for a workspace, optionally filtered by filter_field."""
+        """List all items for a workspace."""
         async with self._get_connection() as conn:
             conn.row_factory = aiosqlite.Row
-            if filter_value and self.filter_field:
-                query = f"SELECT * FROM {self.table_name} WHERE workspace_id = ? AND {self.filter_field} = ? ORDER BY {self.order_by}"
-                params = (workspace_id, filter_value)
-            else:
-                query = f"SELECT * FROM {self.table_name} WHERE workspace_id = ? ORDER BY {self.order_by}"
-                params = (workspace_id,)
-            async with conn.execute(query, params) as cursor:
+            query = f"SELECT * FROM {self.table_name} WHERE workspace_id = ? ORDER BY {self.order_by}"
+            async with conn.execute(query, (workspace_id,)) as cursor:
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
 
@@ -1256,7 +1248,6 @@ class WorkspaceScopedTable(SQLiteTable[T], Generic[T]):
 class SQLiteToDosTable(WorkspaceScopedTable[T], Generic[T]):
     """Specialized SQLite table for ToDos with workspace and status filtering."""
 
-    filter_field: ClassVar[str] = "status"
     order_by: ClassVar[str] = "created_at DESC"
 
     async def update_if(self, item_id: str, updates: dict, *, status_in: "tuple[str, ...]",
@@ -1386,162 +1377,6 @@ class SQLiteToDosTable(WorkspaceScopedTable[T], Generic[T]):
             async with conn.execute(sql, params) as cursor:
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
-
-
-class SQLiteChatThreadsTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for Chat Threads with workspace and project filtering.
-
-    Supports project-scoped thread queries, global (unassociated) thread
-    listing, mid-session thread binding, and context version tracking.
-
-    Validates: Requirements 26.1, 26.4, 26.5, 26.6, 35.1, 35.2, 35.3, 35.4
-    """
-
-    async def list_by_workspace(self, workspace_id: str) -> list[T]:
-        """List all chat threads for a workspace."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE workspace_id = ? ORDER BY updated_at DESC",
-                (workspace_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-    async def list_by_project(self, project_id: str) -> list[T]:
-        """List all chat threads associated with a specific project.
-
-        Validates: Requirement 26.1
-        """
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE project_id = ? ORDER BY updated_at DESC",
-                (project_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-    async def list_global(self) -> list[T]:
-        """List all chat threads not associated with any project (project_id IS NULL).
-
-        Validates: Requirement 26.4
-        """
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE project_id IS NULL ORDER BY updated_at DESC"
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-    async def bind_thread(
-        self, thread_id: str, task_id: Optional[str], todo_id: Optional[str], mode: str
-    ) -> Optional[T]:
-        """Bind or rebind a thread to a task/todo mid-session.
-
-        Args:
-            thread_id: The thread to bind.
-            task_id: Task ID to bind (or None to leave unchanged in 'add' mode).
-            todo_id: ToDo ID to bind (or None to leave unchanged in 'add' mode).
-            mode: 'replace' overwrites existing task_id/todo_id.
-                  'add' only sets fields that are currently NULL.
-
-        Returns:
-            The updated thread dict, or None if thread not found.
-
-        Validates: Requirements 35.1, 35.2, 35.3, 35.4
-        """
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-
-            # Fetch current thread state
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE id = ?", (thread_id,)
-            ) as cursor:
-                row = await cursor.fetchone()
-                if row is None:
-                    return None
-                current = dict(row)
-
-            if mode == "replace":
-                # Overwrite existing task_id/todo_id with new values
-                new_task_id = task_id
-                new_todo_id = todo_id
-            else:
-                # 'add' mode: only set fields that are currently NULL
-                new_task_id = task_id if current["task_id"] is None else current["task_id"]
-                new_todo_id = todo_id if current["todo_id"] is None else current["todo_id"]
-
-            now = datetime.now().isoformat()
-            await conn.execute(
-                f"UPDATE {self.table_name} "
-                f"SET task_id = ?, todo_id = ?, context_version = context_version + 1, updated_at = ? "
-                f"WHERE id = ?",
-                (new_task_id, new_todo_id, now, thread_id),
-            )
-            await conn.commit()
-
-        # Return the updated thread
-        return await self.get(thread_id)
-
-    async def increment_context_version(self, thread_id: str) -> int:
-        """Increment and return the new context_version for a thread.
-
-        Uses atomic SQL ``context_version + 1`` to avoid race conditions.
-
-        Returns:
-            The new context_version value, or -1 if thread not found.
-
-        Validates: Requirement 26.6
-        """
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            now = datetime.now().isoformat()
-            cursor = await conn.execute(
-                f"UPDATE {self.table_name} "
-                f"SET context_version = context_version + 1, updated_at = ? "
-                f"WHERE id = ?",
-                (now, thread_id),
-            )
-            await conn.commit()
-
-            if cursor.rowcount == 0:
-                return -1
-
-            # Read back the new value
-            async with conn.execute(
-                f"SELECT context_version FROM {self.table_name} WHERE id = ?",
-                (thread_id,),
-            ) as cur:
-                row = await cur.fetchone()
-                return row[0] if row else -1
-
-
-class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for Chat Messages.
-    
-    Chat messages are immutable once created, so they don't have an updated_at column.
-    """
-
-    async def put(self, item: T) -> T:
-        """Insert a chat message (messages are immutable, no updates)."""
-        if "id" not in item:
-            item["id"] = str(uuid4())
-        if "created_at" not in item:
-            item["created_at"] = datetime.now().isoformat()
-
-        async with self._get_connection() as conn:
-            columns = list(item.keys())
-            placeholders = ", ".join("?" for _ in columns)
-            values = [self._serialize_value(item[col]) for col in columns]
-
-            await conn.execute(
-                f"INSERT OR REPLACE INTO {self.table_name} ({', '.join(columns)}) VALUES ({placeholders})",
-                values
-            )
-            await conn.commit()
-        return item
 
 
 # Schema version history (append-only, never reorder):
@@ -2423,10 +2258,6 @@ class SQLiteDatabase(BaseDatabase):
         # Daily Work Operating Loop tables
         self._todos = SQLiteToDosTable[dict]("todos", self.db_path)
         self._todo_attachments = SQLiteTable[dict]("todo_attachments", self.db_path)
-        # Workspace configuration tables
-        # Chat thread tables
-        self._chat_threads = SQLiteChatThreadsTable[dict]("chat_threads", self.db_path)
-        self._chat_messages = SQLiteChatMessagesTable[dict]("chat_messages", self.db_path)
 
     async def initialize(self, skip_init: bool = False) -> None:
         """Initialize database schema.
@@ -4458,16 +4289,6 @@ class SQLiteDatabase(BaseDatabase):
         """Get the todo_attachments table (run_162b8817)."""
         return self._todo_attachments
 
-    @property
-    def chat_threads(self) -> SQLiteChatThreadsTable:
-        """Get the chat threads table."""
-        return self._chat_threads
-
-    @property
-    def chat_messages(self) -> SQLiteChatMessagesTable:
-        """Get the chat messages table."""
-        return self._chat_messages
-
     async def health_check(self) -> bool:
         """Check if the database is healthy.
 
@@ -4881,13 +4702,6 @@ class SQLiteDatabase(BaseDatabase):
             (item_id,), self.INBOX_ITEM_COLS)
         return rows[0] if rows else None
 
-    async def inbox_get_item_by_external(self, source_id: str, external_id: str) -> Optional[dict]:
-        rows = await self._inbox_fetch(
-            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items "
-            "WHERE source_id = ? AND external_id = ?",
-            (source_id, external_id), self.INBOX_ITEM_COLS)
-        return rows[0] if rows else None
-
     @staticmethod
     def _inbox_owned(owner: Optional[str], column: str = "source_kind") -> tuple[str, list]:
         """`` AND <the rows of owner>`` and its parameters (core.inbox.owners), or nothing."""
@@ -5286,23 +5100,16 @@ class SQLiteDatabase(BaseDatabase):
             await conn.commit()
             return cursor.rowcount
 
-    async def inbox_item_counts(self, skipped_since: str, owner: Optional[str] = None) -> dict[str, int]:
-        """Threads with an open item per lane (the rows ``inbox_list_items`` returns), and
-        SKIP items received since ``skipped_since`` (not what groups said, which has its own
-        list); ``owner``: only that Bot's."""
+    async def inbox_item_counts(self, owner: Optional[str] = None) -> dict[str, int]:
+        """Threads with an open item per lane (the rows ``inbox_list_items`` returns);
+        ``owner``: only that Bot's."""
         owned, params = self._inbox_owned(owner)
         async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
             rows = await (await conn.execute(
                 "SELECT lane, COUNT(*) FROM (SELECT DISTINCT lane, "
                 "CASE WHEN lane = 'proposed' THEN id ELSE source_id || char(31) || thread_key END "
                 f"FROM inbox_items WHERE state = 'open'{owned}) GROUP BY lane", params)).fetchall()
-            skipped = await (await conn.execute(
-                f"SELECT COUNT(*) FROM inbox_items WHERE lane = 'skip' AND received_at >= ?{owned} "
-                f"AND origin != 'group' AND NOT {self._INBOX_GROUP_TALK}",
-                (skipped_since, *params))).fetchone()
-        out = {lane: int(n) for lane, n in rows}
-        out["skipped"] = int(skipped[0])
-        return out
+        return {lane: int(n) for lane, n in rows}
 
     async def inbox_reply_threads(self, owner: Optional[str] = None) -> list[tuple[str, str]]:
         """``(source_id, thread_key)`` of each thread with an open item waiting on the

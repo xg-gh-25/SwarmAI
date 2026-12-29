@@ -21,7 +21,6 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import i18next from 'i18next';
 import type { TreeNode } from '../../types';
-import { DEFAULT_WORKSPACE_ID } from '../../types/workspace-config';
 import type { FileTreeItem } from './FileTreeNode';
 import { useTreeData, useSelection, CHANGED_GIT_STATUSES } from '../../contexts/ExplorerContext';
 import type { SortMode } from '../../contexts/ExplorerContext';
@@ -703,12 +702,9 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
         x: e.clientX,
         y: e.clientY,
         item: {
-          id: rootDirName,
           name: rootDirName,
           type: 'directory',
           path: rootDirName,
-          workspaceId: DEFAULT_WORKSPACE_ID,
-          workspaceName: 'SwarmWS',
         },
       });
     },

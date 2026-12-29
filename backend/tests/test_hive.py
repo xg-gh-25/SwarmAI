@@ -216,6 +216,70 @@ async def test_cascade_delete_account_removes_instances(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("what", ["account", "hive"])
+async def test_a_hive_being_built_is_not_deleted_under_its_deploy(client, what):
+    """The deploy records its machine only once AWS has made it: with the row gone by then the
+    machine runs (and bills) with nothing tracking it. The delete waits for the deploy's end."""
+    import aiosqlite
+    from database import db
+    from routers import hive as hive_router
+    launch, launched = asyncio.Event(), []
+
+    async def deploy(iid):
+        await launch.wait()
+        async with aiosqlite.connect(str(db.db_path)) as conn:       # as _update_instance does
+            cur = await conn.execute("UPDATE hive_instances SET status = 'running', "
+                                     "ec2_instance_id = 'i-new' WHERE id = ?", (iid,))
+            await conn.commit()
+        launched.append(cur.rowcount)
+
+    async def cleanup(iid):
+        cleaned.append(iid)
+    cleaned: list = []
+    hive_router._provisioner.deploy, hive_router._provisioner.cleanup = deploy, cleanup
+    hive_router._provisioner._session = AsyncMock(return_value=None)
+    acc = (await client.post("/api/hive/accounts", json={"account_id": "777888999000"})).json()["id"]
+    made = (await client.post("/api/hive/instances", json={"name": "building", "account_ref": acc})).json()["id"]
+    url = f"/api/hive/accounts/{acc}" if what == "account" else f"/api/hive/instances/{made}"
+    refused = await client.delete(url)
+    task = next(t for t in hive_router._BACKGROUND if t.get_name() == f"hive-deploy-{made[:8]}")
+    launch.set()
+    await task
+    assert launched == [1], "the machine was made for a Hive that is no longer recorded"
+    assert refused.status_code == 409 and "'building' is still being set up" in refused.json()["detail"]
+    assert cleaned == []
+    assert (await client.delete(url)).status_code == 200              # and once it is up, it goes
+    assert cleaned == [made]
+    assert (await client.get("/api/hive/instances")).json() == []
+
+
+@pytest.mark.asyncio
+async def test_a_hive_of_an_account_being_deleted_cannot_be_retried(client):
+    """A Hive in 'error' waits its turn while another is cleaned up (minutes): a Retry then
+    would build a machine for a row that is deleted at the end."""
+    import aiosqlite
+    from database import db
+    from routers import hive as hive_router
+    acc = (await client.post("/api/hive/accounts", json={"account_id": "777888999000"})).json()["id"]
+    ids = [(await client.post("/api/hive/instances", json={"name": n, "account_ref": acc})).json()["id"]
+           for n in ("first", "failed")]
+    await asyncio.sleep(0)
+    async with aiosqlite.connect(str(db.db_path)) as conn:
+        await conn.execute("UPDATE hive_instances SET status = 'running', ec2_instance_id = 'i-1' WHERE id = ?", (ids[0],))
+        await conn.execute("UPDATE hive_instances SET status = 'error' WHERE id = ?", (ids[1],))
+        await conn.commit()
+    retries = []
+
+    async def cleanup(_iid):
+        retries.append((await client.post(f"/api/hive/instances/{ids[1]}/retry")).status_code)
+    hive_router._provisioner.cleanup = cleanup
+    hive_router._provisioner._session = AsyncMock(return_value=None)
+    hive_router._provisioner.instance_exists = AsyncMock(return_value=False)
+    assert (await client.delete(f"/api/hive/accounts/{acc}")).status_code == 200
+    assert retries == [400]
+
+
+@pytest.mark.asyncio
 async def test_no_hive_route_returns_host_key(client):
     """No /api/hive route gives out the Host's own key of a Hive, nor a person key's hash;
     the old credentials and reset-password routes are gone, and a Hive's person keys go

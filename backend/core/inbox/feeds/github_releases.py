@@ -98,13 +98,11 @@ def fetch_github_releases(feed: Feed, max_age_hours: int = 48) -> list[RawSignal
                     html_url = release.get("html_url", f"https://github.com/{repo}/releases")
 
                     signals.append(RawSignal(
-                        feed_id=feed.id,
                         title=f"{repo} {name}",
                         url=html_url,
                         summary=_clean_release_body(body),
                         published=published,
                         source=f"GitHub: {repo}",
-                        tags=feed.tags,
                     ))
 
             except Exception as e:

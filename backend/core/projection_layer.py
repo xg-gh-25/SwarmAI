@@ -382,14 +382,8 @@ class ProjectionLayer:
                 _schedule_dep_provision(manifest, folder_name)
 
         # Project _shared/ utilities (used by skill generators for path resolution).
-        # Source resolution order (run_7ec79cc8 / DDD capability-package Run 3):
-        #   1. A DDD PACKAGE's own _shared (Projects/<ddd>/skills/_shared) — once the
-        #      a DDD's domain skills migrate INTO their package, _shared lives there and
-        #      is NOT in the daemon bundle anymore, so this must be found first.
-        #   2. The built-in bundle (_MEIPASS/skills/_shared frozen; backend/skills/_shared dev).
-        # Without (1), migrating _shared into the package + dropping it from the bundle
-        # would break every generator's `from project_paths import ...` at runtime.
-        import sys as _sys
+        # They live in a DDD package's own _shared (Projects/<ddd>/skills/_shared), next to
+        # the domain skills whose generators do `from project_paths import ...`.
         shared_source: Path | None = None
         ws_root = getattr(self._skill_manager, "workspace_root", None)
         if ws_root is not None:
@@ -417,12 +411,7 @@ class ProjectionLayer:
                         )
             except OSError:
                 pass
-        if shared_source is None:
-            if hasattr(_sys, "_MEIPASS"):
-                shared_source = Path(_sys._MEIPASS) / "skills" / "_shared"
-            else:
-                shared_source = Path(__file__).resolve().parent.parent / "skills" / "_shared"
-        if shared_source.is_dir():
+        if shared_source is not None:
             shared_dest = skills_dir / "_shared"
             if shared_dest.exists():
                 shutil.rmtree(shared_dest)

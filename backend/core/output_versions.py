@@ -524,7 +524,7 @@ def find(version_id: str) -> Optional[Version]:
     return None
 
 
-def restore(version_id: str, expected_revision: str, *, by: str = "person",
+def restore(version_id: str, expected_revision: str, *, by: str,
             write: Optional[Callable[[bytes], object]] = None) -> dict:
     """Put a version's content back over its file: ``{revision, version}``. The current
     content is a version first, so a restore can be undone, and the restored content is a

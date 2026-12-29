@@ -135,12 +135,10 @@ def test_overview_adds_up_and_raises_only_real_anomalies(db: Path):
     before = hashlib.sha256(db.read_bytes()).hexdigest()
     view = flow_view.landed_overview("24h")
     assert view["total"] == 15                                  # c9 and c16 are older
-    assert view["totals"] == {"new": 4, "adds": 1, "reinforced": 2, "not_kept": 8, "waiting": 0}
-    assert view["steps"] == {"captured": 15, "basic_dropped": 0, "place_dropped": 1, "moved": 2,
-                             "reinforced": 2, "known": 3, "withdrawn": 1, "older": 1, "written": 5}
+    assert view["totals"] == {"new": 4, "adds": 1, "reinforced": 2, "not_kept": 8}
+    assert view["steps"] == {"basic_dropped": 0, "place_dropped": 1, "moved": 2,
+                             "reinforced": 2, "known": 3, "written": 5}
     assert view["sources"] == {"S7": 8, "S2": 6, "S6": 1}
-    # moved and then written; the one moved and then skipped as known is not "went there"
-    assert view["moved"] == [{"from": "EVOLUTION", "to": "DDD", "count": 1}]
     by_path = {r["path"]: r for r in view["landed"]}
     improvement = by_path["Projects/SwarmAI/2-understanding/IMPROVEMENT.md"]
     assert (improvement["written"], improvement["reinforced"]) == (3, 1)
@@ -169,9 +167,9 @@ def test_units_filter_and_read_whole(db: Path):
     assert every["total"] == 15
     by_title = {item["title"]: item for item in every["items"]}
     adds = by_title["Adds one"]
-    assert (adds["group"], adds["relation"], adds["target"]) == ("adds", "adds", "R22 quota defers units body")
+    assert (adds["group"], adds["target"]) == ("adds", "R22 quota defers units body")
     assert adds["moved_from"] == "EVOLUTION"
-    assert by_title["Same one"]["relation"] == "same"
+    assert by_title["Same one"]["group"] == "reinforced"
     assert by_title["Check where units landed"]["text"] == "Search the stores for the title. " * 40
     assert by_title["Gap"]["kind"] == "todo" and by_title["Gap"]["group"] == "place"
     memory = by_title["Same as memory"]
@@ -234,12 +232,10 @@ def test_the_trend_has_one_bucket_per_hour_or_day_and_a_previous_period(db: Path
     day = flow_view.landed_overview("24h")
     assert len(day["series"]) == 24
     assert sum(p["learned"] for p in day["series"]) == day["totals"]["new"] + day["totals"]["adds"]
-    assert sum(p["captured"] for p in day["series"]) == day["total"]
     # the store reaches back past the window before: compare with it (here, nothing)
-    assert day["previous"] == {"captured": 0, "learned": 0, "reinforced": 0, "not_kept": 0}
+    assert day["previous"] == {"learned": 0}
     week = flow_view.landed_overview("7d")
     assert len(week["series"]) == 7
-    assert sum(p["captured"] for p in week["series"]) == 17          # c9 and c16 included
     month = flow_view.landed_overview("30d")
     assert len(month["series"]) == 30
     assert month["previous"] is None              # no item reaches 60 days back: no full period

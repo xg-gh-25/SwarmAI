@@ -23,42 +23,42 @@ const LONG_PATH = '/Users/someone/Desktop/workspace/a-very-long-repository-name-
 const TOKEN = 'ReferenceNumber'.repeat(8);   // plain letters: a secret scanner reads random-looking text as a key
 const SOURCE = {
   id: 'mail-1', kind: 'mail', channel_label: 'Mail', backend: 'imap', identity: 'me', interval_s: 300,
-  health: 'ok', fix: '', last_pull_at: now, last_error: '', can_send: true, detail: '', status_detail: '',
+  health: 'ok', fix: '', last_error: '', detail: '', status_detail: '',
   enabled: true, options: {}, bot: 'inbox',
 };
 const ITEM = {
   id: 'it_00000000000000b1', lane: 'reply', state: 'open', source_id: 'mail-1', source_kind: 'mail',
   channel_label: 'Mail', author: 'Developer Relations Team With A Long Display Name', author_id: 'devrel@example.com',
-  author_role: 'External sender', where: 'Mail · Inbox', received_at: now, late: false,
+  author_role: 'External sender', where: 'Mail · Inbox', received_at: now,
   ask: '开发者你好：智能体编码的实际应用（第一集）— please review the attached plan and reply before the end of the week',
   ask_sub: '',
   excerpt: `2026 年 12 月\n开发者你好\n\n探索智能体编码的无限可能，在新系列的首集视频中，了解新的工具，并认识其背后的技术团队。我们还将陆续推出四集视频，敬请关注。\n\nThe build log is at ${LONG_PATH} and the failing step is described there.\nReference: ${TOKEN}`,
-  url: 'https://example.com/message/1', priority: 1, producer: null, needs_action: true, due: null, thread_count: 3,
-  bot: 'inbox', when: '', batch: '', confidence: null,
+  url: 'https://example.com/message/1', needs_action: true, due: null, thread_count: 3,
+  when: '', batch: '', confidence: null,
 };
-const COUNTS = { reply: 1, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: now };
+const COUNTS = { sends_need_you: 0, updated_at: now };
 const TARGET = { label: 'Mail · devrel@example.com', recipients: ['devrel@example.com'], public: false, flags: [], target_sha: 'sha-1', can_send: true };
 const DRAFT = {
-  id: 'dr_1', item_id: ITEM.id, lang: 'zh', note: 'Drafted from the thread and the Brain', created_at: now,
+  id: 'dr_1', item_id: ITEM.id, note: 'Drafted from the thread and the Brain', created_at: now,
   text: `谢谢！我看过了，下周一前给你完整的反馈。日志在 ${LONG_PATH}。`,
 };
 
 // what every kind of page in Bots shows: an answer, what is due, a comment to post beside its
 // post, somebody who wrote back, the picks of the day
 const LONG_ASK = `${ITEM.ask} (${LONG_PATH})`;
-const other = (id: string, bot: string, lane: string, over: object) => ({ ...ITEM, id, bot, lane, ask: LONG_ASK, needs_action: false, ...over });
+const other = (id: string, lane: string, over: object) => ({ ...ITEM, id, lane, ask: LONG_ASK, needs_action: false, ...over });
 const GH = { source_kind: 'github', channel_label: 'GitHub', where: 'an-organisation-with-a-long-name/ExampleAutonomyFactoryDomainKnowledgeRepository' };
 const BOT_ITEMS: Record<string, object[]> = {
-  'inbox/reply': [ITEM, other('it_00000000000000b2', 'inbox', 'reply', {})],
+  'inbox/reply': [ITEM, other('it_00000000000000b2', 'reply', {})],
   'inbox/aware': [
-    other('it_00000000000000b3', 'inbox', 'aware', { needs_action: true, due: now.slice(0, 10), when: 'week' }),
-    other('it_00000000000000b4', 'inbox', 'aware', { needs_action: true, due: '2026-01-02', when: 'late' })],
-  'github/proposed': [9, 8].map((n) => other(`it_00000000000000c${n}`, 'github', 'proposed', { ...GH, confidence: n, author: 'octocat-with-a-long-login' })),
-  'github/aware': [other('it_00000000000000c1', 'github', 'aware', GH)],
-  'signals/trend': [other('it_00000000000000d1', 'signals', 'trend', { source_kind: 'feed:rss', channel_label: 'Feeds' })],
+    other('it_00000000000000b3', 'aware', { needs_action: true, due: now.slice(0, 10), when: 'week' }),
+    other('it_00000000000000b4', 'aware', { needs_action: true, due: '2026-01-02', when: 'late' })],
+  'github/proposed': [9, 8].map((n) => other(`it_00000000000000c${n}`, 'proposed', { ...GH, confidence: n, author: 'octocat-with-a-long-login' })),
+  'github/aware': [other('it_00000000000000c1', 'aware', GH)],
+  'signals/trend': [other('it_00000000000000d1', 'trend', { source_kind: 'feed:rss', channel_label: 'Feeds' })],
 };
 const pick = (i: number) => ({ title: `${LONG_ASK} ${i}`, why: ITEM.excerpt, source_label: 'github-trending', item_id: `p${i}`, url: 'https://example.com/p', less: false });
-const PICKS = { generated_at: now, points: [1, 2, 3, 4, 5].map(pick), feeds: 12, watched_repos: 3, day: now.slice(0, 10), read_from: 264,
+const PICKS = { generated_at: now, points: [1, 2, 3, 4, 5].map(pick), feeds: 12, day: now.slice(0, 10), read_from: 264,
   earlier: [{ day: '2026-01-02', points: [pick(6), pick(7)] }] };
 const bot = (id: string, name: string, over: object = {}) => ({ id, name, kind: 'bot', group: 'work', status: 'online', status_reason: '',
   status_code: 'online', status_params: {}, attention_count: 0, last_wake_at: null, waits: {}, fresh: 0, ...over });
@@ -99,7 +99,7 @@ const QUEUE = { items: [HELD, { ...HELD, id: 'ship:ship_hold:l2' }], counts: { b
 // outputs: a file with a title without a break, a long one, one of many files, a deck being revised
 const OUTPUT_TITLES = [TOKEN, LONG_ASK, null];
 const OUTPUTS = Array.from({ length: 40 }, (_, i) => ({ path: `Knowledge/Reports/a-very-long-folder-name-${i % 9}/${LONG_PATH.split('/').pop()}-${i}.md`,
-  role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: now, lastTouched: now, displayLabel: '', starred: i === 1, title: OUTPUT_TITLES[i % 3] }));
+  role: 'Deliverables', kind: 'content', lastTouched: now, displayLabel: '', starred: i === 1, title: OUTPUT_TITLES[i % 3] }));
 const WORKS = { skipped: 0, works: [{ path: 'Projects/x/assets/deck', in_workspace: true, kind: 'deck', title: LONG_ASK, brain: TOKEN, slide_count: 31, current: 'v004', latest: 'v004',
   status: 'ok', updated: now, open: { scope: ['a', 'b'], note: LONG_ASK, at: now }, versions: [], thumbnail: null, main_output: null, in_progress: true }] };
 

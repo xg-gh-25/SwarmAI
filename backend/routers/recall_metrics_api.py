@@ -5,7 +5,7 @@ architecture.md §3.5). Run 2 landed the collecting substrate (core/recall_metri
 recall_metrics SQLite table); this exposes it.
 
     GET /api/recall/knowledge
-        → {generated_at, window_days, contexts:{ctx:{runs, hits, prev_runs, prev_hits}},
+        → {contexts:{ctx:{runs, hits, prev_runs, prev_hits}},
            stores:{projects, general, sessions, archives}}
       The C&M overlay's 知识 tab ("when knowledge is needed, is it found?"): how many
       recalls ran and brought something back in the last 7 days and the 7 before, per
@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -110,8 +109,6 @@ async def get_recall_knowledge() -> dict:
         logger.warning("recall knowledge: store counts failed: %s", files)
         files = {"projects": None, "general": None, "archives": None}
     return {
-        "generated_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
-        "window_days": KNOWLEDGE_WINDOW_DAYS,
         "contexts": hits,
         "stores": {**files, "sessions": sessions},
     }

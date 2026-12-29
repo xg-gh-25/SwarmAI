@@ -50,23 +50,6 @@ def test_failing_job_says_it_keeps_running(monkeypatch):
     assert refs == "job gh-evening"
 
 
-def test_escalation_lists_options_and_pick(monkeypatch):
-    import core.escalation as esc_mod
-    _projects(monkeypatch, ["SwarmAI"])
-    esc = SimpleNamespace(id="esc_1", level=int(esc_mod.Level.BLOCK), title="Which DB to use?",
-                          situation="Two stores disagree.", recommendation="Keep SQLite",
-                          options=[SimpleNamespace(label="SQLite", is_recommendation=True),
-                                   SimpleNamespace(label="Postgres", is_recommendation=False)])
-    monkeypatch.setattr(esc_mod, "get_open_escalations", lambda ws, p: [esc])
-    it = aa._collect_escalations(Path("/ws"))[0]
-    body, refs = _plain(it)
-    assert it.title == "Answer a question SwarmAI is stuck on"
-    assert it.summary == "Which DB to use?"
-    assert "Options: SQLite (recommended); Postgres" in body
-    assert "SwarmAI's pick: Keep SQLite" in body
-    assert refs == "escalation esc_1"
-
-
 def test_prompt_drops_empty_facts_and_refs():
     msg = aa._prompt("Do it.", [("A", ""), ("B", "b")], ["", "run r"])
     assert msg == "Do it.\n\nB: b\n\nReferences: run r"

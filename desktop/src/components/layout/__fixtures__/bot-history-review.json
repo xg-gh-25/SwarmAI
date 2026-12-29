@@ -100,30 +100,14 @@
   }
  ],
  "report": {
-  "days": 7,
-  "since": "2026-12-01T09:00:00+00:00",
   "wakes": {
    "quiet": 0,
    "done": 3,
    "failed": 1
   },
-  "threads": 3,
-  "actions": {
-   "draft_review": {
-    "allow": 3,
-    "hold": 0,
-    "refuse": 0
-   },
-   "publish_review": {
-    "allow": 1,
-    "hold": 0,
-    "refuse": 0
-   }
-  },
   "drafts": 0,
   "messages": 1,
   "digests": 0,
-  "measures": {},
   "rows": []
  },
  "lines": {}

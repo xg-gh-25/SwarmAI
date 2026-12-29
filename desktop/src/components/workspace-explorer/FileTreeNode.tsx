@@ -16,14 +16,8 @@
  *
  * Retained for backward compatibility with chat and layout components.
  */
-import type { GitStatus } from '../../types';
-
 export interface FileTreeItem {
-  id: string;
   name: string;
   type: 'file' | 'directory';
   path: string;
-  workspaceId: string;
-  workspaceName: string;
-  gitStatus?: GitStatus;
 }

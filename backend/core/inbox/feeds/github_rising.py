@@ -99,7 +99,7 @@ def fetch_github_rising(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]:
             """Add one search's repositories to ``found``; returns how many match in all."""
             data = search.run(query, created_from)
             for repo in data.get("items") or []:
-                signal = _signal(feed, repo, now)
+                signal = _signal(repo, now)
                 if signal is not None:
                     found.setdefault(signal.url, signal)
             return int(data.get("total_count") or 0)
@@ -131,7 +131,7 @@ def fetch_github_rising(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]:
     return signals
 
 
-def _signal(feed: Feed, repo: Any, now: datetime) -> Optional[RawSignal]:
+def _signal(repo: Any, now: datetime) -> Optional[RawSignal]:
     """One repository of the answer, or None when it is not usable or its stars look bought."""
     try:
         slug = str(repo["full_name"])
@@ -150,13 +150,11 @@ def _signal(feed: Feed, repo: Any, now: datetime) -> Optional[RawSignal]:
         facts.append(language)
     description = " ".join(str(repo.get("description") or "").split())
     return RawSignal(
-        feed_id=feed.id,
         title=slug,
         url=f"https://github.com/{slug}",      # the same address as the Trending feed's: one item
         summary="\n".join(filter(None, (description, " · ".join(facts)))),
         published=now,                         # rising now; its age is in the summary
         source="GitHub",
-        tags=feed.tags + ([language.lower()] if language else []),
         heat=per_day,
         heat_unit="stars_per_day",
     )

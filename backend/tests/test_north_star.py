@@ -32,7 +32,7 @@ def _trend(now, before, direction, margin=11, low=0.18, high=0.40):
                           {"from": 16, "to": None, "now": {"judged": 80, "corrected": 80},
                            "before": {"judged": 70, "corrected": 33}}],
             "difference": round(now - before, 4), "low": low, "high": high, "margin": margin,
-            "direction": direction, "min_judged": 10}
+            "direction": direction}
 
 
 LEVEL = {

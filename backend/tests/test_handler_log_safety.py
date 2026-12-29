@@ -38,7 +38,7 @@ gets ignored, so they are load-bearing):
     scopes it does not live in.
   * A name the HANDLER ITSELF assigns before use is safe, even if the try body also
     assigned it (``except Exception as e: error_msg = f"...{e}"; logger.error(error_msg)``
-    is correct, and initialization_manager.reset_to_defaults does exactly that).
+    is correct).
   * Assignments textually BEFORE the try, and function parameters, are safe.
 """
 
@@ -380,5 +380,5 @@ def test_unbound_detector_fires_and_is_specific():
     )
     assert _findings(rebound_in_handler, find_unbound_risks) == [], (
         "flagged a name the handler REASSIGNS before logging — the try-body binding is "
-        "irrelevant there (initialization_manager.reset_to_defaults does exactly this)"
+        "irrelevant there"
     )

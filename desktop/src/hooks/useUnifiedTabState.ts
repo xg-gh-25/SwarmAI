@@ -341,10 +341,6 @@ export interface UnifiedTab {
    *  placeholder could not be correlated still finalizes (no "Thinking forever").
    *  Cleared/re-armed on each result; NEVER set on the delta path. */
   _turnEndReconcileTimer?: ReturnType<typeof setTimeout>;
-  /** Set true when the reconcile loop force-cleared this tab but the DB-recovery
-   *  fetch failed (backend unreachable) — leaving a frozen partial response.
-   *  The backend-recovered handler retries the DB reconcile for flagged tabs. */
-  _dbReconcileFailed?: boolean;
 
   /** Set when a CONNECTION-PHASE send exhausted all reconnect attempts while the
    *  backend was unreachable (e.g. a daemon redeploy ~60s outage >> the ~7s

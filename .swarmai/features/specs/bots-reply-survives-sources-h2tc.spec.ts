@@ -7,19 +7,19 @@ import { test, expect, type Route } from '@playwright/test';
 const now = new Date().toISOString();
 const SOURCE = {
   id: 'slack-1', kind: 'slack', channel_label: 'Slack', backend: 'slack', identity: 'me', interval_s: 300,
-  health: 'ok', fix: '', last_pull_at: now, last_error: '', can_send: true, detail: '', status_detail: '',
+  health: 'ok', fix: '', last_error: '', detail: '', status_detail: '',
   enabled: true, options: {}, bot: 'inbox',
 };
 const ITEM = {
   id: 'it_00000000000000a1', lane: 'reply', state: 'open', source_id: 'slack-1', source_kind: 'slack',
   channel_label: 'Slack', author: 'Priya', author_id: 'U0PRIYA01', author_role: '', where: 'Slack DM',
-  received_at: now, late: false, ask: 'Can you review the launch plan?', ask_sub: '', excerpt: 'Can you review the launch plan by Friday?',
-  url: '', priority: 1, producer: null, needs_action: false, due: null, thread_count: 1,
-  bot: 'inbox', when: '', batch: '', confidence: null,
+  received_at: now, ask: 'Can you review the launch plan?', ask_sub: '', excerpt: 'Can you review the launch plan by Friday?',
+  url: '', needs_action: false, due: null, thread_count: 1,
+  when: '', batch: '', confidence: null,
 };
-const COUNTS = { reply: 1, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: now };
+const COUNTS = { sends_need_you: 0, updated_at: now };
 const TARGET = { label: 'Slack DM · Priya', recipients: ['U0PRIYA01'], public: false, flags: [], target_sha: 'sha-1', can_send: true };
-const DRAFT = { id: 'dr_1', item_id: ITEM.id, text: `Yes, I will look at it today. ${'The dates and the owners are what I read first. '.repeat(12)}That is all.`, lang: 'en', note: '', created_at: now };
+const DRAFT = { id: 'dr_1', item_id: ITEM.id, text: `Yes, I will look at it today. ${'The dates and the owners are what I read first. '.repeat(12)}That is all.`, note: '', created_at: now };
 
 const INBOX = { id: 'inbox', kind: 'channel', group: 'work', status: 'online', status_code: 'online', status_params: {}, status_reason: '',
   attention_count: 1, waits: { reply: 1 }, waiting: 1, fresh: 0, last_wake_at: now, sources: ['slack-1'] };

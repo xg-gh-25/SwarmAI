@@ -124,24 +124,10 @@ class TestGitHubTrendingAdapterBasic:
         signals = fetch_github_trending(feed)
 
         sig = signals[0]
-        assert sig.feed_id == "github-trending-test"
         assert sig.title == "mattpocock/skills"
         assert "Skills for Real Engineers" in sig.summary
         assert sig.url == "https://github.com/mattpocock/skills"
         assert sig.source == "Shell"  # language as source
-        assert "github" in sig.tags
-
-    def test_stars_today_in_score(self, mock_trending_response):
-        """stars_today normalized to 0-1 (500+ = 1.0) for fair cross-feed scoring."""
-        from core.inbox.feeds.github_trending import fetch_github_trending
-
-        feed = _make_github_trending_feed()
-        signals = fetch_github_trending(feed)
-
-        # 5645 stars/day → min(5645/500, 1.0) = 1.0
-        assert signals[0].score == 1.0
-        # 498 stars/day → min(498/500, 1.0) = 0.996
-        assert 0.99 <= signals[1].score <= 1.0
 
     def test_top_n_limits_results(self):
         """top_n config limits number of repos returned."""

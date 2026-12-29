@@ -111,24 +111,6 @@ def _r2(r: Rig, handout: dict, finding_id: str, status: str) -> None:
         f"r2-{status}-{len(r.events())}")
 
 
-def test_a_re_address_without_fix_files_shows_r2_the_findings_own_file(rig):
-    """Review fix: R2 and the proof judge the same files. Pass 1 named the guide; pass 2
-    names nothing, so R2 sees the finding's own file, as the proof will judge it. The
-    finding is a HIGH: after R2 only an open HIGH gets the visit's one more pass (design
-    2026-10-31-pipeline-review-close-and-landing-route §3 change 1)."""
-    (row,) = _r1(rig, _row("design", "backend/core/mod.py", severity="HIGH"))
-    fid = row["canonical_id"]
-    rig.edit({"docs/guide.md": DOC + "\nThe boundary is intended.\n"})
-    out = _addressed(rig, fid, {"fix_files": ["docs/guide.md"]})
-    _r2(rig, out["handouts"][0], fid, "OPEN")
-    rig.edit({"backend/core/mod.py": MOD.replace("the old note", "the new note")})
-    out = rig.v1("review-address", "--artifact", rig.artifact("address2", {"pass": 2, "items": [
-        {"finding_id": fid, "hunk": "@@ the note"}]}))
-    assert out.get("ok") is True, out
-    text = Path(out["handouts"][0]["path"]).read_text(encoding="utf-8")
-    assert "+# the new note" in text and "+The boundary is intended." not in text
-
-
 def _closed_on_the_guide(r: Rig) -> str:
     (row,) = _r1(r, _row("design", "backend/core/mod.py"))
     fid = row["canonical_id"]

@@ -8,7 +8,7 @@ import type { Product } from '../../services/radar';
 
 const RUN = 'so_0123456789ab';
 const file = (path: string, lastTouched = '2026-09-29T10:00:00Z'): Product => ({
-  path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: lastTouched, lastTouched,
+  path, role: 'Deliverables', kind: 'content', lastTouched,
 });
 const one = (paths: string[], runTitle?: (id: string) => string | undefined) => {
   const got = groupOutcomes(paths.map((p) => file(p)), runTitle);

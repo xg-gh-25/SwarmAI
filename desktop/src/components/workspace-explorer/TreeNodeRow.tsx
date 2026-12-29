@@ -215,13 +215,9 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
 
   const handleDragStart = useCallback((e: React.DragEvent) => {
     const payload: FileTreeItem = {
-      id: node.path,
       name: node.name,
       type: node.type as 'file' | 'directory',
       path: node.path,
-      workspaceId: '',
-      workspaceName: '',
-      gitStatus: node.gitStatus,
     };
     e.dataTransfer.setData('application/json', JSON.stringify(payload));
     // Also set a custom type for tree-internal moves

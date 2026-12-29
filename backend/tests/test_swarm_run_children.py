@@ -203,9 +203,9 @@ def test_the_lead_runs_owner_is_woken_for_its_children(leads, monkeypatch):
     monkeypatch.setattr(swarm_out_record, "actionable", lambda r, asks: True)
     data = {"runs": [_child(), _child(dispatch_id="so_dddddddddddd", parent_run=None,
                                       dispatched_from="s-abc123")], "asks": []}
-    assert swarm_out_wake.candidates(data) == {LEAD: [DID], "s-abc123": ["so_dddddddddddd"]}
+    assert swarm_out_wake._candidates(data)[0] == {LEAD: [DID], "s-abc123": ["so_dddddddddddd"]}
     leads[RUN] = swarm_run.Lead(RUN, "Lib", "s-new002", "active", "build")
-    assert swarm_out_wake.candidates(data)["s-new002"] == [DID]
+    assert swarm_out_wake._candidates(data)[0]["s-new002"] == [DID]
 
 
 def test_the_lead_run_is_read_from_its_audit_log_and_follows_a_takeover(tmp_path, monkeypatch):
@@ -342,12 +342,12 @@ def test_another_version_of_a_frozen_brain_is_not_put_where_the_run_uses_it(lead
     _fake_hive(monkeypatch, "0" * 64)
     monkeypatch.setattr(swarm_out, "_read_log", lambda: [])
     _child_dispatch(rev, wp="W1")
-    log = [{"dispatch_id": DID, "parent_run": RUN, "wp": "W1", "project": "Lib", "hive_id": "i1"}]
+    log = [{"dispatch_id": DID, "parent_run": RUN, "wp": "W1", "project": "Lib", "hive_id": "hive3"}]
     monkeypatch.setattr(swarm_out, "_read_log", lambda: log)
     (b / "2-understanding" / "PRODUCT.md").write_text("# PRODUCT\nanother version\n")
     plain = dict(execution="native", returns="commits", seen_revision=rev, dispatched_from="s-abc123",
                  dispatched_by="agent")
-    with pytest.raises(swarm_out.SwarmOutError, match="holds Lib for a running Swarm Run"):
+    with pytest.raises(swarm_out.SwarmOutError, match=r"no Hive can take Lib's task now \(hive3: held\); nothing was sent"):
         asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "x", "y", **plain))
     # the run's own children may go there, and once it has ended anyone may
     _child_dispatch(rev, wp="W2")
@@ -513,9 +513,9 @@ def test_the_wake_leaves_out_an_ended_runs_children_and_says_both_when_both_chan
     monkeypatch.setattr(swarm_out_record, "owner_alive", lambda r: True)
     monkeypatch.setattr(swarm_out_record, "actionable", lambda r, asks: True)
     kid, mine = _child(), {"dispatch_id": "so_dddddddddddd", "dispatched_from": LEAD, "stage": "awaiting"}
-    assert wake.candidates({"runs": [kid, mine]}) == {LEAD: [DID, "so_dddddddddddd"]}
+    assert wake._candidates({"runs": [kid, mine]})[0] == {LEAD: [DID, "so_dddddddddddd"]}
     leads[RUN] = swarm_run.Lead(RUN, "Lib", LEAD, "completed", "reflect")
-    assert wake.candidates({"runs": [kid, mine]}) == {LEAD: ["so_dddddddddddd"]}
+    assert wake._candidates({"runs": [kid, mine]})[0] == {LEAD: ["so_dddddddddddd"]}
     assert wake.MIXED_WAKE_TEXT.startswith(wake.RUN_MARKER) and "swarm_out accept" in wake.MIXED_WAKE_TEXT
 
 

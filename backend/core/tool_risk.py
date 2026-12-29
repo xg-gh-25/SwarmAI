@@ -30,7 +30,7 @@ No verb, word or name list decides anything: a tool called ``FooUpdateTask`` or
 ONE-DIRECTION RULE (invariant): ``decide`` names the class; the gates decide the action.
 This module imports nothing from security_hooks (``test_tool_risk``).
 
-Public: ``RiskClass``, ``Verdict``, ``decide``, ``decide_live``, ``classify``,
+Public: ``RiskClass``, ``Verdict``, ``decide``, ``decide_live``,
 ``annotation_class``, ``user_overrides``, ``overrides_path``.
 """
 
@@ -144,11 +144,6 @@ def decide_live(tool_name: str, session_context: Optional[dict] = None) -> Verdi
     return decide(tool_name, overrides=lambda n: user_overrides(n, ident),
                   table=lambda n: md.table_effect(n, session_context),
                   annotations=_annotations)
-
-
-def classify(tool_name: str, **sources: Any) -> RiskClass:
-    """``decide(...).risk``."""
-    return decide(tool_name, **sources).risk
 
 
 def overrides_path() -> Path:

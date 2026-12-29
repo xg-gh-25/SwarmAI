@@ -34,12 +34,12 @@ def _race_first_write(monkeypatch):
     real = writer._execute_plan
     calls = []
 
-    def race_once(conn, plan):
+    def race_once(conn, plan, **kw):
         calls.append(1)
         if len(calls) == 1:
             writer._defer(conn, plan, "user_race")
             return "deferred"
-        return real(conn, plan)
+        return real(conn, plan, **kw)
     monkeypatch.setattr(writer, "_execute_plan", race_once)
 
 

@@ -48,9 +48,8 @@ change's state was read (``live_at``); one never read, or read longer ago than
 or a merged, abandoned or unknown one the store read earlier (a change the store holds as
 merged with every comment fixed, ``settled_entry``, is never stale: nothing of it can
 change; an abandoned one is read seldom and goes stale that much later,
-``GIVEN_UP_EVERY_S``); ``read_late``: its last read is older than ``late_s``, so the page says when it was;
-``live_error`` says why (the last read failed,
-or it was not read yet). Comments read are shown even when the change's state could not
+``GIVEN_UP_EVERY_S``); ``read_late``: its last read is older than ``late_s``, so the page says when it was.
+Comments read are shown even when the change's state could not
 be (its two reads are apart); a comment with no stored state is ``unknown``.
 
 **A status is never guessed**: a word a source does not know, or no word at all, is
@@ -113,18 +112,10 @@ into the review's body).
 
 A blocking comment counts as open in every state but ``fixed`` (on a merged change also when
 it is fixed since): the advice never says
-approve while a blocking finding may still stand. ``NEED_YOU`` are the advices of rows that
-need the person (the page's first group).
-
-**Counts** (``counts``): ``reviewed`` (rows), ``need_you`` (rows by advice), ``approve`` /
-``reviewing`` / ``cancelled`` / ``done`` (rows by group), ``unfixed`` (findings that wait),
-``blocking`` (blocking findings over all rows), ``blocking_open`` (the rows' own: not
-``fixed``, nor fixed since), ``for_you`` (for-you items over all rows), ``summaries`` (summary findings) and
-``silent`` (rows with no finding and nothing for the person), ``fixed`` (findings of that
-group) and ``wakes`` (the Bot's wakes in the window).
+approve while a blocking finding may still stand.
 
 Public: ``rows``, ``items``, ``advice``, ``latest``, ``read_live``, ``needs_live``, ``settled_entry``,
-``NEED_YOU``, ``CHOICES``, ``DAYS``, ``MAX_DAYS``.
+``CHOICES``, ``DAYS``, ``MAX_DAYS``.
 """
 from __future__ import annotations
 
@@ -136,7 +127,6 @@ from typing import Any, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
-NEED_YOU = frozenset({"fix_after_merge", "wait", "dont_approve"})
 STATUSES = ("open", "merged", "abandoned", "unknown")
 #: an abandoned change is read this seldom, to see whether it was opened again
 GIVEN_UP_EVERY_S = 3600.0
@@ -573,7 +563,7 @@ def _row(record: dict, records: list[dict], entry: Optional[dict], *, live: bool
     fresh = settled or _fresh(entry, now, stale_s)
     stale = live and not fresh
     late = live and not settled and not _fresh(entry, now, stale_s if late_s is None else late_s)
-    error, newer = "", None
+    newer = None
     state = (entry or {}).get("state") if isinstance((entry or {}).get("state"), dict) else {}
     if live:
         # a change does not leave merged
@@ -585,10 +575,6 @@ def _row(record: dict, records: list[dict], entry: Optional[dict], *, live: bool
                 status = state["status"]
         if status in ("open", "unknown") and _pos(state.get("revision")) > _pos(record.get("revision")):
             newer = state["revision"]
-        error = str((entry or {}).get("error") or "")
-        if not error and stale:
-            error = "the state of this change was not read yet" if not state \
-                else "the state of this change was not read lately"
     if status != "merged":
         # only the code after the merge can show it: on an open change the review site says
         for f in findings:
@@ -617,7 +603,7 @@ def _row(record: dict, records: list[dict], entry: Optional[dict], *, live: bool
         "blocking_open": blocking_open, "status": status, "approved": approved,
         "approved_by": list(state.get("approved_by") or []) if approved else [],
         "newer_revision": newer, "read_late": late, "changes": _changes(entry, findings, _pos(rev)),
-        "live": not stale, "stale": stale, "live_error": error,
+        "live": not stale, "stale": stale,
         "live_at": (entry or {}).get("state_at") if live else None,
         "advice": row_advice,
         "can_approve": row_advice == "approve" and status == "open" and not approved and not stale
@@ -667,10 +653,10 @@ def rows(records: list[dict], kept: Optional[dict] = None, *, days: int = DAYS,
          now: Optional[datetime] = None, stale_s: float = 900.0, late_s: Optional[float] = None) -> dict:
     """The table (module docstring) from a Bot's ledger *records* and the stored live
     state of its changes *kept* (``review_live.load``: ``{key: entry}``), with no read of
-    any source: ``{"days", "rows", "counts", "read_at"}`` (module docstring, Counts;
-    ``read_at`` the newest state read of a shown row, None when none was). *stale_s*: how
-    old a read may be and still be fresh (``review_live.stale_after_s``); *late_s*: and not
-    be said to be old (``read_late``; ``review_live.late_after_s``; *stale_s* without one)."""
+    any source: ``{"days", "rows", "read_at"}`` (``read_at`` the newest state read of a shown
+    row, None when none was). *stale_s*: how old a read may be and still be fresh
+    (``review_live.stale_after_s``); *late_s*: and not be said to be old (``read_late``;
+    ``review_live.late_after_s``; *stale_s* without one)."""
     now = now or datetime.now(timezone.utc)
     days = max(1, min(MAX_DAYS, int(days)))
     kept = kept or {}
@@ -682,19 +668,7 @@ def rows(records: list[dict], kept: Optional[dict] = None, *, days: int = DAYS,
         out.append(_row(record, records, kept.get(str(record.get("key"))),
                         live=needs_live(record, records, comments), now=now, stale_s=stale_s,
                         late_s=late_s, comments=comments, choices=choices))
-    findings = [f for r in out for f in r["findings"]]
     since = now - timedelta(days=days)
-    wakes = sum(1 for r in records if r.get("kind") == "wake" and (_when(r.get("at")) or since) > since)
-    counts = {"reviewed": len(out), "need_you": sum(1 for r in out if r["advice"] in NEED_YOU),
-              **{g: sum(1 for r in out if r["group"] == g) for g in ("approve", "reviewing", "cancelled", "done")},
-              "unfixed": sum(1 for f in findings if f["group"] == "unfixed"),
-              "blocking": sum(1 for f in findings if f["kind"] == "blocking"),
-              "blocking_open": sum(r["blocking_open"] for r in out),
-              "for_you": sum(len(r["for_you"]) for r in out),
-              "summaries": sum(1 for f in findings if f["kind"] == "summary"),
-              "silent": sum(1 for r in out if r["silent"]),
-              "fixed": sum(1 for f in findings if f["group"] == "fixed"),
-              "wakes": wakes}
     read = [r["live_at"] for r in out if r["live_at"]]
-    return {"days": days, "rows": out, "counts": counts,
+    return {"days": days, "rows": out,
             "read_at": max(read, key=lambda a: _when(a) or since) if read else None}

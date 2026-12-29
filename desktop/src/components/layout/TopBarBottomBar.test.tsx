@@ -75,25 +75,11 @@ import { BottomBar } from './BottomBar';
 // ---------- Helpers ----------
 
 function setupMocks(overrides: {
-  sessionMeta?: {
-    topic?: string;
-    contextPct?: number | null;
-    fileCount?: number;
-    agentName?: string;
-  } | null;
+  sessionMeta?: { agentName?: string } | null;
 } = {}) {
   mockUseLayout.mockReturnValue({});
 
-  const meta = overrides.sessionMeta === undefined
-    ? null
-    : overrides.sessionMeta === null
-      ? null
-      : {
-          topic: overrides.sessionMeta.topic ?? 'Test Session',
-          contextPct: 'contextPct' in overrides.sessionMeta ? overrides.sessionMeta.contextPct : 45,
-          fileCount: overrides.sessionMeta.fileCount ?? 3,
-          agentName: overrides.sessionMeta.agentName ?? 'SwarmAI',
-        };
+  const meta = overrides.sessionMeta ? { agentName: overrides.sessionMeta.agentName ?? 'SwarmAI' } : null;
 
   mockUseSessionMeta.mockReturnValue({
     activeSessionMeta: meta,
@@ -147,7 +133,7 @@ describe('TopBar', () => {
   });
 
   it('does not render context ring (moved to ChatInput)', () => {
-    setupMocks({ sessionMeta: { contextPct: 72 } });
+    setupMocks({ sessionMeta: {} });
     renderTopBar();
     // No SVG ring in TopBar anymore
     const bar = screen.getByTestId('top-bar');
@@ -173,7 +159,6 @@ function renderBottomBarWithHealth(
   const healthValue: HealthContextValue = {
     health: {
       status,
-      consecutiveFailures: status === 'connected' ? 0 : 3,
     },
     triggerHealthCheck: vi.fn(),
   };

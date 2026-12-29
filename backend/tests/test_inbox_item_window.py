@@ -114,8 +114,9 @@ async def test_list_and_counts_sweep_before_they_answer(slack):
     old = await ib.add_item("old", lane="aware", channel="D0OLD", hours_ago=9 * DAY_H)
     new = await ib.add_item("new", lane="aware", channel="D0NEW")
     async with fx.client() as http:
-        counts = (await http.get("/api/inbox/counts")).json()
-        assert counts["aware"] == 1
+        assert (await http.get("/api/inbox/counts")).status_code == 200
+        assert (await _item(old["id"]))["state"] == "dismissed", "the counts sweep"
+        assert (await store.counts())["aware"] == 1
         await ib.add_item("old2", lane="aware", channel="D0OLD2", hours_ago=9 * DAY_H)
         listed = [r["id"] for r in (await http.get("/api/inbox/items", params={"lane": "aware"})).json()]
     assert listed == [new["id"]]
@@ -261,10 +262,10 @@ async def test_the_bots_messages_are_skip_and_never_a_candidate(slack, monkeypat
     other = ib.message("p1", channel="D0PRIYA01")
     row = await db.inbox_get_source("slack-1")
     await runner.ingest(row, ib.ME, store.SourceCategory.CONVERSATION, [notice, other])
-    stored = await db.inbox_get_item_by_external("slack-1", "n1")
+    stored = await fx.item_by_external("slack-1", "n1")
     assert stored["lane"] == "skip" and stored["triaged_at"] and _meta(stored)["product_notice"]
     assert offered == ["p1"], "no model answer can raise the product's own notice"
-    assert (await db.inbox_get_item_by_external("slack-1", "p1"))["lane"] == "reply"
+    assert (await fx.item_by_external("slack-1", "p1"))["lane"] == "reply"
 
 
 async def test_the_bots_items_stored_before_are_dismissed_at_the_first_sweep(slack):

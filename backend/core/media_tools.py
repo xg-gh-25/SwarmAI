@@ -168,10 +168,10 @@ class Source:
 PUBLISHER = Source("publisher")
 
 
-def swarmai_release(release: str, repo: str | None = None) -> Source:
+def swarmai_release(release: str) -> Source:
     """SwarmAI's own GitHub Release of *release* (``scripts/media-tools/release_ffmpeg.py`` publishes it)."""
     return Source("swarmai-release",
-                  f"https://github.com/{repo or RELEASE_REPO}/releases/download/{mirror_tag(release)}/")
+                  f"https://github.com/{RELEASE_REPO}/releases/download/{mirror_tag(release)}/")
 
 
 @dataclass(frozen=True)
@@ -259,7 +259,7 @@ def _target(key: tuple[str, str]) -> str:
     return f"{key[0]}-{key[1]}"
 
 
-def swarmai_pin(key: tuple[str, str], entry: Mapping, fallback: Pin | None, *, repo: str | None = None,
+def swarmai_pin(key: tuple[str, str], entry: Mapping, fallback: Pin | None, *,
                 base: str | None = None) -> Pin:
     """The pin of SwarmAI's build of *key* from its manifest *entry* (release, file, sha256, size,
     ffmpeg_version, x264_commit). *base* replaces the release's download folder (tests, a local check).
@@ -273,21 +273,20 @@ def swarmai_pin(key: tuple[str, str], entry: Mapping, fallback: Pin | None, *, r
     if not re.fullmatch(r"[0-9a-f]{64}", sha) or not isinstance(size, int) or size <= 0 \
             or not entry.get("ffmpeg_version"):
         raise ValueError(f"{target}: the manifest entry has no SHA-256, size or FFmpeg version: {dict(entry)}")
-    repo = repo or RELEASE_REPO
-    if base is None and not repo:
+    if base is None and not RELEASE_REPO:
         raise ValueError("pins.json names no release repository")
-    source = Source("swarmai-release", base) if base is not None else swarmai_release(release, repo)
+    source = Source("swarmai-release", base) if base is not None else swarmai_release(release)
     top = name[: -len(ext)]
     members = {f"ffmpeg{exe}": f"{top}/ffmpeg{exe}", f"ffprobe{exe}": f"{top}/ffprobe{exe}",
                "LICENSE.txt": f"{top}/COPYING.GPLv2.txt", "BUILD-INFO.txt": f"{top}/BUILD-INFO.txt"}
     return Pin(id=f"ffmpeg-{release}-swarmai-{target}", version=str(entry["ffmpeg_version"]), publisher="SwarmAI",
-               licence=_GPL2, source=f"https://github.com/{repo}/releases/tag/{mirror_tag(release)}",
+               licence=_GPL2, source=f"https://github.com/{RELEASE_REPO}/releases/tag/{mirror_tag(release)}",
                archives=(Archive(source.base + name, sha, size, members),), sources=(source,),
                x264_commit=entry.get("x264_commit"), build="swarmai", fallback=fallback)
 
 
 def pins_from_manifest(manifest: Mapping, publisher: Mapping[tuple[str, str], Pin] | None = None, *,
-                       repo: str | None = None, base: str | None = None) -> dict[tuple[str, str], Pin]:
+                       base: str | None = None) -> dict[tuple[str, str], Pin]:
     """Each of ``PLATFORMS``' pin: SwarmAI's build (the platform's publisher pin as its fallback, when it
     has one) when *manifest* names its target, else the publisher pin. An entry that cannot be read leaves
     its platform on the publisher pin; a platform with neither gets no pin."""
@@ -299,7 +298,7 @@ def pins_from_manifest(manifest: Mapping, publisher: Mapping[tuple[str, str], Pi
         pub, entry = publisher.get(key), targets.get(_target(key))
         if entry is not None:
             try:
-                pins[key] = swarmai_pin(key, entry if isinstance(entry, Mapping) else {}, pub, repo=repo, base=base)
+                pins[key] = swarmai_pin(key, entry if isinstance(entry, Mapping) else {}, pub, base=base)
                 continue
             except ValueError as exc:
                 logger.warning("media tools: %s; %s", exc,

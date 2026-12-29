@@ -118,7 +118,7 @@ export function RunOverlay({ runs, asks, answered = [], order, id, onSelect, onS
           <div className="rp-in">
             {/* its own per run: nothing typed, opened or on its way for one run is another's */}
             <RunBody key={id} frame={frame} rootRef={dialogRef} r={r} runs={runs} asks={asks} answered={answered} attempts={attempts?.get(id) ?? []} now={now}
-              onReload={onReload} onClose={onClose} onLeave={onClose} onReview={onReview} />
+              onReload={onReload} onClose={onClose} onReview={onReview} />
           </div>
         </div>
       </div>

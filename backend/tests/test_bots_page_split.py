@@ -188,7 +188,6 @@ async def test_a_proposed_reply_is_withdrawn_when_its_thread_is_closed(inbox, mo
 
 
 async def test_a_build_notice_is_stored_out_of_sight_and_never_sent_to_the_model(inbox, monkeypatch):
-    from database import db
     row = await fx.add_source("github-1", "github")
     given = []
 
@@ -201,7 +200,7 @@ async def test_a_build_notice_is_stored_out_of_sight_and_never_sent_to_the_model
     await runner.ingest(row, fx.ME, SourceCategory.CONVERSATION, [build, fx.msg("human", thread=6)])
     await runner.ingest(row, fx.ME, SourceCategory.CONVERSATION, [])
     assert set(given) == {"human"}
-    assert (await db.inbox_get_item_by_external("github-1", "ci"))["lane"] == "skip"
+    assert (await fx.item_by_external("github-1", "ci"))["lane"] == "skip"
 
 
 async def test_another_bots_source_closes_a_loop_kept_from_before_and_opens_none(inbox, monkeypatch):

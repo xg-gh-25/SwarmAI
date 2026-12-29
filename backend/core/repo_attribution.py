@@ -49,9 +49,6 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: how long the off-roots read from the bindings is reused by a caller that asks for it
-#: (repo_guidance, on every tool call); the landings and the commit check read fresh
-CACHE_TTL_S = 60.0
 GIT_TIMEOUT_S = 5.0
 #: a HEAD reflog entry older than this was not made by the command just run (a commit
 #: that failed leaves the previous HEAD): the check says nothing about it

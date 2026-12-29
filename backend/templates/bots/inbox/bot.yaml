@@ -4,5 +4,4 @@ inputs: [inbox]
 triggers:
   - input: inbox
   - timer: "08:30"
-headline: handled_by_hand_share
 report: weekly

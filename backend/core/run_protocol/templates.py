@@ -9,13 +9,13 @@ token is and where to find it. ``tests/test_pipeline_v1_templates.py`` sends eve
 template, its tokens filled with a real run's values, through the real entry point:
 a schema change that a template no longer meets turns that test red.
 
-Public: ``KINDS``, ``template(kind)``, ``fill(value, values)``.
+Public: ``KINDS``, ``template(kind)``.
 """
 from __future__ import annotations
 
 import copy
 import json
-from typing import Any, Mapping
+from typing import Any
 
 PLACEHOLDERS = {
     "<FILE>": "a file the change edits, from the repository root",
@@ -140,11 +140,3 @@ def template(kind: str) -> dict[str, Any]:
     text = json.dumps(document)
     used = {token: why for token, why in PLACEHOLDERS.items() if token in text}
     return {"kind": kind, "document": document, "placeholders": used}
-
-
-def fill(value: Any, values: Mapping[str, str]) -> Any:
-    """*value* with every placeholder token replaced by ``values[token]``."""
-    text = json.dumps(value)
-    for token, real in values.items():
-        text = text.replace(token, json.dumps(real)[1:-1])
-    return json.loads(text)

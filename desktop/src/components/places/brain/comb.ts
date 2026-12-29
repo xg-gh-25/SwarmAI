@@ -14,8 +14,8 @@ export const HIGH = 2 / Math.sqrt(3);
 export const ROW = HIGH * 0.75;
 const PER_ROW = 5;
 
-/** `x`, `y`: the left and top of the cell; `row`, `at`: its place for the arrow keys. */
-export interface Placed<T> { item: T; x: number; y: number; row: number; at: number }
+/** `x`, `y`: the left and top of the cell; `row`: its row, for the arrow keys. */
+export interface Placed<T> { item: T; x: number; y: number; row: number }
 export interface Comb<T> { cells: Placed<T>[]; cols: number; height: number }
 
 /** `brains` in order of news, `own` the fixed cells, `last` what ends the honeycomb. */
@@ -47,7 +47,7 @@ export function layComb<T>(brains: T[], own: T[], last: T[]): Comb<T> {
     return fits ? free : free - 0.5;
   });
   const left = Math.min(...starts);
-  const cells = rows.flatMap((r, row) => r.map((item, at) => ({ item, row, at, x: starts[row] - left + at, y: row * ROW })));
+  const cells = rows.flatMap((r, row) => r.map((item, at) => ({ item, row, x: starts[row] - left + at, y: row * ROW })));
   return { cells, cols: Math.max(...cells.map((c) => c.x + 1)), height: (rows.length - 1) * ROW + HIGH };
 }
 

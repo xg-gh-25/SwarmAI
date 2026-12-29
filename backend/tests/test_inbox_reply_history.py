@@ -4,7 +4,7 @@ Bedrock call faked.
 
 - A direct message (or mention) from an author the person replied to on the same source in
   the last 30 days (an item of theirs closed as replied, or a send to one) stays in REPLY
-  when the model answers AWARE, and its meta says why (``floor_reason``).
+  when the model answers AWARE.
 - Without that history the 2026-11-25 rule holds: the model may lower it to AWARE.
 - The window is 30 days, for replied items and sends alike.
 - A bot / automated sender (ceiling) and a quiet sender are unaffected, history or not; so
@@ -107,10 +107,9 @@ async def _sent_to(author: str = "U_PRIYA", *, days_ago: float = 1.0) -> None:
 
 
 async def _pull_dm(fake, ext: str = "dm", *, author: str = "U_PRIYA", **flags) -> dict:
-    from database import db
     fake.messages = [replace(fx.msg(ext, thread=1, author=author), **flags)]
     await runner.pull_source(await _source())
-    return await db.inbox_get_item_by_external("s1", ext)
+    return await fx.item_by_external("s1", ext)
 
 
 async def test_direct_message_from_an_author_replied_to_stays_in_reply(env, monkeypatch):
@@ -127,8 +126,6 @@ async def test_direct_message_from_an_author_replied_to_stays_in_reply(env, monk
     await _replied_item()
     item = await _pull_dm(env)
     assert item["lane"] == "reply", "the model may not lower a DM from someone the person answers"
-    assert json.loads(item["meta"])["floor_reason"] == triage.FLOOR_REPLIED_RECENTLY
-    assert store.item_out(item)["floor_reason"] == "replied_recently"
     assert "floor: reply while someone waits on the person's answer" in model.user_turn, \
         "the model is told the floor, and when it holds"
     assert queries == [("s1", ["U_PRIYA"], 0)], "one store query, before the model call"
@@ -139,7 +136,6 @@ async def test_history_never_lifts_an_answer_nobody_waits_on_into_reply(env, mon
     await _replied_item()
     item = await _pull_dm(env)
     assert item["lane"] == "aware", "waiting_on_reply false never lands in the reply lane"
-    assert "floor_reason" not in json.loads(item["meta"])
 
 
 async def test_a_sent_reply_to_the_author_counts_as_history(env, monkeypatch):
@@ -161,8 +157,6 @@ async def test_without_reply_history_the_model_may_lower_to_aware(env, monkeypat
     await _replied_item("U_SOMEONE_ELSE")
     item = await _pull_dm(env)
     assert item["lane"] == "aware", "the 2026-11-25 rule is unchanged for an author never answered"
-    assert "floor_reason" not in json.loads(item["meta"])
-    assert store.item_out(item)["floor_reason"] == ""
 
 
 async def test_history_on_another_source_does_not_count(env, monkeypatch):
@@ -194,7 +188,6 @@ async def test_bot_and_quiet_senders_are_unaffected(env, monkeypatch):
     quiet = await _pull_dm(env, "quiet", author="U_QUIET")
     assert bot["lane"] == "aware", "an automated sender never reaches REPLY (the ceiling wins)"
     assert quiet["lane"] == "aware", "a quiet sender never reaches REPLY"
-    assert "floor_reason" not in json.loads(bot["meta"]) and "floor_reason" not in json.loads(quiet["meta"])
 
 
 async def test_a_failing_history_query_leaves_triage_as_before(env, monkeypatch):

@@ -160,7 +160,7 @@ def _probe_aws_credentials() -> bool:
 _BEDROCK_PROFILE_PREFIXES = ("us.anthropic.", "global.anthropic.")
 
 
-def _bedrock_client(region: str | None = None):
+def _bedrock_client():
     """A bedrock control-plane client on the credentials chat uses (NOT a per-Hive-account
     session): the saved Bedrock API key as a bearer token when chat runs on one, else the
     pinned account or the default chain with sigv4 set in code. Isolated for test patching.
@@ -174,11 +174,9 @@ def _bedrock_client(region: str | None = None):
     from jobs import bedrock as jb
     key = jb.chat_api_key()
     if key:
-        return jb.bearer_client(key, region or aws_account.region(), Config(), service="bedrock")
-    session = aws_account.boto_session(region)  # no account: boto3's own default session
-    config = jb.sigv4_config(Config())
-    return (session.client("bedrock", region_name=region, config=config) if region
-            else session.client("bedrock", config=config))
+        return jb.bearer_client(key, aws_account.region(), Config(), service="bedrock")
+    session = aws_account.boto_session()  # no account: boto3's own default session
+    return session.client("bedrock", config=jb.sigv4_config(Config()))
 
 
 def _family_ge_48(short: str) -> bool:

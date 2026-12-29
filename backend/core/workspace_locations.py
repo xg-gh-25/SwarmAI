@@ -155,14 +155,14 @@ def _scan(root: str) -> dict[str, str]:
     return _parse_porcelain_z(r.stdout)
 
 
-def status_map(root: Path | str, *, fresh: bool = False) -> dict[str, str]:
+def status_map(root: Path | str) -> dict[str, str]:
     """{repo-relative path: status} for one location's local main; cached per root."""
     key = os.path.realpath(str(root))
     with _locks_guard:
         lock = _status_locks.setdefault(key, threading.Lock())
     with lock:                       # single-flight: parallel tree + summary share one scan
         hit = _status_cache.get(key)
-        if hit and not fresh and time.monotonic() - hit[0] < STATUS_TTL_S:
+        if hit and time.monotonic() - hit[0] < STATUS_TTL_S:
             return hit[1]
         status = _scan(key)
         _status_cache[key] = (time.monotonic(), status)
@@ -202,9 +202,9 @@ def last_commit_at(root: str) -> float | None:
     return value
 
 
-def summary(root: Path | str, kind: str, *, fresh: bool = False) -> dict:
+def summary(root: Path | str, kind: str) -> dict:
     """{changed, last_commit_at?} for ONE location."""
-    out: dict = {"changed": len(status_map(root, fresh=fresh))}
+    out: dict = {"changed": len(status_map(root))}
     if kind == "repo":
         out["last_commit_at"] = last_commit_at(str(root))
     return out

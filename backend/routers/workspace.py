@@ -251,22 +251,20 @@ def is_image_file(path: Path) -> bool:
 async def read_file(
     agent_id: str,
     path: str = Query(..., description="Relative path to file"),
-    base_path: str | None = Query(None, description="Custom base path for file browser")
 ):
     """Read the content of a file.
 
     Args:
         agent_id: The agent ID
         path: The relative path to the file
-        base_path: Optional custom base path (e.g., from "work in a folder" selection)
 
     Returns:
         WorkspaceFileResponse with file content and metadata
     """
-    workspace_root = get_workspace_root(agent_id, base_path)
+    workspace_root = get_workspace_root(agent_id)
 
     # Ensure workspace exists (auto-create if needed)
-    await ensure_workspace_exists(agent_id, workspace_root, base_path)
+    await ensure_workspace_exists(agent_id, workspace_root, None)
 
     # Validate and resolve the path
     file_path = validate_path(workspace_root, path)

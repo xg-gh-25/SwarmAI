@@ -133,7 +133,6 @@ export interface AuthHintResponse {
   adaDetails?: {
     accountId?: string;
     roleName?: string;
-    region?: string;
     configured?: boolean;
     keyPrefix?: string;
   };

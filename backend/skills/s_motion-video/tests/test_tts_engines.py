@@ -313,7 +313,7 @@ def test_both_engines_write_same_shapes(tmp_path, monkeypatch):
         for o in (e[sid], p[sid]):
             voice_s = tts.probe_seconds(o["mp3"])
             assert o["duration"] == tts.scene_duration(voice_s, 30)
-            assert o["duration"] >= voice_s + tts.PAD_AFTER_VOICE - 1e-6 and o["duration"] >= tts.MIN_SCENE
+            assert o["duration"] >= voice_s + tts.LEN.VOICE_PAD - 1e-6 and o["duration"] >= tts.LEN.MIN_SCENE
             assert abs(round(o["duration"] * 30) / 30 - o["duration"]) < 0.0005   # a whole frame (3 decimals)
         assert e[sid]["meta"]["engine"] == "edge" and p[sid]["meta"]["engine"] == "polly"
         assert e[sid]["meta"]["hash"] != p[sid]["meta"]["hash"]

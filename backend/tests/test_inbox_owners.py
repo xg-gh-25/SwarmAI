@@ -78,7 +78,7 @@ async def test_every_item_is_in_exactly_one_bot_and_the_three_are_everything(wor
         assert sorted(parts) == sorted(everything) and len(everything) == 4
     whole = await store.counts()
     each = [await store.counts(o) for o in owners.OWNERS]
-    for key in ("reply", "proposed", "aware", "trend", "sends_need_you", "skipped"):
+    for key in ("reply", "proposed", "aware", "sends_need_you"):
         assert whole[key] == sum(c[key] for c in each), key
     assert [c["reply"] for c in each] == [2, 1, 1]
 
@@ -86,8 +86,9 @@ async def test_every_item_is_in_exactly_one_bot_and_the_three_are_everything(wor
 async def test_the_reads_of_the_page_take_a_bot_and_say_whose_each_item_is(world):
     async with fx.client() as http:
         rows = (await http.get("/api/inbox/items?lane=aware&bot=github")).json()
-        assert [(r["source_id"], r["bot"]) for r in rows] == [("github-1", "github")]
-        assert (await http.get("/api/inbox/counts?bot=signals")).json()["trend"] == 1
+        assert [r["source_id"] for r in rows] == ["github-1"]
+        assert len((await http.get("/api/inbox/items?lane=trend&bot=signals")).json()) == 1
+        assert (await http.get("/api/inbox/counts?bot=signals")).status_code == 200
         assert (await http.get("/api/inbox/counts?bot=nobody")).status_code == 422
         bots = {s["id"]: s["bot"] for s in (await http.get("/api/inbox/sources")).json()}
         assert bots == {"slack-1": "inbox", "mail-1": "inbox", "github-1": "github", "feed": "signals"}

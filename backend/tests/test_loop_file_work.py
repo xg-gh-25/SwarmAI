@@ -162,25 +162,6 @@ def lifecycle(monkeypatch):
     return mgr, router, fired
 
 
-async def test_the_idle_hooks_read_the_input_ids_off_the_loop(lifecycle, monkeypatch):
-    from core import session_inputs
-    from core.session_unit import SessionState
-    mgr, router, fired = lifecycle
-    seen: list = []
-
-    def ids(session_id):
-        seen.append(threading.get_ident())
-        return (f"input:{session_id}",)
-    monkeypatch.setattr(session_inputs, "session_input_ids", ids)
-    units = [SimpleNamespace(session_id=f"sess-{n}", agent_id="default", state=SessionState.IDLE,
-                             _hooks_enqueued=False, last_used=-1e9, has_background_work=False,
-                             _sdk_session_id=None) for n in range(3)]
-    router.list_units.return_value = units
-    await mgr._fire_idle_hooks()
-    assert [c.input_event_ids for c in fired] == [(f"input:sess-{n}",) for n in range(3)]
-    assert off_loop(seen) and all(u._hooks_enqueued for u in units)
-
-
 async def test_the_lifecycle_loops_other_reads_run_off_the_loop(lifecycle, monkeypatch):
     import routers.settings as settings
     from core import backup_manager
@@ -200,8 +181,8 @@ async def test_the_lifecycle_loops_other_reads_run_off_the_loop(lifecycle, monke
 @pytest.mark.parametrize("sweep", ["_check_ttl", "_check_orphan_sessions"])
 async def test_a_turn_that_starts_while_the_hook_context_is_built_is_not_killed(lifecycle, monkeypatch, sweep):
     import routers.settings as settings
-    from core import session_inputs
     from core.session_unit import SessionState
+    from database import db
     mgr, router, fired = lifecycle
     monkeypatch.setattr(settings, "owned_session_ids", lambda: set())
     unit = SimpleNamespace(session_id="sess-1", agent_id="default", state=SessionState.IDLE, _hooks_enqueued=False,
@@ -209,15 +190,15 @@ async def test_a_turn_that_starts_while_the_hook_context_is_built_is_not_killed(
                            _sdk_session_id=None, _peak_tree_rss_bytes=0, kill=AsyncMock())
     router.list_units.return_value = [unit]
 
-    def ids(session_id):
+    async def count(_table, session_id):
         unit.state = SessionState.STREAMING          # the person sends just now
-        return ()
-    monkeypatch.setattr(session_inputs, "session_input_ids", ids)
+        return 3
+    monkeypatch.setattr(type(db.messages), "count_by_session", count)
     await getattr(mgr, sweep)()
     assert len(fired) == 1 and unit.kill.await_count == 0
     # still idle after it: reclaimed as before
     unit.state, unit._hooks_enqueued = SessionState.IDLE, False
-    monkeypatch.setattr(session_inputs, "session_input_ids", lambda sid: ())
+    monkeypatch.setattr(type(db.messages), "count_by_session", AsyncMock(return_value=3))
     await getattr(mgr, sweep)()
     assert unit.kill.await_count == 1
 
@@ -244,18 +225,20 @@ async def test_a_turn_that_starts_during_the_compact_is_not_killed(lifecycle, mo
 
 
 async def test_a_cancelled_context_build_leaves_the_hooks_to_a_later_pass(lifecycle, monkeypatch):
-    from core import session_inputs
+    from database import db
     mgr, _router, fired = lifecycle
-    reached, release = threading.Event(), threading.Event()
-    monkeypatch.setattr(session_inputs, "session_input_ids", lambda sid: (reached.set(), release.wait(5), ())[2])
+    reached = asyncio.Event()
+
+    async def count(_table, session_id):
+        reached.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(type(db.messages), "count_by_session", count)
     unit = SimpleNamespace(session_id="sess-1", agent_id="default", _hooks_enqueued=False, _sdk_session_id=None)
     task = asyncio.create_task(mgr.enqueue_hooks_for_unit(unit))
-    while not reached.is_set():
-        await asyncio.sleep(0.001)
+    await reached.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    release.set()
     assert unit._hooks_enqueued is False and fired == []
 
 

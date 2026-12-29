@@ -4,8 +4,8 @@
 Design: Knowledge/Designs/2026-08-08-unified-need-you-channel-design.md
 
 WHY this is a read-aggregation layer and NOT a new store/table:
-    The sources each own their lifecycle correctly (escalation has resolve,
-    a governance proposal has a decision, a run has resume). A central "attention" table
+    The sources each own their lifecycle correctly (a governance
+    proposal has a decision, a run has resume). A central "attention" table
     would force every source to dual-write → state drift — the exact lesson from
     2026-08-03-unified-review-trigger ("git is already the authority, don't build
     a new table"). So this module OWNS no state: it READS the sources' existing
@@ -17,9 +17,9 @@ The single output is `collect()` → `AttentionResult` (items + counts), consume
 
 Two tiers (design §2 — "does the user NOT-acting break something?"):
     - BLOCKING : work is STOPPED, nothing moves without the user
-                 (L2 escalation · a job failing run after run · a sign-in)
+                 (a job failing run after run · a sign-in)
     - REVIEW   : nothing is stopped; the item waits until it is decided (governance ·
-                 a staged context change). An L1 consult is no item: it goes ahead on its own.
+                 a staged context change).
 
 Who it waits on (``handler``, decided once by ``handler_of``). Needs You is where the
 person decides what only they can decide, and nothing else: the product spends the
@@ -58,7 +58,7 @@ payload: `message` is the prompt a card puts in a chat ("ask Swarm in chat"), an
 `context` holds the structured facts a Needs You card decides on directly (design
 2026-12-14-needs-you-direct-actions): the options, ids and titles each kind's buttons
 need, so the card never parses the prompt. Each button calls its own source's
-person-only route (an escalation's decide, a governance decision, a run's decision,
+person-only route (a governance decision, a run's decision,
 resume or cancel, ...); this module only reads. Fields taken from a source's own text
 (an option's label, a ToDo's title) are untrusted and are shown as plain text only.
 
@@ -136,11 +136,7 @@ AGENT_KINDS = frozenset({
     "cdf_health",       # a CDF health check fails or a destination is below target: fix the cause
     # CDF alarm events (core.ingestion.health.ALARM_KINDS), each an item of its kind
     "relation_skipped",  # a relation CDF could not record: fix what made it invalid
-    "crash",            # CDF's worker crashed: find and fix the cause
-    "gave_up",          # CDF's worker gave up on work: find and fix the cause
-    "spawn_failed",     # CDF could not start a process it needs: find and fix the cause
     "summary_failed",   # the timeline's month summary keeps failing: fix the cause
-    "baseline_restored_from_backup",  # a governed file's baseline came from a backup: check it
     "recovery_failed",  # CDF abandoned a write it could not recover: check the file, fix the cause
     "brain_skill_copy",  # a Brain's kept s_ddd-* copy: look at it, delete nothing
     "todo_stale",       # ToDos untouched for long: close the done ones, ask about the rest
@@ -183,7 +179,6 @@ def _bot_input_reason(ctx: dict) -> Optional[str]:
 #: The kinds that wait on the person, each with its reason (one of ``PERSON_REASONS``),
 #: or a rule that gives the reason for the item's state, None when it is Swarm's.
 PERSON_KINDS: dict[str, Any] = {
-    "escalation": REASON_INTENT,         # a question a run is stuck on (an L2 block)
     "governance": REASON_INTENT,         # a rule for how the OS works (the human gate)
     "context_staged": REASON_INTENT,     # an agent's change to a file read every turn
     "template_drift": REASON_INTENT,     # a product change over the person's own text
@@ -240,8 +235,6 @@ _TEXT_EN = {
     "aws_title_run": "Sign in again: run {command}",
     "aws_detail_run": ("The sign-in SwarmAI's AWS account uses has expired. Run {command} in a terminal; "
                        "SwarmAI notices within a few minutes and goes on by itself."),
-    # escalations
-    "esc_title_block": "Answer a question SwarmAI is stuck on",
     # governance
     "gov_title_fallback": "Rule proposal {id}",
     "gov_summary_seen": "Seen {n} times · SwarmAI suggests a new rule",
@@ -381,11 +374,7 @@ _TEXT_EN = {
     "cdf_title_missing_section": "Cognitive Distillation needs a target section",
     "cdf_title_stalled": "Cognitive Distillation has stopped moving",
     "cdf_title_relation_skipped": "Cognitive Distillation could not record a relation",
-    "cdf_title_crash": "Cognitive Distillation's worker crashed",
-    "cdf_title_gave_up": "Cognitive Distillation gave up on some work",
-    "cdf_title_spawn_failed": "Cognitive Distillation could not start a process",
     "cdf_title_summary_failed": "The timeline's month summary keeps failing",
-    "cdf_title_baseline_restored_from_backup": "A governed file's baseline was restored from a backup",
     "cdf_title_recovery_failed": "Cognitive Distillation abandoned a write it could not recover",
     # a failing CDF health check, or a destination below its target (core.ingestion.health_items)
     "health_check_title": "A Cognitive Distillation health check fails",
@@ -435,7 +424,6 @@ _TEXT_ZH = {
     "sign_in_also": "同一次登录还会恢复：{names}。",
     "aws_title_run": "需要重新登录：运行 {command}",
     "aws_detail_run": "SwarmAI 的 AWS 账号登录过期了。在终端运行 {command}，SwarmAI 几分钟内会发现并自己接着做。",
-    "esc_title_block": "SwarmAI 卡在一个问题上，等你回答",
     "gov_title_fallback": "规则提议 {id}",
     "gov_summary_seen": "已出现 {n} 次 · SwarmAI 建议加一条新规则",
     "gov_summary_repeated": "多次出现 · SwarmAI 建议加一条新规则",
@@ -537,11 +525,7 @@ _TEXT_ZH = {
     "cdf_title_missing_section": "认知沉淀缺一个目标小节",
     "cdf_title_stalled": "认知沉淀停住不动了",
     "cdf_title_relation_skipped": "认知沉淀没能记下一条关系",
-    "cdf_title_crash": "认知沉淀的后台进程崩溃了",
-    "cdf_title_gave_up": "认知沉淀放弃了一部分工作",
-    "cdf_title_spawn_failed": "认知沉淀没能启动所需的进程",
     "cdf_title_summary_failed": "Timeline 的月度总结一直失败",
-    "cdf_title_baseline_restored_from_backup": "一个受管文件的基线是从备份恢复的",
     "cdf_title_recovery_failed": "认知沉淀放弃了一次没能恢复的写入",
     "health_check_title": "认知沉淀的一项健康检查没通过",
     "health_check_summary": "{name} · {value}",
@@ -643,7 +627,7 @@ def _prompt(ask: str, facts: list[tuple[str, str]] = (), refs: list[str] = ()) -
 class AttentionItem:
     """One normalized "needs you" item, source-agnostic.
 
-    `id` carries a source prefix (e.g. "escalation:esc_abc") so it is globally
+    `id` carries a source prefix (e.g. "governance:GC7") so it is globally
     unique across the sources. `brain` is the owning project, or None for
     OS-level (governance). `dispatch.message` is the prompt put into a chat tab
     (the card's "Ask Swarm in chat", or its only action when the card has no buttons of
@@ -651,7 +635,7 @@ class AttentionItem:
     """
 
     id: str
-    source: str          # escalation | governance | job | ingestion | …
+    source: str          # governance | job | ingestion | …
     tier: str            # blocking | review
     brain: Optional[str]  # project name, or None for OS-level (governance)
     title: str           # plain: what is needed of the user
@@ -688,82 +672,6 @@ class AttentionResult:
 # Each collector is fail-soft: on ANY error it logs + returns [] so one broken
 # source never blanks the whole channel (the channel's value is completeness, so
 # a partial channel with a logged gap beats a crashed one).
-
-
-def _escalation_options(esc: Any) -> "tuple[list[dict[str, str]], Optional[str]]":
-    """An escalation's options for its card, ``[{id, label}]``, and the id of SwarmAI's
-    pick (the option marked as the recommendation, else the one whose label is the
-    recommendation), or None. The id is the option's index in ``esc.options``: the
-    person-only decide route maps it back to the stored label, never to a sent one."""
-    picks: list[dict[str, str]] = []
-    recommended: Optional[str] = None
-    pick = getattr(esc, "recommendation", None)
-    for i, o in enumerate(getattr(esc, "options", None) or []):
-        label = getattr(o, "label", "")
-        if not isinstance(label, str) or not label:
-            continue
-        picks.append({"id": str(i), "label": _one_line(label, 200)})
-        if recommended is None and getattr(o, "is_recommendation", False):
-            recommended = str(i)
-    if recommended is None and isinstance(pick, str) and pick:
-        recommended = next((p["id"] for p in picks if p["label"] == _one_line(pick, 200)), None)
-    return picks, recommended
-
-
-def _collect_escalations(workspace_root: Path) -> list[AttentionItem]:
-    """L2 BLOCK → BLOCKING. An L1 CONSULT is not an item: it goes ahead with SwarmAI's
-    pick when nobody answers, so it asks nothing of the person (it stays in its run's
-    chat, where it can still be overridden). L0 INFORM is resolved on creation."""
-    items: list[AttentionItem] = []
-    try:
-        from core.escalation import get_open_escalations, Level  # local import: avoid cycle
-        from routers.ddd_brain import _list_project_dirs
-
-        for pdir in _list_project_dirs():
-            project = pdir.name
-            try:
-                for esc in get_open_escalations(workspace_root, project):
-                    lvl = int(getattr(esc, "level", Level.BLOCK))
-                    if lvl != int(Level.BLOCK):
-                        continue  # CONSULT goes ahead on its own, INFORM asks nothing
-                    tier = TIER_BLOCKING
-                    options = "; ".join(
-                        o.label + (" (recommended)" if getattr(o, "is_recommendation", False) else "")
-                        for o in (getattr(esc, "options", None) or []) if getattr(o, "label", "")
-                    )
-                    # the card's buttons: one per option, by its index in esc.options (the
-                    # decide route maps the index back to the label, never trusts a label)
-                    picks, recommended = _escalation_options(esc)
-                    items.append(AttentionItem(
-                        id=f"escalation:{esc.id}",
-                        source="escalation",
-                        tier=tier,
-                        brain=project,
-                        title=_t("esc_title_block"),
-                        summary=_one_line(esc.title),
-                        detail=esc.situation or "",
-                        since=_iso(getattr(esc, "created_at", None)),
-                        dispatch={
-                            "message": _prompt(
-                                (f"SwarmAI is stuck and needs my answer "
-                                 f"on a question in the {project} brain. Explain in plain words what it is "
-                                 "asking, what the options mean and what you recommend, then wait for my decision."),
-                                [("Question", esc.title),
-                                 ("What happened", _one_line(esc.situation or "", _FACT_MAX)),
-                                 ("Options", options),
-                                 ("SwarmAI's pick", getattr(esc, "recommendation", None) or "")],
-                                [f"escalation {esc.id}"],
-                            ),
-                            "context": {"kind": "escalation", "project": project,
-                                        "escalation_id": esc.id,
-                                        "options": picks, "recommended": recommended},
-                        },
-                    ))
-            except Exception as exc:  # per-project isolation
-                logger.warning("attention: escalation read failed for %s: %s", project, exc)
-    except Exception as exc:
-        logger.warning("attention: escalation source failed: %s", exc)
-    return items
 
 
 def _collect_governance() -> list[AttentionItem]:
@@ -1775,22 +1683,9 @@ _CDF_EVENT_PROMPTS = {
                          "that names no entry, an unknown predicate or a cycle). List them ({events}), "
                          "find why the review declared those relations and fix that cause; the entries "
                          "themselves are not changed. Then mark them handled: {resolve}."),
-    "crash": ("Cognitive Distillation recorded a crash of its worker. Read the events ({events}) and "
-              "the backend log around their times, find the cause and fix it; then mark them "
-              "handled: {resolve}."),
-    "gave_up": ("Cognitive Distillation recorded that it gave up on work. Read the events ({events}) "
-                "and the backend log around their times, find the cause and fix it; then mark them "
-                "handled: {resolve}."),
-    "spawn_failed": ("Cognitive Distillation could not start a process it needs. Read the events "
-                     "({events}) and the backend log around their times, find the cause and fix it; "
-                     "then mark them handled: {resolve}."),
     "summary_failed": ("The timeline's month summary failed several times in a row. Read the recorded "
                        "errors ({events}), find the cause and fix it (the summary is tried again by "
                        "itself); then mark them handled: {resolve}."),
-    "baseline_restored_from_backup": (
-        "A governed file's baseline was restored from a backup ({events}). Check the file against "
-        "what Cognitive Distillation recorded and tell me what differs, changing nothing in the "
-        "file; then mark it handled: {resolve}."),
     "recovery_failed": ("Cognitive Distillation abandoned a planned write it could not recover "
                         "({events} names the file and the reason). Check that the target file is "
                         "intact, find why the recovery failed and fix the cause (the unit is retried "
@@ -2785,7 +2680,7 @@ def collect(
                is EXCLUDED from a per-brain query — it is OS-level, not that
                brain's pending work (this is what fixes the brain-card badge:
                _pending_count passes brain=<name> and gets a truthful count that
-               includes escalation but excludes OS-level governance).
+               excludes OS-level governance).
 
     A pipeline run, a Bot's decision and a Swarm Out run are shown and counted on their
     own surface and are no items here (AGENT.md § Escalation, Needs You admission).
@@ -2834,7 +2729,6 @@ def person_counts(workspace_root: Path) -> dict[str, dict[str, int]]:
 
 def _collect(workspace_root: Path, brain: Optional[str]) -> AttentionResult:
     items: list[AttentionItem] = []
-    items += _collect_escalations(workspace_root)
     items += _collect_governance()
     items += _collect_run_work()  # runs Swarm carries (a run's question is the Pipelines card's)
     items += _collect_jobs()

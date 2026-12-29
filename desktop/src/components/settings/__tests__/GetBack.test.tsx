@@ -15,7 +15,7 @@ vi.mock('../../../services/storeBackup', async (real) => ({ ...(await real<objec
 
 const at = (day: number, hour: number) => new Date(2026, 11, day, hour).toISOString();
 const SNAPS = [{ name: 's3', at: at(28, 10) }, { name: 's2', at: at(28, 9) }, { name: 's1', at: at(20, 23) }];
-const kept = (over: Partial<StoreBackup> = {}): StoreBackup => ({ enabled: true, last_at: SNAPS[0].at, last_ok: true, last_error: null, count: 3, oldest_at: SNAPS[2].at, path: '/data/backups/stores', snapshots: SNAPS, ...over });
+const kept = (over: Partial<StoreBackup> = {}): StoreBackup => ({ enabled: true, last_at: SNAPS[0].at, last_error: null, count: 3, oldest_at: SNAPS[2].at, path: '/data/backups/stores', snapshots: SNAPS, ...over });
 const e = (path: string, kind: BackupEntry['kind'], exists = true): BackupEntry => ({ name: path.split('/').pop()!, path, kind, size: kind === 'file' ? 10 : null, exists });
 const folder = (path: string, entries: BackupEntry[], total = entries.length) => ({ snapshot: 's2', path, entries, total, cut: total > entries.length });
 const click = async (id: string) => fireEvent.click(await screen.findByTestId(id));
@@ -32,7 +32,7 @@ beforeEach(() => {
 
 describe('what is said about them', () => {
   const says = async (over: Partial<StoreBackup>) => { m.overview.mockResolvedValue(kept(over)); show(<HourlyBackup />); return (await screen.findByTestId('hourly-backup-kept')).textContent; };
-  const none = { last_at: null, oldest_at: null, count: 0, snapshots: [], last_ok: null };
+  const none = { last_at: null, oldest_at: null, count: 0, snapshots: [] };
 
   it('the last one, how many, since when', async () => { expect(await says({})).toMatch(/3 are kept, since .*20/); });
   it('none yet, and nothing to get back', async () => {
@@ -40,7 +40,7 @@ describe('what is said about them', () => {
     expect(screen.queryByTestId('hourly-backup-open')).toBeNull();
   });
   it('this SwarmAI makes none', async () => { expect(await says({ ...none, enabled: false })).toContain('This SwarmAI makes none now.'); });
-  it('the last run failed', async () => { expect(await says({ last_ok: false, last_error: 'low_disk' })).toContain('this disk is nearly full'); });
+  it('the last run failed', async () => { expect(await says({ last_error: 'low_disk' })).toContain('this disk is nearly full'); });
   it.each([['one that failed', { last_error: 'failed' }, 'error'], ['none made', { ...none, enabled: false }, 'soon'], ['none yet', none, 'soon'], ['all well', {}, 'good']] as const)(
     'the card is tinted by how it is: %s', async (_what, over, hue) => {
       await says(over as Partial<StoreBackup>);

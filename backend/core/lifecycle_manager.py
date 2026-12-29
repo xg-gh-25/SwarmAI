@@ -50,23 +50,56 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+#: commands that run any program named among their arguments: one of these says nothing
+#: about which server it is (npx and uvx are handled by their package, below)
+_RUNS_A_PROGRAM_RE = re.compile(
+    r"(?:node(?:js)?|bun|bunx|deno|python[\d.]*|pythonw|py|uv|pipx|npm|pnpm|yarn|docker|podman"
+    r"|sh|bash|zsh|ruby|perl|php|java|dotnet)(?:\.exe|\.cmd)?", re.I)
+#: an argument that is the script or program file such a command runs
+_SCRIPT_RE = re.compile(r"\.(?:[mc]?[jt]sx?|py|rb|pl|php|jar|dll|sh)$", re.I)
+
+
 def _mcp_process_pattern(config: dict) -> str:
     """What an MCP server's processes have in their command line, as a regex; "" when nothing
-    names it. The command's name, except for npx and uvx: those start anything (a dev
-    server the person asked for too), so there it is the package: ``email-mcp`` of
+    names it. The command's name, except for a command that starts anything (a dev server the
+    person asked for too). For npx and uvx that is the package: ``email-mcp`` of
     ``@codefuturist/email-mcp``, and with its scope when the name alone is one general word
-    (``@playwright/mcp`` runs as ``npm exec @playwright/mcp`` and ``.bin/playwright-mcp``)."""
-    name = Path(str(config.get("command") or "")).name
+    (``@playwright/mcp`` runs as ``npm exec @playwright/mcp`` and ``.bin/playwright-mcp``). For
+    an interpreter or another runner it is what it runs (``_program_run``)."""
+    command, args = str(config.get("command") or ""), [str(a) for a in config.get("args") or []]
+    if re.search(r"(?:^|[/\\])cmd(?:\.exe)?$", command, re.I) and args[:1] and args[0].lower() == "/c":
+        command, args = (args[1:2] or [""])[0], args[2:]         # Windows: `cmd /c npx -y pkg`
+    name = Path(command).name
     joint = ""
     if name in ("npx", "uvx"):
-        spec = next((a for a in config.get("args") or []
-                     if isinstance(a, str) and re.match(r"@?[A-Za-z]", a)), "")
+        spec = next((a for a in args if re.match(r"@?[A-Za-z]", a)), "")
         scope, _, package = spec.rpartition("/")
         name = re.split(r"[@=<>~!\[]", package)[0]
         if scope and "-" not in name:
             joint = scope.lstrip("@")
-    escaped = [re.sub(r"([.+*?()\[\]{}|^$\\])", r"\\\1", part) for part in (joint, name) if part]
-    return "[-/]".join(escaped)
+    elif _RUNS_A_PROGRAM_RE.fullmatch(name):
+        program = _program_run(args)
+        return f" {_regex_literal(program)}( |$)" if program else ""
+    return "[-/]".join(_regex_literal(part) for part in (joint, name) if part)
+
+
+def _program_run(args: list[str]) -> str:
+    """The arguments of an interpreter or runner up to the script it runs (``/x/server.js``,
+    ``-m my_server``, ``--directory /srv/x run main.py``), all of them when none is a script
+    (``exec @me/mail-mcp``), as the process has them: variables expanded (mcp_config_loader
+    does it at the start) and, on Windows, with ``/`` (process_compat.find_pids_by_cmdline).
+    "" when they name no one program: ``npm start`` and ``python main.py`` are what a person's
+    own project runs too, so a leftover server started like that is not looked for."""
+    args = [os.path.expandvars(a).replace("\\", "/") if is_windows() else os.path.expandvars(a) for a in args]
+    end = next((i + 1 for i, a in enumerate(args)
+                if _SCRIPT_RE.search(a) or (i and args[i - 1] == "-m")), len(args))
+    run = args[:end]
+    return " ".join(run) if any("/" in a or a == "-m" for a in run) else ""
+
+
+def _regex_literal(text: str) -> str:
+    """*text* as a regex both pgrep (POSIX) and Python read as that text."""
+    return re.sub(r"([.+*?()\[\]{}|^$\\])", r"\\\1", text)
 
 
 class LifecycleManager:
@@ -220,20 +253,17 @@ class LifecycleManager:
         """
         try:
             from .session_hooks import HookContext
-            from .session_inputs import session_input_ids
             from .session_manager import session_manager
             from database import db
 
             msg_count = await db.messages.count_by_session(unit.session_id)
             session = await session_manager.get_session(unit.session_id)
-            input_ids = await executors.run_in("short_reads", session_input_ids, unit.session_id)
             return HookContext(
                 session_id=unit.session_id,
                 agent_id=unit.agent_id,
                 message_count=msg_count,
                 session_start_time=session.created_at if session else "",
                 session_title=session.title if session else "Unknown",
-                input_event_ids=input_ids,
                 sdk_session_id=getattr(unit, "_sdk_session_id", None),
             )
         except Exception as exc:
@@ -1530,7 +1560,6 @@ class LifecycleManager:
             from datetime import datetime, timedelta
             from .app_role import is_worker
             from .session_hooks import HookContext
-            from .session_inputs import session_input_ids
             from .session_manager import session_manager
             from .unattended import is_sealed
             from database import db
@@ -1591,8 +1620,6 @@ class LifecycleManager:
                     message_count=msg_count,
                     session_start_time=created,
                     session_title=getattr(session, "title", "Unknown") or "Unknown",
-                    input_event_ids=await executors.run_in(
-                        "short_reads", session_input_ids, sid),
                     backlog=True,
                 ))
 
@@ -1860,7 +1887,8 @@ class LifecycleManager:
         except asyncio.TimeoutError:
             logger.warning("Orphan reaper timed out after 30s — skipping cycle")
         except Exception as exc:
-            logger.warning("Orphan reaper failed (non-fatal): %s", exc)
+            # the name only: a timed-out pgrep's text holds the servers' own arguments
+            logger.warning("Orphan reaper failed (non-fatal): %s", type(exc).__name__)
 
     async def _reap_orphans_impl(self) -> None:
         """Inner implementation of orphan reaping (called with timeout guard).
@@ -1904,4 +1932,5 @@ class LifecycleManager:
                     self._snapshot_known_pids(),
                 )
         except Exception as exc:
-            logger.warning("Orphan reaper failed (non-fatal): %s", exc)
+            # the name only: a timed-out pgrep's text holds the servers' own arguments
+            logger.warning("Orphan reaper failed (non-fatal): %s", type(exc).__name__)

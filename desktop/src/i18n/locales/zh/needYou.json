@@ -1,7 +1,6 @@
 {
   "openSwarmOut": "打开 Swarm Out",
   "source": {
-    "escalation": "提问",
     "governance": "规则提议",
     "job": "定时任务",
     "job_digest": "任务结果",

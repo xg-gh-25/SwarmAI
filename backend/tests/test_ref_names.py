@@ -230,7 +230,7 @@ def _client(caller=None):
 
 
 def _as(monkeypatch, caller):
-    monkeypatch.setattr("middleware.caller_identity.resolve_scope", lambda scope: (caller, False))
+    monkeypatch.setattr("middleware.caller_identity.resolve_scope", lambda scope: caller)
 
 
 def test_the_route_answers_the_person_and_the_owners_agent(world, monkeypatch):

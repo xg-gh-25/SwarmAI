@@ -108,7 +108,7 @@ describe('sending', () => {
     expect(inbox.send).toHaveBeenCalledTimes(3);
   });
 
-  const draftWith = (target: unknown) => async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, lang: 'en', note: '', created_at: '', target });
+  const draftWith = (target: unknown) => async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, note: '', created_at: '', target });
   /** A source that answers when it is told to. */
   const slowSource = (inbox: ReturnType<typeof serve>['inbox']) => {
     const answers: Array<{ ok: (v: unknown) => void; no: (e: Error) => void }> = [];
@@ -175,7 +175,7 @@ describe('sending', () => {
     expect(byId('inbox-send')).toBeDisabled();
     expect(byId('inbox-target').textContent).toBe('');
     // a new draft comes with a recipient the source just gave
-    inbox.redraft.mockResolvedValue({ id: 'd2', item_id: 'r1', text: 'New words', lang: 'en', note: '', created_at: '', target: reaches('r1') });
+    inbox.redraft.mockResolvedValue({ id: 'd2', item_id: 'r1', text: 'New words', note: '', created_at: '', target: reaches('r1') });
     fireEvent.click(byId('inbox-redraft'));
     await waitFor(() => expect(byId('inbox-send')).toBeEnabled());
   });
@@ -188,7 +188,7 @@ describe('sending', () => {
     fireEvent.click(byId('inbox-redraft'));
     await waitFor(() => expect(byId('inbox-send')).toBeDisabled());
     fireEvent.keyDown(window, { key: 'Enter', metaKey: true });
-    await act(async () => { done({ id: 'd2', item_id: 'r1', text: 'New words', lang: 'en', note: '', created_at: '', target: reaches('r1', { label: 'Someone else', target_sha: 'sha-new' }) }); });
+    await act(async () => { done({ id: 'd2', item_id: 'r1', text: 'New words', note: '', created_at: '', target: reaches('r1', { label: 'Someone else', target_sha: 'sha-new' }) }); });
     await waitFor(() => expect(byId('inbox-target').textContent).toBe('Reply to Someone else'));
     fireEvent.click(byId('inbox-send'));
     await waitFor(() => expect(byId('inbox-send-error').textContent).toMatch(/^Not sent yet/));
@@ -311,7 +311,7 @@ describe('sending', () => {
 
   it('messages that did not go out are said, with the way to them', async () => {
     const { inbox } = serve({ roster: ROSTER, details: [detail('inbox')], items: replies() });
-    inbox.counts.mockResolvedValue({ reply: 3, proposed: 0, aware: 0, trend: 0, sends_need_you: 2, skipped: 0, unhealthy_sources: [], updated_at: '' });
+    inbox.counts.mockResolvedValue({ sends_need_you: 2, updated_at: '' });
     inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
     openBots({ target: { bot: 'inbox' } });
     expect((await screen.findByTestId('bots-unsent')).textContent).toContain('2 messages did not go out');
@@ -387,7 +387,7 @@ describe('sending', () => {
     fireEvent.click(screen.getAllByTestId('inbox-item')[0]);
     fireEvent.click(screen.getAllByTestId('inbox-item').find((x) => x.getAttribute('data-item-id') === 'r1')!);
     fireEvent.change(byId('inbox-draft'), { target: { value: 'Written meanwhile' } });
-    await act(async () => { made({ id: 'd2', item_id: 'r1', text: 'Second', lang: 'en', note: '', created_at: '' }); });
+    await act(async () => { made({ id: 'd2', item_id: 'r1', text: 'Second', note: '', created_at: '' }); });
     fireEvent.click(byId('bots-undo'));
     expect((byId('inbox-draft') as HTMLTextAreaElement).value).toBe('Written meanwhile');
   });
@@ -397,7 +397,7 @@ describe('sending', () => {
     inbox.draft.mockRejectedValue(new Error('no model'));
     openBots({ target: { bot: 'inbox' } });
     const line = await screen.findByTestId('inbox-no-draft');
-    inbox.draft.mockResolvedValue({ id: 'd9', item_id: 'r1', text: 'Now', lang: 'en', note: '', created_at: '' });
+    inbox.draft.mockResolvedValue({ id: 'd9', item_id: 'r1', text: 'Now', note: '', created_at: '' });
     fireEvent.click(within(line).getByRole('button'));
     await waitFor(() => expect((byId('inbox-draft') as HTMLTextAreaElement).value).toBe('Now'));
   });
@@ -409,7 +409,7 @@ describe('sending', () => {
     fireEvent.change(byId('inbox-draft'), { target: { value: 'mine' } });
     fireEvent.change(byId('inbox-draft'), { target: { value: 'Draft for r1' } });
     expect(inbox.markShown).toHaveBeenCalledTimes(1);
-    inbox.redraft.mockResolvedValue({ id: 'd2', item_id: 'r1', text: 'Second', lang: 'en', note: '', created_at: '' });
+    inbox.redraft.mockResolvedValue({ id: 'd2', item_id: 'r1', text: 'Second', note: '', created_at: '' });
     fireEvent.click(byId('inbox-more'));
     fireEvent.click(byId('inbox-redraft'));
     await waitFor(() => expect(inbox.markShown).toHaveBeenCalledWith('r1', 'd2', 'Second'));
@@ -584,7 +584,7 @@ describe('what is due, and what is quiet', () => {
     await ready();
     expect((byId('inbox-draft') as HTMLTextAreaElement).value).toBe('My own words');
     again.unmount();
-    inbox.draft.mockImplementation(async (id: string) => ({ id: 'dr_chat', item_id: id, text: 'Finished in the chat', lang: '', note: '', created_at: AT }));
+    inbox.draft.mockImplementation(async (id: string) => ({ id: 'dr_chat', item_id: id, text: 'Finished in the chat', note: '', created_at: AT }));
     openBots({ target: { bot: 'inbox' } });
     await waitFor(() => expect((byId('inbox-draft') as HTMLTextAreaElement).value).toBe('Finished in the chat'));
   });

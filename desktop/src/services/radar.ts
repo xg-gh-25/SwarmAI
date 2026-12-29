@@ -27,8 +27,6 @@ export interface Product {
   path: string;
   role: ProductRole;
   kind: string;
-  gitignored: boolean;
-  firstProduced: string;
   lastTouched: string;
   /** Run-3 AC8: human label — task name for Pipeline rows, basename otherwise.
    *  OPTIONAL by type (Gate-2 meta Finding 3): the current backend always emits it,

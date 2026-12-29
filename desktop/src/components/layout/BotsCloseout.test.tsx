@@ -64,7 +64,7 @@ const card = (d: BotDetail, more: Partial<BotCard> = {}): BotCard => ({
 const item = (id: string): ItemOut => ({
   id, lane: 'reply', state: 'open', source_id: 'slack-1', source_kind: 'slack', channel_label: 'Slack',
   author: `Person ${id}`, author_id: `u_${id}`, author_role: '', where: 'Slack DM', received_at: new Date().toISOString(),
-  late: false, ask: `Ask of ${id}`, ask_sub: '', excerpt: `Message of ${id}`, url: '', priority: 1, producer: null,
+  ask: `Ask of ${id}`, ask_sub: '', excerpt: `Message of ${id}`, url: '',
   needs_action: false, due: null, thread_count: 1,
 });
 
@@ -72,15 +72,15 @@ beforeEach(async () => {
   await i18n.changeLanguage('en');
   bots.inputs.mockResolvedValue({ kinds: {}, sources: [] });
   for (const f of [bots.closeTracked, bots.confirmRecords, bots.closeLoop]) f.mockResolvedValue(undefined);
-  inbox.counts.mockResolvedValue({ reply: 2, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0,
-    unhealthy_sources: [], updated_at: new Date().toISOString() });
+  inbox.counts.mockResolvedValue({ sends_need_you: 0,
+    updated_at: new Date().toISOString() });
   inbox.items.mockImplementation(async (lane) => (lane === 'reply' ? [item('r1'), item('r2')] : []));
   inbox.target.mockResolvedValue({ label: 'Slack DM', recipients: ['r1'], public: false, flags: [], target_sha: 's', can_send: true });
-  inbox.draft.mockImplementation(async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, lang: 'en', note: '',
+  inbox.draft.mockImplementation(async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, note: '',
     created_at: new Date().toISOString() }));
   inbox.markShown.mockResolvedValue({});
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
-  inbox.trendSummary.mockResolvedValue({ generated_at: new Date().toISOString(), points: [], feeds: 0, watched_repos: 0 });
+  inbox.trendSummary.mockResolvedValue({ generated_at: new Date().toISOString(), points: [], feeds: 0 });
   inbox.sources.mockResolvedValue([]);
   inbox.listFeeds.mockResolvedValue([]);
   inbox.availableSources.mockResolvedValue([]);

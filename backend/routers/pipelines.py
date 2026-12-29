@@ -5,7 +5,6 @@ value comes from the run's projection through ``core.pipeline_metrics``, and a v
 the projection does not carry is left empty, never estimated.
 
 Key endpoints:
-- ``GET /``                — runs in the 30-day window (``?active=true``: live ones)
 - ``GET /analytics``       — the runs of the window by project
 - ``GET /{run_id}/view``   — everything the run's big card shows, with the commands its
   state offers (``actions``; design 2026-11-01-brain-eval-and-runs §4.2)
@@ -21,14 +20,13 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Request
 
 from core import executors, pipeline_metrics as pm
 from jobs.paths import SWARMWS
 from schemas.pipeline_run import (
     PipelineAnalytics,
     PipelineCommit,
-    PipelineDashboard,
     PipelineDecision,
     PipelineDecisionAnswer,
     PipelineProjectGroup,
@@ -40,8 +38,6 @@ from schemas.pipeline_run import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-
-_LIVE = (PipelineRunStatus.RUNNING, PipelineRunStatus.PAUSED)
 
 
 def _get_swarmws() -> Path:
@@ -117,16 +113,11 @@ def _status(raw: dict) -> PipelineRunStatus:
 
 
 def _to_response(raw: dict) -> PipelineRunResponse:
-    done, total = pm.progress(raw)
     return PipelineRunResponse(
         id=raw.get("id", "unknown"),
-        project=raw.get("_project", raw.get("project", "unknown")),
         requirement=_text(raw.get("requirement"))[:80],
         status=_status(raw),
-        progress=f"{done}/{total}",
         pause_kind=pm.pause_kind(raw),
-        updated_at=raw.get("updated_at", ""),
-        audit_card=raw.get("audit_card"),
     )
 
 
@@ -200,18 +191,16 @@ async def resume_pipeline(run_id: str, request: Request) -> dict:
             resumed = engine.resume()
             if not resumed.get("ok"):
                 return ("conflict", "worktree is still unavailable")
-            return ("resumed", (resumed["state"].get("stage"), engine.owner_session()))
+            return ("resumed", engine.owner_session())
         except Exception:
             logger.exception("Protocol-aware resume failed for %s", run_id)
             return ("error", "v1 resume failed")
 
     outcome, detail = await executors.run_nav(_resume)
     if outcome == "resumed":
-        stage, owner = detail
         # Nothing drives the run until its session continues it: the dashboard
         # opens owner_session_id with a "continue" prompt for the user to send.
-        return {"status": "running", "run_id": run_id, "resumed_from": stage,
-                "owner_session_id": owner}
+        return {"status": "running", "run_id": run_id, "owner_session_id": detail}
     if outcome == "missing":
         return JSONResponse(status_code=404, content={"status": "not_found", "run_id": run_id})
     code = 409 if outcome == "conflict" else 500
@@ -262,31 +251,6 @@ async def answer_pipeline_decision(run_id: str, body: PipelineDecisionAnswer,
                                                    "detail": detail})
 
 
-@router.get("", response_model=PipelineDashboard)
-async def list_pipelines(
-    active: Optional[bool] = Query(None, description="If true, only running/paused"),
-) -> PipelineDashboard:
-    """All v1 runs: every live one plus the newest 5 finished per project. Always 200."""
-    all_runs = await executors.run_nav(_load_pipeline_runs)
-    if not all_runs:
-        return PipelineDashboard()
-    responses = [_to_response(raw) for raw in all_runs]
-    live = [r for r in responses if r.status in _LIVE]
-    if active:
-        responses = live
-    else:
-        seen: dict[str, int] = {}
-        finished = []
-        for r in responses:
-            if r.status in _LIVE:
-                continue
-            if seen.get(r.project, 0) < 5:
-                finished.append(r)
-                seen[r.project] = seen.get(r.project, 0) + 1
-        responses = live + finished
-    return PipelineDashboard(pipelines=responses)
-
-
 def continue_prompt(run_id: str, project: str) -> str:
     """The prompt the dashboard puts in the owner session to continue a run
     (core.pipeline_human.continue_prompt, which Swarm Out's bridge uses too)."""
@@ -294,14 +258,12 @@ def continue_prompt(run_id: str, project: str) -> str:
     return _continue_prompt(run_id, project)
 
 
-def _summary(raw: dict, project: str) -> PipelineRunSummary:
+def _summary(raw: dict) -> PipelineRunSummary:
     status = pm.display_status(raw)
     kind = pm.pause_kind(raw)
     done, total = pm.progress(raw)
     # an abandoned run whose change is on main all the same (design 2026-10-31 §3)
     landed_as = raw.get("landed_as") if isinstance(raw.get("landed_as"), dict) else None
-    report = _get_swarmws() / "Projects" / project / ".artifacts" / "runs" / raw["id"] \
-        / "REPORT.md"
     return PipelineRunSummary(
         id=raw.get("id", "unknown"),
         requirement=_text(raw.get("requirement"))[:100],
@@ -319,15 +281,11 @@ def _summary(raw: dict, project: str) -> PipelineRunSummary:
         landed_as=landed_as,
         checkpoint_reason=raw.get("reason"),
         owner_session_id=raw.get("session_id"),
-        agent_mode=_agent_mode(raw),
         not_landed=status == "completed" and raw.get("landing") == "not_landed",
-        report_path=(f"Projects/{project}/.artifacts/runs/{raw.get('id')}/REPORT.md"
-                     if report.is_file() else None),
-        audit_card=raw.get("audit_card"),
         stage=raw.get("stage") if isinstance(raw.get("stage"), str) and raw.get("stage") else None,
         stages=_stages(raw) if isinstance(raw.get("stages"), dict) else None,
         **_display_models(raw),
-        **_card_facts(raw, status),
+        **_card_facts(raw),
     )
 
 
@@ -389,21 +347,13 @@ def _timeline(raw: dict) -> Optional[dict[str, dict]]:
     return out
 
 
-def _agent_mode(raw: dict) -> Optional[str]:
-    """The Project Agent kind of work run.json records (engine.write_projection), or None."""
-    agent = raw.get("project_agent")
-    mode = agent.get("mode") if isinstance(agent, dict) else None
-    return mode[:40] if isinstance(mode, str) and mode else None
-
-
 def _num(v: Any) -> Optional[float]:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def _card_facts(raw: dict, status: str) -> dict[str, Any]:
+def _card_facts(raw: dict) -> dict[str, Any]:
     """What a Run's card shows beside a Hive run's, from the projection (run.json): each
     None when the run never recorded it (design 2026-10-30-brain-runs-one-card)."""
-    summary = raw.get("audit_summary") if isinstance(raw.get("audit_summary"), dict) else {}
     usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
     billed = pm.tokens(raw)
     # times a person stepped in: answers, corrections (messages into the run's session
@@ -415,26 +365,19 @@ def _card_facts(raw: dict, status: str) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001 -- a card fact never fails the summary
         logger.debug("pipelines: interventions unreadable: %s", e)
         interventions = None
-    human = interventions["total"] if interventions else None
     attempts = raw.get("stage_attempts") if isinstance(raw.get("stage_attempts"), dict) else None
     rework = (sum(max(0, int(v) - 1) for v in attempts.values() if isinstance(v, int))
               if attempts else None)
-    speed = summary.get("speed") if isinstance(summary.get("speed"), dict) else {}
     landing = raw.get("landing") if isinstance(raw.get("landing"), str) else None
     rows = raw.get("audit_rows") if isinstance(raw.get("audit_rows"), list) else []
     return {
         "finished_at": raw.get("finished_at") if isinstance(raw.get("finished_at"), str) else None,
-        "active_s": _num(speed.get("active_seconds")),
         "billed_tokens": billed,
         "cost_usd": _num(usage.get("book_cost_usd")),
-        "human_decisions": human,
         "interventions": interventions,
         "landing": landing,
-        "not_landed_reason": (_text(raw.get("reason"))[:200] or None)
-        if status == "completed" and landing == "not_landed" else None,
         "rework": rework,
-        "audit": [{"dim": _text(r.get("dim"))[:40], "verdict": _text(r.get("verdict"))[:16],
-                   "detail": _text(r.get("detail"))[:200]}
+        "audit": [{"dim": _text(r.get("dim"))[:40], "verdict": _text(r.get("verdict"))[:16]}
                   for r in rows if isinstance(r, dict) and r.get("dim")][:8],
     }
 
@@ -450,7 +393,7 @@ async def pipeline_analytics() -> PipelineAnalytics:
         by_project: dict[str, list[PipelineRunSummary]] = {}
         for raw in all_runs:
             project = raw.get("_project", "unknown")
-            by_project.setdefault(project, []).append(_summary(raw, project))
+            by_project.setdefault(project, []).append(_summary(raw))
         return by_project
 
     groups = []
@@ -502,18 +445,15 @@ def _detail_model(run_id, raw, report_md, report_path, lessons, decision, projec
         id=run_id, project=project, requirement=_text(raw.get("requirement")),
         continue_prompt=continue_prompt(run_id, project),
         status=pm.display_status(raw), profile=raw.get("profile") or "",
-        cycle_time_min=pm.duration_minutes(raw), report_md=report_md,
+        report_md=report_md,
         report_path=report_path, reflect_lessons=lessons,
         commits=[PipelineCommit(repo=c.get("repo", ""), sha=c.get("sha", ""),
                                 files=list(c.get("files", [])))
                  for c in raw.get("commits") or [] if isinstance(c, dict)],
-        checkpoint_reason=raw.get("reason"), pause_kind=pm.pause_kind(raw),
+        checkpoint_reason=raw.get("reason"),
         decision=decision, owner_session_id=raw.get("session_id"),
-        needs_you=pm.needs_you(pm.display_status(raw), pm.pause_kind(raw), raw.get("reason"),
-                               landed_as, profile=raw.get("profile"), stages=raw.get("stages"),
-                               retention=raw.get("retention")),
         landed_as=landed_as,
-        created_at=_text(raw.get("created_at")), updated_at=_text(raw.get("updated_at")),
+        created_at=_text(raw.get("created_at")),
         audit_card=raw.get("audit_card"))
 
 
@@ -645,7 +585,7 @@ async def pipeline_run_view(run_id: str):
         except Exception:  # noqa: BLE001 -- the list behind the counts never fails the card
             logger.warning("interventions of %s are unreadable", run_id, exc_info=True)
             steps = None
-        summary = _summary(raw, project)
+        summary = _summary(raw)
         return {
             "summary": summary.model_dump(),
             "detail": _detail_model(run_id, raw, report_md, report_path, lessons, decision,

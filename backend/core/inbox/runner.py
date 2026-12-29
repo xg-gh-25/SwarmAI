@@ -79,8 +79,7 @@ Triage floors: a direct message or mention whose author the person replied to on
 source in the last ``triage.HISTORY_DAYS`` days (an item of theirs closed as replied, or a
 send to one) has floor REPLY (``triage.history_floor``), looked up with one store query per
 pull before the model is called; it holds only for an answer that says a reply is awaited
-(``triage.reply_floor``: AWARE otherwise), and the meta of an item it kept in REPLY gets
-``floor_reason`` so the list can say why.
+(``triage.reply_floor``: AWARE otherwise).
 
 Removing a source (``remove_source``) takes the pull lock, so no pull of it is half-way
 when its rows go and none writes items for it afterwards.
@@ -708,7 +707,7 @@ async def _triage(source_id: str, candidates: list[Candidate],
                   quiet: frozenset[str] = frozenset()) -> int:
     from database import db
     context = await _context(source_id)
-    candidates, raised = await _history_floor(source_id, candidates)
+    candidates, _raised = await _history_floor(source_id, candidates)
     done = 0
     # one batch per model call, applied as it comes back: a backlog is never all-or-nothing
     for i in range(0, len(candidates), triage.MAX_BATCH):
@@ -738,10 +737,6 @@ async def _triage(source_id: str, candidates: list[Candidate],
                 meta = json.loads(item.get("meta") or "{}")
                 meta["needs_action"] = bool(res.needs_action) and lane is not Lane.REPLY
                 meta["due"] = str(res.due or "")
-                if res.id in raised and lane is Lane.REPLY:
-                    meta["floor_reason"] = triage.FLOOR_REPLIED_RECENTLY
-                else:
-                    meta.pop("floor_reason", None)
                 fields["meta"] = json.dumps(meta, ensure_ascii=False)
             await db.inbox_update_item(res.id, stamp, **fields)
             await db.inbox_close_if_answered(res.id, stamp)

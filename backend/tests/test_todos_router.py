@@ -235,18 +235,6 @@ class TestListTodos:
         assert any(t["title"] == "WS1 todo" for t in data)
         assert any(t["title"] == "WS2 todo" for t in data)
 
-    def test_list_filter_by_status(self, client: TestClient, workspace_id: str):
-        todo1 = _create_todo(client, workspace_id, title="Pending one")
-        _create_todo(client, workspace_id, title="Discussed one")
-        # Update second to in_discussion
-        client.put(f"/api/todos/{_create_todo(client, workspace_id, title='Disc')['id']}",
-                    json={"status": "in_discussion"})
-
-        resp = client.get("/api/todos?status=pending")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert all(t["status"] == "pending" for t in data)
-
     def test_list_pagination_limit(self, client: TestClient, workspace_id: str):
         for i in range(5):
             _create_todo(client, workspace_id, title=f"Todo {i}")
@@ -254,25 +242,6 @@ class TestListTodos:
         resp = client.get("/api/todos?limit=3")
         assert resp.status_code == 200
         assert len(resp.json()) == 3
-
-    def test_list_pagination_offset(self, client: TestClient, workspace_id: str):
-        for i in range(5):
-            _create_todo(client, workspace_id, title=f"Todo {i}")
-
-        all_resp = client.get("/api/todos?limit=100")
-        total = len(all_resp.json())
-
-        offset_resp = client.get(f"/api/todos?offset=2&limit=100")
-        assert offset_resp.status_code == 200
-        assert len(offset_resp.json()) == total - 2
-
-    def test_list_pagination_limit_and_offset(self, client: TestClient, workspace_id: str):
-        for i in range(10):
-            _create_todo(client, workspace_id, title=f"Page todo {i}")
-
-        resp = client.get("/api/todos?limit=3&offset=2")
-        assert resp.status_code == 200
-        assert len(resp.json()) <= 3
 
     def test_list_limit_accepts_flow_board_500(self, client: TestClient, workspace_id: str):
         """The Flow board (the person's list) fetches limit=500 to derive zones client-side.
@@ -461,11 +430,11 @@ class TestDispatchRetreat:
         assert d["status"] == "pending"
 
     def test_retreat_resets_in_discussion_to_pending(self, client: TestClient, workspace_id: str):
-        """Retreat on an in_discussion todo (bind-session path, NO dispatched_*) must
+        """Retreat on an in_discussion todo (NO dispatched_*) must
         reset status→pending, else deriveStatus keeps it 'In Progress' and the UI
         'To Do' control is a silent no-op (adversarial: reworked-status-dropdown)."""
         todo = _create_todo(client, workspace_id, title="in discussion retreat")
-        # Reach in_discussion WITHOUT a dispatch snapshot (mirrors bind-session).
+        # Reach in_discussion WITHOUT a dispatch snapshot (as the ToDo command line sets it).
         client.put(f"/api/todos/{todo['id']}", json={"status": "in_discussion"})
         resp = client.post(f"/api/todos/{todo['id']}/retreat")
         assert resp.status_code == 200

@@ -77,7 +77,7 @@ def _source_row(**kw):
 
 def test_inbox_labels_follow_ui_language(app_language):
     from core.inbox import store
-    watched = json.dumps({"watched_channels": ["a", "b"], "watched_repos": ["o/r"]})
+    watched = json.dumps({"watched_channels": ["a", "b"]})
     row = {"source_kind": "slack"}
 
     app_language("")
@@ -86,14 +86,14 @@ def test_inbox_labels_follow_ui_language(app_language):
     assert store._where(row, {"is_direct": True}) == "Slack DM"
     assert store._where(row, {"mentions_me": True}) == "Slack · @you"
     assert store._where(row, {"where": "#general thread"}) == "#general thread"
-    assert store.source_out(_source_row(config=watched))["detail"] == "watching 2 channels · watching 1 repo"
+    assert store.source_out(_source_row(config=watched))["detail"] == "watching 2 channels"
     assert store.source_out(_source_row(id="feed", kind="feed"), feeds=22)["detail"] == "22 feeds"
 
     app_language("zh")
     assert [store.channel_label(k) for k in ("mail", "feed", "slack")] == ["邮件", "信息流", "Slack"]
     assert store._where(row, {"is_direct": True}) == "Slack 私信"
     assert store._where(row, {"mentions_me": True}) == "Slack · @你"
-    assert store.source_out(_source_row(config=watched))["detail"] == "关注 2 个频道 · 关注 1 个仓库"
+    assert store.source_out(_source_row(config=watched))["detail"] == "关注 2 个频道"
     assert store.source_out(_source_row(id="feed", kind="feed"), feeds=22)["detail"] == "22 个 feed"
 
 

@@ -11,7 +11,7 @@ Engine-aware SSML strategy (validated by internal Amazon codebases):
     + language switch boundary pauses) to compensate for weaker model.
 
 Public API:
-    synthesize_speech(text, voice_id, language, region) → bytes (MP3)
+    synthesize_speech(text, language) → bytes (MP3)
     get_voice_for_language(language) → tuple[str, str, str]
     VOICE_MAP — language → (voice_id, engine, polly_language_code) mapping
 
@@ -360,7 +360,6 @@ def _prepare_neural(text: str, language: str) -> tuple[str, str]:
 
 async def synthesize_speech(
     text: str,
-    voice_id: str | None = None,
     language: str = "en-US",
 ) -> bytes:
     """Synthesize text to MP3 audio via Amazon Polly.
@@ -371,7 +370,6 @@ async def synthesize_speech(
 
     Args:
         text: Text to speak (max 3000 chars for neural engine)
-        voice_id: Polly voice ID override (auto-selected from language if None)
         language: BCP-47 language code for voice selection
 
     Returns:
@@ -391,18 +389,7 @@ async def synthesize_speech(
 
     # Resolve voice + engine + Polly LanguageCode.
     # Polly requires exact LanguageCode per voice (e.g., Zhiyu = cmn-CN, not zh-CN).
-    if voice_id:
-        # Reverse-lookup: find the engine + polly_language_code for this voice
-        vid = voice_id
-        engine = "generative"  # default
-        lang_code = language
-        for _lc, (v, e, plc) in VOICE_MAP.items():
-            if v == voice_id:
-                engine = e
-                lang_code = plc
-                break
-    else:
-        vid, engine, lang_code = get_voice_for_language(language)
+    vid, engine, lang_code = get_voice_for_language(language)
 
     # Engine-aware text preparation
     if engine == "generative":

@@ -47,7 +47,7 @@ def _recover(path: str) -> dict:
                          "is would only isolate it again at the next start. Ask Swarm in chat "
                          "about repairing it, or discard it.")
     data_safety.record_recovery_choice(get_app_data_dir(), path)
-    return {"status": "recorded", "isolated_path": path, "takes_effect": "next_start"}
+    return {"status": "recorded", "isolated_path": path}
 
 
 def _discard(path: str) -> dict:

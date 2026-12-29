@@ -145,6 +145,47 @@ def test_the_reaper_knows_the_mcp_servers_of_both_files(tmp_path, monkeypatch):
     assert _manager()._get_mcp_server_patterns() == ["catalog-server"]
 
 
+@pytest.mark.parametrize("command,args,running,others", [
+    ("node", ["/opt/tools/mail/server.js", "--stdio"], "node /opt/tools/mail/server.js --stdio",
+     ["node server.js", "node /opt/tools/mail/server.js.bak --stdio", "node /home/me/app/vite.js"]),
+    ("/usr/bin/python3.12", ["-m", "my_server"], "/usr/bin/python3.12 -m my_server",
+     ["/usr/bin/python3.12 -m http.server", "python3.12 -m my_server_dev", "python3 train.py"]),
+    ("node", ["/opt/mail/index.mjs", "--api-key", "s3cret"], "node /opt/mail/index.mjs --api-key s3cret",
+     ["node /opt/mail/index.mjs.map"]),
+    ("npm", ["exec", "@me/mail-mcp"], "npm exec @me/mail-mcp", ["npm exec serve", "npm start"]),
+    ("cmd", ["/c", "npx", "-y", "@me/mail-mcp"], "node .bin/mail-mcp", ["cmd /c dir"]),
+    ("python", ["$MCP_HOME/a+b (1).py"], "python /srv/mcp/a+b (1).py", ["python /srv/mcp/other.py"]),
+    ("uv", ["--directory", "/srv/x", "run", "main.py"], "uv --directory /srv/x run main.py",
+     ["uv run pytest", "/h/.venv/bin/uvicorn main:app"]),
+])
+def test_a_server_an_interpreter_runs_is_known_by_what_it_runs(command, args, running, others, monkeypatch):
+    """``node`` or ``python`` alone names every program the person had an agent start: only the
+    server's own script (or module) and arguments do."""
+    import re
+    import shutil
+    import subprocess
+    from core.lifecycle_manager import _mcp_process_pattern
+    monkeypatch.setenv("MCP_HOME", "/srv/mcp")
+    pattern = _mcp_process_pattern({"command": command, "args": args})
+    assert re.search(pattern, running)
+    assert not [o for o in others if re.search(pattern, o)]
+    assert "s3cret" not in pattern
+    if shutil.which("grep"):       # the POSIX syntax pgrep reads
+        def posix(text):
+            return subprocess.run(["grep", "-E", "-e", pattern], input=text, capture_output=True,
+                                  text=True, timeout=5).returncode == 0
+        assert posix(running) and not any(posix(o) for o in others)
+
+
+@pytest.mark.parametrize("config", [
+    {"command": "node"}, {"command": "python3", "args": []}, {}, {"command": "cmd", "args": ["/c"]},
+    # what a person's own project runs too
+    {"command": "npm", "args": ["start"]}, {"command": "python", "args": ["main.py"]}])
+def test_an_interpreter_that_says_nothing_of_its_own_names_no_process(config):
+    from core.lifecycle_manager import _mcp_process_pattern
+    assert _mcp_process_pattern(config) == ""
+
+
 def test_spawn_child_runs_only_a_listed_module():
     with pytest.raises(ValueError):
         spawn_child(["-m", "core.code_intel.impact", "x"])

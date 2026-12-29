@@ -420,8 +420,8 @@ def _marks(conn: sqlite3.Connection, since: datetime) -> list[dict]:
 # ── the mistake audit ───────────────────────────────────────────────────────────
 
 def audit(workspace: Path) -> dict | None:
-    """The newest monthly brain mistake audit, by outcome over all classes, with the one
-    before it (an earlier month, else the baseline it was compared with); None without one."""
+    """The newest monthly brain mistake audit, by outcome over all classes (the baseline
+    while there is no month's); None without one."""
     from jobs.handlers.brain_mistake_audit import OUTCOMES, REPORT_SUFFIX
     out_dir = workspace / "Knowledge" / "JobResults"
     months: list[tuple[str, dict]] = []
@@ -446,29 +446,17 @@ def audit(workspace: Path) -> dict | None:
         return None
     if months:
         label, totals = months[-1]
-        prev = months[-2] if len(months) > 1 else baseline
         is_baseline = False
     else:
-        (label, totals), prev, is_baseline = baseline, None, True
-    # the panel says "the month before" only for a month: a baseline was measured another way
-    return {"month": label, "baseline": is_baseline, "outcomes": totals, "total": sum(totals.values()),
-            "previous": {"month": prev[0], "outcomes": prev[1], "total": sum(prev[1].values()),
-                         "baseline": prev is baseline} if prev else None}
+        (label, totals), is_baseline = baseline, True
+    return {"month": label, "baseline": is_baseline, "outcomes": totals, "total": sum(totals.values())}
 
 
 # ── what the tab reads ──────────────────────────────────────────────────────────
 
 def _corrections(now: datetime) -> tuple[list[dict], datetime | None]:
     from .queries import read_corrections
-    found, covered = read_corrections(now - timedelta(weeks=WEEKS_SHOWN + 1))
-    if isinstance(covered, str):
-        try:
-            covered = datetime.fromisoformat(covered.replace("Z", "+00:00"))
-        except ValueError:
-            covered = None
-    if covered is not None and covered.tzinfo is None:
-        covered = covered.replace(tzinfo=timezone.utc)
-    return found, covered
+    return read_corrections(now - timedelta(weeks=WEEKS_SHOWN + 1))
 
 
 def clean_reviews(ing: sqlite3.Connection | None) -> dict[str, str]:
@@ -643,7 +631,7 @@ def trend(points: list[dict]) -> dict | None:
     only one window has weighs nothing.
 
     ``{"weeks", "now", "before", "by_length", "difference", "low", "high", "margin",
-    "direction", "min_judged"}``. Each window is ``{from, to, judged, corrected, rate,
+    "direction"}``. Each window is ``{from, to, judged, corrected, rate,
     compared, even_rate}``: ``rate`` its plain corrected share, ``compared`` its judged
     sessions in bands both windows have, ``even_rate`` its share at the common mix.
     ``by_length`` lists the bands ``{from, to, now, before}``, each side ``{judged,
@@ -663,8 +651,7 @@ def trend(points: list[dict]) -> dict | None:
            "by_length": [{"from": low, "to": high, "now": {"judged": n1, "corrected": c1},
                           "before": {"judged": n2, "corrected": c2}}
                          for (low, high), ((n1, c1), (n2, c2)) in zip(LENGTH_BANDS, bands)],
-           "difference": None, "low": None, "high": None, "margin": None, "direction": None,
-           "min_judged": MIN_POOLED}
+           "difference": None, "low": None, "high": None, "margin": None, "direction": None}
     shared = [(n1, c1, n2, c2) for (n1, c1), (n2, c2) in bands if n1 and n2]
     now["compared"], before["compared"] = sum(b[0] for b in shared), sum(b[2] for b in shared)
     if min(now["compared"], before["compared"]) < MIN_POOLED:
@@ -714,11 +701,8 @@ def level(now: datetime | None = None, *, workspace: Path | None = None) -> dict
         marks.insert(0, {"at": covered_from.isoformat(), "kind": "record", "label": "review"})
     rated = [p for p in points if p["not_corrected_rate"] is not None]
     latest = rated[-1] if rated else None
-    earlier = rated[0] if len(rated) > 1 else None
-    for p in points:                      # the ids checked the judge; the tab needs the counts
-        del p["lengths"], p["verdicts"], p["by"]   # the trends and the agreement read them
-        p["record_corrected"], p["record_clean"] = len(p["record_corrected"]), len(p["record_clean"])
-    return {"weeks": points, "marks": marks, "covered_from": covered_from.isoformat() if covered_from else None,
-            "latest": latest, "earliest": earlier, "trend": tr, "messages": message_rate.rates(per_week),
+    for p in points:                      # the trends and the agreement read these
+        del p["lengths"], p["verdicts"], p["by"], p["record_corrected"], p["record_clean"]
+    return {"weeks": points, "marks": marks, "latest": latest, "trend": tr, "messages": message_rate.rates(per_week),
             "audit": audit(workspace),
             "used": used, "agreement": agree}

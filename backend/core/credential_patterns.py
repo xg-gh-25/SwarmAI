@@ -388,9 +388,6 @@ _URL_CREDENTIAL: Final[_UrlCredentialShape] = _UrlCredentialShape()
 # Bounded, each start costs a constant: a user name over 128 or a password over 256
 # characters is not matched (no real basic-auth value is that long).
 _FLAG_WS: Final[str] = r"(?:[^\S\n]{1,16}+(?:\\\n[^\S\n]{0,16}+)?|\\\n[^\S\n]{0,16}+)"
-# Upper bound of a _USER_PASS match (flag + spacing + quoted user + value), used by
-# the stream redactor to scan only a window around its emit point.
-USER_PASS_MAX_LEN: Final[int] = 512
 _USER_PASS: Final[re.Pattern] = re.compile(
     r"""(?<![\w-])((?:-[A-Za-z]{0,16}+(?<=[uU])""" + _FLAG_WS + r"""?"""
     r"""|-[uU](?=[^\s:'"()$]{1,128}+:)"""  # attached: -uadmin:pass

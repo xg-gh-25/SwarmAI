@@ -4,6 +4,8 @@ placeholders filled by a run's own values it is accepted where the run asks for 
 A schema change that a template no longer meets turns this test red."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from core.run_protocol import templates
@@ -32,11 +34,19 @@ def rig(tmp_path, monkeypatch):
         r.close()
 
 
+def _fill(document: dict, values: dict[str, str]) -> dict:
+    """*document* with every placeholder token replaced by ``values[token]``."""
+    text = json.dumps(document)
+    for token, real in values.items():
+        text = text.replace(token, json.dumps(real)[1:-1])
+    return json.loads(text)
+
+
 def _doc(r: Rig, kind: str, **extra: str) -> str:
     out = r.v1("template", kind)
     assert out.get("ok") is True and out["kind"] == kind, out
     assert set(out["placeholders"]) <= set(templates.PLACEHOLDERS)
-    return r.artifact(kind, templates.fill(out["document"], {**VALUES, **extra}))
+    return r.artifact(kind, _fill(out["document"], {**VALUES, **extra}))
 
 
 def test_every_kind_has_a_template_and_only_known_tokens():

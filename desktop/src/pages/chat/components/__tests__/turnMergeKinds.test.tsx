@@ -21,7 +21,7 @@ vi.mock('react-i18next', () => ({
     (typeof fallback === 'string' && opts?.count !== undefined ? fallback.replace('{{count}}', String(opts.count)) : fallback) }),
 }));
 vi.mock('../../../../contexts/HealthContext', () => ({
-  useHealth: () => ({ health: { status: 'connected', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+  useHealth: () => ({ health: { status: 'connected' }, triggerHealthCheck: vi.fn() }),
 }));
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 

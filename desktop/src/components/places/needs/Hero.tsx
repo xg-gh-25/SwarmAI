@@ -44,7 +44,7 @@ export function heroFile(it: AttentionEntry): PageFile | null {
 
 const SIGN_IN: [string, Hue] = ['login', 0], CHECK: [string, Hue] = ['monitor_heart', 5];
 const MARK: Record<string, [string, Hue]> = {
-  escalation: ['help', 'soon'], governance: ['gavel', 2], context_staged: ['edit_document', 0], template_drift: ['difference', 0], db_recovery: ['database', 3], ship_hold: ['front_hand', 'soon'],
+  governance: ['gavel', 2], context_staged: ['edit_document', 0], template_drift: ['difference', 0], db_recovery: ['database', 3], ship_hold: ['front_hand', 'soon'],
   todo_confirm: ['task_alt', 1], aws_account: SIGN_IN, inbox_auth: SIGN_IN, bot_input_health: SIGN_IN, swarm_out: ['hive', 3],
   job: ['schedule', 5], job_digest: ['schedule', 5], ingestion: CHECK, cdf_health: CHECK, repeat_class: ['replay', 5], ship: ['rocket_launch', 5],
 };
@@ -64,7 +64,7 @@ function useBy(it: AttentionEntry): string {
   const { t } = useTranslation();
   const ago = agoText(t, it.since);
   const { more } = faceOf(it);
-  return [it.brain, decides(it) && kindOf(it) !== 'db_recovery' && kindOf(it) !== 'escalation' ? more : '',
+  return [it.brain, decides(it) && kindOf(it) !== 'db_recovery' ? more : '',
     ago && t('ui.NeedsPage.waited', { ago })].filter(Boolean).join(' · ');
 }
 

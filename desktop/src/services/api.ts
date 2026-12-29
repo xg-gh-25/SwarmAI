@@ -154,16 +154,13 @@ function fromStatus(status: number, data: unknown, error: AxiosError): ErrorResp
         suggestedAction: 'The requested resource does not exist',
       };
     case 409: {
-      // Policy violation or duplicate resource
-      // Return raw data fields so callers can inspect policy_violations
+      // Duplicate resource, or another conflict the backend words itself
       const detail409 = typeof data === 'object' && data !== null ? data as Record<string, unknown> : {};
       return {
         code: (detail409.code as string) || ErrorCodes.DUPLICATE_RESOURCE,
         message: (detail409.message as string) || i18next.t('ui.api.conflict'),
         detail: (detail409.detail as string) || i18next.t('ui.api.conflictOccurred'),
         suggestedAction: (detail409.suggested_action as string) || 'Please resolve the conflict',
-        // Preserve policy_violations for callers (snake_case from backend)
-        ...(detail409.policy_violations ? { policyViolations: detail409.policy_violations } : {}),
       };
     }
     case 429: {
@@ -216,34 +213,6 @@ export class ApiError extends Error {
 
   get detail(): string | undefined {
     return this.response.detail;
-  }
-
-  get suggestedAction(): string | undefined {
-    return this.response.suggestedAction;
-  }
-
-  get requestId(): string | undefined {
-    return this.response.requestId;
-  }
-
-  isNotFoundError(): boolean {
-    return this.response.code.endsWith('_NOT_FOUND');
-  }
-
-  isRateLimitError(): boolean {
-    return this.response.code === ErrorCodes.RATE_LIMIT_EXCEEDED;
-  }
-
-  isServerError(): boolean {
-    return this.statusCode >= 500;
-  }
-
-  isPolicyViolation(): boolean {
-    return this.response.code === ErrorCodes.POLICY_VIOLATION;
-  }
-
-  get policyViolations(): Array<{ entityType: string; entityId: string; message: string; suggestedAction: string }> | undefined {
-    return (this.response as unknown as Record<string, unknown>).policyViolations as Array<{ entityType: string; entityId: string; message: string; suggestedAction: string }> | undefined;
   }
 }
 

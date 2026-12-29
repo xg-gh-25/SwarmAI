@@ -45,7 +45,7 @@ Message text, titles and author names go in the user turn inside a nonce fence
 overflow the model's context or its output limit on every retry.
 
 Key public symbols: ``RuleVerdict``, ``TriageContext``, ``rule_lane``, ``history_floor``, ``reply_floor``,
-``triage``, ``TriageRejected``, ``HISTORY_DAYS``, ``FLOOR_REPLIED_RECENTLY``.
+``triage``, ``TriageRejected``, ``HISTORY_DAYS``.
 """
 from __future__ import annotations
 
@@ -70,7 +70,6 @@ CONTEXT_MESSAGES = 3               # earlier messages of the same thread shown w
 CONTEXT_LIMIT = 1000               # characters of each of those
 MAX_BATCH = 40                     # candidates per model call (~7,000 characters each at most)
 HISTORY_DAYS = 30                  # how far back a reply to the same author raises the floor to REPLY
-FLOOR_REPLIED_RECENTLY = "replied_recently"  # the item meta ``floor_reason`` history_floor sets
 # Sources whose author id the sender writes and the source does not verify (a mail From can
 # name anyone): their history would let a forged sender pin a message in 等你回复.
 _UNVERIFIED_AUTHOR_KINDS = frozenset({"mail"})

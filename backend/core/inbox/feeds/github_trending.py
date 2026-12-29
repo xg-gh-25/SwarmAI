@@ -126,18 +126,11 @@ def fetch_github_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal
             heat = float(stars_today) if stars_match else None
 
             signals.append(RawSignal(
-                feed_id=feed.id,
                 title=repo_slug,
                 url=f"https://github.com/{repo_slug}",
                 summary=description,
                 published=datetime.now(timezone.utc),
                 source=language,  # language as source for display
-                tags=feed.tags + ([language.lower()] if language else []),
-                # score = stars_today normalized to 0-1 (500+ stars/day = 1.0).
-                # Raw star counts (38-1284) caused github-trending to dominate
-                # the digest top-50 and crowd out all other feeds including
-                # Chinese trending signals.
-                score=min(float(stars_today) / 500.0, 1.0),
                 heat=heat,
                 heat_unit="stars_today" if heat is not None else "",
             ))

@@ -8,7 +8,7 @@ but NOT a daemon restart (new process → fresh empty dict). A pending approval 
 flight when the daemon bounced was orphaned.
 
 This change mirrors _pending_requests to a JSON file under ~/.swarm-ai (atomic
-mkstemp+replace, matching escalation.py) and loads it on __init__. Idempotency is
+mkstemp+replace) and loads it on __init__. Idempotency is
 keyed by (session_id, tool_call_id) so a restart-replayed resolve cannot double-fire.
 
 Ported concept from andrewyng/openworker's Inbox (durable, resolve-from-anywhere,

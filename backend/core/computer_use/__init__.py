@@ -21,7 +21,7 @@ session_id}`` goes out on the session's event stream (``core.session_events``, o
 turn); ``POST /api/computer/stop`` (``routers/computer.py``) is the person's Stop.
 
 Public: ``SERVER_NAME``, ``CATALOG_ID``, ``offered``, ``available_here``, ``enabled_in``,
-``controller``, ``get_computer_mcp_server``, ``lease_holder``, ``user_stop``, ``is_stopped``,
+``controller``, ``get_computer_mcp_server``, ``user_stop``, ``is_stopped``,
 ``on_person_message``, ``on_turn_end``, ``confirmation``, ``decided``, ``switch_path``,
 ``set_switch``, ``switch_on``, ``ACT_CONFIRMED_TOOL``.
 """
@@ -187,11 +187,6 @@ def is_stopped(session_id: str) -> bool:
         return marker is not None and marker.exists()
     except OSError:
         return True
-
-
-def lease_holder():
-    """The current lease (``guards.Lease``: app, session_id), None when none."""
-    return _CONTROLLER.lease_holder() if _CONTROLLER is not None else None
 
 
 async def user_stop(session_id: Optional[str] = None) -> Optional[str]:

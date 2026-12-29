@@ -28,7 +28,7 @@ def test_a_valid_definition_loads_with_no_problems(tmp_path, monkeypatch):
     assert d.name == "Inbox Bot" and d.keeps.startswith("nobody")
     assert d.inputs == ["inbox"] and d.wakes_on_input("inbox")
     assert d.timers == ["08:00"]
-    assert d.measures == [] and d.headline == "" and d.report == "weekly"
+    assert d.measures == [] and d.report == "weekly"
     assert list_bots(ws) == [BOT]
 
 
@@ -72,9 +72,7 @@ def test_measures_name_what_the_product_computes_and_an_old_script_is_ignored(tm
     text = path.read_text(encoding="utf-8")
     path.write_text(text + "measures: [my_script, misrouted, misrouted]\nheadline: my_script\n", encoding="utf-8")
     d = load_bot(ws, BOT)
-    assert d.problems == [] and d.measures == ["misrouted"] and d.headline == ""
-    path.write_text(text + "headline: sent_unedited_share\n", encoding="utf-8")
-    assert load_bot(ws, BOT).headline == "sent_unedited_share"
+    assert d.problems == [] and d.measures == ["misrouted"]
 
 
 def test_a_folder_name_that_is_not_an_id_and_an_unreadable_file(tmp_path, monkeypatch):

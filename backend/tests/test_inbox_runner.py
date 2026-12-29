@@ -96,31 +96,29 @@ async def test_own_message_closes_thread_and_is_not_stored(env):
     await runner.pull_source(await _source())
     by_ext = {r["external_id"]: r for r in await db.inbox_list_items("reply")}
     assert set(by_ext) == {"e2", "e3"}, "thread 1's earlier item is replied, the later one stays"
-    assert (await db.inbox_get_item_by_external("s1", "e1"))["state"] == "replied"
-    assert await db.inbox_get_item_by_external("s1", "mine") is None, "own messages are not items"
+    assert (await fx.item_by_external("s1", "e1"))["state"] == "replied"
+    assert await fx.item_by_external("s1", "mine") is None, "own messages are not items"
 
 
 async def test_triage_answer_never_goes_below_the_rule_floor(env):
-    from database import db
     fake, calls, answers = env
     answers["lane"] = Lane.SKIP
     fake.messages = [fx.msg("dm", direct=True), fx.msg("bot", thread=2, direct=False)]
     await runner.pull_source(await _source())
-    dm = await db.inbox_get_item_by_external("s1", "dm")
-    bot = await db.inbox_get_item_by_external("s1", "bot")
+    dm = await fx.item_by_external("s1", "dm")
+    bot = await fx.item_by_external("s1", "bot")
     assert dm["lane"] == "aware", "a direct message may drop to AWARE, never to SKIP"
     assert bot["lane"] == "skip"
     assert sorted(calls[0]) == sorted([dm["id"], bot["id"]]), "candidate ids are the item ids"
 
 
 async def test_triage_cannot_make_proposed(env):
-    from database import db
     fake, _, answers = env
     answers["lane"] = Lane.PROPOSED
     fake.messages = [fx.msg("e1"), fx.msg("e2", thread=2, direct=False)]
     assert await runner.pull_source(await _source()) == "ok"
-    assert (await db.inbox_get_item_by_external("s1", "e1"))["lane"] == "reply"
-    assert (await db.inbox_get_item_by_external("s1", "e2"))["lane"] == "aware", \
+    assert (await fx.item_by_external("s1", "e1"))["lane"] == "reply"
+    assert (await fx.item_by_external("s1", "e2"))["lane"] == "aware", \
         "without a floor the rule lane is kept: only inbox submit makes PROPOSED"
 
 
@@ -130,7 +128,7 @@ async def test_rejected_batch_is_offered_again_next_pull(env):
     answers["raise"] = True
     fake.messages = [fx.msg("e1")]
     await runner.pull_source(await _source())
-    item = await db.inbox_get_item_by_external("s1", "e1")
+    item = await fx.item_by_external("s1", "e1")
     assert item["triaged_at"] is None and item["lane"] == "reply", "kept with its rule lane"
     answers["raise"] = False
     fake.messages = []
@@ -242,13 +240,12 @@ async def test_startup_turns_reserved_into_unknown(env, monkeypatch):
 async def test_item_raised_to_reply_is_closed_by_a_later_own_message(env):
     """An AWARE-by-rule item the answer raises to REPLY, answered by the person later in
     the same pull, ends replied."""
-    from database import db
     fake, _, answers = env
     answers["lane"] = Lane.REPLY
     fake.messages = [fx.msg("q", direct=False, minutes=0),
                      fx.msg("mine", author="U_ME", minutes=5)]
     await runner.pull_source(await _source())
-    item = await db.inbox_get_item_by_external("s1", "q")
+    item = await fx.item_by_external("s1", "q")
     assert item["lane"] == "reply" and item["state"] == "replied"
 
 
@@ -264,7 +261,7 @@ async def test_untriaged_item_is_closed_by_an_own_message(env):
     answers["lane"] = Lane.REPLY
     fake.messages = [fx.msg("mine", author="U_ME", minutes=5)]
     await runner.pull_source(await _source())
-    assert (await db.inbox_get_item_by_external("s1", "q"))["state"] == "replied"
+    assert (await fx.item_by_external("s1", "q"))["state"] == "replied"
     assert await db.inbox_list_items("reply") == []
 
 
@@ -315,7 +312,7 @@ async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
     assert len(calls) == 1, "one summary a day, even when a refresh races a cycle"
     import json as _json
     points = _json.loads((await db.inbox_latest_trend_summary())["points"])
-    only = (await db.inbox_get_item_by_external("s1", "only"))["id"]
+    only = (await fx.item_by_external("s1", "only"))["id"]
     assert [p["item_id"] for p in points] == [None, only], "an id two sources share links nowhere"
     assert [(x["item_id"], x["title"]) for x in points[1]["sources"]] == [(only, "title only"), (None, "title same")]
 
@@ -386,24 +383,22 @@ async def test_a_summary_that_never_answers_is_bounded(env, monkeypatch):
 
 
 async def test_an_unanswered_item_triaged_to_reply_stays_open(env):
-    from database import db
     fake, _, answers = env
     answers["lane"] = Lane.REPLY
     fake.messages = [fx.msg("q", direct=False, minutes=0)]
     await runner.pull_source(await _source())
-    item = await db.inbox_get_item_by_external("s1", "q")
+    item = await fx.item_by_external("s1", "q")
     assert (item["lane"], item["state"], item["answered_at"]) == ("reply", "open", None)
 
 
 async def test_an_aware_item_stays_aware_after_an_own_message(env):
     """An item the answer keeps in AWARE is not labelled replied by the person writing
     later in its thread: it stays open in AWARE."""
-    from database import db
     fake, _, answers = env
     answers["lane"] = Lane.AWARE
     fake.messages = [fx.msg("fyi", direct=False, minutes=0), fx.msg("mine", author="U_ME", minutes=5)]
     await runner.pull_source(await _source())
-    item = await db.inbox_get_item_by_external("s1", "fyi")
+    item = await fx.item_by_external("s1", "fyi")
     assert (item["lane"], item["state"]) == ("aware", "open")
 
 
@@ -419,7 +414,7 @@ async def test_item_answered_while_its_batch_was_rejected_stays_replied(env):
     answers["lane"] = Lane.REPLY
     fake.messages = []
     await runner.pull_source(await _source())
-    assert (await db.inbox_get_item_by_external("s1", "q"))["state"] == "replied"
+    assert (await fx.item_by_external("s1", "q"))["state"] == "replied"
     assert await db.inbox_list_items("reply") == []
 
 

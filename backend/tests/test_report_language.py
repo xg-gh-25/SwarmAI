@@ -8,7 +8,7 @@ What is tested:
 - ``audit.render`` never appends "build + deploy verification before push": that was
   SwarmAI's own release rule, wrong for a repo with nothing to deploy;
 - every branch of the renderer (landed, not landed, partial landing, unsettled
-  checkout, manual landing, retained work, Library / kept lessons, unreadable and long
+  checkout, manual landing, retained work, Library lessons, unreadable and long
   test reports, push reasons) renders without CJK.
 """
 from __future__ import annotations
@@ -79,7 +79,6 @@ def test_every_branch_renders_in_english():
                          "b": [{"command": f"cmd{i}", "result": "fail", "reason": "r"}
                                for i in range(12)]},
         "library_lessons": [{"id": "L1", "statement": "s", "path": "/p.md"}],
-        "kept_lessons": [{"id": "L2", "statement": "s"}],
         "open_checks": {f"k{i}": "d" for i in range(7)},
         "commits": {"a": "b" * 40}, "expected_repos": ["a", "b"],
         "unsettled_checkouts": ["a"],

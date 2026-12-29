@@ -884,8 +884,7 @@ def close_tracked(bot_id: str, item: str, why: str, *, by: str) -> bool:
     return True
 
 
-def record_review_choice(bot_id: str, item: str, choice: str, *, by: str,
-                         todo: Optional[str] = None) -> Optional[dict]:
+def record_review_choice(bot_id: str, item: str, choice: str, *, by: str) -> Optional[dict]:
     """The person's choice about one comment or kept item of a review Bot's Work page
     (``review_table`` module docstring, choices): a ``review_choice`` record with the
     decider *by* (the route's caller label: ``person``). None when the table offers no
@@ -896,8 +895,7 @@ def record_review_choice(bot_id: str, item: str, choice: str, *, by: str,
     fits = {"blocking": ("no_follow", "todo", "handed", "fixed", "not_fixed"), "kept": ("ignore", "sent"), "for_you": ("ignore", "sent")}
     if known is None or choice not in fits.get(known["kind"], ()):
         return None
-    return record(bot_id, "review_choice", item=item, key=known["key"], choice=choice, by=by,
-                  todo=str(todo)[:100] if todo else None)
+    return record(bot_id, "review_choice", item=item, key=known["key"], choice=choice, by=by)
 
 
 def close_loop(bot_id: str, item: str, why: str, *, by: str) -> bool:

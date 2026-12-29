@@ -44,7 +44,7 @@ def fetch_hugging_face(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]:
         try:
             resp = client.get(MODELS_API, params={"sort": "trendingScore", "limit": FETCH_LIMIT})
             resp.raise_for_status()
-            signals += _top((_model(feed, m, now) for m in resp.json()), top_n)
+            signals += _top((_model(m, now) for m in resp.json()), top_n)
         except Exception as e:  # noqa: BLE001 — the papers are still read
             logger.warning("Hugging Face: trending models failed: %s", e)
         if feed.config.get("papers"):
@@ -52,7 +52,7 @@ def fetch_hugging_face(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]:
                 min_upvotes = int(feed.config.get("min_upvotes", 20))
                 resp = client.get(PAPERS_API, params={"limit": FETCH_LIMIT})
                 resp.raise_for_status()
-                signals += _top((_paper(feed, p, now, min_upvotes) for p in resp.json()), top_n)
+                signals += _top((_paper(p, now, min_upvotes) for p in resp.json()), top_n)
             except Exception as e:  # noqa: BLE001 — the models are kept
                 logger.warning("Hugging Face: daily papers failed: %s", e)
     logger.info("Hugging Face '%s': %d items", feed.id, len(signals))
@@ -68,7 +68,7 @@ def _repackaged(model_id: str, tags: list[str]) -> bool:
             or _RE_REPACKAGED_NAME.search(model_id.rpartition("/")[2]) is not None)
 
 
-def _model(feed: Feed, model: Any, now: datetime) -> Optional[RawSignal]:
+def _model(model: Any, now: datetime) -> Optional[RawSignal]:
     """One trending model, or None when it is a repackage or not usable."""
     try:
         model_id = str(model["id"])
@@ -84,19 +84,17 @@ def _model(feed: Feed, model: Any, now: datetime) -> Optional[RawSignal]:
     if created := str(model.get("createdAt") or "")[:10]:
         facts.append(f"created {created}")
     return RawSignal(
-        feed_id=feed.id,
         title=model_id,
         url=f"{HUB}/{model_id}",
         summary="Trending model: " + " · ".join(filter(None, facts)),
         published=now,                 # trending now; its creation day is in the summary
         source="Hugging Face",
-        tags=feed.tags + ([task] if task else []),
         heat=trending,
         heat_unit="trending",
     )
 
 
-def _paper(feed: Feed, entry: Any, now: datetime, min_upvotes: int) -> Optional[RawSignal]:
+def _paper(entry: Any, now: datetime, min_upvotes: int) -> Optional[RawSignal]:
     """One daily paper, or None when it has too few upvotes or is not usable."""
     try:
         paper = entry["paper"]
@@ -109,13 +107,11 @@ def _paper(feed: Feed, entry: Any, now: datetime, min_upvotes: int) -> Optional[
     if upvotes < min_upvotes or not title or not _RE_PAPER_ID.fullmatch(paper_id):
         return None
     return RawSignal(
-        feed_id=feed.id,
         title=title,
         url=f"{HUB}/papers/{paper_id}",
         summary="\n".join(filter(None, (f"Paper: {upvotes:,} upvotes", abstract))),
         published=now,
         source="Hugging Face Papers",
-        tags=feed.tags,
         heat=float(upvotes),
         heat_unit="upvotes",
     )

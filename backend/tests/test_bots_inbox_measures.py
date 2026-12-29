@@ -87,8 +87,8 @@ async def test_bot_page_shows_report_and_all_measures(tmp_path, monkeypatch):
     report = got["report"]
     assert MEASURES <= {r["measure"] for r in report["rows"]}
     assert {"misrouted", "handled_by_hand_share"} <= set(got["lines"])
-    assert report["days"] == 7 and sum(report["wakes"].values()) == 1
-    assert report["measures"]["misrouted"] == {"first": 1, "last": 1, "n": 1}
+    assert sum(report["wakes"].values()) == 1
+    assert next(r["this_week"] for r in report["rows"] if r["measure"] == "misrouted") == 1
     assert page["watch"] == {"people": [], "projects": []}
 
 

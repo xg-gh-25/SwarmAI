@@ -19,32 +19,10 @@ export type SectionKey =
 export interface BrainHealth {
   /** count of this project's Need-You items (attention_authority), all sources */
   pending: number;
-  /** a pipeline run of this project is in progress (its runs, last 30 days) */
-  liveRun: boolean;
-  /** human "N ago" of this project's newest landed run in the last 30 days, "--" when none */
-  lastChangeRelative: string;
-}
-
-/** DETAIL-view health metrics (design 2026-08-04). Distinct from the gallery
- *  BrainHealth above — this is the richer per-open block the run-1 backend added
- *  to GET /ddd/brains/{name} (_brain_detail). Each field is an ADMISSION-passing
- *  metric (owner action + live/read, never a frozen verdict). The section trust
- *  score was removed: nothing produced it any more. */
-export interface DetailHealth {
-  /** same count as `pending`: this project's Need-You items awaiting a human
-   *  decision. Always present. */
-  escalationPending: number;
-  /** recall benchmark — SHOWN BUT EXPERIMENTAL (no cheap per-DDD metric yet):
-   *  value is null today; typed number|null so a future score fits without a
-   *  breaking change. `experimental` gates the UI chip. */
-  recall: { value: number | null; experimental: boolean };
 }
 
 export interface BrainSummary {
   name: string;
-  kind: string;
-  sectionsPresent: Record<SectionKey, boolean>;
-  lifecycleStage: 'CREATE' | 'GROW' | 'REVIEW' | 'DISTRIBUTE';
   /** Setup (s_project-manager P0..P6): 'setting-up' from create_project until the P6
    *  gate records 'ready'. null/absent = no record (an older Brain) — never "being born". */
   setupState?: 'setting-up' | 'ready' | null;
@@ -57,7 +35,7 @@ export interface BrainSummary {
   /** project-agent.yaml: 'ready', or 'invalid' (it has problems; the agent fixes
    *  them); null/absent = no file (or an old daemon). */
   projectAgentStatus?: 'ready' | 'invalid' | null;
-  /** health.pending split by source: escalation | paused_run | job | …. */
+  /** health.pending split by source: job | brain_skill | …. */
   pendingBySource?: Record<string, number>;
   health: BrainHealth;
   /** 7-type histogram for the compact card's 3-layer ontology bar. Rides the
@@ -75,8 +53,7 @@ export interface BrainSummary {
 }
 
 export interface SectionMember {
-  path: string;      // project-relative
-  gitStatus: string; // clean | modified | untracked | added | deleted | renamed | conflicting
+  path: string;
   /** ② knowledge members ONLY (the 4 DDD-doc hero cards, run_a607f2b0): human
    *  "N ago" of the file's FILESYSTEM mtime (not git — works for gitignored
    *  projects), computed live. OPTIONAL by design: other sections omit it, and a
@@ -89,26 +66,16 @@ export type EntryType =
   | 'guideline' | 'pitfall' | 'decision' | 'model'
   | 'process' | 'principle' | 'correction';
 
-export interface KnowledgeEntry {
-  title: string;
-  section: string;
-  source: string;
-  file: string;
-}
-
 export interface BrainSection {
   key: SectionKey;
-  num: string;          // circled number ①..⑥
-  label: string;
   members: SectionMember[];
-  entries: KnowledgeEntry[];   // populated for ② knowledge only
+  entries: unknown[];   // populated for ② knowledge only
   /** R31: an empty section (esp. ③Gates) is COMPLETE, not degraded */
   completeNotBroken: boolean;
 }
 
 export interface BrainDetail {
   name: string;
-  kind: string;
   sections: BrainSection[];
   /** hasCodeIntel — true iff a code_intel.db exists on disk for this brain (a
    *  live PRESENCE check, NOT gated on kind: all DDDs resolve to kind='knowledge').
@@ -120,10 +87,6 @@ export interface BrainDetail {
    *  Repo documents disclosure renders only then. OPTIONAL (daemon skew): treat
    *  `undefined` as false. */
   hasSpecs?: boolean;
-  /** DETAIL-view health metrics (design 2026-08-04, run-1 backend). OPTIONAL by
-   *  design (daemon skew): a pre-deploy daemon omits it — consumers MUST guard
-   *  (`detail.health` undefined → render nothing), same as hasCodeIntel. */
-  health?: DetailHealth;
   /** ⑤ Project Agent definition (project-agent.yaml), generated at Brain creation
    *  from the DDD and kept current by the agent; nothing in it is confirmed. null =
    *  none yet; undefined = an old daemon that does not send it. */
@@ -136,7 +99,7 @@ export interface BrainDetail {
 
 /** A setup / validations row: a command its source file declares, run in `cwd`
  *  (repo-relative; empty = the repo root) of `repo`. */
-export interface AgentCommand { id?: string; command: string; source: string; repo?: string; cwd?: string }
+export interface AgentCommand { id?: string; command: string; repo?: string; cwd?: string }
 
 /** One work mode of a Project Agent (schema 2). */
 export interface AgentMode {
@@ -146,7 +109,6 @@ export interface AgentMode {
   setup: AgentCommand[];
   validations: AgentCommand[];
   skills: string[];
-  gates: string[];
 }
 
 /** One of a Brain's policies: a DDD entry CDF recorded as resting on the person's words
@@ -158,8 +120,6 @@ export interface AgentPolicy { text: string; path: string; line: number }
  *  how a Hive run does the Brain's work (design 2026-11-01-project-agent-simple), with what
  *  the Brain is and its policies read from its DDD (design 2026-12-01-project-agent-from-ddd). */
 export interface ProjectAgent {
-  path: string;
-  schema?: number;
   /** what the Brain is: the "What this DDD is" section of its AGENTS.md, one line */
   identity?: string;
   /** the person's standing requirements for this Brain, from its DDD; every chat,
@@ -167,13 +127,9 @@ export interface ProjectAgent {
   policies?: AgentPolicy[];
   /** the product's, the same for every Brain: what a Hive run never does (the person's) */
   reservedForHuman?: string[];
-  /** the person's own names for this Brain */
-  aliases?: string[];
   gates?: string[];
-  repos?: string[];
   modes?: AgentMode[];
   defaultMode?: string;
-  validations?: AgentCommand[];
   /** sha256 over the definition, the skills its modes use and the Brain's gates: what
    *  a dispatch records */
   revision?: string | null;
@@ -182,21 +138,16 @@ export interface ProjectAgent {
 
 // ── What the Brain learned (design 2026-10-30-brain-change-feed) ─────────────
 
-/** The three layers of the seven knowledge types, most important first. */
-export type KnowledgeLayer = 'meta' | 'cognitive' | 'operational';
-
 /** One entry CDF wrote into a Brain's files. All text is plain (render as text). */
 export interface KnowledgeItem {
   /** governed-edit anchor; what a withdrawal names. null: its marker names another entry too */
   anchor: string | null;
-  unit_id: string;
   /** file name ('TECH.md', 'general-knowledge.md') and its workspace-relative path */
   doc: string;
   path: string;
   section: string;
   /** one of the seven types */
   type: string;
-  layer?: KnowledgeLayer;
   title: string;
   /** the entry without its marker comments, whole */
   text: string;
@@ -211,9 +162,8 @@ export interface KnowledgeItem {
   adds_to: string | null;
 }
 
-export interface WithdrawnItem {
-  path: string; doc: string; at: string; reason: string; title: string; type: string;
-  written_at: string | null; source: string | null;
+export interface WithdrawnItem { at: string; reason: string; title: string; type: string;
+  written_at: string | null;
   /** 'agent' when the agent carried out the person's withdrawal on their words of a turn */
   carried_by?: string | null;
   /** the person's words the agent withdrew it on (with carried_by) */
@@ -223,11 +173,9 @@ export interface WithdrawnItem {
 export type KnowledgeRange = 'week' | 'month' | 'all';
 
 export interface BrainKnowledge {
-  brain: string;
-  since: KnowledgeRange;
-  layers: { layer: KnowledgeLayer; items: KnowledgeItem[] }[];
+  layers: { items: KnowledgeItem[] }[];
   /** entries written in the last 7 days / in all, of the entries in the files now */
-  counts: { week: number; all: number; /** still in the files, a later one took their place */ replaced?: number };
+  counts: { all: number; /** still in the files, a later one took their place */ replaced?: number };
   /** what the person withdrew from this Brain */
   withdrawn: { count: number; items: WithdrawnItem[] };
 }
@@ -250,9 +198,8 @@ export interface DistributionState {
  *  agent-standard §3): not a Projects/ DDD, so it is never in `brains`. `library`: the
  *  Markdown it takes to a Hive; `shadowed`: a Projects/ Brain carries its name. */
 export interface GeneralBrain {
-  name: string;
   description: string | null;
-  library: { files: number; bytes: number };
+  library: { files: number };
   projectAgentStatus: 'ready' | 'invalid' | null;
   shadowed: boolean;
   /** entries CDF wrote into Knowledge/Library in the last 7 days (absent: old daemon) */
@@ -298,7 +245,6 @@ export async function getBrainDetail(name: string): Promise<BrainDetail> {
  *  (an agent, or New Brain through it), owned at once, listed here with a Remove. */
 export interface LocalRoot {
   path: string;
-  state: 'confirmed';
   source?: string | null;        // 'agent' | 'new-brain' | 'migrated'
   graphBuilt: boolean;
 }
@@ -321,9 +267,7 @@ export async function removeLocalRoot(brain: string, path: string): Promise<Loca
 /** The role New Brain gives a local path (design 2026-10-29-code-intel-auto D2):
  *  `roots` are the git work-tree tops to bind with `bind --local` for GOVERN. */
 export interface StarterKind {
-  path: string;
   role: 'GOVERN' | 'DISTILL' | 'SHELF';
-  why: string;
   roots: string[];
 }
 
@@ -347,20 +291,17 @@ export async function getRunnerAgent(): Promise<ProjectAgent | null> {
 export interface SpecDoc {
   path: string;
   tier: 1 | 2 | 3 | 4;
-  signals: string[];
   flags?: string[] | null;
 }
 
 export interface SpecRepo {
   repo: string;
-  head: string | null;
   docs: SpecDoc[];
   api_contracts: { path: string; format: string; items: number }[];
 }
 
 export interface BrainSpecs {
   available: boolean;
-  generated_at?: string;
   repos: SpecRepo[];
 }
 
@@ -434,19 +375,16 @@ export async function getBrainKnowledge(name: string, since: KnowledgeRange): Pr
 /** GET /ddd/brains/{name}/eval (core/brain_eval): is the Brain's knowledge healthy, and
  *  was it used. Keys are the backend's (snake_case). A rate below the minimum sample is
  *  null with its count; a store that could not be read is null, never 0. */
-export interface BrainEvalCited { id: string; head: string; rel: string; line: number }
-export interface BrainEvalReport {
-  project: string; window_days: number;
+export interface BrainEvalCited { head: string }
+export interface BrainEvalReport { window_days: number;
   health: {
     target: number; min_sample: number; rate: number | null; scored: number | null; since: string | null;
-    counts: { useful: number; weak: number; withdraw: number } | null;
     entries: number | null;
     duplicates: { groups: number; extra: number; shown: { head: string; places: { rel: string; line: number }[] }[] } | null;
   };
-  used: {
-    min_sample: number; runs: number; citing: number; rate: number | null; since: string | null;
-    shown: { run_id: string; created_at: string | null; requirement: string; cited: BrainEvalCited[] }[];
-    missed: { unit_id: string; run_id: string; at: string; title: string }[] | null; missed_total: number | null;
+  used: { runs: number; citing: number; rate: number | null;
+    shown: { run_id: string; requirement: string; cited: BrainEvalCited[] }[];
+    missed: { unit_id: string; run_id: string; title: string }[] | null; missed_total: number | null;
     written_used: { rate: number | null; mature_written: number; mature_used: number; window_days: number } | null;
   };
 }

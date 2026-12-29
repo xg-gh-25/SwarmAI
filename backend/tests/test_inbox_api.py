@@ -22,7 +22,7 @@ from typing import Union
 import pytest
 import yaml
 
-from core.inbox import drafts, runner
+from core.inbox import drafts, runner, store
 from core.inbox.models import Lane
 from routers.inbox import router
 from schemas import inbox as contract
@@ -90,7 +90,7 @@ def test_routes_return_the_contract_models():
 async def env(monkeypatch, tmp_path):
     await fx.clear()
     fake = fx.install(fx.FakeSource())
-    await fx.add_source(config={"watched_repos": ["o/a", "o/b"]})
+    await fx.add_source(config={"watched_channels": ["C1", "C2"]})
     cfg = tmp_path / "config.yaml"
     cfg.write_text("feeds: []\n")
     import jobs.config_io
@@ -113,7 +113,9 @@ async def test_reads_return_their_shapes(env):
     item = await fx.add_item(lane="reply")
     await fx.add_item(external_id="e2", lane="aware", thread=2)
     counts = contract.InboxCounts(**(await http.get("/api/inbox/counts")).json())
-    assert (counts.reply, counts.aware, counts.proposed) == (1, 1, 0)
+    assert (counts.sends_need_you, counts.updated_at) == (0, None)
+    lanes = await store.counts()
+    assert (lanes["reply"], lanes["aware"], lanes["proposed"]) == (1, 1, 0)
     items = [contract.ItemOut(**x) for x in (await http.get("/api/inbox/items?lane=reply")).json()]
     assert [i.id for i in items] == [item["id"]]
     assert items[0].channel_label == "fake" and items[0].where == "fake DM"
@@ -123,9 +125,9 @@ async def test_reads_return_their_shapes(env):
     sends = contract.SendsOut(**(await http.get("/api/inbox/sends")).json())
     assert sends.need_you == [] and sends.sent == []
     sources = [contract.SourceOut(**s) for s in (await http.get("/api/inbox/sources")).json()]
-    assert [(s.id, s.health, s.identity, s.detail) for s in sources] == [("s1", "ok", "@me", "watching 2 repos")]
+    assert [(s.id, s.health, s.identity, s.detail) for s in sources] == [("s1", "ok", "@me", "watching 2 channels")]
     summary = contract.TrendSummaryOut(**(await http.get("/api/inbox/trends/summary")).json())
-    assert summary.points == [] and summary.watched_repos == 2 and summary.feeds == 0
+    assert summary.points == [] and summary.feeds == 0
     assert (await http.get("/api/inbox/items/nope/target")).status_code == 404
 
 
@@ -294,11 +296,11 @@ async def test_item_actions(env):
     assert (await http.post(f"/api/inbox/items/{c['id']}/action", json={"action": "done"})).status_code == 409
     fb = await db.inbox_recent_feedback("s1")
     assert [f["action"] for f in fb] == ["dismiss"]
-    assert (await http.get("/api/inbox/counts")).json()["reply"] == 0
+    assert (await store.counts())["reply"] == 0
     # a snoozed item comes back once its time has passed
     await db.inbox_update_item(a["id"], "2026-01-01T00:00:00.000000+00:00",
                                snooze_until="2026-01-01T00:00:00.000000+00:00")
-    assert (await http.get("/api/inbox/counts")).json()["reply"] == 1
+    assert (await store.counts())["reply"] == 1
 
 
 async def test_refresh_and_retry_pull_now(env, monkeypatch):
@@ -313,7 +315,7 @@ async def test_refresh_and_retry_pull_now(env, monkeypatch):
     fake.messages = [fx.msg("e1")]
     http.caller["caller"] = AGENT            # a write that needs only a credential
     counts = (await http.post("/api/inbox/refresh")).json()
-    assert counts["reply"] == 1 and counts["updated_at"]
+    assert (await store.counts())["reply"] == 1 and counts["updated_at"]
     retry = (await http.post("/api/inbox/sources/s1/retry")).json()
     assert retry["id"] == "s1" and fake.calls["pull"] == 2
     assert (await http.post("/api/inbox/sources/none/retry")).status_code == 404
@@ -354,7 +356,7 @@ async def _apply(http, prefix: str, headers: dict | None = None) -> list[int]:
             r = await getattr(http, method)(prefix + path, json=body, headers=headers)
         codes.append(r.status_code)
         if path == "/feeds/ai/members" and method == "post" and r.status_code == 200:
-            codes.append((await http.get(prefix + "/feeds")).json()["count"])
+            codes.append(len((await http.get(prefix + "/feeds")).json()["sources"]))
     return codes
 
 
@@ -381,7 +383,7 @@ async def test_feed_list_and_the_feed_source(env):
     fake, http, _made, cfg = env
     assert (await http.post("/api/inbox/feeds", json={"id": "hn", "name": "HN", "type": "hacker-news"})).status_code == 200
     listed = (await http.get("/api/inbox/feeds")).json()
-    assert listed["count"] == 1 and listed["sources"][0]["id"] == "hn"
+    assert [s["id"] for s in listed["sources"]] == ["hn"]
     sources = {s["id"]: s for s in (await http.get("/api/inbox/sources")).json()}
     assert sources["feed"]["detail"] == "1 feed" and sources["feed"]["interval_s"] == 21600
     await http.put("/api/inbox/feeds/hn", json={"enabled": False})

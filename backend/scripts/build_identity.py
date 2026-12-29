@@ -43,7 +43,6 @@ SOURCE_DIRS = ("backend", "hive", "desktop")
 SKIPPED = ("desktop/src-tauri",)
 #: never source, whatever a tarball holds
 _SKIP_PARTS = {"node_modules", "__pycache__", ".venv", ".git", "dist"}
-ID_RE = re.compile(r"^[0-9a-f]{16}$")
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 GIT_TIMEOUT_S = 60

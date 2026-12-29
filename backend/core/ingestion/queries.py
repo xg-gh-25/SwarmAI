@@ -94,10 +94,6 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     ).fetchone() is not None
 
 
-def _column_exists(conn: sqlite3.Connection, table: str, name: str) -> bool:
-    return name in {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
-
-
 def _sanitize_tree(value: Any, *, offset: int = 0,
                    pages: list[dict[str, Any]] | None = None, path: str = "$") -> Any:
     if isinstance(value, dict):
@@ -123,9 +119,6 @@ def flow_overview(window: str = "24h") -> dict[str, Any]:
         base = """FROM ingestion_units u JOIN ingestion_inbox i ON i.id=u.candidate_id
                   WHERE i.created_at >= ?"""
         by_state = conn.execute(f"SELECT u.state AS k, COUNT(*) AS count {base} GROUP BY u.state", (since,)).fetchall()
-        by_lane = conn.execute(f"SELECT i.lane AS k, COUNT(*) AS count {base} GROUP BY i.lane", (since,)).fetchall()
-        by_source = conn.execute(f"SELECT i.source AS k, COUNT(*) AS count {base} GROUP BY i.source", (since,)).fetchall()
-        by_reason = conn.execute(f"SELECT COALESCE(u.reason,'-') AS k, COUNT(*) AS count {base} GROUP BY COALESCE(u.reason,'-')", (since,)).fetchall()
         total = int(conn.execute(f"SELECT COUNT(*) {base}", (since,)).fetchone()[0])
         state_counts = _group(by_state, "k")
         outcomes = {
@@ -149,36 +142,10 @@ def flow_overview(window: str = "24h") -> dict[str, Any]:
                     "attempts": int(attempt[1]), "zero_unit_attempts": int(attempt[2] or 0),
                     "units_emitted": int(attempt[3] or 0), "units_invalid": int(attempt[4] or 0),
                 }
-        link_status: dict[str, int] = {}
-        if _table_exists(conn, "link_status"):
-            link_status = {str(row[0]): int(row[1]) for row in conn.execute(
-                "SELECT status,COUNT(*) FROM link_status GROUP BY status")}
-        same_origin = 0
-        if _column_exists(conn, "ingestion_inbox", "dedup_key"):
-            same_origin = int(conn.execute(
-                """SELECT COUNT(*) FROM (
-                     SELECT i.dedup_key FROM ingestion_inbox i JOIN ingestion_units u ON u.candidate_id=i.id
-                     WHERE i.created_at>=? AND i.dedup_key IS NOT NULL
-                     GROUP BY i.dedup_key HAVING COUNT(DISTINCT
-                       CASE WHEN json_extract(u.destination,'$.store')='COMMON_DDD' THEN 'common' ELSE 'injected' END)>1
-                   )""", (since,)).fetchone()[0])
-    denominator = outcomes["written"] + outcomes["reinforced"] + outcomes["rejected"]
     return {
-        "window": window,
-        "since": since,
         "total_units": total,
-        "denominator_units": denominator,
-        "written_rate": outcomes["written"] / denominator if denominator else 0.0,
-        "reinforced_rate": outcomes["reinforced"] / denominator if denominator else 0.0,
-        "rejected_rate": outcomes["rejected"] / denominator if denominator else 0.0,
         "outcomes": outcomes,
         "extraction_coverage": coverage,
-        "link_status": link_status,
-        "same_origin_reroute_count": same_origin,
-        "lanes": _group(by_lane, "k"),
-        "sources": _group(by_source, "k"),
-        "states": state_counts,
-        "reasons": _group(by_reason, "k"),
     }
 
 
@@ -259,9 +226,8 @@ def item_detail(item_id: str, workspace_root: Path | None = None,
     has_more = any(page["next_offset"] is not None for page in pages)
     result = {"candidate": cand, "envelope": cand["envelope"], "units": out_units,
               "writes": out_writes, "relations": [dict(row) for row in relations],
-              "detail_offset": offset, "has_more": has_more,
-              "next_offset": offset + _MAX_FIELD_BYTES if has_more else None,
-              "paged_fields": [page["path"] for page in pages]}
+              "has_more": has_more,
+              "next_offset": offset + _MAX_FIELD_BYTES if has_more else None}
     return result
 
 
@@ -273,7 +239,7 @@ def daily_stats(range: int = 30) -> dict[str, Any]:
         conn.row_factory = sqlite3.Row
         rows = conn.execute("""SELECT * FROM ingestion_daily_stats WHERE utc_day >= ?
                                ORDER BY utc_day, source, lane, store, state, reason""", (since,)).fetchall()
-    return {"days": days, "rows": [dict(row) for row in rows]}
+    return {"rows": [dict(row) for row in rows]}
 
 
 # the first review release that runs for every session with a user message and records
@@ -531,8 +497,7 @@ def review_health(conn: sqlite3.Connection, since: str) -> dict[str, Any]:
         units.setdefault(str(unit_id), set()).update(str(a) for a in _json(anchors, []))
     withdrawn = sum(1 for anchors in units.values() if {_identity(a) for a in anchors} & redacted)
     return {"by_type": by_type, "agent_self_written": len(units),
-            "agent_self_withdrawn": withdrawn,
-            "agent_self_withdrawn_rate": round(withdrawn / len(units), 3) if units else None}
+            "agent_self_withdrawn": withdrawn}
 
 
 def _identity(anchor: str) -> str:
@@ -558,8 +523,7 @@ def project_write_count(conn: sqlite3.Connection, project: str, since: str) -> i
     return int(row[0]) if row else 0
 
 
-def brain_changes(conn: sqlite3.Connection, project: str | None = None,
-                  since: str = "") -> list[dict[str, Any]]:
+def brain_changes(conn: sqlite3.Connection, since: str = "") -> list[dict[str, Any]]:
     """Every change made to the main cognition files since *since* (ISO time), oldest first:
     ``add`` / ``override`` / ``withdraw`` by CDF or the user, ``move`` (CDF took an entry out
     of a file after writing it at its home, status ``moved``), ``user_edit`` (a governed edit
@@ -570,12 +534,9 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
     override CDF declared) also ``status``, ``carried_by`` (``agent``
     when the agent ran the person's withdrawal on their words, ``withdraw_on_words``, else
     None) and ``said`` (those words, with ``carried_by``), and for one a merged commit made
-    untrue (``corrections``) ``commits`` and ``because`` (the passages it rests on). *project*: only that
-    project's DDD (``Projects/<project>/``). Read-only; records live outside the main files."""
+    untrue (``corrections``) ``commits`` and ``because`` (the passages it rests on).
+    Read-only; records live outside the main files."""
     from .writer import TODO_TARGET
-    prefix = f"Projects/{project}/" if project else ""
-    def mine(path: str) -> bool:
-        return not prefix or path.startswith(prefix)
     out: list[dict[str, Any]] = []
     rows = conn.execute(
         """SELECT w.op_kind, w.target_path, w.anchors_absent, w.relations, w.created_at,
@@ -586,7 +547,7 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
            WHERE w.step = 'done' AND w.created_at >= ? ORDER BY w.created_at""", (since,)).fetchall()
     for op_kind, path, absent, relations, at, action, reason, source, payload, unit_id in rows:
         path = str(path or "")
-        if path == TODO_TARGET or not mine(path):    # a CDF todo's plan made a ToDo, not an entry
+        if path == TODO_TARGET:    # a CDF todo's plan made a ToDo, not an entry
             continue
         removed = [str(x) for x in _json(absent, []) if isinstance(x, str)]
         if op_kind == "user_redact":
@@ -637,7 +598,7 @@ def brain_change_summary(changes: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def health() -> dict[str, Any]:
-    """Return lane backlog, anomaly events, cleanup time, and bounded file sizes."""
+    """Return lane backlog, model calls, review metrics, and file sizes."""
     now = _utc_now()
     with closing(connect_ro()) as conn:
         conn.row_factory = sqlite3.Row
@@ -653,10 +614,6 @@ def health() -> dict[str, Any]:
             {oldest_expr} oldest
             FROM ingestion_units u JOIN ingestion_inbox i ON i.id=u.candidate_id
             WHERE u.state IN ('queued','judged','writing','deferred') GROUP BY i.lane""").fetchall()
-        events = conn.execute("SELECT id,at,kind,detail FROM ingestion_events WHERE resolved=0 ORDER BY at DESC LIMIT 100").fetchall()
-
-        cleanup = conn.execute("SELECT last_completed_at FROM ingestion_lanes WHERE lane='maintenance'").fetchone()
-        inbox_count = int(conn.execute("SELECT COUNT(*) FROM ingestion_inbox").fetchone()[0])
         llm_rows = conn.execute(
             """SELECT utc_day,source,calls,input_tokens,output_tokens
                FROM ingestion_llm_usage WHERE utc_day>=?
@@ -678,18 +635,12 @@ def health() -> dict[str, Any]:
             return (root / name).stat().st_size
         except OSError:
             return 0
-    event_values = []
-    for row in events:
-        event_values.append({"id": row["id"], "at": row["at"], "kind": row["kind"],
-                             "detail": _sanitize_tree(_json(row["detail"], {}))})
     db_path = ingestion_db_path()
     try:
         db_bytes = db_path.stat().st_size
     except OSError:
         db_bytes = 0
-    return {"lanes": lanes, "events": event_values,
-            "last_cleanup_at": cleanup[0] if cleanup else None,
-            "inbox_count": inbox_count, "inbox_bytes": db_bytes,
+    return {"lanes": lanes, "inbox_bytes": db_bytes,
             "memory_bytes": size("MEMORY.md"), "evolution_bytes": size("EVOLUTION.md"),
             "llm_by_source": [dict(row) for row in llm_rows],
             "review": review}

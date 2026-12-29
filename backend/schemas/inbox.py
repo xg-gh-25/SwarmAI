@@ -7,7 +7,7 @@ Design: ``docs/design/2026-11-20-inbox.md`` §7-§8; the desktop mirror of these
 
 Routes:
 
-- ``GET  /api/inbox/counts``                    -> ``InboxCounts``   (tab counts and the nav badge)
+- ``GET  /api/inbox/counts``                    -> ``InboxCounts``   (sends that need the person, the last pull)
 - ``GET  /api/inbox/items?lane=reply|proposed|aware|trend`` -> ``list[ItemOut]`` (open items, one row per
   thread (its newest open item, ``thread_count`` = the open items of the thread in that lane), newest first)
   With ``brief=1`` -> ``list[ItemBrief]``: what a row shows before it is opened
@@ -79,14 +79,7 @@ SourceHealthName = Literal["ok", "auth_failed", "error", "read_only"]
 
 
 class InboxCounts(BaseModel):
-    # reply / proposed / aware count THREADS with an open item in the lane (the rows a list shows)
-    reply: int = 0               # the nav badge and the first tab's count
-    proposed: int = 0
-    aware: int = 0
-    trend: int = 0
-    sends_need_you: int = 0      # failed + unknown sends: the red dot on the 已发 tab
-    skipped: int = 0             # SKIP items in the last 24 h ("另有 N 条没显示")
-    unhealthy_sources: list[str] = Field(default_factory=list)  # source ids not ok
+    sends_need_you: int = 0      # failed + unknown sends
     updated_at: Optional[str] = None  # the latest successful pull of any source
 
 
@@ -107,27 +100,20 @@ class ItemOut(BaseModel):
     state: Literal["open", "replied", "done", "dismissed", "snoozed"]
     source_id: str
     source_kind: str             # slack | mail | github | feed:<type>: picks the channel colour
-    bot: str = "inbox"           # whose it is: inbox | github | signals (core.inbox.owners)
     channel_label: str           # "Slack", "邮件", "GitHub", "信息流": the channel pill text
     author: str
     author_id: str = ""          # the sender's id in the source (an address, a user id); "" for a notice
     author_role: str = ""        # "你的经理", a repo, an address: the detail header
     where: str = ""              # "Slack 私信", "邮件 · To 你", "#team-leads"
     received_at: str
-    late: bool = False           # waiting longer than two days
     ask: str = ""                # the one sentence: what the person is asked (the detail headline)
     ask_sub: str = ""
     excerpt: str = ""            # the message text, first 2,000 characters
     url: str = ""
-    priority: int = 3
-    producer: Optional[str] = None   # PROPOSED items: who submitted it ("github-outreach")
     needs_action: bool = False   # AWARE items: the person must do something (approve, renew, fill in), no reply
     due: Optional[str] = None    # YYYY-MM-DD the action is due by, when the message names one
     due_passed: bool = False     # the message named an hour, and it is behind us
     thread_count: int = 1        # open items of this thread in this lane, this one included
-    # why triage could not lower it: "replied_recently" = the person replied to this author
-    # on this channel in the last 30 days, so a direct message or mention stays in 等你回复
-    floor_reason: str = ""
     # AWARE items that need an action, by due date: late | week | later ("" asks nothing);
     # `batch`: notices with the same value are one thing to do (core.inbox.agenda)
     when: str = ""
@@ -153,8 +139,6 @@ class GroupOut(BaseModel):
     """What one group said lately without naming the person (``core/inbox/groups.py``).
     ``POST /items/actions`` ``done`` with its id puts it away until something new is said."""
     id: str
-    source_id: str
-    source_kind: str
     channel_label: str
     name: str                    # "#team", or the members of a group DM
     people: list[str] = Field(default_factory=list)  # who spoke, the latest first
@@ -205,7 +189,6 @@ class DraftOut(BaseModel):
     id: str
     item_id: str
     text: str
-    lang: str = ""
     note: str = ""               # "参考了你和周琳的 6 条往来"
     created_at: str
     #: the research notes of a draft a Bot prepared ahead (design 2026-11-27-bots §8.2 B)
@@ -322,7 +305,6 @@ class TrendSummaryOut(BaseModel):
     generated_at: Optional[str] = None
     points: list[TrendPoint] = Field(default_factory=list)
     feeds: int = 0
-    watched_repos: int = 0
     day: str = ""                 # the day `points` were picked, YYYY-MM-DD local
     read_from: int = 0            # how many feed items arrived in the last 24 h
     earlier: list[TrendDay] = Field(default_factory=list)   # the days before, newest first
@@ -359,13 +341,11 @@ class SourceOut(BaseModel):
     interval_s: int
     health: SourceHealthName
     fix: str = ""                # the action shown for auth_failed ("运行 mwinit -f")
-    last_pull_at: Optional[str] = None
     last_error: str = ""
     # a failing conversation source that has not pulled for long (core/inbox/health.py): its
     # last successful pull; None when it is not stalled
     stalled_since: Optional[str] = None
     problem: str = ""            # last_error in plain words ("MCP server "x" did not answer in time")
-    can_send: bool = False
     detail: str = ""             # "关注 3 个频道", "22 个 feed"
     status_detail: str = ""      # why sending is off (read_only): "邮件发送没开：…"
     enabled: bool = True
@@ -406,11 +386,9 @@ class FeedOut(BaseModel):
     member_count: int = 0
     members: list[str] = Field(default_factory=list)
     members_truncated: bool = False
-    tags: list[str] = Field(default_factory=list)
 
 
 class FeedsOut(BaseModel):
-    count: int
     sources: list[FeedOut]
 
 
@@ -425,7 +403,6 @@ class AvailableSourceOut(BaseModel):
     identity: str = ""           # known before adding (gh: the login); MCP: found on 接入
     detail: str = ""             # e.g. the reason a GitHub login can only read trends
     added: bool = False
-    source_id: Optional[str] = None  # the row it was added as
 
 
 class SourceCreateRequest(BaseModel):

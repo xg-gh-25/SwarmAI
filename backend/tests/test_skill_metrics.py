@@ -29,7 +29,6 @@ class TestSkillMetricsStore:
                 skill_name="test-skill",
                 session_id=f"sess-{i}",
                 outcome="success",
-                duration_seconds=1.0 + i,
                 user_satisfaction="accepted",
             )
         stats = _stats(store, "test-skill")
@@ -41,8 +40,8 @@ class TestSkillMetricsStore:
         """The health dots measure success over a window: invocations before it are
         not counted."""
         store = self._make_store(tmp_path)
-        store.record("pdf", "s1", "success", 1.0)
-        store.record("pdf", "s2", "success", 1.0)
+        store.record("pdf", "s1", "success")
+        store.record("pdf", "s2", "success")
         store._conn.execute("UPDATE skill_metrics SET invocation_date='2026-01-01' WHERE session_id='s1'")
         store._conn.commit()
         assert store.invocations_since("2026-06-01") == {"pdf": 1}
@@ -52,7 +51,7 @@ class TestSkillMetricsStore:
         """Multiple skills tracked and returned."""
         store = self._make_store(tmp_path)
         for name in ("skill-a", "skill-b", "skill-c"):
-            store.record(name, "s1", "success", 1.0)
+            store.record(name, "s1", "success")
         all_stats = store.get_all_stats()
         names = {s.skill_name for s in all_stats}
         assert names == {"skill-a", "skill-b", "skill-c"}
@@ -74,7 +73,6 @@ class TestSkillMetricsStore:
                         f"thread-skill-{thread_id}",
                         f"sess-{thread_id}-{i}",
                         "success",
-                        0.5,
                     )
             except Exception as e:
                 errors.append(e)
@@ -98,7 +96,7 @@ class TestSkillMetricsStore:
         store = SkillMetricsStore(db_path=db_path)
         assert db_path.exists()
         # Should be able to record immediately
-        store.record("init-skill", "s1", "success", 1.0)
+        store.record("init-skill", "s1", "success")
         stats = _stats(store, "init-skill")
         assert stats is not None
         assert stats.invocation_count == 1

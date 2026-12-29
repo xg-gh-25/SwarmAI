@@ -52,7 +52,6 @@ const HEALTH_DISCONNECTED_TOAST_ID = 'health-disconnected';
 /** Initial health state before the first poll completes. */
 const INITIAL_HEALTH_STATE: HealthState = {
   status: 'initializing',
-  consecutiveFailures: 0,
 };
 
 /** Why the last disconnected→connected recovery happened.
@@ -226,7 +225,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
       setHealthState({
         status: backendStatus,
         auth,
-        consecutiveFailures: 0,
       });
     },
     [], // stable — reads from refs
@@ -287,7 +285,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
         // it. Preserve auth while still 'connected'/'initializing'.
         auth: currentStatusRef.current === 'disconnected' ? undefined : prev.auth,
         issue: issueRef.current ?? prev.issue,
-        consecutiveFailures: failures,
       }));
     },
     [failureThreshold, showIssue], // only re-creates if threshold option changes (showIssue is stable)
@@ -402,7 +399,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
           issue,
           // Lost backend → no fresh auth signal; clear it (Gate-2 M2).
           auth: undefined,
-          consecutiveFailures: DEFAULT_FAILURE_THRESHOLD,
         }));
       }),
     );
@@ -517,7 +513,6 @@ export function useHealthMonitor(options?: UseHealthMonitorOptions): UseHealthMo
           issue: slowIssue,
           // Lost backend → no fresh auth signal; clear it (Gate-2 M2).
           auth: undefined,
-          consecutiveFailures: DEFAULT_FAILURE_THRESHOLD,
         }));
       }),
     );

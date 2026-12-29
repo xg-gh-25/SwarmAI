@@ -54,9 +54,26 @@ def host(tmp_path, monkeypatch):
     record_cache.clear()
 
 
+def _unpack(table: dict) -> list[dict]:
+    """The rows of a table, without the fields a row does not have (as the desktop's
+    services/runsTable reads it)."""
+    rows: list[dict] = [{} for _ in range(table["n"])]
+    for field, col in table["cols"].items():
+        values = table["same"].get(field)
+        *parents, leaf = field.split(".")
+        for row, cell in zip(rows, col):
+            value = cell if values is None else values[cell]
+            if value is None:
+                continue
+            for p in parents:
+                row = row.setdefault(p, {})
+            row[leaf] = value
+    return rows
+
+
 def _runs(answer: dict) -> list[dict]:
     """The rows of an answer, as the desktop makes them (services/runsTable)."""
-    return swarm_out_answer.unpack(answer["table"])
+    return _unpack(answer["table"])
 
 
 def _get(path="", **params):
@@ -167,9 +184,9 @@ def test_a_table_gives_back_the_rows_it_was_made_of():
              **({"result": {"work": {"human": {"said": i % 2}}, "ended_at": f"t{i}"}} if i % 4 else {})}
             for i in range(12)]
     table = json.loads(json.dumps(swarm_out_answer.pack(rows)))
-    assert [repr(r) for r in swarm_out_answer.unpack(table)] == [repr(r) for r in rows]
+    assert [repr(r) for r in _unpack(table)] == [repr(r) for r in rows]
     assert set(table["same"]) == {"hive", "n", "result.work.human.said"}
-    assert swarm_out_answer.unpack(swarm_out_answer.pack([])) == []
+    assert _unpack(swarm_out_answer.pack([])) == []
 
 
 def test_what_a_list_row_says_and_leaves_out():
@@ -186,7 +203,7 @@ def test_what_a_list_row_says_and_leaves_out():
                    "turn_spans": [{"start": "a", "end": "b"}, {"start": "c", "end": None, "by": "agent"}],
                    "work": {"repos": [{"commits_total": 2, "url": "u"}, {"commits_total": 1}], "files": [{"path": "p"}]},
                    "pipeline": {"run_id": "run_1", "status": "x", "audit": [{"dim": "D", "verdict": "PASS", "detail": "long"}]}}})
-    [sent] = swarm_out_answer.unpack(json.loads(json.dumps(swarm_out_answer.pack([row]))))
+    [sent] = _unpack(json.loads(json.dumps(swarm_out_answer.pack([row]))))
     for got in (row, sent):
         assert got["actions"] == [] and got["live_stage"]["stages"] == [] and got["stuck"] is False
         assert got["needs_person"] is False and got["funnel"]["gates"] == [{"key": "land", "state": "done"}]
@@ -219,7 +236,7 @@ def _merged(base: dict, got: dict) -> dict:
         return base
     if "table" in got:
         return {k: v for k, v in got.items() if k != "table"} | {"runs": _runs(got)}
-    changed = swarm_out_answer.unpack(got["changed"])
+    changed = _unpack(got["changed"])
     by = {r["dispatch_id"]: r for r in base["runs"]} | {r["dispatch_id"]: r for r in changed}
     rest = {k: v for k, v in got.items() if k not in ("since", "ids", "changed")}
     return rest | {"runs": [by[i] for i in got["ids"]]}

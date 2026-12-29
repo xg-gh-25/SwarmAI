@@ -106,7 +106,7 @@ def test_i5_a_relation_takes_effect_only_when_it_names_one_entry(tmp_path, said,
     ws = _ws(tmp_path)
     entry = _entry(ws, OLD)
     monkeypatch.setattr(pipeline_v2, "reinforce_or_reject",
-                        lambda *a, **k: pipeline_v2.ReinforcementResult(True, ("r",)))
+                        lambda *a, **k: pipeline_v2.ReinforcementResult(True))
     right = run_unit_v2(_row(_cog(**{relation: entry.shown()})), ws)
     wrong_id = run_unit_v2(_row(_cog(**{relation: "deadbeef | " + entry.head})), ws)
     wrong_head = run_unit_v2(_row(_cog(**{relation: f"{entry.id} | - [guideline] **Another subject**"})), ws)

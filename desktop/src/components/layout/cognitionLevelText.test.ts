@@ -15,7 +15,7 @@ const WORDING = JSON.parse(readFileSync(join(__dirname, '../../../../backend/tes
 const t = i18n.t.bind(i18n);
 const half = (evenRate: number | null) => ({ from: 'W1', to: 'W4', judged: 40, corrected: 20, rate: 0.5, compared: 40, evenRate });
 const trend = (now: number | null, before: number | null): LevelTrend => ({
-  weeks: 4, now: half(now), before: half(before), byLength: [], difference: null, low: null, high: null, margin: null, direction: null, minJudged: 10 });
+  weeks: 4, now: half(now), before: half(before), margin: null, direction: null });
 
 describe('cognitionLevelText', () => {
   it.each(WORDING.cases.map((c) => [c.name, c] as const))('says the verdict the prompt headline says: %s', (_name, c) => {
@@ -36,7 +36,7 @@ describe('cognitionLevelText', () => {
   });
 
   it('a rate stands beside the one before, with the backend’s verdict', () => {
-    const rate: MessageRate = { now: 4.7, before: 2, difference: 2.7, low: 1, high: 4, margin: 1.1, direction: 'worse' };
+    const rate: MessageRate = { now: 4.7, before: 2, margin: 1.1, direction: 'worse' };
     expect(rateLine(t, rate)).toBe('4 weeks before 2 · worse');
     expect(rateLine(t, { ...rate, direction: 'same' })).toBe('4 weeks before 2 · no visible change (±1.1)');
   });

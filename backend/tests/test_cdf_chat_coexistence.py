@@ -126,6 +126,8 @@ def test_a_rewrite_that_keeps_size_and_mtime_is_not_served_from_the_cache(tmp_pa
     assert U.parse_units(path, root=tmp_path)[0].title == "Alpha"
     path.write_text("# T\n\n## S\n- [guideline] **Omega** one\n", encoding="utf-8")   # same size
     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))                              # same mtime
+    while os.stat(path).st_ctime_ns == st.st_ctime_ns:      # both writes within one clock tick
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
     assert U.parse_units(path, root=tmp_path)[0].title == "Omega"
 
 

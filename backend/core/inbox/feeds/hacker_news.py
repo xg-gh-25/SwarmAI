@@ -72,14 +72,12 @@ def fetch_hacker_news(feed: Feed, max_age_hours: int = 48) -> list[RawSignal]:
                     published = datetime.fromtimestamp(created_at, tz=timezone.utc) if created_at else None
 
                     signals.append(RawSignal(
-                        feed_id=feed.id,
                         title=title,
                         url=url,
                         summary=f"HN: {points} points, {num_comments} comments"
                                 + (f", posted {published:%Y-%m-%d %H:%M} UTC" if published else ""),
                         published=published,
                         source="Hacker News",
-                        tags=feed.tags,
                         heat=float(points),
                         heat_unit="points",
                     ))

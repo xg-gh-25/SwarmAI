@@ -9,7 +9,7 @@ item decided, and is anything wrong (design docs/design/2026-10-30-cdf-flow-view
   (``learned_by_source``; the sources of SOURCE_GROUPS, the rest as ``other``) and the
   workspace's project Brains (``brains``, so a Brain that learned nothing is named too).
 - ``list_units(filters, page)``: one row per unit with its whole title and text, where it
-  landed, the relation the producing agent declared and the reason code with its group,
+  landed, the entry the producing agent named (``target``) and the reason code with its group,
   its visible ID (an Evolution entry's number and the numbers a class holds, entry_ids),
   and whether the person can withdraw it (``can_redact`` / ``redaction_anchor``). Window
   ``all`` lists a scope (a file, a Brain, a place) whatever its age.
@@ -129,8 +129,6 @@ def declared_target(ref: Any) -> str | None:
 
 
 _KEPT_GROUPS = ("new", "adds")
-_NOT_KEPT_GROUPS = ("basic", "place", "known", "withdrawn", "older", "no_project", "backlog",
-                    "retired", "other", "expired")
 
 
 def _bucket_keys(window: str) -> tuple[int, list[str]]:
@@ -145,12 +143,9 @@ def _bucket_keys(window: str) -> tuple[int, list[str]]:
     return 10, [(start + timedelta(days=d)).isoformat() for d in range(days)]
 
 
-def _fold(counts: dict[str, int]) -> dict[str, int]:
-    """Captured / learned / reinforced / not kept from per-group counts."""
-    return {"captured": sum(counts.values()),
-            "learned": sum(counts.get(g, 0) for g in _KEPT_GROUPS),
-            "reinforced": counts.get("reinforced", 0),
-            "not_kept": sum(counts.get(g, 0) for g in _NOT_KEPT_GROUPS)}
+def _learned(counts: dict[str, int]) -> int:
+    """What was learned, from per-group counts."""
+    return sum(counts.get(g, 0) for g in _KEPT_GROUPS)
 
 
 def _since(window: str) -> str:
@@ -259,15 +254,12 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
             (since,)).fetchall()
         landed_rows = conn.execute(
             f"""SELECT {_STORE} AS store, json_extract(u.destination,'$.project') AS project,
-                       json_extract(u.destination,'$.relative_path') AS dest_path,
                        {_LANDED_PATH} AS path, u.state AS state, COUNT(*) AS n
-                {base} AND u.state IN ('written','reinforced') GROUP BY 1,2,3,4,5""",
+                {base} AND u.state IN ('written','reinforced') GROUP BY 1,2,3,4""",
             (since,)).fetchall()
-        moved_rows = conn.execute(
-            f"""SELECT json_extract(u.destination,'$.rerouted_from') AS src, {_STORE} AS dst,
-                       u.state AS state, COUNT(*) AS n
-                {base} AND json_extract(u.destination,'$.rerouted_from') IS NOT NULL
-                GROUP BY 1,2,3""", (since,)).fetchall()
+        moved = int(conn.execute(
+            f"""SELECT COUNT(*) {base} AND json_extract(u.destination,'$.rerouted_from') IS NOT NULL""",
+            (since,)).fetchone()[0])
         # waiting on purpose (a parked deferral waits for its section or its Brain's setup,
         # no retry) is not late
         waiting_long = int(conn.execute(
@@ -289,7 +281,6 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
                                    (_iso(_utc_now() - timedelta(days=31)),)).fetchone()[0])
 
     groups: dict[str, int] = {}
-    reasons: dict[str, dict[str, int]] = {}
     outcome_rows: dict[tuple[Any, Any], dict[str, Any]] = {}
     for row in outcome_source_rows:
         entry = outcome_rows.setdefault((row["state"], row["reason"]),
@@ -298,14 +289,10 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
     for row in outcome_rows.values():
         group = reason_group(row["state"], row["reason"])
         groups[group] = groups.get(group, 0) + int(row["n"])
-        code = str(row["reason"] or row["state"] or "-")
-        reasons.setdefault(group, {})
-        reasons[group][code] = reasons[group].get(code, 0) + int(row["n"])
     total = sum(groups.values())
     kept_new, kept_adds = groups.get("new", 0), groups.get("adds", 0)
     not_kept = sum(groups.get(g, 0) for g in ("basic", "place", "known", "withdrawn", "older",
                                                 "no_project", "backlog", "retired", "other", "expired"))
-    waiting = groups.get("waiting", 0) + groups.get("failed", 0)
 
     landed_map: dict[tuple[str, str | None, str | None], dict[str, Any]] = {}
     for row in landed_rows:
@@ -318,13 +305,6 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
                                             "written": 0, "reinforced": 0})
         entry["written" if row["state"] == "written" else "reinforced"] += int(row["n"])
     landed = sorted(landed_map.values(), key=lambda r: (-(r["written"] + r["reinforced"]), str(r["path"])))
-    moved_all = sum(int(r["n"]) for r in moved_rows)
-    # what went into a brain instead of an every-turn file and was written there
-    moved: dict[tuple[str, str], int] = {}
-    for row in moved_rows:
-        if row["state"] == "written":
-            key = (str(row["src"]), str(row["dst"]))
-            moved[key] = moved.get(key, 0) + int(row["n"])
 
     projects = {str(r["project"]) for r in landed if r["store"] == "DDD" and r["project"]}
     spellings = sorted({p for p in projects
@@ -342,7 +322,7 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
     if waiting_long:
         attention.append({"code": "waiting_long", "count": waiting_long})
     if overdue:
-        attention.append({"code": "cleanup_overdue", "count": overdue, "bytes": db_bytes, "since": oldest})
+        attention.append({"code": "cleanup_overdue", "count": overdue, "bytes": db_bytes})
     if links_skipped:
         attention.append({"code": "links_skipped", "count": links_skipped})
     if spellings:
@@ -356,7 +336,7 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
             per_bucket[row["b"]][group] = per_bucket[row["b"]].get(group, 0) + int(row["n"])
             if group in _KEPT_GROUPS:
                 by_source[row["b"]][source_group(row["source"])] += int(row["n"])
-    series = [{"bucket": key, **_fold(per_bucket[key]), "learned_by_source": by_source[key]}
+    series = [{"bucket": key, "learned": _learned(per_bucket[key]), "learned_by_source": by_source[key]}
               for key in keys]
     # the window's own learned totals per source, read from the window's rows as "totals"
     # are: the series holds whole buckets from the first one that starts inside the
@@ -373,28 +353,24 @@ def landed_overview(window: str = "24h") -> dict[str, Any]:
         group = reason_group(row["state"], row["reason"])
         previous_counts[group] = previous_counts.get(group, 0) + int(row["n"])
     # a window that reaches before the first item has no full period to compare with
-    previous = _fold(previous_counts) if earliest and str(earliest) <= previous_since else None
+    previous = ({"learned": _learned(previous_counts)}
+                if earliest and str(earliest) <= previous_since else None)
 
     return _scrub({
-        "window": window, "since": since, "total": total,
+        "total": total,
         "series": series, "previous": previous,
         "totals": {"new": kept_new, "adds": kept_adds, "reinforced": groups.get("reinforced", 0),
-                   "not_kept": not_kept, "waiting": waiting},
-        "groups": groups, "reasons": reasons,
+                   "not_kept": not_kept},
         "sources": {str(r["source"]): int(r["n"]) for r in source_rows},
         "steps": {
-            "captured": total,
             "basic_dropped": groups.get("basic", 0),
             "place_dropped": groups.get("place", 0),
-            "moved": moved_all,
+            "moved": moved,
             "reinforced": groups.get("reinforced", 0),
             "known": groups.get("known", 0),
-            "withdrawn": groups.get("withdrawn", 0),
-            "older": groups.get("older", 0),
             "written": kept_new + kept_adds,
         },
         "landed": landed,
-        "moved": [{"from": src, "to": dst, "count": n} for (src, dst), n in sorted(moved.items())],
         "attention": attention,
         "store_bytes": db_bytes, "oldest_at": oldest,
         "learned_sources": learned_sources, "learned_refs": learned_refs,
@@ -509,11 +485,10 @@ def list_units(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str
             "created_at": row["created_at"], "source": row["source"],
             "source_ref": str(row["source_ref"] or ""),
             **{key: fields[key] for key in ("kind", "type", "title", "text", "scope")},
-            "state": row["state"], "reason": row["reason"],
+            "reason": row["reason"],
             "group": reason_group(row["state"], row["reason"]),
             "store": store, "project": project, "path": path, "section": section,
             "moved_from": destination.get("rerouted_from"),
-            "relation": "same" if fields["same"] else ("adds" if fields["adds"] else None),
             "target": fields["same"] or fields["adds"],
             "basis": vector.get("basis") if isinstance(vector, dict) else None,
             "entry_id": (visible or {}).get("entry_id") or (gone or {}).get("entry_id"),

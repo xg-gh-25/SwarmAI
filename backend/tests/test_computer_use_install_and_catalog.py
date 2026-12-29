@@ -65,7 +65,7 @@ def test_install_checks_the_sha256_extracts_the_top_folder_and_writes_ready_last
     assert (folder / "libswiftCompatibilitySpan.dylib").is_file()
     ready = json.loads((folder / "ready.json").read_text())
     assert ready["pin"] == pin.id and ready["sha256"] == pin.sha256
-    assert pk.installed(pins) == binary
+    assert pk.ensure(install=False, pins=pins) == binary
     # a second call uses the folder, no download
     assert pk.ensure(pins=pins, download=_fetch(blob, seen)) == binary and len(seen) == 1
     assert not list(folder.parent.glob(".install-*"))
@@ -78,7 +78,8 @@ def test_a_checksum_mismatch_installs_nothing(monkeypatch):
     with pytest.raises(pk.ComputerUseUnavailable, match="checksum"):
         pk.ensure(pins=pins, download=_fetch(blob + b"tampered", []))
     assert not (pk.install_dir() / pin.id).exists()
-    assert pk.installed(pins) is None
+    with pytest.raises(pk.ComputerUseUnavailable, match="not installed yet"):
+        pk.ensure(install=False, pins=pins)
 
 
 @pytest.mark.parametrize("kind", ["symlink", "subdir", "outside"])

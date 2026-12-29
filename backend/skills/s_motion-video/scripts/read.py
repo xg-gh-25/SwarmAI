@@ -79,7 +79,6 @@ READING_MAP = {
     "references/craft-rubric.md": {"*": "review"},
     "references/stylegen.md": {"*": "new-style"},
 }
-SKIP_REASONS = {"new-style", "revision", "long", "examples"}
 # reading order inside each stage
 ORDER = {
     "choose": ["references/writing-methods.md", "references/production-modes.md", "references/styles/INDEX.md"],

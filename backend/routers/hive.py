@@ -62,8 +62,33 @@ def start_deploy(instance_id: str) -> None:
                               name=f"hive-deploy-{instance_id[:8]}"))
 
 
+def _refuse_building(rows: list[dict]) -> None:
+    """409 while a deploy or a retry of one of *rows* runs: it makes AWS resources (a machine,
+    then a CloudFront distribution after the Hive is already 'running') and records each only
+    once it exists, so a row deleted meanwhile leaves them in AWS with no record. With the
+    distribution recorded the deploy only waits for it, and the row may go. Asked with no
+    await before the write it guards, or under ``fleet_lock`` (a retry claims under it)."""
+    running = {t.get_name() for t in _BACKGROUND}
+    for row in rows:
+        if row.get("status") == "running" and row.get("cloudfront_dist_id"):
+            continue
+        if running & {f"hive-deploy-{row['id'][:8]}", f"hive-retry-{row['id'][:8]}"}:
+            raise HTTPException(status_code=409, detail=(
+                f"The Hive '{row.get('name') or row['id'][:8]}' is still being set up, so it is "
+                "kept. Delete again when that has finished."))
+
+
 async def delete_row(instance_id: str) -> None:
-    """Clean up a Hive's AWS resources and forget it (a finished replacement's old half)."""
+    """Clean up a Hive's AWS resources and forget it (a finished replacement's old half);
+    ``fleet.StillBuilding`` while its own deploy runs."""
+    from hive.fleet import StillBuilding
+    async with _conn() as c:
+        cursor = await c.execute("SELECT * FROM hive_instances WHERE id = ?", (instance_id,))
+        found = await cursor.fetchone()
+    try:
+        _refuse_building([dict(found)] if found else [])
+    except HTTPException as e:
+        raise StillBuilding(e.detail) from None
     await _get_provisioner().cleanup(instance_id)
     async with _conn() as c:
         await c.execute("DELETE FROM hive_instances WHERE id = ?", (instance_id,))
@@ -438,6 +463,7 @@ async def _delete_account(account_id: str) -> None:
     async with _conn() as c:
         cursor = await c.execute("SELECT * FROM hive_instances WHERE account_ref = ?", (account_id,))
         instances = [dict(r) for r in await cursor.fetchall()]
+    _refuse_building(instances)
 
     provisioner = _get_provisioner()
     # An account that cannot be reached: refuse before anything, or the rows go and the
@@ -460,6 +486,21 @@ async def _delete_account(account_id: str) -> None:
             raise HTTPException(status_code=409, detail=(
                 "Nothing was deleted: Elastic Workers could not be turned off "
                 "(Swarm Out › settings says why).")) from None
+    # Claimed before the first cleanup: these can take minutes, and a Hive in 'error' that a
+    # Retry took meanwhile would build a machine for a row that is deleted below.
+    # Read again under the lock: a Retry that ended since has recorded a new machine.
+    async with hive_accounts.fleet_lock, _conn() as c:
+        read = {i["id"] for i in instances}
+        cursor = await c.execute("SELECT * FROM hive_instances WHERE account_ref = ?", (account_id,))
+        instances = [dict(r) for r in await cursor.fetchall() if r["id"] in read]
+        _refuse_building(instances)
+        mine = [i["id"] for i in instances if _is_ec2(i)]
+        await c.executemany(
+            "UPDATE hive_instances SET status = 'deleting', claim_boot = ?, updated_at = ? WHERE id = ?",
+            [(BOOT_ID, _now(), i) for i in mine])
+        await c.commit()
+        for i in mine:
+            hive_claims.claimed(i)
     # Cleanup AWS resources (potentially minutes — EC2 terminate + CF disable)
     for inst in instances:
         if inst.get("ec2_instance_id"):
@@ -963,6 +1004,7 @@ async def delete_instance(instance_id: str):
             "Hive to stop paying for the instance."))
 
     provisioner = _get_provisioner()
+    _refuse_building([dict(found)])
     try:
         await provisioner.cleanup(instance_id)
     except hive_accounts.ACCOUNT_ERRORS as e:
@@ -971,8 +1013,10 @@ async def delete_instance(instance_id: str):
     except Exception as e:
         logger.warning("Cleanup had errors (continuing with DB delete): %s", e)
 
-    # Always delete DB record even if AWS cleanup had partial failures
+    # Always delete DB record even if AWS cleanup had partial failures; not one a Retry took
+    # while the account was being reached
     async with _conn() as c:
+        _refuse_building([dict(found)])
         await c.execute("DELETE FROM hive_instances WHERE id = ?", (instance_id,))
         await c.commit()
     return {"deleted": True}

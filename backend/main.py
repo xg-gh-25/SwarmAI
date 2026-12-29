@@ -23,7 +23,7 @@ from core import hive_boot  # imported first: its STARTED_AT is this process's s
 from utils.bundle_paths import get_resource_file
 from utils.file_lock import store_lock
 from database.sqlite import MIGRATION_LOCK_WAIT_S
-from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, workspace_router, settings_router, channels_router, system_router, todos_router, search_router, workspace_api_router, projects_router, tscc_router, artifacts_router, escalations_router, attention_router, voice_router, hive_router, apps_router
+from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, workspace_router, settings_router, channels_router, system_router, todos_router, search_router, workspace_api_router, projects_router, tscc_router, artifacts_router, attention_router, voice_router, hive_router, apps_router
 from routers.ingestion import router as ingestion_router
 from routers.aws_account import router as aws_account_router
 from routers.ingestion_redact import router as ingestion_redact_router
@@ -1093,14 +1093,12 @@ async def lifespan(app: FastAPI):
     # handed only to the installed app (POST /api/caller/claim). The app's executable is
     # recorded when it is this daemon's parent (Windows / Linux subprocess mode).
     from core import caller_claim as _caller_claim, caller_identity as _caller_identity
-    from core.caller_log import run_flush_loop as _caller_flush_loop
     if _detect_run_mode() != "hive":
         # a Feature Map replay's own throwaway backend uses the key the replay made
         # (core/resource_monitor.replay_person_key: None for every other daemon)
         from core.resource_monitor import replay_person_key
         _caller_identity.start_person(replay_person_key())
         _caller_claim.record_launch_parent()
-    _caller_flush_task = asyncio.create_task(_caller_flush_loop())
 
     # One-time migration: ~/.swarm-ai/.context/ → ~/.swarm-ai/state/
     from jobs.paths import _migrate_legacy_state_dir
@@ -1947,10 +1945,6 @@ async def lifespan(app: FastAPI):
         # fails, and must leave no record; and no job starts any more
         _tell_jobs("stop_jobs")
         logger.info("Shutting down...")
-        if not _caller_flush_task.done():
-            _caller_flush_task.cancel()
-        from core.caller_log import caller_log as _caller_log
-        await _caller_log.flush()
         if _ingestion_owner_task is not None and not _ingestion_owner_task.done():
             _ingestion_owner_task.cancel()
         if _ingestion["handle"] is not None:
@@ -2247,7 +2241,6 @@ app.include_router(pipelines_router, prefix="/api/pipelines", tags=["pipelines"]
 app.include_router(pollinate_router, prefix="/api/pollinate", tags=["pollinate"])
 app.include_router(jobs_router, tags=["jobs"])  # prefix already set in router
 app.include_router(artifacts_router, prefix="/api", tags=["artifacts"])
-app.include_router(escalations_router, tags=["escalations"])
 app.include_router(attention_router, tags=["attention"])  # prefix /api/attention set in router
 from routers.context_staging import router as context_staging_router  # noqa: E402
 app.include_router(context_staging_router, tags=["context-staging"])  # prefix set in router

@@ -106,7 +106,7 @@ def test_person_items_and_worker_hives_never_start(env, monkeypatch, tmp_path):
     async def no_session(item, on_session=None):
         raise AssertionError("no run may start")
     monkeypatch.setattr(aa, "run_session", no_session)
-    env["items"] = [_item("escalation:e1", "escalation"), _item("paused_run:r", "paused_run")]
+    env["items"] = [_item("hold:h1", "ship_hold"), _item("paused_run:r", "paused_run")]
     assert asyncio.run(aa.run_pass(tmp_path)) is None
     assert _records(env) == {}
     # agent kinds an unattended run cannot finish (a file write, an explanation) are never

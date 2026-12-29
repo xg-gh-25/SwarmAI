@@ -33,7 +33,6 @@ class Hook:
 @pytest.fixture()
 def workspace(tmp_path, monkeypatch):
     monkeypatch.setattr("config.get_swarmws", lambda: tmp_path)
-    monkeypatch.setattr("core.session_inputs.session_input_ids", lambda sid: ())
     days = tmp_path / "Knowledge" / "DailyActivity"
     days.mkdir(parents=True)
     return days

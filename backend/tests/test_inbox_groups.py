@@ -61,8 +61,8 @@ async def test_only_a_mention_by_name_can_wait_for_a_reply(env):
     assert [r["external_id"] for r in waiting] == [f"C0TRIO:{named}", f"C0TEAM:{named_too}"]
     assert all(json.loads(r["meta"])["is_direct"] is False for r in waiting)
     assert models.last("triage").count("\nchannel: slack\n") == 2, "a group's talk is never offered to triage"
-    counts = await get("/counts?bot=inbox")
-    assert (counts["reply"], counts["aware"], counts["skipped"]) == (2, 0, 0)
+    counts = await store.counts("inbox")
+    assert (counts["reply"], counts["aware"]) == (2, 0)
 
 
 async def test_the_person_answering_somebody_often_does_not_raise_a_group_message(env):
@@ -107,8 +107,8 @@ async def test_one_entry_a_group_says_what_was_said(env):
     # in no lane, no count, no wake of a Bot, no draft
     for lane in ("reply", "proposed", "aware", "trend"):
         assert await get(f"/items?lane={lane}&bot=inbox") == []
-    counts = await get("/counts?bot=inbox")
-    assert (counts["reply"], counts["aware"], counts["skipped"]) == (0, 0, 0)
+    counts = await store.counts("inbox")
+    assert (counts["reply"], counts["aware"]) == (0, 0)
     assert await InboxAdapter().outstanding("inbox", {"at": "", "id": ""}) == 0
     assert models.count("draft") == 0
 

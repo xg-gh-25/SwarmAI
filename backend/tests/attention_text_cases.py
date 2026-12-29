@@ -18,22 +18,7 @@ NOW = datetime.now(timezone.utc)
 RECENT = (NOW - timedelta(hours=1)).isoformat()
 
 
-# ── escalation / governance / runs / jobs ────────────────────────────────────
-
-def _escalations(monkeypatch, level_name):
-    import core.escalation as esc_mod
-    import routers.ddd_brain as db
-    monkeypatch.setattr(db, "_list_project_dirs", lambda: [Path("/x/Alpha")])
-    esc = SimpleNamespace(id="esc_1", level=int(getattr(esc_mod.Level, level_name)),
-                          title="Which DB to use?", situation="Two stores disagree.",
-                          recommendation="Keep SQLite", created_at=None,
-                          options=[SimpleNamespace(label="SQLite", is_recommendation=True)])
-    monkeypatch.setattr(esc_mod, "get_open_escalations", lambda ws, p: [esc])
-    return aa._collect_escalations(Path("/ws"))
-
-
-def escalation_block(mp, tmp):
-    return _escalations(mp, "BLOCK")
+# ── governance / runs / jobs ─────────────────────────────────────────────────
 
 
 def _governance(monkeypatch, proposals):
@@ -443,11 +428,7 @@ def ingestion_alarms(mp, tmp):
     return _ingestion(mp, [("relation_skipped", {"op_id": "op-1", "reason": "anchor not found"}),
                            ("summary_failed", {"failures": 3, "error": "RuntimeError: boom"}),
                            ("recovery_failed", {"op_id": "op-2", "target_path": "x.md",
-                                                "reason": "stale_plan"}),
-                           ("crash", {"summary": "worker died"}),
-                           ("gave_up", {"summary": "gave up"}),
-                           ("spawn_failed", {"summary": "no process"}),
-                           ("baseline_restored_from_backup", {"summary": "restored"})])
+                                                "reason": "stale_plan"})])
 
 
 def cdf_health(mp, tmp):

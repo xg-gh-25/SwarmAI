@@ -656,8 +656,8 @@ PROVENANCE_REFUSAL_MAX = 0.25
 MIN_OVERRIDES = 10
 # the anomalies CDF records that mean a write or a recovery went wrong (writer, worker,
 # store); counted in the window only: some are never marked resolved by the product
-ALARM_KINDS = ("poison", "relation_skipped", "writer_unknown", "crash", "gave_up", "spawn_failed",
-               "summary_failed", "restored_orphan", "baseline_restored_from_backup", "recovery_failed")
+ALARM_KINDS = ("poison", "relation_skipped", "writer_unknown", "summary_failed", "restored_orphan",
+               "recovery_failed")
 #: the checks carried by Needs You items of other kinds (``dispatch.context.kind``), not by a
 #: cdf_health item of their own: every alarm is an ingestion item of its kind
 #: (attention_authority._collect_ingestion), a stall the stalled item; C4 with units waiting
@@ -980,7 +980,6 @@ def value(conn: sqlite3.Connection, since: datetime, written: dict[str, int], no
         dests.append({
             "key": key, "group": group, "target": target, "scored": len(mine), **counts,
             "rate": _rate(mine), "written": written.get(key, 0),
-            "trend": _trend([r for r in history if r["dest"] == key]),
             "samples": [{"unit_id": r["unit_id"], "title": r["title"], "project": r["project"],
                          "verdict": r["verdict"], "klass": r["klass"], "reason_en": r["reason_en"],
                          "reason_zh": r["reason_zh"], "user_verdict": r["user_verdict"],
@@ -1242,8 +1241,7 @@ def overview(window: str = "7d", *, now: datetime | None = None) -> dict:
         with closing(connect_health()) as conn:
             written = _written_by_dest(ing, since)
             val = value(conn, since, written, now)
-            used = outcome(ing, now)
-            runs = conn.execute("SELECT at, snapshot FROM runs ORDER BY id DESC LIMIT 30").fetchall()
+            last = conn.execute("SELECT snapshot FROM runs ORDER BY id DESC LIMIT 1").fetchone()
             agree = agreement(conn)
             row = conn.execute("SELECT until FROM lease WHERE name='run'").fetchone()
         cost_ = cost(data, since, now)
@@ -1251,20 +1249,14 @@ def overview(window: str = "7d", *, now: datetime | None = None) -> dict:
         for c in (ing, data):
             if c is not None:
                 c.close()
-    latest = json.loads(runs[0]["snapshot"]) if runs else None
-    trend = []
-    for r in reversed(runs):
-        checks = json.loads(r["snapshot"]).get("checks") or []
-        trend.append({"at": r["at"], "passed": sum(c["status"] == "pass" for c in checks),
-                      "measured": sum(c["status"] != "no_data" for c in checks), "total": len(checks)})
+    latest = json.loads(last["snapshot"]) if last else None
     until = _parse(row["until"]) if row else None
     return {
         "window": window, "generated_at": latest["at"] if latest else None,
         "running": bool(until and until > now),
-        "value": val, "used": used, "checks": latest["checks"] if latest else [], "checks_trend": trend,
+        "value": val, "checks": latest["checks"] if latest else [],
         "cost": {**cost_, "per_useful_usd": _per_useful(cost_, written, val["rate"])},
         "reading": (latest or {}).get("reading"),
-        "reading_failed": bool((latest or {}).get("reading_failed")),
         "agreement": agree,
         "carried_by": {cid: list(kinds) for cid, kinds in CARRIED_BY_KINDS.items()},
     }

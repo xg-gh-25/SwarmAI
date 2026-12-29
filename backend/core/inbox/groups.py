@@ -66,7 +66,7 @@ async def resort(row: dict, source: Any) -> int:
         if m.is_group:
             values.update(group_name=m.extra.get("channel_name") or "", group_dm=bool(m.extra.get("group_dm")))
             if not m.mentions_me:
-                values.update(due=None, needs_action=None, floor_reason=None)
+                values.update(due=None, needs_action=None)
                 fields = {"lane": Lane.SKIP.value, "state": ItemState.OPEN.value, "snooze_until": None,
                           "triaged_at": item["triaged_at"] or stamp}
             else:

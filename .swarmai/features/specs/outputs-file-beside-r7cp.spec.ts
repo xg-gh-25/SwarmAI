@@ -23,7 +23,7 @@ async function openOutputs(page: Page) {
   writeFileSync(join(ws, 'Knowledge/Designs', IN_TREE), '# Found in the tree\n');
   await page.route((u) => u.pathname.endsWith('/api/artifacts/products'), (r) => r.fulfill({ status: 200, contentType: 'application/json',
     body: JSON.stringify(FILES.map((f, i) => { const at = new Date(Date.now() - i * 60_000).toISOString();
-      return { path: f.path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: at, lastTouched: at, displayLabel: '', starred: false, title: f.title }; })) }));
+      return { path: f.path, role: 'Deliverables', kind: 'content', lastTouched: at, displayLabel: '', starred: false, title: f.title }; })) }));
   await page.goto('/');
   await page.getByTestId('nav-outputs').click();
   await expect(page.getByTestId('outputs-view').getByTestId('place-title')).toHaveText(/made/);

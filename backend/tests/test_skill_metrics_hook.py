@@ -1,12 +1,10 @@
 """Tests for SkillMetricsHook — post-session skill invocation detection."""
 from __future__ import annotations
 
-import pytest
 
 from hooks.skill_metrics_hook import (
     SkillMetricsHook,
     _detect_skill_invocations,
-    _estimate_duration,
 )
 
 
@@ -213,28 +211,6 @@ class TestDetectSkillInvocations:
         invocations = _detect_skill_invocations(messages)
         assert len(invocations) == 1
         assert invocations[0]["skill_name"] == "deep-research"
-
-
-class TestEstimateDuration:
-    """Tests for _estimate_duration()."""
-
-    def test_valid_timestamps(self):
-        dur = _estimate_duration("2026-04-09T10:00:00", "2026-04-09T10:01:30")
-        assert dur == pytest.approx(90.0, abs=1.0)
-
-    def test_empty_timestamps(self):
-        assert _estimate_duration("", "2026-04-09T10:00:00") == 0.0
-        assert _estimate_duration("2026-04-09T10:00:00", "") == 0.0
-
-    def test_invalid_timestamps(self):
-        assert _estimate_duration("not-a-date", "also-not") == 0.0
-
-    def test_microsecond_timestamps(self):
-        dur = _estimate_duration(
-            "2026-04-09T10:00:00.123456",
-            "2026-04-09T10:00:10.654321",
-        )
-        assert dur == pytest.approx(10.53, abs=0.1)
 
 
 class TestSkillMetricsHookProperties:

@@ -6,7 +6,6 @@
   of a Bash call of a declared check (``core.declared_checks``).
 - ``third_party_tool`` says from a tool's name and input alone whether its result is
   explicitly third-party; ``tool_result_third_party`` reads it back for ledger rows.
-- ``session_input_ids`` returns the persisted ledger carried into lifecycle hooks.
 - ``user_authored_text`` verifies and returns only a person's authored message text
   (optionally only of one session); ``user_message_events`` lists a session's own
   messages, newest first; ``person_wrote_in`` says whether it has any.
@@ -254,22 +253,6 @@ def record_session_input(
         return record_tool_result(session_id, content, ref=ref, tool=tool,
                                   is_error=is_error)[0]
     return _record_one(session_id, kind, trust, content, ref=ref)
-
-
-def session_input_ids(session_id: str) -> tuple[str, ...]:
-    """Return a session's immutable input ids in insertion order."""
-    if not _db_path().exists():
-        return ()
-    try:
-        uri = f"file:{_db_path().resolve()}?mode=ro"
-        with sqlite3.connect(uri, uri=True, timeout=1.0) as conn:
-            rows = conn.execute(
-                "SELECT event_id FROM session_inputs WHERE session_id = ? ORDER BY created_at, event_id",
-                (session_id,),
-            ).fetchall()
-    except sqlite3.Error:
-        return ()
-    return tuple(str(row[0]) for row in rows)
 
 
 def _split_user_input_parts(

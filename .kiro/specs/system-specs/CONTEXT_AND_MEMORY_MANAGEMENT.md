@@ -674,7 +674,7 @@ The old architecture referenced an 8-layer `ContextAssembler` for project-scoped
 1. `ContextDirectoryLoader` — global context from `.context/`
 2. `SystemPromptBuilder` — non-file sections
 
-When a chat is bound to a project via ChatThread, the agent receives the same global context as an unbound chat. Project-specific instructions, context files, or semantic retrieval are not implemented.
+Project-specific instructions, context files, or semantic retrieval are not implemented.
 
 ---
 
@@ -690,7 +690,6 @@ backend/
 │   ├── session_hooks.py             # SessionLifecycleHookManager, HookContext, Protocol
 │   ├── summarization.py             # SummarizationPipeline, StructuredSummary
 │   ├── daily_activity_writer.py     # write_daily_activity(), parse/write_frontmatter
-│   ├── compliance.py                # ComplianceTracker, DailyMetrics
 │   ├── memory_extractor.py          # LLM-powered extraction for one-click 🧠 button
 │   ├── proactive_intelligence.py    # Session briefing, open thread parsing, learning state
 │   └── frontmatter.py              # parse_frontmatter(), write_frontmatter()

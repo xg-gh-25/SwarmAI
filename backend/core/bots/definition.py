@@ -7,7 +7,6 @@
       - input: inbox          # wake when the input stores new items
       - timer: "08:00"        # wake at this local time every day
     measures: [misrouted]     # optional: the measures the weekly report lists first
-    headline: handled_by_hand_share   # optional: the measure the Bots list shows beside it
     report: weekly            # weekly | none
     method: s_some-review/references/bot-mode.md   # optional: <skill>/<file>, a review's method
     review:                   # optional, a Bot that reviews a change: its review bar
@@ -30,10 +29,8 @@ The goal is not here: it is the person's words, kept in the protected store
 (``store.add_input``, the Bot page's "add" of an input); ``without_input(text, kind)`` takes
 one out with its triggers (``store.remove_input``).
 
-``measures`` and ``headline`` name measures the product computes (an input's own,
-``report.DIRECTIONS``); ``headline`` is the one the Bots list shows on the Bot's row
-(core/bots/cards) and need not be in ``measures``. Any other id (an older version's measure
-script) is ignored.
+``measures`` name measures the product computes (an input's own, ``report.DIRECTIONS``). Any
+other id (an older version's measure script) is ignored, and so is an older file's ``headline``.
 
 ``method`` (design 2026-12-08-bots-review §3.6) names one file of a skill written for a
 Bot that reviews a change: ``<skill folder>/<path in it>`` (a relative path of ``.md`` file,
@@ -73,7 +70,7 @@ _ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 _MEASURE_RE = re.compile(r"[a-z0-9][a-z0-9_]{0,40}")
 _TIME_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 REPORTS = ("weekly", "none")
-#: the keys of ``bot.yaml``; ``runtime`` is ignored (module docstring)
+#: the keys of ``bot.yaml``; ``runtime`` and ``headline`` are ignored (module docstring)
 _KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report",
          "method", "review"}
 #: the keys of ``review`` (module docstring)
@@ -114,8 +111,6 @@ class BotDefinition:
     inputs: list[str] = field(default_factory=list)
     triggers: list[Trigger] = field(default_factory=list)
     measures: list[str] = field(default_factory=list)
-    #: the measure the Bots list shows on the Bot's row ('' for none named, module docstring)
-    headline: str = ""
     report: str = "weekly"
     #: ``<skill>/<file>`` of the review method ('' for none, module docstring)
     method: str = ""
@@ -271,13 +266,6 @@ def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDef
             problems.append(f"measure {measure!r} is not a measure id (a-z, 0-9 and _)")
         elif measure in DIRECTIONS and measure not in out.measures:
             out.measures.append(measure)
-
-    headline = doc.get("headline")
-    if headline is not None:
-        if not isinstance(headline, str) or not _MEASURE_RE.fullmatch(headline):
-            problems.append(f"headline {headline!r} is not a measure id (a-z, 0-9 and _)")
-        elif headline in DIRECTIONS:
-            out.headline = headline
 
     report = doc.get("report", "weekly")
     if report == "daily":

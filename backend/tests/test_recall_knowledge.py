@@ -116,7 +116,6 @@ class TestKnowledgeEndpoint:
             _row("session_prompt", datetime.now().strftime(FMT), 0),
         ]))
         body = knowledge_client.get("/api/recall/knowledge").json()
-        assert body["window_days"] == 7
         assert body["contexts"]["session_prompt"] == {"runs": 2, "hits": 1, "prev_runs": 0, "prev_hits": 0}
         assert body["stores"] == {
             "projects": {"brains": 2, "entries": 40},

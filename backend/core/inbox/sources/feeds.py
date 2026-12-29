@@ -112,9 +112,7 @@ class FeedSource:
                 text=str(getattr(sig, "summary", "") or ""),
                 url=url,
                 title=str(getattr(sig, "title", "") or ""),
-                extra={"feed_id": feed.id, "source_label": feed.name,
-                       "tags": list(getattr(sig, "tags", []) or []), "tier": str(feed.tier.value if hasattr(feed.tier, "value") else feed.tier),
-                       **_heat(sig)},
+                extra={"source_label": feed.name, **_heat(sig)},
             ))
         if skipped:
             logger.info("feed source %s: %d item(s) without a URL skipped", self.config.id, skipped)

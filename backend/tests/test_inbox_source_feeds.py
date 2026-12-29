@@ -18,11 +18,11 @@ FEED = {"id": "hn-ai", "name": "Hacker News AI", "type": "hacker-news", "config"
 def _signals(feed, max_age_hours):
     _signals.calls.append((feed.id, max_age_hours))
     return [
-        RawSignal(feed_id=feed.id, title="New agent OS", url="https://news.example/1", summary="s1",
+        RawSignal(title="New agent OS", url="https://news.example/1", summary="s1",
                   published=NOW - timedelta(minutes=30), source="HN"),
-        RawSignal(feed_id=feed.id, title="Same story again", url="https://news.example/1", published=NOW - timedelta(minutes=30)),
-        RawSignal(feed_id=feed.id, title="Old", url="https://news.example/2", published=NOW - timedelta(hours=5)),
-        RawSignal(feed_id=feed.id, title="No link", url="", published=NOW),
+        RawSignal(title="Same story again", url="https://news.example/1", published=NOW - timedelta(minutes=30)),
+        RawSignal(title="Old", url="https://news.example/2", published=NOW - timedelta(hours=5)),
+        RawSignal(title="No link", url="", published=NOW),
     ]
 
 
@@ -72,7 +72,7 @@ COMMUNITY = {"id": "gh-tier1", "name": "Community tier 1", "type": "github-commu
 
 
 def _rss(feed, max_age_hours):
-    return [RawSignal(feed_id=feed.id, title="Post", url="https://blog.example/p1", published=NOW - timedelta(minutes=5))]
+    return [RawSignal(title="Post", url="https://blog.example/p1", published=NOW - timedelta(minutes=5))]
 
 
 def _broken(feed, max_age_hours):
@@ -101,7 +101,7 @@ async def test_all_feeds_pull_each_feed_with_its_own_cursor_and_label():
     assert set(cursors) == {"hn-ai", "blog"}          # the community feed has no fetcher: skipped
     again = await src.pull(result.cursor)             # each feed resumes from its own cursor
     # the blog has nothing new; Hacker News is read whole again (tests of the growing scores)
-    assert {m.extra["feed_id"] for m in again.messages} == {"hn-ai"}
+    assert {m.extra["source_label"] for m in again.messages} == {"Hacker News AI"}
 
 
 @pytest.mark.asyncio
@@ -184,7 +184,7 @@ async def test_a_saved_feed_of_a_removed_type_leaves_the_others_working(saved_co
     source = await store.open_source(await db.inbox_get_source(store.FEED_SOURCE_ID))
     result = await source.pull(json.dumps({"stocks": NOW.isoformat()}))   # a cursor of before the removal
 
-    assert {m.extra["feed_id"] for m in result.messages} == {"blog", "hn-ai"}
+    assert {m.extra["source_label"] for m in result.messages} == {"A blog", "Hacker News AI"}
     assert {"blog", "hn-ai"} <= set(json.loads(result.cursor))
     assert saved_config.read_text(encoding="utf-8") == SAVED_CONFIG
 
@@ -225,7 +225,7 @@ async def test_a_stored_item_of_a_removed_type_still_shows(saved_config):
     await db.inbox_insert_items([store.message_to_item_row(store.FEED_SOURCE_ID, Message(
         external_id=url, thread=ThreadRef("feed:eastmoney-market", {"url": url}), author_id="s", author_name="s",
         received_at=NOW - timedelta(hours=2), text="Change: +5%", url=url, title="Some share +5%",
-        extra={"feed_id": "stocks", "source_label": "Stocks"}), Lane.TREND, None)])
+        extra={"source_label": "Stocks"}), Lane.TREND, None)])
     async with fx.client() as http:
         items = (await http.get("/api/inbox/items?lane=trend&bot=signals")).json()
         assert [(i["source_kind"], i["url"], i["state"]) for i in items] == [("feed:eastmoney-market", url, "open")]

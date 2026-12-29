@@ -51,8 +51,6 @@ def test_the_weekly_report_counts_reviews_on_their_own():
             _review_row(thread="crux:CR-4@1", refs=0, reason="nothing written: you draft")]},
     ]
     got = report.weekly_report("r", records=wakes, now=NOW)
-    assert "None" not in got["actions"] and "review" not in got["actions"]
-    assert got["actions"] == {"draft_reply": {"allow": 1, "hold": 0, "refuse": 0}}
     assert got["reviews"] == {"reviewed": 3, "published": 0, "kept": 0}, "no comment was looked up"
     assert got["drafts"] == 1
     # a Bot with no review: zeros, never absent

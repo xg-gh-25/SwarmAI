@@ -1,7 +1,6 @@
 {
   "openSwarmOut": "Open Swarm Out",
   "source": {
-    "escalation": "Question",
     "governance": "Rule proposal",
     "job": "Scheduled job",
     "job_digest": "Digest",

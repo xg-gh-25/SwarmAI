@@ -499,8 +499,8 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
           feature_checks: Sequence[Mapping[str, Any]] = (),
           observed_checks: Mapping[str, str] | None = None) -> dict[str, Any]:
     """*test_reports*: repo -> the latest TEST validation report (its commands are
-    listed, never re-judged); *lessons*: the processed REFLECT lessons (those kept in
-    the run because their project has no DDD are listed in the REPORT); *open_checks*:
+    listed, never re-judged); *lessons*: the processed REFLECT lessons (those filed in the
+    Library because their project has no DDD are listed in the REPORT); *open_checks*:
     check id -> detail of each audit-effect check that does not pass (one line in the
     Quality cell; no push verdict, XG 2026-10-26); *knowledge*: ``{status, entries,
     cited}`` of the run's knowledge.md (run-knowledge §3.5), None for a run created
@@ -759,9 +759,6 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                "untracked_in_delivery": dict(untracked) if untracked else None,
                # doc-class paths changed after REVIEW (they need no review)
                "doc_paths_not_reviewed": _doc_paths_not_reviewed(event_rows, unreviewed),
-               "kept_lessons": [{"id": row.get("id"), "statement": row.get("statement")}
-                                for row in lessons if isinstance(row, Mapping)
-                                and (row.get("outcome") or {}).get("status") == "kept_in_run"],
                # knowledge-delivery-gaps §3.1: lessons no project DDD took, in the Library
                "library_lessons": [{"id": row.get("id"), "statement": row.get("statement"),
                                     "path": str((row.get("outcome") or {}).get("result") or "")
@@ -1215,13 +1212,6 @@ def render(audit: Mapping[str, Any], *, fmt: str) -> str:
                   "repo):", ""]
         lines += [f"- {_text(row.get('id'), 20)}: {_text(row.get('statement'), 400)}"
                   f" (`{_text(row.get('path'), 200)}`)" for row in library]
-    kept = details.get("kept_lessons") or []
-    if kept:
-        lines += ["", "## Lessons kept in this run", "",
-                  "This project has no DDD doc and no repo to file them under, so these "
-                  "lessons are kept in this run's record only:", ""]
-        lines += [f"- {_text(row.get('id'), 20)}: {_text(row.get('statement'), 400)}"
-                  for row in kept]
     if outcome.get("reason") == "partial_land":
         landed = dict(details.get("commits") or {})
         expected = [str(name) for name in details.get("expected_repos") or []]

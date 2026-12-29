@@ -448,16 +448,6 @@ class TestTierSystem:
         feed = Feed(id="test", name="Test", type="rss", tier="frontier")
         assert feed.tier == TierType.FRONTIER
 
-    def test_raw_signal_default_tier(self):
-        from jobs.models import RawSignal
-        sig = RawSignal(feed_id="test", title="Test", url="https://example.com")
-        assert sig.tier == "engineering"
-
-    def test_raw_signal_custom_tier(self):
-        from jobs.models import RawSignal
-        sig = RawSignal(feed_id="test", title="Test", url="https://example.com", tier="frontier")
-        assert sig.tier == "frontier"
-
     def test_config_yaml_has_tiers(self):
         """config.yaml should have tier field on every feed."""
         import yaml

@@ -65,8 +65,6 @@ class ProductResponse(BaseModel):
     path: str
     role: str            # Deliverables | Knowledge | Pipeline | Activity (never Other — dropped at write)
     kind: str
-    gitignored: bool
-    firstProduced: str
     lastTouched: str
     displayLabel: str    # Run-3 AC8: human label — task name for Pipeline rows, basename otherwise
     starred: bool        # run_2b7230be: user favorite (persisted in products.json)
@@ -171,8 +169,6 @@ async def get_products() -> list[ProductResponse]:
             path=p.path,
             role=getattr(p.role, "value", p.role),  # enum-safe: .value not 'Role.X' (Gate-2 F5)
             kind=p.kind,
-            gitignored=bool(p.gitignored),
-            firstProduced=p.first_produced,
             lastTouched=p.last_touched,
             displayLabel=_display_label(p, workspace_path, label_cache),
             starred=bool(getattr(p, "starred", False)),

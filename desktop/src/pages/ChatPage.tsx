@@ -673,42 +673,8 @@ export default function ChatPage() {
     }
   }, [setMessages, setSessionId, setPendingQuestion, setIsLoadingHistory]);
 
-  // Re-reconcile a tab's view from the authoritative DB content. Used when a
-  // stream was force-cleared but the inline DB-recovery fetch failed (backend
-  // unreachable) — leaving a frozen partial response. Uses store.replace (not
-  // reconcile) so the temp streaming placeholder is dropped, not duplicated.
-  // Guarded against streaming (replace is a no-op mid-stream).
-  const reconcileTabFromDb = useCallback(async (tabId: string) => {
-    const tab = tabMapRef.current.get(tabId);
-    if (!tab || !tab.sessionId || tab.isStreaming) return;
-    const sid = tab.sessionId;
-    try {
-      const msgs = (await chatService.getSessionMessagesPage(sid, INITIAL_TURNS)).messages;
-      const tabNow = tabMapRef.current.get(tabId);
-      // Guards: tab gone, session changed, or streaming restarted during fetch.
-      if (!tabNow || tabNow.sessionId !== sid || tabNow.isStreaming) return;
-      const formatted: Message[] = msgs.map(toDisplayMessage);
-      const store = messageStoreRegistry.getOrCreate(tabId);
-      if (store.phase !== 'idle') return;
-      store.replace(formatted);
-      // Bridge: sync store → tabState for legacy readers
-      tabNow.messages = store.messages;
-      tabNow._dbReconcileFailed = false;
-      if (tabId === activeTabIdRef.current) {
-        setMessages(formatted);
-        setSessionId(sid);
-      }
-      console.log(`[ChatPage] Recovery reconcile succeeded for tab ${tabId} (${formatted.length} msgs)`);
-    } catch (err) {
-      // Still unreachable — keep _dbReconcileFailed=true so the next
-      // backend-recovered event retries.
-      console.warn(`[ChatPage] Recovery reconcile retry failed for tab ${tabId}:`, err);
-    }
-  }, [tabMapRef, activeTabIdRef, setMessages, setSessionId]);
-
   // Content reconcile (no-loss): MERGE the tab's view with authoritative DB
-  // content using MessageStore.reconcile → _applyMerge. Unlike reconcileTabFromDb
-  // (store.replace, for frozen-partial recovery), this is boundary-aware and
+  // content using MessageStore.reconcile → _applyMerge. This is boundary-aware and
   // append-or-update by id, so it SURFACES responses the backend persisted while
   // the SSE stream was detached (Stop / kill / cold-resume / daemon restart)
   // WITHOUT re-introducing scrolled-past prior-session history (the regression the
@@ -852,19 +818,13 @@ export default function ChatPage() {
         // Background tab with a swallowed question → resend first (never a Hive tab).
         if (!isHiveTab(tabId) && resendTabOnRecovery(tabId)) continue;
         if (!ts.sessionId || ts.isStreaming) continue;
-        if (ts._dbReconcileFailed) {
-          // Frozen-PARTIAL tab whose earlier force-clear fetch failed: use the
-          // replace-based recovery (drops the stale placeholder, clears the flag).
-          reconcileTabFromDb(tabId);
-        } else {
-          // Otherwise: safe content merge (surfaces disconnect-window responses).
-          mergeTabFromDb(tabId);
-        }
+        // Safe content merge (surfaces disconnect-window responses).
+        mergeTabFromDb(tabId);
       }
     };
     window.addEventListener('swarm:backend-recovered', handleBackendRecovered);
     return () => window.removeEventListener('swarm:backend-recovered', handleBackendRecovered);
-  }, [loadSessionMessages, reconcileTabFromDb, mergeTabFromDb, resendTabOnRecovery]);
+  }, [loadSessionMessages, mergeTabFromDb, resendTabOnRecovery]);
 
 
   // Foreground-resume reconcile (OT01 recurrence — App Nap stale store).
@@ -2326,19 +2286,12 @@ export default function ChatPage() {
       swarmOutLongNoticed.current, (k, o) => t(k, o));
   }, [swarmOutLong, contextWarning?.level, contextWarning?.pct, tabMapRef, t]);
 
-  const contextPct = contextWarning?.pct ?? null;
-  const fileCount = attachments.length;
   useEffect(() => {
     setActiveSessionMeta({
-      topic: activeTabTitle || t('chat.newSession'),
-      contextPct,
-      fileCount,
       agentName: agentName || 'SwarmAI',
-      sessionId,
-      tabId: activeTabId ?? undefined,
     });
     return () => setActiveSessionMeta(null);
-  }, [activeTabTitle, contextPct, fileCount, agentName, sessionId, activeTabId, setActiveSessionMeta, t]);
+  }, [agentName, setActiveSessionMeta]);
 
   // Cmd+1-9 / Ctrl+1-9 keyboard shortcuts for tab switching.
   // Uses openTabsRef to avoid re-registering the listener on every tab change.

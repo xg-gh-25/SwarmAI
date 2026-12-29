@@ -268,9 +268,7 @@ export class MessageStore {
    * task-drag, active-restore) — so a persist-lagged shorter row could clobber a
    * fuller store. Falls through to a plain replace when the store is empty or the
    * load is not-shorter (the common case) — so it is a safe drop-in for replace()
-   * at the initial-load seam. NOT for the recovery path (reconcileTabFromDb keeps
-   * its unconditional replace by design — Gate-1: merging there would let a frozen
-   * partial survive).
+   * at the initial-load seam.
    */
   seedFromLoad(messages: Message[]): void {
     if (this._destroyed) return;

@@ -81,8 +81,6 @@ async def native_categories() -> dict:
 
     categories = await executors.run_nav(_scan)
     return {
-        "source": "native",
-        "root": "Knowledge/",
         "category_count": len(categories),
         "categories": categories,
     }
@@ -92,7 +90,7 @@ async def native_categories() -> dict:
 async def recent_feed(days: int = Query(default=7, ge=1, le=30)) -> dict:
     """What changed in `Knowledge/` in the last N days (default 7), and who wrote it.
 
-    Each item: {path, category, mtime, size, source, cdf_units}; `source` is `cdf`
+    Each item: {path, category, mtime, source, cdf_units, title}; `source` is `cdf`
     (CDF's write journal has a done unit write to the path in the window), `job`
     (JobResults / DailyActivity / Archives) or `chat`. Lock sidecars, machine twins,
     sqlite files and the mounts' own index dir are not content and are left out (see
@@ -308,7 +306,7 @@ async def library_search(q: str = Query(...), scope: str = Query(default="GLOBAL
     mount's text, a code mount's documentation) +
     codeintel (project graph + code mounts) domains. Empty q → empty hits."""
     if not q.strip():
-        return {"query": q, "hits": []}
+        return {"hits": []}
     try:
         from core.recall_multi import recall_library_hits, LIBRARY_DOMAINS
         _t0 = time.perf_counter()
@@ -340,7 +338,6 @@ async def library_search(q: str = Query(...), scope: str = Query(default="GLOBAL
                     "domain": domain,
                     "title": h.get("heading") or h.get("name") or norm_source or "",
                     "source": norm_source,
-                    "content": (h.get("content") or "")[:400],
                     "mount_id": h.get("mount_id") or mid,
                 })
         # Recall metrics (run_40091f5c): one sample for this overlay search.
@@ -352,10 +349,10 @@ async def library_search(q: str = Query(...), scope: str = Query(default="GLOBAL
         except Exception:  # noqa: BLE001
             logger.debug("library_search: suppressed exception on a fail-safe path", exc_info=True)
             pass
-        return {"query": q, "scope": scope, "count": len(hits), "hits": hits}
+        return {"hits": hits}
     except Exception as exc:  # noqa: BLE001 — search must degrade to empty, never 500 the overlay
         logger.warning("library search failed: %s", exc)
-        return {"query": q, "hits": [], "error": "search unavailable"}
+        return {"hits": [], "error": "search unavailable"}
 
 
 from core.library_health import REPORT_FILENAME as _HEALTH_REPORT  # single source of the report filename

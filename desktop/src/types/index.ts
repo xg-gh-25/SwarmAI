@@ -263,13 +263,11 @@ export interface PipelineDocRef {
 /** One of a finished run's four documents (pipeline_stage_events.summary_block). */
 export interface PipelineSummaryDoc {
   name: string;
-  purpose: string | null;
-  path: string | null;
+  /** Workspace-relative (older blocks only). */
+  path?: string | null;
   absolutePath: string | null;
   /** The run's profile produces it (research has no design spec). */
   required: boolean;
-  /** Why it is not there: skipped by the profile / stage, or missing. */
-  reason: string | null;
   /** REVIEW.md only: experts, findings, findings settled. */
   stat?: { experts: number; findings: number; settled: number };
 }
@@ -291,7 +289,6 @@ export interface PipelineSummaryContent {
   intent?: string | null;
   solved?: { before: string; now: string } | null;
   landedSha?: string | null;
-  stagesDone: number;
   docs: PipelineSummaryDoc[];
   at: string;
   /** Pipeline v1: the run's five-line audit card, rendered by the backend — shown as is
@@ -756,9 +753,6 @@ export interface StreamEvent {
   model?: string;
   sessionId?: string;
   durationMs?: number;
-  totalCostUsd?: number;
-  numTurns?: number;
-  skillName?: string; // For skill creation result
   // AskUserQuestion fields
   toolUseId?: string;
   questions?: AskUserQuestion[];
@@ -878,7 +872,6 @@ export interface ErrorResponse {
   message: string;
   detail?: string;
   suggestedAction?: string;
-  requestId?: string;
 }
 
 export interface RateLimitErrorResponse extends ErrorResponse {
@@ -892,7 +885,6 @@ export const ErrorCodes = {
   VALIDATION_FAILED: 'VALIDATION_FAILED',
   // Conflict (409)
   DUPLICATE_RESOURCE: 'DUPLICATE_RESOURCE',
-  POLICY_VIOLATION: 'POLICY_VIOLATION',
   // Rate Limit (429)
   RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED',
   // Server (500)
@@ -1239,7 +1231,6 @@ export interface HealthState {
   /** Credential status from /health. Undefined until the first poll that
    *  carried an auth field; treated as 'unknown' (no banner) when absent. */
   auth?: AuthStatus;
-  consecutiveFailures: number;
   /** Why it is not 'connected' (hooks/backendIssue.ts): a short label for the
    *  header and a sentence for the toast / tooltip. Absent when connected. */
   issue?: { kind: string; cause: string; short: string; detail: string };

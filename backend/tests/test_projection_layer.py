@@ -114,21 +114,16 @@ def _projected_bytecode(skills_dir: Path) -> list[Path]:
 
 
 class TestSharedProjectedFromDDDPackage:
-    """C1 fix (run_7ec79cc8): after a DDD's domain skills migrate INTO their package,
-    _shared lives at Projects/<ddd>/skills/_shared and is NOT in the bundle. Projection
-    MUST source _shared from the package, else every generator's import breaks."""
+    """A DDD's domain skills share code at Projects/<ddd>/skills/_shared. Projection
+    copies it next to the projected skills, else every generator's import breaks."""
 
     @pytest.mark.asyncio
-    async def test_shared_projected_from_package_when_not_in_bundle(self, tmp_path):
-        # Bundle (builtin) has NO _shared — simulates post-migration/post-rebuild.
+    async def test_shared_projected_from_package(self, tmp_path):
         builtin = tmp_path / "builtin"; builtin.mkdir()
         # A DDD package carries _shared with the real project_paths module.
         ws_root = tmp_path / "SwarmWS"
         pkg_shared = ws_root / "Projects" / "ACME_SalesIntel" / "skills" / "_shared"
         pkg_shared.mkdir(parents=True)
-        # Unique sentinel — NOT present in the real backend/skills/_shared fallback,
-        # so this asserts the PACKAGE copy was chosen, not the dev/bundle fallback
-        # (guards against a vacuous pass when the fallback still resolves).
         sentinel = "PKG_SHARED_SENTINEL_run7ec79cc8 = True"
         (pkg_shared / "project_paths.py").write_text(sentinel + "\n")
         mgr = _FakeSkillManager(builtin, {}, workspace_root=ws_root)
@@ -136,8 +131,7 @@ class TestSharedProjectedFromDDDPackage:
         await ProjectionLayer(mgr).project_skills(ws)
         projected = ws / ".claude" / "skills" / "_shared" / "project_paths.py"
         assert projected.is_file(), "_shared must be projected from the DDD package"
-        assert sentinel in projected.read_text(), \
-            "projected _shared must come from the PACKAGE, not the bundle fallback"
+        assert sentinel in projected.read_text()
 
 
 class TestProjectionExcludesBytecode:

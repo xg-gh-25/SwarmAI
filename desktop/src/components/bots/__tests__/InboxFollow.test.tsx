@@ -20,7 +20,7 @@ import { detail, item, openBots, row, serve, writeNow, said } from './harness';
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const byId = (id: string) => screen.getByTestId(id);
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-const group = (id: string, over: Partial<GroupOut> = {}): GroupOut => ({ id, source_id: 'slack-1', source_kind: 'slack', channel_label: 'Slack',
+const group = (id: string, over: Partial<GroupOut> = {}): GroupOut => ({ id, channel_label: 'Slack',
   name: `#${id}`, people: ['Ana', 'Bo'], messages: 12, summary: 'They agreed on Tuesday.\nBo brings the list.', summary_until: ago(10),
   received_at: ago(10), url: 'https://x.example/g', source_down: false, ...over });
 const answered = (id: string, how: string, over: object = {}) => item(id, { state: 'replied',
@@ -134,7 +134,7 @@ describe('honest state', () => {
 
 describe('a draft from before others wrote on', () => {
   const moved = item('r1', { moved_at: ago(2) });
-  const old = { id: 'd-old', item_id: 'r1', text: 'Old words', lang: 'en', note: '', created_at: ago(40) };
+  const old = { id: 'd-old', item_id: 'r1', text: 'Old words', note: '', created_at: ago(40) };
   const fresh = { ...old, id: 'd-new', text: 'New words', created_at: ago(1) };
 
   it('is not offered: another is asked for', async () => {

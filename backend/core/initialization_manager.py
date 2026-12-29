@@ -55,26 +55,6 @@ class InitializationManager:
     flag stored in the database.
     """
     
-    def __init__(self):
-        """Initialize the InitializationManager."""
-        self._mode: str = "unknown"
-    
-    async def get_initialization_status(self) -> dict:
-        """Get current initialization state.
-        
-        Returns:
-            dict with keys:
-                - initialization_complete: bool - Whether first-time init is done
-                - mode: str - 'first_run', 'quick_validation', or 'reset'
-        
-        Validates: Requirements 1.1, 5.1, 5.2
-        """
-        is_complete = await self.is_initialization_complete()
-        return {
-            "initialization_complete": is_complete,
-            "mode": self._mode if self._mode != "unknown" else ("quick_validation" if is_complete else "first_run"),
-        }
-    
     async def is_initialization_complete(self) -> bool:
         """Check if first-time initialization has been completed.
         
@@ -92,11 +72,8 @@ class InitializationManager:
             return False
         return bool(settings.get("initialization_complete", 0))
     
-    async def set_initialization_complete(self, complete: bool) -> None:
+    async def set_initialization_complete(self) -> None:
         """Set the initialization complete flag.
-        
-        Args:
-            complete: True to mark initialization as complete, False otherwise.
         
         Validates: Requirements 1.3, 1.4, 6.1
         """
@@ -108,16 +85,16 @@ class InitializationManager:
                 now = datetime.now(timezone.utc).isoformat()
                 settings = {
                     "id": DEFAULT_SETTINGS_ID,
-                    "initialization_complete": 1 if complete else 0,
+                    "initialization_complete": 1,
                     "created_at": now,
                     "updated_at": now,
                 }
                 await db.app_settings.put(settings)
             else:
                 await db.app_settings.update(DEFAULT_SETTINGS_ID, {
-                    "initialization_complete": 1 if complete else 0
+                    "initialization_complete": 1
                 })
-            logger.info("Set initialization_complete to %s", complete)
+            logger.info("Set initialization_complete")
         except Exception as e:
             logger.error("Failed to set initialization status: %s", e)
             raise
@@ -134,7 +111,6 @@ class InitializationManager:
         
         Validates: Requirements 3.2, 3.3, 3.4, 6.1
         """
-        self._mode = "quick_validation"
         logger.info("Running quick validation...")
         
         try:
@@ -180,7 +156,6 @@ class InitializationManager:
         from core.agent_defaults import ensure_default_agent
         from core.swarm_workspace_manager import swarm_workspace_manager
         
-        self._mode = "first_run"
         logger.info("Running full initialization...")
         
         try:
@@ -241,7 +216,7 @@ class InitializationManager:
                 logger.warning("MCP file config setup failed (non-critical): %s", e)
             
             # All critical steps succeeded - set the flag
-            await self.set_initialization_complete(True)
+            await self.set_initialization_complete()
             logger.info("Full initialization completed successfully")
             return True
             
@@ -366,44 +341,6 @@ class InitializationManager:
                 )
         except Exception as e:
             logger.error("CLI tool check failed (non-fatal): %s", e)
-
-
-    async def reset_to_defaults(self) -> dict:
-        """Reset initialization state and re-run full initialization.
-        
-        This method clears the initialization_complete flag and triggers
-        full initialization, useful for recovering from configuration issues.
-        
-        Returns:
-            dict with keys:
-                - success: bool - Whether reset completed successfully
-                - error: Optional[str] - Error message if failed
-        
-        Validates: Requirements 4.2, 4.3, 4.4, 4.5
-        """
-        self._mode = "reset"
-        logger.info("Resetting to defaults...")
-        
-        try:
-            # Clear the initialization flag
-            await self.set_initialization_complete(False)
-            logger.info("Cleared initialization_complete flag")
-            
-            # Trigger full initialization
-            success = await self.run_full_initialization()
-            
-            if success:
-                logger.info("Reset to defaults completed successfully")
-                return {"success": True, "error": None}
-            else:
-                error_msg = "Full initialization failed during reset"
-                logger.error(error_msg)
-                return {"success": False, "error": error_msg}
-                
-        except Exception as e:
-            error_msg = f"Reset to defaults failed: {e}"
-            logger.error(error_msg)
-            return {"success": False, "error": error_msg}
 
 
 # Global instance

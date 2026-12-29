@@ -146,7 +146,7 @@ describe('NeedsYouRow labels follow the interface language', () => {
 
   it('every backend source has a label in both languages', async () => {
     const { en, zh } = await import('../../i18n/locales');
-    const sources: AttentionEntry['source'][] = ['escalation', 'governance', 'job', 'job_digest',
+    const sources: AttentionEntry['source'][] = ['governance', 'job', 'job_digest',
       'db_recovery', 'ingestion', 'swarm_out', 'todo', 'aws_account', 'template_drift', 'inbox', 'bot',
       'ship', 'brain_skill'];
     for (const s of sources) {

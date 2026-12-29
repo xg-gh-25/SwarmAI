@@ -23,7 +23,7 @@ import { resetCanvasSession } from '../../../services/canvasSession';
 
 const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
 const product = (path: string, days: number, extra: Partial<Product> = {}): Product => ({
-  path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: day(days), lastTouched: day(days), title: null, ...extra });
+  path, role: 'Deliverables', kind: 'content', lastTouched: day(days), title: null, ...extra });
 const MINE = 'Knowledge/Reports/weekly.md';
 const NAV = 'Projects/AIDLC/deliverables/2026-12-20-nav/index.html';
 const PRODUCTS = [

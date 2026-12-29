@@ -214,7 +214,7 @@ class Tickets:
 
 
 def add_ticket_bot(ws: Path, adapter: Tickets, *, keeps: str = "every ticket gets an answer") -> None:
-    inputs.declare_kind(TICKETS)
+    inputs.INPUT_KINDS = inputs.INPUT_KINDS | {TICKETS}      # the fixture puts the real ones back
     inputs.register(TICKETS, adapter)
     bot = ws / "Bots" / TBOT
     bot.mkdir(parents=True)

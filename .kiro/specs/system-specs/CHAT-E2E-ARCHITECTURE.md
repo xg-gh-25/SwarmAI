@@ -789,17 +789,6 @@ Any tab mutation → renderCounter bumps → debounced save (500ms) → `PUT /ap
 
 ---
 
-## ChatThread System
-
-ChatThreads provide project-scoped conversation binding:
-
-- `chat_threads` table: id, workspace_id, agent_id, project_id, mode
-- `ChatThreadManager`: project-filtered and global listing, mid-session binding
-- Thread summaries: per-thread AI-generated summaries stored in DB
-- Global threads: conversations not bound to any project
-
----
-
 ## TSCC (Thread-Scoped Cognitive Context)
 
 The TSCC popover reads a session's system prompt metadata, recall snapshot and
@@ -816,7 +805,7 @@ The old architecture referenced an 8-layer `ContextAssembler` for project-scoped
 1. `ContextDirectoryLoader` — global context from `.context/`
 2. `SystemPromptBuilder` — non-file sections (safety, datetime, runtime)
 
-There is no project-scoped context injection. When a chat is bound to a project via ChatThread, the agent receives the same global context as an unbound chat. Project-specific instructions, context files, or semantic retrieval are not implemented.
+There is no project-scoped context injection. Project-specific instructions, context files, or semantic retrieval are not implemented.
 
 ---
 

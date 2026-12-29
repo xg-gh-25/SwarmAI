@@ -273,11 +273,11 @@ def test_s4_real_non_run_commit_skip_landed(cdf_env) -> None:
     assert "Source boundary architecture" in text and "taint:external" in text
 
 
-def test_s6_library_inbox_and_link_rejections(cdf_env, monkeypatch) -> None:
-    """S6's real Library inbox path indexes links and rejects credential-bearing URLs."""
-    from core import library_inbox
+def test_s6_external_file_and_link_rejections(cdf_env, monkeypatch) -> None:
+    """S6 indexes the links of an external file and rejects credential-bearing URLs."""
     from core.ingestion import api_v2
     from core.ingestion.sources import extract_llm
+    from core.ingestion.sources.s6_external import extract_external
 
     source = cdf_env["workspace"].parent / "library-item.md"
     source.write_text(
@@ -303,7 +303,10 @@ def test_s6_library_inbox_and_link_rejections(cdf_env, monkeypatch) -> None:
             }], raw="typed fixture")
 
     monkeypatch.setattr(extract_llm, "BedrockExtractor", LibraryExtractor)
-    outcomes = library_inbox.copy_to_inbox(source)
+    content = source.read_text(encoding="utf-8")
+    root_id = api_v2.register_root("file_revision", f"{source}#file", content, "external")
+    outcomes = extract_external(f"library-inbox:{source}", content,
+                                evidence_anchor=f"doc:{root_id}", project_hint=None)
     assert len(outcomes) == 1
     link = {
         "kind": "reference", "reference_kind": "link", "scope": "world",

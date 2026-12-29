@@ -191,7 +191,7 @@ def test_a_seen_persons_decision_is_never_woken_again(env, monkeypatch):
 def test_another_session_is_not_woken_for_it(env):
     run = _person_decided(env, "discard")
     run["dispatched_from"] = "s-other77"
-    assert wake.candidates(env) == {"s-other77": [DID]}
+    assert wake._candidates(env)[0] == {"s-other77": [DID]}
     router = _Router()
     assert asyncio.run(wake.wake_sessions(router)) == ["s-other77"]
     assert router.sent[-1]["session_id"] == "s-other77"
@@ -202,7 +202,7 @@ def test_an_unanswered_probe_waits_for_the_hive(env, monkeypatch):
     # count) until its Hive answers; then the owner is woken once
     run = _person_decided(env, "discard")
     run.update(state="unknown", state_reason="probe_failed")
-    assert wake.candidates(env) == {}
+    assert wake._candidates(env)[0] == {}
     router = _Router()
     assert asyncio.run(wake.wake_sessions(router)) == [] and router.sent == []
     # however long the probe keeps failing, it is never re-woken for it

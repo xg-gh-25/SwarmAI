@@ -33,7 +33,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('../../../../services/api', () => ({ default: { get: vi.fn() } }));
 vi.mock('../../../../contexts/HealthContext', () => ({
   useHealth: () => ({
-    health: { status: 'connected', consecutiveFailures: 0 },
+    health: { status: 'connected' },
     triggerHealthCheck: vi.fn(),
   }),
 }));
@@ -64,13 +64,12 @@ const SUMMARY = (landing: string | null, extra: Record<string, unknown> = {}) =>
   notLandedReason: landing === 'not_landed' ? 'live test not run' : null,
   landedSha: landing === 'landed' ? '5d941e20aa11' : null,
   intent: 'fix the 3 red tests on main', solved: { before: 'red', now: 'green' },
-  stagesDone: 8, at: 'T', audit: AUDIT, auditCard: 'Run Audit · run_s', docs: [
-    { name: 'REQUIREMENTS.md', purpose: null, path: 'p', absolutePath: abs('REQUIREMENTS.md'), required: true, reason: null },
-    { name: 'DESIGN_SPEC.md', purpose: null, path: null, absolutePath: null, required: false,
-      reason: 'not written by this run' },
-    { name: 'REVIEW.md', purpose: null, path: 'p', absolutePath: abs('REVIEW.md'), required: true, reason: null,
+  at: 'T', audit: AUDIT, auditCard: 'Run Audit · run_s', docs: [
+    { name: 'REQUIREMENTS.md', absolutePath: abs('REQUIREMENTS.md'), required: true },
+    { name: 'DESIGN_SPEC.md', absolutePath: null, required: false },
+    { name: 'REVIEW.md', absolutePath: abs('REVIEW.md'), required: true,
       stat: { experts: 5, findings: 26, settled: 24 } },
-    { name: 'REPORT.md', purpose: null, path: 'p', absolutePath: abs('REPORT.md'), required: true, reason: null },
+    { name: 'REPORT.md', absolutePath: abs('REPORT.md'), required: true },
   ], ...extra }) as unknown as ContentBlock;
 const DELIV = { type: 'turn_deliverables', files: [
   { path: 'REPORT.md', absolutePath: abs('REPORT.md'), kind: 'knowledge', operation: 'written' },
@@ -184,7 +183,7 @@ describe('the run line\'s details, expanded by default (test 3a)', () => {
 
   it('missing REQUIRED documents are named; an optional skipped one is not', () => {
     const docs = (SUMMARY('landed') as unknown as { docs: Record<string, unknown>[] }).docs
-      .map((d) => (d.name === 'REVIEW.md' ? { ...d, absolutePath: null, path: null, reason: 'not written by this run' } : d));
+      .map((d) => (d.name === 'REVIEW.md' ? { ...d, absolutePath: null } : d));
     renderView(TURN(SUMMARY('landed', { docs })));
     const missing = screen.getByTestId('run-missing');
     expect(missing.textContent).toContain('REVIEW.md');

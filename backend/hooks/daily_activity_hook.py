@@ -333,15 +333,12 @@ def recover_crash_checkpoint() -> bool:
     return True
 
 
-async def _read_complete_transcript(session_id: str, page_size: int = 200,
-                                    repo=None) -> list[dict]:
-    """Read every persisted message in stable chronological order, one page at a time.
-    *repo*: the caller's messages repository (default ``db.messages``)."""
-    repo = repo if repo is not None else db.messages
+async def _read_complete_transcript(session_id: str, page_size: int = 200) -> list[dict]:
+    """Read every persisted message in stable chronological order, one page at a time."""
     pages: list[list[dict]] = []
     before_id: str | None = None
     while True:
-        page = await repo.list_by_session_paginated(
+        page = await db.messages.list_by_session_paginated(
             session_id, limit=page_size, before_id=before_id
         )
         if not page:
@@ -452,13 +449,11 @@ async def apply_todo_actions(actions: list[dict[str, str]], *, session_id: str, 
     return done
 
 
-def _before_summary(workspace: Path, session_id: str, day: date,
-                    open_problems: "list[str] | None") -> "tuple[list[str], dict[str, str] | None]":
-    """What a summary is told from the workspace's files: the open problem titles (*open_problems*
-    when the caller has them) and the session's earlier row. Blocking."""
-    if open_problems is None:
-        open_problems = _open_problem_titles(workspace)
-    return open_problems, earlier_row(workspace, session_id, day)
+def _before_summary(workspace: Path, session_id: str,
+                    day: date) -> "tuple[list[str], dict[str, str] | None]":
+    """What a summary is told from the workspace's files: the open problem titles and the
+    session's earlier row. Blocking."""
+    return _open_problem_titles(workspace), earlier_row(workspace, session_id, day)
 
 
 def _day_commits(since: str, session_id: str, covered: list[dict],
@@ -485,7 +480,6 @@ async def summarize_session_day(
     day: date,
     workspace: Path,
     open_todos: list[dict[str, str]],
-    open_problems: "list[str] | None" = None,
     previous: "dict | None" = None,
     start: int = 0,
     end: "int | None" = None,
@@ -500,7 +494,7 @@ async def summarize_session_day(
     """
     end = len(day_messages) if end is None else end
     problems, earlier = await executors.run_in(
-        "daily_activity", _before_summary, workspace, context.session_id, day, open_problems)
+        "daily_activity", _before_summary, workspace, context.session_id, day)
     summary = await pipeline.summarize(
         day_messages[start:end],
         open_todos=open_todos,
@@ -510,7 +504,7 @@ async def summarize_session_day(
         so_far=record_of(previous) if previous else None,
     )
     if previous:
-        for name in ("topics", "decisions", "files_modified", "open_questions"):
+        for name in ("topics", "decisions", "files_modified"):
             setattr(summary, name, _merged(previous.get(name), getattr(summary, name)))
     # Git ground truth (COE C005): the session's own commits, inside this day.
     covered = day_messages[:end]
@@ -679,14 +673,9 @@ class DailyActivityExtractionHook:
         deliverables = getattr(summary, "deliverables", None) or []
         topics = getattr(summary, "topics", None) or []
         files_modified = getattr(summary, "files_modified", None) or []
-        open_questions = getattr(summary, "open_questions", None) or []
 
         # If there are decisions or deliverables — always keep
         if decisions or deliverables:
-            return False
-
-        # If there are open questions — keep (continuity value)
-        if open_questions:
             return False
 
         # If files were modified — keep (work evidence)

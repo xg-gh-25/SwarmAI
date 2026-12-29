@@ -146,7 +146,7 @@ class PermissionManager:
         return kept
 
     def _save_pending_locked(self) -> None:
-        """Persist the store atomically (mkstemp + os.replace, matching escalation.py),
+        """Persist the store atomically (mkstemp + os.replace),
         decided records bounded first (``_prune_resolved``). MUST be called with
         self._lock held."""
         self._pending_requests = self._prune_resolved(self._pending_requests)

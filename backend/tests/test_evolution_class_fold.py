@@ -382,7 +382,7 @@ def test_a_folded_unit_said_again_is_not_folded_again(judged, tmp_path, monkeypa
     from core.ingestion import pipeline_v2
     seen = []
     monkeypatch.setattr(pipeline_v2, "reinforce_or_reject", lambda anchor, *a, **k: (
-        seen.append(anchor), pipeline_v2.ReinforcementResult(False, ()))[1])
+        seen.append(anchor), pipeline_v2.ReinforcementResult(False))[1])
     ws = tmp_path / "ws"
     (ws / ".context" / "EVOLUTION.md").write_text(_folded_text(), encoding="utf-8")
     _shard(ws).write_text(f"# EVOLUTION Archive\n\n## Folded into class entries\n\n{_block()}\n",

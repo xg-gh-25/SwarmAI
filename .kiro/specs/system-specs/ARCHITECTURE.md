@@ -271,7 +271,6 @@ backend/
 │   ├── system_prompt.py           # Non-file prompt sections (safety, datetime, runtime)
 │   ├── claude_environment.py      # SDK env config, credential validation
 │   ├── app_config_manager.py      # In-memory config cache (config.json)
-│   ├── chat_thread_manager.py     # ChatThread CRUD, project binding, summaries
 │   ├── security_hooks.py          # 4-layer PreToolUse defense chain
 │   ├── skill_manager.py           # Filesystem skill discovery (3-tier)
 │   ├── skill_migration.py        # skill_ids (UUIDs) → allowed_skills (folder names) migration
@@ -300,7 +299,6 @@ backend/
 │   ├── system.py                  # Health, status, channels
 │   ├── workspace.py               # Workspace CRUD, file operations
 │   ├── workspace_api.py           # Workspace file API (read/write)
-│   ├── memory.py                  # Memory compliance, one-click save-session
 │   ├── projects.py                # Project CRUD
 │   ├── artifacts.py               # Artifact management
 │   ├── channels.py                # Channel gateway Slack
@@ -522,7 +520,7 @@ it, and two empty greps in a row tripped it. Nothing counts tool failures now.
 
 | Category | Storage | Examples |
 |----------|---------|----------|
-| DB-Canonical | SQLite (`data.db`) | Agents, Skills, MCPs, Sessions, Messages, Tasks, ToDos, ChatThreads |
+| DB-Canonical | SQLite (`data.db`) | Agents, Skills, MCPs, Sessions, Messages, Tasks, ToDos |
 | Filesystem | `~/.swarm-ai/SwarmWS/` | Knowledge/, Projects/, .context/ files, artifacts |
 | Config | `~/.swarm-ai/config.json` | API keys, model selection, Bedrock settings |
 | Tab State | `~/.swarm-ai/open_tabs.json` | Open tabs, active tab ID |
@@ -536,7 +534,6 @@ it, and two empty greps in a row tripped it. Nothing counts tool failures now.
 | `mcp_servers` | MCP server configurations (connection type, config JSON) |
 | `chat_sessions` | Session metadata (agent_id, title, work_dir, timestamps) |
 | `chat_messages` | Message content (session_id, role, content JSON, model) |
-| `chat_threads` | Thread binding (workspace_id, agent_id, project_id, mode) |
 | `swarm_workspaces` | Workspace records (name, file_path, settings) |
 | `tasks` | Task management (title, status, session_id, project) |
 | `todos` | ToDo items (title, priority, source, status) |

@@ -5,7 +5,7 @@ Design: ``docs/design/2026-11-20-inbox.md`` §2 (the feed configuration stays in
 Read only and never raises: a missing, empty or unparseable file is ``[]``.
 
 Each row: ``{id, name, type, tier, enabled, managed_by, member_kind, member_count,
-members, members_truncated, tags}``. ``managed_by`` is ``"manual"`` when the key is absent
+members, members_truncated}``. ``managed_by`` is ``"manual"`` when the key is absent
 (lower-cased otherwise). A feed's members are the editable strings at its type's config key
 (``jobs.models.MEMBER_KEY``: an RSS feed's ``urls``, a Hacker News feed's ``keywords``, ...);
 ``member_count`` is the true total and ``members`` is capped at ``MEMBER_CAP``
@@ -84,6 +84,5 @@ def parse_sources(config_path: Path) -> list[dict]:
             "member_count": len(members_all),
             "members": members_all[:MEMBER_CAP],
             "members_truncated": len(members_all) > MEMBER_CAP,
-            "tags": fd.get("tags", []) if isinstance(fd.get("tags"), list) else [],
         })
     return rows

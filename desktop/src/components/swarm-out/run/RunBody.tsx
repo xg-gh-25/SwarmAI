@@ -50,7 +50,7 @@ function again(root: HTMLElement, x: Opened): HTMLElement | null {
   return el && !el.closest('.hidden') && !(el as HTMLButtonElement).disabled ? el : null;
 }
 
-export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered, attempts, now, watch = true, onReload, onClose, onLeave, onUnsent, onReview }: {
+export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered, attempts, now, watch = true, onReload, onClose, onUnsent, onReview }: {
   /** drawn as its page */
   page?: boolean;
   frame: RunFrame;
@@ -62,8 +62,6 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
   onReload: () => void;
   /** the pop-up steps aside for a session opened from it */
   onClose: () => void;
-  /** ... and its host too */
-  onLeave: () => void;
   /** whether it holds words not sent or an answer half given */
   onUnsent?: (unsent: boolean) => void;
   /** the changes take the place of the rest, or give it back */
@@ -222,7 +220,7 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
       <RunStateBar state={state} stage={stage} correction={correction} kept={!!drafts.rerun?.trim()} foot={(
         <RunActions r={r} page={page} yours={yours} cardAsks={yours && open.length > 0} hasCard={waits.length > 0} held={!page && askDirty} owner={owner} correction={correction} back={back} canLand={canLand} endedAt={full?.ended_at ?? null}
           review={review} mode={mode} setMode={pick} drafts={drafts} onReview={() => openReview()} onBack={() => setReview(false)}
-          lead={state.opensOwner && canOpenOwner(owner, ownerId) && <OwnerButton key={`${ownerId}:${owner?.hub ?? false}`} owner={owner} sessionId={ownerId} onLeave={onLeave} held={locked} />}
+          lead={state.opensOwner && canOpenOwner(owner, ownerId) && <OwnerButton key={`${ownerId}:${owner?.hub ?? false}`} owner={owner} sessionId={ownerId} onLeave={onClose} held={locked} />}
           onFocusCard={focusCard} onDone={onDone} onMerged={() => onMerged(true)} onLeave={onClose} scope={rootRef} />
       )}>
         {/* kept while the changes are shown: an answer half given stays */}

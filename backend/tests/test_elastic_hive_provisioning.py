@@ -620,6 +620,32 @@ def test_deleting_an_account_turns_its_elastic_workers_off(world, monkeypatch):
     assert _rows(world.db) == [] and world.control.runtimes == {} and len(world.control.creates) == 1
 
 
+def test_a_machine_a_retry_made_while_elastic_workers_went_off_is_cleaned_up(world, monkeypatch):
+    """The account's rows are read again after that wait: a Hive in 'error' whose Retry ended
+    meanwhile has a machine the first read did not know, which would be left in AWS."""
+    from hive import claims
+    from routers import hive as hive_router
+    cleaned = []
+
+    async def cleanup(iid):
+        cleaned.append(iid)
+    _ec2_hive(world, monkeypatch, cleanup)
+    asyncio.run(world.elastic.enable("acct1", REGION))
+    _force(world.db, "e1", status="error", ec2_instance_id=None)
+    elastic = hive_router._get_elastic()
+    real = elastic.disable
+
+    async def disable(iid):
+        out = await real(iid)
+        _force(world.db, "e1", status="running", ec2_instance_id="i-retried")
+        return out
+    monkeypatch.setattr(elastic, "disable", disable)
+    monkeypatch.setattr(hive_router, "_get_elastic", lambda: elastic)
+    monkeypatch.setitem(claims._FAILED_ENDS, "e1", {"status": "error"})     # of an earlier claim
+    assert asyncio.run(hive_router.delete_account("acct1")) == {"deleted": True}
+    assert cleaned == ["e1"] and "e1" not in claims._FAILED_ENDS
+
+
 def test_a_hive_added_while_the_account_goes_is_not_forgotten(world, monkeypatch):
     """Elastic Workers turned on by hand while the account's EC2 Hives are deleted: its row
     and the account stay, so its runtime is still tracked."""

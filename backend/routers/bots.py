@@ -16,10 +16,9 @@ advice and the person's choices, ``core.bots.review_table``; 403 for anyone else
 
 Each card's status is ``runner.bot_status``'s state. ``status_reason`` is the English
 sentence; ``status_code`` and ``status_params`` are what the page translates. Each
-card also says how many things wait for the person (``attention_count``) and its headline
-measure (``headline``), ``core.bots.cards``: from one ledger read of the Bot, and for the
-Inbox Bot the Inbox's reply threads, read once for the whole list (design
-2026-12-01-bots-entry-closeout §5.3).
+card also says how many things wait for the person (``attention_count``),
+``core.bots.cards``: from one ledger read of the Bot, and for the Inbox Bot the Inbox's
+reply threads, read once for the whole list (design 2026-12-01-bots-entry-closeout §5.3).
 
 Changes, one route each: ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
 people and projects the person wants to hear about), ``POST /{id}/accept``
@@ -111,8 +110,6 @@ class ReviewChoiceIn(BaseModel):
     #: the item id the table gave (``core.bots.review_table``, choices)
     item: str = Field(..., min_length=1, max_length=400)
     choice: Literal["no_follow", "todo", "handed", "ignore", "sent", "fixed", "not_fixed"]
-    #: the ToDo made to follow it up (``todo`` only)
-    todo: Optional[str] = Field(None, max_length=100)
 
 
 class CruxSourceIn(BaseModel):
@@ -186,33 +183,26 @@ def _review_keys(bot_id: str, defn) -> Optional[frozenset]:
 def _card(bot_id: str, reply_keys: Optional[frozenset] = _NO_REPLIES) -> dict:
     """One Bot's card. *reply_keys*: the Inbox's reply-waiting keys for the Inbox Bot (None:
     the Inbox could not be read).
-    One read of the ledger gives the status, the count and the headline. Blocking."""
+    One read of the ledger gives the status and the count. Blocking."""
     from core.bots import cards, drafts, ledger, store
     from core.bots.definition import load_bot
     from core.bots.runner import bot_status
     from core.bots.templates import INBOX_BOT
-    from core.bots import report
     ws = _workspace()
     defn = load_bot(ws, bot_id)
-    measures = tuple(defn.measures)
 
     since = store.resumed_at(bot_id)
 
     def facts_of(records: list) -> dict:
         # what the card reads of the ledger, computed once per ledger state and kept while
         # it does not change (ledger.derived): a list of many Bots parses no ledger that
-        # did not change, and a year of wakes' weekly table takes tens of ms
+        # did not change
         summary_ = ledger.summary(bot_id, records, since=since)
-        try:
-            rows: Optional[list] = report.rows(records, measures)
-        except Exception as exc:  # noqa: BLE001 — no headline then; the row still shows
-            logger.warning("bots: the weekly table of %s could not be computed (%s)", bot_id, type(exc).__name__)
-            rows = None
         # the newest wake too: a status names the reason of a failed one (runner.failure_params)
         return {"summary": {**{k: summary_[k] for k in ("failure_streak", "open_escalations", "last_wake_at")},
                             "last_wakes": summary_["last_wakes"][:1]},
-                "rows": rows, "asked": _asked(records)}
-    got = ledger.derived(bot_id, {("card", since, measures): facts_of})[("card", since, measures)]
+                "asked": _asked(records)}
+    got = ledger.derived(bot_id, {("card", since): facts_of})[("card", since)]
     summary = got["summary"]
     status = bot_status(ws, bot_id, defn, summary)
     draft = drafts.is_draft(ws, bot_id)
@@ -223,7 +213,7 @@ def _card(bot_id: str, reply_keys: Optional[frozenset] = _NO_REPLIES) -> dict:
         logger.info("bots: the proposals of %s cannot be read (%s)", bot_id, type(exc).__name__)
         proposals = None
     facts = cards.card_facts(
-        bot_id, defn, got["rows"], open_escalations=summary["open_escalations"],
+        bot_id, open_escalations=summary["open_escalations"],
         inbox_reply_keys=reply_keys if bot_id == INBOX_BOT else _review_keys(bot_id, defn),
         proposals=proposals, draft=draft, changed=None if draft else _changed_fact(bot_id, status))
     return {"id": bot_id, "name": defn.name or bot_id, "keeps": defn.keeps,
@@ -235,7 +225,7 @@ def _card(bot_id: str, reply_keys: Optional[frozenset] = _NO_REPLIES) -> dict:
             "open_escalations": len({ledger.escalation_subject(e) for e in summary["open_escalations"]}),
             # made from a template or in chat, not enabled yet (core/bots/drafts)
             "draft": draft,
-            # what waits for the person and the headline measure (core/bots/cards)
+            # what waits for the person (core/bots/cards)
             **facts}
 
 
@@ -729,8 +719,7 @@ async def review_choice(bot_id: str, body: ReviewChoiceIn, request: Request) -> 
     by = _the_person(request, "recording a choice on a Bot's reviewed changes")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor
-    rec = await _nav(lambda: executor.record_review_choice(bot_id, body.item, body.choice, by=by,
-                                                           todo=body.todo))
+    rec = await _nav(lambda: executor.record_review_choice(bot_id, body.item, body.choice, by=by))
     if rec is None:
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "no such item for that choice"})

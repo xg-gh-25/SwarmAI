@@ -148,11 +148,11 @@ def test_an_agent_drawing_cannot_close_its_fence():
     assert block.startswith("````mermaid\n" + drawing + "\n````\n")
 
 
-def test_flow_steps_are_numbered_per_path_and_failures_marked():
+def test_flow_steps_are_numbered_per_path():
     text = documents.render_design(DESIGN)
     flow = text.split("### Flow\n\n", 1)[1].split("### State it keeps", 1)[0]
     assert flow.strip().splitlines() == [
-        "**Path 1**", "", "1. write → validate", "2. ⚠ invalid input → refused", "",
+        "**Path 1**", "", "1. write → validate", "2. invalid input → refused", "",
         "**Path 2**", "", "1. render → markdown"]
 
 

@@ -22,7 +22,7 @@ export interface RawEntry {
   anchor: string | null;
   id?: string | null; label?: string;
 }
-export interface EntryGraph { nodes: Array<{ type: string; count: number }>; entries: RawEntry[]; total: number }
+export interface EntryGraph { entries: RawEntry[]; total: number }
 export interface BrainEntry extends RawEntry { source: Source; key: string }
 
 /** The order the page reads in: what was corrected, what was concluded, what the person asks. */
@@ -85,11 +85,10 @@ export interface TokenFileRow {
 }
 export interface TokenBlock { total_tokens: number; budget: number; over_budget: boolean; per_file: TokenFileRow[] }
 export interface NorthStar {
-  at: string;
   measures: { cdf?: { every_turn?: Record<string, [number, number]>; every_turn_days?: Record<string, number> } | null } & Record<string, unknown>;
 }
 export interface ContextLite { token_block?: TokenBlock | null; north_star?: NorthStar | null }
-export interface ArchiveList { files: Array<{ name: string; period?: string; entry_count: number }> }
+export interface ArchiveList { files: Array<{ name: string; entry_count: number }> }
 export interface ArchiveHit { title: string; snippet: string; shard: string }
 
 export const OWNERS_BAR = ['system', 'user', 'agent', 'auto'];

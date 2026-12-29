@@ -349,6 +349,32 @@ async def test_the_last_hive_is_replaced_never_deleted(client, _no_real_deploys,
 
 
 @pytest.mark.asyncio
+async def test_a_replaced_hive_still_being_built_is_deleted_by_a_later_round(client, _no_real_deploys, monkeypatch):
+    """The replacement's pair is forgotten before the old Hive is deleted: a deletion put off
+    because the old one's own deploy still runs would otherwise never come again."""
+    from routers import hive as hive_router
+    (old,) = await _seed(1)
+    new = (await client.post(f"/api/hive/instances/{old}/replace")).json()["new"]
+    async with aiosqlite.connect(str(_db())) as c:
+        await c.execute("UPDATE hive_instances SET status='running', ec2_instance_id=id")
+        await c.commit()
+    monkeypatch.setattr(fleet, "_ec2_states", lambda session, region, ids: {i: "running" for i in ids})
+    provisioner = MagicMock(cleanup=AsyncMock())
+    monkeypatch.setattr(hive_router, "_get_provisioner", lambda: provisioner)
+    finish = asyncio.Event()
+    deploy = hive_router._keep(asyncio.create_task(finish.wait(), name=f"hive-deploy-{old[:8]}"))
+    out = await fleet.reconcile(_db(), cleanup=hive_router.delete_row)
+    assert out["replaced"] == [] and fleet.get_config()["replacing"] == {new: old}
+    provisioner.cleanup.assert_not_awaited()
+    finish.set()
+    await deploy
+    await asyncio.sleep(0)
+    out = await fleet.reconcile(_db(), cleanup=hive_router.delete_row)
+    assert out["replaced"] == [old] and fleet.get_config()["replacing"] == {}
+    assert await _rows() == [new]
+
+
+@pytest.mark.asyncio
 async def test_a_replacement_keeps_the_custom_image(client):
     (only,) = await _seed(1)
     async with aiosqlite.connect(str(_db())) as c:

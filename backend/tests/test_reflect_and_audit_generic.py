@@ -2,7 +2,6 @@
 2026-10-24-swarmai-usable-by-anyone.md §3.3.4), for any language's commands.
 
 What is tested:
-- the REPORT lists the lessons kept in the run, escaped, as plain text;
 - the trace matrix has no result column (no runner, no pass semantics); the audit
   details and the REPORT list each TEST report's commands and results;
 - Quality counts a finding closed by a reported test as closed only when R2 judged
@@ -28,16 +27,6 @@ def _audit(**kw):
     return build(run_id="run_x", projection=projection, events=events, repos_isolated=1,
                  contract=contract, open_checks={},
                  audit_through="COMPLETED", commits={"repo": "a" * 40}, **kw)
-
-
-def test_report_lists_kept_lessons_as_plain_text():
-    lessons = [{"id": "L1", "statement": "Use a [link](http://x) *never*",
-                "outcome": {"status": "kept_in_run", "result": "kept_in_run"}},
-               {"id": "L2", "statement": "applied one", "outcome": {"status": "applied"}}]
-    report = render(_audit(findings=[], lessons=lessons), fmt="report")
-    section = report.split("## Lessons kept in this run")[1]
-    assert "L1" in section and "L2" not in section
-    assert "[link](http://x)" not in section and "\\[link\\]" in section
 
 
 def test_trace_matrix_has_no_result_and_reports_list_commands():

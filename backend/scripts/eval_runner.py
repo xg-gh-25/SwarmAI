@@ -1886,7 +1886,7 @@ def bootstrap_counts(check: dict, final_text: str, workspace: Path | None) -> di
             out["failures"].append(f"#{i}: a cognition entry in {place[1]}, which nothing in "
                                    "the material supports")
         try:
-            ap.check_entry(entry, evidence, "2026-01-01")
+            ap.check_entry(entry, evidence)
         except ap.Rejected as exc:
             if exc.kind == ap.SHAPE:
                 out["shape_refused"] += 1

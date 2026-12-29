@@ -26,7 +26,7 @@ import { replayTurn, tu, tr, th, tx } from './fixtures/pipelineBlocks';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../../../../contexts/HealthContext', () => ({
-  useHealth: () => ({ health: { status: 'connected', consecutiveFailures: 0 }, triggerHealthCheck: vi.fn() }),
+  useHealth: () => ({ health: { status: 'connected' }, triggerHealthCheck: vi.fn() }),
 }));
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 

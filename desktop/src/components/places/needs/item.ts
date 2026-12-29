@@ -6,7 +6,7 @@
  * An item's decision data comes from `dispatch.context`, never from its prompt. Everything in
  * an item is untrusted text: shown as plain text, never as markdown.
  *
- * @exports ctxOf, str, list, kindOf, promptOf, stagedIds, decides, keyOf, faceOf, contextFile
+ * @exports ctxOf, str, kindOf, promptOf, stagedIds, decides, keyOf, faceOf, contextFile
  */
 import type { AttentionEntry } from '../../../services/attention';
 
@@ -17,8 +17,6 @@ export function ctxOf(it: AttentionEntry): Record<string, unknown> {
 }
 
 export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-export const list = (v: unknown): Array<Record<string, unknown>> =>
-  (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : []);
 
 export const kindOf = (it: AttentionEntry): string => str(ctxOf(it).kind);
 
@@ -38,7 +36,6 @@ export function decides(it: AttentionEntry): boolean {
   const c = ctxOf(it);
   switch (c.kind) {
     case 'context_staged': return stagedIds(it) !== null;
-    case 'escalation': return !!str(c.project) && !!str(c.escalation_id) && list(c.options).length > 0;
     case 'governance': return !!str(c.proposal_id);
     case 'ship_hold': return !!str(c.repo) && !!str(c.landing);
     case 'todo_confirm': return !!str(c.todo_id);

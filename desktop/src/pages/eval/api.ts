@@ -28,7 +28,7 @@ export interface ReleaseCheck {
   selected?: number | null;
   with_result?: number | null;
   reason?: string | null;
-  cases?: { id: string; status?: string; dimension?: string; kind?: string }[];
+  cases?: { id: string; status?: string; dimension?: string }[];
   known_issues?: { id: string; kind?: string; status?: string }[];
 }
 export interface ReleaseBlock { verdict: ReleaseVerdict; reason: string; checks: ReleaseCheck[] }
@@ -178,7 +178,7 @@ export interface AdmissionResult {
 
 // ─── /session-quality ──────────────────────────────────────────────────────
 
-export interface OnlineExample { session_id?: string; title?: string; snippet?: string; reason?: string }
+export interface OnlineExample { session_id?: string; title?: string; reason?: string }
 /** `weeks`: how many weeks the count covers (the corrected sessions); absent: the run's window. */
 export interface OnlineCheck { weeks?: number | null; checked: number | null; failed: number | null; rate: number | null; examples: OnlineExample[] }
 export interface OnlineMetrics { turns: number | null; turn_p50_s: number | null; cost_p50_usd: number | null }
@@ -195,7 +195,7 @@ export interface CalibrationRates {
   calibrated: boolean;
   min_labels: number;
 }
-export interface OnlineTrendWeek { week: string; at?: string | null; rates: Record<string, number>; metrics: OnlineMetrics }
+export interface OnlineTrendWeek { week: string; rates: Record<string, number>; metrics: OnlineMetrics }
 export interface OnlineScoring {
   last_run: string | null;
   window_days: number | null;

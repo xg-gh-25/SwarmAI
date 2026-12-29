@@ -1,8 +1,5 @@
-"""Library Inbox adapter for single external file drops.
-
-The endpoint validates a caller-selected file and submits its complete content to S6.
-Directories remain invalid. No file is copied into governed Knowledge storage.
-"""
+"""Which paths of this machine never enter the Library: system files and credential stores
+(``core.library_mounts`` asks before it mounts a folder)."""
 
 from __future__ import annotations
 
@@ -55,40 +52,3 @@ def _is_system_path(resolved: Path) -> bool:
     except (OSError, ValueError):
         pass
     return False
-
-
-def copy_to_inbox(source: Path) -> list:
-    """Validate one external file and submit its complete content through S6.
-
-    The historical function name remains the endpoint entry point; no copy occurs.
-    """
-    source = Path(source).expanduser()
-    if not source.exists():
-        raise FileNotFoundError(f"source does not exist: {source}")
-    if source.is_dir():
-        raise ValueError(
-            f"{source} is a directory — directories are MOUNTED (index in place), "
-            f"never copied into the Inbox (index-not-warehouse)."
-        )
-    # SAFETY (adversarial pass): source_path is caller-supplied, so a bare copy
-    # would pull a sensitive HOST file (/etc/passwd, /etc/ssh/..., /var/...) into
-    # the git-tracked workspace. Deny sensitive SYSTEM roots. A denylist (not a
-    # home-only allowlist) is deliberate — a legit user drop can live outside ~
-    # (e.g. an external volume /Volumes/... or a temp export), so an allowlist
-    # would false-reject real files; the exfiltration risk is specifically the
-    # system dirs below.
-    resolved = source.resolve()
-    if _is_system_path(resolved):
-        raise ValueError(
-            f"source {source} is under a protected system path — system files "
-            f"may not be copied into the Inbox (exfiltration guard)."
-        )
-    from core.ingestion import api_v2
-    from core.ingestion.sources.s6_external import extract_external
-    content = resolved.read_text(encoding="utf-8")
-    root_id = api_v2.register_root(
-        "file_revision", f"{resolved}#file", content, "external")
-    return extract_external(
-        f"library-inbox:{resolved}", content,
-        evidence_anchor=f"doc:{root_id}", project_hint=None)
-

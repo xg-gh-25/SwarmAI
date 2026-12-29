@@ -38,8 +38,7 @@ from contextlib import closing
 
 #: the event kinds ``resolve`` marks handled (see the module docstring)
 RESOLVABLE = frozenset({
-    "relation_skipped", "crash", "gave_up", "spawn_failed", "summary_failed",
-    "baseline_restored_from_backup", "recovery_failed",
+    "relation_skipped", "summary_failed", "recovery_failed",
 })
 #: records about the person's files: listed, never resolved here (the writer itself settles
 #: a ``user_race`` when its unit is written)

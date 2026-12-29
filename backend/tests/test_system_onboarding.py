@@ -300,18 +300,6 @@ class TestDeploymentContext:
         assert d["suggested_method"] != "apikey"
         assert "has_api_key" not in d
 
-    # ── F3/F4: detection_confidence exposes low-confidence detection so the
-    #    frontend can make the internal/external toggle discoverable. ──
-    def test_auth_hint_confidence_high_when_internal_signal_present(self, client):
-        d = self._hint_with_home(client, {".ada"})
-        assert d["detection_confidence"] == "high"
-
-    def test_auth_hint_confidence_low_when_no_signal(self, client):
-        # No ~/.ada|~/.midway and no SSO cache → we DEFAULTED to external and
-        # can't be sure. The frontend uses this to elevate the toggle.
-        d = self._hint_with_home(client, set())
-        assert d["detection_confidence"] == "low"
-
 
 class TestAuthHintNonBlocking:
     """#2: get_auth_hint must NOT run the synchronous credential probes
@@ -680,7 +668,6 @@ class TestAuthHint:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["detection_confidence"] == "high"  # the cache was seen; without one it is "low"
         assert data["suggested_method"] == "sso"
 
     def test_auth_hint_ignores_an_anthropic_key(self, client):

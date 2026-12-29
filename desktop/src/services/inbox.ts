@@ -45,7 +45,6 @@ export interface FeedSource {
   membersTruncated: boolean;
   /** The config key the members live under (e.g. "urls"), or null = no editable members. */
   memberKind: string | null;
-  tags: string[];
 }
 
 export type LaneName = 'reply' | 'proposed' | 'aware' | 'trend';
@@ -79,13 +78,10 @@ export interface ItemOut {
   author_role: string;
   where: string;
   received_at: string;
-  late: boolean;
   ask: string;
   ask_sub: string;
   excerpt: string;
   url: string;
-  priority: number;
-  producer: string | null;
   /** 需要知道 items the person must act on (approve, renew, fill in) without replying. */
   needs_action: boolean;
   /** YYYY-MM-DD the action is due by, when the message names one. */
@@ -94,8 +90,6 @@ export interface ItemOut {
   due_passed?: boolean;
   /** Open items of this thread in this lane, this row included (the list shows one row per thread). */
   thread_count: number;
-  /** Whose it is (`InboxBot`). */
-  bot?: InboxBot;
   /** An item to act on, by its due date: past, within a week, later or no date; '' asks nothing. */
   when?: 'late' | 'week' | 'later' | '';
   /** Items with the same value are one thing to do (the same notice for several accounts). */
@@ -129,8 +123,6 @@ export interface AnsweredOut {
 /** What one group said lately without naming the person; put away with `actMany`. */
 export interface GroupOut {
   id: string;
-  source_id: string;
-  source_kind: string;
   channel_label: string;
   /** "#team", or the members of a group DM */
   name: string;
@@ -150,8 +142,8 @@ export interface GroupOut {
 export type ItemBrief = Pick<ItemOut, 'id' | 'lane' | 'source_kind' | 'channel_label' | 'author' | 'received_at' | 'ask'
   | 'needs_action' | 'due' | 'due_passed' | 'thread_count' | 'when' | 'batch'>;
 /** What such a row does not say. */
-const UNSAID: Omit<ItemOut, keyof ItemBrief> = { state: 'open', source_id: '', author_id: '', author_role: '', where: '', late: false,
-  ask_sub: '', excerpt: '', url: '', priority: 3, producer: null };
+const UNSAID: Omit<ItemOut, keyof ItemBrief> = { state: 'open', source_id: '', author_id: '', author_role: '', where: '',
+  ask_sub: '', excerpt: '', url: '' };
 
 export interface TargetOut {
   label: string;
@@ -166,7 +158,6 @@ export interface DraftOut {
   id: string;
   item_id: string;
   text: string;
-  lang: string;
   note: string;
   created_at: string;
   /** When the conversation was read for it (against `ItemOut.moved_at`). */
@@ -250,7 +241,6 @@ export interface TrendSummaryOut {
   generated_at: string | null;
   points: TrendPoint[];
   feeds: number;
-  watched_repos: number;
   /** YYYY-MM-DD, the local day of `points`; '' when there is none. */
   day: string;
   /** How many entries the feeds brought in the last 24 hours. */
@@ -273,13 +263,11 @@ export interface SourceOut {
   interval_s: number;
   health: SourceHealthName;
   fix: string;
-  last_pull_at: string | null;
   last_error: string;
   /** A failing conversation source that has not pulled for long: when it last pulled. */
   stalled_since?: string | null;
   /** last_error in plain words. */
   problem?: string;
-  can_send: boolean;
   detail: string;
   /** why sending is off (read_only): shown in the channel row */
   status_detail: string;
@@ -313,7 +301,6 @@ export interface AvailableSourceOut {
   identity: string;
   detail: string;
   added: boolean;
-  source_id: string | null;
 }
 
 export interface SourceCreateRequest {
@@ -340,9 +327,8 @@ export interface SourceDeletedOut {
   sends: number;
 }
 
-/** `SourceRefusalOut` with the HTTP status: why a source was not added. */
+/** `SourceRefusalOut`: why a source was not added. */
 export interface SourceRefusal {
-  status: number;
   code: string;
   message: string;
   fix: string;
@@ -352,21 +338,19 @@ export type AddSourceResult = { ok: true; source: SourceOut } | { ok: false; ref
 
 export interface FeedOut {
   id: string; name: string; type: string; tier: string; enabled: boolean; managed_by: string;
-  member_kind: string | null; member_count: number; members: string[]; members_truncated: boolean; tags: string[];
+  member_kind: string | null; member_count: number; members: string[]; members_truncated: boolean;
 }
 
 export interface FeedsOut {
-  count: number;
   sources: FeedOut[];
 }
 
-/** `SendRefusalOut` (backend/schemas/inbox.py) with the HTTP status. `code` is the
+/** `SendRefusalOut` (backend/schemas/inbox.py). `code` is the
  *  reason (`target_changed`, `redacted`, `not_open`, `cannot_send`, `source_removed`,
  *  `forbidden` for a 403); `message` its text for the person; `spans` the [start, end)
  *  code-point ranges of the draft redaction would change (only for `redacted`);
  *  `target` the fresh target (only for `target_changed`). */
 export interface SendRefusal {
-  status: number;
   code: string;
   message: string;
   spans: Array<{ start: number; end: number }>;
@@ -429,7 +413,6 @@ export function parseSendRefusal(status: number, body: unknown): SendRefusal {
   const d = detailOf(body);
   const target = d.target && typeof d.target === 'object' ? (d.target as TargetOut) : null;
   return {
-    status,
     code: str(d.code) || (status === 403 ? 'forbidden' : 'conflict'),
     message: str(d.message),
     spans: spansOf(d.spans),
@@ -438,9 +421,9 @@ export function parseSendRefusal(status: number, body: unknown): SendRefusal {
 }
 
 /** Read a refused source write: `{detail: SourceRefusalOut}` (400/409/422/503). */
-export function parseSourceRefusal(status: number, body: unknown): SourceRefusal {
+export function parseSourceRefusal(body: unknown): SourceRefusal {
   const d = detailOf(body);
-  return { status, code: str(d.code) || 'refused', message: str(d.message), fix: str(d.fix) };
+  return { code: str(d.code) || 'refused', message: str(d.message), fix: str(d.fix) };
 }
 
 function toCounts(raw: unknown): InboxCounts {
@@ -535,7 +518,6 @@ export const inboxService = {
       generated_at: typeof d?.generated_at === 'string' ? d.generated_at : null,
       points: picks(d?.points),
       feeds: typeof d?.feeds === 'number' ? d.feeds : 0,
-      watched_repos: typeof d?.watched_repos === 'number' ? d.watched_repos : 0,
       day: str(d?.day),
       read_from: typeof d?.read_from === 'number' ? d.read_from : 0,
       earlier: list<{ day: string; points: TrendPoint[] }>(d?.earlier).map((e) => ({ ...e, points: picks(e.points) })),
@@ -561,7 +543,7 @@ export const inboxService = {
     const res = await api.post('/inbox/sources', body, {
       validateStatus: (s) => (s >= 200 && s < 300) || s === 400 || s === 409 || s === 422 || s === 503,
     });
-    if (res.status >= 400) return { ok: false, refusal: parseSourceRefusal(res.status, res.data) };
+    if (res.status >= 400) return { ok: false, refusal: parseSourceRefusal(res.data) };
     return { ok: true, source: res.data as SourceOut };
   },
   async updateSource(id: string, patch: SourcePatchRequest): Promise<SourceOut> {
@@ -592,7 +574,6 @@ export const inboxService = {
       memberCount: s.member_count ?? 0,
       membersTruncated: s.members_truncated ?? false,
       memberKind: s.member_kind ?? null,
-      tags: s.tags ?? [],
     }));
   },
   async addFeed(feed: { id: string; name: string; type: string; tier?: string }): Promise<void> {

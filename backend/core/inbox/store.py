@@ -122,7 +122,6 @@ DEFAULT_INTERVAL_S = {SourceCategory.CONVERSATION.value: 150, SourceCategory.FEE
 KIND_INTERVAL_S = {"mail": 900}
 LATENCY_DAYS = 7
 EXCERPT_CHARS = 2_000
-LATE_AFTER = timedelta(days=2)
 ITEM_TTL_DAYS = 7          # an open item older than this is dismissed (module docstring)
 MAX_DELIVERY_BOT_IDS = 20  # the ids of the delivery bots a source keeps, newest last
 
@@ -133,16 +132,12 @@ _CHANNEL_LABELS = {"slack": "Slack", "github": "GitHub"}
 _TEXT_EN = {
     "mail": "Mail", "feed": "Feeds", "dm": "{label} DM", "mention": "{label} · @you",
     "feeds": "{n} feeds", "watched_channels": "watching {n} channels",
-    "watched_repos": "watching {n} repos",
     "feeds_one": "1 feed", "watched_channels_one": "watching 1 channel",
-    "watched_repos_one": "watching 1 repo",
 }
 _TEXT_ZH = {
     "mail": "邮件", "feed": "信息流", "dm": "{label} 私信", "mention": "{label} · @你",
     "feeds": "{n} 个 feed", "watched_channels": "关注 {n} 个频道",
-    "watched_repos": "关注 {n} 个仓库",
     "feeds_one": "1 个 feed", "watched_channels_one": "关注 1 个频道",
-    "watched_repos_one": "关注 1 个仓库",
 }
 
 
@@ -158,7 +153,7 @@ def _count(key: str, n: int) -> str:
 #: the options ``source_out`` shows: an allowlist, so an option that should never have been
 #: stored (a secret under an unexpected name) is never echoed back
 SHOWN_OPTIONS = frozenset({
-    "watched_channels", "extra_addresses", "watched_repos", "tool_family", "hostname",
+    "watched_channels", "extra_addresses", "tool_family", "hostname",
     "host", "port", "username", "folder", "sent_folder", "smtp_host", "smtp_port", "smtp_security",
     "quiet_senders"})
 
@@ -519,23 +514,19 @@ def item_out(row: dict, source: Optional[dict] = None, auto: Optional[dict] = No
     whether it can be read now; *auto*: its automatic reply (``auto_reply.views.for_items``)."""
     row = _repaired(row)
     meta = json.loads(row.get("meta") or "{}")
-    received = parse_ts(row["received_at"]) or now()
     ask = row["reason"] or row["title"] or " ".join((row["excerpt"] or "").split())[:120]
     return {
         "id": row["id"], "lane": row["lane"], "state": row["state"],
         "source_id": row["source_id"], "source_kind": row["source_kind"],
-        "bot": owner_of(row["source_kind"]),
         "channel_label": channel_label(row["source_kind"]), "author": row["author"],
         "author_id": row.get("author_id") or "",
         "author_role": str(meta.get("author_role") or ""), "where": _where(row, meta),
-        "received_at": row["received_at"], "late": now() - received > LATE_AFTER,
+        "received_at": row["received_at"],
         "ask": ask, "ask_sub": row["title"] if row["reason"] else "",
-        "excerpt": row["excerpt"], "url": row["url"], "priority": int(row["priority"]),
-        "producer": meta.get("producer"),
+        "excerpt": row["excerpt"], "url": row["url"],
         "needs_action": bool(meta.get("needs_action")), "due": _due(meta.get("due")),
         "due_passed": agenda.passed(str(meta.get("due") or "")),
         "thread_count": max(1, int(row.get("thread_count") or 1)),
-        "floor_reason": str(meta.get("floor_reason") or ""),
         "when": agenda.when(row), "batch": agenda.batch(row),
         "confidence": _confidence(row, meta),
         "checked_at": max(str(meta.get("checked_at") or ""), row["created_at"]),
@@ -547,8 +538,7 @@ def item_out(row: dict, source: Optional[dict] = None, auto: Optional[dict] = No
 def group_out(row: dict, source: Optional[dict] = None) -> dict:
     """A group's entry (``core/inbox/groups.py``) as ``schemas.inbox.GroupOut`` fields."""
     group = json.loads(row.get("meta") or "{}").get("group") or {}
-    return {"id": row["id"], "source_id": row["source_id"], "source_kind": row["source_kind"],
-            "channel_label": channel_label(row["source_kind"]), "name": row["title"],
+    return {"id": row["id"], "channel_label": channel_label(row["source_kind"]), "name": row["title"],
             "people": [str(p) for p in group.get("people") or []], "messages": int(group.get("messages") or 0),
             "summary": row["excerpt"], "summary_until": group.get("summary_until"),
             "received_at": row["received_at"], "url": row["url"], "source_down": source_down(source)}
@@ -734,7 +724,7 @@ def source_out(row: dict, *, feeds: Optional[int] = None,
         detail = _count("feeds", feeds) if feeds is not None else ""
     else:
         parts = []
-        for key in ("watched_channels", "watched_repos"):
+        for key in ("watched_channels",):
             if isinstance(options.get(key), list) and options[key]:
                 parts.append(_count(key, len(options[key])))
         detail = " · ".join(parts)
@@ -744,8 +734,7 @@ def source_out(row: dict, *, feeds: Optional[int] = None,
         "channel_label": channel_label(row["kind"]),
         "backend": row["backend"], "identity": identity, "interval_s": int(row["interval_s"]),
         "health": row["health"], "fix": "" if read_only else (row["fix"] or ""),
-        "last_pull_at": row["last_pull_at"],
-        "last_error": row["last_error"] or "", "can_send": bool(row["can_send"]),
+        "last_error": row["last_error"] or "",
         "stalled_since": ts(stalled) if stalled is not None else None,
         "problem": health.plain_problem(row),
         "detail": detail, "status_detail": (row["fix"] or "") if read_only else "",
@@ -844,22 +833,17 @@ async def purge_send(send_id: str) -> None:
 
 
 async def counts(owner: Optional[str] = None) -> dict:
-    """``schemas.inbox.InboxCounts`` fields; *owner*: only that Bot's sources
+    """``schemas.inbox.InboxCounts`` fields, and the threads of the lanes a channel Bot's
+    row counts (``core.bots.roster``); *owner*: only that Bot's sources
     (``core.inbox.owners``). Snoozed items due again are woken and old items swept first
     (``settle_items``)."""
     from database import db
     current = now()
     await settle_items(current)
-    items = await db.inbox_item_counts(ts(current - timedelta(hours=24)), owner)
+    items = await db.inbox_item_counts(owner)
     sends = await db.inbox_send_counts(ts(current - timedelta(days=7)), owner)
     sources = [s for s in await db.inbox_list_sources() if owner in (None, owner_of(s["kind"]))]
     pulls = [s["last_pull_at"] for s in sources if s["last_pull_at"]]
-    return {
-        "reply": items.get(Lane.REPLY.value, 0), "proposed": items.get(Lane.PROPOSED.value, 0),
-        "aware": items.get(Lane.AWARE.value, 0), "trend": items.get(Lane.TREND.value, 0),
-        "sends_need_you": sends["need_you"], "skipped": items.get("skipped", 0),
-        "unhealthy_sources": [s["id"] for s in sources if s["enabled"]
-                              and s["health"] in (SourceHealth.AUTH_FAILED.value,
-                                                  SourceHealth.ERROR.value)],
-        "updated_at": max(pulls) if pulls else None,
-    }
+    return {"reply": items.get(Lane.REPLY.value, 0), "proposed": items.get(Lane.PROPOSED.value, 0),
+            "aware": items.get(Lane.AWARE.value, 0),
+            "sends_need_you": sends["need_you"], "updated_at": max(pulls) if pulls else None}

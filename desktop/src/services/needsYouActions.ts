@@ -25,10 +25,6 @@ export interface DriftView {
 }
 
 export const needsYouActions = {
-  /** An escalation's option, by its index (the backend records the stored label). */
-  async answerEscalation(project: string, escalationId: string, option: string): Promise<void> {
-    await api.post(`/escalations/${enc(project)}/${enc(escalationId)}/decide`, { option });
-  },
   async decideGovernance(proposalId: string, decision: 'accept' | 'reject' | 'defer'): Promise<void> {
     await api.post('/eval/governance/decision', { proposal_id: proposalId, decision });
   },

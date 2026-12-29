@@ -70,7 +70,7 @@ async def test_dm_from_colleague_wakes_bot_drafts_and_sends_one_self_dm(tmp_path
     assert counts["stored"] == 1
     await ib.settle()
 
-    item = await db.inbox_get_item_by_external("slack-1", colleague_msg.external_id)
+    item = await fx.item_by_external("slack-1", colleague_msg.external_id)
     tid = bot_input.thread_id("slack-1", item["thread_key"])
     assert item["lane"] == "reply" and item["state"] == "open", "nothing was sent: it still waits"
     assert len(reader_prompts) == 1 and len(research_calls) == 1

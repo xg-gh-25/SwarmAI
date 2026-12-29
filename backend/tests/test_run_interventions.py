@@ -108,8 +108,7 @@ def test_the_card_counts_a_persons_messages_from_the_chat_store(tmp_path, monkey
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
     _db(tmp_path, [("s-b", "user", "steer it", _min(T1, 20))])
     from routers.pipelines import _card_facts
-    facts = _card_facts({**RAW, "human_decisions": 0}, "completed")
-    assert facts["human_decisions"] == 1
+    facts = _card_facts({**RAW, "human_decisions": 0})
     assert facts["interventions"] == {"answers": 0, "corrections": 1, "rescues": 0, "total": 1}
 
 

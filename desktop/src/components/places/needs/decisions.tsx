@@ -2,7 +2,6 @@
  * decisions — the ways to decide each kind of item the page decides itself, each a button of the
  * card's width calling its source's own person-only route (services/needsYouActions,
  * services/todos):
- * - an escalation: one per option, Swarm's pick filled
  * - a rule Swarm suggests: the rule, what it was checked against, up to three times it was
  *   needed; approve, reject, later
  * - a push an agent held back: let it go, or revert the commits. Reverting is code work: after
@@ -18,7 +17,7 @@ import type { ToDo } from '../../../types/todo';
 import { needsYouActions } from '../../../services/needsYouActions';
 import { todosService } from '../../../services/todos';
 import { invalidateOverlay } from '../../layout/overlayQueries';
-import { ctxOf, faceOf, list, promptOf, str } from './item';
+import { ctxOf, faceOf, promptOf, str } from './item';
 import { HeadFocus, useAct } from './deciding';
 import { todoDrafts, useTodoDraft } from './drafts';
 import { DriftDecision, RecoveryDecision } from './FileDecisions';
@@ -42,7 +41,6 @@ interface Props {
 export function Decision(props: Props) {
   switch (ctxOf(props.it).kind) {
     case 'context_staged': return <StagedChanges {...props} />;
-    case 'escalation': return <Escalation {...props} />;
     case 'governance': return <Rule {...props} />;
     case 'ship_hold': return <HeldPush {...props} />;
     case 'todo_confirm': return <TodoDone {...props} />;
@@ -50,29 +48,6 @@ export function Decision(props: Props) {
     case 'db_recovery': return <RecoveryDecision {...props} />;
     default: return null;
   }
-}
-
-function Escalation({ it, aside }: Props) {
-  const { t } = useTranslation();
-  const c = ctxOf(it);
-  const { busy, error, run } = useAct(it);
-  const picks = list(c.options);
-  const recommended = str(c.recommended);
-  return (
-    <>
-      <Choices>
-        {picks.map((o) => {
-          const id = str(o.id), label = str(o.label), best = id === recommended;
-          return (
-            <Choice key={id} pick={best} icon={best ? 'recommend' : 'check'} label={label} sub={best && t('ui.NeedsPage.swarmPick')} disabled={busy !== null} data-testid="needs-you-option" data-id={id}
-              onClick={() => { void run(id, () => needsYouActions.answerEscalation(str(c.project), str(c.escalation_id), id), label); }} />
-          );
-        })}
-      </Choices>
-      <ErrorLine error={error} />
-      <Foot say={t('ui.NeedsPage.oneDecides')}>{aside}</Foot>
-    </>
-  );
 }
 
 function Rule({ it, aside }: Props) {

@@ -104,24 +104,21 @@ def _kind(st: os.stat_result) -> str:
 
 
 def overview(root: Optional[Path] = None) -> dict:
-    """``{enabled, last_at, last_ok, last_error, count, oldest_at, path, snapshots}``.
-    ``last_at``: the newest complete snapshot. ``last_ok``: whether the last run left one;
-    None while one runs and before the first. ``last_error``: ``low_disk`` | ``failed`` (the
-    reason itself names paths and stays in the log). ``snapshots``: ``{name, at}``, newest
+    """``{enabled, last_at, last_error, count, oldest_at, path, snapshots}``.
+    ``last_at``: the newest complete snapshot. ``last_error``: why the last run left
+    none, ``low_disk`` | ``failed``, else None (the reason itself names paths and stays in the log). ``snapshots``: ``{name, at}``, newest
     first."""
     root = root or store_backup.stores_root()
     snaps = [s for s in store_backup.list_snapshots(root) if s.complete]
     run = store_backup.last_run(root)
     status, reason = run.get("status"), str(run.get("reason") or "")
-    ok: Optional[bool] = {"complete": True, "failed": False}.get(str(status))
     error = "failed" if status == "failed" else None
     if status == "skipped":
         # another one was running, or one of this second exists: nothing is wrong
-        low = reason.startswith("low disk")
-        ok, error = not low, "low_disk" if low else None
+        error = "low_disk" if reason.startswith("low disk") else None
     return {"enabled": store_backup.scheduled(),
             "last_at": snaps[-1].time.isoformat() if snaps else None,
-            "last_ok": ok, "last_error": error, "count": len(snaps),
+            "last_error": error, "count": len(snaps),
             "oldest_at": snaps[0].time.isoformat() if snaps else None,
             "path": str(root),
             "snapshots": [{"name": s.name, "at": s.time.isoformat()} for s in reversed(snaps)]}

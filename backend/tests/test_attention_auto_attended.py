@@ -387,7 +387,7 @@ def test_a_digest_never_reaches_a_session(env):
 
 
 def test_person_items_and_a_worker_hive_send_nothing(env):
-    env["items"] = [_item("escalation:e1", "escalation"), _item("gov:g", "governance")]
+    env["items"] = [_item("hold:h1", "ship_hold"), _item("gov:g", "governance")]
     assert _pass(env) is None and env["sent"] == []
     env["items"] = [_item("ingestion:m", "missing_section", file="MEMORY.md")]
     env["worker"] = True

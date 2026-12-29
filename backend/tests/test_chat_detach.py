@@ -152,7 +152,8 @@ def hub(monkeypatch):
 
 
 async def _events_body(req, **params):
-    resp = await chat.session_events_stream(req, **params)
+    # called directly, so FastAPI fills in no default: `only` would be its (true) Query object
+    resp = await chat.session_events_stream(req, only=None, **params)
     assert resp.media_type == "text/event-stream"
     return resp.body_iterator
 

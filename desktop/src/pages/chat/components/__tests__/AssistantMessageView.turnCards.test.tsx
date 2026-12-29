@@ -23,7 +23,7 @@ import type { Message, ContentBlock } from '../../../../types';
 // react-i18next is not mocked: the app's i18n (test-setup) renders the real English text.
 vi.mock('../../../../contexts/HealthContext', () => ({
   useHealth: () => ({
-    health: { status: 'connected', consecutiveFailures: 0 },
+    health: { status: 'connected' },
     triggerHealthCheck: vi.fn(),
   }),
 }));

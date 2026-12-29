@@ -69,7 +69,7 @@ class TestDeduplicateGate:
         """Dedup also matches in_discussion status."""
         todo1 = _create_todo(client, workspace_id, title="Streaming fix2", source="pipeline:run_xyz")
 
-        # Transition to in_discussion via bind-session simulation
+        # Transition to in_discussion
         # (just use PUT to update status since bind isn't easy to test)
         client.put(f"/api/todos/{todo1['id']}", json={"status": "in_discussion"})
 

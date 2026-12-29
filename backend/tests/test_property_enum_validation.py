@@ -3,8 +3,7 @@
 **Feature: workspace-refactor, Property 6: Entity enum field validation**
 
 Uses Hypothesis to verify that all enum values are valid for status, source_type,
-priority, and other enum fields across preserved entity schemas (ToDo,
-ChatThread). Operating Loop entity tests (PlanItem, Communication, Artifact,
+priority, and other enum fields across preserved entity schemas (ToDo). Operating Loop entity tests (PlanItem, Communication, Artifact,
 Reflection) were removed as part of the operating-loop-cleanup spec.
 
 **Validates: Requirements 4.2, 4.3, 4.4, 5.2, 5.3**
@@ -16,8 +15,6 @@ from pydantic import ValidationError
 # --- ToDo enums ---
 from schemas.todo import ToDoStatus, ToDoSourceType, Priority, ToDoCreate, ToDoUpdate
 
-# --- ChatThread enums ---
-from schemas.chat_thread import ChatMode, MessageRole, ChatThreadCreate, ChatMessageCreate
 from tests.helpers import PROPERTY_SETTINGS
 
 
@@ -147,61 +144,6 @@ class TestToDoEnumValidation:
         """
         actual = {p.value for p in Priority}
         assert actual == self.EXPECTED_PRIORITIES
-
-
-class TestChatThreadEnumValidation:
-    """Property 6: ChatThread enum field validation.
-
-    **Validates: Requirements 4.2, 4.3, 4.4**
-    """
-
-    EXPECTED_MODES = {"explore", "execute"}
-    EXPECTED_ROLES = {"user", "assistant", "tool", "system"}
-
-    @given(mode=st.sampled_from(list(ChatMode)))
-    @PROPERTY_SETTINGS
-    def test_all_chat_mode_values_are_valid(self, mode: ChatMode):
-        """Every ChatMode enum member has a value in the expected set."""
-        assert mode.value in self.EXPECTED_MODES
-
-    @given(role=st.sampled_from(list(MessageRole)))
-    @PROPERTY_SETTINGS
-    def test_all_message_role_values_are_valid(self, role: MessageRole):
-        """Every MessageRole enum member has a value in the expected set."""
-        assert role.value in self.EXPECTED_ROLES
-
-    @given(invalid_mode=invalid_enum_strategy)
-    @PROPERTY_SETTINGS
-    def test_invalid_chat_mode_rejected(self, invalid_mode: str):
-        """Invalid ChatMode values are rejected by Pydantic validation."""
-        with pytest.raises(ValidationError):
-            ChatThreadCreate(
-                workspace_id="ws-1",
-                agent_id="agent-1",
-                title="Test",
-                mode=invalid_mode,
-            )
-
-    @given(invalid_role=invalid_enum_strategy)
-    @PROPERTY_SETTINGS
-    def test_invalid_message_role_rejected(self, invalid_role: str):
-        """Invalid MessageRole values are rejected by Pydantic validation."""
-        with pytest.raises(ValidationError):
-            ChatMessageCreate(
-                thread_id="thread-1",
-                role=invalid_role,
-                content="Test",
-            )
-
-    def test_chat_mode_enum_completeness(self):
-        """ChatMode enum has exactly the expected members."""
-        actual = {m.value for m in ChatMode}
-        assert actual == self.EXPECTED_MODES
-
-    def test_message_role_enum_completeness(self):
-        """MessageRole enum has exactly the expected members."""
-        actual = {r.value for r in MessageRole}
-        assert actual == self.EXPECTED_ROLES
 
 
 class TestCrossEntityPriorityConsistency:

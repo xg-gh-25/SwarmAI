@@ -13,8 +13,6 @@ Questions these tests answer:
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import time
 
 import pytest
@@ -24,7 +22,6 @@ from fastapi.testclient import TestClient
 
 from core import caller_identity
 from core.caller_identity import HEADER, Caller, KeyRegistry
-from core.caller_log import BAD_KEY, CallerLog, read_counts
 from middleware.caller_identity import CallerIdentityMiddleware, resolve_scope
 
 
@@ -196,14 +193,7 @@ def _app(hive_kind=None) -> FastAPI:  # noqa: ANN001
     return app
 
 
-@pytest.fixture()
-def fresh_log(monkeypatch):
-    log = CallerLog()
-    monkeypatch.setattr("middleware.caller_identity.caller_log", log)
-    return log
-
-
-def test_middleware_sets_caller_per_class_and_refuses_keyless_writes(fresh_log):
+def test_middleware_sets_caller_per_class_and_refuses_keyless_writes():
     person = caller_identity.start_person()
     agent = caller_identity.agent_key("sess-A")
     job = caller_identity.issue_job("job-7")
@@ -230,26 +220,14 @@ def test_middleware_sets_caller_per_class_and_refuses_keyless_writes(fresh_log):
         # a route's own answer is passed on untouched
         r = client.post("/boom", headers={HEADER: agent})
         assert r.status_code == 418 and r.json() == {"route": "answered"}
-        # a 404 is the router's, counted under one bucket
+        # a 404 is the router's
         assert client.post("/missing", headers={HEADER: agent}).status_code == 404
     finally:
         caller_identity.revoke(job)
-    snap = fresh_log.snapshot()
-    assert snap["POST /w/{item}"]["person"] == 1
-    assert snap["POST /w/{item}"]["agent"] == 1
-    assert snap["GET /w/{item}"]["none"] == 3
-    assert snap["GET /w/{item}"][BAD_KEY] == 2
-    # refused before routing: counted under the unmatched bucket, with the bad keys
-    assert snap["DELETE <unmatched>"] == {"none": 3, BAD_KEY: 2}
-    assert snap["POST /boom"] == {"agent": 1}
-    assert snap["POST <unmatched>"]["agent"] == 1
-    dumped = json.dumps(snap)
-    for key in (person, agent, job):
-        assert key not in dumped
 
 
 @pytest.mark.parametrize("hive_kind,want", [("hive", "hive"), ("person", "person")])
-def test_hive_login_class_is_used_when_no_key(fresh_log, hive_kind, want):
+def test_hive_login_class_is_used_when_no_key(hive_kind, want):
     client = TestClient(_app(hive_kind=hive_kind))
     assert client.post("/w/1").json()["kind"] == want
     # a caller key this daemon issued still names the caller precisely
@@ -260,7 +238,7 @@ def test_hive_login_class_is_used_when_no_key(fresh_log, hive_kind, want):
 def test_hive_state_without_verification_is_none():
     """Only the values HiveAuth writes count; anything else in state is none."""
     scope = {"type": "http", "headers": [], "state": {"hive_caller": "admin"}}
-    assert resolve_scope(scope)[0].kind == "none"
+    assert resolve_scope(scope).kind == "none"
 
 
 async def test_middleware_passes_receive_and_send_unwrapped():
@@ -306,66 +284,6 @@ def test_identification_cost_per_request_is_small():
         timings[name] = (time.perf_counter() - t0) / n * 1e6
     print(f"caller identity cost per request (µs): {timings}")
     assert timings["with_key"] < 100 and timings["without_key"] < 100
-
-
-# -- the counts file and the report ---------------------------------------------------------
-
-def test_flush_merges_into_the_file(tmp_path):
-    path = tmp_path / "state" / "caller_counts.json"
-    log = CallerLog()
-    log.count("POST", "/a", "none")
-    log.count("POST", "/a", "none", bad_key=True)
-    assert asyncio.run(log.flush(path)) is True
-    log.count("POST", "/a", "person")
-    assert asyncio.run(log.flush(path)) is True
-    assert asyncio.run(log.flush(path)) is False  # nothing pending
-    data = read_counts(path)
-    assert data["routes"]["POST /a"] == {"none": 2, BAD_KEY: 1, "person": 1}
-    assert data["version"] == 1 and data["since"] and data["updated"]
-
-
-def test_concurrent_writes_never_lose_counts(tmp_path, monkeypatch):
-    """A flush still running on its pool thread at shutdown and the final flush merge the
-    same file one after the other (each read is slowed so unlocked merges would overlap)."""
-    import threading
-    import time as _time
-    from core import caller_log as cl
-    path = tmp_path / "c.json"
-    real_read = cl.read_counts
-
-    def slow_read(p=None):  # noqa: ANN001
-        data = real_read(p)
-        _time.sleep(0.2)
-        return data
-
-    monkeypatch.setattr(cl, "read_counts", slow_read)
-    threads = [threading.Thread(target=CallerLog.write, args=({"POST /a": {"none": 1}}, None, path))
-               for _ in range(3)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert real_read(path)["routes"]["POST /a"]["none"] == 3
-
-
-def test_made_up_methods_share_one_bucket():
-    log = CallerLog()
-    for i in range(50):
-        log.count(f"FOO{i}", "<unmatched>", "none")
-    log.count("POST", "/a", "none")
-    assert log.snapshot() == {"OTHER <unmatched>": {"none": 50}, "POST /a": {"none": 1}}
-
-
-def test_flush_failure_keeps_counts(tmp_path, monkeypatch):
-    log = CallerLog()
-    log.count("PUT", "/b", "agent")
-
-    def broken(*a, **k):  # noqa: ANN002, ANN003
-        raise OSError("disk full")
-
-    monkeypatch.setattr(CallerLog, "write", staticmethod(broken))
-    assert asyncio.run(log.flush(tmp_path / "c.json")) is False
-    assert log.snapshot() == {"PUT /b": {"agent": 1}}
 
 
 # -- the real app's wiring ------------------------------------------------------------------

@@ -140,8 +140,8 @@ async def test_quiet_sender_never_reaches_reply_whatever_the_model_says(env):
     answers.update(lane=Lane.REPLY, needs_action=True, due="2020-12-24T09:00+08:00")
     fake.messages = [fx.msg("q", author="U_BOT", direct=True), fx.msg("p", thread=2, direct=True)]
     await runner.pull_source(await _source())
-    q = await db.inbox_get_item_by_external("s1", "q")
-    p = await db.inbox_get_item_by_external("s1", "p")
+    q = await fx.item_by_external("s1", "q")
+    p = await fx.item_by_external("s1", "p")
     assert q["lane"] == "aware" and p["lane"] == "reply"
     out = store.item_out(q)
     assert out["needs_action"] is True and out["due"] == "2020-12-24" and out["due_passed"] is True
@@ -149,7 +149,6 @@ async def test_quiet_sender_never_reaches_reply_whatever_the_model_says(env):
 
 
 async def test_list_is_one_row_per_thread_newest_first(env):
-    from database import db
     _fake, http, _ = env
     await _put("old", thread=1, minutes=0)
     await _put("mid", thread=2, minutes=5)
@@ -159,9 +158,9 @@ async def test_list_is_one_row_per_thread_newest_first(env):
     assert [r["thread_count"] for r in rows] == [2, 1]
     assert [r["excerpt"] for r in rows] == ["can you review this?"] * 2
     ids = [r["id"] for r in rows]
-    assert ids[0] == (await db.inbox_get_item_by_external("s1", "new1"))["id"]
-    assert ids[1] == (await db.inbox_get_item_by_external("s1", "mid"))["id"]
-    counts = (await http.get("/api/inbox/counts")).json()
+    assert ids[0] == (await fx.item_by_external("s1", "new1"))["id"]
+    assert ids[1] == (await fx.item_by_external("s1", "mid"))["id"]
+    counts = await store.counts()
     assert counts["reply"] == 2 and counts["aware"] == 1, "counts count threads"
 
 
@@ -222,8 +221,8 @@ async def test_quiet_sender_keeps_needs_action_when_the_model_said_reply(env):
         await runner.pull_source(await _source())
     finally:
         triage.triage = monkey
-    q = store.item_out(await db.inbox_get_item_by_external("s1", "q"))
-    p = store.item_out(await db.inbox_get_item_by_external("s1", "p"))
+    q = store.item_out(await fx.item_by_external("s1", "q"))
+    p = store.item_out(await fx.item_by_external("s1", "p"))
     assert q["lane"] == "aware" and q["needs_action"] is True and q["due"] == "2026-12-01"
     assert p["lane"] == "reply" and p["needs_action"] is False
 
@@ -246,7 +245,7 @@ async def test_proposed_drafts_are_one_row_each(env):
     b = await _put("b", thread=1, lane="proposed", minutes=3)
     rows = (await http.get("/api/inbox/items?lane=proposed")).json()
     assert [r["id"] for r in rows] == [b["id"], a["id"]] and [r["thread_count"] for r in rows] == [1, 1]
-    assert (await http.get("/api/inbox/counts")).json()["proposed"] == 2
+    assert (await store.counts())["proposed"] == 2
     await http.post(f"/api/inbox/items/{b['id']}/action", json={"action": "dismiss"})
     assert (await db.inbox_get_item(a["id"]))["state"] == "open", "the unseen draft is not swept"
 

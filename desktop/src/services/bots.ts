@@ -1,7 +1,7 @@
 /**
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
- * Reads: the Bot list (each card's status with its reason code, what waits for the person and its headline measure), one Bot's page (definition,
+ * Reads: the Bot list (each card's status with its reason code and what waits for the person), one Bot's page (definition,
  * goal, acceptance, the SOP as it is now with its hash, status, what is open in its ledger,
  * open loops and its watch list), its wakes by page, its weekly report, and a review Bot's published
  * comments and its reviewed changes (the person's own read, sent with the caller key).
@@ -46,20 +46,6 @@ export interface BotCard {
   attention_count?: number | null;
   /** the same by kind (RosterRow.waits) */
   waits?: Record<string, number>;
-  /** its headline measure against the baseline or last week (backend core/bots/cards) */
-  headline?: BotHeadline | null;
-}
-
-/** A Bot's headline measure (backend core/bots/cards.headline): its weekly-report row. A
- *  share's delta is in points (current - compared). */
-export interface BotHeadline {
-  measure: string;
-  unit: 'share' | 'seconds' | 'count' | null;
-  baseline: number | null;
-  current: number;
-  compare: 'baseline' | 'last_week' | null;
-  delta: number | null;
-  trend: 'better' | 'worse' | 'same' | null;
 }
 
 /** One row of the Bots page (GET /bots/roster, backend core/bots/roster.py): a Bot of the
@@ -230,10 +216,6 @@ export interface ReviewedChange {
 export interface ReviewTable {
   days: number;
   rows: ReviewedChange[];
-  counts: { reviewed: number; need_you: number; approve: number; done: number;
-    reviewing?: number; cancelled?: number; unfixed?: number;
-    blocking?: number; blocking_open?: number; for_you?: number; summaries?: number; silent?: number;
-    fixed?: number; wakes?: number };
   /** the newest state read of a shown row (null: none was read yet) */
   read_at?: string | null;
   /** a refresh of the stored state runs now: the page reads again until it ends */
@@ -329,18 +311,13 @@ export interface CruxSetup { alias: string; host: string; own_changes: boolean; 
 
 /** The last 7 days of the Bot's ledger (backend core/bots/report.py). */
 export interface WeeklyReport {
-  days: number;
-  since: string;
   wakes: { quiet: number; done: number; failed: number };
-  threads: number;
-  actions: Record<string, { allow: number; hold: number; refuse: number }>;
   drafts: number;
   /** a review Bot's reviews (report.reviews): revisions reviewed to the end, comments
    *  published on them, drafts left on the change for the person to publish */
   reviews?: { reviewed: number; published: number; kept: number };
   messages: number;
   digests: number;
-  measures: Record<string, { first: number; last: number; n: number }>;
   /** The weekly table, one row per measure (report.rows): the page shows it, never computes it. */
   rows: WeeklyRow[];
   /** The reports the Bot sent, newest first, at most 12 (report.history): each week's
@@ -561,7 +538,6 @@ export const botsService = {
     return {
       days: data?.days ?? 7,
       rows: Array.isArray(data?.rows) ? data.rows : [],
-      counts: data?.counts ?? { reviewed: 0, need_you: 0, approve: 0, done: 0 },
       read_at: data?.read_at ?? null,
       refreshing: data?.refreshing === true,
     };

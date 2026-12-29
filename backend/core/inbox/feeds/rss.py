@@ -103,13 +103,11 @@ def _parse_atom(root: ET.Element, feed: Feed, cutoff: float) -> list[RawSignal]:
             continue
 
         signals.append(RawSignal(
-            feed_id=feed.id,
             title=title.strip(),
             url=link.strip(),
             summary=summary[:500],
             published=published,
             source=feed_title,
-            tags=feed.tags,
         ))
 
     return signals
@@ -134,13 +132,11 @@ def _parse_rss_channel(channel: ET.Element, feed: Feed, cutoff: float) -> list[R
             continue
 
         signals.append(RawSignal(
-            feed_id=feed.id,
             title=title.strip(),
             url=link.strip(),
             summary=summary[:500],
             published=published,
             source=feed_title,
-            tags=feed.tags,
         ))
 
     return signals

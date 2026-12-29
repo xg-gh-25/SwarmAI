@@ -735,12 +735,9 @@ function FileViewerImpl({
    *  (super-canvas-fixing.md C3). */
   const attachFile = useCallback((path: string, name: string) => {
     const item: FileTreeItem = {
-      id: path,
       name,
       type: 'file',
       path,
-      workspaceId: '',
-      workspaceName: '',
     };
     window.dispatchEvent(new CustomEvent('swarm:attach-file', { detail: item }));
   }, []);

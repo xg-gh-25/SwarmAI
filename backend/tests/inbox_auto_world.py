@@ -142,7 +142,7 @@ class Company:
         ts = self.world.say(channel, who, text, ago=ago, thread=thread)
         self.answer(self.people)
         assert await runner.pull_source(await db.inbox_get_source("s1")) == "ok"
-        return await db.inbox_get_item_by_external("s1", f"{channel}:{ts}")
+        return await fx.item_by_external("s1", f"{channel}:{ts}")
 
     async def decided(self, item: dict) -> dict:
         from database import db

@@ -7,7 +7,7 @@ Questions answered:
    raise TypeError when no Caller is passed), before it records anything?
 2. do the person-only routes refuse an agent's key on the full app, and does the person's
    key get past the check (no person key claimed: nobody can decide)?
-3. are by / answered_by / resolved_by / origin / session ids the caller's, whatever the
+3. are by / origin / session ids the caller's, whatever the
    body says?
 4. does a missing or unknown decider record stay "not the person" all the way to the hook?
 5. is landing without tests never the run's own agent's to approve?
@@ -18,12 +18,12 @@ import asyncio
 import inspect
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from core import caller_identity
 from core.caller_identity import HEADER, PERSON, Caller, NotThePerson
-from tests.caller_helpers import AGENT, JOB, NOT_PERSON, with_caller
+from tests.caller_helpers import AGENT, JOB, NOT_PERSON
 
 
 def _drive(gen):
@@ -118,7 +118,6 @@ PERSON_ROUTES = [
     ("POST", "/api/bots/b1/pause", None),
     ("POST", "/shutdown", None),
     # the Needs You cards' own decisions (design 2026-12-14-needs-you-direct-actions)
-    ("POST", "/api/escalations/P/esc_x/decide", {"option": "0"}),
     ("PATCH", "/api/pipelines/run_x/cancel", None),
     ("PATCH", "/api/pipelines/run_x/resume", None),
     ("POST", "/api/context-template-drift/SELF.md/replace", {"template_sha256": "a" * 64}),
@@ -208,27 +207,6 @@ def test_identity_fields_come_from_the_caller(monkeypatch):
     assert (args["dispatched_by"], args["dispatched_from"]) == ("agent", "sess-mine")
     assert so_router._dispatch_args(so_router.DispatchBody(title="t", task="x", brain="B", revision="r"),
                                     Req(PERSON))["dispatched_by"] == "person"
-
-    # an escalation's resolver is the caller, whatever the body says
-    from core import escalation
-    from routers import escalations
-    seen = {}
-    monkeypatch.setattr(escalations, "load_escalation", lambda *a: type("E", (), {"status": "open"})())
-    monkeypatch.setattr(escalations, "resolve", lambda esc, resolution, resolved_by: seen.setdefault("by", resolved_by) or esc)
-    monkeypatch.setattr(escalations, "save_escalation", lambda *a: None)
-    monkeypatch.setattr(escalations, "build_sse_event", lambda e: {})
-    app = FastAPI()
-    app.include_router(escalations.router)
-    holder = with_caller(app, AGENT)
-    client = TestClient(app, raise_server_exceptions=False)
-    client.post("/api/escalations/P/e1/resolve", json={"resolution": "yes", "resolved_by": "user"})
-    assert seen["by"] == "agent:sess-test-agent"
-    seen.clear()
-    holder["caller"] = PERSON
-    client.post("/api/escalations/P/e1/resolve", json={"resolution": "yes"})
-    assert seen["by"] == "user"
-    assert "resolved_by" not in inspect.signature(escalation.resolve).parameters or \
-        inspect.signature(escalation.resolve).parameters["resolved_by"].default is inspect.Parameter.empty
 
 
 def test_missing_decider_never_reads_as_person():

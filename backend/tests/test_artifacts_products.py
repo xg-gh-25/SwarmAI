@@ -3,7 +3,7 @@
 WHAT IS TESTED
     The read projection over the workspace-level product registry
     (``.artifacts/products.json``). Response = a list of
-    ``{path, role, kind, gitignored, firstProduced, lastTouched}`` (camelCase),
+    ``{path, role, kind, lastTouched}`` (camelCase),
     the ROLE-typed source the Artifacts overlay projects from — replacing the
     git-log ``/artifacts/recent`` view that could not see gitignored decks.
 
@@ -13,7 +13,7 @@ METHODOLOGY
 
 KEY PROPERTIES / INVARIANTS (AC1)
     - a populated store → its rows, role-typed, camelCase
-    - a gitignored deck (role=Deliverables, gitignored=true) IS returned
+    - a gitignored deck (role=Deliverables) IS returned
       (the blind-spot fix — /artifacts/recent structurally could not)
     - an empty / missing store → [] (never 500)
     - first read of an empty store runs backfill_from_gitlog (AC7) so day-one
@@ -84,8 +84,8 @@ async def test_populated_store_projects_rows(app_with_ws):
     assert "Pipeline" in by_role, "the REPORT.md must project as Pipeline"
     # camelCase contract (frontend expects it)
     row = by_role["Deliverables"]
-    assert "firstProduced" in row and "lastTouched" in row
-    assert "gitignored" in row and "kind" in row and "path" in row
+    assert "lastTouched" in row and "displayLabel" in row
+    assert "kind" in row and "path" in row
 
 
 async def test_gitignored_deck_is_returned(app_with_ws):
@@ -107,7 +107,6 @@ async def test_gitignored_deck_is_returned(app_with_ws):
     decks = [r for r in data if r["path"].endswith("assets/deck.html")]
     assert len(decks) == 1, "the gitignored deck must be returned by the products endpoint"
     assert decks[0]["role"] == "Deliverables"
-    assert decks[0]["gitignored"] is True
 
 
 async def _await_current_loop_bg_tasks() -> None:

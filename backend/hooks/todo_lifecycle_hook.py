@@ -5,7 +5,7 @@ docs/design/2026-10-25-landings-consumers.md D3), never from a git time window
 (another session's commit in the same hour is not this session's work):
 
 1. **Explicit binding** — the session's metadata holds a ``todo_id`` (a ToDo dragged
-   into the chat). When the session ends, an ``in_discussion`` ToDo returns to
+   into the chat; nothing binds one since 2026-12-28, sessions bound before still end). When the session ends, an ``in_discussion`` ToDo returns to
    ``pending``: the chat it was being discussed in is over (design
    2026-12-24-todo-admission-and-close-judge §7). With a recorded outcome (a landing, a
    file written) the session's work is a claim for the close judge

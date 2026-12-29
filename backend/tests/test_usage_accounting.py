@@ -95,13 +95,10 @@ def test_a_print_run_is_summed_per_model_not_its_max():
 
 def test_a_bedrock_call_carries_its_kinds_and_its_feature():
     usage = {"inputTokens": 100, "outputTokens": 20, "cacheReadInputTokens": 400, "cacheWriteInputTokens": 50}
-    with ua.attribute("judge.session"):
-        row = ua.bedrock_row(usage, model="sonnet")
+    row = ua.bedrock_row(usage, model="sonnet", feature="judge.session")
     assert {k: row[k] for k in ua.KINDS} == {"input": 100, "output": 20, "cache_read": 400, "cache_write": 50}
     assert (row["feature"], row["surface"], row["cost_source"]) == ("judge.session", "background", "none")
-    with ua.attribute("cdf.s2"):
-        assert ua.bedrock_row(usage, model="sonnet")["surface"] == "cdf"
-    assert ua.current_feature() is None
+    assert ua.bedrock_row(usage, model="sonnet", feature="cdf.s2")["surface"] == "cdf"
 
 
 @pytest.mark.asyncio

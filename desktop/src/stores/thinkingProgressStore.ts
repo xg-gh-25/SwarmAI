@@ -31,8 +31,7 @@ export function thinkingSince(sessionId: string | undefined, now = Date.now()): 
   return r && now - r.seenAt <= THINKING_FRESH_MS ? r.since : null;
 }
 
-/** Test helper / turn reset. */
-export function clearThinking(sessionId?: string): void {
-  if (sessionId) bySession.delete(sessionId);
-  else bySession.clear();
+/** Test-only: forget every record. */
+export function clearThinking(): void {
+  bySession.clear();
 }

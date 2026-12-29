@@ -1,7 +1,7 @@
 """shell_segments — the one shell-command splitter the Bash judges share.
 
 Extracted unchanged from ``security_hooks._is_irreversible_external_op`` /
-``_segment_is_irreversible`` (C041) so a second reader of "what does this Bash command
+``_segment_remote_effect`` (C041) so a second reader of "what does this Bash command
 run" (``core/turn_products.remote_action``, design
 ``docs/design/2026-10-26-session-products.md`` §2.2) reads it the same way instead of
 growing its own parser that drifts.

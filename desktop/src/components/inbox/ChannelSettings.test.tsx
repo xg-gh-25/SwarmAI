@@ -46,12 +46,12 @@ import { ChannelSettings } from './ChannelSettings';
 
 const source = (id: string, over: Partial<SourceOut> = {}): SourceOut => ({
   id, kind: 'slack', channel_label: 'Slack', backend: 'mcp:work-slack', identity: '@me', interval_s: 900,
-  health: 'ok', fix: '', last_pull_at: null, last_error: '', can_send: true, detail: '', status_detail: '',
+  health: 'ok', fix: '', last_error: '', detail: '', status_detail: '',
   enabled: true, options: { tool_family: 'slack-mcp', watched_channels: ['#ops'] }, ...over,
 });
 const available = (over: Partial<AvailableSourceOut> = {}): AvailableSourceOut => ({
   kind: 'slack', backend: 'mcp:work-slack', channel_label: 'Slack', label: 'work-slack', options: { tool_family: 'slack-mcp' },
-  identity: '', detail: 'slack-mcp', added: false, source_id: null, ...over,
+  identity: '', detail: 'slack-mcp', added: false, ...over,
 });
 
 beforeEach(() => {
@@ -77,7 +77,7 @@ describe('Inbox channel settings: adding a channel', () => {
   it('one click connects an available source and shows the identity found', async () => {
     svc.availableSources.mockResolvedValue([
       available(),
-      available({ kind: 'mail', backend: 'mcp:mail', channel_label: 'Mail', label: 'mail', options: {}, identity: '@octo', added: true, source_id: 'mail-1' }),
+      available({ kind: 'mail', backend: 'mcp:mail', channel_label: 'Mail', label: 'mail', options: {}, identity: '@octo', added: true }),
       available({ kind: 'github', backend: 'gh', channel_label: 'GitHub', label: 'GitHub CLI (gh)' }),   // its own Bot's
     ]);
     let resolve: (v: unknown) => void = () => {};
@@ -240,7 +240,7 @@ describe('Inbox channel settings: a connected source', () => {
 
   it('a read-only source says why, and the feed row cannot be removed or switched off here', async () => {
     svc.sources.mockResolvedValue([
-      source('mail-1', { kind: 'mail', channel_label: 'Mail', backend: 'mcp:outlook', health: 'read_only', can_send: false,
+      source('mail-1', { kind: 'mail', channel_label: 'Mail', backend: 'mcp:outlook', health: 'read_only',
         status_detail: 'sending is off: OUTLOOK_MCP_ENABLE_WRITES is not true', options: {} }),
       source('feed', { kind: 'feed', channel_label: 'Feeds', backend: 'feed', interval_s: 21600, options: {} }),
     ]);

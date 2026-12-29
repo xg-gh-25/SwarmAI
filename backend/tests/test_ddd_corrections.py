@@ -195,7 +195,7 @@ def test_a_teammates_merged_commit_corrects_an_entry_and_the_record_shows_it(rig
     assert strip(new) == strip(entry).replace("Run list shows 20 entries", "Run list shows every run").replace(
         "The list of runs shows at most 20 entries.", "The list of runs has no limit.")
     assert (new.path, new.section) == (entry.path, entry.section)
-    changes = [c for c in queries.brain_changes(sqlite3.connect(rig.env["data"] / "ingestion.db"), "P")
+    changes = [c for c in queries.brain_changes(sqlite3.connect(rig.env["data"] / "ingestion.db"))
                if c["kind"] == "override"]
     assert len(changes) == 1 and "at most 20" in changes[0]["text"]
     assert changes[0]["commits"] == [f"app@{sha[:12]}"] and changes[0]["because"] == [NO_LIMIT]

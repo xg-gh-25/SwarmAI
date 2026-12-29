@@ -174,17 +174,14 @@ class TestMetaReviewHardening:
     """Meta-review gaps — what the pipeline missed entirely."""
 
     # Modules that pre-serialize a JSON column themselves (so _serialize_value never
-    # sees the list) and therefore MUST route through the shared authority. Found the
-    # hard way: chat_thread_manager was a THIRD door my P8 check missed because I only
-    # AST-guarded session_pending.
-    PRESERIALIZING_WRITERS = ("core.session_pending", "core.chat_thread_manager")
+    # sees the list) and therefore MUST route through the shared authority.
+    PRESERIALIZING_WRITERS = ("core.session_pending",)
 
     def test_no_preserializing_writer_uses_a_bare_json_dumps(self):
         """Widen the single-module guard to EVERY module that pre-serializes.
 
-        The original guard covered session_pending only, so chat_thread_manager could
-        (and did) write key_decisions/open_questions with a bare json.dumps —
-        re-escaping CJK on a column the shared serializer never touches.
+        A bare json.dumps there re-escapes CJK on a column the shared serializer
+        never touches.
         """
         import ast
         import importlib

@@ -28,9 +28,9 @@ export const inDays = (n: number) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 export const item = (id: string, over: Partial<ItemOut> = {}): ItemOut => ({
-  id, lane: 'reply', state: 'open', source_id: 'slack-1', source_kind: 'slack', bot: 'inbox', channel_label: 'Slack',
-  author: `Person ${id}`, author_id: `u_${id}`, author_role: '', where: 'Slack DM', received_at: now(), late: false,
-  ask: `Ask of ${id}`, ask_sub: '', excerpt: `Message of ${id}`, url: `https://x.example/${id}`, priority: 1, producer: null,
+  id, lane: 'reply', state: 'open', source_id: 'slack-1', source_kind: 'slack', channel_label: 'Slack',
+  author: `Person ${id}`, author_id: `u_${id}`, author_role: '', where: 'Slack DM', received_at: now(),
+  ask: `Ask of ${id}`, ask_sub: '', excerpt: `Message of ${id}`, url: `https://x.example/${id}`,
   needs_action: false, due: null, thread_count: 1, when: '', batch: '', confidence: null, ...over });
 export const due = (id: string, days: number, over: Partial<ItemOut> = {}) => item(id, { lane: 'aware', needs_action: true, due: inDays(days),
   when: days < 0 ? 'late' : days <= 7 ? 'week' : 'later', ...over });
@@ -105,15 +105,15 @@ export function serve(over: Partial<World> = {}) {
     world.groups = world.groups.filter((g) => !ids.includes(g.id));
     return ids.length;
   });
-  inbox.counts.mockResolvedValue({ reply: 0, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: now() });
+  inbox.counts.mockResolvedValue({ sends_need_you: 0, updated_at: now() });
   inbox.sources.mockResolvedValue([{ id: 'slack-1', kind: 'slack', bot: 'inbox', channel_label: 'Slack', backend: 'b', identity: 'me', interval_s: 300,
-    health: 'ok', fix: '', last_pull_at: now(), last_error: '', can_send: true, detail: '', status_detail: '', enabled: true, options: {} }]);
+    health: 'ok', fix: '', last_error: '', detail: '', status_detail: '', enabled: true, options: {} }]);
   inbox.target.mockImplementation(async (id: string) => reaches(id));
-  inbox.draft.mockImplementation(async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, lang: 'en', note: '', created_at: now(), target: reaches(id) }));
+  inbox.draft.mockImplementation(async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, note: '', created_at: now(), target: reaches(id) }));
   inbox.markShown.mockResolvedValue({});
   inbox.send.mockImplementation(async (id: string) => { away(id); return { ok: true, send: { id: 's', item_id: id, status: 'sent' } }; });
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
-  inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [], feeds: 0, watched_repos: 0, day: '', read_from: 0, earlier: [], repositories: [], models: [] });
+  inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [], feeds: 0, day: '', read_from: 0, earlier: [], repositories: [], models: [] });
   inbox.listFeeds.mockResolvedValue([]);
   inbox.availableSources.mockResolvedValue([]);
   bots.roster.mockImplementation(async () => ({ bots: world.roster, channels_readable: true }));

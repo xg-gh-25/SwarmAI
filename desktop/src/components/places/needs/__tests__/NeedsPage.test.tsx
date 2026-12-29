@@ -21,8 +21,10 @@ import { overlayQuery } from '../../../layout/overlayQueries';
 import { setOverlayCtxBridge } from '../../../layout/overlayRegistry';
 import { end, open, start, words } from './harness';
 
-const esc = (id: string, over = {}) => item(`escalation:${id}`, 'escalation', { kind: 'escalation', project: 'P', escalation_id: id,
-  options: [{ id: '0', label: 'SQLite' }, { id: '1', label: 'Postgres' }], recommended: '1' }, { brain: 'P', title: 'Answer a question', summary: `Which store for ${id}?`, ...over });
+const rule = (id: string, over = {}) => item(`governance:${id}`, 'governance', { kind: 'governance', proposal_id: id, rule: `The whole rule of ${id}` },
+  { title: `Which store for ${id}?`, summary: 'Seen 3 times', ...over });
+const DECIDE = 'POST /eval/governance/decision';
+const decided = (id: string) => sent('POST', '/eval/governance/decision').filter((c) => (c.body as { proposal_id: string }).proposal_id === id);
 const agent = (id: string, auto: unknown = null, over = {}) => item(id, 'job', { kind: 'job' }, { handler: 'agent', title: 'A job keeps failing', summary: `scan ${id}`, detail: 'timeout', auto, ...over });
 const title = () => screen.getByTestId('place-title').textContent;
 const heads = () => screen.queryAllByTestId('needs-you-head').map((x) => x.textContent);
@@ -33,7 +35,7 @@ afterEach(() => { cleanup(); end(); });
 
 describe('one number', () => {
   it('the first line, what is listed and the nav come from one read; a ToDo to confirm is in it', async () => {
-    routes['GET /attention'] = queue(esc('a'), waiting('t1'), esc('b'), agent('g1'));
+    routes['GET /attention'] = queue(rule('a'), waiting('t1'), rule('b'), agent('g1'));
     routes['GET /todos'] = [todo('t1', { review_state: 'completed' }), todo('t2')];
     const { qc } = open();
     expect(await screen.findByText('3 things for you to decide')).toBeTruthy();
@@ -47,19 +49,19 @@ describe('one number', () => {
 
   it('a decision takes it out of the number at once, before the queue was read again', async () => {
     let again: (v: unknown) => void = () => undefined;
-    routes['GET /attention'] = answers(queue(esc('a'), esc('b')), new Promise((r) => { again = r; }));
-    routes['POST /escalations/P/a/decide'] = {};
+    routes['GET /attention'] = answers(queue(rule('a'), rule('b')), new Promise((r) => { again = r; }));
+    routes[DECIDE] = {};
     const { qc } = open();
     await screen.findByText('2 things for you to decide');
-    fireEvent.click(screen.getAllByTestId('needs-you-option')[1]);
+    fireEvent.click(screen.getByTestId('needs-you-governance-accept'));
     expect(await screen.findByText('1 thing for you to decide')).toBeTruthy();
     expect(personCount(qc.getQueryData(overlayQuery.needsYou().queryKey) as AttentionResult)).toBe(1);
-    await act(async () => { again(queue(esc('b'))); });
+    await act(async () => { again(queue(rule('b'))); });
     expect(heads()).toEqual(['Which store for b?']);
   });
 
   it('hundreds: eight are listed under the large one and every other can be reached', async () => {
-    routes['GET /attention'] = queue(...Array.from({ length: 120 }, (_, i) => esc(`e${i}`)));
+    routes['GET /attention'] = queue(...Array.from({ length: 120 }, (_, i) => rule(`e${i}`)));
     open();
     await screen.findByText('120 things for you to decide');
     expect(shownCount()).toBe(9);
@@ -71,13 +73,13 @@ describe('one number', () => {
 
 describe('the large one', () => {
   it('the next one comes up after a decision, with the focus on it, then the first line', async () => {
-    routes['GET /attention'] = answers(queue(esc('a'), esc('b'), esc('c')), queue(esc('a'), esc('c')), queue(esc('a')), queue());
-    for (const id of ['a', 'b', 'c']) routes[`POST /escalations/P/${id}/decide`] = {};
+    routes['GET /attention'] = answers(queue(rule('a'), rule('b'), rule('c')), queue(rule('a'), rule('c')), queue(rule('a')), queue());
+    routes[DECIDE] = {};
     open();
     fireEvent.click((await screen.findAllByTestId('needs-you-peek'))[0]);
     expect(heads()).toEqual(['Which store for b?']);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('needs-you-head')));
-    const decide = () => { const b = screen.getAllByTestId('needs-you-option')[0]; b.focus(); fireEvent.click(b); };
+    const decide = () => { const b = screen.getByTestId('needs-you-governance-accept'); b.focus(); fireEvent.click(b); };
     decide();                       // the one after it, not the first again
     await waitFor(() => expect(heads()).toEqual(['Which store for c?']));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('needs-you-head')));
@@ -89,20 +91,20 @@ describe('the large one', () => {
   });
 
   it('the second click of a double click decides nothing of the item that came up', async () => {
-    routes['GET /attention'] = answers(queue(esc('a'), esc('b')), queue(esc('b')));
-    routes['POST /escalations/P/a/decide'] = {}; routes['POST /escalations/P/b/decide'] = {};
+    routes['GET /attention'] = answers(queue(rule('a'), rule('b')), queue(rule('b')));
+    routes[DECIDE] = {};
     open();
     await screen.findByText('2 things for you to decide');
-    fireEvent.click(screen.getAllByTestId('needs-you-option')[1], { detail: 1 });
+    fireEvent.click(screen.getByTestId('needs-you-governance-accept'), { detail: 1 });
     await waitFor(() => expect(heads()).toEqual(['Which store for b?']));
-    fireEvent.click(screen.getAllByTestId('needs-you-option')[1], { detail: 2 });
-    expect(sent('POST', '/escalations/P/b/decide')).toHaveLength(0);
-    fireEvent.click(screen.getAllByTestId('needs-you-option')[1], { detail: 1 });
-    await waitFor(() => expect(sent('POST', '/escalations/P/b/decide')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('needs-you-governance-accept'), { detail: 2 });
+    expect(decided('b')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('needs-you-governance-accept'), { detail: 1 });
+    await waitFor(() => expect(decided('b')).toHaveLength(1));
   });
 
   it('what is typed elsewhere keeps the focus when the queue changes', async () => {
-    routes['GET /attention'] = answers(queue(esc('a'), esc('b')), queue(esc('b')));
+    routes['GET /attention'] = answers(queue(rule('a'), rule('b')), queue(rule('b')));
     const { qc } = open();
     await screen.findByText('2 things for you to decide');
     screen.getByTestId('todo-line').focus();
@@ -112,20 +114,20 @@ describe('the large one', () => {
   });
 
   it('one its source took away moves nothing while the person is not at it', async () => {
-    routes['GET /attention'] = answers(queue(esc('a'), esc('b')), queue(esc('b')), queue());
+    routes['GET /attention'] = answers(queue(rule('a'), rule('b')), queue(rule('b')), queue());
     const { qc } = open();
     await screen.findByText('2 things for you to decide');
     const read = () => act(async () => { await qc.invalidateQueries({ queryKey: ['overlay', 'needs-you'] }); });
     await read();
     expect(heads()).toEqual(['Which store for b?']);
     expect(document.activeElement).toBe(document.body);
-    screen.getAllByTestId('needs-you-option')[0].focus();          // now they are
+    screen.getByTestId('needs-you-governance-accept').focus();          // now they are
     await read();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('place-title')));
   });
 
   it('nor does it once they scrolled away from it, though the focus was last there', async () => {
-    routes['GET /attention'] = answers(queue(esc('a'), esc('b')), queue(esc('b')));
+    routes['GET /attention'] = answers(queue(rule('a'), rule('b')), queue(rule('b')));
     const { qc } = open();
     await screen.findByText('2 things for you to decide');
     screen.getByTestId('needs-you-head').focus();
@@ -234,13 +236,13 @@ describe('nothing to decide', () => {
   it('the Bots’ own list is not read while something is to be decided; a list that fails keeps the number', async () => {
     routes['GET /bots/attention-count'] = { bots: [{ id: 'cr', attention_count: 2 }] };
     swarmOut = { waiting: 3, running: 0, known: true };
-    routes['GET /attention'] = answers(queue(esc('a')), queue());
-    routes['POST /escalations/P/a/decide'] = {};
+    routes['GET /attention'] = answers(queue(rule('a')), queue());
+    routes[DECIDE] = {};
     open();
     expect(words(await screen.findByTestId('needs-you-also-bots'))).toBe('2 more in Bots');
     expect(words(screen.getByTestId('needs-you-also-swarm-out'))).toBe('3 more in Swarm Out');
     expect(sent('GET', '/bots/roster')).toHaveLength(0);
-    fireEvent.click(screen.getAllByTestId('needs-you-option')[0]);
+    fireEvent.click(screen.getByTestId('needs-you-governance-accept'));
     await waitFor(() => expect(sent('GET', '/bots/roster').length).toBeGreaterThan(0));
     expect(words(screen.getByTestId('needs-you-elsewhere-bots'))).toMatch(/^2things/);
     expect(words(screen.getByTestId('needs-you-elsewhere-swarmOut'))).toMatch(/^3things wait for you in Swarm Out/);
@@ -251,7 +253,7 @@ describe('nothing to decide', () => {
 
 describe('reading', () => {
   it('a first read that fails says so; trying again shows what waits', async () => {
-    routes['GET /attention'] = answers(new Error('down'), queue(esc('a')));
+    routes['GET /attention'] = answers(new Error('down'), queue(rule('a')));
     open();
     fireEvent.click(await screen.findByTestId('needyou-load-retry'));
     expect(await screen.findByText('Which store for a?')).toBeTruthy();
@@ -266,7 +268,7 @@ describe('reading', () => {
   });
 
   it('opened again soon, it shows what it knew and asks nothing', async () => {
-    routes['GET /attention'] = queue(esc('a'));
+    routes['GET /attention'] = queue(rule('a'));
     const first = open();
     await screen.findByText('Which store for a?');
     first.unmount();
@@ -305,18 +307,18 @@ describe('what asks nothing of the person', () => {
   });
 
   it('what the person decided is under "handled", in the words of the button', async () => {
-    routes['GET /attention'] = answers(queue(esc('a')), queue());
-    routes['POST /escalations/P/a/decide'] = {};
+    routes['GET /attention'] = answers(queue(rule('a')), queue());
+    routes[DECIDE] = {};
     open();
-    fireEvent.click((await screen.findAllByTestId('needs-you-option'))[1]);
+    fireEvent.click(await screen.findByTestId('needs-you-governance-accept'));
     fireEvent.click(await screen.findByTestId('needs-quiet-handled'));
-    expect(screen.getByTestId('needs-you-decided').textContent).toMatch(/Which store for a\?You: Postgres/);
+    expect(screen.getByTestId('needs-you-decided').textContent).toMatch(/Which store for a\?You: Approve/);
   });
 });
 
 describe('the two ids', () => {
   it('todo opens it at the person’s own list, ready to type in; needs-you does not take the focus there', async () => {
-    routes['GET /attention'] = queue(esc('a'));
+    routes['GET /attention'] = queue(rule('a'));
     const { view } = open();
     await screen.findByText('Which store for a?');
     expect(document.activeElement).not.toBe(screen.getByTestId('todo-line'));

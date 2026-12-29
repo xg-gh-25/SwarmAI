@@ -220,7 +220,7 @@ async def available(*, refresh: bool = False) -> list[dict]:
     tools, gh = await asyncio.gather(asyncio.gather(*(server_tools(s, refresh=refresh) for s in servers)),
                                      _gh_identity(refresh=refresh))
     rows = await db.inbox_list_sources()
-    added = {(r["kind"], r["backend"]): r["id"] for r in rows}
+    added = {(r["kind"], r["backend"]) for r in rows}
     out: list[dict] = []
     for server_id, names in zip(servers, tools):
         if not names:
@@ -232,13 +232,11 @@ async def available(*, refresh: bool = False) -> list[dict]:
             backend = f"mcp:{server_id}"
             out.append({"kind": kind, "backend": backend, "channel_label": store.channel_label(kind),
                         "label": server_id, "options": {"tool_family": family}, "identity": "",
-                        "detail": family, "added": (kind, backend) in added,
-                        "source_id": added.get((kind, backend))})
+                        "detail": family, "added": (kind, backend) in added})
     if gh is not None:
         out.append({"kind": "github", "backend": "gh", "channel_label": store.channel_label("github"),
                     "label": "GitHub CLI (gh)", "options": {}, "identity": gh["identity"],
-                    "detail": gh["detail"], "added": ("github", "gh") in added,
-                    "source_id": added.get(("github", "gh"))})
+                    "detail": gh["detail"], "added": ("github", "gh") in added})
     return out
 
 

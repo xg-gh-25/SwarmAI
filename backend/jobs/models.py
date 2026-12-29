@@ -104,15 +104,11 @@ class TierType(str, Enum):
 
 class RawSignal(BaseModel):
     """A single raw signal fetched from a feed."""
-    feed_id: str
     title: str
     url: str
     summary: str = ""
     published: datetime | None = None
     source: str = ""         # e.g. "Simon Willison's Weblog"
-    tags: list[str] = []
-    score: float = 0.0       # the fetcher's own 0-1 ranking hint (stars, heat), when it has one
-    tier: str = "engineering"  # inherited from feed's tier during fetch
     # How hot the item is, in the feed's own unit: "points" (Hacker News), "stars_per_day"
     # (GitHub Rising), "stars_today" (GitHub Trending), "trending" and "upvotes" (Hugging
     # Face). Two heats compare only when their units are the same. None: the feed has none.

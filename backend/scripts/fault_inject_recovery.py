@@ -48,7 +48,6 @@ def _build_bare_unit():
     u._hook_session_context = {}
     u.is_channel_session = False
     u.last_used = time.time()
-    u._last_error_type = None
     # Parent attrs read by the retry loop (retry_manager.py). __new__ bypasses
     # __init__, so each must be self-provisioned or the loop raises AttributeError.
     # Kept in sync with `grep -oE 'self\._parent\.[a-zA-Z_]+' retry_manager.py`

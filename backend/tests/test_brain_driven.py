@@ -43,8 +43,7 @@ def test_brain_changes_lists_adds_overrides_withdrawals_and_conflicts(cdf_env):
         _write(conn, "w-c", "ingestion_unit", doc, unit="c.u")
         _write(conn, "w-r", "user_redact", doc, absent=["- [pitfall] **Wrong fix** body"],
                relations=[{"redact_anchor": f"{doc}#Conventions#cand:x", "reason": "reverses the fix"}])
-        _write(conn, "w-other", "ingestion_unit", "Projects/Q/2-understanding/TECH.md", unit="a.u")
-        changes = queries.brain_changes(conn, "P", "2000-01-01")
+        changes = queries.brain_changes(conn, "2000-01-01")
     finally:
         conn.close()
     assert [c["kind"] for c in changes] == ["add", "override", "conflict", "withdraw"]
@@ -288,7 +287,7 @@ def test_a_written_unit_retires_what_it_overrides_once(cdf_env):
             governed_edit.withdraw = real
         assert tried == []                                                 # not even tried again
         recs = withdrawn.records(conn)
-        kinds = [c["kind"] for c in queries.brain_changes(conn, "P", "2000-01-01")]
+        kinds = [c["kind"] for c in queries.brain_changes(conn, "2000-01-01")]
     finally:
         conn.close()
     text = path.read_text(encoding="utf-8")

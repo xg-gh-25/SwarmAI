@@ -1,11 +1,10 @@
-"""Regression tests for Cycle A (run_b454ce39): the three async workspace-file
+"""Regression tests for Cycle A (run_b454ce39): the async workspace-file
 endpoints must offload their SYNC blocking calls to a worker thread, never run
 them directly on the event loop.
 
-The three offenders (workspace_api.py):
+The offenders (workspace_api.py):
   - get_workspace_file_committed  → git `subprocess.run` (blocks ~79ms/call)
   - get_workspace_file            → `read_text` / `read_bytes` (blocks on big files)
-  - get_workspace_file_diff       → git `subprocess.run` + `read_text`
 
 WHY a to_thread-spy test (not just "it returns the right thing"): the existing
 fail-open/behavior tests stay green whether the call is offloaded or not — they
@@ -150,21 +149,3 @@ def test_get_file_offloads_read(tmp_path: Path, monkeypatch) -> None:
     assert result["encoding"] == "utf-8"
     # Offload proven: the blocking read went through to_thread.
     assert len(calls) >= 1, f"get_workspace_file did not offload its read (to_thread calls: {calls})"
-
-
-def test_diff_offloads_git_subprocess(tmp_path: Path, monkeypatch) -> None:
-    _tmp_repo(tmp_path)
-    (tmp_path / "c.txt").write_text("line1\nline2\n")
-    _git(tmp_path, "add", "-A")
-    _git(tmp_path, "commit", "-q", "-m", "init")
-    (tmp_path / "c.txt").write_text("line1\nline2-changed\n")  # dirty → non-empty diff
-    target = (tmp_path / "c.txt").resolve()
-    monkeypatch.setattr(wa, "_resolve_file_path", lambda p, r, **_kw: (target, False))
-
-    result, calls = _run_endpoint(
-        lambda: wa.get_workspace_file_diff(path=str(target)),
-        tmp_path, monkeypatch,
-    )
-    assert "hunks" in result
-    # Offload proven: the blocking git diff subprocess went through to_thread.
-    assert len(calls) >= 1, f"get_workspace_file_diff did not offload its git call (to_thread calls: {calls})"

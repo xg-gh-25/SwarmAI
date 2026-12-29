@@ -7,7 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from core.run_protocol.engine import RunEngine
-from routers.pipelines import _to_response
+from routers.pipelines import _summary, _to_response
 
 
 def _git_repo(path):
@@ -22,27 +22,22 @@ def _git_repo(path):
 
 
 def test_active_v1_projection_maps_to_running_and_counts_stage_dict():
-    response = _to_response({
+    summary = _summary({
         "id": "run_x", "project": "P", "requirement": "x", "status": "active",
         "profile": "direct", "stages": {"build": "degraded", "review": "completed",
                                            "test": "open",
                                            "deliver": "pending", "reflect": "pending"},
-        "created_at": "now", "updated_at": "now", "audit_card": None,
+        "created_at": "now", "updated_at": "now",
     })
-    assert response.status.value == "running"
-    assert response.progress == "2/5"
+    assert summary.status == "running"
+    assert summary.progress == "2/5"
 
 
-def test_awaiting_human_maps_to_paused_and_completed_card_survives():
+def test_awaiting_human_maps_to_paused():
     waiting = _to_response({
         "id": "run_w", "project": "P", "requirement": "x", "status": "awaiting_human",
         "profile": "direct", "stages": {}, "created_at": "now", "updated_at": "now"})
     assert waiting.status.value == "paused" and waiting.pause_kind == "decision"
-    done = _to_response({
-        "id": "run_d", "project": "P", "requirement": "x", "status": "completed",
-        "profile": "direct", "stages": {}, "created_at": "now", "updated_at": "now",
-        "audit_card": "Run Audit · run_d"})
-    assert done.audit_card == "Run Audit · run_d"
 
 
 def _person_client(app) -> TestClient:
@@ -134,14 +129,13 @@ def test_a_run_without_a_v1_contract_is_not_found(tmp_path, monkeypatch):
             response = client.patch(f"/api/pipelines/run_legacy1/{action}")
             assert response.status_code == 404
         assert client.get("/api/pipelines/run_legacy1/view").status_code == 404
-        assert client.get("/api/pipelines").json()["pipelines"] == []
         assert client.get("/api/pipelines/analytics").json()["by_project"] == []
     assert run_file.read_text() == original
     assert not (run_file.parent / ".cancel_requested").exists()
 
 
-def test_list_analytics_and_detail_read_the_v1_projection(tmp_path, monkeypatch):
-    """R1b: the list, the analytics and the detail read only v1 runs, from their
+def test_analytics_and_detail_read_the_v1_projection(tmp_path, monkeypatch):
+    """R1b: the analytics and the detail read only v1 runs, from their
     projection: finished_at gives the duration, measured metric events give the
     tokens, and an unmeasured run carries no token number."""
     from core.run_protocol.store import NEXT
@@ -150,9 +144,9 @@ def test_list_analytics_and_detail_read_the_v1_projection(tmp_path, monkeypatch)
     legacy.parent.mkdir(parents=True)
     legacy.write_text(json.dumps({"id": "run_legacy2", "status": "running", "stages": []}))
     try:
-        listed = client.get("/api/pipelines").json()
-        assert [r["id"] for r in listed["pipelines"]] == ["run_readmodel1"]
-        row = client.get("/api/pipelines/analytics").json()["by_project"][0]["runs"][0]
+        groups = client.get("/api/pipelines/analytics").json()["by_project"]
+        assert [r["id"] for g in groups for r in g["runs"]] == ["run_readmodel1"]
+        row = groups[0]["runs"][0]
         assert row["tokens_actual"] is None
         assert row["cycle_time_min"] is None and row["owner_session_id"] == "session-real"
         # what run_protocol.usage.measure writes: the comparable parts and the bill
@@ -191,10 +185,13 @@ def test_the_listed_identity_is_the_run_directory_not_run_json(tmp_path, monkeyp
     from core import run_index
     run_index._clear_for_tests()
     try:
-        rows = client.get("/api/pipelines").json()["pipelines"]
-        assert [(r["id"], r["project"], r["status"]) for r in rows] == [
-            ("run_identity_a", "P", "failed")]
-        row = client.get("/api/pipelines/analytics").json()["by_project"][0]["runs"][0]
+        from routers.pipelines import _load_pipeline_runs
+        assert [(r.id, r.status.value) for r in map(_to_response, _load_pipeline_runs())] == [
+            ("run_identity_a", "failed")]
+        (group,) = client.get("/api/pipelines/analytics").json()["by_project"]
+        assert group["project"] == "P" and [r["id"] for r in group["runs"]] == ["run_identity_a"]
+        row = group["runs"][0]
+        assert row["status"] != "running"
         assert row["tokens_actual"] is None and "tokens_est" not in row
     finally:
         client._v1_patcher.stop()  # type: ignore[attr-defined]
@@ -212,7 +209,7 @@ def test_a_run_dropped_before_build_needs_no_one(tmp_path, monkeypatch):
         row = client.get("/api/pipelines/analytics").json()["by_project"][0]["runs"][0]
         assert row["status"] == "abandoned" and row["stage"] == "evaluate"
         assert row["needs_you"] is False
-        assert client.get("/api/pipelines/run_prebuild1/view").json()["detail"]["needs_you"] is False
+        assert client.get("/api/pipelines/run_prebuild1/view").json()["summary"]["needs_you"] is False
     finally:
         client._v1_patcher.stop()  # type: ignore[attr-defined]
 
@@ -244,7 +241,7 @@ def test_a_run_the_user_cancelled_does_not_need_them(tmp_path, monkeypatch):
         {**base, "id": "run_c4", "status": "abandoned", "reason": "premise falsified", "requirement": "d",
          "profile": "full", "stages": {"evaluate": "open", "build": "pending"}},
     ]
-    by_id = {s.id: s for s in (pipelines._summary(raw, "P") for raw in raws)}
+    by_id = {s.id: s for s in (pipelines._summary(raw) for raw in raws)}
     assert {i for i, s in by_id.items() if s.needs_you} == {"run_c2", "run_c3"}
     assert by_id["run_c3"].pause_kind == "decision" and by_id["run_c3"].requirement == "c"
     assert by_id["run_c3"].owner_session_id == "s-own"
@@ -290,20 +287,17 @@ def test_card_facts_read_a_real_projection_and_none_from_a_bare_one():
                           "token_cost": {"input_tokens": 350861, "output_tokens": 61511,
                                          "cache_read_tokens": 24665603}},
     }
-    facts = _card_facts(raw, "completed")
+    facts = _card_facts(raw)
     assert facts == {
-        "finished_at": "2026-10-29T10:59:32+00:00", "active_s": 2314.2,
+        "finished_at": "2026-10-29T10:59:32+00:00",
         "billed_tokens": 350861 + 61511 + 24665603, "cost_usd": None,
         # no start time recorded: the corrections are unknown, so the total is too
-        "human_decisions": None,
         "interventions": {"answers": 2, "corrections": None, "rescues": 0, "total": None},
-        "landing": "not_landed", "not_landed_reason": "final_stale", "rework": 3,
-        "audit": [{"dim": "Run Isolation", "verdict": "PASS", "detail": "x"},
-                  {"dim": "Speed", "verdict": "BLOCK", "detail": ""}],
+        "landing": "not_landed", "rework": 3,
+        "audit": [{"dim": "Run Isolation", "verdict": "PASS"}, {"dim": "Speed", "verdict": "BLOCK"}],
     }
-    assert _card_facts({}, "running") == {
-        "finished_at": None, "active_s": None, "billed_tokens": None, "cost_usd": None,
-        "human_decisions": None,
+    assert _card_facts({}) == {
+        "finished_at": None, "billed_tokens": None, "cost_usd": None,
         "interventions": {"answers": 0, "corrections": None, "rescues": 0, "total": None},
-        "landing": None, "not_landed_reason": None, "rework": None,
+        "landing": None, "rework": None,
         "audit": []}

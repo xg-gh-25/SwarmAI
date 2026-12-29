@@ -416,8 +416,7 @@ def converse_with_retry(
     """client.converse() with credential eviction + a single auth-error retry.
 
     Every answered call is written to the usage ledger (core/usage_accounting), its
-    four kinds of token and *feature* (what it is spent for; else the enclosing
-    ``usage_accounting.attribute`` block): the one place every direct model call passes.
+    four kinds of token and *feature* (what it is spent for): the one place every direct model call passes.
 
     The transport under structured() and text(), so every model answer gets it: a
     transient stale-credential moment self-heals instead of zeroing out every
@@ -673,15 +672,6 @@ def _reply_parts(resp: dict) -> tuple[str, list]:
     return (resp or {}).get("stopReason") or "", blocks
 
 
-def _current_feature() -> str | None:
-    """The enclosing ``usage_accounting.attribute`` block's feature, else None."""
-    try:
-        from core import usage_accounting
-        return usage_accounting.current_feature()
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _image_blocks(images: Sequence[tuple[str, bytes]]) -> list[dict]:
     """``(label, PNG or WebP bytes)`` pairs as Converse content: each label, then its picture."""
     out: list[dict] = []
@@ -712,7 +702,7 @@ def _call(prompt: str, *, model_id: str, max_tokens: int, system: str, temperatu
     except Exception as exc:
         # many callers only log a failed call: a credentials failure is recorded for the
         # one "Bedrock credentials are not working" attention item (core.background_credentials)
-        background_credentials.note_failure(feature or _current_feature(), exc)
+        background_credentials.note_failure(feature, exc)
         raise
     background_credentials.note_reply()  # a reply: the credentials work again
     if usage is not None:
