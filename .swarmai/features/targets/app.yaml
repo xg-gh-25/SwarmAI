@@ -40,6 +40,8 @@ services:
   - id: ui
     argv: [npx, vite, preview, --port, "{port.ui}", --strictPort, --host, 127.0.0.1]
     ready: "http://127.0.0.1:{port.ui}/"
+    # built files, no state: one of it serves every group, so the walks run in groups at once
+    shared: true
   # the backend with slow background answers and chats that never end, for the walk that asks
   # for it (start state busy-app); nothing else goes through it
   - id: busy
