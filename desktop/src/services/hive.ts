@@ -357,6 +357,9 @@ export interface SshMachine {
   reachable: boolean | null;
   /** its latest SSH certificate's end (Unix seconds), null when it has none */
   cert_valid_until: number | null;
+  /** its SSH certificate is renewed by the app from this computer's sign-in (the internal
+   *  toolkit says how), so nobody has to sign in on the machine */
+  renews_itself?: boolean;
   /** ssh's last line when its tunnel could not be built */
   tunnel_error: string;
   /** why the machine itself takes no task (backend core/carriers/ssh.shown_reason): from the

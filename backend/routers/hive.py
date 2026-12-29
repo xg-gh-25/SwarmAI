@@ -1510,6 +1510,7 @@ async def ssh_machines():
     from core import hive_ssh_mode
     from core.carriers import ssh as ssh_carrier
     from core.carriers import ssh_tunnel
+    from hive.ssh_provisioner import mint_declared
     out = []
     for r in await _ssh_rows():
         try:
@@ -1519,6 +1520,8 @@ async def ssh_machines():
         item = {k: r.get(k) for k in ("id", "name", "alias", "status", "version", "instance_type",
                                       "error_message", "updated_at")}
         item["config"] = {k: cfg.get(k) for k in _SSH_SHOWN}
+        # its certificate is renewed from this computer's sign-in: nothing for the person to do there
+        item["renews_itself"] = mint_declared(str(cfg.get("ssh_host") or "")) is not None
         item.update(reachable=None, cert_valid_until=None, tunnel_error="", blocked=None, blocked_detail="",
                     free_gb=None, restarts=None, pids=None)
         if r.get("status") == "running":

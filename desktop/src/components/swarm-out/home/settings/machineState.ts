@@ -71,7 +71,7 @@ export const CERT_SOON_S = 3 * 3600;
 
 /** The machine's own SSH certificate ends within CERT_SOON_S (and has not ended). */
 export const certEndsSoon = (m: SshMachine, now: number) =>
-  m.status === 'running' && typeof m.cert_valid_until === 'number'
+  m.status === 'running' && !m.renews_itself && typeof m.cert_valid_until === 'number'
   && m.cert_valid_until * 1000 > now && m.cert_valid_until * 1000 - now < CERT_SOON_S * 1000;
 
 /** The time left until *end* (Unix seconds) in words: "2 h 5 min", or "40 min" under an hour

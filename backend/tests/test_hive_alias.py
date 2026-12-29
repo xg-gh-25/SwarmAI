@@ -179,6 +179,11 @@ async def test_the_route_sets_and_clears_an_alias_and_the_lists_carry_it(client,
     assert row["alias"] == "构建机" and row["name"] == ec2
     (m,) = [x for x in (await client.get("/api/hive/ssh")).json()["machines"] if x["id"] == ssh]
     assert m["alias"] == "Dev B" and m["name"] == ssh
+    # whether its certificate is renewed from this computer's sign-in, for the settings row
+    assert m["renews_itself"] is False
+    monkeypatch.setattr("hive.ssh_provisioner.mint_declared", lambda host: object())
+    (m,) = [x for x in (await client.get("/api/hive/ssh")).json()["machines"] if x["id"] == ssh]
+    assert m["renews_itself"] is True
     # setting it again to the same value, and its own name, are fine
     assert (await client.put(f"/api/hive/instances/{ssh}/alias", json={"alias": "dev b"})).status_code == 200
     assert (await client.put(f"/api/hive/instances/{ec2}/alias", json={"alias": ec2})).status_code == 200

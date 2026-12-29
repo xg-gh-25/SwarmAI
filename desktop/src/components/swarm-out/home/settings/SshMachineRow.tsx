@@ -112,9 +112,9 @@ export function SshMachineRow({ m, c }: { m: SshMachine; c: SshControls }) {
           return (
             <Strip tone={expired ? 'error' : 'attention'} testId="so-ssh-renew-box">
               <StripRow textTestId={expired ? 'so-ssh-renew' : missing ? 'so-ssh-cert-missing' : 'so-ssh-cert-soon'}
-                text={expired ? t('swarmOut.ssh.renew') : missing ? t('swarmOut.ssh.certMissingRenew')
+                text={m.renews_itself ? t('swarmOut.ssh.renewsItself') : expired ? t('swarmOut.ssh.renew') : missing ? t('swarmOut.ssh.certMissingRenew')
                   : t('swarmOut.ssh.certEnds', { time: clock(end), left })}>
-                {m.config.ssh_host && <>
+                {m.config.ssh_host && !m.renews_itself && <>
                   <Act small icon={isDesktop() ? 'terminal' : 'content_copy'} data-testid="so-ssh-renew-go" title={sshCommand(m.config.ssh_host)} onClick={() => startRenew(m)}>
                     {!isDesktop() ? (copiedId === m.id ? t('swarmOut.setup.copied') : t('swarmOut.ssh.renewCopy'))
                       : t('swarmOut.ssh.openTerminal')}

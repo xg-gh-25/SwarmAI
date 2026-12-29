@@ -70,6 +70,21 @@ describe("an SSH machine's certificate and restart", () => {
     expect(detail).toContain('Renew it on the machine');
   });
 
+  it('a certificate the app renews itself asks nothing of the person on the machine', async () => {
+    mocks.list.mockResolvedValue([
+      { ...base, id: 'm5', name: 'ended-box', cert_valid_until: now - 60, renews_itself: true },
+      { ...base, id: 'm6', name: 'ending-box', cert_valid_until: now + 20 * 60, renews_itself: true },
+      { ...base, id: 'm7', name: 'by-hand-box', cert_valid_until: now - 60, renews_itself: false },
+    ]);
+    render(<SshMachinesSection onError={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(3));
+    expect(within(row('ended-box')).getByTestId('so-ssh-renew').textContent).toContain('nothing to do on the machine');
+    expect(within(row('ended-box')).queryByTestId('so-ssh-renew-go')).toBeNull();
+    expect(row('ending-box').dataset.tone).toBe('ok');
+    expect(within(row('ending-box')).queryByTestId('so-ssh-cert-soon')).toBeNull();
+    expect(within(row('by-hand-box')).getByTestId('so-ssh-renew-go')).toBeTruthy();
+  });
+
   it('a certificate ending within the hour is said with its time and how to renew it', async () => {
     render(<SshMachinesSection onError={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(4));

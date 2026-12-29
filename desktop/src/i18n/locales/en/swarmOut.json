@@ -715,6 +715,7 @@
     "crashLoopDetail": "The Hive's container restarts in a loop ({{count}} restarts), so the machine takes no task. Its log on the machine: docker logs swarmai-hive. Update now puts a new container in place.",
     "updateNow": "Update now",
     "renew": "Its SSH certificate expired: renew it on the machine to send it tasks again.",
+    "renewsItself": "It has no valid SSH certificate now. SwarmAI gets it a new one from this computer's sign-in by itself, usually within a few minutes: nothing to do on the machine. If this stays, sign in again on this computer.",
     "openTerminal": "Open a terminal on the machine",
     "renewCopy": "Copy the command",
     "checkAgain": "Check again",

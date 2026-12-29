@@ -133,6 +133,12 @@ def test_open_run_is_unavailable_when_the_tunnel_or_certificate_fails(tmp_path, 
     with pytest.raises(LocationUnavailable) as e:
         asyncio.run(ssh.SshLocation("s1").open_run("so_aaaaaaaaaaaa", 1))
     assert getattr(e.value, "why", None) == ssh.CERT_EXPIRED
+    assert "renew it on the machine" in str(e.value) and "from this computer's sign-in" not in str(e.value)
+    # a machine whose certificate SwarmAI renews: the person is not sent to the machine first
+    monkeypatch.setattr("hive.ssh_provisioner.mint_declared", lambda host: object())
+    with pytest.raises(LocationUnavailable) as e:
+        asyncio.run(ssh.SshLocation("s1").open_run("so_aaaaaaaaaaaa", 1))
+    assert "SwarmAI renews it from this computer's sign-in by itself" in str(e.value)
 
     async def fine(inst, needs=None):
         return {"work_orders": True, "fixed_reserved": True, "zero_touch": True, "saturated": False,

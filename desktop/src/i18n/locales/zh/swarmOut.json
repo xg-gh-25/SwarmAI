@@ -715,6 +715,7 @@
     "crashLoopDetail": "Hive 的容器在反复重启（已重启 {{count}} 次），暂不接任务。在机器上看日志：docker logs swarmai-hive。点「立即更新」会换上新的容器。",
     "updateNow": "立即更新",
     "renew": "它的 SSH 证书已过期：在机器上刷新后，才会再派任务给它。",
+    "renewsItself": "它现在没有有效的 SSH 证书。SwarmAI 会用这台电脑的登录给它自动续上，通常几分钟内完成，不用到机器上操作。如果一直没续上，就在这台电脑上重新登录一次。",
     "openTerminal": "在终端里连上这台机器",
     "renewCopy": "复制命令",
     "checkAgain": "再查一次",

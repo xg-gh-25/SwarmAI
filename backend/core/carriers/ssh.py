@@ -442,19 +442,18 @@ class SshLocation:
         except swarm_out.SwarmOutError as e:
             # the check itself ran out of time: a read only, so the next candidate is tried
             raise swarm_out.HiveUnavailable(str(e), UNREACHABLE) from None
-        until = body.get("ssh_cert_valid_until")
-        if isinstance(until, (int, float)) and not isinstance(until, bool) and until <= _now():
-            raise swarm_out.HiveUnavailable(
-                f"SSH machine {self.name}'s SSH certificate has expired; renew it on the machine; nothing was sent",
-                CERT_EXPIRED)
-        if body.get("ssh_cert_unreadable") is True:
-            raise swarm_out.HiveUnavailable(
-                f"SSH machine {self.name}'s SSH certificate cannot be read (a certificate file in ~/.ssh is "
-                "empty or damaged); renew it on the machine; nothing was sent", CERT_UNREADABLE)
         try:
             cfg = config(rec)
         except ValueError:
             cfg = {}
+        until = body.get("ssh_cert_valid_until")
+        if isinstance(until, (int, float)) and not isinstance(until, bool) and until <= _now():
+            raise swarm_out.HiveUnavailable(
+                f"SSH machine {self.name}: {refusal_words(CERT_EXPIRED, cfg)}; nothing was sent", CERT_EXPIRED)
+        if body.get("ssh_cert_unreadable") is True:
+            raise swarm_out.HiveUnavailable(
+                f"SSH machine {self.name}'s SSH certificate cannot be read (a certificate file in ~/.ssh is "
+                "empty or damaged); renew it on the machine; nothing was sent", CERT_UNREADABLE)
         if _signs_in(needs) and body.get("ssh_cert_missing") is True \
                 and await asyncio.to_thread(uses_certificates, cfg):
             raise swarm_out.HiveUnavailable(
