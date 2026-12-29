@@ -8,6 +8,7 @@
  */
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useCopied } from '../../../hooks/useCopied';
 import { FileTypeIcon } from '../../common/FileTypeIcon';
 import { Act, Chevron, Go } from '../../look';
 import { shortFolder } from '../../../pages/chat/components/ItemRows';
@@ -47,15 +48,13 @@ export function RunFiles({ files }: { files: BackFile[] }) {
 function Placed({ path }: { path: string }) {
   const { t } = useTranslation();
   const readOnly = useContext(ReadOnlyContext);
-  const [copied, setCopied] = useState(false);
+  const [copied, showCopied] = useCopied();
   const name = baseName(path);
   const what = <><span>{name}</span><small className="lk-cut">{shortFolder(dirOf(path) || '/')}</small></>;
   const open = () => document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path } }));
   const copy = async () => {
     const { copyToClipboard } = await import('../../../utils/clipboard');
-    if (!await copyToClipboard(path)) return;
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    if (await copyToClipboard(path)) showCopied();
   };
   const label = t(copied ? 'chat.turn.deliverables.copied' : 'chat.turn.deliverables.copyPath');
   return (

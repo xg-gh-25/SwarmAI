@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
 import { hiveService, HiveAccount, HiveInstance, VerifyResult, type HiveAccess as HiveAccessEntry, type HiveAccessGrant } from '../../services/hive';
+import { useCopied } from '../../hooks/useCopied';
 import { copyToClipboard } from '../../utils/clipboard';
 import { isApiError } from '../../services/api';
 import { useDialogLayer } from '../../hooks/useLayer';
@@ -79,17 +80,13 @@ function Frame({ frameRef, id, title, onScrim, testid, children, foot }: {
  *  itself, not on Done, so a repeated Enter from the name field cannot discard it either. */
 function AccessGrantDialog({ grant, url, onClose }: { grant: HiveAccessGrant; url: string; onClose: () => void }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [copied, showCopied] = useCopied(2000);
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogLayer(true, dialogRef, onClose);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const address = grant.url || url;
   const copyAll = async () => {
     if (await copyToClipboard(t('ui.hiveComponents.accessShareText', { url: address, user: grant.user, password: grant.password }))) {
-      setCopied(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 2000);
+      showCopied();
     }
   };
   return createPortal(

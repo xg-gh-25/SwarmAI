@@ -14,6 +14,7 @@
  */
 import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useCopied } from '../../../../hooks/useCopied';
 import { problemOf } from '../../../../services/awsAccount';
 import { hiveService, type SshMachine } from '../../../../services/hive';
 import type { SwarmOutFleet } from '../../../../services/swarmOut';
@@ -53,7 +54,7 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
   const [now, setNow] = useState(() => Date.now());
   // machines whose renewal was started here (id -> when): read again until it shows
   const [renewing, setRenewing] = useState<Record<string, number>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedId, showCopied] = useCopied();
 
   const load = useCallback(async () => {
     try { const got = await hiveService.listSsh(); last.machines = got; setMachines(got); setFailed(false); } catch { setFailed(true); }
@@ -92,7 +93,7 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
     if (!m.config.ssh_host) return;
     const command = sshCommand(m.config.ssh_host);
     if (!isDesktop()) {               // no terminal here: the command to run, copied
-      void copyToClipboard(command).then((ok) => { if (ok) { setCopiedId(m.id); window.setTimeout(() => setCopiedId(null), 1500); } });
+      void copyToClipboard(command).then((ok) => { if (ok) showCopied(m.id); });
       return;
     }
     runInTerminal(command, machineName(m));

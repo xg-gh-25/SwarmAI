@@ -8,6 +8,7 @@
  * Exports: Ec2Row, Ec2Controls
  */
 import { useTranslation } from 'react-i18next';
+import { useLater } from '../../../../hooks/useCopied';
 import { problemOf } from '../../../../services/awsAccount';
 import { hiveService, type HiveInstance } from '../../../../services/hive';
 import type { SwarmOutFleet } from '../../../../services/swarmOut';
@@ -38,6 +39,7 @@ export interface Ec2Controls {
 export function Ec2Row({ h, c }: { h: HiveInstance; c: Ec2Controls }) {
   const { t } = useTranslation();
   const { fleet, busy, idle, opened, toggle, confirm, setConfirm, act, setError, load } = c;
+  const later = useLater();
   const st = residentTone(h, fleet, t);
   const doing = loadText(h.name, fleet, t);
   const word = st.word ?? t('swarmOut.fleet.unreachable');
@@ -80,7 +82,7 @@ export function Ec2Row({ h, c }: { h: HiveInstance; c: Ec2Controls }) {
             <StripRow text={h.errorMessage || word} textTestId={h.errorMessage ? 'so-hive-error' : undefined}>
               {h.ec2InstanceId ? (
                 <Act small icon="play_arrow" disabled={busy} data-testid="so-hive-start" title={t('swarmOut.settings.startNote')}
-                  onClick={() => { void act(() => hiveService.startInstance(h.id)); window.setTimeout(() => void load(), 1500); }}>{t('swarmOut.settings.start')}</Act>
+                  onClick={() => { void act(() => hiveService.startInstance(h.id)); later(() => void load(), 1500); }}>{t('swarmOut.settings.start')}</Act>
               ) : (
                 <Act small icon="replay" disabled={busy} data-testid="so-hive-retry" onClick={() => setConfirm({ id: h.id, what: 'retry' })}>{t('common.button.retry')}</Act>
               )}

@@ -7,6 +7,7 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useCopied } from '../../../../hooks/useCopied';
 import { copyToClipboard } from '../../../../utils/clipboard';
 import { Act, Icon, Open, Tag, type Hue } from '../../../look';
 import { machineName, machineRawName } from '../../where';
@@ -24,11 +25,11 @@ export function StateTag({ tone, word, testId }: { tone: Tone; word: string; tes
  *  clipboard took it. */
 export function CopyButton({ value, label, testId }: { value: string; label: string; testId: string }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const [copied, showCopied] = useCopied();
   return (
     <>
       <Act small icon={copied ? 'check' : 'content_copy'} aria-label={label} title={label} data-testid={testId}
-        onClick={() => void copyToClipboard(value).then((ok) => { if (ok) { setCopied(true); window.setTimeout(() => setCopied(false), 1500); } })} />
+        onClick={() => void copyToClipboard(value).then((ok) => { if (ok) showCopied(); })} />
       <span className="sh-copied" role="status">{copied && t('swarmOut.setup.copied')}</span>
     </>
   );

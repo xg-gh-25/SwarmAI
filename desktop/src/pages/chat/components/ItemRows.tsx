@@ -17,8 +17,9 @@
  *
  * @exports ItemBox, ItemRow, FileItemRow, ITEM_ACTION, shortFolder
  */
-import { useContext, useState, type MouseEvent, type ReactNode } from 'react';
+import { useContext, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useCopied } from '../../../hooks/useCopied';
 import { FileTypeIcon } from '../../../components/common/FileTypeIcon';
 import { tf } from '../tf';
 import { ReadOnlyContext } from '../readOnlyContext';
@@ -125,7 +126,7 @@ export function FileItemRow({ file, testId, data }: {
   file: { path?: string | null; absolutePath: string }; testId: string; data?: Record<string, string>;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const [copied, showCopied] = useCopied();
   const readOnly = useContext(ReadOnlyContext);
   const name = baseName(file.path || file.absolutePath);
   const open = () => document.dispatchEvent(new CustomEvent(OPEN_FILE, { detail: { path: file.absolutePath } }));
@@ -133,10 +134,7 @@ export function FileItemRow({ file, testId, data }: {
     e.stopPropagation();
     // loaded on use: the test setup imports this module (StageDocs) before its mocks
     const { copyToClipboard } = await import('../../../utils/clipboard');
-    if (await copyToClipboard(file.absolutePath)) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }
+    if (await copyToClipboard(file.absolutePath)) showCopied();
   };
   const copyLabel = copied ? tf(t, 'chat.turn.deliverables.copied', 'Copied') : tf(t, 'chat.turn.deliverables.copyPath', 'Copy path');
   return (

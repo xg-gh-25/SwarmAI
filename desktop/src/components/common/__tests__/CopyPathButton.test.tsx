@@ -20,7 +20,8 @@ const get = vi.fn();
 vi.mock('../../../services/api', () => ({ default: { get: (...a: unknown[]) => get(...a) } }));
 let desktop = true;
 vi.mock('../../../services/tauri', () => ({ isDesktop: () => desktop }));
-import { CopyPathButton, COPIED_MS } from '../CopyPathButton';
+import { COPIED_MS } from '../../../hooks/useCopied';
+import { CopyPathButton } from '../CopyPathButton';
 
 let toasts: string[];
 const onToast = (e: Event) => toasts.push((e as CustomEvent).detail.message);

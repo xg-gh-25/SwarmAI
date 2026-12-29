@@ -210,6 +210,13 @@ def _bold_end(rest: str) -> int | None:
     return first
 
 
+def evolution_bold_title(text: str) -> str | None:
+    """The bold title the writer gives an EVOLUTION entry, whole; None when *text* has none."""
+    line = _EVO_TITLE.search(text)
+    end = _bold_end(line.group(1)) if line else None
+    return line.group(1)[:end].strip() if line and end is not None else None
+
+
 def evolution_title(text: str) -> str:
     """The title of the EVOLUTION entry *text*: the writer's bold title, else what its
     heading says, else its first line of text (an entry written by hand or by an older
@@ -217,10 +224,9 @@ def evolution_title(text: str) -> str:
     head = _EVO_HEAD.match(text)
     if head is None:
         return ""
-    line = _EVO_TITLE.search(text)
-    end = _bold_end(line.group(1)) if line else None
-    if line and end is not None:
-        return line.group(1)[:end].strip()
+    title = evolution_bold_title(text)
+    if title is not None:
+        return title
     if head.group(3).strip():
         return head.group(3).strip()
     body = (_HTML_COMMENT_RE.sub("", line).strip() for line in text.splitlines()[1:])

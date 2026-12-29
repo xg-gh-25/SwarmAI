@@ -28,6 +28,7 @@ import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import remarkMath from 'remark-math';
 import { useTranslation } from 'react-i18next';
+import { useCopied } from '../../hooks/useCopied';
 import { useEscape } from '../../hooks/useLayer';
 import { loadHighlighter, loadedHighlighter, loadMermaid, useKatexPlugin } from '../../utils/lazyLibs';
 import { getApiBaseUrl } from '../../services/tauri';
@@ -589,7 +590,7 @@ const CodeBlock = memo(function CodeBlock({
   children: string;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const [copied, showCopied] = useCopied(2000);
   const codeRef = useRef<HTMLElement>(null);
   const isMermaid = language === 'mermaid';
 
@@ -659,8 +660,7 @@ const CodeBlock = memo(function CodeBlock({
   const handleCopy = async () => {
     try {
       await copyToClipboard(children);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      showCopied();
     } catch (err) {
       console.error('Failed to copy:', err);
     }

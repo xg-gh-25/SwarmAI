@@ -67,7 +67,6 @@ CLASS_ID = re.compile(r"^[CK]\d+$")
 _HEAD = re.compile(r"^###\s+([CK]\d+)\b")
 _FOLD_HEAD = re.compile(r"^-\s+([CK]\d+)\s+\(")
 _ID = re.compile(r"\b[CK]\d+\b")
-_TITLE = re.compile(r"^- \*\*[^*\n]+\*\*:\s*\*\*(.+?)\*\*", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -94,9 +93,10 @@ class ClassIndex:
 
 
 def _title(text: str) -> str:
-    m = _TITLE.search(text or "")
-    if m:
-        return m.group(1).strip()
+    from core.memory_injection import evolution_bold_title  # one reading of a title
+    title = evolution_bold_title(text or "")
+    if title is not None:
+        return title
     lines = [line.strip() for line in (text or "").splitlines()[1:] if line.strip()]
     return lines[0][:160] if lines else ""
 

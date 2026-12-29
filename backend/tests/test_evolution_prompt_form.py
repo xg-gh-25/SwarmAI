@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import memory_injection as mi  # noqa: E402
-from core.ingestion import untrusted_fence, writer  # noqa: E402
+from core.ingestion import repeat_classes, untrusted_fence, writer  # noqa: E402
 
 HEAD = "# SwarmAI Evolution Registry\n\n## Design notes\n\nLong prose about evolution.\n\n## Corrections Captured\n\n"
 
@@ -55,10 +55,14 @@ def test_an_entry_seen_once_gives_its_title_and_its_rule_when_it_happens_again()
     "先读代码：**不要猜。** 再改；信号。",
     "不要**直接**改；信号",
 ])
-def test_a_title_is_read_to_the_mark_that_ends_it(title):
+def test_a_title_is_read_to_the_mark_that_ends_it(title, tmp_path):
     entry = _once(1).replace("Rule 1; signal 1", title).replace("Body of 1.", "Body of 1. **Why:** it **broke** once.")
     text, _ = mi.evolution_prompt(HEAD + entry)
     assert f"- C001: {title}\n" in text + "\n" and "Body of 1." not in text
+    # the repeat classes read the same title
+    (tmp_path / ".context").mkdir()
+    (tmp_path / ".context" / "EVOLUTION.md").write_text(HEAD + entry, encoding="utf-8")
+    assert repeat_classes.class_index(tmp_path).title("C001") == title
 
 
 def test_one_time_entries_are_bounded_newest_first_and_the_rest_is_counted():

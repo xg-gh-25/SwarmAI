@@ -74,6 +74,7 @@ import { toCompactionInfo } from '../compaction';
 import { chatService } from '../../../services/chat';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { isOt01DiagEnabled } from '../../../utils/diagFlags';
+import { useCopied } from '../../../hooks/useCopied';
 import { useLinger } from '../../../hooks/useLinger';
 
 /** A step's file path (absolute, or relative to wherever the tool ran) names the
@@ -251,7 +252,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   const { t } = useTranslation();
   /** The tab takes no message (ChatPage: a Hive session that is read-only): nothing to send. */
   const tabReadOnly = useContext(ReadOnlyContext);
-  const [copied, setCopied] = useState(false);
+  const [copied, showCopied] = useCopied(2000);
   // the dispatch whose big card an id in the reply opened (RefName), and whether it is there yet
   const [refRun, setRefRun] = useState<{ id: string; shown: boolean } | null>(null);
   const onRefRunShown = useCallback(() => setRefRun((r) => (r ? { ...r, shown: true } : r)), []);
@@ -347,9 +348,8 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
 
   const handleCopy = useCallback(() => {
     copyToClipboard(extractMessageText());
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }, [extractMessageText]);
+    showCopied();
+  }, [extractMessageText, showCopied]);
 
   // Compact button visibility: only on last assistant, not streaming, with active warning
   const showCompactButton = isLastAssistant
