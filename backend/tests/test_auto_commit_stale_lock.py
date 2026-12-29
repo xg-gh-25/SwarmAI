@@ -261,21 +261,16 @@ def test_git_dash_c_from_elsewhere_counts_as_running(tmp_path):
 def test_a_git_started_after_the_lock_was_written_does_not_hold_it(tmp_path):
     """A real git in the repo, started now, next to a lock written an hour ago: git fails at
     once on an existing index lock, so this git cannot be the one holding it."""
-    import shutil
     import subprocess
-    import sys
     from core import git_index_lock
-    if sys.platform == "win32":
-        pytest.skip("a POSIX sleep binary")
     repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    fake = tmp_path / "git-hang"                    # a process named git… working in the repo
-    shutil.copy(shutil.which("sleep"), fake)
-    hang = subprocess.Popen([str(fake), "30"], cwd=str(repo))
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=60)
+    # it waits for paths on its stdin (a copy of a system program named git… is killed by macOS)
+    hang = subprocess.Popen(["git", "update-index", "--add", "--stdin"], cwd=str(repo), stdin=subprocess.PIPE)
     try:
         time.sleep(0.3)
         assert git_index_lock.holders(str(repo)), "the running git is seen"
         assert git_index_lock.holders(str(repo), time.time() - 3600) == []
     finally:
         hang.kill()
-        hang.wait()
+        hang.communicate()
