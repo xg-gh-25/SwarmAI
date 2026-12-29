@@ -74,8 +74,10 @@ would have left one of the two writing, so the machine most likely stood still, 
 and re-reading the pages of running programs (inferred: a microVM's kernel log is not
 readable). Built for it, `core/command_memory` (its module doc has the rules):
 
-- every agent Bash command raises its own `oom_score_adj` (the exec shims' env file), so the
-  kernel takes a command before the backend, the CLI or the person's programs;
+- every agent Bash command is marked (the exec shims' env file): it exports
+  `SWARM_AGENT_COMMAND`, which every program it starts inherits, and raises its own
+  `oom_score_adj` where that is possible, so the kernel takes a command before the backend,
+  the CLI or the person's programs;
 - a thread of the backend reads `/proc/meminfo` up to ten times a second and, below 5% (at
   most 1.5 GB) available, ends the largest marked process before the machine stands still,
   and looks again once that process is gone. It never looks at a command's size while there
@@ -86,6 +88,16 @@ readable). Built for it, `core/command_memory` (its module doc has the rules):
   command is at least half of it.
 
 Not covered: the CLI itself growing, and macOS and Windows, which page to disk.
+
+**The first version never acted on Elastic Workers** (measured there on 2026-12-29). It knew
+a command by `oom_score_adj` being exactly 500, the value the env file wrote. In that microVM
+every process starts at 1000, the most there is; writing 500 lowers it, which an unprivileged
+process may not do (EACCES), so no command was marked and the guard found nothing to end. The
+tests passed because they ran where processes start at 0. Hence the variable: a mark must not
+depend on a value the machine sets first. At 1000 throughout, the kernel cannot tell a
+command from the backend either, so there the guard is the only protection. Whether it runs
+is now one log line at the backend's start: `command_memory.started` with the machine's
+memory and the line it acts below, or `command_memory.not_started` with the reason.
 
 ## 2. Diagnostics the dispatching agent can read
 

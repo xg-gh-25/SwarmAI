@@ -443,7 +443,7 @@ implementations in `security_hooks.py`). By category:
    `command_memory` / `command_memory_failure` (PostToolUse / PostToolUseFailure, Bash): when
    SwarmAI ended a command of this session because the Linux machine was running out of memory,
    its next result says which one, how large, and what to do; inject-only, once
-   (`core/command_memory.py`, which also holds the guard and the commands' `oom_score_adj` mark).
+   (`core/command_memory.py`, which also holds the guard and the commands' `SWARM_AGENT_COMMAND` mark).
    `attribution_commit_check` (PostToolUse, Bash): in a repo whose Brain's `bindings.yaml`
    says `attribution: none`, a commit that HEAD's reflog shows was just made and that carries
    the Swarm co-author line, the SwarmAI footer, `Hive-Dispatch` or `Agent-Run` gets a note to

@@ -7,7 +7,12 @@ test writes and links to the test's own children (tests/conftest ``_never_end_a_
 
 Questions each test answers:
 - is every agent Bash command, and what it starts, marked, by both env files the CLI may be
-  given, without a word where there is no such file?
+  given, whatever ``oom_score_adj`` the machine starts its processes with, and without a word
+  where that cannot be written?
+- is that value raised where it can be, once?
+- is a process without the mark (the CLI, a person's program) left alone, whatever its
+  ``oom_score_adj`` and size, and is no process's environment read while there is memory?
+- does the start say in the log that the guard runs, and what it acts on, or why it does not?
 - does the guard end the largest marked process when memory runs out, and leave alone a larger
   one that is not marked, any command while there is memory (or swap) left, however large, and
   small commands?
@@ -35,6 +40,9 @@ from core import exec_shims
 
 REAL_START = cm.start                              # conftest replaces it for every test
 GB = 1024 * 1024                                   # in KB
+#: as on an Elastic Workers microVM, where every process starts at the most there is: raising it
+#: needs no privilege, lowering it again is refused
+AT_1000 = "echo 1000 > /proc/self/oom_score_adj; "
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
 #: a child that holds argv[1] MB and says so
 HOLD = "import sys,time; b=bytearray(int(sys.argv[1])*2**20); b[::4096]=b'x'*len(b[::4096]); print('up',flush=True); time.sleep(60)"
@@ -63,8 +71,8 @@ def machine(tmp_path, monkeypatch):
             (proc / str(p.pid)).symlink_to(f"/proc/{p.pid}")
             return p
 
-        def command(self, mb, session="s1"):
-            return self.other(mb, cm.ENV_LINE, SWARM_APP_SESSION_ID=session)
+        def command(self, mb, session="s1", at=""):
+            return self.other(mb, at + cm.ENV_LINE, SWARM_APP_SESSION_ID=session)
     m = M()
     m.memory(20 * GB)
     monkeypatch.setattr(cm, "_PROC", proc)
@@ -86,13 +94,26 @@ def _gone(p, within=5.0):
 
 
 @linux
-def test_every_agent_command_is_marked_with_what_it_starts(tmp_path):
+@pytest.mark.parametrize("at", ["", AT_1000])
+def test_every_agent_command_is_marked_with_what_it_starts(tmp_path, at):
     work = tmp_path / "work-env.sh"
     work.write_text("export FROM_WORK=1\n")
     for env in (exec_shims.agent_env({}), exec_shims.agent_env({"CLAUDE_ENV_FILE": str(work)})):
-        out = subprocess.run(["bash", "-c", f". '{env['CLAUDE_ENV_FILE']}' && sh -c 'cat /proc/self/oom_score_adj'"],
+        out = subprocess.run(["bash", "-c", f"{at}. '{env['CLAUDE_ENV_FILE']}' && sh -c 'cat /proc/self/environ'"],
                              capture_output=True, text=True, timeout=20)
-        assert (out.returncode, out.stdout.strip(), out.stderr) == (0, str(cm.MARK), "")
+        assert (out.returncode, out.stderr) == (0, "")
+        assert f"{cm.MARK_ENV}=1" in out.stdout.split("\0")
+
+
+@pytest.mark.parametrize("start,raised", [(-200, 300), (0, 500), (200, 700), (500, 1000), (700, 1000), (1000, 1000)])
+def test_the_kernels_preference_is_raised_once_as_far_as_it_goes(tmp_path, start, raised):
+    score = tmp_path / "oom_score_adj"
+    score.write_text(f"{start}\n")
+    line = cm.ENV_LINE.replace("/proc/self/oom_score_adj", str(score))
+    nested = "sh -c '" + line + "'"                                   # a command of a CLI this command started
+    out = subprocess.run(["sh", "-c", f"set -eu\n{line}{nested}\necho ok"], capture_output=True, text=True, timeout=20)
+    assert (out.returncode, out.stdout, out.stderr) == (0, "ok\n", "")
+    assert int(score.read_text()) == raised
 
 
 def test_the_mark_says_nothing_where_there_is_no_such_file():
@@ -102,8 +123,17 @@ def test_the_mark_says_nothing_where_there_is_no_such_file():
 
 
 @linux
-def test_out_of_memory_the_largest_command_goes_and_nothing_else(machine, caplog):
-    small, large, unmarked = machine.command(30), machine.command(80, session="s2"), machine.other(150)
+def test_a_refused_write_says_nothing_and_the_mark_is_there():
+    """/dev/full refuses every write; the file claims to be writable, as /proc's does at 1000."""
+    line = cm.ENV_LINE.replace("< /proc/self/oom_score_adj", "<<< 1000").replace("/proc/self/oom_score_adj", "/dev/full")
+    out = subprocess.run(["bash", "-c", f"set -eu\n{line}sh -c 'echo ${cm.MARK_ENV}'"], capture_output=True, text=True, timeout=20)
+    assert (out.returncode, out.stdout, out.stderr) == (0, "1\n", "")
+
+
+@linux
+@pytest.mark.parametrize("at", ["", AT_1000])
+def test_out_of_memory_the_largest_command_goes_and_nothing_else(machine, caplog, at):
+    small, large, unmarked = machine.command(30, at=at), machine.command(80, session="s2", at=at), machine.other(150, at)
     assert REAL_START() and REAL_START()                              # one guard, however often started
     time.sleep(1.2)
     assert [p.poll() for p in (small, large, unmarked)] == [None] * 3  # there is memory: size is no reason
@@ -114,6 +144,37 @@ def test_out_of_memory_the_largest_command_goes_and_nothing_else(machine, caplog
     assert small.poll() is None and unmarked.poll() is None
     [line] = [r.getMessage() for r in caplog.records if "command_memory.ended" in r.getMessage()]
     assert f"pid={large.pid} " in line and "available=1024MB total=32768MB session=s2" in line
+
+
+@linux
+@pytest.mark.parametrize("at", ["", "echo 500 > /proc/self/oom_score_adj 2>/dev/null; ", AT_1000])
+def test_what_no_command_started_is_never_ended(machine, at):
+    from core import caller_identity
+    cli = machine.other(80, at, SWARM_APP_SESSION_ID="s1", SWARM_CALLER_KEY=caller_identity.agent_key("s1"))
+    person = machine.other(60, at)
+    machine.memory(0)
+    assert cm.end_largest() is None
+    assert REAL_START()
+    time.sleep(1.5)
+    assert (cli.poll(), person.poll()) == (None, None)
+
+
+@linux
+def test_a_number_that_became_another_process_is_left_alone(machine, monkeypatch):
+    other = machine.other(80)
+    monkeypatch.setattr(cm, "_largest_command", lambda at_least_kb: other.pid)
+    assert cm.end_largest() is None and _gone(other, 0.5) is None
+
+
+@linux
+def test_no_environment_is_read_while_there_is_memory(machine, monkeypatch):
+    p, read, real = machine.command(80), [], cm._environ
+    monkeypatch.setattr(cm, "_environ", lambda pid: read.append(pid) or real(pid))
+    assert REAL_START()
+    time.sleep(1.5)
+    assert read == ["self"]                                           # the start's own question
+    machine.memory(1 * GB)
+    assert _gone(p) == -9 and p.pid in read
 
 
 @linux
@@ -161,21 +222,57 @@ def test_an_ended_process_is_gone_before_anyone_looks_again(machine):
 
 
 @linux
-def test_a_backend_an_agents_command_started_ends_nothing(machine):
+def test_a_backend_an_agents_command_started_ends_nothing(machine, caplog):
     p = machine.command(40)
     (cm._PROC / "self").symlink_to(f"/proc/{p.pid}")                  # this backend is marked
     machine.memory(1 * GB)
+    caplog.set_level("INFO", "core.command_memory")
     assert REAL_START() is False
+    assert "an agent's command started this backend" in _said_at_start(caplog)
     assert cm.end_largest() is None and p.poll() is None
+
+
+def _said_at_start(caplog):
+    [line] = [r.getMessage() for r in caplog.records if "command_memory" in r.getMessage()]
+    return line
+
+
+@linux
+def test_the_start_says_what_it_guards(machine, caplog):
+    caplog.set_level("INFO", "core.command_memory")
+    assert REAL_START() and REAL_START()
+    said = _said_at_start(caplog)                                     # one line for one guard
+    assert "command_memory.started" in said and "total=32768MB" in said and "below 1536MB" in said
+
+
+def _refuse(*_):
+    raise PermissionError(1, "Operation not permitted")
+
+
+@pytest.mark.parametrize("why,broken", [
+    ("not Linux", lambda mp: mp.setattr(sys, "platform", "darwin")),
+    pytest.param("no pidfd_open", lambda mp: mp.delattr(os, "pidfd_open"), marks=linux),
+    pytest.param("pidfd_open is refused (PermissionError", lambda mp: mp.setattr(os, "pidfd_open", _refuse), marks=linux),
+    pytest.param("memory cannot be read (FileNotFoundError", lambda mp: (cm._PROC / "meminfo").unlink(), marks=linux),
+    pytest.param("memory cannot be read (KeyError: 'MemAvailable'",
+                 lambda mp: (cm._PROC / "meminfo").write_text("MemTotal: 9 kB\n"), marks=linux),
+])
+def test_a_guard_that_does_not_start_says_why(machine, monkeypatch, caplog, why, broken):
+    caplog.set_level("INFO", "core.command_memory")
+    with monkeypatch.context() as mp:
+        broken(mp)
+        assert REAL_START() is False
+    said = _said_at_start(caplog)
+    assert "command_memory.not_started" in said and why in said and cm._guard is None
 
 
 @linux
 def test_a_guard_that_cannot_look_says_so_once(machine, caplog):
-    (cm._PROC / "meminfo").unlink()
     cm._failures.clear()
     assert REAL_START()
+    (cm._PROC / "meminfo").unlink()
     time.sleep(2.5)
-    assert len([r for r in caplog.records if "command_memory" in r.getMessage()]) == 1
+    assert len([r for r in caplog.records if "a look at the machine's memory failed" in r.getMessage()]) == 1
 
 
 def test_the_line_and_the_pace():

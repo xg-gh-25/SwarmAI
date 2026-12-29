@@ -11,16 +11,21 @@ And when the kernel does kill, it takes the largest process, whichever that is.
 Two parts, both for any Linux machine a backend runs on:
 
 - **the mark**: ``ENV_LINE`` is in the env file every agent Bash command runs first
-  (core/exec_shims), and raises that shell's ``oom_score_adj`` to ``MARK``; what the command
-  starts inherits it. The kernel then prefers a command to the backend, the agent CLI and the
-  person's own programs. Raising it needs no privilege.
+  (core/exec_shims), and exports ``MARK_ENV``; every program the command starts inherits it.
+  That variable alone says "an agent's command". The line also raises the shell's
+  ``oom_score_adj`` by ``OOM_RAISE``, so that the kernel, should it have to kill, prefers a
+  command to the backend, the agent CLI and the person's own programs. That is a help to the
+  kernel only, never how the guard knows a command: raising it needs no privilege, but the
+  value a machine starts its processes with is not ours. In an Elastic Workers microVM every
+  process starts at 1000, the most there is: nothing can be raised, lowering is refused, and
+  the kernel cannot tell a command from the backend there. Only the guard can.
 - **the guard**: a thread of the backend (``start``) reads ``/proc/meminfo`` up to ten times a
   second, the more often the less is left, and below ``low_kb`` of available memory (and of
   swap, when there is any) ends the largest marked process of this user, as the kernel would
   have, before everything stands still, and looks again only once that process is gone and its
   memory with it. Only a marked process of at least ``MIN_VICTIM_KB``: when no command is
   large, ending one would not help. The guard never looks at how much a session or a command
-  uses while the machine has memory left.
+  uses, nor at any process's environment, while the machine has memory left.
 
 ``end_largest`` is also what the lifecycle loop's memory pressure relief (the machine over 90%
 used, no idle session left) tries before it kills a working session (core/lifecycle_manager
@@ -34,14 +39,20 @@ and that running the same again ends the same. The owner is read from the proces
 environment (``SWARM_APP_SESSION_ID``, else its caller key: a session that adopted a prewarmed
 CLI has only that), so a check that runs detached is told too. Every end is
 one ``command_memory.ended`` log line, which ``swarm_out diagnose`` reads as an ``oom_kill``.
+Whether a backend guards its machine is one line at its start: ``command_memory.started``
+with the machine's memory and the line it acts below, or ``command_memory.not_started`` with
+the reason.
 
 Not covered: the agent CLI growing by itself (not marked: ending it ends the session), a
-command that takes the last of the memory faster than a tenth of a second, macOS and Windows
+process without the mark in the environment it was started with (``/proc/<pid>/environ``
+shows no other): one whose command cleared it (``env -i``, a test runner that drops
+``SWARM_*`` for its children) or wrote over it, and the command's shell itself, whose
+programs have it; a command that takes the last of the memory faster than a tenth of a second, macOS and Windows
 (their own swap and pressure handling), and two backends of one user side by side: each may
 end a command of the other's, whose session then sees only the exit code 137, as a
 ``swarm_out exec`` command does (it has no session).
 
-Public: ``MARK``, ``ENV_LINE``, ``start``, ``stop``, ``end_largest``, ``create_notice_hook``.
+Public: ``MARK_ENV``, ``ENV_LINE``, ``start``, ``stop``, ``end_largest``, ``create_notice_hook``.
 """
 from __future__ import annotations
 
@@ -59,12 +70,21 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-#: the ``oom_score_adj`` of an agent's commands: as if each used half the machine's memory more
-#: than it does, so a command goes before a backend or a CLI that uses less than half of it
-MARK = 500
-#: sh, in the env file each agent Bash command runs first; nothing where there is no such file
-ENV_LINE = (f"if [ -w /proc/self/oom_score_adj ]; then {{ echo {MARK} > /proc/self/oom_score_adj; }} "
-            "2>/dev/null || :; fi\n")
+#: in the environment of every program an agent's command starts: how the guard knows one
+MARK_ENV = "SWARM_AGENT_COMMAND"
+#: added to the ``oom_score_adj`` of an agent's commands (the most there is is 1000): as if each
+#: used half the machine's memory more than it does, so the kernel takes a command before a
+#: backend or a CLI that uses less than half of it
+OOM_RAISE = 500
+#: sh, in the env file each agent Bash command runs first. Raised once: a command of a CLI that
+#: a command started is marked already. At 1000 it writes 1000 again, which is never refused;
+#: nothing where there is no such file
+ENV_LINE = (
+    f'if [ -z "${{{MARK_ENV}-}}" ] && [ -w /proc/self/oom_score_adj ]; then '
+    "{ read -r _swarm_adj < /proc/self/oom_score_adj && "
+    f"echo $((_swarm_adj < {1000 - OOM_RAISE} ? _swarm_adj + {OOM_RAISE} : 1000)) > /proc/self/oom_score_adj; "
+    "} 2>/dev/null || :; unset _swarm_adj; fi\n"
+    f"export {MARK_ENV}=1\n")
 #: the guard acts below this share of the machine's memory, at most LOW_MAX_KB
 LOW_SHARE = 0.05
 LOW_MAX_KB = 1536 * 1024
@@ -131,35 +151,44 @@ def _wait_s(m: dict[str, int]) -> float:
     return min(WAIT_MAX_S, max(WAIT_MIN_S, room / FILL_KB_S))
 
 
-def _marked(pid: Any) -> bool:
+def _environ(pid: Any) -> dict[bytes, bytes]:
+    """What *pid* was started with; {} when it is gone or not this user's to read."""
     try:
-        return int((_PROC / str(pid) / "oom_score_adj").read_text()) == MARK
-    except (OSError, ValueError):
-        return False
+        env = (_PROC / str(pid) / "environ").read_bytes()
+    except OSError:
+        return {}
+    return dict(v.split(b"=", 1) for v in env.split(b"\0") if b"=" in v)
 
 
-def _command_rss_kb(pid: int) -> int:
-    """The memory of *pid* when it is a marked process of this user, else 0."""
+def _marked(env: dict[bytes, bytes]) -> bool:
+    return bool(env.get(MARK_ENV.encode()))
+
+
+def _rss_kb(pid: int) -> int:
+    """The memory of *pid* when it is a process of this user, else 0."""
     d = _PROC / str(pid)
     try:
-        if not _marked(pid) or d.stat().st_uid != os.getuid():
+        if d.stat().st_uid != os.getuid():
             return 0
         return int((d / "statm").read_text().split()[1]) * _PAGE_KB
     except (OSError, ValueError, IndexError):
         return 0                                    # gone meanwhile, or not this user's to read
 
 
-def _session_of(pid: int) -> Optional[str]:
-    try:
-        env = (_PROC / str(pid) / "environ").read_bytes()
-    except OSError:
-        return None
-    have = dict(v.split(b"=", 1) for v in env.split(b"\0") if b"=" in v)
-    session = have.get(b"SWARM_APP_SESSION_ID", b"").decode(errors="replace")
+def _largest_command(at_least_kb: int) -> Optional[int]:
+    """The largest marked process of *at_least_kb* or more. Largest first, so that few
+    environments are read."""
+    sizes = ((_rss_kb(int(p)), int(p)) for p in os.listdir(_PROC) if p.isdigit())
+    large = sorted((s for s in sizes if s[0] >= at_least_kb), reverse=True)
+    return next((pid for _, pid in large if _marked(_environ(pid))), None)
+
+
+def _session_of(env: dict[bytes, bytes]) -> Optional[str]:
+    session = env.get(b"SWARM_APP_SESSION_ID", b"").decode(errors="replace")
     if session:
         return session
     from core import caller_identity
-    caller = caller_identity.resolve(have.get(caller_identity.ENV.encode()))
+    caller = caller_identity.resolve(env.get(caller_identity.ENV.encode()))
     return caller.id if caller is not None and caller.kind == "agent" else None
 
 
@@ -196,21 +225,21 @@ def end_largest(at_least_kb: int = 0, when: Any = None) -> Optional[Ended]:
 
 def _end_largest(at_least_kb: int, when: Any) -> Optional[Ended]:
     m = _meminfo()
-    if (when is not None and not when(m)) or _marked("self"):
+    if (when is not None and not when(m)) or _marked(_environ("self")):
         return None
-    rss, pid = max(((_command_rss_kb(int(p)), int(p)) for p in os.listdir(_PROC) if p.isdigit()), default=(0, 0))
-    if rss < at_least_kb:
+    pid = _largest_command(at_least_kb)
+    if pid is None:
         return None
     try:
         fd = os.pidfd_open(pid)                     # from here on the number cannot become another process
     except ProcessLookupError:
         return None
     try:
-        rss = _command_rss_kb(pid)
-        if rss < at_least_kb:                       # it ended meanwhile, or the number is another's
+        rss, env = _rss_kb(pid), _environ(pid)
+        if rss < at_least_kb or not _marked(env):                       # it ended meanwhile, or the number is another's
             return None
         name = " ".join((_PROC / str(pid) / "comm").read_text().split()) or "?"
-        ended = Ended(pid, name, rss, m["MemAvailable"], m["MemTotal"], _session_of(pid))
+        ended = Ended(pid, name, rss, m["MemAvailable"], m["MemTotal"], _session_of(env))
         with _lock:
             _untold.append(ended)                   # before the kill: the command's own result can tell it
         try:
@@ -244,22 +273,39 @@ def _watch(stopped: threading.Event) -> None:
             wait = WAIT_MAX_S
 
 
+def _not_started(why: str, level: int = logging.WARNING) -> bool:
+    logger.log(level, "command_memory.not_started: %s; no command is ended when this machine runs out of memory", why)
+    return False
+
+
 def start() -> bool:
-    """Start the guard (one per process); False where there is nothing to guard with."""
+    """Start the guard (one per process); False where there is nothing to guard with. Either
+    way one log line says so."""
     global _guard
-    if not sys.platform.startswith("linux") or not hasattr(os, "pidfd_open") or _marked("self"):
-        return False
+    if not sys.platform.startswith("linux"):
+        return _not_started("not Linux", logging.INFO)
+    if not hasattr(os, "pidfd_open"):
+        return _not_started("this Python or kernel has no pidfd_open")
+    if _marked(_environ("self")):
+        return _not_started("an agent's command started this backend, and only a backend outside it can guard the machine",
+                            logging.INFO)
     try:
         os.close(os.pidfd_open(os.getpid()))        # a sandbox may refuse the call
     except OSError as exc:
-        _log_once("no guard on this machine", exc)
-        return False
+        return _not_started(f"pidfd_open is refused ({type(exc).__name__}: {exc})")
+    try:
+        m = _meminfo()
+        _short(m)
+    except (OSError, ValueError, LookupError) as exc:
+        return _not_started(f"the machine's memory cannot be read ({type(exc).__name__}: {exc})")
     with _lock:
         if _guard is None or not _guard[0].is_alive():
             stopped = threading.Event()
             thread = threading.Thread(target=_watch, args=(stopped,), name="swarm-command-memory", daemon=True)
             _guard = (thread, stopped)
             thread.start()
+            logger.info("command_memory.started: total=%dMB, the largest command is ended below %dMB available",
+                        m["MemTotal"] // 1024, low_kb(m["MemTotal"]) // 1024)
     return True
 
 
