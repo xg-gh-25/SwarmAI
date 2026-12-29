@@ -14,6 +14,9 @@ store's limits. Invariants:
     (a missing or empty index, no commit yet, a merge conflict, a linked worktree, a
     detached HEAD, the untracked cache on): it adds objects and its own ref and changes
     no other byte under the repository, and a discard after it is undone by a restore;
+  - a save in a merge conflict keeps every version git holds of the conflicted paths, and a
+    restore makes them conflicted again, never over a resolution staged since; a repository
+    with nothing in it has nothing to save;
   - a stash save keeps every entry's commit; a restore stores the dropped ones back;
   - only what cannot be kept raises PreserveError: not a repository, the untracked
     limit, submodule.recurse;
@@ -36,6 +39,10 @@ def _store(tmp_path, monkeypatch):
     for k, v in {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                  "GIT_COMMITTER_EMAIL": "t@t"}.items():
         monkeypatch.setenv(k, v)
+    # in a SwarmAI session `git` is the installed app's shim, which saves (or refuses) the
+    # discards these tests run themselves: they are about this module, so git is git
+    monkeypatch.setenv("PATH", os.pathsep.join(
+        d for d in os.environ.get("PATH", "").split(os.pathsep) if "exec-shims" not in d))
 
 
 def _g(repo, *a) -> str:
@@ -440,6 +447,123 @@ def test_git_save_of_a_merge_keeps_a_staged_resolution_even_when_the_files_match
     assert e is not None and e.detail["conflicted"] is True
     assert _g(repo, "show", e.detail["commit"] + "^2:g.txt") == "g resolved\n"
     assert _g(repo, "show", e.detail["commit"] + "^2:t.txt") == "main\n"   # our side
+
+
+def _stages(repo) -> list:
+    return _g(repo, "ls-files", "-u").splitlines()
+
+
+def test_a_repository_with_nothing_in_it_has_nothing_to_save(tmp_path):
+    fresh = tmp_path / "fresh"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(fresh)], check=True)
+    assert preserve.preserve_git_worktree(str(fresh)) is None
+    assert preserve.list_entries() == []
+
+
+@pytest.mark.parametrize("discard", [
+    ["reset", "-q", "--hard"], ["checkout", "-q", "--ours", "t.txt"],
+    ["checkout", "-q", "HEAD", "--", "t.txt"], ["merge", "--abort"]])
+def test_git_restore_makes_the_paths_conflicted_again(repo, discard):
+    _conflict(repo)
+    stages, text = _stages(repo), (repo / "t.txt").read_text()
+    assert len(stages) == 3 and "<<<<<<<" in text
+    e = preserve.preserve_git_worktree(str(repo))
+    assert _stages(repo) == stages                             # the save changes nothing
+    _g(repo, *discard)
+    said = preserve.restore(e.id)
+    assert _stages(repo) == stages and (repo / "t.txt").read_text() == text
+    # a reset ends the merge, and a commit after the restore would be no merge commit
+    assert ("merge itself has ended" in said) == (discard[0] in ("reset", "merge"))
+    # the conflict can be resolved from it like any other
+    _g(repo, "checkout", "-q", "--theirs", "t.txt")
+    assert (repo / "t.txt").read_text() == "other\n"
+
+
+def test_git_stages_outlive_a_garbage_collection_and_go_with_the_entry(repo):
+    """The versions of a conflict may be on no branch (a stash that was dropped): the save
+    itself keeps them, and stays one ref a stash command reads."""
+    (repo / "t.txt").write_text("stashed\n")
+    _g(repo, "stash", "push", "-q")
+    (repo / "t.txt").write_text("main\n")
+    _g(repo, "commit", "-qam", "m")
+    subprocess.run(["git", "-C", str(repo), "stash", "pop", "-q"], capture_output=True)
+    stages = _stages(repo)
+    assert len(stages) == 3
+    e = preserve.preserve_git_worktree(str(repo))
+    assert len(e.refs) == 1
+    _g(repo, "reset", "-q", "--hard")
+    _g(repo, "stash", "drop", "-q")
+    _g(repo, "reflog", "expire", "--expire=now", "--all")
+    _g(repo, "gc", "-q", "--prune=now")
+    _g(repo, "stash", "show", e.detail["commit"])
+    preserve.restore(e.id)
+    assert _stages(repo) == stages
+
+
+def test_git_save_keeps_a_deleted_side_and_any_path_name(repo):
+    names = ['"quoted.txt', "with space.txt", "dir/new\nline.txt"]
+    (repo / "dir").mkdir()
+    for n in names:
+        (repo / n).write_text("base\n")
+    _g(repo, "add", "-A")
+    _g(repo, "commit", "-qm", "n")
+    _g(repo, "checkout", "-qb", "other")
+    for n in names:
+        (repo / n).write_text("other\n")
+    _g(repo, "commit", "-qam", "o")
+    _g(repo, "checkout", "-q", "main")
+    (repo / names[0]).write_text("main\n")
+    _g(repo, "rm", "-q", *names[1:])
+    _g(repo, "commit", "-qam", "m")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "other"], capture_output=True)
+    stages = _stages(repo)
+    assert len(stages) == 3 + 2 + 2                # changed on both sides; deleted on ours
+    before = _work_files(repo)
+    e = preserve.preserve_git_worktree(str(repo))
+    _g(repo, "reset", "-q", "--hard")
+    preserve.restore(e.id)
+    assert _stages(repo) == stages and _work_files(repo) == before
+
+
+def test_git_save_of_a_conflict_whose_files_all_match_head(repo):
+    """Nothing but the conflict itself differs from HEAD: a discard still loses it."""
+    _conflict(repo)
+    os.unlink(repo / "u.txt")
+    (repo / "t.txt").write_text("main\n")
+    stages = _stages(repo)
+    e = preserve.preserve_git_worktree(str(repo))
+    assert e is not None
+    _g(repo, "reset", "-q", "--hard")
+    preserve.restore(e.id)
+    assert _stages(repo) == stages
+
+
+def test_git_restore_does_not_undo_a_resolution_staged_since_unless_forced(repo):
+    _conflict(repo)
+    stages, text = _stages(repo), (repo / "t.txt").read_text()
+    e = preserve.preserve_git_worktree(str(repo))
+    (repo / "t.txt").write_text("resolved\n")
+    _g(repo, "add", "t.txt")
+    (repo / "t.txt").write_text(text)              # only the index holds the resolution now
+    said = preserve.restore(e.id)
+    assert said.startswith("not restored") and "t.txt" in said
+    assert _g(repo, "show", ":t.txt") == "resolved\n"
+    said = preserve.restore(e.id, force=True)
+    assert "saved the current state as" in said and _stages(repo) == stages
+    newest = preserve.list_entries()[-1]
+    assert _g(repo, "show", newest["commit"] + "^2:t.txt") == "resolved\n"
+
+
+def test_git_restore_does_not_undo_a_conflict_resolved_by_deleting_unless_forced(repo):
+    _conflict(repo)
+    stages = _stages(repo)
+    e = preserve.preserve_git_worktree(str(repo))
+    _g(repo, "rm", "-q", "-f", "t.txt")
+    said = preserve.restore(e.id)
+    assert said.startswith("not restored") and "t.txt" in said
+    assert not (repo / "t.txt").exists() and _stages(repo) == []
+    preserve.restore(e.id, force=True)
+    assert _stages(repo) == stages and "<<<<<<<" in (repo / "t.txt").read_text()
 
 
 def test_git_save_refuses_a_head_whose_commit_is_missing(repo):

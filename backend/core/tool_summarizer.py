@@ -31,7 +31,7 @@ import re
 import logging
 from typing import Any, Optional
 
-from core.credential_patterns import IDENTIFIER_VALUE, redact_credentials
+from core.credential_patterns import IDENTIFIER_VALUE, mask_values, redact_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,9 @@ def _redact_named(text: str, keep_identifiers: bool = False) -> str:
     """Name-anchored secrets (display only — too broad for channel prose). A URL's
     ``user:password@`` for any scheme is masked by ``redact_credentials``, which runs
     first. *keep_identifiers*: see ``redact_tool_text``."""
-    text = _NAMED_SECRET.sub(lambda m: _mask_named(m, keep_identifiers), text)
+    text = mask_values(_NAMED_SECRET, text,
+                       lambda m: (m.start("qv" if m.group("q") else "uv"), bool(m.group("q"))),
+                       lambda m: _mask_named(m, keep_identifiers))
     text = _SECRET_FLAG_ARG.sub(lambda m: m.group(1) + "[REDACTED]", text)
     return _BASIC_AUTH.sub(lambda m: m.group(1) + "[REDACTED]", text)
 

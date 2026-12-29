@@ -22,6 +22,11 @@ for the transcript is saved whole by the CLI before the hook runs
 (``persistedOutputPath``, in the session's ``tool-results/``; the hook sees only its
 first 30 000 characters): that file is masked in place.
 
+What is certainly no credential stays readable: a test result (``'pass': 12``), true /
+false / null, an object or array that opens, a time, the name in a secret's ARN
+(``core.credential_patterns.plain_value_end``). A wrong result misleads the reader, and a
+``[REDACTED]`` it copies into a file breaks the file.
+
 File tools (``FILE_TOOLS``) are masked too (``_mask_file_output``), except for source
 the agent edits from: a file in a git working tree, where a masked line could no longer
 be matched by an Edit. Even there a credential file name (``.env``, ``*.pem``,

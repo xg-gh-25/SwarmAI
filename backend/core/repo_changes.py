@@ -145,7 +145,13 @@ def _first_line(path: str) -> "str | None":
 
 
 def origin_key(root: str) -> "str | None":
-    """``clone_key`` of the ``origin`` remote of the repository at *root* (a checkout or a
+    """``clone_key`` of the ``origin`` remote of the repository at *root* (``origin_url``):
+    None when it has none, or one that rule does not accept."""
+    return clone_key(origin_url(root))
+
+
+def origin_url(root: str) -> "str | None":
+    """The ``origin`` remote of the repository at *root* as written (a checkout or a
     linked worktree, whose config is its common git directory's), read from the config
     file itself: no git runs in a path a tool call names, and only regular files are
     opened. None when *root* holds no git directory, has no origin, or its config cannot
@@ -184,7 +190,7 @@ def origin_key(root: str) -> "str | None":
                             value = value[1:].split('"', 1)[0]
                         else:
                             value = re.split(r"\s[#;]", value, 1)[0].strip()
-                        return clone_key(value)
+                        return value
     except (OSError, ValueError):
         return None
     return None

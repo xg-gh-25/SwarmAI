@@ -388,10 +388,22 @@ _URL_CREDENTIAL: Final[_UrlCredentialShape] = _UrlCredentialShape()
 # Bounded, each start costs a constant: a user name over 128 or a password over 256
 # characters is not matched (no real basic-auth value is that long).
 _FLAG_WS: Final[str] = r"(?:[^\S\n]{1,16}+(?:\\\n[^\S\n]{0,16}+)?|\\\n[^\S\n]{0,16}+)"
+# A clock time behind a ``-u`` that means UTC or "patch", not a user (``date -u
+# +%Y-%m-%dT23:59:59Z``, ``git log -u --since=2026-01-02T10:00:00Z``): the hour looks like a
+# user name and the minutes like its password. Only a time that follows a date, or a
+# ``date`` format (``+…%H:%M``), and only when nothing else is put on to it.
+_FLAG_TIME: Final[str] = (
+    r"""['"]?(?:\+[^\s:'"]{0,64}?%[HIkl]"""
+    r"""|(?:\+[^\s:'"]{0,64}?|-{1,2}[\w-]{1,32}=|d)?"""
+    r"""(?:(?:\d{4}|%Y)-?(?:\d\d|%m)-?(?:\d\d|%d)|%F)[T_]?(?:[01]\d|2[0-4]|%[HIkl]))"""
+    r""":(?:[0-5]\d|%M)(?::(?:[0-5]\d|60|%S))?(?:[.,](?:\d{1,9}|%\d?N))?"""
+    r"""(?:Z|%:{0,2}z|[+-]\d\d:?\d\d)?(?:[\s'";|&)`]|$)""")
 _USER_PASS: Final[re.Pattern] = re.compile(
     r"""(?<![\w-])((?:-[A-Za-z]{0,16}+(?<=[uU])""" + _FLAG_WS + r"""?"""
     r"""|-[uU](?=[^\s:'"()$]{1,128}+:)"""  # attached: -uadmin:pass
     r"""|--(?:proxy-)?user(?:""" + _FLAG_WS + r"""|=)))"""
+    # a date with a clock time is not one either (``_FLAG_TIME``): date -u +%Y-%m-%dT%H:%M
+    r"""(?!""" + _FLAG_TIME + r""")"""
     # uid:gid (both all digits) is not a credential: docker -u 1000:1000
     r"""(?!['"]?\d{1,12}+:\d{1,12}+(?:[\s'";|&)]|$))"""
     # the user part is never a ``$(...)`` / ``$VAR`` expression (docker -u $(id -u):$(id -g))
@@ -421,6 +433,112 @@ _CREDENTIAL_PATTERNS: Final[tuple[Union[re.Pattern, _UrlCredentialShape, _PemBlo
 )
 
 
+# --- What stands behind a secret's name and is no credential -------------------
+# A test result (``Counter({'pass': 12})``, ``"last_pass":{"at": …``), a switch, a time, or
+# the name of a stored secret. Masking one tells the reader a wrong result, and a masked
+# ``{`` breaks the JSON around it. Everything here is read at the value's own place in the
+# text and only when nothing else is put on to it, so ``12ab`` or ``{x9Fk`` stays masked.
+# (A backslash ends one only as an escaped quote or line break, in JSON inside a string.)
+_ENDS: Final[str] = r"(?:[\s'\",;]|\\(?:['\"]|[nrt](?!\w))|</[A-Za-z]|$)"
+_VALUE_ENDS: Final[str] = r"(?=[)\]}]*\.?" + _ENDS + r")"
+_LITERAL: Final[re.Pattern] = re.compile(r"(?:true|false|null|True|False|None)" + _VALUE_ENDS)
+#: group 1: the digits before the point
+_NUMBER: Final[re.Pattern] = re.compile(r"[-+]?(\d+)(?:\.\d+)?(?:[eE][-+]?\d{1,3})?%?" + _VALUE_ENDS)
+#: an object or array that opens here: brackets, then a quote, a space or its end
+_OPENS: Final[re.Pattern] = re.compile(
+    r"[\[{]++(?=[\s'\"]|\\(?:['\"]|[nrt](?!\w))|$|[\]})]+\.?" + _ENDS + r")")
+#: a list that opens here with a count (``_COUNT_DIGITS``) or a switch
+_OPENS_LIST: Final[re.Pattern] = re.compile(
+    r"\[++(?=(?:[-+]?\d{1,5}(?:\.\d+)?|true|false|null)" + _VALUE_ENDS + r")")
+_TIME: Final[re.Pattern] = re.compile(
+    r"(?:\d{4}-\d\d-\d\d(?:[T ](?:[01]\d|2[0-4]):[0-5]\d(?::[0-5]\d(?:[.,]\d{1,9})?)?)?"
+    r"|(?:[01]\d|2[0-4]):[0-5]\d(?::[0-5]\d(?:[.,]\d{1,9})?)?)(?:Z|[+-]\d\d:?\d\d)?" + _VALUE_ENDS)
+#: an AWS Secrets Manager ARN names a secret and holds nothing of it: up to its ``secret:``,
+#: then the name, with the JSON key and version a task definition may put behind it
+_ARN_HEAD: Final[str] = (r"arn:aws[\w-]{0,16}:secretsmanager:(?:\$\{[\w:.]{1,64}\}|[\w*$<>{}-]{0,64})"
+                         r":(?:\$\{[\w:.]{1,64}\}|[\w*$<>{}-]{0,64}):")
+_ARN_NAME: Final[str] = (r"[\w/+.@*?<>{}$-]{1,512}+(?::[A-Za-z_]{1,128}+(?::(?:AWS[A-Z]+)?(?::[0-9a-f-]{0,36})?)?)?"
+                         r"(?=[)\]}>.:!?|`*]*(?:[\s'\",;\\<]|$))")
+_ARN_BEFORE: Final[re.Pattern] = re.compile(r"(?<![\w-])" + _ARN_HEAD + r"\Z")
+_ARN_NAME_AT: Final[re.Pattern] = re.compile(_ARN_NAME)
+_ARN_AT: Final[re.Pattern] = re.compile(_ARN_HEAD + r"secret:" + _ARN_NAME)
+_ARN_WINDOW: Final[int] = 256
+
+_PASSWORD_NAME: Final[re.Pattern] = re.compile(r"(?i)(?:password|passwd|pwd)\Z")
+#: words before ``pass`` that make it a count or a round of a test, not a password. Any other
+#: word (``db_pass``, ``smtpPass``) names whose password it is: an unknown one is a password
+_COUNTED_PASS: Final[frozenset[str]] = frozenset({
+    "n", "num", "count", "total", "last", "first", "prev", "previous", "next", "max", "min",
+    "avg", "rate", "pct", "percent"})
+#: digits a count may have. One more is a one-time code, and a longer run behind ``pass``,
+#: ``token`` or ``api_key`` can be the credential itself
+_COUNT_DIGITS: Final[int] = 5
+
+
+def _number_digits(name: str) -> int:
+    """How many digits a bare number behind the key *name* may have and still be no
+    credential: none behind a name that means a password (``password``, ``DB_PWD``,
+    ``db_pass``: passwords made of digits only are real)."""
+    words = [w.lower() for w in _NAME_WORD_SPLIT.split(name) if w]
+    if _PASSWORD_NAME.search(name) or not words:
+        return 0
+    counted = words == ["pass"] or (words[-1] == "pass" and words[-2] in _COUNTED_PASS)
+    return _COUNT_DIGITS if counted or not words[-1].endswith("pass") else 0
+
+
+def plain_value_end(text: str, key_at: int, name: str, at: int, quoted: bool) -> "int | None":
+    """Where the value at ``text[at:]`` behind the key *name* (which starts at *key_at*) ends
+    when it is certainly no credential, else None (the caller masks it as before):
+
+    - unquoted: true / false / null, a number (``_number_digits``; never behind a
+      ``--flag=``, whose value a program takes as the credential), or an object or array
+      that opens here (the end is then right behind the bracket: what is inside is read on
+      its own, ``mask_values``);
+    - a date or a clock time, except behind a flag or a name that means a password;
+    - the name of a secret in an AWS Secrets Manager ARN, or such an ARN as the value."""
+    # ``--token=123456``: what a program is given behind such a flag is used as one
+    flag = name.startswith("-") or text[max(0, key_at - 1):key_at] == "-"
+    digits = 0 if flag else _number_digits(name)
+    if not quoted:
+        m = _LITERAL.match(text, at) or _OPENS.match(text, at)
+        if m is None and digits:
+            m = _OPENS_LIST.match(text, at)
+        if m is None:
+            m = _NUMBER.match(text, at)
+            if m is not None and len(m.group(1)) > digits:
+                m = None
+        if m is None and name.lower() == "secret" and _ARN_BEFORE.search(
+                text, max(0, key_at - _ARN_WINDOW), key_at):
+            m = _ARN_NAME_AT.match(text, at)
+        if m is not None:
+            return m.end()
+    m = _ARN_AT.match(text, at) or (_TIME.match(text, at) if digits else None)
+    return m.end() if m is not None else None
+
+
+#: the key of an assignment, at its start (its closing quote and the ``=`` / ``:`` follow)
+_KEY_AT: Final[re.Pattern] = re.compile(r"[\w-]+")
+
+
+def mask_values(pattern: re.Pattern, text: str, value_of, mask) -> str:
+    """``pattern.sub(mask, text)`` for a ``key = value`` *pattern* whose match starts at the
+    key, except that a value ``plain_value_end`` knows as no credential stays, and reading
+    goes on right behind it: a secret inside an object that opens there is still found.
+    *value_of*: the match's ``(start of its value, whether it is quoted)``."""
+    out: list[str] = []
+    last = pos = 0
+    while (m := pattern.search(text, pos)) is not None:
+        at, quoted = value_of(m)
+        key = _KEY_AT.match(text, m.start())
+        end = plain_value_end(text, m.start(), key.group(0) if key else "", at, quoted)
+        if end is None:
+            out.append(text[last:m.start()] + mask(m))
+            last = pos = m.end()
+        else:
+            pos = end                    # behind the key, so the reading always advances
+    return "".join(out) + text[last:] if out else text
+
+
 def _mask_group(m: re.Match) -> str:
     """*m* with only its value (the group that matched) replaced by ``[REDACTED]``."""
     g = next(i for i in range(1, (m.re.groups or 0) + 1) if m.group(i))
@@ -435,7 +553,9 @@ def redact_credentials(text: str, *, keep_identifiers: bool = False,
     Targets specific secret formats (AWS keys and session tokens, PEM blocks, prefixed provider
     tokens, bearer tokens, secret assignments, the credential values inside URLs,
     ``-u user:pass``) — NOT
-    generic high-entropy strings, so legitimate base64/SHA content survives.
+    generic high-entropy strings, so legitimate base64/SHA content survives. A value that is
+    certainly none (a number, true / false / null, an object that opens, a time, the name in a
+    secret's ARN: ``plain_value_end``) is kept.
 
     *keep_identifiers*: an unquoted assignment value that is a name in code
     (``IDENTIFIER_VALUE``) is kept, for text the model reads (a tool's output).
@@ -465,7 +585,13 @@ def redact_credentials(text: str, *, keep_identifiers: bool = False,
         whole, s, e = m.group(0), m.start(g) - m.start(), m.end(g) - m.start()
         return whole[:s] + _REDACTED + whole[e:]
 
-    text = (_COMMAND_ASSIGN if command_output else _SECRET_ASSIGN).sub(_mask_assign, text)
+    def _value_of(m: re.Match) -> "tuple[int, bool]":
+        g = next(i for i in (1, 2, 3) if m.group(i))
+        # group 3 may follow a quote it could not close (a value with a space in it)
+        return m.start(g), g != 3 or text[m.start(g) - 1] in "'\""
+
+    text = mask_values(_COMMAND_ASSIGN if command_output else _SECRET_ASSIGN, text,
+                       _value_of, _mask_assign)
     # Basic auth on a curl / wget line: keep ``-u user:``, mask the password.
     text = _USER_PASS.sub(_mask_user_pass, text)
     return text

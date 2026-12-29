@@ -664,14 +664,10 @@ def test_idle_stop_sends_the_policy_the_person_asked_for(monkeypatch):
         cli.main(["idle-stop", "--hive", "h1", "--minutes", "forever"])
 
 
-def test_a_plan_is_written_only_through_the_cli():
-    """A plan's owner is the session its request names: a direct call could name another
-    session's plan, so the gate refuses it and points at `plan write` (only the CLI names
-    this session); a read goes through `plan show`."""
-    for cmd in ("curl -X POST http://127.0.0.1:18321/api/swarm-out/plans -d @p.json",
-                "curl 'http://127.0.0.1:18321/api/swarm-out/plans?session=s-other'"):
-        op = swarm_out_ops.agent_limited_match(cmd)
-        assert op is not None and op.name in ("plan.write", "plan.view")
-        out = _decide("s-abc123", cmd, {"command": cmd})
-        assert out is not None and "plan write" in json.dumps(out)
-    assert swarm_out_ops.agent_limited_match('"$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file p.json') is None
+def test_a_direct_call_to_the_dispatch_plans_is_not_refused():
+    """The routes decide whose plan a request may write, from its caller credential
+    (tests/test_swarm_out_plans.py): the gate has no say in it."""
+    url = "http://127.0.0.1:18321/api/swarm-out/plans"
+    for cmd in (f"curl -s '{url}?session=s-1' | jq .", f"curl -X POST {url} -d @p.json",
+                f"curl -X POST {url}/pl_0123abcd/finish"):
+        assert _user_only_deny(cmd) is None, cmd

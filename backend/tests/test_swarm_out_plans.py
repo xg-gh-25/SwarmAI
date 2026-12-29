@@ -13,6 +13,7 @@ Questions answered:
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,8 +26,6 @@ SID, OTHER = "s-abc123", "s-zzz999"
 def _as(sid):
     """A request from the agent of session *sid* (what routers/swarm_out reads the caller
     from: request.state.caller)."""
-    from types import SimpleNamespace
-
     from core.caller_identity import Caller
     return SimpleNamespace(state=SimpleNamespace(caller=Caller("agent", sid)))
 
@@ -120,6 +119,16 @@ def test_only_the_owner_rewrites_a_plan_and_the_routes_answer_with_the_picture(h
         asyncio.run(routes.plan_write(routes.PlanBody(session=OTHER, **_plan()), _as(SID)))
     assert e.value.status_code == 403
     assert asyncio.run(routes.plans(session=OTHER))["plans"] == []
+    # nor does it change the other's plan: 403 when it names that session, 400 as itself
+    kept = sp.load(pid)
+    for named, status in ((SID, 403), (None, 400)):
+        for call in (lambda r: routes.plan_write(routes.PlanBody(session=named, plan=pid, **_plan()), r),
+                     lambda r: routes.plan_finish(pid, routes.PlanFinishBody(session=named), r),
+                     lambda r: routes.plan_forget(pid, routes.PlanFinishBody(session=named), r)):
+            for request in (_as(OTHER), SimpleNamespace(state=SimpleNamespace())):   # an agent, no credential
+                with pytest.raises(HTTPException) as e:
+                    asyncio.run(call(request))
+                assert e.value.status_code == status and "session" in e.value.detail and sp.load(pid) == kept
 
 
 def test_a_written_plan_names_the_decisions_close_to_each_package_not_sent_yet(host, monkeypatch, capsys):

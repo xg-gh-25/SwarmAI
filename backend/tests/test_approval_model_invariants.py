@@ -356,6 +356,41 @@ def test_a_failed_save_refuses_the_discard(tmp_path, shims):
     assert (repo / ".gitmodules").read_text() == "work of another length\n"
 
 
+def test_a_discard_in_an_empty_repository_is_allowed(tmp_path, shims):
+    """Nothing tracked, staged or untracked: nothing to save, so nothing to refuse."""
+    repo = tmp_path / "empty"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    out = shims.run("git reset --hard", repo)
+    assert out.returncode == 0 and "SwarmAI" not in out.stderr, out.stderr
+    assert _refs(repo) == []
+
+
+@pytest.mark.parametrize("cmd", ["git checkout --ours -- '{f}'", "git checkout --theirs -- '{f}'",
+                                 "git checkout HEAD~1 -- '{f}'", "git reset --hard"])
+@pytest.mark.parametrize("name", ["f.txt", '"quoted" name.txt'])
+def test_a_discard_while_a_conflict_is_resolved_is_saved_and_allowed(tmp_path, shims, cmd, name):
+    """A merge conflict is where these commands are used. The save holds the file with its
+    conflict markers and every version git has of it, and a restore puts both back."""
+    repo = _repo(tmp_path / "repo")
+    (repo / name).write_text("base\n")
+    _g(repo, "add", "-A")
+    _g(repo, "commit", "-qm", "b")
+    _g(repo, "checkout", "-qb", "side")
+    (repo / name).write_text("theirs\n")
+    _g(repo, "commit", "-qam", "s")
+    _g(repo, "checkout", "-q", "-")
+    (repo / name).write_text("ours\n")
+    _g(repo, "commit", "-qam", "o")
+    _g(repo, "merge", "-q", "side", check=False)
+    stages, text = _g(repo, "ls-files", "-u"), (repo / name).read_text()
+    assert len(stages.splitlines()) == 3 and "<<<<<<<" in text
+    out = shims.run(cmd.format(f=name), repo)
+    assert out.returncode == 0, out.stderr
+    assert (repo / name).read_text() != text and len(_refs(repo)) == 1
+    preserve.restore(preserve.list_entries()[-1]["id"], force=True)
+    assert _g(repo, "ls-files", "-u") == stages and (repo / name).read_text() == text
+
+
 class _Daemon(BaseHTTPRequestHandler):
     """The daemon's foreign-uncommitted route, as the git shim's helper reads it."""
     found: list = []

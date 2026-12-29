@@ -475,11 +475,10 @@ def test_plan_finish_calls_the_finish_route(cli, capsys):
         cli["mod"].main(["plan", "finish", "--plan", "../x"])
 
 
-def test_plan_finish_is_an_owner_agent_op_given_through_the_cli():
+def test_plan_finish_is_an_owner_agent_op():
     from core import swarm_out_ops
     op = swarm_out_ops.match("POST", "/api/swarm-out/plans/pl_0123abcd/finish")
     assert op is not None and op.name == "plan.finish" and op.callers == {swarm_out_ops.OWNER}
-    assert "plan.finish" in swarm_out_ops.AGENT_LIMITED
 
 
 @pytest.fixture

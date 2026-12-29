@@ -310,7 +310,9 @@ implementations in `security_hooks.py`). By category:
    /api/system/foreign-uncommitted`, naming the session and files) or the save cannot cover
    it (`clean -x` / `-ff`, `--recurse-submodules`), else saved under
    `refs/swarm-preserved/<id>` (`core/preserve.py`; restore with `py -m core.preserve restore
-   <id>`) and run; a failed save refuses; a git alias is judged as what it expands to, and
+   <id>`; a save made in a merge conflict also holds every version git has of the
+   conflicted paths, and the restore makes them conflicted again) and run; a failed save
+   refuses; a git alias is judged as what it expands to, and
    a shell alias (`!…`) is refused: git runs its script with its own directory first on
    `PATH`, past the shim. What git itself starts (a hook, a diff or merge driver, a pager,
    an editor) runs past the shims the same way; the shims do not judge it. The
@@ -425,7 +427,8 @@ implementations in `security_hooks.py`). By category:
    and `repo_guidance_pre` (PreToolUse, Write|Edit|MultiEdit|NotebookEdit): the first time a
    session touches a git repo, its `AGENTS.md`, `CLAUDE.md` and `.swarmai/review.md` go into
    context (`core/repo_guidance.py`); bound repos as norms, others as unconfirmed; never a
-   deny. Two hooks' `hookSpecificOutput.additionalContext` on one matcher are joined, not
+   deny. Once per session per repo: another worktree or clone gives only the files that
+   differ there; after a compaction (PostCompact) the next touch gives them again. Two hooks' `hookSpecificOutput.additionalContext` on one matcher are joined, not
    overwritten (`hook_builder._merge_specific`).
    `shared_checkout` / `shared_checkout_pre` (same matchers): the first time a session works
    in a repo where another live session has files it wrote that git still reports as

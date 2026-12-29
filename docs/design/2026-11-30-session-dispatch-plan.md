@@ -1,7 +1,7 @@
 ---
 title: 派单计划 — 对话会话做 conductor 时，也有一份系统认得的计划和依赖图
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-29
 project: SwarmAI
 status: r4 design。r3（方案 A、B1、B2、C）已实现并落地；r4（§14）是剩下的全部，按原因分组，用会话计划 pl_b009c299 执行
 tags: [swarm-out, conductor, hive, dag, plan]
@@ -117,7 +117,7 @@ ready  —
 （CLI 的输出和其它 Swarm Out 命令一样是英文。没派的包的上游交回 answer / document 或在另一个 Brain 时，图下面多一行 `note  …`，§4.2。）
 
 - 单独一单的 `dispatch` 不要求计划。~~不写计划的 `dispatch-many` 完全不变~~：已被 `docs/design/2026-11-30-runs-grouped-by-plan.md` §4.1 取代，`dispatch-many` 要标题，写一份计划，再把它的包一次批量派出；多单派发从此都有计划，skill 第 4 步照此写。
-- 操作登记表加两行：`plan.write`（`POST /plans`，owner_agent）、`plan.view`（`GET /plans`，person、owner_agent；read）。包的派发走已有的 `task.spec`、`task.dispatch`（body 里带 `plan`），没有自己的路由；登记表的每一行都必须是一条真的路由（`tests/test_swarm_out_ops.py`），所以 r2 写的第三行 `plan.dispatch` 去掉了。两行都在 `AGENT_LIMITED` 里：计划的 owner 是请求里写的会话，只有 CLI 写的是本会话（`SWARM_APP_SESSION_ID`），直接用 curl 调会被 `run_owner_gate` 拒（gate 按路径匹配，读也一起走 `plan show`）；App 里的人照常读。
+- 操作登记表加两行：`plan.write`（`POST /plans`，owner_agent）、`plan.view`（`GET /plans`，person、owner_agent；read）。包的派发走已有的 `task.spec`、`task.dispatch`（body 里带 `plan`），没有自己的路由；登记表的每一行都必须是一条真的路由（`tests/test_swarm_out_ops.py`），所以 r2 写的第三行 `plan.dispatch` 去掉了。两行都不在 `AGENT_LIMITED` 里（2026-12-29 去掉，`plan.finish` 也是）：计划归谁由路由定，agent 的会话取自它自己的调用方凭证，请求里写别的会话就是 403（`routers/swarm_out._session_of`），没有凭证的写请求是 401；gate 不管计划。
 
 ### 4.4 人处理了一单，派它的会话被叫醒一次（通用，A、B 都做）
 
@@ -328,7 +328,7 @@ W4、W6、W7、W9 互不碰同一个文件，同时派；W5 和 W4 都要改 `ne
   ⑤ Swarm Run 卡的计划放在子单列表上面，`swarm_run.view` 去掉 `not_dispatched`（§4.5）；B2 的"先在 `RunList` 里给已派子单保留 `after`"这一临时步骤不需要了：A5 在同一个改动里直接换成计划组件。
   ⑥ P1、P3、P4 的测试文件按实际位置改（§9）。
   ⑦ 计数挪进 `dispatch_plan.reserve` 后，原来测 `swarm_run._INFLIGHT` / `_DISPATCH_LOCK` 的测试改指 `dispatch_plan`（不然它们在测一个没人读的名字）。
-  ⑧ 审查后：`plan.write` / `plan.view` 进 `AGENT_LIMITED`（只走 CLI）；"派到一半"在除 `SwarmOutMaybeSent` 以外的任何结束后都按"派发记录里有没有这一行"决定去留；"先于上游派出"按派出时上游的每一单判断；包的字段长度和一单派发能带的一样（写计划时就拒）。
+  ⑧ 审查后：~~`plan.write` / `plan.view` 进 `AGENT_LIMITED`（只走 CLI）~~（2026-12-29 去掉，见 §4.3）；"派到一半"在除 `SwarmOutMaybeSent` 以外的任何结束后都按"派发记录里有没有这一行"决定去留；"先于上游派出"按派出时上游的每一单判断；包的字段长度和一单派发能带的一样（写计划时就拒）。
 - r4（2026-11-30）：§14，剩下的全部：EVALUATE 拆开和 PLAN 分组生成计划草稿、有计划没单子时也有 Runs tab、Hive 交回的生成文件和功能回放、`test_hive_return.py` 提速、`plan_metrics`、前端上线；用 pl_b009c299 执行。
 - r4.2（2026-11-30）：W7 实现 `scripts.plan_metrics` 时把 §14.3 四个量的口径按代码写明（会话怎么分组、间隔从哪到哪、墙钟、`--days`、为什么只读 settle 记录）。
 - r4.1（2026-11-30）：§14 经一次零上下文审查，按原因合并改完：Elastic Worker 不放宽回放隔离（去掉 W9/W10 的“沿用桌面判断”，只补 CI 检查）；`split_plan` 每组只做自己的需求、带上已有的理解和人答过的澄清、验收写成一句、`after` 按 `reason` 补、只在 Host 给、全部派出后才放弃本 run；`child plan --draft` 带上测试文件、相关的性质和失败模式，说明先写契约；两份草稿写齐必填字段；Runs tab 的出现和退回用同一个条件、计划数据共用缓存；生成文件的声明只从 Host 的分支读；W5 等 W4。另修了一个已落地的 bug：计划收的验收比派发收的长（4000 对 2000），改成一致并用测试锁住。

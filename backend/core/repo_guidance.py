@@ -8,8 +8,17 @@ works in. This hook injects them — product-level, inject-only, never a deny:
   ``cd`` / ``git -C``: PostToolUse; a first touch that is a Write / Edit / MultiEdit /
   NotebookEdit: PreToolUse, before the write), the repo root's ``AGENTS.md``,
   ``CLAUDE.md`` and ``.swarmai/review.md`` go into ``additionalContext``;
-- once per session per repo; again only when a file's content changed — except a file
-  this session wrote itself (its own text must not come back as "the repo's rules");
+- once per session per repo, whichever of its checkouts is touched: another worktree or
+  clone of a repo already shown (``_repo_key``: its main checkout, or the ``origin`` both
+  name) gives only the files whose content differs there, and nothing when none does. In
+  one checkout a file is given again when its content changed — except a file this session
+  wrote itself (its own text must not come back as "the repo's rules"). Text given as
+  unconfirmed is given again as norms where the repo is bound, never the other way round;
+- again after a compaction, on the next touch: the conversation that held the text is gone
+  (``compacted``, called by the PostCompact hook, core/compact_summary.py);
+- a sub-agent has a conversation of its own: what the session was given is not in it. It
+  gets the guidance of a checkout nobody touched yet, and what it got does not count as
+  given to the session;
 - excluded: SwarmWS, and everything under the app data dir except run and session
   worktrees;
 - trust: a repo bound to a DDD project (Projects/*/bindings.yaml) is labelled as that
@@ -36,11 +45,11 @@ works in. This hook injects them — product-level, inject-only, never a deny:
   (under the CLI's 8000-character limit per hook result);
   what is cut names the path to read in full.
 
-State is per session (``_STATE``), bounded (``MAX_REPOS_PER_SESSION``), and dropped by
+State is per session (``_STATE``), bounded (``MAX_REPOS_PER_SESSION`` checkouts), and dropped by
 ``forget(session_id)`` from LifecycleManager._release_session_state. The filesystem work
 runs on the ``gate`` executor; any error fails open (no context, no deny).
 
-Public: ``create_repo_guidance_hook``, ``forget``, ``session_bound_project``, ``GUIDANCE_FILES``.
+Public: ``create_repo_guidance_hook``, ``forget``, ``compacted``, ``session_bound_project``, ``GUIDANCE_FILES``.
 """
 from __future__ import annotations
 
@@ -74,7 +83,11 @@ READ_TOOLS = {"Read": "file_path", "Grep": "path", "Glob": "path"}
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
                "NotebookEdit": "notebook_path"}
 
-# session id -> {"repos": {root: {rel: sha}}, "written": set(abs paths)}
+# session id -> {"repos": {checkout root: {key: the sha seen there last}},
+#                "given": {(sub-agent id or "", _repo_key): {key: {sha: given as norms}}},
+#                "written": set(abs paths),
+#                "own": {_repo_key: {(rel, sha)}}}   # the texts it gave its guidance files
+# (key: a guidance file's relative path, or @ddd / @lessons / @attribution)
 _STATE: dict[str, dict] = {}
 _root_cache: dict[str, "str | None"] = {}
 _bound_cache: list = [0.0, {}]
@@ -82,6 +95,15 @@ _bound_cache: list = [0.0, {}]
 
 def forget(session_id: str) -> None:
     _STATE.pop(session_id, None)
+
+
+def compacted(session_id: str) -> None:
+    """The session's conversation was compacted: the text given so far is gone from it. What
+    the session wrote and the project it works in stay known."""
+    state = _STATE.get(session_id)
+    if state:
+        state["repos"].clear()
+        state["given"].clear()
 
 
 def session_bound_project(session_id: str) -> "str | None":
@@ -189,6 +211,49 @@ def _main_checkout(root: str) -> str:
 
 
 _main_cache: dict[str, str] = {}
+
+
+def _repo_key(main: str) -> str:
+    """What makes two checkouts one repository: the ``origin`` remote both name (a clone at
+    another path), else the main checkout *main*. A clone of a local path is the repository
+    it was cloned from. Cached per main checkout; reads config files only, no git runs."""
+    hit = _key_cache.get(main)
+    if hit is None:
+        from core.repo_changes import clone_key, origin_url
+        at, hit = main, None
+        for _ in range(4):                   # a clone of a clone of ...
+            url = origin_url(at)
+            hit = clone_key(url)
+            source = (url or "").removeprefix("file://")
+            up = _repo_root(source) if hit is None and os.path.isabs(source) else None
+            if up is None or up == at or not os.path.isdir(os.path.join(up, ".git")):
+                break
+            at = up
+        hit = hit or at
+        if len(_key_cache) > 1024:
+            _key_cache.clear()
+        _key_cache[main] = hit
+    return hit
+
+
+_key_cache: dict[str, str] = {}
+
+
+def _already_given(given: dict, seen: dict, key: str, sha: str, norms: bool) -> bool:
+    """Whether the text *sha* of *key* stands in this conversation as what is in force in a
+    checkout: it was given (as norms, when it is norms here), and the checkout did not go
+    back to it from a newer one it was *seen* with since."""
+    shas = given.get(key) or {}
+    if sha not in shas or (norms and not shas[sha]):
+        return False
+    return seen.get(key) in (None, sha) or sha == next(reversed(shas))
+
+
+def _mark_given(given: dict, key: str, sha: str, norms: bool) -> None:
+    """Note *sha* as the newest text of *key* given."""
+    shas = given.setdefault(key, {})
+    norms = shas.pop(sha, False) or norms
+    shas[sha] = norms
 
 
 def _lessons(main: str) -> "tuple[str, str] | None":
@@ -325,6 +390,28 @@ def _read(root: str, rel: str) -> "str | None":
     return raw.decode("utf-8", "replace")
 
 
+def _text_after(input_data: dict, now: "str | None") -> "str | None":
+    """What a file tool's call makes of a file that holds *now* (None: no such file), read
+    from the call itself: the file may be landed and its worktree gone before the next call,
+    and what it holds later may be someone else's. None when the call changes nothing."""
+    ti = input_data.get("tool_input") or {}
+    if input_data.get("tool_name") == "Write":
+        return ti.get("content") if isinstance(ti.get("content"), str) else None
+    text = now or ""
+    edits = ti.get("edits") if isinstance(ti.get("edits"), list) else [ti]
+    for e in edits:
+        old, new = (e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None)
+        if not isinstance(old, str) or not isinstance(new, str) or old not in text:
+            return None                  # the tool refuses it too
+        text = (new + text if not old else
+                text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1))
+    return text
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+
+
 def _file_body(text: str, cap: int, full: str) -> str:
     """*text* whole when it fits *cap*; else its leading ``## `` sections that fit *cap*,
     in file order, and one line (at most ``NOTE_MAX`` characters) naming the sections
@@ -416,7 +503,9 @@ def _judge(session_id: str, input_data: dict) -> "str | None":
     paths, written = _targets(input_data)
     if not paths and written is None:
         return None
-    state = _STATE.setdefault(session_id, {"repos": {}, "written": set()})
+    state = _STATE.setdefault(session_id, {"repos": {}, "given": {}, "written": set(),
+                                         "own": {}})
+    agent = str(input_data.get("agent_id") or "")       # "": the session's own conversation
     out = []
     handled: set = set()
     for p in paths:
@@ -428,58 +517,81 @@ def _judge(session_id: str, input_data: dict) -> "str | None":
         if seen is None and len(state["repos"]) >= MAX_REPOS_PER_SESSION:
             continue
         seen = state["repos"].setdefault(root, {})
-        before = dict(seen)      # restored when this repo's block is not shown this call
-        pending: dict = {}       # key -> value, marked seen only once shown
-        fresh = []
-        for rel in GUIDANCE_FILES:
-            full = os.path.join(root, rel)
-            if os.path.realpath(full) in state["written"]:
-                continue        # this session wrote it: never re-injected as the repo's rules
-            text = _read(root, rel)
-            if text is None:
-                continue
-            sha = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
-            if seen.get(rel) == sha:
-                continue
-            pending[rel] = sha
-            fresh.append((rel, text))
         main = _main_checkout(root)
+        repo = _repo_key(main)
+        given = state["given"].setdefault((agent, repo), {})
+        own = state["own"].get(repo, ())
+        # restored when this repo's block is not shown this call
+        before = (given, dict(seen), {k: dict(v) for k, v in given.items()})
+        pending: dict = {}       # key -> value, marked given only once shown
+        fresh = []
         bound = _bound_projects()
         project = bound.get(root) or bound.get(main)
         if project:
             state["bound_project"] = project     # the last bound repo touched
+
+        def known(key: str, sha: str, norms: bool = False) -> bool:
+            # a sub-agent is not given again what the session saw in this same checkout
+            if (_already_given(given, seen, key, sha, norms)
+                    or (agent and seen.get(key) == sha)):
+                seen[key] = sha
+                return True
+            return False
+
+        for rel in GUIDANCE_FILES:
+            full = os.path.join(root, rel)
+            text = _read(root, rel)
+            if text is None:
+                continue
+            sha = _sha(text)
+            if os.path.realpath(full) in state["written"] or (rel, sha) in own:
+                seen[rel] = sha
+                continue        # this session wrote it: never re-injected as the repo's
+                                # rules, nor in another checkout it reached (a landing)
+            if known(rel, sha, bool(project)):
+                continue
+            pending[rel] = sha
+            fresh.append((rel, text))
         extras = []
         # the DDD line first: one line, so the lessons block (which takes what is left of
         # the budget) can never crowd it out
         docs = _ddd_docs(project) if project else []
         if docs:
             key = hashlib.sha256("\n".join([project] + docs).encode()).hexdigest()
-            if seen.get("@ddd") != key:
+            if not known("@ddd", key):
                 pending["@ddd"] = key
                 extras.append(("@ddd", lambda b, s=_ddd_block(project): s))
         got = _lessons(main)
         if got is not None:
-            sha = hashlib.sha256(got[1].encode("utf-8", "replace")).hexdigest()
-            if seen.get("@lessons") != sha:
+            sha = _sha(got[1])
+            if not known("@lessons", sha):
                 pending["@lessons"] = sha
                 extras.append(("@lessons", lambda b, got=got: _lessons_block(got[0], got[1], b)))
         notice = None
         # not only a bound repository: a clone no binding names (a Hive's per-dispatch clone)
         # is attribution-off by its origin remote, and the line only ever restricts, so it is
         # given there too; the binding's trust (bound vs unconfirmed) still follows the path
-        if seen.get("@attribution") != "off":
+        if not known("@attribution", "off"):
             from core.repo_attribution import GUIDANCE_LINE, attribution_off
             if attribution_off(root, max_age=_BOUND_TTL):
                 pending["@attribution"] = "off"
                 notice = GUIDANCE_LINE
         if fresh or extras or notice:
             rendered, shown_keys = _render(root, fresh, bool(project), extras, notice)
-            for k in shown_keys:
-                seen[k] = pending[k]             # marked only once the agent saw it
+            for k in shown_keys:                 # marked only once the agent saw it
+                seen[k] = pending[k]
+                _mark_given(given, k, pending[k], bool(project))
             if shown_keys:                       # never a header with nothing under it
                 out.append((root, rendered, before))
     if written is not None:
         state["written"].add(written)     # after judging: a first write still gets guidance
+        at = _repo_root(written)
+        for rel in GUIDANCE_FILES if at else ():
+            if os.path.realpath(os.path.join(at, rel)) == written:
+                text = _text_after(input_data, _read(at, rel))
+                if text is not None:
+                    state["own"].setdefault(_repo_key(_main_checkout(at)), set()).add(
+                        (rel, _sha(text)))
     # Several repos in one call: each repo's block whole while they fit MAX_BLOCK_CHARS
     # (one block never exceeds it, so the first is always shown); a repo not shown
     # gets its injection state back, so its guidance comes on its next touch. The
@@ -490,8 +602,10 @@ def _judge(session_id: str, input_data: dict) -> "str | None":
     shown, rest = take_whole(out, MAX_BLOCK_CHARS + 2, lambda rb: len(rb[1]) + 2)
     text = "\n\n".join(b for _, b, _ in shown)
     if rest:
-        for root, _b, before in rest:
-            state["repos"][root] = before
+        for root, _b, (given, seen_before, given_before) in reversed(rest):
+            state["repos"][root] = seen_before
+            given.clear()
+            given.update(given_before)
         head = (f"\n\n[Repository guidance for {len(rest)} more repositor"
                 f"{'y' if len(rest) == 1 else 'ies'} not shown, so that each one shown stays "
                 "whole; it comes with the next tool call there. Repositories: ")

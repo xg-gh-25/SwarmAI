@@ -398,12 +398,7 @@ AGENT_LIMITED = frozenset({"run.accept", "run.return_prepare", "run.return_land"
                            # through restart-hive, which waits for the restart to end
                            "hive.restart",
                            # through idle-stop
-                           "hive.idle_stop",
-                           # a plan's owner is the session the request names: only the CLI
-                           # names this one (its SWARM_APP_SESSION_ID), so another session's
-                           # plan is never rewritten by a direct call. plan.view shares its
-                           # path (the gate matches paths): an agent reads with `plan show`
-                           "plan.write", "plan.view", "plan.finish"})
+                           "hive.idle_stop"})
 
 
 @lru_cache(maxsize=1)

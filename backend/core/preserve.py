@@ -373,6 +373,23 @@ def _untracked(top: str, deadline, env: "dict | None" = None) -> list:
             if p and not p.endswith("/")]
 
 
+def _nul(lines) -> bytes:
+    """*lines* as git's ``-z`` input: each ends with a NUL, so any path is safe in it."""
+    return "".join(line + "\0" for line in lines).encode("utf-8", "surrogateescape")
+
+
+def _index_entries(raw: bytes) -> list:
+    """``[(path, stage, mode, blob sha)]`` from the output of ``git ls-files -s -z`` or
+    ``-u -z``."""
+    out = []
+    for rec in raw.decode("utf-8", "surrogateescape").split("\0"):
+        if rec:
+            meta, path = rec.split("\t", 1)
+            mode, sha, stage = meta.split()
+            out.append((path, stage, mode, sha))
+    return out
+
+
 def preserve_git_worktree(repo_dir: str, *, why: str = "",
                           timeout: "float | None" = 15.0,
                           _protect: "frozenset | set" = frozenset()) -> "Entry | None":
@@ -395,7 +412,9 @@ def preserve_git_worktree(repo_dir: str, *, why: str = "",
     Any state a discard can meet is saved, never refused for its shape: an empty or
     missing index, no commit yet, a merge conflict (the work tree is kept, conflict
     markers included; the index part keeps every staged entry and, for a conflicted
-    path, our side; ``detail["conflicted"]`` says so), a linked worktree, a detached HEAD. Ignored
+    path, our side; ``detail["conflicted"]`` says so, and ``detail["stages"]`` names a commit
+    of every version git holds of the conflicted paths, so a restore makes them conflicted
+    again, ``_lost_stages``), a linked worktree, a detached HEAD. Ignored
     files, untracked nested repositories and the work inside submodules are not kept.
     Raises ``PreserveError`` only when the state cannot be kept: not a repository, a
     HEAD naming a commit the repository does not have,
@@ -439,7 +458,7 @@ def preserve_git_worktree(repo_dir: str, *, why: str = "",
     head_tree = _out(g(["rev-parse", "HEAD^{tree}"])) if head else empty_tree
 
     conflicted = False
-    u_commit = ""
+    u_commit = stages = ""
     try:
         if os.path.exists(index_path):
             # copy2 keeps the index file's mtime: git trusts an entry's stat data only
@@ -455,20 +474,18 @@ def preserve_git_worktree(repo_dir: str, *, why: str = "",
             # they are, and each conflicted path as our side (stage 2), or left out when
             # our side deleted it; the work tree, conflict markers and all, is the
             # work-tree part
-            ours, paths = [], set()
-            for rec in unmerged.decode("utf-8", "surrogateescape").split("\0"):
-                if not rec:
-                    continue
-                meta, path = rec.split("\t", 1)
-                mode, sha, stage = meta.split()
-                paths.add(path)
-                if stage == "2":
-                    ours.append(f"{mode} {sha}\t{path}")
+            entries = _index_entries(unmerged)
             g(["update-index", "--force-remove", "-z", "--stdin"], tmp_i,
-              stdin="\0".join(sorted(paths)).encode("utf-8", "surrogateescape") + b"\0")
+              stdin=_nul(sorted({path for path, *_ in entries})))
+            ours = [f"{mode} {sha}\t{path}" for path, stage, mode, sha in entries
+                    if stage == "2"]
             if ours:
-                g(["update-index", "--index-info"], tmp_i,
-                  stdin=("\n".join(ours) + "\n").encode("utf-8", "surrogateescape"))
+                g(["update-index", "-z", "--index-info"], tmp_i, stdin=_nul(ours))
+            g(["read-tree", "--empty"], tmp_u)
+            g(["update-index", "-z", "--index-info"], tmp_u,
+              stdin=_nul(f"{mode} {sha}\t{stage}/{path}" for path, stage, mode, sha in entries))
+            stages = _out(g(["commit-tree", _out(g(["write-tree"], tmp_u)), "-m",
+                             "the versions of the conflicted paths: <stage>/<path>"]))
         index_tree = _out(g(["write-tree"], tmp_i))
         untracked = _untracked(top, dl, {"GIT_INDEX_FILE": tmp_i})
         size = 0
@@ -502,7 +519,7 @@ def preserve_git_worktree(repo_dir: str, *, why: str = "",
                     os.unlink(f)
                 except OSError:
                     pass
-    if work_tree == head_tree and index_tree == head_tree and not u_commit:
+    if work_tree == head_tree and index_tree == head_tree and not u_commit and not conflicted:
         return None
     branch = _out(g(["symbolic-ref", "-q", "--short", "HEAD"], check=False)) or "HEAD"
     if not head:
@@ -511,12 +528,17 @@ def preserve_git_worktree(repo_dir: str, *, why: str = "",
         g(["mktree"], stdin=b"")                                 # writes the empty tree
         head = _out(g(["commit-tree", empty_tree, "-m", f"no commit yet on {branch}"]))
     msg = f"SwarmAI preserved on {branch}: {why[:200]}"
-    i_commit = _out(g(["commit-tree", index_tree, "-p", head, "-m", f"index on {branch}"]))
+    # the stages hang on the index commit, so the save stays one ref and one stash shape
+    i_commit = _out(g(["commit-tree", index_tree, "-p", head, *(["-p", stages] if stages else []),
+                       "-m", f"index on {branch}"]))
     parents = ["-p", head, "-p", i_commit] + (["-p", u_commit] if u_commit else [])
     w_commit = _out(g(["commit-tree", work_tree, *parents, "-m", msg]))
     detail = {"commit": w_commit, "head": head, "untracked": len(untracked)}
     if conflicted:
-        detail["conflicted"] = True
+        detail.update(conflicted=True, stages=stages)
+        merging = _out(g(["rev-parse", "-q", "--verify", "MERGE_HEAD"], check=False))
+        if merging:
+            detail["merge_head"] = merging
     entry = Entry(_new_id(), "git-worktree", top, detail=detail)
     ref = REF_PREFIX + entry.id
     g(["update-ref", ref, w_commit, ""])                         # create-only
@@ -618,6 +640,37 @@ def _write_snapshot(top: str, rel: str, mode: str, sha: str) -> None:
         os.chmod(target, os.stat(target).st_mode | 0o111)
 
 
+def _lost_stages(top: str, m: dict, base: dict) -> "tuple[list, list]":
+    """``(paths to make conflicted again, those of them whose index entry was changed since
+    the save)`` for a save made in a merge conflict. A discard leaves such a path with the
+    entry of the saved HEAD, or with none; any other entry is work staged since."""
+    if not m.get("stages"):
+        return [], []
+    want: dict = {}
+    for name, (mode, sha) in _tree_files(top, str(m["stages"])).items():
+        stage, path = name.split("/", 1)
+        want.setdefault(path, {})[stage] = (mode, sha)
+    have: dict = {}
+    for path, stage, mode, sha in _index_entries(_git(top, ["ls-files", "-s", "-z"])):
+        if path in want:
+            have.setdefault(path, {})[stage] = (mode, sha)
+    lost = [(path, want[path]) for path in sorted(want) if have.get(path) != want[path]]
+    # (no entry where the saved HEAD has the path: a deletion staged since)
+    changed = [path for path, _ in lost
+               if have.get(path, {}) != ({"0": base[path]} if path in base else {})]
+    return lost, changed
+
+
+def _put_stages_back(top: str, lost: list) -> None:
+    """Make each path of *lost* conflicted again: its entries go, its saved stages come."""
+    lines = []
+    for path, stages in lost:
+        zero = "0" * len(next(iter(stages.values()))[1])
+        lines.append(f"0 {zero}\t{path}")
+        lines += [f"{mode} {sha} {stage}\t{path}" for stage, (mode, sha) in sorted(stages.items())]
+    _git(top, ["update-index", "-z", "--index-info"], stdin=_nul(lines))
+
+
 def _restore_git_worktree(m: dict, force: bool) -> str:
     top = str(m["target"])
     commit = str(m["commit"])
@@ -646,13 +699,15 @@ def _restore_git_worktree(m: dict, force: bool) -> str:
             todo.append((rel, want))
         else:
             conflicts.append((rel, want))
-    if conflicts and not force:
-        shown = ", ".join(r for r, _ in conflicts[:10])
-        return (f"not restored: {len(conflicts)} file(s) changed since the save ({shown}"
-                f"{' …' if len(conflicts) > 10 else ''}); nothing was written. Rerun with "
+    lost, restaged = _lost_stages(top, m, base)
+    changed = sorted({r for r, _ in conflicts} | set(restaged))
+    if changed and not force:
+        return (f"not restored: {len(changed)} file(s) changed since the save "
+                f"({', '.join(changed[:10])}"
+                f"{' …' if len(changed) > 10 else ''}); nothing was written. Rerun with "
                 f"--force to overwrite them (their current state is saved first).")
     note = ""
-    if conflicts:
+    if changed:
         cur = preserve_git_worktree(top, why=f"before restoring {m['id']} --force",
                                     _protect={m["id"]})
         note = f"saved the current state as {cur.id} first; " if cur else ""
@@ -664,10 +719,18 @@ def _restore_git_worktree(m: dict, force: bool) -> str:
                 os.unlink(target)
         else:
             _write_snapshot(top, rel, want[0], want[1])
-    return (note + f"restored {len(todo)} file(s) in {top} from {m['id']}"
-            + (f" ({same} already matched)" if same else "")
-            + "; the index (staged state) is not changed: it is kept as the commit's "
-              "second parent")
+    if lost:
+        _put_stages_back(top, lost)
+    done = (note + f"restored {len(todo)} file(s) in {top} from {m['id']}"
+            + (f" ({same} already matched)" if same else ""))
+    if lost:
+        done += f"; {len(lost)} path(s) are conflicted again, with the versions git had of them"
+    if m.get("merge_head") and lost and not _git(
+            top, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], check=False).strip():
+        done += (f". The merge itself has ended (it was with {str(m['merge_head'])[:12]}): a "
+                 "commit now would not record it as merged, so start the merge again for that")
+    return (done + "; the " + ("rest of the " if lost else "") + "index (staged state) is not "
+            "changed: it is kept as the commit's second parent")
 
 
 def _restore_git_stash(m: dict) -> str:

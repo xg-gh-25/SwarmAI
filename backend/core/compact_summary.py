@@ -104,6 +104,9 @@ async def on_post_compact(ctx: Optional[dict], raw: Any) -> None:
     try:
         if not isinstance(ctx, dict):
             return
+        # the repositories' guidance went with the conversation: given again on a next touch
+        from core import repo_guidance
+        repo_guidance.compacted(str(ctx.get("sdk_session_id") or ""))
         # Every hook call starts a fresh hand-off: a summary left by a compaction
         # whose boundary never arrived must not attach to this one.
         ctx.pop(_PENDING_KEY, None)
