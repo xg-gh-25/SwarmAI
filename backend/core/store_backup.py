@@ -79,13 +79,17 @@ from urllib.parse import quote
 logger = logging.getLogger(__name__)
 
 #: The workspace stores that are backed up, relative to the workspace root.
-SOURCES: tuple[str, ...] = (".context", "Projects", "Knowledge/Library")
+SOURCES: tuple[str, ...] = (".context", "Projects", "Knowledge/Library", "Services/social")
 
 #: Directory names never entered: version-control internals and rebuildable trees.
 SKIP_DIR_NAMES: frozenset[str] = frozenset({
     ".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache",
     ".mypy_cache", ".ruff_cache", ".tox", ".hypothesis",
 })
+
+#: Folders never entered, by their path in the workspace: what one writing session of a
+#: publishing Bot may read, removed when it ends (core/social).
+SKIP_PATHS = re.compile(r"Services/social/[^/]+/work")
 
 #: SQLite sidecar suffixes: not copied next to a database the backup API wrote.
 SQLITE_SIDECARS: tuple[str, ...] = ("-wal", "-shm", "-journal")
@@ -94,6 +98,8 @@ SQLITE_SIDECARS: tuple[str, ...] = ("-wal", "-shm", "-journal")
 SKIP_RULES: tuple[tuple[str, str], ...] = (
     ("directory named " + ", ".join(sorted(SKIP_DIR_NAMES)),
      "version-control internals and rebuildable trees (dependencies, caches)"),
+    ("the work folder of a publishing Bot (Services/social/<platform>/work)",
+     "copies of the person's own files for one writing session"),
     ("directory inside the bindings mirror (<app data dir>/bindings)",
      "the bind-managed clones of bound repos, restorable from their remotes"),
     ("the snapshot store itself (<app data dir>/backups/stores)",
@@ -487,6 +493,8 @@ def walk_sources(workspace: Path, sources: Iterable[str] = SOURCES,
                         rule = _excluded(real, excluded) if excluded else None
                         if e.name in SKIP_DIR_NAMES:
                             _skip(e.name)
+                        elif SKIP_PATHS.fullmatch(rel):
+                            _skip("publishing work folder")
                         elif rule:
                             _skip(rule)
                         else:

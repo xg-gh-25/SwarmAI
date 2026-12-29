@@ -61,6 +61,7 @@ import yaml
 
 from core.bots.report import DIRECTIONS
 from core.bots.review import COMMENT_MIN, SEVERITIES, STABLE_S
+from core.social.platforms import PLATFORMS
 
 BOTS_DIR = "Bots"
 DEFINITION_FILE = "bot.yaml"
@@ -128,9 +129,10 @@ class BotDefinition:
 
 #: words the Bots API uses as routes beside ``/api/bots/{id}`` (routers/bots.py): a Bot
 #: with one of these ids could never be opened, so none is a Bot id
-#: (``github`` and ``signals`` name the channel Bots of core/bots/roster beside them)
+#: (``github``, ``signals`` and the publishing platforms name the Bots of core/bots/roster
+#: beside them)
 RESERVED_IDS = frozenset({"inputs", "templates", "review-sources", "attention-count", "roster",
-                          "github", "signals"})
+                          "github", "signals", *PLATFORMS})
 
 
 def valid_bot_id(bot_id: Any) -> bool:

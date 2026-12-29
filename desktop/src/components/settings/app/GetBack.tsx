@@ -28,6 +28,7 @@ function whyNot(e: unknown, { t }: Lang): string {
 
 const STORES: Record<string, string> = {
   '.context': 'ui.Settings.storeContext', Projects: 'ui.Settings.storeProjects', 'Knowledge/Library': 'ui.Settings.storeLibrary',
+  'Services/social': 'ui.Settings.storeSocial',
 };
 /** A store is one step of the way, though the library is two folders deep. */
 function stepsOf(path: string): string[] {

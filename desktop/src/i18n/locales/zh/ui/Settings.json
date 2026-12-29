@@ -199,6 +199,7 @@
   "storeContext": "记忆和规则",
   "storeProjects": "Brain",
   "storeLibrary": "资料库",
+  "storeSocial": "发布 Bot",
   "getBackEmpty": "在这份备份里，这个文件夹是空的。",
   "getBackCut": "只列出 {{total}} 个里的 {{shown}} 个。",
   "getBackGone": "现在没有了",

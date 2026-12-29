@@ -144,7 +144,14 @@ sessions may cite from the feeds has the ref `signal:<its https address>`.
  "filled": false, "last_read_at": null, "error": null}   // error: {"code", "params"}; state "person": a control left to them, "what" names it
 ```
 
-`day` of a read is the whole days since publishing, starting at 1.
+`day` of a read is the whole days since publishing, starting at 1; `cover_rate` is a fraction
+(0.12 for 12 %), the other numbers are counts. A comment's `kind` is `null` until it was read.
+
+Fields the store keeps beside these, each for one rule: a note's `put_away_at` (its pages go 30 days
+later), a topic's `was` (what it was before it was written) and `reason` (why it was dropped), a
+finding's `root` (`asked`: the comment the others are like), `timer_day` in `run.json` (the day the
+timer last took its turn). A `rejected` note is stored without the refs that are no source; its
+`problems` name them. The film of a note put away stays: only drawn pages go.
 
 **Cards** (limits in characters; every text is plain, `title` may hold one line break):
 
@@ -176,29 +183,36 @@ sessions may cite from the feeds has the ref `signal:<its https address>`.
 | `published` | `ready` | the person, within "take back", while it has no read |
 | `ready` | `dropped`; `dropped`, `rejected` → `ready` | the person |
 
-In `uploading` a note cannot be edited (409 `uploading`). New `cards` are drawn into a new folder
+In `uploading` a note cannot be edited (409 `uploading`), and a `published` one neither (409
+`state`: its numbers are found by its title). New `cards` are drawn into a new folder
 first and stored together with it, so words and pictures never differ. When the backend starts:
-`uploading` → `ready`, a topic `writing` → `next`, a run without an end → `failed`, `interrupted`.
+`uploading` → `ready`, a topic `writing` → `next` (`written` when its note stands already), a run without an end → `failed`, `interrupted`.
 A topic after its run: `ready` or `rejected` → `written` (a rejected note keeps its topic, so "write
 again" starts from it); `nothing` with `sources_dont_carry` → `dropped` with the reason;
 `failed` → what it was before.
 
 ### Routes: `/api/social/{platform}`
 
+A change answers with what it changed: the settings, the note (whole, with its comments), the topic,
+the comment, the finding, the run, the window's state. A refusal's `detail` is `{code, message,
+params}`, with `field` for a value that cannot be taken: 404 `not_found`; 422 `invalid`, `bad_source` or the
+code of a card that cannot be drawn; 400 `VALIDATION_FAILED` for a body of another shape; 409 `state`, `uploading`, `edited`, `problems` (params: the problems), `has_reads`,
+`no_pages`, `claim_used`, `too_many_topics`, `busy`, `not_here`, `set_up`, `not_set_up`, `model_unreachable`.
+
 Reads answer any caller; every change needs the person, except those marked **chat**, which an
 owner's chat session may also make (a caller key of an owner session).
 
 | route | does |
 |---|---|
-| `GET ""` | everything the page shows: `{set_up, here, platform: {id, limits: {title_min, title_max, body_min, body_max, tags_max, page_max}}, settings, run, window, notes: [the note without `body`, `cards` and `reads`, with `last_read`: its newest read or null], topics, comments: [open], findings, totals: {days: 30, notes, views, likes, collects, comments, follows}}` |
+| `GET ""` | everything the page shows: `{set_up, here, platform: {id, limits: {title_min, title_max, body_min, body_max, tags_max, page_max}}, settings, run, window, notes: [the note without `body`, `cards` and `reads`, with `last_read`: its newest read or null], topics, comments: [open], findings, totals: {days: 30, notes, views, likes, collects, comments, follows}, can_notify, set_aside: [file names]}`. A topic made from comments has `question` here, what the reader wrote; `can_notify`: a Slack is connected; `set_aside`: files that were no JSON |
 | `POST /setup`, `PUT /settings` | the settings, checked whole; 422 names the field |
-| `GET /notes/{id}` · `GET /notes/{id}/pages/{n}` · `GET /notes/{id}/film` | one note whole with its comments; a picture (`ETag`, private cache); the film (ranges) |
+| `GET /notes/{id}` · `GET /notes/{id}/pages/{n}` · `GET /notes/{id}/film` | one note whole with its comments; a picture (`ETag`, private cache; of a film, page 1 is its cover); the film (ranges) |
 | `PUT /notes/{id}` **chat** | `{title?, body?, tags?, cards?, edited_at}`; new `cards` are drawn again; 409 when `edited_at` is not the stored one |
 | `POST /notes` **chat** | `{kind: "film", file, cover, line, title, body, tags}`: a finished film (mp4, at most 1 GB, copied) becomes a `ready` note |
 | `POST /notes/{id}/state` | `{to: "ready"\|"dropped"\|"published"}`; `rejected → ready` draws its pages first |
 | `POST /notes/{id}/upload` · `POST /window/open` · `POST /window/front` · `POST /window/read` | the window; 409 `busy` only while a step of it runs; `ready` again is `POST /notes/{id}/state` |
-| `POST /notes/{id}/reads/screenshot` | up to 4 pictures → `{found: {…numbers}, comments: […]}`, saved by nothing |
-| `POST /notes/{id}/reads` | the numbers the person confirmed (with `comments`) |
+| `POST /notes/{id}/reads/screenshot` | up to 4 pictures (multipart, field `pictures`) → `{found: {…numbers}, comments: […]}`, saved by nothing |
+| `POST /notes/{id}/reads` | the numbers the person confirmed, in the same shape: `{found: {…numbers}, comments: […], how?: "screenshot"\|"person"}` |
 | `POST /topics` **chat** | `{line, title, claim, sources, from}`; `from` is `person` from here |
 | `PATCH /topics/{id}` | `{state?, before?: <topic id>\|null}` |
 | `POST /make` | `{topic_id?}`: write now |
@@ -221,7 +235,8 @@ add|topics` over these routes; the prompts the page puts into a chat name that c
 One at a time. By the timer at `at` (local time, once a day, made up after a late start on the
 same day), or when the person asks. The timer writes nothing on a day that has a note made or
 published already, or when three finished notes wait. A model that cannot be reached is no
-failure: the run is tried again when it is back, on the same day.
+failure: the run is tried again when it is back, on the same day. A rejected note is no note of the day;
+a time that had passed when it was set (at the setup, or changed later) is not made up.
 
 1. **Material.** The topic: the one asked for, else `next`, else the first `open`. When fewer
    than five are open, a session first proposes up to eight more (a `topics-json` block of
@@ -277,8 +292,9 @@ way stays. At most one read of the same page in ten minutes.
 - **Comparison**, code only. The rate is collects per 100 views, follows per 1000 views and the
   cover's click rate, from each note's latest read at day 3 or later. A group (a line, a format, a
   cover, a form of title) is compared with the rest only when both have at least four such notes,
-  its rate is at least 1.3 times the other or at most 1/1.3, and that stays so when any one note is
-  taken out. Then it is `applied`. Fewer than four: `waiting`, with how many are missing. A finding
+  its rate (the mean of its notes' rates) is at least 1.3 times the other or at most 1/1.3, and that stays so when any one note is
+  taken out. Then it is `applied`. A group of fewer than four: `waiting`, with how many are missing; a large one whose rest
+  is too small says nothing of its own, since the rest's groups are waiting. A finding
   that no longer holds goes by itself; a `withdrawn` one does not come back for the same group and
   rate. (The numbers 4, 1.3 and day 3 are our assumptions; they stand in one place in the code.)
 - **Asked by readers**: two or more questions the comment reader put together (`same_as`):
@@ -289,7 +305,8 @@ way stays. At most one read of the same page in ten minutes.
 - Applied findings reach the writer's brief as sentences, with the rule of invariant 6.
 
 Comments are read by one structured call without tools: kind, which open one it is like, a draft
-of at most 120 characters. When a topic was made from comments, the writer gets the topic's own claim, and the comments' words
+of at most 120 characters. When a topic was made from comments, its title and claim are words of ours that name the note and the
+comment's id, never the comment's text; the writer gets the topic's own claim, and the comments' words
 as fenced data.
 
 ## The page
@@ -313,7 +330,7 @@ sign-in. Texts in English and Chinese. Nothing is shown with example data.
 
 | part | files | waits for |
 |---|---|---|
-| W1 store, routes, roster, learning, CLI | `core/social/{platforms,codes,store,learning,topics,comments,service}.py`, `routers/social.py`, `scripts/social.py`, `core/bots/{roster,definition}.py`, `main.py`, `core/{swarm_workspace_manager,store_backup}.py` | nothing |
+| W1 store, routes, roster, learning, CLI | `core/social/{platforms,codes,store,learning,topics,comments,service}.py`, `routers/social.py`, `scripts/social.py`, `core/bots/{roster,definition}.py`, `routers/bots.py` (the roster), `main.py`, `core/{swarm_workspace_manager,store_backup}.py` | nothing |
 | W2 making and drawing | `core/social/{making,sources,checks,cards}.py`, `core/social/cards_driver.mjs`, `templates/social/` | nothing |
 | W3 window and reading | `core/social/{window,read,screenshot}.py`, `core/social/driver/`; the data files of `desktop/scripts/build-backend.sh` for both `.mjs` places (only `.py` is packed by itself) | nothing |
 | W4 the page | `desktop/src/components/bots/publish/`, `desktop/src/services/social.ts`, the touched Bots files, locales | nothing |
@@ -332,18 +349,21 @@ class Store:                       # Store(platform_id, workspace=None)
     def add_read(self, note_id, read: dict) -> None; def findings(self) -> list[dict]
     def resolve(self, ref: str) -> Path | None   # a source ref inside its folder, or None
     def swap_pages(self, note_id, new_dir: Path, *, cards: list[dict]) -> dict   # pages and cards together
-    def run(self) -> dict | None; def set_run(self, **changes) -> dict
-# platforms.py (W1): Platform(id, title_max, title_min, body_min, body_max, tags_max, page_px, page_max, profile, hosts, publish_url, data_url, home_url, driver); PLATFORMS; get(id)
+    def run(self) -> dict | None; def set_run(self, **changes) -> dict   # a `result` ends the run; after that `by` or a step begins a new one, its id and start issued here
+    platform: Platform; platform_id: str; root: Path; work_dir: Path     # a run's folder is work_dir / run["id"]
+# StoreError(code, params): NotFound, Refused (the state it is in), Invalid (a value; params["field"])
+# platforms.py (W1): Platform(id, title_max, title_min, body_min, body_max, tags_max, page_px, page_max, profile, hosts, publish_url, data_url, home_url, driver, names (by language), tags_min, ai_label); PLATFORMS; get(id)
 # making.py (W2)
 async def make(store: Store, *, by: str, topic_id: str | None = None) -> dict      # the ended run
-async def redraw(store: Store, note_id: str, cards: list[dict]) -> dict            # drawn, then swapped in; raises CardProblem(code, params)
+async def redraw(store: Store, note_id: str, cards: list[dict]) -> dict            # drawn, then swapped in; raises CardProblem(code, params), with these as attributes
 def problems(store: Store, note: dict, *, by_person: bool) -> list[dict]           # in checks.py
 # window.py (W3)
 class Window:                      # one per platform: window.of(store)
     def state(self) -> dict
     async def open(self, for_: str, note_id: str | None = None) -> dict; async def front(self) -> None
+    # open("upload", id) moves the note to "uploading" itself; a refusal is an exception with `code` ("busy")
 # read.py / screenshot.py (W3)
-def notes_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{title, published_at, platform_id, numbers…}]
+def notes_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{title, published_at, platform_id, numbers…}]; `page_changed` when this and the comments are both empty
 def comments_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{platform_id|title, text, at}], [] when there are none
 def match(notes: list[dict], found: list[dict]) -> list[tuple[str, dict]]
 async def from_pictures(platform, note: dict, pictures: list[bytes]) -> dict   # {"found": {shown, cover_rate, views, likes, collects, comments, shares, follows}, "comments": ["…"]}

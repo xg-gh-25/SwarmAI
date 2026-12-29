@@ -133,6 +133,9 @@ test_inbox_connect.py  # Inbox sources: available list by real MCP tool lists an
 test_inbox_attention.py  # Needs You: one blocking item per Inbox source whose sign-in expired
 test_inbox_feed_config.py  # Inbox feed settings: config.yaml feeds parsed whole, members per type, per-kind member validation incl. SSRF IP literals
 test_inbox_deletion_sweep.py  # what the Inbox replaced (fallback_script, signal chain, Community) has no reader left
+test_social_store.py  # publishing Bot files: nothing lost at once, a note's allowed moves, source refs inside their folder, pages and cards together over a crash
+test_social_learning.py  # publishing Bot learning: four a side, 1.3 times, no single note carries it, null is never 0, readers' text fenced and never applied
+test_social_service.py  # /api/social: who may call each route, a stale edit is 409, the timer once a day and made up once, the model away is no failure
 test_recall_no_inject_segments.py  # a DailyBriefs / Signals file anywhere is indexed but never auto-injected; Signals is fenced untrusted
 test_slack_outbound.py  # Slack bot outbound: Web API with the bot token only; unreachable or refused sends nothing, no fallback to the person's MCP
 test_install_docs.py  # the install docs (README, QUICK_START, USER_GUIDE) match the release targets and the app's labels (repo files only)

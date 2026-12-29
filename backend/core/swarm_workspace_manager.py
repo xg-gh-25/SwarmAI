@@ -731,6 +731,9 @@ Projects/*/.artifacts/runs/*/artifacts/feature-checks/
 # What a review Bot fetched for one review (a change's files, its diff): deleted when the
 # review ends, never content (core/bots/review).
 Bots/*/.review/
+# The publishing Bot's notes, numbers and readers' comments (core/social): the person's own,
+# kept by the hourly local snapshots, never by git.
+Services/social/
 
 # ── Secrets + isolated corrupt stores — never commit ──
 # secrets.json holds API keys (0o600, see AppConfigManager). A store that could
@@ -832,6 +835,8 @@ _PROJECTION_UNTRACK_MARKER = ".swarm_projections_untracked"
 FEATURE_CHECKS_IGNORE_RULE = "Projects/*/.artifacts/runs/*/artifacts/feature-checks/"
 #: what a review Bot fetches for one review lives here until the review ends (core/bots/review)
 BOT_REVIEW_IGNORE_RULE = "Bots/*/.review/"
+#: the publishing Bot's folder: private (core/social)
+SOCIAL_IGNORE_RULE = "Services/social/"
 _FEATURE_CHECKS_PATHSPEC = ":(glob)Projects/*/.artifacts/runs/*/artifacts/feature-checks/**"
 # Written once the index holds no file under that pathspec.
 _FEATURE_CHECKS_UNTRACK_MARKER = ".swarm_feature_checks_untracked"
@@ -2114,7 +2119,7 @@ class SwarmWorkspaceManager:
                      "secrets.json", "*.corrupt-*", ".context/.eval-canary-daily.json",
                      ".claude/skills/", ".claude/experts/", _PROJECTION_UNTRACK_MARKER,
                      "Hive/", FEATURE_CHECKS_IGNORE_RULE, _FEATURE_CHECKS_UNTRACK_MARKER,
-                     BOT_REVIEW_IGNORE_RULE]
+                     BOT_REVIEW_IGNORE_RULE, SOCIAL_IGNORE_RULE]
                     + _PRIVACY_GITIGNORE_RULES
                 ):
                     if entry not in existing_rules:

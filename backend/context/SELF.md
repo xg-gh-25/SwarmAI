@@ -134,8 +134,8 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   background work independent of any chat;
   **self-healing** respawns a broken session invisibly.
 - **Local store snapshots** (`core/store_backup`) — every backend that owns the data dir (any
-  form but an Elastic Workers microVM) snapshots `.context/`, `Projects/` and
-  `Knowledge/Library/` hourly into `<data dir>/backups/stores/<UTC time>/` (unchanged files
+  form but an Elastic Workers microVM) snapshots `.context/`, `Projects/`,
+  `Knowledge/Library/` and `Services/social/` hourly into `<data dir>/backups/stores/<UTC time>/` (unchanged files
   hard-linked, databases through the SQLite backup API; 24 hourly plus one per day for 14
   days), so a deletion approved by mistake is still recoverable without trusting any gate.
   To recover: `"$SWARM_BACKEND_BIN" py -m core.store_backup list <path>`, then `restore

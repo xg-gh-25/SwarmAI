@@ -199,6 +199,7 @@
   "storeContext": "Memory and rules",
   "storeProjects": "Brains",
   "storeLibrary": "Library",
+  "storeSocial": "Publishing Bots",
   "getBackEmpty": "This folder is empty in this backup.",
   "getBackCut": "{{shown}} of {{total}} are shown.",
   "getBackGone": "gone now",

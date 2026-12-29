@@ -20,9 +20,15 @@ The work channels without an Inbox Bot (the person deleted it, or it could not b
 listed the same way, as ``inbox`` (``inbox_alone``): what waits there is counted, since it
 is the person's work, and a message collected is never out of reach.
 
+A **publishing Bot** (``core.social``, docs/design/2026-12-29-publishing-bot.md) has the same
+row once it is set up, after GitHub Community (``with_publishing``). Its ``waiting`` is the
+finished notes and the comments worth answering, and it reads its own files, never the Inbox's
+store, so one that cannot be read hides neither.
+
 ``group`` puts each Bot where the page lists it: ``work``, then ``external``.
 
-Public: ``WORK``, ``EXTERNAL``, ``SURE``, ``channel_bots``, ``inbox_alone``.
+Public: ``WORK``, ``EXTERNAL``, ``SURE``, ``channel_bots``, ``inbox_alone``,
+``publishing_bots``, ``with_publishing``.
 """
 from __future__ import annotations
 
@@ -124,3 +130,26 @@ async def inbox_alone(keys: Optional[Iterable[str]]) -> Optional[dict]:
         return None
     count = None if keys is None else len(set(keys))
     return {**_row(INBOX, rows), "group": WORK, "waiting": count, "attention_count": count, "waits": by_kind(keys)}
+
+
+def publishing_bots() -> list[dict]:
+    """The row of each publishing Bot that is set up (module docstring). Blocking."""
+    from core.social import service
+    from core.social.platforms import PLATFORMS
+    from core.social.store import Store
+    out = []
+    for platform in PLATFORMS:
+        now = service.standing(Store(platform))
+        if now is None:
+            continue
+        status = "online" if now["enabled"] else "paused"
+        out.append({"id": platform, "kind": "channel", "group": EXTERNAL, "status": status, "status_code": status,
+                    "status_params": now["params"], "status_reason": "", "waiting": now["waiting"], "fresh": 0,
+                    "attention_count": 0, "waits": {}, "last_wake_at": now["last_wake_at"], "sources": []})
+    return out
+
+
+def with_publishing(channels: list[dict], publishing: list[dict]) -> list[dict]:
+    """*channels* with the publishing Bots after GitHub Community, before the feeds."""
+    at = next((i for i, row in enumerate(channels) if row["id"] == SIGNALS), len(channels))
+    return [*channels[:at], *publishing, *channels[at:]]
