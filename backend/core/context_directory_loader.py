@@ -74,6 +74,11 @@ def _identity(path: Path) -> tuple[int, int]:
     return st.st_mtime_ns, st.st_size
 
 
+def _version(identity: tuple[int, int]) -> str:
+    """*identity* as a fact a part carries: nanoseconds are more than a JSON number holds."""
+    return f"{identity[0]}:{identity[1]}"
+
+
 def live_templates_dir() -> Path:
     """The ``context`` folder this running process copies its system files from (the
     install's own copy in a packaged app, the checkout's ``backend/context`` for a daemon
@@ -991,8 +996,8 @@ class ContextDirectoryLoader:
         *facts*, when given, is told which form that is, for the "What Swarm sees in
         this chat" panel: ``load`` (``whole``; ``rules`` with ``titles``, how many other
         entries are named, ``EVOLUTION_ONCE_SHOWN`` at most; ``summaries``; ``shared``, the parts a
-        non-owner session gets) and, for a file not given whole, ``file_tokens``, the
-        size of the file itself.
+        non-owner session gets), ``version``, which version of the file it was read from,
+        and, for a file not given whole, ``file_tokens``, the size of the file itself.
         """
         filepath = self.context_dir / spec.filename
         try:
@@ -1087,11 +1092,25 @@ class ContextDirectoryLoader:
                 logger.warning("index-block strip failed, using raw: %s", exc)
         if facts is not None:
             facts["load"] = load
+            facts["version"] = _version(identity)
             if load == "rules":
                 facts["titles"] = titles
             if load != "whole":
                 facts["file_tokens"] = self._file_tokens(filepath, identity, raw)
         return content
+
+    @classmethod
+    def changed_since(cls, path: Path, version: str) -> int | None:
+        """The size in tokens of the context file *path* as it is now, when that is another
+        version than *version* (a ``render_section`` fact); None when it is the same one, or
+        cannot be read: then nothing is known about a change."""
+        try:
+            identity = _identity(path)
+            if _version(identity) == version:
+                return None
+            return cls._file_tokens(path, identity, path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            return None
 
     @classmethod
     def _file_tokens(cls, path: Path, identity: tuple[int, int], raw: str) -> int:

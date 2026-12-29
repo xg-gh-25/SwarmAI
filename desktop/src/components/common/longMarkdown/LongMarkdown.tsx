@@ -10,7 +10,7 @@
  * @exports LongMarkdown, LongMarkdownPreview, LongView, useMarkdownDocument, useReadText, estimateBlock
  */
 /* eslint-disable react-refresh/only-export-components */
-import { memo, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, type Ref, type RefObject } from 'react';
+import { memo, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, type ReactNode, type Ref, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import MarkdownRenderer from '../MarkdownRenderer';
 import { MarkdownExtensionContext, type MarkdownExtension } from '../markdownExtension';
@@ -183,7 +183,7 @@ function rowsOf(blocks: Block[], changes: ChangesView | null): Row[] {
   return rows;
 }
 
-export function LongMarkdown({ doc, read, viewRef, basePath, changes = null, keep, handle }: {
+export function LongMarkdown({ doc, read, viewRef, basePath, changes = null, keep, beside, handle }: {
   doc: MarkdownDocument;
   /** From useMarkdownDocument: more of the document is read. */
   read: number;
@@ -193,6 +193,8 @@ export function LongMarkdown({ doc, read, viewRef, basePath, changes = null, kee
   changes?: ChangesView | null;
   /** Lines of blocks that must stay on the page: the ones being commented on. */
   keep?: [number, number] | null;
+  /** What stands at the right of the block that begins on that line, if anything. Stable. */
+  beside?: (line: number) => ReactNode;
   handle?: Ref<LongView>;
 }) {
   const { t } = useTranslation();
@@ -386,7 +388,7 @@ export function LongMarkdown({ doc, read, viewRef, basePath, changes = null, kee
       <div key={row.id} data-row={r} data-goes-on={blocks[row.to + 1]?.wentOn || undefined} data-went-on={blocks[row.from].wentOn || undefined}>
         {row.changes && changes
           ? <Framed doc={doc} blocks={blocks.slice(row.from, row.to + 1)} of={changes.of} only={row.changes} basePath={basePath} />
-          : <OneBlock doc={doc} block={blocks[row.from]} last={isLast(blocks, row.from)} more={!!blocks[row.from + 1]?.wentOn} basePath={basePath} />}
+          : <OneBlock doc={doc} block={blocks[row.from]} last={isLast(blocks, row.from)} more={!!blocks[row.from + 1]?.wentOn} basePath={basePath} beside={beside?.(blocks[row.from].from)} />}
       </div>,
     );
   }
@@ -411,7 +413,7 @@ const isLast = (blocks: Block[], i: number) => !blocks[i].list || blocks[i + 1]?
 /* ------------------------------ a row ------------------------------ */
 
 /** *more*: it goes on in the next one. */
-function OneBlock({ doc, block, last, more, basePath }: { doc: MarkdownDocument; block: Block; last: boolean; more: boolean; basePath: string }) {
+function OneBlock({ doc, block, last, more, basePath, beside }: { doc: MarkdownDocument; block: Block; last: boolean; more: boolean; basePath: string; beside?: ReactNode }) {
   const notes = block.kind === 'notes';
   const before = notes ? '' : doc.before(block);
   const source = notes ? doc.notesSource(block) : doc.text.slice(block.start, block.end);
@@ -428,7 +430,8 @@ function OneBlock({ doc, block, last, more, basePath }: { doc: MarkdownDocument;
     />
   );
   if (block.fixed) return drawn;
-  return <MarkdownBlock {...{ [FROM]: block.from, [TO]: block.to, [KIND]: block.kind }}>{drawn}</MarkdownBlock>;
+  const own = <MarkdownBlock {...{ [FROM]: block.from, [TO]: block.to, [KIND]: block.kind }}>{drawn}</MarkdownBlock>;
+  return beside ? <div className="flex items-start gap-2.5"><div className="flex-1 min-w-0">{own}</div>{beside}</div> : own;
 }
 
 /** Its text through the renderer. Every prop is a plain value: a line added above, or more of the

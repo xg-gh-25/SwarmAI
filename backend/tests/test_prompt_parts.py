@@ -68,7 +68,8 @@ def _file_facts(context_dir, exclude=None):
     from core.context_directory_loader import ContextDirectoryLoader
     from core.prompt_builder import _context_file_parts
     parts = _context_file_parts(ContextDirectoryLoader(context_dir), exclude)
-    return {p["file"]: p for p in parts}
+    # the version is of its own test: another one after every write
+    return {p["file"]: {**p, "facts": {k: v for k, v in p["facts"].items() if k != "version"}} for p in parts}
 
 
 def test_a_context_file_says_how_it_is_loaded_and_how_big_it_is(tmp_path):
@@ -81,7 +82,10 @@ def test_a_context_file_says_how_it_is_loaded_and_how_big_it_is(tmp_path):
     _write_big_timeline(ctx, 40)
     (ctx / "EVOLUTION.md").write_text(HEAD + "\n".join(_once(n) for n in range(1, 31)), encoding="utf-8")
     _, cfg = _build(tmp_path, SESSION_A)
-    files = {p["file"]: p for p in cfg["_system_prompt_metadata"]["parts"] if p["file"]}
+    files = {p["file"]: {**p, "facts": dict(p["facts"])} for p in cfg["_system_prompt_metadata"]["parts"] if p["file"]}
+    for name, p in files.items():
+        st = (ctx / name).stat()
+        assert p["facts"].pop("version") == f"{st.st_mtime_ns}:{st.st_size}", name
     assert set(files) == {spec.filename for spec in CONTEXT_FILES} and len(files) == 11
     size = {name: ContextDirectoryLoader.estimate_tokens((ctx / name).read_text(encoding="utf-8"))
             for name in ("EVOLUTION.md", "TIMELINE.md")}
@@ -130,6 +134,22 @@ def test_the_size_of_a_file_is_worked_out_once_per_version(tmp_path):
         assert _file_facts(tmp_path)["TIMELINE.md"]["facts"]["file_tokens"] == first and whole() == 1
         path.write_text(path.read_text(encoding="utf-8") + "\n\n## Not injected\nmore words\n", encoding="utf-8")
         assert _file_facts(tmp_path)["TIMELINE.md"]["facts"]["file_tokens"] > first and whole() == 1
+
+
+def test_a_file_written_since_it_went_in_is_said_to_have_changed(tmp_path):
+    from core.context_directory_loader import ContextDirectoryLoader
+    from core.prompt_builder import _context_file_parts
+    for name in ("STEERING.md", "TOOLS.md", "USER.md"):
+        (tmp_path / name).write_text("## Rules\n\nAsk first.\n", encoding="utf-8")
+    given = [*_context_file_parts(ContextDirectoryLoader(tmp_path), None), pp.part("days", "D"), pp.missing_part("soul", file="SOUL.md")]
+    assert pp.with_changes(given) == given                  # nothing was written: nothing is said
+    (tmp_path / "STEERING.md").write_text("## Rules\n\nAsk first, and say why.\n", encoding="utf-8")
+    (tmp_path / "USER.md").unlink()                         # it cannot be read: not said to have changed
+    facts = {p["id"]: p["facts"] for p in pp.with_changes(given)}
+    now = ContextDirectoryLoader.estimate_tokens((tmp_path / "STEERING.md").read_text(encoding="utf-8"))
+    assert facts["steering"]["changed"] == 1 and facts["steering"]["now_tokens"] == now
+    assert not any("changed" in facts[k] for k in ("tools", "user", "days", "soul"))
+    assert not any("changed" in p["facts"] for p in given)  # what was recorded stays as it was
 
 
 def test_what_the_prompt_is_assembled_from_costs_no_estimate(tmp_path):
@@ -369,7 +389,7 @@ def test_a_canvas_folded_to_the_rail_is_not_called_open(canvas, said):
 
 
 def test_the_event_names_the_parts_without_their_texts():
-    meta = pp.publish({"fixed": [pp.part("soul", "SOUL-TEXT" * 500, file="SOUL.md")], "window": 5})
+    meta = pp.publish({"fixed": [pp.part("soul", "SOUL-TEXT" * 500, file="SOUL.md", path="/home/me/SOUL-TEXT.md")], "window": 5})
     unit = _unit()
     sent_with(unit, [pp.part("looked", "FOUND-TEXT", recall={"keywords": [], "hits": [{"text": "HIT-TEXT"}]})])
     sent = json.dumps(pp.event_payload(pp.publish(meta, unit)))

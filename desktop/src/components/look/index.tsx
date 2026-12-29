@@ -125,8 +125,9 @@ export function Tag({ icon, hue, children, ...rest }: { icon?: string; hue?: Hue
   return <span {...rest} className="lk-tag" data-hue={hue}>{icon && <Icon n={icon} size="xs" />}{children}</span>;
 }
 
-export function Find(props: InputHTMLAttributes<HTMLInputElement>) {
-  return <label className="lk-find"><Icon n="search" /><input {...props} /></label>;
+/** `children`: what stands behind the words (a way to clear them). */
+export function Find({ children, ref, ...props }: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
+  return <label className="lk-find"><Icon n="search" /><input {...props} ref={ref} />{children}</label>;
 }
 
 /** `below`: what the setting opens or says under it (an error, a note that it was saved). */

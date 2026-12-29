@@ -39,6 +39,8 @@ import { rangeOf, readShown } from './previewFind/previewText';
 import type { Block } from './longMarkdown/markdownDocument';
 import { LongMarkdown, useMarkdownDocument, useReadText, type LongView } from './longMarkdown/LongMarkdown';
 import { useLongFind } from './longMarkdown/useLongFind';
+import { useLineMarks, type LineWords } from './longMarkdown/useLineMarks';
+import { InertTextContext } from './inertText';
 import { isLong } from './longMarkdown/blocksOf';
 import { isAllOf, useSelectAll } from './useSelectAll';
 import { highlightRegistry } from './highlightRegistry';
@@ -205,7 +207,40 @@ const rangesOf = (view: LongView, pieces: Piece[]): Range[] => pieces.flatMap(({
   return r;
 });
 
+/** A text that is no file (what a chat's model was given, components/sees): it is shown as
+ *  Markdown that does nothing (./inertText), only to be read. Nothing is read from disk for it or
+ *  written to it. */
+export interface GivenText {
+  /** Lines that stay marked. */
+  keys?: LineWords[];
+  /** The line to go to, once for each new object. */
+  place?: { line: number; atTop?: boolean } | null;
+  /** What stands at the right of the block that begins on a line. Stable. */
+  beside?: (line: number) => ReactNode;
+  /** A search over more texts than this one: the find bar is part of it while it goes on. */
+  search?: {
+    typed: string;
+    words: string;
+    /** Its places in the texts before this one, in this one (undefined: not counted yet), and in
+     *  all of them. */
+    before: number;
+    here: number | undefined;
+    total: number;
+    /** It has places in other texts too. */
+    more: boolean;
+    /** It came here backwards: from the last place on. */
+    last: boolean;
+    /** Past the last place here, or before the first. */
+    onPast: (by: 1 | -1) => void;
+    onType: (typed: string) => void;
+    onEnd: () => void;
+    /** Takes what goes to the next place here, for whoever steps from outside; null: gone. */
+    onStep: (step: ((by: 1 | -1) => void) | null) => void;
+  } | null;
+}
+
 export interface FileEditorCoreProps {
+  /** Empty for a `given` text. */
   filePath: string;
   fileName: string;
   initialContent?: string;
@@ -248,6 +283,7 @@ export interface FileEditorCoreProps {
   bar?: ReactNode;
   /** Something else in the file's place (an older version of it): the bar has only `bar` then. */
   over?: ReactNode;
+  given?: GivenText;
 }
 
 /* ------------------------------------------------------------------ */
@@ -551,6 +587,7 @@ function SearchBar({
   onPrevious,
   onClose,
   inputRef,
+  quiet,
 }: {
   searchQuery: string;
   onSearchChange: (query: string) => void;
@@ -562,12 +599,14 @@ function SearchBar({
   onPrevious: () => void;
   onClose: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
+  /** The words are being typed elsewhere: the focus stays there. */
+  quiet?: boolean;
 }) {
   const { t } = useTranslation();
 
   useEffect(() => {
-    inputRef.current?.focus();
-  }, [inputRef]);
+    if (!quiet) inputRef.current?.focus();
+  }, [inputRef]); // eslint-disable-line react-hooks/exhaustive-deps -- when it opens
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // Enter and Escape that end an input-method composition are the input method's
@@ -656,6 +695,7 @@ export default function FileEditorCore({
   behind,
   bar,
   over,
+  given,
 }: FileEditorCoreProps) {
   const { t } = useTranslation();
   const toast = useContext(ToastContext);
@@ -663,7 +703,7 @@ export default function FileEditorCore({
   const shown = useContext(CanvasShown) && !over;
   // The file's rendered preview, if it has one — the ONE table in ./filePreviews
   // (md / svg / ipynb / mermaid; canvas-file-types.md P3).
-  const previewKind = previewKindOf(fileName);
+  const previewKind = given ? 'markdown' : previewKindOf(fileName);
   // Whether the initial content is small enough to draw the preview. A huge file
   // must NOT default to preview — it defaults to edit (Gate perf).
   const canPreviewInitial = !!previewKind && canDrawPreview(previewKind, initialContent);
@@ -688,7 +728,8 @@ export default function FileEditorCore({
   // Edit and the Markdown preview have a find; in another view the bar waits until they are back.
   const inPreview = previewKind === 'markdown' && previewOn && !showDiff;
   const hasFind = !showDiff && (inPreview || !previewOn);
-  const showSearch = searchOpen && hasFind;
+  const wide = given?.search ?? null;
+  const showSearch = (searchOpen || !!wide) && hasFind;
   const [searchQuery, setSearchQuery] = useState('');
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -751,7 +792,9 @@ export default function FileEditorCore({
 
   // Resolve workspace root once on mount — avoids API call on every button click
   const wsRootRef = useRef<string>('');
+  const noFile = !!given;
   useEffect(() => {
+    if (noFile) return undefined;
     let cancelled = false;
     api.get<{ file_path?: string; filePath?: string }>('/workspace')
       .then((resp) => {
@@ -761,7 +804,7 @@ export default function FileEditorCore({
       })
       .catch(() => { /* workspace config unavailable — absolutePath will use relative */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [noFile]);
 
   /** Build absolute path from cached workspace root + relative filePath.
    *  If filePath is already absolute, return it as-is. */
@@ -807,6 +850,7 @@ export default function FileEditorCore({
   // A layout effect, so the subscription exists before the editor can be seen: as a
   // passive effect it ran after the paint, and a change announced in that gap was lost.
   useLayoutEffect(() => {
+    if (noFile) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight = false;
     let again = false;
@@ -855,10 +899,11 @@ export default function FileEditorCore({
     // D1 (run_5d9178bf): subscribe via the single fileChangedBroker.
     const unsub = subscribeFileChanged(handler);
     return () => { alive = false; unsub(); clearTimeout(timer); clearTimeout(highlightTimerRef.current); };
-  }, [filePath, tookFromDisk]);
+  }, [filePath, tookFromDisk, noFile]);
 
   // ── Visibility-based refetch: reload when app/tab becomes visible if >3s idle ──
   useEffect(() => {
+    if (noFile) return undefined;
     const handleVisibility = async () => {
       if (document.hidden) return;
       if (Date.now() - lastFetchRef.current < 3000) return;
@@ -886,7 +931,7 @@ export default function FileEditorCore({
       window.removeEventListener('focus', handleVisibility);
       clearTimeout(highlightTimerRef.current);
     };
-  }, [filePath, tookFromDisk]);
+  }, [filePath, tookFromDisk, noFile]);
 
   // L3: Review mode — inline comments (used for both normal review and diff review). They
   // are in the chat's one list; where there is no chat, in the hook.
@@ -952,7 +997,7 @@ export default function FileEditorCore({
   editWasShown.current = editShown;
   const longText = inLongText.current;
   const direct = useBlockEdit({
-    on: markdownDrawn && previewOn && !showDiff && !review.isReviewMode && !over,
+    on: markdownDrawn && previewOn && !showDiff && !review.isReviewMode && !over && !noFile,
     lines: !markdownDrawn && !over,
     why: readonly ? 'readonly' : turnRunning ? 'running' : null,
     content, contentRef, rendered: previewContent, saved: !hasUnsavedEdits, viewRef: previewRef, long: longRef,
@@ -966,16 +1011,51 @@ export default function FileEditorCore({
   });
   // Find over the Markdown preview as it is shown; the bar and the query are the ones Edit has.
   const boxOpen = direct.bar.open;
-  const long = previewKind === 'markdown' && isLong(direct.shown);
+  // (a given text always: what is counted in it outside is counted in the same blocks)
+  const long = previewKind === 'markdown' && (noFile || isLong(direct.shown));
   // it is read for the preview, and to say what a turn changed in it (its blocks are asked for then)
   const canvas = useReview();
   const { doc: readDoc, read: longRead } = useMarkdownDocument(long && (inPreview || canvas?.round || canvas?.goTo) ? direct.shown : null);
   const longDoc = inPreview ? readDoc : null;
   const finding = showSearch && inPreview && shown;
-  const shortFind = usePreviewFind({ on: finding && !long, query: searchQuery, viewRef: previewRef });
-  const longFind = useLongFind({ on: finding && long, query: searchQuery, doc: longDoc, read: longRead, view: longRef, viewRef: previewRef });
+  const findWords = wide ? wide.words : searchQuery;
+  const shortFind = usePreviewFind({ on: finding && !long, query: findWords, viewRef: previewRef });
+  const longFind = useLongFind({ on: finding && long, query: findWords, fromLast: wide?.last, doc: longDoc, read: longRead, view: longRef, viewRef: previewRef });
   const find = long ? longFind : shortFind;
   const { block: foundBlock } = find;
+  useLineMarks({ marks: given?.keys, doc: longDoc, read: longRead, view: longRef, viewRef: previewRef });
+  // Of a search that goes on in other texts: past the last place here, or before the first.
+  const stepFind = (by: 1 | -1) => {
+    if (wide?.more) {
+      if (wide.here === 0) { wide.onPast(by); return; }
+      // (not before this text was searched for these words: that is what a step does first)
+      if (longFind.of === findWords && longFind.at === (by > 0 ? longFind.total - 1 : 0)) {
+        if (longFind.total === wide.here) wide.onPast(by);
+        return; // else its rest is being read
+      }
+    }
+    if (by > 0) find.next(); else find.previous();
+  };
+  const stepFindRef = useRef(stepFind);
+  stepFindRef.current = stepFind;
+  const onStep = useRef(wide?.onStep);
+  onStep.current = wide?.onStep;
+  const stepped = !!wide;
+  useEffect(() => {
+    if (!stepped) return undefined;
+    const tell = onStep.current;
+    tell?.((by) => stepFindRef.current(by));
+    return () => tell?.(null);
+  }, [stepped]);
+  // To the line that was asked for, once it is read.
+  const wentTo = useRef<object | null>(null);
+  const placed = given?.place;
+  useEffect(() => {
+    if (!placed || wentTo.current === placed || !longDoc) return;
+    if (!longDoc.done && (longDoc.blocks[longDoc.blocks.length - 1]?.to ?? 0) < placed.line) return;
+    wentTo.current = placed;
+    queueMicrotask(() => { const view = previewRef.current; if (view) longRef.current?.goTo(placed.line, placed.atTop ? 16 : view.clientHeight / 4); });
+  }, [placed, longDoc, longRead]);
   useEffect(() => {
     if (!boxOpen) return;
     setShowSearch(false); // the focus is the box's: handleSearchClose would take it away
@@ -1481,7 +1561,9 @@ export default function FileEditorCore({
     return save(true);
   }, [save, direct.drop]); // eslint-disable-line react-hooks/exhaustive-deps -- takeText only sets this editor's text
 
+  const endWide = wide?.onEnd;
   const handleSearchClose = useCallback(() => {
+    endWide?.();
     setShowSearch(false);
     setSearchQuery('');
     setCurrentMatchIndex(0);
@@ -1495,7 +1577,7 @@ export default function FileEditorCore({
       el instanceof HTMLElement && el !== document.body && el.isConnected && el.matches('[tabindex], button, input, textarea, a'));
     if (longTextRef.current) longTextRef.current.focus();
     else (textareaRef.current ?? places[0] ?? rootRef.current)?.focus({ preventScroll: true });
-  }, [foundBlock]);
+  }, [foundBlock, endWide]);
 
   // --- Reset state when another file is shown in this editor ---
   // Only another file: `initialContent` changing under the same file is the parent handing
@@ -1619,6 +1701,7 @@ export default function FileEditorCore({
   // Skipped in diff view, in a preview that is not Markdown, while a block is edited in place,
   // and in an editor that is mounted and not shown.
   const canFind = hasFind && shown && !(inPreview && boxOpen);
+  const wideOn = !!wide;
   useEffect(() => {
     if (!canFind) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1631,14 +1714,14 @@ export default function FileEditorCore({
         e.preventDefault();
         e.stopPropagation();
         if (!searchInputRef.current) beforeSearchRef.current = document.activeElement;
-        setShowSearch(true);
+        if (!wideOn) setShowSearch(true);
         searchInputRef.current?.focus(); // open already: back to its field
         searchInputRef.current?.select();
       }
     };
     document.addEventListener('keydown', handleKeyDown, true); // capture phase
     return () => document.removeEventListener('keydown', handleKeyDown, true);
-  }, [canFind]);
+  }, [canFind, wideOn]);
 
   // Folded away, the text moves: the selection's toolbar would come back where it was.
   // A comment being written is kept.
@@ -2019,7 +2102,13 @@ export default function FileEditorCore({
     >
     <div className="canvas-bar-row px-2.5 pb-2.5">
       <div className="editor-float-group pointer-events-auto" role="toolbar" aria-label={t('ui.FileEditorCore.fileViewAndActions')}>
-        {!over && <><div role="radiogroup" aria-label={t('ui.FileEditorCore.view')} className="flex items-center gap-px">
+        {given && (
+          <>
+            <span className="h-6 px-2 rounded-md text-[11.5px] flex items-center editor-view-on" data-testid="given-read-only">{t('ui.WhatSwarmSees.readOnly')}</span>
+            <PreviewOutline on={inPreview && shown} busy={false} under={showSearch ? FIND_BAR : undefined} text={direct.shown} long={longRef} read={longRead} viewRef={previewRef} className={toolBtn} />
+          </>
+        )}
+        {!over && !given && <><div role="radiogroup" aria-label={t('ui.FileEditorCore.view')} className="flex items-center gap-px">
           {views.map(([id, label, icon]) => (
             <button
               key={id}
@@ -2057,7 +2146,7 @@ export default function FileEditorCore({
         {reviewBtn}
         {openExternalBtn}</>}
         {bar}
-        {!over && <SendOut filePath={filePath} fileName={fileName} unsaved={hasUnsavedEdits} />}
+        {!over && !given && <SendOut filePath={filePath} fileName={fileName} unsaved={hasUnsavedEdits} />}
         {showDiff && !over && review.comments.length === 0 && (
           <span className="px-1.5 text-[11px] text-[var(--color-text-muted)] whitespace-nowrap" data-testid="diff-comment-hint">
             {t('ui.FileEditorCore.clickLineToComment')}
@@ -2165,7 +2254,7 @@ export default function FileEditorCore({
         )}
 
         {/* Readonly banner */}
-        {readonly && (
+        {readonly && !given && (
           <div
             className="flex items-center gap-2 px-4 py-2 text-xs border-b border-[var(--color-border)] bg-amber-500/10 text-amber-700 dark:text-amber-300 shrink-0"
             data-testid="readonly-banner"
@@ -2178,13 +2267,14 @@ export default function FileEditorCore({
         <div className="flex-1 relative isolate overflow-hidden flex" inert={!!over}>
           {showSearch && (
             <SearchBar
-              searchQuery={searchQuery}
-              onSearchChange={(q) => { setSearchQuery(q); setCurrentMatchIndex(0); }}
-              currentMatch={inPreview ? find.at : currentMatchIndex}
-              totalMatches={inPreview ? find.total : matchCount}
+              searchQuery={wide ? wide.typed : searchQuery}
+              onSearchChange={wide ? wide.onType : (q) => { setSearchQuery(q); setCurrentMatchIndex(0); }}
+              currentMatch={wide ? (wide.here ? wide.before + find.at : -1) : inPreview ? find.at : currentMatchIndex}
+              totalMatches={wide ? wide.total : inPreview ? find.total : matchCount}
               reading={!!longDoc && !longDoc.done}
-              onNext={inPreview ? find.next : handleSearchNext}
-              onPrevious={inPreview ? find.previous : handleSearchPrevious}
+              quiet={!!wide}
+              onNext={inPreview ? () => stepFind(1) : handleSearchNext}
+              onPrevious={inPreview ? () => stepFind(-1) : handleSearchPrevious}
               onClose={handleSearchClose}
               inputRef={searchInputRef}
             />
@@ -2214,19 +2304,21 @@ export default function FileEditorCore({
               <div
                 ref={previewRef}
                 className="flex-1 relative overflow-auto p-6 bg-[var(--color-card)]"
-                style={{ ...floatPad, scrollPaddingBottom: FLOATS }}
+                // (words found in the first lines would lie under the bar the search brings with it)
+                style={{ ...floatPad, scrollPaddingBottom: FLOATS, ...(wide && { paddingTop: FIND_BAR }) }}
                 onMouseUp={handlePreviewSelect}
                 onKeyUp={handlePreviewSelect}
                 {...direct.view}
                 data-testid={`${previewKind}-preview-box`}
               >
+                <InertTextContext.Provider value={noFile}>
                 <BlockEditSurface edit={direct} markdown={previewKind === 'markdown'}
                   changes={round.on && round.changes ? { of: round.changes, at: round.at, takeBack: takeBackChange } : null}>
                   {longDoc ? (
                     <LongMarkdown doc={longDoc} read={longRead} viewRef={previewRef} handle={longRef}
                       basePath={filePath.includes('/') ? filePath.replace(/\/[^/]*$/, '') : ''}
                       changes={round.on && round.changes ? { of: round.changes, at: round.at, takeBack: takeBackChange } : null}
-                      keep={commentMark?.kind === 'preview' ? selectionLines : null} />
+                      keep={commentMark?.kind === 'preview' ? selectionLines : null} beside={given?.beside} />
                   ) : (
                   <PreviewBody
                     kind={previewKind}
@@ -2235,6 +2327,7 @@ export default function FileEditorCore({
                   />
                   )}
                 </BlockEditSurface>
+                </InertTextContext.Provider>
               </div>
             ) : (
               // Drawing it would hold up the page (filePreviews says at which size): its source,

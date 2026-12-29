@@ -47,6 +47,12 @@ def test_full_snapshot_renders_every_field():
     assert "- Open file:" not in out  # listed once, inside Canvas
 
 
+def test_a_text_that_is_no_file_is_named_and_given_no_path():
+    out = _render_ui_context_section(_ctx(file={"path": "", "name": "Atlas Brain", "opened_by": "user"}))
+    assert "Showing: `Atlas Brain`, as you were given it in this chat" in out
+    assert "File:" not in out and "Open file" not in out
+
+
 @pytest.mark.parametrize("visible,word", [("rail", "folded to the side rail"), ("hidden", "closed")])
 def test_visibility_words(visible, word):
     out = _render_ui_context_section(_ctx(visible=visible, open=visible != "hidden", output_count=1,

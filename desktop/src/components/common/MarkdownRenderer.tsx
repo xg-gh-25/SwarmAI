@@ -35,6 +35,7 @@ import { getApiBaseUrl } from '../../services/tauri';
 import { useTheme } from '../../contexts/ThemeContext';
 import { MarkdownLiveContext } from './markdownLive';
 import { MarkdownExtensionContext } from './markdownExtension';
+import { InertTextContext } from './inertText';
 import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
 import { HIGHLIGHT_MAX_CHARS } from './editorLimits';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -594,7 +595,9 @@ const CodeBlock = memo(function CodeBlock({
   const { t } = useTranslation();
   const [copied, showCopied] = useCopied(2000);
   const codeRef = useRef<HTMLElement>(null);
-  const isMermaid = language === 'mermaid';
+  // a diagram is drawn from its source, which can ask for pictures from anywhere
+  const inert = useContext(InertTextContext);
+  const isMermaid = language === 'mermaid' && !inert;
 
   // Apply syntax highlighting (only for non-mermaid code blocks) — DEFERRED to
   // after first paint. hljs.highlightElement is a synchronous, per-code-block DOM
@@ -617,7 +620,7 @@ const CodeBlock = memo(function CodeBlock({
     // `math`: a formula waiting for KaTeX (utils/lazyLibs useKatexPlugin); highlight.js has
     // no such language, so it is left plain until KaTeX replaces it
     // a very long one stays plain: highlight.js reads all of it at one go (editorLimits)
-    if (isMermaid || !language || language === 'math' || children.length > HIGHLIGHT_MAX_CHARS) return;
+    if (isMermaid || !language || language === 'math' || language === 'mermaid' || children.length > HIGHLIGHT_MAX_CHARS) return;
     let cancelled = false;
     const run = () => {
       const el = codeRef.current;
@@ -833,7 +836,8 @@ const InlineCode = memo(function InlineCode({ children }: { children: React.Reac
   const content = String(children);
   const hasNewlines = content.includes('\n');
   // A Hive session's paths name files on the Hive: plain code there, never a link.
-  const remote = useContext(RemoteContentContext);
+  const hive = useContext(RemoteContentContext);
+  const remote = useContext(InertTextContext) || hive;
   // Detect on the fragment-stripped path (a `#base=…` suffix breaks the ext check).
   const isFilePath = !remote && !hasNewlines && isWorkspaceFilePath(parseOpenFileTarget(content).path);
 
@@ -1151,15 +1155,29 @@ const remoteMarkdownComponents: Record<string, React.ComponentType<any>> = {
   img: ({ alt }: { alt?: string }) => (alt ? <span className="text-[var(--color-text-muted)]">{alt}</span> : null),
 };
 
+// A text that is only to be read (./inertText): the same, and a picture says what it is of.
+// previewFind/previewText leaves that out: it is not a word of the text.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- same props type as baseMarkdownComponents
+const inertMarkdownComponents: Record<string, React.ComponentType<any>> = {
+  ...remoteMarkdownComponents,
+  img: ({ src, alt }: { src?: string; alt?: string }) => (
+    <span data-picture className="inline-flex items-center gap-1 text-[var(--color-text-muted)] [overflow-wrap:anywhere]" title={src}>
+      <span className="material-symbols-outlined icon-xs" aria-hidden="true">image</span>{alt || src}
+    </span>
+  ),
+};
+
 const MarkdownRenderer = memo(function MarkdownRenderer({
   content,
   className = '',
   basePath,
 }: MarkdownRendererProps) {
   const remote = useContext(RemoteContentContext);
+  const inert = useContext(InertTextContext);
   const extension = useContext(MarkdownExtensionContext);
   // When basePath is provided, override the img component to resolve local paths
   const ownComponents = useMemo(() => {
+    if (inert) return inertMarkdownComponents;
     if (remote) return remoteMarkdownComponents;
     if (basePath === undefined) return baseMarkdownComponents;
     return {
@@ -1173,12 +1191,12 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
         />
       ),
     };
-  }, [basePath, remote]);
+  }, [basePath, remote, inert]);
   const extraComponents = extension?.components;
   const components = useMemo(() => (extraComponents ? { ...ownComponents, ...extraComponents } : ownComponents),
     [ownComponents, extraComponents]);
 
-  const katexPlugin = useKatexPlugin(content);
+  const katexPlugin = useKatexPlugin(inert ? '' : content);
   const extraPlugins = extension?.rehypePlugins ?? NO_REHYPE_PLUGINS;
   const extraRemark = extension?.remarkPlugins;
   const remark = useMemo(() => (extraRemark ? [...remarkPlugins, ...extraRemark] : remarkPlugins), [extraRemark]);

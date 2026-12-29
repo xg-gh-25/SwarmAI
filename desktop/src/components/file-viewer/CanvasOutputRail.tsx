@@ -221,11 +221,14 @@ export interface CanvasOutputRailProps {
   onCounts?: (counts: OutputCounts) => void;
   /** Path of the file currently shown in Region B — gets the accent left-bar. */
   selectedPath?: string;
+  /** The name of the text that is shown instead of a file (what Swarm was given): it has the
+   *  Browsing row, without a path. */
+  given?: string;
   /** The Browsing row's × (on hover): stop browsing that file. Absent → no ×. */
   onStopBrowsing?: () => void;
 }
 
-export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped, onCounts, selectedPath, onStopBrowsing }: CanvasOutputRailProps) {
+export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped, onCounts, selectedPath, given, onStopBrowsing }: CanvasOutputRailProps) {
   const { t } = useTranslation();
 
   // Mount timestamp — an output whose firstSeen is AFTER this arrived while the
@@ -280,7 +283,7 @@ export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped,
     onCounts({ total: outputs.length, neu, upd });
   }, [outputs, onCounts]);
 
-  if (ordered.length === 0 && !browsing) {
+  if (ordered.length === 0 && !browsing && !given) {
     // Empty state: a friendly reminder + a pure-CSS bee (🐝 Swarm identity)
     // flying a gentle loop. When the first output lands it flies out (the rail
     // re-renders into the list). Zero-dependency — see index.css .canvas-bee*.
@@ -345,6 +348,7 @@ export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped,
       {browsing && selectedPath && (
         <BrowsingRow path={selectedPath} {...browsing} onStop={onStopBrowsing} />
       )}
+      {given && <BrowsingRow name={given} onStop={onStopBrowsing} />}
     </ul>
   );
 });
@@ -361,19 +365,18 @@ const BrowsingRow = memo(function BrowsingRow({
   apart,
   onStop,
 }: FileName & {
-  path: string;
+  /** Absent: it is no file. */
+  path?: string;
   onStop?: () => void;
 }) {
   const { t } = useTranslation();
   const handleClick = useCallback(() => {
-    document.dispatchEvent(
-      new CustomEvent(OPEN_FILE_EVENT, { detail: outputRowOpenDetail(path) }),
-    );
+    if (path) document.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: outputRowOpenDetail(path) }));
   }, [path]);
 
   // The list shows about five rows and this one is its last: a file just opened is in view.
   const rowRef = useRef<HTMLLIElement>(null);
-  useEffect(() => { rowRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [path]);
+  useEffect(() => { rowRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [path, name]);
 
   return (
     <li ref={rowRef} className="list-none flex flex-col" data-testid="canvas-browsing-item">
@@ -388,21 +391,21 @@ const BrowsingRow = memo(function BrowsingRow({
         {t('ui.CanvasOutputRail.browsing')}
       </div>
       <div
-        className="group canvas-row-sel flex h-[26px] items-center gap-1.5 pl-2.5 pr-2 cursor-pointer rounded-md text-[12px] transition-colors"
-        onClick={handleClick}
-        title={hoverText(name, path)}
+        className={`group canvas-row-sel flex h-[26px] items-center gap-1.5 pl-2.5 pr-2 ${path ? 'cursor-pointer ' : ''}rounded-md text-[12px] transition-colors`}
+        onClick={path ? handleClick : undefined}
+        title={path ? hoverText(name, path) : name}
         data-selected
         data-testid="canvas-browsing-row"
-        data-file={baseName(path)}
+        data-file={path && baseName(path)}
       >
-        <span className="material-symbols-outlined icon-xs shrink-0 text-[var(--color-text-muted)]" aria-hidden="true">visibility</span>
+        <span className="material-symbols-outlined icon-xs shrink-0 text-[var(--color-text-muted)]" aria-hidden="true">{path ? 'visibility' : 'layers'}</span>
         <span className="min-w-0 truncate text-[var(--color-text)] font-semibold">{name}</span>
         <Apart text={apart} />
-        <CopyPathButton
+        {path ? <CopyPathButton
           path={path}
           testId="canvas-row-copy"
           className={`${apart ? '' : 'ml-auto '}p-0.5 rounded hover:bg-[var(--color-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] shrink-0 inline-flex`}
-        />
+        /> : <span className="ml-auto" />}
         {onStop && (
           <button
             onClick={(e) => { e.stopPropagation(); onStop(); }}

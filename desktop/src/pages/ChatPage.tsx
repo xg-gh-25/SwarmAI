@@ -3265,6 +3265,8 @@ export default function ChatPage() {
                 contextPct={contextWarning?.pct ?? null}
                 contextLevel={contextWarning?.level ?? null}
                 promptMetadata={promptMetadata}
+                seesShown={canvasBeside && canvas.canvasTab === 'artifacts' ? canvas.file?.sees : undefined}
+                covered={!!activeOverlay}
                 disabled={inputDisabled}
                 activeTabIdRef={activeTabIdRef}
                 inputValueMapRef={inputValueMapRef}

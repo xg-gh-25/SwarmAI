@@ -5,7 +5,7 @@
  *
  * - getSystemPromptMetadata  every part with its text
  * - getRecallSnapshot        what was looked up for the message
- * - getSecurityScan          passwords, keys and addresses in it
+ * - getSecurityScan          passwords and keys in it
  * - promptMetadataToCamelCase  the same payload as the turn's event carries it, without texts
  */
 
@@ -87,6 +87,5 @@ export async function getSecurityScan(sessionId: string): Promise<SecurityScanRe
     scanned: data.scanned === true,
     secrets: list(data.secrets).map((s): SecretPlace => ({ part: str(s.part), line: num(s.line), value: str(s.value) })),
     secretCount: num(data.secret_count),
-    emails: (data.emails as string[]) ?? [],
   };
 }

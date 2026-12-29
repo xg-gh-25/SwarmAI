@@ -64,7 +64,11 @@ Canvas 从收起到展开时对话变窄、面板跟着按钮左移，这时被�
    - 变过：「What this chat has / The file now」和一句「This file changed after it went into this chat. New chats get the new text.」；
    - 不是文件：一句「随这条消息给的 / 每个对话都有，不是文件」；
    - 右边：Copy；You 和 What it learned 组的文件还有「Change it in Brain / See it in Brain」。
+   - 有密钥而看的是文件那一边：写这个文件里有密钥；变过的文件不写（可能已经删掉了）；
    「查到的」每条命中的标题旁有「Open the chat / Open the file」（本机的对话才有），点命中那一行时滚到它。
+   命中的文字谁都可能写过，所以一条不能冒充或改动另一条：它自己的标题排在它的名字之下；没有收尾的代码块、会影响别条的链接地址和脚注，
+   整条按原文显示。
+3. 密码和密钥还没查完、或没查成时，点文件打开的是给 Swarm 的文字（值已遮盖），不是文件本身。「去 Brain 里改 / 看」打开 Brain 的「上下文文件」。
 
 ### 在全部内容里找
 

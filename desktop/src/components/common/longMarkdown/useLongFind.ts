@@ -31,15 +31,18 @@ function placeOf(f: Found, at: number): { i: number; n: number } {
   return { i: low, n: at - (low ? f.ends[low - 1] : 0) };
 }
 
-export function useLongFind({ on, query, doc, read, view, viewRef }: {
+export function useLongFind({ on, query, fromLast = false, doc, read, view, viewRef }: {
   on: boolean;
   query: string;
+  /** The first search of these words goes to their last place, which is known once all of the
+   *  document is read. */
+  fromLast?: boolean;
   doc: MarkdownDocument | null;
   read: number;
   view: RefObject<LongView | null>;
   viewRef: RefObject<HTMLDivElement | null>;
 }) {
-  const [count, setCount] = useState({ at: 0, total: 0 });
+  const [count, setCount] = useState({ at: 0, total: 0, of: '' });
   const found = useRef<Found | null>(null);
   const waiting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // what each block on the page says and where its matches are, as long as it is not drawn anew
@@ -83,7 +86,7 @@ export function useLongFind({ on, query, doc, read, view, viewRef }: {
     const box = viewRef.current;
     if (!f || !v || !box) return;
     f.at = at;
-    setCount((c) => (c.at === at && c.total === total(f) ? c : { at, total: total(f) }));
+    setCount((c) => (c.at === at && c.total === total(f) && c.of === f.query ? c : { at, total: total(f), of: f.query }));
     if (move && total(f)) {
       const block = f.view.blocks[placeOf(f, at).i];
       if (!v.elementOf(block)) v.goToBlock(block, Math.max(FIND_BAR, box.clientHeight / 3));
@@ -102,6 +105,7 @@ export function useLongFind({ on, query, doc, read, view, viewRef }: {
     const last = found.current;
     // nothing yet, in what was read so far: the first one that comes is gone to
     const fresh = last?.query !== query || !total(last);
+    if (fresh && fromLast && query.trim() && !v.doc.done) return;
     const ends: number[] = [];
     let sum = 0;
     const done = () => {
@@ -109,7 +113,7 @@ export function useLongFind({ on, query, doc, read, view, viewRef }: {
       if (view.current !== v) { waiting.current = setTimeout(search, 0); return; } // more was read meanwhile
       const f: Found = { query, view: v, ends, at: 0 };
       found.current = f;
-      show(fresh ? firstInView(f, v, viewRef.current, hitsOf) : Math.max(0, Math.min(last?.at ?? 0, sum - 1)), fresh);
+      show(fresh ? (fromLast ? Math.max(0, sum - 1) : firstInView(f, v, viewRef.current, hitsOf)) : Math.max(0, Math.min(last?.at ?? 0, sum - 1)), fresh);
     };
     let i = 0;
     const slice = () => {
@@ -122,7 +126,7 @@ export function useLongFind({ on, query, doc, read, view, viewRef }: {
       done();
     };
     if (query.trim()) slice(); else done();
-  }, [hitsOf, query, show, view, viewRef]);
+  }, [hitsOf, query, fromLast, show, view, viewRef]);
 
   useEffect(() => {
     if (!on || !doc) return undefined;
@@ -149,7 +153,7 @@ export function useLongFind({ on, query, doc, read, view, viewRef }: {
   useEffect(() => {
     if (query) return;
     found.current = null;
-    setCount({ at: 0, total: 0 });
+    setCount({ at: 0, total: 0, of: '' });
   }, [query]);
   const used = on && !!doc;
   useEffect(() => {
@@ -172,6 +176,7 @@ export function useLongFind({ on, query, doc, read, view, viewRef }: {
   }, [query, search, show]);
 
   return {
+    /** `of`: the words `at` and `total` are for; others than *query* until those were searched. */
     ...count,
     next: useCallback(() => step(1), [step]),
     previous: useCallback(() => step(-1), [step]),

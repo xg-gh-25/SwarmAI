@@ -359,9 +359,9 @@ describe('FileViewerPanel Canvas tabs', () => {
     };
     const { rerender } = render(<FileViewerPanel {...base} />);
     await act(async () => { fireEvent.click(screen.getByTestId('canvas-tab-changes')); });
-    expect(screen.getByTestId('file-viewer-stub').parentElement?.className).toContain('hidden');
+    expect(screen.getByTestId('file-viewer-stub').closest('.hidden')).not.toBeNull();
     rerender(<FileViewerPanel {...base} initialFile={{ filePath: 'Knowledge/x.md', fileName: 'x.md' }} />);
-    expect(screen.getByTestId('file-viewer-stub').parentElement?.className).not.toContain('hidden');
+    expect(screen.getByTestId('file-viewer-stub').closest('.hidden')).toBeNull();
     expect(screen.getByTestId('canvas-tab-artifacts').getAttribute('aria-selected')).toBe('true');
     expect(mounts).toBe(1);
   });

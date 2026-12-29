@@ -17,6 +17,7 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { useEscape } from '../../hooks/useLayer';
 import { SPLIT, useCanvasSplit, type CanvasSide } from './canvasSplit';
+import { pressedInCanvas } from './canvasPress';
 
 /** Whether what is in the Canvas is on screen. Folded it stays mounted, so what it draws
  *  outside itself (a toolbar over a selection) and the keys it takes need this. */
@@ -144,6 +145,7 @@ export function CanvasBeside({
         marginRight: SPLIT.RIGHT_GAP,
       }}
       data-side={side}
+      onMouseDownCapture={pressedInCanvas}
       data-testid="file-viewer-panel"
     >
       {full && <LeftStrip key={leftKey} label={leftLabel} state={leftState} onOpen={split} onPress={startDrag} />}

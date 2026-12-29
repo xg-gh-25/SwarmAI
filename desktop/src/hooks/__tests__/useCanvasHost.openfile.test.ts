@@ -350,6 +350,22 @@ describe('useCanvasHost — a file just clicked is not replaced by one Canvas op
     } finally { held.restore(); }
   });
 
+  it('a text that is no file, opened by the person, is not replaced either', async () => {
+    const held = await heldResolves();
+    try {
+      const { result } = host();
+      await click('/ws/gone.html');
+      await auto('/ws/notes.md');
+      await act(async () => {
+        document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { name: 'Atlas Brain', sees: { sessionId: 's-tab-A', part: 'brain', given: true } } }));
+      });
+      await held.answer('/ws/gone.html', 404);
+      await auto('/ws/later.md');
+      await held.answer('/ws/later.md');
+      expect(result.current.file).toMatchObject({ filePath: '', fileName: 'Atlas Brain' });
+    } finally { held.restore(); }
+  });
+
   it('also after a second click that opens nothing', async () => {
     const held = await heldResolves();
     try {

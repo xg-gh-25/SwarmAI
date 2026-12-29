@@ -42,6 +42,19 @@ def test_the_parts_come_with_their_texts_and_their_sum(client: TestClient, publi
     assert "fixed" not in body
 
 
+def test_a_file_that_changed_since_reaches_the_panel_and_its_place_does_not(client: TestClient, published, tmp_path):
+    path = tmp_path / "STEERING.md"
+    path.write_text("## Rules\nAsk.\n", encoding="utf-8")
+    st = path.stat()
+    published(prompt_parts.part("steering", "## Rules\nAsk.", file="STEERING.md", path=str(path),
+                                facts={"load": "whole", "version": f"{st.st_mtime_ns}:{st.st_size}"}))
+    assert "changed" not in _get(client)["parts"][0]["facts"]
+    path.write_text("## Rules\nAsk, then say why.\n", encoding="utf-8")
+    body = _get(client)
+    assert body["parts"][0]["facts"]["changed"] == 1 and body["parts"][0]["facts"]["now_tokens"] > 0
+    assert str(tmp_path) not in str(body)
+
+
 def test_a_chat_that_has_not_run_has_no_parts(client: TestClient):
     body = client.get("/api/chat/nonexistent-session/system-prompt")
     assert body.status_code == 200

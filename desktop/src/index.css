@@ -2084,6 +2084,11 @@ body {
   background-color: var(--color-warning);
   color: var(--find-ink);
 }
+/* a line of a given text that holds a password or a key (components/common/longMarkdown) */
+::highlight(swarm-line-mark) {
+  background-color: color-mix(in srgb, var(--ink-error) 28%, transparent);
+  color: var(--color-text);
+}
 
 /* What the last turn changed in a Markdown file, drawn into its preview (components/common/changes):
    new words tinted, old ones struck through where they were, a bar beside each changed part. */

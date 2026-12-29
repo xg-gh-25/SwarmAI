@@ -20,8 +20,9 @@ Two kinds, by how they reach the model:
 A part is a dict: ``id``, ``group`` (chat, works, you, learned), ``name_key`` (what the UI names it by),
 ``file`` (a context file's name), ``tokens``, ``text``, ``missing`` (it should be there and
 did not go in; no text, no tokens), ``facts`` (small values its line shows: a count, the
-Brain's name; of a context file how it is loaded, ``ContextDirectoryLoader.render_section``)
-and, on ``looked`` only, ``recall`` (the search: its words and its hits).
+Brain's name; of a context file how it is loaded, ``ContextDirectoryLoader.render_section``),
+on a context file ``path`` (where it was read, for ``with_changes``) and, on ``looked`` only,
+``recall`` (the search: its words and its hits).
 
 Key public symbols:
 
@@ -32,6 +33,7 @@ Key public symbols:
 - ``give_steer`` / ``take_back_steer`` — a message written into the running turn
 - ``new_process`` / ``compacted`` — what the model no longer has
 - ``publish`` / ``show``          — put a session's parts and their total on its metadata
+- ``with_changes``                — which context files are other ones now than what went in
 - ``event_payload``               — the metadata as the SSE event sends it: no texts
 - ``recall_of``                   — the search behind the ``looked`` part
 """
@@ -39,6 +41,7 @@ from __future__ import annotations
 
 import functools
 import logging
+from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
@@ -83,7 +86,8 @@ def _group(pid: str, filename: Optional[str]) -> str:
 
 
 def part(pid: str, text: str, *, file: Optional[str] = None,
-         facts: Optional[dict[str, Any]] = None, recall: Optional[dict] = None) -> dict:
+         facts: Optional[dict[str, Any]] = None, recall: Optional[dict] = None,
+         path: Optional[str] = None) -> dict:
     """The part *pid* with the *text* its caller is putting in."""
     from .context_directory_loader import ContextDirectoryLoader
     text = text.strip("\n")
@@ -94,6 +98,8 @@ def part(pid: str, text: str, *, file: Optional[str] = None,
     }
     if recall is not None:
         out["recall"] = recall
+    if path is not None:
+        out["path"] = path
     return out
 
 
@@ -252,11 +258,24 @@ def show(unit: Any) -> None:
         publish(shown, unit)
 
 
+def with_changes(parts: Iterable[dict]) -> list[dict]:
+    """*parts*, those of a context file that was written since it went in with two more facts:
+    ``changed`` and ``now_tokens``, the size of the file as it is now. A file that cannot be read
+    is not said to have changed. Reads the files: off the event loop."""
+    from .context_directory_loader import ContextDirectoryLoader
+    out = []
+    for p in parts:
+        version = p["facts"].get("version") if p.get("path") else None
+        now = ContextDirectoryLoader.changed_since(Path(p["path"]), version) if version else None
+        out.append(p if now is None else {**p, "facts": {**p["facts"], "changed": 1, "now_tokens": now}})
+    return out
+
+
 def event_payload(metadata: dict) -> dict:
     """*metadata* for the event stream: every part's id, name and size, never its text (the
     panel reads the texts when it is opened)."""
     out = {k: v for k, v in metadata.items() if k not in ("fixed", "parts")}
-    out["parts"] = [{k: v for k, v in p.items() if k not in ("text", "recall")}
+    out["parts"] = [{k: v for k, v in p.items() if k not in ("text", "recall", "path")}
                     for p in metadata.get("parts") or []]
     return out
 

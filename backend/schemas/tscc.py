@@ -28,7 +28,8 @@ class PromptPart(BaseModel):
     facts: dict[str, Union[int, str]] = Field(
         default_factory=dict,
         description="Small values its line shows: a count, the Brain's name; of a context file how it is "
-                    "loaded (load, titles) and, when not whole, the file's own size (file_tokens)")
+                    "loaded (load, titles), its version, when not whole the file's own size "
+                    "(file_tokens), and when it was written since: changed, and its size now (now_tokens)")
 
 
 class ProjectAgentFact(BaseModel):

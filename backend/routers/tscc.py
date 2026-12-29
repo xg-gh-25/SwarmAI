@@ -8,7 +8,8 @@
 All three read what ``core.prompt_parts`` recorded when the parts were given; none builds a
 prompt, runs a recall or touches the send path. A chat that has not run since the backend
 started answers with an empty result, never a 404: that is a state, not an error. Secret
-values are hidden in every text that leaves here (``core.prompt_scan``).
+values are hidden in every text that leaves here (``core.prompt_scan``). A context file that was
+written since it went into the chat is said to have changed (``prompt_parts.with_changes``).
 """
 
 import logging
@@ -46,7 +47,8 @@ async def get_system_prompt(session_id: str):
     parts = list(metadata.get("parts") or [])
 
     def shown() -> list[PromptPart]:
-        return [PromptPart(**{**p, "text": prompt_scan.mask(p.get("text") or "")}) for p in parts]
+        return [PromptPart(**{**p, "text": prompt_scan.mask(p.get("text") or "")})
+                for p in prompt_parts.with_changes(parts)]
     return SystemPromptMetadata(**{**metadata, "parts": await executors.run_nav(shown),
                                    "degraded": prompt_scan.mask(metadata.get("degraded") or "")})
 

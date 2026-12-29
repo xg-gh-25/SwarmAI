@@ -44,6 +44,6 @@ describe('the TSCC service', () => {
 
   it('reads where a key stands', async () => {
     answer({ scanned: true, secrets: [{ part: 'tools', line: 4, value: 'AK***' }], secret_count: 1, emails: ['jo***@example.com'] });
-    expect(await getSecurityScan('s1')).toEqual({ scanned: true, secrets: [{ part: 'tools', line: 4, value: 'AK***' }], secretCount: 1, emails: ['jo***@example.com'] });
+    expect(await getSecurityScan('s1')).toEqual({ scanned: true, secrets: [{ part: 'tools', line: 4, value: 'AK***' }], secretCount: 1 });
   });
 });

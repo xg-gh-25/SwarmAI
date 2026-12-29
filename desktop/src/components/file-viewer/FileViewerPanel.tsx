@@ -13,6 +13,8 @@
 import { memo, useState, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import FileViewer from './FileViewer';
 import type { FileViewerProps } from './FileViewer';
+import { SeesGiven, SeesStrip } from '../sees/SeesCanvas';
+import type { SeesView } from '../sees/seesView';
 import { CanvasOutputRail, hoverText } from './CanvasOutputRail';
 import { FileTypeIcon } from '../common/FileTypeIcon';
 import { outputRowOpenDetail, railOrder } from '../../hooks/railSsot';
@@ -46,7 +48,9 @@ export function canvasCountTitle(neu: number, upd: number): string {
   return parts.join(i18n.t('ui.FileViewerPanel.listSeparator'));
 }
 
-type FileViewerPanelProps = Omit<FileViewerProps, 'onEscape'> & {
+type FileViewerPanelProps = Omit<FileViewerProps, 'onEscape' | 'initialFile'> & {
+  /** `sees`: opened from "What Swarm sees in this chat"; with `given`, a text that is no file. */
+  initialFile?: NonNullable<FileViewerProps['initialFile']> & { sees?: SeesView };
   /** What the chat is doing, for its strip while the Canvas has the row. */
   chatState?: LeftState;
   /** The least width of what is left of the Canvas, when it is more than a chat. */
@@ -240,11 +244,15 @@ function FileViewerPanelImpl({
   }, [railTabId, artifactsVisible]);
 
   // The file shown in Region B — drives the accent left-bar on its output row.
-  const selectedPath = props.initialFile?.filePath;
+  const sees = props.initialFile?.sees;
+  const given = sees?.given ? props.initialFile!.fileName : undefined;
+  const selectedPath = props.initialFile?.filePath || undefined;
 
   // What the folded header calls it: the name of its row in the list.
-  const shownName = useShownFileName(referencedFiles, selectedPath);
-  const [unsavedName, pendingName] = useQuestionNames(referencedFiles, selectedPath, props.pendingOpen?.filePath);
+  const fileName = useShownFileName(referencedFiles, selectedPath);
+  const shownName = given ?? fileName;
+  const [unsavedName, pendingFile] = useQuestionNames(referencedFiles, selectedPath, props.pendingOpen?.filePath || undefined);
+  const pendingName = props.pendingOpen && !props.pendingOpen.filePath ? props.pendingOpen.fileName : pendingFile;
   // The header's search over this session's outputs and the earlier ones.
   const search = useCanvasSearch({ files: referencedFiles, tabId: railTabId, canvasTab,
     visible: isOpen && !railed, sessionId: props.runsSessionId });
@@ -377,8 +385,8 @@ function FileViewerPanelImpl({
                 {/* List folded: the header says which file the card shows. */}
                 {outputsCollapsed && canvasTab === 'artifacts' && props.initialFile && (
                   <span className="ml-2 inline-flex items-center gap-1.5 min-w-0 overflow-hidden text-[12px] font-semibold text-[var(--color-text)]"
-                    title={hoverText(shownName, props.initialFile.filePath)} data-testid="canvas-current-file">
-                    <FileTypeIcon name={props.initialFile.fileName} />
+                    title={hoverText(shownName, props.initialFile.filePath).trim()} data-testid="canvas-current-file">
+                    {given ? <span className="material-symbols-outlined icon-xs" aria-hidden="true">layers</span> : <FileTypeIcon name={props.initialFile.fileName} />}
                     <span className="truncate">{shownName}</span>
                   </span>
                 )}
@@ -446,7 +454,7 @@ function FileViewerPanelImpl({
               className={outputsCollapsed || search.panel || canvasTab !== 'artifacts' ? 'hidden' : 'max-h-[140px] overflow-y-auto px-2 pb-1.5'}
               data-testid="canvas-outputs-list"
             >
-              <CanvasOutputRail files={referencedFiles} onCounts={setCounts} selectedPath={selectedPath} onStopBrowsing={stopBrowsing} />
+              <CanvasOutputRail files={referencedFiles} onCounts={setCounts} selectedPath={selectedPath} given={given} onStopBrowsing={stopBrowsing} />
             </div>
             {canvasTab === 'changes' && !outputsCollapsed && !search.panel && (
               <div className="max-h-[140px] overflow-y-auto px-2 pb-1.5" data-testid="canvas-changes-list">
@@ -469,7 +477,7 @@ function FileViewerPanelImpl({
             <button type="button" className="btn-sm btn-ghost shrink-0" onClick={() => props.onResolvePending!(false)}
               data-testid="canvas-pending-keep">{t('ui.FileViewerPanel.keepEditing')}</button>
             <button type="button" className="btn-sm btn-warning min-w-0 max-w-full" onClick={() => props.onResolvePending!(true)}
-              title={hoverText(pendingName, props.pendingOpen.filePath)} data-testid="canvas-pending-discard">
+              title={hoverText(pendingName, props.pendingOpen.filePath).trim()} data-testid="canvas-pending-discard">
               <span className="truncate">{t('ui.FileViewerPanel.discardAndOpen', { name: pendingName })}</span>
             </button>
           </div>
@@ -480,12 +488,19 @@ function FileViewerPanelImpl({
           <div className={canvasTab !== 'artifacts' ? 'hidden' : 'h-full'}>
             <CanvasShown.Provider value={rowShown && side !== 'folded' && canvasTab === 'artifacts'}>
             <CanvasChat.Provider value={chat}>
-            <FileViewer
-              {...props}
-              closeRequest={closeRequest}
-              onDirtyChange={reportDirty}
-              onEscape={leaveFullRow}
-            />
+            <div className="flex flex-col h-full">
+              {sees && <SeesStrip key={sees.sessionId} view={sees} dirty={fileDirty} />}
+              <div className="flex-1 min-h-0">
+                {sees?.given
+                  ? <SeesGiven view={sees} onClose={props.onClose} onEscape={leaveFullRow} closeRequest={closeRequest} />
+                  : <FileViewer
+                    {...props}
+                    closeRequest={closeRequest}
+                    onDirtyChange={reportDirty}
+                    onEscape={leaveFullRow}
+                  />}
+              </div>
+            </div>
             </CanvasChat.Provider>
             </CanvasShown.Provider>
           </div>

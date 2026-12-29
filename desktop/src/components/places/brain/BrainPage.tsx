@@ -71,7 +71,13 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     if (nextId !== shown) openOverlay(nextId);
   }, [openOverlay]);
   // the id changed from outside (a link, the agent): the view it names, unless that is shown
-  useEffect(() => { setView((v) => (idOf(v, id) === id ? v : viewOf(id))); }, [id]);
+  // (not when it opens: what it was opened at is on its way, and has another id)
+  const wasId = useRef(id);
+  useEffect(() => {
+    if (wasId.current === id) return;
+    wasId.current = id;
+    setView((v) => (idOf(v, id) === id ? v : viewOf(id)));
+  }, [id]);
 
   useLayoutEffect(() => {
     // the event that mounted this page has fired already: what it named waits here
@@ -81,7 +87,10 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     const onShow = (e: Event) => {
       const name = (e as CustomEvent<{ brain?: string } | null>).detail?.brain;
       takeOverlayTarget('brain-hub');
-      if (name) go(targetView(name)); else home();
+      if (!name) { home(); return; }
+      const to = targetView(name);
+      go(to);
+      openOverlay(idOf(to, 'brain-hub')); // the event has just made it this page's own id
     };
     window.addEventListener('swarm:show-brain-hub', onShow);
     window.addEventListener(PAGE_HOME_EVENT, home);
@@ -93,7 +102,7 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
       window.removeEventListener(PAGE_HOME_EVENT, home);
       window.removeEventListener('swarm:show-context', onMemory);
     };
-  }, [go]);
+  }, [go, openOverlay]);
 
   // what had the focus went with the view: the keyboard goes on from the new one
   useEffect(() => {

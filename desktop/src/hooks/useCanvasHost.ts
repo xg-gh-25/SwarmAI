@@ -44,8 +44,10 @@ import { EXPLORER_ASK_ABOUT_FILE, EXPLORER_ATTACH_FILE } from '../constants/expl
 import { isRemote } from '../services/remoteSession';
 import { ATTACH_TERMINAL_EVENT } from '../stores/TerminalStore';
 import i18n from '../i18n';
+import { viewKey, type SeesView } from '../components/sees/seesView';
 
 export interface CanvasFile {
+  /** Empty for a text that is no file (`sees.given`): nothing may take it for a path. */
   filePath: string;
   fileName: string;
   /** The git ref to diff the file AGAINST instead of the default HEAD (run_b8ea6d5c
@@ -62,7 +64,13 @@ export interface CanvasFile {
    *  selection), not the user. Auto-surface may replace an `auto` file; a user's
    *  file it never replaces. Set by the swarm:open-file handler from detail.auto. */
   auto?: boolean;
+  /** Opened from "What Swarm sees in this chat": which part of what Swarm was given it is, and
+   *  whether it is the text it was given (components/sees/seesView). */
+  sees?: SeesView;
 }
+
+/** What is shown: another one is another file, or another text that is none. */
+const shownKey = (f: CanvasFile | null | undefined): string => (!f ? '' : f.sees?.given ? viewKey(f.sees) : f.filePath);
 
 /** The events that attach something to the message box (their handlers are in ChatPage). */
 const ATTACHES = [EXPLORER_ATTACH_FILE, EXPLORER_ASK_ABOUT_FILE, ATTACH_TERMINAL_EVENT];
@@ -364,7 +372,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
     const k = keyFor(activeTabId);
     const cur = mapRef.current.get(k) ?? EMPTY;
     let next = settle({ ...cur, ...p });
-    const layoutChanged = ('file' in p && p.file?.filePath !== cur.file?.filePath)
+    const layoutChanged = ('file' in p && shownKey(p.file) !== shownKey(cur.file))
       || ('manuallyOpen' in p && p.manuallyOpen !== cur.manuallyOpen)
       || ('railed' in p && p.railed !== cur.railed)
       || ('full' in p && p.full !== cur.full);
@@ -438,7 +446,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   // (null/same-path never fights a deliberate manual re-rail). Meta-review closed this.
   const setFile = useCallback((f: CanvasFile | null) => {
     const cur = mapRef.current.get(keyFor(activeTabId)) ?? EMPTY;
-    const unrail = f && cur.file?.filePath !== f.filePath ? { railed: false } : {};
+    const unrail = f && shownKey(cur.file) !== shownKey(f) ? { railed: false } : {};
     // Same invariant as the open handler: a file shown brings Artifacts forward.
     patch({ file: f, ...unrail, ...(f ? { canvasTab: 'artifacts' as const } : {}) });
   }, [patch, activeTabId]);
@@ -570,7 +578,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
     // Only truly-empty-and-closed reports null.
     if (!openNow && tabRows.length === 0 && cur.commands.length === 0) return null;
     const f = cur.file;
-    const view = f && cur.fileView?.path === f.filePath ? cur.fileView : null;
+    const view = f?.filePath && cur.fileView?.path === f.filePath ? cur.fileView : null;
     return {
       open: openNow,
       visible: !openNow ? 'hidden' : cur.railed ? 'rail' : 'open',
@@ -579,6 +587,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       listFolded: cur.outputsCollapsed,
       pinned: cur.pinned,
       file: f ? {
+        // (empty for a text that is no file: the agent is told its name)
         path: f.filePath,
         name: f.fileName,
         openedBy: f.auto ? 'canvas' : 'user',
@@ -586,7 +595,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         ...(view ? { view: view.view, review: view.review } : {}),
         ...(view?.failed ? { failed: view.failed } : {}),
       } : null,
-      pendingOpen: cur.pendingOpen?.filePath ?? null,
+      pendingOpen: cur.pendingOpen ? cur.pendingOpen.filePath || cur.pendingOpen.fileName : null,
       outputCount: tabRows.length,
       outputs: tabRows.slice(0, MAX_SNAPSHOT_OUTPUTS).map((r) => ({
         path: r.path,
@@ -737,9 +746,54 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   const clickedRef = useRef<Map<string, { gen: number; held?: object }>>(new Map());
   useEffect(() => {
     let mounted = true;
+    /** Show *opened*, which the person asked for or Canvas opens by itself (`auto`), on tab *k*;
+     *  over unsaved edits it waits for an answer, or is dropped. */
+    const land = (k: string, opened: CanvasFile, unfold?: boolean) => {
+      const { auto } = opened;
+      let cur = mapRef.current.get(k) ?? EMPTY;
+      const onScreen = keyFor(activeTabIdRef.current) === k;
+      // Un-railed where the file is set, and only for another one: a tab switch never comes here.
+      const fileChanged = shownKey(cur.file) !== shownKey(opened);
+      // A user open wins over an agent change still waiting for the answer to end.
+      if (cur.deferred && !(auto && cur.deferred.cmd === 'open-canvas-file')) {
+        recordCommand(k, { id: cur.deferred.cmdId, cmd: cur.deferred.cmd, result: 'ignored', reason: 'the user changed the Canvas first' });
+        writeQuiet(k, { deferred: null });
+        cur = mapRef.current.get(k) ?? EMPTY;
+      }
+      // Unsaved edits on the shown file (C1): Canvas never drops them by itself — an
+      // auto open is ignored; a user open waits for "discard and open / keep editing".
+      if (cur.fileDirty && fileChanged) {
+        if (auto) return;
+        const held = { ...cur, pendingOpen: opened };
+        put(k, held);
+        if (onScreen) setSlice(k, held);
+        return;
+      }
+      const next = {
+        ...cur,
+        file: opened,
+        pendingOpen: null,
+        // An opened file shows in the document card: bring Artifacts forward (one
+        // writer, with the file — the panel used to do this in a render effect).
+        canvasTab: 'artifacts' as const,
+        // `unfold`: the click has nothing else to show for it (a picture of the chat)
+        ...(fileChanged || unfold ? { railed: false } : {}),
+      };
+      put(k, next);
+      if (onScreen) setSlice(k, next);
+    };
     const handleOpenFile = async (e: Event) => {
-      const detail = (e as CustomEvent<{ page?: true; unfold?: true; path: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
-      const { path: filePath, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page, unfold } = detail;
+      const detail = (e as CustomEvent<{ page?: true; unfold?: true; path?: string; name?: string; sees?: SeesView; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
+      const { path: filePath, name, sees, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page, unfold } = detail;
+      // A text Swarm was given (components/sees): no file, so there is nothing to resolve, and a
+      // Hive tab shows it too: it comes from the chat's own record there.
+      if (sees?.given) {
+        const k = keyFor(activeTabIdRef.current);
+        openGenRef.current.set(k, (openGenRef.current.get(k) ?? 0) + 1);
+        dropWaiting(k, 'replaced by a newer open');
+        land(k, { filePath: '', fileName: name ?? '', sees }, unfold);
+        return;
+      }
       // a page is open and shows it beside itself (places/PageCanvas): no chat's Canvas changes
       if (!filePath || page) return;
       // Landing tab = the event's STAMPED origin tab if present, else the live active
@@ -899,8 +953,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       // it into the live React mirror if that ORIGIN tab is STILL active — a switch
       // during the resolve routes the file to A's map (restored when A is revisited)
       // and never disturbs B. `cur` is re-read HERE (post-await) so any patch() that
-      // ran during the resolve (pin/mute toggle) is preserved, not clobbered (C).
-      let cur = mapRef.current.get(k) ?? EMPTY;
+      // ran during the resolve (pin/mute toggle) is preserved, not clobbered (C): `land`.
       // UN-RAIL AT THE WRITE (Bug 2 root fix, run_5f5e7675): a new file arriving IS the
       // "I want to see this" intent, so reveal a railed Canvas. This lives HERE — the
       // single per-tab chokepoint where a file is SET — NOT in a panel render effect.
@@ -911,15 +964,14 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       // owning tab's slice is timing-independent: a tab SWITCH never runs this handler,
       // so a restored railed tab is never un-railed. Only un-rail when the file actually
       // CHANGES (a re-open of the same path must not fight a deliberate manual re-rail).
-      const fileChanged = cur.file?.filePath !== resolvedPath;
-      const opened: CanvasFile = { filePath: resolvedPath, fileName, baseRef, sessionId: openSessionId ?? productSid, auto: auto || undefined };
+      const opened: CanvasFile = { filePath: resolvedPath, fileName, baseRef, sessionId: openSessionId ?? productSid, auto: auto || undefined, ...(sees && { sees }) };
       if (by === 'agent') {
         // §4: shown and unfolded like the user's own open, but never over unsaved
         // edits and without the "discard?" prompt (the agent must not interrupt).
         // Computed when it applies — a newer open or an edit since then wins.
         applyAgent(landingTab, 'open-canvas-file', cmdId, (c) => {
           if (openGenRef.current.get(k) !== gen) return { next: null, result: 'ignored', reason: 'replaced by a newer open' };
-          const changed = c.file?.filePath !== resolvedPath;
+          const changed = shownKey(c.file) !== resolvedPath;
           if (c.fileDirty && changed) return { next: null, result: 'ignored', reason: 'the shown file has unsaved edits; it was not replaced' };
           return {
             next: { file: opened, pendingOpen: null, canvasTab: 'artifacts', railed: false },
@@ -929,33 +981,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         });
         return;
       }
-      // A user open wins over an agent change still waiting for the answer to end.
-      if (cur.deferred && !(auto && agentsDeferred())) {
-        recordCommand(k, { id: cur.deferred.cmdId, cmd: cur.deferred.cmd, result: 'ignored', reason: 'the user changed the Canvas first' });
-        writeQuiet(k, { deferred: null });
-        cur = mapRef.current.get(k) ?? EMPTY;
-      }
-      // Unsaved edits on the shown file (C1): Canvas never drops them by itself — an
-      // auto open is ignored; a user open waits for "discard and open / keep editing".
-      if (cur.fileDirty && fileChanged) {
-        if (auto) return;
-        const held = { ...cur, pendingOpen: opened };
-        put(k, held);
-        if (activeTabIdRef.current === landingTab) setSlice(k, held);
-        return;
-      }
-      const next = {
-        ...cur,
-        file: opened,
-        pendingOpen: null,
-        // An opened file shows in the document card: bring Artifacts forward (one
-        // writer, with the file — the panel used to do this in a render effect).
-        canvasTab: 'artifacts' as const,
-        // a picture of the chat (`unfold`): its click has nothing else to show for it
-        ...(fileChanged || unfold ? { railed: false } : {}),
-      };
-      put(k, next);
-      if (activeTabIdRef.current === landingTab) setSlice(k, next);
+      land(k, opened, unfold);
     };
     document.addEventListener('swarm:open-file', handleOpenFile);
     const waits = waitingRef.current;

@@ -4,8 +4,8 @@
  *
  * - Between two blocks (paragraphs, list items, cells, headings …) stands SEPARATOR, which no
  *   query can match: a match runs through bold, links and code marks, never into the next block.
- * - What the app draws round the document is not its text: buttons, icons, the head of a code
- *   block or a diagram, a diagram opened over the page, the hidden copy KaTeX keeps of a formula.
+ * - What the app draws round the document is not its text: buttons, icons, what stands for a
+ *   picture that is not loaded (MarkdownRenderer, inertText), the head of a code block or a diagram, a diagram opened over the page, the hidden copy KaTeX keeps of a formula.
  *
  * @exports readShown, findIn, rangeOf, ShownText, Hit
  */
@@ -26,7 +26,7 @@ export interface ShownText {
 export type Hit = [start: number, end: number];
 
 function isApps(el: Element): boolean {
-  if (NOT_TEXT.has(el.localName) || el.hasAttribute('hidden') || el.hasAttribute('aria-modal')) return true;
+  if (NOT_TEXT.has(el.localName) || el.hasAttribute('hidden') || el.hasAttribute('data-picture') || el.hasAttribute('aria-modal')) return true;
   if (el.localName === 'details' && !el.hasAttribute('open')) return true;
   if (NOT_TEXT_CLASS.test(el.getAttribute('class') ?? '')) return true;
   // the head of a code block (its language, Copy) or of a diagram (its tools)

@@ -10,16 +10,18 @@
  *   overlap the chrome or leave the window:
  *     - right of the left nav and under the chat's bar, each measured where it stands
  *     - right/bottom clamped inside the window
- *   It is as wide as that region allows, up to MAX_W, and as high as its content, up to the
- *   region: past that it scrolls INSIDE. Recomputed on open + scroll + resize + app zoom, and
+ *   It is one narrow list, as wide as that region allows up to MAX_W, and as high as its content,
+ *   up to the region: past that it scrolls INSIDE. Recomputed on open + scroll + resize + app zoom, and
  *   when anything around the button changes size (the Canvas beside the chat moves the button
  *   after the window's own resize event).
  *   All of it is in layout CSS px: a rect is scaled first (utils/layoutViewport), or the panel
  *   leaves its button and the window at any app zoom but 100%.
  *
  * Rendered via ``createPortal`` to ``document.body`` to escape overflow-hidden
- * ancestors. Dismissal: click-outside, Escape (the reader over it goes first), its own close
- * button, tab-switch (sessionId change).
+ * ancestors. What is pressed in it is read in the Canvas beside the chat, so a press in the Canvas
+ * leaves it open. Dismissal: a press anywhere else, Escape (the search first), its own close
+ * button, tab-switch (sessionId change), a page opened over the chat. While the Canvas has the
+ * whole row its button is not there: it is out of sight, takes no key, and comes back with it.
  */
 
 import { useState, useRef, useEffect, useCallback, type CSSProperties } from 'react';
@@ -27,14 +29,19 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { SystemPromptMetadata } from '../../../types';
 import { SeesPanel } from '../../../components/sees/SeesPanel';
+import { readAgain, setTyped, typedIn } from '../../../components/sees/seesStore';
+import type { SeesView } from '../../../components/sees/seesView';
+import { wasInCanvas } from '../../../components/file-viewer/canvasPress';
 import { useEscape } from '../../../hooks/useLayer';
 import { APP_ZOOM_EVENT, layoutViewportHeight, layoutViewportWidth, rectToCssScale } from '../../../utils/layoutViewport';
 
 export interface TSCCPopoverButtonProps {
   sessionId: string | null;
   metadata: SystemPromptMetadata | null;
-  /** What the ring beside this button says (the conversation and its tools counted too). */
-  ringPct?: number | null;
+  /** What the Canvas shows of what Swarm was given, if anything. */
+  shown?: SeesView | null;
+  /** A page covers the chat. */
+  covered?: boolean;
   /** The refresh beside the ring: restarts the chat with a summary. */
   onRestart?: () => void;
   /** Swarm is answering, so the chat cannot be restarted now. */
@@ -50,10 +57,10 @@ const CHAT_BAR = '.app-bar';
 const TITLE_BAR = 28;
 const MARGIN = 12; // breathing room from each chrome edge
 const GAP = 10; // between the button and the panel: the tip stands in it
-/** Wide enough for a file, how it is loaded and its size in one line; no wider on a large screen. */
-const MAX_W = 880;
-// Below this the panel is not usable at all. Under the floor we close rather than render a
-// sliver (or keep a stale oversized box that would overlap the chrome).
+/** Wide enough for a file, how it is loaded and its size in one line. */
+const MAX_W = 470;
+// Below this the panel is not usable at all. Under the floor it is hidden rather than drawn as a
+// sliver (or in a stale oversized box that would overlap the chrome).
 const FLOOR = 120;
 
 interface PanelBox {
@@ -65,7 +72,7 @@ interface PanelBox {
   tip: number;
 }
 
-export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, busy, restartOff }: TSCCPopoverButtonProps) {
+export function TSCCPopoverButton({ sessionId, metadata, shown = null, covered, onRestart, busy, restartOff }: TSCCPopoverButtonProps) {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -80,12 +87,23 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
     }
     prevSessionIdRef.current = sessionId;
   }, [sessionId]);
+  useEffect(() => { if (covered) setIsOpen(false); }, [covered]);
 
-  // Closed by the person: the focus goes back to the button. (Not when a press elsewhere
-  // closed it: that press has already said where the focus goes.)
+  // A turn of this chat ended: whoever shows what it was given reads it again.
+  const told = useRef({ sessionId, metadata });
+  useEffect(() => {
+    const was = told.current;
+    told.current = { sessionId, metadata };
+    if (sessionId && was.sessionId === sessionId && was.metadata !== metadata) readAgain(sessionId);
+  }, [sessionId, metadata]);
+
+  // Closed by the person: the focus goes back to the button, unless they are at work elsewhere
+  // (in the Canvas). (Not when a press elsewhere closed it: that press has already said where
+  // the focus goes.)
   const close = useCallback(() => {
+    const at = document.activeElement;
     setIsOpen(false);
-    buttonRef.current?.focus();
+    if (!at || at === document.body || popoverRef.current?.contains(at)) buttonRef.current?.focus();
   }, []);
 
   // Click-outside + Escape dismissal — listeners only while open.
@@ -96,8 +114,7 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
       if (
         popoverRef.current?.contains(target) ||
         buttonRef.current?.contains(target) ||
-        // the reader is over the panel, not outside it
-        (target instanceof Element && target.closest('[data-sees-reader]'))
+        wasInCanvas(e)
       ) {
         return;
       }
@@ -108,10 +125,6 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
       document.removeEventListener('mousedown', handleMouseDown);
     };
   }, [isOpen]);
-  // Escape closes the panel; the reader opened from it is a layer above it and takes
-  // Escape first.
-  useEscape(isOpen, close, popoverRef);
-
   // Compute the safe box: anchored bottom-right to the button, grown toward
   // top-left, clamped so it never crosses the nav / tab bar / window edges.
   const [box, setBox] = useState<PanelBox | null>(null);
@@ -145,10 +158,10 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
     }
     // (b) A REAL viewport that is genuinely too small for a usable panel. Here
     //     an early return would retain the previous, larger box — which then
-    //     overlaps the left-nav and tab-bar, contradicting the guarantee below
-    //     (review run_abab234c, LOW #12). Clear the box instead: the `&& box`
-    //     render gate closes the panel until the window can hold it, so nothing
-    //     overlaps and no 0px-sized dialog is left focusable to a screen reader.
+    //     overlaps the left-nav and tab-bar, contradicting the guarantee below.
+    //     Clear the box instead: without one the panel is hidden until there is room
+    //     again, so nothing overlaps and no 0px-sized dialog is left focusable to a
+    //     screen reader. (The same when the button itself is not laid out.)
     if (!Number.isFinite(availW) || !Number.isFinite(availH)
         || availW < FLOOR || availH < FLOOR) {
       setBox(null);
@@ -165,8 +178,9 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
     });
   };
 
-  const shown = isOpen && !!box;
-  useEffect(() => { if (shown) popoverRef.current?.focus(); }, [shown]);
+  // Escape ends the search, then closes the panel; what is in the Canvas stays.
+  const visible = isOpen && !!box;
+  useEscape(visible, () => { if (sessionId && typedIn(sessionId)) setTyped(sessionId, ''); else close(); }, popoverRef);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -208,17 +222,17 @@ export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, bus
         <span className="material-symbols-outlined icon-sm">layers</span>
       </button>
 
-      {isOpen && sessionId && box && createPortal(
+      {isOpen && sessionId && createPortal(
         <div
           ref={popoverRef}
           role="dialog"
-          tabIndex={-1}
+          hidden={!box}
           aria-label={t('ui.TSCCPopoverButton.panelLabel')}
-          style={{ right: box.right, bottom: box.bottom, width: box.width, maxHeight: box.maxHeight, zIndex: 9999, '--sw-tip': `${box.tip}px` } as CSSProperties}
+          style={box ? { right: box.right, bottom: box.bottom, width: box.width, maxHeight: box.maxHeight, zIndex: 9999, '--sw-tip': `${box.tip}px` } as CSSProperties : undefined}
           className="sw-panel app-raised animate-tscc-panel"
           data-testid="sees-panel"
         >
-          <SeesPanel key={sessionId} sessionId={sessionId} named={metadata} ringPct={ringPct} onRestart={onRestart} busy={busy} restartOff={restartOff} onClose={close} />
+          <SeesPanel key={sessionId} sessionId={sessionId} named={metadata} shown={shown} onRestart={onRestart} busy={busy} restartOff={restartOff} onClose={close} />
         </div>,
         document.body,
       )}

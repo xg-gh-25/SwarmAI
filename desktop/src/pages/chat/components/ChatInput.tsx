@@ -6,6 +6,7 @@ import clsx from 'clsx';
 import type { UnifiedAttachment, SystemPromptMetadata } from '../../../types';
 import { FileAttachmentButton, FileAttachmentPreview, ScreenshotButton } from '../../../components/chat';
 import { TSCCPopoverButton } from './TSCCPopoverButton';
+import type { SeesView } from '../../../components/sees/seesView';
 import { ProjectAgentChip } from './ProjectAgentChip';
 import { ContextUsageRing } from './ContextUsageRing';
 import { SYSTEM_COMMANDS } from '../constants';
@@ -124,6 +125,10 @@ interface ChatInputProps {
   sessionId?: string | null;
   /** System prompt metadata for the popover button */
   promptMetadata?: SystemPromptMetadata | null;
+  /** What the Canvas shows of what Swarm was given (components/sees), if anything. */
+  seesShown?: SeesView | null;
+  /** A page covers the chat. */
+  covered?: boolean;
   /** Context usage percentage for the ring indicator (null = no data) */
   contextPct?: number | null;
   /** Backend level of the context-usage snapshot (drives the ring colour). */
@@ -189,6 +194,8 @@ export function ChatInput({
   canAddMore,
   sessionId,
   promptMetadata,
+  seesShown,
+  covered,
   contextPct,
   contextLevel,
   isExpanded,
@@ -978,7 +985,7 @@ export function ChatInput({
             <div className="flex items-center gap-2">
               <ProjectAgentChip fact={promptMetadata?.projectAgent} />
               <TSCCPopoverButton sessionId={sessionId ?? null} metadata={promptMetadata ?? null}
-                ringPct={contextPct} onRestart={onRefreshContext} busy={isStreaming} restartOff={disabled} />
+                shown={seesShown ?? null} covered={covered} onRestart={onRefreshContext} busy={isStreaming} restartOff={disabled} />
               <ContextUsageRing pct={contextPct ?? null} level={contextLevel ?? null} />
               {onRefreshContext && (
                 <button

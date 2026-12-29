@@ -755,9 +755,9 @@ features:
       - desktop/src/components/file-viewer/renderers/HtmlRenderer.tsx
     spec: specs/canvas-page-failed-k6zt.spec.ts
   - id: chat-what-swarm-sees-t4vk
-    title: What Swarm sees in this chat, and what each part of it says
-    reach: Send a message in a chat, then click the layers button beside the message box; click something it looked up, find a word in all of it, press Escape twice; the same at app zoom 120%
-    expect: One page says how much was given, what was looked up for the message, what else is only in this chat, and in one list every context file with how it is loaded and its size; the panel stands right above its button inside the window and beside the left nav, at 120% too; the reader opens at what was clicked, marks and counts the word; the first Escape closes the reader, the second the panel; the same in light and dark
+    title: What Swarm sees in this chat, one list whose parts are read in the Canvas
+    reach: Send a message in a chat, then click the layers button beside the message box; click a context file, the next one, one that is given in part, something it looked up; find a word in all of it and step on with Enter; press in the Canvas, press Escape; the same at app zoom 120%
+    expect: One narrow panel says how much was given and lists every context file by its file name with how it is loaded and its size, and what is only in this chat; it stands right above its button inside the window at 100% and 120% and never changes size; what is clicked is read in the Canvas and no other pop-up opens, the clicked row stays where it is; a file given in part has both sides; the search counts in each part and steps from one into the next, the Canvas says which place of all it is; a press in the Canvas keeps the panel, Escape clears the search and then closes it, and what is in the Canvas stays; the same in light and dark
     target: app
     owns:
       - backend/core/prompt_parts.py

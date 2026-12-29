@@ -2,7 +2,7 @@
  * Regression tests for TSCC popover sizing at the edges of the viewport.
  *
  * The panel is as wide as the "safe region" (the space left after the left-nav and the tab
- * bar) allows, up to 880px, and never higher than that region, so it can never overlap the
+ * bar) allows, up to 470px, and never higher than that region, so it can never overlap the
  * chrome, at any app zoom (it mixed client px and CSS px: at 120% it left its button and
  * was cut off at the top of the window). Two failure modes have to stay distinguished:
  *
@@ -123,7 +123,7 @@ describe('TSCC popover at an app zoom', () => {
 
   it('keeps clear of the title bar where there is no nav and no bar', () => {
     document.querySelectorAll('.app-nav, .app-bar').forEach((e) => e.remove());
-    setViewport(700, 500);
+    setViewport(400, 500);
     open();
     expect(edges().left).toBeCloseTo(12, 3);
     expect(edges().top).toBeCloseTo(28 + 12, 3);
@@ -138,16 +138,16 @@ describe('TSCC popover sizing', () => {
     const el = panel();
     expect(el).toBeInTheDocument();
     // no wider than it is meant to be, and no higher than the space under the tab bar
-    expect(el!.style.width).toBe('880px');
+    expect(el!.style.width).toBe('470px');
     expect(parseInt(el!.style.bottom, 10) + parseInt(el!.style.maxHeight, 10)).toBe(1000 - 74 - 12);
   });
 
   it('takes the space beside the left nav when there is less than its width', () => {
-    setViewport(900, 640);
+    setViewport(600, 640);
     render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
     fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
     const el = panel()!;
-    expect(900 - parseInt(el.style.right, 10) - parseInt(el.style.width, 10)).toBe(160 + 12);
+    expect(600 - parseInt(el.style.right, 10) - parseInt(el.style.width, 10)).toBe(160 + 12);
   });
 
   it('follows its button when the Canvas beside the chat moves it, without a window resize', () => {

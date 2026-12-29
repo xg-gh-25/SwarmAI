@@ -1091,8 +1091,6 @@ export interface SecurityScanResult {
   secrets: SecretPlace[];
   /** Different values; one can stand in several places. */
   secretCount: number;
-  /** Different addresses, masked. */
-  emails: string[];
 }
 
 // ============== Toast Notification Types ==============

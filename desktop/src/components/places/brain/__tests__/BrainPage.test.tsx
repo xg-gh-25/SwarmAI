@@ -22,6 +22,7 @@ vi.mock('../BetterView', () => ({ BetterView: () => <div data-testid="better-vie
 import { PAGE_HOME_EVENT } from '../../../layout/pageBar';
 import { openOverlayAt, takeOverlayTarget } from '../../../../utils/overlayTarget';
 import { pageFiles } from '../../pageFiles';
+import { FILES } from '../brainRows';
 import { api, asked, backend, brain, general, hit, resetBackend } from './backend';
 import { openPage, show, shownId, view } from './page';
 
@@ -213,6 +214,18 @@ describe('views and ids', () => {
     cleanup();
     show();
     expect(await screen.findByTestId('honeycomb')).toBeInTheDocument();
+  });
+
+  it('a link to the context files opens them, from anywhere in the app ("What Swarm sees in this chat")', async () => {
+    openOverlayAt('brain-hub', FILES);       // nothing listens yet
+    show();
+    expect(await screen.findByTestId('context-files-view')).toBeInTheDocument();
+    expect(shownId()).toBe('context');
+    cleanup();
+    show('context');                         // and from the page itself, on its Memory
+    await screen.findByTestId('memory-view');
+    act(() => { openPage('brain-hub'); openOverlayAt('brain-hub', FILES); });
+    expect(await screen.findByTestId('context-files-view')).toBeInTheDocument();
   });
 
   it.each([['the event with no Brain', 'swarm:show-brain-hub'], ["the page's name", PAGE_HOME_EVENT]])('%s goes home and clears the search', async (_w, event) => {

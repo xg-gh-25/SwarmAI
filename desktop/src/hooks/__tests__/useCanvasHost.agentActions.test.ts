@@ -174,6 +174,15 @@ describe('T11 — no chat-width change while the answer streams', () => {
     expect(snap(result).commands).toEqual([{ cmd: 'fold-canvas', result: 'ignored', reason: 'the user changed the Canvas first' }]);
   });
 
+  it('so does closing a text that is no file, which has no path to tell it from nothing', () => {
+    const { result, rerender } = mount(true);
+    act(() => result.current.setFile({ filePath: '', fileName: 'Atlas Brain', sees: { sessionId: 's', part: 'brain', given: true } }));
+    act(() => { dispatchUiCommand('fold-canvas', undefined, 'A'); });
+    act(() => result.current.setFile(null));
+    rerender({ s: false });
+    expect(snap(result).commands[0]).toMatchObject({ result: 'ignored', reason: 'the user changed the Canvas first' });
+  });
+
   it('a newer waiting command replaces the older one', () => {
     const { result, rerender } = mount(true);
     act(() => result.current.setFile({ filePath: 'a.md', fileName: 'a.md' }));

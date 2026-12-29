@@ -85,7 +85,6 @@ describe('window-wide overlays stay below the macOS title bar', () => {
   it('the scan sees the overlays this guard was written for', () => {
     for (const f of [
       'components/common/Modal.tsx',
-      'components/sees/SeesReader.tsx',
       'components/swarm-out/RunOverlay.tsx',
       'components/layout/PipelineRunCard.tsx',
     ]) expect(scrims[f], f).toBeGreaterThan(0);

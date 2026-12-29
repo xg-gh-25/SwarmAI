@@ -193,7 +193,8 @@ def _context_file_parts(loader: Any, exclude_files: "set[str] | None") -> list[d
             if body:
                 out.append(prompt_parts.part(prompt_parts.file_id(spec.filename),
                                              loader.section_text(spec.section_name, body),
-                                             file=spec.filename, facts=facts))
+                                             file=spec.filename, facts=facts,
+                                             path=str(loader.context_dir / spec.filename)))
         except Exception:  # noqa: BLE001 — a file the panel cannot show is logged, never fatal
             logger.warning("prompt part of %s not recorded", spec.filename, exc_info=True)
     return out
@@ -481,6 +482,10 @@ def _render_canvas_lines(canvas: dict, output_budget: int) -> list[str]:
     lines = [f"- Canvas (output panel): {', '.join(bits)}"]
 
     f = canvas.get("file") or None
+    if f and f.get("name") and not f.get("path"):
+        # "What Swarm sees in this chat": a part of what this chat was given, which is no file
+        lines.append(f"  - Showing: {_ui_code(f['name'])}, as you were given it in this chat "
+                     "(its text, read-only; not a file on disk) — opened by the user")
     if f and f.get("path"):
         fbits = ["opened by Canvas itself" if f.get("opened_by") == "canvas" else "opened by the user"]
         view = _UI_VIEW_LABELS.get(f.get("view") or "")
