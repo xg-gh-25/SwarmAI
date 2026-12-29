@@ -70,11 +70,15 @@ def _swarmws() -> Path:
 _CDF_WRITTEN = ("MEMORY.md", "EVOLUTION.md")
 
 
+_PRODUCT_EFFECT = ("EDIT SOURCE backend/context/ + BUILD + RESTART (a hand-edited .context/ copy "
+                   "stops taking new versions)")
+
+
 def _runtime_effect(fn: str) -> str:
     if fn in _CDF_WRITTEN:
         return ("never hand-edit — an entry leaves by an override (CDF declaration) or a "
                 "withdrawal on the person's words (py -m scripts.knowledge_withdraw)")
-    return "edit .context/ directly — instant effect next session (no build)"
+    return "edit .context/ with the Edit tool — staged, in effect once the person adopts it (no build)"
 
 
 def _load_routing() -> tuple[list[dict], str]:
@@ -96,6 +100,10 @@ def _load_routing() -> tuple[list[dict], str]:
                 owner = "system"
                 sot = "backend/context/%s (always-overwritten to .context/ on startup, chmod 0444)" % fn
                 effect = "EDIT SOURCE backend/context/ + BUILD + RESTART (editing .context/ is overwritten)"
+            elif spec.template_owned:
+                owner = "product"
+                sot = "backend/context/%s (written over an unedited .context/ copy at startup)" % fn
+                effect = _PRODUCT_EFFECT
             else:
                 owner = "runtime"
                 sot = ".context/%s (copy-if-missing; the workspace copy IS the real store)" % fn
@@ -104,17 +112,18 @@ def _load_routing() -> tuple[list[dict], str]:
         return rows, "live:CONTEXT_FILES (context_directory_loader.py)"
     except Exception as exc:  # noqa: BLE001 — fall back, never crash the scan
         # Fallback static map (LABELLED as fallback so a stale row is obvious).
-        # MUST mirror the live user_customized truth: SELF.md is user_customized=True
-        # (runtime-owned, edit .context/ directly, NO rebuild) — it only READS like a
-        # system file. Misclassifying it as system emits build-triggering edit guidance
-        # for the exact file this skill advertises handling correctly (Gate-2 HIGH).
+        # MUST mirror the live flags: SELF.md is template_owned, so its source is edited;
+        # a hand-edited .context/ copy would stop taking new product versions.
         system = ["SWARMAI.md", "IDENTITY.md", "SOUL.md", "AGENT.md"]
-        runtime = ["SELF.md", "USER.md", "STEERING.md", "TOOLS.md", "MEMORY.md", "EVOLUTION.md"]
+        runtime = ["USER.md", "STEERING.md", "TOOLS.md", "MEMORY.md", "EVOLUTION.md"]
         rows = []
         for fn in system:
             rows.append({"file": fn, "owner": "system",
                          "source_of_truth": "backend/context/%s (overwrite+chmod0444)" % fn,
                          "edit_effect": "EDIT SOURCE + BUILD + RESTART"})
+        rows.append({"file": "SELF.md", "owner": "product",
+                     "source_of_truth": "backend/context/SELF.md (over an unedited .context/ copy)",
+                     "edit_effect": _PRODUCT_EFFECT})
         for fn in runtime:
             rows.append({"file": fn, "owner": "runtime",
                          "source_of_truth": ".context/%s" % fn,

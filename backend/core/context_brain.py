@@ -53,11 +53,9 @@ _WARNING_THRESHOLD = EFFECTIVE_1M_BUDGET
 # editability/lock comes from `truncatable`, not owner). This is the coarse display
 # bucket for the authoritative ownership column in SWARMAI.md § "My 11 Context Files"
 # (the SSOT).
-# NOTE: SELF.md is authoritatively "runtime-owned" in that table (a write-PATH
-# distinction: human/distill writes only), but is INTENTIONALLY bucketed to "system"
-# here — on the rail it behaves like a system file (non-editable/locked). This is NOT
-# a bug (XG-confirmed 2026-08-15); the 4-way rail model deliberately does not surface
-# the finer runtime/system write-path split.
+# NOTE: SELF.md is "product-owned" in that table (its source is the template; an unedited
+# copy takes new versions at startup). It is bucketed to "system" here on purpose: on the
+# rail it behaves like a system file (non-editable, locked).
 _OWNER_BY_FILE: dict[str, str] = {
     "SWARMAI.md": "system",
     "IDENTITY.md": "system",

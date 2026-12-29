@@ -43,10 +43,9 @@ statement lives in two injected governance files whose OWNERSHIP differs, so one
 shape does not serve both — read ``context_directory_loader.CONTEXT_FILES`` first.
 AGENT.md is ``user_customized=False`` → system-owned: edit the ``backend/context/`` seed
 and rebuild; the live ``.context/`` copy is a projection that only changes on overwrite,
-so a session can keep serving the old text until then. SELF.md is ``user_customized=True``
-→ runtime-owned: the seed is copied ONLY when the live file is absent, so a seed-only
-edit is a NO-OP for every existing install — the live ``.context/SELF.md`` is the
-authoritative copy and must be edited directly.
+so a session can keep serving the old text until then. SELF.md is ``template_owned``: edit
+the seed too. At startup ``core.context_template_drift`` writes the new version over a copy
+nobody edited; a live copy edited by hand stops taking new versions.
 
 Scoped negative (measured on ONE function, do not generalize): `_section_body_scores`
 does no file I/O — the caller passes ``memory_content`` in. That constrains this

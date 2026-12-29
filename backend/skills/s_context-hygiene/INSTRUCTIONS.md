@@ -29,12 +29,13 @@ routing is the `CONTEXT_FILES` list in `backend/core/context_directory_loader.py
 "$SWARM_BACKEND_BIN" py <skill>/scripts/scan.py --routing --file MEMORY.md
 ```
 
-The three classes (read out of `user_customized`):
+The four classes (read out of `user_customized` and `template_owned`):
 
 | Class | Files | Source of truth | Edit where → effect |
 |-------|-------|-----------------|---------------------|
 | **System** (`user_customized=False`) | SWARMAI · IDENTITY · SOUL · AGENT | `backend/context/<F>.md` | Startup **always-overwrites** `.context/` from source + `chmod 0444`. **Edit the SOURCE in `backend/context/`, then BUILD + RESTART.** Editing `.context/` is silently overwritten. |
-| **Runtime** (`user_customized=True`) | SELF · USER · STEERING · TOOLS | `.context/<F>.md` (copy-if-missing) | The `.context/` copy IS the real store. **Edit `.context/` directly — instant effect next session, no build.** |
+| **Product** (`template_owned=True`) | SELF | `backend/context/<F>.md` | Startup writes the new version over a `.context/` copy nobody edited. **Edit the SOURCE, then BUILD + RESTART.** A copy edited by hand stops taking new versions and raises a Needs You item. |
+| **Runtime** (`user_customized=True`) | USER · STEERING · TOOLS | `.context/<F>.md` (copy-if-missing) | The `.context/` copy IS the real store. **Edit it with the Edit tool: the change is staged and takes effect when the person adopts it; no build.** |
 | **Runtime, CDF-written** (`user_customized=True`) | MEMORY · EVOLUTION | `.context/<F>.md` (copy-if-missing) | CDF's writer is their only writer: never edit an entry in place. An entry leaves only by an override its deciding context declares, or by a withdrawal the person asks for in this turn's message: `"$SWARM_BACKEND_BIN" py -m scripts.knowledge_withdraw --at <path>:<line> --said "<their words>"` (AGENT R24). |
 
 **Discriminator code (cite, re-verify — do not memorize a frozen list):**
@@ -43,8 +44,8 @@ The three classes (read out of `user_customized`):
 - `backend/core/context_brain.py` tier map: `system` / `auto`.
 
 **Gotchas that bit me:**
-- `SELF.md` is `user_customized=True` (runtime-owned, edit `.context/`) even though it
-  reads like a system file — but its own header says human/distill-only; don't auto-cultivate it.
+- `SELF.md` is `user_customized=True` too, but `template_owned` decides: its source is edited,
+  never the `.context/` copy; don't auto-cultivate it.
 - A system-file edit is NOT live until rebuild+restart (binary mtime > source mtime). Restart is
   destructive → **needs the user's approval** (AGENT R12).
 
@@ -96,8 +97,8 @@ read for the subtler forms in Rule 1 by hand. (Under-catching is safe here — y
    the section and compress by hand, diffing by SECTION (see §4).
 ```
 
-Route every edit through §1 (system file → edit source + flag rebuild; runtime → edit
-`.context/` direct; MEMORY / EVOLUTION → override or withdrawal).
+Route every edit through §1 (system or product file → edit source + flag rebuild; runtime →
+edit `.context/`, staged for the person; MEMORY / EVOLUTION → override or withdrawal).
 
 ---
 
@@ -144,7 +145,7 @@ mode and MUST never grow one (§3 + §4). Every hit is a lead for human judgment
 **When:** the system prompt's Governance Audit line says the default model changed; the user asks for a prompt
 audit; or a batch of governance changes is about to land.
 
-**Scope:** SOUL, AGENT (edit the `backend/context/` source), STEERING, SELF, TOOLS (`.context/`).
+**Scope:** SOUL, AGENT, SELF (edit the `backend/context/` source), STEERING, TOOLS (`.context/`).
 MEMORY / EVOLUTION are knowledge stores — use §1-§6 for them.
 
 **Look for three classes. Each candidate carries the file, the section and the evidence:**

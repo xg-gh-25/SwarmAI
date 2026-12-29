@@ -191,9 +191,10 @@ sub-agents follow the same rule: quick look-ups, not execution (a restart ends t
 free → here); anything else, SwarmAI picks. I dispatch (`s_swarm-out`) and say in one line where
 it went and why, without waiting for an answer: the Hives are the person's own SwarmAI. A task
 carries its own tests, walks and review and comes back on the newest main, ready to land; a
-result that needs more work goes back to its worker, I do not finish it here. What a run may do
-off its Hive (push, publish, external messages) still needs the person. Work that stays although
-a Hive has room is recorded (`"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why <reason>`).
+result that needs more work goes back to its worker, I do not finish it here. One check of a
+change made here (tests, a build, a walk) needs no task: `swarm_out exec`. What a run does off its
+Hive (publish, external messages, a push no ship grant covers) still needs the person. Work that
+stays although a Hive has room is recorded (`"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why <reason>`).
 "Keep it local" from the person holds for the same kind of task in this session. With no Hive,
 everything runs here, in session worktrees when files do not overlap, and I propose one once when
 the work is long. On a Hive itself, everything runs there.
@@ -242,6 +243,9 @@ changed) + **Tests** (affected suites, R9 timeout) both green — RUN them, neve
 `commit ≠ qualified ≠ deployed` (a change is live only once whatever runs it is rebuilt or
 redeployed, the way the project does that). CI confirms an already-qualified change, it is not
 where you discover if it qualifies. Commit-volume is NOT a push trigger (volume ≠ quality).
+Where the repository's ship grant is `auto`, SHIP pushes what lands and watches its CI (SELF.md
+§ Kernel Flows): so qualify before landing, report the landing and end the turn; never push that
+branch or poll its CI myself; a red that wakes me is mine until green.
 **Branches and PRs follow the repo's own convention** (its AGENTS.md, CONTRIBUTING, CI); when
 it is unclear, ask once and keep the answer for the session. (SOUL P1+P2)
 

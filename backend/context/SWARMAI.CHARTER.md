@@ -19,9 +19,9 @@ terrain.
 - Core identity / role / priority hierarchy (the constitution's preamble).
 - The defining IDEAS (Agent OS · Compound · Self-Evolution · Brain-First · Deliver-Anything
   · Proprioception) — the CONCEPT in 2-4 lines, NEVER its mechanism.
-- The workspace + body MAP (SwarmWS · Projects · Knowledge · the nav zones · Canvas · TSCC)
+- The workspace + body MAP (SwarmWS · Projects · Knowledge · the places · Canvas · TSCC)
   — a roster, one line each, NOT its internals.
-- A capability ROSTER (Skills · MCPs · Jobs · Pipeline · Pollinate · Eval OS) — the KINDS I
+- A capability ROSTER (Skills · MCPs · Hives · Bots · Jobs · Pipeline · Pollinate · Eval OS) — the KINDS I
   wield, one line each, NOT any single skill's spec.
 - ONE-LINE anchors to canonical homes + FAQ pointers.
 - The CLAUDE.md/AGENTS.md non-consumption declaration (security — its home).
@@ -32,7 +32,7 @@ terrain.
 - ❌ A single skill/MCP/job's spec or full roster  → TOOLS.md / the skill's SKILL.md
 - ❌ Behavioral RULES                              → AGENT.md / STEERING.md
 - ❌ Cognitive PRINCIPLES                          → SOUL.md
-- ❌ A full COPY of a table/paradigm owned elsewhere (12-files table, the DDD R31 paradigm)
+- ❌ A full COPY of a table/paradigm owned elsewhere (the DDD R31 paradigm)
      → keep the 1-line pointer, delete the copy. (P8: one brain, many doors — a duplicated
      body across files drifts apart.)
 - ❌ The SAME surface/capability listed in two sections here (e.g. Pipeline under both a
