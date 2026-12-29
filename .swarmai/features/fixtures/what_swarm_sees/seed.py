@@ -48,10 +48,12 @@ STORED = "arn:aws:secretsmanager:us-west-2:111122223333:sec" + "ret:team/db/orde
 
 
 def context() -> None:
+    # never "export button" here: these files are read before what was looked up, and the walk
+    # searches those words to land there
     month = (NOW.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
     ctx = WS / ".context"
     (ctx / "TIMELINE.md").write_text(
-        f"# Timeline\n\n## {month}\n### {month}-28 The month in short\n- what: the export button moved twice\n"
+        f"# Timeline\n\n## {month}\n### {month}-28 The month in short\n- what: the team moved it twice\n"
         "- outcome: it stays under the file tree\n<!-- cand:sees-month | event_key:k0 | source:S0 | event_kind:month_summary -->\n\n"
         + "\n\n".join(f"### {month}-{n:02d} Export note {n}\n- what: people asked where the button is\n- outcome: answered\n"
                       f"<!-- cand:sees-{n} | event_key:k{n} | source:S2 | event_kind:event -->" for n in range(1, 28)) + "\n", encoding="utf-8")
