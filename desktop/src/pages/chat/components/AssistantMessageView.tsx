@@ -293,10 +293,15 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
     setCompactStatus('loading');
     try {
       const result = await chatService.compactSession(sessionId);
+      // the backend also answers when it compacted nothing (the session is busy or not
+      // running, the CLI had nothing to compact)
+      if (result.status !== 'compacted') {
+        setCompactStatus('idle');
+        showNote('error', tf(t, 'chat.message.compactSkipped', 'Not compacted. Try again when the session is idle, or send a message first.'));
+        return;
+      }
       setCompactStatus('done');
-      showNote('success', result.status === 'compacted'
-        ? tf(t, 'chat.message.compactDone', 'Context compacted successfully')
-        : result.message);
+      showNote('success', tf(t, 'chat.message.compactDone', 'Context compacted successfully'));
       setTimeout(() => setCompactStatus('idle'), 3000);
     } catch {
       setCompactStatus('idle');
@@ -694,7 +699,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
           className={clsx(
             'mt-1 text-xs',
             actionNote.severity === 'error' ? 'text-[var(--color-error,#ef4444)]'
-              : actionNote.severity === 'success' ? 'text-[var(--color-success,#22c55e)]'
+              : actionNote.severity === 'success' ? 'text-[var(--color-status-success)]'
               : 'text-[var(--color-text-muted)]',
           )}
         >

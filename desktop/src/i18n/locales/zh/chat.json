@@ -369,6 +369,7 @@
     "compactTitle": "压缩上下文（已用 {{pct}}%）",
     "compactDone": "上下文已压缩",
     "compactFailed": "压缩会话失败",
+    "compactSkipped": "没有压缩。等会话空下来再试，或先发一条消息。",
     "continue": "继续",
     "continueAria": "继续回复",
     "continueTitle": "继续：让 {{name}} 接着回答",

@@ -264,4 +264,39 @@ describe('voice entry controller', () => {
     shell.setPttShortcut.mockRejectedValueOnce(new Error('taken'));
     await expect(c.applyShortcuts({ ptt: 'Cmd+Space', stop: 'Alt+Shift+Escape' })).rejects.toThrow('taken');
   });
+
+  it('a stop shortcut the system refuses is said while an app is operated, and gone once one is taken', async () => {
+    const { c, shell } = setup();
+    await c.start();
+    expect(c.getState().stopKeyRefused).toBeNull();
+    shell.setStopShortcut.mockRejectedValueOnce(new Error('taken by another app'));
+    c.onEnvelope({ type: 'computer_lease', state: 'active', app: 'Notes', session_id: 's' });
+    await flush();
+    expect(c.getState().stopKeyRefused).toBe('Alt+Shift+Escape');
+    // another one chosen in Settings meanwhile is registered at once
+    await c.applyShortcuts({ ptt: 'Alt+Shift+Space', stop: 'Alt+Shift+J' });
+    expect(shell.setStopShortcut).toHaveBeenLastCalledWith(true, 'Alt+Shift+J');
+    expect(c.getState().stopKeyRefused).toBeNull();
+    c.onEnvelope({ type: 'computer_lease', state: 'ended', session_id: 's' });
+    await flush();
+    // the next operation asks again: refused once is not refused for good
+    shell.setStopShortcut.mockRejectedValueOnce(new Error('taken by another app'));
+    c.onEnvelope({ type: 'computer_lease', state: 'active', app: 'Notes', session_id: 's' });
+    await flush();
+    expect(c.getState().stopKeyRefused).toBe('Alt+Shift+J');
+    c.onEnvelope({ type: 'computer_lease', state: 'ended', session_id: 's' });
+    await flush();
+    expect(c.getState().stopKeyRefused).toBeNull();
+  });
+
+  it('a new stop shortcut refused while an app is operated reaches the caller, the one before stays', async () => {
+    const { c, shell } = setup();
+    c.onEnvelope({ type: 'computer_lease', state: 'active', app: 'Notes', session_id: 's' });
+    await flush();
+    shell.setStopShortcut.mockRejectedValueOnce(new Error('taken'));
+    await expect(c.applyShortcuts({ ptt: 'Alt+Shift+Space', stop: 'Cmd+Space' })).rejects.toThrow('taken');
+    expect(shell.setStopShortcut).toHaveBeenLastCalledWith(true, 'Alt+Shift+Escape');
+    expect(c.stopShortcut().isRegistered()).toBe(true);
+    expect(c.getState().stopKeyRefused).toBeNull();
+  });
 });

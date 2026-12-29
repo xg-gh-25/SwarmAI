@@ -42,7 +42,7 @@ export function gitStatusBadge(status?: GitStatus): { label: string; color: stri
     renamed:     { label: 'R', color: 'var(--color-git-renamed)',     bg: 'var(--color-git-badge-renamed-bg)' },
     untracked:   { label: 'U', color: 'var(--color-git-untracked)',   bg: 'var(--color-git-badge-untracked-bg)' },
     conflicting: { label: 'C', color: 'var(--color-git-conflicting)', bg: 'var(--color-git-badge-conflicting-bg)' },
-    ignored:     { label: 'I', color: 'var(--color-git-ignored)',     bg: 'var(--color-git-badge-ignored-bg, transparent)' },
+    ignored:     { label: 'I', color: 'var(--color-git-ignored)',     bg: 'transparent' },
   };
   return badges[status];
 }

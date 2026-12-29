@@ -721,6 +721,10 @@
     "renewStarted": "The command is typed into the terminal below: press Enter and answer its prompts there. This row turns green by itself within about half a minute of the new certificate.",
     "renewStartedShell": "A terminal on the machine is ready below: renew its SSH certificate there. This row turns green by itself within about half a minute of the new certificate.",
     "deleteNote": "Remove {{name}}? The Hive is taken off the machine; its data stays there.",
+    "removedLeft": "{{name}} is no longer listed here, but some of it could not be cleared; delete it yourself.",
+    "left_machine": "On the machine: the Hive's container, its identity files and the AWS profile {{name}} ({{why}}).",
+    "left_aws_profile": "In AWS: the IAM Roles Anywhere profile {{name}} ({{why}}).",
+    "left_aws_role": "In AWS: the IAM role {{name}} ({{why}}).",
     "hostCertExpired": "this computer's certificate expired",
     "hostCertEnded": "This computer's SSH certificate ended at {{time}}, so it cannot log in to this machine. Renew it on this computer; the machine reconnects by itself within about half a minute.",
     "hostCertEnds": "This computer's SSH certificate ends at {{time}}; this machine disconnects then until it is renewed."

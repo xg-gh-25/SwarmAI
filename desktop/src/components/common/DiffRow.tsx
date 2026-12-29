@@ -59,7 +59,7 @@ export function DiffRow({ line, gutterWidth, className, onClick, label, tail }: 
       </span>
       <span
         className={clsx(
-          'box-content shrink-0 text-right pr-1 pl-1 select-none border-r-2 border-[var(--color-border-strong,var(--color-border))] text-[var(--color-text-muted)]',
+          'box-content shrink-0 text-right pr-1 pl-1 select-none border-r-2 border-[var(--color-border)] text-[var(--color-text-muted)]',
           line.type === 'added' && 'bg-[var(--color-git-added)]/[0.08]',
         )}
         style={{ width: gutterWidth }}

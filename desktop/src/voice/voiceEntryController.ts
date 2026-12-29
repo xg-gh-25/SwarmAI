@@ -208,6 +208,9 @@ export function createVoiceEntryController(deps: VoiceEntryDeps, shortcuts: Voic
     if (taskClientId === clientId) dispatch({ type: 'failed', message: 'voice.overlay.failed' });
   };
 
+  /** Say on the overlay when an app is operated and the system refused the stop shortcut. */
+  const noteStopKey = () => dispatch({ type: 'stop_key', refused: lifecycle.refusedKey() });
+
   const turnEnded = (ev: HubEnvelope): boolean => {
     const mine = taskClientId !== null && ev.turnClientId === `${taskClientId}-asst`;
     outstanding = Math.max(0, outstanding - 1);
@@ -280,7 +283,7 @@ export function createVoiceEntryController(deps: VoiceEntryDeps, shortcuts: Voic
       }
       const lease = parseComputerLease(ev);
       if (lease) {
-        void lifecycle.apply(lease);
+        void lifecycle.apply(lease).then(noteStopKey);
         dispatch(lease.state === 'active'
           ? { type: 'lease_active', app: lease.app, sessionId: lease.sessionId }
           : { type: 'lease_ended', sessionId: lease.sessionId });
@@ -322,8 +325,13 @@ export function createVoiceEntryController(deps: VoiceEntryDeps, shortcuts: Voic
       if (next.ptt !== current.ptt) {
         await deps.shell.setPttShortcut(next.ptt);   // throws to the caller (Settings shows why)
       }
-      current = { ...next };
-      await lifecycle.setAccelerator(next.stop);
+      current = { ...current, ptt: next.ptt };
+      try {
+        await lifecycle.setAccelerator(next.stop);   // the same, while an app is operated
+        current = { ...next };
+      } finally {
+        noteStopKey();
+      }
     },
     getState: () => state,
     stopShortcut: () => lifecycle,

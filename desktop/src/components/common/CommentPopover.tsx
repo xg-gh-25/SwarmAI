@@ -43,7 +43,7 @@ export const COMMENT_POPOVER_CLASS =
   'fixed z-[1000] w-[34rem] max-w-[calc(100vw-24px)] bg-[var(--color-card)] border border-[var(--color-border)] rounded-xl shadow-2xl';
 /** Comment input: readable text, room for several lines, grows with the text. */
 export const COMMENT_TEXTAREA_CLASS =
-  'block w-full px-3 py-2.5 text-[14px] leading-6 rounded-lg bg-[var(--color-background)] text-[var(--color-text)] border border-[var(--color-border)] outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/15 resize-none overflow-y-auto min-h-[7.5rem] max-h-[45vh] placeholder:text-[var(--color-text-dim)]';
+  'block w-full px-3 py-2.5 text-[14px] leading-6 rounded-lg bg-[var(--color-input-bg)] text-[var(--color-text)] border border-[var(--color-border)] outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/15 resize-none overflow-y-auto min-h-[7.5rem] max-h-[45vh] placeholder:text-[var(--color-text-dim)]';
 
 const VIEWPORT_MARGIN = 8;
 /** The macOS title bar overlays the top 28 px of the window (TitleBarStyle::Overlay). */

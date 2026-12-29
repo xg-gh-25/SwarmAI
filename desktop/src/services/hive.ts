@@ -318,11 +318,16 @@ export const hiveService = {
   async setSshOptions(id: string, body: { general_tasks?: boolean; reaches_private?: boolean }): Promise<void> {
     await api.patch(`/hive/ssh/${id}`, body);
   },
-  async removeSsh(id: string): Promise<{ left: string[]; data_kept: string }> {
+  /** Remove a machine; resolves with what could not be cleared (backend ssh_provisioner.remove). */
+  async removeSsh(id: string): Promise<SshLeft[]> {
     const { data } = await api.delete(`/hive/ssh/${id}`);
-    return { left: Array.isArray(data?.left) ? data.left : [], data_kept: String(data?.data_kept ?? '') };
+    return Array.isArray(data?.left) ? data.left : [];
   },
 };
+
+/** One thing the removal of an SSH machine could not clear: the Hive's container, identity and
+ *  AWS profile block on the machine, or its Roles Anywhere profile or its role in AWS. */
+export interface SshLeft { part: 'machine' | 'aws_profile' | 'aws_role'; name: string; why: string }
 
 /** An SSH machine as GET /hive/ssh shows it (never its Hive password). */
 export interface SshMachine {

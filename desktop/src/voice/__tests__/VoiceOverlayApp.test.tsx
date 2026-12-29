@@ -33,6 +33,17 @@ describe('VoiceOverlayApp', () => {
     expect(emitTo).toHaveBeenCalledWith('main', 'voice-overlay-stop', {});
   });
 
+  it('says that the stop shortcut does not work, only while there is something to stop', async () => {
+    render(<VoiceOverlayApp />);
+    await act(async () => {});
+    push({ lease: { app: 'Notes', sessionId: 'v' } });
+    expect(screen.queryByTestId('voice-overlay-stop-key')).toBeNull();
+    push({ lease: { app: 'Notes', sessionId: 'v' }, stopKeyRefused: 'Alt+Shift+Escape' });
+    expect(screen.getByTestId('voice-overlay-stop-key').textContent).toContain('Alt+Shift+Escape');
+    push({ phase: 'done', stopKeyRefused: 'Alt+Shift+Escape' });
+    expect(screen.queryByTestId('voice-overlay-stop-key')).toBeNull();
+  });
+
   it('no Stop without a lease; an i18n key as the error is translated', async () => {
     render(<VoiceOverlayApp />);
     await act(async () => {});

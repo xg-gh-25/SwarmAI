@@ -5,8 +5,8 @@ import { freshTab, tabList, view } from './chat-helpers';
 // call left (docs/design/2026-12-28-swarm-out-and-settings.md, "The plan card in a chat"): the scripted model's
 // Bash call (fixtures/model/scripts/plan-card.yaml) stands in for the CLI, the sandbox
 // having no Hive, and keeps the plan and its two dispatch log rows; the backend draws the
-// card and answers GET /swarm-out/plans?plan= itself. Only the runs answer is stubbed
-// (no Hive to ask): a run opens in the pop-up, and J walks to the other one. While the chat's
+// card and answers GET /swarm-out/plans?plan= itself. Only the runs answers are stubbed, the
+// list and each run by itself (no Hive to ask): a run opens in the pop-up, and J walks to the other one. While the chat's
 // Canvas shows Hive Runs the card is its title and counts.
 const PLAN = 'pl_0a1b2c3d';
 const TITLE = 'Trust boundary r6';
@@ -31,6 +31,12 @@ async function stubRuns(page: Page, sid: () => string | null) {
   await page.route((url) => url.pathname.endsWith('/api/swarm-out/runs'), (route) => {
     const s = sid();
     return json(route, { runs: s ? [row(s, 'W1'), row(s, 'W2')] : [], asks: [], answered: [], errors: [] });
+  });
+  // a run opened is read by itself: without this the pop-up shows the sandbox's own record of
+  // it, which the walk's other viewport closed when it ended
+  await page.route((url) => /\/api\/swarm-out\/runs\/so_00000000a00[12]$/.test(url.pathname), (route) => {
+    const wp = Object.keys(IDS).find((k) => new URL(route.request().url()).pathname.endsWith(IDS[k]))!;
+    return json(route, row(sid() ?? '', wp));
   });
   await page.route((url) => url.pathname.endsWith('/api/swarm-out/fleet'), (route) => json(route, { hives: [] }));
 }

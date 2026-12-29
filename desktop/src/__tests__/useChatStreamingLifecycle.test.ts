@@ -43,9 +43,11 @@ import { renderHook, act, render } from '@testing-library/react';
 import {
   useChatStreamingLifecycle,
   HEAL_GRACE_PERIOD_MS,
+  CONNECTION_LOST_NOTICE_ID,
   RECONCILE_TAIL,
   RECOVERY_EXHAUSTED_NOTICE_ID,
 } from '../hooks/useChatStreamingLifecycle';
+import { shouldQueueSend } from '../hooks/streaming-guards';
 import { tabNoticeStore } from '../stores/tabNoticeStore';
 import { MAX_TABS_HARD_CEILING } from '../hooks/useUnifiedTabState';
 // UnifiedTab type removed — not directly referenced in tests
@@ -890,6 +892,98 @@ describe('useChatStreamingLifecycle', () => {
         expect(stopSpy).not.toHaveBeenCalled();
       } finally {
         stopSpy.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it.each<[string, boolean]>([
+      ['the person stopped it, or a prompt was shown', false],
+      ['another message of this tab is on its way', true],
+    ])('the grace period ends with the POST it is for: %s', async (_what, opensAnother) => {
+      vi.useFakeTimers();
+      const stateSpy = vi.spyOn(chatService, 'getStreamingState').mockResolvedValue({});
+      try {
+        initTestTab('tab-over', [makeMessage({ id: 'msg-over', role: 'assistant', content: [] })]);
+        const tab = testTabMap.get('tab-over')!;
+        tab.sessionId = 'sess-over';
+        tab.hasReceivedData = true;
+        const { result } = renderHook(() => useChatStreamingLifecycle(createMockDeps()));
+        act(() => { result.current.setLocalSending(true, 'tab-over'); });
+        const errorHandler = result.current.createErrorHandler('msg-over', 'tab-over');
+        act(() => { errorHandler(new Error('Premature SSE disconnect')); });
+        expect(tab._healGraceActive).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+        act(() => { result.current.setLocalSending(false, 'tab-over'); });
+        if (opensAnother) act(() => { result.current.setLocalSending(true, 'tab-over'); });
+        expect(tab._healGraceActive).toBe(false);
+        await act(async () => { await vi.advanceTimersByTimeAsync(HEAL_GRACE_PERIOD_MS); });
+        // the lost POST's timer judges nothing any more: no notice, the new POST stays open
+        expect(tabNoticeStore.getSnapshot('tab-over')).toEqual([]);
+        expect(tab.localSending).toBe(opensAnother);
+        expect(tab._postDisconnectUncertain ?? false).toBe(false);
+      } finally {
+        stateSpy.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('a stalled stream reports its one loss twice (error, then disconnect): the person is still told', async () => {
+      vi.useFakeTimers();
+      const stateSpy = vi.spyOn(chatService, 'getStreamingState').mockRejectedValue(new Error('backend gone'));
+      try {
+        initTestTab('tab-twice', [makeMessage({ id: 'msg-twice', role: 'assistant', content: [] })]);
+        const tab = testTabMap.get('tab-twice')!;
+        tab.sessionId = 'sess-twice';
+        tab.hasReceivedData = true;
+        const { result } = renderHook(() => useChatStreamingLifecycle(createMockDeps()));
+        act(() => { result.current.setLocalSending(true, 'tab-twice'); });
+        const onError = result.current.createErrorHandler('msg-twice', 'tab-twice');
+        const onDisconnect = result.current.createDisconnectHandler('tab-twice');
+        act(() => { onError(new Error('Stream stalled')); onDisconnect(); });
+        expect(tab._healGraceActive).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(HEAL_GRACE_PERIOD_MS + 100); });
+        expect(tabNoticeStore.getSnapshot('tab-twice').map((n) => n.id)).toEqual([CONNECTION_LOST_NOTICE_ID]);
+        expect(tab._healGraceActive).toBe(false);
+      } finally {
+        stateSpy.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('a turn that outlives the grace period leaves nothing behind: the next message is a plain send', async () => {
+      vi.useFakeTimers();
+      let activity = { activity: 'streaming', activitySeq: 1, streaming: true, state: 'streaming' };
+      const spies = [
+        vi.spyOn(chatService, 'getStreamingState').mockImplementation(async () => ({
+          'sess-long': { ...activity, waitingInput: false, pendingCount: 0, pendingQuestion: null, pendingPermission: null, lastDrainedSeqs: [] },
+        }) as unknown as Awaited<ReturnType<typeof chatService.getStreamingState>>),
+        vi.spyOn(chatService, 'getSessionMessagesReconcileTail').mockResolvedValue([]),
+        vi.spyOn(chatService, 'invalidateMessageCache').mockImplementation(() => {}),
+      ];
+      try {
+        initTestTab('tab-long', [makeMessage({ id: 'msg-long', role: 'assistant', content: [] })]);
+        const tab = testTabMap.get('tab-long')!;
+        tab.sessionId = 'sess-long';
+        tab.hasReceivedData = true;                         // the connection drops mid-answer
+        const { result } = renderHook(() => useChatStreamingLifecycle(createMockDeps()));
+        act(() => { result.current.setLocalSending(true, 'tab-long'); });
+        const errorHandler = result.current.createErrorHandler('msg-long', 'tab-long');
+        act(() => { errorHandler(new Error('Premature SSE disconnect')); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(HEAL_GRACE_PERIOD_MS + 4_000); });
+
+        // the backend still works: no error, the bee stays on, a message sent now waits its turn
+        expect(tabNoticeStore.getSnapshot('tab-long')).toEqual([]);
+        expect(tab.isStreaming).toBe(true);
+        expect(tab._healGraceActive).toBe(false);
+        expect(shouldQueueSend(tab)).toBe(true);
+
+        activity = { activity: 'idle', activitySeq: 2, streaming: false, state: 'idle' };
+        await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+        expect(tab.isStreaming).toBe(false);
+        expect(tab.localSending).toBe(false);
+        expect(shouldQueueSend(tab)).toBe(false);
+      } finally {
+        spies.forEach((x) => x.mockRestore());
         vi.useRealTimers();
       }
     });

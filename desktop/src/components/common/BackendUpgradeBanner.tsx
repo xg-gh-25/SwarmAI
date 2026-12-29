@@ -128,7 +128,7 @@ export default function BackendUpgradeBanner() {
         </span>
       )}
       {state.kind === 'upgraded' && (
-        <span className="text-[var(--color-success,#22c55e)]">
+        <span className="text-[var(--color-status-success)]">
           {t('ui.BackendUpgradeBanner.upgraded', { version: state.version })}
         </span>
       )}

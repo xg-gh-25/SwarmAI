@@ -28,6 +28,8 @@ export interface SshControls {
   setConfirm: (id: string | null) => void; toggle: (id: string) => void;
   /** run a command: one at a time, its refusal said on top, the list read again */
   act: (run: () => Promise<unknown>) => Promise<void>;
+  /** remove the machine, and say what could not be cleared */
+  remove: (m: SshMachine) => Promise<void>;
   load: () => Promise<void>;
   isExpired: (m: SshMachine) => boolean;
   /** a renewal was started here and its certificate has not shown yet */
@@ -36,7 +38,7 @@ export interface SshControls {
 
 export function SshMachineRow({ m, c }: { m: SshMachine; c: SshControls }) {
   const { t } = useTranslation();
-  const { now, busy, open, confirm, setConfirm, toggle, act, load, isExpired, startedHere, startRenew, copiedId } = c;
+  const { now, busy, open, confirm, setConfirm, toggle, act, remove, load, isExpired, startedHere, startRenew, copiedId } = c;
   const st = sshTone(m, now, t);
   const name = machineName(m);
   const isOpen = open.has(m.id) || confirm === m.id;
@@ -209,7 +211,7 @@ export function SshMachineRow({ m, c }: { m: SshMachine; c: SshControls }) {
           {rename.field}
           {confirm === m.id && (
             <ScrollIn testId="so-ssh-delete-confirm" text={t('swarmOut.ssh.deleteNote', { name: machineNameWithRaw(m) })} onCancel={() => setConfirm(null)}>
-              <Act small danger icon="link_off" disabled={busy} data-testid="so-ssh-delete-go" onClick={() => void act(() => hiveService.removeSsh(m.id))}>{t('swarmOut.page.remove')}</Act>
+              <Act small danger icon="link_off" disabled={busy} data-testid="so-ssh-delete-go" onClick={() => void remove(m)}>{t('swarmOut.page.remove')}</Act>
               <Act small onClick={() => setConfirm(null)}>{t('swarmOut.setup.cancel')}</Act>
             </ScrollIn>
           )}

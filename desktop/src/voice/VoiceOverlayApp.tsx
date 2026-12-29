@@ -61,6 +61,8 @@ export default function VoiceOverlayApp() {
   }, []);
 
   const view = describe(state);
+  // it takes the place of what the person said: the window has room for one of them
+  const stopKeyRefused = !stopFailed && view.showStop ? state.stopKeyRefused : null;
   const detail = view.detail && i18n.exists(view.detail) ? t(view.detail) : view.detail;
 
   const stop = () => {
@@ -78,13 +80,18 @@ export default function VoiceOverlayApp() {
           <p className="text-sm font-medium text-[var(--color-text)] truncate" data-testid="voice-overlay-status">
             {t(view.statusKey, view.statusValues)}
           </p>
-          {detail && (
+          {detail && !stopKeyRefused && (
             <p className="text-xs text-[var(--color-text-muted)] line-clamp-2" data-testid="voice-overlay-detail">
               {detail}
             </p>
           )}
           {stopFailed && view.showStop && (
             <p className="text-xs text-[var(--color-error)]">{t('voice.overlay.stopFailed')}</p>
+          )}
+          {stopKeyRefused && (
+            <p className="text-xs text-[var(--color-error)]" data-testid="voice-overlay-stop-key">
+              {t('voice.overlay.stopKeyRefused', { key: stopKeyRefused })}
+            </p>
           )}
         </div>
         {view.showStop ? (

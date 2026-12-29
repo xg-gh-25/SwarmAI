@@ -34,6 +34,8 @@ export interface VoiceOverlayState {
   lease: { app: string | null; sessionId: string | null } | null;
   /** Stop was asked for and the lease has not ended yet */
   stopping: boolean;
+  /** the stop shortcut the system refused to register (another app holds it), or null */
+  stopKeyRefused: string | null;
 }
 
 export type VoiceOverlayEvent =
@@ -45,6 +47,8 @@ export type VoiceOverlayEvent =
   | { type: 'lease_active'; app: string | null; sessionId: string | null }
   | { type: 'lease_ended'; sessionId: string | null }
   | { type: 'stop_requested' }
+  /** the shell was asked for the stop shortcut: the one it refused, or null */
+  | { type: 'stop_key'; refused: string | null }
   | { type: 'dismiss' };
 
 export const INITIAL_OVERLAY_STATE: VoiceOverlayState = {
@@ -54,6 +58,7 @@ export const INITIAL_OVERLAY_STATE: VoiceOverlayState = {
   error: null,
   lease: null,
   stopping: false,
+  stopKeyRefused: null,
 };
 
 export function reduceOverlay(s: VoiceOverlayState, ev: VoiceOverlayEvent): VoiceOverlayState {
@@ -79,6 +84,8 @@ export function reduceOverlay(s: VoiceOverlayState, ev: VoiceOverlayEvent): Voic
       return { ...s, lease: null, stopping: false };
     case 'stop_requested':
       return s.lease ? { ...s, stopping: true } : s;
+    case 'stop_key':
+      return ev.refused === s.stopKeyRefused ? s : { ...s, stopKeyRefused: ev.refused };
     case 'dismiss':
       // the task's line goes; an operation in progress stays on screen with its Stop
       return { ...s, phase: 'idle', transcript: null, result: null, error: null };

@@ -11,6 +11,7 @@
     "failed": "Did not work",
     "stop": "Stop",
     "stopFailed": "Stop did not reach SwarmAI",
+    "stopKeyRefused": "{{key}} is not available: use the button",
     "noSpeech": "No speech was recognised"
   }
 }

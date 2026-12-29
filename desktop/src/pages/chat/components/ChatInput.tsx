@@ -935,7 +935,7 @@ export function ChatInput({
                     'icon-btn transition-all',
                     voiceConversationState !== 'off'
                       ? 'text-green-500 bg-green-500/10'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-hover)]',
+                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]',
                     disabled && 'opacity-50 cursor-not-allowed',
                   )}
                   title={voiceConversationState !== 'off' ? t('ui.ChatInput.exitVoiceConversation') : t('ui.ChatInput.startVoiceConversation')}

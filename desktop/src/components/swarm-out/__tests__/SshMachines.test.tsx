@@ -14,7 +14,7 @@
  */
 import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
 const mocks = { list: vi.fn(), add: vi.fn(), retry: vi.fn(), options: vi.fn(), remove: vi.fn() };
 vi.mock('../../../services/hive', async (orig) => ({
@@ -59,7 +59,7 @@ beforeEach(() => {
   mocks.list.mockResolvedValue(MACHINES);
   mocks.add.mockResolvedValue(undefined);
   mocks.options.mockResolvedValue(undefined);
-  mocks.remove.mockResolvedValue({ left: [], data_kept: '' });
+  mocks.remove.mockResolvedValue([]);
   mocks.retry.mockResolvedValue(undefined);
   desktop.on = true;
   copied.mockClear();
@@ -117,6 +117,60 @@ describe('SSH machines section', () => {
     fireEvent.click(screen.getByTestId('so-ssh-add-go'));
     await waitFor(() => expect(mocks.add).toHaveBeenCalledWith({ ssh_host: 'dev-dsk-2.example.com' }));
     expect(onError).not.toHaveBeenCalledWith(expect.stringMatching(/./));
+  });
+});
+
+describe('removing a machine', () => {
+  const removeIt = async (left: object[]) => {
+    mocks.remove.mockResolvedValue(left);
+    const view = render(<SshMachinesSection onError={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(5));
+    fireEvent.click(within(row('ok-box')).getByTestId('so-ssh-toggle'));
+    fireEvent.click(within(row('ok-box')).getByTestId('so-ssh-delete'));
+    mocks.list.mockResolvedValue(MACHINES.slice(1));
+    fireEvent.click(within(row('ok-box')).getByTestId('so-ssh-delete-go'));
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(4));
+    return view;
+  };
+
+  it('says what could not be cleared, each with its name and why, until it was read', async () => {
+    const view = await removeIt([
+      { part: 'machine', name: 'swarmai-hive-ok-box', why: 'timed out' },
+      { part: 'aws_profile', name: 'swarmai-hive-ok-box', why: 'AccessDenied' },
+      { part: 'aws_role', name: 'SwarmAI-Hive-ok-box', why: 'Throttled' },
+    ]);
+    const said = screen.getByTestId('so-ssh-left').textContent;
+    expect(said).toContain('ok-box is no longer listed here');
+    expect(said).toContain('AWS profile swarmai-hive-ok-box (timed out)');
+    expect(said).toContain('Roles Anywhere profile swarmai-hive-ok-box (AccessDenied)');
+    expect(said).toContain('IAM role SwarmAI-Hive-ok-box (Throttled)');
+    // the view left and opened again: the machine is gone, so only this can still say it
+    view.unmount();
+    render(<SshMachinesSection onError={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('so-ssh-left-close'));
+    expect(screen.queryByTestId('so-ssh-left')).toBeNull();
+  });
+
+  it('a removal that ends after the view was opened again is said there, beside an earlier one', async () => {
+    const first = await removeIt([{ part: 'aws_role', name: 'SwarmAI-Hive-ok-box', why: 'Throttled' }]);
+    let end: (left: object[]) => void = () => {};
+    mocks.remove.mockReturnValue(new Promise((yes) => { end = yes; }));
+    fireEvent.click(within(row('old-box')).getByTestId('so-ssh-toggle'));
+    fireEvent.click(within(row('old-box')).getByTestId('so-ssh-delete'));
+    fireEvent.click(within(row('old-box')).getByTestId('so-ssh-delete-go'));
+    first.unmount();
+    render(<SshMachinesSection onError={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(4));
+    expect(screen.getAllByTestId('so-ssh-left')).toHaveLength(1);
+    mocks.list.mockResolvedValue(MACHINES.slice(1, 4));
+    await act(async () => { end([{ part: 'aws_role', name: 'SwarmAI-Hive-old-box', why: 'Throttled' }]); });
+    expect(screen.getAllByTestId('so-ssh-left').map((x) => /SwarmAI-Hive-(\S+)/.exec(x.textContent ?? '')?.[1])).toEqual(['ok-box', 'old-box']);
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(3));      // and its row is gone
+  });
+
+  it('says nothing when all of it was cleared', async () => {
+    await removeIt([]);
+    expect(screen.queryByTestId('so-ssh-left')).toBeNull();
   });
 });
 

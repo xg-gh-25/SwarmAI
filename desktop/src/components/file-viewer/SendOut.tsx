@@ -53,7 +53,7 @@ export const SendOutView = createContext<{
 }>({});
 
 const ITEM = 'flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-small text-[var(--color-text)] outline-none hover:bg-[var(--color-hover)] focus:bg-[var(--color-hover)]';
-const FIELD = 'block w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-2.5 py-1.5 text-small text-[var(--color-text)] outline-none focus:border-[var(--color-primary)] placeholder:text-[var(--color-text-dim)]';
+const FIELD = 'block w-full rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2.5 py-1.5 text-small text-[var(--color-text)] outline-none focus:border-[var(--color-primary)] placeholder:text-[var(--color-text-dim)]';
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 function Item({ ref, icon, label, hint, onPick, testId }: { ref?: RefObject<HTMLButtonElement | null>; icon: string; label: string; hint?: string; onPick: () => void; testId: string }) {

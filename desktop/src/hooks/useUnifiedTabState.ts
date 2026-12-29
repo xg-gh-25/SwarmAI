@@ -259,9 +259,11 @@ export interface UnifiedTab {
   isWaitingForBusy?: boolean;
   /** Self-healing grace period active — backend may be refreshing session.
    *  While true, don't show error on SSE disconnect (looks like "thinking").
-   *  Cleared by: (a) grace timeout expiry → show error, or
-   *  (b) new stream data arrives → heal succeeded, continue silently. */
+   *  It is the lost POST's: setLocalSending ends it when that POST counts as ended (the
+   *  timeout: an error, or a hand-over to _postDisconnectUncertain while the backend
+   *  still works; a Stop; a prompt shown). New data ends it too. */
   _healGraceActive?: boolean;
+  _healGraceTimeoutId?: ReturnType<typeof setTimeout>;
   /** Set on heal-grace expiry: the SSE connection is gone but the backend
    *  subprocess may still be STREAMING (a long agent turn can outlive the
    *  connection). While true, a follow-up send must be QUEUED (shouldQueueSend)

@@ -627,7 +627,7 @@ function StepRestore({ onRestored, onSkip }: { onRestored: () => void; onSkip: (
           ))}
           {restoring && (
             <>
-              <div className="w-full bg-[var(--color-bg-secondary)] rounded-full h-2">
+              <div className="w-full bg-[var(--color-border)] rounded-full h-2">
                 <div className="bg-[var(--color-primary)] h-2 rounded-full transition-all duration-300"
                   style={{ width: `${events[events.length - 1]?.progress ?? 0}%` }} />
               </div>

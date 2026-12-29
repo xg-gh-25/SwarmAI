@@ -208,7 +208,7 @@ function LineGutter({ layout, scrollTop, activeLineNumber, viewportHeight = 0 }:
     : { start: 0, end: lineCount };
   return (
     <div
-      className="shrink-0 select-none border-r border-[var(--color-border)] bg-[var(--color-background)] overflow-hidden"
+      className="shrink-0 select-none border-r border-[var(--color-border)] bg-[var(--color-card)] overflow-hidden"
       style={{ width: gutterWidth }}
     >
       <div className="relative" style={{ transform: `translateY(-${scrollTop}px)` }}>
@@ -374,7 +374,7 @@ function DiffView({
     <pre
       ref={scrollRef}
       onScroll={handleDiffScroll}
-      className="absolute inset-0 m-0 overflow-auto font-mono text-sm leading-6 bg-[var(--color-background)]"
+      className="absolute inset-0 m-0 overflow-auto font-mono text-sm leading-6 bg-[var(--color-card)]"
       style={bottomPad ? { paddingBottom: bottomPad } : undefined}
       data-testid="diff-view"
     >
@@ -508,7 +508,7 @@ function SearchBar({
         onChange={(e) => onSearchChange(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={t('ui.FileEditorCore.findPlaceholder')}
-        className="w-40 min-w-0 px-2 py-0.5 text-xs rounded bg-[var(--color-background)] text-[var(--color-text)] border border-[var(--color-border)] outline-none focus:border-[var(--color-primary)]"
+        className="w-40 min-w-0 px-2 py-0.5 text-xs rounded bg-[var(--color-input-bg)] text-[var(--color-text)] border border-[var(--color-border)] outline-none focus:border-[var(--color-primary)]"
         data-testid="search-input"
       />
       <span role="status" className="text-xs text-[var(--color-text-muted)] min-w-[4rem] text-center">
@@ -2002,7 +2002,7 @@ export default function FileEditorCore({
             canDrawPreview(previewKind, direct.shown) ? (
               <div
                 ref={previewRef}
-                className="flex-1 relative overflow-auto p-6 bg-[var(--color-background)]"
+                className="flex-1 relative overflow-auto p-6 bg-[var(--color-card)]"
                 style={{ ...floatPad, scrollPaddingBottom: FLOATS }}
                 onMouseUp={handlePreviewSelect}
                 onKeyUp={handlePreviewSelect}
@@ -2025,7 +2025,7 @@ export default function FileEditorCore({
               // starts in Edit via canPreviewInitial).
               <div
                 ref={previewRef}
-                className="flex-1 relative overflow-auto bg-[var(--color-background)]"
+                className="flex-1 relative overflow-auto bg-[var(--color-card)]"
                 style={floatPad}
                 onDoubleClick={previewKind === 'markdown' ? direct.sayTooLarge : undefined}
                 data-testid="large-preview-fallback"
@@ -2078,7 +2078,7 @@ export default function FileEditorCore({
                     'absolute inset-0 m-0 p-4 overflow-y-scroll overflow-x-hidden',
                     'font-mono text-sm leading-6 whitespace-pre-wrap break-words',
                     'pointer-events-none',
-                    'bg-[var(--color-background)]',
+                    'bg-[var(--color-card)]',
                     '[word-break:break-all]'
                   )}
                   style={{ tabSize: 4, ...floatPad }}

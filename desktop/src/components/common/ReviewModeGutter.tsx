@@ -93,7 +93,7 @@ export default function ReviewModeGutter({
     : 0;
 
   return (
-    <div ref={containerRef} className="relative shrink-0 select-none border-r border-[var(--color-border)] bg-[var(--color-background)] overflow-hidden" style={{ width: gutterWidth }}>
+    <div ref={containerRef} className="relative shrink-0 select-none border-r border-[var(--color-border)] bg-[var(--color-card)] overflow-hidden" style={{ width: gutterWidth }}>
       {/* Line numbers — virtualized above GUTTER_VIRTUALIZE_MIN_LINES so a
           large file in review mode doesn't mount lineCount clickable divs.
           A full-height sizer preserves scroll height; the window is absolutely

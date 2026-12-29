@@ -64,11 +64,12 @@ export default function UpdateNotification() {
   }, [update, t]);
 
   const handleRestart = useCallback(async () => {
+    setError(null);
     try {
       await restartApp();
     } catch (err) {
       console.error('Restart failed:', err);
-      setError(err instanceof Error ? err.message : t('ui.UpdateNotification.restartFailed'));
+      setError(t('ui.UpdateNotification.restartFailed'));
     }
   }, [t]);
 
@@ -151,9 +152,9 @@ export default function UpdateNotification() {
           </div>
         )}
 
-        {/* Error message */}
-        {state === 'error' && error && (
-          <div className="flex items-center gap-2 text-status-error">
+        {/* Why the download or the restart failed */}
+        {error && (
+          <div role="alert" className="flex items-center gap-2 text-status-error">
             <span className="material-symbols-outlined icon-md">error</span>
             <span>{error}</span>
           </div>

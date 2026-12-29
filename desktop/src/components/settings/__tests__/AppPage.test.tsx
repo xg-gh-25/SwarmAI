@@ -91,6 +91,18 @@ describe('an update', () => {
     expect(m.restart).toHaveBeenCalled();
   });
 
+  it('a restart that fails is said, and can be tried again', async () => {
+    m.found.now = { update: { version: '2.11.0' } };
+    m.found.install = { phase: 'ready', progress: null };
+    m.restart.mockRejectedValueOnce('relaunch refused');        // Tauri rejects with a string
+    show(<AppPage />);
+    fireEvent.click(screen.getByTestId('update-restart'));
+    await waitFor(() => expect(screen.getByTestId('update-said').textContent).toBe('The app did not restart. Try again, or quit it and open it yourself.'));
+    fireEvent.click(screen.getByTestId('update-restart'));
+    await waitFor(() => expect(screen.getByTestId('update-said').textContent).toBe('Installed. It counts after a restart.'));
+    expect(m.restart).toHaveBeenCalledTimes(2);
+  });
+
   it('installed before this page was opened: a restart is offered, not another download', async () => {
     m.found.now = { update: { version: '2.11.0' } };
     m.found.install = { phase: 'ready', progress: null };

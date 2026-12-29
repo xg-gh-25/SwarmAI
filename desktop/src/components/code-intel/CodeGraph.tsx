@@ -84,7 +84,8 @@ export function CodeGraph({ project, repo }: CodeGraphProps) {
   const [focusedNode, setFocusedNode] = useState<ForceGraphNode | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- ForceGraph2D ref type requires complex generics
   const graphRef = useRef<any>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  // state, not a ref: the pane is drawn only once the graph was read, and what measures it starts then
+  const [pane, setPane] = useState<HTMLDivElement | null>(null);
   const [dimensions, setDimensions] = useState({ width: 800, height: 600 });
 
   // Fetch graph data
@@ -118,8 +119,7 @@ export function CodeGraph({ project, repo }: CodeGraphProps) {
 
   // Responsive sizing
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    if (!pane) return;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         setDimensions({
@@ -128,9 +128,9 @@ export function CodeGraph({ project, repo }: CodeGraphProps) {
         });
       }
     });
-    ro.observe(el);
+    ro.observe(pane);
     return () => ro.disconnect();
-  }, []);
+  }, [pane]);
 
   // Focus on node click (zoom to neighborhood)
   const handleNodeClick = useCallback((node: ForceGraphNode) => {
@@ -205,7 +205,7 @@ export function CodeGraph({ project, repo }: CodeGraphProps) {
   }
 
   return (
-    <div className={outerCls} ref={containerRef}>
+    <div className={outerCls} ref={setPane}>
       {/* Header */}
       <div className="absolute top-0 left-0 right-0 h-10 flex items-center justify-between px-4 bg-[#0d1117]/80 backdrop-blur-sm border-b border-gray-800 z-10">
         <div className="flex items-center gap-3">

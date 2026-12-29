@@ -929,10 +929,10 @@ function TabViewImpl({
             type="button"
             onClick={follow}
             className="btn-sm !rounded-full font-normal !justify-start max-w-[min(90%,640px)] min-w-0
-                          bg-[var(--color-bg-primary)]/95 backdrop-blur-sm
-                          border border-[var(--color-border-subtle)]
+                          bg-[var(--color-bg)]/95 backdrop-blur-sm
+                          border border-[var(--color-border)]
                           shadow-sm text-[var(--color-text-muted)]
-                          hover:border-[var(--color-border)] hover:text-[var(--color-text-secondary)]
+                          hover:text-[var(--color-text-secondary)]
                           transition-colors cursor-pointer">
             <span data-testid="streaming-pill-text" className="text-xs font-medium">
               {tf(t, 'chat.turn.backToLatest', '↓ Back to latest')}

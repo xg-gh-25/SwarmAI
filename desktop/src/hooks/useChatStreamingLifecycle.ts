@@ -1200,6 +1200,15 @@ export function useChatStreamingLifecycle(
       const targetTabId = tabId ?? activeTabIdRef.current;
       const tabState = targetTabId ? tabMapRef.current.get(targetTabId) : undefined;
       if (!tabState) return;
+      // The grace period is that of the POST that was lost: over once that POST counts as
+      // ended (handed over, given up, stopped, a prompt shown), not yet when it only dropped
+      // (keepSend: a stalled stream reports its one loss twice). Left on, it sends every
+      // later message the busy way, and its timer would judge the next POST.
+      if (!sending && !opts?.keepSend && tabState._healGraceActive) {
+        tabState._healGraceActive = false;
+        clearTimeout(tabState._healGraceTimeoutId);
+        tabState._healGraceTimeoutId = undefined;
+      }
       if (!sending && tabState._openSendCid && !opts?.keepSend) {
         // The request is over. Its message was never accepted (no `accepted`
         // receipt): its bubble says "Not sent" and offers Retry (S3, T7). A
@@ -3240,7 +3249,7 @@ export function useChatStreamingLifecycle(
           const graceSessionId = tabState.sessionId;
           // Set a timeout — if backend doesn't reconnect, consult authoritative
           // state and only THEN decide error-vs-still-working (OT01 honest signal).
-          setTimeout(async () => {
+          tabState._healGraceTimeoutId = setTimeout(async () => {
             const currentTab = capturedTabId ? tabMapRef.current.get(capturedTabId) : undefined;
             if (!currentTab || !currentTab._healGraceActive) {
               // _healGraceActive was cleared (successful reconnection / data
@@ -3286,13 +3295,14 @@ export function useChatStreamingLifecycle(
               console.log(`[HealGrace] Tab ${capturedTabId}: grace expired but backend still working — keeping spinner, reconcile owns recovery`);
               tab2._postDisconnectUncertain = true;
               tab2._postDisconnectAt = Date.now();
-              // Leave _healGraceActive set; the bee follows the backend's activity.
+              // This tab's POST is gone, and its grace period with it: the bee follows the
+              // backend's activity from here, and the turn's idle edge ends the rest.
+              setLocalSending(false, capturedTabId ?? undefined);
               return;
             }
 
             // verdict === 'show-error': backend genuinely done/dead (or query
             // failed). Run the original error path.
-            tab2._healGraceActive = false;
             console.warn(`[HealGrace] Tab ${capturedTabId}: grace expired, backend genuinely done — showing error`);
             setLocalSending(false, capturedTabId ?? undefined);
             incrementStreamGen();

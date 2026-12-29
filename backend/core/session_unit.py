@@ -5192,6 +5192,8 @@ class SessionUnit:
                 if getattr(self, "_injected_turns", None):
                     self._emit_cli_event("injected")
             self.last_used = awake_time()
+            if not _recorded:      # the turn ended with no boundary: the CLI had nothing to compact, or refused
+                return {"success": False, "message": "The CLI did not compact the session"}
             return {"success": True, "message": "Session compacted"}
         except Exception as exc:
             # Denoise (dead→streaming race family): compact() drains the SAME

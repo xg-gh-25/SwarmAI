@@ -30,6 +30,14 @@ it('marks only the saved feeds of a removed type', async () => {
   expect(within(rows[0]).getByTestId('source-delete')).toBeTruthy();
 });
 
+it('says that there is no feed yet, with the way to add the first one', async () => {
+  svc.listFeeds.mockResolvedValue([]);
+  render(<QueryClientProvider client={new QueryClient()}><FeedEditor /></QueryClientProvider>);
+  expect(await screen.findByTestId('source-add-open')).toBeTruthy();
+  expect(screen.getByText(/No subscribed sources yet/)).toBeTruthy();
+  expect(screen.queryByTestId('inbox-feed-row')).toBeNull();
+});
+
 it('asks for one word of a GitHub Rising feed by its singular name', async () => {
   svc.listFeeds.mockResolvedValue([{ ...feed('rising', 'github-rising'), memberKind: 'queries' }]);
   render(<QueryClientProvider client={new QueryClient()}><FeedEditor /></QueryClientProvider>);

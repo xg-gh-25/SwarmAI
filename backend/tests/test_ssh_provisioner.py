@@ -392,6 +392,50 @@ def test_remove_keeps_data(world):
         assert c.execute("SELECT COUNT(*) FROM hive_instances WHERE id = ?", (mid,)).fetchone()[0] == 0
 
 
+def test_remove_says_what_it_could_not_clear(world, monkeypatch):
+    """A machine that does not answer and an AWS that refuses: the row goes all the same, and
+    each part left behind is named with why (the Swarm Out settings say it in words)."""
+    mid = _install(world, Machine())
+
+    async def refused(*_a, **_k):
+        raise RuntimeError("refused")
+    for name in ("_run", "_session", "_delete_role"):
+        monkeypatch.setattr(sp, name, refused)
+    out = asyncio.run(sp.remove(mid))
+    assert out["deleted"] is True
+    assert out["left"] == [
+        {"part": "machine", "name": "swarmai-hive-dev-dsk-alice-1a-0123abcd", "why": "refused"},
+        {"part": "aws_profile", "name": "swarmai-hive-dev-dsk-alice-1a-0123abcd", "why": "refused"},
+        {"part": "aws_role", "name": "SwarmAI-Hive-dev-dsk-alice-1a-0123abcd", "why": "refused"},
+    ]
+
+
+def test_remove_names_what_is_really_left(world, monkeypatch):
+    """The profile named is the one the machine's container uses (a machine moved to its own
+    identity has another), settings that cannot be read leave the Roles Anywhere profile unknown
+    and said, and a machine that never had one is not told it left one."""
+    import sqlite3
+    name = "dev-dsk-alice-1a-0123abcd"
+
+    async def refused(*_a, **_k):
+        raise RuntimeError("refused")
+
+    def left(change: dict | None) -> dict[str, str]:
+        mid = _install(world, Machine())
+        with sqlite3.connect(world["db"]) as c:
+            raw = c.execute("SELECT carrier_config FROM hive_instances WHERE id = ?", (mid,)).fetchone()[0]
+            new = "not json" if change is None else json.dumps({**json.loads(raw), **change})
+            c.execute("UPDATE hive_instances SET carrier_config = ? WHERE id = ?", (new, mid))
+        with monkeypatch.context() as m:
+            for f in ("_run", "_account"):
+                m.setattr(sp, f, refused)
+            return {x["part"]: x["name"] for x in asyncio.run(sp.remove(mid))["left"]}
+
+    assert left({"aws_profile": f"swarmai-hive-{name}-ra"})["machine"] == f"swarmai-hive-{name}-ra"
+    assert set(left({"profile_arn": None})) == {"machine", "aws_role"}
+    assert set(left(None)) == {"machine", "aws_profile", "aws_role"}
+
+
 def _docker_args(tmp_path, script: str, env: bytes, *args: str) -> tuple[list[str], str, bool]:
     """Run *script* (the text sent to the machine) with real bash, *env* on stdin, and a docker
     that records its arguments and the env file it was given. The arguments of its ``run``,

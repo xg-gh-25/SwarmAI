@@ -369,6 +369,7 @@
     "compactTitle": "Compact Context ({{pct}}% used)",
     "compactDone": "Context compacted successfully",
     "compactFailed": "Failed to compact session",
+    "compactSkipped": "Not compacted. Try again when the session is idle, or send a message first.",
     "continue": "Continue",
     "continueAria": "Continue response",
     "continueTitle": "Continue — ask {{name}} to continue its response",

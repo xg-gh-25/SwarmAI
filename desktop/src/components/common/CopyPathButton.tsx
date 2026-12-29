@@ -85,7 +85,7 @@ export function CopyPathButton({
       onClick={onClick}
       className={`${className} transition-colors`}
       // inline, so it wins over any text-* colour class the caller passes
-      style={copied ? { color: 'var(--color-success)' } : undefined}
+      style={copied ? { color: 'var(--color-status-success)' } : undefined}
       title={copied ? t('ui.CopyPathButton.copied') : t('ui.CopyPathButton.copyFullPath')}
       aria-label={copied ? t('ui.CopyPathButton.copied') : t('ui.CopyPathButton.copyFullPath')}
       data-testid={testId}

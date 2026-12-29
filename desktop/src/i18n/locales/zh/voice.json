@@ -11,6 +11,7 @@
     "failed": "没有成功",
     "stop": "停止",
     "stopFailed": "停止没能送到 SwarmAI",
+    "stopKeyRefused": "快捷键 {{key}} 用不了，请点按钮停止",
     "noSpeech": "没有识别出说话内容"
   }
 }

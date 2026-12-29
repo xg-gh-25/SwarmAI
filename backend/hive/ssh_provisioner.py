@@ -2339,12 +2339,13 @@ async def remove(machine_id: str) -> dict[str, Any]:
     """Remove the Hive from the machine (container, images, environment file, its identity,
     the added profile), its Roles Anywhere profile and its role, then its row. The trust
     anchor and the Host's CA stay for the other machines. The Hive's data stays on the
-    machine. A machine that cannot be reached is still removed here; what was left on it is
-    said."""
+    machine. A machine that cannot be reached is still removed here; what could not be
+    cleared is ``left``: which part (``machine``, ``aws_profile``, ``aws_role``), its name and
+    why (the Swarm Out settings say it, desktop hive.ts SshLeft)."""
     from core.carriers.ssh import config
     row = await _row(machine_id)
-    left: list[str] = []
-    cfg: dict[str, Any] = {}
+    left: list[dict[str, str]] = []
+    cfg: Optional[dict[str, Any]] = None
     try:
         cfg = config(row)
         await _run(cfg["ssh_host"], _bash(REMOVE_SH), timeout=120, step="remove")
@@ -2353,21 +2354,24 @@ async def remove(machine_id: str) -> dict[str, Any]:
         for profile_id in sorted(ids):
             await _run(cfg["ssh_host"], _bash(UNPROFILE_SH, profile_id), step="remove profile")
     except Exception as e:  # noqa: BLE001 — unreachable: say what may be left
-        left.append(f"on the machine: the container, its identity and the swarmai-hive-{row['name']} profile "
-                    f"({str(e)[:160]})")
+        # the profile its container uses (a machine moved to its own identity has another name)
+        profile = (cfg or {}).get("aws_profile") or f"swarmai-hive-{row['name']}"
+        left.append({"part": "machine", "name": profile, "why": str(e)[:160]})
     try:
-        acct = await _account(row["account_ref"])
+        if cfg is None:
+            raise SshInstallError("this machine's settings cannot be read")
         if cfg.get("profile_arn"):
+            acct = await _account(row["account_ref"])
             region = cfg.get("identity_region") or _region(acct)
             session = await _session(acct, region)
             await asyncio.to_thread(ssh_identity.delete_profile, session, region, cfg["profile_arn"])
     except Exception as e:  # noqa: BLE001
-        left.append(f"in AWS: the Roles Anywhere profile swarmai-hive-{row['name']} ({str(e)[:160]})")
+        left.append({"part": "aws_profile", "name": f"swarmai-hive-{row['name']}", "why": str(e)[:160]})
     try:
         acct = await _account(row["account_ref"])
         await _delete_role(acct, acct.get("default_region") or "us-east-1", row["name"])
     except Exception as e:  # noqa: BLE001
-        left.append(f"in AWS: the role {role_name(row['name'])} ({str(e)[:160]})")
+        left.append({"part": "aws_role", "name": role_name(row["name"]), "why": str(e)[:160]})
     ssh_tunnel.stop(machine_id)
     _forget_health(machine_id)
     import aiosqlite

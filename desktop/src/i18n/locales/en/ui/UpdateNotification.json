@@ -9,5 +9,5 @@
   "updateNow": "Update Now",
   "restartNow": "Restart Now",
   "downloadFailed": "Download failed",
-  "restartFailed": "Restart failed"
+  "restartFailed": "The app did not restart. Try again, or quit it and open it yourself."
 }

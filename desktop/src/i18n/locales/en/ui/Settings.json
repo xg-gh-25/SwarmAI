@@ -175,6 +175,7 @@
   "updateDownloading": "Downloading, {{size}} so far",
   "updateReady": "Installed. It counts after a restart.",
   "updateRestart": "Restart now",
+  "updateRestartFailed": "The app did not restart. Try again, or quit it and open it yourself.",
   "updateFailed": "It did not work",
   "data": "Your data",
   "hourly": "Hourly backup",

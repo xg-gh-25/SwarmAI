@@ -12,7 +12,7 @@
  *
  * Exports: SshMachinesSection
  */
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { problemOf } from '../../../../services/awsAccount';
 import { hiveService, type SshMachine } from '../../../../services/hive';
@@ -23,8 +23,9 @@ import { runInTerminal } from '../../../common/settingsEvents';
 import { PanelHiddenContext } from '../../openSession';
 import { Act } from '../../../look';
 import { machineName } from '../../where';
-import { last } from './data';
+import { last, leftBehind } from './data';
 import { CHANGING, sshCommand } from './machineState';
+import { Strip, StripRow } from './parts';
 import { SshMachineRow } from './SshMachineRow';
 
 /** How long the rows are read again every few seconds after a renewal was started here. */
@@ -43,6 +44,7 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
 }) {
   const { t } = useTranslation();
   const [machines, setMachines] = useState<SshMachine[] | null>(last.machines);
+  const left = useSyncExternalStore(leftBehind.subscribe, leftBehind.get);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -57,7 +59,8 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
     try { const got = await hiveService.listSsh(); last.machines = got; setMachines(got); setFailed(false); } catch { setFailed(true); }
     setNow(Date.now());
   }, []);
-  useEffect(() => { void load(); }, [load, again]);
+  // a removal that left something may have ended in an earlier opening of this view: read again
+  useEffect(() => { void load(); }, [load, again, left]);
   const hidden = useContext(PanelHiddenContext);
   useEffect(() => { onMachines?.(machines, failed); }, [machines, failed, onMachines]);
   const changing = (machines ?? []).some((m) => CHANGING.includes(m.status) || (m.status === 'running' && m.reachable === false));
@@ -101,6 +104,11 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
     try { await run(); setConfirm(null); } catch (e) { onError(problemOf(e).message); }
     finally { setBusy(false); void load(); }
   };
+  // the machine leaves the list either way; what stayed behind is said until it was read (./data)
+  const remove = (m: SshMachine) => act(async () => {
+    const parts = await hiveService.removeSsh(m.id);
+    if (parts.length > 0) leftBehind.set([...leftBehind.get(), { id: m.id, name: machineName(m), parts }]);
+  });
   const toggle = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const add = () => act(async () => {
     // only the host: the install finds the AWS profile and the directories on the machine
@@ -109,13 +117,25 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
     setHost('');
   });
   const list = machines ?? [];
-  const c = { now, fleet, busy, open, confirm, setConfirm, toggle, act, load, isExpired, startedHere, startRenew, copiedId };
+  const c = { now, fleet, busy, open, confirm, setConfirm, toggle, act, remove, load, isExpired, startedHere, startRenew, copiedId };
   return (
     // its rows are the page's list's own (display: contents)
     <div className="contents" data-testid="so-set-ssh">
       {/* an empty or loading part says nothing (the list says it once); what cannot be read is
           said here */}
       {list.length === 0 && failed && <p className="sh-row-note" data-testid="so-ssh-none">{t('swarmOut.ssh.unreadable')}</p>}
+      {left.length > 0 && (
+        <div className="sh-strips pt-2">
+          {left.map((l) => (
+            <Strip key={l.id} tone="attention" testId="so-ssh-left">
+              <StripRow text={t('swarmOut.ssh.removedLeft', { name: l.name })}>
+                <Act small icon="close" data-testid="so-ssh-left-close" onClick={() => leftBehind.set(leftBehind.get().filter((x) => x !== l))}>{t('swarmOut.setup.dismiss')}</Act>
+              </StripRow>
+              {l.parts.map(({ part, name, why }) => <StripRow key={part} text={t(`swarmOut.ssh.left_${part}`, { name, why })} />)}
+            </Strip>
+          ))}
+        </div>
+      )}
       {list.map((m) => <SshMachineRow key={m.id} m={m} c={c} />)}
       {adding && (
         <div className="sh-form" data-testid="so-ssh-form">

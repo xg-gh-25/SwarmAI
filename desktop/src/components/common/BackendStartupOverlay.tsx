@@ -112,7 +112,7 @@ function StatusIcon({ status }: { status: InitStepStatus }) {
   if (status === 'in_progress') return <Spinner size="sm" />;
   if (status === 'success') return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-      <circle cx="8" cy="8" r="8" fill="var(--color-success, #22c55e)" />
+      <circle cx="8" cy="8" r="8" fill="var(--color-status-success)" />
       <path d="M5 8l2 2 4-4" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );

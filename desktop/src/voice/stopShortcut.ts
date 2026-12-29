@@ -26,9 +26,12 @@ export interface StopShortcutLifecycle {
   reset(): Promise<void>;
   /** whether the shell holds the stop shortcut now (as far as it reported) */
   isRegistered(): boolean;
+  /** the shortcut the shell refused to register for the lease that is active, or null */
+  refusedKey(): string | null;
   /** the sessions holding a lease now */
   activeSessions(): string[];
-  /** a new accelerator (Settings): re-registered at once while a lease is active */
+  /** a new accelerator (Settings): registered at once while a lease is active. Refused, the one
+   *  before stays and the reason is thrown to the caller */
   setAccelerator(accelerator: string): Promise<void>;
 }
 
@@ -41,18 +44,24 @@ export function createStopShortcutLifecycle(
 ): StopShortcutLifecycle {
   const leases = new Set<string>();
   let accelerator = initialAccelerator;
-  let registered = false;
+  /** the shortcut the shell holds, as far as it reported */
+  let held: string | null = null;
+  /** the shortcut it refused for the lease that is active */
+  let refused: string | null = null;
   let chain: Promise<void> = Promise.resolve();
 
   const sync = (): Promise<void> => {
     chain = chain.then(async () => {
-      const want = leases.size > 0;
-      if (want === registered) return;
+      const want = leases.size > 0 ? accelerator : null;
+      if (want === null) refused = null;
+      if (want === held) return;
       try {
-        await shell.setStopShortcut(want, accelerator);
-        registered = want;
+        await shell.setStopShortcut(want !== null, accelerator);
+        held = want;
+        refused = null;
       } catch {
-        // the shell kept what it had: a failed register holds none, a failed unregister still holds it
+        // a failed unregister still holds it: the next lease or its end asks again
+        refused = want;
       }
     });
     return chain;
@@ -76,28 +85,37 @@ export function createStopShortcutLifecycle(
       chain = chain.then(async () => {
         try {
           await shell.setStopShortcut(false, accelerator);
-          registered = false;
+          held = null;
+          refused = null;
         } catch {
           // still registered, as the shell reported
         }
       });
       return chain;
     },
-    isRegistered: () => registered,
+    isRegistered: () => held !== null,
+    refusedKey: () => refused,
     activeSessions: () => [...leases],
     setAccelerator(next) {
-      if (next === accelerator) return chain;
-      accelerator = next;
-      if (!registered) return chain;
-      // re-register under the new key: the shell swaps the old one out
-      chain = chain.then(async () => {
+      const done = chain.then(async () => {
+        if (next === accelerator) return;
+        const before = accelerator;
+        accelerator = next;
+        if (leases.size === 0) return;             // the next lease registers it
         try {
-          await shell.setStopShortcut(true, accelerator);
-        } catch {
-          registered = false;
+          await shell.setStopShortcut(true, next);   // the shell swaps the old one out
+          held = next;
+          refused = null;
+        } catch (e) {
+          // the shell let the old one go before it was refused: take it back
+          accelerator = before;
+          held = await shell.setStopShortcut(true, before).then(() => before, () => null);
+          refused = held ? null : before;
+          throw e;
         }
       });
-      return chain;
+      chain = done.catch(() => undefined);
+      return done;
     },
   };
 }

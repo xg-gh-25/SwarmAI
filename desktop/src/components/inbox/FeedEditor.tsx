@@ -95,6 +95,7 @@ export function FeedEditor() {
       {actionErr && (
         <div className="mb-2 text-meta text-[var(--color-status-error)]">{actionErr}</div>
       )}
+      {banner}
       <div className="flex flex-col gap-0.5">
         {sources.map((s) => (
           <div key={s.id} data-testid="inbox-feed-row">
@@ -151,7 +152,7 @@ export function FeedEditor() {
               className={[
                 'text-meta px-2 py-1 rounded border transition-colors',
                 s.enabled
-                  ? 'text-[var(--color-text)] border-[var(--color-border-strong)]'
+                  ? 'text-[var(--color-text)] border-[var(--color-text-muted)]'
                   : 'text-[var(--color-text-faint)] border-[var(--color-border)]',
               ].join(' ')}
             >

@@ -4,7 +4,8 @@
  * and stop shortcuts (`voice_ptt_shortcut`, `voice_stop_shortcut`).
  *
  * A shortcut is first given to the voice entry to register (voice/VoiceEntry) and stored only
- * when the system took it, so the stored one is always one this system can register. One the
+ * when the system took it. The stop shortcut is registered only while an app is operated: one
+ * the system refuses then is said on the voice overlay. One the
  * backend then refuses gives the voice entry back the ones it held. Two changes never
  * interleave: each starts from the pair the one before it left.
  */

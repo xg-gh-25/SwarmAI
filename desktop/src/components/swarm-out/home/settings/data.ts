@@ -9,11 +9,11 @@
  * underneath. Every read and write replaces its own part, so it never falls behind what is
  * shown. ./SshMachines keeps its machines there too.
  *
- * Exports: useSettingsData, SettingsData, last, forgetSettingsForTests
+ * Exports: useSettingsData, SettingsData, last, leftBehind, forgetSettingsForTests
  */
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { awsAccountService, type AwsAccountView, type ElasticStatus } from '../../../../services/awsAccount';
-import { hiveService, type HiveAccount, type HiveInstance, type SshMachine } from '../../../../services/hive';
+import { hiveService, type HiveAccount, type HiveInstance, type SshLeft, type SshMachine } from '../../../../services/hive';
 import { settingsService } from '../../../../services/settings';
 import { PanelHiddenContext } from '../../openSession';
 import { CHANGING } from './machineState';
@@ -26,8 +26,21 @@ export const last: {
   accounts: HiveAccount[] | null; idle: number | null; read: Read; machines: SshMachine[] | null;
 } = { view: null, elastic: null, instances: null, accounts: null, idle: null, read: {}, machines: null };
 
+/** What each removed SSH machine left behind, until the person has read it: its row is gone, so
+ *  nothing else can say it. Kept outside the view, which may be closed or opened again while a
+ *  removal still runs (minutes, for a machine that does not answer). */
+export interface LeftBehind { id: string; name: string; parts: SshLeft[] }
+let left: LeftBehind[] = [];
+const leftHeard = new Set<() => void>();
+export const leftBehind = {
+  get: () => left,
+  set: (next: LeftBehind[]) => { left = next; leftHeard.forEach((f) => f()); },
+  subscribe: (f: () => void) => { leftHeard.add(f); return () => { leftHeard.delete(f); }; },
+};
+
 /** Tests start each case from an empty view. */
 export function forgetSettingsForTests(): void {
+  leftBehind.set([]);
   Object.assign(last, { view: null, elastic: null, instances: null, accounts: null, idle: null, read: {}, machines: null });
 }
 

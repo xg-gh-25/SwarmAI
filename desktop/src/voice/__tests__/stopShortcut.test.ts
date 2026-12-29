@@ -111,6 +111,35 @@ describe('stop shortcut lifecycle', () => {
     expect(lc.isRegistered()).toBe(true);
   });
 
+  it('a new key replaces one the shell could not let go of', async () => {
+    const { shell, held } = fakeShell();
+    const lc = createStopShortcutLifecycle(shell, 'K1');
+    await lc.apply(active('a'));
+    shell.setStopShortcut.mockRejectedValueOnce(new Error('busy'));
+    await lc.apply(ended('a'));                        // the unregister failed: K1 is still held
+    expect(lc.isRegistered()).toBe(true);
+    await lc.setAccelerator('K2');
+    await lc.apply(active('a'));
+    expect(held()).toBe('K2');
+  });
+
+  it('names the refused key only once the shell refused it, and only during the lease', async () => {
+    const { shell } = fakeShell();
+    const lc = createStopShortcutLifecycle(shell, 'K');
+    await lc.apply(active('a'));
+    const seen: Array<string | null> = [];
+    const first = lc.apply(ended('a')).then(() => { seen.push(lc.refusedKey()); });
+    const second = lc.apply(active('b')).then(() => { seen.push(lc.refusedKey()); });   // before the unregister answered
+    await Promise.all([first, second]);
+    expect(seen).toEqual([null, null]);
+    await lc.apply(ended('b'));
+    shell.setStopShortcut.mockRejectedValueOnce(new Error('taken'));
+    await lc.apply(active('c'));
+    expect(lc.refusedKey()).toBe('K');
+    await lc.apply(ended('c'));
+    expect(lc.refusedKey()).toBeNull();
+  });
+
   it('a new accelerator re-registers at once only while a lease is active', async () => {
     const { shell, held } = fakeShell();
     const lc = createStopShortcutLifecycle(shell, 'K1');

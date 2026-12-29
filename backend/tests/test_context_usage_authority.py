@@ -352,7 +352,8 @@ class TestUnitSnapshot:
         client.query = _q
         client.receive_response = lambda: _Script([])
         unit._client = client
-        assert (await unit.compact())["success"] is True
+        # the CLI ended the turn and compacted nothing: the chat must not say that it did
+        assert (await unit.compact())["success"] is False
         assert unit.context_usage_snapshot() is None  # transcript is truth now
 
 

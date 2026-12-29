@@ -175,6 +175,7 @@
   "updateDownloading": "正在下载，已有 {{size}}",
   "updateReady": "装好了，重启后生效。",
   "updateRestart": "现在重启",
+  "updateRestartFailed": "没能重启。再试一次，或自己退出应用再打开。",
   "updateFailed": "没有成功",
   "data": "你的数据",
   "hourly": "每小时的备份",
