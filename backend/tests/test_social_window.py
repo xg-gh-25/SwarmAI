@@ -431,7 +431,7 @@ class TestUpload:
         if where == "fill":
             scene.store._notes["a"]["tags"] = ["no-body+1"] * 40       # each is typed and waits for an offer
         await scene.window.open("upload", "a")
-        if where != "sign_in":
+        if where not in ("sign_in", "choose"):      # clicked too early, that step is over before it is seen
             scene.platform.person("name('picture-tab').click()")
         if where == "publish":
             await until(lambda: scene.window.state()["filled"], "a filled form")
