@@ -11,8 +11,12 @@
 - ``reviews``: a review Bot's reviews (design docs/design/2026-12-08-bots-review.md §8: a
   wake's ``{"kind": "review", ...}`` rows, which have no ``action`` verdict and so are not
   in ``actions``): ``reviewed`` the revisions of changes reviewed to the end (``outcome:
-  done``), ``published`` the comments published on them, ``kept`` the drafts written and
-  left on the change for the person to publish;
+  done``); of the comments the Bot wrote in the window (the refs of its ``review``
+  records), ``published`` the published ones and ``kept`` the drafts left on the change
+  for the person to publish. The person publishes them later, so which is which is what the
+  review system said at the last look, a wake's or the background round's, stored by
+  ``core.bots.review_live``: opening the report reads no source, and a comment not looked up
+  yet, or that the source does not tell of, is in neither;
 - ``messages``: its messages to the person that were delivered, and ``digests`` among them;
 - ``measures``: each measure's first and last reading in the window, and how many;
 - ``rows``: the weekly table (design docs/design/2026-12-01-bot-weekly-report.md), one row
@@ -84,8 +88,8 @@ _WEEK_RE = re.compile(r"\d{4}-W\d{2}")
 
 def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
                   now: Optional[datetime] = None, definition_measures: tuple[str, ...] = ()) -> dict:
-    """The report of the last ``DAYS`` days (module docstring). Blocking (a file read)."""
-    from core.bots import ledger
+    """The report of the last ``DAYS`` days (module docstring). Blocking (file reads)."""
+    from core.bots import ledger, review_live
     records = ledger.read_ledger(bot_id) if records is None else records
     until = now or datetime.now(timezone.utc)
     since = (until - timedelta(days=DAYS)).isoformat()
@@ -94,7 +98,8 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
     threads: set[str] = set()
     actions: dict[str, dict[str, int]] = {}
     drafts = messages = digests = 0
-    reviews = {"reviewed": 0, "published": 0, "kept": 0}
+    reviews = {"reviewed": 0, **_comments([r for r in records if str(r.get("at") or "") >= since],
+                                          review_live.load(bot_id))}
     measures: dict[str, dict] = {}
     for w in wakes:
         if w.get("outcome") in outcomes and not w.get("blocked"):
@@ -104,7 +109,7 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
             if not isinstance(a, dict):
                 continue
             if a.get("kind") == "review":
-                _count_review(reviews, a)
+                reviews["reviewed"] += a.get("outcome") == "done"
                 continue
             row = actions.setdefault(str(a.get("action")), {"allow": 0, "hold": 0, "refuse": 0})
             if a.get("verdict") in row:
@@ -128,16 +133,13 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
             "history": history(records, bot_id)}
 
 
-def _count_review(reviews: dict[str, int], row: dict) -> None:
-    """Add one wake's review row (``core.bots.review._row``) to *reviews* (module
-    docstring): its ``refs`` are the drafts it wrote (the review-level comment included),
-    published as a whole or left as drafts."""
-    if row.get("outcome") != "done":
-        return
-    reviews["reviewed"] += 1
-    refs = _num(row.get("refs"))
-    n = int(refs) if refs is not None and refs > 0 else 0
-    reviews["published" if row.get("published") else "kept"] += n
+def _comments(records: list[dict], live: dict[str, dict]) -> dict[str, int]:
+    """``{"published", "kept"}`` of the comments *records* wrote, each once, by what the
+    stored looks *live* (``review_live.load``) say of them (module docstring)."""
+    written = {(str(r.get("key")), str(ref)) for r in records
+               if r.get("kind") == "review" and r.get("stage") == "done" for ref in r.get("refs") or []}
+    said = [((live.get(key) or {}).get("published") or {}).get(ref) for key, ref in written]
+    return {"published": said.count(True), "kept": said.count(False)}
 
 
 def _snapshot(value: Any) -> Optional[dict]:

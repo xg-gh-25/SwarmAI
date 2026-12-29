@@ -40,6 +40,8 @@ from typing import Any, Mapping
 
 import yaml
 
+from core.code_intel.graph_store import COMPILED_FROM
+
 SCHEMA_MAJOR = 2
 _SCHEMA_2_KEYS = ("ignore", "owns")   # what schema 2 adds
 REPO_FOLDER = ".swarmai/features"
@@ -382,7 +384,9 @@ _IMPORT_SUFFIXES = ("", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".
 def _local_imports(folder: Path, spec: Path) -> list[Path]:
     """Files *spec* imports by a relative path, and theirs in turn, inside *folder*, in
     the order first met. A shared helper changes what a walk does as much as the spec
-    itself, so it belongs to the walk's identity."""
+    itself, so it belongs to the walk's identity. A name that is no file and stands for a
+    TypeScript source by what it compiles to (``./x.js`` for ``x.ts``) is that source; it is
+    looked for last, so what any other import resolves to stays as it was."""
     root = folder.resolve()
     seen: list[Path] = []
     todo = [spec]
@@ -393,8 +397,9 @@ def _local_imports(folder: Path, spec: Path) -> list[Path]:
         except (OSError, UnicodeDecodeError):
             continue
         for ref in _LOCAL_IMPORT.findall(text):
-            for suffix in _IMPORT_SUFFIXES:
-                hit = (current.parent / (ref + suffix)).resolve()
+            stem, ext = os.path.splitext(ref)
+            for name in [ref + s for s in _IMPORT_SUFFIXES] + [stem + e for e in COMPILED_FROM.get(ext, ())]:
+                hit = (current.parent / name).resolve()
                 if hit.is_file():
                     if hit.is_relative_to(root) and hit != spec.resolve() and hit not in seen:
                         seen.append(hit)

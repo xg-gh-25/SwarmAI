@@ -6,6 +6,7 @@ batched IN clauses, bidirectional CTE traversal for blast-radius analysis.
 Public symbols:
 
 - ``GraphStore``  — SQLite-backed graph of code nodes and dependency edges.
+- ``COMPILED_FROM`` — a compiled JavaScript extension → the source extensions it may name.
 """
 
 from __future__ import annotations
@@ -23,6 +24,10 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────
+
+#: an import may name a TypeScript source by what it compiles to (``./x.js`` for ``x.ts``):
+#: the source extensions to look for when no file has the name itself
+COMPILED_FROM = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 
 # SQLite hard limit is 999 variables; stay well below.
 _BATCH_SIZE = 450
@@ -882,9 +887,7 @@ class GraphStore:
                     return None
                 path = posixpath.normpath(posixpath.join(here, module))
                 stem, out = posixpath.splitext(path)
-                source = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",),
-                          ".cjs": (".cts",)}.get(out, ())
-                cands = [path] + [stem + e for e in source] + \
+                cands = [path] + [stem + e for e in COMPILED_FROM.get(out, ())] + \
                         [path + e for e in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")] + \
                         [f"{path}/index{e}" for e in (".ts", ".tsx", ".js", ".jsx")]
                 return next((c for c in cands if c in known), None)

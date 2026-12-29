@@ -155,6 +155,27 @@ def test_content_hash_follows_the_specs_local_imports(tmp_path):
     assert files.content_hash(fmap, fmap.features[0]) == h3, "nothing outside the folder is read"
 
 
+@pytest.mark.parametrize("named, source", [("x.js", "x.ts"), ("x.js", "x.tsx"), ("x.jsx", "x.tsx"),
+                                           ("x.mjs", "x.mts"), ("x.cjs", "x.cts")])
+def test_content_hash_follows_a_helper_named_by_what_it_compiles_to(tmp_path, named, source):
+    """``./x.js`` names ``x.ts`` in an ES module spec: editing it starts the walk over. A
+    real file of that name is the one imported, whatever source lies next to it."""
+    f = _folder(tmp_path)
+    fmap = files.load_folder(f)
+    specs = f / "specs"
+    (specs / "home.spec.ts").write_text(f"import {{ open }} from './{named}';\n")
+    (specs / source).write_text("export const open = 1;\n")
+    h1 = files.content_hash(fmap, fmap.features[0])
+    (specs / source).write_text("export const open = 2;\n")
+    assert files.content_hash(fmap, fmap.features[0]) != h1, "editing the source changes the walk"
+    (specs / named).write_text("export const open = 3;\n")
+    h2 = files.content_hash(fmap, fmap.features[0])
+    (specs / source).write_text("export const open = 4;\n")
+    assert files.content_hash(fmap, fmap.features[0]) == h2, "the real file is the one imported"
+    (specs / named).write_text("export const open = 5;\n")
+    assert files.content_hash(fmap, fmap.features[0]) != h2
+
+
 # ── a key given twice, and what git's union merge leaves ─────────────────────
 
 def test_a_key_given_twice_is_refused_in_every_file_of_the_folder(tmp_path):

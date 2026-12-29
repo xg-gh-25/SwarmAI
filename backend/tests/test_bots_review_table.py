@@ -1105,7 +1105,7 @@ def test_a_round_reads_the_weeks_open_changes_first_and_skips_settled_ones(monke
     read_at = (now - timedelta(minutes=5)).isoformat()
     kept = {"crux:WEEK-READ": {"state": {"status": "open", "approved": False}, "state_at": read_at, "details": {}},
             "crux:DONE": {"state": {"status": "merged", "approved": False}, "state_at": read_at,
-                          "details": {"r2p2": {"fixed": True}}}}
+                          "details": {"r2p2": {"fixed": True}}, "published": {"r2p2": True}}}
     order = [r["change"] for r, _g in review_live._due(records, kept, now)]
     assert order == ["WEEK-OPEN", "WEEK-READ", "WEEK-MERGED", "OLD-OPEN"]
     # nothing of the settled one can change: never read again, never stale

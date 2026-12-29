@@ -1617,7 +1617,8 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
     the person publishes them, so whether one is published is the source's to say
     (``published``), never the record's: a draft is not counted. A source whose login
     expired is not asked again. Which changes merged since is what the Work page's stored
-    reads saw (``review_live``)."""
+    reads saw (``review_live``); what this read says is published is stored there too, for
+    the weekly report (``core.bots.report``)."""
     from core import executors
     from core.bots import ledger, review_live
     from core.bots.inputs import REVIEW_SOURCES, BotThread as _T
@@ -1628,6 +1629,7 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
     live = await executors.run_in("bots", review_live.load, bot_id)
     merged = frozenset(k for k, e in live.items() if (e.get("state") or {}).get("status") == "merged")
     states: dict[str, bool] = {}
+    published: dict[str, dict[str, Any]] = {}
     signed_out: set[Any] = set()
     for r in _review_records(records):
         at = _when(r.get("at"))
@@ -1645,8 +1647,14 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
         except Exception:  # noqa: BLE001 — that change's comments are not counted
             logger.warning("bots review: comment states of %s unreadable", thread.id, exc_info=True)
             continue
-        states.update(fixed_states({ref: d for ref, d in dict(got or {}).items()
-                                    if not (isinstance(d, dict) and d.get("published") is False)}, refs))
+        told = {str(ref): d for ref, d in dict(got or {}).items() if isinstance(d, dict)}
+        states.update(fixed_states({ref: d for ref, d in told.items() if d.get("published") is not False}, refs))
+        if isinstance(r.get("key"), str):
+            published.setdefault(r["key"], {}).update({ref: told.get(ref, {}).get("published") for ref in refs})
+    try:
+        await executors.run_in("bots", review_live.put_published, bot_id, published)
+    except OSError:       # the measures stand; the next look stores it
+        logger.warning("bots review: what is published of %s was not stored", bot_id, exc_info=True)
     return measures(records, states, now, merged)
 
 

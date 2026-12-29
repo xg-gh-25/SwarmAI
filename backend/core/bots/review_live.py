@@ -9,8 +9,12 @@ change (its ledger ``key``) the last read of it: ``state`` (``{status, approved,
 approved_by, revision, changed_at}``) with ``state_at`` (when it was read), ``changes``
 (what the reads saw change, below) and the ``facts`` the source gave with it (title, author,
 created_at), and ``details`` (``{ref: {fixed, content, location, replies}}``, each
-comment's own) with ``details_at`` and the ``refs`` asked, and ``checks`` (``{ref: check}``,
-``core.bots.review_after_merge``'s, written by ``put_checks``). A read that failed changes
+comment's own) with ``details_at`` and the ``refs`` asked, ``checks`` (``{ref: check}``,
+``core.bots.review_after_merge``'s, written by ``put_checks``) and ``published`` (``{ref: bool}``:
+whether the source last said the comment is published or a draft still, which the weekly
+report counts, ``core.bots.report``; also what a wake read for its measures,
+``put_published``; a comment the source does not list or tell of has none, and one no longer
+asked about keeps its last). A read that failed changes
 nothing it did not read: a change state that could not be read leaves the old state with
 its old time, a comment group that could not be read leaves those comments' old state
 (the ones that were read are kept), and the entry says what went wrong (``error``, ``""``
@@ -40,7 +44,8 @@ only read to see whether it was opened again (once per ``review_table.GIVEN_UP_E
 and when the person asks for a refresh);
 then the never read, then the ones
 read longest ago. A change the store already holds as merged with every comment fixed has
-nothing left to change and is not read again. So when more rows need reading than a few
+nothing left to change and is not read again (once more when its ``published`` was never
+kept). So when more rows need reading than a few
 rounds take, the open changes of the week stay fresh and the rest are read in turn (and
 say how old their state is). One round per Bot at a time: a refresh asked for while one
 runs is that round (``start`` returns it). Every review Bot is kept fresh, a paused one
@@ -56,7 +61,7 @@ for approval. One read longer ago than ``LATE_ROUNDS`` of them (``late_after_s``
 on the page.
 
 Public: ``load``, ``refresh``, ``start``, ``refreshing``, ``cancel_all``, ``due_bots``, ``interval``,
-``stale_after_s``, ``late_after_s``, ``put_checks``, ``STORE_FILE``, ``MAX_PER_ROUND``,
+``stale_after_s``, ``late_after_s``, ``put_checks``, ``put_published``, ``STORE_FILE``, ``MAX_PER_ROUND``,
 ``AT_ONCE``, ``READ_TIMEOUT_S``, ``STALE_ROUNDS``, ``LATE_ROUNDS``, ``MAX_CHANGES``.
 """
 from __future__ import annotations
@@ -134,7 +139,9 @@ def _due(records: list[dict], kept: dict[str, dict], now: datetime, asked: bool 
             continue
         groups = review_table._groups(comments)
         entry = kept.get(str(r.get("key")))
-        if review_table.settled_entry(entry, [ref for _of, refs in groups for ref in refs]) \
+        # (a store from before ``published`` was kept lacks it: read once more)
+        if (review_table.settled_entry(entry, [ref for _of, refs in groups for ref in refs])
+                and "published" in entry) \
                 or (not asked and review_table.given_up(entry)
                     and review_table._fresh(entry, now, 0)):
             continue
@@ -224,6 +231,27 @@ def put_checks(bot_id: str, checks: dict[str, dict[str, dict]]) -> None:
         _write_json(_path(bot_id), {"v": VERSION, "changes": kept})
 
 
+def _take_published(entry: dict, said: dict[str, Any]) -> None:
+    """Put what the source answered about comments (``{ref: published}``, None when it does
+    not list or tell) into *entry*'s ``published`` (module docstring). A published comment
+    is never a draft again: such an answer is an older read stored late."""
+    old = entry.get("published") if isinstance(entry.get("published"), dict) else {}
+    entry["published"] = {ref: p or old.get(ref, False) for ref, p in {**old, **said}.items() if isinstance(p, bool)}
+
+
+def put_published(bot_id: str, said: dict[str, dict[str, Any]]) -> None:
+    """Store what a wake's read said of comments (``{key: {ref: published}}``,
+    ``_take_published``). Blocking."""
+    from core.bots.store import _write_json
+    if not said:
+        return
+    with _lock:
+        kept = _to_write(bot_id)
+        for key, by_ref in said.items():
+            _take_published(kept.setdefault(key, {}), by_ref)
+        _write_json(_path(bot_id), {"v": VERSION, "changes": kept})
+
+
 def _merge(bot_id: str, got: dict[str, tuple[list[str], dict]], keep: set[str], at: str,
            before: Optional[dict[str, dict]] = None) -> None:
     """Write what a round read into the store (module docstring); *before*: per change what
@@ -241,6 +269,8 @@ def _merge(bot_id: str, got: dict[str, tuple[list[str], dict]], keep: set[str], 
                 new = _slim(res["details"])
                 # a whole read replaces; a partial one keeps the old state of what it missed
                 entry["details"] = new if res.get("whole") else {**old, **new}
+                _take_published(entry, {ref: (res["details"].get(ref) or {}).get("published")
+                                        for ref in (refs if res.get("whole") else new)})
                 entry.update(details_at=at, refs=refs)
             entry.update(error=str(res.get("error") or "")[:300], tried_at=at)
             kept[key] = entry
