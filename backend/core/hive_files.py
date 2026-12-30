@@ -56,10 +56,12 @@ came, its placement decides), any other one unless the file came back after it.
 - ``seal_files(workspace, session, staged)`` — Hive: seal what was read; never raises
 - ``destination(workspace, row)``           — host: (Brain dir, the run's folder under it)
 - ``place_pending(row, record_dir)``        — host: place every kept entry not placed yet
-- ``list_outputs(row)``                     — host: list the placed ones in the Canvas of
-  the session that answers for the run
+- ``list_outputs(row)``                     — host: list the placed ones as outputs of
+  the session that answers for the run (which Canvas tab shows one: ``acceptance_pictures``)
 - ``placed(dispatch_id)``                   — host: where each one went, or why not
 - ``returned(dispatch_id)``                 — host: the placed ones with their record's sha256
+- ``run_file(path)`` / ``acceptance_pictures(paths)`` — host: the run a placed file is of; which
+  files are pictures a run took while it checked a change it brought commits of
 - ``note_not_sealed(record_dir)`` / ``not_sealed(dispatch_id)`` — host: why a listed file
   never came
 """
@@ -73,7 +75,7 @@ import re
 import secrets
 import stat
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +145,52 @@ def is_returned(parts: Any) -> bool:
     deliverable on disk, and what a Hive wrote reaches cognition only through CDF."""
     parts = tuple(parts)
     return any(parts[k:k + 2] == DELIVERABLES for k in range(len(parts) - 1))
+
+
+#: a returned file's place (``destination``): its run and the path it came back as
+_RUN_FILE = re.compile(r"(?:^|/)deliverables/hive/(?:\d{4}-\d{2}-\d{2}|undated)-(so_[0-9a-f]{12})/(.+)$")
+
+
+class RunFile(NamedTuple):
+    """A file a run brought back: the run, the path it came back as and, from
+    ``acceptance_pictures``, the task's title."""
+    run: str
+    path: str
+    title: str = ""
+
+
+def run_file(path: str) -> Optional[RunFile]:
+    """The run a file under ``deliverables/hive/<day>-<dispatch>/`` came back from, by its
+    path alone; None for any other file."""
+    m = _RUN_FILE.search(path.replace("\\", "/"))
+    return RunFile(m.group(1), m.group(2)) if m else None
+
+
+def acceptance_pictures(paths: Iterable[str]) -> dict[str, RunFile]:
+    """Those of *paths* that are acceptance evidence and no product: a picture a run brought
+    back that also brought back commits, so it was taken while that change was checked. The
+    one rule for it; ``ProductRegistry`` asks it for every list of products, each time the
+    list is read (a row recorded earlier follows it too). Not evidence: any other kind of
+    file; a picture of a run without commits, or of one sent for an answer or a document
+    (``hive_return.returns_commits``: what it committed was delivered from where it worked,
+    the picture is what was asked for); one whose run's record, or its line in the dispatch
+    log, is gone or cannot be read.
+    Blocking (a manifest per run, the dispatch log once); never raises."""
+    from core.product_registry import IMAGE_EXTENSIONS
+    found = {p: f for p in paths if os.path.splitext(p)[1].lower() in IMAGE_EXTENSIONS and (f := run_file(p))}
+    if not found:
+        return {}
+    from core import hive_records, hive_return, swarm_out
+    runs = {r for r in {f.run for f in found.values()} if hive_records.brought_commits(r)}
+    if not runs:
+        return {}
+    try:
+        rows = {r["dispatch_id"]: r for r in swarm_out._read_log() if r["dispatch_id"] in runs}
+    except (OSError, ValueError) as exc:
+        logger.warning("hive_files: the dispatch log was not read (%s)", type(exc).__name__)
+        return {}
+    return {p: f._replace(title=str(rows[f.run].get("title") or "")) for p, f in found.items()
+            if f.run in rows and hive_return.returns_commits(rows[f.run])}
 
 
 def safe_rel(rel: Any) -> bool:

@@ -64,7 +64,8 @@ reads the local copy only, within its own read cap: ``turn_rows`` (the result su
 (core/hive_return), ``lesson_units`` (core/hive_lessons). An Elastic Workers dispatch keeps
 one round's record here and each earlier round's under ``rounds/<n>/``
 (``round_dirs``); ``kept_bundles`` lists a repository's bundles across all of them, for a
-re-run's start and a landing recorded from an earlier round (core/hive_return). ``sweep_host`` removes kept
+re-run's start and a landing recorded from an earlier round (core/hive_return);
+``brought_commits`` says whether there is any. ``sweep_host`` removes kept
 records untouched for ``RETENTION_DAYS``.
 """
 from __future__ import annotations
@@ -826,6 +827,15 @@ def kept_bundles(dispatch_id: str, key: str) -> list[dict]:
             if p is not None and p.is_file() and not p.is_symlink():
                 out.append({"round": rnd, "seq": e["seq"], "sha256": e["sha256"], "size": e["size"], "path": p})
     return out
+
+
+def brought_commits(dispatch_id: str) -> bool:
+    """Whether a kept record of the dispatch, of any round, has a ``bundle`` entry. False
+    when there is no record (``sweep_host`` took it) or it cannot be read. Blocking."""
+    try:
+        return any(e.get("kind") == "bundle" for _n, d in round_dirs(dispatch_id) for e in _read_manifest(d))
+    except (OSError, ValueError):
+        return False
 
 
 def _read_local(dispatch_id: str, e: dict) -> Any:

@@ -5,7 +5,8 @@
  * The backend is the only source: Artifacts = the session's attribution record
  * (core/session_outputs, written as its turns run) joined with the product catalog;
  * Changes = each turn's "files changed" card from the session's own transcript, the work of
- * its worktrees that is not merged yet and the session's landings, both read from git, and the Feature Map walks it replayed
+ * its worktrees that is not merged yet and the session's landings, both read from git, the Feature Map walks it replayed
+ * and the pictures its Hive runs took while their changes were checked
  * (core/session_changes). The two are
  * separate requests and separate slots
  * of the cache (a part never waits for the other); the store keeps them per session
@@ -126,6 +127,20 @@ export interface SessionFeatureCheck extends FeatureCheckRepo {
   missingKnown: boolean;
 }
 
+/** The pictures a Hive run of this session took while the change it brought back was checked:
+ *  evidence, so never in `artifacts` (core/hive_files.acceptance_pictures). */
+export interface AcceptanceRun {
+  id: string;
+  /** the task's; empty when it is not known */
+  title: string;
+  /** its commits landed here; false: not known to have */
+  merged: boolean;
+  /** when its newest picture came back */
+  at: string;
+  /** `path`: as the run named it */
+  pictures: { path: string; absolutePath: string }[];
+}
+
 /** The session's Changes (core/session_changes.read). */
 export interface SessionChanges {
   turns: TurnChangeCard[];
@@ -147,6 +162,8 @@ export interface SessionChanges {
   unknown: { repo: string; reason: string }[];
   /** the Feature Map walks this session replayed, per repo; empty: it replayed none */
   featureChecks: SessionFeatureCheck[];
+  /** per Hive run that brought commits back, its pictures, newest first; empty: none */
+  acceptance: AcceptanceRun[];
 }
 
 export interface SessionOutputs {
@@ -160,7 +177,7 @@ type Part = 'artifacts' | 'changes';
 
 const NO_CHANGES: SessionChanges = {
   turns: [], olderTurns: 0, scannedAll: true, unmerged: [], unmergedUnknown: [], landed: [], landedTruncated: false, unverified: 0, unknown: [],
-  featureChecks: [],
+  featureChecks: [], acceptance: [],
 };
 
 export const canvasSessionService = {

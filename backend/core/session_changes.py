@@ -3,7 +3,8 @@
 Design: docs/design/canvas-changes-from-turns.md (v4). What each turn changed is read from
 the session's persisted messages only; how a change was made (native edit,
 pipeline worktree, sub-agent, Bash) is never asked, and no run.json is read. What is not
-merged yet and the landings come from git, feature checks from the Feature Map ledgers (below).
+merged yet and the landings come from git, feature checks from the Feature Map ledgers,
+acceptance screenshots from the session's record of its files (below).
 
 - **Not merged yet** — per worktree of this session that still exists
   (turn_changes.session_trees): its branch's commits ahead of where it lands and its
@@ -20,6 +21,10 @@ merged yet and the landings come from git, feature checks from the Feature Map l
   (core/feature_map/session_view, design
   docs/design/2026-12-03-feature-map-evidence-retention-and-native-review.md §5.2): read
   from the ledgers in app data, never from the transcript; ``[]`` when it replayed none.
+- **Acceptance screenshots** — the pictures that came back with the commits of a Hive run
+  this session answers for (``_acceptance``): from the session's own record of its files
+  (core/session_outputs, which the caller reads), told from products by the product catalog
+  (``ProductRegistry.lookup``), so one file is never in Artifacts and here; ``[]``: none.
 
 ``read`` is ONE blocking call for the ``canvas_changes`` pool. It opens its own
 read-only sqlite3 connection (never the shared aiosqlite pool, so no JSON is decoded
@@ -49,7 +54,7 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -434,19 +439,65 @@ def _unmerged_tree(top: str, branch: str, until: float) -> Optional[dict]:
 
 # ── the read ─────────────────────────────────────────────────────────────────
 
-def read(session_id: str, db_path: str) -> dict[str, Any]:
+def read(session_id: str, db_path: str, outputs: Iterable[dict] = (),
+         workspace: Optional[str] = None) -> dict[str, Any]:
     """The session's Changes: ``{turns, olderTurns, scannedAll, unmerged, unmergedUnknown,
-    landed, landedTruncated, unverified, unknown, featureChecks}`` — turns newest first (each one
-    card: ``{id, at, files, omitted}``), its worktrees' work that is not merged, landings
-    newest first, the walks the session
-    replayed per repo (``[]``: none). Blocking: run it on the ``canvas_changes`` pool."""
+    landed, landedTruncated, unverified, unknown, featureChecks, acceptance}`` — turns newest
+    first (each one card: ``{id, at, files, omitted}``), its worktrees' work that is not merged,
+    landings newest first, the walks the session replayed per repo (``[]``: none), the
+    acceptance screenshots among *outputs* (its session_outputs rows) per run. Blocking: run
+    it on the ``canvas_changes`` pool."""
     rows, scanned_all = _window(session_id, db_path)
     # display cards only: a card that only landed is listed under "Landed", never as
     # a "0 files" turn (its roots still name the working repo)
     cards = [_display(c) for r in rows for c in reversed(r["cards"]) if c["files"]]
     return {"turns": cards[:MAX_TURNS], "olderTurns": max(0, len(cards) - MAX_TURNS),
             "scannedAll": scanned_all, **_unmerged(session_id), **_landed(session_id),
-            "featureChecks": _feature_checks(session_id, db_path)}
+            "featureChecks": _feature_checks(session_id, db_path),
+            "acceptance": _acceptance(outputs, workspace)}
+
+
+def _acceptance(outputs: Iterable[dict], workspace: Optional[str]) -> list[dict]:
+    """The acceptance screenshots among *outputs*, one group per run, the newest first:
+    ``{id, title, merged, at, pictures: [{path, absolutePath}]}``. ``title``: the task's;
+    ``merged``: ``_run_merged``, False says nothing; ``at``: when its newest picture came
+    back; ``path``: below the run's outputs folder, by name. A picture no longer there is
+    left out. What cannot be read leaves the file where it is without this rule, under
+    Artifacts (``hive_files.acceptance_pictures``)."""
+    from core.hive_files import run_file
+    from core.product_registry import ProductRegistry
+    rows = {r["absolutePath"]: r for r in outputs
+            if run_file(r["absolutePath"]) and not r.get("deleted") and os.path.isfile(r["absolutePath"])}
+    if not rows or not workspace:
+        return []
+    try:
+        facts = ProductRegistry(workspace).lookup(list(rows))
+    except Exception:  # noqa: BLE001 — the rest of Changes still comes back
+        logger.warning("session_changes: acceptance screenshots not read", exc_info=True)
+        return []
+    groups: dict[str, dict] = {}
+    for path, row in rows.items():
+        of = facts[path]["evidence"]
+        if of is None:
+            continue
+        g = groups.setdefault(of.run, {"id": of.run, "title": of.title, "merged": _run_merged(of.run),
+                                       "at": "", "pictures": []})
+        g["at"] = max(g["at"], str(row.get("lastAt") or ""))
+        g["pictures"].append({"path": of.path.removeprefix(f"Outputs/{of.run}/"), "absolutePath": path})
+    for g in groups.values():                 # by name, so before/x.png stands next to after/x.png
+        g["pictures"].sort(key=lambda p: (os.path.basename(p["path"]), p["path"]))
+    return sorted(groups.values(), key=lambda g: g["at"], reverse=True)
+
+
+def _run_merged(dispatch_id: str) -> bool:
+    """All the run's commits landed here (its settle record) and stand: no repository's were
+    rejected (core/hive_return) and no revert of them is recorded, settled yet or not."""
+    from core import hive_return, swarm_out_record, swarm_out_settle
+    rec = swarm_out_settle.look(dispatch_id)
+    return bool(rec.get("code_landed_at") or rec.get("manual_landed_at")) \
+        and (rec.get("settled") or {}).get("outcome") != "reverted" \
+        and (swarm_out_record.ask(rec) or {}).get("state") != "reverted" \
+        and not any(st.get("status") == "rejected" for st in hive_return.states_of(dispatch_id))
 
 
 def _session_created(session_id: str, db_path: str) -> Optional[float]:

@@ -2,7 +2,7 @@
 title: What a session produced reaches the user (any task, any location, any kind)
 date: 2026-10-26
 created: 2026-10-26
-updated: 2026-12-29
+updated: 2026-12-30
 status: v4 accepted; steps 1-4 implemented (0d3ad8802, 5c41892d6, 433710789 + 7b877d1c7, 6f62c3a55), awaiting Gawan's light/dark check; step 5 (spec v6) pending
 ---
 
@@ -56,7 +56,9 @@ writing three files yields three blocks.
   `_DELIVERABLE_KINDS`). The same event feeds `session_outputs` (rail), so rail and turn
   cannot disagree about it. (Since 2026-12-29 the rail also lists what a program wrote,
   which no call of the turn names: `2026-10-26-artifacts-one-rule.md` §2b. The turn's rows
-  and card still list only what its calls name.) Code files in bound repos and run
+  and card still list only what its calls name. Since 2026-12-30 the rail leaves out the
+  pictures a Hive run took while it checked a code change: evidence, shown in Canvas Changes,
+  same document §2c.) Code files in bound repos and run
   worktrees stay `source` and keep their existing home, the `turn_changes` card section and
   the landing row (`2026-10-25-turn-attention-tiers.md` step 3). Pipeline run documents: §1
   last row.

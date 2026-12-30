@@ -18,10 +18,15 @@
  *     fail / flaky counts, the features its commits reached and it did not replay
  *     since, or that this is not known: the app or the session restarted); no section
  *     without a replay
- *     (design 2026-12-03-feature-map-evidence-retention-and-native-review §5.3).
+ *     (design 2026-12-03-feature-map-evidence-retention-and-native-review §5.3);
+ *   - Acceptance screenshots: per Hive run that brought commits back, the pictures it took
+ *     while its change was checked, under the task's title and one line that says they are
+ *     evidence; never counted as changed files; no section without one
+ *     (design 2026-10-26-artifacts-one-rule §2c).
  * `ChangesDetail` is the content card below it (a turn file's diff, a landing's
- * commits and files, each file's diff from the landing's two trees, or a repo's
- * feature checks as the run card shows them, `FeatureChecks`). Selection lives
+ * commits and files, each file's diff from the landing's two trees, a repo's
+ * feature checks as the run card shows them, `FeatureChecks`, or a screenshot fitted to the
+ * width). Selection lives
  * in FileViewerPanel so both halves agree. No action buttons: committing, pushing or
  * removing is not done from here.
  *
@@ -39,11 +44,12 @@ import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import {
   canvasSessionService, refreshCanvasChanges, useCanvasSession,
-  type ChangedFile, type SessionChanges, type SessionFeatureCheck, type SessionLanding, type TurnChangeCard, type UnmergedWork,
+  type AcceptanceRun, type ChangedFile, type SessionChanges, type SessionFeatureCheck, type SessionLanding, type TurnChangeCard, type UnmergedWork,
 } from '../../services/canvasSession';
 import { FC_MARK, FC_TONE, FeatureChecks } from '../layout/FeatureChecks';
 import { FileTypeIcon } from '../common/FileTypeIcon';
 import { CopyPathButton } from '../common/CopyPathButton';
+import { OPEN_FILE_EVENT } from '../common/MarkdownRenderer';
 import { CommentBox, type PopoverTarget } from '../common/CommentPopover';
 import SessionCommentsTray, { useSendComments } from '../common/SessionCommentsTray';
 import {
@@ -51,6 +57,7 @@ import {
 } from '../../services/canvasComments';
 import { rectToCssScale } from '../../utils/layoutViewport';
 import { cutText } from '../../utils/wellFormed';
+import { rawFileUrl } from './utils/rawFileUrl';
 import { CanvasChat, useCommentList } from './canvasChat';
 
 export type ChangesSelection =
@@ -58,11 +65,13 @@ export type ChangesSelection =
   | { kind: 'file'; turn: string; root: string; path: string }
   | { kind: 'landing'; root: string; sha: string }
   | { kind: 'features'; repo: string }
+  | { kind: 'screenshot'; file: string }
   | null;
 
 export function changesKey(s: ChangesSelection): string {
   if (!s) return '';
   if (s.kind === 'features') return `features\u0000${s.repo}`;
+  if (s.kind === 'screenshot') return `screenshot\u0000${s.file}`;
   return s.kind === 'landing' ? `${s.root}@${s.sha}` : `${s.turn}:${s.root}:${s.path}`;
 }
 
@@ -96,8 +105,8 @@ function useChanges(): SessionChanges | null {
 
 /** The Changes tab's count badge: distinct files across the listed turns, unmerged work and landings
  *  (a file by its repo, so one changed in a worktree and then landed in main is one);
- *  next to it, the walks of this session that failed (the Feature checks section is the
- *  nav's last, often below the fold). */
+ *  next to it, the walks of this session that failed (the Feature checks section is among the
+ *  nav's last, often below the fold). An acceptance screenshot is no changed file. */
 export function ChangesCount() {
   const { t } = useTranslation();
   const c = useChanges();
@@ -311,6 +320,45 @@ function FeatureRepoRow({ fc, on, onSelect }: { fc: SessionFeatureCheck; on: boo
   );
 }
 
+/** The pictures one Hive run took while its change was checked, under its task's title. A
+ *  picture may show how it was before the change: its own name says which, never the row. */
+function AcceptanceBlock({ run, selected, onSelect }: { run: AcceptanceRun; selected: ChangesSelection; onSelect: (s: ChangesSelection) => void }) {
+  const { t } = useTranslation();
+  const [more, setMore] = useState(false);
+  const key = changesKey(selected);
+  const title = run.title || t('ui.CanvasChanges.untitledTask');
+  return (
+    <div data-testid="changes-acceptance-run" className="mb-1">
+      <div className={GROUP_HEAD}>
+        <span className="min-w-0 truncate font-semibold text-[var(--color-text)]" title={title}>{title}</span>
+        {run.merged && <span data-testid="changes-acceptance-merged" className={CHIP}>{t('ui.CanvasChanges.merged')}</span>}
+        <span className="ml-auto shrink-0" title={run.at}>{when(run.at)}</span>
+      </div>
+      {(more ? run.pictures : run.pictures.slice(0, SHOWN)).map((p) => {
+        const [name, dir] = splitPath(p.path);
+        const pick: ChangesSelection = { kind: 'screenshot', file: p.absolutePath };
+        const on = key === changesKey(pick);
+        return (
+          <button key={p.absolutePath} type="button" data-testid="changes-acceptance-picture" onClick={() => onSelect(pick)}
+            title={p.path} data-selected={on || undefined}
+            className={`w-full flex items-center gap-1.5 h-[26px] pl-[18px] pr-2 rounded-md text-left text-[12px] ${on ? SEL : HOVER}`}>
+            <FileTypeIcon name={name} />
+            <span className={`min-w-0 truncate text-[var(--color-text)] ${on ? 'font-semibold' : ''}`}>{name}</span>
+            {/* the folder often says before or after: the name gives way first */}
+            {dir && <span className="shrink-0 max-w-[45%] truncate text-[11px] text-[var(--color-text-faint,var(--color-text-muted))]">{dir}</span>}
+          </button>
+        );
+      })}
+      {run.pictures.length > SHOWN && (
+        <button type="button" onClick={() => setMore((m) => !m)}
+          className={`w-full text-left pl-[18px] pr-2 py-1 rounded-md text-[11.5px] ${HOVER}`}>
+          {more ? t('ui.CanvasChanges.fewer') : t('ui.CanvasChanges.moreScreenshots', { count: run.pictures.length - SHOWN })}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** What could not be read about the session's landings, said rather than hidden. */
 function landedNotes(c: SessionChanges): string[] {
   return [
@@ -341,9 +389,10 @@ export function ChangesNav({ selected, onSelect }: {
   if (!c) return <div className={msg}>{t('ui.CanvasChanges.loading')}</div>;
   const notes = landedNotes(c);
   const checks = c.featureChecks ?? [];
+  const acceptance = c.acceptance ?? [];
   const unmerged = c.unmerged ?? [];
   const unread = c.unmergedUnknown ?? [];
-  if (!unmerged.length && !unread.length && !c.turns.length && !c.landed.length && !notes.length && !checks.length) {
+  if (!unmerged.length && !unread.length && !c.turns.length && !c.landed.length && !notes.length && !checks.length && !acceptance.length) {
     return <div className={msg}>{t('ui.CanvasChanges.noChanges')}{!c.scannedAll && ` ${t('ui.CanvasChanges.onlyRecentScanned')}`}</div>;
   }
   const key = changesKey(selected);
@@ -365,6 +414,15 @@ export function ChangesNav({ selected, onSelect }: {
       {checks.map((fc) => (
         <FeatureRepoRow key={fc.repo} fc={fc} on={key === changesKey({ kind: 'features', repo: fc.repo })} onSelect={onSelect} />
       ))}
+      {acceptance.length > 0 && (
+        <>
+          <div data-testid="changes-acceptance-section" className={`${SECTION} mt-1`}>
+            {t('ui.CanvasChanges.acceptance')} <span data-testid="changes-acceptance-count" className="font-normal tabular-nums">{acceptance.reduce((n, r) => n + r.pictures.length, 0)}</span>
+          </div>
+          <div data-testid="changes-acceptance-note" className="px-2 pb-1 text-[11.5px] text-[var(--color-text-muted)]">{t('ui.CanvasChanges.acceptanceNote')}</div>
+        </>
+      )}
+      {acceptance.map((run) => <AcceptanceBlock key={run.id} run={run} selected={selected} onSelect={onSelect} />)}
       {!c.scannedAll && (
         <div data-testid="changes-not-scanned" className={NOTE}>{t('ui.CanvasChanges.notScanned')}</div>
       )}
@@ -656,6 +714,36 @@ function FeatureChecksDetail({ fc }: { fc: SessionFeatureCheck }) {
   );
 }
 
+/** One acceptance screenshot, fitted to the width; a click opens the file in the Canvas's own
+ *  viewer, where it zooms and takes comments, as a picture of a message does. */
+function ScreenshotDetail({ run, picture }: { run: AcceptanceRun; picture: AcceptanceRun['pictures'][number] }) {
+  const { t } = useTranslation();
+  const [gone, setGone] = useState(false);
+  const title = `${t('ui.CanvasChanges.acceptanceOne')} · ${run.title || t('ui.CanvasChanges.untitledTask')}`;
+  const open = () => document.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: { path: picture.absolutePath } }));
+  return (
+    <div data-testid="changes-detail" className="h-full flex flex-col">
+      <div className="flex items-center gap-2 min-w-0 h-9 px-3 border-b border-[var(--color-border)] text-[11.5px] text-[var(--color-text-muted)]"
+        title={`${picture.path} · ${title}`} data-testid="changes-detail-title">
+        <FileTypeIcon name={picture.path} />
+        <span className="min-w-0 truncate text-[12.5px] font-semibold text-[var(--color-text)]">{picture.path}</span>
+        {/* the file's name says before or after: this gives way first */}
+        <span data-testid="changes-state" className="min-w-[6ch] shrink-[20] truncate whitespace-nowrap">· {title}</span>
+      </div>
+      <div className="flex-1 overflow-auto px-2 py-2">
+        {gone
+          ? <div data-testid="changes-picture-gone" className="py-2 text-[12px] text-[var(--color-text-muted)]">{t('ui.CanvasChanges.pictureGone')}</div>
+          : (
+            <button type="button" onClick={open} title={t('ui.CanvasChanges.openPicture')} data-testid="changes-picture-open"
+              className="chat-picture block w-full border border-[var(--color-border)] overflow-hidden">
+              <img src={rawFileUrl(picture.absolutePath)} alt={picture.path} onError={() => setGone(true)} data-testid="changes-picture" className="block w-full h-auto" />
+            </button>
+          )}
+      </div>
+    </div>
+  );
+}
+
 export function ChangesDetail({ selected }: { selected: ChangesSelection }) {
   return (
     <div className="flex h-full flex-col">
@@ -677,6 +765,12 @@ function ChangesView({ selected }: { selected: ChangesSelection }) {
   const checks = selected?.kind === 'features'
     ? (c?.featureChecks ?? []).find((f) => f.repo === selected.repo) : undefined;
   if (checks) return <FeatureChecksDetail fc={checks} />;
+  if (selected?.kind === 'screenshot') {
+    for (const run of c?.acceptance ?? []) {
+      const picture = run.pictures.find((p) => p.absolutePath === selected.file);
+      if (picture) return <ScreenshotDetail key={picture.absolutePath} run={run} picture={picture} />;
+    }
+  }
   if (!file && !landing) {
     return (
       <div className="h-full flex items-center justify-center text-[12px] text-[var(--color-text-muted)]">

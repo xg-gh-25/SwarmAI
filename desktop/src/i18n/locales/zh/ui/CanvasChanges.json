@@ -45,7 +45,7 @@
   "moreCommits_other": "还有 {{count}} 个 commit",
   "moreFilesNotListed_one": "还有 {{count}} 个文件没有列出。",
   "moreFilesNotListed_other": "还有 {{count}} 个文件没有列出。",
-  "selectSomething": "选择一个文件、一次落地或一项功能检查。",
+  "selectSomething": "选择一个文件、一次落地、一项功能检查或一张截图。",
   "turnAt": "{{when}} 的一轮",
   "featureChecks": "功能检查",
   "notReplayed_one": "{{count}} 个没再检查",
@@ -59,5 +59,14 @@
   "featureFails_other": "这个会话有 {{count}} 项功能检查失败",
   "commentOnLine": "评论第 {{line}} 行",
   "openCommentOnLine": "打开第 {{line}} 行的评论",
-  "linesHint": "改动的行。上下键在行号之间移动，按 Enter 评论这一行"
+  "linesHint": "改动的行。上下键在行号之间移动，按 Enter 评论这一行",
+  "merged": "已合并",
+  "acceptance": "验收截图",
+  "acceptanceNote": "核对改动时在真实界面里截的，是验收证据，不是成品。",
+  "untitledTask": "一个派到 Hive 的任务",
+  "pictureGone": "这张图片无法显示，可能已被移动或删除。",
+  "moreScreenshots_one": "▸ 还有 {{count}} 张截图",
+  "moreScreenshots_other": "▸ 还有 {{count}} 张截图",
+  "acceptanceOne": "验收截图",
+  "openPicture": "打开，可以放大和评论"
 }

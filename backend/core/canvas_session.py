@@ -13,14 +13,17 @@ Never shows another session's work, and is the same live, after a reload or a re
 - **Changes** ← core/session_changes: each persisted ``turn_changes`` card of the
   session's own transcript, what its worktrees hold that is not merged yet (git, now), and
   the session's landings read from the stamp
-  ``session_worktree land`` writes into git (core/session_landings). How a change was
+  ``session_worktree land`` writes into git (core/session_landings), and the pictures a Hive
+  run took while it checked the change it brought back (evidence, so the product rule keeps
+  them out of Artifacts). How a change was
   made is not asked; no run.json is read (docs/design/canvas-changes-from-turns.md,
   docs/design/2026-10-25-turn-result-card.md).
 
 The two parts are independent requests (``parts``): Artifacts are a file read on the
 single-worker ``canvas_session`` pool (behind the session_outputs writes the router
-submitted first); Changes run on the ``canvas_changes`` pool (their own read-only
-database connection and git), so an Artifacts refresh never waits for them.
+submitted first), where Changes too read the session's record; the rest of Changes runs on
+the ``canvas_changes`` pool (their own read-only database connection and git), so an
+Artifacts refresh never waits for them.
 
 Public: ``build``, ``artifact_rows``, ``run_document``, ``in_head``, ``deliverable_turns``,
 ``MAX_FILES``.
@@ -109,7 +112,6 @@ def artifact_rows(rows: list[dict], workspace: Optional[str],
     (session_landings.landed_path, design 2026-10-25-landings-consumers.md D1); it
     keeps its recorded path and opens through the read routes, which map it. Blocking."""
     from core.product_registry import ProductRegistry, product_title
-    rows = rows[:MAX_FILES]
     real = {r["absolutePath"]: _landed(r["absolutePath"], session_id) for r in rows}
     facts: dict[str, dict] = {}
     if workspace and rows:
@@ -176,7 +178,7 @@ def _artifacts(session_id: str, workspace: Optional[str], backfill_turns: Option
     the product rule keeps (the same rule as Left Nav's Artifacts, design
     2026-10-26-artifacts-one-rule.md), plus the session's pipeline run documents
     (``run_document``: Left Nav keeps one REPORT per run, the Canvas of the session that
-    ran it lists them all); the turn's own rows list every write."""
+    ran it lists them all), at most ``MAX_FILES``; the turn's own rows list every write."""
     from core import session_outputs
     if backfill_turns is not None:
         session_outputs.backfill(session_id, backfill_turns)
@@ -187,7 +189,7 @@ def _artifacts(session_id: str, workspace: Optional[str], backfill_turns: Option
             out.append(r)
         elif run_document(r["absolutePath"], workspace):
             out.append({**r, "role": "Pipeline"})
-    return out
+    return out[:MAX_FILES]
 
 
 async def build(session_id: str, parts: str = "all") -> dict[str, Any]:
@@ -210,17 +212,18 @@ async def build(session_id: str, parts: str = "all") -> dict[str, Any]:
         return await executors.run_in("canvas_session", _artifacts, session_id, workspace, backfill_turns)
 
     async def changes() -> dict:
-        return await executors.run_in("canvas_changes", _changes, session_id, str(db.db_path))
+        rows = (await executors.run_in("canvas_session", session_outputs.read, session_id))["rows"]
+        return await executors.run_in("canvas_changes", _changes, session_id, str(db.db_path), rows, workspace)
 
     want_a, want_c = parts in ("all", "artifacts"), parts in ("all", "changes")
     a, c = await asyncio.gather(artifacts() if want_a else _none(), changes() if want_c else _none())
     return {"artifacts": a, "changes": c}
 
 
-def _changes(session_id: str, db_path: str) -> dict:
+def _changes(session_id: str, db_path: str, outputs: list[dict], workspace: Optional[str]) -> dict:
     """Blocking, on the canvas_changes pool: core/session_changes.read."""
     from core import session_changes
-    return session_changes.read(session_id, db_path)
+    return session_changes.read(session_id, db_path, outputs, workspace)
 
 
 async def _none() -> None:

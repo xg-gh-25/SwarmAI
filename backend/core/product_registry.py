@@ -185,7 +185,7 @@ _GARBAGE_MARKERS: tuple[str, ...] = (
 # run_fe228bc0: image extensions that, when nested under an assets/ dir, are a deck's
 # INTERMEDIATE parts (slide-2x / raw / preview), not the deck itself. The deck MAIN
 # product (.html/.pdf/.pptx/.md) under assets/ is kept; only these loose images drop.
-_ASSET_IMAGE_EXTENSIONS: frozenset[str] = frozenset({
+IMAGE_EXTENSIONS: frozenset[str] = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif",
 })
 
@@ -223,7 +223,7 @@ def _is_excluded_path(rel_path: str) -> bool:
     lower_parts = {p.lower() for p in parts[:-1]}
     if "assets" in lower_parts:
         ext = norm[norm.rfind("."):].lower() if "." in parts[-1] else ""
-        if ext in _ASSET_IMAGE_EXTENSIONS:
+        if ext in IMAGE_EXTENSIONS:
             return True
     return False
 
@@ -265,7 +265,7 @@ def _in_works_out(parts: list[str]) -> bool:
     product dir is a build's (``out/assets/``); an image there is a part or a frame."""
     lower = [p.lower() for p in parts]
     return (len(lower) > 2 and lower[-2] == "out" and "out" not in lower[:-2]
-            and Path(parts[-1]).suffix.lower() in _PRODUCT_EXTENSIONS - _ASSET_IMAGE_EXTENSIONS)
+            and Path(parts[-1]).suffix.lower() in _PRODUCT_EXTENSIONS - IMAGE_EXTENSIONS)
 
 
 def _under_product_dir(rel_path: str) -> bool:
@@ -456,6 +456,10 @@ class ProductRegistry:
         return self.workspace_root / ".artifacts" / ".products.lock"
 
     # ── read ─────────────────────────────────────────────────────────────────
+    # Every list of products is asked here for one thing its stored row cannot say: a picture
+    # a Hive run took while it checked a code change is evidence of that change, no product
+    # (core/hive_files.acceptance_pictures). Rows are not rewritten for it. A starred one
+    # stays: a favorite is permanent, as at eviction and purge.
 
     def _read(self) -> dict:
         path = self._store_path()
@@ -468,7 +472,10 @@ class ProductRegistry:
             return {"version": _STORE_VERSION, "products": []}
 
     def list_products(self) -> list[Product]:
-        return [_stored(e) for e in self._read().get("products", [])]
+        from core.hive_files import acceptance_pictures
+        products = [_stored(e) for e in self._read().get("products", [])]
+        evidence = acceptance_pictures(p.path for p in products if not p.starred)
+        return [p for p in products if p.path not in evidence]
 
     def holds(self, path: str) -> bool:
         """Whether a product is stored under exactly *path* (no path is resolved here)."""
@@ -726,7 +733,9 @@ class ProductRegistry:
     def lookup(self, abs_paths: list[str]) -> dict[str, dict]:
         """What each path IS, by the same classification the store is written with
         (one door), WITHOUT writing: ``{abs_path: {role, starred, product,
-        displayLabel}}``. A stored row answers for its path (its role / favorite /
+        displayLabel, evidence}}``. ``evidence``: the ``hive_files.RunFile`` of a file that is
+        a product by its path but acceptance evidence by its run, and not starred
+        (``product`` is False then); else None. A stored row answers for its path (its role / favorite /
         first time); an unstored one is classified now (``product`` False when the
         store would not keep it: not a product, or outside SwarmWS → role Other).
         Blocking (one check-ignore per tree for the unstored ones)."""
@@ -758,7 +767,10 @@ class ProductRegistry:
                            "starred": False, "product": prod is not None,
                            "displayLabel": display_label(prod, str(self.workspace_root), cache) if prod
                            else os.path.basename(rel)}
-        return out
+        from core.hive_files import acceptance_pictures
+        evidence = acceptance_pictures(ap for ap, f in out.items() if f["product"] and not f["starred"])
+        return {ap: {**f, "product": f["product"] and ap not in evidence, "evidence": evidence.get(ap)}
+                for ap, f in out.items()}
 
     def register_batch(
         self, paths: list[str], times: Optional[dict[str, str]] = None
@@ -1013,7 +1025,7 @@ class ProductRegistry:
         date with ~now. So we skip any path already in the store; the fs-scan only
         ADDS files git-log never listed (the gitignored decks it exists to surface).
         """
-        already: set[str] = {p.path for p in self.list_products()}
+        already: set[str] = {e.get("path") for e in self._read().get("products", [])}
         # The product-dir roots to walk. Each glob yields real dirs on disk; a
         # missing dir simply yields nothing.
         scan_globs = [

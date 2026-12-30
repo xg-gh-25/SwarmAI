@@ -1,6 +1,6 @@
 ---
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-30
 title: "The files a Hive run writes come back into the run's Brain"
 status: implemented 2026-10-30 (native)
 ---
@@ -56,6 +56,11 @@ and nothing here could open it.
    (`swarm:open-file`); a file that did not come back keeps showing its Hive path. No
    "N did not come back" count: a Hive older than this change never sends files, and
    the count would read as a failure for every one of its runs.
+
+6. **In the Canvas of the session that answers for the run** (`hive_files.list_outputs`): each
+   placed file is one of its outputs. Under Artifacts, except the pictures of a run that also
+   brought commits back: they are the change's acceptance screenshots and stand under Changes
+   (since 2026-12-30, `2026-10-26-artifacts-one-rule.md` §2c).
 
 ## 3. Not changed
 

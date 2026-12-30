@@ -8,7 +8,8 @@ at a turn's end for the files its answer hands over (core/answer_outputs).
 It records attribution only. WHAT a file is (product role, label, favorite) stays with
 the workspace product catalog (core/product_registry); canvas_session joins the two.
 The files a Hive run brought back are recorded for the session that answers for the run
-(core/hive_files ``list_outputs``).
+(core/hive_files ``list_outputs``); a picture among them that is evidence of a code change is
+shown under Changes, not Artifacts (``acceptance_pictures`` there, asked when it is read).
 
 Store: ``<app data>/state/canvas_sessions/<session_id>.json`` (outside SwarmWS, so the
 workspace watcher never sees its writes), one small file per session:

@@ -12,7 +12,9 @@
  * files, a file's diff via tree-diff with the landing's two trees; what could not be
  * read about landings is said; "Feature checks" lists, under Landed, each repo the
  * session replayed walks in (counts, "N not checked again", or "not known" after a restart)
- * and opens the run card's FeatureChecks view, and is absent without a replay; an
+ * and opens the run card's FeatureChecks view, and is absent without a replay; "Acceptance
+ * screenshots" lists each Hive run's pictures under its task's title, says they are evidence,
+ * counts none as a changed file and shows one on a click; an
  * empty session says so; the tab reads
  * Changes only; a newly opened file brings the Artifacts tab forward; the Changes
  * tab hides (never unmounts) the file viewer.
@@ -385,6 +387,67 @@ describe('Changes tab (this session\'s transcript)', () => {
     render(<Tab />);
     expect(await screen.findByTestId('changes-feature-repo')).toBeTruthy();
     expect(screen.queryByText(/No code changes/)).toBeNull();
+  });
+
+  // design 2026-10-26-artifacts-one-rule §2c
+  const RUN = {
+    id: 'so_0123456789ab', title: 'Canvas: show what is not merged', merged: true, at: '2026-10-30T05:00:00Z',
+    pictures: [{ path: 'after/changes-regular.png', absolutePath: '/w/after/changes-regular.png' },
+      { path: 'before/changes-regular.png', absolutePath: '/w/before/changes-regular.png' }],
+  };
+  const EMPTY = { turns: [], olderTurns: 0, scannedAll: true, landed: [], landedTruncated: false, unverified: 0, unknown: [] };
+
+  it('acceptance screenshots: the last section, each run by its task, said to be evidence, no changed files', async () => {
+    await load({ ...CHANGES, featureChecks: [FC], acceptance: [RUN, { ...RUN, id: 'so_ba9876543210', title: '', merged: false,
+      pictures: [{ path: 'x.png', absolutePath: '/w/x.png' }] }] });
+    render(<Tab />);
+    expect((await screen.findByTestId('changes-acceptance-section')).textContent).toBe('Acceptance screenshots 3');
+    expect(screen.getByTestId('changes-acceptance-note').textContent).toMatch(/evidence, not finished work/);
+    const order = Array.from(screen.getByTestId('changes-nav').querySelectorAll('[data-testid$="-section"]')).map((e) => e.getAttribute('data-testid'));
+    expect(order).toEqual(['changes-feature-section', 'changes-acceptance-section']);
+    const [first, second] = screen.getAllByTestId('changes-acceptance-run');
+    expect(first.textContent).toContain('Canvas: show what is not merged');
+    expect(within(first).getByTestId('changes-acceptance-merged').textContent).toBe('merged');
+    // two pictures of one name are told apart by their folder, and no row claims "after"
+    expect(within(first).getAllByTestId('changes-acceptance-picture').map((r) => r.textContent))
+      .toEqual(['IMGchanges-regular.pngafter', 'IMGchanges-regular.pngbefore']);
+    expect(second.textContent).toContain('A task on a Hive');
+    expect(within(second).queryByTestId('changes-acceptance-merged')).toBeNull();
+    expect(screen.getByTestId('changes-nav').textContent).not.toMatch(/so_[0-9a-f]{12}/);
+    expect(screen.getByTestId('changes-count').textContent).toBe('3');      // as without them
+  });
+
+  it('acceptance screenshots: a click shows the picture under its file name and task; one that is gone says so', async () => {
+    await load({ ...EMPTY, acceptance: [RUN] });
+    render(<Tab />);
+    const rows = await screen.findAllByTestId('changes-acceptance-picture');
+    expect(screen.queryByText(/No code changes/)).toBeNull();
+    expect(screen.queryByTestId('changes-count')).toBeNull();
+    fireEvent.click(rows[1]);
+    expect(rows[1].className).toContain('canvas-row-sel');
+    const title = screen.getByTestId('changes-detail-title').textContent;
+    expect(title).toContain('before/changes-regular.png');
+    expect(title).toContain('Acceptance screenshot · Canvas: show what is not merged');
+    const picture = screen.getByTestId('changes-picture');
+    expect(picture.getAttribute('src')).toContain(`/api/workspace/file/raw?path=${encodeURIComponent('/w/before/changes-regular.png')}`);
+    const opened = vi.fn();
+    const heard = (e: Event) => opened((e as CustomEvent).detail);
+    document.addEventListener('swarm:open-file', heard);
+    fireEvent.click(screen.getByTestId('changes-picture-open'));             // the Canvas's own viewer: zoom, comments
+    document.removeEventListener('swarm:open-file', heard);
+    expect(opened).toHaveBeenCalledWith({ path: '/w/before/changes-regular.png' });
+    fireEvent.error(picture);
+    expect(screen.getByTestId('changes-picture-gone')).toBeTruthy();
+    fireEvent.click(rows[0]);                                                // the next one is asked for again
+    expect(screen.getByTestId('changes-picture').getAttribute('alt')).toBe('after/changes-regular.png');
+  });
+
+  it('acceptance screenshots: no section without one', async () => {
+    await load({ ...CHANGES, acceptance: [] });
+    render(<Tab />);
+    await screen.findAllByTestId('changes-turn');
+    expect(screen.queryByTestId('changes-acceptance-section')).toBeNull();
+    expect(screen.queryByTestId('changes-acceptance-note')).toBeNull();
   });
 
   it('diff line classes', () => {

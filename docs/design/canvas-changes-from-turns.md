@@ -3,7 +3,7 @@ title: Canvas Changes from the session's own transcript
 status: v4 (v3 + skeptic review 3 fixes; v1 and v2 rejected)
 date: 2026-10-24
 created: 2026-10-24
-updated: 2026-12-29
+updated: 2026-12-30
 owner: Gawan
 ---
 
@@ -29,7 +29,8 @@ natively shows an empty Changes tab.
   (Later section, not from the transcript: *Feature checks* reads the Feature Map ledgers,
   whose lines carry the session's key; design
   `2026-12-03-feature-map-evidence-retention-and-native-review.md` §5.2. *Not merged yet*
-  and *Landed* read git: "Addendum 2026-12-29" below.)
+  and *Landed* read git: "Addendum 2026-12-29" below. *Acceptance screenshots* reads the
+  session's record of its files, core/session_outputs: `2026-10-26-artifacts-one-rule.md` §2c.)
 
 ## Reference: how KiroCrew does it
 
