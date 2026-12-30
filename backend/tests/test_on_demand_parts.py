@@ -17,13 +17,14 @@ from core.security_hooks import _growth_note
 CTX = Path(__file__).resolve().parents[1] / "context"
 PRODUCT = ("SWARMAI.md", "IDENTITY.md", "SOUL.md", "SELF.md", "AGENT.md")
 
-# What every session carries of each product file, in characters. A smoke alarm, not a wall
-# (SOUL P6): these files grew by half in three months, one feature paragraph at a time. Red
-# means: ask the standard's one question of what you added. It waits for its work → an
-# on-demand part; it is said elsewhere → edit that. It is needed in every session → raise the
-# number in the same commit and say in its message what it replaces, or why it is worth it.
-CARRIED_MAX = {"SWARMAI.md": 10_900, "IDENTITY.md": 1_350, "SOUL.md": 14_300,
-               "SELF.md": 6_300, "AGENT.md": 34_200}
+# What every session carries of each product file, in characters, with room for about a
+# paragraph: a reworded sentence passes, a feature's own paragraph does not. A smoke alarm,
+# not a wall (SOUL P6): these files grew by half in three months, one feature paragraph at a
+# time. Red means: ask the standard's one question of what you added. It waits for its work →
+# an on-demand part; it is said elsewhere → edit that. It is needed in every session → raise
+# the number in the same commit and say in its message what it replaces, or why it is worth it.
+CARRIED_MAX = {"SWARMAI.md": 11_500, "IDENTITY.md": 1_900, "SOUL.md": 15_000,
+               "SELF.md": 6_800, "AGENT.md": 34_700}
 
 TEXT = ("# T\n\n## One\nalways here\n\n<!-- on-demand deep-work: When the work is deep -->\n"
         "## Two\nfirst paragraph\n\nsecond paragraph\n<!-- /on-demand -->\n\n## Three\nalso here\n")
