@@ -167,14 +167,15 @@ def _global_refusal(kind: str, entry, *, store: str | None, path: str | None,
 
     An every-turn entry leaves only for a unit going to the same file that itself passed
     that file's floor. A General Brain entry leaves for a unit going to its own document
-    (the same subject, as a DDD entry leaves for its project) or for one going up into
+    (the same subject, in either folder, as a DDD entry leaves for its project) or for one going up into
     MEMORY / EVOLUTION over that floor."""
     up = basis in _EVERY_TURN_BASIS
     if kind == "every_turn":
         if store != EVERY_TURN_TARGETS.get(entry.path):
             return "every_turn_floor"
         return None if up else "every_turn_basis"
-    if store == "COMMON_DDD" and path == entry.path:
+    from .contracts_v2 import general_twins
+    if store == "COMMON_DDD" and entry.path in general_twins(str(path)):
         return None
     if store in ("MEMORY", "EVOLUTION"):
         return None if up else "every_turn_basis"
@@ -579,7 +580,8 @@ def _apply(conn: sqlite3.Connection, unit_id: str | None) -> int:
             if root is None:
                 from config import get_swarmws
                 root = Path(get_swarmws())
-            live = _same_in_force(root, str(vector.get("same_anchor") or ""))
+            from .rehome import current_anchor
+            live = _same_in_force(root, current_anchor(conn, str(vector.get("same_anchor") or ""), root))
             if live is None:
                 logger.info("CDF override by %s: its same entry could not be read; retried later", uid)
                 continue
@@ -669,7 +671,8 @@ def _retire_corrected(conn: sqlite3.Connection, uid: str, anchor: str, unit: dic
     None when it is not decided yet."""
     from config import get_swarmws
     from .governed_edit import EntryChanged, EntryGone, StaleRevision, withdrawn_by
-    path = str((decided.get("destination") or {}).get("relative_path") or "")
+    from .rehome import homes
+    path = homes(conn, [uid]).get(uid) or str((decided.get("destination") or {}).get("relative_path") or "")
     live = in_force(Path(get_swarmws()), path, f"cand:{uid}")
     if live is None:
         return None

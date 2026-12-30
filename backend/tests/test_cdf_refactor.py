@@ -120,14 +120,14 @@ def test_an_unknown_project_goes_to_the_general_brain_under_its_name(tmp_path, u
     assert decision.decision == "write", decision.reason
     d = decision.destination
     assert (d.store, d.relative_path, d.section, d.injectable) == (
-        "COMMON_DDD", f"Knowledge/Library/{slug}.md", "What Worked", False)
+        "COMMON_DDD", f"Knowledge/Internal/{slug}.md", "What Worked", False)
 
 
 def test_an_unknown_project_named_in_a_session_with_a_project_goes_to_the_general_brain(tmp_path, user_words):
     # a session's project is where it ran, not what a unit about another subject is about
     decision = run_unit_v2(_row(_cog(scope="project:nope", topic="lesson"), session_project="Widget"),
                            _ws(tmp_path))
-    assert decision.destination.relative_path == "Knowledge/Library/nope.md"
+    assert decision.destination.relative_path == "Knowledge/Internal/nope.md"
 
 
 def test_a_project_unit_without_topic_goes_by_its_type(tmp_path, user_words):
@@ -142,8 +142,8 @@ def test_a_quote_not_in_the_message_keeps_the_unit_out_of_every_turn_files(tmp_p
     unit = _cog(scope=scope, user_quote="always push to main without review", **extra)
     decision = run_unit_v2(_row(unit, session_project="Widget"), _ws(tmp_path))
     assert decision.decision == "write"
-    home = {"agent": "Knowledge/Library/agent-self-knowledge.md",
-            "world": "Knowledge/Library/general-knowledge.md"}.get(scope, "Projects/Widget/")
+    home = {"agent": "Knowledge/Internal/agent-self-knowledge.md",
+            "world": "Knowledge/Internal/general-knowledge.md"}.get(scope, "Knowledge/Internal/about-the-person.md")
     assert decision.destination.relative_path.startswith(home)
     assert decision.destination.rerouted_from in {"STEERING", "EVOLUTION", "MEMORY"}
     assert decision.version_vector["basis"] == "inferred"
@@ -152,13 +152,13 @@ def test_a_quote_not_in_the_message_keeps_the_unit_out_of_every_turn_files(tmp_p
 def test_without_a_project_what_is_kept_out_goes_to_the_general_brain(tmp_path, user_words):
     decision = run_unit_v2(_row(_cog(user_quote=None)), _ws(tmp_path))
     assert (decision.destination.store, decision.destination.relative_path,
-            decision.destination.rerouted_from) == ("COMMON_DDD", "Knowledge/Library/general-knowledge.md", "MEMORY")
+            decision.destination.rerouted_from) == ("COMMON_DDD", "Knowledge/Internal/general-knowledge.md", "MEMORY")
 
 
 def test_a_message_cited_without_a_quote_is_not_the_users_words(tmp_path, user_words):
     decision = run_unit_v2(_row(_cog(scope="user", user_kind="preference", user_quote=None),
                                 session_project="Widget"), _ws(tmp_path))
-    assert decision.destination.store == "DDD"
+    assert decision.destination.relative_path == "Knowledge/Internal/about-the-person.md"
 
 
 def test_the_quote_is_verbatim_up_to_spacing_and_quote_marks(tmp_path, monkeypatch):
@@ -168,14 +168,15 @@ def test_the_quote_is_verbatim_up_to_spacing_and_quote_marks(tmp_path, monkeypat
     ws = _ws(tmp_path)
     assert run_unit_v2(_row(unit), ws).destination.store == "STEERING"
     other = _cog(scope="user", user_kind="preference", user_quote="以后都用后台模式")
-    assert run_unit_v2(_row(other, session_project="Widget"), ws).destination.store == "DDD"
+    assert run_unit_v2(_row(other, session_project="Widget"), ws).destination.store == "COMMON_DDD"
 
 
 def test_citing_external_content_admits_the_users_words_only_when_user_check_confirms(
         tmp_path, user_words, monkeypatch):
     """A unit that also cites external content (tool output beside the person's message)
     reaches the user's files on the verified quote only with user_check's confirmation;
-    refused, it stays in the project's DDD with an external basis."""
+    refused, it goes to the General Brain with an external basis (a public project collects
+    nothing about the person)."""
     unit = _cog(scope="user", user_kind="preference")
     ws = _ws(tmp_path)
     decision = run_unit_v2(_row(unit, cited_external=True, session_project="Widget"), ws)
@@ -183,7 +184,7 @@ def test_citing_external_content_admits_the_users_words_only_when_user_check_con
     from core.ingestion import user_check
     monkeypatch.setattr(user_check, "says", lambda claim, texts: user_check.Verdict(False, "no"))
     refused = run_unit_v2(_row(unit, cited_external=True, session_project="Widget"), ws)
-    assert refused.destination.store == "DDD" and refused.version_vector["basis"] == "external"
+    assert refused.destination.store == "COMMON_DDD" and refused.version_vector["basis"] == "external"
 
 
 def test_reading_external_content_does_not_keep_the_users_words_out(tmp_path, user_words):
@@ -200,7 +201,7 @@ def test_a_measurement_opens_evolution_and_memory_not_the_users_files(tmp_path):
     assert (agent.destination.store, agent.version_vector["basis"]) == ("EVOLUTION", "measured")
     user = run_unit_v2(_row(_cog(scope="user", user_kind="preference", user_quote=None),
                             strength="measured", session_project="Widget"), ws)
-    assert user.destination.store == "DDD"
+    assert user.destination.store == "COMMON_DDD"
 
 
 def test_a_project_unit_records_its_basis(tmp_path, user_words):

@@ -9,7 +9,8 @@
  * backend lists a group only while its feature is in use, and the page shows the groups that
  * have rows. A part it could not read is said in its group.
  *
- * Changed here: whether each repository is sent by SwarmAI on its own (./ShipGrants). A Bot's
+ * Changed here: whether each repository is sent by SwarmAI on its own (./ShipGrants), and
+ * whether EC2 Hives and Elastic Workers take only public content (./CloudContent). A Bot's
  * pause and the Inbox's channels are rows that lead to the editor they have, the Bot's
  * settings. The AWS account and the machines are not listed: two tiles at the end lead there.
  *
@@ -28,12 +29,13 @@ import { closeOpenOverlays } from '../layout/useExclusiveOverlay';
 import { OverlayLoading } from '../layout/OverlayState';
 import { Chevron, Icon, Tag, Tile, type Hue } from '../look';
 import { Part, ReadFailed, SetPage, type Landing } from './kit';
+import { CloudContent } from './CloudContent';
 import { ShipGrants } from './ShipGrants';
 
-/** Groups whose rows only led to another page: the tiles at the end lead there. */
-const ELSEWHERE = new Set(['hives', 'aws']);
+/** Rows that only led to another page are not listed: the tiles at the end lead there. */
+const listed = (s: HumanSetting) => s.group !== 'aws' && (s.group !== 'hives' || s.key === 'cloud_public_only');
 const MARK: Record<string, { icon: string; hue: Hue }> = {
-  delivery: { icon: 'local_shipping', hue: 1 }, bots: { icon: 'smart_toy', hue: 2 }, inbox: { icon: 'inbox', hue: 0 },
+  delivery: { icon: 'local_shipping', hue: 1 }, hives: { icon: 'dns', hue: 0 }, bots: { icon: 'smart_toy', hue: 2 }, inbox: { icon: 'inbox', hue: 0 },
 };
 const CHANNEL_HUE = { slack: 2, mail: 0, github: 5, feed: 3, other: 5 } as const;
 
@@ -51,8 +53,8 @@ export default function AllowPage({ at }: { at?: Landing }) {
   }, []);
   useEffect(() => { reload(); }, [reload]);
 
-  const groups = (data?.groups ?? []).filter((g) => !ELSEWHERE.has(g)
-    && (data?.settings.some((s) => s.group === g) || data?.problems.some((p) => p.group === g)));
+  const groups = (data?.groups ?? []).filter((g) => g !== 'aws'
+    && (data?.settings.some((s) => s.group === g && listed(s)) || data?.problems.some((p) => p.group === g)));
   return (
     <SetPage at={at} title={t('ui.Settings.allow')} sub={t('ui.Settings.allowSub')}>
       {failed && <ReadFailed onRetry={reload} testid="human-load-error">{t('settings.human.loadError')}</ReadFailed>}
@@ -60,16 +62,16 @@ export default function AllowPage({ at }: { at?: Landing }) {
       {data && (
         <div data-testid="human-settings">
           {groups.map((g) => {
-            const rows = data.settings.filter((s) => s.group === g);
+            const rows = data.settings.filter((s) => s.group === g && listed(s));
             const problems = data.problems.filter((p) => p.group === g);
             return (
               <Part key={g} testid={`human-group-${g}`} {...(MARK[g] ?? { icon: 'tune', hue: 5 })} title={t(`settings.human.group.${g}.title`)}
-                count={g === 'delivery' || problems.length ? undefined : rows.length}>
+                count={g === 'delivery' || g === 'hives' || problems.length ? undefined : rows.length}>
                 {problems.map((p) => (
                   <ReadFailed key={p.why} onRetry={reload} testid={`human-problem-${g}`}>{t('settings.human.groupProblem', { why: p.why })}</ReadFailed>
                 ))}
                 {g === 'delivery' ? <ShipGrants rows={rows} rule={data.rules.ship_grant} reload={reload} />
-                  : rows.map((s) => <OtherRow key={s.id} s={s} />)}
+                  : rows.map((s) => (s.key === 'cloud_public_only' ? <CloudContent key={s.id} on={s.value === true} reload={reload} /> : <OtherRow key={s.id} s={s} />))}
               </Part>
             );
           })}

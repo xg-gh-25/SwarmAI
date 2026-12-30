@@ -777,8 +777,10 @@ async def _mirror(deadline: Any, inst: dict[str, Any]) -> bool:
 
 
 async def _internal_stays_home(inst: dict[str, Any], row: dict[str, Any], text: str) -> None:
-    """Refuse a correction that would take an internal project to a machine that is not the
-    person's own (placement keeps a new task from it, core/task_spec ``private``)."""
+    """Refuse a correction that would take what only a machine of the person's own takes
+    (an internal project, or while the person's switch is on anything above public:
+    core/content_level) to another (placement keeps a new task from it, core/task_spec
+    ``private``)."""
     from core import brain_sync_host, task_spec
     from core.project_registry import get_swarmws
     if brain_sync_host.receives_internal(inst):
@@ -809,7 +811,7 @@ async def _send_files(deadline: Any, client: httpx.AsyncClient, inst: dict[str, 
     try:
         said, files = await _within(deadline, f"sending the files the task names to Hive {hive}",
                              task_files.SEND_TIMEOUT_S,
-                             lambda: task_files.send(client, work_id, text, brain, also, synced, mirrored))
+                             lambda: task_files.send(client, work_id, text, brain, also, synced, mirrored, inst=inst))
         return note + said, {**row, **files}
     except task_files.SendError as e:
         raise SwarmOutError(f"{e}; nothing was sent") from None
@@ -1424,17 +1426,20 @@ class _BatchCache:
     the bundle files: they are removed when it ends (``close``), never by an item."""
 
     def __init__(self) -> None:
-        self._brains: dict[str, asyncio.Future] = {}
+        self._brains: dict[tuple[str, bool], asyncio.Future] = {}
         self._bundles: dict[tuple, asyncio.Future] = {}
 
-    async def brain(self, ws: Path, brain: str) -> tuple[bytes, str, int]:
-        """(package, digest, files) as core/brain_sync_host packages *brain*; its refusal
+    async def brain(self, ws: Path, brain: str, inst: Optional[dict[str, Any]] = None) -> tuple[bytes, str, int]:
+        """(package, digest, files) as core/brain_sync_host packages *brain* for *inst* (one
+        package, two of the General Brain: ``with_internal``); its refusal
         (SyncRefused, brain_sync.SyncError) is raised to every item alike."""
         from core import brain_sync_host
-        got = self._brains.get(brain)
+        from core.project_agent import GENERAL_BRAIN
+        key = (brain, brain_sync_host.with_internal(brain == GENERAL_BRAIN, inst))
+        got = self._brains.get(key)
         if got is None:
-            got = self._brains[brain] = asyncio.ensure_future(asyncio.to_thread(
-                brain_sync_host._package, ws, brain, brain in brain_sync_host.DEFAULT_BRAINS))
+            got = self._brains[key] = asyncio.ensure_future(asyncio.to_thread(
+                brain_sync_host._package, ws, brain, brain in brain_sync_host.DEFAULT_BRAINS, inst))
         return await asyncio.shield(got)
 
     async def digest(self, ws: Path, brain: str) -> Optional[str]:
@@ -1923,8 +1928,8 @@ async def _placement_refused(brain: str, title: str, placement: Any, message: st
         # now: refused as it was at intake before (the 422 ``private``, the "do it here" card,
         # the history's count; design docs/design/2026-11-24-swarm-out-ssh-machine.md §4.4)
         why = f" ({'; '.join(why_private)})" if why_private else ""
-        return SwarmOutRefused(f"{brain}'s task needs a private network{why} and no Hive that reaches "
-                               f"it can take it now ({'; '.join(reasons)}); nothing was sent", True)
+        return SwarmOutRefused(f"{brain}'s task runs only on a machine of your own that reaches your "
+                               f"private network{why} and none can take it now ({'; '.join(reasons)}); nothing was sent", True)
     return SwarmOutError(f"no Hive can take {brain}'s task now ({'; '.join(reasons)}); nothing was sent")
 
 
@@ -2130,12 +2135,12 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
             # the batch's one package of the Brain, pushed as it is (brain_sync_host.sync)
             from core import brain_sync
             try:
-                data, digest, n = await cache.brain(ws, brain)
+                data, digest, n = await cache.brain(ws, brain, inst)
             except (brain_sync.SyncError, brain_sync_host.SyncRefused) as e:
                 raise SwarmOutError(f"{brain} cannot be packaged: {e}") from None
             return digest, (data, digest, n)
         local = {"digest": frozen["digest"]} if frozen else \
-            await asyncio.to_thread(brain_sync_host.local_brain, ws, brain)
+            await asyncio.to_thread(brain_sync_host.local_brain, ws, brain, inst)
         if local["digest"] is None:
             raise SwarmOutError(f"{brain} cannot be packaged: {local['error']}")
         package = await asyncio.to_thread(swarm_run.frozen_package, lead.run_id) if frozen else None
@@ -4166,7 +4171,7 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
                 if package is None:
                     raise SwarmOutError(f"Swarm Run {row['parent_run']}'s frozen Brain is gone; nothing was sent")
                 return package[1], package
-            local = await asyncio.to_thread(brain_sync_host.local_brain, ws, brain)
+            local = await asyncio.to_thread(brain_sync_host.local_brain, ws, brain, conn)
             if local["digest"] is None:
                 raise SwarmOutError(f"{brain} cannot be packaged: {local['error']}")
             return local["digest"], None

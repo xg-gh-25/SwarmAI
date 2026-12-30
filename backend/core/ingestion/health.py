@@ -481,12 +481,13 @@ JUDGE_SCHEMA = {
 
 
 def general_subject(path: str) -> str | None:
-    """The subject a General Brain document is about (``Knowledge/Library/<slug>.md``), or
-    None for the two documents of lessons beyond any project (``GENERAL_SUBJECTS``)."""
+    """The subject a General Brain document is about (``<slug>.md`` in one of its folders), or
+    None for the documents of what is beyond any project (``GENERAL_SUBJECTS``,
+    ``PERSON_SUBJECT``)."""
     from .contracts_v2 import slugify
-    from .pipeline_v2 import GENERAL_SUBJECTS
+    from .pipeline_v2 import GENERAL_SUBJECTS, PERSON_SUBJECT
     slug = Path(path).stem
-    if slug in {slugify(v) for v in GENERAL_SUBJECTS.values()}:
+    if slug in {slugify(v) for v in (*GENERAL_SUBJECTS.values(), PERSON_SUBJECT)}:
         return None
     return slug.replace("-", " ")
 

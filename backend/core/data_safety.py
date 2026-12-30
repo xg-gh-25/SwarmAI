@@ -215,8 +215,8 @@ class IsolationError(Exception):
 # IRREPLACEABLE governed-store DIR markers (matched as PATH SEGMENTS, highest
 # precedence) — user data with no rebuild path.
 _IRREPLACEABLE_DIR_SEGMENTS = (".context", "projects")  # single-segment markers
-# adjacency pair: Knowledge/Library (a store), not any stray knowledge+library
-_IRREPLACEABLE_DIR_PAIRS = (("knowledge", "library"),)
+# adjacency pairs: Knowledge/Library (a store), not any stray knowledge+library
+_IRREPLACEABLE_DIR_PAIRS = (("knowledge", "library"), ("knowledge", "internal"), ("knowledge", "personal"))
 _IRREPLACEABLE_NAME_EXACT = ("data.db", "ingestion.db")
 
 # REPLACEABLE: rebuildable from a source of truth → never gated. ANCHORED, not

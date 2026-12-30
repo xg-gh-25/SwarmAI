@@ -155,6 +155,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The account row Elastic Workers uses when several AWS accounts are connected in the
     # old mode; only the person's PUT /api/hive/elastic/standby writes it. Empty = none chosen.
     "hive_elastic_account": "",
+    # EC2 Hives and Elastic Workers take only public content (core/content_level). Only the
+    # person's PUT /api/hive/cloud-public-only writes it (routers/settings._PERSON_ONLY_KEYS).
+    "cloud_public_only": False,
     # Voice entry (design 2026-12-18-computer-use §3.5): the transcription engine
     # (core/stt_engines: "transcribe" = Amazon Transcribe, "sensevoice" = on this machine), and
     # the desktop shell's global shortcuts: held to talk, and the stop key registered only while

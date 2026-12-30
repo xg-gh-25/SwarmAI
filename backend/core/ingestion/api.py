@@ -190,7 +190,7 @@ class StaleRevision(Exception):
 def is_governed(path: Path) -> bool:
     """True when the resolved path is a governed corpus file (live .context/{MEMORY,EVOLUTION,
     STEERING,USER,TOOLS}.md, Projects/*/2-understanding/{PROJECT,PRODUCT,TECH,IMPROVEMENT}.md
-    via ddd_paths, Knowledge/{Notes,Library,Learned,Inbox}/**)."""
+    via ddd_paths, Knowledge/{Notes,Library,Internal,Personal,Learned,Inbox}/**)."""
     from .materializer import is_governed as _impl
     return _impl(path)
 

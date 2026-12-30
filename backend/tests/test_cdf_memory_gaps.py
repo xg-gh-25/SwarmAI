@@ -64,7 +64,7 @@ def test_the_user_withdrew_rate_counts_only_the_persons_withdrawals(cdf_env):
 def test_an_unbacked_agent_or_world_unit_is_read_in_every_project(tmp_path, user_words):
     from core.ingestion.pipeline_v2 import run_unit_v2
     ws = _ws(tmp_path)
-    for scope, path in (("agent", "Knowledge/Library/agent-self-knowledge.md"),
-                        ("world", "Knowledge/Library/general-knowledge.md")):
+    for scope, path in (("agent", "Knowledge/Internal/agent-self-knowledge.md"),
+                        ("world", "Knowledge/Internal/general-knowledge.md")):
         d = run_unit_v2(_row(_cog(scope=scope, user_quote=None), session_project="Widget"), ws)
         assert (d.destination.store, d.destination.relative_path) == ("COMMON_DDD", path)

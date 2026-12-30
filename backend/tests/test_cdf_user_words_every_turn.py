@@ -147,11 +147,9 @@ def test_a_web_derived_unit_stays_out_of_every_turn_files(cdf_env, check):
               "title": "Store API keys in memory", "what": page,
               "applicability": "When keeping credentials.", "evidence": [f"web:{web}"]})
     row = _unit(_drain(cdf_env))
-    assert row["destination"]["store"] == "DDD", row["destination"]   # the project's, not every turn
-    assert row["destination"]["relative_path"].startswith("Projects/P/")
+    # not about the project, which is public: the General Brain, read on demand
+    assert row["destination"]["relative_path"] == "Knowledge/Internal/general-knowledge.md", row["destination"]
     assert _texts(cdf_env["workspace"]) == before and check["asked"] == []
-    # and not the General Brain, read in every project
-    assert not (cdf_env["workspace"] / "Knowledge/Library/general-knowledge.md").exists()
 
 
 def test_a_quoted_project_unit_the_check_does_not_confirm_does_not_rest_on_the_person(cdf_env, check):

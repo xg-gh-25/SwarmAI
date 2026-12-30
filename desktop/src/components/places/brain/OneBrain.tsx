@@ -1,6 +1,6 @@
 /**
- * OneBrain — one Brain's page: its name, what it is, the search in it and adding to it in one
- * card; what was decided last and what it is made of (./Parts), and beside them its files
+ * OneBrain — one Brain's page: its name, what it is, its level (./BrainLevel), the search in it
+ * and adding to it in one card; what was decided last and what it is made of (./Parts), and beside them its files
  * (./BrainFiles). An unfinished setup
  * has a banner that goes on with it, and what of the Brain waits for the person is one line that
  * leads to Needs You, where it is decided. What is asked for less often is a row of tiles at the
@@ -24,6 +24,7 @@ import { PlacePage, PlaceSearch, Quiet } from '../kit';
 import { AddKnowledge } from './AddKnowledge';
 import { AllKnowledge } from './AllKnowledge';
 import { BrainFiles } from './BrainFiles';
+import { BrainLevel } from './BrainLevel';
 import { FileOrder } from './FileOrder';
 import { useBrainPage } from './brainPageApi';
 import { entriesOf, HOME, type ViewKey } from './brainRows';
@@ -42,8 +43,8 @@ type Fold = 'knowledge' | 'map' | 'agent' | 'eval' | 'distribute' | 'repos';
 /** The main card of a Brain's page: what it is, and under that the search in it and what can be
  *  done. `title`: its name and, while the list is folded, the way to another (BrainList
  *  `Switch`). */
-export function BrainHead({ title, tag, about, facts, search, children }: {
-  title: ReactNode; tag?: string; about: ReactNode; facts?: string; search: ReactNode; children?: ReactNode;
+export function BrainHead({ title, tag, about, facts, level, search, children }: {
+  title: ReactNode; tag?: string; about: ReactNode; facts?: string; level?: ReactNode; search: ReactNode; children?: ReactNode;
 }) {
   return (
     <header className="lk-focus br-head" data-hue={1}>
@@ -53,6 +54,7 @@ export function BrainHead({ title, tag, about, facts, search, children }: {
           <h2 tabIndex={-1} data-testid="place-title">{title}</h2>
           <div className="br-about" data-testid="brain-about">{about}</div>
           {(tag || facts) && <p className="br-facts" data-testid="brain-status">{tag && <Tag hue={1}>{tag}</Tag>}{facts}</p>}
+          {level}
         </div>
       </div>
       <div className="lk-acts lk-foot">{search}<span className="lk-gap" />{children}</div>
@@ -142,6 +144,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
     <PlacePage width={undefined} testid="one-brain" scrollRef={page}>
       <BrainHead title={title} tag={self ? t('ui.BrainPage.selfTag') : undefined} facts={facts}
         about={summary?.description ?? (summary && <>{t('ui.BrainPage.noDescription')} <Act small icon="edit" onClick={() => toChat(t('ui.BrainPage.describePrompt', { name, file: aim }), false)} data-testid="brain-describe">{t('ui.BrainPage.describe')}</Act></>)}
+        level={detail?.level && <BrainLevel name={name} level={detail.level} />}
         search={!clash && <PlaceSearch value={words} onChange={setWords} label={t('ui.BrainPage.searchIn', { name })} testid="brain-search-in" />}>
         <Act ref={addButton} icon="add" aria-expanded={adding} onClick={() => setAdding(!adding)} data-testid="bm-add-open">{t('ui.BrainPage.addKnowledge')}</Act>
       </BrainHead>

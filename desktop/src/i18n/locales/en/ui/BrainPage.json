@@ -299,5 +299,21 @@
   "seeMore": "More to look at",
   "share": "Share from this week",
   "shareLess": "less",
-  "shareMore": "more"
+  "shareMore": "more",
+  "level": "Level",
+  "level_public": "Public",
+  "level_internal": "Internal",
+  "level_private": "Private",
+  "levelGoes": "What it holds may go to every Hive of yours, EC2 and Elastic Workers included.",
+  "levelGoesNow": "What it holds may still go to every Hive of yours: EC2 Hives and Elastic Workers take what is internal too for now.",
+  "levelSwitch": "Let them take only public content",
+  "levelStays": "What it holds stays on this computer and on your own machine that reaches your private network.",
+  "levelOldList": "It goes to no EC2 Hive and no Elastic Workers while it has a .hive-ignore, which is no longer read: move what it lists to Knowledge/Internal or Knowledge/Personal, then delete the file.",
+  "levelHeld_repository": "It cannot be public: {{name}} is an internal repository.",
+  "levelHeld_bindings": "It cannot be public: its {{name}} cannot be read, so nothing says it has no internal repository.",
+  "levelHeld_skill": "It cannot be public: its Project Agent uses the internal skill {{name}}.",
+  "levelFailed": "The level was not changed: {{why}}",
+  "levelUnset_public": "Not chosen (public for now)",
+  "levelUnset_internal": "Not chosen (counts as internal)",
+  "levelGoesHeld": "Its tasks run only on your own machine that reaches your private network; its documents may still go to every Hive of yours."
 }

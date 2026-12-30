@@ -486,7 +486,7 @@ def _statement_home(destination, same):
     path = str(same.path)
     if path.startswith(".context/"):
         store = Path(path).stem
-    elif path.startswith("Knowledge/Library/"):
+    elif contracts_v2.is_general_document(path):
         store = "COMMON_DDD"
     else:
         store = "DDD"
@@ -920,41 +920,34 @@ def _existing_project(root: Path, name: str) -> str | None:
 # the active one (live finding 2026-10-31: 118 such units sat in SwarmAI's DDD, unseen in
 # every session about another project)
 GENERAL_SUBJECTS = {"agent": "Agent self-knowledge", "world": "General knowledge"}
+#: the same for a unit about the person whose words the store of the person does not admit
+PERSON_SUBJECT = "About the person"
 
 
 def internal_brain(root: Path, project: str | None) -> bool:
-    """Whether *project*'s Brain binds a repository on an internal code host (a ``kind:
-    internal`` binding, as ``ddd_bindings.classify_project`` reads it): what was learned
-    there stays in that Brain, never in the General Brain, which every Hive receives
-    (``brain_sync``), the cloud ones too. A ``bindings.yaml`` that exists but cannot be
-    read counts as internal (fail closed; ``classify_project`` reads it as none, which is
-    right for provisioning, not for keeping internal knowledge home)."""
-    if not project:
-        return False
-    from core.ddd_bindings import load_bindings
-    path = Path(root) / "Projects" / project / "bindings.yaml"
-    if not path.is_file():
-        return False
-    try:
-        doc = load_bindings(path)
-    except Exception:  # noqa: BLE001 -- unreadable or malformed: kept home
-        logger.warning("cdf: %s cannot be read; what %s learned stays in it", path, project,
-                       exc_info=True)
-        return True
-    return any(binding.kind == "internal" for binding in doc.bindings)
+    """Whether *project* is kept above public (``core.content_level``): what was learned there
+    stays in that Brain. While the person's switch is on, a project nobody marked public is
+    above it too."""
+    from core import content_level
+    return bool(project) and content_level.of_project(root, str(project)) != "public"
 
 
 def _home(unit: SourceUnit, destination: Any, project: str | None, subject: str | None,
           *, cited_external: bool = True, internal: bool = False) -> Any:
-    """Where a unit goes that its evidence keeps out of an every-turn file: about the agent
-    or the world, the General Brain under GENERAL_SUBJECTS, unless it cites external
-    content or was learned in a Brain that binds an internal repository (*internal*,
-    ``internal_brain``): either stays in the project it came in through, not read in every
-    project nor sent to every Hive; otherwise the DDD of the project it was learned in, else
-    the General Brain (recalled on demand, never injected every turn). Marked with the
-    store it was declared for."""
-    general = (None if cited_external or internal
-               else GENERAL_SUBJECTS.get(str(getattr(unit, "scope", "") or "")))
+    """Where a unit goes that its evidence keeps out of an every-turn file. Learned in a Brain
+    kept above public (*internal*, ``internal_brain``), it stays in it. A public Brain does not
+    collect what is not about it: a unit about the person, the agent or the world goes to the
+    General Brain under its subject (GENERAL_SUBJECTS, PERSON_SUBJECT), whatever it cites.
+    With no project, one about the agent or the world goes there too unless it cites external
+    content. Anything else: the DDD of the project it was learned in, else the General Brain
+    (recalled on demand, never injected every turn). Marked with the store it was declared
+    for."""
+    scope = str(getattr(unit, "scope", "") or "")
+    general = GENERAL_SUBJECTS.get(scope)
+    if internal or (cited_external and not project):
+        general = None
+    elif project and scope == "user":
+        general = PERSON_SUBJECT
     if general:
         return contracts_v2.route_general(unit, general).model_copy(
             update={"rerouted_from": destination.store})

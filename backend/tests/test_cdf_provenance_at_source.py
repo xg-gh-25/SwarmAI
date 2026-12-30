@@ -229,7 +229,7 @@ def test_every_reader_follows_cited_external(cdf_env, origin_is, origin):
     # General Brain routing of a lesson about the agent the every-turn file did not admit
     lesson = run_unit_v2(_row(_lesson(), roots, cid="cand-agent"), cdf_env["workspace"])
     assert lesson.destination.rerouted_from == "EVOLUTION"
-    assert lesson.destination.store == ("DDD" if external else "COMMON_DDD")
+    assert lesson.destination.store == "COMMON_DDD"
     # declared overrides
     over = run_unit_v2(_row(_cognition(_ref()), roots, cid="cand-over"), cdf_env["workspace"])
     if external:

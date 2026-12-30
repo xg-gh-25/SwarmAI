@@ -1880,8 +1880,9 @@ def package_ddd(
     refused, naming the known ones).
 
     - *external*: the destination is outside the organization (a public repository,
-      say). The internal-string filter then applies, and the AIM package leaves the
-      internal toolchain skills out.
+      say). Refused for a project that is not public (core/content_level), as a publication
+      cannot be undone. The internal-string filter then applies, and the AIM package leaves
+      the internal toolchain skills out.
     - ``publish=True`` is a publish, always outside (it implies *external*): every
       content-scan finding blocks it. ``publish=False`` (emit-only) still scans + warns,
       and still aborts on secrets/host-paths, but does NOT block on internal-strings (a
@@ -1895,6 +1896,13 @@ def package_ddd(
             f"name the destination: targets must be some of {sorted(KNOWN_TARGETS)}"
             + (f" (unknown: {unknown})" if unknown else ""))
     external = external or publish
+    if external:
+        from core import content_level
+        level = content_level.of_dir(ddd_dir)
+        if level != "public":
+            why = "; ".join(content_level.floor_words(content_level.floor(ddd_dir)))
+            raise PackagingError(f"{ddd_dir.name} is {level}{f' ({why})' if why else ''}: only a public project is "
+                                 "packaged for the outside. The person sets its level on its Brain page")
 
     # Provenance gate — SOURCE-side, BEFORE any target is emitted. Placed here (not in the
     # per-target loop) so it fails before the first rmtree: a mid-loop raise would leave an

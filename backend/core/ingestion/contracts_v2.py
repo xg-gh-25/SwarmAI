@@ -451,15 +451,16 @@ def event_date_rule() -> str:
 
 
 # ── routing (§5.10, §5.12, §9.1) ──────────────────────────────────────────────
-# Reference kinds write only to Learned / Library / Notes (r16.3). Reports/ and Designs/
-# are user deliverables, not governed.
+# Reference kinds write only to Learned / Internal / Notes, never to the public Library: a
+# link is filed by its host, and nothing here can tell an intranet page from a public one.
+# Reports/ and Designs/ are user deliverables, not governed.
 REFERENCE_FOLDERS: dict[str, str] = {
-    "learned": "Knowledge/Learned", "spec": "Knowledge/Library", "link": "Knowledge/Library/Links",
+    "learned": "Knowledge/Learned", "spec": "Knowledge/Internal", "link": "Knowledge/Internal/Links",
     "analysis": "Knowledge/Notes", "design": "Knowledge/Notes", "note": "Knowledge/Notes",
 }
 TIMELINE_PATH = ".context/TIMELINE.md"
-# COMMON_DDD is a General Brain document (Knowledge/Library/<subject>.md, sectioned like a
-# DDD): the home of a unit whose project does not exist (route_general). rerouted_from
+# COMMON_DDD is a General Brain document (<subject>.md in one of GENERAL_BRAIN_DIRS, sectioned
+# like a DDD): the home of a unit whose project does not exist (route_general). rerouted_from
 # marks a unit its evidence kept out of the every-turn files (pipeline_v2._admitted).
 # TODO is no file: the writer makes no ToDo from it and rejects the unit ``todo_off``
 # (a ToDo is made only when the person asks for one).
@@ -648,14 +649,35 @@ _DEFAULT_TOPIC = {"pitfall": "lesson", "correction": "lesson", "guideline": "les
                   "principle": "architecture"}
 
 
-GENERAL_BRAIN_DIR = "Knowledge/Library"
+#: where the ingestion files general knowledge, always: a folder that is not public
+#: (core/content_level). ``Knowledge/Library`` is the library a person curates; what is there
+#: a person put there, or an agent on their word, and nothing here writes to it
+GENERAL_BRAIN_DIR = "Knowledge/Internal"
+LIBRARY_DIR = "Knowledge/Library"
+#: the General Brain's documents: where an entry is looked for
+GENERAL_BRAIN_DIRS = (GENERAL_BRAIN_DIR, LIBRARY_DIR)
+
+
+def is_general_document(path: str) -> bool:
+    """Whether the workspace path *path* is in either folder of the General Brain."""
+    return path.startswith(tuple(f"{d}/" for d in GENERAL_BRAIN_DIRS))
+
+
+def general_twins(path: str) -> list[str]:
+    """The documents of both folders with the name of the General Brain document *path*, itself
+    first: one subject may have a document in each (a person moved it, or it was written before
+    this folder), so what is looked for in one is looked for in both."""
+    folder, _, name = path.rpartition("/")
+    if folder not in GENERAL_BRAIN_DIRS:
+        return [path]
+    return [path, *(f"{d}/{name}" for d in GENERAL_BRAIN_DIRS if d != folder)]
 
 
 def route_general(unit: "SourceUnit", subject: str | None) -> DestinationV2:
     """The General Brain home (design 2026-10-30-cdf-agent-decides §3 D7) of a project
     unit whose project does not exist, and of a unit its evidence keeps out of the
-    every-turn files when it has no project: one Library document per named *subject*,
-    sectioned like a DDD document. Recalled with the Library, never injected. A todo has
+    every-turn files when it has no project: one document per named *subject* in
+    ``GENERAL_BRAIN_DIR``, sectioned like a DDD document. Recalled with the Library, never injected. A todo has
     none: it is the work of an existing Brain (route_unit)."""
     from .contracts import DDD_MATRIX
     rel = f"{GENERAL_BRAIN_DIR}/{slugify(subject or '') or 'general'}.md"

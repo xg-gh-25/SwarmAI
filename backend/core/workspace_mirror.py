@@ -5,8 +5,9 @@ is the person's second computer: it knows what this one knows and may do what th
 So every document (``DOCUMENTS``: the text a session reads) is copied to it, at the same path,
 before every task and every correction, and by the probe rounds between them. Pictures, videos,
 decks and mockups are nine tenths of a workspace and few tasks need one: those a task names go
-with it (core/task_files), as on any other Hive. EC2 Hives and Elastic Workers get no copy, and
-no internal project ever runs there (core/task_spec ``private_needs``).
+with it (core/task_files), as on any other Hive. It takes every level (core/content_level). EC2
+Hives and Elastic Workers get no copy, and no internal project ever runs there (core/task_spec
+``private_needs``).
 
 ``sync(inst)``: rsync over the machine's own SSH; True once the machine holds them all. A first
 copy the line is too slow for goes on in the background, and until it is done a document a task
@@ -41,7 +42,7 @@ from core.brain_bootstrap.repo_read import _SECRET_NAME_PATTERNS
 logger = logging.getLogger(__name__)
 
 #: what is copied: the text a session reads, and what says how a project is kept
-DOCUMENTS = ("*.md", "*.txt", "*.yaml", "*.yml", "*.csv", ".project.json", ".hive-ignore",
+DOCUMENTS = ("*.md", "*.txt", "*.yaml", "*.yml", "*.csv", ".project.json",
              "/Knowledge/DailyActivity/*.jsonl")
 NOT_THE_PERSONS = (
     *_SECRET_NAME_PATTERNS,           # a password or key goes nowhere

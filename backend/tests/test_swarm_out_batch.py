@@ -82,9 +82,9 @@ def test_a_batch_packages_each_brain_once_and_bundles_each_repo_once(world, monk
     collects, packs, paths = [], [], []
     real_collect, real_pack = brain_sync.collect, repo_ship.pack
 
-    def collect(root, general):
+    def collect(root, general, *more):
         collects.append(str(root))
-        return real_collect(root, general)
+        return real_collect(root, general, *more)
 
     def pack(*a, **kw):
         packs.append(a[3])

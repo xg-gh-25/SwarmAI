@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from core import brain_sync, task_files as tf
+from core.internal_toolkit import PRIVATE_SKILL_PREFIX
 from core import hive_workspace as hw
 
 W1 = "so_0123456789ab"
@@ -19,10 +20,9 @@ W1 = "so_0123456789ab"
 def ws(tmp_path):
     b = tmp_path / "ws" / "Projects" / "Lib"
     for rel in ("deliverables/mock/index.html", "deliverables/mock/a b.html", "2-understanding/TECH.md",
-                "deliverables/mock/.env", "deliverables/keep/x.html"):
+                "deliverables/mock/.env"):
         (b / rel).parent.mkdir(parents=True, exist_ok=True)
         (b / rel).write_text(rel)
-    (b / ".hive-ignore").write_text("deliverables/keep/*\n")
     (tmp_path / "ws" / "Knowledge" / "Reports").mkdir(parents=True)
     (tmp_path / "ws" / "Knowledge" / "Reports" / "r.md").write_text("r")
     (tmp_path / "ws" / "Knowledge" / "README.md").write_text("k")
@@ -52,27 +52,24 @@ def test_what_a_text_names(ws, text, files):
 def test_what_cannot_go_is_said_with_its_reason(ws, monkeypatch):
     root = ws / "Projects" / "Lib"
     (ws / "outside").symlink_to(ws.parent)
-    assert tf.select("deliverables/keep/x.html", ws, root) == ([], [
-        ("deliverables/keep/x.html", "the .hive-ignore of its Brain keeps it here")])
     assert tf.select("deliverables/mock/.env", ws, root)[1][0][0] == "deliverables/mock/.env"
     monkeypatch.setattr(tf, "MAX_BYTES", 40)
     files, left = tf.select("deliverables/mock/index.html and Knowledge/Reports, then deliverables/mock", ws, root)
     assert files == [f"{MOCK}/index.html", "Knowledge/Reports/r.md"] and left[0][0] == "deliverables/mock"
 
 
-def test_each_brains_own_rules_hold_for_its_files(ws, monkeypatch):
+def test_an_internal_toolchain_skill_of_another_brain_stays(ws, monkeypatch):
     from core import internal_toolkit
     monkeypatch.setattr(internal_toolkit, "is_internal_skill", lambda name: name.startswith("s_internal"))
     other = ws / "Projects" / "Other"
-    for rel in ("3-gates/private/s.md", "4-capabilities/s_internal-x/SKILL.md", "2-understanding/TECH.md"):
+    for rel in (f"4-capabilities/{PRIVATE_SKILL_PREFIX}x/SKILL.md", "2-understanding/TECH.md"):
         (other / rel).parent.mkdir(parents=True)
         (other / rel).write_text(rel)
-    (other / ".hive-ignore").write_text("3-gates/private/*\n")
     root = ws / "Projects" / "Lib"
     assert tf.select("like Projects/Other does", ws, root)[0] == ["Projects/Other/2-understanding/TECH.md"]
-    for named in ("Projects/Other/3-gates/private/s.md", "Projects/Other/4-capabilities/s_internal-x/SKILL.md"):
-        files, left = tf.select(named, ws, root)
-        assert not files and left[0][0] == named
+    named = f"Projects/Other/4-capabilities/{PRIVATE_SKILL_PREFIX}x/SKILL.md"
+    files, left = tf.select(named, ws, root)
+    assert not files and left[0][0] == named
     assert not tf.accepted("Projects/Other/4-capabilities/s_internal-x/SKILL.md")      # the Hive refuses it too
 
 

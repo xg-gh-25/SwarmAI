@@ -1126,14 +1126,14 @@ def sync_knowledge_index(
     return stats
 
 
-_CDF_MULTI_PREFIXES = ("Library/Links/", "Learned/domains/", "Learned/repos/", "Learned/_common/")
+_CDF_MULTI_PREFIXES = ("Internal/Links/", "Library/Links/", "Learned/domains/", "Learned/repos/", "Learned/_common/")
 
 
 def is_cdf_multi_unit(source_file: str, content: str) -> bool:
     """Is this Knowledge file a CDF multi-entry file, recalled one entry at a time?
 
     The CDF-owned folders, and any file CDF wrote entries into (a ``<!-- cand:`` marker):
-    the General Brain's ``Library/<subject>.md`` documents. Chunked by heading, one hit
+    the General Brain's ``Internal/<subject>.md`` documents. Chunked by heading, one hit
     would be a whole section of many entries. The one predicate both index writers
     (``sync_knowledge_index``, ``sync_knowledge_file``) and the recall hit shape use."""
     return source_file.startswith(_CDF_MULTI_PREFIXES) or "<!-- cand:" in content

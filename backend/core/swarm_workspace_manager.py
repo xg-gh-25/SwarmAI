@@ -47,7 +47,7 @@ FOLDER_STRUCTURE = ["Knowledge", "Projects", "Attachments", "Services"]
 
 # Default Knowledge subdirectories (auto-created on startup)
 KNOWLEDGE_SUBDIRS = [
-    "Notes", "Reports", "Meetings", "Library", "Archives",
+    "Notes", "Reports", "Meetings", "Library", "Internal", "Personal", "Archives",
     "DailyActivity", "Handoffs", "Designs", "Learned", "Pollinate",
     "JobResults",
 ]
@@ -55,7 +55,8 @@ KNOWLEDGE_SUBDIRS = [
 SYSTEM_MANAGED_FOLDERS = {
     "Knowledge", "Projects", "Attachments", "Services",
     "Knowledge/Notes", "Knowledge/Reports", "Knowledge/Meetings",
-    "Knowledge/Library", "Knowledge/Archives", "Knowledge/DailyActivity",
+    "Knowledge/Library", "Knowledge/Internal", "Knowledge/Personal",
+    "Knowledge/Archives", "Knowledge/DailyActivity",
     "Knowledge/Handoffs", "Knowledge/Designs", "Knowledge/Learned",
     "Knowledge/Pollinate", "Knowledge/JobResults",
 }

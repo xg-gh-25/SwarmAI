@@ -13,7 +13,8 @@ one allowlist and one digest:
   sees the same units (and the same ``unit_id`` values) as on the host; every
   file of ``3-gates/`` and of each domain skill under ``4-capabilities/`` (byte caches
   and archives excluded). The General Brain is ``Knowledge/Library``: its ``**/*.md``
-  plus its definition. Private context, ``.artifacts/``, code graphs,
+  plus its definition, and where ``brain_sync_host.with_internal`` says so
+  ``Knowledge/Internal`` beside them, under ``INTERNAL_PART/``. Private context, ``.artifacts/``, code graphs,
   binary assets and anything a secret-name rule matches never travel.
 - **Internal toolchain skills** (``stays_home``: ``internal_toolkit.is_internal_skill``)
   need the private network and the person's own sign-in, which only an SSH machine has
@@ -25,23 +26,11 @@ one allowlist and one digest:
   itself, core/toolkit_sync, and the person's own user and plugin skills with their
   settings, core/host_sync); the host pushes such a package only to a Hive
   its own record says is an SSH machine that reaches the private network
-  (``brain_sync_host.receives_internal``), and refuses it for any other. A Hive keeps
+  (``brain_sync_host.receives_internal``), and refuses it for any other, as it refuses a
+  Brain whose level that machine does not take (core/content_level). A Hive keeps
   them only when it is such a machine itself (``keeps_internal_here``: the
   ``SWARMAI_CARRIER=ssh`` the host's installer writes into its environment); any other
   Hive drops them after the digest check, as it always did.
-- **What the person keeps home** (``HIVE_IGNORE_FILE``): a ``.hive-ignore`` at the
-  Brain's root lists files that stay on this machine although the allowlist would send
-  them (personal or internal documents). One glob per line, matched with ``fnmatch``
-  against the path relative to the Brain (``*`` also crosses ``/``), ignoring case (a
-  name typed in the wrong case on a case-insensitive disk still stays home; matching
-  more only keeps more home) and a leading ``./`` or ``/``; blank lines are skipped, and
-  a line starting with ``#`` matches no file name, so it serves as a comment. The file
-  never travels itself (a dot file). One that cannot be read stops the package (a list
-  that cannot be read could leak what it names). A Hive's copy of an ignored file is
-  deleted by the next install, like any allowlisted file the package no longer has.
-  The Project Agent's revision and gates digest leave ignored files out too
-  (``project_agent._tree_files``), so the host and the Hive, which has neither the list
-  nor the files, compute the same values.
 - **The digest** (``content_digest``): sha256 over the sorted (path, sha256(bytes))
   pairs, so the same content always has the same digest, however it is packed, and a
   Hive can recompute it from the files on its disk.
@@ -96,8 +85,6 @@ GENERAL_FILES = frozenset({"project-agent.yaml"})
 #: files an older host shipped that a Brain install removes (the retired confirmation's
 #: source check)
 RETIRED_FILES = (".project-agent-check.json",)
-HIVE_IGNORE_FILE = ".hive-ignore"
-_HIVE_IGNORE_MAX_BYTES = 64 * 1024
 _SKIP_PARTS = frozenset({"__pycache__", ".git", "node_modules", ".DS_Store"})
 _SKIP_SUFFIXES = (".pyc", ".pyo", ".lock", ".tmp")
 
@@ -262,39 +249,6 @@ def old_layout(root: Path) -> bool:
                for d in DDD_CANONICAL_DOCS)
 
 
-def hive_ignore_patterns(root: Path) -> list[str]:
-    """The globs of the Brain's ``.hive-ignore``, lower-cased (``[]`` when it has none).
-    A file that is there but cannot be read as UTF-8 text raises ``SyncError``: the
-    package stops."""
-    p = Path(root) / HIVE_IGNORE_FILE
-    if not os.path.lexists(p):
-        return []
-    try:
-        raw = _read_plain(p, _HIVE_IGNORE_MAX_BYTES)
-    except SyncError:
-        raise SyncError(f"{HIVE_IGNORE_FILE} cannot be read; fix it, then sync again", 409) from None
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise SyncError(f"{HIVE_IGNORE_FILE} is not UTF-8 text; fix it, then sync again", 409) from None
-    out = []
-    for line in text.splitlines():
-        pat = line.strip()
-        while pat.startswith(("./", "/")):
-            pat = pat[2:] if pat.startswith("./") else pat[1:]
-        if pat:
-            out.append(pat.lower())
-    return out
-
-
-def is_ignored(rel: str, patterns: list[str]) -> bool:
-    """True when *rel* (relative to the Brain) matches one of the ``.hive-ignore``
-    globs from ``hive_ignore_patterns`` (already lower-cased)."""
-    from fnmatch import fnmatchcase
-    low = rel.lower()
-    return any(fnmatchcase(low, pat) for pat in patterns)
-
-
 _collect_locks: dict[str, threading.Lock] = {}
 _collect_locks_guard = threading.Lock()
 
@@ -316,36 +270,33 @@ def internal_named(root: Path, general: bool) -> frozenset[str]:
     return frozenset(internal_skills(Path(root)))
 
 
-def internal_members(data: bytes) -> list[str]:
-    """The internal toolchain skill files (``stays_home``) in a package (host side: what
-    ``brain_sync_host.sync`` checks before it pushes a package, a Swarm Run's frozen one
-    included, to a Hive). A package that cannot be read raises SyncError."""
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-            return sorted(m.name for m in tar if m.isreg() and stays_home(m.name))
-    except (tarfile.TarError, EOFError, OSError, zlib.error):
-        raise SyncError("the package is not a tar.gz") from None
+#: the folder of the General Brain's package ``Knowledge/Internal`` travels in
+INTERNAL_PART = "Knowledge-Internal"
 
 
-def collect(root: Path, general: bool) -> dict[str, bytes]:
+def collect(root: Path, general: bool, with_internal: bool = False) -> dict[str, bytes]:
     """The files of the Brain at *root* that travel, as they travel (host side): the
-    allowlisted ones, less those its ``.hive-ignore`` keeps home. Two packagings of one
+    allowlisted ones; *with_internal*: the General Brain's internal documents too
+    (``INTERNAL_PART``). Two packagings of one
     Brain in this process run one after the other: each takes every document's
     ``.md.lock`` without waiting, so side by side the second read the first's lock as a
     writer's ("being written") and two dispatches of one Brain refused each other."""
     with _collect_lock(root):
-        return _collect(root, general)
+        return _collect(root, general, with_internal)
 
 
-def _collect(root: Path, general: bool) -> dict[str, bytes]:
+def _collect(root: Path, general: bool, with_internal: bool = False) -> dict[str, bytes]:
     from utils.file_lock import md_lock
     if not general and old_layout(root):
         raise SyncError("this Brain is in the old layout (docs at its root); migrate it to "
                         "2-understanding/ first", 409)
     files: dict[str, bytes] = {}
     total = 0
-    for rel in _synced(root, general, True):
-        p = Path(root) / rel
+    names = {rel: Path(root) / rel for rel in _synced(root, general, True)}
+    if general and with_internal:
+        beside = Path(root).parent / "Internal"
+        names.update((f"{INTERNAL_PART}/{rel}", beside / rel) for rel in _walk(beside, True) if rel.endswith(".md"))
+    for rel, p in sorted(names.items()):
         if rel.endswith(".md"):
             with md_lock(p, blocking=False) as got:
                 if not got:
@@ -364,13 +315,12 @@ def _collect(root: Path, general: bool) -> dict[str, bytes]:
 
 def _synced(root: Path, general: bool, internal: bool) -> list[str]:
     """The files of a Brain that its package answers for (*internal*: with the internal skills
-    its Project Agent names). What its ``.hive-ignore`` keeps out, and any other internal skill,
-    is on a Hive only where it holds the documents of the person's workspace (core/workspace_mirror), and is
+    its Project Agent names). Any other internal skill is on a Hive only where it holds the documents of the person's workspace (core/workspace_mirror), and is
     neither compared nor removed there."""
     root = Path(root)
-    ignored, named = hive_ignore_patterns(root), internal_named(root, general) if internal else frozenset()
+    named = internal_named(root, general) if internal else frozenset()
     return [rel for rel in _walk(root, general, bool(named))
-            if not is_ignored(rel, ignored) and not (stays_home(rel) and rel.split("/")[1] not in named)]
+            if not stays_home(rel) or rel.split("/")[1] in named]
 
 
 def installed_files(root: Path, general: bool) -> dict[str, bytes]:

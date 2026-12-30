@@ -6,6 +6,32 @@ adding one fails CI (`scripts/sync-version.sh check`). Installers and full notes
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **`.hive-ignore` is no longer read.** A Brain that has one goes to no EC2 Hive and no Elastic
+  Workers until you move what it lists to `Knowledge/Internal` or `Knowledge/Personal` and
+  delete the file.
+
+### Added
+
+- Content levels: where a thing is kept decides where it may go. A project is public, internal
+  or private (under its name on its Brain page); `Knowledge/Library` is public,
+  `Knowledge/Internal` (new) internal, `Knowledge/Personal` (new) private. What is private goes
+  to no EC2 Hive and no Elastic Workers.
+- Settings, Who may do what: "EC2 Hives and Elastic Workers take only public content". Off by
+  default. On, a project you have not marked public stays on your own machines, with its Brain,
+  its files and corrections to its runs.
+- A document moved between `Knowledge/` folders keeps the history of its entries.
+
+### Changed
+
+- What SwarmAI learns outside any project, and the links and standards it keeps, is filed in
+  `Knowledge/Internal`, never in `Knowledge/Library`: that is the library you curate. What is
+  there already stays.
+- A public project no longer collects what was learned about you, the agent or the world in its
+  sessions: that goes to `Knowledge/Internal`.
+- Only a public project can be packaged for a destination outside your organization.
+
 ## [2.10.1] - 2026-12-25
 
 Holds everything in 2.10.0, which was built but never published.

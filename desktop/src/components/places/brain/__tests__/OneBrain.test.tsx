@@ -68,6 +68,41 @@ describe('its head', () => {
     expect(sent(page)[1]).toEqual({ autoSend: false });
   });
 
+  it('its level is said with where it goes, changed in place, and a refusal keeps the old one', async () => {
+    const at = (level: string, extra: object = {}) => ({ level, written: true, floor: [], cloud: true, oldList: false, switch: true, ...extra });
+    resetBackend();
+    backend['/ddd/brains/SwarmAI'] = detail('SwarmAI', { level: at('public') } as Partial<BrainDetail>);
+    api.put.mockResolvedValueOnce({ data: at('private', { cloud: false }) });
+    await open();
+    const pick = await screen.findByTestId('brain-level-pick') as HTMLSelectElement;
+    expect(pick.value).toBe('public');
+    expect(screen.getByTestId('brain-level-goes')).toHaveTextContent('every Hive of yours, EC2 and Elastic Workers included');
+    fireEvent.change(pick, { target: { value: 'private' } });
+    await waitFor(() => expect(pick.value).toBe('private'));
+    expect(api.put).toHaveBeenLastCalledWith('/ddd/brains/SwarmAI/level', { level: 'private' });
+    expect(screen.getByTestId('brain-level-goes')).toHaveTextContent('stays on this computer');
+    api.put.mockRejectedValueOnce(new ApiError({ code: 'HTTP_409', message: 'SwarmAI stays internal' }, 409));
+    fireEvent.change(pick, { target: { value: 'internal' } });
+    await waitFor(() => expect(screen.getByTestId('brain-level-failed')).toHaveTextContent('The level was not changed'));
+    expect(pick.value).toBe('private');
+  });
+
+  it('one held up says why and cannot be set to public; one nobody chose says so', async () => {
+    resetBackend();
+    backend['/ddd/brains/SwarmAI'] = detail('SwarmAI', { level: { level: 'internal', written: true, cloud: true, oldList: false, switch: false, floor: [{ kind: 'repository', name: 'svc' }] } } as Partial<BrainDetail>);
+    backend['/ddd/brains/AIDLC'] = detail('AIDLC', { level: { level: 'internal', written: false, cloud: true, oldList: false, switch: true, floor: [] } } as Partial<BrainDetail>);
+    await open();
+    expect(await screen.findByTestId('brain-level-held')).toHaveTextContent('svc is an internal repository');
+    expect(within(screen.getByTestId('brain-level')).getByRole('option', { name: 'Public' })).toBeDisabled();
+    expect(screen.getByTestId('brain-level-goes')).toHaveTextContent('Its tasks run only on your own machine');
+    expect(screen.queryByTestId('brain-level-switch')).toBeNull();   // Settings lists no switch: no way to it
+    fireEvent.click(screen.getByTestId('brains-item-AIDLC'));
+    await waitFor(() => expect(screen.getByTestId('brain-level-pick')).toHaveDisplayValue('Not chosen (counts as internal)'));
+    const settings = heard('swarm:open-settings');
+    fireEvent.click(await screen.findByTestId('brain-level-switch'));
+    expect(settings).toEqual([{ tab: 'human-settings' }]);
+  });
+
   it('one that carries the built-in name says what to do about it', async () => {
     resetBackend([brain('general', 7)], general({ shadowed: true }));
     openOverlayAt('brain-hub', 'general');

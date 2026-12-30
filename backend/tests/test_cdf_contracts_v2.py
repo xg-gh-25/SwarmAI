@@ -57,11 +57,11 @@ def test_event_needs_impact_or_outcome_and_link_needs_https():
     c.SOURCE_UNIT.validate_python({**link, "source_url": "https://example.com/x"})
 
 
-def test_reference_folders_learned_library_notes_only():
+def test_reference_folders_are_learned_internal_and_notes_only():
     assert set(c.REFERENCE_FOLDERS) == set(c.ReferenceKind.__args__)
-    assert set(c.REFERENCE_FOLDERS.values()) <= {"Knowledge/Learned", "Knowledge/Library",
-                                                 "Knowledge/Library/Links", "Knowledge/Notes"}
-    assert c.link_file_for("https://Docs.Example.COM./a?b=1") == "Knowledge/Library/Links/docs.example.com.md"
+    assert set(c.REFERENCE_FOLDERS.values()) <= {"Knowledge/Learned", "Knowledge/Internal",
+                                                 "Knowledge/Internal/Links", "Knowledge/Notes"}
+    assert c.link_file_for("https://Docs.Example.COM./a?b=1") == "Knowledge/Internal/Links/docs.example.com.md"
 
 
 def test_source_url_credentials():

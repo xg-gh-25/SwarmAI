@@ -1158,14 +1158,14 @@ def _store_segment_targets(tokens: list[str]) -> "list[tuple[str, str]]":
         # Only a path that names a known irreplaceable store counts. classify_store
         # is fail-closed (unknown → IRREPLACEABLE), but we must NOT gate every rm of
         # an unknown scratch path — so restrict to operands that actually reference
-        # a governed store marker (.context / Projects/ / Knowledge/Library).
+        # a governed store marker (.context / Projects/ / Knowledge/{Library,Internal,Personal}).
         low = op.lower().replace("\\", "/")
         # Path-boundary matches (not loose substrings) so `mydata.db`, `my-projects/`,
         # `metadata.dbx` don't false-gate. Each marker must sit at a path segment
         # boundary (string start or after a '/').
         segs = low.split("/")
         kn_lib_adjacent = any(
-            segs[i] == "knowledge" and i + 1 < len(segs) and segs[i + 1] == "library"
+            segs[i] == "knowledge" and i + 1 < len(segs) and segs[i + 1] in ("library", "internal", "personal")
             for i in range(len(segs))
         )
         names_a_store = (
@@ -1861,6 +1861,8 @@ def _store_root_name(path: str) -> "str | None":
             return "the Knowledge folder"
         if low in (["Knowledge", "Library"], ["knowledge", "library"]):
             return "the Library (Knowledge/Library)"
+        if len(low) == 2 and low[0].lower() == "knowledge" and low[1].lower() in ("internal", "personal"):
+            return f"the folder Knowledge/{parts[1]}"
         if low == [".context"]:
             return "the context files (.context)"
         return None

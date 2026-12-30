@@ -164,12 +164,11 @@ def private_needs(d: Path, view: dict[str, Any], agent_reason: str = "") -> list
     sites), so the Hive tries it and says in its result what it could not reach.
     Deterministic but for the agent's reason."""
     from core.project_agent import skill_network
-    out: list[str] = []
-    for name, b in _bindings(d).items():
-        if b.kind == "internal":
-            out.append(f"{name} is an internal repository")
-    if _unread_bindings(d):
-        out.append("its bindings.yaml cannot be read, so nothing says it is no internal project")
+    from core import content_level
+    # what holds the project at ``internal``: an internal repository, bindings nobody can read,
+    # an internal toolchain skill any mode names (the pin checks every mode's skills, and only an
+    # SSH machine that reaches the private network receives one: core/brain_sync)
+    out = content_level.floor_words(content_level.floor(d))
     from core.ddd_skill_registry import scan_domain_skill_dirs
     try:
         dirs = {p.name: p for p in scan_domain_skill_dirs(d)}
@@ -178,61 +177,63 @@ def private_needs(d: Path, view: dict[str, Any], agent_reason: str = "") -> list
     for s in view["skills"]:
         if s in dirs and skill_network(dirs[s] / "SKILL.md") == "private":
             out.append(f"skill {s} needs a private network")
-    # an internal toolchain skill named by any mode (the pin checks every mode's skills):
-    # only an SSH machine that reaches the private network receives it (core/brain_sync)
-    from core.project_agent import internal_skills
-    for s in internal_skills(d):
-        out.append(f"skill {s} is an internal toolchain skill, which only an SSH machine "
-                   "that reaches the private network receives")
     reason = " ".join((agent_reason or "").split())[:300]
     if reason:
         out.append(f"the agent says: {reason}")
     return out
 
 
-def _unread_bindings(d: Path) -> bool:
-    from core.ddd_bindings import load_bindings
-    p = d / "bindings.yaml"
-    try:
-        if p.is_file():
-            load_bindings(p)
-        return False
-    except (ValueError, OSError, yaml.YAMLError):
-        return True
-
-
-def is_internal(d: Path) -> bool:
-    """An internal project: its Brain binds an internal repository or uses an internal skill
-    (or its bindings cannot be read, so nobody can say it is not)."""
-    from core.project_agent import internal_skills
-    return (any(b.kind == "internal" for b in _bindings(d).values()) or bool(internal_skills(d))
-            or _unread_bindings(d))
-
-
-def _names_internal(workspace: Path, d: Path, text: str) -> list[str]:
-    """The internal projects other than *d* whose files *text* names: they go where the task
-    goes (core/task_files), so it runs where an internal project may."""
-    from core import task_files
-    ws = Path(workspace).resolve()
-    others: dict[Path, None] = {}
+def _named_places(ws: Path, d: Path, text: str) -> list[str]:
+    """The places of the workspace *text* names files of (``content_level.place_of``), the
+    Brain at *d* left out: they go where the task goes (core/task_files). A folder that holds
+    that whole Brain names no input there; all of ``Projects`` is still every other project."""
+    from core import content_level, task_files
+    out: dict[str, None] = {}
     for named in task_files._names(text):
         p = task_files._place(named, ws, d)
+        if p is None or (d.is_relative_to(p) and p != ws / "Projects"):
+            continue
         if p == ws / "Projects":                         # all of them
-            others.update(dict.fromkeys(sorted(x for x in p.iterdir() if x.is_dir())))
-        elif p is not None and p.is_relative_to(ws / "Projects"):
-            others[ws / "Projects" / p.relative_to(ws).parts[1]] = None
-    return [f"the task names files of {o.name}, an internal project"
-            for o in others if o != d.resolve() and is_internal(o)]
+            out.update(dict.fromkeys(f"Projects/{x.name}" for x in sorted(p.iterdir()) if x.is_dir()))
+        else:
+            out[content_level.place_of(p.relative_to(ws).as_posix())] = None
+    return [o for o in out if ws / o != d]
+
+
+def level_needs(workspace: Path, d: Path, text: str) -> list[str]:
+    """Why a task of the Brain at *d* whose text is *text* goes only to a machine of the
+    person's own, from where what it takes along is kept (core/content_level): the Brain, and
+    every place whose files the text names. An internal project's files stay off every other
+    machine whatever the person's switch says, as its tasks do (``private_needs``)."""
+    from core import content_level as cl
+    ws, d = Path(workspace).resolve(), Path(d).resolve()
+    own = d.relative_to(ws).as_posix()
+    out: list[str] = []
+    if not cl.may_go(cl.of_path(ws, own), cl.CLOUD):
+        out.append(f"the project is {cl.of_path(ws, own)}")
+    if old := cl.old_list(ws, own):
+        out.append(old)
+    for place in _named_places(ws, d, text):
+        name = place.removeprefix("Projects/")
+        level, old = cl.of_path(ws, place), cl.old_list(ws, place)
+        if not cl.may_go(level, cl.CLOUD):
+            out.append(f"the task names files of {name}, which is {level}")
+        elif place.startswith("Projects/") and cl.floor(ws / place):
+            out.append(f"the task names files of {name}, an internal project")
+        elif old:
+            out.append(f"the task names files of {name}: {old}")
+    return out
 
 
 def correction_needs(workspace: Path, brain: Optional[str], text: str) -> list[str]:
     """Why a correction may go only to the person's own machine: the rule of ``build``, asked
-    again, as the run's project or the correction's files may be internal by now."""
+    again, as the level of the run's project or of the correction's files may be another by now."""
+    from core.content_level import floor
     try:
         d = brain_dir(workspace, brain or GENERAL_BRAIN)
     except PinError:                                     # it is gone here: only the text's files go
         d = general_brain_dir(workspace)
-    return ([f"{brain} is an internal project"] if is_internal(d) else []) + _names_internal(workspace, d, text)
+    return ([f"{brain} is an internal project"] if floor(d) else []) + level_needs(workspace, d, text)
 
 
 #: the Hive package's command that installs a mode's tools (hive/bin/task-tools)
@@ -332,10 +333,11 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         # how the task runs, chosen for this request (``profile`` is the pipeline's, None
         # when native), and the one sentence the dispatch card shows for why
         "execution": ex, "profile": ex["profile"], "returns": returns, "parent_run": parent_run or None,
-        # what makes this task need a private network (refused on a Hive, §2.2 of the
-        # dispatch-center design); [] when nothing does
+        # what keeps this task to a machine of the person's own: it needs a private network
+        # (§2.2 of the dispatch-center design), or takes along what only such a machine
+        # takes (core/content_level); [] when nothing does
         "private": private_needs(d, view, needs_private) + in_place_needs
-        + _names_internal(workspace, d, f"{task}\n{acceptance}"),
+        + level_needs(workspace, d, f"{task}\n{acceptance}"),
         # what the task needs of its machine (placement leaves out one that lacks any:
         # core/carriers/placement), and the repositories it must change
         "needs": wanted, "needs_repos": wanted_repos,

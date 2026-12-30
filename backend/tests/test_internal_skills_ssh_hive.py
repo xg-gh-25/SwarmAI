@@ -95,15 +95,12 @@ def test_a_brain_that_uses_internal_skills_carries_them_and_one_that_does_not_le
                 f"4-capabilities/{PUBLIC}/SKILL.md"):
         assert rel in files
     assert f"4-capabilities/{UNUSED}/SKILL.md" not in files
-    assert bs.internal_members(bs.pack(files)) == [f"4-capabilities/{INTERNAL}/SKILL.md",
-                                                   f"4-capabilities/{INTERNAL}/scripts/run.py"]
 
     plain = _brain(tmp_path / "host2", {**DEF, "modes": [DEF["modes"][0]]})
     assert internal_skills(plain) == []
     files = bs.collect(plain, general=False)
     assert f"4-capabilities/{PUBLIC}/SKILL.md" in files
     assert not [r for r in files if r.split("/")[1:2] and r.split("/")[1] in (INTERNAL, UNUSED)]
-    assert bs.internal_members(bs.pack(files)) == []
 
 
 # ── the Hive's side ──────────────────────────────────────────────────────────
@@ -209,7 +206,7 @@ def test_the_host_refuses_such_a_package_for_any_other_hive_before_sending(tmp_p
     assert INTERNAL in msg and "reaches the private network" in msg and inst["name"] in msg
     assert "nothing was sent" in msg
     assert sent == []
-    # a Swarm Run's frozen package is checked the same way, from its own members
+    # a Swarm Run's frozen package is judged the same way, by the Brain as it is now
     files = bs.collect(ws / "Projects" / "Corp", general=False)
     frozen = (bs.pack(files), bs.content_digest(files), len(files))
     with pytest.raises(host.SyncRefused):

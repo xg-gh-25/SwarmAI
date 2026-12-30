@@ -76,7 +76,7 @@ def test_a_name_that_is_no_project_goes_to_the_general_brain_in_any_session(tmp_
                                           type="decision", why="w", rejected_alternatives="none"),
                                      session_project="Widget"), _ws(tmp_path))
     assert (d.destination.store, d.destination.relative_path) == (
-        "COMMON_DDD", "Knowledge/Library/acme-ivt-autonomous-tenets.md")
+        "COMMON_DDD", "Knowledge/Internal/acme-ivt-autonomous-tenets.md")
 
 
 def test_the_review_is_shown_the_projects_that_exist():

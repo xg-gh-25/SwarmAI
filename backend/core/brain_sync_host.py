@@ -13,9 +13,11 @@ push a Brain to a Hive and compare what each side has.
 - ``status(hive_ref)``: the console's rows for one Hive, and ``sync_defaults`` (the
   SwarmAI and General Brains, synced when missing or out of date).
 - ``receives_internal(inst)``: whether this host's own record of the Hive says it is an
-  SSH machine that reaches the private network, the one kind of Hive a package with
-  internal toolchain skills goes to (``brain_sync`` module doc); ``sync`` refuses such a
-  package for any other Hive before anything is sent, whatever the Hive says of itself.
+  SSH machine that reaches the private network: the person's own machine, which takes
+  every level and a Brain's internal toolchain skills (``brain_sync`` module doc).
+- ``refusal(workspace, brain, inst)``: why a Brain does not go to a Hive (such skills, or a
+  level the machine does not take: core/content_level); ``sync`` asks it before anything
+  is packaged or sent, whatever the Hive says of itself.
 
 Nothing the Hive writes is shown as text: only digests, ISO times and counts, each
 checked for its shape.
@@ -89,12 +91,22 @@ def receives_internal(inst: dict[str, Any]) -> bool:
     return isinstance(cfg, dict) and cfg.get("reaches_private") is True
 
 
-def internal_refusal(brain: str, inst: dict[str, Any], skills: list[str]) -> str:
-    """Why a package with internal toolchain skills does not go to *inst*."""
-    names = sorted({s.split("/")[1] for s in skills if s.count("/") >= 2}) or skills
-    return (f"{brain} carries internal toolchain skills ({', '.join(names[:5])}), which travel only "
-            f"to an SSH machine whose settings say it reaches the private network; Hive "
-            f"{inst.get('name')} is not one; nothing was sent")
+def refusal(workspace: Path, brain: str, inst: dict[str, Any]) -> Optional[str]:
+    """Why *brain* does not go to *inst*, or None: its Project Agent names internal toolchain
+    skills, which travel in its package, or the machine does not take its level
+    (core/content_level). Judged by the Brain as it is now, a Swarm Run's frozen package too
+    (a dispatch refuses a freeze whose Project Agent is no longer this one)."""
+    if receives_internal(inst):
+        return None
+    root, general = _brain_dir(workspace, brain)
+    from core import content_level
+    from core.project_agent import internal_skills
+    skills = [] if general else internal_skills(root)
+    if skills:
+        return (f"{brain} carries internal toolchain skills ({', '.join(skills[:5])}), which travel only "
+                "to an SSH machine whose settings say it reaches the private network")
+    ws = Path(workspace)
+    return content_level.refusal(ws, root.relative_to(ws).as_posix(), inst)
 
 
 def _brain_dir(workspace: Path, brain: str) -> tuple[Path, bool]:
@@ -112,26 +124,36 @@ def _agent(root: Path) -> dict[str, Any]:
     return {"status": "invalid" if not isinstance(doc, dict) or validate(doc, root) else "ready"}
 
 
-def local_brain(workspace: Path, brain: str) -> dict[str, Any]:
+def with_internal(general: bool, inst: Optional[dict[str, Any]]) -> bool:
+    """Whether *inst* gets the General Brain's internal documents beside its library: when it
+    takes what is internal (core/content_level) and has not got them already, as the person's
+    own machine has (core/workspace_mirror). With no machine named (a Swarm Run's freeze, which
+    goes to whichever its children get) only the library, which every one takes."""
+    from core import content_level
+    return general and inst is not None and not receives_internal(inst) and content_level.may_go("internal", inst)
+
+
+def local_brain(workspace: Path, brain: str, inst: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """The Brain's row here, its digest the one of what *inst* gets of it (``with_internal``)."""
     root, general = _brain_dir(workspace, brain)
     from core.project_agent import internal_skills
     row: dict[str, Any] = {"brain": brain, **_agent(root), "digest": None, "error": None,
                            "internal_skills": [] if general else internal_skills(root)}
     try:
-        row["digest"] = brain_sync.content_digest(brain_sync.collect(root, general))
+        row["digest"] = brain_sync.content_digest(brain_sync.collect(root, general, with_internal(general, inst)))
     except brain_sync.SyncError as exc:
         row["error"] = str(exc)
     return row
 
 
-def local_brains(workspace: Path) -> list[dict[str, Any]]:
+def local_brains(workspace: Path, inst: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
     names = [GENERAL_BRAIN]
     projects = Path(workspace) / "Projects"
     if projects.is_dir():
         names += sorted(p.name for p in projects.iterdir()
                         if p.is_dir() and not p.is_symlink() and (p / ".project.json").is_file()
                         and brain_sync.BRAIN_NAME_RE.fullmatch(p.name) and not is_general_name(p.name))
-    return [local_brain(workspace, n) for n in names]
+    return [local_brain(workspace, n, inst) for n in names]
 
 
 def _clean_remote(row: Any) -> Optional[dict[str, Any]]:
@@ -169,14 +191,15 @@ async def hive_brains(inst: dict[str, Any]) -> dict[str, Any]:
     return {"supported": True, "brains": {x["brain"]: x for x in rows if x}}
 
 
-def _package(workspace: Path, brain: str, default: bool) -> tuple[bytes, str, int]:
+def _package(workspace: Path, brain: str, default: bool,
+             inst: Optional[dict[str, Any]] = None) -> tuple[bytes, str, int]:
     root, general = _brain_dir(workspace, brain)
     if not root.is_dir():
         raise SyncRefused(f"there is no Brain {brain} on this machine")
     agent = _agent(root)
     if not default and agent["status"] != "ready":
         raise SyncRefused(f"{brain} has no valid Project Agent; fix it, then send it")
-    files = brain_sync.collect(root, general)
+    files = brain_sync.collect(root, general, with_internal(general, inst))
     data = brain_sync.pack(files)
     if len(data) > brain_sync.MAX_PACKAGE_BYTES:
         raise SyncRefused(f"{brain} is larger than a Hive accepts (20 MB packed)")
@@ -211,13 +234,10 @@ async def sync(inst: dict[str, Any], brain: str, workspace: Optional[Path] = Non
     from core.project_registry import get_swarmws
     ws = workspace or get_swarmws()
     try:
-        data, digest, n = package or await asyncio.to_thread(_package, ws, brain, brain in DEFAULT_BRAINS)
-        # decided from the package itself (a frozen one may predate the Brain's current
-        # definition) and this host's record of the Hive, before anything is sent
-        if not receives_internal(inst):
-            internal = await asyncio.to_thread(brain_sync.internal_members, data)
-            if internal:
-                raise SyncRefused(internal_refusal(brain, inst, internal))
+        why = await asyncio.to_thread(refusal, ws, brain, inst)
+        if why:
+            raise SyncRefused(f"{why}; Hive {inst.get('name')} does not take {brain}, and nothing was sent")
+        data, digest, n = package or await asyncio.to_thread(_package, ws, brain, brain in DEFAULT_BRAINS, inst)
     except brain_sync.SyncError as exc:
         raise SyncRefused(str(exc)) from None
     lock = _push_lock(inst, brain)
@@ -269,9 +289,10 @@ async def _push(inst: dict[str, Any], brain: str, data: bytes, digest: str, n: i
 
 
 def _row(local: dict[str, Any], remote: Optional[dict[str, Any]], supported: bool,
-         internal_ok: bool = False) -> dict[str, Any]:
+         internal_ok: bool = False, refused: Optional[str] = None) -> dict[str, Any]:
     """One console row: the local version, the Hive's, and whether it can be sent.
-    *internal_ok*: the Hive receives internal toolchain skills (``receives_internal``)."""
+    *internal_ok*: the Hive receives internal toolchain skills (``receives_internal``).
+    *refused*: why the Hive does not take the Brain otherwise (``refusal``)."""
     hive_digest = remote.get("digest") if remote else None
     synced = bool(local["digest"]) and hive_digest == local["digest"]
     reasons = []
@@ -284,6 +305,8 @@ def _row(local: dict[str, Any], remote: Optional[dict[str, Any]], supported: boo
     if blocked_internal:
         reasons.append(f"its Project Agent uses internal toolchain skills ({', '.join(internal[:5])}), "
                        "which travel only to an SSH machine that reaches the private network")
+    elif refused:
+        reasons.append(refused)
     if supported and not synced:
         reasons.append("not synced" if remote is None else "out of date")
     modified = None
@@ -296,7 +319,7 @@ def _row(local: dict[str, Any], remote: Optional[dict[str, Any]], supported: boo
             "running": remote.get("running") if remote else None,
             "dispatchable": not reasons, "reasons": reasons,
             "default": local["brain"] in DEFAULT_BRAINS,
-            "syncable": supported and not blocked_internal
+            "syncable": supported and not blocked_internal and not refused
             and (local["brain"] in DEFAULT_BRAINS or local["status"] == "ready")}
 
 
@@ -317,10 +340,14 @@ async def hive_of(hive_ref: str) -> dict[str, Any]:
 async def status(hive_ref: str) -> dict[str, Any]:
     from core.project_registry import get_swarmws
     inst = await hive_of(hive_ref)
-    local, remote = await asyncio.gather(asyncio.to_thread(local_brains, get_swarmws()), hive_brains(inst))
+    ws = get_swarmws()
+
+    def here() -> "list[tuple[dict[str, Any], Optional[str]]]":
+        return [(b, refusal(ws, b["brain"], inst)) for b in local_brains(ws, inst)]
+    local, remote = await asyncio.gather(asyncio.to_thread(here), hive_brains(inst))
     return {"hive": inst["name"], "supported": remote["supported"],
-            "brains": [_row(b, remote["brains"].get(b["brain"]), remote["supported"], receives_internal(inst))
-                       for b in local]}
+            "brains": [_row(b, remote["brains"].get(b["brain"]), remote["supported"], receives_internal(inst), why)
+                       for b, why in local]}
 
 
 async def sync_defaults(hive_ref: str) -> dict[str, Any]:
@@ -335,7 +362,7 @@ async def sync_defaults(hive_ref: str) -> dict[str, Any]:
         return out
     ws = get_swarmws()
     for brain in DEFAULT_BRAINS:
-        local = await asyncio.to_thread(local_brain, ws, brain)
+        local = await asyncio.to_thread(local_brain, ws, brain, inst)
         have = remote["brains"].get(brain)
         if local["digest"] is None:
             out["skipped"][brain] = local["error"] or "not on this machine"

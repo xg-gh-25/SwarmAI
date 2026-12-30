@@ -68,6 +68,8 @@ def before(cdf_env):
     evolution = cdf_env["workspace"] / ".context/EVOLUTION.md"
     evolution.write_text("# Evolution\n\n## Corrections Captured\n\n" + CLASS_ENTRY
                          + "\n## Competence Learned\n", encoding="utf-8")
+    # an internal project still keeps such units, as every project did then
+    (cdf_env["workspace"] / "Projects/P/.project.json").write_text('{"name": "P", "level": "internal"}')
     old = pytest.MonkeyPatch()                # the pipeline as it decided before the check
     old.setattr(user_check, "grounds", lambda c, t, **_: user_check.Verdict(False, "old rule"))
     old.setattr(provenance, "lineage_third_party", lambda *a, **k: None)

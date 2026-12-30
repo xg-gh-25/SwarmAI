@@ -751,6 +751,23 @@ printf %s '{"content": "<the whole new file>", "expected_revision": "<revision>"
   "$SWARM_BACKEND_BIN" api PUT /api/workspace/file --query path=$F --json-file -
 ```
 
+### Set a Project's Level
+
+User says: "Mark MyApp internal", "ClientApp is private"
+
+The level (`public`, `internal`, `private`; the `level` field of `.project.json`) decides where
+what the project holds may go (core/content_level). Set it only through its route; creating a
+project asks for none:
+
+```bash
+printf %s '{"level": "internal"}' | \
+  "$SWARM_BACKEND_BIN" api PUT /api/ddd/brains/<P>/level --json-file -
+```
+
+Raising it is yours to do. Lowering it toward public is the person's (403 for you): tell them it
+is the Level under the project's name on its Brain page. 409: something keeps it internal (an
+internal repository or skill, a `bindings.yaml` that cannot be read); the answer says what.
+
 ---
 
 ### Rename a Project

@@ -105,6 +105,13 @@ start_states:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/inbox_auto/seed.py"]
+  # one stopped Hive: Settings then lists what is the person's to decide about Hives
+  # (fixtures/one_hive/seed.py)
+  one-hive:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/one_hive/seed.py"]
   # an output made in an earlier chat: a page in the workspace, recorded in the product
   # registry the Outputs page lists (the file watcher that records it live is daemon-only)
   earlier-output:

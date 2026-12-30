@@ -92,14 +92,15 @@ logger = logging.getLogger(__name__)
 
 #: The workspace stores that are backed up, relative to the workspace root.
 SOURCES: tuple[str, ...] = (
-    ".context", "Projects", "Knowledge/Library",
+    ".context", "Projects", "Knowledge/Library", "Knowledge/Internal", "Knowledge/Personal",
     *(f"Knowledge/{name}" for name in (
         "Notes", "Designs", "Reports", "DailyActivity", "Learned", "Meetings", "Handoffs",
         "Archives", "JobResults", "Mockups")),
     "Attachments", *plugins.private_dirs())
 
 #: What a disk with too little room for all of them still gets a backup of.
-FIRST_SOURCES: tuple[str, ...] = (".context", "Projects", "Knowledge/Library", *plugins.private_dirs())
+FIRST_SOURCES: tuple[str, ...] = (".context", "Projects", "Knowledge/Library", "Knowledge/Internal",
+                                  "Knowledge/Personal", *plugins.private_dirs())
 
 #: The files the chats in data.db point to, by content (``core/message_attachments``). They are
 #: beside the database, not in the workspace, and a snapshot holds them under this name: on a

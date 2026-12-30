@@ -338,7 +338,7 @@ def test_the_general_brain_takes_a_documents_world_units(cdf_env, tmp_path, caps
     rows = _drain(cdf_env)
     assert [r["state"] for r in rows] == ["written"]
     destination = json.loads(rows[0]["destination"])
-    assert destination["relative_path"].startswith("Knowledge/Library/")
+    assert destination["relative_path"].startswith("Knowledge/Internal/")
     text = (cdf_env["workspace"] / destination["relative_path"]).read_text(encoding="utf-8")
     assert f"(sources: file:{doc.resolve()})" in _entry_line(text, "Builders stay small")
 

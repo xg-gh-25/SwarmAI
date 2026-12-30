@@ -1498,6 +1498,22 @@ async def elastic_disable(location_id: str):
     return {"id": location_id, "status": "disabling"}
 
 
+class CloudPublicOnly(BaseModel):
+    on: bool
+
+
+@router.put("/cloud-public-only")
+async def cloud_public_only(body: CloudPublicOnly, request: Request):
+    """The person's switch "EC2 Hives and Elastic Workers take only public content"
+    (core/content_level); 403 for anyone else, before anything is written."""
+    from core import caller_identity, content_level
+    caller_identity.require_person(caller_identity.of_request(request),
+                                   "changing what EC2 Hives and Elastic Workers may take")
+    _require_desktop()
+    await asyncio.to_thread(content_level.set_public_only, body.on)
+    return {"cloud_public_only": body.on}
+
+
 # ── SSH machines (design docs/design/2026-11-24-swarm-out-ssh-machine.md §5.3, §8) ─────────
 
 class SshMachineAdd(BaseModel):

@@ -460,6 +460,8 @@ def list_units(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str
             rows = conn.execute(f"{select} LIMIT ? OFFSET ?",
                                 (*params, page_size, (page - 1) * page_size)).fetchall()
         removed = entry_ids.removed_entries(conn, {str(row["unit_id"]) for row in rows})
+        from .rehome import homes
+        moved = homes(conn, [str(row["unit_id"]) for row in rows])
     items = []
     for row in rows:
         fields = _unit_fields(_json(row["claim_group"], {}))
@@ -474,7 +476,9 @@ def list_units(filters: dict[str, Any] | None = None, page: int = 1) -> dict[str
         unit_id = str(row["unit_id"])
         gone = removed.get(unit_id)
         visible = ids.get(unit_id) if path == entry_ids.EVOLUTION_PATH else None
-        target = row["write_path"] or path
+        target = moved.get(unit_id) or row["write_path"] or path
+        if unit_id in moved and row["state"] == "written":
+            path = target                              # its document was moved since
         anchor = entry_ids.redaction_anchor(
             state=row["state"], unit_id=unit_id, target_path=target,
             section=destination.get("section"), store=destination.get("store"),

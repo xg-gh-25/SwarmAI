@@ -66,7 +66,7 @@ def _archive_path(path: Path, op_id: str) -> Path:
 
 def _trust_group(path: Path) -> tuple[str, ...] | None:
     """Where a governed file's text is trusted the same: one project's DDD, one Knowledge
-    store (Notes, Library, Learned, Inbox); the every-turn ``.context`` files form none."""
+    store (Notes, Library, Internal, Personal, Learned, Inbox); the every-turn ``.context`` files form none."""
     try:
         parts = path.relative_to(Path(get_swarmws()).resolve(strict=False)).parts
     except ValueError:
@@ -353,7 +353,8 @@ def apply_user_edit(path: Path, new_bytes: bytes | None, *, expected_revision: s
                     actor: str, moved_from: Path | None = None) -> str:
     """Apply one optimistic, archive-first governed edit and revise the baseline.
     *moved_from*: the governed file whose bytes this edit copies here (a move); the guard
-    compares with them instead of the empty new path."""
+    compares with them instead of the empty new path, and its entries keep the origin they
+    had: a move makes nobody's text the person's."""
     target = Path(path).expanduser().resolve(strict=False)
     if not is_governed(target):
         raise PermissionError("path is not a governed corpus file")
@@ -376,7 +377,7 @@ def apply_user_edit(path: Path, new_bytes: bytes | None, *, expected_revision: s
                 "actor": actor,
                 # what the file held on disk just before this edit: a person's edit
                 # introduces only the units that are not already there (writer origin)
-                "units_before": _unit_identities(target),
+                "units_before": _unit_identities(target) + (_unit_identities(Path(moved_from)) if moved_from else []),
             }
             plan = _insert_user_plan(
                 conn, op_id=op_id, path=target, before_hash=before,
@@ -903,6 +904,19 @@ def _withdraw_checks(anchor: str, reason: str, *, actor: str, status: str,
     return reason, target, identity
 
 
+def _where_now(anchor: str) -> str:
+    from .rehome import current_anchor
+    from .store import connect_ro
+    try:
+        conn = connect_ro()
+    except (OSError, sqlite3.Error):
+        return anchor
+    try:
+        return current_anchor(conn, anchor, get_swarmws())
+    finally:
+        conn.close()
+
+
 def withdraw(anchor: str, reason: str, *, actor: str, status: str,
              carried_by: str | None = None, said: str | None = None,
              expect: str | None = None, by: str | None = None,
@@ -926,7 +940,9 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
     another holder of the lock wrote meanwhile is never removed (an editor that takes no
     lock can still save in the instant between that comparison and the write). ``by`` / ``evidence``: what the entry left for (the
     unit that corrected it, the commits and passages), kept in the record.
-    Returns the file's new revision."""
+    An anchor of a document that moved since names the entry where it is now
+    (``rehome.current_anchor``). Returns the file's new revision."""
+    anchor = _where_now(anchor)
     reason, target, identity = _withdraw_checks(anchor, reason, actor=actor, status=status,
                                                 carried_by=carried_by, said=said)
     data = target.read_bytes()

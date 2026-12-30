@@ -240,26 +240,13 @@ def _is_general_dir(project_dir: Path) -> bool:
     return p.name == "Library" and p.parent.name == "Knowledge"
 
 
-def _hive_ignore(project_dir: Path) -> Optional[list[str]]:
-    """The Brain's ``.hive-ignore`` globs ([] without one), or None when the list
-    cannot be read (the package would stop too)."""
-    from core.brain_sync import SyncError, hive_ignore_patterns
-    try:
-        return hive_ignore_patterns(Path(project_dir))
-    except SyncError:
-        return None
-
-
-def _tree_files(root: Path, prefix: str, general: bool = False,
-                ignored: Iterable[str] = ()) -> list[Path]:
+def _tree_files(root: Path, prefix: str, general: bool = False) -> list[Path]:
     """The files under *root* that travel to a Hive (``core.brain_sync.allowlisted`` of
-    ``<prefix>/<rel>``, less those the Brain's ``.hive-ignore`` keeps home): the revision
-    and the gates digest cover exactly what a Hive receives, so a Hive recomputes the
+    ``<prefix>/<rel>``): the revision and the gates digest cover exactly what a Hive receives, so a Hive recomputes the
     same values from its copy. An internal toolchain skill counts: a Brain whose Project
     Agent uses one travels with it, and only to an SSH machine that keeps it
     (``core.brain_sync`` module doc)."""
-    from core.brain_sync import allowlisted, is_ignored
-    ignored = list(ignored)
+    from core.brain_sync import allowlisted
     if not root.is_dir():
         return []
     files = []
@@ -268,8 +255,7 @@ def _tree_files(root: Path, prefix: str, general: bool = False,
         if any(part in _GATE_SKIP_PARTS for part in rel.parts) or p.suffix == ".pyc":
             continue
         travel = f"{prefix}/{rel.as_posix()}"
-        if (p.is_file() and not p.is_symlink() and allowlisted(travel, general, internal=True)
-                and not is_ignored(travel, ignored)):
+        if p.is_file() and not p.is_symlink() and allowlisted(travel, general, internal=True):
             files.append(p)
     return files
 
@@ -292,7 +278,7 @@ def gates_snapshot(project_dir: Path) -> tuple[str, dict[str, bytes]]:
     root = _gates_dir(project_dir)
     h = hashlib.sha256()
     files: dict[str, bytes] = {}
-    for f in _tree_files(root, "3-gates", _is_general_dir(project_dir), _hive_ignore(project_dir) or []):
+    for f in _tree_files(root, "3-gates", _is_general_dir(project_dir)):
         rel = str(f.relative_to(root))
         data = f.read_bytes()
         _hash_one(h, rel, data)
@@ -451,7 +437,7 @@ def _template_hint(d: dict[str, Any], gates: dict[str, Path], project_dir: Path,
 def revision(project_dir: Path) -> Optional[str]:
     """sha256 of the definition file, every skill directory its modes use and the
     3-gates/ tree (the files of each that travel to a Hive); None when the Brain has no
-    definition or its ``.hive-ignore`` cannot be read. Any change to one of them
+    readable definition. Any change to one of them
     gives a new revision, so a run pins exactly what it was dispatched with."""
     project_dir = Path(project_dir)
     p = project_dir / PROJECT_AGENT_FILE
@@ -461,9 +447,6 @@ def revision(project_dir: Path) -> Optional[str]:
         raw = p.read_bytes()
         doc = yaml.safe_load(raw.decode("utf-8")) or {}
     except (OSError, UnicodeError, yaml.YAMLError):
-        return None
-    ignored = _hive_ignore(project_dir)
-    if ignored is None:      # an unreadable .hive-ignore: no revision, so no dispatch
         return None
     h = hashlib.sha256()
     h.update(raw)
@@ -475,8 +458,7 @@ def revision(project_dir: Path) -> Optional[str]:
             d = caps / s
             if d.is_dir() and not d.is_symlink():
                 h.update(b"skill:" + s.encode("utf-8") + b"\0")
-                _hash_files(h, caps, _tree_files(d, f"4-capabilities/{s}", _is_general_dir(project_dir),
-                                                 ignored))
+                _hash_files(h, caps, _tree_files(d, f"4-capabilities/{s}", _is_general_dir(project_dir)))
     h.update(b"gates:" + gates_digest(project_dir).encode("ascii"))
     return h.hexdigest()
 

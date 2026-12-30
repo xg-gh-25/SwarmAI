@@ -13,12 +13,12 @@ of the Brain on the Hive: its version, digest and other tasks see nothing of it.
 Read at each message to a task's session: the task, and every correction after it.
 
 Host: ``select(text, ws, root, general)`` (which files, what stays and why), ``left_note``,
-``send(client, work_id, text, brain)`` (the paragraph to put after the text).
+``send(client, work_id, text, brain, inst=…)`` (the paragraph to put after the text).
 Hive: ``install(ws, work_id, data, digest)`` (``PUT /api/hive/work/{work_id}/files``).
 
 What stays, said with its reason: a file that is hidden or may hold credentials (its name, or
-its text: core/credential_patterns), what the ``.hive-ignore`` of the Brain it belongs to keeps
-home, an internal toolchain skill (brain_sync ``stays_home``: only its Brain's own sync decides
+its text: core/credential_patterns), one kept where the machine takes nothing from
+(core/content_level: its place's level), an internal toolchain skill (brain_sync ``stays_home``: only its Brain's own sync decides
 where it goes), and an item that would take the package past ``MAX_BYTES`` or ``MAX_FILES``. A
 path is one of this workspace, written from the workspace, the Brain or in full; any other (a
 repository's, one that is not here) is not judged, and neither is one that starts with a dot.
@@ -70,23 +70,6 @@ def accepted(rel: str) -> bool:
         and not (parts[0] == "Projects" and brain_sync.stays_home("/".join(parts[2:])))
 
 
-class _Owners:
-    """The Brain a file of the workspace belongs to, and what its ``.hive-ignore`` keeps home."""
-
-    def __init__(self, ws: Path):
-        self.ws, self._ignored = ws, {}
-
-    def keeps_home(self, rel: str) -> bool:
-        parts = rel.split("/")
-        if len(parts) < 3 or parts[0] != "Projects" and parts[:2] != ["Knowledge", "Library"]:
-            return False
-        brain = "/".join(parts[:2])
-        if brain not in self._ignored:
-            # one that cannot be read raises SyncError: nothing is sent past a rule nobody read
-            self._ignored[brain] = brain_sync.hive_ignore_patterns(self.ws / brain)
-        return brain_sync.is_ignored("/".join(parts[2:]), self._ignored[brain])
-
-
 def _spelled_so(p: Path, below: Path) -> bool:
     """True when each part of *p* under *below* has this very case on disk: where the disk
     ignores case, a repository's ``knowledge/README.md`` would else be ``Knowledge/``'s."""
@@ -117,15 +100,19 @@ def _names(text: str) -> list[str]:
 
 def select(text: str, ws: Path, root: Path, general: bool = False,
            also: Optional[list[str]] = None, synced: bool = True,
-           mirrored: bool = False) -> tuple[list[str], list[tuple[str, str]]]:
+           mirrored: bool = False,
+           inst: Optional[dict[str, Any]] = None) -> tuple[list[str], list[tuple[str, str]]]:
     """(the files *text* names that do not come with the Brain at *root*, as paths of *ws*; what
     it names that stays here, with the reason). A folder named is every file in it. *also*:
     paths of *ws* named before (a new machine for the same task). *synced*: the Brain is synced
     before this message; when it is not (a correction), a document of it the text names goes
-    too, as the Hive's copy may be older. *mirrored*: the Hive has the workspace's documents."""
+    too, as the Hive's copy may be older. *mirrored*: the Hive has the workspace's documents.
+    *inst*: the machine they go to, which takes only the levels it may (core/content_level);
+    None while none is chosen (what is said before a dispatch)."""
+    from core import content_level
     from core.workspace_mirror import carries
     ws, root = Path(ws).resolve(), Path(root).resolve()
-    owners = _Owners(ws)
+    places: dict[str, Optional[str]] = {}               # place -> why the machine takes nothing of it
     files: dict[str, None] = {}
     left: list[tuple[str, str]] = []
     total = 0
@@ -138,16 +125,20 @@ def select(text: str, ws: Path, root: Path, general: bool = False,
         if p is None or p in seen or root.is_relative_to(p):
             continue
         seen.add(p)
-        found, why, size = [], "", 0
+        found, why, size, stays = [], "", 0, None
         for q in sorted(x for x in p.rglob("*") if not x.is_symlink()) if p.is_dir() else [p]:
             if not q.is_file():
                 continue
             rel = q.relative_to(ws).as_posix()
             if mirrored and carries(rel):
                 continue
-            if owners.keeps_home(rel):
-                why = why or "the .hive-ignore of its Brain keeps it here"
-                continue
+            if inst is not None:
+                place = content_level.place_of(rel)
+                if place not in places:
+                    places[place] = content_level.refusal(ws, rel, inst)
+                if places[place]:
+                    stays = stays or places[place]
+                    continue
             if synced and q.is_relative_to(root) \
                     and brain_sync.allowlisted(q.relative_to(root).as_posix(), general, internal=False):
                 continue                                 # the Brain brings it
@@ -162,8 +153,8 @@ def select(text: str, ws: Path, root: Path, general: bool = False,
         if total + size > MAX_BYTES or len(files) + len(found) > MAX_FILES:
             left.append((named, f"more than {MAX_BYTES >> 20} MB or {MAX_FILES} files with the rest"))
             continue
-        if not found and why:
-            left.append((named, why))
+        if stays or (not found and why):
+            left.append((named, stays or why))
         total += size
         files.update(dict.fromkeys(found))
     return list(files), left
@@ -190,10 +181,11 @@ def _place_of(brain: Optional[str]) -> tuple[Path, Path, bool]:
 
 
 def select_for(text: str, brain: Optional[str], also: Optional[list[str]] = None,
-               synced: bool = True, mirrored: bool = False) -> tuple[Path, list[str], list[tuple[str, str]]]:
+               synced: bool = True, mirrored: bool = False,
+               inst: Optional[dict[str, Any]] = None) -> tuple[Path, list[str], list[tuple[str, str]]]:
     """``select`` in this machine's workspace for a task of *brain*: (the workspace, files, left)."""
     ws, root, general = _place_of(brain)
-    return (ws, *select(text, ws, root, general, also, synced, mirrored))
+    return (ws, *select(text, ws, root, general, also, synced, mirrored, inst))
 
 
 def _holds_credentials(data: bytes) -> bool:
@@ -205,8 +197,8 @@ def _holds_credentials(data: bytes) -> bool:
 
 
 def _pack(text: str, brain: Optional[str], also: Optional[list[str]], synced: bool,
-          mirrored: bool = False) -> tuple[bytes, str, list[str], list[tuple[str, str]]]:
-    ws, rels, left = select_for(text, brain, also, synced, mirrored)
+          mirrored: bool, inst: dict[str, Any]) -> tuple[bytes, str, list[str], list[tuple[str, str]]]:
+    ws, rels, left = select_for(text, brain, also, synced, mirrored, inst)
     files: dict[str, bytes] = {}
     for rel in rels:
         try:
@@ -227,8 +219,9 @@ class SendError(RuntimeError):
 
 async def send(client: Any, work_id: str, text: str, brain: Optional[str],
                also: Optional[list[str]] = None, synced: bool = True,
-               mirrored: bool = False) -> tuple[str, dict[str, Any]]:
-    """Send what *text* names (and *also*, *synced*, *mirrored*: ``select``) to the Hive's work order *work_id*: (the
+               mirrored: bool = False, *, inst: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Send what *text* names (and *also*, *synced*, *mirrored*: ``select``) to the work order
+    *work_id* on the machine *inst*: (the
     paragraph the session's message ends with, ``{"sent": [paths], "left": [names]}`` for the
     run's row), the first "" when it names nothing to send.
     Raises SendError when the Hive took none of it though it can: the task would run without
@@ -237,7 +230,7 @@ async def send(client: Any, work_id: str, text: str, brain: Optional[str],
 
     import httpx
     try:
-        data, digest, names, left = await asyncio.to_thread(_pack, text, brain, also, synced, mirrored)
+        data, digest, names, left = await asyncio.to_thread(_pack, text, brain, also, synced, mirrored, inst)
     except (OSError, ValueError) as e:                   # the Brain or a folder cannot be read
         logger.warning("task files of %s not read: %s", work_id, e)
         return ("\n\n---\nThe files this text names could not be read on the person's computer, so none came "

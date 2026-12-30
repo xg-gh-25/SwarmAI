@@ -177,6 +177,8 @@ def item_detail(item_id: str, workspace_root: Path | None = None,
         relations = conn.execute("""SELECT * FROM ingestion_relations WHERE subject_anchor LIKE ? OR object_anchor LIKE ? ORDER BY created""", (f"%cand:{item_id}%", f"%cand:{item_id}%")).fetchall()
         from .entry_ids import removed_entries
         removed = removed_entries(conn, {str(row["unit_id"]) for row in units})
+        from .rehome import homes
+        moved = homes(conn, [str(row["unit_id"]) for row in units])
     pages: list[dict[str, Any]] = []
     cand = dict(candidate)
     for key in ("payload", "envelope", "project_snapshot", "project_candidates", "versions"):
@@ -196,7 +198,8 @@ def item_detail(item_id: str, workspace_root: Path | None = None,
         destination = destination if isinstance(destination, dict) else {}
         write = next((item for item in writes if item["unit_id"] == row["unit_id"]
                       and item["op_kind"] == "ingestion_unit" and item["step"] == "done"), None)
-        target_path = write["target_path"] if write is not None else destination.get("relative_path")
+        target_path = moved.get(str(row["unit_id"])) or (
+            write["target_path"] if write is not None else destination.get("relative_path"))
         # every written entry can be withdrawn by the person, whatever its source or age
         # (entry_ids.redaction_anchor; the route keeps its own guard)
         from .entry_ids import markers_in, redaction_anchor
@@ -415,7 +418,7 @@ def read_corrections(since: datetime | None = None) -> tuple[list[dict[str, Any]
 
 
 def general_subjects(conn: sqlite3.Connection) -> list[str]:
-    """The subjects the General Brain holds (contracts_v2.route_general: one Library
+    """The subjects the General Brain holds (contracts_v2.route_general: one
     document per subject), most recently written first, one name per document: the
     review is shown them so the same subject keeps one name and one document."""
     from .contracts_v2 import slugify
@@ -438,19 +441,18 @@ def read_general_subjects(workspace: Path | None = None) -> list[str]:
     """``general_subjects`` of this instance's store whose document is still a General
     Brain document (a subject whose entries were moved or withdrawn is no longer offered,
     so its name stops drawing new entries); none without a store."""
-    from .contracts_v2 import GENERAL_BRAIN_DIR, slugify
+    from .contracts_v2 import slugify
     from .relations_v2 import general_brain_files
     if workspace is None:
         from config import get_swarmws
         workspace = Path(get_swarmws())
     present = {p.stem for p in general_brain_files(workspace)}
-    root = Path(workspace) / GENERAL_BRAIN_DIR
     try:
         with closing(connect_ro()) as conn:
             names = general_subjects(conn)
     except (OSError, sqlite3.Error):
         return []
-    return [n for n in names if slugify(n) in present and (root / f"{slugify(n)}.md").is_file()]
+    return [n for n in names if slugify(n) in present]
 
 
 REVIEW_TYPES = ("code", "files", "conversation")

@@ -161,19 +161,22 @@ def _bound_at(b: Any) -> str:
 def _private(root: Path, url: str) -> tuple[str, ...]:
     """Why only a machine on the private network may have it: a Brain binds this repository
     ``kind: internal`` (what keeps a dispatched task off every other Hive, core/task_spec
-    ``private_needs``), or its code host is one of a deployment's own. When a Brain's bindings
+    ``private_needs``), a project that binds it is kept at a level such a Hive does not take
+    (core/content_level), or its code host is one of a deployment's own. When a Brain's bindings
     or the code host profiles cannot be read, that cannot be ruled out, so it holds too: this
     sends whatever checkout it is run in."""
     from config import get_swarmws
-    from core import code_host_profiles
+    from core import code_host_profiles, content_level
     from core.ddd_bindings import load_bindings
+    ws = Path(get_swarmws())
     try:
         main = Path(repo_ship._git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()).parent
         mine = {os.path.realpath(root), os.path.realpath(main)}       # a linked worktree is its main checkout's
     except repo_ship.ShipError:
         mine = {os.path.realpath(root)}
     unknown: tuple[str, ...] = ()
-    for f in sorted((Path(get_swarmws()) / "Projects").glob("*/bindings.yaml")):
+    above: tuple[str, ...] = ()
+    for f in sorted((ws / "Projects").glob("*/bindings.yaml")):
         try:
             bindings = load_bindings(f).bindings
         except Exception as exc:  # noqa: BLE001 -- the others may still say what it is
@@ -182,16 +185,20 @@ def _private(root: Path, url: str) -> tuple[str, ...]:
                        "cannot be read)",)
             continue
         for b in bindings:
-            if b.kind == "internal" and (
-                    task_repos._same_repo(_without_credential(b.clone), url) or _bound_at(b) in mine):
+            if not (task_repos._same_repo(_without_credential(b.clone), url) or _bound_at(b) in mine):
+                continue
+            if b.kind == "internal":
                 return ("it is an internal repository",)
+            level = content_level.of_project(ws, f.parent.name)
+            if not content_level.may_go(level, content_level.CLOUD):
+                above = (f"it belongs to {f.parent.name}, which is {level}",)
     try:
         if code_host_profiles.for_origin(url) is not None:
             return ("its code host is a private one",)
     except code_host_profiles.ProfileError as exc:
         logger.warning("swarm_exec: code host profiles unreadable (%s)", type(exc).__name__)
         return ("whether its code host is a private one is not known (the code host profiles cannot be read)",)
-    return unknown
+    return above or unknown
 
 
 #: a word of a command that says what it does: a subcommand, or a relative path of a file

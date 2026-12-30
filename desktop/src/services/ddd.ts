@@ -74,6 +74,23 @@ export interface BrainSection {
   completeNotBroken: boolean;
 }
 
+/** How far a project's content may go, lowest first (backend core/content_level). */
+export const LEVELS = ['public', 'internal', 'private'] as const;
+export type ContentLevel = (typeof LEVELS)[number];
+export interface BrainLevelView {
+  level: ContentLevel;
+  /** false: nobody chose one; `level` is what such a project counts as now */
+  written: boolean;
+  /** what keeps it from being public; empty: nothing */
+  floor: Array<{ kind: 'repository' | 'bindings' | 'skill'; name: string }>;
+  /** EC2 Hives and Elastic Workers take what it holds now */
+  cloud: boolean;
+  /** it still has the retired list of files that stay home, and goes to neither until it is gone */
+  oldList: boolean;
+  /** Settings, Who may do what, lists the switch that keeps what is above public from them */
+  switch: boolean;
+}
+
 export interface BrainDetail {
   name: string;
   sections: BrainSection[];
@@ -95,6 +112,8 @@ export interface BrainDetail {
   pendingBySource?: Record<string, number>;
   /** Setup state (same as BrainSummary.setupState): 'setting-up' shows Continue setup. */
   setupState?: 'setting-up' | 'ready' | null;
+  /** its level (undefined: an old daemon that has none) */
+  level?: BrainLevelView;
 }
 
 /** A setup / validations row: a command its source file declares, run in `cwd`
@@ -202,7 +221,7 @@ export interface GeneralBrain {
   library: { files: number };
   projectAgentStatus: 'ready' | 'invalid' | null;
   shadowed: boolean;
-  /** entries CDF wrote into Knowledge/Library in the last 7 days (absent: old daemon) */
+  /** entries CDF wrote into its documents in the last 7 days (absent: old daemon) */
   learnedWeek?: number;
   /** entries CDF wrote there that are in its files now (absent: old daemon) */
   entries?: number;
@@ -238,6 +257,11 @@ export async function getBrainsWithPinned(): Promise<BrainsList> {
 export async function getBrainDetail(name: string): Promise<BrainDetail> {
   const resp = await api.get<BrainDetail>(`/ddd/brains/${encodeURIComponent(name)}`);
   return resp.data;
+}
+
+/** PUT /api/ddd/brains/{name}/level: the level as it is after. */
+export async function setBrainLevel(name: string, level: ContentLevel): Promise<BrainLevelView> {
+  return (await api.put<BrainLevelView>(`/ddd/brains/${encodeURIComponent(name)}/level`, { level })).data;
 }
 
 /** A local repository a Brain reads into its code graph (design

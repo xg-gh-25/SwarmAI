@@ -530,7 +530,7 @@ def protected_roots(workspace: "str | os.PathLike[str] | None" = None,
     children), ``home``, ``home-child``, ``mount``, ``workspace``, ``ancestor`` (of the
     workspace), ``app`` (SwarmAI's data directory, its saved copies, its backups and these shims), and
     ``store`` (``Projects`` and each Brain in it, ``Knowledge``, ``Knowledge/Library``,
-    ``.context``: §3.1 item 6, the person's). One line per path, the first kind that names
+    ``Knowledge/Internal``, ``Knowledge/Personal``, ``.context``: §3.1 item 6, the person's). One line per path, the first kind that names
     it. Two more kinds are not refused themselves: ``store-parent`` (``Projects``: any
     directory right in it is a Brain, also one made after this list was written) and
     ``temp`` (a git repository under it is scratch: no repository checks)."""
@@ -549,7 +549,8 @@ def protected_roots(workspace: "str | os.PathLike[str] | None" = None,
     for p in ([os.path.join(ws, "Projects")] + sorted(
             d for d in _subdirs(os.path.join(ws, "Projects"))
             if not os.path.basename(d).startswith("."))
-              + [os.path.join(ws, "Knowledge", "Library"), os.path.join(ws, "Knowledge"),
+              + [os.path.join(ws, "Knowledge", d) for d in ("Library", "Internal", "Personal")]
+              + [os.path.join(ws, "Knowledge"),
                  os.path.join(ws, ".context")]):
         add("store", p)
     add("workspace", ws)

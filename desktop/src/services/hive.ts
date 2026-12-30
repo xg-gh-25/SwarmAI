@@ -318,6 +318,10 @@ export const hiveService = {
   async setSshOptions(id: string, body: { general_tasks?: boolean; reaches_private?: boolean }): Promise<void> {
     await api.patch(`/hive/ssh/${id}`, body);
   },
+  /** The person's switch: EC2 Hives and Elastic Workers take only public content. */
+  async setCloudPublicOnly(on: boolean): Promise<void> {
+    await api.put('/hive/cloud-public-only', { on });
+  },
   /** Remove a machine; resolves with what could not be cleared (backend ssh_provisioner.remove). */
   async removeSsh(id: string): Promise<SshLeft[]> {
     const { data } = await api.delete(`/hive/ssh/${id}`);

@@ -9,7 +9,8 @@ own decision about what SwarmAI may do on their behalf (``SETTINGS``): whether S
 delivers a repository on its own (``ship_grant``), whether each Bot is paused
 (``bot_paused``), which Inbox channels it reads (``inbox_source``), the AWS account it
 signs in to (``aws_account``) and the Hives it spends in (``hive_fleet``,
-``hive_elastic_account``, ``hive_elastic_standby``, ``ssh_machine``). Not in it:
+``hive_elastic_account``, ``hive_elastic_standby``, ``ssh_machine``) and what of theirs may
+go to the cloud ones (``cloud_public_only``). Not in it:
 
 - person-only values that are configuration rather than a decision: the CI reader command
   and the delivery method of a repository (``/api/ship/ci-command``, ``/api/ship/delivery``),
@@ -28,7 +29,8 @@ signs in to (``aws_account``) and the Hives it spends in (``hive_fleet``,
 
 **A group only when its feature is in use.** Bots when a Bot exists (``list_bots``), Inbox
 when a channel is connected (a row of ``routers/inbox.list_sources``), Hives when a resident
-Hive, Elastic Workers or an SSH machine exists (a ``hive_instances`` row of any carrier).
+Hive, Elastic Workers or an SSH machine exists (a ``hive_instances`` row of any carrier), or
+``cloud_public_only`` is on (it also decides where new general knowledge is filed).
 Delivery lists the repositories there are, and the AWS account is always listed.
 
 **Each row**: ``id`` (unique in the reply), ``key`` (the kind of setting, one of
@@ -87,6 +89,7 @@ GROUPS = ("delivery", "hives", "aws", "bots", "inbox")
 SETTINGS: "dict[str, tuple[str, str]]" = {
     "ship_grant": ("delivery", "Whether SwarmAI sends this repository's landed work on its own "
                                "(a push, or a code review its reviewers approve)."),
+    "cloud_public_only": ("hives", "Whether EC2 Hives and Elastic Workers take only public content."),
     "hive_elastic_standby": ("hives", "Whether Elastic Workers is kept ready to take work."),
     "hive_elastic_account": ("hives", "The AWS account Elastic Workers runs in when several "
                                       "are connected."),
@@ -227,6 +230,12 @@ def _hive_settings() -> "list[dict]":
     ]
 
 
+async def cloud_row_listed() -> bool:
+    """Whether ``cloud_public_only`` is listed: a Hive exists, or it is on (module doc)."""
+    from core import content_level, executors
+    return await _hive_exists() or await executors.run_in("nav", content_level.public_only)
+
+
 async def _hive_exists() -> bool:
     """Whether any Hive exists: a ``hive_instances`` row of any carrier (a resident Hive,
     Elastic Workers, an SSH machine)."""
@@ -236,13 +245,20 @@ async def _hive_exists() -> bool:
         return await cur.fetchone() is not None
 
 
+def _cloud_row() -> dict:
+    from core import content_level
+    return _row(content_level.SETTING, content_level.public_only(), default=False,
+                change=_endpoint("PUT", "/api/hive/cloud-public-only", {"on": "true | false"}))
+
+
 async def _hives() -> "list[dict]":
-    """The Hives group, only when a Hive exists (module doc): Elastic Workers, the resident
-    Hives, then each SSH machine."""
+    """The Hives group (module doc): what may go to the cloud ones, Elastic Workers, the
+    resident Hives, then each SSH machine."""
     from core import executors
+    cloud = [await executors.run_in("nav", _cloud_row)] if await cloud_row_listed() else []
     if not await _hive_exists():
-        return []
-    return [*await executors.run_in("nav", _hive_settings), *await _ssh_machines()]
+        return cloud
+    return [*cloud, *await executors.run_in("nav", _hive_settings), *await _ssh_machines()]
 
 
 #: the SSH machine options shown (routers/hive ``_SSH_SHOWN``'s person-set ones) and their

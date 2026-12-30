@@ -111,6 +111,9 @@
       },
       "inbox": {
         "title": "Inbox 替你读的渠道"
+      },
+      "hives": {
+        "title": "云上的 Hive"
       }
     },
     "grant": {
@@ -136,6 +139,11 @@
     "off": {
       "bot_paused": "运行中",
       "inbox_source": "不读"
+    },
+    "cloud": {
+      "title": "EC2 Hive 和 Elastic Workers 只接收公开内容",
+      "on": "没有在 Brain 页标为公开的项目都算内部，只留在你自己的机器上。Knowledge/Library 里的所有内容都算公开。",
+      "off": "现在它们接收你没有标为私人的所有内容。打开后，只有公开的内容才会发过去。Knowledge/Library 里的所有内容都算公开。已经在那里的内容不会自动删除。"
     }
   }
 }

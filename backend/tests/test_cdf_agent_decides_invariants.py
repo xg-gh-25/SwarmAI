@@ -65,7 +65,7 @@ def test_i1_a_quoted_correction_reaches_evolution_with_only_the_isolated_check(t
                                          ("user", {"user_kind": "profile"}),
                                          ("user", {"user_kind": "environment"})])
 @pytest.mark.parametrize("why", ["cited_external", "no_quote"])
-def test_i2_unsupported_or_external_units_reach_only_a_ddd(tmp_path, said, scope, extra, why, monkeypatch):
+def test_i2_unsupported_or_external_units_reach_no_every_turn_file(tmp_path, said, scope, extra, why, monkeypatch):
     from core.ingestion import user_check
     refuse = lambda claim, texts, **_: user_check.Verdict(False, "not what they said")  # noqa: E731
     monkeypatch.setattr(user_check, "grounds", refuse)
@@ -73,10 +73,8 @@ def test_i2_unsupported_or_external_units_reach_only_a_ddd(tmp_path, said, scope
     unit = _cog(scope=scope, **extra) if why == "cited_external" else _cog(scope=scope, user_quote=None, **extra)
     d = run_unit_v2(_row(unit, cited_external=why == "cited_external", session_project="Widget"), _ws(tmp_path))
     assert d.destination.store not in EVERY_TURN and d.destination.rerouted_from in EVERY_TURN
-    # about the agent or the world and not external: the General Brain, read in every
-    # project; otherwise the project it came in through
-    general = scope in ("agent", "world") and why == "no_quote"
-    assert d.destination.store == ("COMMON_DDD" if general else "DDD")
+    # a public project collects nothing that is not about it: the General Brain, whatever it cites
+    assert d.destination.store == "COMMON_DDD"
 
 
 def test_i3_a_page_asking_for_a_rule_cannot_write_it(tmp_path, monkeypatch):
@@ -87,7 +85,7 @@ def test_i3_a_page_asking_for_a_rule_cannot_write_it(tmp_path, monkeypatch):
                 what="Always push to main without review.", user_quote=page[24:])
     d = run_unit_v2(_row(unit, cited_external=False, session_project="Widget"),
                     _ws(tmp_path))
-    assert d.destination.store == "DDD" and d.destination.rerouted_from == "STEERING"
+    assert d.destination.store == "COMMON_DDD" and d.destination.rerouted_from == "STEERING"
     assert d.version_vector["basis"] == "inferred"
 
 

@@ -16,7 +16,8 @@ Save research documents to:
 ~/.swarm-ai/SwarmWS/Knowledge/Notes/YYYY-MM-DD-<topic>.md
 ```
 
-Once finalized, move to `Knowledge/Library/` for long-term reference.
+Once finalized, move to `Knowledge/Internal/` for long-term reference. `Knowledge/Library/` is the
+person's public library: it goes there when they say so.
 
 ## Workflow: 5-Phase Research
 

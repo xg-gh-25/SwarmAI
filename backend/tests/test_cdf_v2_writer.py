@@ -229,15 +229,15 @@ def test_baseline_trust_reads_the_entry_metadata_taint(tmp_path: Path, monkeypat
     assert person[units["Repo claim"]] == "external" and person[units["User claim"]] == "user"
 
 
-def test_a_general_brain_library_file_is_indexed_and_recalled_one_entry_at_a_time(
+def test_a_general_brain_file_is_indexed_and_recalled_one_entry_at_a_time(
     tmp_path: Path, monkeypatch,
 ) -> None:
-    """The General Brain writes Knowledge/Library/<subject>.md (route_general). Both index
+    """The General Brain writes Knowledge/Internal/<subject>.md (route_general). Both index
     writers and the recall hit shape must treat it as a multi-entry file: chunked by
     heading, one hit is a whole section of many entries."""
     workspace = tmp_path / "workspace"
     data = tmp_path / "data"
-    target = workspace / "Knowledge/Library/general-knowledge.md"
+    target = workspace / "Knowledge/Internal/general-knowledge.md"
     target.parent.mkdir(parents=True)
     data.mkdir()
     monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
@@ -253,7 +253,7 @@ def test_a_general_brain_library_file_is_indexed_and_recalled_one_entry_at_a_tim
         conn = sqlite3.connect(data / "data.db")
         try:
             return [r[0] for r in conn.execute(
-                "SELECT content FROM knowledge_chunks WHERE source_file='Library/general-knowledge.md' "
+                "SELECT content FROM knowledge_chunks WHERE source_file='Internal/general-knowledge.md' "
                 "ORDER BY chunk_index")]
         finally:
             conn.close()

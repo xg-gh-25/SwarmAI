@@ -6,7 +6,8 @@ Read from the files and the records, never from git: a user's own Brains are not
 
 - A **project Brain** is its four canonical documents (``2-understanding/{PRODUCT,TECH,
   IMPROVEMENT,PROJECT}.md``). The **General Brain** is the top-level Markdown files of
-  ``Knowledge/Library`` (CDF writes one per subject, ``contracts_v2.route_general``); a
+  its two folders, ``Knowledge/Library`` and ``Knowledge/Internal`` (CDF writes one per
+  subject, ``contracts_v2.route_general``); a
   file with no CDF entry simply contributes none.
 - **One entry** is a unit whose identity is ``cand:<unit id>`` and whose text carries the
   ``<!-- cand:`` marker (a hand-written entry is not shown), that is not an old withdrawal
@@ -51,13 +52,13 @@ _cache_lock = threading.Lock()
 
 
 def brain_files(workspace: Path, name: str) -> list[Path]:
-    """The main files of Brain *name*: the General Brain's top-level Library documents,
+    """The main files of Brain *name*: the General Brain's top-level documents,
     or a project's four canonical documents (only those that exist). A withdrawal is
     matched against these paths, so a file whose last CDF entry was withdrawn keeps it."""
-    from core.project_agent import general_brain_dir, is_general_name
+    from core.ingestion.contracts_v2 import GENERAL_BRAIN_DIRS
+    from core.project_agent import is_general_name
     if is_general_name(name):
-        lib = general_brain_dir(workspace)
-        return sorted(p for p in lib.glob("*.md") if p.is_file()) if lib.is_dir() else []
+        return [p for d in GENERAL_BRAIN_DIRS for p in sorted((workspace / d).glob("*.md")) if p.is_file()]
     from core.ddd_paths import ddd_path
     from core.project_registry import DDD_CANONICAL_DOCS
     project = workspace / "Projects" / name

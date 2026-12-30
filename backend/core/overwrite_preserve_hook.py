@@ -1,7 +1,7 @@
 """Save a governed workspace file before a file tool overwrites it (PreToolUse).
 
 A Write / Edit / MultiEdit / NotebookEdit whose target is an EXISTING regular file
-under the workspace's ``Projects/``, ``Knowledge/Library/`` or ``.context/``
+under the workspace's ``Projects/``, ``Knowledge/{Library,Internal,Personal}/`` or ``.context/``
 (``config.get_swarmws()``) has that file copied by ``core.preserve.preserve_file``
 first; the call then goes ahead, and the agent is told the one-line restore command to
 keep (it does not report each save in chat: an overwrite of a DDD or Library file is
@@ -42,7 +42,8 @@ _TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 _TIMEOUT_S = 10.0
 _GATE = "overwrite_preserve_hook"
 #: the workspace stores whose files are saved before an overwrite
-_STORE_DIRS = (("Projects",), ("Knowledge", "Library"), (".context",))
+_STORE_DIRS = (("Projects",), ("Knowledge", "Library"), ("Knowledge", "Internal"), ("Knowledge", "Personal"),
+               (".context",))
 
 
 def _under(path: str, root: str) -> bool:

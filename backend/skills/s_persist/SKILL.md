@@ -1,6 +1,6 @@
 ---
 name: persist
-description: "Save knowledge to the right store (DDD docs, MEMORY.md, Knowledge/Library, EVOLUTION.md) by content type. TRIGGER: \"remember\", \"persist\", \"沉淀\", \"record this\", \"save lessons\". NOT FOR: governance rules (s_self-evolution)."
+description: "Save knowledge to the right store (DDD docs, MEMORY.md, Knowledge/Internal, EVOLUTION.md) by content type. TRIGGER: \"remember\", \"persist\", \"沉淀\", \"record this\", \"save lessons\". NOT FOR: governance rules (s_self-evolution)."
 tier: always
 ---
 # Persist — Unified Knowledge Routing

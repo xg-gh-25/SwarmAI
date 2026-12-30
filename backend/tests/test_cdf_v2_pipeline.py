@@ -72,7 +72,7 @@ def test_the_users_words_reach_memory_and_a_unit_without_them_the_general_brain(
 def test_a_project_without_a_ddd_goes_to_the_general_brain(tmp_path, words):
     decision = run_unit_v2(row(cognition(scope="project:Widget"), project_hint="Widget"), tmp_path)
     assert (decision.destination.store, decision.destination.relative_path) == (
-        "COMMON_DDD", "Knowledge/Library/widget.md")
+        "COMMON_DDD", "Knowledge/Internal/widget.md")
 
 
 @pytest.mark.parametrize(

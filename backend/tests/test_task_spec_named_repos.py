@@ -127,13 +127,14 @@ def test_the_cap_is_a_smoke_alarm_that_says_how_to_narrow(ws):
     assert task_repos.parse([{"url": f"https://github.com/a/r{i}"} for i in range(N)])
 
 
-def test_private_needs_follow_the_repositories_the_task_carries(ws):
+def test_an_internal_repository_the_brain_binds_decides_whatever_the_task_carries(ws):
     b = _big_brain(ws)
     text = (b / "bindings.yaml").read_text().replace("  - repo: pkg01\n    kind: external\n",
                                                      "  - repo: pkg01\n    kind: internal\n")
     (b / "bindings.yaml").write_text(text)
     assert _build(ws, "Big", "x", "done")["private"] == ["pkg01 is an internal repository"]
-    assert _build(ws, "Big", "x", "done", repos=["pkg05"])["private"] == []
+    assert _build(ws, "Big", "x", "done", repos=["pkg05"])["private"] == [
+        "pkg01 is an internal repository"]
 
 
 # ── the dispatch ─────────────────────────────────────────────────────────────

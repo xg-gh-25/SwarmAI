@@ -311,7 +311,7 @@ def test_a_scope_naming_no_project_still_goes_to_the_general_brain(tmp_path, sco
     from tests.test_cdf_refactor import _row
     decision = run_unit_v2(_row(_lesson(scope)), _ws(tmp_path))
     d = decision.destination
-    assert (d.store, d.relative_path) == ("COMMON_DDD", f"Knowledge/Library/{slug}.md"), d
+    assert (d.store, d.relative_path) == ("COMMON_DDD", f"Knowledge/Internal/{slug}.md"), d
 
 
 def test_a_hive_lesson_scoped_to_a_part_of_its_brain_is_not_refused(tmp_path):

@@ -264,7 +264,9 @@ Your workspace lives at `~/.swarm-ai/SwarmWS/` and is git-tracked automatically.
 | `Knowledge/Notes/` | Quick notes, jottings, ideas |
 | `Knowledge/Reports/` | Research reports, analyses |
 | `Knowledge/Meetings/` | Meeting notes and summaries |
-| `Knowledge/Library/` | Reference material |
+| `Knowledge/Library/` | The library you curate. Counts as public: may go to every Hive of yours |
+| `Knowledge/Internal/` | What SwarmAI learns outside any project, and the links it keeps. Not public |
+| `Knowledge/Personal/` | Your own private documents: on this computer and your own SSH machine only |
 | `Knowledge/DailyActivity/` | Auto-generated session logs |
 | `Projects/` | Project folders with DDD documents |
 | `Attachments/` | Downloaded files, exports |

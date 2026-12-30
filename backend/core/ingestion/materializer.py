@@ -26,7 +26,7 @@ _CONTEXT_NAMES = frozenset(
     for spec in CONTEXT_FILES
     if spec.filename in {"MEMORY.md", "EVOLUTION.md", "STEERING.md", "USER.md", "TOOLS.md", "TIMELINE.md"}
 )
-_KNOWLEDGE_ROOTS = ("Notes", "Library", "Learned", "Inbox")
+_KNOWLEDGE_ROOTS = ("Notes", "Library", "Internal", "Personal", "Learned", "Inbox")
 
 
 def _resolved(path: Path | str) -> Path:

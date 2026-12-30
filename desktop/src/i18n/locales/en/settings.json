@@ -111,6 +111,9 @@
       },
       "inbox": {
         "title": "Channels the Inbox reads for you"
+      },
+      "hives": {
+        "title": "Hives in the cloud"
       }
     },
     "grant": {
@@ -136,6 +139,11 @@
     "off": {
       "bot_paused": "Running",
       "inbox_source": "Not read"
+    },
+    "cloud": {
+      "title": "EC2 Hives and Elastic Workers take only public content",
+      "on": "A project counts as internal until you mark it public on its Brain page, and stays on your own machines. Everything in Knowledge/Library counts as public.",
+      "off": "They take everything you did not mark private. On: only what is public goes there. Everything in Knowledge/Library counts as public. What is there already stays until you remove it."
     }
   }
 }

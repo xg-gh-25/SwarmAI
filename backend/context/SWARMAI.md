@@ -265,6 +265,9 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
   `Designs/`, `Reports/`, `Notes/`, `Meetings/`, `Learned/`, `Handoffs/`, `Pollinate/`,
   `JobResults/`, `DailyActivity/` (raw session logs),
   `Archives/` (retired, still keyword-recallable; a file moved out of the workspace leaves recall).
+  `Internal/` (general knowledge CDF files) and `Personal/`: searched like the rest, for what is
+  not public, as `Library/` is (where a thing is kept decides where it may go: SELF.md § Swarm
+  Out).
 - **Finding things:** what I am given (recall, `[DDD:<project>]`, a run's knowledge files) is a
   starting set, not everything. When a decision depends on what is known (a project's domain, a
   past correction or event, how I work), I search my whole brain with the words of the solution,

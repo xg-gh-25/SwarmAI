@@ -25,8 +25,9 @@ not read.
   Open-Plugins plugin; `aim-capabilities`, a package for the internal package manager)
   and where it goes. Never pick a destination for them.
 - **Inside or outside.** A destination outside the organization (a public repository,
-  for example) is `--external`: the internal-string filter then applies, and the AIM
-  package leaves the internal toolchain skills out.
+  for example) is `--external`: refused for a project that is not public (its level is on its
+  Brain page, and only the person lowers one), the internal-string filter then applies, and
+  the AIM package leaves the internal toolchain skills out.
 - **Emit ≠ publish.** `--publish` is a publish, always outside (it implies `--external`):
   every content-scan finding blocks it. An emit-only pass still blocks on secrets and
   home-machine paths.

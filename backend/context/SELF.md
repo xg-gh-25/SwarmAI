@@ -100,7 +100,13 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
 - **Swarm Out** (`core/swarm_out*`, `core/carriers/`; `s_swarm-out`) — how a task runs on a Hive.
   Placement: a running machine of the person's own over SSH with room, then Elastic Workers (one
   microVM per task), then a running EC2 Hive, then a stopped one, which it starts; an
-  internal project runs only on the person's own machine, never on Elastic Workers or EC2. That
+  internal project runs only on the person's own machine, never on Elastic Workers or EC2. Where a
+  thing is kept decides where it may go (`core/content_level`): a project has a level (public,
+  internal, private: its Brain page), `Knowledge/Library` is public (CDF never
+  writes there), `Knowledge/Internal` internal (where CDF files general knowledge),
+  `Knowledge/Personal` private. EC2 and Elastic Workers never get what is private, and nothing
+  above public while the person's switch "only public content" is on. Only the person
+  lowers a level or changes the switch. The person's own
   machine holds the documents of the person's workspace and does what this computer does
   (`core/workspace_mirror`). Every Hive gets the task text, the Brain, the files the task names and
   each repository at this machine's commit. No Hive gets the conversation. Its

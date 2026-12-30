@@ -791,17 +791,22 @@ def write_actor(http: Request, *targets: Path) -> str:
     caller checks every workspace write route makes (``request.state.caller``,
     core/caller_identity.py): a context file read into every prompt is the person's to
     edit from the app (``require_person``: 403 for an agent, a job or the system; an
-    agent's file-tool write to one is staged by governance_file_gate instead); a job may
+    agent's file-tool write to one is staged by governance_file_gate instead); so is a
+    project's ``.project.json``, which holds its level (core/content_level; an agent has
+    the project routes and ``PUT /api/ddd/brains/{name}/level``); a job may
     not write what its own sandbox may not (``caller_policy.refuse_job_path``). Returns
     ``user`` for the person, else the caller's label."""
     from core.bots import plugins
     from core.caller_policy import refuse_job_path
+    from core.content_level import holds_level
     caller = caller_identity.of_request(http)
     for target in targets:
         if plugins.holds_private(target):
             caller_identity.require_person(caller, "changing a Bot's private folder")
         if _holds_context_file(target):
             caller_identity.require_person(caller, "editing a context file read into every prompt")
+        if holds_level(target):
+            caller_identity.require_person(caller, "editing the file that holds a project's level")
         refuse_job_path(caller, target)
     return caller_identity.journal_actor(caller)
 
@@ -2396,10 +2401,14 @@ async def rename_item(request: FolderRenameRequest, http: Request):
             )
 
         def _governed_rename() -> None:
-            # two journaled governed edits; a crash between them leaves a copy, never a loss
+            # two journaled governed edits; a crash between them leaves a copy, never a loss. The
+            # entries' history follows in between (ingestion/rehome): the second edit ends what
+            # still names an entry of the old file
+            from core.ingestion.rehome import follow_document
             data = old_target.read_bytes()
             apply_user_edit(new_target, data, expected_revision="", actor=actor,
                             moved_from=old_target)
+            follow_document(old_target, new_target, expanded_path)
             # the revision of the bytes copied: a change made since refuses the delete
             apply_user_edit(old_target, None, expected_revision=hashlib.sha256(data).hexdigest(),
                             actor=actor)

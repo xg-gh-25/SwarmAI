@@ -14,7 +14,7 @@ the General Brain. ``rehome`` moves each one there:
    out of the store its producer declared (``destination.rerouted_from``), whose scope is in
    ``pipeline_v2.GENERAL_SUBJECTS``, that is not ``cited_external`` now, whose recorded basis
    (``unit_basis``) is not ``external``, whose entry is still in force in the file it was
-   written to, learned in a Brain that binds no internal repository
+   written to, learned in a Brain that is public
    (``pipeline_v2.internal_brain``: the General Brain reaches every Hive), and that has no
    ``unit_rehome`` row yet. A unit that is none of these, or whose new home already holds
    its text (``relations_v2.restated``), is recorded as staying (``left`` with its reason)
@@ -38,11 +38,17 @@ again, except one left for where its evidence came from (``cited_external``,
 the rule it was judged by), which is judged once more under the rule in force. ``provenance_backlog`` runs it from the daily maintenance after a verified backup;
 ``python -m core.ingestion.rehome --dry-run`` prints the plan and writes nothing.
 
+**A document a person moves** between the Knowledge folders (the workspace's rename route) takes
+its entries along (``follow_document``): each has a ``moved`` row naming where it is now, and
+what supported or named it follows, so an override, a repeat or a withdrawal decided before
+the move applies at the new place, and nothing reads the move as entries taken out.
+
 A relation recorded after a unit moved that names the unit's old place is recorded at its
 current place (``current_anchor``, asked by ``writer._write_relations``); ``follow_moves``
 (``--follow-moves``) makes the rows recorded before that rule name it too.
 
-Public: ``rehome``, ``remaining``, ``current_anchor``, ``follow_moves``, ``main``,
+Public: ``rehome``, ``remaining``, ``current_anchor``, ``homes``, ``follow_document``,
+``follow_moves``, ``main``,
 ``ensure_table``, ``EVENT``, ``PER_PASS``.
 """
 from __future__ import annotations
@@ -196,9 +202,9 @@ def _plan(row: dict, root: Path) -> dict:
     vector.pop("fold", None)
     decision["version_vector"] = vector
     plan.update(from_anchor=old_anchor, to=home.relative_path, decision=decision, destination=home)
-    target = root / home.relative_path
-    if target.is_file():
-        known = relations_v2._entries_of(target, root)
+    known = [e for rel in contracts_v2.general_twins(home.relative_path) if (root / rel).is_file()
+             for e in relations_v2._entries_of(root / rel, root)]
+    if known:
         if relations_v2.restated(unit.title, unit.what, known, home.relative_path) is not None:
             plan["left"] = "restated_at_home"
     return plan
@@ -340,8 +346,9 @@ def _follow_relations(conn: sqlite3.Connection, old_anchor: str, new_anchor: str
 
 def current_anchor(conn: sqlite3.Connection, anchor: str, workspace_root: Path | str) -> str:
     """Where the entry *anchor* names is now: its anchor at its new home when it names a
-    unit this module moved (a ``moved`` row whose old file is *anchor*'s, under the same
-    cand identity), else *anchor*. The writer asks this of every relation it records
+    unit that moved (a ``moved`` row under the same cand identity: this module's move, or a
+    person's of its document; the row says where the unit is now, so any earlier place of it
+    leads there), else *anchor*. The writer asks this of every relation it records
     (``writer._write_relations``): a replayed decision carries the anchors its first review
     declared, and the old block of a moved entry is still in its file's archive copies, so
     the old anchor would be taken for a live entry."""
@@ -359,7 +366,7 @@ def current_anchor(conn: sqlite3.Connection, anchor: str, workspace_root: Path |
         unit_id = identity[len("cand:"):]
         row = conn.execute("SELECT from_path, to_path FROM unit_rehome WHERE unit_id=? "
                            "AND state='moved'", (unit_id,)).fetchone()
-        if row is None or str(row[0]) != path_value or not row[1] or str(row[1]) == path_value:
+        if row is None or not row[1] or str(row[1]) == path_value:
             return current
         from .overrides import _cdf_anchor
         cand = unit_id[:-len(".unit")] if unit_id.endswith(".unit") else unit_id
@@ -368,6 +375,51 @@ def current_anchor(conn: sqlite3.Connection, anchor: str, workspace_root: Path |
             return current
         current = moved
     return current
+
+
+def homes(conn: sqlite3.Connection, unit_ids: list[str]) -> dict[str, str]:
+    """``{unit id: the file it is in now}`` of the units in *unit_ids* that moved."""
+    if not unit_ids or not _table(conn, "unit_rehome"):
+        return {}
+    out: dict[str, str] = {}
+    for i in range(0, len(unit_ids), 500):
+        part = unit_ids[i:i + 500]
+        out.update((str(u), str(p)) for u, p in conn.execute(
+            f"SELECT unit_id, to_path FROM unit_rehome WHERE state='moved' AND to_path IS NOT NULL "
+            f"AND unit_id IN ({','.join('?' * len(part))})", part))
+    return out
+
+
+def follow_document(old: Path, new: Path, workspace_root: Path | str) -> int:
+    """The entries of the document *old* are in *new* now (a copy of it, the old file still
+    there: a move's first half): record each one's new place, and make what supported or named
+    it name that. How many entries. Run again it changes nothing."""
+    from .provenance import ORIGIN_RULE
+    from .store import connect_rw
+    from .units import parse_units
+    root = Path(workspace_root).resolve()
+    before = {u.identity: u.anchor for u in parse_units(Path(old), root=root)}
+    moved = [(u.identity[len("cand:"):], before[u.identity], u.anchor) for u in parse_units(Path(new), root=root)
+             if str(u.identity).startswith("cand:") and u.identity in before]
+    if not moved:
+        return 0
+    conn = connect_rw()
+    try:
+        ensure_table(conn)
+        for unit_id, was, now in moved:
+            conn.execute("UPDATE OR IGNORE claim_support SET claim_anchor=? WHERE claim_anchor=? AND inactive=0",
+                         (now, was))
+            _follow_relations(conn, was, now)
+            conn.execute(
+                "INSERT INTO unit_rehome(unit_id,from_path,from_anchor,to_path,state,reason,at,rule) "
+                "VALUES(?,?,?,?,'moved','document_moved',?,?) ON CONFLICT(unit_id) DO UPDATE SET "
+                "from_path=excluded.from_path,from_anchor=excluded.from_anchor,to_path=excluded.to_path,"
+                "state=excluded.state,reason=excluded.reason,at=excluded.at,rule=excluded.rule",
+                (unit_id, was.split("#", 1)[0], was, now.split("#", 1)[0], _now(), ORIGIN_RULE))
+        conn.commit()
+    finally:
+        conn.close()
+    return len(moved)
 
 
 def follow_moves(conn: sqlite3.Connection, workspace_root: Path | str, *,

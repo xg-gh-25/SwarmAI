@@ -18,7 +18,7 @@ import pytest
 
 from tests.test_cdf_refactor import _cog, _row, _ws, user_check_agrees  # noqa: F401
 
-GENERAL = "Knowledge/Library/agent-self-knowledge.md"
+GENERAL = "Knowledge/Internal/agent-self-knowledge.md"
 EARLIER = ("- [correction] **Called a constant dead after grepping only production code** "
            "a test imported it. <!-- cand:cand-111111111111111111111111.unit -->")
 
@@ -33,7 +33,8 @@ def _general(ws: Path) -> None:
     lib = ws / "Knowledge" / "Library"
     lib.mkdir(parents=True, exist_ok=True)
     from core.ingestion.writer import _multi_unit_frontmatter
-    (lib / "agent-self-knowledge.md").write_text(
+    (ws / GENERAL).parent.mkdir(parents=True, exist_ok=True)
+    (ws / GENERAL).write_text(
         _multi_unit_frontmatter("Agent Self Knowledge", "the writer's own header")
         + f"# Agent Self Knowledge\n\n## {home.section}\n\n" + EARLIER + "\n", encoding="utf-8")
     (lib / "org-chart.md").write_text("# Org chart\n\n## People\n\n- [model] **Bo** manager\n",

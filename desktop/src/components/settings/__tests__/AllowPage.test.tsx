@@ -29,6 +29,8 @@ vi.mock('../../../services/ship', () => ({
   shipService: { setGrant: (...a: unknown[]) => setGrant(...a) },
 }));
 
+const setCloud = vi.fn();
+vi.mock('../../../services/hive', () => ({ hiveService: { setCloudPublicOnly: (...a: unknown[]) => setCloud(...a) } }));
 const roster = vi.fn();
 vi.mock('../../../services/bots', () => ({ botsService: { roster: () => roster() } }));
 
@@ -73,7 +75,7 @@ const events: { type: string; detail: unknown }[] = [];
 const listen = (e: Event) => events.push({ type: e.type, detail: (e as CustomEvent).detail });
 
 beforeEach(() => {
-  for (const m of [get, setGrant, roster]) m.mockReset();
+  for (const m of [get, setGrant, setCloud, roster]) m.mockReset();
   roster.mockResolvedValue({ bots: [], channels_readable: true });
   get.mockResolvedValue(reply());
   events.length = 0;
@@ -118,6 +120,26 @@ describe('AllowPage — what it shows', () => {
     expect(screen.getByTestId('human-row-inbox_source:mail').textContent).not.toContain('Default');
     fireEvent.click(screen.getByTestId('human-open-inbox_source:mail'));
     expect(events.find((e) => e.type === OPEN_BOT_EVENT)?.detail).toMatchObject({ bot: 'inbox', tab: 'settings' });
+  });
+
+  it('whether the cloud ones take only public content is a switch among the Hives, the other Hive rows not listed', async () => {
+    const at = (on: boolean) => {
+      const r = reply();
+      r.settings.push(row({ id: 'cloud_public_only', key: 'cloud_public_only', group: 'hives', value: on, default: false, change: endpoint('PUT', '/api/hive/cloud-public-only') }));
+      return r;
+    };
+    get.mockResolvedValueOnce(at(false)).mockResolvedValue(at(true));
+    setCloud.mockRejectedValueOnce(new ApiError({ code: 'HTTP_403', message: 'only the person' }, 403)).mockResolvedValue(undefined);
+    show(<AllowPage />);
+    const it = await screen.findByTestId('human-cloud-switch');
+    expect(screen.queryByTestId('human-row-hive_elastic_standby')).toBeNull();
+    expect(it).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(it);
+    await waitFor(() => expect(screen.getByTestId('human-cloud-public-only').textContent).toContain('Not saved'));
+    expect(it).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(it);
+    await waitFor(() => expect(screen.getByTestId('human-cloud-switch')).toHaveAttribute('aria-checked', 'true'));
+    expect(setCloud).toHaveBeenLastCalledWith(true);
   });
 
   it('a kind of setting this page does not know still says what it is', async () => {

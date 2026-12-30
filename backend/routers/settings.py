@@ -51,7 +51,9 @@ _ELASTIC_HIVE_KEYS = frozenset({"hive_elastic_standby", "hive_agentcore_image", 
 #: set by the person in config.json by hand: where the internal toolkit is read from
 #: (core/internal_toolkit). Through this route an agent could point it at a directory it
 #: writes, and choose the skills, gates and code host profiles SwarmAI reads.
-_PERSON_ONLY_KEYS = frozenset({"internal_toolkit_dir"})
+#: ``cloud_public_only``: whether content above public may go to a cloud machine
+#: (core/content_level), written only by PUT /api/hive/cloud-public-only.
+_PERSON_ONLY_KEYS = frozenset({"internal_toolkit_dir", "cloud_public_only"})
 
 #: written only by ``POST /api/system/auth-method``, which checks the value and re-derives
 #: the SwarmAI account from it; through this route either would be stored unchecked.

@@ -49,13 +49,11 @@ def test_everything_of_the_persons_comes_and_nothing_of_the_machines_goes(tmp_pa
         os.utime(dest / rel, (later, later))
     mark, synced = tmp_path / "mark", tmp_path / "synced"
     mark.write_text("now")
-    # a Brain's synced files are the Brain sync's; what its .hive-ignore keeps from other Hives comes
+    # a Brain's synced files are the Brain sync's; a list of an older version stays behind
     _write(ws, "Projects/P/2-understanding/TECH.md", "Projects/P/3-gates/g [1].py", "Projects/P/3-gates/g 1.txt~",
-           "Projects/P/2-understanding/mine.md")
-    _write(ws, "Projects/P/.hive-ignore", text="2-understanding/mine.md\n")
+           "Projects/P/.hive-ignore")
     synced.write_text("\n".join(wm._brain_files(ws, ["P"])))
-    persons += ("Projects/P/2-understanding/mine.md",)
-    not_persons += ("Projects/P/2-understanding/TECH.md", "Projects/P/3-gates/g [1].py")
+    not_persons += ("Projects/P/.hive-ignore", "Projects/P/2-understanding/TECH.md", "Projects/P/3-gates/g [1].py")
     commands = wm._commands(ws, f"{dest}/", mark, synced)
     assert commands[-1][-1].endswith(app_role.COPY_MARK.as_posix())
     for cmd in commands:
@@ -146,19 +144,6 @@ def test_a_named_picture_goes_to_the_persons_machine_and_a_named_document_is_the
     assert task_files.select(text, tmp_path, tmp_path / "Projects/P", mirrored=True) == (["Knowledge/Designs/shot.png"], [])
 
 
-def test_a_file_a_hive_ignore_keeps_home_is_no_change_of_the_synced_brain(tmp_path, monkeypatch):
-    from core import brain_sync
-    monkeypatch.setenv("SWARMAI_MODE", "hive")
-    _write(tmp_path, "Projects/P/2-understanding/mine.md", "Projects/P/2-understanding/gone.md")
-    _write(tmp_path, "Projects/P/.hive-ignore", text="2-understanding/mine.md\n")
-    files = {"2-understanding/TECH.md": b"tech"}
-    digest = brain_sync.content_digest(files)
-    brain_sync.install(tmp_path, "P", files, digest)
-    assert brain_sync.installed_state(tmp_path, "P")["current_digest"] == digest
-    assert (tmp_path / "Projects/P/2-understanding/mine.md").is_file()
-    assert not (tmp_path / "Projects/P/2-understanding/gone.md").exists()
-
-
 def test_the_copied_knowledge_is_indexed_once_per_copy(tmp_path, monkeypatch):
     from core import project_registry
     from hooks.context_health_hook import ContextHealthHook
@@ -185,9 +170,9 @@ def test_the_copied_knowledge_is_indexed_once_per_copy(tmp_path, monkeypatch):
     ("make it like `Projects/In/deliverables/mock.html`", True), ("look at every project in `Projects/`", True),
     ("make it like `Projects/Out/deliverables/mock.html`", False)])
 def test_a_correction_takes_no_internal_project_to_a_machine_that_is_not_the_persons(tmp_path, monkeypatch, text, refused):
-    from core import project_registry, swarm_out, task_spec
+    from core import project_registry, swarm_out
     monkeypatch.setattr(project_registry, "get_swarmws", lambda: tmp_path)
-    monkeypatch.setattr(task_spec, "is_internal", lambda d: d.name == "In")
+    _write(tmp_path, "Projects/In/bindings.yaml", text="bindings: [\n")      # nobody can read it: internal
     _write(tmp_path, "Projects/In/deliverables/mock.html", "Projects/Out/deliverables/mock.html")
     row = {"project_agent": {"brain": "Out"}}
     if refused:                                          # sent with the first round: sent again with the next
@@ -202,10 +187,10 @@ def test_a_correction_takes_no_internal_project_to_a_machine_that_is_not_the_per
 
 
 def test_bindings_nobody_can_read_are_an_internal_projects(tmp_path):
-    from core import task_spec
-    assert not task_spec.is_internal(tmp_path)
+    from core import content_level, task_spec
+    assert not content_level.floor(tmp_path) and not task_spec.private_needs(tmp_path, {"skills": []})
     _write(tmp_path, "bindings.yaml", text="bindings: [\n")
-    assert task_spec.is_internal(tmp_path) and task_spec.private_needs(tmp_path, {"skills": []})
+    assert content_level.floor(tmp_path) and task_spec.private_needs(tmp_path, {"skills": []})
 
 
 def test_the_persons_machine_reads_their_memory_and_refuses_nothing(tmp_path, monkeypatch):

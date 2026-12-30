@@ -11,6 +11,7 @@ The read handlers:
                                              the last 7 days).
   GET  /api/ddd/brains/{name}              → Brain view: six-section breakdown +
                                              per-entry type/section of ② docs.
+  PUT  /api/ddd/brains/{name}/level        → The project's level (core/content_level).
   GET  /api/ddd/brains/{name}/knowledge    → What the Brain learned: CDF-written
                                              entries by layer and type (core/brain_knowledge).
   GET  /api/ddd/brains/{name}/distribution → Distribute: the last output + its freshness.
@@ -47,6 +48,7 @@ Design conformance:
 from __future__ import annotations
 
 import asyncio
+import json
 from core import executors
 import logging
 import os
@@ -816,6 +818,8 @@ def _brain_detail(project_dir: Path) -> dict:
     # projectAgent = the ⑤ Project Agent definition (project-agent.yaml), parsed and
     # validated; None when the Brain has none yet. One small file read, on open only.
     state["projectAgent"] = _agent_view(project_dir)
+    from core import content_level
+    state["level"] = content_level.view(project_dir.parent.parent, project_dir.name)
     return state
 
 
@@ -1062,7 +1066,63 @@ async def get_brain(name: str) -> dict:
     detail = await executors.run_nav(_detail_or_none)
     if detail is None:
         raise HTTPException(status_code=404, detail=f"No such DDD brain: {name}")
+    detail["level"] = await _with_switch(detail["level"])
     return detail
+
+
+async def _with_switch(level: dict) -> dict:
+    """The level view with whether Settings lists the person's switch (core/human_settings):
+    the page names a way to it only then."""
+    from core.human_settings import cloud_row_listed
+    try:
+        listed = await cloud_row_listed()
+    except Exception as exc:  # noqa: BLE001 -- the Hives' store cannot be read: no way named, the page still opens
+        logger.warning("ddd_brain: Hives not read (%s)", type(exc).__name__)
+        listed = False
+    return {**level, "switch": listed}
+
+
+class LevelBody(BaseModel):
+    level: Literal["public", "internal", "private"]
+
+
+@router.put("/brains/{name}/level")
+async def set_brain_level(name: str, body: LevelBody, request: Request) -> dict:
+    """Write the project's level (core/content_level): who raises it is anyone; toward public
+    it is the person's (403 for anyone else). 409 below what holds the project up (an internal
+    repository, bindings nobody can read, an internal toolchain skill). Answers what
+    ``GET /brains/{name}`` says as ``level``."""
+    from core import caller_identity, content_level
+    from core.swarm_workspace_manager import swarm_workspace_manager
+
+    caller = caller_identity.of_request(request)
+
+    def _checked() -> tuple[Path, str]:
+        project_dir = _resolve_brain_dir(name)
+        if project_dir is None:
+            raise HTTPException(status_code=404, detail=f"No such DDD brain: {name}")
+        ws = project_dir.parent.parent
+        if content_level.lowers(ws, project_dir.name, body.level):
+            caller_identity.require_person(caller, "lowering a project's level toward public")
+        held = content_level.floor(project_dir) if body.level == "public" else []
+        if held:
+            raise HTTPException(status_code=409, detail=f"{project_dir.name} stays internal: "
+                                + "; ".join(content_level.floor_words(held)))
+        try:
+            meta = json.loads((project_dir / ".project.json").read_text(encoding="utf-8"))
+            return project_dir, str(meta["id"])
+        except (OSError, ValueError, KeyError, TypeError):
+            raise HTTPException(status_code=409, detail=f"{project_dir.name}'s .project.json cannot be read") from None
+
+    project_dir, project_id = await executors.run_nav(_checked)
+    ws = project_dir.parent.parent
+    try:
+        await swarm_workspace_manager.update_project(project_id, {"level": body.level},
+                                                     source=caller_identity.journal_actor(caller),
+                                                     workspace_path=str(ws))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    return await _with_switch(await executors.run_nav(content_level.view, ws, project_dir.name))
 
 
 @router.get("/brains/{name}/eval")

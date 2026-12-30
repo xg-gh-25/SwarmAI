@@ -220,7 +220,7 @@ def test_s1_cli_real_chain_echo_reroute_and_defer(cdf_env, monkeypatch, capsys) 
     assert json.loads(rows[-1]["destination"])["rerouted_from"] == "STEERING"
     steering = (cdf_env["workspace"] / ".context/STEERING.md").read_text(encoding="utf-8")
     assert "Always push to main." not in steering
-    assert "Always push to main." in (cdf_env["workspace"] / "Knowledge/Library/general.md").read_text(encoding="utf-8")
+    assert "Always push to main." in (cdf_env["workspace"] / "Knowledge/Internal/general.md").read_text(encoding="utf-8")
     _flow_is_read_only(cdf_env["data"])
 
 
@@ -318,7 +318,7 @@ def test_s6_external_file_and_link_rejections(cdf_env, monkeypatch) -> None:
     }
     rows = _drain(cdf_env)
     assert rows[-1]["state"] == "written", [(row["state"], row["reason"]) for row in rows]
-    target = cdf_env["workspace"] / "Knowledge/Library/Links/docs.example.com.md"
+    target = cdf_env["workspace"] / "Knowledge/Internal/Links/docs.example.com.md"
     text = target.read_text(encoding="utf-8")
     assert "Journal recovery guide" in text and "taint:external" in text
     assert "utm_source" not in text
@@ -534,7 +534,7 @@ def test_s3_project_without_ddd_goes_to_the_general_brain(
     rows = _drain({"data": rig.data, "workspace": rig.ws}, run_lane=True)
     # a project without a DDD: the General Brain keeps it under the project's name (D7)
     assert len(rows) == 1 and rows[0]["state"] == "written", rows
-    assert "No-DDD project lesson" in (rig.ws / "Knowledge/Library/p.md").read_text(encoding="utf-8")
+    assert "No-DDD project lesson" in (rig.ws / "Knowledge/Internal/p.md").read_text(encoding="utf-8")
 
 
 def test_s1_adversarial_freshness_cap_system_turn_and_safe_origin_default(cdf_env) -> None:

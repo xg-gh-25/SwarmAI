@@ -102,6 +102,10 @@
 .br-about { max-width: 110ch; margin-top: 2px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
 .br-about .lk-act { margin-left: 6px; }
 .br-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.br-level { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-secondary); }
+.br-level > p { flex-basis: 100%; }
+.br-level > p:empty { display: none; }
+.br-level .br-failed { color: var(--color-error); }
 .br-add { margin-bottom: 24px; padding: 18px 20px; }
 .br-members { margin: 0 -8px; }
 .br-members .lk-row { padding: 7px 6px 7px 8px; }

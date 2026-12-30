@@ -14,6 +14,7 @@ export type HumanGroup = 'delivery' | 'hives' | 'aws' | 'bots' | 'inbox';
 /** The kinds of setting (backend ``SETTINGS``): only the person's own decisions. */
 export type HumanSettingKey =
   | 'ship_grant'
+  | 'cloud_public_only'
   | 'hive_elastic_standby' | 'hive_elastic_account' | 'hive_fleet' | 'ssh_machine'
   | 'aws_account'
   | 'bot_paused'

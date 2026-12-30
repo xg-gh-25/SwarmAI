@@ -261,6 +261,8 @@ _STATIC: "tuple[Op, ...]" = (
     _op("hive.elastic.disable", "DELETE", f"{_HV}/elastic/{{location_id}}", _P, "irreversible"),
     # the person's Elastic Workers switch and account choice (Swarm Out › settings)
     _op("hive.elastic.standby", "PUT", f"{_HV}/elastic/standby", _P, "off_machine"),
+    # whether EC2 Hives and Elastic Workers take only public content (core/content_level)
+    _op("hive.cloud_public_only", "PUT", f"{_HV}/cloud-public-only", _P, "change"),
     # SSH machines (hive/ssh_provisioner; design 2026-11-24-swarm-out-ssh-machine §5.3):
     # adding one installs software on the person's machine and creates a role in the
     # account, and its settings decide what runs with the person's identity there, so these

@@ -27,6 +27,7 @@ doors that write events) and ``unit_text`` (what a unit is ranked by).
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,16 +93,16 @@ _GENERAL_CACHE: dict[str, tuple[tuple[int, int], list["Entry"] | None]] = {}
 
 def _general_brain(workspace: Path) -> list[tuple[Path, list["Entry"]]]:
     """The General Brain documents CDF writes into (``route_general``) with their entries:
-    the top-level Library documents that hold a CDF entry. A Library document no unit was
+    the top-level documents of its two folders (``contracts_v2.GENERAL_BRAIN_DIRS``) that hold
+    a CDF entry. A Library document no unit was
     ever written to (an org chart, a standard) and a reference CDF wrote (its header
     names the one candidate it came from) are not part of it. Parsed once per version of
     a file (its mtime and size)."""
-    lib = Path(workspace) / "Knowledge" / "Library"
-    if not lib.is_dir():
-        return []
+    from .contracts_v2 import GENERAL_BRAIN_DIRS
+    folders = [Path(workspace) / d for d in GENERAL_BRAIN_DIRS]
     out: list[tuple[Path, list[Entry]]] = []
     seen = set()
-    for path in sorted(lib.glob("*.md")):
+    for path in [p for d in folders for p in sorted(d.glob("*.md"))]:
         try:
             st = path.stat()
         except OSError:
@@ -119,7 +120,7 @@ def _general_brain(workspace: Path) -> list[tuple[Path, list["Entry"]]]:
             _GENERAL_CACHE[key] = hit
         if hit[1] is not None:
             out.append((path, hit[1]))
-    for key in [k for k in _GENERAL_CACHE if k.startswith(str(lib)) and k not in seen]:
+    for key in [k for k in _GENERAL_CACHE if k.startswith(tuple(f"{d}{os.sep}" for d in folders)) and k not in seen]:
         del _GENERAL_CACHE[key]                       # a file that is gone
     return out
 
@@ -247,21 +248,25 @@ def corrections(entries: list[Entry]) -> list[Entry]:
     """The captured corrections, so a repeat of one is found: EVOLUTION's Corrections
     Captured, and the General Brain's ``[correction]`` entries (where a correction no user
     words back is kept, under its topic's section, e.g. "What Failed")."""
+    from .contracts_v2 import is_general_document
     return [e for e in entries
             if (e.path.endswith("EVOLUTION.md") and "Correction" in e.section)
-            or (e.path.startswith("Knowledge/Library/")
+            or (is_general_document(e.path)
                 and e.text.lstrip().startswith("- [correction]"))]
 
 
 def restated(title: str, what: str, entries: list[Entry], path: str) -> Entry | None:
-    """An entry of the file at *path* that holds the unit's title and *what* verbatim
+    """An entry of the file at *path* (of a General Brain document: of the one with its name in
+    either folder) that holds the unit's title and *what* verbatim
     (after ``withdrawn.normalize``): the same text written again is the same entry, a fact,
     not a judgment. Text shorter than ``withdrawn.MIN_RESTATED`` is never matched."""
+    from .contracts_v2 import general_twins
     from .withdrawn import MIN_RESTATED
     body = _norm(f"{title} {what}")
     if len(body) < MIN_RESTATED:
         return None
-    found = [e for e in entries if e.path == path and body in _norm(e.text)]
+    where = general_twins(path)
+    found = [e for e in entries if e.path in where and body in _norm(e.text)]
     return found[0] if len(found) == 1 else None
 
 

@@ -77,7 +77,8 @@ The person may never think to ask for a Hive, so you judge where a task runs, wh
 and again when it grows, by AGENT R1: a chat conducts, Hives execute; it stays here only when it
 is quick and a Hive does not fit. That is the one place the rule is written. `hives` lists the
 machines and which can take work now (`blocked`, `load`); `spec` says whether the task needs a
-private network (`private`) and whether a machine reaches one (`private_reach`). Dispatch it and
+private network or takes along what only the person's own machine takes (`private`) and whether
+such a machine is there (`private_reach`). Dispatch it and
 say in one line where it went and why; do not wait for an answer. A run on Elastic
 Workers or an EC2 Hive never pushes: its commits land here, and SHIP pushes them where the
 repository's ship grant is `auto`. A run on the person's own SSH machine Hive (its
@@ -345,8 +346,11 @@ numbered text options ("reply with a number"). Only this question.
    network (`spec.private` not empty: an internal repository, one cloned from a private
    host, a skill with `network: private`, an internal toolchain skill any mode of the
    Project Agent names (such a skill travels with the Brain only to an SSH machine that
-   reaches the private network, never to an EC2 Hive or Elastic Workers), or
-   `--needs-private`) is not refused by `spec`:
+   reaches the private network, never to an EC2 Hive or Elastic Workers), a file the task
+   names of such a project, or `--needs-private`; a project the person marked private, or a file
+   of one or of `Knowledge/Personal`; and, while the person's switch "EC2 Hives and Elastic
+   Workers take only public content" is on, any project or named file whose place is not public:
+   `Knowledge/Library` is, a project has its level on its Brain page) is not refused by `spec`:
    with `private_reach` false no SSH machine reaches one, so treat it as refused; with it
    true, `dispatch` places it on such a machine, and refuses it (the same card) only when
    none can take it now (for example its SSH certificate expired, or the sign-in its private

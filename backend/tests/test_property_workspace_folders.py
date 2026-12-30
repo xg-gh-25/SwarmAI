@@ -43,6 +43,8 @@ REQUIRED_KNOWLEDGE_SUBDIRS = [
     "Knowledge/Reports",
     "Knowledge/Meetings",
     "Knowledge/Library",
+    "Knowledge/Internal",
+    "Knowledge/Personal",
     "Knowledge/Archives",
     "Knowledge/DailyActivity",
     "Knowledge/Handoffs",

@@ -299,5 +299,21 @@
   "seeMore": "还想看更多",
   "share": "这周新学的占比",
   "shareLess": "少",
-  "shareMore": "多"
+  "shareMore": "多",
+  "level": "级别",
+  "level_public": "公开",
+  "level_internal": "内部",
+  "level_private": "私人",
+  "levelGoes": "其中的内容可以发到你的每一台 Hive，包括 EC2 和 Elastic Workers。",
+  "levelGoesNow": "其中的内容现在仍可以发到你的每一台 Hive：EC2 Hive 和 Elastic Workers 目前也接收内部内容。",
+  "levelSwitch": "让它们只接收公开内容",
+  "levelStays": "其中的内容只留在这台电脑，以及你自己能连到内部网络的那台机器上。",
+  "levelOldList": "它还有一个 .hive-ignore，这个文件已不再读取，所以现在不会发到 EC2 Hive 和 Elastic Workers：把其中列出的文件移到 Knowledge/Internal 或 Knowledge/Personal，再删掉这个文件。",
+  "levelHeld_repository": "不能设为公开：{{name}} 是内部仓库。",
+  "levelHeld_bindings": "不能设为公开：它的 {{name}} 读不出来，无法确认没有内部仓库。",
+  "levelHeld_skill": "不能设为公开：它的 Project Agent 用到内部技能 {{name}}。",
+  "levelFailed": "级别没有改：{{why}}",
+  "levelUnset_public": "未选择（目前算公开）",
+  "levelUnset_internal": "未选择（算内部）",
+  "levelGoesHeld": "它的任务只在你自己能连到内部网络的那台机器上运行；它的文档仍可以发到你的每一台 Hive。"
 }

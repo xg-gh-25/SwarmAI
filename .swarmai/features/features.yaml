@@ -111,6 +111,16 @@ features:
       - desktop/src/components/layout/brainMapModel.ts
       - desktop/src/components/places/brain/
     spec: specs/brain-hub-bvcc.spec.ts
+  - id: brain-level-q7xd
+    title: A Brain's page says where what it holds may go, and changes it
+    reach: Click Brain in the left nav, then a cell of the honeycomb; choose a level under the Brain's name; follow the way to the switch
+    expect: The level and one line saying where it goes stand under the name; the line changes with the level and with the switch in Settings, Who may do what; the level is kept after a reload
+    target: app
+    owns:
+      - backend/core/content_level.py
+      - desktop/src/components/places/brain/BrainLevel.tsx
+      - desktop/src/components/settings/CloudContent.tsx
+    spec: specs/brain-level-q7xd.spec.ts
   - id: memory-view-h7mq
     title: Memory shows its entries and Context Files the files, and a file opens beside them
     reach: Click Brain in the left nav, then the cell Memory or the cell Context Files
