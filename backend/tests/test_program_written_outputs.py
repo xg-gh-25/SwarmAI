@@ -417,6 +417,23 @@ async def test_a_turn_that_ended_leaves_no_command_of_its_own_open(ws, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_a_foreground_command_of_a_few_seconds_is_no_background_one(ws):
+    """The CLI reports a task for it too, as recorded in fixtures/cli_stream/race_fold.jsonl
+    (L2BDb): started, ended, and only then the call's result."""
+    a, b = Chat(ws, "chat-a"), Chat(ws, "chat-b")
+    (ws.root / FILM).mkdir(parents=True)
+    a.bash(f"cd {ws.root}/{FILM} && python make.py", "slow")
+    a.task("task_started", "slow", task_type="local_bash")
+    b.bash("npm test")
+    await _seen(ws, f"{FILM}/during.html")
+    a.task("task_notification", "slow", status="completed")
+    a.ended("slow")
+    await _seen(ws, f"{FILM}/just-after.html")
+    assert await _artifacts(ws, "chat-a") == [f"{FILM}/during.html", f"{FILM}/just-after.html"]
+    assert await _artifacts(ws, "chat-b") == []
+
+
+@pytest.mark.asyncio
 async def test_a_command_a_sub_agent_left_running_outlives_it(ws, monkeypatch):
     clock = Clock(monkeypatch)
     a, b = Chat(ws, "chat-a", streaming=False), Chat(ws, "chat-b")

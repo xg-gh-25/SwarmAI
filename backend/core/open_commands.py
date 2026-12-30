@@ -109,10 +109,16 @@ class OpenCommands:
             self._cwds.popitem(last=False)
 
     def left_running(self, call_id: str) -> None:
-        """The call's work goes on as a background task, whatever its result says."""
+        """The call's work goes on as a background task: its result came and the task runs.
+        That a task started says nothing by itself: the CLI reports one for every command that
+        takes a few seconds, and ends it before the result when the command ran in the
+        foreground."""
         if call_id in self._calls:
             self._calls[call_id].ended_at = None
             self._calls[call_id].background = True
+
+    def is_over(self, call_id: str) -> bool:
+        return call_id in self._calls and self._calls[call_id].ended_at is not None
 
     def ended(self, call_id: str, background: Collection[str] = ()) -> None:
         """The call ended, and with an Agent's call what its sub-agent still had open, but for

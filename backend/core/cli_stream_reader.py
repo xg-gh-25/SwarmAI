@@ -423,8 +423,11 @@ class CliStreamReader:
         for b in msg.content if isinstance(msg.content, list) else ():
             if isinstance(b, ToolUseBlock):
                 self._open_commands.started(b.id, b.name, b.input, self._call_agent.get(b.id))
-            elif isinstance(b, ToolResultBlock) and b.tool_use_id not in self._bg_tool:
-                self._open_commands.ended(b.tool_use_id, self._bg_tool)
+            elif isinstance(b, ToolResultBlock):
+                if b.tool_use_id in self._bg_tool:      # answered, and its task still runs
+                    self._open_commands.left_running(b.tool_use_id)
+                else:
+                    self._open_commands.ended(b.tool_use_id, self._bg_tool)
 
     def _bg_untool(self, task_id: Optional[str]) -> None:
         """Drop *task_id*'s tool_use_id mapping, only if it still points at it."""
@@ -755,7 +758,8 @@ class CliStreamReader:
                                             agent=self._call_agent.get(tool) if tool else None)
                     if tool:
                         self._bg_tool[tool] = tid
-                        self._open_commands.left_running(tool)
+                        if self._open_commands.is_over(tool):    # its result came first
+                            self._open_commands.left_running(tool)
             elif sub == "task_notification" or (
                     sub == "task_updated"
                     and normalize_status(_patch_status(data)) is not None):
