@@ -1695,6 +1695,14 @@ def _build_cli_env(aws_creds: dict[str, str] | None = None) -> dict:
         if "proxy" in key.lower():
             del env[key]
 
+    # Started from a chat's own Bash (an eval by hand), this process holds the address of
+    # the chat's thinking gateway, which refuses any other session's signature with a 403;
+    # the CLI retried that until the caller's time limit. Only ours goes: an endpoint the
+    # person set stays.
+    from core.bedrock_thinking_gateway import is_gateway_url
+    if is_gateway_url(env.get("ANTHROPIC_BEDROCK_BASE_URL", "")):
+        del env["ANTHROPIC_BEDROCK_BASE_URL"]
+
     # Disable CLI auto-memory (SwarmAI owns the memory pipeline)
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     # the run's Bash goes through the exec-time wrappers (core/exec_shims), as a chat

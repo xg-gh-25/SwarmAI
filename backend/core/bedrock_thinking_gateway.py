@@ -36,6 +36,7 @@ Bedrock, delete this module + route.
 Key symbols:
 - ``router`` — FastAPI router (POST ``/bedrock-gw/model/{id}/invoke[-with-response-stream]``)
 - ``gateway_env_for_session`` — the env a desktop session's CLI gets (or {})
+- ``is_gateway_url`` — whether an address is this gateway's (headless runs drop it)
 - ``set_listen_port`` — called at startup with the daemon's port
 - ``verify_sigv4`` — pure SigV4 verification (unit-tested)
 - ``rewrite_thinking_display`` — pure body rewrite (unit-tested)
@@ -53,7 +54,7 @@ import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Optional
-from urllib.parse import parse_qsl, quote
+from urllib.parse import parse_qsl, quote, urlsplit
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -92,8 +93,9 @@ def gateway_env_for_session(
     signature to verify), desktop sessions that want the summary
     (``thinking_display == "summarized"`` — channel sessions never render it), not
     hive mode (HiveAuthMiddleware would 401 the CLI), and a known listen port.
-    Injected via ``ClaudeAgentOptions.env`` so channel / headless spawns never
-    inherit it (claude_environment writes process-global os.environ).
+    Injected via ``ClaudeAgentOptions.env`` so channel spawns never inherit it
+    (claude_environment writes process-global os.environ). A headless run started from a
+    chat's own Bash does; ``jobs.executor._build_cli_env`` drops it (``is_gateway_url``).
     """
     if config is None or _listen_port is None:
         return {}
@@ -105,6 +107,13 @@ def gateway_env_for_session(
     if os.environ.get("SWARMAI_MODE", "daemon") == "hive":
         return {}
     return {"ANTHROPIC_BEDROCK_BASE_URL": f"http://127.0.0.1:{_listen_port}{GATEWAY_PREFIX}"}
+
+
+def is_gateway_url(url: str) -> bool:
+    """Whether *url* is this gateway's address (on any port: the backend that set it may
+    not be this process)."""
+    parts = urlsplit(url.strip())
+    return parts.hostname == "127.0.0.1" and parts.path.rstrip("/") == GATEWAY_PREFIX
 
 
 # ── Body rewrite ────────────────────────────────────────────────────────────

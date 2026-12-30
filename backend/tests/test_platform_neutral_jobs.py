@@ -68,6 +68,17 @@ def test_aws_mode_injects_sigv4_without_bearer(cfg):
     assert {k: env[k] for k in SIGV4} == SIGV4
 
 
+@pytest.mark.parametrize("url, kept", [
+    ("http://127.0.0.1:18321/bedrock-gw", False),       # inherited from the chat that started it
+    ("https://bedrock.internal.example/v1", True),      # an endpoint the person set
+])
+def test_a_run_started_from_a_chat_does_not_use_the_chats_model_gateway(cfg, monkeypatch, url, kept):
+    monkeypatch.setenv("ANTHROPIC_BEDROCK_BASE_URL", url)
+    env = executor._build_cli_env({})
+    assert (env.get("ANTHROPIC_BEDROCK_BASE_URL") == url) is kept
+    assert os.environ["ANTHROPIC_BEDROCK_BASE_URL"] == url
+
+
 def test_key_mode_gets_no_credential_export_even_with_an_account(cfg, monkeypatch):
     """Chat leaves awsCredentialExport out on an API key; a job and the S7 review too."""
     from core import aws_account as aa
