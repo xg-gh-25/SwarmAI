@@ -19,11 +19,12 @@ async def feed_items(days: int, limit: int, *, accepts: Callable[[str], bool]) -
     cannot be read."""
     from core.messages import store
     from core.messages.heat import fair_share, heat_of
-    from core.messages.models import Lane
+    from core.messages.models import Lane, SourceCategory
     from core.messages.owners import owner_of
     from database import db
     since = store.ts(store.now() - timedelta(days=days))
-    rows = await db.inbox_items_since(Lane.TREND.value, since, TREND_ROWS, owner=owner_of("feed"))
+    owners = {owner_of(s["kind"]) for s in await db.inbox_list_sources() if s["category"] == SourceCategory.FEED.value}
+    rows = [r for owner in sorted(owners) for r in await db.inbox_items_since(Lane.TREND.value, since, TREND_ROWS, owner=owner)]
     items = {m.url: m for m in map(store.item_message, rows) if accepts(m.url or "")}
     return [{"url": m.url, "title": m.title, "text": m.text, "heat": heat.words() if (heat := heat_of(m)) else ""}
             for m in fair_share(items.values(), limit)]

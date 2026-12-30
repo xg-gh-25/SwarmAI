@@ -41,6 +41,7 @@ from typing import Any, Iterable, Mapping, Optional
 _ID = re.compile(r"[a-z0-9][a-z0-9-]*")
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 _WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
+_ITEM_KIND = re.compile(r"[a-z][a-z0-9_]*:[a-z0-9_-]+")
 _MODULE = re.compile(r"[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)*")
 _PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
 #: at least two names: a whole top folder of the workspace is never one Bot's
@@ -78,6 +79,8 @@ class Source:
     module: str
     #: its name in English and in Chinese
     label: "tuple[str, str]"
+    #: the kinds of its items under which several feeds are kept, told apart by their author
+    by_author: "tuple[str, ...]" = ()
 
 
 @dataclass(frozen=True)
@@ -160,7 +163,7 @@ _WORDS = re.compile(r".*\S.*", re.S)
 #: a declared mapping's class and what each of its fields is
 _DECLARED: "dict[str, tuple[type, dict[str, Any]]]" = {
     "INPUTS": (Input, {"add": bool, "keys": (_NAME,), "kept_by": _ID, "work": _NAME, "legacy": bool}),
-    "SOURCES": (Source, {"module": _MODULE, "label": (_WORDS,)}),
+    "SOURCES": (Source, {"module": _MODULE, "label": (_WORDS,), "by_author": (_ITEM_KIND,)}),
     "ACTIONS": (Action, {"work": _NAME, "as_you": bool, "choice": _NAME, "held": _WORDS}),
     "CHOICES": (Choice, {"file": _FILE, "stops": bool, "yes": (_NAME,), "words": _WORDS, "missing_is_change": bool, "before": tuple}),
 }

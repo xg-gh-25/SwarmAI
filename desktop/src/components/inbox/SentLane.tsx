@@ -20,7 +20,8 @@ import { overlayQuery, invalidateOverlay } from '../layout/overlayQueries';
 import { OverlayEmpty, OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { inboxService, type InboxBot, type SendOut, type SendsFilter } from '../../services/inbox';
 import { openExternal } from '../../utils/openExternal';
-import { Avatar, CategoryRail, ChannelPill, clockTime, dayKey, dayLabel, webUrl, type RailGroup, type RailItem } from './parts';
+import { ChannelPill } from './channel';
+import { Avatar, CategoryRail, clockTime, dayKey, dayLabel, webUrl, type RailGroup, type RailItem } from './parts';
 
 type Part = SendsFilter | 'need';
 
@@ -49,7 +50,7 @@ export function SentLane({ bot, onGotoItem, onFixChannels, notify }: {
       notify(t('ui.InboxOverlay.actionError'));
     } finally {
       setBusy(null);
-      void invalidateOverlay(qc, 'inbox');
+      void invalidateOverlay(qc, 'messages');
     }
   };
 

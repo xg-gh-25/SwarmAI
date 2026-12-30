@@ -238,7 +238,6 @@
 .bt-part:first-child { margin-top: 0; }
 .bt-from { display: flex; align-items: center; gap: 11px; font-size: var(--text-body); line-height: var(--text-body--line-height); }
 .bt-from b { display: block; font-weight: 600; color: var(--color-text); }
-.bt-from-meta { color: var(--color-text-muted); font-size: var(--text-small); }
 
 /* ── what can wait: tiles at the end of a page, a list only once asked for ── */
 .bt-rest { margin-top: 32px; }

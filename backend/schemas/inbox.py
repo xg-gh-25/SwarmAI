@@ -245,12 +245,6 @@ class ItemsActionOut(BaseModel):
     handled: int                 # items set to done (open threads of the given rows included)
 
 
-class ItemHeat(BaseModel):
-    """How hot an item is where it was found; comparable inside one unit only."""
-    value: float
-    unit: Literal["points", "stars_per_day", "stars_today", "trending", "upvotes"]
-
-
 class SourceLatency(BaseModel):
     """How long messages of a source took, over the pulled items stored in the last ``days``
     days (``store.latency_by_source``): arrival -> stored in the Inbox, and arrival -> the

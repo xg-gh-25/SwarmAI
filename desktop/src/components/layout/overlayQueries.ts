@@ -294,13 +294,13 @@ export const overlayQuery = {
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
-  // Inbox (design 2026-11-20-inbox.md §7). Every key starts ['overlay', 'inbox'] so one
-  // invalidateOverlay(qc, 'inbox') after a write refreshes the counts (which the nav
-  // badge shares), the lists and the sends together. A failed read is not retried on its
-  // own: the overlay shows Retry, and a backend without the routes stays quiet.
+  // The messages collected (design 2026-11-20-inbox.md §7), of every Bot that has any. Every key
+  // starts ['overlay', 'messages'] so one invalidateOverlay(qc, 'messages') after a write refreshes
+  // the counts (which the nav badge shares), the lists and the sends together. A failed read is not
+  // retried on its own: the overlay shows Retry, and a backend without the routes stays quiet.
   // `bot`: only what belongs to that Bot (each item belongs to exactly one)
   inboxCounts: (bot: InboxBot) => ({
-    queryKey: ['overlay', 'inbox', 'counts', bot] as const,
+    queryKey: ['overlay', 'messages', 'counts', bot] as const,
     queryFn: asks(() => inboxService.counts(bot)),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
@@ -308,32 +308,26 @@ export const overlayQuery = {
   /** `quiet`: read without what its rows do not show closed (`inboxItem` when one is opened). Part of
    *  the key: a row read so is never taken for a whole one. */
   inboxItems: (lane: LaneName, bot: InboxBot, quiet = false) => ({
-    queryKey: ['overlay', 'inbox', 'items', bot, lane, quiet ? 'quiet' : 'whole'] as const,
+    queryKey: ['overlay', 'messages', 'items', bot, lane, quiet ? 'quiet' : 'whole'] as const,
     queryFn: asks(() => (quiet ? inboxService.quietItems(lane, bot) : inboxService.items(lane, bot))),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
   /** One item whole: what a row of a quiet list says once it is opened. */
   inboxItem: (id: string) => ({
-    queryKey: ['overlay', 'inbox', 'item', id] as const,
+    queryKey: ['overlay', 'messages', 'item', id] as const,
     queryFn: asks(() => inboxService.item(id)),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
   inboxSends: (filter: SendsFilter, bot: InboxBot) => ({
-    queryKey: ['overlay', 'inbox', 'sends', bot, filter] as const,
+    queryKey: ['overlay', 'messages', 'sends', bot, filter] as const,
     queryFn: asks(() => inboxService.sends(filter, bot)),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
-  inboxTrends: () => ({
-    queryKey: ['overlay', 'inbox', 'trends'] as const,
-    queryFn: asks(() => inboxService.trendSummary()),
-    staleTime: OVERLAY_STALE_MS,
-    retry: false,
-  }),
   inboxSources: () => ({
-    queryKey: ['overlay', 'inbox', 'sources'] as const,
+    queryKey: ['overlay', 'messages', 'sources'] as const,
     queryFn: asks(() => inboxService.sources()),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
@@ -342,21 +336,20 @@ export const overlayQuery = {
    *  write or presses Send (bots/reply), since the source can take seconds. Until then the page
    *  shows the recipient the draft was written for (`inboxDraft`). */
   inboxTarget: (id: string) => ({
-    queryKey: ['overlay', 'inbox', 'target', id] as const,
+    queryKey: ['overlay', 'messages', 'target', id] as const,
     queryFn: asks(() => inboxService.target(id), true),
     staleTime: 0,
     retry: false,
   }),
   inboxDraft: (id: string) => ({
-    queryKey: ['overlay', 'inbox', 'draft', id] as const,
+    queryKey: ['overlay', 'messages', 'draft', id] as const,
     // the first read of an item writes its draft
     queryFn: asks(() => inboxService.draft(id), true),
     staleTime: 0,      // a chat may have saved a newer one meanwhile
     retry: false,
   }),
-  /** Every Bot the Bots page lists: the person's, then GitHub Community and External
-   *  Signals once their sources are connected (backend core/bots/roster.py). Under both
-   *  'bots' and 'inbox' writes: an action on an item changes what a row counts (invalidateOverlay). */
+  /** Every Bot the Bots page lists: the person's, then the plugins' own that are set up
+   *  (backend core/bots/roster.py). Under both 'bots' and 'messages' writes: an action on an item changes what a row counts (invalidateOverlay). */
   botsRoster: () => ({
     queryKey: ['overlay', 'bots', 'roster'] as const,
     queryFn: ofBots((s) => s.roster()),
@@ -440,13 +433,14 @@ export const overlayQuery = {
   }),
 };
 
-type AnyOptions = { queryKey: readonly unknown[]; queryFn: (ctx: { signal?: AbortSignal }) => Promise<unknown>; staleTime: number };
+/** A query as it is read ahead of its page. */
+export type AheadQuery = { queryKey: readonly unknown[]; queryFn: (ctx: { signal?: AbortSignal }) => Promise<unknown>; staleTime: number };
 
 /** What prefetching needs from the app: the current agent (All Chats is per agent). */
 export interface PrefetchCtx { agentId?: string | null }
 
 /** What a nav item prefetches: the overlay's default (first-render) queries. */
-export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOptions[]>> = {
+export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AheadQuery[]>> = {
   history: ({ agentId }) => (agentId ? [overlayQuery.historySessions(agentId), overlayQuery.agents()] : []),
   artifacts: () => [overlayQuery.artifactsProducts(), overlayQuery.pollinateWorks()],
   context: () => [overlayQuery.brainEntries('evolution'), overlayQuery.brainEntries('memory'), overlayQuery.brainEntries('rules'), overlayQuery.contextLite()],
@@ -460,29 +454,35 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   capabilities: () => [overlayQuery.capabilitiesApps()],
   // one page: what is to decide, and the person's own list beside it
   'needs-you': () => [overlayQuery.needsYou(), overlayQuery.todo(TODO_DEFAULT_DAYS)],
-  // Bots opens on the overview: the roster, what waits in the Inbox, today's picks, the jobs
-  bots: () => [overlayQuery.botsRoster(), overlayQuery.inboxItems('reply', 'inbox'), overlayQuery.inboxItems('aware', 'inbox', true),
-    overlayQuery.inboxTrends(), overlayQuery.jobsRoster()],
+  bots: () => [overlayQuery.botsRoster(), overlayQuery.jobsRoster()],      // and what the plugins say (`MORE`)
   // the list + the last-shown location's own summary (its tree loads on open)
   swarmws: () => [overlayQuery.workspaceLocations(), overlayQuery.workspaceSummary(lastWorkspaceLocation)],
 };
 
-/** The pages that read this query as they open, by any of their tabs: opened while it is read
- *  ahead, it is their own read. */
-function pagesOf({ queryKey }: AnyOptions, ctx: PrefetchCtx): string[] {
+/** What else a page reads ahead, said by code that is not in the app's first bundle: the lists the Bot
+ *  plugins open on. */
+const MORE: Partial<Record<OverlayId, () => Promise<AheadQuery[]>>> = {
+  bots: () => import('../bots/botPlugin').then((m) => m.readAheadOf()),
+};
+
+/** The pages that read this query as they open, by any of their tabs (*id*'s, and any that shares it):
+ *  opened while it is read ahead, it is their own read. */
+function pagesOf(id: OverlayId, { queryKey }: AheadQuery, ctx: PrefetchCtx): string[] {
   const key = hashKey(queryKey);
   const all = Object.entries(NAV_PREFETCH);
-  const places = new Set(all.filter(([, of]) => of(ctx).some((o) => hashKey(o.queryKey) === key)).map(([id]) => placeOf(id)));
-  return all.map(([id]) => id).filter((id) => places.has(placeOf(id)));
+  const places = new Set([placeOf(id), ...all.filter(([, of]) => of(ctx).some((o) => hashKey(o.queryKey) === key)).map(([x]) => placeOf(x))]);
+  return all.map(([x]) => x).filter((x) => places.has(placeOf(x)));
 }
 
 /** Prefetch a nav item's overlay code and data (no-op when loaded / fresh), after what the page
  *  on screen still reads, or at once when it is opened (services/reads `readAhead`). Never throws. */
 export function prefetchNav(qc: QueryClient, id: OverlayId, ctx: PrefetchCtx = {}): void {
   loadOverlayChunk(id);   // the overlay's code (overlayChunks), then its data
-  for (const opts of NAV_PREFETCH[id]?.(ctx) ?? []) {
-    void readAhead(() => qc.prefetchQuery(opts), pagesOf(opts, ctx)).catch(() => { /* the overlay's own query reports it */ });
-  }
+  const read = (list: readonly AheadQuery[]) => list.forEach((opts) => {
+    void readAhead(() => qc.prefetchQuery(opts), pagesOf(id, opts, ctx)).catch(() => { /* the overlay's own query reports it */ });
+  });
+  read(NAV_PREFETCH[id]?.(ctx) ?? []);
+  void MORE[id]?.().then(read, () => { /* its code did not load: the page says so when it is opened */ });
 }
 
 /** The pages whose first read takes seconds on a busy machine, in the order they are read. */
@@ -496,7 +496,7 @@ export async function warmPlaces(qc: QueryClient, ctx: PrefetchCtx = {}): Promis
   for (const id of WARM) {
     for (const opts of NAV_PREFETCH[id]?.(ctx) ?? []) {
       qc.setQueryDefaults(opts.queryKey, { gcTime: Infinity });
-      await readAhead(() => qc.prefetchQuery({ ...opts, gcTime: Infinity }), pagesOf(opts, ctx)).catch(() => { /* the page's own read reports it */ });
+      await readAhead(() => qc.prefetchQuery({ ...opts, gcTime: Infinity }), pagesOf(id, opts, ctx)).catch(() => { /* the page's own read reports it */ });
     }
   }
 }
@@ -515,12 +515,12 @@ export function forgetChat(qc: QueryClient, id: string): void {
   window.dispatchEvent(new CustomEvent(CHAT_DELETED_EVENT, { detail: id }));
 }
 
-/** Mark an overlay's data stale after a write; an open overlay refetches. An Inbox item is
+/** Mark an overlay's data stale after a write; an open overlay refetches. A message is
  *  counted on its Bot's row and on the nav card: they are read again with it. */
 export async function invalidateOverlay(qc: QueryClient, id: string): Promise<void> {
   await Promise.all([
     qc.invalidateQueries({ queryKey: ['overlay', id] }),
-    ...(id === 'inbox' ? [qc.invalidateQueries({ queryKey: overlayQuery.botsRoster().queryKey }),
+    ...(id === 'messages' ? [qc.invalidateQueries({ queryKey: overlayQuery.botsRoster().queryKey }),
       qc.invalidateQueries({ queryKey: overlayQuery.botsAttention().queryKey })] : []),
   ]);
 }

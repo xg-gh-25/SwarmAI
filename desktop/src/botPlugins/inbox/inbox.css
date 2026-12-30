@@ -18,3 +18,4 @@
 @container bots-work (max-width: 860px) {
   .bt-two { grid-template-columns: minmax(0, 1fr); }
 }
+.bt-from-meta { color: var(--color-text-muted); font-size: var(--text-small); }

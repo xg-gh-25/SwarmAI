@@ -1298,7 +1298,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     from bot_plugins.review.method import brains_binding
     from core.bots.research import _read_brain, recall
     from core.project_agent_session import brain_dir
-    from core.messages.sources.common import ItemUnreadable
+    from bot_plugins.review.sources import ItemUnreadable
     try:
         await adapter.fetch(thread, folder)
     except ItemUnreadable as exc:     # its own words: it says what about the change

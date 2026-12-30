@@ -1,11 +1,15 @@
 """The shapes of External Signals' routes (``routes.py``); the desktop mirror is in its own folder there."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from schemas.inbox import ItemHeat
+
+class ItemHeat(BaseModel):
+    """How hot an item is where it was found; comparable inside one unit only."""
+    value: float
+    unit: Literal["points", "stars_per_day", "stars_today", "trending", "upvotes"]
 
 
 class TrendSource(BaseModel):

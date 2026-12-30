@@ -16,11 +16,12 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateOverlay } from '../layout/overlayQueries';
 import { inboxService, type InboxBot, type AvailableSourceOut, type SourceCreateRequest, type SourceRefusal } from '../../services/inbox';
-import { Avatar, channelIcon, channelVar } from './parts';
+import { channelLook } from './channel';
+import { Avatar, OTHER_CHANNEL } from './parts';
 import { Act, Section, Tag } from '../look';
 
-/** Under the overlay's ['overlay', 'inbox'] prefix, so a write's invalidation refreshes it. */
-export const AVAILABLE_KEY = ['overlay', 'inbox', 'sources-available'] as const;
+/** Under the overlay's ['overlay', 'messages'] prefix, so a write's invalidation refreshes it. */
+export const AVAILABLE_KEY = ['overlay', 'messages', 'sources-available'] as const;
 
 const INPUT = 'w-full rounded-md border border-[var(--color-border)] bg-transparent px-2 py-1.5 text-small text-[var(--color-text)]';
 
@@ -48,7 +49,7 @@ function useAdd(notify: (msg: string) => void) {
       return false;
     } finally {
       setBusy(null);
-      void invalidateOverlay(qc, 'inbox');
+      void invalidateOverlay(qc, 'messages');
     }
   }, [busy, notify, qc, t]);
   return { add, busy, refusal };
@@ -110,7 +111,7 @@ export function AddChannel({ notify, bot, byHand = !bot }: { notify: (msg: strin
           {rows.map((a) => (
             <li key={keyOf(a)} data-testid="inbox-available-row" className="p-3">
               <div className="flex items-center gap-3.5">
-                <Avatar name={a.channel_label} icon={channelIcon(a.kind)} colorVar={channelVar(a.kind)} />
+                <Avatar name={a.channel_label} icon={(channelLook(a.kind) ?? OTHER_CHANNEL).icon} colorVar={(channelLook(a.kind) ?? OTHER_CHANNEL).color} />
                 <span className="min-w-0 flex-1">
                   <span className="block text-body font-semibold text-[var(--color-text)]">{a.channel_label} · {a.label}</span>
                   <span className="mt-0.5 block truncate text-small text-[var(--color-text-dim)]">

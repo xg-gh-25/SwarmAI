@@ -221,7 +221,7 @@ async def test_the_inbox_bots_figures_and_its_calendar_leave_the_other_bots_out(
         return [{"source_id": "slack-1", "stored_s": 10.0, "draft_s": None},
                 {"source_id": "github-1", "stored_s": 9000.0, "draft_s": None}]
     monkeypatch.setattr(db, "inbox_latency_samples", samples)
-    assert (await store.latency_overall())["stored_p90_s"] == 10
+    assert (await bot_input.latency())["stored_p90_s"] == 10
     _authors, keys = await CalendarAdapter._waiting()
     assert {source for source, _key in keys} == {"slack-1", "mail-1"}
 

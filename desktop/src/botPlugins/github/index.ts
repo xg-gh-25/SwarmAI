@@ -15,8 +15,9 @@ export const github: BotPlugin = {
   name: (_id, t) => t('ui.Bots.name_github'),
   Page: lazy(() => import('./GithubPage').then((m) => ({ default: m.GithubPage }))),
   channels: { sends: true },
+  sources: { github: { icon: 'commit', color: '--color-channel-github', hue: 5 } },
   items: { lanes: ['proposed', 'reply', 'aware'], read: (lane) => overlayQuery.inboxItems(lane, ID), where },
   waits: WAITS,
   useHome,
-  refresh: { of: (id) => id === ID, run: () => inboxService.refresh(), reads: 'inbox' },
+  refresh: { of: (id) => id === ID, run: () => inboxService.refresh(), reads: 'messages' },
 };

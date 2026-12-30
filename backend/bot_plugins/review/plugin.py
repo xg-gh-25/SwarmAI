@@ -2,6 +2,7 @@
 work, their keys of ``bot.yaml``, their choice to publish, their routes and measures."""
 from __future__ import annotations
 
+from bot_plugins.review.about import ABOUT
 from bot_plugins.review.definition import DEFINITION
 from bot_plugins.review.routes import ready, router, waiting
 from bot_plugins.review.work import WORK
@@ -20,5 +21,5 @@ def _start() -> None:
     crux.install()
 
 
-PLUGIN = Plugin(router=router, start=_start, work={"review": WORK}, definition=DEFINITION, measures=MEASURES,
+PLUGIN = Plugin(router=router, start=_start, about=ABOUT, work={"review": WORK}, definition=DEFINITION, measures=MEASURES,
                 ready=ready, waiting=waiting)

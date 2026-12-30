@@ -4,7 +4,11 @@ What is tested: a made-up plugin, added with one line in the list and no other s
 listed at its place, serves its routes, starts and stops, and its private folder has the five
 protections; one that fails while it loads, starts or says how it stands is at its own place, and leaves the backend, the
 other Bots and the saving of files working, keeps its folder protected and is listed as failed to
-a person who used it; a manifest that cannot be read ends the start.
+a person who used it; a manifest that cannot be read ends the start; the example of docs/bot-plugins.md
+(``fixtures/bot_plugins/weather``) brings an input, work, a source, an action and a choice of its own,
+and wakes, works, stops and breaks with no shared file changed; and, for every plugin there is, by its
+name in the list: it loads, it says what each of its inputs is, what is broken in it is its own, and
+nothing goes out in the person's name that the table here does not name.
 Methodology: a copy of ``bot_plugins/`` with more plugins in it stands before the real one on the
 path of a real backend, on a data folder of its own; it is asked over HTTP.
 """
@@ -181,6 +185,263 @@ def test_a_plugin_works_and_a_broken_one_harms_nobody(root, backend):
     log = (root / "log").read_text().splitlines()
     assert "well start" in log and "well stop" in log
     assert "start stop" in log, "what a failed start left is stopped too"
+
+
+# ── the example: a plugin that brings everything ──
+
+EXAMPLE = BACKEND / "tests" / "fixtures" / "bot_plugins" / "weather"
+
+
+def _example(root: Path) -> None:
+    """The example as a developer adds a plugin: its folder, and one line in the list."""
+    shutil.copytree(EXAMPLE, root / "bot_plugins" / "weather", ignore=shutil.ignore_patterns("__pycache__"))
+    names = root / "bot_plugins" / "__init__.py"
+    names.write_text(names.read_text().replace("PLUGINS = (\n", 'PLUGINS = (\n    "weather",\n'))
+
+
+#: a Bot of the person's that reads the forecast, enabled, and the ways to ask about it
+_WORLD = """
+    import asyncio, json, os
+    from pathlib import Path
+    ws = Path(os.environ["SWARM_DATA_DIR"]) / "SwarmWS"
+    folder = ws / "Services" / "weather"
+    (ws / "Bots" / "sky").mkdir(parents=True)
+    folder.mkdir(parents=True)
+    (ws / "Bots" / "sky" / "bot.yaml").write_text("name: Sky\\nkeeps: no storm is missed\\ninputs: [forecast]\\n"
+        "triggers:\\n  - input: forecast\\nplaces: [Oslo]\\nmeasures: [storms_seen]\\n")
+    (ws / "Bots" / "sky" / "SOP.md").write_text("Look up.")
+    from fastapi import FastAPI
+    from starlette.testclient import TestClient
+    from core.bots import inputs, plugins, runner, store, triggers
+    from core.bots.definition import load_bot
+    def storms(*of):
+        (folder / "forecast.json").write_text(json.dumps([{"id": i, "place": p} for i, p in of]))
+    def app():
+        from routers import bots
+        made = FastAPI()
+        plugins.include_routes(made)
+        made.include_router(bots.router)
+        return TestClient(made)
+    def status():
+        got = runner.bot_status(ws, "sky")
+        return [got.state, got.code]
+    async def checked():
+        \"""One check of the runtime, and the wake it asked for.\"""
+        woke = await triggers.check(force=True)
+        while triggers._running:
+            await asyncio.sleep(0.01)
+        return woke.get("sky")
+    def in_a_loop(go):
+        \"""*go* with the database open; its threads would else hold the process.\"""
+        async def run():
+            from database import initialize_database
+            from database.sqlite import close_all_pools
+            await initialize_database()
+            try:
+                await go()
+            finally:
+                await close_all_pools()
+        asyncio.run(run())
+    """
+
+
+def test_the_example_brings_all_of_it_and_no_shared_file_is_changed(root):
+    _example(root)
+    said = _python(root, textwrap.dedent(_WORLD) + textwrap.dedent("""
+        out = {}
+        async def go():
+            store.accept(ws, "sky", inputs=["forecast"])
+            from routers import bots
+            out["drawn_by"] = {c["id"]: c["plugin"] for c in await bots._cards()}
+            plugins.start_all()
+            triggers._state["running"] = True
+            out["quiet"] = await checked()
+            storms(("s1", "Oslo"), ("s2", "Rome"))
+            out["woke"], out["sent"] = await checked(), (folder / "sent.txt").exists()
+            out["again"] = await checked()                      # nothing new: no wake
+            store.set_choice("sky", "warn", True)
+            storms(("s1", "Oslo"), ("s3", "Oslo"))
+            out["woke_2"], out["sent_2"] = await checked(), (folder / "sent.txt").read_text()
+            store.set_paused("sky", True)
+            storms(("s4", "Oslo"))
+            out["paused"] = [await checked(), await runner.wake("sky", {"kind": "input", "value": "forecast"}, workspace=ws)]
+            store.set_paused("sky", False)
+            from core.bots import ledger
+            out["rows"] = [[a.get("thread"), a.get("warned")] for w in ledger.read_ledger("sky", kinds=("wake",)) for a in w.get("actions") or []]
+            (ws / "Bots" / "sky" / "bot.yaml").write_text((ws / "Bots" / "sky" / "bot.yaml").read_text() + "# mine\\n")
+            out["changed"] = status()
+            from core.messages.owners import owner_of
+            from core.messages import store as messages
+            row = {"id": "w", "kind": "station", "backend": "station", "category": "feed", "config": "{}"}
+            out["source"] = [type(await messages.open_source(row)).__name__, owner_of("station"), owner_of("slack"), messages.channel_label("station")]
+            await plugins.stop_all()
+            out["stopped"] = inputs.adapter_for("forecast") is None
+        with app() as http:         # before the pools of the loop below end with it
+            out["row"] = [b for b in http.get("/api/bots/roster").json()["bots"] if b["id"] == "weather"]
+            offered = http.get("/api/bots/inputs").json()
+            out["offered"] = [next(i for i in offered["inputs"] if i["kind"] == "forecast"), offered["connected"]]
+            storms()
+            out["connected"] = http.get("/api/bots/inputs").json()["connected"]
+            out["route"] = http.get("/api/weather").json()
+        (ws / "Bots" / "odd").mkdir()
+        (ws / "Bots" / "odd" / "bot.yaml").write_text("name: O\\nkeeps: k\\ninputs: [forecast]\\ntriggers: [{timer: '08:00'}]\\nplaces: 3\\nwind: 1\\n")
+        out["problems"] = load_bot(ws, "odd").problems
+        import shutil
+        shutil.rmtree(ws / "Bots" / "odd")
+        in_a_loop(go)
+        print(json.dumps(out))
+        """))
+    assert said.returncode == 0, said.stderr[-3000:]
+    got = json.loads(said.stdout.splitlines()[-1])
+    (row,) = got["row"]
+    assert (row["plugin"], row["status_code"], row["status_params"], row["group"]) == ("weather", "online", {"rain": 7}, "external")
+    offer, connected = got["offered"]
+    assert offer["why_not"] == "no forecast is set up on this machine" and connected == [] and got["connected"] == ["forecast"]
+    assert offer["reads"].startswith("The weather forecast") and list(offer["keys"]) == ["places"] and offer["measures"][0]["id"] == "storms_seen"
+    assert [(a["name"], bool(a["held"])) for a in offer["actions"]] == [("note_storm", False), ("warn_friends", True)]
+    assert "unless the person turned it on in the Bot's settings (whether it warns your friends)" in offer["actions"][1]["held"]
+    assert got["drawn_by"] == {"sky": "weather"} and got["route"] == {"storms": []}
+    assert got["problems"] == ["unknown key wind", "places is a list of names"]
+    # it wakes on its own input, once for each storm of its places, and warns only once the person chose that
+    assert got["quiet"] is None and got["again"] is None
+    assert got["woke"] == {"kind": "input", "value": "forecast"} and got["sent"] is False
+    assert got["woke_2"] == got["woke"] and got["sent_2"] == "Storm in Oslo\n"
+    assert got["rows"] == [["s1", False], ["s3", True]]
+    assert got["paused"][0] is None and got["paused"][1] == "paused" and got["changed"] == ["changed", "changed"]
+    assert got["source"] == ["Stations", "weather", "inbox", "Weather stations"] and got["stopped"] is True
+
+
+def test_the_example_broken_costs_its_own_bots_only(root):
+    _example(root)
+    (root / "bot_plugins" / "weather" / "plugin.py").write_text("raise RuntimeError('secret words')\n")
+    said = _python(root, textwrap.dedent(_WORLD) + textwrap.dedent("""
+        out = {}
+        async def go():
+            plugins.start_all()
+            triggers._state["running"] = True
+            storms(("s1", "Oslo"))
+            out["woke"], out["status"] = await checked(), status()
+            try:
+                store.set_choice("sky", "warn", True)
+            except plugins.NotStarted:
+                out["refused"] = True
+            from core.bots import actions
+            facts = {"threads": {"s1": {"work": "watch"}}}
+            out["held"] = actions.decide({"action": "warn_friends", "thread": "s1"}, facts).verdict
+            from core.messages.owners import owner_of
+            out["owner"] = owner_of("station")
+        with app() as http:
+            out["rows"] = {b["id"]: b["status_code"] for b in http.get("/api/bots/roster").json()["bots"]}
+            out["offered"] = next(i for i in http.get("/api/bots/inputs").json()["inputs"] if i["kind"] == "forecast")
+        in_a_loop(go)
+        out["failed"] = sorted(plugins._failed)
+        print(json.dumps(out))
+        """))
+    assert said.returncode == 0, said.stderr[-3000:]
+    got = json.loads(said.stdout.splitlines()[-1])
+    assert got["failed"] == ["weather"] and got["rows"]["weather"] == got["rows"]["sky"] == "failed_to_load"
+    assert got["woke"] is None and got["status"] == ["not_started", "failed_to_load"] and got["refused"] is True
+    assert got["held"] == "hold" and got["owner"] == "weather", "what may go out, and whose a message is, hold without its code"
+    assert got["offered"] == {"kind": "forecast", "why_not": "Its code could not be loaded (RuntimeError). SwarmAI's log has the details."}
+
+
+def test_the_guide_names_every_entry_of_the_contract():
+    from dataclasses import fields
+    from core.bots import manifest
+    guide = (BACKEND.parent / "docs" / "bot-plugins.md").read_text(encoding="utf-8")
+    names = [f.name.upper() for f in fields(Manifest) if f.name != "plugin"] + [f.name for f in fields(Plugin)]
+    assert [n for n in names if f"`{n}`" not in guide] == []
+    assert str(EXAMPLE.relative_to(BACKEND.parent)) in guide and set(manifest._DECLARED) <= set(names)
+
+
+# ── every plugin there is, by its name in the list ──
+
+@pytest.fixture(params=plugins.PLUGINS)
+def name(request) -> str:
+    return request.param
+
+
+def test_it_loads_and_says_what_each_of_its_inputs_is(name):
+    plugin, said = plugins.loaded(name), plugins._manifests()[name]
+    assert plugin is not None and set(plugin.about) == set(said.inputs)
+    for kind, about in plugin.about.items():
+        assert len(about.reads) > 40 and len(about.work) > 40, kind
+        assert all(len(words) > 10 for words in (*about.keys.values(), *about.actions.values(), *about.measures.values())), kind
+    texts = [words for m in plugin.measures.values() if m.words for words in m.words] + [w for s in said.sources.values() for w in s.label]
+    assert all(w.strip() for w in texts), "in English and in Chinese"
+
+
+def test_an_input_nobody_describes_does_not_load():
+    from dataclasses import replace
+    said, plugin = plugins._manifests()["review"], plugins.loaded("review")
+    about = plugin.about["code_review"]
+    plugins._whole(said, plugin)
+    for lacks in ({}, {"code_review": replace(about, keys={})}, {"code_review": replace(about, actions={})},
+                  {"code_review": replace(about, measures={"misrouted": "another plugin's"})}):
+        with pytest.raises(TypeError, match="ABOUT"):
+            plugins._whole(said, replace(plugin, about=lacks))
+    said, plugin = plugins._manifests()["inbox"], plugins.loaded("inbox")
+    odd = replace(plugin.about["calendar"], actions={"nofity_self": "no action there is"})
+    with pytest.raises(TypeError, match="ABOUT"):
+        plugins._whole(said, replace(plugin, about={**plugin.about, "calendar": odd}))
+
+
+def test_it_costs_only_itself_when_it_is_broken(root, name):
+    (root / "bot_plugins" / name / "plugin.py").write_text("raise RuntimeError('broken')\n")
+    said = plugins._manifests()[name]
+    got = _python(root, f"""
+        import asyncio, json
+        from pathlib import Path
+        from config import get_swarmws
+        ws = Path(get_swarmws())
+        folders = {list(said.private_dirs)!r}
+        for f in folders:
+            (ws / f / "a").mkdir(parents=True)
+            (ws / f / "a" / "note.json").write_text("{{}}")
+        from fastapi import FastAPI
+        from core import protected_paths, store_backup, swarm_workspace_manager
+        from core.bots import definition, plugins
+        from core.messages.owners import owner_of
+        async def go():
+            app = FastAPI()
+            plugins.include_routes(app)
+            plugins.start_all()
+            held = [plugins.failure_of("a-bot", [kind]).step for kind in {list(said.inputs)!r}]
+            await plugins.stop_all()
+            return held
+        held = asyncio.run(go())
+        rules = protected_paths.job_write_denied_rules()
+        print(json.dumps({{
+            "failed": sorted(plugins._failed), "loaded": sorted(plugins._loaded), "held": held,
+            "owner": [owner_of(k) for k in {list(said.sources)!r}],
+            "taken": [definition.valid_bot_id(i) for i in {list(said.ids)!r}],
+            "closed": [any(f"/{{f}}/" in r for r in rules) for f in folders],
+            "private": [plugins.holds_private(ws / f / "a" / "note.json") for f in folders],
+            "backed_up": [f"{{f}}/a/note.json" in store_backup.walk_sources(ws).entries for f in folders],
+            "ignored": [f"{{f}}/" in swarm_workspace_manager.BOT_IGNORE_RULES for f in folders],
+        }}))
+        """)
+    assert got.returncode == 0, got.stderr[-3000:]
+    out = json.loads(got.stdout.splitlines()[-1])
+    assert out["failed"] == [name] and out["loaded"] == sorted(set(plugins.PLUGINS) - {name})
+    assert out["held"] == ["load"] * len(said.inputs) and out["owner"] == [said.owner] * len(said.sources)
+    assert out["taken"] == [False] * len(said.ids)
+    for kept in ("closed", "private", "backed_up", "ignored"):
+        assert out[kept] == [True] * len(said.private_dirs), kept
+
+
+def test_what_goes_out_in_the_persons_name_and_the_choice_that_lets_it_go():
+    """Every way there is. A new line here is a decision of the person's: nothing else may be added quietly."""
+    from core.bots import actions
+    declared = plugins.actions()
+    said = {n: declared[n].choice if n in declared else "" for n in actions.OUTWARD}
+    said |= {f"auto:{n}": choice for n, (_bot, choice) in plugins.sends().items()}
+    assert said == {
+        "send_reply": "",               # the person sends it in the app, always
+        "resolve_review": "",
+        "publish_review": "publish",    # "Sends its comments to the author once a review is done"
+        "auto:inbox-reply": "auto_reply",
+    }
 
 
 def test_the_folder_of_a_broken_plugin_is_backed_up_and_closed_to_jobs(root):

@@ -412,11 +412,11 @@ class _MailSource:
         )
         precedence = rec.headers.get("precedence", "").strip().lower()
         # an auto-responder: RFC 3834's Auto-Submitted, the X-Autoreply / X-Autorespond
-        # headers responders write, Precedence auto_reply (Outlook's out-of-office item
-        # class is turned into Auto-Submitted when the record is read)
+        # headers responders write, Precedence "auto_reply", which some write with a hyphen (Outlook's
+        # out-of-office item class is turned into Auto-Submitted when the record is read)
         auto = (rec.headers.get("auto-submitted", "no").strip().lower() not in ("", "no")
                 or "x-autoreply" in rec.headers or "x-autorespond" in rec.headers
-                or precedence == "auto_reply")
+                or precedence.replace("-", "_").startswith("auto_reply"))
         return Message(
             external_id=rec.message_id,
             thread=self._ref_for(rec),

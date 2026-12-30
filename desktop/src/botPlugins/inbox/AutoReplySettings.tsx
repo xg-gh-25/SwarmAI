@@ -56,7 +56,7 @@ export function AutoReplySettings() {
       setRefused({ field, text: t(`ui.AutoReply.refused_${refusalOf(e)}`, { defaultValue: `${t('ui.InboxOverlay.actionError')} ${reasonOf(e)}`.trim() }) });
       return false;
     } finally {
-      await invalidateOverlay(qc, 'inbox');
+      await invalidateOverlay(qc, 'messages');
       setBusy(false);
     }
   };

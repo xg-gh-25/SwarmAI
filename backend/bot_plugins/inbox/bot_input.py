@@ -37,7 +37,7 @@ reaches them is every Bot's: ``core.messages.to_person``.
      (of the threads the person replied to, the share with no Bot-prepared draft; the
      Bot's own automatic replies are not the person's),
      ``misrouted`` (items replied to while in AWARE), ``stored_p90_s`` /
-     ``draft_ready_p90_s`` (``store.latency_overall``), ``sent_unedited_share`` (of the
+     ``draft_ready_p90_s`` (``latency``), ``sent_unedited_share`` (of the
      replies the person sent from a Bot draft, the share sent as drafted; the Bot's own
      automatic sends are not the person's and are left out). None where there is no
      sample;
@@ -156,6 +156,22 @@ def _recipients_external(row: dict, own_domains: set[str]) -> bool:
         return True
     return any(not isinstance(a, str) or "@" not in a or _external(a, own_domains)
                for a in recipients)
+
+
+async def latency() -> dict:
+    """``store.latency_by_source``'s figures pooled over the Inbox's sources (Slack, mail), of the last
+    ``MEASURE_DAYS`` days: p90 seconds from arrival to stored and to the first draft, which is when a draft was
+    ready for what a Bot drafted ahead."""
+    from core.messages.models import SourceCategory
+    from database import db
+    samples = await db.inbox_latency_samples(store.ts(store.now() - timedelta(days=MEASURE_DAYS)))
+    mine = {r["id"] for r in await db.inbox_list_sources()
+            if r["category"] == SourceCategory.CONVERSATION.value and owner_of(r["kind"]) == INBOX}
+
+    def p90(key: str) -> Optional[int]:
+        return store.percentile([max(0.0, float(r[key])) for r in samples
+                                 if r["source_id"] in mine and r[key] is not None], 0.9)
+    return {"stored_p90_s": p90("stored_s"), "draft_p90_s": p90("draft_s")}
 
 
 class InboxAdapter:
@@ -327,7 +343,7 @@ class InboxAdapter:
             key = (row["source_id"], row["thread_key"])
             replied[key] = replied.get(key, False) or bool(facts.get("bot_draft"))
             misrouted += facts.get("lane") == "aware"
-        latency = await store.latency_overall(MEASURE_DAYS)
+        waited = await latency()
         mine = {r["id"] for r in await db.inbox_list_sources() if owner_of(r["kind"]) == INBOX}
         bot_sends = [s for s in await db.inbox_sent_with_drafts(since) if s["source_id"] in mine
                      and str(s["model"] or "").startswith(drafting.BOT_MAKER_PREFIX)
@@ -338,8 +354,8 @@ class InboxAdapter:
         return {
             "handled_by_hand_share": share(sum(1 for b in replied.values() if not b), len(replied)),
             "misrouted": misrouted,
-            "stored_p90_s": latency["stored_p90_s"],
-            "draft_ready_p90_s": latency["draft_p90_s"],
+            "stored_p90_s": waited["stored_p90_s"],
+            "draft_ready_p90_s": waited["draft_p90_s"],
             "sent_unedited_share": share(sum(1 for s in bot_sends if s["unedited"]), len(bot_sends)),
         }
 

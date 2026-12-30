@@ -115,10 +115,10 @@ backend/
 │   ├── canvas_page.py         # The scripts the Canvas adds to an HTML page (templates/canvas/)
 │   ├── bots/                  # The Bot runtime and page. plugins.py connects every Bot, by what its manifest says (manifest.py)
 │   │                          #   and its code fills in (contract.py); a plugin that fails stops its own Bots only
-│   ├── inbox/                 # The messages of every source: collected, kept, sent. What one Bot does with them is its plugin's
+│   ├── messages/              # The messages of every source: collected, kept, sent. What one Bot does with them is its plugin's
 │   └── ...                    # code_intel, embedding, knowledge, memory, cultivation, evolution
-├── bot_plugins/               # One folder per Bot of SwarmAI's own; a new one is a folder, a line in __init__.py and one in
-│   │                          #   desktop/src/components/bots/plugins.ts (docs/design/2026-12-30-all-bots-as-plugins.md §5). It uses only
+├── bot_plugins/               # One folder per Bot of SwarmAI's own. **Adding a Bot: docs/bot-plugins.md** (in a chat, or a
+│   │                          #   folder here, a line in __init__.py and one in desktop/src/components/bots/plugins.ts). It uses only
 │   │                          #   the shared modules tests/test_bot_plugin_boundaries.py lists; no shared code imports it or asks which Bot it is
 │   ├── github/                # GitHub Community: the person's notifications, one message source
 │   ├── signals/               # External Signals: the feeds (feeds/, source), the day's picks (trends), their routes

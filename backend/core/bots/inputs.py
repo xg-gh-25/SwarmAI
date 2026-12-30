@@ -105,7 +105,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Optional, Protocol
+from typing import Any, Mapping, Optional, Protocol
 
 from core.bots import plugins
 
@@ -123,6 +123,27 @@ def accepted_inputs(accepted: dict) -> frozenset[str]:
     if isinstance(listed, list):
         return frozenset(str(k) for k in listed)
     return LEGACY_ACCEPTED_INPUTS
+
+
+def about(ready: Mapping[str, str]) -> list[dict]:
+    """Every input there is, for whoever builds a Bot in a chat: ``kind``, ``why_not`` ("" when a Bot can read
+    it here now) and, in its plugin's words (``contract.About``), what it ``reads``, its ``work``, its ``keys`` of
+    ``bot.yaml``, the ``actions`` there and its ``measures``. *ready*: what each plugin says of its
+    inputs; one whose plugin failed has only the reason."""
+    from core.bots import actions, report
+    says, out = {k: a for _name, of in plugins.having("about") for k, a in of.items()}, []
+    for kind, brought in plugins.inputs().items():
+        it, failed = says.get(kind), plugins.failure_of("", [kind])
+        if it is None or failed is not None:
+            out.append({"kind": kind, "why_not": failed.reason if failed else "SwarmAI knows nothing of it"})
+            continue
+        measures = {m: report.measure_of(m) for m in it.measures}
+        out.append({"kind": kind, "why_not": ready.get(kind, "SwarmAI could not check it now"),
+                    "reads": it.reads, "work": it.work, "keys": dict(it.keys),
+                    "actions": actions.said(it.actions or actions.EVERY_BOTS),
+                    "measures": [{"id": k, "says": it.measures[k], "unit": m.unit, "better": m.better}
+                                 for k, m in measures.items() if m]})
+    return out
 
 
 #: the person's own facts an input may give research about a thread (``personal_facts``)

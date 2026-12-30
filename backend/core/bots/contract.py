@@ -6,7 +6,7 @@ each plugin by itself: one that fails here costs its own Bots only. What must ho
 Every part may be left out. An input that is messages to answer needs none of ``work``: reading,
 research, drafting and open loops are the runtime's own.
 
-Public: ``Plugin``, ``Row``, ``STATUSES``, ``Measure``, ``Work``, ``Taken``, ``Done``, ``Wake``, ``Definition``,
+Public: ``Plugin``, ``Row``, ``STATUSES``, ``Measure``, ``About``, ``Work``, ``Taken``, ``Done``, ``Wake``, ``Definition``,
 ``Messages``.
 """
 from __future__ import annotations
@@ -51,6 +51,21 @@ class Measure:
     words: "Optional[tuple[str, str]]" = None
 
 
+@dataclass(frozen=True)
+class About:
+    """What an input is, for whoever builds a Bot in a chat (``core.bots.inputs.about``, the skill
+    ``s_bot-builder``): whole English sentences for a model, in the plugin's own words."""
+    reads: str                                      # what a Bot sees of it
+    work: str                                       # what a wake does with it
+    #: each of its keys of ``bot.yaml`` (``Input.keys``): what it says and the values it takes
+    keys: Mapping[str, str] = field(default_factory=dict)
+    #: each action of its work (``manifest.Action``): what it does; of messages, the ones of every Bot's
+    #: (``actions.EVERY_BOTS``) that can happen, when not all of them can
+    actions: Mapping[str, str] = field(default_factory=dict)
+    #: the ones of ``Plugin.measures`` it brings: what each says
+    measures: Mapping[str, str] = field(default_factory=dict)
+
+
 # ── work of its own (an input whose manifest names one) ──────────────────────
 
 @dataclass(frozen=True)
@@ -89,7 +104,8 @@ class Wake:
 
 class Work(Protocol):
     """How the work an input brings is done. *state*: what the wake read (``runner.WakeState``);
-    *view*: the Bot's ledger as its cursor is read from it."""
+    *view*: the Bot's ledger as its cursor is read from it. A class of this one has the rest as
+    they stand here, which is nothing."""
 
     async def take_up(self, ctx: "WakeContext", adapter: Any, state: Any, view: "BotView") -> Taken:
         """What waits, without a model. Raises when the input cannot be read."""
@@ -100,24 +116,30 @@ class Work(Protocol):
 
     def finished(self, records: "list[dict]", wake: str) -> int:
         """How many of a running wake are done, from the Bot's ledger."""
+        return 0
 
     def lines(self, ctx: "WakeContext", told: "list[dict]") -> list:
         """The lines (``dm.DMItem``) for what it left in ``ctx.told_work``. Blocking."""
+        return []
 
     def report(self, bot_id: str, records: "list[dict]", since: str) -> Mapping[str, Any]:
         """Its part of the weekly report. Blocking."""
+        return {}
 
     async def look_after(self, definitions: "list[BotDefinition]", now: float) -> "list[str]":
-        """Called at every tick of the runtime: start what is due in the background."""
+        """Called at every tick of the runtime: start what is due in the background; the Bots started."""
+        return []
 
-    def stop_looking(self) -> None: ...
+    def stop_looking(self) -> None:
+        """The backend stops."""
 
 
 # ── its own keys of bot.yaml, and what an acceptance keeps of them ───────────
 
 class Definition(Protocol):
     """How its keys of ``bot.yaml`` (``Input.keys``) are read and what is kept with the person's
-    acceptance. Every method is blocking and may raise ``ValueError`` with the reason to refuse."""
+    acceptance. Every method is blocking and may raise ``ValueError`` with the reason to refuse. A class
+    of this one reads its keys and keeps nothing with an acceptance, until it says otherwise."""
 
     def read(self, doc: Mapping[str, Any], problems: "list[str]") -> Mapping[str, Any]:
         """``{key: value}`` of every key of its, the default for one left out; what is wrong goes into
@@ -125,29 +147,37 @@ class Definition(Protocol):
 
     def unset(self, defn: "BotDefinition", accepted: dict) -> "Optional[tuple[str, str, dict]]":
         """``(code, reason, params)`` when the Bot cannot run on what the person accepted."""
+        return None
 
     def accept(self, workspace: Path, defn: "BotDefinition", kinds: "list[str]", prior: dict, shown: Mapping[str, Any],
                now: str) -> Mapping[str, Any]:
         """Its parts of an acceptance of *kinds*; *shown*: what the page showed the person of them."""
+        return {}
 
     def add(self, workspace: Path, defn: "BotDefinition", kind: str, record: dict, now: str) -> Mapping[str, Any]:
         """Its parts after the person added input *kind*."""
+        return {}
 
     def confirm(self, defn: "BotDefinition", accepted: dict, trust: bool, now: str) -> dict:
         """*accepted* after the person confirmed the Bot's records as they are; *trust* False: the
         acceptance itself was changed around the page."""
+        return accepted
 
     def asked_again(self, accepted: dict) -> "Iterable[str]":
         """When the person said "try again" in another way than by accepting or resuming (ISO times)."""
+        return ()
 
     def draft(self, workspace: Path, defn: "BotDefinition", problems: "list[str]") -> Mapping[str, Any]:
         """What the enable form shows of them."""
+        return {}
 
     def shown(self, defn: "BotDefinition") -> Mapping[str, Any]:
         """What Accept would accept of them now, beside the SOP."""
+        return {}
 
     def view(self, defn: "BotDefinition", accepted: dict, summary: dict) -> Mapping[str, Any]:
         """Its fields of the Bot's page."""
+        return {}
 
 
 # ── the message layer ────────────────────────────────────────────────────────
@@ -182,6 +212,8 @@ class Plugin:
     #: what runs by itself: on the event loop, on the one backend that acts for the person, before the Bots do
     start: Optional[Callable[[], None]] = None
     stop: Optional[Callable[[], Awaitable[None]]] = None
+    #: by input kind: every one its manifest names
+    about: Mapping[str, About] = field(default_factory=dict)
     #: by the name its manifest gives the work
     work: Mapping[str, Work] = field(default_factory=dict)
     definition: Optional[Definition] = None

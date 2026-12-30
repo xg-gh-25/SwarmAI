@@ -209,7 +209,7 @@ export function useReply(item: ItemOut, said: string, onSent: () => void, ask: '
     } finally {
       inFlight.current = false;
       setBusy(false);
-      void invalidateOverlay(qc, 'inbox');
+      void invalidateOverlay(qc, 'messages');
     }
   }, [shown, moved, noOne, text, draftId, item.id, item.author, qc, onSent, said, notify, settled, setEdit, t]);
 

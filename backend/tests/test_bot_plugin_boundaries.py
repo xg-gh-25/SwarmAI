@@ -1,10 +1,10 @@
 """Where the shared code ends and a Bot plugin begins (docs/design/2026-12-30-bots-as-plugins.md §3).
 
 What is tested: the shared code imports no plugin (one module reads the list of their names) and compares
-with no name a plugin declares; a
+with, or keys a table by, no name a plugin declares; the folders are the list; a
 plugin imports only the shared modules listed here, and no other plugin; a manifest and the
 packages' ``__init__`` import nothing, so a folder's rules are read whatever else is broken.
-Method: the import statements and the comparisons are read (ast), nothing else: it is for honest mistakes, no parser
+Method: the import statements, the comparisons and the keys are read (ast), nothing else: it is for honest mistakes, no parser
 for tricks. What a module loads by name (``importlib``) is not looked at.
 """
 from __future__ import annotations
@@ -90,14 +90,8 @@ SHARED = frozenset({
     "jobs.models",                  # what config.yaml holds
     "jobs.paths",                   # where it is
     "routers.bots",                 # which Bots there are and who may change one
-    "schemas.inbox",                # the shapes of a message
     "utils.backend_bin",            # a file that ships with the app
 })
-
-#: The files of a plugin that still stand in the shared folders: they move into it, and their line
-#: goes then. Such a file may use its plugin, and only its plugin may use it but for what is
-#: named with it.
-STILL_OUTSIDE: dict[str, set[str]] = {}
 
 
 def _imports(path: Path) -> list[tuple[int, str, list[str]]]:
@@ -118,40 +112,23 @@ def _ours(module: str) -> bool:
     return top.is_dir() or top.with_suffix(".py").is_file()
 
 
-def _module(path: Path) -> str:
-    return ".".join(path.relative_to(BACKEND).with_suffix("").parts).removesuffix(".__init__")
-
-
-def _named(module: str, names: list[str]) -> set[str]:
-    return {module, *(f"{module}.{n}" for n in names)}
-
-
 def shared_code_that_knows_a_plugin(path: Path) -> list[str]:
-    rel, out = path.relative_to(BACKEND).as_posix(), []
-    own = next((name for name, files in STILL_OUTSIDE.items() if _module(path) in files), "")
-    theirs = set().union(*(files for name, files in STILL_OUTSIDE.items() if name != own))
-    for line, module, names in _imports(path):
-        if own and all(n.startswith(f"{PLUGINS}.{own}") for n in _named(module, names)):
-            continue
-        for used in sorted(_named(module, names) & theirs):
-            out.append(f"{rel}:{line}: the shared code imports {used}, which is a Bot plugin's")
-        if module.split(".")[0] == PLUGINS and not (rel == READS_THE_LIST and (module, names) == (PLUGINS, ["PLUGINS"])):
-            out.append(f"{rel}:{line}: the shared code imports a Bot plugin ({module}); it is reached "
-                       f"through core.bots.plugins")
-    return out
+    rel = path.relative_to(BACKEND).as_posix()
+    return [f"{rel}:{line}: the shared code imports a Bot plugin ({module}); it is reached through core.bots.plugins"
+            for line, module, names in _imports(path)
+            if module.split(".")[0] == PLUGINS and not (rel == READS_THE_LIST and (module, names) == (PLUGINS, ["PLUGINS"]))]
 
 
 def what_a_plugin_may_not_import(path: Path) -> list[str]:
     rel = path.relative_to(BACKEND)
     own, out = ".".join(rel.parts[:2]), []
-    outside = STILL_OUTSIDE.get(rel.parts[1], set())
     for line, module, names in _imports(path):
         if rel.name == "manifest.py" or rel.name == "__init__.py" and len(rel.parts) <= 3:
             if module != "__future__":
                 out.append(f"{rel}:{line}: imports {module}; this file holds data only")
-        elif module == own or module.startswith(f"{own}.") or not _ours(module) or module in SHARED | outside:
+        elif module == own or module.startswith(f"{own}.") or not _ours(module) or module in SHARED:
             continue
-        elif not names or not all(f"{module}.{n}" in SHARED | outside or f"{module}.{n}" == own for n in names):
+        elif not names or not all(f"{module}.{n}" in SHARED or f"{module}.{n}" == own for n in names):
             out.append(f"{rel}:{line}: imports {module} ({', '.join(names)}), which a plugin may not use; the "
                        f"shared modules it may are SHARED in tests/test_bot_plugin_boundaries.py")
     return out
@@ -168,10 +145,27 @@ def test_the_shared_code_imports_no_plugin():
     assert [hit for p in files for hit in shared_code_that_knows_a_plugin(p)] == []
 
 
+def test_each_folder_is_in_the_list_and_each_name_has_its_two_files():
+    from bot_plugins import PLUGINS as names
+    folders = {p.name for p in (BACKEND / PLUGINS).iterdir() if p.is_dir() and any(p.glob("*.py"))}
+    assert folders == set(names) and len(names) == len(set(names)), "a folder and its line in bot_plugins/__init__.py go together"
+    for name in names:
+        assert (BACKEND / PLUGINS / name / "manifest.py").is_file() and (BACKEND / PLUGINS / name / "plugin.py").is_file(), name
+
+
 def test_a_plugin_imports_only_what_is_listed():
     files = sorted((BACKEND / PLUGINS).rglob("*.py"))
     assert len(files) > 10
     assert [hit for p in files for hit in what_a_plugin_may_not_import(p)] == []
+
+
+def test_the_example_of_the_guide_keeps_to_it(tmp_path, monkeypatch):
+    example = BACKEND / "tests" / "fixtures" / "bot_plugins" / "weather"
+    files = {p.name: p.read_text(encoding="utf-8") for p in example.glob("*.py")}
+    assert {"manifest.py", "plugin.py"} <= set(files)
+    (tmp_path / "config.py").write_text("")
+    assert [hit for name, code in files.items() for hit in what_a_plugin_may_not_import(
+        _write(tmp_path, monkeypatch, f"bot_plugins/weather/{name}", code))] == []
 
 
 def test_nothing_is_listed_that_no_plugin_uses():
@@ -216,52 +210,94 @@ def test_what_a_plugin_may_import(tmp_path, monkeypatch, where, code, fine):
 
 # ── the shared code asks no Bot who it is ──
 
-#: the shared code of the Bots and the messages; the names a plugin declares are ordinary words elsewhere
+#: the shared code of the Bots and the messages, and what starts them; elsewhere the names a plugin declares
+#: are ordinary words
 ASKS = ("core/bots", "core/messages", "routers/bots.py", "routers/inbox.py", "schemas/inbox.py", "core/human_settings.py",
-        "core/person_rows.py")
-#: a comparison with a word that only looks like a plugin's name
-OTHER_WORDS = {("core/messages/sources/mail.py", "auto_reply")}      # a value of the mail header Precedence
+        "core/person_rows.py", "main.py")
 
 
-def _declared() -> set[str]:
+def _declared() -> tuple[set[str], set[str]]:
+    """What the manifests name: whose something is (a Bot, an input, a source, an action, a plugin), and every
+    name beside these (work, keys of ``bot.yaml``, choices, sends, records). A plugin that is added is in it."""
     from core.bots import plugins
-    out: set[str] = set()
+    who, more = set(), set()
     for m in plugins._manifests().values():
-        out |= {m.plugin, *m.bots, *m.inputs, *m.sources, *m.actions, *m.choices, *m.sends, *m.records}
-        out |= {word for i in m.inputs.values() for word in (i.work, *i.keys) if word}
+        who |= {m.plugin, *m.bots, *m.inputs, *m.sources, *m.actions}
+        more |= {*m.choices, *m.sends, *m.records, *(word for i in m.inputs.values() for word in (i.work, *i.keys) if word)}
+    return who, who | more
+
+
+def _said(node: ast.AST) -> str:
+    """The text *node* is, of a source's item (``<kind>:<type>``) its kind."""
+    return node.value.split(":")[0] if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+#: a function that is given a name to look it up or to compare with
+_LOOKS_UP = {"get", "startswith", "owner_of", "of_owner", "work_on", "loaded"}
+
+
+def _named(tree: ast.Module) -> dict[str, list[ast.AST]]:
+    """The file's own constants that are a text or a collection of texts: ``{name: the texts}``."""
+    out: dict[str, list[ast.AST]] = {}
+    for node in tree.body:
+        value = node.value if isinstance(node, (ast.Assign, ast.AnnAssign)) else None
+        if isinstance(value, ast.Call) and len(value.args) == 1 and ast.unparse(value.func) in ("frozenset", "set", "tuple"):
+            value = value.args[0]
+        if value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            out |= {t.id: [value, *getattr(value, "elts", ())] for t in targets if isinstance(t, ast.Name)}
     return out
 
 
-def branches_on_a_bot(path: Path, names: set[str]) -> list[str]:
-    """Comparisons of the file with a name a plugin declares."""
+def branches_on_a_bot(path: Path, who: set[str], every: set[str], words: frozenset[str] = frozenset()) -> list[str]:
+    """Where the file compares with a name of *every*, or keys or looks up a table by one of *who*, written there or in
+    a constant of the file. *words*: names that are ordinary words too, so none in a constant."""
     rel, out = path.relative_to(BACKEND).as_posix(), []
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if not isinstance(node, ast.Compare):
-            continue
-        for side in (node.left, *node.comparators):
-            for c in (side, *getattr(side, "elts", ())):
-                if isinstance(c, ast.Constant) and isinstance(c.value, str) and c.value in names \
-                        and (rel, c.value) not in OTHER_WORDS:
-                    out.append(f"{rel}:{node.lineno}: {ast.unparse(node)}: what is special to {c.value!r} is said by its "
-                               f"plugin (bot_plugins/)")
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    constants = {k: [c for c in v if _said(c) in who - words] for k, v in _named(tree).items()}
+    for node in ast.walk(tree):
+        asked: list[ast.AST] = []
+        names = who
+        if isinstance(node, ast.Compare):
+            names, asked = every, [c for side in (node.left, *node.comparators) for c in (
+                side, *getattr(side, "elts", ()), *(constants.get(side.id, ()) if isinstance(side, ast.Name) else ()))]
+        elif isinstance(node, ast.MatchValue):
+            names, asked = every, [node.value]
+        elif isinstance(node, ast.Dict):
+            asked = [k for k in node.keys if k is not None]
+        elif isinstance(node, ast.Subscript):
+            asked = [node.slice, *(constants.get(node.slice.id, ()) if isinstance(node.slice, ast.Name) else ())]
+        elif isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in _LOOKS_UP:
+            asked = [c for arg in node.args[:1] for c in (arg, *getattr(arg, "elts", ()))]
+        out += [f"{rel}:{node.lineno}: {ast.unparse(node)[:120]}: what is special to {_said(c)!r} is said by its plugin "
+                f"(bot_plugins/)" for c in asked if _said(c) in names]
     return out
 
 
 def test_the_shared_code_does_not_ask_which_bot_it_is():
-    names, theirs = _declared(), set().union(*STILL_OUTSIDE.values())
-    assert {"inbox", "code_review", "github", "signals", "publish", "publish_review"} <= names
-    files = [p for top in ASKS for p in ([BACKEND / top] if top.endswith(".py") else sorted((BACKEND / top).rglob("*.py")))
-             if _module(p) not in theirs]
+    who, every = _declared()
+    # a plugin's folder that is no name of a Bot, an input or a source: ordinary words, as "review" is among the
+    # kinds of what somebody asks for
+    from core.bots import plugins
+    words = frozenset(m.plugin for m in plugins._manifests().values()
+                      if m.plugin not in {*m.bots, *m.inputs, *m.sources, *m.actions})
+    assert {"inbox", "code_review", "github", "signals", "publish_review"} <= who and {"publish", "review_choice", "method"} <= every
+    files = [p for top in ASKS for p in ([BACKEND / top] if top.endswith(".py") else sorted((BACKEND / top).rglob("*.py")))]
     assert len(files) > 40
-    assert [hit for p in files for hit in branches_on_a_bot(p, names)] == []
+    assert [hit for p in files for hit in branches_on_a_bot(p, who, every, words)] == []
 
 
 @pytest.mark.parametrize("code, found", [
-    ("if bot_id == 'inbox':\n    pass", True), ("x = kind in ('a', 'github')", True), ("x = 'inbox'", False),
-    ("x = kind == 'slack'", False)])
+    ("if bot_id == 'inbox':\n    pass", True), ("x = kind in ('a', 'github')", True), ("x = kind == 'github:issue'", True),
+    ("OWNER = {'github': 'community'}", True), ("x = LABELS['github']", True),
+    ("match kind:\n    case 'inbox':\n        pass", True), ("x = r['kind'] == 'follow'", True),
+    ("rows(owner=owner_of('github'))", True), ("x = LABELS.get('github')", True), ("x = kind.startswith('github:')", True),
+    ("OWN = ('a', 'github')\nx = kind in OWN", True), ("MINE = 'github'\nx = kind == MINE", True),
+    ("OWN = frozenset({'inbox'})\nx = kind in OWN", True), ("ASKS = {'question', 'review'}\nx = kind in ASKS", False),
+    ("x = 'inbox'", False), ("x = kind == 'slack'", False), ("OWN = ('github',)\nprint(OWN)", False), ("x = {'follow': 1, 'folder': 'inbox'}", False)])
 def test_a_branch_on_a_bot_is_found(tmp_path, monkeypatch, code, found):
     path = _write(tmp_path, monkeypatch, "core/bots/x.py", code)
-    assert bool(branches_on_a_bot(path, {"inbox", "github"})) is found
+    assert bool(branches_on_a_bot(path, {"inbox", "github", "review"}, {"inbox", "github", "review", "follow"}, frozenset({"review"}))) is found
 
 
 def _write(tmp_path: Path, monkeypatch, where: str, code: str) -> Path:

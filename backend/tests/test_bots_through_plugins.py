@@ -362,6 +362,12 @@ async def test_the_recent_feed_items_are_there_without_the_feeds_plugin(monkeypa
     row = messages.message_to_item_row("feed", fx.msg("https://example.com/a"), Lane.TREND, None)
     await db.inbox_insert_items([{**row, "source_kind": "feed:rss", "url": "https://example.com/a",
                                   "received_at": messages.ts(messages.now())}])
+    # a work message that is only news, and another Bot's, are no feed item
+    await fx.add_source("mail-1", "mail")
+    for source, kind in (("mail-1", "mail"), ("mail-1", "github")):
+        other = messages.message_to_item_row(source, fx.msg(f"https://example.com/{kind}"), Lane.TREND, None)
+        await db.inbox_insert_items([{**other, "source_kind": kind, "url": f"https://example.com/{kind}",
+                                      "received_at": messages.ts(messages.now())}])
     _without(monkeypatch, "signals")
     for name in [m for m in sys.modules if m.startswith("bot_plugins.signals.") and not m.endswith(".manifest")]:
         monkeypatch.setitem(sys.modules, name, None)        # an import of it now fails

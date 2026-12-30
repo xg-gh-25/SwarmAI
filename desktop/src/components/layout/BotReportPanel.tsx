@@ -23,7 +23,7 @@ import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { Hint, tableHeadClass } from '../overlay';
 import { botsLoadError, type T } from './botsText';
-import { PLUGINS, weekOf } from '../bots/botPlugin';
+import { plugins, weekOf } from '../bots/botPlugin';
 
 const muted = 'text-[var(--color-text-muted)]';
 /** How many measures are big numbers at the top. */
@@ -88,7 +88,7 @@ function weekSentence(report: WeeklyReport, t: T): string {
   const total = w.quiet + w.done + w.failed;
   const parts = [w.failed > 0 ? t('ui.BotReport.wakesFailed', { count: total, failed: w.failed })
     : t('ui.BotReport.wakes', { count: total })];
-  parts.push(...PLUGINS.flatMap((p) => weekOf(p, report, t)));
+  parts.push(...plugins().flatMap((p) => weekOf(p, report, t)));
   if (report.drafts > 0) parts.push(t('ui.BotReport.drafts', { count: report.drafts }));
   if (report.messages > 0) {
     parts.push(report.digests > 0 ? t('ui.BotReport.messagesDigests', { count: report.messages, digests: report.digests })

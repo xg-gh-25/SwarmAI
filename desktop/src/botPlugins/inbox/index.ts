@@ -18,11 +18,12 @@ export const inbox: BotPlugin = {
   early: true,
   Page: lazy(() => import('./InboxPage').then((m) => ({ default: m.InboxPage }))),
   channels: { sends: true, byHand: true },
+  ahead: () => [inboxItems('reply'), inboxItems('aware')],
   items: { lanes: ['reply', 'aware'], read: inboxItems, where: whereShown },
   waits: [REPLY, DUE],
   waitsFirst: true,
   Waiting,
   // whether it answers by itself: the Inbox Bot only, not every Bot that reads the Inbox
   adds: { to: (bot) => bot.id === ID, Group: lazy(() => import('./AutoReplySettings').then((m) => ({ default: m.AutoReplySettings }))) },
-  refresh: { of: (id) => id === ID, run: () => inboxService.refresh(), reads: 'inbox' },
+  refresh: { of: (id) => id === ID, run: () => inboxService.refresh(), reads: 'messages' },
 };

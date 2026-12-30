@@ -47,7 +47,7 @@ export function useAutoAct() {
       notify(`${t('ui.InboxOverlay.actionError')} ${reasonOf(e)}`.trim());
       return null;
     } finally {
-      await invalidateOverlay(qc, 'inbox');
+      await invalidateOverlay(qc, 'messages');
       inFlight.current = false;
       setBusy(false);
     }

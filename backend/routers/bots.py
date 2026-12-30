@@ -418,9 +418,12 @@ async def bots_attention_count() -> dict:
 
 @router.get("/inputs")
 async def list_inputs_route() -> dict:
-    """``{"connected": [kinds]}``: the inputs a Bot could read on this machine now (the
-    s_bot-builder skill asks before it proposes one)."""
-    return {"connected": sorted(k for k, why in (await _ready()).items() if not why)}
+    """What a Bot can be put together from, which the s_bot-builder skill asks before it proposes one:
+    ``{"inputs": [...]}``, every input there is (``core.bots.inputs.about``). ``connected``: the kinds
+    with no ``why_not``, which is all an older copy of that skill reads."""
+    from core.bots.inputs import about
+    said = await _nav(about, await _ready())
+    return {"inputs": said, "connected": sorted(i["kind"] for i in said if not i["why_not"])}
 
 
 @router.get("/templates")

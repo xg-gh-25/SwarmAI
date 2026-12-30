@@ -12,7 +12,9 @@ import api from '../../services/api';
 import { brainsBehind, brainsChanged, getBrainsWithPinned } from '../../services/ddd';
 import { _resetReads, enter, readsNow, showPage } from '../../services/reads';
 import { inboxItems } from '../../botPlugins/inbox/items';
-import { NAV_PREFETCH, overlayQuery, prefetchNav } from './overlayQueries';
+import { trendsQuery } from '../../botPlugins/signals/trends';
+import { overlayQuery, prefetchNav } from './overlayQueries';
+import '../bots/botPlugin';       // loaded: the test runner answers an import of what is still loading with half of it, no browser does
 
 const sent: { url: string; signal?: AbortSignal }[] = [];
 const real = api.defaults.adapter;
@@ -65,9 +67,12 @@ describe('a page and its reads', () => {
   });
 });
 
-it('what the nav reads ahead of the Inbox is what its page asks for, the quiet list without its closed parts', () => {
-  const ahead = NAV_PREFETCH.bots!({}).map((q) => q.queryKey);
-  expect(ahead).toEqual(expect.arrayContaining([inboxItems('reply').queryKey, inboxItems('aware').queryKey]));
+it('what the nav reads ahead of the Bots page is also what its plugins open on, the quiet list without its closed parts', async () => {
+  showPage('bots');
+  prefetchNav(qc, 'bots');
+  const held = () => qc.getQueryCache().getAll().map((q) => q.queryKey);
+  await waitFor(() => expect(held()).toEqual(expect.arrayContaining([overlayQuery.botsRoster().queryKey, inboxItems('reply').queryKey,
+    inboxItems('aware').queryKey, trendsQuery().queryKey])));
   expect(inboxItems('aware').queryKey).not.toEqual(overlayQuery.inboxItems('aware', 'inbox').queryKey);
 });
 

@@ -30,10 +30,11 @@ vi.mock('../api', async (importOriginal) => {
   return { ...actual, default: { get: rec('GET'), post: rec('POST'), put: rec('PUT'), patch: rec('PATCH'), delete: rec('DELETE') } };
 });
 
-import { inboxService, parseSendRefusal, channelKey, textSha } from '../inbox';
+import { inboxService, parseSendRefusal, textSha } from '../inbox';
 import { inboxAutoService } from '../../botPlugins/inbox/auto';
 import { groupsService } from '../../botPlugins/inbox/queries';
 import { feedsService } from '../../botPlugins/signals/feeds';
+import { trendsService } from '../../botPlugins/signals/trends';
 
 beforeEach(() => { calls.length = 0; respond.mockReset(); respond.mockImplementation(() => ({ data: {}, status: 200 })); });
 
@@ -88,7 +89,7 @@ describe('inbox client: the schema is covered', () => {
     await inboxService.sends('all');
     await inboxService.notSent('s1');
     await inboxService.resend('s1');
-    await inboxService.trendSummary();
+    await trendsService.summary();
     await inboxService.sources();
     await inboxService.retrySource('slack');
     await inboxService.availableSources();
@@ -219,10 +220,6 @@ describe('inbox client: tolerant reads', () => {
   it('feeds are read from {sources} and mapped to the FeedSource shape', async () => {
     respond.mockImplementation(() => ({ status: 200, data: { sources: [{ id: 'a', name: 'A', type: 'rss', tier: 't', enabled: true, managed_by: 'user', member_kind: 'urls', members: ['u'], member_count: 1 }] } }));
     expect(await feedsService.list()).toEqual([{ id: 'a', name: 'A', type: 'rss', enabled: true, managedBy: 'user', members: ['u'], memberCount: 1, membersTruncated: false, memberKind: 'urls' }]);
-  });
-
-  it('channelKey maps every source kind to a channel colour family', () => {
-    expect(['slack', 'mail', 'github', 'feed', 'feed:rss', 'jira', ''].map(channelKey)).toEqual(['slack', 'mail', 'github', 'feed', 'feed', 'other', 'other']);
   });
 });
 

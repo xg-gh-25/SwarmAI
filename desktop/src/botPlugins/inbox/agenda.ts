@@ -2,8 +2,19 @@
  *  notice for several accounts is one entry, backend core/messages/agenda `batch`), soonest first,
  *  and the row an item is shown in. */
 import type { ItemOut, LaneName } from '../../services/inbox';
-import { daysUntil } from '../../components/inbox/parts';
 import type { T } from '../../components/layout/botsText';
+
+const YMD = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DAY = 86_400_000;
+/** Whole local days from today to a YYYY-MM-DD date (0 today, negative when past); null
+ *  when it is not a date. */
+function daysUntil(ymd: string | null | undefined, now = new Date()): number | null {
+  const m = YMD.exec(ymd ?? '');
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((d.getTime() - today.getTime()) / DAY);
+}
 
 export interface Due { item: ItemOut; ids: string[] }
 

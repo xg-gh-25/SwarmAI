@@ -50,7 +50,7 @@ vi.mock('../../botPlugins/review/api', () => ({ reviewService: review }));
 const inbox = vi.hoisted(() => ({
   counts: vi.fn<() => Promise<InboxCounts>>(),
   items: vi.fn<(lane: string) => Promise<ItemOut[]>>(),
-  target: vi.fn(), draft: vi.fn(), markShown: vi.fn(), sends: vi.fn(), trendSummary: vi.fn(),
+  target: vi.fn(), draft: vi.fn(), markShown: vi.fn(), sends: vi.fn(),
   sources: vi.fn(), availableSources: vi.fn(), refresh: vi.fn(),
 }));
 vi.mock('../../services/inbox', async (importOriginal) => {
@@ -88,7 +88,6 @@ beforeEach(async () => {
   inbox.draft.mockResolvedValue({ id: 'd-r1', item_id: 'r1', text: 'Draft for r1', note: '', created_at: new Date().toISOString() });
   inbox.markShown.mockResolvedValue({});
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
-  inbox.trendSummary.mockResolvedValue({ generated_at: new Date().toISOString(), points: [], feeds: 0 });
   inbox.sources.mockResolvedValue([]);
   inbox.availableSources.mockResolvedValue([]);
   for (const f of [bots.setGoal, bots.setPaused, bots.accept, bots.declineProposal, bots.addInput, bots.removeInput]) {

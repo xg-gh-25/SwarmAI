@@ -203,7 +203,7 @@ export function useBotsApi({ close, onDispatch, go, openGear }: {
 
   const settled = useCallback((ids: string[]) => {
     if (pending.current?.ids.some((x) => ids.includes(x))) pending.current.drop();
-    qc.setQueriesData<ItemOut[]>({ queryKey: ['overlay', 'inbox', 'items'] }, (rows) => rows?.filter((x) => !ids.includes(x.id)));
+    qc.setQueriesData<ItemOut[]>({ queryKey: ['overlay', 'messages', 'items'] }, (rows) => rows?.filter((x) => !ids.includes(x.id)));
   }, [qc]);
 
   const putAway = useCallback<BotsApi['putAway']>(({ ids, write, said, at, bot, counted }) => {
@@ -239,8 +239,8 @@ export function useBotsApi({ close, onDispatch, go, openGear }: {
         // read, as the details of a Bot that has none, lists nothing)
         if (qc.getQueryCache().findAll(its).some((q) => q.state.data !== undefined && q.state.isInvalidated)) return;
       } else {
-        qc.setQueriesData<ItemOut[]>({ queryKey: ['overlay', 'inbox', 'items'] }, (rows) => rows?.filter((x) => !ids.includes(x.id)));
-        await invalidateOverlay(qc, 'inbox');
+        qc.setQueriesData<ItemOut[]>({ queryKey: ['overlay', 'messages', 'items'] }, (rows) => rows?.filter((x) => !ids.includes(x.id)));
+        await invalidateOverlay(qc, 'messages');
       }
       show();
     };
@@ -248,7 +248,7 @@ export function useBotsApi({ close, onDispatch, go, openGear }: {
       void write(asOf).then(done, (e: unknown) => {
         show();
         notify(`${t('ui.Bots.notWritten')} ${reasonOf(e)}`.trim());
-        void invalidateOverlay(qc, bot ? 'bots' : 'inbox');
+        void invalidateOverlay(qc, bot ? 'bots' : 'messages');
       });
     } };
     say('away', said, () => { drop(); if (at) pick(at.zone, at.id); });

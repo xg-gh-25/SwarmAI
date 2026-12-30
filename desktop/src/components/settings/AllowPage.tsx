@@ -20,10 +20,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { humanSettingsService, type HumanSetting, type HumanSettings } from '../../services/humanSettings';
-import { channelKey } from '../../services/inbox';
 import { rosterRows } from '../bots/roster';
 import { openBot, openSettings, openSwarmOutSettings } from '../common/settingsEvents';
-import { channelIcon } from '../inbox/parts';
+import { channelLook } from '../inbox/channel';
+import { OTHER_CHANNEL } from '../inbox/parts';
 import { overlayQuery } from '../layout/overlayQueries';
 import { closeOpenOverlays } from '../layout/useExclusiveOverlay';
 import { OverlayLoading } from '../layout/OverlayState';
@@ -37,7 +37,6 @@ const listed = (s: HumanSetting) => s.group !== 'aws' && (s.group !== 'hives' ||
 const MARK: Record<string, { icon: string; hue: Hue }> = {
   delivery: { icon: 'local_shipping', hue: 1 }, hives: { icon: 'dns', hue: 0 }, bots: { icon: 'smart_toy', hue: 2 }, inbox: { icon: 'inbox', hue: 0 },
 };
-const CHANNEL_HUE = { slack: 2, mail: 0, github: 5, feed: 3, other: 5 } as const;
 
 export default function AllowPage({ at }: { at?: Landing }) {
   const { t } = useTranslation();
@@ -98,8 +97,9 @@ function useWho(s: HumanSetting): { icon: string; hue: Hue; name: string } {
     const row = roster && rosterRows(roster.bots, undefined, t).find((r) => r.key === s.scope.id);
     return row ? { icon: row.icon, hue: row.hue, name: row.name } : { icon: 'smart_toy', hue: 2, name };
   }
-  const kind = [s.scope.id, name].find((k) => k && channelKey(k) !== 'other') ?? '';
-  return s.key === 'inbox_source' ? { icon: channelIcon(kind), hue: CHANNEL_HUE[channelKey(kind)], name } : { icon: 'tune', hue: 5, name };
+  if (s.key !== 'inbox_source') return { icon: 'tune', hue: 5, name };
+  const { icon, hue } = channelLook(s.scope.id ?? '') ?? channelLook(name) ?? OTHER_CHANNEL;
+  return { icon, hue, name };
 }
 
 /** A value, and the way to the editor that changes it. */

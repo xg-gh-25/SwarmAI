@@ -25,13 +25,13 @@ the executor has no function for, an action naming a thread the Bot was not show
 of that work, or any other action on one that is. Nothing in its input is a model's judgment: the action name is
 checked against a fixed set and its thread against the reader's facts.
 
-Public: ``ACTIONS``, ``THREAD_ACTIONS``, ``WORK_ACTIONS``, ``OUTWARD``, ``PROPOSALS``,
+Public: ``ACTIONS``, ``EVERY_BOTS``, ``said``, ``THREAD_ACTIONS``, ``WORK_ACTIONS``, ``OUTWARD``, ``PROPOSALS``,
 ``Decision``, ``decide``, ``ALLOW``, ``HOLD``, ``REFUSE``.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Mapping
 
 from core.bots import plugins
 
@@ -41,9 +41,19 @@ REFUSE = "refuse"
 
 #: the actions of a plugin's work, taken by it on its own threads, never proposed by research
 WORK_ACTIONS = plugins.actions()
-#: every action there is; each of the first ones is one backend function (``executor``)
-ACTIONS = ("draft_reply", "close_aware_item", "notify_self", "send_reply",
-           "track_item", "close_item", "escalate", "propose_sop_change", *WORK_ACTIONS)
+#: what every Bot that answers messages may do, each one backend function (``executor``), and what it does
+EVERY_BOTS = {
+    "draft_reply": "Prepares a reply in a thread, for the person to send in the app.",
+    "close_aware_item": "Closes a message that was only to know about.",
+    "notify_self": "Sends the person a direct message.",
+    "send_reply": "Sends a reply in a thread.",
+    "track_item": "Keeps something in view until it is done.",
+    "close_item": "Closes something it kept in view.",
+    "escalate": "Asks the person what only they can decide.",
+    "propose_sop_change": "Proposes a new SOP for the person to accept.",
+}
+#: every action there is
+ACTIONS = (*EVERY_BOTS, *WORK_ACTIONS)
 #: actions that act on one thread of the facts
 THREAD_ACTIONS = frozenset({"draft_reply", "close_aware_item", "send_reply", "track_item", *WORK_ACTIONS})
 #: the actions that reach outside as the person: left for the person (module docstring)
@@ -87,3 +97,13 @@ def decide(action: Any, facts: Any) -> Decision:
     if name in PROPOSALS:
         return Decision(ALLOW, f"recorded for you ({PROPOSALS[name]})")
     return Decision(ALLOW, "a Bot does this itself")
+
+
+def said(does: "Mapping[str, str]") -> "list[dict]":
+    """The actions *does* names with what each does, and for one that goes out in the person's name how it is
+    ``held`` ("" for one that is not)."""
+    def held(name: str) -> str:
+        choice = WORK_ACTIONS[name].choice if name in WORK_ACTIONS else ""
+        return "" if name not in OUTWARD else _HELD[name] + (
+            f", unless the person turned it on in the Bot's settings ({plugins.choices()[choice].words})" if choice else "")
+    return [{"name": name, "does": what, "held": held(name)} for name, what in does.items()]

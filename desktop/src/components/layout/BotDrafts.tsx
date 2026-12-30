@@ -36,7 +36,7 @@ import { botsService, type BotCard } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
 import { Act, Icon, Section, Tag } from '../look';
 import { botsLoadError } from './botsText';
-import { PLUGINS, shownOf } from '../bots/botPlugin';
+import { plugins, shownOf } from '../bots/botPlugin';
 import { PluginPart } from '../bots/PluginPart';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -243,7 +243,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
           <span className="font-mono text-small pt-1">{t('ui.BotDrafts.definitionFile')}</span>
           <pre className={pre} data-testid="bot-draft-definition">{view.definition}</pre>
         </section>
-        {PLUGINS.map(({ Draft }, i) => Draft && <PluginPart key={i} of={bot.id} loading={null}><Draft view={view} /></PluginPart>)}
+        {plugins().map(({ Draft }, i) => Draft && <PluginPart key={i} of={bot.id} loading={null}><Draft view={view} /></PluginPart>)}
         <section className="flex flex-col gap-2">
           <SectionLabel>{t('ui.BotsOverlay.sop')}</SectionLabel>
           <pre className={pre} data-testid="bot-draft-sop">{view.sop.text}</pre>

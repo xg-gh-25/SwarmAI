@@ -27,7 +27,7 @@ import { botsService, type BotCard, type BotDetail } from '../../services/bots';
 import { fmtTs } from './overlayShell';
 import { SectionLabel } from '../overlay';
 import { ErrorBoundary } from '../common/ErrorBoundary';
-import { PLUGINS, addsTo, shownOf } from '../bots/botPlugin';
+import { plugins, addsTo, shownOf } from '../bots/botPlugin';
 import { SettingRow } from '../bots/SettingRow';
 import { statusReason, type T } from './botsText';
 
@@ -287,7 +287,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, t
             <summary className={`cursor-pointer text-small ${muted}`}>{t('ui.BotSettings.fullText')}</summary>
             <div className="flex flex-col gap-2 pt-2">
               <pre className={pre} data-testid="bot-current-sop">{current.sop.text ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-              {PLUGINS.map(({ accepts }, i) => accepts && <ErrorBoundary key={i} variant="panel"><accepts.Text current={current} /></ErrorBoundary>)}
+              {plugins().map(({ accepts }, i) => accepts && <ErrorBoundary key={i} variant="panel"><accepts.Text current={current} /></ErrorBoundary>)}
               {!needsAccept && acceptButton}
             </div>
           </details>

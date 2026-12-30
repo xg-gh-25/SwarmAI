@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { backupRefusal, storeBackupService, type BackupEntry, type GotBack, type StoreBackup } from '../../../services/storeBackup';
 import { formatBytes } from '../../../services/updater';
-import { PLUGINS } from '../../bots/botPlugin';
+import { plugins } from '../../bots/botPlugin';
 import { OverlayLoading } from '../../layout/OverlayState';
 import { Act, Chevron, Fact, Go, Icon, Tag } from '../../look';
 import { ReadFailed, reasonOf } from '../kit';
@@ -30,7 +30,7 @@ function whyNot(e: unknown, { t }: Lang): string {
 const storeNames = (): Record<string, string> => ({
   '.context': 'ui.Settings.storeContext', Projects: 'ui.Settings.storeProjects', 'Knowledge/Library': 'ui.Settings.storeLibrary',
   Attachments: 'ui.Settings.storeAttachments',
-  ...Object.assign({}, ...PLUGINS.map((p) => p.storeNames)),
+  ...Object.assign({}, ...plugins().map((p) => p.storeNames)),
 });
 /** The store *path* is in: a folder in Knowledge or Services is one, any other top folder is. */
 const storeOf = (path: string) => /^(?:(?:Knowledge|Services)\/)?[^/]+/.exec(path)?.[0] ?? '';

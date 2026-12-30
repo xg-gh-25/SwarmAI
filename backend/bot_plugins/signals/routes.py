@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from bot_plugins.signals import rising
 from bot_plugins.signals.messages import SIGNALS, enabled_feeds
 from bot_plugins.signals.schemas import (
+    ItemHeat,
     FeedOut,
     FeedsOut,
     RisingItem,
@@ -35,7 +36,6 @@ from core import caller_identity, caller_policy, executors
 from core.messages import heat, runner, store
 from core.messages.models import Lane, Message
 from core.messages.recent import TREND_ROWS
-from schemas.inbox import ItemHeat
 
 router = APIRouter(prefix="/api/inbox", tags=["inbox"])
 

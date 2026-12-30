@@ -21,13 +21,13 @@ import { Chevron, Tally, type Hue, type TallyPart } from '../look';
 import { asksOf, proposalsOf } from './decisions';
 import { HomePart, NoRows, ROWS } from './homeParts';
 import { settingsOf } from './stopped';
-import { PLUGINS, type BotPlugin, type HomeLine } from './botPlugin';
+import { plugins, type BotPlugin, type HomeLine } from './botPlugin';
 import type { BotRow } from './roster';
 import { ASKS, DRAFT, waitsOf, type WaitKind } from './waits';
 import { jobHealth } from './jobHealth';
 import { Calm, JOBS, Mark, PageHead, StopLine, useBots } from './kit';
 
-const kindsOf = (first: boolean) => PLUGINS.filter((p) => !!p.waitsFirst === first).flatMap((p) => p.waits ?? []);
+const kindsOf = (first: boolean) => plugins().filter((p) => !!p.waitsFirst === first).flatMap((p) => p.waits ?? []);
 /** The numbers on top, in the order of their sections. */
 const kinds = () => [...kindsOf(true), ASKS, DRAFT, ...kindsOf(false)].flatMap((of) => (of.look ? [{ of, hue: of.look.hue }] : []));
 
@@ -64,7 +64,7 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
     .filter((p) => p.n > 0).map(({ of, hue, n }) => ({ key: of.kind, hue, n, what: of.text('tally', n, t),
       onGo: () => body.current?.querySelector(`[data-kind="${of.kind}"]`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }) }));
   const has = (...kinds: readonly WaitKind[]) => waiting.filter((r) => kinds.some((k) => waitsOf(r.row?.waits, k) > 0));
-  const sections = (first: boolean) => PLUGINS.filter((p) => !!p.waitsFirst === first).map(({ Waiting, waits = [] }) => Waiting && has(...waits).map((r) => (
+  const sections = (first: boolean) => plugins().filter((p) => !!p.waitsFirst === first).map(({ Waiting, waits = [] }) => Waiting && has(...waits).map((r) => (
     <ErrorBoundary key={`${waits[0]?.kind}-${r.key}`} variant="panel"><Waiting row={r} /></ErrorBoundary>)));
   return (
     <div ref={body}>

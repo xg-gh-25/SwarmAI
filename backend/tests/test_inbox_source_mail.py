@@ -214,7 +214,7 @@ async def test_imap_pull_never_marks_seen():
 
 
 @pytest.mark.parametrize("header", [
-    "Auto-Submitted: auto-replied", "X-Autoreply: yes", "X-Autorespond: Away", "Precedence: auto_reply"])
+    "Auto-Submitted: auto-replied", "X-Autoreply: yes", "X-Autorespond: Away", "Precedence: auto_reply", "Precedence: auto-reply"])
 async def test_imap_an_auto_reply_does_not_wait_on_the_person(header):
     """An out-of-office answer addressed to the person is a machine's: the rules put it in
     SKIP, whose ceiling keeps it out of the reply lane whatever the model answers."""

@@ -1,7 +1,7 @@
 ---
 title: "Bots 入口：Inbox 并进 Bots，Bot 列表 + 一层导航 + 共享 Sources"
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-30
 project: SwarmAI
 status: implemented（2026-12-01：§1-§10 全部落地；收口见 2026-12-01-bots-entry-closeout.md：深链、折叠行摘要、历史周报、添加页的聊天创建；§11 三条都已定。r4：导航改成一层 + 面包屑，§5A；r3：受保护记录改为 B、草稿与启用契约、输入两层）
 related:
@@ -12,6 +12,8 @@ related:
 ---
 
 # Bots 入口
+
+> **代码位置（2026-12-30 起）：** 每个 Bot 的代码在自己的插件里（`backend/bot_plugins/<名>/`、`desktop/src/botPlugins/<名>/`，说明见 `docs/bot-plugins.md`），共用的收、存、发消息在 `backend/core/messages/`（原 `core/inbox`）。下文写的旧路径是当时的位置；`s_bot-builder` 的零件清单现在由 `GET /api/bots/inputs` 回答。
 
 ## 0. 结论
 

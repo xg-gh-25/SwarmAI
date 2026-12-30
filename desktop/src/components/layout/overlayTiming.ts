@@ -6,8 +6,8 @@
  * mounted, `timingMounted`. The row for that overlay id in
  * `window.__overlayTimings` then holds:
  * - `code_ms` — open → content mounted (its chunk loaded and rendered);
- * - `data_ms` — open → every query the overlay opens with (its NAV_PREFETCH row)
- *   has data; 0 when they all had data at the open;
+ * - `data_ms` — open → every query the overlay opens with (its NAV_PREFETCH row;
+ *   what the Bot plugins open on is not among them) has data; 0 when they all had data at the open;
  * - `cache`   — 'hit' (all data cached at the open), 'miss', or 'n/a' (the overlay
  *   has no prefetch row, e.g. Settings, Workspace);
  * - `at`      — when it was opened.

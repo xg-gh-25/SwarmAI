@@ -4,7 +4,8 @@
  * Invariants under test:
  *   - one line in the list (../plugins) is all: its row, page, settings, card on the "add" page,
  *     line on the overview and the name of its folder in "Get back" are there; so are what waits
- *     because of it, its refresh, and its part of the settings of any Bot that reads what it reads;
+ *     because of it, its refresh, what is read ahead for it, how its channels look, and its part of the
+ *     settings of any Bot that reads what it reads;
  *   - a Bot that reads two things has the parts of both plugins, whatever page draws it;
  *   - its page is loaded when it is opened, not before;
  *   - a part of it that throws says so in its own place: the roster, the other Bots and the rest
@@ -19,10 +20,13 @@ import i18n from '../../../i18n';
 import { storeBackupService } from '../../../services/storeBackup';
 import GetBack from '../../settings/app/GetBack';
 import type { BotDetail } from '../../../services/bots';
+import { showPage } from '../../../services/reads';
+import { channelLook } from '../../inbox/channel';
+import { prefetchNav } from '../../layout/overlayQueries';
 import type { BotPlugin } from '../botPlugin';
 import { detail, openBots, row, serve } from './harness';
 
-/** What the made-up plugin does: `breaks` names the part that throws. */
+/** What the made-up plugin does (the page's half of the example of docs/bot-plugins.md): `breaks` names the part that throws. */
 const world = vi.hoisted(() => ({ breaks: '', loaded: [] as string[], asked: [] as string[], refreshed: [] as string[] }));
 const part = (name: string) => {
   world.asked.push(name);
@@ -38,7 +42,7 @@ const makeParts = () => ({
   AddCard: opened<{ onAdded: (id: string) => void }>('card', ({ onAdded }) => <button data-testid="weather-add" onClick={() => onAdded('weather')}>Add</button>),
 });
 /** Made before the shared modules load, which read the list as they do. */
-const weather = vi.hoisted(() => ({ ids: ['weather', 'tides'], icon: 'cloud', hue: 5, storeNames: { 'Services/weather': 'ui.Settings.storeLibrary' },
+const weather = vi.hoisted(() => ({ ids: ['weather', 'tides'], icon: 'cloud', hue: 5, sources: { station: { icon: 'cell_tower', color: '--color-text-muted', hue: 4 } }, storeNames: { 'Services/weather': 'ui.Settings.storeLibrary' },
   waits: [{ kind: 'storm', text: (form: string, n: number) => (form === 'sec' ? 'Storms' : `${n} storms to look at`), look: { hue: 3, icon: 'thunderstorm' } }] }) as unknown as BotPlugin);
 // the one line in the list
 vi.mock('../plugins', async (real) => ({ ...(await real<object>()), weather }));
@@ -47,8 +51,9 @@ Object.assign(weather, {
   line: (r) => { part('line'); return `${String(r.status_params?.rain)} mm of rain`; },
   useHome: (r) => { part('home'); return { text: 'Take an umbrella', sub: `${String(r.status_params?.rain)} mm` }; },
   Waiting: ({ row: r }) => <p data-testid="weather-waiting">{r.name}: {r.row?.waits.storm} storms</p>,
+  ahead: () => [{ queryKey: ['overlay', 'messages', 'storms'], queryFn: async () => { part('ahead'); return []; }, staleTime: 1 }],
   refresh: { of: (id, bot) => id === 'weather' || !!bot?.definition.inputs.includes('forecast'), run: async (id) => { world.refreshed.push(id); }, reads: 'bots' },
-} satisfies Pick<BotPlugin, 'name' | 'line' | 'useHome' | 'Waiting' | 'refresh'>);
+} satisfies Pick<BotPlugin, 'name' | 'line' | 'useHome' | 'Waiting' | 'ahead' | 'refresh'>);
 
 const ROW = row('weather', { plugin: 'weather', kind: 'channel', group: 'external', name: undefined, status_params: { rain: 7 } });
 const OTHER = row('signals', { kind: 'channel', group: 'external', name: undefined, fresh: 2 });
@@ -127,6 +132,18 @@ describe('one line in the list', () => {
       await waitFor(() => expect(!!screen.queryByTestId('weather-group')).toBe(has));
       expect(screen.queryByTestId('bots-review-sources')).toBeNull();
     }
+  });
+
+  it('has its lists read ahead, and its channels look its own way', async () => {
+    serve();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    showPage('bots');
+    prefetchNav(qc, 'bots');
+    await waitFor(() => expect(qc.getQueryData(['overlay', 'messages', 'storms'])).toEqual([]));
+    showPage('chat');
+    expect(channelLook('station')).toMatchObject({ icon: 'cell_tower', hue: 4 });
+    expect(channelLook('station:storm')).toEqual(channelLook('station'));
+    expect(channelLook('nobody')).toBeUndefined();
   });
 
   it('gives its folder a name in "Get back"', async () => {

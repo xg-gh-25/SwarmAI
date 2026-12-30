@@ -8,6 +8,7 @@ from datetime import date
 from typing import Iterable, Mapping, Optional
 
 from bot_plugins.inbox import bot_input
+from bot_plugins.inbox.about import ABOUT
 from bot_plugins.inbox.auto_reply import engine as auto_reply
 from bot_plugins.inbox.messages import MESSAGES
 from bot_plugins.inbox.outlook_calendar import has_outlook_source
@@ -104,5 +105,5 @@ async def _paused(bot_id: str, paused: bool) -> None:
         auto_reply.wake()
 
 
-PLUGIN = Plugin(router=router, rows=_rows, start=_start, stop=_stop, measures=MEASURES, ready=_ready, waiting=_waiting,
+PLUGIN = Plugin(router=router, rows=_rows, start=_start, stop=_stop, about=ABOUT, measures=MEASURES, ready=_ready, waiting=_waiting,
                 messages=MESSAGES, paused=_paused, connected=connected)

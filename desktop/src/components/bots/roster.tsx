@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 import type { RosterRow } from '../../services/bots';
 import type { JobRosterRow } from '../../services/jobs';
 import { didNotStart, type T } from '../layout/botsText';
-import { lineOf, nameOf, pluginOf, PLUGINS, type BotPlugin } from './botPlugin';
+import { lineOf, nameOf, pluginOf, plugins, type BotPlugin } from './botPlugin';
 import { jobHealth } from './jobHealth';
 import { ADD, HOME, Ic, JOBS, Mark, isTextField } from './kit';
 import { ASKS, DRAFT, waitsOf } from './waits';
@@ -60,7 +60,7 @@ function markOf(id: string, plugin: BotPlugin | undefined): [string, number] {
 }
 
 // asked for when a line is drawn, never while the app's files are still loading
-const kinds = () => [...PLUGINS.flatMap((p) => p.waits ?? []), DRAFT, ASKS];
+const kinds = () => [...plugins().flatMap((p) => p.waits ?? []), DRAFT, ASKS];
 /** What waits, one phrase per kind that has any, in the order it matters. */
 const phrases = (r: RosterRow, form: 'short' | 'long', t: T): string[] =>
   kinds().map((k) => ({ k, count: waitsOf(r.waits, k) })).filter((x) => x.count > 0).map(({ k, count }) => k.text(form, count, t));
@@ -90,7 +90,7 @@ export function rosterRows(rows: RosterRow[] | undefined, jobs: JobRosterRow[] |
       tone, toneLabel: tone && state };
   });
   if (!rows) {
-    for (const plugin of PLUGINS.filter((p) => p.early)) {
+    for (const plugin of plugins().filter((p) => p.early)) {
       const [id] = plugin.ids;
       const [icon, hue] = markOf(id, plugin);
       bots.push({ key: id, plugin, group: 'work', icon, hue, name: nameOf(plugin, { id }, t), count: 0, line: '' });

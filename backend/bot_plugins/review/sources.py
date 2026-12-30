@@ -66,7 +66,7 @@ internal review system's, GitHub's) registers with ``register_review_source(sour
 adapter)`` and ``ReviewSources`` fans each call out by ``ref["source"]``.
 
 Public: ``ReviewComment``, ``ReviewSources``, ``REVIEW_SOURCES``, ``CODE_REVIEW``, ``TICKET_PEOPLE``, ``REPLY_MAX``,
-``unknown_status``, ``register_review_source``, ``review_sources``.
+``ItemUnreadable``, ``unknown_status``, ``register_review_source``, ``review_sources``.
 """
 from __future__ import annotations
 
@@ -85,6 +85,7 @@ from core.bots.inputs import (
     report_health,
     source_configured,
 )
+from core.messages.sources.common import SourceUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,11 @@ CODE_REVIEW = "code_review"
 REPLY_MAX = 600
 
 _REVIEW_SOURCES: dict[str, Any] = {}
+
+
+class ItemUnreadable(SourceUnavailable):
+    """One change cannot be read, and never will be as it is (a page larger than one reply of
+    the reading tool): its own fault, not the source's. It is given up at once, no tries are counted."""
 
 
 def _stop(value: Any) -> dict:

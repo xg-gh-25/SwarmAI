@@ -27,7 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEscape } from '../../hooks/useLayer';
 import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
-import { Avatar, channelIcon, channelVar } from '../../components/inbox/parts';
+import { Avatar } from '../../components/inbox/parts';
 import { Act, Section, Tag, type Hue } from '../../components/look';
 import { isApiError } from '../../services/api';
 import { reviewService, type ReviewSource } from './api';
@@ -98,8 +98,8 @@ function SourceRow({ source: s }: { source: ReviewSource }) {
     <li data-testid={`bots-review-source-${s.source}`}
       data-state={failing ? 'failing' : ready ? 'ready' : s.configured ? 'not_read' : 'not_set_up'}>
       <div className="flex items-center gap-3.5 p-3">
-        <Avatar name={name} icon={s.source === GITHUB ? channelIcon(GITHUB) : 'rate_review'}
-          colorVar={s.source === GITHUB ? channelVar(GITHUB) : undefined} />
+        <Avatar name={name} icon={s.source === GITHUB ? 'commit' : 'rate_review'}
+          colorVar={s.source === GITHUB ? '--color-channel-github' : undefined} />
         <span className="min-w-0 flex-1">
           <span className="block text-body font-semibold text-[var(--color-text)]">{name}</span>
           {sub && <span className="mt-0.5 block truncate text-small text-[var(--color-text-dim)]">{sub}</span>}

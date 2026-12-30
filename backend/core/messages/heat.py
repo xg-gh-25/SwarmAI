@@ -19,7 +19,10 @@ from datetime import datetime, timezone
 from itertools import zip_longest
 from typing import Hashable, Iterable, Optional
 
+from core.bots import plugins
 from core.messages.models import Message
+
+_BY_AUTHOR = frozenset(k for s in plugins.sources().values() for k in s.by_author)
 
 #: every unit a feed may give, as words after the number
 UNITS = {
@@ -75,11 +78,10 @@ def hottest_first(items: Iterable[Message]) -> list[Message]:
 
 
 def _feed(m: Message) -> Hashable:
-    """The feed an item came from. Several RSS feeds share one kind and are told apart by
-    their own title; any other kind is one feed, whatever its items name as author (a
-    language, a platform, a repository)."""
+    """The feed an item came from: its kind, and its author too where several feeds share one kind
+    (``manifest.Source.by_author``); elsewhere an author is a language, a platform, a repository."""
     kind = m.thread.source_kind
-    return (kind, m.author_name) if kind == "feed:rss" else kind
+    return (kind, m.author_name) if kind in _BY_AUTHOR else kind
 
 
 def fair_share(items: Iterable[Message], limit: int) -> list[Message]:

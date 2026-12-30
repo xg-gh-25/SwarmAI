@@ -106,7 +106,7 @@ class FakeReview:
         if thread.id in self.fail_fetch:
             raise RuntimeError("the review system did not answer")
         if thread.id in self.unreadable:
-            from core.messages.sources.common import ItemUnreadable
+            from bot_plugins.review.sources import ItemUnreadable
             raise ItemUnreadable("review page: too large to read")
         self.fetched.append((thread.id, Path(into)))
         (into / "change.json").write_text(json.dumps(

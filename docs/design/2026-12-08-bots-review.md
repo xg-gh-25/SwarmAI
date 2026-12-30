@@ -12,6 +12,8 @@ related:
 
 # Bots 的第二种活：审一个变更
 
+> **代码位置（2026-12-30 起）：** 每个 Bot 的代码在自己的插件里（`backend/bot_plugins/<名>/`、`desktop/src/botPlugins/<名>/`，说明见 `docs/bot-plugins.md`），共用的收、存、发消息在 `backend/core/messages/`（原 `core/inbox`）。下文写的旧路径是当时的位置；`s_bot-builder` 的零件清单现在由 `GET /api/bots/inputs` 回答。
+
 ## 0. 结论
 
 今天的 Bot 只会一种活：有人发来消息，替这个人准备回复。本稿加第二种活：**审一个变更**（代码评审里的一个 CR 或 PR 的一个 revision）。

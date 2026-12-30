@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { AddChannel } from '../inbox/AddChannel';
 import { BotTemplatesPane } from '../layout/BotDrafts';
 import type { DispatchPrompt } from '../layout/overlayRegistry';
-import { PLUGINS, type BotPlugin } from './botPlugin';
+import { plugins, type BotPlugin } from './botPlugin';
 import { PageHead, useBots } from './kit';
 import { PluginPart } from './PluginPart';
 
@@ -15,7 +15,7 @@ export function AddPage({ onAdded, onDispatch, close, without }: {
 }) {
   const { t } = useTranslation();
   const { notify } = useBots();
-  const loaded = without ? PLUGINS.filter((p) => !without.includes(p)) : [];
+  const loaded = without ? plugins().filter((p) => !without.includes(p)) : [];
   return (
     <div data-testid="bots-add">
       <PageHead title={t('ui.Bots.addTitle')} sub={t('ui.Bots.addSub')} />

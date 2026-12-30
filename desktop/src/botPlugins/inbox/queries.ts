@@ -1,6 +1,6 @@
 /**
  * queries: what only the Inbox's page and settings read. Every key but `heldBackQuery`'s is under
- * ['overlay', 'inbox'], so a write to a message reads them again with the lists
+ * ['overlay', 'messages'], so a write to a message reads them again with the lists
  * (layout/overlayQueries `invalidateOverlay`).
  *
  * @exports autoQuery, heldBackQuery, groupsQuery, answeredQuery, groupsService, type GroupOut
@@ -40,7 +40,7 @@ export const groupsService = {
 /** Automatic replies: the setting and every list. While they are on it is read again by itself:
  *  a reply starts its two minutes without a press here, and must be seen in time to stop it. */
 export const autoQuery = () => ({
-  queryKey: ['overlay', 'inbox', 'auto'] as const,
+  queryKey: ['overlay', 'messages', 'auto'] as const,
   queryFn: () => inboxAutoService.get(),
   staleTime: OVERLAY_STALE_MS,
   refetchInterval: (q: { state: { data?: AutoOut } }) => (q.state.data?.waiting?.length ? 3_000 : q.state.data?.mode_now === 'on' ? 10_000 : false),
@@ -54,14 +54,14 @@ export const heldBackQuery = () => ({
   retry: false,
 });
 export const groupsQuery = (bot: string) => ({
-  queryKey: ['overlay', 'inbox', 'groups', bot] as const,
+  queryKey: ['overlay', 'messages', 'groups', bot] as const,
   queryFn: asks(() => groupsService.list(bot)),
   staleTime: OVERLAY_STALE_MS,
   retry: false,
 });
 /** What the person answered outside the app. */
 export const answeredQuery = (bot: string) => ({
-  queryKey: ['overlay', 'inbox', 'answered', bot] as const,
+  queryKey: ['overlay', 'messages', 'answered', bot] as const,
   queryFn: asks(() => inboxService.answered(bot)),
   staleTime: OVERLAY_STALE_MS,
   retry: false,

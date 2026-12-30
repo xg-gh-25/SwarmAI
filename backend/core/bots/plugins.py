@@ -243,6 +243,22 @@ def _fail(name: str, step: str, exc: Exception) -> "tuple[str, str]":
     return step, type(exc).__name__
 
 
+def _whole(m: Manifest, plugin: Plugin) -> None:
+    """Raise ``TypeError`` for a plugin that leaves out what its manifest names."""
+    missing = {i.work for i in m.inputs.values() if i.work} - set(plugin.work)
+    if missing:
+        raise TypeError(f"its manifest names work it does not bring: {', '.join(sorted(missing))}")
+    if plugin.definition is None and any(i.keys for i in m.inputs.values()):
+        raise TypeError("its manifest names keys of bot.yaml, and it has no Definition to read them")
+    if set(plugin.about) != set(m.inputs):
+        raise TypeError("ABOUT says what each input of its manifest is, and no other")
+    for kind, about in plugin.about.items():
+        of, named = m.inputs[kind], {a.name for a in m.actions.values() if a.work == m.inputs[kind].work}
+        from core.bots.actions import EVERY_BOTS        # it reads the manifests here as it loads
+        if set(about.keys) != set(of.keys) or (set(about.actions) != named if of.work else not set(about.actions) <= set(EVERY_BOTS)) or not set(about.measures) <= set(plugin.measures):
+            raise TypeError(f"ABOUT[{kind!r}] says what each of its keys of bot.yaml, its actions and its measures is, and no other's")
+
+
 def loaded(name: str) -> Optional[Plugin]:
     """Plugin *name*, None when it failed. Its code is loaded the first time, tried once."""
     if name in _failed:
@@ -252,11 +268,7 @@ def loaded(name: str) -> Optional[Plugin]:
             plugin = importlib.import_module(f"bot_plugins.{name}.plugin").PLUGIN
             if not isinstance(plugin, Plugin):
                 raise TypeError("PLUGIN is no core.bots.contract.Plugin")
-            missing = {i.work for i in _manifests()[name].inputs.values() if i.work} - set(plugin.work)
-            if missing:
-                raise TypeError(f"its manifest names work it does not bring: {', '.join(sorted(missing))}")
-            if plugin.definition is None and any(i.keys for i in _manifests()[name].inputs.values()):
-                raise TypeError("its manifest names keys of bot.yaml, and it has no Definition to read them")
+            _whole(_manifests()[name], plugin)
             _loaded[name] = plugin
         except Exception as exc:  # noqa: BLE001: whatever its code does, the others load
             _failed[name] = _fail(name, "load", exc)

@@ -24,7 +24,7 @@ describe('External Signals', () => {
   function page(points = [pick('1'), pick('2', { url: 'javascript:alert(1)' })], lists: Lists = {}) {
     const s = serve({ roster: [row('signals', { kind: 'channel', group: 'external', name: undefined, fresh: 2 })],
       items: { 'signals/trend': [item('t1', { ask: 'Claude news' }), item('t2', { ask: 'Other' })] } });
-    s.inbox.trendSummary.mockImplementation(async () => ({ generated_at: null, points, feeds: 3, day: dayKey(new Date().toISOString()), read_from: 264,
+    s.trends.summary.mockImplementation(async () => ({ generated_at: null, points, feeds: 3, day: dayKey(new Date().toISOString()), read_from: 264,
       earlier: [{ day: '2026-01-02', points: [pick('old')] }], repositories: [], models: [], ...lists }));
     return { ...s, ...openBots({ target: { bot: 'signals' } }), points };
   }

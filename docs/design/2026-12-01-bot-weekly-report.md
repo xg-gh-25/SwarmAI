@@ -1,7 +1,7 @@
 ---
 title: "Bot 周报：基线对比本周"
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-30
 project: SwarmAI
 status: implemented（2026-12-01：§2-§6 落地；历史周报的快照和 12 周选择器按 2026-12-01-bots-entry-closeout.md §5.4 落地，§4 末尾。r2：r1 经一次零上下文审查后改，基线就是第一次醒来的读数）
 related:
@@ -9,6 +9,8 @@ related:
 ---
 
 # Bot 周报：基线对比本周
+
+> **代码位置（2026-12-30 起）：** 每个 Bot 的代码在自己的插件里（`backend/bot_plugins/<名>/`、`desktop/src/botPlugins/<名>/`，说明见 `docs/bot-plugins.md`），共用的收、存、发消息在 `backend/core/messages/`（原 `core/inbox`）。下文写的旧路径是当时的位置；`s_bot-builder` 的零件清单现在由 `GET /api/bots/inputs` 回答。
 
 ## 0. 结论
 

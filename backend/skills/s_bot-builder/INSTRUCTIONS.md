@@ -5,92 +5,33 @@ person enables it on the Bots page, where every part is shown to them; until the
 never wakes. You never set a Bot's goal or acceptance, by any tool: those are the
 person's, written only by the Bots page.
 
-## The parts that exist today
+## The parts that exist here
 
-A Bot can only be put together from these. Anything else needs code first (see "When
-it cannot be built").
-
-- **Inputs** (what it reads): `inbox` (the person's work channels: Slack and mail; never
-  GitHub or the feeds, which have their own Bots), `calendar` (the person's Outlook calendar, read through
-  their Outlook mail source; structured facts only: times, attendees' ids, response
-  status) and `code_review` (the changes waiting for the person's review, read with their
-  own login from each review source this machine has: one revision of one change at a
-  time, only once it stopped changing, and only when at least one of its packages or
-  repositories is one the Brains bind, unless the Bot takes every change of that source,
-  `every_change_from` below; the internal review source can also read the person's own changes, when the
-  person turns on "Also review my own changes" for it in the review Bot's settings). Nothing
-  else.
-- **The work an input brings**: `inbox` and `calendar` bring messages to answer; a Bot on
-  `code_review` reviews a change instead. SwarmAI fetches the change and its files itself,
-  the review session only reads them (no network, no writing, no question), and SwarmAI
-  checks what it found before writing it as comments on that change. A review Bot can name
-  a **method**: `method: <skill>/<file>` in `bot.yaml`, one file of an installed skill
-  written for a review nobody watches (its review dimensions, its 1-10 confidence scale,
-  the `REVIEW` block it ends with). The person accepts a copy of that file with the Bot,
-  and the Bot runs that copy. A review Bot may also set its **review bar** in `bot.yaml`
-  (`review:`, every key optional, SwarmAI enforces it, not the method):
-  `min_confidence` (7-10, default 7: a finding below it is never a comment),
-  `severities` (which of `blocking`, `non-blocking`, `suggestion`, `nitpick` may be
-  comments, default all), `when_clean` (`summary`, default: a review-level comment on every
-  reviewed revision; `silent`: nothing at all is written on a change where no finding
-  passes the bar) and `stable_after_s` (0-1800, default 600: how long after a revision was made
-  it is reviewed; smaller suits packages that merge within minutes). None
-  of these is looser than the default: they only make the Bot quieter or earlier. One more
-  key there widens what it reviews: `every_change_from` (a list of `crux`, the internal
-  review source, and `github`; default none): every change the person is asked to review on
-  that source, whatever its packages. It counts from the moment the person enables the Bot,
-  or confirms the changed definition of one that runs; what was merged or closed before that
-  is not reviewed. Write it only when the person said they want every change. Any review Bot
-  also reviews what is still open and waits for the person's approval, whenever it was made
-  (moved in the last 7 days), so enabling one starts with those; its page asks the person only
-  about changes it has reviewed. It reviews up to three changes at a time and starts about
-  `stable_after_s` after a revision is made. After the
-  Bot's comments are published it follows the change until it is merged,
-  abandoned or approved: each later revision's review sees its own open comments, and an
-  author's reply under one wakes a follow-up that tells the person when one looks fixed.
-  The `REVIEW` block has three optional fields that are kept only in the Bot's record,
-  never written on the change: `what` (one sentence: what the change does), `decisions`
-  (at most 5 short strings: the key decisions it makes) and `direction`
-  (`{"fit": "aligned" | "concern" | "conflict" | "duplicate", "why": "<one sentence>"}`,
-  judged against the Brains' decisions and non-goals and the other changes the prompt
-  lists; `duplicate` names the other change in `why`). SwarmAI's own review preamble
-  already asks for them, so a method may ask for them too but need not. The Bot's Work
-  page shows them per change with the change's state now and an advice computed by rule
-  (wait, don't approve, can approve, fix after merge).
-- **Triggers** (when it wakes): `{input: <one of its inputs>}` (new items arrived) and
-  `{timer: "HH:MM"}` (every day at that local time). One or more.
-- **Actions** (what it does): `draft_reply`, `close_aware_item`,
-  `notify_self` (a direct message to the person), `track_item`, `close_item`, asking the
-  person (`escalate`) and proposing a new SOP, and for a review Bot writing its comments as
-  drafts on the change, which only the person sees. A Bot is a SwarmAI session nobody
-  watches and follows the system's own rules: what reaches outside as the person waits for
-  them. Its replies are prepared for the person to send in the app, and comments that look
-  fixed are named for the person to resolve. A review Bot's comments stay drafts for the
-  person to publish, unless they turn on "Sends its comments to the author once a review is
-  done" in its settings, once it is enabled: then each review's comments are published as
-  the person, once, and only when they have no other draft on that revision, and such a
-  review reads only the Brains that bind the change's packages (none for a public
-  repository) and only the tickets the change's author is on. That switch is
-  theirs; `bot.yaml` has no key for it. No Bot approves a change.
-- **Reads beyond its inputs**: the Brains a thread names (research picks them), and the
-  person's own facts the input gives (the Inbox: whether the person wrote to that
-  participant lately). A review reads the Brains, never personal facts. The packages that
-  make a change its own are the ones the Brains bind, as they were when the person accepted
-  the Bot; one no Brain binds any more is out at once, one bound later waits for a new
-  acceptance. One such package is enough: the change is reviewed whole, its other packages by
-  the method and their own standards.
-- **Measures**: the `inbox` input brings its own (`handled_by_hand_share`, `misrouted`,
-  `stored_p90_s` and others), and so does `code_review` (`reviewed_share`,
-  `review_ready_p90_s`, `fixed_share_open`, `fixed_share_merged`). `calendar` brings none. A Bot has no
-  measure of its own beyond these.
-
-Which inputs are connected on this machine:
+A Bot can only be put together from parts this SwarmAI has. Ask it which, first, every time:
 
 ```bash
 "$SWARM_BACKEND_BIN" api GET /api/bots/inputs
 ```
 
-`connected` lists the kinds a Bot can read here now.
+`inputs` is every input there is. Of each:
+
+- `kind`: its name in `bot.yaml`. `why_not`: empty when a Bot can read it here now, else why not.
+- `reads`: what a Bot sees of it, and what it never sees. `work`: what a wake does with it.
+- `keys`: the keys of `bot.yaml` that belong to it, with the values each takes. Write one only when the
+  person asked for what it does.
+- `actions`: everything a Bot does there. One with a `held` goes out in the person's name, so it waits for
+  them; `held` says how, and whether they can turn it on themselves on the Bots page. A Bot is a SwarmAI
+  session nobody watches and has no permissions of its own to set.
+- `measures`: what tells whether it does well (`says`), the only ones there are.
+
+Every Bot also has these, whatever it reads:
+
+- **Triggers** (when it wakes): `{input: <one of its inputs>}` (new items arrived) and `{timer: "HH:MM"}`
+  (every day at that local time). One or more.
+- **What the Brains know** about a thread or a change, read for it.
+
+Anything that is not in the answer needs code first (see "When it cannot be built"). Take every part from the
+answer, never from memory: it changes with the version, and this file does not name them.
 
 ## Ask, in this order, one thing at a time
 
@@ -100,28 +41,28 @@ back as if they were theirs.
 1. **What result it answers for.** Their own sentence. This becomes the goal, so it must
    be the person's words in this chat, whole sentences, copied exactly. If what they
    said is a fragment, ask them to say the goal as a sentence.
-2. **What it reads.** Pick from the inputs above and check the kind is connected. A
-   kind that is not connected: say how to connect it (Bots → Add a Bot, which also adds
-   a channel) and that the Bot
-   will not wake on it until then.
+2. **What it reads.** Pick from `inputs`. One with a `why_not`: say it, and how to connect it
+   (Bots → Add a Bot, which also adds a channel), and that the Bot will not wake on it
+   until then. One that could not start (`why_not` says so): no Bot can use it now.
 3. **When it wakes.** New input, a time of day, or both.
-4. **What it does.** The actions it needs, from the list above; say that anything it would
-   send or publish waits for them (a review Bot's comments can be sent to the author by
-   itself, a switch in its settings).
-5. **How to tell it does well.** One or two of its inputs' own measures, when they bring
-   any. The weekly report lists the ones the person picks first.
+4. **What it does.** What its inputs' `work` and `actions` make of it; say that anything it
+   would send or publish waits for them, and what they can turn on themselves. Where the parts
+   meet the goal only in part (later, less often, more than was asked), say so.
+5. **How to tell it does well.** One or two of its inputs' `measures`, when they bring
+   any. The weekly report lists the ones the person picks first (`report: weekly` when they
+   say nothing of it).
 6. **How it works.** Write the SOP from the answers (what it looks at on each wake, what
-   it does, when it asks the person) and show it whole. Change it until the person is
-   happy.
+   it does, when it asks the person), nothing its `work` and `actions` do not carry out, and
+   show it whole. Change it until the person is happy.
 
 ## When it cannot be built
 
-Before writing anything, check every part against "The parts that exist today":
+Before writing anything, check every part against the answer:
 
-- an input that does not exist (CI status, GitHub Actions, a ticket queue, a web page):
-  say that it needs an input adapter written first. Do not stand in another input.
-- an action that does not exist (start a fix run, post publicly, merge, pay): say that
-  the executor needs that action first.
+- an input that is not among them (say CI status, a ticket queue, a web page): say that
+  SwarmAI cannot read it yet and that it needs code first, a Bot plugin (`docs/bot-plugins.md`
+  in SwarmAI's repository). Do not stand in another input.
+- an action that is not among them (start a fix, post publicly, merge, pay): say the same.
 - a goal the person cannot say as their own sentence: no Bot; a goal is only their words.
 
 Say what is missing. Write no files for a Bot that cannot be built.
@@ -143,11 +84,9 @@ triggers:
 report: weekly               # weekly | none
 ```
 
-A Bot whose inputs bring measures also names the ones the person picked, e.g.
-`measures: [handled_by_hand_share]`.
-
-A review Bot has `inputs: [code_review]`, a trigger `{input: code_review}` and, when the
-person picked a method, `method: <skill>/<file>` (check the file exists in that skill).
+`inputs` takes the `kind`s (here `calendar`: use one the answer names). A Bot whose inputs bring
+measures also names the ones the person picked, by `id`: `measures: [<id>]`. The `keys` of an input
+stand beside these, at the top.
 
 `Bots/<id>/SOP.md`: the SOP the person agreed to.
 
@@ -176,18 +115,15 @@ what is wrong: fix it with the person, or, when a part does not exist, tell them
 
 ## The card
 
-When the draft is made, end your reply with this line on its own (the chat shows it as a
-card the person clicks to open the draft on the Bots page; you cannot open the page
-yourself):
+When the draft is made, say in one or two sentences what they will check on the Bots page: the
+goal and the SOP, and that the Bot does nothing until they press Enable. Then end your reply with
+this line on its own (the chat shows it as a card the person clicks to open the draft there; you
+cannot open the page yourself):
 
 ```markdown
 [<the Bot's name>](#swarm-bot=<id>)
 ```
 
-Then say, in one or two sentences, what they will check there: the goal and the SOP,
-and that the Bot does nothing until they press Enable.
-
-Whether the internal review source also reviews the person's own changes, and whether the
-Bot sends its comments to the author by itself, are set in the review Bot's settings (the
-gear on its page). Enabling a Bot and accepting its SOP or method stay on the
-Bots page: the person reads the whole text there.
+What `work` or a `held` says the person turns on themselves is set in the Bot's settings (the
+gear on its page), and what else they accept with the SOP (a `keys` text says so) is shown to them
+there whole. Enabling a Bot and accepting its SOP stay on the Bots page.

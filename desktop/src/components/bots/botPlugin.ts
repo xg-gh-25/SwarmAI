@@ -14,13 +14,14 @@
  * It is no boundary of safety: a plugin is SwarmAI's own code (designs 2026-12-30-bots-as-plugins,
  * 2026-12-30-all-bots-as-plugins).
  *
- * @exports type BotPlugin, type BotRow, type HomeLine, PLUGINS, pluginOf, nameOf, lineOf, shownOf, addsTo, refreshesOf, weekOf
+ * @exports type BotPlugin, type BotRow, type HomeLine, plugins, pluginOf, sourceLook, readAheadOf, nameOf, lineOf, shownOf, addsTo, refreshesOf, weekOf
  */
 import type { ComponentType, LazyExoticComponent } from 'react';
 import type { BotDetail, DraftView, RosterRow, WeeklyReport, WorkRow } from '../../services/bots';
 import type { ItemOut, LaneName } from '../../services/inbox';
 import type { T } from '../layout/botsText';
-import type { overlayQuery } from '../layout/overlayQueries';
+import type { ChannelLook } from '../inbox/parts';
+import type { AheadQuery, overlayQuery } from '../layout/overlayQueries';
 import type { BotRow } from './roster';
 export type { BotRow };
 import type { WaitKind } from './waits';
@@ -62,6 +63,11 @@ export interface BotPlugin {
     /** in place of "add a channel": its channels come with it, and can be read more or less often */
     Instead?: Part<object>;
   };
+  /** how each message source it brings looks where the channels are listed, by its kind (the
+   *  `SOURCES` of its manifest) */
+  sources?: Readonly<Record<string, ChannelLook>>;
+  /** what is read ahead, with the code of the Bots page: the lists its part of the page opens on */
+  ahead?: () => readonly AheadQuery[];
   /** where an item of its Bot's lists is on its page: a link from elsewhere finds it so */
   items?: {
     lanes: readonly LaneName[];
@@ -88,7 +94,7 @@ export interface BotPlugin {
     Group?: Part<{ id: string }>;
   };
   /** the refresh in the page's bar; `reads`: what is read again after it */
-  refresh?: { of: (id: string, bot: BotDetail | undefined) => boolean; run: (id: string) => Promise<unknown>; reads: 'bots' | 'inbox' };
+  refresh?: { of: (id: string, bot: BotDetail | undefined) => boolean; run: (id: string) => Promise<unknown>; reads: 'bots' | 'messages' };
   /** what else the person accepts with the SOP, wherever they do: what says which text they were
    *  shown (sent with it, refused by the backend when it is another one), and the text itself, nothing for a Bot it
    *  has no part in */
@@ -114,10 +120,14 @@ export interface BotPlugin {
   storeNames?: Readonly<Record<string, string>>;
 }
 
-const BY_NAME = new Map<string, BotPlugin>(Object.entries(list));
-export const PLUGINS: readonly BotPlugin[] = [...BY_NAME.values()];
+/** Every plugin. A function: a plugin's files read shared ones that read this list, so while the
+ *  app's files load it may not be whole yet, and nothing is made of it then
+ *  (src/__tests__/botPlugins.test.ts). */
+export const plugins = (): readonly BotPlugin[] => Object.values(list);
 /** The plugin that draws this Bot; none: the page every Bot has. */
-export const pluginOf = (row: { plugin?: string } | undefined): BotPlugin | undefined => BY_NAME.get(row?.plugin ?? '');
+export const pluginOf = (row: { plugin?: string } | undefined): BotPlugin | undefined => (Object.entries(list) as [string, BotPlugin][]).find(([name]) => name === row?.plugin)?.[1];
+export const sourceLook = (kind: string): ChannelLook | undefined => plugins().find((p) => p.sources?.[kind])?.sources?.[kind];
+export const readAheadOf = (): AheadQuery[] => plugins().flatMap((p) => said(() => p.ahead?.() ?? [], []));
 
 /** The lists are drawn with these answers: one that throws is left out, not the list. */
 function said<A>(of: () => A, otherwise: A): A {
@@ -132,8 +142,8 @@ export const nameOf = (p: BotPlugin | undefined, r: Pick<RosterRow, 'id' | 'name
 export const lineOf = (p: BotPlugin, row: RosterRow, t: T): string => said(() => p.line?.(row, t) ?? '', '');
 /** What every plugin sends with an acceptance of what the person was shown. One that cannot say it
  *  stops the acceptance: without its word the backend would take what was accepted before. */
-export const shownOf = (of: DraftView | Current): Record<string, string> => Object.assign({}, ...PLUGINS.map((p) => p.accepts?.shown(of)));
+export const shownOf = (of: DraftView | Current): Record<string, string> => Object.assign({}, ...plugins().map((p) => p.accepts?.shown(of)));
 /** The plugins that add something to this Bot's settings. */
-export const addsTo = (bot: BotDetail): BotPlugin[] => PLUGINS.filter((p) => said(() => !!p.adds?.to(bot), false));
+export const addsTo = (bot: BotDetail): BotPlugin[] => plugins().filter((p) => said(() => !!p.adds?.to(bot), false));
 export const weekOf = (p: BotPlugin, report: WeeklyReport, t: T): string[] => said(() => p.week?.(report, t) ?? [], []);
-export const refreshesOf = (id: string, bot: BotDetail | undefined) => PLUGINS.flatMap((p) => (said(() => !!p.refresh?.of(id, bot), false) && p.refresh ? [p.refresh] : []));
+export const refreshesOf = (id: string, bot: BotDetail | undefined) => plugins().flatMap((p) => (said(() => !!p.refresh?.of(id, bot), false) && p.refresh ? [p.refresh] : []));

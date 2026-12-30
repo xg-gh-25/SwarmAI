@@ -23,7 +23,7 @@ import { OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { Act } from '../look';
 import { ViewSwitch, StatusBadge } from '../overlay';
 import type { BotDetail, WakeAction, WakeRecord, WorkRow } from '../../services/bots';
-import { addsTo, PLUGINS, type BotPlugin } from './botPlugin';
+import { addsTo, plugins, type BotPlugin } from './botPlugin';
 import { PluginPart } from './PluginPart';
 import { useBots, type GearTab } from './kit';
 import { useRun } from './decisions';
@@ -73,7 +73,7 @@ export function GearPage({ id, name, plugin, bot, tab, onTab, onGotoItem }: {
 
 const isAction = (a: WakeAction | WorkRow): a is WakeAction => !('kind' in a);
 /** The rows of a wake a plugin's own work left, by plugin. */
-const workOf = (w: WakeRecord) => PLUGINS.flatMap(({ runs }) => {
+const workOf = (w: WakeRecord) => plugins().flatMap(({ runs }) => {
   const rows = runs ? (w.actions ?? []).filter((a): a is WorkRow => !isAction(a) && runs.mine(a)) : [];
   return runs && rows.length ? [{ runs, rows }] : [];
 });
@@ -102,7 +102,7 @@ function Runs({ bot }: { bot: BotDetail }) {
   const quiet = wakes.length - busy.length;
   return (
     <section className="flex flex-col gap-4" data-testid="bot-wakes">
-      {PLUGINS.map(({ runs }, i) => runs?.Head && <PluginPart key={i} of={bot.id} loading={null}><runs.Head bot={bot} /></PluginPart>)}
+      {plugins().map(({ runs }, i) => runs?.Head && <PluginPart key={i} of={bot.id} loading={null}><runs.Head bot={bot} /></PluginPart>)}
       {busy.length === 0 && !q.hasNextPage && <p className="bt-note">{t('ui.BotsOverlay.noWakes')}</p>}
       <ul className="flex flex-col gap-2.5">
         {busy.map((w) => (

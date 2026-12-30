@@ -8,7 +8,7 @@ status: active
 
 Status: in force. Code: `backend/bot_plugins/publishing/`
 (a plugin: `2026-12-30-bots-as-plugins.md`),
-`desktop/src/components/bots/publish/PublishPage.tsx` and what it imports.
+`desktop/src/botPlugins/publishing/PublishPage.tsx` and what it imports.
 
 A Bot in the group External that writes one post a day from the person's own published
 material, lets the person pick topics and edit, fills the platform's publish page in a visible
@@ -51,7 +51,7 @@ acceptance of the page ("Where the page differs from the mockup", below).
 | one structured call without tools, also with pictures | `jobs.bedrock.structured(..., images=…, feature=…)` on the `llm` pool, as `core/bots/reader.py` does; pictures are turned into PNG first, within its limits |
 | Node, Playwright and a headless Chromium for drawing pages | `core/feature_map/runtime.ensure()` (blocking, minutes on a first install: on a worker thread, and the run says so); a browser without network and an allowlisted environment as in `core/artifact_thumbs.py` |
 | a process that ends with the backend | `core/process_group.spawn` |
-| one backend runs it, never a Hive | `core.inbox.runner.should_run` (its rule) |
+| one backend runs it, never a Hive | `core.messages.runner.should_run` (its rule) |
 | the model cannot be reached | `core/bots/model_gate`: `blocked()` and `note()` only (`came_back()` answers once and belongs to the Bots' runtime) |
 | a message to the person | `core/bots/dm.py` (`build_owner_dm`, `deliver`), link `swarmai://bots/<platform>?page=work`; it needs a connected Slack, without one (`DMUnavailable`) the setting says so and nothing else fails |
 | the person's own click | `core.caller_identity.require_person`; an owner's chat is `kind == "agent" and id and not restricted`, as `routers/bots.py` `make_chat_draft` tests it |
@@ -414,7 +414,7 @@ the post itself.
 | store, routes, roster, learning, CLI | `bot_plugins/publishing/{manifest,plugin,platforms,codes,store,learning,topics,comments,service,routes,cli}.py`, connected through `core/bots/plugins.py` |
 | making and drawing | `bot_plugins/publishing/{making,sources,checks,cards}.py`, `bot_plugins/publishing/cards_driver.mjs`, `bot_plugins/publishing/templates/` |
 | window and reading | `bot_plugins/publishing/{window,read,screenshot}.py`, `bot_plugins/publishing/driver/`; `desktop/scripts/build-backend.sh` packs every file of `bot_plugins/` |
-| the page | `desktop/src/components/bots/publish/`, `desktop/src/services/social.ts`, the touched Bots files, locales |
+| the page | `desktop/src/botPlugins/publishing/`, the touched Bots files, locales |
 
 What the parts call of each other, so that each is written and tested alone (a stub in the tests):
 

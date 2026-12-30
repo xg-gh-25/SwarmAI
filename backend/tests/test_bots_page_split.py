@@ -309,9 +309,24 @@ async def test_the_inputs_a_bot_could_read_here(inbox, monkeypatch):
 
     from bot_plugins.review import routes as review
     monkeypatch.setattr(review, "_review_sources", lambda: [{"source": "github", "configured": True}])
-    assert c.get("/api/bots/inputs").json() == {"connected": ["code_review"]}
+    said = c.get("/api/bots/inputs").json()
+    assert said["connected"] == ["code_review"], "all an older copy of the skill reads"
+    assert {i["kind"]: bool(i["why_not"]) for i in said["inputs"]} == {"inbox": True, "calendar": True, "code_review": False}
     await fx.add_source("mail-1", "mail")
-    assert c.get("/api/bots/inputs").json() == {"connected": ["code_review", "inbox"]}
+    said = c.get("/api/bots/inputs").json()
+    assert said["connected"] == ["code_review", "inbox"]
+    inbox_, calendar, review_ = said["inputs"]
+    assert calendar["why_not"] == "the calendar needs an Outlook mail source in the Inbox"
+    # what goes out in the person's name says how it waits; the other actions do not
+    held = {a["name"]: a["held"] for i in said["inputs"] for a in i["actions"] if a["held"]}
+    assert set(held) == {"send_reply", "publish_review", "resolve_review"}
+    assert "turned it on" in held["publish_review"] and "turned it on" not in held["send_reply"] + held["resolve_review"]
+    assert [a["name"] for a in calendar["actions"]] == ["notify_self"] and calendar["measures"] == []
+    # each key's words name every value its reader takes
+    from bot_plugins.review.definition import EVERY_CHANGE_SOURCES, REVIEW_KEYS, WHEN_CLEAN
+    from bot_plugins.review.review import SEVERITIES
+    assert set(review_["keys"]) == {"method", "review"}
+    assert all(f"`{word}`" in review_["keys"]["review"] for word in (*REVIEW_KEYS, *WHEN_CLEAN, *SEVERITIES, *EVERY_CHANGE_SOURCES))
 
 
 async def test_less_like_this_reaches_the_next_pick_and_not_the_inbox_bots_measures(inbox, monkeypatch):

@@ -3,7 +3,7 @@
  * docs/design/2026-11-20-inbox.md §7, mockup docs/design/2026-11-20-inbox-mockup.html).
  *
  * - `Avatar`       initials (or a bot / channel icon) on a tint of one theme colour
- * - `ChannelPill`  icon + channel name in the channel's colour (`--color-channel-*`)
+ * - `CHANNELS` / `channelIcon`  how a work channel looks (any channel: ./channel)
  * - `MenuButton`   a small text button that opens a menu of choices (稍后 ▾, 不用回 ▾):
  *                  aria-haspopup / aria-expanded, a `role="menu"` of `role="menuitem"`
  *                  buttons; Enter / Space / arrow keys open it, arrow keys, Home and End
@@ -15,14 +15,12 @@
  *                  `role="group"`, groups apart by a thin rule
  * - `relTime` / `clockTime` / `dayKey` / `dayLabel` / `intervalLabel` / `minutesOf` /
  *   `durationLabel`  time text
- * - `daysUntil`    whole local days from today to a YYYY-MM-DD due date
  * - `webUrl`       a source's link, only when it is http(s)
  *
  * Colours come only from theme variables; a tint is `color-mix(<var> N%, …)`.
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { TFunction } from 'i18next';
-import { channelKey, type ChannelKey } from '../../services/inbox';
 import { useEscape } from '../../hooks/useLayer';
 import { menuItems, moveInMenu } from '../../utils/menuKeys';
 
@@ -47,22 +45,17 @@ export function initials(name: string): string {
   return word ? [...word][0].toUpperCase() : '?';
 }
 
-const CHANNEL_ICON: Record<ChannelKey, string> = {
-  slack: 'tag',
-  mail: 'mail',
-  github: 'commit',
-  feed: 'rss_feed',
-  other: 'forum',
+/** How a kind of channel is told apart: its icon, its colour (a variable of index.css), and its
+ *  tint where the cards have one (look `Hue`). */
+export interface ChannelLook { icon: string; color: string; hue: 0 | 1 | 2 | 3 | 4 | 5 }
+/** The channels of the message layer itself; one that a Bot plugin brings says so there (./channel). */
+export const CHANNELS: Readonly<Record<string, ChannelLook>> = {
+  slack: { icon: 'tag', color: '--color-channel-slack', hue: 2 },
+  mail: { icon: 'mail', color: '--color-channel-mail', hue: 0 },
 };
-
-export function channelVar(kind: string): string {
-  const k = channelKey(kind);
-  return k === 'other' ? '--color-text-muted' : `--color-channel-${k}`;
-}
-
-export function channelIcon(kind: string): string {
-  return CHANNEL_ICON[channelKey(kind)];
-}
+export const OTHER_CHANNEL: ChannelLook = { icon: 'forum', color: '--color-text-muted', hue: 5 };
+/** The icon of a work channel. */
+export const channelIcon = (kind: string): string => (CHANNELS[kind] ?? OTHER_CHANNEL).icon;
 
 const tint = (v: string, pct: number, base = 'transparent') => `color-mix(in srgb, var(${v}) ${pct}%, ${base})`;
 
@@ -75,18 +68,6 @@ export function Avatar({ name, icon, colorVar }: { name: string; icon?: string; 
       {icon
         ? <span className="material-symbols-outlined icon-sm">{icon}</span>
         : initials(name)}
-    </span>
-  );
-}
-
-export function ChannelPill({ kind, label }: { kind: string; label: string }) {
-  const v = channelVar(kind);
-  return (
-    <span data-testid="inbox-channel-pill" data-channel={channelKey(kind)}
-      className="inline-flex shrink-0 items-center gap-1 rounded-md font-semibold h-5 pl-1.5 pr-[7px] text-meta"
-      style={{ color: `var(${v})`, background: tint(v, 13) }}>
-      <span className="material-symbols-outlined icon-xs" aria-hidden>{channelIcon(kind)}</span>
-      {label}
     </span>
   );
 }
@@ -230,16 +211,6 @@ export function dayLabel(key: string, t: TFunction, lang = 'en', now = new Date(
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) };
   return new Intl.DateTimeFormat(lang.startsWith('zh') ? 'zh-CN' : 'en-US', opts).format(d);
-}
-
-/** Whole local days from today to a YYYY-MM-DD date (0 today, negative when past); null
- *  when it is not a date. */
-export function daysUntil(ymd: string | null | undefined, now = new Date()): number | null {
-  const m = YMD.exec(ymd ?? '');
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((d.getTime() - today.getTime()) / DAY);
 }
 
 /** "每 15 分钟" / "每 6 小时". */

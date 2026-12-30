@@ -37,7 +37,7 @@ import type { BotCard } from '../../services/bots';
 import { Roster, rosterRows } from './roster';
 import { ADD, BarButton, BarControls, BotsApiContext, Calm, HOME, JOBS, StopLine, ToastLines, useBotsApi, without, type GearTab } from './kit';
 import { AddPage } from './AddPage';
-import { PLUGINS, refreshesOf } from './botPlugin';
+import { plugins, refreshesOf } from './botPlugin';
 import { GearPage } from './GearPage';
 import { HomePage } from './HomePage';
 import { JobsPage } from './JobsPage';
@@ -62,7 +62,7 @@ interface BotsContentProps {
 
 const gearOf = (tab: BotsTarget['tab']): GearTab | null => (tab === 'settings' || tab === 'report' ? tab : null);
 /** The lists an item can be in. */
-const lists = () => PLUGINS.flatMap(({ ids, items }) => (items ? items.lanes.map((lane) => ({ bot: ids[0], lane, ...items })) : []));
+const lists = () => plugins().flatMap(({ ids, items }) => (items ? items.lanes.map((lane) => ({ bot: ids[0], lane, ...items })) : []));
 
 export function BotsContent({ close, onDispatch, target, startOn }: BotsContentProps) {
   const { t } = useTranslation();

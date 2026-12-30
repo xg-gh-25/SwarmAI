@@ -48,7 +48,7 @@ export function AnsweredRow({ zone, item }: { zone: string; item: ItemOut }) {
     } catch (e) {
       notify(`${t('ui.InboxOverlay.actionError')} ${reasonOf(e)}`.trim());
     } finally {
-      await invalidateOverlay(qc, 'inbox');
+      await invalidateOverlay(qc, 'messages');
       setBusy(false);
     }
   };

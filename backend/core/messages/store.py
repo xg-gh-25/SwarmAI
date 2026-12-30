@@ -42,9 +42,7 @@ Rules this module keeps:
   arrived after the source was connected (not the first pull's look back). Computed on read from those columns; nothing extra is written. A draft is made when the
   person first opens an item, or ahead of them by a Bot: for
   the items a Bot drafted, the second figure is when the draft was ready; for the rest it
-  says when the item was opened. ``latency_overall`` pools them over the conversation
-  sources (the Inbox Bot's measures).
-
+  says when the item was opened.
 - **An open item lives one week** (``ITEM_TTL_DAYS``, the person's decision). Its age
   counts from the later of its arrival and the last time it was opened again (meta
   ``woken_at``: a snooze that woke it, ``inbox_wake_snoozed`` clearing ``snooze_until``, or
@@ -79,7 +77,7 @@ Key public symbols: ``ts`` / ``parse_ts`` / ``now``, ``run_blocking``, ``channel
 ``counts``, ``settle_items``, ``sweep_items``, ``woken_meta``, ``delivery_bot_ids``,
 ``remember_delivery_bot``, ``item_ref``, ``draft_outdated``, ``draft_read_at``, ``ITEM_TTL_DAYS``, ``mark_auth_failed``, ``delete_source_rows``,
 ``purge_send``, ``SendInFlight``,
-``latency_by_source``, ``latency_overall``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
+``latency_by_source``, ``percentile``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
 """
 from __future__ import annotations
 
@@ -108,7 +106,7 @@ from core.messages.models import (
 from core.bots import plugins
 from core.messages import agenda
 from core.messages.mojibake import undo_latin1
-from core.messages.owners import INBOX, base_kind, owner_of
+from core.messages.owners import base_kind, owner_of
 from core.messages.sources import base as sources_base
 
 logger = logging.getLogger(__name__)
@@ -703,7 +701,7 @@ def source_out(row: dict, *, said: str = "",
     }
 
 
-def _percentile(values: list[float], q: float) -> Optional[int]:
+def percentile(values: list[float], q: float) -> Optional[int]:
     """The nearest-rank *q* percentile of *values* in whole seconds, None when empty."""
     if not values:
         return None
@@ -728,26 +726,10 @@ async def latency_by_source(days: int = LATENCY_DAYS) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for sid in set(stored) | set(drafted):
         a, b = stored.get(sid, []), drafted.get(sid, [])
-        out[sid] = {"stored_p50_s": _percentile(a, 0.5), "stored_p90_s": _percentile(a, 0.9),
-                    "stored_n": len(a), "draft_p50_s": _percentile(b, 0.5),
-                    "draft_p90_s": _percentile(b, 0.9), "draft_n": len(b), "days": days}
+        out[sid] = {"stored_p50_s": percentile(a, 0.5), "stored_p90_s": percentile(a, 0.9),
+                    "stored_n": len(a), "draft_p50_s": percentile(b, 0.5),
+                    "draft_p90_s": percentile(b, 0.9), "draft_n": len(b), "days": days}
     return out
-
-
-async def latency_overall(days: int = LATENCY_DAYS) -> dict:
-    """``latency_by_source``'s figures pooled over the Inbox Bot's sources (Slack, mail:
-    ``core.messages.owners``): p90 seconds from arrival to stored and to the first
-    draft, and how many items each is over. The Inbox Bot's measures (design
-    2026-11-27-bots §8.5); once a Bot drafts ahead, the second is when a draft was ready."""
-    from database import db
-    samples = await db.inbox_latency_samples(ts(now() - timedelta(days=days)))
-    conversation = {r["id"] for r in await db.inbox_list_sources()
-                    if r["category"] == SourceCategory.CONVERSATION.value and owner_of(r["kind"]) == INBOX}
-    stored = [max(0.0, float(r["stored_s"])) for r in samples
-              if r["source_id"] in conversation and r["stored_s"] is not None]
-    drafted = [max(0.0, float(r["draft_s"])) for r in samples
-               if r["source_id"] in conversation and r["draft_s"] is not None]
-    return {"stored_p90_s": _percentile(stored, 0.9), "draft_p90_s": _percentile(drafted, 0.9)}
 
 
 def status_detail_of(source: Any) -> str:

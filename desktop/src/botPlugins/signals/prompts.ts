@@ -1,6 +1,6 @@
 /** prompts: what External Signals hands to a chat, a pick as data (components/inbox/chatPrompt). */
 import { asMessage } from '../../components/inbox/chatPrompt';
-import type { TrendPoint } from '../../services/inbox';
+import type { TrendPoint } from './trends';
 
 /** A pick as data: what it says, then the link of each entry it cites. */
 function pickText(p: TrendPoint): string {

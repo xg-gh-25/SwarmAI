@@ -14,9 +14,10 @@
 import { useDeferredValue, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { invalidateOverlay, overlayQuery } from '../../components/layout/overlayQueries';
+import { invalidateOverlay } from '../../components/layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
-import { inboxService, type RisingItem, type TrendPoint, type TrendSource } from '../../services/inbox';
+import { inboxService } from '../../services/inbox';
+import { trendsQuery, type RisingItem, type TrendPoint, type TrendSource } from './trends';
 import { dayKey, dayLabel, relTime, webUrl } from '../../components/inbox/parts';
 import { openExternal } from '../../utils/openExternal';
 import { Act, Find, Icon, Open, Section, Tag } from '../../components/look';
@@ -92,7 +93,7 @@ export function SignalsPage() {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const { toChat, notify } = useBots();
-  const q = useQuery(overlayQuery.inboxTrends());
+  const q = useQuery(trendsQuery());
   const [words, setWords] = useState('');
   const [writing, setWriting] = useState(false);
   const asked = useDeferredValue(words.trim());
@@ -115,7 +116,7 @@ export function SignalsPage() {
     }
     if (failed) notify(t(!p.less && failed < ids.length ? 'ui.Bots.lessPart' : 'ui.InboxOverlay.actionError'));
     else if (!p.less) notify(t('ui.Bots.lessSaid'));
-    await invalidateOverlay(qc, 'inbox');
+    await invalidateOverlay(qc, 'messages');
     setWriting(false);
   };
   const many = (p: TrendPoint) => p.sources.length > 1;

@@ -67,14 +67,14 @@ export const feedsService = {
 };
 
 export const feedsQuery = () => ({
-  queryKey: ['overlay', 'inbox', 'feeds'] as const,
+  queryKey: ['overlay', 'messages', 'feeds'] as const,
   queryFn: asks(() => feedsService.list()),
   staleTime: OVERLAY_STALE_MS,
   retry: false,
 });
 /** Every entry of the feeds that holds the words. */
 export const searchQuery = (bot: string, words: string) => ({
-  queryKey: ['overlay', 'inbox', 'search', bot, 'trend', words] as const,
+  queryKey: ['overlay', 'messages', 'search', bot, 'trend', words] as const,
   queryFn: asks(() => inboxService.items('trend', bot, words)),
   staleTime: OVERLAY_STALE_MS,
   retry: false,

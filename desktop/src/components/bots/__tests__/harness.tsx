@@ -9,6 +9,7 @@ import { inboxAutoService, type AutoOut } from '../../../botPlugins/inbox/auto';
 import { groupsService, type GroupOut } from '../../../botPlugins/inbox/queries';
 import { jobsService, type JobRosterRow } from '../../../services/jobs';
 import { reviewService } from '../../../botPlugins/review/api';
+import { trendsService } from '../../../botPlugins/signals/trends';
 import { BotsContent } from '../BotsContent';
 import { forgetEdits } from '../kit';
 import { forgetRuns } from '../JobsPage';
@@ -116,7 +117,8 @@ export function serve(over: Partial<World> = {}) {
   inbox.markShown.mockResolvedValue({});
   inbox.send.mockImplementation(async (id: string) => { away(id); return { ok: true, send: { id: 's', item_id: id, status: 'sent' } }; });
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
-  inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [], feeds: 0, day: '', read_from: 0, earlier: [], repositories: [], models: [] });
+  const trends = spies(trendsService);
+  trends.summary.mockResolvedValue({ generated_at: null, points: [], feeds: 0, day: '', read_from: 0, earlier: [], repositories: [], models: [] });
   inbox.availableSources.mockResolvedValue([]);
   bots.roster.mockImplementation(async () => ({ bots: world.roster, channels_readable: true }));
   bots.detail.mockImplementation(async (id: string) => {
@@ -130,7 +132,7 @@ export function serve(over: Partial<World> = {}) {
   bots.templates.mockResolvedValue([]);
   jobs.fetchRoster.mockImplementation(async () => world.jobs);
   jobs.fetchJobRuns.mockResolvedValue({ jobId: '', lastOutput: null, recent: [] });
-  return { world, inbox, bots, review, jobs, auto };
+  return { world, inbox, bots, review, jobs, auto, trends };
 }
 
 type Props = Partial<Parameters<typeof BotsContent>[0]>;
