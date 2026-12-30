@@ -5,7 +5,8 @@
  *   `Act`       does something: a filled button with an icon; one `main` in a group at most
  *   `Go`        leads to another place in the app: ends in a chevron
  *   `Section`   a group's heading: its mark, name, count, and at most one `Go`
- *   `Tally`     what a total is made of, each part leading to its section
+ *   `Tally`     what a total is made of, each part leading to its section; `on` given, a part
+ *               chooses what is listed instead, and says whether it does
  *   `Open`      a row opened in place: a chevron that turns
  *   `DateTile`  a day as a calendar leaf; `Face`: a person, with the channel they wrote on
  *   `Tile`      what can wait: a name and a number, its list opened below
@@ -65,13 +66,14 @@ export function Section({ title, icon, hue, count, children }: {
   );
 }
 
-export interface TallyPart { key: string; n: number; what: string; hue: Hue; onGo: () => void }
-export function Tally({ parts }: { parts: TallyPart[] }) {
+export interface TallyPart { key: string; n: number; what: string; note?: string; hue: Hue; on?: boolean; onGo: () => void }
+/** `lined`: all in one row, each number underlined. */
+export function Tally({ parts, lined }: { parts: TallyPart[]; lined?: boolean }) {
   return (
-    <div className="lk-tally" data-testid="look-tally">
+    <div className="lk-tally" data-lined={lined || undefined} data-testid="look-tally">
       {parts.map((p) => (
-        <button key={p.key} type="button" className="text-left" data-hue={p.hue} onClick={p.onGo} data-testid={`look-tally-${p.key}`}>
-          <b>{p.n}</b><span className="lk-tally-what">{p.what}</span><Icon n="south" />
+        <button key={p.key} type="button" className="text-left" data-hue={p.hue} aria-pressed={p.on} onClick={p.onGo} data-testid={`look-tally-${p.key}`}>
+          <b>{p.n}</b><span className="lk-tally-what">{p.what}{p.note && <small>{p.note}</small>}</span>{p.on === undefined && <Icon n="south" />}
         </button>
       ))}
     </div>

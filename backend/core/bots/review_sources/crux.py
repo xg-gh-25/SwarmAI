@@ -59,6 +59,11 @@ a merged or abandoned one ``changed_at`` (``lastUpdatedAt``), and
 ``get-cr-comments``). A thread's facts carry the change's
 ``created_at`` (``get-cr-info``'s ``createdAt``, epoch seconds, as an ISO UTC time) when
 the answer has it.
+It also asks ``queue`` (the reviewer queue page with ``canceled=true``, one read a round:
+the status, title, author and approvers of every change of the week, also of those no Bot
+reviewed), ``change_state``'s ``gates`` (the approval rules and the required checks that
+have not passed), ``approvers_at`` (who approved an older revision) and ``own_comments``
+(what the person wrote by hand).
 **After the merge** (``core.bots.review_after_merge``): ``file_now(thread, file)`` is the
 file on the package's ``destinationBranch`` (``get-cr-info``), a blob read as any other
 (the address of a blob on a branch is assumed, not measured: a read that fails is "cannot
@@ -245,6 +250,8 @@ ALLOWED_TOOLS = frozenset({
     "CRAddComment", "CodeReviewWriteActions",
 })
 _QUEUE_PARAMS = frozenset({"open", "pending", "shipped", "start_time", "end_time"})
+#: what the page's table asks of the reviewer queue besides: the cancelled ones (``queue``)
+_WITH_CANCELED = "canceled"
 _PAGE_QUERY = (("include-all-comments", "true"), ("diffConfig", "all"))
 #: who a ticket says may know it, and the fields that are its own (measured 2026-12-30:
 #: ``TaskeiGetTask`` answers ``{"task": {...}}``; related, parent and sub tasks are others')
@@ -326,6 +333,10 @@ class QueueRow:
     change: str
     revision: int
     status: str
+    title: str = ""
+    author: str = ""
+    approved_by: tuple[str, ...] = ()       # of this revision
+    updated_at: Optional[str] = None        # ISO; None when the page's time is not one read here
 
 
 @dataclass(frozen=True)
@@ -408,6 +419,27 @@ def _cells(line: str) -> list[str]:
     return cells
 
 
+#: a page's time, after its words for how long ago: ``2026-12-08 01:39:01 PST``
+_TOUCHED = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (PST|PDT|UTC)", re.ASCII)
+_ZONES = {"PST": "-0800", "PDT": "-0700", "UTC": "+0000"}
+
+
+def _cell_text(cell: str) -> str:
+    """A cell's text: a link's words without the link (a cell is one link or none), no escapes."""
+    link = re.fullmatch(r"\[(.*)\]\[\d+\]", cell)
+    text = link.group(1) if link else cell
+    return re.sub(r"\\(.)", r"\1", text).strip()
+
+
+def _touched(cell: str) -> Optional[str]:
+    m = _TOUCHED.search(cell)
+    try:
+        return datetime.strptime(f"{m.group(1)} {_ZONES[m.group(2)]}", "%Y-%m-%d %H:%M:%S %z") \
+            .astimezone(timezone.utc).isoformat() if m else None
+    except ValueError:
+        return None
+
+
 def _cr_count(markdown: str) -> int:
     m = re.search(r"\*\*Metadata:\*\*\s*(\{.*\})", markdown)
     if not m:
@@ -456,7 +488,14 @@ def parse_queue(markdown: str) -> list[QueueRow]:
         status = cells[col["Status"]].split()
         if not change or not revision or not status or not re.fullmatch(r"[A-Z_]+", status[0]):
             raise QueueFormatError("queue page: a row's ID, Revision or Status is unreadable")
-        rows.append(QueueRow(change.group(0), int(revision.group(1)), status[0]))
+        # what only the page's table shows: a column that is not there is empty, never an error
+        more = {name: cells[header.index(name)] if name in header else ""
+                for name in ("Summary", "Author", "Approved by", "Last touched")}
+        # the names come after the page's own mark (``__ alice, bob``)
+        names = re.sub(r"^_+\s+", "", more["Approved by"]).split(",")
+        rows.append(QueueRow(change.group(0), int(revision.group(1)), status[0], _cell_text(more["Summary"]),
+                             _cell_text(more["Author"]), tuple(n for n in map(_cell_text, names) if n),
+                             _touched(more["Last touched"])))
     if len(rows) != count:
         raise QueueFormatError(f"queue page lists {len(rows)} rows but cr_count says {count}")
     return rows
@@ -475,12 +514,13 @@ TO_USER = "to-user"
 FROM_USER = "from-user"
 
 
-def queue_url(host: str, alias: str, start: str, end: str, *, page: str = TO_USER) -> str:
-    """The queue page *page* (``TO_USER`` or ``FROM_USER``) of *alias* on *host*."""
+def queue_url(host: str, alias: str, start: str, end: str, *, page: str = TO_USER, canceled: bool = False) -> str:
+    """The queue page *page* (``TO_USER`` or ``FROM_USER``) of *alias* on *host*; *canceled*:
+    with the cancelled changes too."""
     if page not in (TO_USER, FROM_USER):
         raise ValueError(f"crux: no queue page {page!r}")
     return (f"https://{host}/reviews/{page}/{alias}?open=true&pending=true&shipped=true"
-            f"&start_time={start}&end_time={end}")
+            f"{'&canceled=true' if canceled else ''}&start_time={start}&end_time={end}")
 
 
 def review_url(host: str, change: str) -> str:
@@ -823,10 +863,11 @@ class CruxReviewSource:
             pairs = {p for p in ((self.alias, self.host), _IDENTITY_TRIAL.get()) if p and all(p)}
             query = parse_qsl(parts.query, keep_blank_values=True)
             names = [k for k, _ in query]
-            if (m.group(2), host) not in pairs or len(names) != len(set(names)) or set(names) != _QUEUE_PARAMS:
+            wanted = _QUEUE_PARAMS | ({_WITH_CANCELED} if _WITH_CANCELED in names and m.group(1) == TO_USER else set())
+            if (m.group(2), host) not in pairs or len(names) != len(set(names)) or set(names) != wanted:
                 return False
             values = dict(query)
-            return all(values[k] == "true" for k in ("open", "pending", "shipped")) \
+            return all(values[k] == "true" for k in wanted - {"start_time", "end_time"}) \
                 and all(_DATE.fullmatch(values[k]) for k in ("start_time", "end_time"))
         if not self.host or host != self.host:
             return False
@@ -1269,19 +1310,20 @@ class CruxReviewSource:
                 out.add(ref)
         return sorted(out)
 
-    async def _approved(self, change: str) -> Optional[list[str]]:
-        """Who approved the change (module docstring, Following), none when nobody did, None
-        when it could not be read: its
-        ``allApprovals`` lists an approver. ``approved`` is not read: it says the approval
-        rules are met, which a package that requires no reviewer answers true before anyone
-        approves (measured 2026-12-09). An answer in a shape this source does not know is
-        not an approval."""
+    async def _approval(self, change: str, revision: Optional[int] = None) -> Optional[dict]:
+        """``get-approval-status`` of *revision* (the current one without it), None when it
+        could not be read: ``by``, who approved that revision (its ``allApprovals``, none
+        in an answer of another shape), and ``gates``: ``met``, whether the approval rules are met
+        (``approved``: true before anyone approves where no reviewer is required, measured
+        2026-12-09, so it never says who did), and ``checks``, the required ones that have
+        not passed (``_checks``); None without them."""
+        args = {"action": "get-approval-status", "cr": change, **({"revision": revision} if revision else {})}
         try:
-            inner = await self._call("CodeReviewReadActions", {"action": "get-approval-status", "cr": change})
+            inner = await self._call("CodeReviewReadActions", args)
         except SourceAuthError:
             raise
         except SourceUnavailable as exc:
-            # a server without the read (its shape is not measured): following goes on
+            # a server without the read: following goes on
             logger.info("crux: get-approval-status %s not read (%s)", change, exc)
             return None
         data = inner.get("data") if isinstance(inner, dict) else None
@@ -1289,8 +1331,39 @@ class CruxReviewSource:
             logger.info("crux: get-approval-status %s answered in a shape not known", change)
             return None
         approvals = data.get("allApprovals")
-        return [str(a["id"]) for a in approvals if isinstance(a, dict) and a.get("id")] \
-            if isinstance(approvals, list) else []
+        checks = _checks(data.get("analyzers"))
+        return {"by": [str(a["id"]) for a in approvals if isinstance(a, dict) and a.get("id")]
+                if isinstance(approvals, list) else [],
+                "gates": {"met": data["approved"], "checks": checks}
+                if isinstance(data.get("approved"), bool) and checks is not None else None}
+
+    async def _approved(self, change: str) -> Optional[list[str]]:
+        """Who approved the change (module docstring, Following), none when nobody did, None
+        when it could not be read (``_approval``)."""
+        got = await self._approval(change)
+        return None if got is None else got["by"]
+
+    async def approvers_at(self, thread: BotThread, revision: int) -> Optional[list[str]]:
+        """Who approved *revision* of the change (an approval belongs to one revision, and an
+        older one still names its own); None when it could not be read."""
+        got = await self._approval(self._target(thread)[0], revision)
+        return None if got is None else got["by"]
+
+    async def queue(self, bot_id: str, days: int, *, every: bool = False) -> list[dict]:
+        """The person's reviewer queue of the last *days* days, for the Bots page's table: per
+        change ``{"change", "revision", "status", "title", "author", "approved_by",
+        "updated_at", "url", "you"}``, cancelled ones too; whatever its packages, so *every* changes nothing. One page read; it changes nothing
+        ``pending`` keeps, so it never moves what is reviewed."""
+        alias, host = self._need_identity()
+        start, end = _queue_days(self._clock(), timedelta(days=days))
+        latest: dict[str, QueueRow] = {}
+        for row in await self._read_queue_page(queue_url(host, alias, start, end, canceled=True)):
+            if row.change not in latest or row.revision >= latest[row.change].revision:
+                latest[row.change] = row
+        return [{"change": r.change, "revision": r.revision, "status": _word_status(r.status),
+                 "title": r.title, "author": r.author, "approved_by": list(r.approved_by),
+                 "updated_at": r.updated_at, "url": review_url(host, r.change), "you": alias}
+                for r in latest.values()]
 
     async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
         """The follow-up threads and the stops of the changes in *follow* (module
@@ -1396,18 +1469,24 @@ class CruxReviewSource:
         and ``get-approval-status`` (``_approved``), the two reads that
         following already makes, and when ``get-cr-info`` gives them ``title`` (its
         ``summary``), ``author`` (its author id), ``created_at`` (``createdAt`` as an ISO
-        UTC time) and, once merged or abandoned, ``changed_at`` (``lastUpdatedAt``). Raises
-        what those reads raise."""
+        UTC time), ``updated_at`` (``lastUpdatedAt``: a new revision or status moves it, a
+        comment does not, measured 2026-12-30), ``made_at`` (the same as ``created_at``, which is its
+        latest revision's) and, once merged or abandoned, ``changed_at``
+        (the same time); with ``gates`` (``_approval``), ``packages`` and ``you`` (the
+        person's alias). Raises what those reads raise."""
         change, _revision = self._target(thread)
         info = await self._cr_info(change)
         status = _status(info)
         created = _iso(info.created_at) if info.created_at else None
-        changed = _iso(info.updated_at) if status in ("merged", "abandoned") else None
-        facts = {k: v for k, v in (("title", info.summary), ("author", info.author), ("created_at", created),
-                                   ("changed_at", changed)) if v}
-        by = await self._approved(change) if status in ("open", "merged") else []
+        updated = _iso(info.updated_at)
+        changed = updated if status in ("merged", "abandoned") else None
+        facts = {k: v for k, v in (("title", info.summary), ("author", info.author), ("created_at", created), ("made_at", created),
+                                   ("changed_at", changed), ("updated_at", updated)) if v}
+        got = {"by": [], "gates": None} if status == "unknown" else await self._approval(change)
+        by = None if got is None else got["by"]
         return {"status": status, "approved": None if by is None else bool(by), "approved_by": by or [],
-                "revision": info.revision, **facts}
+                "revision": info.revision, "gates": got and got["gates"], "packages": list(info.packages),
+                "you": self.alias, **facts}
 
     async def file_now(self, thread: BotThread, file: str) -> Optional[str]:
         """The text of *file* (``<package>:<path>``) on the branch the change goes to
@@ -1711,28 +1790,23 @@ class CruxReviewSource:
         oldest first (by ``createdAt`` when every one has it, else as listed), each
         ``{"author", "text"}`` with at most ``REPLY_MAX`` characters of text."""
         change, revision = self._target(thread)
-        wanted = {str(r) for r in refs}
+        return _details_of(await self._comments(change, revision), {str(r) for r in refs})
+
+    #: ``change_state`` gives ``gates``: without them they were not read
+    TELLS_CHECKS = True
+    #: a revision's comments are read on it alone (``own_comments``)
+    COMMENTS_BY_REVISION = True
+
+    async def own_comments(self, thread: BotThread) -> list[dict]:
+        """The comments in the person's name on the thread's revision, wherever they stand (an
+        answer under another comment is none), as ``comment_details`` gives them, each with its ``ref``
+        and ``blocking``. The Bot writes in the person's name too: the caller knows its refs."""
+        change, revision = self._target(thread)
         rows = await self._comments(change, revision)
-        under: dict[str, list[dict]] = {}
-        for c in rows:
-            parent = c.get("parentRef") or c.get("parent_ref")
-            if isinstance(parent, str) and parent:
-                under.setdefault(parent, []).append(c)
-        out: dict[str, dict] = {}
-        for c in rows:
-            ref = str(c.get("ref"))
-            if ref not in wanted or ref in out:
-                continue
-            replies = under.get(ref, [])
-            if replies and all(_number(r.get("createdAt")) for r in replies):
-                replies = sorted(replies, key=lambda r: float(r["createdAt"]))
-            location = c.get("location")
-            out[ref] = {"fixed": bool(c.get("fixed")), "published": c.get("published") is not False,
-                        "content": str(c.get("content") or ""),
-                        "location": location if isinstance(location, str) and location else None,
-                        "replies": [{"author": str(r.get("author") or ""),
-                                     "text": str(r.get("content") or "")[:REPLY_MAX]} for r in replies]}
-        return out
+        mine = {str(c["ref"]): c.get("importance") == 1 for c in rows
+                if c.get("ref") and str(c.get("author") or "").lower() == self.alias
+                and not (c.get("parentRef") or c.get("parent_ref"))}
+        return [{**d, "ref": ref, "blocking": mine[ref]} for ref, d in _details_of(rows, set(mine)).items()]
 
     async def validate_identity(self, alias: str, host: str) -> tuple[str, str]:
         """*alias* and *host* normalised, when one read of the queue with them succeeds
@@ -1749,10 +1823,64 @@ class CruxReviewSource:
         return name, where
 
 
+def _details_of(rows: list[dict], wanted: set[str]) -> dict[str, dict]:
+    """``comment_details``'s answer for the refs *wanted* among *rows*, one revision's comments."""
+    under: dict[str, list[dict]] = {}
+    for c in rows:
+        parent = c.get("parentRef") or c.get("parent_ref")
+        if isinstance(parent, str) and parent:
+            under.setdefault(parent, []).append(c)
+    out: dict[str, dict] = {}
+    for c in rows:
+        ref = str(c.get("ref"))
+        if ref not in wanted or ref in out:
+            continue
+        replies = under.get(ref, [])
+        if replies and all(_number(r.get("createdAt")) for r in replies):
+            replies = sorted(replies, key=lambda r: float(r["createdAt"]))
+        location = c.get("location")
+        out[ref] = {"fixed": bool(c.get("fixed")), "published": c.get("published") is not False,
+                    "content": str(c.get("content") or ""),
+                    "location": location if isinstance(location, str) and location else None,
+                    "replies": [{"author": str(r.get("author") or ""),
+                                 "text": str(r.get("content") or "")[:REPLY_MAX]} for r in replies]}
+    return out
+
+
+#: an analyzer's ``status`` (measured 2026-12-30): passed, else what the table says of it
+_PASSED = frozenset({"PASS", "SKIPPED"})
+_CHECK_STATUS = {"FAIL": "failed", "FAULT": "fault", "WORKING": "running", "BLOCKED": "blocked"}
+#: the analyzer that builds the change, which the page calls the build
+_BUILD = "Dry Run Build"
+
+
+def _checks(analyzers: Any) -> Optional[list[dict]]:
+    """The required checks that have not passed, ``[{"name", "kind", "status"}]``: ``status``
+    ``failed``, ``fault`` (it could not run), ``running``, ``blocked`` (it waits for another
+    one) or ``unknown`` (a word not known here), ``kind`` ``build`` for the build. None when
+    the answer has no list of them."""
+    if not isinstance(analyzers, list):
+        return None
+    out = []
+    for a in analyzers:
+        word = str(a.get("status") or "").upper() if isinstance(a, dict) and a.get("required") is True else "PASS"
+        if word not in _PASSED:
+            name = str(a.get("partner_id") or "")
+            out.append({"name": name, "kind": "build" if name == _BUILD else "",
+                        "status": _CHECK_STATUS.get(word, "unknown")})
+    return out
+
+
 def _status(info: _Change) -> str:
     """The change's status (module docstring, A change's status)."""
-    word = (info.status.split() or [""])[0].upper()
-    if info.merged:
+    return "merged" if info.merged else _word_status(info.status, shipped=False)
+
+
+def _word_status(status: str, *, shipped: bool = True) -> str:
+    """What a status word says; *shipped*: ``SHIPPED`` is merged (the queue page's row, which
+    has no flag for it)."""
+    word = (status.split() or [""])[0].upper()
+    if shipped and word == "SHIPPED":
         return "merged"
     if word in ABANDONED_STATUSES:
         return "abandoned"

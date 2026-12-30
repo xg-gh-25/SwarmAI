@@ -140,7 +140,7 @@ source's ``comment_details``).
 Public: ``REVIEW_PREAMBLE``, ``ReviewFailed``, ``ReviewOutcome``, ``change_key``,
 ``cursor``, ``handled``, ``handled_follow``, ``LEFT``, ``LEFT_FOLLOW``, ``left_of``,
 ``left_follow_ups``, ``reviewable``, ``parse_review``, ``strip_links``, ``review_threads``,
-``review_dir``, ``measures``, ``input_measures``, ``published_comments``, ``kept_comments``,
+``review_dir``, ``measures``, ``input_measures``,
 ``signature``, ``TicketQuotes``, ``source_facts``, ``other_changes``, ``record_ref``, ``fixed_states``,
 ``written_refs``, ``open_refs``, ``own_comments``, ``settled_refs``,
 ``following``, ``stopped``, ``is_follow_up``, ``follow_up_id``,
@@ -1553,7 +1553,9 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
                     logger.warning("bots review: %s drafts on %s failed", ctx.bot_id, thread.id, exc_info=True)
                     why = f"the drafts could not be written ({type(exc).__name__})"
                     await _final(ctx, thread, outcome="failed", reason=why, files=files,
-                                 context=context, view=view, first_seen=first_seen)
+                                 context=context, view=view, first_seen=first_seen,
+                                 # what the source says it wrote all the same: the Bot's, not the person's
+                                 left_refs=[str(r) for r in getattr(exc, "refs", None) or ()])
                     return _row(thread, outcome="failed", view=view, reason=why)
                 # each comment's ref: the drafts start with the review-level comment
                 written = [{**f, "ref": refs[i + 1] if i + 1 < len(refs) else None}
@@ -1830,37 +1832,3 @@ def record_ref(record: dict) -> dict:
         return dict(kept)
     return {"source": record.get("source"), "change": record.get("change"),
             "revision": record.get("revision"), "url": record.get("url")}
-
-
-def kept_comments(records: list[dict]) -> list[dict]:
-    """``[{change, url, revision, file, line, end_line, blocking, body, at}]``: the checked
-    comments a review kept for the person (an older version's ``draft_review: person``) in the last 30 days,
-    newest review first, each review's comments in their order."""
-    since = datetime.now(timezone.utc) - timedelta(days=30)
-    out = []
-    for r in reversed(_review_records(records)):
-        at = _when(r.get("at"))
-        kept = r.get("kept")
-        if r.get("stage") != "done" or not isinstance(kept, list) or at is None or at < since:
-            continue
-        for c in kept:
-            if isinstance(c, dict):
-                out.append({"change": r.get("change"), "url": r.get("url"),
-                            "revision": r.get("revision"), "at": r.get("at"),
-                            **{k: c.get(k) for k in ("file", "line", "end_line", "blocking", "body")}})
-    return out
-
-
-def published_comments(records: list[dict]) -> list[dict]:
-    """``[{change, url, revision, ref, at}]``: every comment the Bot published in the last
-    30 days, newest first (the Bots page's list, §3.9)."""
-    since = datetime.now(timezone.utc) - timedelta(days=30)
-    out = []
-    for r in _review_records(records):
-        at = _when(r.get("at"))
-        if r.get("stage") != "done" or not r.get("published") or at is None or at < since:
-            continue
-        for ref in r.get("refs") or []:
-            out.append({"change": r.get("change"), "url": r.get("url"),
-                        "revision": r.get("revision"), "ref": str(ref), "at": r.get("at")})
-    return sorted(out, key=lambda c: str(c["at"]), reverse=True)

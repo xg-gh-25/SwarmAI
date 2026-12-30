@@ -681,9 +681,9 @@ features:
       - desktop/src/components/layout/botsText.ts
     spec: specs/bots-inbox-bot-goal-r4wk.spec.ts
   - id: bots-review-work-page-t6vn
-    title: A review Bot's page shows what needs the person at once
-    reach: Click Bots in the left nav, then the review Bot in the list
-    expect: Within 2 s it shows what is ready to approve and what was merged unfixed, the same number as beside the Bot in the list; what is only for the person to see is behind its count; a change whose state is stale, that was cancelled or that has a newer version is not offered for approval; a problem fixed since by a later change is listed as fixed, naming it
+    title: A review Bot's page says what waits for my approval and what was reviewed
+    reach: Click Bots in the left nav, then the review Bot in the list; press a number; press See more; open a row
+    expect: Within 2 s it shows four numbers of the last 7 days, the changes that wait for my review and approval with their state, whether the Bot read them, their comments and its advice, and one table newest first; the number beside the Bot is the approval list only; a number pressed shows its changes, pressed again all; an opened row says what the Bot found in today's code, and that it is fixed or not can be said there
     target: app
     owns:
       - backend/core/bots/review_table.py
@@ -691,7 +691,7 @@ features:
       - backend/core/bots/review_after_merge.py
       - backend/routers/bots.py
       - desktop/src/components/bots/ReviewPage.tsx
-      - desktop/src/components/bots/reviewGroups.ts
+      - desktop/src/components/bots/reviewText.ts
       - .swarmai/features/fixtures/review_bot/
     spec: specs/bots-review-work-page-t6vn.spec.ts
   - id: bots-review-sends-comments-n6xj

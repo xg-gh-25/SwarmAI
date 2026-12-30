@@ -742,7 +742,7 @@ def test_the_draft_view_shows_method_and_scope(tmp_path, monkeypatch):
     assert view["review_scope"] == ["PkgA", "PkgB"], "every repository the Brains bind"
 
 
-def test_the_page_reads_the_published_comments_and_the_method(tmp_path, monkeypatch, session, recall):
+def test_the_page_reads_the_method(tmp_path, monkeypatch, session, recall):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import bots as bots_router
@@ -753,7 +753,6 @@ def test_the_page_reads_the_published_comments_and_the_method(tmp_path, monkeypa
     app = FastAPI()
     app.include_router(bots_router.router)
     c = TestClient(app)
-    assert c.get(f"/api/bots/{BOT}/published-comments").json()["comments"] == [], "drafts only"
     detail = c.get(f"/api/bots/{BOT}").json()
     assert detail["method"]["name"] == "s_review/references/bot-mode.md"
     assert detail["method"]["text"] == METHOD_TEXT and detail["method"]["newer"] is False
@@ -981,28 +980,6 @@ def test_a_review_bot_whose_weekly_report_is_due_still_wakes(tmp_path, monkeypat
     records = ledger.read_ledger(BOT)
     assert len([r for r in records if r["kind"] == "wake"]) == 3
     assert records[-2]["kind"] == "started" and records[-2]["wake"] == records[-1]["wake"]
-
-
-def test_the_comments_kept_for_the_person_are_read_by_the_page(tmp_path, monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from routers import bots as bots_router
-    make_workspace(tmp_path, monkeypatch)
-    # a review an older version kept for the person (it drafted nothing)
-    executor.record(BOT, "review", stage="done", thread="crux:CR-1@2", change="CR-1", revision=2,
-                    outcome="done", kept=[
-                        {"file": "", "line": None, "end_line": None, "blocking": False, "body": "The Bot's view"},
-                        {"file": "PkgA:src/x.py", "line": 1, "end_line": 1, "blocking": True,
-                         "body": "The cache never evicts."}])
-    app = FastAPI()
-    app.include_router(bots_router.router)
-    got = TestClient(app).get(f"/api/bots/{BOT}/kept-comments").json()["comments"]
-    assert [(c["change"], c["file"]) for c in got] == [("CR-1", ""), ("CR-1", "PkgA:src/x.py")]
-    assert "The cache never evicts." in got[1]["body"] and got[1]["revision"] == 2
-    # a record whose kept is not a list (a ledger written by hand) is skipped, never a 500
-    executor.record(BOT, "review", stage="done", thread="crux:CR-9@1", change="CR-9", revision=1, kept=1)
-    r = TestClient(app).get(f"/api/bots/{BOT}/kept-comments")
-    assert r.status_code == 200 and {c["change"] for c in r.json()["comments"]} == {"CR-1"}
 
 
 class _NotSetUp:

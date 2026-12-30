@@ -75,6 +75,10 @@
 .lk-tally button:hover { background: color-mix(in srgb, var(--h) 20%, var(--color-card)); }
 .lk-tally b { font-size: var(--text-display); line-height: var(--text-display--line-height); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--h); }
 .lk-tally .lk-tally-what { flex: 1; min-width: 0; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
+.lk-tally-what small { display: block; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.lk-tally[data-lined] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.lk-tally[data-lined] b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.lk-tally button[aria-pressed="true"] { background: color-mix(in srgb, var(--h) 24%, var(--color-card)); }
 .lk-tally .material-symbols-outlined { color: var(--h); opacity: .75; }
 
 /* ── surfaces ── */

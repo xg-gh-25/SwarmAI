@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from core.bots import ledger, record_hashes, review, runner, store, triggers
+from core.bots import ledger, record_hashes, review, review_table, runner, store, triggers
 from tests.test_bots_review import (BOT, FakeReview, _clean, change, finding, block, install,  # noqa: F401
                                     last_wake, make_workspace, ready, recall, reviews, session, wake)
 
@@ -172,7 +172,9 @@ def test_on_the_bots_own_comments_go_out_once(bot, how):
     assert act["verdict"] == "allow" and act["result"] == "published"
     (row,) = last_wake()["actions"]
     assert row["published"] is True and row["reason"] == ""
-    assert [c["ref"] for c in review.published_comments(ledger.read_ledger(BOT))] == refs
+    # the Bot's page says the author can see them
+    (on_page,) = review_table.rows(ledger.read_ledger(BOT))["rows"]
+    assert on_page["comments"]["drafts"] == 0 and {f["seen"] for f in on_page["findings"]} == {"sent"}
     # nothing left to do: the next wake neither reviews nor publishes it
     wake(bot.ws)
     assert len(bot.src.published) == 1 and len(bot.src.posted) == 1
@@ -433,3 +435,15 @@ def test_only_the_person_sets_it_and_only_for_an_enabled_review_bot(bot):
         assert c.put(f"/api/bots/{bid}/publish", json={"publish": True}).status_code == 409, bid
         assert not (store.bot_store_dir(bid) / "publish.json").exists()
         assert "publish" not in c.get(f"/api/bots/{bid}").json()
+
+
+def test_a_write_that_failed_half_way_records_what_it_left_there(bot):
+    """Else the Bot's own drafts read as the person's comments on the Bot's page."""
+    from core.bots.review_sources.crux import DraftsPartlyWritten
+
+    async def half(thread, comments):
+        raise DraftsPartlyWritten("no answer", ["r2p1"], unknown=True)
+    bot.src.post_drafts = half
+    wake(bot.ws)
+    (done,) = reviews()
+    assert (done["outcome"], done["left_refs"], done.get("refs")) == ("failed", ["r2p1"], None)

@@ -3,8 +3,8 @@
  *
  * Reads: the Bot list (each card's status with its reason code and what waits for the person), one Bot's page (definition,
  * goal, acceptance, the SOP as it is now with its hash, status, what is open in its ledger,
- * open loops and its watch list), its wakes by page, its weekly report, and a review Bot's published
- * comments and its reviewed changes (the person's own read, sent with the caller key).
+ * open loops and its watch list), its wakes by page, its weekly report, and a review Bot's
+ * changes (the person's own read, sent with the caller key).
  * Changes (goal, the watch list, whether a review Bot publishes its comments, accept with the hash shown, declining a proposed SOP,
  * adding or removing an input, closing what the Bot asked, an open loop or something it
  * keeps track of, pause/resume) are the person's: the backend checks
@@ -99,23 +99,10 @@ export interface ReviewRow {
 /** A wake's action row that is a review row, not an action verdict. */
 export const isReviewRow = (a: WakeAction | ReviewRow): a is ReviewRow => (a as ReviewRow).kind === 'review';
 
-/** A comment a review Bot published in the person's name (GET /bots/{id}/published-comments). */
-export interface PublishedComment {
-  change: string;
-  url: string;
-  revision: number;
-  ref: string;
-  at: string;
-}
-
-/** A Bot comment's state now: fixed, open (the source says not fixed), kept (not written
- *  on the change) or unknown (no live state for it). */
-export type FindingState = 'open' | 'fixed' | 'kept' | 'unknown';
-/** What the person chose about a comment or kept item on the Work page (backend
- *  core/bots/review_table.CHOICES, recorded in the Bot's ledger): not followed up, a ToDo
- *  made or a chat started to follow it up, ignored, taken to the change by the person, or
- *  fixed / not fixed since it was merged, over what the Bot found. */
-export type ReviewChoice = 'no_follow' | 'todo' | 'handed' | 'ignore' | 'sent' | 'fixed' | 'not_fixed';
+/** What the person chose about a problem merged unfixed (backend core/bots/review_table
+ *  CHOICES, recorded in the Bot's ledger): not followed up, handed to a chat, or fixed / not
+ *  fixed since, over what the Bot found. */
+export type ReviewChoice = 'no_follow' | 'handed' | 'fixed' | 'not_fixed';
 
 /** The Bot's last look at the code for a problem merged unfixed (backend
  *  core/bots/review_after_merge): gone, still there, or it could not tell. */
@@ -129,97 +116,82 @@ export interface ReviewCheck {
   by: Array<{ change: string; url: string | null; revision: number | null }>;
 }
 
-/** Something the Bot saw change on a change since its review; `seen`: when it saw it. */
-export interface ReviewNews {
-  what: 'merged' | 'cancelled' | 'approved' | 'revision' | 'fixed';
-  at: string;
-  seen: string;
-  by: string[];
-  revision: number | null;
-  /** `fixed`: which problem */
-  title?: string;
-}
-
+/** A comment in the person's name on a change (backend core/bots/review_table, A finding). */
 export interface ReviewFinding {
-  severity: string | null;
   title: string;
   file: string;
   line: number | null;
   end_line: number | null;
   body: string;
-  blocking: boolean;
   ref: string | null;
-  /** the revision it was written on (a finding of an earlier revision may still be open) */
+  /** the version it was written on */
   revision: number | null;
-  state: FindingState;
-  /** what the Bot wrote: a blocking comment, its review-level summary, or another comment
-   *  (absent from an older backend: the page falls back on `blocking`) */
-  kind?: 'blocking' | 'summary' | 'comment';
-  /** the replies under the comment, oldest first; null when they were not read */
-  replies?: Array<{ author: string; text: string }> | null;
-  /** its id for the person's choice (absent from an older backend: no choice offered) */
-  item?: string;
-  /** the newest choice recorded for it */
-  choice?: ReviewChoice | null;
-  /** where it is listed (core/bots/review_table, What a row is); null: nowhere */
-  group: 'unfixed' | 'fixed' | 'for_you' | null;
-  check?: ReviewCheck | null;
+  /** written by the Bot, or by the person by hand */
+  by: 'bot' | 'you';
+  /** it has to be fixed (a blocking comment) */
+  problem: boolean;
+  /** fixed or not by the review site; kept: not on the change; unknown: not read */
+  state: 'open' | 'fixed' | 'kept' | 'unknown';
+  /** whether the author can see it */
+  seen: 'sent' | 'draft' | 'unknown';
+  /** how far a problem is fixed; null for a comment that is none */
+  fix: 'open' | 'unsure' | 'left' | 'fixed' | null;
+  /** the replies under it, oldest first; null when they were not read */
+  replies: Array<{ author: string; text: string }> | null;
+  /** its id for the person's choice; null: there is none to make */
+  item: string | null;
+  choice: ReviewChoice | string | null;
+  check: ReviewCheck | null;
   /** who says it was fixed after the merge */
-  fixed_since?: 'bot' | 'person' | null;
+  fixed_since: 'bot' | 'person' | null;
 }
 
-/** One change a review Bot reviewed lately (GET /bots/{id}/reviews), its latest review. */
+/** One change of the last days on a review Bot's page (GET /bots/{id}/reviews): reviewed by
+ *  the Bot, or in the person's review queue only (`unread`). What each value means is
+ *  core/bots/review_table's "What a row is". */
 export interface ReviewedChange {
-  /** the change's ledger key (``<source>:<change>``) */
-  key?: string;
+  key: string;
   change: string;
   source: string;
   url: string;
-  revision: number;
-  created_at: string | null;
-  reviewed_at: string;
   title: string;
-  packages: string[];
   author: string;
+  /** the person's own change */
+  own: boolean;
+  /** the person's name on the review site */
+  you?: string;
+  /** the version the Bot reviewed last, and the current one (0: not known) */
+  revision: number | null;
+  newest: number;
+  reviewed_at: string | null;
+  updated_at: string | null;
   what: string;
-  decisions: string[];
-  direction: { fit: 'aligned' | 'concern' | 'conflict' | 'duplicate'; why: string } | null;
   summary: string;
-  view: string | null;
+  direction: { fit: 'aligned' | 'concern' | 'conflict' | 'duplicate'; why: string } | null;
+  /** why the Bot has no review of it; null when it has */
+  unread: { code: 'too_large' | 'failed' | 'before' | 'scope' | 'paused' | 'new' | 'unknown'; why: string } | null;
   findings: ReviewFinding[];
-  for_you: Array<{ severity: string; title: string; file: string; line: number; end_line: number; body: string;
-    /** the Bot's confidence in it (0-10), when the backend sends it */
-    confidence?: number | null; item?: string; choice?: ReviewChoice | null; group: 'for_you' | null }>;
-  blocking_open: number;
-  /** `unknown`: the review site says something the backend does not know, never `open` */
+  comments: { count: number; seen: ReviewFinding['seen'] | null; drafts: number; problems: number; open: number; fix: ReviewFinding['fix']; unread: boolean };
   status: 'open' | 'merged' | 'abandoned' | 'unknown';
-  approved: boolean;
-  approved_by?: string[];
-  /** where the row is listed, and why one still in review is not offered for approval: the
-   *  one classification every count is made of (core/bots/review_table, What a row is) */
-  group: 'approve' | 'unfixed' | 'reviewing' | 'cancelled' | 'done';
-  why: 'unknown' | 'newer' | 'wait' | 'dont_approve' | 'approved' | 'stale' | null;
-  /** the review had nothing to say */
-  silent: boolean;
-  /** a version newer than the reviewed one is out */
-  newer_revision?: number | null;
+  cr: { code: 'merged' | 'cancelled' | 'unknown' | 'unread' | 'unchecked' | 'failed' | 'fault' | 'approved' | 'running' | 'check_unknown' | 'waiting'; check: string; kind: string };
+  /** who approved the current version; null: not known */
+  approved_by: string[] | null;
+  approved_you: { revision: number | null; older: boolean } | null;
+  /** it waits for the person's review and approval, and what is advised */
+  waits: boolean;
+  advice: 'review_yourself' | 'wait_bot' | 'wait_fix' | 'dont_approve' | 'check_failed' | 'look' | 'look_fault' | 'look_checks' | 'look_version' | 'look_comments' | 'approve' | null;
+  live_at: string | null;
   /** its state was read long enough ago to say when */
-  read_late?: boolean;
-  /** oldest first */
-  changes?: ReviewNews[];
-  /** false: the state is what the records last saw */
-  live: boolean;
-  /** the stored state is older than a few polls, or was never read: never offered for approval */
-  stale?: boolean;
-  /** when the Bot runtime last read the change's state (null: never; absent: a final row) */
-  live_at?: string | null;
+  read_late: boolean;
 }
 
 export interface ReviewTable {
   days: number;
   rows: ReviewedChange[];
-  /** the newest state read of a shown row (null: none was read yet) */
+  /** when the review site was last read (null: never) */
   read_at?: string | null;
+  /** the review site whose list could not be read last time: changes may be missing */
+  unread_queue?: string | null;
   /** a refresh of the stored state runs now: the page reads again until it ends */
   refreshing?: boolean;
 }
@@ -264,14 +236,6 @@ export interface BotTemplate {
   inputs: Array<{ kind: string; ready: boolean }>;
   measures: string[];
   added: boolean;
-}
-
-/** One comment a review kept for the person (a draft for them to publish; backend
- *  core/bots/review.kept_comments): where it goes and what it says. `file` '' is the
- *  review-level comment. */
-export interface KeptComment {
-  change: string; url: string | null; revision: number; at: string;
-  file: string; line: number; end_line: number; blocking: boolean; body: string;
 }
 
 /** What a draft's enable form shows (backend core/bots/drafts.draft_view). */
@@ -531,10 +495,6 @@ export const botsService = {
   async closeEscalation(id: string, escalation: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/escalations/${enc(escalation)}/close`, { why: 'answered' });
   },
-  /** The comments the Bot's reviews kept for the person, the last 30 days, newest first. */
-  async keptComments(id: string): Promise<KeptComment[]> {
-    return (await api.get<{ comments: KeptComment[] }>(`/bots/${enc(id)}/kept-comments`)).data.comments;
-  },
   /** The person closed something the Bot keeps track of that is not an open loop. */
   async closeTracked(id: string, item: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/tracked/${enc(item)}/close`, { why: 'done' });
@@ -543,7 +503,7 @@ export const botsService = {
   async closeLoop(id: string, item: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why: 'done' });
   },
-  /** A review Bot's changes of the last 7 days with their state as the Bot runtime
+  /** A review Bot's changes of the last 7 days, reviewed or waiting, as the Bot runtime
    *  keeps it (never read from the review source on this call; the person's own read: it
    *  sends the caller key, services/callerKey.ts). */
   async reviews(id: string): Promise<ReviewTable> {
@@ -553,6 +513,7 @@ export const botsService = {
       days: data?.days ?? 7,
       rows: Array.isArray(data?.rows) ? data.rows : [],
       read_at: data?.read_at ?? null,
+      unread_queue: data?.unread_queue ?? null,
       refreshing: data?.refreshing === true,
     };
   },
@@ -561,14 +522,8 @@ export const botsService = {
   async refreshReviews(id: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/reviews/refresh`, null);
   },
-  /** The person's choice about one comment or kept item of the Work page (recorded in the
-   *  Bot's ledger). */
+  /** The person's choice about one problem (recorded in the Bot's ledger). */
   async reviewChoice(id: string, item: string, choice: ReviewChoice): Promise<void> {
     await api.post(`/bots/${enc(id)}/reviews/choice`, { item, choice });
-  },
-  /** The comments a review Bot published in the person's name, newest first, last 30 days. */
-  async publishedComments(id: string): Promise<PublishedComment[]> {
-    const data = (await api.get<{ comments?: PublishedComment[] }>(`/bots/${enc(id)}/published-comments`)).data;
-    return Array.isArray(data?.comments) ? data.comments : [];
   },
 };

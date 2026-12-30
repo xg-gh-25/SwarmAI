@@ -25,6 +25,8 @@ from pathlib import Path
 BOT = "review-bot"
 SOURCE = "crux"
 HOST = "https://reviews.example.com"
+#: the person's own name on the review site
+YOU = "sam"
 
 
 def _line(kind: str, at: datetime, **fields) -> dict:
@@ -32,24 +34,24 @@ def _line(kind: str, at: datetime, **fields) -> dict:
 
 
 def _review(cid: str, at: datetime, *, title: str, author: str, status: str = "open",
-            comments: list | None = None, for_you: list | None = None, view: str = "looks-good",
-            summary: str = "", fit: str = "aligned") -> dict:
+            comments: list | None = None, view: str = "looks-good", summary: str = "", fit: str = "aligned",
+            why: str = "Matches the service's design.", what: str = "") -> dict:
     refs = ["r2p1"] + [c["ref"] for c in comments or [] if c.get("ref")]
     return _line("review", at, stage="done", outcome="done", thread=f"{SOURCE}:{cid}@2",
                  key=f"{SOURCE}:{cid}", source=SOURCE, change=cid, revision=2,
                  url=f"{HOST}/r/{cid}", status=status, view=view, refs=refs if comments else [],
-                 top_ref="r2p1" if comments else None, published=bool(comments),
+                 top_ref="r2p1" if comments else None, published=False,
                  title=title, author=author, created_at=(at - timedelta(hours=2)).isoformat(),
                  packages=["OrderService"],
                  thread_ref={"source": SOURCE, "change": cid, "revision": 2, "packages": ["OrderService"]},
-                 what=f"{title}.", decisions=[], direction={"fit": fit, "why": "Matches the service's design."},
-                 summary=summary, comments=comments or [], for_you=for_you or [])
+                 what=what or f"{title}.", decisions=[], direction={"fit": fit, "why": why},
+                 summary=summary, comments=comments or [], for_you=[])
 
 
 def _bug(ref: str, title: str, line: int) -> dict:
     return {"severity": "blocking", "title": title, "file": "OrderService:src/orders/cache.py",
             "line": line, "end_line": line + 2, "body": f"{title}: the request path can fail here.",
-            "blocking": True, "ref": ref, "published": True}
+            "blocking": True, "ref": ref, "published": False}
 
 
 def seed(now: datetime, *, accept: bool = True) -> list[dict]:
@@ -65,31 +67,38 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
         "review:\n  every_change_from: [crux]\n",
         encoding="utf-8")
     (folder / "SOP.md").write_text("# SOP\n\nReview each change once; be specific.\n", encoding="utf-8")
-    if accept:
-        store.accept(ws, BOT, inputs=["code_review"])
     h = lambda n: now - timedelta(hours=n)  # noqa: E731
+    if accept:
+        # the person confirmed that it reviews every change days ago
+        as_it_is, store._now = store._now, lambda: h(100).isoformat()
+        try:
+            store.accept(ws, BOT, inputs=["code_review"])
+        finally:
+            store._now = as_it_is
     records = [
         _line("wake", h(30), wake="w1", trigger={"kind": "input", "value": "code_review"}, outcome="done"),
         _line("wake", h(6), wake="w2", trigger={"kind": "input", "value": "code_review"}, outcome="done"),
-        _review("CR-1001", h(5), title="Add retry to the order lookup", author="maria", summary="No problems found."),
+        _review("CR-1001", h(5), title="Add retry to the order lookup", author="maria", summary="No problems found.",
+                what="A lookup that times out is tried twice more, each after a longer wait."),
         _review("CR-1002", h(30), title="Rename the cache metrics", author="tom"),
-        _review("CR-1003", h(50), title="Cache order totals", author="li", status="open", view="has-blocking",
+        _review("CR-1003", h(50), title="Cache order totals", author="li", view="has-blocking",
                 comments=[_bug("r2p2", "Cache never evicts", 40)]),
         _review("CR-1004", h(48), title="Bound the session map", author="maria", view="has-blocking",
                 comments=[_bug("r2p2", "Missing size bound", 12)]),
         _review("CR-1005", h(4), title="Read the price from the new table", author="tom", view="has-blocking",
+                what="The price of an order comes from the new price table instead of the old one.",
                 comments=[_bug("r2p2", "Price can be null", 88)]),
         _review("CR-1006", h(3), title="Log the slow queries", author="li",
-                for_you=[{"severity": "non-blocking", "confidence": 6, "title": "Log line holds the customer id",
-                          "file": "OrderService:src/orders/log.py", "line": 7, "end_line": 7,
-                          "body": "The id may count as personal data in this log."}]),
+                what="Queries that take longer than a second are written to the log."),
         _review("CR-1007", h(70), title="Bump the client library", author="maria", status="merged"),
-        _review("CR-1008", h(90), title="Fix a typo in the README", author="tom", status="merged"),
+        _review("CR-1008", h(90), title="Fix a typo in the README", author=YOU, status="merged"),
         # given up on, a newer version out, and merged unfixed but fixed by a later change
         _review("CR-1009", h(20), title="Try the new queue client", author="maria"),
         _review("CR-1010", h(8), title="Page the order history", author="tom"),
         _review("CR-1011", h(60), title="Load the rates at start", author="li", view="has-blocking",
                 comments=[_bug("r2p2", "Rates are read before they load", 21)]),
+        _review("CR-1015", h(7), title="Keep a second copy of the rates", author="maria", fit="duplicate",
+                why="CR-1011 already loads the rates at start; this adds a second copy to keep in step."),
     ]
     path = ledger.ledger_path(BOT)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -98,36 +107,55 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
             fh.write(json.dumps(r, ensure_ascii=False) + "\n")
     fresh, old = h(0.05).isoformat(), h(2).isoformat()
 
-    def news(what: str, at: datetime, revision: int | None = None) -> dict:
-        return {"what": what, "at": at.isoformat(), "seen": at.isoformat(), "by": [], "revision": revision}
-
     def check(verdict: str, why: str, *by: str) -> dict:
         return {"verdict": verdict, "at": h(1).isoformat(), "looked_at": h(1).isoformat(), "why": why, "sha": "",
                 "seen": [], "by": [{"change": c, "url": f"{HOST}/r/{c}", "revision": None} for c in by]}
 
-    def entry(status: str, at: str, details: dict | None = None, *, revision: int = 2, changes: tuple = (),
-              checks: dict | None = None) -> dict:
-        return {"state": {"status": status, "approved": False, "revision": revision}, "state_at": at, "facts": {},
-                "changes": list(changes), "checks": checks or {},
-                "details": details or {}, "details_at": at, "refs": sorted(details or {}), "error": "",
-                "tried_at": at}
+    def entry(status: str, at: str = fresh, details: dict | None = None, *, revision: int = 2, by: tuple = (),
+              hours: float = 6, checks: dict | None = None, gates: list | None = None, met: bool = False,
+              sent: bool = True, **more) -> dict:
+        moved = h(hours).isoformat()
+        return {"state": {"status": status, "approved": bool(by), "approved_by": list(by), "revision": revision,
+                          "updated_at": moved, **({} if status == "open" else {"changed_at": moved})},
+                "state_at": at, "facts": {}, "you": YOU, "queued": {}, "checks": checks or {},
+                "gates": {"met": met, "checks": gates or [], "revision": revision, "at": at},
+                "details": details or {}, "details_at": at, "refs": sorted(details or {}),
+                "published": {ref: sent for ref in details or {}}, "error": "", "tried_at": at, **more}
+
+    def queued(cid: str, title: str, author: str) -> dict:
+        return {"title": title, "author": author, "url": f"{HOST}/r/{cid}"}
     detail = lambda fixed, replies=(): {"fixed": fixed, "content": "", "location": None,  # noqa: E731
                                         "replies": list(replies)}
+    top = {**detail(False), "location": "TOP"}
+    gate = lambda name, status, kind="": {"name": name, "kind": kind, "status": status}  # noqa: E731
     _write_json(review_live._path(BOT), {"v": review_live.VERSION, "changes": {
-        f"{SOURCE}:CR-1001": entry("open", fresh),
-        f"{SOURCE}:CR-1002": entry("open", old),
-        f"{SOURCE}:CR-1003": entry("merged", fresh, {"r2p1": {**detail(False), "location": "TOP"}, "r2p2": detail(False)},
-                                   changes=(news("merged", h(40)),),
+        f"{SOURCE}:CR-1001": entry("open", by=("ana",), hours=5.5),
+        f"{SOURCE}:CR-1002": entry("open", old, hours=31),
+        f"{SOURCE}:CR-1003": entry("merged", details={"r2p1": top, "r2p2": detail(False)}, hours=40, by=("ana",), sent=False,
                                    checks={"r2p2": check("there", "Entries are still only ever added.")}),
-        f"{SOURCE}:CR-1004": entry("merged", fresh, {"r2p1": {**detail(False), "location": "TOP"},
-                                                     "r2p2": detail(True, [{"author": "maria", "text": "Bounded at 1000."}])}),
-        f"{SOURCE}:CR-1005": entry("open", fresh, {"r2p1": {**detail(False), "location": "TOP"}, "r2p2": detail(False)}),
-        f"{SOURCE}:CR-1006": entry("open", fresh),
-        f"{SOURCE}:CR-1009": entry("abandoned", fresh, changes=(news("cancelled", h(2)),)),
-        f"{SOURCE}:CR-1010": entry("open", fresh, revision=3, changes=(news("revision", h(1), 3),)),
-        f"{SOURCE}:CR-1011": entry("merged", fresh, {"r2p1": {**detail(False), "location": "TOP"}, "r2p2": detail(False)},
-                                   changes=(news("merged", h(50)),),
+        f"{SOURCE}:CR-1004": entry("merged", details={"r2p1": top, "r2p2": detail(True, [
+            {"author": "maria", "text": "Bounded at 1000."}])}, hours=44, by=(YOU, "ana")),
+        f"{SOURCE}:CR-1005": entry("open", details={"r2p1": top, "r2p2": detail(False)}, hours=4.5,
+                                   gates=[gate("Coverage", "blocked"), gate("Dry Run Build", "running", "build")]),
+        # the person approved its first version by hand, and the author updated it since
+        f"{SOURCE}:CR-1006": entry("open", hours=3.5, gates=[gate("Dry Run Build", "failed", "build")],
+                                   approvals={"1": [YOU]}),
+        # a note the person left by hand at the top of it, resolved since
+        f"{SOURCE}:CR-1007": entry("merged", hours=69, by=(YOU,), own={"2": {"at": "", "comments": [
+            {**top, "fixed": True, "ref": "r2p9", "blocking": False, "published": True,
+             "content": "Say in the title which version."}]}}),
+        f"{SOURCE}:CR-1008": entry("merged", hours=88, by=("ana",)),
+        f"{SOURCE}:CR-1009": entry("abandoned", hours=2),
+        f"{SOURCE}:CR-1010": entry("open", revision=3, hours=1, met=True, by=("ana",)),
+        f"{SOURCE}:CR-1011": entry("merged", details={"r2p1": top, "r2p2": detail(False)}, hours=50,
                                    checks={"r2p2": check("gone", "The rates are loaded before the first read now.", "CR-1012")}),
+        f"{SOURCE}:CR-1015": entry("open", hours=7.5),
+        # in the person's review queue, and never read by the Bot
+        f"{SOURCE}:CR-1013": entry("open", revision=1, hours=0.1, queued=queued("CR-1013", "Split the order table", "tom")),
+        f"{SOURCE}:CR-1014": entry("merged", revision=1, hours=10, by=(YOU,), own={"1": {"at": "", "comments": [
+            {**detail(False), "ref": "r1p1", "blocking": False, "published": True, "content": "Name the limit.",
+             "location": "OrderService:src/orders/limits.py::4::4:"}]}},
+            queued=queued("CR-1014", "Raise the page limit", "maria")),
     }})
     return records
 

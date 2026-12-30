@@ -16,17 +16,10 @@
  * - `ReviewRows`: under a wake, one row per change it reviewed: the change's link, the Bot's
  *   view (the model's, said as the Bot's), the findings count, and published, only drafted
  *   with the reason, or a publish nobody can say the outcome of.
- * - `PublishedComments`: in 设置 beside Pause, every comment it published in the person's
- *   name in the last 30 days, newest first (GET /bots/{id}/published-comments); shown only
- *   when it has published.
  *
- * @exports EveryChange, packagesCount, ReviewScope, ReviewBarLine, ReviewRows, PublishedComments, isReviewDraft, isReviewBot
+ * @exports EveryChange, packagesCount, ReviewScope, ReviewBarLine, ReviewRows, isReviewDraft, isReviewBot
  */
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { overlayQuery } from './overlayQueries';
-import { OverlayError } from './OverlayState';
-import { fmtTs } from './overlayShell';
 import { SectionLabel, Hint } from '../overlay';
 import { openExternal } from '../../utils/openExternal';
 import type { BotDetail, DraftView, ReviewBar, ReviewRow } from '../../services/bots';
@@ -42,8 +35,7 @@ export const isReviewDraft = (v: DraftView): boolean =>
   v.inputs.includes(REVIEW_INPUT) || !!v.method || (v.review_scope?.length ?? 0) > 0;
 
 /** A Bot that reviews changes: it reads (or its bot.yaml names) the code-review input, or a
- *  wake of it reviewed. Either is enough: what it published stays listed after the input is
- *  taken away. */
+ *  wake of it reviewed. */
 export const isReviewBot = (b: BotDetail): boolean =>
   (b.accepted.inputs ?? []).includes(REVIEW_INPUT) || b.definition.inputs.includes(REVIEW_INPUT)
   || b.reviewed === true;
@@ -173,41 +165,5 @@ export function ReviewRows({ wake, rows, t }: { wake: string; rows: ReviewRow[];
         );
       })}
     </ul>
-  );
-}
-
-export function PublishedComments({ bot, t }: { bot: BotDetail; t: T }) {
-  // read again when the Bot woke since (its page was read again): a wake may have published
-  const q = useQuery(overlayQuery.botPublishedComments(bot.id, bot.last_wake_at));
-  if (q.isError && !q.data) {
-    return (
-      <section className="flex flex-col gap-2" data-testid="bot-published">
-        <SectionLabel>{t('ui.BotsReview.publishedTitle')}</SectionLabel>
-        <OverlayError compact testid="bot-published-error" message={t('ui.BotsReview.publishedUnreadable')}
-          onRetry={() => { void q.refetch(); }} />
-      </section>
-    );
-  }
-  const comments = q.data;
-  // nothing to show for a Bot that never published
-  if (!comments || comments.length === 0) return null;
-  return (
-    <section className="flex flex-col gap-2" data-testid="bot-published">
-      <SectionLabel>{t('ui.BotsReview.publishedTitle')}</SectionLabel>
-      <Hint>{t('ui.BotsReview.publishedHint')}</Hint>
-      <ul className="flex flex-col gap-1 text-small">
-        {comments.map((c) => {
-          // a ref names a comment within its change and revision only (crux: r<rev>p<post>)
-          const id = `${c.change}@${c.revision}/${c.ref}`;
-          return (
-            <li key={id} className="flex flex-wrap items-baseline gap-x-3" data-testid={`bot-published-${id}`}>
-              <span className={`w-32 shrink-0 tabular-nums ${muted}`}>{fmtTs(c.at)}</span>
-              <ChangeLink change={c.change} revision={c.revision} url={c.url} t={t} testid={`bot-published-link-${id}`} />
-              <span className={`min-w-0 truncate font-mono ${muted}`}>{c.ref}</span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
   );
 }

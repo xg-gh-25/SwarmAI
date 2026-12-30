@@ -29,7 +29,7 @@ const bot = (id: string, name: string, over: object = {}) => ({ id, name, kind: 
 const BOT_NAMES = ['Release notes and dependency upgrade watcher for every repository', '竞品动态与价格变化每周跟踪助手', 'CR'];
 const ROSTER = [
   bot('inbox', '', { kind: 'channel', attention_count: 3, waits: { reply: 2, due: 1 } }),
-  ...Array.from({ length: 28 }, (_, i) => bot(`bot-${i}`, `${BOT_NAMES[i % BOT_NAMES.length]} ${i}`, i % 3 ? {} : { attention_count: 12, waits: { approve: 7, unfixed: 5 } })),
+  ...Array.from({ length: 28 }, (_, i) => bot(`bot-${i}`, `${BOT_NAMES[i % BOT_NAMES.length]} ${i}`, i % 3 ? {} : { attention_count: 12, waits: { approve: 12 } })),
   bot('github', '', { kind: 'channel', group: 'external', waits: { post: 2, answer: 1 } }),
   bot('signals', '', { kind: 'channel', group: 'external', fresh: 5 }),
 ];

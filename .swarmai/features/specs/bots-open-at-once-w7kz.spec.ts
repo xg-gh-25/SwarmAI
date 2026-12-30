@@ -107,5 +107,5 @@ test('Bots opens at once while six chats are written', { tag: '@start:busy-app' 
   await opens(page, info, 'inbox', 'bots-item-inbox', inbox(page));
   await canBeUsed(page);
   // a review Bot with a hundred changes
-  await opens(page, info, 'review', 'bots-item-review-bot', () => expect(page.getByText('Order 1 can be null')).toBeVisible(SOON));
+  await opens(page, info, 'review', 'bots-item-review-bot', () => expect(page.getByTestId('bot-reviews-row-CR-2001')).toContainText('Order change 1', SOON));
 });

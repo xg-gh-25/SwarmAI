@@ -7,6 +7,7 @@ status: r5（r1 经一次零上下文审查，r2 一次改完；r3 加入"直接
 related:
   - docs/design/2026-11-27-bots.md
   - docs/design/2026-12-01-bots-entry.md
+  - docs/design/2026-12-30-review-bot-page.md
 ---
 
 # Bots 的第二种活：审一个变更
@@ -132,7 +133,7 @@ prompt 里是方法副本（§3.6）、SOP，以及变更的说明（放在围�
 已经合入的变更也发布：作者应该知道。
 
 **直接发布时会话少读。** 评论没人先看就发出去，而变更里有作者写的字，所以审查会话只读绑定了这个变更所涉包的 Brain（`method.brains_binding`）；谁都能读的变更（公开仓库）一个 Brain 都不读；标题里点名的工单，只给作者自己在上面的（工单自己的字段写明作者是处理人、提出人或创建人，账号逐字相等；`review._tickets_for`），而且只给工单自己的正文，不给它链接到的别的工单。作者可以点一张只有本人看得到的工单，所以别的工单、读不出这几个人的工单，都不给；作者本来就在上面的工单，他自己就能读，没有东西可泄露。照抄工单原文的评论仍然丢弃（§3.3），因为变更的其他读者未必看得到工单。只写草稿时不变，照旧读所有 Brain 和工单，因为本人发布前会看。
-Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这个 Bot。
+每条评论作者看不看得到，在 Bot 页那个变更的行里；要停，就暂停这个 Bot。
 
 ### 3.6 方法：Bot 用一个 skill
 
@@ -168,7 +169,7 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
 
 - 启用表单多显示审查范围（包列表）和方法正文。是否直接发布在启用后的 Bot 设置里选（§3.5）。
 - 每次醒来的记录里，`review` 行显示变更链接、Bot 的看法、发现数，以及已发布还是只写了草稿（只写草稿时附原因）。
-- 一个列表：Bot 发布过的每条评论和链接。
+- （2026-12-30 起没有"发布过的评论"列表，见 `2026-12-30-review-bot-page.md`。）
 - 先出 mock，再写 React（读 `s_frontend-design` 的 `data/design-judgment.md`）。
 - `backend/skills/s_bot-builder/INSTRUCTIONS.md` 的零件清单，在核心改动的同一个提交里更新。
 
@@ -193,6 +194,9 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
 Bot 仍然不批准任何变更。
 
 ### 3.11 工作页：以变更为中心的表
+
+> **已被 `2026-12-30-review-bot-page.md` 取代**：读取、建议规则和页面以那份为准（代码
+> `core/bots/review_table.py`、`review_live.py`）。下面只有「记录」一段还在用。
 
 一个评审 Bot（读 `code_review` 输入）的「工作」页是最近 7 天审过的变更表，其他 Bot 不变。
 
@@ -282,7 +286,7 @@ blocking 评论除了 `fixed` 以外的状态（open、draft、kept、unknown）
 - API shapes the Bots page reads (W1 implements, W4 renders):
   - draft/enable view gains `method: {name, text, sha} | null`, `review_scope: [package or repo names]`, and `loosened` lists `publish_review` when it is `auto`;
   - a wake record's action rows for review threads: `{"kind": "review", "change", "url", "revision", "view", "findings": int, "published": bool, "reason": str}`;
-  - `GET /api/bots/{id}/published-comments` -> `{"comments": [{"change","url","revision","ref","at"}]}` newest first, last 30 days.
+  - `GET /api/bots/{id}/published-comments`: removed 2026-12-30 with the list it fed; each comment says on the page whether the author can see it.
 
 ## 9. 内部评审系统（crux）的工具形状
 

@@ -90,6 +90,10 @@ review's body gets that body, location ``TOP`` and no state (``fixed`` None: it 
 thread); the measures ask for the states only (the review-threads read alone). A
 thread's facts carry the pull request's ``created_at``.
 
+It also asks ``queue`` (what is waiting for the person's review: title, author and state from
+the search alone) and ``own_comments`` (what the person wrote there by hand). Whether a pull
+request's checks pass, and who approved an older head, it does not tell.
+
 **After the merge** (``core.bots.review_after_merge``): ``file_now(thread, file)`` is the
 file on the pull request's base branch (``contents``, then its ``blob``), ``changes_named``
 the merged pull requests of the same repository a reply names (at most ``MAX_NAMED``).
@@ -351,6 +355,7 @@ class GitHubReviewSource:
         "reviews",           # GET repos/<r>/pulls/<n>/reviews
         "review_comments",   # GET repos/<r>/pulls/<n>/reviews/<id>/comments
         "review_threads",    # GraphQL query: a pull request's review threads (resolved or not)
+        "conversation",      # GET repos/<r>/issues/<n>/comments (own_comments)
         "pull_comments",     # GET repos/<r>/pulls/<n>/comments (fetch's comments.json)
     })
     WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({
@@ -537,8 +542,11 @@ class GitHubReviewSource:
             return None
         return raw if len(raw) <= cap else None
 
-    async def _search(self, scope: frozenset[str], every: bool = False) -> dict[tuple[str, int], dict]:
-        since = (self._now() - self._merged_lookback).strftime("%Y-%m-%d")
+    async def _search(self, scope: frozenset[str], every: bool = False,
+                      back: Optional[timedelta] = None) -> dict[tuple[str, int], dict]:
+        """The hits in *scope*, or with *every* of every repository but the person's own;
+        merged ones of the look-back, or of *back* when given."""
+        since = (self._now() - (back or self._merged_lookback)).strftime("%Y-%m-%d")
         hits: dict[tuple[str, int], dict] = {}
         # GitHub drops a reviewer from review-requested once they submit a review, so a
         # pull request the person (or the Bot) reviewed is found again by reviewed-by:
@@ -779,14 +787,47 @@ class GitHubReviewSource:
                    **({"created_at": snap["created_at"]} if snap.get("created_at") else {})},
         )
 
-    async def change_state(self, thread: BotThread) -> dict:
-        """The pull request's state now, for the Bots page's table (module docstring):
-        ``{"status", "approved", "approved_by", "revision"}`` and the pull
-        request's ``title``, ``author``, ``created_at`` and ``changed_at`` when it has them,
-        from ``pulls/<n>`` (closed without merging is abandoned) and its reviews (someone's
-        latest deciding review approved it; states compared lower-cased, so this module names
-        no review event it could send). ``revision`` is left out for a thread without a head
-        sha (an older record's)."""
+    async def queue(self, bot_id: str, days: int, *, every: bool = False) -> list[dict]:
+        """The person's review requests in the Bot's accepted repositories, or with *every* (a
+        Bot that reviews every change) in all of them (``_search``), for the Bots page's table: per pull request ``{"change", "revision", "status", "title",
+        "author", "approved_by", "updated_at", "url", "you"}``. The search tells no revision
+        and no approver (None), and lists closed ones not at all; it reads no pull request and records nothing."""
+        scope = self._scope(bot_id)
+        if not scope and not every:
+            return []
+        you = (await self._whoami())[0]
+        out = []
+        for (repo, number), hit in (await self._search(scope, every, timedelta(days=days))).items():
+            state = str(hit.get("state") or "").lower()
+            merged = bool((hit.get("pull_request") or {}).get("merged_at"))
+            out.append({"change": f"{repo}#{number}", "revision": None,
+                        "status": "merged" if merged else {"open": "open", "closed": "abandoned"}.get(state, "unknown"),
+                        "title": str(hit.get("title") or ""), "author": str((hit.get("user") or {}).get("login") or ""),
+                        "approved_by": None, "updated_at": hit.get("updated_at"), "url": str(hit.get("html_url") or ""),
+                        "you": you})
+        return out
+
+    async def own_comments(self, thread: BotThread) -> list[dict]:
+        """What the person wrote on the pull request, on every head (GitHub lists them
+        together), as ``comment_details`` gives it, each with its ``ref`` and ``blocking`` False
+        (GitHub has no such mark): on a line, as a review's own text and in the conversation (at
+        the ``TOP``, and never resolved: ``fixed`` None). An answer to a line comment is none."""
+        repo, number = self._pull_of(thread)
+        await self._whoami()
+        listed = await self._paged("pull_comments", f"repos/{repo}/pulls/{number}/comments")
+        mine = [c for c in listed if _int(c.get("id")) and self._is_me(c.get("user")) and not c.get("in_reply_to_id")]
+        states = await self._thread_states(repo, number) if mine else {}
+        out = [{**self._detail(repo, c, listed, states), "blocking": False,
+                "ref": f"review:{_int(c.get('pull_request_review_id'))}/comment:{c['id']}"} for c in mine]
+        for kind, rows in (("review", await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews")),
+                           ("conversation", await self._paged("conversation", f"repos/{repo}/issues/{number}/comments"))):
+            out += [{"ref": f"{kind}:{c['id']}", "blocking": False, "fixed": None, "location": "TOP", "replies": [],
+                     "published": str(c.get("state") or "").upper() != "PENDING", "content": str(c["body"])}
+                    for c in rows if _int(c.get("id")) and self._is_me(c.get("user")) and str(c.get("body") or "").strip()]
+        return out
+
+    def _pull_of(self, thread: BotThread) -> tuple[str, int]:
+        """The repository and number *thread* names, by its ``ref`` or its change id alone."""
         ref = thread.ref or {}
         repo, number = str(ref.get("repo") or ""), ref.get("number")
         if not _valid_repo(repo) or not _int(number):
@@ -796,6 +837,18 @@ class GitHubReviewSource:
             repo, number = match.group(1), int(match.group(2))
         if ref.get("host") is not None and str(ref.get("host") or "") != self.hostname:
             raise ValueError("the thread is from another GitHub host")
+        return repo, number
+
+    async def change_state(self, thread: BotThread) -> dict:
+        """The pull request's state now, for the Bots page's table (module docstring):
+        ``{"status", "approved", "approved_by", "revision", "packages", "you"}`` and the pull
+        request's ``title``, ``author``, ``created_at``, ``updated_at`` and ``changed_at`` when it has them,
+        ``made_at`` when its head was made, as near as is known (``_made_at``), from ``pulls/<n>`` (closed without merging is abandoned) and its reviews (someone's
+        latest deciding review approved it; states compared lower-cased, so this module names
+        no review event it could send). ``revision`` is left out for a thread without a head
+        sha (an older record's)."""
+        ref = thread.ref or {}
+        repo, number = self._pull_of(thread)
         snap = await self._pull(repo, number)
         if snap["merged"]:
             status = "merged"
@@ -804,7 +857,7 @@ class GitHubReviewSource:
         else:
             status = "open" if snap["state"] == "open" else unknown_status(SOURCE, snap["state"])
         by: list[str] = []
-        if status in ("open", "merged"):
+        if status != "unknown":
             latest: dict[str, tuple[str, str]] = {}
             for r in await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews"):
                 who = str((r.get("user") or {}).get("login") or "") if isinstance(r, dict) else ""
@@ -813,22 +866,42 @@ class GitHubReviewSource:
                 if who and state in ("approved", "changes_requested", "dismissed"):
                     latest[who.lower()] = (who, state)
             by = [who for who, state in latest.values() if state == "approved"]
-        facts = {k: snap[k] for k in ("title", "author", "created_at") if snap.get(k)}
+        facts = {k: snap[k] for k in ("title", "author", "created_at", "updated_at") if snap.get(k)}
         changed = snap["merged_at"] if status == "merged" else snap["closed_at"] if status == "abandoned" else None
         if isinstance(changed, str) and changed:
             facts["changed_at"] = changed
-        revision = await self._revision_now(f"{repo}#{number}", snap["sha"], ref)
+        prs = await asyncio.to_thread(self._peek_prs)
+        revision = self._revision_now(prs.get(f"{repo}#{number}"), snap["sha"], ref)
         if revision:
             facts["revision"] = revision
-        return {"status": status, "approved": bool(by), "approved_by": by, **facts}
+        made = self._made_at(prs.get(f"{repo}#{number}"), snap)
+        if made:
+            facts["made_at"] = made
+        # no ``gates``: whether its checks pass and its rules are met is not read here
+        return {"status": status, "approved": bool(by), "approved_by": by, "packages": [repo],
+                "you": (await self._whoami())[0], **facts}
 
-    async def _revision_now(self, change: str, head: str, ref: dict) -> int:
-        """The revision of *change*'s *head*, as the thread's *ref* numbers them (module
-        docstring); 0 when *ref* names no head. Nothing is recorded: ``pending`` numbers it."""
+    @staticmethod
+    def _made_at(entry: Any, snap: dict) -> Optional[str]:
+        """When *snap*'s head was made, by the rule of ``_made_after``: once this adapter saw the
+        head move, when it saw this one or the pull request's last update, the earlier (a head it
+        has yet to see: the last update); else when it was opened (GitHub does not say when a
+        head was pushed)."""
+        head = entry.get("head") if isinstance(entry, dict) else None
+        if head and head != snap["sha"]:
+            return snap.get("updated_at") or snap.get("created_at")
+        if not head or not entry.get("moved"):
+            return snap.get("created_at")
+        seen = [t for t in (parse_time(entry.get("since")), parse_time(entry.get("touched"))) if t is not None]
+        return min(seen).isoformat() if len(seen) == 2 else snap.get("created_at")
+
+    @staticmethod
+    def _revision_now(entry: Any, head: str, ref: dict) -> int:
+        """The revision of the change's *head*, as the thread's *ref* numbers them (module
+        docstring), *entry* its entry in the read state; 0 when *ref* names no head. Nothing is recorded: ``pending`` numbers it."""
         reviewed, sha = _int(ref.get("revision")), str(ref.get("sha") or "")
         if not reviewed or not _SHA.match(sha) or head == sha:
             return reviewed if head == sha else 0
-        entry = (await asyncio.to_thread(self._peek_prs)).get(change)
         revs = entry.get("revs") if isinstance(entry, dict) and isinstance(entry.get("revs"), dict) else {}
         known = _int(revs.get(head)) or max((_int(v) for v in revs.values()), default=0) + 1
         # another head than the reviewed one is newer, also one pushed back to an older commit
@@ -1133,8 +1206,10 @@ class GitHubReviewSource:
                 await self._api("review_discard", f"repos/{repo}/pulls/{number}/reviews/{review_id}",
                                 method="DELETE", write=True)
         except Exception as exc:  # noqa: BLE001 - whatever stopped it, the draft is still there
-            raise RuntimeError(f"{why}; the pending review {review_id} could not be removed "
-                               f"({type(exc).__name__}): delete it on GitHub") from exc
+            left = RuntimeError(f"{why}; the pending review {review_id} could not be removed "
+                                f"({type(exc).__name__}): delete it on GitHub")
+            left.refs = [f"review:{review_id}"]       # as DraftsPartlyWritten: what is there and the Bot's
+            raise left from exc
         raise SendFailed(f"{why}; the pending review was removed, nothing was posted")
 
     async def publish_drafts(self, thread: BotThread, refs: list[str]) -> str:
@@ -1236,17 +1311,7 @@ class GitHubReviewSource:
                 c = by_id.get(cid)
                 if c is None and cid not in states:
                     continue
-                c = c or {}
-                path = c.get("path") if isinstance(c.get("path"), str) and not _CONTROL.search(c["path"]) else ""
-                line = _int(c.get("line")) or _int(c.get("original_line"))
-                start = _int(c.get("start_line")) or line
-                replies = sorted((r for r in listed if r.get("in_reply_to_id") == cid),
-                                 key=lambda r: (str(r.get("created_at") or ""), r["id"]))
-                out[ref] = {**states.get(cid, {"fixed": None, "published": None}),
-                            "content": str(c.get("body") or ""),
-                            "location": f"{repo}:{path}::{start}::{line}:" if path and line else None,
-                            "replies": [{"author": str((r.get("user") or {}).get("login") or ""),
-                                         "text": str(r.get("body") or "")[:REPLY_MAX]} for r in replies]}
+                out[ref] = self._detail(repo, {**(c or {}), "id": cid}, listed, states)
         if bodies and text:
             listed = await self._reused("reviews", repo, number, lambda: self._paged(
                 "reviews", f"repos/{repo}/pulls/{number}/reviews"),
@@ -1257,6 +1322,21 @@ class GitHubReviewSource:
                     out[ref] = {"fixed": None, "published": None, "content": str(reviews[rid].get("body") or ""),
                                 "location": "TOP", "replies": []}
         return out
+
+    @staticmethod
+    def _detail(repo: str, c: dict, listed: list[dict], states: dict[int, dict[str, bool]]) -> dict:
+        """An inline comment as ``comment_details`` gives it; *listed*: every one of the pull
+        request, its answers among them."""
+        path = c.get("path") if isinstance(c.get("path"), str) and not _CONTROL.search(c["path"]) else ""
+        line = _int(c.get("line")) or _int(c.get("original_line"))
+        start = _int(c.get("start_line")) or line
+        replies = sorted((r for r in listed if r.get("in_reply_to_id") == c["id"]),
+                         key=lambda r: (str(r.get("created_at") or ""), r["id"]))
+        return {**states.get(c["id"], {"fixed": None, "published": None}),
+                "content": str(c.get("body") or ""),
+                "location": f"{repo}:{path}::{start}::{line}:" if path and line else None,
+                "replies": [{"author": str((r.get("user") or {}).get("login") or ""),
+                             "text": str(r.get("body") or "")[:REPLY_MAX]} for r in replies]}
 
     async def _reused(self, kind: str, repo: str, number: int, read: Callable[[], Any],
                       holds: Callable[[Any], bool]) -> Any:

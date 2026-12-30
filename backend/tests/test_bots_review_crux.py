@@ -280,16 +280,19 @@ def thread_for(change="CR-100000001", rev=2, files=("PkgA:src/x.py",), title="A 
 
 # -- the queue parser ---------------------------------------------------------
 
+def three(text: str) -> list[tuple]:
+    """What decides a review: the change, its revision and its status word."""
+    return [(r.change, r.revision, r.status) for r in parse_queue(text)]
+
+
 def test_queue_reads_three_columns_by_name():
     text = page([row("CR-100000001", 3), row("CR-100000002", 1, "SHIPPED __"),
                  row("CR-100000003", 2, "SHIPPED", summary="[a \\| piped summary][2]")])
-    assert parse_queue(text) == [crux.QueueRow("CR-100000001", 3, "OPEN"),
-                                 crux.QueueRow("CR-100000002", 1, "SHIPPED"),
-                                 crux.QueueRow("CR-100000003", 2, "SHIPPED")]
+    assert three(text) == [("CR-100000001", 3, "OPEN"), ("CR-100000002", 1, "SHIPPED"), ("CR-100000003", 2, "SHIPPED")]
     # columns found by name, not position
     moved = "\n".join(["|Status|Revision|ID|", "|---|---|---|", "|OPEN|[4][3]|[CR-100000009][2]|",
                        '**Metadata:** {"cr_count":"(1)"}'])
-    assert parse_queue(moved) == [crux.QueueRow("CR-100000009", 4, "OPEN")]
+    assert three(moved) == [("CR-100000009", 4, "OPEN")]
 
 
 def test_queue_unknown_format_raises():
@@ -308,9 +311,9 @@ def test_queue_title_with_unescaped_pipes_reads_as_one_cell():
     # measured 2026-12-23: the page leaves a title's "|" unescaped inside its link (and
     # escapes its brackets); one such row refused the whole queue for days
     title = "[\\[PkgA\\] feat\\(v2\\): rows are A | B | C | D \\(0.179.0, T-11410\\)][275]"
-    assert parse_queue(page([row("CR-100000001", 1, "SHIPPED", summary=title),
-                             row("CR-100000002", 2)])) == [crux.QueueRow("CR-100000001", 1, "SHIPPED"),
-                                                          crux.QueueRow("CR-100000002", 2, "OPEN")]
+    text = page([row("CR-100000001", 1, "SHIPPED", summary=title), row("CR-100000002", 2)])
+    assert three(text) == [("CR-100000001", 1, "SHIPPED"), ("CR-100000002", 2, "OPEN")]
+    assert parse_queue(text)[0].title == "[PkgA] feat(v2): rows are A | B | C | D (0.179.0, T-11410)"
     with pytest.raises(QueueFormatError, match="cells"):    # an unclosed link is never read short
         parse_queue(page([row("CR-100000001", 1, summary="[a | b][2")]))
 
@@ -1591,9 +1594,9 @@ def test_the_own_queue_table_parses_as_measured():
     text = "\n".join([OWN_HEADER, OWN_SEP,
                       "|[CR-100000001][1]|[1][2]|[summary text][1]||SHIPPED|about 3 hours ago2026-12-08 20:56:45 PST|",
                       "", '**Metadata:** {"cr_count":"(1)"}'])
-    assert parse_queue(text) == [crux.QueueRow("CR-100000001", 1, "SHIPPED")]
-    assert parse_queue(own_page([own_row("CR-100000002", 3, "OPEN"), own_row("CR-100000003", 1)])) == [
-        crux.QueueRow("CR-100000002", 3, "OPEN"), crux.QueueRow("CR-100000003", 1, "SHIPPED")]
+    assert three(text) == [("CR-100000001", 1, "SHIPPED")]
+    assert three(own_page([own_row("CR-100000002", 3, "OPEN"), own_row("CR-100000003", 1)])) == [
+        ("CR-100000002", 3, "OPEN"), ("CR-100000003", 1, "SHIPPED")]
 
 
 async def test_own_changes_off_reads_the_reviewer_queue_only(source, server):

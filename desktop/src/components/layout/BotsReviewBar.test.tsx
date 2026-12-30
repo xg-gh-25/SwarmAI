@@ -14,7 +14,7 @@ process.env.TZ = 'UTC';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { BotCard, BotDetail, DraftView, PublishedComment, ReviewBar } from '../../services/bots';
+import type { BotCard, BotDetail, DraftView, ReviewBar } from '../../services/bots';
 import reviewPage from './__fixtures__/bot-page-review.json';
 import reviewDraft from './__fixtures__/bot-draft-review.json';
 
@@ -24,7 +24,6 @@ const svc = vi.hoisted(() => ({
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(),
   enable: vi.fn(),
-  publishedComments: vi.fn<(id: string) => Promise<PublishedComment[]>>(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
@@ -80,7 +79,6 @@ describe('the review bar', () => {
   it('is shown on the Bot page', async () => {
     svc.list.mockResolvedValue([card({ id: 'cr-review', name: 'CR Review' })]);
     svc.detail.mockResolvedValue({ ...(reviewPage as unknown as BotDetail), review: SILENT });
-    svc.publishedComments.mockResolvedValue([]);
     renderBots();
     const page = await screen.findByTestId('bot-settings');
     expect(within(page).getByTestId('bot-review-bar-clean').textContent).toBe('A clean change gets no comment at all');
@@ -89,7 +87,6 @@ describe('the review bar', () => {
   it('shows no bar on a page that has none', async () => {
     svc.list.mockResolvedValue([card({ id: 'cr-review', name: 'CR Review' })]);
     svc.detail.mockResolvedValue({ ...(reviewPage as unknown as BotDetail), review: undefined });
-    svc.publishedComments.mockResolvedValue([]);
     renderBots();
     const page = await screen.findByTestId('bot-settings');
     expect(within(page).queryByTestId('bot-review-bar')).toBeNull();

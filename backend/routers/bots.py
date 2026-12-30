@@ -31,8 +31,8 @@ asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, desig
 ``POST /{id}/tracked/{item}/close`` (the person closed something the Bot keeps track of
 that is not an open loop, ``executor.close_tracked``),
 ``POST /{id}/reviews/refresh`` (read the reviewed changes' state now, in the background:
-it returns at once), ``POST /{id}/reviews/choice`` (the person's choice about one comment
-or kept item of the Work page, recorded in the ledger),
+it returns at once), ``POST /{id}/reviews/choice`` (the person's choice about one problem
+of a review Bot's page, recorded in the ledger),
 ``POST /{id}/pause`` and ``/resume``, ``POST /{id}/inputs/{kind}`` (the person adds an
 input the Bot does not read, again after taking it away or one ``bot.yaml`` names that was
 never accepted: any input kind whose source is ready, the checks the seed makes, offered in
@@ -116,7 +116,7 @@ class TrackedCloseIn(BaseModel):
 class ReviewChoiceIn(BaseModel):
     #: the item id the table gave (``core.bots.review_table``, choices)
     item: str = Field(..., min_length=1, max_length=400)
-    choice: Literal["no_follow", "todo", "handed", "ignore", "sent", "fixed", "not_fixed"]
+    choice: Literal["no_follow", "handed", "fixed", "not_fixed"]
 
 
 class CruxSourceIn(BaseModel):
@@ -675,41 +675,23 @@ async def bot_report(bot_id: str) -> dict:
     return await _nav(_report, bot_id)
 
 
-@router.get("/{bot_id}/published-comments")
-async def published_comments(bot_id: str) -> dict:
-    """Every comment the Bot published in the last 30 days, newest first, each with its
-    change, link, revision and ref (``core.bots.review.published_comments``). Read only."""
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import ledger, review
-    records = await _nav(ledger.read_ledger, bot_id)
-    return {"comments": review.published_comments(records)}
-
-
-@router.get("/{bot_id}/kept-comments")
-async def kept_comments(bot_id: str) -> dict:
-    """The checked comments a review kept for the person instead of drafting them (an
-    older version's, set to leave drafting to them) in the last 30 days, newest review
-    first (``core.bots.review.kept_comments``). Read only."""
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import ledger, review
-    records = await _nav(ledger.read_ledger, bot_id)
-    return {"comments": review.kept_comments(records)}
-
-
 def _review_table(bot_id: str, days: int) -> dict:
-    from core.bots import ledger, review_live, review_table
+    from core.bots import ledger, review_live, review_table, store
+    scope = store.get_accepted(bot_id).get("review_scope")
     return review_table.rows(ledger.read_ledger(bot_id), review_live.load(bot_id), days=days,
-                             stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s())
+                             stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s(),
+                             bot={"scope": scope if isinstance(scope, list) else None,
+                                  "every": review_live.every_since(bot_id), "paused": store.is_paused(bot_id)},
+                             queues=review_live.queues(bot_id))
 
 
 @router.get("/{bot_id}/reviews")
 async def reviewed_changes(bot_id: str, request: Request, days: int = 7) -> dict:
-    """The table on a review Bot's Work page (``core.bots.review_table``): one row per
-    change it reviewed in the last *days* days (1-30), newest first, with the change's state
-    as the Bot runtime last read it (``core.bots.review_live``: kept fresh in the
-    background; this read never calls the review source), when it was read and whether
-    that is stale, the advice computed by rule and the person's choices. ``refreshing``:
-    a refresh of the stored state runs now. Only the person: the state was read with the
+    """A review Bot's page (``core.bots.review_table``): one row per change of the last
+    *days* days (1-30), reviewed or in the person's review queue, as the Bot runtime last
+    read it (``core.bots.review_live``: kept fresh in the background; this read never calls
+    a review site), with what waits, the advice computed by rule and the person's choices.
+    ``refreshing``: a refresh of the store runs now. Only the person: it was read with the
     person's own review-system logins (module docstring)."""
     _the_person(request, "reading a Bot's reviewed changes")
     await _nav(_bot_or_404, bot_id)
@@ -733,10 +715,9 @@ async def refresh_reviewed_changes(bot_id: str, request: Request) -> dict:
 
 @router.post("/{bot_id}/reviews/choice")
 async def review_choice(bot_id: str, body: ReviewChoiceIn, request: Request) -> dict:
-    """The person's choice about one comment or kept item on the Work page (不跟进, a ToDo
-    made or a chat started to follow it up, 忽略, 发到 CR, fixed or not fixed since), recorded in the Bot's ledger
-    (``executor.record_review_choice``); the page leaves the item out of its group from
-    then on. 404 for an item the table does not show, or a choice that does not fit it."""
+    """The person's choice about one problem of the page (not followed up, a chat started to
+    follow it up, fixed or not fixed since), recorded in the Bot's ledger
+    (``executor.record_review_choice``). 404 for a problem the table does not show."""
     by = _the_person(request, "recording a choice on a Bot's reviewed changes")
     await _nav(_bot_or_404, bot_id)
     from core.bots import executor

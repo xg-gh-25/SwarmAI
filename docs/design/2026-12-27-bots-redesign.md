@@ -1,7 +1,7 @@
 ---
 title: The Bots page, and which Bot a message source belongs to
 created: 2026-12-27
-updated: 2026-12-28
+updated: 2026-12-30
 status: active
 ---
 # The Bots page, and which Bot a message source belongs to
@@ -71,16 +71,16 @@ wake failed.
 - **A reply being written survives** a visit to another Bot or to the settings.
 - **Only work counts.** The number on the nav card, on the overview and on each Bot is the
   same set of keys (`core/bots/cards`): replies someone waits for, things to do within seven
-  days, changes to approve, problems merged unfixed. GitHub and the feeds never add to it.
+  days, changes that wait for the person's review and approval. GitHub and the feeds never add to it.
 - **The roster is always in sight**: every Bot with its mark, its name and one line of what it
   has; a quiet Bot takes one line. Groups: work, external, scheduled. The overview comes first.
 - **One layout per kind of work**, not one list for all: the Inbox opens the first reply in
-  full with the week's dates beside it; a review Bot shows what can be approved, then what was
-  merged unfixed; GitHub shows the post and the comment side by side; External Signals is a
+  full with the week's dates beside it; a review Bot shows what waits for approval, then one table
+  of what it reviewed (`2026-12-30-review-bot-page.md`); GitHub shows the post and the comment side by side; External Signals is a
   front page (below); the jobs are one table.
 - **What can wait is a row of tiles at the end**, each a name and a count, opened on demand.
 - **The overview is by what there is to do, not by Bot**: who waits (the first one large, with
-  its draft), what is due, what can be approved, what was merged unfixed. How the pages are
+  its draft), what is due, what waits for approval. How the pages are
   drawn, and how what can be pressed is seen: `2026-12-28-page-look.md`.
 - **Settings are behind the gear** in the bar: settings, wake log, weekly report.
 - **A notice sent once per account is one thing to do** (`agenda.batch`).
@@ -119,21 +119,18 @@ is counted as new.
 
 ## A reviewed change shows its state now
 
-- **One classification.** `review_table._classify` puts each change, comment and kept item in
-  its group. The page, the overview, the line and number in the roster and the nav count only
-  read it; the page adds nothing but what was just put away.
+The page itself is `2026-12-30-review-bot-page.md`, which replaced the groups, "Since you last
+looked" and the lists at the end that stood here. What still holds:
+
+- **One classification.** `review_table` decides what each row and comment is. The page, the
+  overview, the line and number in the roster and the nav count only read it.
 - **A status word is never guessed.** The site's word is compared in any case. Cancelled,
   discarded or withdrawn: the change leaves everything that waits at the next read and is
   listed as cancelled. A word a source does not know is "state not known": logged once, never
   open, never offered for approval, never counted.
-- **A review speaks of one version.** A newer one is named on the row ("Version 3 is out,
-  reviewed: 2") and approval is not offered until the Bot has reviewed it, by its own rule.
-- **What changed since the last visit** has a section of its own, and the last thing that
-  happened stands on the row (merged, approved by whom, cancelled, a new version, fixed). The
-  last visit is kept on this device (coming back within half an hour is the same one); on the
-  first one nothing is called new.
-- **A state read more than two rounds ago says when it was read.** After three it is not
-  offered for approval.
+- **A review speaks of one version.** With a newer one out the advice is to wait for the Bot's
+  review of it, by its own rule.
+- **A state read more than two rounds ago says when it was read.**
 
 ### A problem merged unfixed
 
@@ -147,11 +144,11 @@ Nobody resolves a comment after the merge, so the review site calls it open for 
   once when a change that touched the file was merged or someone replied, else every two hours.
   It judges the comment and the file only: a reply, which anyone can write, names changes and
   no more.
-- **Gone** takes it off the list and names the change, only one merged since: the one a reply
+- **Gone** makes it fixed and names the change, only one merged since: the one a reply
   names, else the ones the Bot reviewed that touched the file, else the version that was merged.
-  With several it says "one of". **Still there** and **cannot tell** keep it, with the time.
-- It is the Bot's finding, shown as one, and the person has the last word both ways ("Mark
-  as fixed", "Still not fixed") until the file changes again.
+  With several it says "one of". **Still there** and **cannot tell** keep it standing, with the time.
+- It is the Bot's finding, shown as one, and the person has the last word both ways ("It is
+  fixed", "Still not fixed") until the file changes again.
 - It changes only this page. The Bot never resolves a blocking comment on the review site.
 
 ## Answering by itself

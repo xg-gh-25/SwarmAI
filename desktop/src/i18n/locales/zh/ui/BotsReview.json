@@ -33,8 +33,5 @@
   "unclear": "可能已发布：{{reason}}",
   "drafted": "只写了草稿：{{reason}}",
   "draftedNoReason": "只写了草稿",
-  "publishedTitle": "以你的名义发布的评论",
-  "publishedHint": "最近 30 天它发布的每条评论。",
-  "publishedUnreadable": "现在读不到它发布过的评论。",
   "openFailed": "打不开浏览器。地址：{{url}}"
 }

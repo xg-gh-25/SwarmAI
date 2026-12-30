@@ -106,7 +106,19 @@ them, ``title``, ``author``,
 newer one is out), ``approved_by`` (names) and ``changed_at`` (when it was merged or given
 up on, ISO) (the change now, for the Bots page's table, ``core.bots.review_table``; a
 status word the source does not know is ``unknown``, never ``open``: ``unknown_status``
-logs it once), ``file_now(thread, file)`` -> the text of ``<package>:<path>`` on the branch
+logs it once), and besides ``you`` (the person's name there), ``packages``, ``updated_at``
+and ``gates`` (``{"met": the approval rules are met, "checks": the required checks that have
+not passed, each {"name", "kind", "status"}}``, None or absent when it cannot tell; a source that
+can sets ``TELLS_CHECKS``);
+``made_at`` (when its current revision was made, when known);
+for the same table three optional reads: ``queue(bot_id, days)`` (with ``every=True`` for a source
+of which the Bot reviews every change, ``every_since``) -> the changes in the
+person's review queue, reviewed or not (``{"change", "revision", "status", "title",
+"author", "approved_by", "updated_at", "url", "you"}``, None for what the list does not say),
+``approvers_at(thread, revision)`` -> who approved an older revision, and
+``own_comments(thread)`` -> the comments in the person's name (``comment_details``' shape with
+``ref`` and ``blocking``) on the thread's revision when the source sets
+``COMMENTS_BY_REVISION``, else on all of them; ``file_now(thread, file)`` -> the text of ``<package>:<path>`` on the branch
 the change goes to, or None when it cannot be told, and ``changes_named(thread, file,
 text)`` -> ``[{"change", "url", "at"}]``, the merged changes a reply names (both for
 ``core.bots.review_after_merge``) and
@@ -608,6 +620,18 @@ class ReviewSources:
         ``change_state(thread)``); None when the source cannot say."""
         fn = getattr(self._source(thread), "change_state", None)
         return None if not callable(fn) else dict(await fn(thread))
+
+    async def approvers_at(self, thread: BotThread, revision: int) -> Optional[list[str]]:
+        """Who approved the older *revision* of the change (an optional ``approvers_at``);
+        None when it could not be read or the source cannot say."""
+        fn = getattr(self._source(thread), "approvers_at", None)
+        return None if not callable(fn) else await fn(thread, revision)
+
+    async def own_comments(self, thread: BotThread) -> list[dict]:
+        """The comments in the person's name on the thread's revision (an optional
+        ``own_comments``); none when the source cannot say."""
+        fn = getattr(self._source(thread), "own_comments", None)
+        return [] if not callable(fn) else list(await fn(thread))
 
     async def file_now(self, thread: BotThread, file: str) -> Optional[str]:
         """*file*'s text on the branch the change goes to, from the thread's source (an

@@ -24,6 +24,5 @@
   "fullText": "Show the full text",
   "publishOn": "Sends its comments to the author once a review is done",
   "publishOff": "Only writes drafts; you publish them",
-  "publishedFold": "Comments it published in your name",
   "goalDefault": "You have not written one: it works to its default goal, “{{goal}}”. Write your own to replace it."
 }

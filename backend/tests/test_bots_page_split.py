@@ -1,6 +1,6 @@
 """What the Bots page's three message Bots show and count beside their lists
 (docs/design/2026-12-27-bots-redesign.md): the week's agenda (core/inbox/agenda), a review
-Bot's waiting count, the roster route, a proposed reply withdrawn once its thread is closed,
+Bot's count on its card, the roster route, a proposed reply withdrawn once its thread is closed,
 build notices kept out, a loop on another Bot's source, and the days' picks.
 
 Methodology: rows as a pull stores them in the suite's database, a fake source, the real
@@ -15,7 +15,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.bots import review_table
 from core.inbox import agenda, runner, store, triage
 from core.inbox.models import Lane, SourceCategory
 from tests import inbox_fakes as fx
@@ -48,24 +47,6 @@ def test_the_same_notice_for_several_accounts_is_one_thing_to_do():
     assert len({agenda.batch(r) for r in rows}) == 1
     assert len(agenda.week_keys(rows + others, TODAY)) == 1 + 4
     assert agenda.week_keys([aware("l", "late", due="2026-12-01")], TODAY) == frozenset()
-
-
-def test_a_review_bot_counts_what_its_page_puts_first():
-    def f(item, state="open", kind="blocking", choice=None):
-        return {"item": item, "ref": item, "state": state, "kind": kind, "choice": choice, "fixed_since": None}
-
-    def row(key, advice, status, can=False, findings=()):
-        return {"key": key, "advice": advice, "status": status, "can_approve": can, "findings": list(findings),
-                "for_you": [], "approved": False, "newer_revision": None}
-    rows = [row("crux:1", "approve", "open", True), row("crux:2", "approve", "open"),
-            row("crux:3", "fix_after_merge", "merged", findings=[
-                f("a"), f("b", "fixed"), f("c", choice="no_follow"), f("d", kind="summary"), f("e", "unknown")]),
-            row("crux:4", "wait", "open", findings=[f("g")]), row("crux:5", "none", "abandoned", findings=[f("h")])]
-    for r in rows:
-        review_table._classify(r)
-    assert [(r["group"], r["why"]) for r in rows] == [
-        ("approve", None), ("reviewing", "stale"), ("unfixed", None), ("reviewing", "wait"), ("cancelled", None)]
-    assert review_table.waiting(rows) == ["approve:crux:1", "unfixed:a", "unfixed:e"]
 
 
 @pytest.fixture
@@ -248,7 +229,7 @@ def test_a_review_bots_card_holds_its_pages_count(monkeypatch):
 
     from routers import bots as bots_router
     monkeypatch.setattr(bots_router, "_review_table", lambda bot, days: {"rows": [
-        {"key": "crux:1", "group": "approve", "findings": []}]})
+        {"key": "crux:1", "waits": True}, {"key": "crux:2", "waits": False}]})
     reviews, other = SimpleNamespace(inputs=["code_review"]), SimpleNamespace(inputs=["inbox"])
     assert bots_router._review_keys("b", reviews) == {"approve:crux:1"}
     assert bots_router._review_keys("b", other) == frozenset()

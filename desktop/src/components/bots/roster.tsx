@@ -63,14 +63,14 @@ export function markOf(id: string, waits: Record<string, number>): [string, numb
   let n = 0;
   for (const ch of id) n = (n * 31 + (ch.codePointAt(0) ?? 0)) % 9973;
   // a Bot that reviews changes shares one icon; its hue still tells two of them apart
-  return ['approve' in waits || 'unfixed' in waits ? 'rate_review' : ICONS[n % ICONS.length], 1 + (n % 5)];
+  return ['approve' in waits ? 'rate_review' : ICONS[n % ICONS.length], 1 + (n % 5)];
 }
 
 /** What waits, one phrase per kind that has any, in the order it matters. */
 function phrases(waits: Record<string, number>, form: 'short' | 'long', t: T): string[] {
   const asks = (waits.escalation ?? 0) + (waits.proposal ?? 0) + (waits.records ?? 0);
   const n: Record<string, number> = { reply: waits.reply ?? 0, due: waits.due ?? 0, approve: waits.approve ?? 0,
-    unfixed: waits.unfixed ?? 0, post: waits.post ?? 0, answer: waits.answer ?? 0, draft: waits.draft ?? 0, asks };
+    post: waits.post ?? 0, answer: waits.answer ?? 0, draft: waits.draft ?? 0, asks };
   return Object.entries(n).filter(([, count]) => count > 0).map(([k, count]) => (form === 'short' ? t(`ui.Bots.short_${k}`, { count }) : t(`ui.Bots.long_${k}`, { count })));
 }
 /** What a publishing Bot has, in words: it adds nothing to a number. */

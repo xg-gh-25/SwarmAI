@@ -3,8 +3,8 @@ docs/design/2026-12-27-bots-redesign.md, "A problem merged unfixed").
 
 A blocking comment on a merged change stays open on the review site for good: nobody goes
 back to resolve it. So the Bot looks at the code itself. After each round of
-``core.bots.review_live`` (``start``) it takes the comments that wait on the page
-(``review_table``: group ``unfixed``, the page's own days only), and for each one due reads
+``core.bots.review_live`` (``start``) it takes the problems not known to be fixed
+(``review_table.unfixed``, the page's own days only), and for each one due reads
 the comment's file on the branch the change went to (``inputs.REVIEW_SOURCES.file_now``: the
 source's own allowed reads) and says: ``gone``, ``there`` or ``unsure``.
 
@@ -153,7 +153,7 @@ def _merged_at(record: dict, records: list[dict], entry: Optional[dict]) -> tupl
     of its review, a guess); ``(None, False)`` when it is not known to be merged."""
     from core.bots import review_table
     state = (entry or {}).get("state") if isinstance((entry or {}).get("state"), dict) else {}
-    if review_table._recorded(record, records)[0] != "merged" and state.get("status") != "merged":
+    if review_table._recorded(record, records) != "merged" and state.get("status") != "merged":
         return None, False
     known = review_table._when(state.get("changed_at"))
     return known or review_table._when(record.get("at")), known is not None
@@ -185,7 +185,7 @@ def _due(records: list[dict], kept: dict[str, dict], now: datetime) -> list[tupl
     for row in review_table.rows(records, kept, now=now)["rows"]:
         for f in row["findings"]:
             entry = kept.get(row["key"]) or {}
-            if f["group"] != "unfixed" or str(f.get("ref")) not in (entry.get("details") or {}):
+            if not review_table.unfixed(row, f) or str(f.get("ref")) not in (entry.get("details") or {}):
                 continue      # nothing waits, or the comment was not read yet
             checks = entry.get("checks")
             check = dict((checks if isinstance(checks, dict) else {}).get(str(f["ref"])) or {})

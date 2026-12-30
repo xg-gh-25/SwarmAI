@@ -8,7 +8,7 @@
  *    the row says so, with the goal box to write their own, which replaces it. With one: the
  *    goal, its date and 修改, which opens the box.
  * 2. 运行 — the status and why it is not working, Pause / Resume (when it
- *    could run); a review Bot's published comments folded under it (what stops it).
+ *    could run).
  * 3. 它审什么 — the sources it reviews whole (EveryChange), else a review Bot's packages
  *    (folded), whether it publishes its comments once a
  *    review is done or leaves them as drafts (the one place this is chosen), and its bar
@@ -29,7 +29,7 @@ import { botsService, type BotCard, type BotDetail } from '../../services/bots';
 import { fmtTs } from './overlayShell';
 import { Switch } from '../look';
 import { SectionLabel } from '../overlay';
-import { EveryChange, PublishedComments, ReviewBarLine, isReviewBot, packagesCount } from './BotsReview';
+import { EveryChange, ReviewBarLine, isReviewBot, packagesCount } from './BotsReview';
 import { statusReason, type T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -247,14 +247,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             </button>
           )}
         </div>
-        {/* what it published in the person's name, beside Pause (what stops it); folded:
-            a busy Bot's list is long */}
-        {review && (
-          <details data-testid="bot-published-fold">
-            <summary className={`cursor-pointer text-small ${muted}`}>{t('ui.BotSettings.publishedFold')}</summary>
-            <div className="pt-2"><PublishedComments bot={bot} t={t} /></div>
-          </details>
-        )}
       </Row>
 
       {review && (

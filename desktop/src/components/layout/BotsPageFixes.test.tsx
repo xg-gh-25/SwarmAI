@@ -38,7 +38,7 @@ const bots = vi.hoisted(() => ({
   setGoal: vi.fn(), setPaused: vi.fn(), accept: vi.fn(), declineProposal: vi.fn(),
   addInput: vi.fn(), removeInput: vi.fn(), closeEscalation: vi.fn(), inputs: vi.fn(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(), enable: vi.fn(), closeLoop: vi.fn(),
-  keptComments: vi.fn(), reviewSources: vi.fn(),
+  reviewSources: vi.fn(),
   report: vi.fn(async () => historyFixture),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {

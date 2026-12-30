@@ -1,7 +1,7 @@
 /**
  * HomePage — the overview Bots opens on, by what the person has to do and not by Bot: who
  * waits for an answer (the first one large, with its draft), what is due within the week, what
- * can be approved, what was merged unfixed, what a Bot asks; then what is new and can wait.
+ * waits for review and approval, what a Bot asks; then what is new and can wait.
  * The numbers on top say what the total is made of and lead to their section. A thing opens on
  * its Bot's page; only "done" and "approve" act from here.
  *
@@ -23,8 +23,8 @@ import { asksOf, proposalsOf } from './decisions';
 import { checkedText } from './followed';
 import { useInboxItems } from './InboxPage';
 import { useDiscuss, useDraft } from './reply';
-import { useReviewGroups } from './ReviewPage';
-import { changeId, readText, titleOf, unfixedId, unfixedLine } from './reviewGroups';
+import { useReviews } from './ReviewPage';
+import { adviceText, changeId, readText, siteOf, titleOf, waitingOf } from './reviewText';
 import { settingsOf } from './stopped';
 import { mainOf } from './publish/model';
 import { INBOX_BOT, JOBS, waitsLong, type BotRow } from './roster';
@@ -34,9 +34,9 @@ import { Calm, Mark, PageHead, StopLine, useBots } from './kit';
 /** Rows a section lists before "more". */
 const ROWS = 3;
 
-type Kind = 'reply' | 'due' | 'approve' | 'unfixed' | 'asks' | 'draft';
+type Kind = 'reply' | 'due' | 'approve' | 'asks' | 'draft';
 const KINDS: Array<[Kind, Hue, string]> = [['reply', 0, 'chat'], ['due', 'soon', 'event'], ['asks', 2, 'help'], ['draft', 2, 'smart_toy'],
-  ['approve', 1, 'verified'], ['unfixed', 'error', 'report']];
+  ['approve', 1, 'verified']];
 const LOOK = Object.fromEntries(KINDS.map(([k, hue, icon]) => [k, { hue, icon }])) as Record<Kind, { hue: Hue; icon: string }>;
 
 function waitsOf(r: BotRow, k: Kind): number {
@@ -95,7 +95,6 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
           {has('asks').map((r) => <Asks key={r.key} r={r} kind="asks" />)}
           {has('draft').map((r) => <Asks key={r.key} r={r} kind="draft" />)}
           {has('approve').map((r) => <Approve key={r.key} r={r} />)}
-          {has('unfixed').map((r) => <Unfixed key={r.key} r={r} />)}
         </div>
       ) : news.length === 0 && !unknown.length && <Calm title={t('ui.Bots.nothingForYou')} sub={t('ui.Bots.nothingSub')} />}
       {news.length > 0 && (
@@ -247,38 +246,22 @@ function First({ item }: { item: ItemOut }) {
 function Approve({ r }: { r: BotRow }) {
   const { t } = useTranslation();
   const { notify } = useBots();
-  const { q, groups } = useReviewGroups(r.key, r.row?.last_wake_at);
+  const q = useReviews(r.key, r.row?.last_wake_at);
+  const waiting = waitingOf(q.data?.rows ?? []);
   const open = (url: string) => {
     const to = webUrl(url);
     const failed = () => notify(t('ui.BotsReview.openFailed', { url }));
     if (to) openExternal(to).catch(failed); else failed();
   };
   return (
-    <Part r={r} kind="approve" more={groups.approve.length - ROWS}>
-      {!groups.approve.length && <NoRows q={q} />}
-      {groups.approve.slice(0, ROWS).map((x) => (
+    <Part r={r} kind="approve" more={waiting.length - ROWS}>
+      {!waiting.length && <NoRows q={q} />}
+      {waiting.slice(0, ROWS).map((x) => (
         <div key={changeId(x)} className="lk-row" data-testid="bots-approve">
           <Face name={x.author || x.change} small />
-          <span className="lk-say"><b className="lk-cut font-semibold">{titleOf(x)}</b><small className="lk-cut">{[x.author, x.change, readText(x, t), x.what !== titleOf(x) && x.what].filter(Boolean).join(' · ')}</small></span>
-          <Act small out onClick={() => open(x.url)}>{t('ui.BotReviewTable.goApprove')}</Act>
+          <span className="lk-say"><b className="lk-cut font-semibold">{titleOf(x)}</b><small className="lk-cut">{[adviceText(x, t), x.author, x.change, readText(x, t)].filter(Boolean).join(' · ')}</small></span>
+          <Act small out onClick={() => open(x.url)}>{t(x.advice === 'approve' ? 'ui.BotReviewTable.goApprove' : 'ui.BotReviewTable.goLook', { site: siteOf(x) })}</Act>
         </div>
-      ))}
-    </Part>
-  );
-}
-
-function Unfixed({ r }: { r: BotRow }) {
-  const { t } = useTranslation();
-  const { go } = useBots();
-  const { q, groups } = useReviewGroups(r.key, r.row?.last_wake_at);
-  return (
-    <Part r={r} kind="unfixed" more={groups.merged.length - ROWS}>
-      {!groups.merged.length && <NoRows q={q} />}
-      {groups.merged.slice(0, ROWS).map((u) => (
-        <button key={unfixedId(u)} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'merged', id: unfixedId(u) })} data-testid="bots-card-thing">
-          <span className="lk-bar" data-hue="error" />
-          <span className="lk-say"><span className="lk-cut2">{u.f.title || u.f.ref}</span><small className="lk-cut2">{unfixedLine(u, t)}</small></span><Chevron />
-        </button>
       ))}
     </Part>
   );

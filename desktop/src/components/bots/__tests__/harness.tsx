@@ -10,7 +10,6 @@ import { jobsService, type JobRosterRow } from '../../../services/jobs';
 import { BotsContent } from '../BotsContent';
 import { forgetEdits } from '../kit';
 import { forgetRuns } from '../JobsPage';
-import { forgetVisits } from '../ReviewPage';
 import pageFixture from '../../layout/__fixtures__/bot-page.json';
 import historyFixture from '../../layout/__fixtures__/bot-history.json';
 
@@ -73,7 +72,6 @@ export const writeNow = () => act(async () => { window.dispatchEvent(new Event('
 export function serve(over: Partial<World> = {}) {
   forgetEdits();
   forgetRuns();
-  forgetVisits();
   localStorage.clear();
   const world: World = { roster: [], items: {}, groups: [], answered: [], details: [], jobs: [], auto: noAuto(), ...over };
   const inbox = spies(inboxService);
@@ -124,8 +122,6 @@ export function serve(over: Partial<World> = {}) {
   });
   bots.wakes.mockResolvedValue({ wakes: HISTORY.wakes, more: false });
   bots.report.mockResolvedValue({ report: HISTORY.report, lines: HISTORY.lines });
-  bots.keptComments.mockResolvedValue([]);
-  bots.publishedComments.mockResolvedValue([]);
   bots.reviewSources.mockResolvedValue([]);
   bots.templates.mockResolvedValue([]);
   jobs.fetchRoster.mockImplementation(async () => world.jobs);

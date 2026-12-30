@@ -33,8 +33,5 @@
   "unclear": "May be published: {{reason}}",
   "drafted": "Draft only: {{reason}}",
   "draftedNoReason": "Draft only",
-  "publishedTitle": "Published in your name",
-  "publishedHint": "Every comment it published in the last 30 days.",
-  "publishedUnreadable": "The comments it published cannot be read right now.",
   "openFailed": "Could not open the browser. The address: {{url}}"
 }

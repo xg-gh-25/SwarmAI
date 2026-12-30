@@ -1,121 +1,71 @@
-"""The table on a review Bot's Work page (design docs/design/2026-12-08-bots-review.md
-§3.11): one row per change the Bot reviewed lately, with the change's state now and what
-the person should do, computed by rule.
+"""A review Bot's page (design docs/design/2026-12-30-review-bot-page.md): one row per change
+of the last days, what it says of it, and whether it waits for the person's approval, all by
+rule. Nothing here reads a source: ``rows`` answers from the Bot's ledger and the store the
+runtime keeps fresh (``core.bots.review_live``).
 
-**Rows** (``rows``): of the Bot's ``review`` records (``core.bots.review``), for each change
-(``key``) the newest finished one (``stage: done``, ``outcome: done``, not a follow-up) of
-the last *days* days, newest first. A row carries what that record kept: the change's
-``title``, ``author``, ``created_at`` and ``packages`` (from the source,
-``review.source_facts``), ``what`` / ``decisions`` / ``direction`` / ``summary`` (from the
-review), the Bot's ``view`` and the findings only the person heard of (``for_you``). Its
-``findings`` are the Bot's comments on the change across every revision it reviewed
-(``_change_comments``: a later revision's review does not repeat a comment still open, so
-the newest record alone would hide it), each with the revision it was written on, but one
-a later review saw fixed or gone (``settled``), and the comments the newest review kept for
-the person. A record written before these fields were kept shows what it has: its
-comments rebuilt from its refs (``blocking_refs``) or from what it kept for the person.
-A row's ``title``, ``author`` and ``created_at`` are the record's, else the live read's.
+**Rows** (``rows``): the changes that moved on the review site in the last *days* days or
+that the Bot reviewed in them: each with its newest finished review (``latest``: ``stage:
+done``, ``outcome: done``, not a follow-up), and the ones of the person's review queue
+(the store's ``queued``) the Bot never finished a review of, whose ``unread`` says why
+(``_unread``). Newest review first, then the unread ones by their last update.
 
-**A finding** carries its ``kind``: ``summary`` (the Bot's review-level comment: the
-record's ``top_ref``; for a record without one, a ref not in ``blocking_refs`` whose comment
-the source places at the top of the change, location ``TOP``, and when it was not read, the
-record's first ref, as the drafts start with it), ``blocking`` (a blocking comment) or
-``comment`` (any other); a summary is never blocking. A row has one summary per revision
-the Bot reviewed and wrote on (each review starts with its own). Its ``replies``
-(``[{"author", "text"}]``, oldest first) are the source's, ``null`` when not read, ``[]``
-for a comment not written on the change. When the record kept no text for it (a record
-written before ``comments`` was kept), its ``title`` / ``body`` / ``file`` / ``line`` /
-``end_line`` come from the source's comment (``_from_source``: the first line of its text,
-without ``**`` and a leading ``[blocking] `` or ``Blocking: ``, as the title, the rest as
-the body; its location ``[v<n>:]<package>:<path>::<line>::<end>:`` as the file and lines).
+**A finding** is a comment in the person's name. ``by`` says whose: ``bot`` (written by a
+review of any revision, or kept for the person by an older version's: ``ref`` None; one a
+later review saw fixed or gone, ``settled``, is fixed) or ``you`` (written by hand: the
+store's ``own``, less every ref the Bot wrote, also in a write that failed half way). The review-level comment (``_kind``: the
+record's ``top_ref``, for an older record what the source places at the ``TOP``) is a
+summary, no finding. ``problem``: it blocks. Its text and place are the record's, else the
+source's (``_from_source``). ``replies`` are the source's, None when not read.
 
-**Live** (``read_live``, ``core.bots.review_live``): the change's state now (the source's
-``change_state``: open, merged, abandoned or unknown, who approved it, its current
-revision, and its title, author and creation time) and each of the Bot's comments there (``comment_details``: fixed
-or not, its text, place and replies, asked once per revision the comments were written on,
-as a source may list one revision's comments), read through ``inputs.REVIEW_SOURCES``, so
-only each source's own allowed read calls are made. It is never read when the page opens:
-the Bot runtime keeps it fresh in the background and stores it per Bot
-(``review_live``), and ``rows`` answers from the records plus that store only, with no
-network call. Only a row that can still change or whose comments need the source is kept
-live (``needs_live``): its change is not merged by its records (one given up on can be
-opened again), or it has a
-comment written on the change (a ref). Any other row (merged, no comment of
-the Bot there) is final as recorded: ``live: true``, never stale. A live row says when its
-change's state was read (``live_at``); one never read, or read longer ago than
-``stale_s``, is ``stale`` (``live: false``), and its status is the one recorded (a later
-``follow`` stop of the change, merged, abandoned or approved, wins over the review's own),
-or a merged, abandoned or unknown one the store read earlier (a change the store holds as
-merged with every comment fixed, ``settled_entry``, is never stale: nothing of it can
-change; an abandoned one is read seldom and goes stale that much later,
-``GIVEN_UP_EVERY_S``); ``read_late``: its last read is older than ``late_s``, so the page says when it was.
-Comments read are shown even when the change's state could not
-be (its two reads are apart); a comment with no stored state is ``unknown``.
+- ``state``: ``fixed`` / ``open`` (the source says), ``kept`` (not on the change) or
+  ``unknown`` (not read, or the source keeps none).
+- ``seen``, whether the author can see it: ``sent``, ``draft`` or ``unknown``, never guessed:
+  the source's last answer, else a record that says published.
+- ``fix``, of a problem only (``_fix``): ``fixed``; ``left`` (the person does not follow it
+  up); ``unsure``; ``open``. After the merge nobody resolves a comment, so there the last
+  ``check`` of the code decides (``core.bots.review_after_merge``) and without one it is
+  ``unsure``. ``fixed_since`` says who found it fixed: ``bot`` or ``person``, whose
+  ``not_fixed`` holds until a later check.
 
-**A status is never guessed**: a word a source does not know, or no word at all, is
-``unknown``: never open, never offered for approval, never waiting.
+**What a row is** is decided here and nowhere else; the page, the overview, the number
+beside the Bot and the nav only read it:
 
-**A newer revision** (``newer_revision``: the change's current one when it is above the one
-this row's review is about) takes the offer to approve away: the review does not speak of
-it. The Bot reviews it by its own rule (``core.bots.review``), and that review is the row
-then.
+- ``cr``: where the change is (``_cr``), first match: ``merged``, ``cancelled``, ``unknown`` (a
+  status word the source does not know), ``unread`` (not read for *stale_s*: what it was is
+  no proof), ``unchecked`` (open, its checks and rules not read or not told by the source),
+  a required check ``failed`` or ``fault`` (it could not run), ``approved`` (the rules are met),
+  a check ``running`` (or waiting for another) or ``check_unknown``, ``waiting``. ``check`` and
+  ``kind`` name the check.
+- ``approved_you``: the newest revision the person approved, ``older`` when it is not the
+  current one. ``approved_by``: who approved the current one, None when not known.
+- ``waits``: open, in the person's review queue, not their own, its current revision not
+  approved by them. A row whose state could not be read lately still waits, and says so.
+  ``waiting`` gives them as the keys every count is made of.
+- ``advice`` of one that waits, first match: ``review_yourself`` (no finished review, or its
+  newest revision is one the Bot leaves out on purpose, ``_before``),
+  ``wait_bot`` (only an older revision reviewed), ``wait_fix`` (a problem in any state but
+  fixed: never approve while one may stand), ``dont_approve`` (``direction.fit`` ``conflict`` or
+  ``duplicate``), ``check_failed`` (a required check failed: ``cr`` names it; one still running
+  holds nothing back), then what keeps it from being sure: ``look`` (its state could not be read
+  lately), ``look_fault`` (a required check could not run), ``look_checks`` (its checks could
+  not be read, on a source that tells them: one may have failed), ``look_version`` (the source did not tell lately which revision is the newest: one
+  the Bot never saw may be out), ``look_comments`` (``comments.unread``), else ``approve``.
+- ``comments``: ``count``, ``seen`` (the worst of them), ``drafts``, ``problems``, ``open``
+  (problems not fixed), ``fix`` (the worst of the problems'; with none of them, ``fixed`` once the
+  source says so of every comment, else None) and ``unread`` (what the person wrote
+  by hand on an open change was not all read: the store's ``own_unread``).
 
-**Approval is offered** (``can_approve``) only for a row whose advice is ``approve``, whose
-change is open and not approved, with no newer revision, and whose state is fresh: a stale
-row is never offered.
+**The person's choices** (``review_choice`` ledger records, ``executor.record_review_choice``)
+are about a problem written on the change, by its ``item`` id, assigned from what the records
+hold and never from its text (``<key>#<ref>``): ``CHOICES``; the newest holds.
 
-**After the merge** (``core.bots.review_after_merge``): a blocking comment still open on a
-merged change carries the Bot's last ``check`` of the code as it is now (``{verdict, at,
-looked_at, why, by}``, None before one). It counts as fixed (``fixed_since``) when the check
-says ``gone`` (``bot``) or the person said so (``person``); their ``not_fixed`` puts it back
-until a later check says gone again. Nothing is resolved on the review site.
+**Reading the source** (``read_live``, for ``review_live``): the change's state
+(``change_state``) and each comment of the Bot (``comment_details``, per revision they were
+written on), through ``inputs.REVIEW_SOURCES``, so only a source's own allowed calls are
+made. ``needs_live``: which reviewed changes are kept fresh.
 
-**What a row is** (``_classify``) is decided here and nowhere else: the page, the overview,
-the number beside the Bot and the nav count only read it. ``group`` of a row: ``approve``
-(offered for approval), ``unfixed`` (merged with a comment that waits), ``reviewing`` (open or
-unknown, with ``why`` it is not offered: ``unknown``, ``newer``, ``wait``, ``dont_approve``,
-``approved`` or ``stale``), ``cancelled`` (abandoned) or ``done``. ``group`` of a finding:
-``unfixed`` (a blocking comment on a merged change, not fixed, no choice made: it waits),
-``fixed``, ``for_you`` (kept for the person, no choice made; none on a cancelled change) or
-None. ``silent``: the review had nothing to say (never of a cancelled change). ``waiting`` is the rows ``approve`` and the
-findings ``unfixed``.
-
-**What changed** (``changes``, oldest first, by when it was seen): what the stored reads saw
-change since the review (``review_live``: ``merged``, ``cancelled``, ``approved``,
-``revision``) and the problems found ``fixed`` after the merge (``title``: which), each
-``{what, at, seen, by, revision}``: ``at`` when it happened, ``seen`` when the store held it.
-
-**The person's choices** (``review_choice`` ledger records, ``executor.record_review_choice``):
-every comment and every item kept for the person has an ``item`` id, assigned from what
-the records hold, never from its text (a written comment: ``<key>#<ref>``; a comment
-kept with no ref: ``<key>@<revision>#c<n>``, its place among the kept ones of the review of that revision; a
-for-you item: ``<key>@<revision>#y<n>``, its place in the record's ``for_you``, which a
-ledger line never changes), and ``choice``: the newest choice recorded for it
-(``CHOICES``: ``no_follow``, ``todo``, ``handed`` (a chat was started to follow it up),
-``ignore``, ``sent``, ``fixed`` and ``not_fixed`` (After the merge)) or None.
-
-**A comment's state**: ``fixed`` (the source says so), ``open`` (the source says not
-fixed: published, or a draft the person has still to publish; the record's own published
-flag is not read again, as the person may publish later), ``kept`` (not written on the
-change: the policy kept it for the person, or it was not written) or ``unknown`` (no live
-state for it: the read failed, or the source keeps none, as for a GitHub comment moved
-into the review's body).
-
-**The advice** (``advice``), by rule from the row's facts, never by a model, first match:
-
-1. a blocking comment not ``fixed`` and the change merged: ``fix_after_merge``;
-2. the change abandoned, or its status unknown: ``none``;
-3. a blocking comment not ``fixed`` (the change open): ``wait``;
-4. ``direction.fit`` ``conflict`` or ``duplicate``: ``dont_approve``;
-5. the change open: ``approve``;
-6. otherwise (merged, nothing open that blocks): ``none``.
-
-A blocking comment counts as open in every state but ``fixed`` (on a merged change also when
-it is fixed since): the advice never says
-approve while a blocking finding may still stand.
-
-Public: ``rows``, ``items``, ``advice``, ``latest``, ``read_live``, ``needs_live``, ``settled_entry``,
-``CHOICES``, ``DAYS``, ``MAX_DAYS``.
+Public: ``rows``, ``items``, ``waiting``, ``unfixed``, ``advice``, ``latest``, ``read_live``, ``needs_live``,
+``settled_entry``, ``CHOICES``, ``DAYS``, ``MAX_DAYS``.
 """
 from __future__ import annotations
 
@@ -128,41 +78,43 @@ from typing import Any, NamedTuple, Optional
 logger = logging.getLogger(__name__)
 
 STATUSES = ("open", "merged", "abandoned", "unknown")
-#: an abandoned change is read this seldom, to see whether it was opened again
+#: an abandoned change is read this seldom, to see whether it was opened again, when no
+#: queue of its source says so
 GIVEN_UP_EVERY_S = 3600.0
 DAYS = 7
 MAX_DAYS = 30
-#: what the person chose about a comment or a kept item (module docstring, choices)
-CHOICES = ("no_follow", "todo", "handed", "ignore", "sent", "fixed", "not_fixed")
-#: what the record keeps of a finding the person only heard of
-_FOR_YOU_KEYS = ("severity", "confidence", "title", "file", "line", "end_line", "body")
+#: what the person may choose about a problem (module docstring, choices): not followed up,
+#: handed to a chat, fixed or not fixed since. An older ledger holds others: no choice here
+CHOICES = ("no_follow", "handed", "fixed", "not_fixed")
 _COMMENT_KEYS = ("severity", "title", "file", "line", "end_line", "body", "blocking", "ref")
 
 #: what a row gives of a check of the code after the merge (``core.bots.review_after_merge``)
 _CHECK_KEYS = ("verdict", "at", "looked_at", "told_at", "why", "by")
 
 #: the change's facts a live read may give a row that lacks them
-_FACT_KEYS = ("title", "author", "created_at")
+_FACT_KEYS = ("title", "author", "packages")
 #: a source's comment location: ``[v<n>:]<package>:<path>::<line>::<end>:``
 _LOCATION = re.compile(r"^(?:v\d+:)?(?P<file>[^:]+:.+?)::(?P<line>\d+)(?:::(?P<end>\d+))?:?$")
 _TITLE_MARK = re.compile(r"^(?:\[blocking\]\s*|blocking:\s*)", re.I)
 
 
-def advice(status: str, blocking_open: int, fit: Optional[str]) -> str:
-    """The advice of a row (module docstring): *status* the change's (``STATUSES``),
-    *blocking_open* how many of the Bot's blocking comments are not fixed,
-    *fit* the review's ``direction.fit`` (None when it gave none)."""
-    if blocking_open > 0 and status == "merged":
-        return "fix_after_merge"
-    if status in ("abandoned", "unknown"):
-        return "none"
-    if blocking_open > 0:
-        return "wait"
-    if fit in ("conflict", "duplicate"):
+def advice(row: dict) -> str:
+    """The advice on a *row* that waits (module docstring)."""
+    if row["unread"]:
+        return "review_yourself"
+    if row["newest"] > row["revision"]:
+        return "review_yourself" if row["passed_over"] else "wait_bot"
+    if row["comments"]["open"]:
+        return "wait_fix"
+    if (row["direction"] or {}).get("fit") in ("conflict", "duplicate"):
         return "dont_approve"
-    if status != "merged":
-        return "approve"
-    return "none"
+    if row["cr"]["code"] in ("failed", "fault", "unread"):
+        return {"failed": "check_failed", "fault": "look_fault", "unread": "look"}[row["cr"]["code"]]
+    if row["checks_unread"]:
+        return "look_checks"
+    if not row["version_known"]:
+        return "look_version"
+    return "look_comments" if row["comments"]["unread"] else "approve"
 
 
 def _when(value: Any) -> Optional[datetime]:
@@ -177,21 +129,25 @@ def _pos(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
-def latest(records: list[dict], now: datetime, days: int = DAYS) -> list[dict]:
-    """Per change, its newest finished review of the last *days* days (module docstring),
+def latest(records: list[dict], now: datetime, days: Optional[int] = DAYS) -> list[dict]:
+    """Per change, its newest finished review of the last *days* days (of all with None),
     newest first."""
-    since = now - timedelta(days=days)
-    out: dict[str, dict] = {}
+    since = now - timedelta(days=days) if days is not None else None
+    out: dict[str, tuple[datetime, dict]] = {}
     for r in records:
-        if r.get("kind") != "review" or r.get("stage") != "done" or r.get("outcome") != "done" \
-                or _pos(r.get("follow")) or not isinstance(r.get("key"), str):
+        if not _finished(r) or not isinstance(r.get("key"), str):
             continue
         at = _when(r.get("at"))
-        if at is None or at < since:
+        if at is None or since is not None and at < since:
             continue
         out.pop(r["key"], None)
-        out[r["key"]] = r
-    return sorted(out.values(), key=lambda r: _when(r.get("at")) or since, reverse=True)
+        out[r["key"]] = (at, r)
+    return [r for _at, r in sorted(out.values(), key=lambda x: x[0], reverse=True)]
+
+
+def _finished(r: dict) -> bool:
+    return r.get("kind") == "review" and r.get("stage") == "done" and r.get("outcome") == "done" \
+        and not _pos(r.get("follow"))
 
 
 def _blank(ref: str, blocking: bool, top: Any) -> dict:
@@ -211,7 +167,7 @@ def _comments(record: dict) -> list[dict]:
     blocking = {str(x) for x in record.get("blocking_refs") or ()}
     kept = record.get("comments")
     if isinstance(kept, list):
-        listed = [{**{k: c.get(k) for k in _COMMENT_KEYS}, "top": False}
+        listed = [{**{k: c.get(k) for k in _COMMENT_KEYS}, "published": c.get("published") is True, "top": False}
                   for c in kept if isinstance(c, dict) and (not top_ref or str(c.get("ref") or "") != top_ref)]
         own = {str(c["ref"]) for c in listed if c.get("ref")}
         if top_ref:
@@ -240,12 +196,11 @@ def _comments(record: dict) -> list[dict]:
 
 
 def _change_comments(record: dict, records: list[dict]) -> list[dict]:
-    """The Bot's comments on *record*'s change (module docstring, Rows): every ref a
-    finished review of it wrote, newest revision first, but the ``settled`` ones, then the
-    comments every finished review of it kept for the person (not written on the change),
-    newest revision first; each with its ``revision``, the ``ref_of``
-    (the thread ref of the review that wrote it, for its live read) and its ``item`` id
-    (module docstring, choices)."""
+    """The Bot's comments on *record*'s change (module docstring, A finding): every ref a
+    finished review of it wrote, newest revision first, then what each kept for the person;
+    each with its ``revision``, whether a record says it was ``published`` or a later review
+    saw it ``settled``, the ``ref_of`` (the thread ref of the review that wrote it, for its
+    live read) and its ``item`` id (one kept has none: nothing to choose)."""
     from core.bots.review import record_ref
     key = record.get("key")
     by_ref: dict[str, dict] = {}
@@ -255,20 +210,20 @@ def _change_comments(record: dict, records: list[dict]) -> list[dict]:
         if r.get("kind") != "review" or r.get("key") != key:
             continue
         settled.update(str(x) for x in r.get("settled") or ())
-        if r.get("stage") != "done" or r.get("outcome") != "done" or _pos(r.get("follow")):
+        if not _finished(r):
             continue
         rev = r.get("revision")
         kept_here = []
         for c in _comments(r):
+            c = {**c, "revision": rev, "settled": False, "ref_of": None, "item": None,
+                 "published": bool(c.get("published") or r.get("published") is True)}
             if c.get("ref"):
-                by_ref[str(c["ref"])] = {**c, "revision": rev, "ref_of": record_ref(r),
-                                         "item": f"{key}#{c['ref']}"}
+                by_ref[str(c["ref"])] = {**c, "ref_of": record_ref(r), "item": f"{key}#{c['ref']}"}
             else:
-                kept_here.append(c)
+                kept_here.append({**c, "published": False})
         # one finished review per revision: a later line of the same revision replaces it
-        kept_by_rev[rev] = [{**c, "revision": rev, "ref_of": None, "item": f"{key}@{rev}#c{n}"}
-                            for n, c in enumerate(kept_here)]
-    written = sorted((c for ref, c in by_ref.items() if ref not in settled),
+        kept_by_rev[rev] = kept_here
+    written = sorted(({**c, "settled": ref in settled} for ref, c in by_ref.items()),
                      key=lambda c: -_pos(c.get("revision")))
     kept = [c for rev in sorted(kept_by_rev, key=lambda v: -_pos(v)) for c in kept_by_rev[rev]]
     return written + kept
@@ -280,6 +235,8 @@ def _state(comment: dict, states: Optional[dict]) -> str:
     ref = comment.get("ref")
     if not ref:
         return "kept"
+    if comment.get("settled"):
+        return "fixed"
     if states is not None and ref in states:
         return "fixed" if states[ref] else "open"
     return "unknown"
@@ -330,44 +287,40 @@ def _replies(detail: Optional[dict]) -> Optional[list[dict]]:
             for r in got if isinstance(r, dict)] if isinstance(got, list) else []
 
 
-def _recorded(record: dict, records: list[dict]) -> tuple[str, bool]:
-    """The change's status and approval as the records last saw them: a ``follow`` stop at
-    or after the reviewed revision, else the review's own status."""
+def _recorded(record: dict, records: list[dict]) -> str:
+    """The change's status as the records last saw it: a ``follow`` stop at or after the
+    reviewed revision, else the review's own."""
     status = record.get("status") if record.get("status") in STATUSES else "unknown"
-    approved = False
-    rev = _pos(record.get("revision"))
     for r in records:
         if r.get("kind") == "follow" and r.get("stage") == "stopped" and r.get("key") == record.get("key") \
-                and _pos(r.get("revision")) >= rev:
-            why = r.get("why")
-            if why in ("merged", "abandoned"):
-                status = why
-            elif why == "approved":
-                approved = True
-    return status, approved
+                and _pos(r.get("revision")) >= _pos(record.get("revision")) and r.get("why") in ("merged", "abandoned"):
+            status = r["why"]
+    return status
 
 
 def _groups(comments: list[dict]) -> list[tuple[dict, list[str]]]:
-    """The refs to read, by the review (its thread ref) that wrote them."""
+    """The refs to read (one a review saw settled changes no more), by the review (its thread ref) that wrote them."""
     out: dict[tuple, tuple[dict, list[str]]] = {}
     for c in comments:
-        if c.get("ref") and isinstance(c.get("ref_of"), dict):
+        if c.get("ref") and not c.get("settled") and isinstance(c.get("ref_of"), dict):
             ref_of = c["ref_of"]
             out.setdefault((ref_of.get("revision"), str(ref_of.get("sha") or "")), (ref_of, []))[1].append(str(c["ref"]))
     return list(out.values())
 
 
-async def read_live(record: dict, groups: list[tuple[dict, list[str]]]) -> dict:
-    """``{"state": {status, approved, approved_by, revision, changed_at} | None, "facts": {title, author, created_at},
+async def read_live(record: dict, groups: list[tuple[dict, list[str]]], out: Optional[dict] = None) -> dict:
+    """``{"state": {status, approved, approved_by, revision, changed_at, updated_at, made_at} | None, "facts": {title, author, packages},
+    "you": the person's name there, "gates": ``change_state``'s,
     "details": {ref: the source's comment} | None, "whole": every comment group read,
     "error"}`` from the record's source (module docstring, Live); never raises but for a
     cancellation. A source that is not registered, or says it is not set up here, is not
-    called."""
+    called. *out*: filled as it goes, so that a caller out of time has what was read."""
     from core.bots.inputs import REVIEW_SOURCES, BotThread, is_configured, review_sources, unknown_status
     from core.bots.review import record_ref
     from core.inbox.sources.base import SourceAuthError
     thread = BotThread(id=str(record.get("thread") or ""), input="code_review", ref=record_ref(record))
-    out: dict = {"state": None, "facts": {}, "details": None, "whole": False, "error": ""}
+    out = {} if out is None else out
+    out.update(state=None, facts={}, you="", gates=None, details=None, whole=False, error="")
     adapter = review_sources().get(str(thread.ref.get("source") or ""))
     if adapter is None or not await is_configured(adapter):
         out["error"] = "the review source is not set up here"
@@ -381,14 +334,17 @@ async def read_live(record: dict, groups: list[tuple[dict, list[str]]]) -> dict:
             word = got.get("status")
             out["state"] = {"status": word if word in STATUSES else unknown_status(str(thread.ref["source"]), str(word))}
             if got.get("approved") is not None:     # else it could not be read: as it was (review_live)
-                out["state"]["approved"] = got["approved"] is True
-            if isinstance(got.get("approved_by"), list) and got["approved_by"]:
-                out["state"]["approved_by"] = [str(a) for a in got["approved_by"]]
+                by = got.get("approved_by")
+                out["state"].update(approved=got["approved"] is True,
+                                    approved_by=[str(a) for a in by] if isinstance(by, list) else [])
             if _pos(got.get("revision")):
                 out["state"]["revision"] = got["revision"]
-            if _when(got.get("changed_at")):
-                out["state"]["changed_at"] = got["changed_at"]
-            out["facts"] = {k: got[k] for k in _FACT_KEYS if isinstance(got.get(k), str) and got[k]}
+            for k in ("changed_at", "updated_at", "made_at"):
+                if _when(got.get(k)):
+                    out["state"][k] = got[k]
+            out["facts"] = {k: got[k] for k in _FACT_KEYS if got.get(k)}
+            out["you"] = str(got.get("you") or "")
+            out["gates"] = got["gates"] if isinstance(got.get("gates"), dict) else None
     except asyncio.CancelledError:
         raise
     except LookupError:
@@ -451,59 +407,123 @@ def _fixed_since(check: Optional[dict], choice: Choice) -> Optional[str]:
     return None if when and not (checked and checked > when) else "bot"
 
 
-def _shown(entry: dict) -> bool:
-    return any(entry.get(k) for k in ("ref", "title", "body"))
+def _fix(f: dict, merged: bool) -> str:
+    """How far a problem *f* is fixed (module docstring, A finding)."""
+    if f["state"] == "fixed" or f["fixed_since"]:
+        return "fixed"
+    if f["choice"] == "no_follow":
+        return "left"
+    if merged:
+        # looked at in the code, or the person says it is not: else nobody knows
+        return "open" if f["choice"] == "not_fixed" or (f["check"] or {}).get("verdict") in ("there", "gone") else "unsure"
+    return "open" if f["state"] == "open" else "unsure"
 
 
-def _classify(row: dict) -> None:
-    """Set the groups of *row*, its findings and its for-you items (module docstring, What
-    a row is)."""
-    merged, gone = row["status"] == "merged", row["status"] == "abandoned"
-    for f in row["findings"]:
-        f["group"] = None
-        if f["kind"] == "summary" or not _shown(f):
-            continue
-        undecided = f["choice"] in (None, "not_fixed")
-        if f["state"] == "fixed" or f["fixed_since"]:
-            f["group"] = "fixed"
-        elif f["state"] == "kept":
-            f["group"] = "for_you" if undecided and not gone else None
-        elif merged and f["kind"] == "blocking" and undecided:
-            f["group"] = "unfixed"
-    for f in row["for_you"]:
-        f["group"] = None if f["choice"] or gone else "for_you"
-    row["silent"] = not gone and not row["for_you"] and not any(_shown(f) for f in row["findings"])
-    row["why"] = None
-    if row["can_approve"]:
-        row["group"] = "approve"
-    elif gone:
-        row["group"] = "cancelled"
-    elif merged:
-        row["group"] = "unfixed" if any(f["group"] == "unfixed" for f in row["findings"]) else "done"
-    else:
-        row["group"] = "reviewing"
-        row["why"] = "unknown" if row["status"] == "unknown" else "newer" if row["newer_revision"] \
-            else row["advice"] if row["advice"] in ("wait", "dont_approve") \
-            else "approved" if row["approved"] else "stale"
+def unfixed(row: dict, f: dict) -> bool:
+    """A problem the Bot wrote on a change merged since, not known to be fixed and not
+    decided about: what ``core.bots.review_after_merge`` looks at in the code."""
+    return row["status"] == "merged" and f["problem"] and f["by"] == "bot" and bool(f["ref"]) \
+        and f["choice"] in (None, "not_fixed") and f["fix"] != "fixed"
 
 
-def _changes(entry: Optional[dict], findings: list[dict], revision: int) -> list[dict]:
-    """What changed on the row (module docstring, What changed) whose review is of
-    *revision*: a newer one that was reviewed since is no news."""
-    keys = ("what", "at", "seen", "by", "revision")
-    out = [{k: e.get(k) for k in keys} for e in (entry or {}).get("changes") or []
-           if isinstance(e, dict) and (e.get("what") != "revision" or _pos(e.get("revision")) > revision)]
-    for f in findings:
-        if f["fixed_since"] == "bot":
-            check = f["check"]
-            out.append({"what": "fixed", "at": check["at"], "seen": check["told_at"] or check["at"], "revision": None,
-                        "by": [c["change"] for c in check["by"] or []], "title": f["title"]})
-    return sorted(out, key=lambda e: str(e["seen"] or ""))
+#: the worst first
+_SEEN = ("draft", "unknown", "sent")
+_FIX = ("open", "unsure", "left", "fixed")
+
+
+def _worst(values: list, order: tuple) -> Optional[str]:
+    return next((v for v in order if v in values), None)
+
+
+def _summed(findings: list[dict], unread: bool) -> dict:
+    problems = [f for f in findings if f["problem"]]
+    return {"count": len(findings), "seen": _worst([f["seen"] for f in findings], _SEEN),
+            "drafts": sum(1 for f in findings if f["seen"] == "draft"), "problems": len(problems),
+            "open": sum(1 for f in problems if f["fix"] != "fixed"),
+            "fix": _worst([f["fix"] for f in problems], _FIX) if problems
+            else "fixed" if findings and all(f["state"] == "fixed" for f in findings) else None,
+            "unread": unread}
+
+
+def _cr(status: str, stale: bool, gates: Optional[dict]) -> dict:
+    """Where the change is (module docstring, ``cr``); *gates*: of its current revision."""
+    def say(code: str, check: Optional[dict] = None) -> dict:
+        return {"code": code, "check": (check or {}).get("name") or "", "kind": (check or {}).get("kind") or ""}
+    if status in ("merged", "abandoned"):
+        return say("merged" if status == "merged" else "cancelled")
+    if stale or status == "unknown":
+        return say("unread" if stale else "unknown")
+    if gates is None:
+        return say("unchecked")
+    checks = [c for c in gates.get("checks") or [] if isinstance(c, dict)]
+
+    def first(*words: str) -> Optional[dict]:
+        return next((c for w in words for c in checks if c.get("status") == w), None)
+    broken = first("failed", "fault")
+    if broken:
+        return say(broken["status"], broken)
+    if gates.get("met") is True:
+        return say("approved")
+    going = first("running", "blocked")
+    if going:
+        return say("running", going)
+    return say("check_unknown", checks[0]) if checks else say("waiting")
+
+
+#: a change updated this lately has not had its turn yet
+JUST_NOW_S = 30 * 60
+
+
+def _before(source: Any, entry: dict, bot: dict) -> bool:
+    """The Bot reviews every change of *source* and the current revision was made before the
+    person confirmed that (*bot*'s ``every``, ``method.every_change_since``): it is not reviewed,
+    on purpose. When it was made is the source's word, else no later than its last update."""
+    asked, state = _when((bot.get("every") or {}).get(source)), entry.get("state") or {}
+    made = _when(state.get("made_at")) or _when(state.get("updated_at"))
+    return asked is not None and made is not None and made < asked
+
+
+def _unread(key: str, records: list[dict], entry: dict, revision: int, now: datetime, bot: dict) -> dict:
+    """Why the Bot has no finished review of a change of the queue, from what is recorded:
+    ``too_large`` (its last try at this revision found that it can never be read whole: the
+    record's ``unreadable``), ``failed`` (with the ``why`` of that try), ``before`` (``_before``),
+    ``scope`` (it touches no package the Bot was given; where the Bot reviews every change of the
+    source the packages decide nothing), ``paused``, ``new`` (updated a moment ago), else ``unknown``."""
+    from core.bots.method import in_scope
+    tried = [r for r in records if r.get("kind") == "review" and r.get("key") == key and r.get("stage") == "done"
+             and r.get("outcome") == "failed" and _pos(r.get("revision")) >= revision]
+    if tried:
+        return {"code": "too_large", "why": ""} if tried[-1].get("unreadable") is True \
+            else {"code": "failed", "why": str(tried[-1].get("reason") or "")}
+    source = key.partition(":")[0]
+    if _before(source, entry, bot):
+        return {"code": "before", "why": ""}
+    packages = (entry.get("facts") or {}).get("packages")
+    if packages and source not in (bot.get("every") or {}) and bot.get("scope") is not None and not in_scope(packages, bot["scope"]):
+        return {"code": "scope", "why": ""}
+    if bot.get("paused"):
+        return {"code": "paused", "why": ""}
+    moved = _when((entry.get("state") or {}).get("updated_at"))
+    return {"code": "new" if moved and (now - moved).total_seconds() < JUST_NOW_S else "unknown", "why": ""}
+
+
+def _same(a: Any, b: Any) -> bool:
+    return bool(a) and str(a).casefold() == str(b or "").casefold()
+
+
+def _approved_you(entry: dict, you: str) -> Optional[dict]:
+    """The newest revision *you* approved (module docstring); ``revision`` None: the current
+    one, whose number is not known."""
+    state = entry.get("state") or {}
+    if any(_same(you, a) for a in state.get("approved_by") or ()):
+        return {"revision": _pos(state.get("revision")) or None, "older": False}
+    older = [int(rev) for rev, by in (entry.get("approvals") or {}).items() if any(_same(you, a) for a in by or ())]
+    return {"revision": max(older), "older": True} if older else None
 
 
 def settled_entry(entry: Optional[dict], refs: list[str]) -> bool:
     """The stored live state holds the change as merged and every comment of
-    *refs* as fixed: nothing of it can change any more, so it is never stale and is not
+    *refs* as fixed: nothing of it can change any more, so it is not
     read again (``review_live``)."""
     if not entry or not isinstance(entry.get("state"), dict):
         return False
@@ -517,158 +537,185 @@ def given_up(entry: Optional[dict]) -> bool:
     return bool(entry) and isinstance(entry.get("state"), dict) and entry["state"].get("status") == "abandoned"
 
 
-def _fresh(entry: Optional[dict], now: datetime, stale_s: float) -> bool:
-    """Whether the stored state of the change was read within *stale_s* of *now* (*stale_s*
-    later still for an abandoned one, ``GIVEN_UP_EVERY_S``)."""
+def _fresh(entry: Optional[dict], now: datetime, within_s: float) -> bool:
+    """Whether the stored state of the change was read within *within_s* of *now*."""
     if not entry or not isinstance(entry.get("state"), dict):
         return False
     at = _when(entry.get("state_at"))
-    return at is not None and (now - at).total_seconds() <= stale_s + (GIVEN_UP_EVERY_S if given_up(entry) else 0)
+    return at is not None and (now - at).total_seconds() <= within_s
 
 
-def _row(record: dict, records: list[dict], entry: Optional[dict], *, live: bool,
-         now: datetime, stale_s: float, late_s: Optional[float] = None,
-         comments: Optional[list[dict]] = None, choices: Optional[dict] = None) -> dict:
-    """One row (module docstring): *entry* the stored live state of its change
-    (``review_live``), None when it has none; *live*: the row is kept live
-    (``needs_live``), else it is final as recorded."""
-    from core.bots.review import fixed_states
-    comments = _change_comments(record, records) if comments is None else comments
-    choices = _choices(records) if choices is None else choices
-    entry = entry if live and isinstance(entry, dict) else None
-    details = entry.get("details") if entry and isinstance(entry.get("details"), dict) else None
-    checks = entry.get("checks") if entry and isinstance(entry.get("checks"), dict) else {}
+def _finding(c: dict, detail: Optional[dict], *, by: str, kind: str, state: str, seen: str, merged: bool,
+             choice: Choice = Choice(), check: Optional[dict] = None) -> dict:
+    """One finding (module docstring); *detail*: the source's comment, None when not read."""
+    f = {k: c.get(k) for k in (*_COMMENT_KEYS, "revision", "item")}
+    if detail is not None and not (f.get("title") or f.get("body")):
+        # the record kept no text for it: the source's
+        f.update(_from_source(detail))
+    problem = kind == "blocking"
+    f = {**f, "by": by, "problem": problem, "state": state, "seen": seen,
+         "replies": _replies(detail) if c.get("ref") else [], "choice": choice.choice,
+         "check": {k: check.get(k) for k in _CHECK_KEYS} if problem and check else None,
+         # only the code after the merge can show it: on an open change the review site says
+         "fixed_since": _fixed_since(check, choice) if problem and merged else None}
+    return {**f, "fix": _fix(f, merged) if problem else None}
+
+
+def _findings(record: dict, records: list[dict], entry: dict, status: str, comments: list[dict],
+              choices: dict[str, Choice]) -> list[dict]:
+    from core.bots.review import fixed_states, written_refs
+    details = entry.get("details") if isinstance(entry.get("details"), dict) else None
+    checks = entry.get("checks") if isinstance(entry.get("checks"), dict) else {}
+    published = entry.get("published") if isinstance(entry.get("published"), dict) else {}
     states = fixed_states(details, list(details)) if details is not None else None
-    findings = []
+    merged = status == "merged"
+
+    def seen(ref: Any, recorded: bool) -> str:
+        said = published.get(str(ref))
+        return "draft" if not ref or said is False else "sent" if said or recorded else "unknown"
+    out = []
     for c in comments:
-        ref = c.get("ref")
-        detail = details.get(str(ref)) if ref and details is not None else None
-        f = {k: c.get(k) for k in (*_COMMENT_KEYS, "revision", "item")}
-        if detail is not None and not (f.get("title") or f.get("body")):
-            # the record kept no text for it: the source's
-            f.update(_from_source(detail))
+        ref = str(c["ref"]) if c.get("ref") else ""
+        detail = (details or {}).get(ref) if ref else None
         kind = _kind(c, detail)
         if kind == "summary":
-            f["blocking"] = False
-        choice = choices.get(str(c.get("item") or ""), Choice())
-        check = checks.get(str(ref)) if ref and kind == "blocking" else None
-        check = check if isinstance(check, dict) and check.get("verdict") else None
-        findings.append({**f, "state": _state(c, states), "kind": kind,
-                         "replies": _replies(detail) if ref else [], "choice": choice.choice,
-                         "check": {k: check.get(k) for k in _CHECK_KEYS} if check else None,
-                         "fixed_since": _fixed_since(check, choice) if kind == "blocking" else None})
-    status, approved = _recorded(record, records)
-    facts = (entry or {}).get("facts") or {}
-    settled = settled_entry(entry, [str(c["ref"]) for c in comments if c.get("ref")])
-    fresh = settled or _fresh(entry, now, stale_s)
-    stale = live and not fresh
-    late = live and not settled and not _fresh(entry, now, stale_s if late_s is None else late_s)
-    newer = None
-    state = (entry or {}).get("state") if isinstance((entry or {}).get("state"), dict) else {}
-    if live:
-        # a change does not leave merged
-        if status != "merged" and state.get("status") in STATUSES:
-            if fresh:
-                status, approved = state["status"], state.get("approved") is True
-            elif state["status"] != "open":
-                # an old read is no proof of open, but still says what it saw
-                status = state["status"]
-        if status in ("open", "unknown") and _pos(state.get("revision")) > _pos(record.get("revision")):
-            newer = state["revision"]
-    if status != "merged":
-        # only the code after the merge can show it: on an open change the review site says
-        for f in findings:
-            f["fixed_since"] = None
-    blocking_open = sum(1 for f in findings if f.get("blocking") and f["state"] != "fixed" and not f["fixed_since"])
-    direction = record.get("direction") if isinstance(record.get("direction"), dict) else None
-    decisions = record.get("decisions") if isinstance(record.get("decisions"), list) else []
-    key, rev = record.get("key"), record.get("revision")
-    for_you = []
-    for n, f in enumerate(record.get("for_you") or []):
-        if isinstance(f, dict):
-            item = f"{key}@{rev}#y{n}"
-            for_you.append({**{k: f.get(k) for k in _FOR_YOU_KEYS}, "item": item,
-                            "choice": choices.get(item, Choice()).choice})
-    row_advice = advice(status, blocking_open, (direction or {}).get("fit"))
+            continue
+        check = checks.get(ref)
+        out.append(_finding(c, detail, by="bot", kind=kind, state=_state(c, states), seen=seen(ref, c["published"]),
+                            merged=merged, choice=choices.get(str(c.get("item") or ""), Choice()),
+                            check=check if isinstance(check, dict) and check.get("verdict") else None))
+    known = {str(c["ref"]) for c in comments if c.get("ref")} | set(written_refs(records, str(record.get("key"))))
+    known |= {str(x) for r in records if r.get("key") == record.get("key") for x in r.get("left_refs") or ()}
+    for rev, read in sorted((entry.get("own") or {}).items(), key=lambda x: -int(x[0])):
+        for d in read.get("comments") or ():
+            if str(d.get("ref")) in known:
+                continue
+            known.add(str(d["ref"]))
+            own = {"blocking": d.get("blocking") is True, "ref": d["ref"], "revision": int(rev) or None}
+            told = d.get("published")
+            out.append(_finding(own, d, by="you", kind="blocking" if own["blocking"] else "comment", merged=merged,
+                                state="unknown" if d.get("fixed") is None else "fixed" if d["fixed"] else "open",
+                                seen="unknown" if told is None else "sent" if told else "draft"))
+    return [f for f in out if f["ref"] or f["title"] or f["body"]]
+
+
+def _row(record: dict, records: list[dict], entry: Optional[dict], *, now: datetime, stale_s: float,
+         late_s: Optional[float] = None, you: str = "", bot: Optional[dict] = None,
+         comments: Optional[list[dict]] = None, choices: Optional[dict] = None) -> dict:
+    """One row (module docstring): *record* the change's newest finished review, or what the
+    queue says of one without (no ``outcome``); *entry* what the store holds of it; *you* the
+    person's name in its source; *bot*: ``{"scope", "every", "paused"}`` of the Bot."""
+    entry = entry if isinstance(entry, dict) else {}
+    comments = _change_comments(record, records) if comments is None else comments
+    choices = _choices(records) if choices is None else choices
+    state = entry.get("state") if isinstance(entry.get("state"), dict) else {}
+    facts = entry.get("facts") or {}
+    status, read = _recorded(record, records), _fresh(entry, now, stale_s)
+    # a change does not leave merged, and an old read is no proof of open
+    if status != "merged" and state.get("status") in STATUSES and (read or state["status"] != "open"):
+        status = state["status"]
+    elif not read and status == "unknown" and state.get("status") == "open":
+        status = "open"
+    stale = status in ("open", "unknown") and not read
+    revision, newest = _pos(record.get("revision")), _pos(state.get("revision"))
+    gates = entry.get("gates") if isinstance(entry.get("gates"), dict) and entry["gates"].get("revision") == newest \
+        and (now - (_when(entry["gates"].get("at")) or now)).total_seconds() <= stale_s else None
+    author = str(record.get("author") or facts.get("author") or "")
+    own = _same(you, author)
+    approved = _approved_you(entry, you)
+    current = approved is not None and not approved["older"]
+    if not you:
+        # who the person is there is not known: as before, anyone's approval settles it
+        current = bool(state.get("approved"))
+    findings = _findings(record, records, entry, status, comments, choices)
     row = {
-        "key": key, "change": record.get("change"), "source": record.get("source"), "url": record.get("url"),
-        "revision": rev,
-        "created_at": record.get("created_at") or facts.get("created_at"),
-        "reviewed_at": record.get("at"), "title": record.get("title") or facts.get("title") or "",
-        "packages": [str(p) for p in record.get("packages") or []],
-        "author": record.get("author") or facts.get("author") or "", "what": record.get("what") or "",
-        "decisions": [str(d) for d in decisions], "direction": direction,
-        "summary": record.get("summary") or "", "view": record.get("view"),
-        "findings": findings, "for_you": for_you,
-        "blocking_open": blocking_open, "status": status, "approved": approved,
-        "approved_by": list(state.get("approved_by") or []) if approved else [],
-        "newer_revision": newer, "read_late": late, "changes": _changes(entry, findings, _pos(rev)),
-        "live": not stale, "stale": stale,
-        "live_at": (entry or {}).get("state_at") if live else None,
-        "advice": row_advice,
-        "can_approve": row_advice == "approve" and status == "open" and not approved and not stale
-        and newer is None,
+        "key": record.get("key"), "change": record.get("change"), "source": record.get("source"),
+        "url": record.get("url"), "title": record.get("title") or facts.get("title") or "", "author": author,
+        "own": own, "you": you, "revision": revision or None, "newest": max(newest, revision),
+        "reviewed_at": record.get("at"), "updated_at": state.get("updated_at"),
+        "what": record.get("what") or "", "summary": record.get("summary") or "",
+        "direction": record.get("direction") if isinstance(record.get("direction"), dict) else None,
+        "unread": None if record.get("outcome") else _unread(str(record.get("key")), records, entry, newest, now, bot or {}),
+        "findings": findings, "comments": _summed(findings, status == "open" and entry.get("own_unread") is True), "status": status, "cr": _cr(status, stale, gates),
+        "approved_by": state.get("approved_by"), "approved_you": approved,
+        "live_at": entry.get("state_at"),
+        "read_late": status in ("open", "unknown") and not _fresh(entry, now, stale_s if late_s is None else late_s),
+        # known open by a read, now or before; a source without a queue lists what it gave to review
+        "waits": status == "open" and state.get("status") == "open" and not own and not current
+        and entry.get("queued", True) is not None,
     }
-    _classify(row)
+    known = _fresh({**entry, "state_at": entry.get("version_at", entry.get("state_at"))}, now, stale_s)
+    row["advice"] = advice({**row, "revision": revision, "version_known": known,
+                              "checks_unread": gates is None and entry.get("tells_checks") is True,
+                              "passed_over": _before(record.get("source"), entry, bot or {})}) if row["waits"] else None
     return row
 
 
 def needs_live(record: dict, records: list[dict], comments: Optional[list[dict]] = None) -> bool:
-    """The row is kept live (module docstring, Live): its change can still change by its
-    records, or it has a comment written on the change."""
+    """The reviewed change is kept fresh: it can still change by its records, or it has a
+    comment written on the change that no later review saw settled."""
     comments = _change_comments(record, records) if comments is None else comments
-    return _recorded(record, records)[0] != "merged" or any(c.get("ref") for c in comments)
+    return _recorded(record, records) != "merged" or any(c.get("ref") and not c["settled"] for c in comments)
 
 
-def items(records: list[dict], kept: Optional[dict] = None, *,
-          now: Optional[datetime] = None) -> dict[str, dict]:
-    """``{item: {"kind", "key"}}`` of every comment and kept item the table shows over its
-    widest window (``MAX_DAYS``), classified exactly as the table classifies it with the
-    stored live state *kept* (``review_live.load``): ``blocking``, ``summary`` or
-    ``comment`` for a comment written on the change, ``kept`` for one not written there,
-    ``for_you`` for an item kept for the person; ``key`` its change's ledger key (never
-    parsed back from the id: a change key may hold ``#`` or ``@``, as GitHub's
-    ``owner/repo#12``). A choice is recorded only for an item listed here."""
-    out: dict[str, dict] = {}
-    for row in rows(records, kept, days=MAX_DAYS, now=now)["rows"]:
-        key = row["key"]
-        for f in row["findings"]:
-            if f.get("item"):
-                out[str(f["item"])] = {"kind": f["kind"] if f.get("ref") else "kept", "key": key}
-        for f in row["for_you"]:
-            out[str(f["item"])] = {"kind": "for_you", "key": key}
-    return out
+def items(records: list[dict], kept: Optional[dict] = None, *, now: Optional[datetime] = None) -> dict[str, str]:
+    """``{item: its change's ledger key}`` of every problem a choice may be about, over the
+    table's widest window (the key is never parsed back from the id: a change key may hold
+    ``#``, as GitHub's ``owner/repo#12``)."""
+    return {f["item"]: row["key"] for row in rows(records, kept, days=MAX_DAYS, now=now)["rows"]
+            for f in row["findings"] if f["problem"] and f["item"]}
 
 
 def waiting(table: list[dict]) -> list[str]:
-    """What waits for the person among the rows of ``rows``, one key each: a change they can
-    approve now, and each blocking comment that stands on a merged change (module
-    docstring, What a row is). A finding only shown to them is not something to do, so it
-    has none."""
-    return [f"approve:{r['key']}" for r in table if r["group"] == "approve"] \
-        + [f"unfixed:{f['item']}" for r in table for f in r["findings"] if f["group"] == "unfixed"]
+    """What waits for the person among the rows of ``rows``, one key each: the changes to
+    review and approve. A problem merged unfixed is told in the table and counted nowhere."""
+    return [f"approve:{r['key']}" for r in table if r["waits"]]
 
 
-def rows(records: list[dict], kept: Optional[dict] = None, *, days: int = DAYS,
-         now: Optional[datetime] = None, stale_s: float = 900.0, late_s: Optional[float] = None) -> dict:
-    """The table (module docstring) from a Bot's ledger *records* and the stored live
-    state of its changes *kept* (``review_live.load``: ``{key: entry}``), with no read of
-    any source: ``{"days", "rows", "read_at"}`` (``read_at`` the newest state read of a shown
-    row, None when none was). *stale_s*: how old a read may be and still be fresh
-    (``review_live.stale_after_s``); *late_s*: and not be said to be old (``read_late``;
-    ``review_live.late_after_s``; *stale_s* without one)."""
+def _of_queue(key: str, entry: dict) -> dict:
+    """What stands for the review of a change that has none: the queue's own words of it."""
+    q = entry["queued"]
+    source, _, change = key.partition(":")
+    return {"key": key, "source": source, "change": change, "url": q.get("url"), "title": q.get("title"),
+            "author": q.get("author")}
+
+
+def rows(records: list[dict], kept: Optional[dict] = None, *, days: int = DAYS, now: Optional[datetime] = None,
+         stale_s: float = 900.0, late_s: Optional[float] = None, bot: Optional[dict] = None,
+         queues: Optional[dict[str, dict]] = None) -> dict:
+    """The table (module docstring) from a Bot's ledger *records* and the store *kept*
+    (``review_live.load``: ``{key: entry}``), with no read of any source: ``{"days", "rows",
+    "read_at", "unread_queue"}``: ``read_at`` when the review site was last read (its queue, the
+    source read longest ago; for one without a queue the newest state read of a shown row), None
+    when it never was; ``unread_queue`` the ``source`` whose queue could not be read last time,
+    so that changes may be missing here, else None (*queues*: ``review_live.queues``).
+    *stale_s*: how old a read may be and still be fresh (``review_live.stale_after_s``);
+    *late_s*: and not be said to be old (``read_late``; *stale_s* without one); *bot*: ``{"scope":
+    the packages it was given, "every": the sources of which it reviews every change and since when
+    (``review_live.every_since``), "paused"}``, for why a change was not read."""
     now = now or datetime.now(timezone.utc)
     days = max(1, min(MAX_DAYS, int(days)))
     kept = kept or {}
-    chosen = latest(records, now, days)
-    choices = _choices(records)
-    out = []
-    for record in chosen:
-        comments = _change_comments(record, records)
-        out.append(_row(record, records, kept.get(str(record.get("key"))),
-                        live=needs_live(record, records, comments), now=now, stale_s=stale_s,
-                        late_s=late_s, comments=comments, choices=choices))
     since = now - timedelta(days=days)
+    choices = _choices(records)
+    yours = {str(k).partition(":")[0]: e["you"] for k, e in kept.items() if e.get("you")}
+
+    def moved(entry: Optional[dict]) -> Optional[datetime]:
+        state = (entry or {}).get("state") or {}
+        return _when(state.get("updated_at")) or _when(state.get("changed_at"))
+
+    def lately(record: dict) -> bool:
+        return any(at is not None and at >= since for at in (_when(record.get("at")), moved(kept.get(record.get("key")))))
+    reviewed = latest(records, now, None)
+    known = {r["key"] for r in reviewed}
+    unread = [_of_queue(k, e) for k, e in kept.items() if k not in known and isinstance(e.get("queued"), dict)]
+    unread.sort(key=lambda r: moved(kept[r["key"]]) or since, reverse=True)
+    out = [_row(r, records, kept.get(str(r["key"])), now=now, stale_s=stale_s, late_s=late_s, choices=choices,
+                you=yours.get(str(r.get("source")), ""), bot=bot) for r in [*reviewed, *unread] if lately(r)]
     read = [r["live_at"] for r in out if r["live_at"]]
+    queues = queues or {}
+    listed = [q.get("read_at") for q in queues.values()]
     return {"days": days, "rows": out,
-            "read_at": max(read, key=lambda a: _when(a) or since) if read else None}
+            "read_at": min(listed, key=lambda a: _when(a) or since) if listed and all(listed)
+            else max(read, key=lambda a: _when(a) or since) if read else None,
+            "unread_queue": next((s for s, q in queues.items() if q.get("error")), None)}

@@ -6,13 +6,12 @@ Tested, each red without its part of the change:
 - a cancelled change is abandoned whatever the case of the word, stops being followed, is
   not pending, and leaves every list and count at the next read; a word a source does not
   know is ``unknown``: logged once, never open, never offered, never waiting;
-- a newer revision takes the offer to approve away and is named; the review of it brings
-  the offer back;
-- a comment merged unfixed: gone from the code takes it off the list and names the change
-  that did it; still there keeps it with the time it was looked at; the model is asked once
+- a newer revision is named and changes the advice; the review of it changes it back;
+- a comment merged unfixed: gone from the code makes it fixed and names the change
+  that did it; still there keeps it standing with the time it was looked at; the model is asked once
   per text of the file; the person's word wins until the code changes again; nothing is
   written on the review site; bounded per round; not for a paused Bot;
-- what changed is kept with its time, and a state read long ago says so.
+- when it was merged is kept, and a state read long ago says so.
 Methodology: the ledger and store helpers of test_bots_review_table, the fake review system
 and fake gh of the sources' tests, a scripted model; made-up changes and people.
 """
@@ -114,13 +113,13 @@ def test_github_state_words(tmp_path, monkeypatch):
 def test_a_cancelled_change_leaves_every_list_at_the_next_read(client):
     live = LiveSource()
     inputs.register_review_source("crux", live)
-    _reviewed("CR-1", at=_now(), blocking=False, for_you=[{"title": "Maybe", "confidence": 6}])
+    _reviewed("CR-1", at=_now(), blocking=False)
     _refresh()
-    assert _table(client)["CR-1"]["group"] == "approve" and _waits() == {"approve:crux:CR-1"}
+    assert _table(client)["CR-1"]["advice"] == "approve" and _waits() == {"approve:crux:CR-1"}
     live.status = "abandoned"
     _refresh()
     got = _table(client)["CR-1"]
-    assert (got["group"], got["can_approve"], got["for_you"][0]["group"], got["silent"]) == ("cancelled", False, None, False)
+    assert (got["cr"]["code"], got["waits"], got["advice"]) == ("cancelled", False, None)
     assert _waits() == set()
     # the number beside the Bot and on the nav card is made of the same keys
     from routers import bots as router
@@ -136,13 +135,13 @@ def test_a_state_not_known_is_never_open_or_offered(client, monkeypatch):
     _reviewed("CR-2", at=_now(), blocking=True)
     _refresh()
     for got in _table(client).values():
-        assert (got["status"], got["group"], got["why"], got["can_approve"]) == ("unknown", "reviewing", "unknown", False)
+        assert (got["status"], got["cr"]["code"], got["waits"]) == ("unknown", "unknown", False)
     assert _waits() == set()
     # a word the source passed on as it is, and a record without one, are not open either
     live.status = "half-open"
     _refresh()
     assert {r["status"] for r in _table(client).values()} == {"unknown"}
-    assert review_table._recorded({"key": "k", "status": None}, []) == ("unknown", False)
+    assert review_table._recorded({"key": "k", "status": None}, []) == "unknown"
     # read long ago it still is not known, whatever the review recorded
     kept = review_live.load(BOT)
     kept["crux:CR-1"]["state_at"] = (_now() - timedelta(days=1)).isoformat()
@@ -152,24 +151,22 @@ def test_a_state_not_known_is_never_open_or_offered(client, monkeypatch):
 
 # ── B. the revision ──────────────────────────────────────────────────────────
 
-def test_a_newer_revision_is_shown_and_blocks_approval(client):
+def test_a_newer_revision_is_named_and_waits_for_the_bot(client):
     live = LiveSource(facts={"revision": 2})
     inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now() - timedelta(hours=1), blocking=False)
     _refresh()
-    assert _table(client)["CR-1"]["can_approve"] is True and _table(client)["CR-1"]["newer_revision"] is None
+    assert _table(client)["CR-1"]["advice"] == "approve"
     live.facts = {"revision": 3}
     _refresh()
     got = _table(client)["CR-1"]
-    assert (got["newer_revision"], got["revision"], got["can_approve"], got["group"], got["why"]) == \
-        (3, 2, False, "reviewing", "newer")
-    assert _waits() == set()
-    assert [(c["what"], c["revision"]) for c in got["changes"]] == [("revision", 3)]
+    assert (got["newest"], got["revision"], got["advice"]) == (3, 2, "wait_bot")
+    assert _waits() == {"approve:crux:CR-1"}, "still the person's to approve"
     # the Bot reviewed it: the row is that review's, and approval is offered again
     _put("review", _now(), stage="done", outcome="done", thread="crux:CR-1@3", key="crux:CR-1", source="crux",
          change="CR-1", revision=3, status="open", refs=[], comments=[])
     got = _table(client)["CR-1"]
-    assert (got["revision"], got["newer_revision"], got["can_approve"]) == (3, None, True)
+    assert (got["revision"], got["newest"], got["advice"]) == (3, 3, "approve")
 
 
 def test_the_sources_say_the_current_revision(tmp_path):
@@ -253,7 +250,7 @@ def _look(now=None) -> int:
 
 
 def _bug(tc, change="CR-1") -> dict:
-    return next(f for f in _table(tc)[change]["findings"] if f["kind"] == "blocking")
+    return next(f for f in _table(tc)[change]["findings"] if f["problem"])
 
 
 def _merged_pair(src: Code) -> None:
@@ -271,15 +268,14 @@ def test_a_problem_a_later_change_fixed_leaves_the_list_naming_it(client, model)
     inputs.register_review_source("crux", src)
     _merged_pair(src)
     _refresh()
-    assert _bug(client)["group"] == "unfixed" and _waits() == {"unfixed:crux:CR-1#r2p2"}
+    assert _bug(client)["fix"] == "unsure" and _waits() == set()
     assert _look() == 1
     got, bug = _table(client)["CR-1"], _bug(client)
-    assert (bug["group"], bug["fixed_since"], bug["check"]["verdict"]) == ("fixed", "bot", "gone")
+    assert (bug["fix"], bug["fixed_since"], bug["check"]["verdict"]) == ("fixed", "bot", "gone")
     # the one merged after it that touched the file, not the one merged before it
     assert [c["change"] for c in bug["check"]["by"]] == ["CR-2"]
     assert bug["check"]["why"] == "The cache is bounded now." and bug["state"] == "open", "the site's word is unchanged"
-    assert got["group"] == "done" and got["advice"] == "none" and _waits() == set()
-    assert (got["changes"][-1]["what"], got["changes"][-1]["by"]) == ("fixed", ["CR-2"])
+    assert got["comments"]["fix"] == "fixed" and got["comments"]["open"] == 0
     # nothing but reads: no comment is resolved, by any name
     assert {c[0] for c in src.calls} == {"state", "comments"}
     assert _look(_now() + timedelta(days=1)) == 0, "off the list: not looked at again"
@@ -307,8 +303,8 @@ def test_still_there_is_asked_once_per_text_of_the_file(client, model):
     _reviewed("CR-1", at=_now() - timedelta(hours=10), files=_files())
     assert _look() == 1
     first = _bug(client)
-    assert (first["group"], first["check"]["verdict"], first["fixed_since"]) == ("unfixed", "there", None)
-    assert first["check"]["looked_at"] and _waits() == {"unfixed:crux:CR-1#r2p2"}
+    assert (first["fix"], first["check"]["verdict"], first["fixed_since"]) == ("open", "there", None)
+    assert first["check"]["looked_at"]
     assert _look() == 0, "nothing new: not even the file is read"
     # after a while the file is read again; unchanged, the model is not asked again
     later = _now() + timedelta(seconds=after.LOOK_EVERY_S + 1)
@@ -335,7 +331,7 @@ def test_what_cannot_be_read_is_unsure_and_stays(client, model, monkeypatch):
     inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now(), files=_files())
     assert _look() == 1 and model.asked == []
-    assert _bug(client)["check"]["verdict"] == "unsure" and _waits() == {"unfixed:crux:CR-1#r2p2"}
+    assert _bug(client)["check"]["verdict"] == "unsure" and _bug(client)["fix"] == "unsure"
     # too long to be read whole
     src.text = "x" * (after.FILE_CHARS + 1)
     assert _look(_now() + timedelta(days=1)) == 1 and model.asked == [] and _bug(client)["check"]["verdict"] == "unsure"
@@ -437,22 +433,22 @@ def test_the_person_has_the_last_word_until_the_code_changes(client, model):
     _look()
     choose = lambda c: client.post(f"/api/bots/{BOT}/reviews/choice", json={"item": "crux:CR-1#r2p2", "choice": c})  # noqa: E731
     assert choose("not_fixed").status_code == 200
-    assert _bug(client)["group"] == "unfixed" and _waits() == {"unfixed:crux:CR-1#r2p2"}
+    assert _bug(client)["fix"] == "open"
     # whatever they choose about it next, it is not fixed
     assert choose("no_follow").status_code == 200
-    assert (_bug(client)["fixed_since"], _bug(client)["group"]) == (None, None)
+    assert (_bug(client)["fixed_since"], _bug(client)["fix"]) == (None, "left")
     assert choose("not_fixed").status_code == 200
     # the same text, or one that came before they said it: the Bot does not say it again
     src.text = "cache = Bounded(3)\n"
     assert _look() == 1 and _look() == 0
-    assert _look(_now() + timedelta(days=1)) == 1 and len(model.asked) == 1 and _bug(client)["group"] == "unfixed"
+    assert _look(_now() + timedelta(days=1)) == 1 and len(model.asked) == 1 and _bug(client)["fix"] == "open"
     # the code changed again, and now it is gone
     src.text = "cache = Bounded(5)\n"
     _look(_now() + timedelta(days=1))
-    assert _bug(client)["fixed_since"] == "bot" and _waits() == set()
+    assert _bug(client)["fixed_since"] == "bot"
     # and the other way round
     assert choose("not_fixed").status_code == 200 and choose("fixed").status_code == 200
-    assert _bug(client)["fixed_since"] == "person" and _waits() == set()
+    assert _bug(client)["fixed_since"] == "person" and _bug(client)["fix"] == "fixed"
 
 
 @pytest.mark.parametrize("how", ["a known change", "long after"])
@@ -519,7 +515,7 @@ def test_no_usable_answer_is_unsure_and_not_asked_again(client, model):
     _reviewed("CR-2", at=_now(), files=_files())
     model.answer = StructuredOutputError("truncated", "", "too long")
     assert _look() == 2, "one bad answer does not end the round"
-    assert _bug(client)["check"]["verdict"] == "unsure" and _bug(client)["group"] == "unfixed"
+    assert _bug(client)["check"]["verdict"] == "unsure" and _bug(client)["fix"] == "unsure"
     assert _look(_now() + timedelta(days=1)) == 2 and len(model.asked) == 2
 
 
@@ -666,50 +662,32 @@ def test_github_reads_the_file_on_the_base_branch_and_names_merged_pull_requests
     assert all(c["method"] == "GET" for c in gh.calls)
 
 
-# ── D. what changed, and how old the state is ────────────────────────────────
+# ── D. when it was merged, and how old the state is ────────────────────────────────
 
-def test_what_changed_is_kept_with_its_time(client):
-    src = LiveSource()
-    inputs.register_review_source("crux", src)
-    _reviewed("CR-1", at=_now() - timedelta(hours=5), blocking=False)
-    _refresh()
-    assert _table(client)["CR-1"]["changes"] == []
-    src.approved, src.facts = True, {"approved_by": ["dana"], "revision": 2}
-    _refresh()
-    merged = (_now() - timedelta(hours=2)).isoformat()
-    src.status, src.facts = "merged", {**src.facts, "changed_at": merged}
-    _refresh()
-    _refresh()
-    got = _table(client)["CR-1"]
-    assert [(c["what"], c["by"]) for c in got["changes"]] == [("approved", ["dana"]), ("merged", [])]
-    assert got["changes"][1]["at"] == merged and got["changes"][1]["seen"] > merged
-    assert got["approved_by"] == ["dana"]
-    # a comment written after the merge moves the source's time, not when it was merged
-    src.facts = {**src.facts, "changed_at": _now().isoformat()}
-    kept = review_live.load(BOT)["crux:CR-1"]
-    entry = dict(kept)
-    review_live._take_state(entry, {**kept["state"], "changed_at": src.facts["changed_at"]}, {}, "t")
-    assert entry["state"]["changed_at"] == merged and len(entry["changes"]) == 2
+def test_when_it_was_merged_does_not_move_with_a_later_comment():
+    entry: dict = {}
+    review_live._take_state(entry, {"status": "open", "approved": True, "approved_by": ["dana"], "revision": 2}, "t0")
+    review_live._take_state(entry, {"status": "merged", "changed_at": "t1", "revision": 2}, "t2")
+    review_live._take_state(entry, {"status": "merged", "changed_at": "t3", "revision": 2}, "t4")
+    assert (entry["state"]["changed_at"], entry["state_at"]) == ("t1", "t4")
+    # who approved could not be read those times: as before, but never of another revision
+    assert entry["state"]["approved_by"] == ["dana"]
+    review_live._take_state(entry, {"status": "merged", "revision": 3}, "t5")
+    assert (entry["state"]["approved"], entry["state"]["approved_by"]) == (False, None)
 
 
-def test_news_that_holds_no_longer_goes(client):
+def test_a_cancelled_change_opened_again_is_seen_once_the_hour_is_over(client):
     src = LiveSource(status="abandoned")
     inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now(), blocking=False)
     _refresh()
-    assert [c["what"] for c in _table(client)["CR-1"]["changes"]] == ["cancelled"]
-    # opened again: seen once the hour is over (it is only read for that)
-    src.status, src.approved = "open", True
+    src.status = "open"
     n = len(src.calls)
     _refresh()
-    assert len(src.calls) == n
+    assert len(src.calls) == n, "this source has no queue that would say so"
     asyncio.run(review_live.refresh(BOT, now=_now() + timedelta(seconds=review_table.GIVEN_UP_EVERY_S + 60)))
     got = _table(client)["CR-1"]
-    assert (got["status"], [c["what"] for c in got["changes"]]) == ("open", ["approved"])
-    src.approved = False
-    _refresh()
-    got = _table(client)["CR-1"]
-    assert (got["group"], got["changes"]) == ("approve", [])
+    assert (got["status"], got["waits"]) == ("open", True)
 
 
 def test_an_approval_that_could_not_be_read_stays_as_it_was(client, tmp_path):
@@ -719,12 +697,9 @@ def test_an_approval_that_could_not_be_read_stays_as_it_was(client, tmp_path):
     _refresh()
     src.approved, src.facts = True, {"approved_by": ["dana"]}
     _refresh()
-    before = _table(client)["CR-1"]
     src.approved, src.facts = None, {}
     _refresh()
-    got = _table(client)["CR-1"]
-    assert (got["approved"], got["approved_by"], got["changes"]) == (True, ["dana"], before["changes"])
-    assert before["changes"][0]["what"] == "approved"
+    assert _table(client)["CR-1"]["approved_by"] == ["dana"]
     # the internal source says so when the read fails
     from core.mcp_stdio_client import McpToolError
     server = FollowServer()
@@ -752,14 +727,6 @@ def test_the_persons_refresh_reads_a_cancelled_change_too(client):
     assert _table(client)["CR-1"]["status"] == "open"
 
 
-def test_who_had_approved_before_the_first_read_is_no_news(client):
-    inputs.register_review_source("crux", LiveSource(status="merged", approved=True))
-    _reviewed("CR-1", at=_now(), status="merged")
-    _refresh()
-    assert review_live.load(BOT)["crux:CR-1"]["state"]["approved"] is True
-    assert _table(client)["CR-1"]["changes"] == []
-
-
 def test_an_abandoned_change_is_read_last_and_not_said_to_be_old():
     now = _now()
     base = {"kind": "review", "stage": "done", "outcome": "done", "source": "crux", "revision": 2, "status": "open",
@@ -768,9 +735,9 @@ def test_an_abandoned_change_is_read_last_and_not_said_to_be_old():
     entry = lambda status, age: {"state": {"status": status, "approved": False},  # noqa: E731
                                  "state_at": (now - timedelta(seconds=age)).isoformat(), "details": {}}
     kept = {"crux:GONE": entry("abandoned", 4000), "crux:MERGED": entry("merged", 400), "crux:OPEN": entry("open", 400)}
-    assert [r["change"] for r, _g in review_live._due(records, kept, now)] == ["OPEN", "MERGED", "GONE"]
+    assert [t.record["change"] for t in review_live._due(records, kept, now)] == ["OPEN", "MERGED", "GONE"]
     rows = {r["change"]: r for r in review_table.rows(records, kept, now=now)["rows"]}
-    assert (rows["GONE"]["stale"], rows["GONE"]["read_late"]) == (False, False)
+    assert (rows["GONE"]["cr"]["code"], rows["GONE"]["read_late"]) == ("cancelled", False)
 
 
 def test_two_problems_of_one_change_are_told_apart(client, model):
@@ -787,21 +754,8 @@ def test_two_problems_of_one_change_are_told_apart(client, model):
     assert _look() == 2
     table = client.get(f"/api/bots/{BOT}/reviews").json()
     (got,) = table["rows"]
-    assert [(f["title"], f["group"]) for f in got["findings"] if f["kind"] == "blocking"] == \
-        [("Never evicts", "fixed"), ("Not thread-safe", "unfixed")]
-    assert (got["changes"][-1]["what"], got["changes"][-1]["title"]) == ("fixed", "Never evicts")
-    assert got["blocking_open"] == 1
-
-
-def test_the_first_read_after_a_misread_word_says_it_was_cancelled(client):
-    """A store written while the word was read as open."""
-    from tests.test_bots_review_table import _store
-    now = _now()
-    inputs.register_review_source("crux", LiveSource(status="abandoned"))
-    _reviewed("CR-1", at=now, blocking=False)
-    _store({"crux:CR-1": {"state": {"status": "open", "approved": False}, "state_at": now.isoformat(), "details": {}}})
-    _refresh()
-    assert [c["what"] for c in _table(client)["CR-1"]["changes"]] == ["cancelled"]
+    assert [(f["title"], f["fix"]) for f in got["findings"]] == [("Never evicts", "fixed"), ("Not thread-safe", "open")]
+    assert (got["comments"]["open"], got["comments"]["fix"]) == (1, "open"), "the worst of them is the row's"
 
 
 def test_a_state_older_than_two_rounds_says_so():
@@ -814,6 +768,6 @@ def test_a_state_older_than_two_rounds_says_so():
         now=now, stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s())["rows"][0]
     assert row(every)["read_late"] is False
     late = row(every * 2.5)
-    assert late["read_late"] is True and late["stale"] is False and late["can_approve"] is True
-    assert row(every * 4)["stale"] is True
+    assert (late["read_late"], late["cr"]["code"], late["advice"]) == (True, "unchecked", "approve")
+    assert (row(every * 4)["cr"]["code"], row(every * 4)["advice"]) == ("unread", "look")
     assert row(every * 50, "merged")["read_late"] is False, "nothing left to read"

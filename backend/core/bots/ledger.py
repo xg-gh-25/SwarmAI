@@ -61,7 +61,8 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
 - ``review`` — one revision of one change a review Bot took up (core/bots/review):
   ``{thread, key, revision, stage}`` with ``stage`` ``drafted`` (the refs of the drafts just
   written, before anything else), ``publishing`` (written right before its one publish
-  attempt, when the person chose that the Bot publishes) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``view``,
+  attempt, when the person chose that the Bot publishes) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``left_refs`` (drafts a failed
+  write left on the change), ``view``,
   ``findings``, ``for_you``, ``published``, ``publish``, ``actions``, ``files`` (name and
   sha256 of each file fetched, never its text), ``context``, ``source``, ``change``,
   ``url``, ``status``, ``pending_at``, ``first_seen``, ``drafted_at``, the source's
@@ -70,12 +71,11 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   page's table reads, ``core.bots.review_table``); the change's cursor
   is the last revision with a ``done`` one (``review.cursor``);
 - ``review_choice`` ``{item, key, choice, by}`` — what the person chose on a review
-  Bot's Work page about one comment or one item kept for them (``item``, the id the table
-  gives it, ``core.bots.review_table``; ``key`` its change): ``no_follow`` (a blocking
-  comment merged without the fix is not followed up), ``todo`` (followed up in a ToDo),
-  ``fixed`` or ``not_fixed`` (whether it is fixed since, over what the Bot
-  found in the code), ``ignore`` or ``sent`` (a kept item ignored, or taken to the change by
-  the person); ``by`` ``person``. The newest choice of an item is the one that holds;
+  Bot's page about one problem (``item``, the id the table gives it,
+  ``core.bots.review_table``; ``key`` its change): ``no_follow`` (not followed up), ``handed``
+  (a chat was started to follow it up), ``fixed`` or ``not_fixed`` (whether it is fixed since,
+  over what the Bot found in the code); ``by`` ``person``. The newest choice of an item is the
+  one that holds. An older version's also say ``todo``, ``ignore`` or ``sent``;
 - an older version's ``class_change`` records and ``auto_send`` action rows (its
   automatic replies) stay as they are: read as history, never written now.
 
