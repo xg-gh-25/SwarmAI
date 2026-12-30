@@ -338,10 +338,11 @@ the full rule + concrete anti-example before writing security-surface code. (SOU
   work to, not in batches, not "once at the end", not because the change is large, risky or
   deletes a lot.** A task, plan or design I write asks for no wider run either; feeling unsure
   means one more test of the change, or a review. A list from a directory, a glob, `ls` or
-  `grep -l` is not a scope. While writing a fix: the tests just written, plus a mutation check
-  (revert the fix, the test goes red: `"$SWARM_BACKEND_BIN" py -m scripts.mutation_check
-  <spec.json> -- <test command>`, any language; it always restores the file). The same scope runs
-  at most twice per task (red, then green).
+  `grep -l` is not a scope. While writing a fix: the tests just written, plus one mutation
+  check per defect (take the fix out, its test goes red: `"$SWARM_BACKEND_BIN" py -m
+  scripts.mutation_check <spec.json> -- <test command>`; it restores the file); for a new
+  feature at most five rules, those whose silent loss would do harm. The same scope runs at
+  most twice per task (red, then green).
   How to run one: serially, under a wall-clock cap shorter than the Bash timeout
   (`"$SWARM_BACKEND_BIN" py -m scripts.capped 100 -- <command>` ends the whole process group; a
   runner's own per-test timeout is no cap), its whole output in a file (`> <log> 2>&1; echo
