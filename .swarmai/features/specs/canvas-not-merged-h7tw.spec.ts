@@ -1,32 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { freshTab } from './chat-helpers';
+import { fillRepo } from './walk-repo';
 
-// The repository the chat works in: beside the app's workspace, bound to a Brain by the start
-// state (fixtures/bound_repo/seed.py).
 // The scripted model (fixtures/model/scripts/not-merged*.yaml) does the rest as an agent does:
 // session_worktree create, a script, sed, cp, commits, then session_worktree land.
-const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-
-function fillRepo() {
-  const data = process.env.SWARM_DATA_DIR;
-  expect(data, 'the app target sets SWARM_DATA_DIR').toBeTruthy();
-  const repo = join(data!, 'walk-repo');
-  rmSync(repo, { recursive: true, force: true });              // both windows walk in one app
-  mkdirSync(repo, { recursive: true });
-  const git = (...a: string[]) => execFileSync('git', ['-C', repo, ...a]);
-  git('init', '-q', '-b', 'main');
-  git('config', 'user.name', 'walk');
-  git('config', 'user.email', 'walk@example.invalid');
-  for (const n of ['one', 'two', 'three']) writeFileSync(join(repo, `${n}.md`), `page ${n}\n`);
-  writeFileSync(join(repo, 'README.md'), 'the old words\n');
-  git('add', '-A');
-  git('commit', '-qm', 'start');
-  writeFileSync(join(data!, 'walk.png'), Buffer.from(PNG, 'base64'));
-}
-
 test('work a script did in the chat\'s own worktree is under Not merged yet, then under Landed', { tag: '@start:bound-repo' }, async ({ page }) => {
   test.setTimeout(180_000);
   fillRepo();

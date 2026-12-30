@@ -13,8 +13,8 @@ acceptance screenshots from the session's record of its files (below).
   work moves from here to **Landed**.
 - **Files changed** — each persisted ``turn_changes`` block (the turn's "N files
   changed" card, core/turn_changes), exactly as recorded: one group per turn.
-- **Landed** — the session's landings, read from the stamp ``session_worktree land``
-  writes into git (core/session_landings, design
+- **Landed** — the session's landings, what it brought in from a Hive included, read from
+  the stamp a landing writes into git (core/session_landings, design
   docs/design/2026-10-25-turn-result-card.md §5.3): newest LANDED_MAX within
   LANDED_DAYS, each checked against git. The transcript is never read for them.
 - **Feature checks** — the Feature Map walks the session replayed, per repo
@@ -35,7 +35,7 @@ transcript rev moved (schema v15 transcript_revs, at most INCR_ROWS / INCR_BYTES
 a deletion, a change older than the window or a bigger increment re-reads the window.
 Facts are cached per session in an LRU bounded by bytes (CACHE_BYTES). Landings are
 cached per session by the bound checkouts' branch tips (a landing moves a tip), at
-most LANDED_TTL_S.
+most LANDED_TTL_S; a read that did not get everything is not kept.
 
 ``working_repo`` is the terminal's default location from the same window: the newest
 card's first bound-repo gitRoot, its landings before its rows
@@ -352,9 +352,11 @@ def _landed(session_id: str) -> dict:
             return hit[2]
     res = session_landings.read_session(
         session_id, deadline=session_landings.Deadline(LANDED_BUDGET_S),
-        cap=session_landings.CANVAS_CAP, since_days=LANDED_DAYS, limit=LANDED_MAX)
+        since_days=LANDED_DAYS, limit=LANDED_MAX)
     out = {"landed": res["landed"], "landedTruncated": res["truncated"],
            "unverified": res["unverified"], "unknown": res["unknown"]}
+    if res["unknown"]:
+        return out                  # read again the next time it is looked at
     with _LANDED_LOCK:
         _LANDED[session_id] = (tips, now, out)
         _LANDED.move_to_end(session_id)

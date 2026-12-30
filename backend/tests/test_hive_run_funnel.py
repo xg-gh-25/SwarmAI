@@ -258,8 +258,8 @@ def test_agent_lands_protected_but_not_git_executing_paths(env, monkeypatch):
     r = c.post(f"/runs/{DID}/return/land", json={"session": SID, "why": "reviewed the diff",
                                                  "key": "0123456789abcdef", "tip": "a" * 40})
     assert r.status_code == 200, r.text
-    _did, _key, _tip, allow_git_exec, _summary, reviewed = calls[-1]
-    assert allow_git_exec is False and reviewed == []
+    _did, _key, _tip, allow_git_exec, _summary, reviewed, session, _turn = calls[-1]
+    assert allow_git_exec is False and reviewed == [] and session == SID
     e = rc.entries(st.load(DID))[-1]
     assert (e["by"], e["decision"], e["why"]) == ("agent", "land", "reviewed the diff")
     # the git gate in land itself: hooks are refused, a reviewed protected path goes on
@@ -309,7 +309,7 @@ def test_the_dispatchers_reviewed_files_reach_land_and_its_land_entry(env, monke
         "session": SID, "why": "read the agent settings diff", "key": "0123456789abcdef", "tip": "a" * 40,
         "reviewed": [".claude/settings.json"]})
     assert r.status_code == 200, r.text
-    assert calls[-1][3:] == (False, None, [".claude/settings.json"])
+    assert calls[-1][3:6] == (False, None, [".claude/settings.json"])
     e = rc.entries(st.load(DID))[-1]
     assert (e["decision"], e["reviewed"]) == ("land", [".claude/settings.json"])
 

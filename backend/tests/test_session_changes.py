@@ -131,17 +131,17 @@ def test_turns_are_the_cards_newest_first_from_assistant_sent_rows_only(db, monk
 def test_landed_comes_from_session_landings_with_canvas_limits(db, monkeypatch):
     from core import session_landings
     asked = []
-    def _read(session_id, *, deadline, turn_id=None, cap, since_days, limit):
-        asked.append((session_id, turn_id, cap, since_days, limit))
+    def _read(session_id, *, deadline, since_days, limit):
+        asked.append((session_id, since_days, limit))
         return {"landed": [{"branch": "session/x", "new": "n" * 40}], "unverified": 2,
-                "truncated": True, "unknown": [{"repo": "r", "reason": "no-reflog"}]}
+                "truncated": True, "unknown": []}
     monkeypatch.setattr(session_landings, "read_session", _read)
     monkeypatch.setattr(sc, "_tips", lambda: (("/r", "refs/heads/main", "a" * 40),))
     out = sc.read("s1", db)
-    assert asked == [("s1", None, session_landings.CANVAS_CAP, sc.LANDED_DAYS, sc.LANDED_MAX)]
+    assert asked == [("s1", sc.LANDED_DAYS, sc.LANDED_MAX)]
     assert out["landed"] == [{"branch": "session/x", "new": "n" * 40}]
     assert out["landedTruncated"] is True and out["unverified"] == 2
-    assert out["unknown"] == [{"repo": "r", "reason": "no-reflog"}]
+    assert out["unknown"] == []
     sc.read("s1", db)
     assert len(asked) == 1, "unchanged tips: cached"
     monkeypatch.setattr(sc, "_tips", lambda: (("/r", "refs/heads/main", "b" * 40),))

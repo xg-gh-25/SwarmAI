@@ -587,3 +587,12 @@ def test_a_discarded_runs_kept_copy_is_not_opened(hive, api, away, tmp_path, mon
     _keep(tmp_path, monkeypatch, ROUND_1)
     monkeypatch.setattr(remote_router, "closed_for", lambda row, write: swarm_out_remote.RemoteError(410, "closed"))
     assert api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=5").status_code == 410
+
+
+def test_an_accepted_runs_card_is_still_read_again(hive, api, monkeypatch):
+    """Its landings are only looked for in git: no write to the run, unlike a message."""
+    monkeypatch.setattr(remote_router, "closed_for",
+                        lambda row, write: swarm_out_remote.RemoteError(409, "read only") if write else None)
+    assert api.post(f"{BASE}/chat/sessions/{SID}/turns/{'0' * 32}/landings", json={}).status_code \
+        == 404                                  # the stand-in Hive's own answer: it was asked
+    assert api.post(f"{BASE}/chat/stop/{SID}", json={}).status_code == 409

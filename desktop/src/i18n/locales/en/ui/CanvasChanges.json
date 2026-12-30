@@ -15,7 +15,7 @@
   "destRewound": "{{dest}} was reset or rewound since.",
   "onDest": "on {{dest}}",
   "notOnDest": "not on {{dest}}",
-  "landingsUnreadable": "Could not read landings in {{repo}} ({{reason}}).",
+  "landingsUnread": "Some landings could not be read yet. They are read again when you open or refresh Changes.",
   "moreLandings": "More landings may exist than are listed.",
   "unverified_one": "{{count}} landing record could not be verified.",
   "unverified_other": "{{count}} landing records could not be verified.",

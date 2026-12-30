@@ -969,3 +969,15 @@ features:
       - backend/core/brain_find_further.py
       - desktop/src/components/places/brain/SearchBrains.tsx
     spec: specs/brain-search-m4xz.spec.ts
+  - id: chat-hive-landing-q3vd
+    title: A change a chat brought in from a Hive is on that reply's card and in its Canvas
+    reach: Let a chat bring in the change of a run on a Hive, read the Changes card under its reply, open the Canvas Changes tab; then open a chat whose card could not read what was merged
+    expect: The card names what was done, the repository and that it is on main, and shows the file's difference; Canvas lists the same under Landed; a card that could not read it says so in one line, and shows the landing once it is looked at, also after a reload
+    target: app
+    owns:
+      - .swarmai/features/fixtures/bound_repo/
+      - .swarmai/features/fixtures/model/scripts/hive-landing.yaml
+      - backend/core/session_landings.py
+      - backend/core/turn_changes.py
+      - desktop/src/pages/chat/components/ChangesCard.tsx
+    spec: specs/chat-hive-landing-q3vd.spec.ts

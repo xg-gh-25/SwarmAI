@@ -1214,7 +1214,8 @@ def _run_command(args) -> int:
             print(json.dumps({"ok": False, "detail": f"cannot read the summary file: {type(e).__name__}"}))
             return 1
         return _call("POST", path + "/return/land", {**actor, "key": args.key, "tip": args.tip,
-                                                     "summary": summary, "reviewed": args.reviewed},
+                                                     "summary": summary, "reviewed": args.reviewed,
+                                                     "turn": os.environ.get("SWARM_TURN_ID")},
                      timeout=300)
     if args.cmd == "rerun":
         text = open(args.text_file, encoding="utf-8").read()

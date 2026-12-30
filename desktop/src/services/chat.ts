@@ -1,4 +1,4 @@
-import type { ChatRequest, StreamEvent, ChatSession, ChatMessage, PermissionResponse, StreamingStateEntry, AskUserQuestion, ContentBlock, SessionActivity } from '../types';
+import type { ChatRequest, StreamEvent, ChatSession, ChatMessage, PermissionResponse, StreamingStateEntry, AskUserQuestion, ContentBlock, SessionActivity, TurnChangesContent } from '../types';
 import { toEditorContextPayload } from '../utils/uiContext';
 
 /** Raw snake_case shape of a streaming-state entry as emitted by the backend.
@@ -802,6 +802,15 @@ export const chatService = {
       validateStatus: (s: number) => s === 200 || s === 404,
     });
     return response.status === 200 ? (response.data?.diff ?? null) : null;
+  },
+
+  /** The card of a turn whose landings could not be read as it ended, read again: with them,
+   *  or as it was when they still cannot be; null when there is no such card. */
+  async rereadLandings(sessionId: string, turnId: string): Promise<TurnChangesContent | null> {
+    const response = await api.post<{ block: Record<string, unknown> }>(
+      remotePath(sessionId, `/chat/sessions/${sessionId}/turns/${turnId}/landings`), {},
+      { ...remoteWrite(sessionId), validateStatus: (s: number) => s === 200 || s === 404 });
+    return response.status === 200 ? toCamelCaseContentBlock(response.data.block) as unknown as TurnChangesContent : null;
   },
 
   /** Cache for the turn-measured first page: ETag + body + hasMore (a 304 must

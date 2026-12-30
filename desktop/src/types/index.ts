@@ -447,6 +447,8 @@ export interface TurnLanding {
   /** the branch it was merged into (the checkout's branch, not always `main`) */
   dest: string;
   branch: string;
+  /** a Hive's change: what was done, its run's title (`branch` then only names the run) */
+  title?: string;
   onto: string;
   new: string;
   count: number;
@@ -471,7 +473,8 @@ export interface TurnChangesContent {
   landedTruncated?: boolean;
   /** landing records that did not hold against git */
   unverified?: number;
-  /** repos whose landings could not be read, and why */
+  /** landings that could not be read as the turn ended (one entry per repo on an older
+   *  card): read again when the card is looked at (chatService.rereadLandings) */
   unknown?: { repo: string; reason: string }[];
 }
 

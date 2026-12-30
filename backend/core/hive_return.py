@@ -1571,7 +1571,8 @@ def _summary(summary: Optional[str]) -> Optional[str]:
 
 
 def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
-         summary: Optional[str] = None, reviewed: Optional[list[str]] = None) -> dict[str, Any]:
+         summary: Optional[str] = None, reviewed: Optional[list[str]] = None,
+         session: Optional[str] = None, turn: Optional[str] = None) -> dict[str, Any]:
     """Land the prepared tip the person or the dispatching agent reviewed (a branch that was
     only behind the upstream the commits build on, ``catch_up``, is fast-forwarded there
     first, under the repository's landing lock): landing is the
@@ -1593,8 +1594,21 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
     ancestor of the branch head (``_settle_on_branch``) makes no commit: it lands as
     "already on <branch>" and the run settles as after any landing; a merge tree equal to
     the branch's tree with the tip not on the branch is refused. A run that returns an
-    answer or a document has nothing prepared to land (``prepare`` refuses it)."""
-    summary = _summary(summary)
+    answer or a document has nothing prepared to land (``prepare`` refuses it).
+    *session* / *turn*: whose command this is, for the landing's stamp (that turn's card and
+    that chat's Canvas show it, core/session_landings); a landing nobody's turn made has none."""
+    from core.session_landings import UNDER_WAY, named
+    by = named(session, turn)
+    UNDER_WAY.append(by)
+    try:
+        return _land(dispatch_id, key, tip, allow_git_exec, _summary(summary), reviewed, by)
+    finally:
+        UNDER_WAY.remove(by)
+
+
+def _land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool, summary: Optional[str],
+          reviewed: Optional[list[str]], by: tuple[str, str]) -> dict[str, Any]:
+    """``land``'s checks, then its landing under the repository's lock."""
     state = _prepared(dispatch_id, key, tip)
     repo = Path(state["repo"])
     if _git(repo, "rev-parse", "--verify", "--quiet", f"{state['ref']}^{{commit}}").stdout.decode().strip() != tip:
@@ -1618,13 +1632,14 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
     try:
         with landing_lock(repo):
             return _land_locked(dispatch_id, key, tip, state, repo, branch, held, allow_git_exec,
-                                summary, by_hand)
+                                summary, by_hand, by)
     except RunLockTimeout:
         raise ReturnError("another landing into this repository is running; land again in a moment") from None
 
 
 def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], repo: Path, branch: str,
-                 held: list[str], allow_git_exec: bool, summary: Optional[str], by_hand: str) -> dict[str, Any]:
+                 held: list[str], allow_git_exec: bool, summary: Optional[str], by_hand: str,
+                 by: tuple[str, str]) -> dict[str, Any]:
     """``land``'s steps that move the branch, under the repository's landing lock."""
     from core import swarm_out, upstream_start
     head = _out(repo, "rev-parse", "--verify", f"{branch}^{{commit}}")
@@ -1700,12 +1715,11 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
     if _target_branch(repo, None) != branch:
         raise ReturnError(f"{repo} no longer has {branch.replace('refs/heads/', '')} checked out (it was "
                           "switched while landing); nothing landed, switch back and land again")
-    # the landing's record, as session_worktree stamps it (design 2026-10-25-turn-result-card §3)
-    from scripts import session_worktree as sw
-    skey, turn = sw._attribution()
-    stamp = f"swarm-land hive/{dispatch_id} session={skey} turn={turn} onto={head}"
+    # the landing's record, as session_worktree stamps it (design 2026-10-25-turn-result-card
+    # §3); *by* is the command's, never this process's: the daemon has no turn of its own
+    from core.session_landings import stamp
     m = subprocess.run(["git", *_SAFE, "-c", "core.logAllRefUpdates=always", "merge", "--ff-only", "-q", new],  # lifetime: a short local git command; starts no long-lived children
-                       cwd=str(repo), env={**os.environ, "GIT_REFLOG_ACTION": stamp, "LC_ALL": "C"},
+                       cwd=str(repo), env={**os.environ, "GIT_REFLOG_ACTION": stamp(f"hive/{dispatch_id}", head, by), "LC_ALL": "C"},
                        capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
     if m.returncode != 0:
         logger.warning("hive_return: ff into %s refused: %s", branch, m.stderr.decode("utf-8", "replace")[:300])

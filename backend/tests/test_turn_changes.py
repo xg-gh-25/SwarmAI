@@ -602,27 +602,29 @@ def test_git_reads_never_take_optional_locks(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_rows_and_landings_share_one_finish_budget(repo, monkeypatch):
-    """FINISH_BUDGET_S bounds the whole turn end: the landings read gets what the
-    rows left, not a fresh budget of its own."""
-    from core import session_landings
-    monkeypatch.setattr(tc, "FINISH_BUDGET_S", 0.3)
-
-    async def slow(self, raw):
-        await asyncio.sleep(0.2)
-    monkeypatch.setattr(TurnChanges, "_finish", slow)
+async def test_slow_rows_take_nothing_from_the_landings(repo, monkeypatch):
+    """The landings are read beside the rows, on their own time and pool: rows that use up
+    the turn end's budget (and hold every worker of theirs) leave the landing on the card,
+    and the turn's end waits for no more than the longer of the two."""
+    from core import executors, session_landings
+    monkeypatch.setattr(tc, "FINISH_BUDGET_S", 0.4)
     seen = {}
+    hold = [executors.get_pool("turn_changes").submit(time.sleep, 1.5) for _ in range(2)]
     monkeypatch.setattr(session_landings, "read_turn", lambda sid, turn, **k: seen.update(
-        left=k["deadline"].left()) or {"landed": [], "unverified": 0, "truncated": False,
-                                        "unknown": []})
+        left=k["deadline"].left()) or {"landed": [{"repo": "r", "branch": "session/x", "files": []}],
+                                        "unverified": 0, "truncated": False, "unknown": []})
     ctx = {"_turn_id": "t" * 32, "_turn_sw": True}
     t = TurnChanges.start([str(repo)], session_id="s1", turn_id="t" * 32, context=ctx)
     await t.ready()
     (repo / "a.py").write_text("changed\n")
     t.note_tool({"type": "tool_use", "name": "Write", "input": {"file_path": str(repo / "a.py")}})
-    await t.finish()
-    assert seen["left"] < 0.15, seen
-
+    began = time.monotonic()
+    block = await t.finish()
+    assert time.monotonic() - began < 1.2
+    assert [x["branch"] for x in block["landed"]] == ["session/x"] and block["files"] == []
+    assert seen["left"] > tc.LANDINGS_BUDGET_S - 1
+    for f in hold:
+        f.result()
 
 
 def test_deliverables_block_keeps_every_file():

@@ -219,7 +219,7 @@ async def proxy(sid: str, path: str, request: Request):
             raise e
         return kept
     try:
-        row, inst = await _target(sid, write=request.method != "GET")
+        row, inst = await _target(sid, write=route.write)
     except _OutOfReach as e:
         return await out_of_reach(e)
 

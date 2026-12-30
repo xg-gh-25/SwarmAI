@@ -229,7 +229,7 @@ def test_9_a_land_under_more_than_200_newer_entries_is_found_once(env):
         head = _g(env["repo"], "rev-parse", "HEAD").strip()
         log = env["repo"] / ".git" / "logs" / "refs" / "heads" / "main"
         with open(log, "a") as f:
-            for i in range(sl.TURN_CAP + 10):
+            for i in range(210):
                 f.write(f"{head} {head} t <t@t> {1800000000 + i} +0000\tnoise {i}\n")
         return await t.finish()
     block = asyncio.run(go())

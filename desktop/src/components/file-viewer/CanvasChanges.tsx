@@ -11,7 +11,8 @@
  *   - Files changed: each turn's "files changed" card, newest first, as recorded
  *     (what a card left off, older turns past the cap, and earlier messages that were
  *     not scanned are said, not guessed);
- *   - Landed: the session's landings, read from git's stamp (branch → destination,
+ *   - Landed: the session's landings, read from git's stamp (a Hive's change by its run's
+ *     title, a session's by branch → destination,
  *     commit count, still on the destination or not); what could not be read about
  *     them is said;
  *   - Feature checks: per repo, the Feature Map walks this session replayed (pass /
@@ -264,12 +265,13 @@ function LandingRow({ l, on, onSelect }: { l: SessionLanding; on: boolean; onSel
   return (
     <button type="button" data-testid="changes-landing"
       onClick={() => onSelect({ kind: 'landing', root: l.gitRoot, sha: l.new })}
-      title={`${l.branch} → ${l.dest} · ${l.new.slice(0, 9)}`} data-selected={on || undefined}
+      title={`${l.title ?? l.branch} → ${l.repo} · ${l.dest} · ${l.new.slice(0, 9)}`} data-selected={on || undefined}
       className={`w-full flex items-center gap-1.5 h-[26px] pl-[18px] pr-2 rounded-md text-left text-[12px] ${on ? SEL : HOVER}`}>
       <span className={`material-symbols-outlined icon-xs shrink-0 ${on ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-dim)]'}`} aria-hidden="true">merge</span>
-      <span className={`flex-1 min-w-0 truncate font-mono text-[11.5px] text-[var(--color-text)] ${on ? 'font-semibold' : ''}`}>
-        {l.branch} <span className="text-[var(--color-text-muted)]">→ {l.dest}</span>
+      <span className={`flex-1 min-w-0 truncate text-[var(--color-text)] ${l.title ? '' : 'font-mono text-[11.5px]'} ${on ? 'font-semibold' : ''}`}>
+        {l.title ?? <>{l.branch} <span className="text-[var(--color-text-muted)]">→ {l.dest}</span></>}
       </span>
+      <span data-testid="changes-landing-repo" className="shrink-0 max-w-[30%] truncate text-[11px] text-[var(--color-text-muted)]">{l.repo}</span>
       <span className="shrink-0 text-[11px] text-[var(--color-text-muted)]">{t('ui.CanvasChanges.commitCount', { count: l.count })}</span>
       <span className={CHIP} title={l.state === 'on' ? t('ui.CanvasChanges.destHasCommits', { dest: l.dest }) : t('ui.CanvasChanges.destRewound', { dest: l.dest })}>
         {l.state === 'on' ? t('ui.CanvasChanges.onDest', { dest: l.dest }) : t('ui.CanvasChanges.notOnDest', { dest: l.dest })}
@@ -368,7 +370,7 @@ function AcceptanceBlock({ run, selected, onSelect }: { run: AcceptanceRun; sele
 /** What could not be read about the session's landings, said rather than hidden. */
 function landedNotes(c: SessionChanges): string[] {
   return [
-    ...c.unknown.map((u) => i18n.t('ui.CanvasChanges.landingsUnreadable', { repo: u.repo, reason: u.reason })),
+    ...(c.unknown.length ? [i18n.t('ui.CanvasChanges.landingsUnread')] : []),
     ...(c.landedTruncated ? [i18n.t('ui.CanvasChanges.moreLandings')] : []),
     ...(c.unverified ? [i18n.t('ui.CanvasChanges.unverified', { count: c.unverified })] : []),
   ];
@@ -814,10 +816,10 @@ function ChangesView({ selected }: { selected: ChangesSelection }) {
   return (
     <div data-testid="changes-detail" className="h-full flex flex-col">
       <div className="flex items-center gap-2 min-w-0 h-9 px-3 border-b border-[var(--color-border)] text-[11.5px] text-[var(--color-text-muted)]"
-        title={file ? file.absolutePath || file.path : `${landing!.branch} → ${landing!.dest} · ${landing!.onto}..${landing!.new}`}
+        title={file ? file.absolutePath || file.path : `${landing!.title ?? landing!.branch} → ${landing!.dest} · ${landing!.onto}..${landing!.new}`}
         data-testid="changes-detail-title">
         {file ? <FileTypeIcon name={name} /> : <span aria-hidden="true" className="material-symbols-outlined icon-xs shrink-0 text-[var(--color-primary)]">merge</span>}
-        <span className="min-w-0 truncate text-[12.5px] font-semibold text-[var(--color-text)]">{file ? name : `${landing!.branch} → ${landing!.dest}`}</span>
+        <span className="min-w-0 truncate text-[12.5px] font-semibold text-[var(--color-text)]">{file ? name : landing!.title ?? `${landing!.branch} → ${landing!.dest}`}</span>
         <span data-testid="changes-state" className="shrink-0 whitespace-nowrap">· {state}</span>
         <span className="flex-1" />
         {file && <Delta ins={file.added} del={file.deleted} />}

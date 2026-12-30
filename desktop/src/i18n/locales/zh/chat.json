@@ -207,7 +207,9 @@
       "onBranch": "在 {{dest}} 上",
       "offBranch": "不在 {{dest}} 上",
       "moreCommits": "还有 {{n}} 个 commit",
-      "unknown": "读不到 {{repo}} 的合入记录（{{reason}}）。",
+      "unread": "这一轮合入了什么，暂时没读到。",
+      "unreadSome": "这一轮合入的内容，有一部分暂时没读到。",
+      "reading": "正在读取这一轮合入了什么…",
       "truncated": "可能还有更多合入，见 Canvas。",
       "unverified": "{{n}} 条合入记录核对不上。"
     },

@@ -140,6 +140,9 @@ const ROWS: Row[] = [
     local: (s) => [`/chat/compact/${s}`], path: (s) => `/chat/compact/${s}`, body: {} },
   { name: 'refreshSession', verb: 'post', call: (s) => chatService.refreshSession(s),
     local: (s) => [`/chat/refresh/${s}`], path: (s) => `/chat/refresh/${s}`, body: {} },
+  { name: 'rereadLandings', verb: 'post', call: (s) => chatService.rereadLandings(s, 't1'),
+    local: (s) => [`/chat/sessions/${s}/turns/t1/landings`, {}, { validateStatus: expect.any(Function) }],
+    path: (s) => `/chat/sessions/${s}/turns/t1/landings`, body: {} },
   { name: 'cancelPending', verb: 'delete', call: (s) => chatService.cancelPending(s, 'cid-1'),
     local: (s) => [`/chat/sessions/${s}/pending/cid-1`], path: (s) => `/chat/sessions/${s}/pending/cid-1` },
 ];
@@ -170,7 +173,7 @@ describe('every §5 method', () => {
       expect(args.slice(1)).toEqual(row.local(SID).slice(1));   // same config (query, validateStatus)
     } else if (row.verb === 'post') {
       expect(args[1]).toEqual(row.body);
-      expect(args[2]).toEqual({ headers: WRITE_HEADERS });
+      expect(args[2]).toMatchObject({ headers: WRITE_HEADERS });
     } else {
       expect(args[1]).toEqual({ headers: WRITE_HEADERS, data: {} });
     }

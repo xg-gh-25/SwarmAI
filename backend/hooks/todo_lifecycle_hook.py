@@ -81,8 +81,7 @@ def _output_part(session_id: str) -> dict:
 def _landing_part(session_id: str) -> dict:
     """The session's landings (canvas_changes pool)."""
     from core import session_landings as sl
-    res = sl.read_session(session_id, deadline=sl.Deadline(10), cap=sl.CANVAS_CAP,
-                          limit=_LANDINGS_MAX)
+    res = sl.read_session(session_id, deadline=sl.Deadline(10), limit=_LANDINGS_MAX)
     return {"landings": res["landed"],
             "partial": bool(res["truncated"] or res["unknown"] or res["unverified"])}
 
@@ -138,7 +137,7 @@ def _note(out: dict) -> str:
     lines = [f"[{datetime.now().strftime('%Y-%m-%d %H:%M')}] Session outcome: {count}"]
     for land in out["landings"]:
         subjects = "; ".join(s.get("subject", "") for s in (land.get("subjects") or [])[:3])
-        lines.append(f"  - {land.get('branch')} → {land.get('dest')}: {subjects}")
+        lines.append(f"  - {land.get('title') or land.get('branch')} → {land.get('dest')}: {subjects}".rstrip(": "))
     return "\n".join(lines[:_NOTE_LINES + 1])
 
 

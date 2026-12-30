@@ -254,12 +254,25 @@ describe('Changes tab (this session\'s transcript)', () => {
     expect(await screen.findByText(/5 more files/)).toBeTruthy();
   });
 
+  it("a Hive's change reads by its run's title, in the list and when opened", async () => {
+    const [l] = CHANGES.landed;
+    treeDiff.mockResolvedValue('@@ -1 +1 @@\n+landed');
+    await load({ ...CHANGES, landed: [{ ...l, branch: 'hive/so_0123456789ab', title: 'Sign-in keeps the draft' }] });
+    render(<Tab />);
+    const row = await screen.findByTestId('changes-landing');
+    expect(row.textContent).toMatch(/Sign-in keeps the draft.*swarmai.*2 commits.*on main/);
+    fireEvent.click(row);
+    const title = await screen.findByTestId('changes-detail-title');
+    expect(title.textContent).toMatch(/Sign-in keeps the draft.*swarmai/);
+    expect(document.body.innerHTML).not.toContain('so_0123456789ab');
+  });
+
   it('what could not be read about landings is said', async () => {
     await load(CHANGES);
     render(<Tab />);
     const notes = (await screen.findAllByTestId('changes-landed-note')).map((n) => n.textContent).join(' ');
-    expect(notes).toContain('other');
-    expect(notes).toContain('no-reflog');
+    expect(notes).toContain('Some landings could not be read yet');     // one line, never one per repository
+    expect(notes).not.toContain('other');
     expect(notes).toContain('More landings');
     expect(notes).toContain('1 landing record');
   });

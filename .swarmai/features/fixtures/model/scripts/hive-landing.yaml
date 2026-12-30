@@ -1,0 +1,35 @@
+# A turn that brings in the change of a Hive's run. There is no Hive in the sandbox: the change is a
+# commit made here, and it is merged as core/hive_return merges one (the same stamp, with the
+# session and turn the gate hands to `scripts.swarm_out return-land`, and the run in the dispatch
+# log). The command itself and its route are walked in backend/tests/test_hive_landing_shown.py.
+steps:
+  - text: "The run on the Hive is done. I will bring its change in."
+    tool_use:
+      name: Bash
+      input:
+        description: Bring the Hive's change in
+        command: |-
+          set -e
+          cat > ../land.py <<'EOF'
+          # what `py -m scripts.swarm_out return-land` asks the daemon to do
+          import json, os, subprocess
+          from core import swarm_out
+          from core.session_landings import stamp
+          repo = os.path.realpath("../walk-repo")
+          def git(*a, **env):
+              return subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True,
+                                    env={**os.environ, **env}).stdout.strip()
+          did, onto = "so_0123456789ab", git("rev-parse", "HEAD")
+          git("checkout", "-q", "-b", "returned")
+          with open(os.path.join(repo, "one.md"), "a") as f:
+              f.write("Sign in once a day.\n")
+          git("commit", "-qam", "hive: Say how often to sign in")
+          git("checkout", "-q", "main")
+          with open(swarm_out._log_path(), "a") as f:
+              f.write(json.dumps({"dispatch_id": did, "title": "Say how often to sign in"}) + "\n")
+          git("-c", "core.logAllRefUpdates=always", "merge", "-q", "--ff-only", "returned",
+              GIT_REFLOG_ACTION=stamp(f"hive/{did}", onto))
+          EOF
+          "$SWARM_BACKEND_BIN" py ../land.py
+          echo merged
+  - text: "The Hive's change is in main."

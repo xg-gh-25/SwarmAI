@@ -593,7 +593,7 @@ def _with_session(command: str, sid: str) -> "str | None":
 _SW_MODULE = "scripts.session_worktree"
 #: the Swarm Out CLI records the dispatching session and the session of each command an
 #: agent gives on a run (design 2026-10-31-swarm-out-agent-owns-its-runs §2.1); it gets
-#: the same export, and is no landing (no turn changes are read for it)
+#: the same export; its ``return-land`` is a landing of this turn like session_worktree's
 _SO_MODULE = "scripts.swarm_out"
 #: a Feature Map replay records the session that ran it in the ledger (design
 #: 2026-12-03-feature-map-evidence-retention-and-native-review §5.1); same export, no landing
@@ -727,7 +727,7 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
                 logger.warning("run_owner_gate: landing rewrite failed", exc_info=True)
                 export = None
             if export is not None:
-                if lands and not sub_agent:
+                if (lands or (_SO_MODULE in command and "return-land" in bare)) and not sub_agent:
                     # TurnChanges reads this turn's landings only when it ran a landing
                     # command (design 2026-10-26-turn-cards-unified.md §3.3)
                     session_context["_turn_sw"] = True

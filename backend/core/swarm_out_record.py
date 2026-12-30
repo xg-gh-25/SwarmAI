@@ -24,6 +24,7 @@ from a request. Entries written before this record existed have only ``command``
 - ``append``            — add one entry (raises SettleError on a bad dispatch id)
 - ``observed``          — the facts for a new entry
 - ``entries``           — the entries, with their decision (a person's look at the change is none)
+- ``landed_by``         — which session landed a commit of the run
 - ``judgment_pending``  — the agent landed commits and has not judged them yet
 - ``ask``               — the run's ask-person record (state open / keep / revert / reverted)
 - ``person_decisions``  — how many decisions the person made (None: an older record)
@@ -95,6 +96,22 @@ def entries(rec: dict) -> list[dict]:
 def _new_format(rec: dict) -> bool:
     """The run's record is kept the funnel's way (it has an entry with a decision)."""
     return any(isinstance(e, dict) and e.get("decision") for e in rec.get("commands") or [])
+
+
+def landed_by(dispatch_id: str, commit: str) -> Optional[str]:
+    """The session whose land entry is the first to hold *commit* among what had landed: the
+    one that landed it. None when no session's entry does. Blocking (one record; a settled
+    one is kept, ``swarm_out_settle.look``)."""
+    from core import swarm_out_settle
+    try:
+        found = entries(swarm_out_settle.look(dispatch_id))
+    except swarm_out_settle.SettleError:
+        return None
+    for e in found:
+        landed = (e.get("observed") or {}).get("landed") if e["decision"] == "land" else None
+        if any(isinstance(x, dict) and x.get("commit") == commit for x in landed or []):
+            return e.get("session")
+    return None
 
 
 # ── what the host sees ───────────────────────────────────────────────────────

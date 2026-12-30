@@ -923,6 +923,18 @@ async def get_turn_diff(
     return {"diff": text}
 
 
+@router.post("/sessions/{session_id}/turns/{turn_id}/landings")
+async def reread_turn_landings(session_id: str, turn_id: str):
+    """The "files changed" card of a turn whose landings could not be read as it ended, read
+    again when the person looks at it (core/turn_changes.reread_landings). 404: no such card."""
+    from core.turn_changes import reread_landings
+
+    block = await reread_landings(session_id, turn_id)
+    if block is None:
+        raise HTTPException(status_code=404, detail="No such card")
+    return {"block": block}
+
+
 @router.get("/sessions", response_model=list[ChatSessionResponse])
 async def list_sessions(
     agent_id: str | None = None,

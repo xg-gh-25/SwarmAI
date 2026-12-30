@@ -53,7 +53,12 @@ turn — ``finish`` is bounded by ``FINISH_BUDGET_S`` (a hang guard for a git ca
 stuck on a dead network mount; on expiry the result goes out with the trees diffed
 so far).
 
-Key public symbols: ``TurnChanges``, ``diff_text``, ``diff_trees``, ``allowed_repo``, ``code_roots``,
+The turn's landings (``read_landings``, core/session_landings) are read beside the rows, on
+their own pool and time (``LANDINGS_BUDGET_S``): slow rows take nothing from them. What could
+not be read then is ``unknown`` on the stored card, and is read again when the person looks at
+the card (``reread_landings``), which writes the card back once everything was read.
+
+Key public symbols: ``TurnChanges``, ``read_landings``, ``reread_landings``, ``diff_text``, ``diff_trees``, ``allowed_repo``, ``code_roots``,
 ``session_trees``, ``base_refs``, ``fork``, ``tree_rows``, ``HeadMoved``,
 ``MAX_FILES``, ``MAX_DIFF_LINES``.
 """
@@ -83,6 +88,8 @@ MAX_DIFF_CHARS = 1_000_000
 # for the whole of finish(); on expiry that tree / the card is left out.
 GIT_TIMEOUT_S = 30.0
 FINISH_BUDGET_S = 10.0
+# The landings' own time: read beside the rows, never on what slow rows left of theirs.
+LANDINGS_BUDGET_S = 10.0
 # Landings expanded on one card (core/session_landings, ~9 git calls each); a turn
 # with more says so (landed_truncated) and Canvas lists them.
 MAX_LANDINGS = 4
@@ -618,8 +625,6 @@ class TurnChanges:
         return copy.deepcopy(block) if block is not None else None
 
     async def _compute(self) -> Optional[dict]:
-        from core.session_landings import Deadline
-        deadline = Deadline(FINISH_BUDGET_S)    # one budget for rows and landings
         raw, self._raw = self._raw, {}
         self._partial, self._left = [], 0
         # read before the first await: the context is the session's, and after a Stop the next
@@ -628,15 +633,15 @@ class TurnChanges:
         said = self._context
         self._made = bool(self._session_id) and (said is None or bool(said.get("_turn_worktree")))
         self._landed = said is None or bool(said.get("_turn_sw"))
-        landings: Optional[dict] = None
+        # no landing command: no look. Beside the rows, on its own pool and time
+        landings = asyncio.ensure_future(read_landings(self._session_id, self._turn_id)) \
+            if self._session_id and self._turn_id and self._landed else None
         if raw or self._own_started() or self._made:
             try:
-                await asyncio.wait_for(self._finish(raw), max(deadline.left(), 0))
+                await asyncio.wait_for(self._finish(raw), FINISH_BUDGET_S)
             except asyncio.TimeoutError:
                 logger.warning("turn_changes: finish exceeded %.0fs — showing %d rows", FINISH_BUDGET_S, len(self._partial))
-        if self._session_id and self._turn_id and self._landed:
-            landings = await self._landings(deadline)   # no landing command: no git
-        block = _block(self._partial, landings, self._left)
+        block = _block(self._partial, await landings if landings else None, self._left)
         if block is not None and self._turn_id:
             block["turn_id"] = self._turn_id
         return block
@@ -648,21 +653,6 @@ class TurnChanges:
         if self._first_tool_at is None:
             return []
         return [r for r in self._session_roots if r in self._jobs and self._jobs[r].done()]
-
-    async def _landings(self, deadline) -> Optional[dict]:
-        """This turn's landings (core/session_landings.read_turn: an exact search by
-        the turn id), on the turn_changes pool, with what is left of the turn end's
-        budget (*deadline*: no git call starts after it)."""
-        from core import session_landings
-        loop = asyncio.get_running_loop()
-        try:
-            return await loop.run_in_executor(
-                _pool(), lambda: session_landings.read_turn(
-                    self._session_id, self._turn_id, deadline=deadline,
-                    limit=MAX_LANDINGS))
-        except Exception as exc:  # noqa: BLE001 — a display aid
-            logger.debug("turn_changes: landings unreadable: %s", exc)
-            return None
 
     async def _finish(self, raw: dict[str, str]) -> None:
         loop = asyncio.get_running_loop()
@@ -708,6 +698,59 @@ class TurnChanges:
             self._partial.extend(rows)
         except Exception as exc:  # noqa: BLE001 — leave this tree off the card
             logger.warning("turn_changes: diff of %s failed: %s", top, exc)
+
+
+async def read_landings(session_id: str, turn_id: str, pool: str = "turn_landings") -> dict:
+    """This turn's landings (core/session_landings.read_turn), within LANDINGS_BUDGET_S;
+    never raises: what could not be read is ``unknown`` (``reread_landings``), a landing of
+    the turn still under way (it was stopped meanwhile) included."""
+    from core import session_landings as sl
+    deadline = sl.Deadline(LANDINGS_BUDGET_S)
+    late = [{"repo": "", "reason": "landing"}] if sl.named(session_id, turn_id) in sl.UNDER_WAY else []
+    try:
+        found = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(
+            _pool(pool), lambda: sl.read_turn(session_id, turn_id, deadline=deadline, limit=MAX_LANDINGS)),
+            LANDINGS_BUDGET_S + 1)      # the read ends itself in time, with what it got
+        return {**found, "unknown": [*found["unknown"], *late]}
+    except asyncio.TimeoutError:
+        reason = "timeout"
+    except Exception as exc:  # noqa: BLE001 — a display aid
+        logger.warning("turn_changes: landings unreadable: %s", exc)
+        reason = "unreadable"
+    return {"landed": [], "unverified": 0, "truncated": False, "unknown": [{"repo": "", "reason": reason}]}
+
+
+async def reread_landings(session_id: str, turn_id: str) -> Optional[dict]:
+    """The stored card of a turn whose landings could not all be read at its end, read again
+    because the person looks at it (POST /api/chat/sessions/{sid}/turns/{turn}/landings).
+    What it finds is added to the landings the card has, and the card is written back, whole
+    once nothing is ``unknown``. A read that finds nothing, or misses a landing the card has,
+    did not see everything (a repository no longer bound, an expired reflog): what the card
+    could not read stays unread. None when the session has no such card."""
+    from database import db
+    found = await read_landings(session_id, turn_id, "canvas_changes")
+    card: dict = {}
+
+    def mend(block: dict) -> bool:
+        if block.get("type") != "turn_changes" or block.get("turn_id") != turn_id:
+            return False
+        if not block.get("unknown"):
+            card.update(block)
+            return False
+        had = block.get("landed") or []
+        seen = {(x["gitRoot"], x["new"]) for x in found["landed"]}
+        missed = [x for x in had if (x.get("gitRoot"), x.get("new")) not in seen]
+        unknown = found["unknown"] or (block["unknown"] if missed else [])
+        card.update(_block(block.get("files") or [], {**found, "landed": [*found["landed"], *missed], "unknown": unknown},
+                           block.get("omitted") or 0) or {"type": "turn_changes", "files": []}, turn_id=turn_id)
+        if not seen or (unknown and len(seen) + len(missed) == len(had)):
+            return False                    # nothing new to keep
+        block.clear()
+        block.update(card)
+        return True
+
+    await db.messages.edit_block(session_id, f'"turn_id": "{turn_id}"', mend)
+    return card or None
 
 
 def _group(raw: dict[str, str], known: list[str], session_id: Optional[str] = None,

@@ -9,8 +9,8 @@ What is tested (real git repos in tmp_path; landings made by the real CLI):
 - a forged stamp (onto unknown / not an ancestor) is dropped and counted
   ``unverified``; a malformed one is not a landing;
 - the branch reset below a landing: chip off; a destination not called ``main``;
-- unknown: detached HEAD (``no-branch``), no reflog (``no-reflog``);
-- a read returning exactly the cap is ``truncated`` even with a match;
+- a checkout without a landing of the session is never ``unknown`` and starts no git; a
+  reftable one is asked through git;
 - an exhausted deadline starts no git call (``timeout``).
 """
 from __future__ import annotations
@@ -154,28 +154,34 @@ def test_chip_and_destination_name(tmp_path, monkeypatch):
     assert land["dest"] == "trunk" and land["state"] == "off"
 
 
-def test_unknown_reasons(tmp_path):
-    repo = _repo(tmp_path / "proj")
+def test_a_checkout_without_a_landing_is_never_unknown(tmp_path, monkeypatch):
+    """No git is asked about a checkout whose HEAD reflog names no landing of the session:
+    a detached one and one with no reflog say nothing; one with a landing is read whatever
+    is checked out now."""
+    repo, bare = _repo(tmp_path / "proj"), _repo(tmp_path / "proj2")
+    _g(bare, "reflog", "expire", "--expire=now", "--all")
+    subprocess.run(["rm", "-rf", str(bare / ".git" / "logs")], check=True)
     _g(repo, "checkout", "-q", "--detach")
-    assert _read(repo)["unknown"] == "no-branch"
-    repo2 = _repo(tmp_path / "proj2")
-    _g(repo2, "reflog", "expire", "--expire=now", "--all")
-    subprocess.run(["rm", "-f", str(repo2 / ".git" / "logs" / "refs" / "heads" / "main")], check=True)
-    assert _read(repo2)["unknown"] == "no-reflog"
+    with monkeypatch.context() as m:
+        m.setattr(sl.subprocess, "run", None)
+        assert _read(repo)["unknown"] is None and _read(bare)["unknown"] is None
+    _g(repo, "checkout", "-q", "main")
+    _land(monkeypatch, repo, "t1", {"b.py": "b\n"})
+    _g(repo, "checkout", "-q", "--detach")
+    assert len(_read(repo)["landed"]) == 1
 
 
-def test_exactly_the_cap_is_truncated(tmp_path, monkeypatch):
+def test_a_reftable_checkout_is_asked_through_git(tmp_path, monkeypatch):
+    """The one case with no reflog file to look at: git is asked (here it has none to give)."""
     repo = _repo(tmp_path / "proj")
     _land(monkeypatch, repo, "t1", {"b.py": "b\n"})
-    for _ in range(3):
-        _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "x")
-    # main's reflog, newest first: 3 commits, the landing, init (5 entries)
-    res = _read(repo, cap=3)
-    assert res["truncated"] and len(res["landed"]) == 0
-    res = _read(repo, cap=5)
-    assert res["truncated"] and len(res["landed"]) == 1     # a match, still maybe more
-    res = _read(repo, cap=6)
-    assert not res["truncated"] and len(res["landed"]) == 1
+    asked = []
+    real = sl._git
+    monkeypatch.setattr(sl, "_git", lambda root, *a, **k: asked.append(a[1]) or real(root, *a, **k))
+    (repo / ".git" / "logs" / "HEAD").unlink()
+    assert _read(repo)["landed"] == [] and asked == []
+    (repo / ".git" / "reftable").mkdir()
+    assert len(_read(repo)["landed"]) == 1 and asked[0] == "log"
 
 
 def test_read_turn_finds_the_turns_land_past_any_cap_once(tmp_path, monkeypatch):
@@ -185,7 +191,7 @@ def test_read_turn_finds_the_turns_land_past_any_cap_once(tmp_path, monkeypatch)
     repo = _repo(tmp_path / "proj")
     _land(monkeypatch, repo, "t1", {"b.py": "b\n"})
     _land(monkeypatch, repo, "t2", {"c.py": "c\n"}, turn=T2)
-    for _ in range(sl.TURN_CAP + 5):
+    for _ in range(205):
         _g(repo, "update-ref", "-m", "noise", "refs/heads/main", "HEAD")
     monkeypatch.setattr(sl, "_bound_checkouts", lambda: [str(repo)])
     res = sl.read_turn(SID, T1, deadline=sl.Deadline(10))
@@ -196,10 +202,20 @@ def test_read_turn_finds_the_turns_land_past_any_cap_once(tmp_path, monkeypatch)
 
 def test_an_exhausted_deadline_starts_no_git(tmp_path, monkeypatch):
     repo = _repo(tmp_path / "proj")
+    _land(monkeypatch, repo, "t1", {"b.py": "b\n"})
     called = []
     monkeypatch.setattr(sl.subprocess, "run", lambda *a, **k: called.append(a))
     res = _read(repo, deadline=sl.Deadline(0))
     assert res["unknown"] == "timeout" and called == []
+
+
+def test_a_chat_with_no_landing_is_not_told_one_could_not_be_read(tmp_path, monkeypatch):
+    """A landing stamped with no session makes the checkout worth asking about, not unknown."""
+    repo = _repo(tmp_path / "proj")
+    head = _g(repo, "rev-parse", "HEAD").strip()
+    _g(repo, "update-ref", "-m", f"swarm-land hive/so_0123456789ab session=none turn=none onto={head}: Fast-forward",
+       "refs/heads/main", "HEAD")
+    assert _read(repo, deadline=sl.Deadline(0))["unknown"] is None
 
 
 def test_read_session_spans_the_bound_checkouts(tmp_path, monkeypatch):
@@ -210,7 +226,7 @@ def test_read_session_spans_the_bound_checkouts(tmp_path, monkeypatch):
     monkeypatch.setattr(sl, "_bound_checkouts", lambda: [str(repo), str(other)])
     res = sl.read_session(SID, deadline=sl.Deadline(10))
     assert [x["branch"] for x in res["landed"]] == [f"session/{asi.session_key(SID)}-t1"]
-    assert res["unknown"] == [{"repo": "other", "reason": "no-branch"}]
+    assert res["unknown"] == []
     assert sl.read_session("bad/id", deadline=sl.Deadline(10))["landed"] == []
 
 
@@ -257,14 +273,11 @@ def test_limit_and_newest_first_span_all_bound_checkouts(tmp_path, monkeypatch):
     assert res["truncated"] and len(expanded) == 2
 
 
-def test_an_old_unrelated_entry_closes_the_canvas_window(tmp_path, monkeypatch):
-    """since_days is judged on every reflog entry, not only this session's stamps."""
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "@1000000000 +0000")
+def test_a_landing_before_the_canvas_window_is_left_out(tmp_path, monkeypatch):
     repo = _repo(tmp_path / "proj")
-    _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "old")
-    monkeypatch.delenv("GIT_COMMITTER_DATE")
-    res = _read(repo, cap=1, since_days=30)
-    assert res == {"landed": [], "unverified": 0, "truncated": False, "unknown": None}
+    _land_at(monkeypatch, repo, "t1", {"b.py": "b\n"}, 1_700_000_000)
+    assert _read(repo, since_days=30) == {"landed": [], "unverified": 0, "truncated": False, "unknown": None}
+    assert len(_read(repo)["landed"]) == 1
 
 
 def test_a_pipeline_run_landing_is_read_from_its_stamp(tmp_path, monkeypatch):

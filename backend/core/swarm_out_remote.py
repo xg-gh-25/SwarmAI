@@ -67,15 +67,16 @@ class RemoteError(Exception):
 
 
 class Route:
-    __slots__ = ("method", "template", "stream", "body", "query")
+    __slots__ = ("method", "template", "stream", "body", "query", "write")
 
     def __init__(self, method: str, template: str, *, stream: bool = False,
-                 body: tuple[str, ...] = (), query: tuple[str, ...] = ()) -> None:
+                 body: tuple[str, ...] = (), query: tuple[str, ...] = (), reads: bool = False) -> None:
         self.method = method
         self.template = template   # path after /api, ``{sid}`` and other ``{name}`` parts
         self.stream = stream
         self.body = body           # keys copied from the client body (None = no body)
         self.query = query
+        self.write = method != "GET" and not reads   # *reads*: it changes nothing of the run (``closed_for``)
 
 
 #: the forwarded chat endpoints (design §5); a path not here is never forwarded
@@ -93,6 +94,7 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "chat/stop/{sid}/task/{task_id}"),
     Route("POST", "chat/compact/{sid}", body=("instructions",)),
     Route("POST", "chat/refresh/{sid}"),
+    Route("POST", "chat/sessions/{sid}/turns/{turn_id}/landings", reads=True),
     Route("GET", "chat/turn-diff", query=("git_root", "start", "end", "path")),
     Route("GET", "artifacts/look", query=("key", "name")),
     Route("GET", "chat/{sid}/system-prompt"),

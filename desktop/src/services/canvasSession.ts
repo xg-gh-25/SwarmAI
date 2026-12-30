@@ -100,8 +100,8 @@ export interface TurnChangeCard {
   omitted: number;
 }
 
-/** One landing of this session: a session worktree branch merged into its checkout's
- *  branch, read from the stamp `session_worktree land` writes into git
+/** One landing of this session: a session worktree's branch, or the change of a Hive's run,
+ *  merged into its checkout's branch, read from the stamp a landing writes into git
  *  (core/session_landings). Its files diff `onto..new` (`start` / `end` trees). */
 export interface SessionLanding {
   repo: string;
@@ -109,6 +109,8 @@ export interface SessionLanding {
   /** the branch it was merged into (the checkout's branch) */
   dest: string;
   branch: string;
+  /** a Hive's change: what was done, its run's title (`branch` then only names the run) */
+  title?: string;
   onto: string;
   new: string;
   count: number;

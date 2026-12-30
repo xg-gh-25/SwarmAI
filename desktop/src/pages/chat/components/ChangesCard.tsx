@@ -15,22 +15,26 @@
  * fetch (network) can be retried by opening the row again.
  *
  * The turn's landings (design docs/design/2026-10-25-turn-result-card.md §5.2) come
- * first: per landing `<branch> → <dest>`, its commits, whether it is still on
- * `dest`, and its rows (the same rows, diffing `onto..new`). The title counts both
- * ("N files changed · M commits landed"). What could not be read about landings
- * (unknown repos, a truncated read, unverified records) is said at the end.
+ * first: per landing what came in (a Hive's change by its run's title, a session's by
+ * `<branch> → <dest>`), its repo and whether it is still on `dest`, its commits, and its
+ * rows (the same rows, diffing `onto..new`). The title counts both ("N files changed · M
+ * commits landed"). What could not be read about landings (a truncated read, unverified
+ * records) is said at the end. Landings that could not be read as the turn ended are ONE
+ * line, and are read again each time the card comes into view, or on Retry (`useReread`);
+ * read, the backend keeps them on the stored card.
  *
  * Inert in a read-only preview (ReadOnlyContext): names do not open, diffs still
  * expand (reading is not acting).
  *
  * @exports ChangesCard, diffBar, totals
  */
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
 import { chatService } from '../../../services/chat';
 import { useTranslation } from 'react-i18next';
 import type { TurnChangeFile, TurnChangesContent, TurnLanding } from '../../../types';
 import { OPEN_FILE_EVENT } from '../../../components/common/MarkdownRenderer';
 import { FileTypeIcon } from '../../../components/common/FileTypeIcon';
+import { useOnScreen } from '../../../components/places/pictures';
 import { tf } from '../tf';
 import { ReadOnlyContext } from '../readOnlyContext';
 
@@ -179,7 +183,7 @@ function ChangeRow({ file }: { file: TurnChangeFile }) {
   );
 }
 
-/** One landing: `<branch> → <dest>`, its commits, whether it is still on `dest`,
+/** One landing: what came in, its repo, whether it is still on `dest`, its commits,
  *  then its file rows (they diff `onto..new` through the same turn diff). */
 function LandingGroup({ landing }: { landing: TurnLanding }) {
   const { t } = useTranslation();
@@ -188,11 +192,17 @@ function LandingGroup({ landing }: { landing: TurnLanding }) {
     <li data-testid="turn-landing" className="border-b border-[var(--color-border)]">
       <div className="flex items-center gap-2 px-3 py-1.5 min-w-0">
         <span aria-hidden="true" className="material-symbols-outlined icon-sm leading-none text-[var(--color-text-muted)]">merge</span>
-        <span className="min-w-0 truncate font-mono text-[12.5px] text-[var(--color-text)]">
-          {landing.branch} <span className="text-[var(--color-text-muted)]">→ {landing.dest}</span>
-        </span>
+        {landing.title ? (
+          <span title={landing.title} className="min-w-0 truncate text-[13px] text-[var(--color-text)]">{landing.title}</span>
+        ) : (
+          <span className="min-w-0 truncate font-mono text-[12.5px] text-[var(--color-text)]">
+            {landing.branch} <span className="text-[var(--color-text-muted)]">→ {landing.dest}</span>
+          </span>
+        )}
+        <span data-testid="landing-repo" title={landing.gitRoot}
+          className="ml-auto pl-3 shrink-0 max-w-[40%] truncate text-[12px] text-[var(--color-text-muted)]">{landing.repo}</span>
         <span data-testid="landing-state"
-          className={`ml-auto shrink-0 px-1.5 rounded-full border border-[var(--color-border)] text-[11px] ${on ? ADD : 'text-[var(--color-text-muted)]'}`}>
+          className={`shrink-0 px-1.5 rounded-full border border-[var(--color-border)] text-[11px] ${on ? ADD : 'text-[var(--color-text-muted)]'}`}>
           {on
             ? tf(t, 'chat.turn.changes.onBranch', 'on {{dest}}', { dest: landing.dest })
             : tf(t, 'chat.turn.changes.offBranch', 'not on {{dest}}', { dest: landing.dest })}
@@ -229,9 +239,39 @@ function title(t: Parameters<typeof tf>[0], files: number, commits: number): str
   return tf(t, 'chat.turn.changes.titleNone', 'Changes');
 }
 
+/** The card's block, its landings read again while some are unread: once each time *el* comes
+ *  into view, and on `again`. The message's own rows stay the ones shown (its view leaves off
+ *  what it shows elsewhere), less those the landings now hold. */
+function useReread(block: TurnChangesContent, sessionId: string | undefined, el: RefObject<Element | null>) {
+  const seen = useOnScreen(el);
+  const [read, setRead] = useState<TurnChangesContent | null>(null);
+  const [reading, setReading] = useState(false);
+  const busy = useRef(false);
+  const { turnId } = block;
+  const now = block.unknown?.length && read ? read : block;
+  const unread = !!now.unknown?.length;
+  const again = useCallback(() => {
+    if (busy.current || !sessionId || !turnId) return;
+    busy.current = true;
+    setReading(true);
+    chatService.rereadLandings(sessionId, turnId)
+      .then((b) => { if (b) setRead(b); })
+      .catch(() => { /* still unread: the line stays, with Retry */ })
+      .finally(() => { busy.current = false; setReading(false); });
+  }, [sessionId, turnId]);
+  useEffect(() => { if (seen && unread) again(); }, [seen, unread, again]);
+  const left = new Set(now.files?.map((f) => f.absolutePath));
+  return {
+    block: now === block ? block : { ...now, files: block.files.filter((f) => left.has(f.absolutePath)) },
+    unread, reading, again: sessionId && turnId ? again : undefined,
+  };
+}
+
 /** `sessionId`: the session of the message the card is on. */
-export function ChangesCard({ block, sessionId }: { block: TurnChangesContent; sessionId?: string }) {
+export function ChangesCard({ block: stored, sessionId }: { block: TurnChangesContent; sessionId?: string }) {
   const { t } = useTranslation();
+  const ref = useRef<HTMLElement>(null);
+  const { block, unread, reading, again } = useReread(stored, sessionId, ref);
   const files = block.files ?? [];
   const landed = block.landed ?? [];
   const sum = totals([...files, ...landed.flatMap((l) => l.files)]);
@@ -239,15 +279,14 @@ export function ChangesCard({ block, sessionId }: { block: TurnChangesContent; s
   const commits = landed.reduce((n, l) => n + l.count, 0);
   const anyFileOnly = [...files, ...landed.flatMap((l) => l.files)].some((f) => !f.diffable && !f.binary);
   const notes: string[] = [
-    ...(block.unknown ?? []).map((u) => tf(t, 'chat.turn.changes.unknown',
-      'Could not read landings in {{repo}} ({{reason}}).', { repo: u.repo, reason: u.reason })),
     ...(block.landedTruncated ? [tf(t, 'chat.turn.changes.truncated', 'More landings may exist; see Canvas.')] : []),
     ...(block.unverified ? [tf(t, 'chat.turn.changes.unverified',
       '{{n}} landing records could not be verified.', { n: block.unverified })] : []),
   ];
+  if (!count && !commits && !notes.length && !unread) return null;      // read again: nothing was merged
   return (
     <CardSessionContext.Provider value={sessionId}>
-    <section data-testid="turn-changes" className="rounded-lg border border-[var(--color-border)] overflow-hidden">
+    <section ref={ref} data-testid="turn-changes" className="rounded-lg border border-[var(--color-border)] overflow-hidden">
       <header className="flex items-center gap-2 px-3 py-2 border-b border-[var(--color-border)]">
         <span aria-hidden="true" className="material-symbols-outlined icon-sm leading-none text-[var(--color-text-muted)]">difference</span>
         <span className="font-mono text-[13px] text-[var(--color-text)]">{title(t, count, commits)}</span>
@@ -265,6 +304,16 @@ export function ChangesCard({ block, sessionId }: { block: TurnChangesContent; s
         </p>
       )}
       {!!files.length && <ul>{files.map((f) => <ChangeRow key={f.absolutePath} file={f} />)}</ul>}
+      {unread && (
+        <p data-testid="changes-unread" role="status" className="px-3 py-1.5 border-t border-[var(--color-border)] text-[12px] text-[var(--color-text-muted)]">
+          {reading ? tf(t, 'chat.turn.changes.reading', 'Reading what this turn merged…')
+            : landed.length ? tf(t, 'chat.turn.changes.unreadSome', 'Some of what this turn merged could not be read yet.')
+              : tf(t, 'chat.turn.changes.unread', 'What this turn merged could not be read yet.')}
+          {!reading && again && (
+            <button type="button" onClick={again} className="ml-2 underline hover:text-[var(--color-text)]">{tf(t, 'common.button.retry', 'Retry')}</button>
+          )}
+        </p>
+      )}
       {notes.map((n) => (
         <p key={n} data-testid="changes-note" className="px-3 py-1.5 border-t border-[var(--color-border)] text-[12px] italic text-[var(--color-text-muted)]">{n}</p>
       ))}

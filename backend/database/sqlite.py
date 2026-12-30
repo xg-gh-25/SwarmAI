@@ -753,18 +753,17 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
                 out.append((str(created_at), blocks))
         return out
 
-    async def update_agent_result(self, session_id: str, tool_use_id: str, subagent: dict) -> bool:
-        """Set the ``subagent`` outcome on the stored Agent tool_result ``tool_use_id``
-        of a session (a background agent's final status arrives turns later).
-        Returns True when a row was updated. The match is narrowed in SQL by the id
-        and done exactly on the decoded blocks."""
+    async def edit_block(self, session_id: str, needle: str, change: "Callable[[dict], bool]") -> bool:
+        """Change stored blocks of the newest message of a session in which *change* takes
+        one: called for each block of the newest rows whose text holds *needle*, it edits
+        the block in place and says whether it did. True when a row was updated. Read and
+        written on the one write connection, so no other writer comes between."""
         import json as _json
-        needle = f'%"tool_use_id": "{tool_use_id}"%'
         async with self._get_connection() as conn:
             async with conn.execute(
                 f"SELECT id, content FROM {self.table_name} WHERE session_id = ? AND content LIKE ? "
                 f"ORDER BY created_at DESC LIMIT 5",
-                (session_id, needle),
+                (session_id, f"%{needle}%"),
             ) as cursor:
                 rows = await cursor.fetchall()
             for row_id, raw in rows:
@@ -774,13 +773,7 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
                     continue
                 if not isinstance(blocks, list):
                     continue
-                hit = False
-                for blk in blocks:
-                    if isinstance(blk, dict) and blk.get("type") == "tool_result" \
-                            and blk.get("tool_use_id") == tool_use_id and not blk.get("parent_tool_use_id"):
-                        blk["subagent"] = dict(subagent)
-                        hit = True
-                if hit:
+                if any([change(blk) for blk in blocks if isinstance(blk, dict)]):
                     await conn.execute(
                         f"UPDATE {self.table_name} SET content = ?, updated_at = ? WHERE id = ?",
                         (self._serialize_value(blocks), datetime.now().isoformat(), row_id),
@@ -792,47 +785,33 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
         await self._report(row_id)
         return True
 
+    async def update_agent_result(self, session_id: str, tool_use_id: str, subagent: dict) -> bool:
+        """Set the ``subagent`` outcome on the stored Agent tool_result ``tool_use_id``
+        of a session (a background agent's final status arrives turns later).
+        Returns True when a row was updated."""
+        def change(blk: dict) -> bool:
+            hit = blk.get("type") == "tool_result" and blk.get("tool_use_id") == tool_use_id \
+                and not blk.get("parent_tool_use_id")
+            if hit:
+                blk["subagent"] = dict(subagent)
+            return hit
+        return await self.edit_block(session_id, f'"tool_use_id": "{tool_use_id}"', change)
+
     async def update_permission_decision(self, session_id: str, request_id: str, decision: str,
                                          decided_by: Optional[str] = None) -> bool:
         """Set ``decision`` on the stored ``cmd_permission_request`` block
         ``request_id`` of a session (core/permission_prompt), and who made it
         (``decided_by``: ``person`` / ``host``, the dispatching agent of a Hive run). True
         when a row was updated; a block that already has a decision is left as it is."""
-        import json as _json
-        needle = f'%"requestId": "{request_id}"%'
-        async with self._get_connection() as conn:
-            async with conn.execute(
-                f"SELECT id, content FROM {self.table_name} WHERE session_id = ? AND content LIKE ? "
-                f"ORDER BY created_at DESC LIMIT 5",
-                (session_id, needle),
-            ) as cursor:
-                rows = await cursor.fetchall()
-            for row_id, raw in rows:
-                try:
-                    blocks = _json.loads(raw) if isinstance(raw, str) else raw
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(blocks, list):
-                    continue
-                hit = False
-                for blk in blocks:
-                    if isinstance(blk, dict) and blk.get("type") == "cmd_permission_request" \
-                            and blk.get("requestId") == request_id and not blk.get("decision"):
-                        blk["decision"] = decision
-                        if decided_by in ("person", "host"):
-                            blk["decided_by"] = decided_by
-                        hit = True
-                if hit:
-                    await conn.execute(
-                        f"UPDATE {self.table_name} SET content = ?, updated_at = ? WHERE id = ?",
-                        (self._serialize_value(blocks), datetime.now().isoformat(), row_id),
-                    )
-                    await conn.commit()
-                    break
-            else:
-                return False
-        await self._report(row_id)
-        return True
+        def change(blk: dict) -> bool:
+            hit = blk.get("type") == "cmd_permission_request" and blk.get("requestId") == request_id \
+                and not blk.get("decision")
+            if hit:
+                blk["decision"] = decision
+                if decided_by in ("person", "host"):
+                    blk["decided_by"] = decided_by
+            return hit
+        return await self.edit_block(session_id, f'"requestId": "{request_id}"', change)
 
     async def delivered_client_ids(self, session_id: str, client_ids: Sequence[str],
                                    until: str) -> list[str]:
@@ -921,41 +900,15 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
         """Set ``answers`` (and who gave them, ``answered_by``: person or host) on the
         stored ``ask_user_question`` block ``tool_use_id`` (core/question_prompt). True
         when a row changed; an answered block stays."""
-        import json as _json
-        needle = f'%"toolUseId": "{tool_use_id}"%'
-        async with self._get_connection() as conn:
-            async with conn.execute(
-                f"SELECT id, content FROM {self.table_name} WHERE session_id = ? AND content LIKE ? "
-                f"ORDER BY created_at DESC LIMIT 5",
-                (session_id, needle),
-            ) as cursor:
-                rows = await cursor.fetchall()
-            for row_id, raw in rows:
-                try:
-                    blocks = _json.loads(raw) if isinstance(raw, str) else raw
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(blocks, list):
-                    continue
-                hit = False
-                for blk in blocks:
-                    if isinstance(blk, dict) and blk.get("type") == "ask_user_question" \
-                            and blk.get("toolUseId") == tool_use_id and not blk.get("answers"):
-                        blk["answers"] = dict(answers)
-                        if answered_by in ("person", "host"):
-                            blk["answered_by"] = answered_by
-                        hit = True
-                if hit:
-                    await conn.execute(
-                        f"UPDATE {self.table_name} SET content = ?, updated_at = ? WHERE id = ?",
-                        (self._serialize_value(blocks), datetime.now().isoformat(), row_id),
-                    )
-                    await conn.commit()
-                    break
-            else:
-                return False
-        await self._report(row_id)
-        return True
+        def change(blk: dict) -> bool:
+            hit = blk.get("type") == "ask_user_question" and blk.get("toolUseId") == tool_use_id \
+                and not blk.get("answers")
+            if hit:
+                blk["answers"] = dict(answers)
+                if answered_by in ("person", "host"):
+                    blk["answered_by"] = answered_by
+            return hit
+        return await self.edit_block(session_id, f'"toolUseId": "{tool_use_id}"', change)
 
     async def list_by_session_paginated(
         self,

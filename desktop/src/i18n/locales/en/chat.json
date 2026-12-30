@@ -207,7 +207,9 @@
       "onBranch": "on {{dest}}",
       "offBranch": "not on {{dest}}",
       "moreCommits": "{{n}} more commits",
-      "unknown": "Could not read landings in {{repo}} ({{reason}}).",
+      "unread": "What this turn merged could not be read yet.",
+      "unreadSome": "Some of what this turn merged could not be read yet.",
+      "reading": "Reading what this turn merged…",
       "truncated": "More landings may exist; see Canvas.",
       "unverified": "{{n}} landing records could not be verified."
     },

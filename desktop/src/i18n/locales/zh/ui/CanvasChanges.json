@@ -15,7 +15,7 @@
   "destRewound": "{{dest}} 之后被 reset 或回退过。",
   "onDest": "在 {{dest}} 上",
   "notOnDest": "不在 {{dest}} 上",
-  "landingsUnreadable": "无法读取 {{repo}} 的落地记录（{{reason}}）。",
+  "landingsUnread": "有些落地记录暂时没读到。打开或刷新「改动」时会重新读取。",
   "moreLandings": "实际的落地可能比列出的更多。",
   "unverified_one": "有 {{count}} 条落地记录无法核实。",
   "unverified_other": "有 {{count}} 条落地记录无法核实。",

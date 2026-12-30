@@ -308,6 +308,8 @@ class ReturnBody(ActorBody):
     key: Optional[str] = Field(default=None, max_length=16)
     tip: Optional[str] = Field(default=None, max_length=64)
     summary: Optional[str] = Field(default=None, max_length=8000)
+    # the chat turn the command runs in: the landing is stamped with it (core/session_landings)
+    turn: Optional[str] = Field(default=None, max_length=64)
     # the person-only files the dispatching agent read and names as reviewed (exactly the
     # landing's, checked from git by core/hive_return.reviewed_refusal); a bound on the body
     # only, far above any real landing (the set it must equal has no limit of its own)
@@ -460,7 +462,8 @@ async def return_land(dispatch_id: str, body: ReturnBody, request: Request) -> d
     await _allowed(actor, "return_land", dispatch_id)
     try:
         out = await _return(asyncio.to_thread, hive_return.land, dispatch_id, body.key or "", body.tip or "",
-                            not actor.agent, body.summary, list(body.reviewed) if actor.agent else None)
+                            not actor.agent, body.summary, list(body.reviewed) if actor.agent else None,
+                            actor.session, body.turn)
     except _Conflict as e:
         ways: list[dict[str, str]] = []
         if actor.agent:
