@@ -7,7 +7,7 @@ opus with the session's ``thinking_effort: high``, and the prompts' SCOPE BUDGET
 report; a parallel batch waits for its slowest member.
 
 - ``PIPELINE_EXPERT`` / ``agent_definitions()`` — the dedicated ``pipeline-expert``
-  agent: read-only tools (Read, Grep, Glob, Bash), ``effort`` medium, ``maxTurns``
+  agent: no edit tools (Read, Grep, Glob, Bash), ``effort`` medium, ``maxTurns``
   as a backstop. Registered on every session (prompt_builder ``agents=``).
 - ``create_expert_type_gate`` — PreToolUse (Agent|Task) on the main thread: a spawn
   whose prompt starts with ``EXPERT-ID:`` must use ``subagent_type: pipeline-expert``;
@@ -37,7 +37,9 @@ _SYSTEM_PROMPT = (
     "run's review). Your first message names "
     "your prompt file on its PROMPT-FILE: line: read it from the top (page with offset "
     "if the output is cut short) and follow it exactly. You review only: never edit, write, "
-    "move or delete files, never commit, never run a pipeline-v1 command. "
+    "move or delete files, never commit, never run a pipeline-v1 command. The one exception: "
+    "a repro of a finding, as files in a new temporary folder (mktemp -d) outside the "
+    "repository. "
     "Read code only where your prompt names it (its CODE LOCATION block, or the repository "
     "it gives); never search the filesystem for it (no find, grep -r, rg, ls -R or du from "
     "/, ~ or a home folder: that walks the whole disk and makes macOS ask the person for "
@@ -99,7 +101,7 @@ def create_expert_type_gate():
             return _deny(
                 f"Spawn {expert_id} with subagent_type: \"{PIPELINE_EXPERT}\" — same prompt, "
                 "same description, run_in_background false. That agent type is the review "
-                f"expert: read-only tools, effort {EXPERT_EFFORT}. "
+                f"expert: no edit tools, effort {EXPERT_EFFORT}. "
                 "Re-issue every expert of this batch that way, in one message.")
         except Exception:  # noqa: BLE001 — a gate never blocks on itself
             logger.warning("expert_type_gate failed — failing open", exc_info=True)

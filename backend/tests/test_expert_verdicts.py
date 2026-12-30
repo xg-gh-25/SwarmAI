@@ -88,6 +88,31 @@ def test_stats_counts_checked_findings_and_an_expert_that_found_nothing(repo, pr
     assert row["real_share"] == 0.5
 
 
+def test_stats_says_how_the_real_findings_were_checked(repo, prompt, capsys):
+    """Run, only read, or unknown: a record written before ``checked`` existed (and one with
+    another word in it) stays readable, is never refused and never guessed from its evidence."""
+    ev.record(_doc(repo, prompt, [
+        {**REAL, "checked": "run"}, {**REAL, "checked": "run"},
+        {**REAL, "checked": "read", "evidence": "a.py:1"},
+        {**REAL, "checked": "looked at it"}, REAL,
+        {**REAL, "verdict": "false_positive", "checked": "run"},
+        {**REAL, "verdict": "unverified", "evidence": "", "checked": "run"}]))
+    path = ev.store_dir() / "verdicts.jsonl"
+    old = json.loads(path.read_text())
+    assert [f["checked"] for f in old["experts"][0]["findings"]] == [
+        "run", "run", "read", None, None, "run", None]
+    for f in old["experts"][0]["findings"]:
+        del f["checked"]
+    with open(path, "a") as fh:
+        fh.write(json.dumps(old) + "\n")
+    [row] = ev.stats(ev.read_reviews())
+    assert (row["real"], row["real_run"], row["real_read"], row["real_unknown"]) == (10, 2, 1, 7)
+    assert ev.main(["stats"]) == 0
+    head, line = capsys.readouterr().out.splitlines()
+    shown = dict(zip(head.split(), line.split()))
+    assert (shown["real"], shown["run"], shown["read"], shown["unknown"]) == ("10", "2", "1", "7")
+
+
 def test_a_directory_that_is_not_a_git_checkout_is_still_recorded(tmp_path, prompt):
     plain = tmp_path / "plain"
     plain.mkdir()

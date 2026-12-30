@@ -2953,7 +2953,7 @@ class PromptBuilder:
             effort=effort,
             max_turns=max_turns,
             env=session_env,
-            # The pipeline's review-expert sub-agent type (read-only tools, effort
+            # The pipeline's review-expert sub-agent type (no edit tools, effort
             # medium, maxTurns): core/pipeline_expert_agent.py.
             agents=_pipeline_expert_agents(),
         )

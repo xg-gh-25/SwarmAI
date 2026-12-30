@@ -471,7 +471,7 @@ async def build_hooks(
             "run_owner_gate", matcher="Bash",
         )
 
-    # An EXPERT-ID spawn must use the dedicated read-only pipeline-expert type.
+    # An EXPERT-ID spawn must use the dedicated pipeline-expert type.
     # R1/R2 round limits are enforced by Pipeline v1 handout events, not a legacy
     # marker-counting PreToolUse gate.
     if session_context is not None:

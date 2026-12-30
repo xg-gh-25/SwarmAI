@@ -94,6 +94,19 @@ def test_native_review_hands_over_before_the_minor_findings():
     assert "- Fix what is real," not in step
 
 
+def test_a_repro_the_review_asks_for_is_one_the_expert_may_write():
+    """The prompt asks for proven and unproven findings, each proof a run; the expert agent's
+    own rules allow the one file that takes (a repro in a temporary folder) and no other."""
+    from core.pipeline_expert_agent import _SYSTEM_PROMPT
+    text = (SKILL / "INSTRUCTIONS.md").read_text(encoding="utf-8")
+    example = text.split("Example prompt:", 1)[1].split("```", 2)[1]
+    assert "\nPROVEN: " in example and "\nUNPROVEN: " in example
+    assert "mktemp -d" in example and "outside the repository" in example
+    assert "never edit" in _SYSTEM_PROMPT
+    allowed = _SYSTEM_PROMPT.split("The one exception: ", 1)[1].split(". ", 1)[0]
+    assert "mktemp -d" in allowed and "outside the repository" in allowed
+
+
 def test_the_ux_expert_looks_at_the_page_before_the_code():
     """The page's look is judged from screenshots by someone who does not know what it meant to
     say: the first-look checks come before the interaction checks, and the review skill

@@ -119,7 +119,7 @@ word for word. The parent turn's cost is recorded apart from the expert's.
   kind), each with its own prompt file.
 - **Baseline arm:** the same agent definition, tools, cap, model and envelope; only the
   prompt file is a plain "review this change for defects" file with the same output
-  format (`SEVERITY | file:line | what breaks | fix`).
+  format (the two lists of the `s_expert-review` §2 example prompt).
 
 Each case is run k = 3 times per arm on a fixed sample, so run-to-run variance is
 measured.

@@ -1,7 +1,8 @@
 """Keep the checked outcome of each native expert review, and count it per expert.
 
-A review expert's finding is a lead: the agent checks it against the code and decides
-whether it is real or a false positive (AGENT.md R2, s_expert-review §3). That decision
+A review expert's finding counts once a run shows it: the agent checks it and decides
+whether it is real or a false positive (AGENT.md R2, s_expert-review §3), and says whether
+it ran a command for that or only read the code (``checked``). That decision
 is the label a later replay of the experts needs (does a changed prompt or model still
 find the real ones, and stop raising the false ones?), and it is otherwise lost when the
 session ends. A pipeline run already keeps it in its event log; this keeps it for a
@@ -19,8 +20,9 @@ too: if a defect turns up later in that change, that is a miss.
   takes the code as it is when it is recorded (``patch_at: record``), fixes included.
 - ``record`` — validate one review document and append it. Nothing is written when any
   part is invalid.
-- ``stats`` — per expert and prompt version: reviews, findings, real, false positives,
-  unverified, and the share of checked findings that were real.
+- ``stats`` — per expert and prompt version: reviews, findings, real (and of those how
+  many were run, only read, or unknown), false positives, unverified, and the share of
+  checked findings that were real.
 
 Usage (from backend/, or anywhere through the backend binary):
     "$SWARM_BACKEND_BIN" py -m scripts.expert_verdicts snapshot --repo <checkout> [--base <ref>]
@@ -35,13 +37,15 @@ The review document (``model`` and ``goal`` are optional; without ``snapshot`` i
      "model": "<the model the experts ran on>",
      "experts": [{"expert": "correctness", "prompt_file": "/abs/path/correctness.md",
                   "findings": [{"severity": "HIGH", "file": "src/a.py", "line": 12,
-                                "claim": "<what breaks>", "verdict": "real",
-                                "evidence": "<test command, or the path:line that shows it>"}]}]}
+                                "claim": "<what breaks>", "verdict": "real", "checked": "run",
+                                "evidence": "<the command, or the path:line that shows it>"}]}]}
 
 ``severity`` is CRITICAL, HIGH, MEDIUM (or MED) or LOW. ``verdict`` is ``real`` (it
-breaks as claimed), ``false_positive`` (the code shows it does not) or ``unverified``
-(not checked). A real or false-positive verdict needs its evidence; an unverified one
-does not count in the real share.
+breaks as claimed), ``false_positive`` (it does not) or ``unverified`` (no run shows it,
+or it was not checked). A real or false-positive verdict needs its evidence; an unverified
+one does not count in the real share. ``checked`` is ``run`` (a command showed it) or
+``read``; it is optional: a finding without it, as in every record written before the field
+existed, is kept and counted as unknown, never guessed from its evidence.
 """
 from __future__ import annotations
 
@@ -58,6 +62,7 @@ from typing import Any
 
 SCHEMA = 1
 VERDICTS = ("real", "false_positive", "unverified")
+CHECKED = ("run", "read")
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 _MAX_TEXT = 4000
 _MAX_FINDINGS = 200
@@ -93,6 +98,13 @@ def _text(value: Any, where: str, *, required: bool = True) -> str:
     return value.strip()[:_MAX_TEXT]
 
 
+def _checked(finding: dict[str, Any]) -> str | None:
+    """How *finding* was checked, ``run`` or ``read``; None (unknown) for anything else."""
+    value = finding.get("checked")
+    value = value.strip().lower() if isinstance(value, str) else None
+    return value if value in CHECKED else None
+
+
 def _finding(raw: Any, where: str) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ReviewInvalid(f"{where} must be an object")
@@ -109,7 +121,8 @@ def _finding(raw: Any, where: str) -> dict[str, Any]:
     evidence = _text(raw.get("evidence"), f"{where}.evidence", required=verdict != "unverified")
     return {"severity": severity, "file": _text(raw.get("file"), f"{where}.file", required=False),
             "line": line, "claim": _text(raw.get("claim"), f"{where}.claim"),
-            "verdict": verdict, "evidence": evidence}
+            "verdict": verdict, "evidence": evidence,
+            "checked": _checked(raw) if verdict != "unverified" else None}
 
 
 def _expert(raw: Any, where: str) -> dict[str, Any]:
@@ -295,7 +308,8 @@ def read_reviews(path: Path | None = None) -> list[dict[str, Any]]:
 
 def stats(reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One row per (expert, prompt version), most reviews first. ``real_share`` is real /
-    (real + false_positive), None when nothing was checked."""
+    (real + false_positive), None when nothing was checked. ``real_run`` + ``real_read`` +
+    ``real_unknown`` = ``real``: how the real ones were checked."""
     rows: dict[tuple[str, str], dict[str, Any]] = {}
     for rev in reviews:
         for e in rev["experts"]:
@@ -303,13 +317,16 @@ def stats(reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 continue
             key = (str(e.get("expert")), str(e.get("prompt_sha"))[:12])
             row = rows.setdefault(key, {"expert": key[0], "prompt": key[1], "reviews": 0,
-                                        "findings": 0, **{v: 0 for v in VERDICTS}})
+                                        "findings": 0, **{v: 0 for v in VERDICTS},
+                                        "real_run": 0, "real_read": 0, "real_unknown": 0})
             row["reviews"] += 1
             findings = e.get("findings")
             for f in findings if isinstance(findings, list) else []:
                 if isinstance(f, dict) and f.get("verdict") in VERDICTS:
                     row["findings"] += 1
                     row[f["verdict"]] += 1
+                    if f["verdict"] == "real":
+                        row[f"real_{_checked(f) or 'unknown'}"] += 1
     for row in rows.values():
         checked = row["real"] + row["false_positive"]
         row["real_share"] = round(row["real"] / checked, 3) if checked else None
@@ -349,11 +366,15 @@ def main(argv: "list[str] | None" = None) -> int:
         except ReviewInvalid as exc:
             print(f"not recorded: {exc}", file=sys.stderr)
             return 2
-        n = sum(len(e["findings"]) for e in stored["experts"])
+        found = [f for e in stored["experts"] for f in e["findings"]]
+        unsaid = sum(f["verdict"] != "unverified" and f["checked"] is None for f in found)
         note = ("" if stored["patch_at"] == "review" else
                 " (no snapshot: the patch is the code as it is now, after any fix)")
         print(f"recorded review {stored['review_id']}: {len(stored['experts'])} expert(s), "
-              f"{n} finding(s)" + note)
+              f"{len(found)} finding(s)" + note)
+        if unsaid:
+            print(f"{unsaid} checked finding(s) do not say \"checked\": \"run\" or \"read\": "
+                  "kept, counted as unknown")
         return 0
     rows = stats(read_reviews())
     if args.json:
@@ -362,11 +383,13 @@ def main(argv: "list[str] | None" = None) -> int:
     if not rows:
         print("no native review recorded yet")
         return 0
-    print("expert          prompt        reviews findings real false_pos unverified real_share")
+    print("expert          prompt        reviews findings real  run read unknown false_pos "
+          "unverified real_share")
     for r in rows:
         share = "-" if r["real_share"] is None else f"{r['real_share']:.0%}"
         print(f"{r['expert']:<15} {r['prompt']:<13} {r['reviews']:>7} {r['findings']:>8} "
-              f"{r['real']:>4} {r['false_positive']:>9} {r['unverified']:>10} {share:>10}")
+              f"{r['real']:>4} {r['real_run']:>4} {r['real_read']:>4} {r['real_unknown']:>7} "
+              f"{r['false_positive']:>9} {r['unverified']:>10} {share:>10}")
     return 0
 
 

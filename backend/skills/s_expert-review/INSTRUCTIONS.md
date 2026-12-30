@@ -41,21 +41,24 @@ not to review, do not.
 
 One sub-agent per expert, in parallel, with the Agent tool:
 
-- `subagent_type: "pipeline-expert"` (read-only tools, bounded effort); the prompt's
+- `subagent_type: "pipeline-expert"` (no edit tools, bounded effort); the prompt's
   first line is `EXPERT-ID: <id>`.
 - Name the expert's prompt file by its absolute path: this skill's base directory joined
   with the relative path in CATALOG.md.
 - Give the expert what it needs and nothing it does not: the repository root (the
   absolute path of the checkout under review, on its own `Repository:` line, with the
   sentence "Read code only here; never search the filesystem for it."), the changed
-  files (or the exact `git diff` command), what the change is for, and anything in
+  files (or the exact `git diff` command), how its code is run (the interpreter or test
+  command, on a `Run:` line), what the change is for, and anything in
   `.swarmai/review.md`. When this change is not the first fix of the same area or
   symptom family in this piece of work (the session, or earlier rounds of the same run),
   list the earlier fixes in one line each on an `Earlier fixes:` line: the correctness
   expert then judges whether this one removes their shared cause or patches one more path. An expert that is not told where the code is searches the whole
   disk for it, which takes minutes and makes macOS ask the person for their Photos and
-  other apps' data. Ask for findings with severity (CRITICAL / HIGH / MEDIUM / LOW),
-  file:line, the failure it causes, and a fix.
+  other apps' data.
+- Close a code expert's prompt with the two lists of the example below, as they are written.
+  `security` and `ux` often cannot run a finding: tell them that a concrete failure path (who
+  does what, what they get), or what is visible in the picture, then stands in for the command.
 - Before writing the prompts, run once:
   `"$SWARM_BACKEND_BIN" py -m core.code_intel.changed --repo <the checkout under review> [--base <ref>]`
   (`--base` when the change includes commits: the ref before them; default is the
@@ -92,10 +95,10 @@ the snapshot). Instead give: the work directory, its source file (`src/deck.html
 (audience, platform, language), the sources the work cites and the person's own words on
 the subject; for `content-visual` also the `review/` images (contact sheet and full-size
 frames) and the version's `measure.json` and `checks.json`. Ask for findings with
-severity, the slide id (or `main`, or the copy section), the exact text or measured value,
-and what is wrong. When you record the review (step 4), give the git repository that holds
-the work as `"repo"` (no snapshot), its source file as `file`, and put the slide id in the
-claim.
+severity, the slide id (or `main`, or the copy section), the exact text or measured value
+(it stands in for the command), and what is wrong, in the same two lists. When you record
+the review (step 4), give the git repository that holds the work as `"repo"` (no snapshot),
+its source file as `file`, and put the slide id in the claim.
 
 Example prompt:
 
@@ -103,16 +106,30 @@ Example prompt:
 EXPERT-ID: correctness
 Prompt file: <skill base dir>/../../experts/code/correctness.md
 Repository: /path/to/repo   (Read code only here; never search the filesystem for it.)
+Run: <the interpreter or test command of this checkout>
 Diff: git -C /path/to/repo diff HEAD -- src/a.py src/b.py
 Goal of the change: <one sentence>
 Earlier fixes: <one line each, or none>
 <the output of core.code_intel.changed, as it is>
-Report findings as: SEVERITY | file:line | what breaks | fix. Native review, no pipeline run.
+Native review, no pipeline run. Report every failure you found, in two lists:
+PROVEN: SEVERITY | file:line | what breaks | the exact command you ran | what it printed | what the goal requires instead | fix
+UNPROVEN: SEVERITY | file:line | what breaks | why no command shows it, in a few words | fix
+SEVERITY is CRITICAL, HIGH, MEDIUM or LOW. Try to prove each one: a repro is a file in a new
+folder from `mktemp -d`, outside the repository, or a read-only call of the real code. Never
+edit the repository; point the code's data and settings at that folder, never at live ones.
+What you could not run goes under UNPROVEN, never left out. Do not report code style, naming or
+structure, or "could matter if someone later changes X".
 ```
 
 ## 3. Handle findings
 
-- A finding is a lead, not a verdict: check it against the code before acting.
+- A finding counts once a run shows it. Re-run the command of each PROVEN CRITICAL or HIGH
+  one yourself: it is real when the output shows the failure and that failure breaks what the
+  change is for. For an UNPROVEN one, try once to write the repro: if it runs, it is proven;
+  if not, record it `unverified` and name it to the person as unproven. An unproven finding is
+  not fixed as if it were a defect, and does not hold the hand-over.
+- A `security`, `ux` or content finding that cannot be run counts when you followed its path
+  in the code, or see it in the picture or the text; its record says `read`.
 - Sort the real ones before you fix any. **Before the hand-over:** CRITICAL and HIGH, and
   what the person would run into in the use they asked for. Fix these in one pass, re-run
   the affected tests (not a wider set), and decide whether the fix itself needs a second
@@ -129,10 +146,11 @@ Report findings as: SEVERITY | file:line | what breaks | fix. Native review, no 
 
 Before you commit, record the first round once, with the snapshot id from step 2, every
 expert you called (also one that found nothing) and your verdict on each finding:
-`real` (it breaks as claimed), `false_positive` (the code shows it does not) or
-`unverified` (you did not check it). Severity is the expert's own (CRITICAL, HIGH, MED
-or MEDIUM, LOW). A real or false-positive verdict carries its evidence: the test
-command, or the `path:line` that shows it. These verdicts are what a later check of the
+`real` (it breaks as claimed), `false_positive` (it does not) or `unverified` (no run shows
+it, or you did not check it). `checked` says how you know: `run` (a command showed it) or
+`read` (you only read the code, text or picture). Severity is the expert's own (CRITICAL,
+HIGH, MED or MEDIUM, LOW). A real or false-positive verdict carries its evidence: the
+command, or the `path:line` you read. These verdicts are what a later check of the
 experts themselves is measured against, so give the verdict you reached, not the one
 that reads well.
 
@@ -142,18 +160,19 @@ that reads well.
  "experts": [{"expert": "correctness", "prompt_file": "<absolute path of its prompt file>",
               "findings": [{"severity": "HIGH", "file": "src/a.py", "line": 12,
                             "claim": "<what breaks>", "verdict": "real",
-                            "evidence": "<test command or path:line>"}]}]}
+                            "checked": "run", "evidence": "<command or path:line>"}]}]}
 EOF
 ```
 
 Without a snapshot, give `"repo"` (and `"base"`, default HEAD) instead: the record then
 holds the code as it is now, fixes included, and says so. The command refuses a
-document with a missing or wrong field and says which; fix it and run it again.
+document with a missing or wrong field and says which; fix it and run it again. Only
+`checked` is never refused: without it the finding counts as unknown.
 `"$SWARM_BACKEND_BIN" py -m scripts.expert_verdicts stats` shows, per expert and prompt
-version, how many of its checked findings were real.
+version, how many of its checked findings were real, and how many of those were run.
 
 ## 5. Report
 
 In your reply (and, briefly, the commit message): who reviewed, what they found, what
-you fixed, and what risk remains open. If you decided no review was needed, say why in
-one line.
+you fixed, what stays unproven, and what risk remains open. If you decided no review was
+needed, say why in one line.

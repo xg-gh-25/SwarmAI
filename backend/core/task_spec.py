@@ -724,10 +724,11 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
             lines.append("Review: after your tests pass and before you commit, review the change "
                          "through s_expert-review with the experts its table names for this diff "
                          "(correctness at least, for any change to code; a docs-only change needs "
-                         "none), at most two rounds. Verify each finding against the source and fix "
-                         "by cause; a finding still open after the second round does not stop the "
-                         "commit. Say in your final reply who reviewed, what they found, what you "
-                         "fixed and what is still open, so whoever dispatched the task judges it.")
+                         "none), at most two rounds. Check each finding the way that skill says "
+                         "(it counts once a run shows it) and fix the real ones by cause; a finding "
+                         "still open after the second round does not stop the commit. Say in your "
+                         "final reply who reviewed, what they found, what you fixed and what is "
+                         "still open or unproven, so whoever dispatched the task judges it.")
     elif run_id:
         lines.append(f"How: this session's pipeline run `{run_id}` (profile `{spec['profile']}`, "
                      "s_autonomous-pipeline) was created when the session started. Begin with "
