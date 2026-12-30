@@ -1779,9 +1779,9 @@ def _matches_pattern(command: str, pattern: str) -> bool:
 # never by run-time state. Who recognises it (design 2026-12-29-asked-list-at-exec-time §2):
 # - when the program runs, on its real arguments (core/exec_shims → core/exec_guard): 1-3 a
 #   remote's history, contents, owner or visibility (_segment_remote_effect), 4 publishing
-#   (_segment_reserved), 6 deleting a whole Brain or store root (rm), sudo / doas. The gate
-#   does not look for these: it shows the card of a refused one when the agent runs
-#   ``core.exec_guard ask <id>``;
+#   (_segment_reserved) and a gh text the exposure rules hold back (core/public_posts), 6
+#   deleting a whole Brain or store root (rm), sudo / doas. The gate does not look for these:
+#   it shows the card of a refused one when the agent runs ``core.exec_guard ask <id>``;
 # - here, in its plain form (_danger_hits): the other system-level patterns (the defaults and
 #   the person's own), moving a Brain away, a Pipeline v1 authorization;
 # - external_approval_gate: 5, an off-machine tool.
@@ -1809,6 +1809,9 @@ _EFFECT_CARD = {
                 "Check the command before approving."),
     "publish": ("Publishes a package, image or release outside this machine.",
                 "Once published, others may already have it: it cannot be taken back."),
+    "exposure": ("Sends a text that may hold internal names to a repository that is public, or "
+                 "that GitHub did not call private.",
+                 "Others may read it at once: it cannot be taken back."),
     "administrator": ("Runs a command as administrator.", "SwarmAI cannot undo what it does."),
     "delete_store": ("Deletes a whole Brain or store root.",
                      "It is not saved first; SwarmAI cannot bring it back."),
@@ -2036,6 +2039,8 @@ def _asked_hit(record: dict) -> dict:
     from core.exec_shims import APPROVAL_TTL_S
     line = shlex.join([record["program"], *record["args"]])
     what, undo = _EFFECT_CARD.get(record["effect"], _EFFECT_CARD["unknown"])
+    if record.get("found"):
+        what += f" Matched: {'; '.join(map(str, record['found']))}."
     shown = line if len(line) <= 1000 else line[:999] + "…"
     allows = f"lets `{record['program']}` publish" if record["effect"] == "publish" else "allows exactly this call"
     return {"rule": record["rule"], "match": _excerpt(line), "why": what, "command": line,

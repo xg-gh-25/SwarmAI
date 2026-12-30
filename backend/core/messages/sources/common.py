@@ -388,6 +388,8 @@ _TEXT_EN = {
                      "App token), so only trends are shown; sign in with gh auth login (classic "
                      "login) to get @mentions and review requests"),
     "gh_review_thread": "{repo}#{number} review thread",
+    "gh_exposed": ("Not sent: {repo} is public, or GitHub did not say, and this text may hold "
+                   "internal names ({found}). Rewrite it, then send it again"),
     "mail_tools_unreadable": ('Cannot read the tool list of MCP server "{server}" ({error}); '
                               "sending is off for now"),
     "mail_no_reply_tool": 'MCP server "{server}" has no email_reply tool: it can receive but not send',
@@ -411,6 +413,7 @@ _TEXT_ZH = {
     "gh_feed_only": ("这个 GitHub token 读不了通知（fine-grained PAT 或 GitHub App token），只能看趋势；"
                      "用 gh auth login 换成经典登录后才能收到 @ 和 review 请求"),
     "gh_review_thread": "{repo}#{number} 的 review thread",
+    "gh_exposed": "没有发出：{repo} 是公开仓库（或 GitHub 没有回答），这段文字可能有内部名称（{found}）。改写后再发",
     "mail_tools_unreadable": "读不到 MCP server「{server}」的工具列表（{error}），先不能发送",
     "mail_no_reply_tool": "MCP server「{server}」没有 email_reply 工具，只能收不能发",
     "mail_send_off": "发送没开：MCP server「{server}」的 {env} 不是 true；在它的 MCP 配置里设成 true 后点重试",

@@ -8,7 +8,9 @@ docs/design/2026-12-29-asked-list-at-exec-time.md).
   with a look per program (``_swarm_look``) at the words of the call. A call that cannot be on
   the approval list, and a git call that cannot discard uncommitted work, execs the real
   program at once, with no Python. Any other is judged by ``core.exec_guard run`` first
-  (over-matching only costs that check).
+  (over-matching only costs that check). ``gh`` is looked at too when it sends a text
+  (``core.public_posts``); a body on stdin is kept in a file first (``_KEEP_STDIN``), which
+  the check reads and gh reads again.
 - ``rm``: refuses when an operand's real path is a protected root (``protected-roots``, written
   here at each spawn: ``/`` and its direct children, home and its direct children, every real
   mount point, the workspace root and its ancestors, SwarmAI's data, saved-copy and shim
@@ -151,6 +153,7 @@ if [ -z "$_real" ]; then echo "@NAME@: command not found" >&2; exit 127; fi
 
 @LOOK@
 if _swarm_look "$@"; then
+@KEEP@
   "$SWARM_BIN" py -m core.exec_guard run @NAME@ -- "$@"
   _rc=$?
   if [ $_rc != 0 ]; then
@@ -161,6 +164,23 @@ if _swarm_look "$@"; then
   fi
 fi
 exec "$_real" "$@"
+'''
+
+#: a text given on stdin, for a program whose check reads it: both read the same file, whose
+#: name is gone before it is filled, so an interrupted call leaves nothing (the check puts the shared offset back, core/public_posts ``_read``)
+_KEEP_STDIN = r'''
+  for _a in "$@"; do
+    case $_a in
+      *[[:space:]]*) ;;
+      -|-F-|*=-|*@-|/dev/stdin|*=/dev/stdin)
+        _in=$(mktemp "${TMPDIR:-/tmp}/swarm-stdin.XXXXXX") &&
+          exec 3<&0 4>"$_in" <"$_in" && rm -f "$_in" && cat <&3 >&4 || {
+          echo "@NAME@: SwarmAI could not keep this call's input to check it, so it did not run." >&2
+          exit 1; }
+        exec 3<&- 4>&-
+        break ;;
+    esac
+  done
 '''
 
 #: a program whose listed calls are told by their words: *@LISTED@* and, where they are
@@ -399,7 +419,8 @@ exec "$_rm" "$@"
 
 
 def _render(template: str, values: dict[str, str], name: str = "", look: str = "") -> str:
-    out = template.replace("@LOOK@", look.strip("\n")).replace("@FIND@", _FIND_REAL.strip("\n"))
+    out = template.replace("@LOOK@", look.strip("\n")).replace(
+        "@KEEP@", _KEEP_STDIN.strip("\n") if name == "gh" else "").replace("@FIND@", _FIND_REAL.strip("\n"))
     for key, value in values.items():
         out = out.replace(f"@{key}@", _q(value))
     return out.replace("@NAME@", name)
@@ -407,9 +428,10 @@ def _render(template: str, values: dict[str, str], name: str = "", look: str = "
 
 def _word_looks() -> dict[str, str]:
     """``{program: its _swarm_look}`` for every listed program but git, from the code host
-    profiles' declared verbs and the publishers. A pattern is the words that make a call
-    listed, in order, each matched as a prefix: over-matching costs one check."""
-    from core import security_hooks as sh
+    profiles' declared verbs, the publishers and the ``gh`` calls that send a text. A pattern
+    is the words that make a call listed, in order, each matched as a prefix: over-matching
+    costs one check."""
+    from core import public_posts, security_hooks as sh
     listed: dict[str, list[tuple[str, ...]]] = {"sudo": [("",)], "doas": [("",)]}
     for program, verbs in sh._PUBLISHERS.items():
         listed[program] = [(v,) for v in sorted(verbs)]
@@ -423,7 +445,8 @@ def _word_looks() -> dict[str, str]:
                 rows += [(*words[:1], o) for o in (*cli.method_options, *cli.field_options, *cli.body_options)]
             else:
                 rows.append(words)
-    listed["gh"] = [*listed.get("gh", []), *(("release", v) for v in ("create", "upload", "edit"))]
+    listed["gh"] = [*listed.get("gh", []), *(("release", v) for v in ("create", "upload", "edit")),
+                    *public_posts.call_words()]
     reserved = {"gh": [("pr", v) for v in ("create", "merge", "ready")]}
 
     def patterns(rows: list[tuple[str, ...]]) -> str:

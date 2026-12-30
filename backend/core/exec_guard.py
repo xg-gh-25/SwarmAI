@@ -20,6 +20,10 @@ why. In order:
    Where nobody can be asked (``exec_shims.NOBODY_VAR`` in the environment) it is refused
    with no record, and so is an action that variable reserves (``push``, ``open_pr``,
    ``publish_release``).
+   Before that, a ``gh`` call that sends a text (``core.public_posts``): one the exposure
+   rules hold back, bound for a repository that is not known to be private, is refused the
+   same way, naming the rule and the line. Its approval holds for that exact text too, and
+   covers the publishing of that call.
 2. **A git discard.** Not a discard after all (the wrapper over-matches) → runs. Else git's own
    ``rev-parse --show-toplevel`` gives the real repository: refused when another live session
    has uncommitted files there (asked of the daemon: ``GET
@@ -41,6 +45,7 @@ Public: ``main``, ``asked_by``, ``approve``.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -100,10 +105,14 @@ _DOES = {"rewrite": "rewrites a branch's history on the remote",
          "collaborators": "changes who has access to the repository",
          "unknown": "changes the remote with a request read from a file",
          "publish": "publishes outside this machine",
+         "exposure": "sends a text the exposure rules hold back to a repository that is public, or "
+                     "that GitHub did not call private",
          "administrator": "runs a command as administrator",
          "delete_store": "deletes a whole Brain or store root"}
+#: how many matches of the exposure rules a refusal names
+_SHOWN = 10
 #: the rule id of an effect in the gate log and for core/approval_class
-_RULES = {"publish": "publish", "administrator": "pattern:sudo *", "delete_store": "store_root"}
+_RULES = {"publish": "publish", "exposure": "publish", "administrator": "pattern:sudo *", "delete_store": "store_root"}
 
 
 def _asked_dir():
@@ -140,8 +149,8 @@ def _approval(record: "dict[str, Any]") -> tuple[str, str]:
     from core.exec_shims import _real, sh_path
     if record["effect"] == "delete_store":
         return "rm", sh_path(_real(record["args"][0]))
-    keys = ("program", "effect") if record["effect"] == "publish" else ("program", "args", "cwd")
-    return "run", json.dumps({k: record[k] for k in keys})
+    keys = ("program", "effect") if record["effect"] == "publish" else ("program", "args", "cwd", "text")
+    return "run", json.dumps({k: record[k] for k in keys if k in record})
 
 
 def _approved(record: "dict[str, Any]") -> bool:
@@ -151,12 +160,13 @@ def _approved(record: "dict[str, Any]") -> bool:
     return any(w == what and (k == kind or kind == "rm" and k != "run") for k, w in exec_shims.approvals())
 
 
-def _refuse_listed(effect: str, program: str, args: list[str], cwd: str) -> int:
-    """0 when the person approved this listed call; else ``REFUSED``, said and recorded."""
+def _refuse_listed(effect: str, program: str, args: list[str], cwd: str, **more: Any) -> int:
+    """0 when the person approved this listed call; else ``REFUSED``, said and recorded (with
+    *more*: ``found``, what the exposure rules matched, and ``text``, the text's digest)."""
     from core.exec_shims import NOBODY_VAR, _write_if_changed
     record = {"effect": effect, "rule": _RULES.get(effect, "irreversible_external"),
-              "program": program, "args": args, "cwd": cwd, "time": int(time.time())}
-    does = _DOES[effect]
+              "program": program, "args": args, "cwd": cwd, "time": int(time.time()), **more}
+    does = _DOES[effect] + (f" ({'; '.join(more['found'])}: rewrite it)" if more else "")
     if os.environ.get(NOBODY_VAR):
         return _refuse_unasked(program, args, f"it {does}, which the person approves first", record["rule"])
     if _approved(record):
@@ -200,7 +210,7 @@ def _ask(ask_id: str) -> int:
 
 def _out(argv: list[str], cwd: str) -> Optional[str]:
     try:
-        cp = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=_GIT_TIMEOUT_S)  # lifetime: a short local git command; starts no long-lived children
+        cp = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=_GIT_TIMEOUT_S)  # lifetime: a short git or gh command; starts no long-lived children
     except (OSError, subprocess.SubprocessError):
         return None
     return cp.stdout.strip() or None if cp.returncode == 0 else None
@@ -223,6 +233,21 @@ def _pushes_locally(call: list[str], rest: list[str], cwd: str) -> bool:
                or not re.match(r"[^/]*:", u) for u in urls)
 
 
+def _judge_text(args: list[str], cwd: str) -> Optional[int]:
+    """What ``gh <args>`` sends, read by the exposure rules (core/public_posts): None when
+    nothing holds it back, else what ``_refuse_listed`` says."""
+    from core import public_posts
+    texts, unread = public_posts.sent_by_gh(args)
+    if unread:
+        _say(f"gh: SwarmAI could not read {', '.join(unread)}, so that text was not checked for internal names.")
+    found = public_posts.findings(texts)
+    if not found or not public_posts.goes_public(args, texts, lambda call: _out(call, cwd)):
+        return None
+    shown = found[:_SHOWN] + ([f"{len(found) - _SHOWN} more"] if len(found) > _SHOWN else [])
+    digest = hashlib.sha256(repr(texts).encode("utf-8", "backslashreplace")).hexdigest()
+    return _refuse_listed("exposure", "gh", args, cwd, found=shown, text=digest)
+
+
 def _judge_list(program: str, args: list[str], cwd: str,
                 calls: "list[tuple[list[str], str, list[str], str]]") -> int:
     """Step 1 of the module doc. *calls*: the git calls a git call makes."""
@@ -231,9 +256,14 @@ def _judge_list(program: str, args: list[str], cwd: str,
     reserved = os.environ.get(NOBODY_VAR, "").split()
     if program in ("sudo", "doas"):
         return _refuse_listed("administrator", program, args, cwd)
+    text = _judge_text(args, cwd) if program == "gh" else None
+    if text:
+        return text
     for tokens, sub, rest, base in calls if program == "git" else [([program, *args], "", args, cwd)]:
         does = sh._segment_reserved(tokens)
         effect = sh._segment_remote_effect(tokens) or ("publish" if "publish_release" in does else None)
+        if effect == "publish" and text == 0:
+            effect = None                    # the person approved this very call just now
         held = sorted(does.intersection(reserved))
         if not effect and not held or (sub == "push" and _pushes_locally(tokens, rest, base)):
             continue

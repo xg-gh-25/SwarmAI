@@ -133,6 +133,31 @@ async def test_reply_per_subject_type_goes_to_the_given_thread():
     assert all("--input" in c["argv"] and "-F" not in c["argv"] for c in gh.calls if c["method"] == "POST")
 
 
+async def test_a_reply_with_an_internal_name_is_not_sent_to_a_public_repository():
+    from pathlib import Path
+
+    from config import get_app_data_dir
+    term = "Zorbly" + "Widgets"
+    (Path(get_app_data_dir()) / "internal").mkdir()
+    (Path(get_app_data_dir()) / "internal" / "terms.txt").write_text(term + "\n")
+    refs = [ThreadRef("github", {"host": "", "repo": "acme/widgets", "number": n, **more}) for n, more in (
+        (7, {"kind": "issue"}), (8, {"kind": "review", "review_comment_id": 800}),
+        (3, {"kind": "discussion", "discussion_id": "D_1"}))]
+    gone = (1, "HTTP 404: Not Found")
+    for private, sent in ((False, 0), (gone, 0), (True, 3)):
+        gh = _routes({("GET", "repos/acme/widgets"): gone if private is gone else {"private": private}})
+        src = _source(gh)
+        src._private["acme/widgets"] = True                    # read earlier: asked again
+        for ref in refs:
+            if sent:
+                await src.reply(ref, f"hello\n{term}")
+                continue
+            with pytest.raises(SendFailed) as info:
+                await src.reply(ref, f"hello\n{term}")
+            assert "reply line 2: internal-term(toolkit-terms-line-1)" in str(info.value) and term not in str(info.value)
+        assert len([c for c in gh.calls if c["method"] == "POST"]) == sent
+
+
 async def test_reply_rejected_by_github_is_send_failed():
     gh = _routes({("POST", "repos/acme/widgets/issues/7/comments"): (1, "gh: Unprocessable Entity (HTTP 422)")})
     with pytest.raises(SendFailed):

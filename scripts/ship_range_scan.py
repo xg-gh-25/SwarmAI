@@ -43,9 +43,11 @@ Not read: a file that is binary (git's own test: a NUL byte near its start); a t
   one-letter name excepted), a host under an internal-only suffix (``*.corp.*`` outside the
   reserved example domains, a multi-label ``*.internal`` / ``*.intranet``), a host of the
   internal code, review and build services, a 12-digit number standing alone (the shape of an
-  account id); and, kept here, a private skill name (``s_internal-*`` and each ``s_<name>-*``
+  account id); and a private skill name (``s_internal-*`` and each ``s_<name>-*``
   glob the repository's ``.gitignore`` hides from git). The files that spell the rules
   (``exposure_rules.SELF_PATHS``) are not scanned;
+- the word lists below, read by the same module's loader (``core/public_posts.py`` reads them
+  too, for a text sent to a public repository with ``gh``);
 - the person's own internal names (customers, internal services, internal tools), which must
   never be committed to a public repository: read from a file outside it,
   ``$SWARM_INTERNAL_TERMS_FILE`` when set, else ``internal-terms.txt`` in the SwarmAI data
@@ -96,10 +98,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TERMS_ENV = "SWARM_INTERNAL_TERMS_FILE"
-TERMS_NAME = "internal-terms.txt"
 TOOLKIT_ENV = "SWARM_INTERNAL_TOOLKIT_DIR"
-TOOLKIT_TERMS = "terms.txt"
 ALLOWLIST = ".swarmai/range-scan-allowlist.txt"
 GIT_TIMEOUT_S = 120
 #: the pseudo path a commit's author fields and message are scanned under
@@ -421,8 +420,9 @@ def scan_secrets(rng: str, root: Path) -> "list[str]":
 
 # ── internal terms ───────────────────────────────────────────────────────────
 
-#: the built-in line rules (home paths, internal hosts, account numbers): one module with the
-#: packager and the build's untracked-file check, loaded by its path (``_rules``)
+#: the built-in line rules (home paths, internal hosts, account numbers) and the loader of the
+#: word lists: one module with the packager, the build's untracked-file check and the check of
+#: what is posted with gh, loaded by its path (``_rules``)
 RULES_FILE = "backend/core/exposure_rules.py"
 _RULES_MOD = None
 
@@ -474,74 +474,34 @@ def _data_dir() -> Path:
     return home / ".swarm-ai"
 
 
-def terms_path() -> Path:
-    """Where the person's terms file is read from (the module doc)."""
-    explicit = os.environ.get(TERMS_ENV)
-    if explicit:
-        return Path(explicit).expanduser()
-    return _data_dir() / TERMS_NAME
-
-
 def toolkit_terms_path() -> Path:
     """Where the internal toolkit's terms file is read from (the module doc)."""
     explicit = os.environ.get(TOOLKIT_ENV)
     root = Path(explicit).expanduser() if explicit else _data_dir() / "internal"
-    return root / TOOLKIT_TERMS
+    return root / _rules().TOOLKIT_TERMS
 
 
-def load_terms(path: Path, required: bool, label: str = "terms-file"
-               ) -> "list[tuple[str, re.Pattern[str]]]":
-    """(``<label>-line-<n>``, pattern) of each term; [] for a missing file that is not
-    *required*."""
+def _terms(*lists: "tuple[Path, bool, str]"):
+    """The terms of *lists* (``load_terms``'s arguments), one loader with core/public_posts."""
     try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        if required:
-            raise ScanError(f"the internal-terms file {path} does not exist: create it (one "
-                            "term per line; an empty file checks the generic patterns only)") from None
-        return []
-    except (OSError, UnicodeDecodeError) as e:
-        raise ScanError(f"the internal-terms file {path} is not readable ({type(e).__name__})") from None
-    out = []
-    for i, raw in enumerate(text.splitlines(), 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("re:"):
-            try:
-                out.append((f"{label}-line-{i}", re.compile(line[3:].strip(), re.IGNORECASE)))
-            except re.error:
-                raise ScanError(f"line {i} of the internal-terms file {path} is not a valid "
-                                "regular expression") from None
-        else:
-            out.append((f"{label}-line-{i}",
-                        re.compile(r"(?<!\w)" + re.escape(line) + r"(?!\w)", re.IGNORECASE)))
-    return out
-
-
-def term_rules(text: str, skills: "list[str]", terms) -> "list[str]":
-    """The rules *text* breaks."""
-    hit = _rules().line_rules(text)
-    for p in skills:
-        if re.search(r"(?<![\w-])" + re.escape(p) + r"[A-Za-z0-9_-]", text):
-            hit.append("private-skill-name")
-            break
-    hit += [f"internal-term({where})" for where, rx in terms if rx.search(text)]
-    return hit
+        return [t for one in lists for t in _rules().load_terms(*one)]
+    except _rules().TermsError as e:
+        raise ScanError(str(e)) from None
 
 
 def scan_terms(rng: str, root: Path, required: bool) -> "list[str]":
-    terms = [*load_terms(terms_path(), required),
-             *load_terms(toolkit_terms_path(), False, "toolkit-terms")]
+    rules = _rules()
+    terms = _terms((rules.terms_path(_data_dir()), required, "terms-file"),
+                   (toolkit_terms_path(), False, "toolkit-terms"))
     skills = _private_skill_prefixes(root)
     allowed = _allowlist(root)
     found: "list[str]" = []
-    skip = _rules().SELF_PATHS
+    skip = rules.SELF_PATHS
     for sha in commits(rng):
         rows = [(p, n, t) for p, n, t in added_lines(sha) if p not in skip]
         rows += [(META, n, t) for n, t in enumerate(meta_lines(sha), 1)]
         for p, n, t in rows:
-            for rule in term_rules(t, skills, terms):
+            for rule in rules.term_rules(t, terms, skills):
                 fp = _fingerprint("terms", rule, p, t.strip())
                 if fp not in allowed:
                     found.append(f"{sha[:12]} {p}:{n} {rule} fp {fp}")
@@ -555,7 +515,7 @@ def scan_tree(root: Path, required: bool) -> "list[str]":
     where git looks for one) is not read. Findings: ``<path>:<line> <rule> fp <hex>``, the
     fingerprint the range scan gives the same line, so the allowlist applies to both."""
     rules = _rules()
-    terms = load_terms(terms_path(), required)
+    terms = _terms((rules.terms_path(_data_dir()), required, "terms-file"))
     skills = _private_skill_prefixes(root)
     allowed = _allowlist(root)
     found: "list[str]" = []
@@ -573,7 +533,7 @@ def scan_tree(root: Path, required: bool) -> "list[str]":
         except OSError as e:
             raise ScanError(f"{path} is not readable ({type(e).__name__})") from None
         for n, t in enumerate(lines or (), 1):
-            for rule in term_rules(t, skills, terms):
+            for rule in rules.term_rules(t, terms, skills):
                 fp = _fingerprint("terms", rule, path, t.strip())
                 if fp not in allowed:
                     found.append(f"{path}:{n} {rule} fp {fp}")

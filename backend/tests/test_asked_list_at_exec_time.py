@@ -11,6 +11,8 @@ PermissionManager that records what the person was asked.
   2 test_the_gates_own_items_*                    6 test_git_run_by_a_hook_*, test_two_installs_*
   3 test_where_nobody_can_be_asked_*              7 test_naming_a_listed_call_is_not_one
   4 test_a_call_that_is_not_listed_*              8 test_the_four_files_shrank
+
+What gh posts to a public repository (core/public_posts): test_a_posted_text_*.
 """
 from __future__ import annotations
 
@@ -457,3 +459,97 @@ def test_the_four_files_shrank():
     names = ("security_hooks", "command_wrappers", "exec_shims", "exec_guard")
     total = sum(len((ROOT / "backend/core" / f"{n}.py").read_text().splitlines()) for n in names)
     assert total <= 10_345 - 2_000
+
+
+# ── what gh posts to a public repository ─────────────────────────────────────
+
+TERM = "Zorbly" + "Widgets"
+
+
+@pytest.fixture
+def posts(box):
+    """*box* with a made-up word list and a gh that answers who can see a repository
+    (``o/open`` and anything it is not told about: not private) and records what it is sent."""
+    from config import get_app_data_dir
+    (Path(get_app_data_dir()) / "internal-terms.txt").write_text(f"# names\n{TERM}\n")
+    (box.fake / "gh").write_text(f"""#!/bin/sh
+case "$*" in
+  *visibility*o/closed*|*o/closed*visibility*|*visibility*D_closed*) echo asked >> "{box.tmp}/asked"; echo PRIVATE; exit 0 ;;
+  *visibility*) echo asked >> "{box.tmp}/asked"; echo PUBLIC; exit 0 ;;
+esac
+echo "gh $1 $2" >> "{box.tmp}/ran.log"
+case "$*" in *" -"|*"@-") cat > "{box.tmp}/stdin" ;; esac
+""")
+    box.asked = lambda: (box.tmp / "asked").exists()
+    return box
+
+
+def _held(box, out, *where):
+    assert out.returncode == 1 and box.ran() == [], out.stderr
+    assert all(w in out.stderr for w in where) and TERM not in out.stderr, out.stderr
+    return exec_guard.asked_by(_ask_command(out))
+
+
+def test_a_posted_text_with_an_internal_name_is_refused_until_the_person_approves_that_text(posts):
+    notes = posts.repo / "notes.md"
+    notes.write_text(f"Fixed\n\nas {TERM.lower()} asked\n")
+    call = "gh issue comment 3 -R o/open --body-file notes.md"
+    record = _held(posts, posts.run(call), "--body-file line 3: internal-term(terms-file-line-2)")
+    pm, bash = _gate("approve")
+    bash(_ask_command(posts.run(call)))
+    assert "cannot be taken back" in pm.asked[0]["reason"] and "--body-file line 3" in pm.asked[0]["reason"]
+    notes.write_text(f"{TERM} again\n")                                       # another text: not approved
+    _held(posts, posts.run(call), "--body-file line 1")
+    exec_guard.approve(record)
+    notes.write_text(f"Fixed\n\nas {TERM.lower()} asked\n")
+    assert posts.run(call).returncode == 0 and posts.ran() == ["gh issue comment"]
+    # approving the text of a release covers publishing that call: one question, not two
+    release = f"gh release create v1 -p -n 'for {TERM}'"
+    exec_guard.approve(exec_guard.asked_by(_ask_command(posts.run(release))))
+    assert posts.run(release).returncode == 0 and posts.ran()[1:] == ["gh release create"]
+    # and nothing else the call does
+    opened = f"gh api repos/o/open -X PATCH -f visibility=public -f description='{TERM}'"
+    exec_guard.approve(exec_guard.asked_by(_ask_command(posts.run(opened))))
+    assert "who can see the repository" in posts.run(opened).stderr and len(posts.ran()) == 2
+
+
+def test_a_posted_text_is_free_in_a_private_repository_and_when_it_is_clean(posts):
+    task = exec_shims.nobody_to_ask(exec_shims.agent_env({}))
+    clean = posts.run("gh pr create -R o/open -t 'A fix' -b 'Nothing to hold back'; gh pr list")
+    assert clean.returncode == 0 and len(posts.ran()) == 2 and not posts.asked(), clean.stderr
+    for call in (f"gh pr create -f -R o/closed -b '{TERM}'", f"gh issue edit https://github.com/o/closed/issues/3 -b '{TERM}'",
+                 f"gh api repos/o/closed/issues -f title='{TERM}'",
+                 f"gh api graphql -f query='mutation($d:ID!,$b:String!){{addDiscussionComment(input:{{discussionId:$d,body:$b}}){{clientMutationId}}}}' -f d=D_closed -f b='{TERM}'"):
+        out = posts.run(call, env=task)
+        assert out.returncode == 0 and "Not run" not in out.stderr, (call, out.stderr)
+    assert len(posts.ran()) == 6 and posts.asked()
+    before = posts.ran()                                   # a URL that is not the target exempts nothing
+    for call in (f"gh issue create --parent https://github.com/o/closed/issues/1 -R o/open -b '{TERM}'",
+                 f"gh api https://ghe.example.test/api/v3/repos/o/open/issues -f title='{TERM}'"):
+        assert posts.run(call, env=task).returncode == 1 and posts.ran() == before, call
+    (posts.fake / "gh").write_text("#!/bin/sh\nexit 1\n")                     # no answer: public
+    assert "nobody is asked here" in posts.run(f"gh pr create -R o/closed -b '{TERM}'", env=task).stderr
+
+
+def test_a_posted_text_is_read_in_a_graphql_mutation(posts):
+    host = "https://git." + "corp.zorbly.com/x"                                 # a built-in rule
+    written = f'mutation{{addDiscussionComment(input:{{discussionId:"D_1",body:"see\\n{TERM}"}}){{clientMutationId}}}}'
+    _held(posts, posts.run(f"gh api graphql -f query='{written}'"), "-f query line 2: internal-term")
+    _held(posts, posts.run(f"gh api graphql -f query='mutation($b:String!){{x(b:$b){{y}}}}' -F b='{host}'"),
+          "-F b line 1: internal-hostname")
+    read = "query($t:String!){search(query:$t,type:DISCUSSION,first:1){discussionCount}}"
+    assert posts.run(f"gh api graphql -f query='{read}' -f t='{TERM}'").returncode == 0
+
+
+def test_a_posted_text_on_stdin_is_read_and_reaches_gh_unchanged(posts):
+    body = {"body": f"é 中文\n{TERM}", "n": 1}
+    (posts.tmp / "body.json").write_text(json.dumps(body))
+    send = f"cat {posts.tmp}/body.json | gh api repos/o/%s/issues/3/comments --input -"
+    _held(posts, posts.run(send % "open"), "--input.body line 2: internal-term(terms-file-line-2)")
+    (posts.tmp / "key.json").write_text(json.dumps({"files": {TERM: {"content": TERM}}}))
+    _held(posts, posts.run(f"gh api gists --input {posts.tmp}/key.json"), "--input line 1: internal-term")
+    assert posts.run(send % "closed").returncode == 0
+    assert (posts.tmp / "stdin").read_bytes() == (posts.tmp / "body.json").read_bytes()
+    left = posts.run("printf 'a\\0b' | gh issue comment 3 -R o/open --body-file -")   # not text: said, and sent
+    assert left.returncode == 0 and "could not read --body-file" in left.stderr
+    assert (posts.tmp / "stdin").read_bytes() == b"a\0b"

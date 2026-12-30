@@ -24,7 +24,9 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4. Everything goes through the per
 - ``reply`` by subject: an issue or PR conversation comment (REST), a reply in a PR review
   thread (``pulls/<n>/comments/<id>/replies``), a Discussion comment (GraphQL
   ``addDiscussionComment``). The target names the thread; comments on a public
-  repository carry the ``public`` flag. A reply refused because the login expired raises
+  repository carry the ``public`` flag. A reply the exposure rules hold back
+  (``core.public_posts``) is not sent to a repository that is not known to be private:
+  ``SendFailed`` names the rule and the line. A reply refused because the login expired raises
   ``SendFailed`` with the ``gh auth login`` fix.
 - More than ``max_pages`` × 50 notifications since the cursor (a first pull, a long time
   offline) are not all read: the newest are, the overflow is logged, and the cursor moves
@@ -49,6 +51,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, ClassVar, Optional
 from urllib.parse import quote, urlparse
 
+from core import public_posts
 from core.messages.gh import Runner, run_gh
 from core.messages.models import (
     Identity,
@@ -523,12 +526,28 @@ class GitHubSource:
 
     # -- reply -----------------------------------------------------------------------
 
+    async def _refuse_exposed(self, repo: str, text: str) -> None:
+        """Every reply passes here before it is sent (the module doc). Whether *repo* is
+        private is asked anew: it may have been made public since it was last read."""
+        found = await asyncio.to_thread(public_posts.findings, [("reply", text)])
+        if not found:
+            return
+        self._private.pop(repo, None)
+        try:
+            private = await self._is_private(repo)
+        except Exception as exc:  # noqa: BLE001 — not known to be private: counts as public
+            logger.info("github source %s: could not ask who sees %s (%s)", self.config.id, repo, type(exc).__name__)
+            private = False
+        if not private:
+            raise SendFailed(source_text("gh_exposed", repo=repo, found="; ".join(found[:5])))
+
     async def reply(self, ref: ThreadRef, text: str) -> SendReceipt:
         if self.feed_only:
             raise SendFailed(self.feed_only_reason or "this GitHub source is feed-only")
         repo, number, kind = self._parts(ref)
         if number is None or kind == "none":
             raise SendFailed("this notification has no thread to reply to")
+        await self._refuse_exposed(repo, text)
         try:
             if kind == "discussion":
                 with self._gate.allow_writes("discussion_comment_add"):

@@ -79,6 +79,7 @@ SHARED = frozenset({
     "core.project_agent",           # the name of the General Brain
     "core.project_agent_ddd",       # what a Brain says may be shared
     "core.project_agent_session",   # where a Brain's folder is
+    "core.public_posts",            # no internal name in a text for a public repository
     "core.resource_monitor",        # whether one more session fits this machine
     "core.session_registry",        # the sessions that run now
     "core.skill_manager",           # where the skills are

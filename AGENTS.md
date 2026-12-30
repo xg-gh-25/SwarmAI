@@ -287,7 +287,9 @@ implementations in `security_hooks.py`). By category:
    `--prune` / `--delete`), a code host CLI's delete, visibility, transfer and collaborator
    verbs (declared by its code host profile, `core/code_host_profiles.py` `remote_cli`; the
    shipped GitHub one covers `gh`), publishing (`npm`/`cargo`/`twine`/… publish, `gh release
-   create`, `docker push`), an off-machine tool (`external_approval_gate`), deleting or moving
+   create`, `docker push`), a text sent with `gh` to a public repository that the push scan's
+   exposure rules hold back (`core/public_posts.py`; the GitHub Bot's own replies pass the same
+   check and are refused), an off-machine tool (`external_approval_gate`), deleting or moving
    a whole Brain or store root (`Projects`, `Projects/<Brain>`, `Knowledge`,
    `Knowledge/Library`, `.context`), the system-level patterns (`sudo`, `chmod 777`, `kill
    -9`, `curl | sh`, …, plus the person's `dangerous_commands.json`) and a Pipeline v1

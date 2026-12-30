@@ -20,6 +20,7 @@ imports::
       gates/<name>.py           Brain gates an internal Brain gets a copy of
                                 (test_<name>.py beside it travels with it)
       terms.txt                 names the push scan holds back (scripts/ship_range_scan.py),
+                                and the check of what is posted with gh (core/public_posts),
                                 merged with the person's own list
 
 The manifest says what an internal Brain (a Brain with a ``kind: internal`` binding,

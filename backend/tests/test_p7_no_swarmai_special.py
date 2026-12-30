@@ -32,7 +32,6 @@ class B are a separate cleanup.
 from __future__ import annotations
 
 import ast
-import importlib.util
 import json
 import re
 import subprocess
@@ -46,15 +45,13 @@ EXCEPTIONS = Path(__file__).with_name("p7_exceptions.txt")
 
 def _deployment_words(path: "Path | None" = None) -> list[str]:
     """The plain-word lines of the person's private internal-terms file (the one SHIP's term
-    scan reads, ``scripts/ship_range_scan.py``): one deployment's customer and program names,
+    scan reads, ``core/exposure_rules.py``): one deployment's customer and program names,
     which this public file must not spell. ``re:`` lines and comments are not words. A
     missing or unreadable file gives none: the generic terms below still run."""
     if path is None:
-        spec = importlib.util.spec_from_file_location(
-            "_p7_ship_range_scan", REPO / "scripts" / "ship_range_scan.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        path = mod.terms_path()
+        from config import get_app_data_dir
+        from core.exposure_rules import terms_path
+        path = terms_path(get_app_data_dir())
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):

@@ -1,13 +1,19 @@
 """Built-in exposure rules: text that must never reach a public repository or package.
 
-One source for three readers, so they cannot drift apart:
+One source for four readers, so they cannot drift apart:
 
 - ``scripts/ship_range_scan.py terms`` (SHIP's pre-push scan of every commit in a range, and
-  its ``--tree`` mode over every tracked file) applies ``line_rules`` to each line;
+  its ``--tree`` mode over every tracked file) applies ``term_rules`` to each line;
+- ``core/public_posts.py`` applies ``term_rules`` to each line of a text about to be sent to a
+  public repository with ``gh`` or by the GitHub Bot;
 - ``backend/scripts/shipped_skills.py`` applies ``line_rules`` to every shipped file no push
   scan has read (untracked, edited, or in a commit no remote has) before a build packages it;
 - ``core/ddd_packager.py`` builds its internal-string patterns for an external package from
   ``INTERNAL_CODE_HOSTS`` and ``ACCOUNT_NUMBER`` (in that order, unchanged).
+
+The word lists of names to hold back (the person's own, the internal toolkit's) are found and
+read here too (``terms_path``, ``TOOLKIT_TERMS``, ``load_terms``: format and places in
+``scripts/ship_range_scan.py``), for the first two readers.
 
 The two scripts load this file by its path (neither imports the backend), so it imports
 nothing but the standard library. The patterns spell the hosts they look for only in their
@@ -42,6 +48,7 @@ repository a Brain binds whose ``bindings.yaml`` says ``attribution: none`` (des
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from pathlib import Path
 
@@ -180,6 +187,64 @@ def line_rules(text: str) -> "list[str]":
     if _account_number(text):
         hit.append("account-number")
     return hit
+
+
+# ── the word lists ───────────────────────────────────────────────────────────
+
+TERMS_ENV = "SWARM_INTERNAL_TERMS_FILE"
+TERMS_NAME = "internal-terms.txt"
+#: the internal toolkit's, in its directory (``core.internal_toolkit``)
+TOOLKIT_TERMS = "terms.txt"
+
+
+class TermsError(Exception):
+    """A word list that is required and missing, unreadable or invalid (the message names the
+    file and the line, never a term)."""
+
+
+def terms_path(data_dir: Path) -> Path:
+    """Where the person's word list is read from (*data_dir*: SwarmAI's data directory)."""
+    explicit = os.environ.get(TERMS_ENV)
+    return Path(explicit).expanduser() if explicit else data_dir / TERMS_NAME
+
+
+def load_terms(path: Path, required: bool, label: str = "terms-file"
+               ) -> "list[tuple[str, re.Pattern[str]]]":
+    """(``<label>-line-<n>``, pattern) of each term; [] for a missing file that is not
+    *required*. Raises ``TermsError``."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if required:
+            raise TermsError(f"the internal-terms file {path} does not exist: create it (one "
+                             "term per line; an empty file checks the generic patterns only)") from None
+        return []
+    except (OSError, UnicodeDecodeError) as e:
+        raise TermsError(f"the internal-terms file {path} is not readable ({type(e).__name__})") from None
+    out = []
+    for i, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("re:"):
+            try:
+                out.append((f"{label}-line-{i}", re.compile(line[3:].strip(), re.IGNORECASE)))
+            except re.error:
+                raise TermsError(f"line {i} of the internal-terms file {path} is not a valid "
+                                 "regular expression") from None
+        else:
+            out.append((f"{label}-line-{i}",
+                        re.compile(r"(?<!\w)" + re.escape(line) + r"(?!\w)", re.IGNORECASE)))
+    return out
+
+
+def term_rules(text: str, terms, skills: "list[str] | tuple[str, ...]" = ()) -> "list[str]":
+    """The rules *text* (one line) breaks: ``line_rules``, a private skill name (*skills*: the
+    prefixes) and each of *terms* (``load_terms``)."""
+    hit = line_rules(text)
+    if any(re.search(r"(?<![\w-])" + re.escape(p) + r"[A-Za-z0-9_-]", text) for p in skills):
+        hit.append("private-skill-name")
+    return hit + [f"internal-term({where})" for where, rx in terms if rx.search(text)]
 
 
 def text_lines(path: "Path | str") -> "list[str] | None":

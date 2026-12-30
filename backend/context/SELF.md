@@ -192,7 +192,8 @@ twice while it is still in the conversation; after a compaction it can be, and a
 offset/limit always goes through). The
 person is asked only about a fixed list, every time: rewriting or deleting on a remote, a
 code host's delete / visibility / transfer / collaborator verbs (declared by its code host
-profile), publishing, an off-machine tool, deleting or moving a whole Brain or store root,
+profile), publishing, a `gh` text for a public repository that may hold internal names (I
+rewrite it first), an off-machine tool, deleting or moving a whole Brain or store root,
 the system-level patterns (`sudo`, `curl | sh`, …) and a Pipeline v1 authorization; the
 card says what it does, to which target, and whether it can be undone. A listed `git`, code
 host, publishing or `sudo` call, and an `rm` of a whole Brain, is judged when it runs, by its
