@@ -48,8 +48,9 @@ export interface BotPlugin {
   /** its Bot stands in the list first, and its page opens before the list is read */
   early?: boolean;
 
-  /** `bot`: a Bot of the person's once it is read; absent for one that has no definition */
-  Page: Part<{ id: string; bot?: BotDetail }>;
+  /** `bot`: a Bot of the person's once it is read; absent for one that has no definition.
+   *  `channel`: what a link asked for of it (the link's `channel`), as it was typed there */
+  Page: Part<{ id: string; bot?: BotDetail; channel?: string }>;
   /** nothing of the page can be shown before `bot` is read */
   needsBot?: boolean;
   /** the whole settings page is its own; absent: the one every Bot has, with what is below */

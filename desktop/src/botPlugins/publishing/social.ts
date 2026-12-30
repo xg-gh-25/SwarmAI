@@ -54,7 +54,7 @@ export interface NoteRead extends Numbers { at: string; day: number; how: 'page'
 export type NoteState = 'ready' | 'uploading' | 'published' | 'rejected' | 'dropped';
 /** A note as the page's list has it. */
 export interface NoteRow {
-  id: string; state: NoteState; kind: 'pages' | 'film'; line: string; topic_id: string | null;
+  id: string; state: NoteState; kind: 'pages' | 'film' | 'posts'; line: string; topic_id: string | null;
   title: string; tags: string[]; pages: number | null; film_s: number | null;
   sources: Array<{ ref: string; title: string }>;
   score: number | null; review: { changes: Array<{ what: string; why: string }>; reason: string };
@@ -120,7 +120,8 @@ export interface SocialPage {
 
 /** What a picture of the numbers page says; nothing is saved by reading it. */
 export interface Found { found: Partial<Numbers>; comments: string[] }
-export interface NoteEdit { title?: string; body?: string; tags?: string[]; edited_at: string | null }
+/** `posts`: the texts of a post that is made of them (docs/design/2026-12-31-social-bot.md). */
+export interface NoteEdit { title?: string; body?: string; tags?: string[]; posts?: string[]; edited_at: string | null }
 
 const at = (platform: string, ...parts: Array<string | number>) => ['/social', platform, ...parts].map((x, i) => (i ? encodeURIComponent(x) : x)).join('/');
 type Row = Pick<NoteRow, 'id' | 'edited_at' | 'made_at' | 'media'>;

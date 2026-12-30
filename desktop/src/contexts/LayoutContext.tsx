@@ -38,8 +38,9 @@ export interface LayoutContextValue {
 }
 
 /** Where Bots opens (common/settingsEvents OPEN_BOT_EVENT): the Bot, its page, the Inbox
- *  item on the Inbox Bot, or an old link's thread (design 2026-12-01-bots-entry-closeout §5.1). */
-export interface BotsTarget { bot: string; tab?: 'work' | 'report' | 'settings'; item?: string; thread?: string }
+ *  item on the Inbox Bot, an old link's thread (design 2026-12-01-bots-entry-closeout §5.1), or a
+ *  channel of the Bot's. */
+export interface BotsTarget { bot: string; tab?: 'work' | 'report' | 'settings'; item?: string; thread?: string; channel?: string }
 
 // Create the context
 const LayoutContext = createContext<LayoutContextValue | undefined>(undefined);

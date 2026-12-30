@@ -14,6 +14,7 @@ describe('parseBotLink accepts the links a Bot writes', () => {
     expect(parseBotLink('swarmai://bots/my-bot?page=work&thread=ib-1')).toEqual({ bot: 'my-bot', page: 'work', thread: 'ib-1' });
     expect(parseBotLink('swarmai://bots/inbox?page=settings')).toEqual({ bot: 'inbox', page: 'settings' });
     expect(parseBotLink('swarmai://bots/inbox')).toEqual({ bot: 'inbox' });
+    expect(parseBotLink('swarmai://bots/a-bot?channel=x')).toEqual({ bot: 'a-bot', page: 'work', channel: 'x' });
   });
 
   it('reads the old forms: tab=report, and a thread alone', () => {
@@ -53,6 +54,8 @@ describe('parseBotLink refuses every other shape', () => {
     ['an item with a slash', 'swarmai://bots/inbox?item=a%2Fb'],
     ['a thread with a space', 'swarmai://bots/inbox?thread=a%20b'],
     ['an item on the report page', 'swarmai://bots/inbox?page=report&item=it_1'],
+    ['a channel that is no id', 'swarmai://bots/inbox?channel=..%2Fx'],
+    ['a channel on the settings page', 'swarmai://bots/inbox?page=settings&channel=x'],
     ['a fragment', 'swarmai://bots/inbox?page=report#x'],
     ['an over-long value', `swarmai://bots/inbox?thread=${'a'.repeat(129)}`],
     ['an over-long link', `swarmai://bots/inbox?thread=${'a'.repeat(BOT_LINK_MAX)}`],

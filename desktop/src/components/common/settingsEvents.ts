@@ -30,12 +30,12 @@ export function openSwarmOutSettings(): void {
  *  request until the Bots overlay takes it. Only navigation: nothing is written. */
 export const OPEN_BOT_EVENT = 'swarm:open-bot';
 
-/** What to open: the Bot, its page, the Inbox item on it, or an old link's thread (the
+/** What to open: the Bot, its page, the Inbox item on it, an old link's thread, or its channel (the
  *  shape of common/botLink's BotOpenTarget, `page` called `tab` here). */
-export interface OpenBotDetail { bot: string; tab?: 'work' | 'report' | 'settings'; item?: string; thread?: string }
+export interface OpenBotDetail { bot: string; tab?: 'work' | 'report' | 'settings'; item?: string; thread?: string; channel?: string }
 
-export function openBotTarget(target: { bot: string; page?: 'work' | 'report' | 'settings'; item?: string; thread?: string }): void {
-  const detail: OpenBotDetail = { bot: target.bot, tab: target.page, item: target.item, thread: target.thread };
+export function openBotTarget(target: { bot: string; page?: 'work' | 'report' | 'settings'; item?: string; thread?: string; channel?: string }): void {
+  const detail: OpenBotDetail = { bot: target.bot, tab: target.page, item: target.item, thread: target.thread, channel: target.channel };
   window.dispatchEvent(new CustomEvent(OPEN_BOT_EVENT, { detail }));
 }
 

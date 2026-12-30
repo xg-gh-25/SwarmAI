@@ -8,15 +8,16 @@
  * page's other drafts (kit `edits`), so looking elsewhere loses nothing. It is saved when the
  * field is left and before an upload; only what was changed is sent. When the same field was
  * changed elsewhere meanwhile (a chat may), nothing is sent: both are there, the person picks.
+ * What of a note is typed into is its `Shape`: these three, or the texts of one made of texts.
  *
- * @exports PublishContext, ELSEWHERE, usePublish, useDo, useMake, useMakeNext, useNote, useHeld, isEnter, useNoteEdit, type NoteEditing
+ * @exports PublishContext, ELSEWHERE, usePublish, useDo, useMake, useMakeNext, useNote, useHeld, isEnter, useNoteEdit, type NoteEditing, type Shape
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateOverlay } from '../../components/layout/overlayQueries';
 import { isApiError } from '../../services/api';
-import { socialService, type Note, type NoteRow, type SocialPage } from './social';
+import { socialService, type Note, type NoteEdit, type NoteRow, type SocialPage } from './social';
 import { useBots } from '../../components/bots/kit';
 import { FIELDS, tagsOf, textOf, type Field } from './model';
 import { refusalOf, refusalText } from './words';
@@ -24,7 +25,8 @@ import { noteQuery } from './queries';
 
 export type Run = (key: string, act: () => Promise<unknown>, said?: string) => Promise<boolean>;
 
-export function useDo(): { run: Run; busy: string | null } {
+/** `say`: how a refusal is said, for a page that has words of its own. */
+export function useDo(say = refusalText): { run: Run; busy: string | null } {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { notify } = useBots();
@@ -48,14 +50,14 @@ export function useDo(): { run: Run; busy: string | null } {
       if (said) notify(said);
       return true;
     } catch (e) {
-      notify(refusalText(e, t));
+      notify(say(e, t));
       return false;
     } finally {
       await invalidateOverlay(qc, 'bots');
       on.current = false;
       setBusy(null);
     }
-  }, [qc, notify, t]);
+  }, [qc, notify, t, say]);
   return { run, busy };
 }
 
@@ -104,11 +106,11 @@ export function useMakeNext(): (comment: string) => void {
 }
 
 /** One note whole, read again whenever the list says it changed: a chat edited it, its numbers
- *  came in, or its comments were read while its page was open. */
-export function useNote(row: NoteRow) {
+ *  came in, or its comments were read while its page was open. `also`: what else of the row says so. */
+export function useNote(row: NoteRow, also = '') {
   const { platform, page } = usePublish();
   const q = useQuery(noteQuery(platform, row.id));
-  const stamp = `${row.state} ${row.edited_at} ${row.last_read?.at} ${row.judgment} ${row.media} ${!!page.learning}`;
+  const stamp = `${row.state} ${row.edited_at} ${row.last_read?.at} ${row.judgment} ${row.media} ${!!page.learning} ${also}`;
   const seen = useRef(stamp);
   const { refetch } = q;
   useEffect(() => {
@@ -131,15 +133,27 @@ export function useHeld<T>(key: string): [T | null, (v: T | null) => void, () =>
   return [value, hold, now];
 }
 
-const same = (f: Field, a: string, b: string) => (f === 'tags' ? tagsOf(a).join(' ') === tagsOf(b).join(' ') : a === b);
+/** The fields of a note, and what is stored when some of them were changed. */
+export interface Shape<F extends string, N extends Note = Note> {
+  fields: (note: N) => readonly F[];
+  text: (note: N, f: F) => string;
+  same: (f: F, a: string, b: string) => boolean;
+  values: (note: N, sent: Partial<Record<F, string>>) => Partial<N> & Omit<NoteEdit, 'edited_at'>;
+}
+const WORDS: Shape<Field> = {
+  fields: () => FIELDS,
+  text: textOf,
+  same: (f, a, b) => (f === 'tags' ? tagsOf(a).join(' ') === tagsOf(b).join(' ') : a === b),
+  values: (_note, sent) => ({ ...(sent.title !== undefined && { title: sent.title }), ...(sent.body !== undefined && { body: sent.body }), ...(sent.tags !== undefined && { tags: tagsOf(sent.tags) }) }),
+};
 
-export interface NoteEditing {
-  text: (f: Field) => string;
-  set: (f: Field, text: string) => void;
+export interface NoteEditing<F extends string = Field> {
+  text: (f: F) => string;
+  set: (f: F, text: string) => void;
   /** the fields that differ from what is stored */
-  edited: Partial<Record<Field, string>>;
+  edited: Partial<Record<F, string>>;
   /** changed here and elsewhere: what is stored now, by field */
-  conflict: Partial<Record<Field, string>>;
+  conflict: Partial<Record<F, string>>;
   /** true once everything typed is stored */
   save: () => Promise<boolean>;
   saving: boolean;
@@ -148,39 +162,41 @@ export interface NoteEditing {
   settle: (keep: 'mine' | 'theirs') => void;
 }
 
-export function useNoteEdit(platform: string, note: Note): NoteEditing {
+export function useNoteEdit(platform: string, note: Note): NoteEditing;
+export function useNoteEdit<F extends string, N extends Note>(platform: string, note: N, shape: Shape<F, N>): NoteEditing<F>;
+export function useNoteEdit(platform: string, note: Note, shape: Shape<string> = WORDS as Shape<string>): NoteEditing<string> {
+  const { same, text: textOf } = shape;
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { setEdit, editOf } = useBots();
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState('');
   const { queryKey } = noteQuery(platform, note.id);
-  const keyOf = useCallback((f: Field) => `${platform}/${note.id}/${f}`, [platform, note.id]);
+  const keyOf = useCallback((f: string) => `${platform}/${note.id}/${f}`, [platform, note.id]);
   const stored = useCallback(() => qc.getQueryData<Note>(queryKey) ?? note, [qc, note, queryKey]);
 
   // an edit remembers the text it began from (`draftId`): stored text that is neither that nor
   // what was typed came from somewhere else. One put back to where it began is no edit.
-  const typed = (n: Note, f: Field) => {
+  const typed = (n: Note, f: string) => {
     const e = editOf(keyOf(f));
     return e && !same(f, e.text, textOf(n, f)) && !same(f, e.text, e.draftId ?? '') ? e : undefined;
   };
-  const clashes = (n: Note, f: Field) => { const e = typed(n, f); return !!e && !same(f, e.draftId ?? '', textOf(n, f)); };
-  const all = (of: (f: Field) => string | undefined) =>
-    Object.fromEntries(FIELDS.flatMap((f) => { const x = of(f); return x === undefined ? [] : [[f, x]]; })) as Partial<Record<Field, string>>;
-  const edited = all((f) => typed(note, f)?.text);
-  const conflict = saving ? {} : all((f) => (clashes(note, f) ? textOf(note, f) : undefined));
+  const clashes = (n: Note, f: string) => { const e = typed(n, f); return !!e && !same(f, e.draftId ?? '', textOf(n, f)); };
+  const all = (n: Note, of: (f: string) => string | undefined): Partial<Record<string, string>> =>
+    Object.fromEntries(shape.fields(n).flatMap((f) => { const x = of(f); return x === undefined ? [] : [[f, x]]; }));
+  const edited = all(note, (f) => typed(note, f)?.text);
+  const conflict = saving ? {} : all(note, (f) => (clashes(note, f) ? textOf(note, f) : undefined));
 
   // until nothing typed is left: what is typed while a save is on its way is part of it
   const once = async (): Promise<boolean> => {
     let refused = 0;
     for (;;) {
       const now = stored();
-      const sent = all((f) => typed(now, f)?.text);
-      const changed = FIELDS.filter((f) => sent[f] !== undefined);
+      const sent = all(now, (f) => typed(now, f)?.text);
+      const changed = Object.keys(sent);
       if (!changed.length) { setProblem(''); return true; }
       if (changed.some((f) => clashes(now, f))) return false;
-      const values: Partial<Pick<Note, Field>> = { ...(sent.title !== undefined && { title: sent.title }), ...(sent.body !== undefined && { body: sent.body }),
-        ...(sent.tags !== undefined && { tags: tagsOf(sent.tags) }) };
+      const values = shape.values(now, sent);
       setSaving(true);
       try {
         await socialService.edit(platform, note.id, { ...values, edited_at: now.edited_at });
@@ -219,7 +235,7 @@ export function useNoteEdit(platform: string, note: Note): NoteEditing {
     set: (f, text) => setEdit(keyOf(f), { text, draftId: typed(note, f)?.draftId ?? textOf(note, f) }),
     edited, conflict, saving, problem, save,
     settle: (keep) => {
-      for (const f of FIELDS) {
+      for (const f of shape.fields(note)) {
         const e = clashes(note, f) && editOf(keyOf(f));
         if (e) setEdit(keyOf(f), keep === 'mine' ? { ...e, draftId: textOf(note, f) } : null);
       }

@@ -92,7 +92,7 @@ its answers), so the page never asks for a name.
 |---|---|
 | `ids`, `icon`, `hue`, `name`, `line` | How its Bots look in the list. |
 | `early` | Its Bot stands first and opens before the list is read. |
-| `Page`, `needsBot` | Its page, loaded when it is opened. |
+| `Page`, `needsBot` | Its page, loaded when it is opened. A link's `channel` comes to it as a prop. |
 | `Settings` | A settings page all of its own, in place of the one every Bot has. |
 | `adds` | Its parts in the settings of any Bot that reads what it brings. |
 | `channels`, `sources` | Its message channels in the settings, and how each looks where channels are listed. |

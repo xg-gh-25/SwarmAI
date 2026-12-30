@@ -10,12 +10,14 @@
  *   swarmai://bots/<bot>?page=report
  *   swarmai://bots/<bot>?page=work&item=<inbox item id>&thread=<bot thread id>
  *   swarmai://bots/<bot>?page=settings
+ *   swarmai://bots/<bot>?channel=<one of the channels the Bot has a part for>
  *
  * and the old `?tab=<page>` and `?thread=<id>` forms (read, never written). Anything else
  * is refused whole (null): another scheme or host, a Bot id that is not one, more path,
  * an unknown page, an unknown or repeated query key, an empty or over-long value, bad
  * percent encoding, a fragment. `item` and `thread` only point at something; `item` is
- * used when both are there. Nothing here calls the backend.
+ * used when both are there; `channel` opens the work page at that channel (docs/design/
+ * 2026-12-31-social-bot.md), and a page that has none of that name shows itself as always. Nothing here calls the backend.
  *
  * @exports parseBotLink, BotOpenTarget, BotPage, BOT_LINK_MAX
  */
@@ -30,6 +32,8 @@ export interface BotOpenTarget {
   item?: string;
   /** a Bot thread id: kept for an old link that has no item */
   thread?: string;
+  /** a channel of the Bot's: its page opens there */
+  channel?: string;
 }
 
 /** The longest link parsed; a value is at most VALUE_MAX characters. */
@@ -43,7 +47,7 @@ const PAGES: readonly BotPage[] = ['work', 'report', 'settings'];
 const ITEM = /^[A-Za-z0-9_-]+$/;
 // a thread id: printable, no spaces (an old one may be `<source>:<thread>`)
 const THREAD = /^[\x21-\x7e]+$/;
-const KEYS = new Set(['page', 'tab', 'item', 'thread']);
+const KEYS = new Set(['page', 'tab', 'item', 'thread', 'channel']);
 
 function decode(value: string): string | null {
   try {
@@ -84,8 +88,9 @@ export function parseBotLink(raw: unknown): BotOpenTarget | null {
   if (pageText !== undefined && !(PAGES as readonly string[]).includes(pageText)) return null;
   if (found.item !== undefined && !ITEM.test(found.item)) return null;
   if (found.thread !== undefined && !THREAD.test(found.thread)) return null;
-  // an item or a thread is on the work page: another page with one is not a link we write
-  const points = found.item !== undefined || found.thread !== undefined;
+  if (found.channel !== undefined && !BOT_ID.test(found.channel)) return null;
+  // an item, a thread or a channel is on the work page: another page with one is not a link we write
+  const points = found.item !== undefined || found.thread !== undefined || found.channel !== undefined;
   if (points && pageText !== undefined && pageText !== 'work') return null;
 
   const target: BotOpenTarget = { bot };
@@ -93,5 +98,6 @@ export function parseBotLink(raw: unknown): BotOpenTarget | null {
   if (page) target.page = page;
   if (found.item !== undefined) target.item = found.item;
   if (found.thread !== undefined) target.thread = found.thread;
+  if (found.channel !== undefined) target.channel = found.channel;
   return target;
 }

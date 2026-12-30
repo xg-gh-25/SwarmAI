@@ -3,7 +3,8 @@
  * 2026-12-30-all-bots-as-plugins §2.4).
  *
  * 1. Shared code imports no plugin; only the list (components/bots/plugins.ts) does.
- * 2. A plugin imports shared modules from ALLOWED only, and never another plugin.
+ * 2. A plugin imports shared modules from ALLOWED only, and never another plugin (one exception while one
+ *    replaces the other: TAKES_OVER).
  * 3. The page and the backend (backend/bot_plugins) list the same plugins.
  * 4. The shared Bots pages do not ask which Bot it is: nothing in them is compared with, or keyed
  *    by, a name a plugin registers there (a Bot, an input, a kind of source, an action).
@@ -48,6 +49,9 @@ const ALLOWED = [
   'utils/clipboard',
   'utils/openExternal',
 ];
+/** A plugin that is built beside the one it replaces, on its parts. The last step of docs/design/2026-12-31-social-bot.md
+ *  moves what is still used and takes this line out; it holds only while the new one is in no list. */
+const TAKES_OVER: Readonly<Record<string, string>> = { social: 'publishing' };
 function importsOf(file: string, text: string): string[] {
   const out: string[] = [];
   const add = (n: ts.Node | undefined) => { if (n && ts.isStringLiteralLike(n)) out.push(n.text); };
@@ -70,7 +74,7 @@ function faults(file: string, text: string): string[] {
     const target = posix.join(posix.dirname(file), spec).replace(/\/index$/, '');
     const other = pluginOfPath(target);
     if (!own) return other && file !== LIST ? [`${file} imports the plugin ${other}: only ${LIST} may`] : [];
-    if (other) return other === own ? [] : [`${file} imports the plugin ${other}: plugins do not import each other`];
+    if (other) return other === own || TAKES_OVER[own] === other ? [] : [`${file} imports the plugin ${other}: plugins do not import each other`];
     return ALLOWED.includes(target) ? [] : [`${file} imports ${target}, which is not in ALLOWED`];
   });
 }
@@ -94,6 +98,10 @@ describe('the line between the app and the Bot plugins', () => {
     const used = new Set(read.filter((x) => inPlugin(x.file)).flatMap(({ file, text }) =>
       importsOf(file, text).filter((s) => s.startsWith('.')).map((s) => posix.join(posix.dirname(file), s))));
     expect(ALLOWED.filter((x) => !used.has(x))).toEqual([]);
+  });
+
+  it('the plugin that takes over another\'s parts is in no list yet', () => {
+    expect(Object.keys(TAKES_OVER).filter((p) => p in pagePlugins && TAKES_OVER[p] in pagePlugins)).toEqual([]);
   });
 
   it.each([

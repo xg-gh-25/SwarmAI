@@ -184,7 +184,7 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
     const onOpenBot = (e: Event) => {
       const d = (e as CustomEvent<BotsTarget>).detail;
       if (!d?.bot) return;
-      setBotsTarget({ bot: d.bot, tab: d.tab, item: d.item, thread: d.thread });
+      setBotsTarget({ bot: d.bot, tab: d.tab, item: d.item, thread: d.thread, channel: d.channel });
       openOverlay('bots');
     };
     window.addEventListener(OPEN_BOT_EVENT, onOpenBot);

@@ -13,8 +13,8 @@ import { PUBLISH_PLATFORMS, socialService, type SocialSettings } from './social'
 import { Act, Section, Setting, Switch, Tag } from '../../components/look';
 import { Mark } from '../../components/bots/kit';
 import { useDo, useHeld } from './api';
-import { emptySettings, newLineId } from './model';
-import { Banned, Bar, Box, HourBox, Language, Live, Sources, refusedOf, type Refused } from './fields';
+import { emptySettings } from './model';
+import { Banned, Bar, Box, HourBox, Language, Lines, Live, Sources, refusedOf, type Refused } from './fields';
 import { pageQuery } from './queries';
 import { MARK, nameOf } from './row';
 
@@ -115,23 +115,5 @@ function Form({ value: s, set, refused }: { value: SocialSettings; set: (change:
         <Setting name={t('ui.Publish.accountName')} note={t('ui.Publish.accountHint')} below={<><Box value={s.account} label={t('ui.Publish.accountName')} testid="publish-set-account" onDone={(account) => set({ account })} />{said('account')}</>} />
       </div>
     </Live>
-  );
-}
-
-const MAX_LINES = 8;
-function Lines({ of, onChange }: { of: SocialSettings['lines']; onChange: (lines: SocialSettings['lines']) => void }) {
-  const { t } = useTranslation();
-  const change = (id: string, what: Partial<SocialSettings['lines'][number]>) => onChange(of.map((r) => (r.id === id ? { ...r, ...what } : r)));
-  return (
-    <div className="pb-list" data-testid="publish-set-lines">
-      {of.map((r, i) => (
-        <div key={r.id} className="pb-line">
-          <Box value={r.name} label={t('ui.Publish.lineName')} placeholder={t('ui.Publish.lineNameHint')} testid={`publish-line-name-${i}`} onDone={(name) => change(r.id, { name })} />
-          <Box value={r.about} label={t('ui.Publish.lineAbout')} placeholder={t('ui.Publish.lineAboutHint')} testid={`publish-line-about-${i}`} onDone={(about) => change(r.id, { about })} />
-          {of.length > 1 && <Act small icon="close" aria-label={t('ui.Publish.removeLine', { name: r.name || i + 1 })} title={t('ui.Publish.remove')} onClick={() => onChange(of.filter((x) => x.id !== r.id))} />}
-        </div>
-      ))}
-      {of.length < MAX_LINES && <div><Act small icon="add" onClick={() => onChange([...of, { id: newLineId(), name: '', about: '' }])} data-testid="publish-add-line">{t('ui.Publish.addLine')}</Act></div>}
-    </div>
   );
 }

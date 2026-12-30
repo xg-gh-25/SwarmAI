@@ -9,7 +9,7 @@
  * @exports PublishSettings
  */
 import './publish.css';
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
@@ -17,15 +17,13 @@ import { socialService, type SocialLine, type SocialPage, type SocialSettings } 
 import { Act, Icon, Section, Switch } from '../../components/look';
 import { PageHead, StopLine, useBots } from '../../components/bots/kit';
 import { useDo, useHeld } from './api';
-import { Banned, Bar, Box, HourBox, Language, Sources } from './fields';
+import { Banned, Bar, Box, Fixed, HourBox, Language, Row, Sources } from './fields';
 import { newLineId } from './model';
 import { useSettings } from './settingsStore';
 import { pageQuery } from './queries';
 import { nameOf } from './row';
 
 const MAX_LINES = 8;
-/** Where the Bot does not run its settings are only looked at. */
-const Fixed = createContext(false);
 /** How the numbers of one note come into the next, in five steps. */
 const LOOP = [['publish', 'campaign'], ['read', 'monitoring'], ['comments', 'forum'], ['learn', 'lightbulb'], ['write', 'edit_note']] as const;
 
@@ -130,30 +128,5 @@ function Rows({ platform, page, stored }: { platform: string; page: SocialPage; 
       </div>
     </div>
     </Fixed>
-  );
-}
-
-/** One row: what it is, what it is now, and its field once "change" is pressed (without a field
- *  it only says how it is). `start`: open
- *  from the first, for one just added. `also`: another thing to do there. */
-function Row({ id, name, now, said, also, start = false, children }: {
-  id: string; name: string; now: ReactNode; said?: ReactNode; also?: ReactNode; start?: boolean; children?: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(start);
-  const fixed = useContext(Fixed);
-  const field = useRef<HTMLDivElement>(null);
-  // to what is typed or chosen, never to a button that takes something away
-  useEffect(() => { if (open) field.current?.querySelector<HTMLElement>('input, textarea, select, [aria-pressed="true"]')?.focus(); }, [open]);
-  return (
-    <div className="pb-set" data-row={id}>
-      <b>{name}</b>
-      <div className="pb-now">{now}</div>
-      <div className="lk-acts">
-        {also}
-        {children && !fixed && <Act small icon={open ? 'check' : 'edit'} aria-expanded={open} aria-label={`${t(open ? 'ui.Publish.done' : 'ui.Publish.change')}${t('ui.Bots.colon')}${name}`} onClick={() => setOpen(!open)} data-testid={`publish-change-${id}`}>{t(open ? 'ui.Publish.done' : 'ui.Publish.change')}</Act>}
-      </div>
-      {(open || said) && <div className="pb-edit" ref={field}>{open && children}{said}</div>}
-    </div>
   );
 }

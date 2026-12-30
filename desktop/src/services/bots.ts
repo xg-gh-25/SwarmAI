@@ -70,6 +70,9 @@ export interface Roster {
   bots: RosterRow[];
   /** false: the channel Bots could not be read, so they are missing, not absent */
   channels_readable: boolean;
+  /** Bots that are a channel of another one now: the old id to the Bot that has it (a plugin's
+   *  `FORMER`), so an old link still opens something */
+  former?: Record<string, string>;
 }
 
 export interface WakeAction {
@@ -236,7 +239,7 @@ export const botsService = {
     const d = (await api.get<Partial<Roster>>('/bots/roster')).data;
     const rows = Array.isArray(d?.bots) ? d.bots : [];
     return { bots: rows.map((r) => ({ ...r, waits: r.waits ?? {}, fresh: r.fresh ?? 0 })),
-      channels_readable: d?.channels_readable !== false };
+      channels_readable: d?.channels_readable !== false, former: d?.former ?? {} };
   },
   /** What the Bots nav card counts: each Bot's attention_count and whether it is a draft
    *  (GET /bots/attention-count). */

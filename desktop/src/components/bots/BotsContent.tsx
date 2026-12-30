@@ -11,6 +11,8 @@
  * `target` (a swarmai:// link, a draft card) opens a Bot, one of its gear pages, or one item:
  * the item is looked for in the lists of every plugin (`BotPlugin.items`), since an old link may
  * name another Bot than its own, and an item no longer waiting is said so, never another one opened.
+ * A link's `channel` goes to the Bot's page, which starts anew for each such link; a Bot that has become a
+ * channel of another one (`Roster.former`) opens that one, at the channel of its old name.
  *
  * What survives a switch between Bots (a reply being written, the row open in each zone) lives
  * in `BotsApi` (./kit), one per open page. A Bot whose page reads its own data (`BotPlugin.early`)
@@ -74,7 +76,9 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
   const [gearAt, setGear] = useState<GearTab | null>(gearOf(target?.tab));
   const workRef = useRef<HTMLDivElement | null>(null);
 
-  const open = useCallback((key: string) => { setCurrent(key); setGear(null); }, []);
+  // what a link asked of the Bot's page; `n`: which link, so the same one works twice
+  const [asked, setAsked] = useState<{ bot: string; channel?: string; n: number }>({ bot: target?.bot ?? '', channel: target?.channel, n: 0 });
+  const open = useCallback((key: string) => { setCurrent(key); setGear(null); setAsked((a) => (a.channel ? { bot: '', n: a.n } : a)); }, []);
   const pickRef = useRef<(zone: string, id: string | null) => void>(() => undefined);
   const go = useCallback((bot: string, at?: { zone: string; id: string }) => {
     open(bot);
@@ -91,6 +95,8 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
   // a link may lead to the settings of one that did not start: they are not there
   const gear = dead ? null : gearAt;
 
+  // a link is used up once its page was left for the settings: coming back is no new link
+  useEffect(() => { if (gear) setAsked((a) => (a.channel ? { ...a, channel: undefined } : a)); }, [gear]);
   // which of its pages, for the log of what was slow (services/pageWatch)
   useLayoutEffect(() => { showPart(gear ? `${current} ${gear}` : current); }, [current, gear]);
   // before the page's own effects: what was opened may be further down (`useArrive`)
@@ -138,6 +144,7 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
     opened.current = target;
     setCurrent(target.bot);
     setGear(gearOf(target.tab));
+    setAsked((a) => ({ bot: target.bot, channel: target.channel, n: target.channel ? a.n + 1 : a.n }));
     if (target.item) void findItem(target.item);
     else if (target.thread) notify(t('ui.BotsOverlay.linkOldThread'));
   }, [target, findItem, notify, t]);
@@ -150,6 +157,12 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
   const { refetch, isFetching, data: roster } = rosterQ;
   useEffect(() => {
     if (known || !roster || askedAgain === current) return;
+    const now = new Map(Object.entries(roster.former ?? {})).get(current);
+    if (now) {
+      setAsked((a) => ({ bot: now, channel: current, n: a.n + 1 }));
+      setCurrent(now);
+      return;
+    }
     setAskedAgain(current);
     void refetch();
   }, [known, roster, askedAgain, current, refetch]);
@@ -199,7 +212,7 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
         : <GearPage id={current} name={row?.name ?? current} plugin={plugin} bot={detail} tab={gear} onTab={setGear} onGotoItem={(id) => { void findItem(id); }} />;
     }
     if (!detail && (!plugin || plugin.needsBot)) return noDetail;
-    if (plugin) return <PluginPart of={current}><plugin.Page id={current} bot={detail} /></PluginPart>;
+    if (plugin) return <PluginPart of={current}><plugin.Page key={asked.n} id={current} bot={detail} channel={asked.bot === current ? asked.channel : undefined} /></PluginPart>;
     return detail && <WorkPage bot={detail} />;
   };
   // why it does not work now, over its work (its settings say it themselves)
