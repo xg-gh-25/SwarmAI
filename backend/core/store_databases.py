@@ -12,8 +12,9 @@ One copy (``_copy_store``):
    copied with the SQLite backup API in it, so both are of the same moment, however much is
    written meanwhile (a reader never holds up a writer in WAL mode).
 2. What ``LEFT_OUT`` names is emptied in the copy (its pages zeroed, so they cost nothing
-   compressed): search indexes that ``restore`` fills again. Everything else is in the copy, a
-   table added later too.
+   compressed): search indexes that ``restore`` fills again. So are the pages the store freed
+   earlier, which still hold what was deleted. Everything else is in the copy, a table added
+   later too.
 3. It is compressed (gzip, level 1), and the compressed file is unpacked again and checked:
    ``quick_check`` is ok and every table holds the rows counted in step 1. Only then does the
    copy count. One that fails is removed, and the older ones stay.
@@ -68,6 +69,7 @@ KEEP_ON_DEMAND = 3
 ON_DEMAND_DAYS = 14
 RETRY_S = 6 * 3600             # after a copy that failed: a damaged store is not read every hour
 _CHUNK = 4 << 20
+_ZEROS = 1 << 20
 
 
 # ── what a copy leaves out ─────────────────────────────────────────────────
@@ -142,8 +144,22 @@ def _counts(conn: sqlite3.Connection, store: str) -> dict[str, int]:
     return rows
 
 
+def _zero_free_pages(conn: sqlite3.Connection) -> None:
+    """Zero the pages the store had already freed: they still hold what was deleted, which would
+    then live on in every copy and take a fifth of it (measured: 452 MB, and 360 without). They are
+    filled with zeros and freed again: VACUUM would need the disk space of one more store, and may
+    number the rows of a table without an INTEGER PRIMARY KEY anew."""
+    page = int(conn.execute("PRAGMA page_size").fetchone()[0])
+    blobs = int(conn.execute("PRAGMA freelist_count").fetchone()[0]) * (page - 4) // _ZEROS
+    if blobs:
+        conn.execute("CREATE TABLE _zeros(b)")
+        conn.executemany("INSERT INTO _zeros VALUES(zeroblob(?))", ((_ZEROS,) for _ in range(blobs)))
+        conn.execute("DROP TABLE _zeros")
+
+
 def _empty_left_out(conn: sqlite3.Connection, store: str) -> None:
     conn.execute("PRAGMA secure_delete=ON")        # zero what is freed: it compresses to nothing
+    _zero_free_pages(conn)
     for x in _left_out(conn, store):
         if x.index:
             conn.execute(f"INSERT INTO {x.table}({x.table}) VALUES('delete-all')")

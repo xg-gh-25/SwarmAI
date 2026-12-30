@@ -181,6 +181,28 @@ def test_what_is_left_out_costs_nothing(env):
     assert env.daily(T0).made.stores["data.db"]["bytes"] < 400_000, "4 MB of index text are not in it"
 
 
+def test_what_was_deleted_is_not_in_a_copy(env):
+    """A freed page keeps its old content until it is used again: a copy must not carry it."""
+    import base64
+    db = env.data / "data.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA secure_delete=OFF")
+    conn.execute("CREATE TABLE gone(b TEXT)")
+    conn.executemany("INSERT INTO gone VALUES (?)", (
+        ("DELETED-SENTENCE " + base64.b64encode(os.urandom(150_000)).decode(),) for _ in range(40)))
+    conn.commit()
+    conn.execute("DELETE FROM gone")
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    assert db.read_bytes().count(b"DELETED-SENTENCE") > 30          # it is still in the store's file
+    made = env.take(files=False)
+    raw = gzip.decompress(Path(made.databases["data.db"]["path"]).read_bytes())
+    assert raw.count(b"DELETED-SENTENCE") <= 8                      # less than 1 MB may be left
+    assert Path(made.databases["data.db"]["path"]).stat().st_size < 2_000_000
+
+
+
 def test_the_event_loop_and_a_writing_chat_go_on(env, monkeypatch):
     """The copy is made in the loop's own thread, and a chat can write while it is read."""
     wrote, real = [], sd._empty_left_out

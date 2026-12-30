@@ -76,6 +76,10 @@ A `data.db` of 1.5 GB (half of it search index) on a Hive: 22 s for a checked co
 for a restore with its indexes. While it was made the event loop was held up by 6 ms at most and a
 chat's write took 1 ms.
 
+On a Mac, with a real `data.db` of 1.5 GB and an `ingestion.db` of 300 MB: 36 s for both checked
+copies (360 MB and 107 MB; before the pages the store had freed were zeroed: 452 MB), 18 s for a
+restore, and chats, sessions, ToDos and search results were the same after it.
+
 ## Decisions
 
 - This replaces the decision of 2026 to keep retention inside the `ingestion.db` migration only,
