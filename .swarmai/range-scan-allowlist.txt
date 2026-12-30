@@ -300,3 +300,6 @@ ab8a0e3843da568b  # f774343b1 docs/decks/autonomous-factory/en.html:1817: the de
 34426a42c3a4a30d  # f774343b1 docs/decks/autonomous-factory/zh.html:1827: the decimals of an SVG path coordinate, no account
 984127b3c280f349  # f774343b1 docs/decks/autonomous-factory/zh.html:2362: the decimals of an SVG path coordinate, no account
 c48c395a5c1c0f63  # 15b6dab49 commit message: the example coordinate the message quotes, no account
+3d978c4321fd404b  # f53ae1430 backend/tests/test_task_files.py:67: a made-up skill name in a test, no real skill
+f4b60f7fd2e7f66a  # f53ae1430 backend/tests/test_task_files.py:73: a made-up skill name in a test, no real skill
+dfd172fc4fb9ddfe  # f53ae1430 backend/tests/test_task_files.py:76: a made-up skill name in a test, no real skill
