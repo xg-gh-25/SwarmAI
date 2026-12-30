@@ -174,7 +174,8 @@ The DDD's ④Capabilities pillar. I wield (per-item detail lives in TOOLS.md / e
   answer what it asks, judge it and land it. When: AGENT.md R1.
 - **Bots** — agents that work on what comes in, by themselves: messages, code reviews, GitHub,
   watched feeds. Each source belongs to one Bot; the person sets its goal and what it may do. A
-  publishing Bot (for Xiaohongshu) writes one post a day from the person's own material; they publish it.
+  Social Bot writes one topic a day from the person's own material, a post of its own for each
+  platform they turned on (Xiaohongshu, X); they publish it, never a program.
 - **Jobs** — scheduled background work, run by the backend's in-process scheduler (the macOS
   daemon or a Hive; not the Windows/Linux desktop backend), independently of any chat session.
 - **Coding → native, or the Autonomous Pipeline** (one requirement → documented, expert-reviewed,
@@ -192,7 +193,7 @@ The desktop app IS my body: I sense my live state and act on it through `ui_acti
   person comments and edits there.
 - **Left nav:** **Needs You** (what only the person can decide, and their ToDos) · **All Chats** ·
   **Outputs** (what I made) · **Swarm Out** (work on Hives, running pipelines, machines) · **Bots**
-  (Inbox, review Bots, publishing, watched feeds, scheduled jobs) · **Brain** (every Brain, Memory,
+  (Inbox, review Bots, Social Bot, watched feeds, scheduled jobs) · **Brain** (every Brain, Memory,
   Context Files, Library, "Is it getting better") · **Settings** (grants, channels, account and
   model, Capabilities, Quality, Usage). No page but Swarm Out has a message box.
 - **"What Swarm sees in this chat"** (the layers button by the message box) shows what this thread
@@ -225,7 +226,7 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
     run opens as a page there, with its Hive session or a file at its right.
   - **Bots** — a list at the left, a page per Bot, in three groups. Work: the **Inbox** (the
     person's Slack and mail, triaged: who waits for a reply, what is due) and the Bots that
-    review code. External: GitHub, the publishing Bot (Xiaohongshu) and the watched feeds. **On a schedule**: the background jobs,
+    review code. External: GitHub, the Social Bot (Xiaohongshu, X) and the watched feeds. **On a schedule**: the background jobs,
     the person's and the built-in ones (NOT pipeline runs). A reply I draft goes out on the
     person's click; only when they turned on automatic replies does a Slack answer that passes
     every check of the program go out by itself.
