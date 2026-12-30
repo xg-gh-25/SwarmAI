@@ -42,6 +42,9 @@ _EVO_SECTIONS = frozenset({"Corrections Captured", "Competence Learned", "Failed
                            "Capabilities Built", "Optimizations Learned"})
 _EVO_HEAD = re.compile(r"^### +(?:([A-Z]\d+)\b)?[ \t|—–:-]*(\d{4}-\d{2}-\d{2})?[ \t|·—–:-]*([^\n]*)")
 _EVO_HOLDS = re.compile(r"[ \t]*\*\*(?:Also )?[Hh]olds:\*\*[ \t]*[CK]\d+(?:[ \t]*,[ \t]*[CK]\d+)*\.?")
+#: a bare entry number in a rule's text ("(C068, C091; ...)"): it changes no decision, and the
+#: entry it names is found by its words. The entry's own heading keeps its number.
+_EVO_REF = re.compile(r" ?\((?:[CK]\d+(?:, ?[CK]\d+)*)\)|(?<=\()[CK]\d+(?:, ?[CK]\d+)*; ?")
 _EVO_REPEAT = re.compile(r"^- [CK]\d+ \([^)\n]*\): [^\n]*?<!--\s*cand:\S+?\s*-->[ \t]*(?:\n|$)", re.MULTILINE)
 #: an entry's line from its title's opening mark on; ``_bold_end`` says where the title ends
 _EVO_TITLE = re.compile(r"^- \*\*[^*\n]+\*\*:\s*\*\*([^\n]+)", re.MULTILINE)
@@ -262,7 +265,7 @@ def _evolution_form(raw: str) -> tuple[str, tuple[str, ...], str, int]:
             continue
         head = _EVO_HEAD.match(unit.text)
         if _EVO_HOLDS.search(unit.text):
-            rule = _EVO_HOLDS.sub("", _EVO_REPEAT.sub("", unit.text))
+            rule = _EVO_REF.sub("", _EVO_HOLDS.sub("", _EVO_REPEAT.sub("", unit.text)))
             kinds.append((unit.anchor, re.sub(r"\n{2,}", "\n", rule)))
         else:
             once.append((head.group(2) or "", len(once), head.group(1) or "", evolution_title(unit.text),

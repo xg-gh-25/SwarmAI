@@ -119,6 +119,8 @@
   "folder_Archives": "archive",
   "folder_Pollinate": "work",
   "listJoin": ", ",
+  "load_part": "What every chat needs",
+  "partly_part": "What every chat needs. Swarm reads the rest before the work it is about.",
   "load_rules": "Rules only",
   "partly_rules": "The rule of each mistake made more than once. Swarm reads the rest when it needs it.",
   "partly_titles_one": "The rule of each mistake made more than once, and the title of the newest other. Swarm reads the rest when it needs it.",

@@ -288,6 +288,55 @@ def channel_sections(raw: str) -> "tuple[str, str | None]":
     return "\n\n".join(part for part in kept if part.strip()), None
 
 
+# A part of a file that waits for the work it is about: the text between
+# ``<!-- on-demand <key>: <when it is needed> -->`` and the next ``<!-- /on-demand -->``
+# stays in the file, and every session carries one line for it (when it is needed, and the
+# command that reads it whole: ``cognition get <FILE>#<key>``). What belongs in which form
+# is decided by one standard: AGENT.md, part ``governance-intake``. Every injected file has it except those CDF
+# writes, whose units find their form by scope (``memory_injection``). Channel markers are
+# read first: a part shared with a channel is shared as its owner wrapped it.
+_ON_DEMAND_RE = re.compile(
+    r"<!--\s*on-demand\s+(?P<key>[a-z0-9][a-z0-9-]*)\s*:\s*(?P<title>[^\n]*?)\s*-->"
+    r"|<!--\s*(?P<end>/on-demand)\s*-->")
+
+
+@dataclass(frozen=True)
+class OnDemandPart:
+    key: str
+    title: str
+    text: str
+
+
+def on_demand(raw: str) -> "tuple[str, list[OnDemandPart], str | None]":
+    """``(the text every session carries, the parts that wait, problem)`` for *raw*. Markup
+    that does not pair (*problem*: ``"nested"``, ``"stray_close"``, ``"unclosed"``,
+    ``"duplicate_key"``) leaves the whole text in: a slip in a marker never takes a rule
+    out of the prompt."""
+    kept: list[str] = []
+    parts: list[OnDemandPart] = []
+    at, opened = 0, None
+    for m in _ON_DEMAND_RE.finditer(raw):
+        if m.group("end"):
+            if opened is None:
+                return raw, [], "stray_close"
+            parts.append(OnDemandPart(opened.group("key"), opened.group("title"),
+                                      raw[opened.end():m.start()].strip("\n")))
+            at, opened = m.end(), None
+        elif opened is not None:
+            return raw, [], "nested"
+        elif any(p.key == m.group("key") for p in parts):
+            return raw, [], "duplicate_key"
+        else:
+            kept.append(raw[at:m.start()].rstrip("\n"))
+            opened = m
+    if opened is not None:
+        return raw, [], "unclosed"
+    if not parts:
+        return raw, [], None
+    kept.append(raw[at:].lstrip("\n"))
+    return "\n\n".join(part for part in kept if part.strip()), parts, None
+
+
 # ── Data Models ────────────────────────────────────────────────────────
 
 
@@ -985,7 +1034,7 @@ class ContextDirectoryLoader:
 
         The ONE place a file's injected form is decided: the system appendix split,
         the channel carve-out filter for a non-owner session (*exclude_filenames*
-        given), the selectors (MEMORY / EVOLUTION through
+        given), the parts read on demand (``on_demand``), the selectors (MEMORY / EVOLUTION through
         ``memory_injection.select_context_file``, TIMELINE through
         ``memory_injection.select_timeline``), comment and title cleaning, and the
         MEMORY index strip. ``_assemble_from_sources`` assembles from it, and
@@ -994,7 +1043,7 @@ class ContextDirectoryLoader:
         the prompt carries.
 
         *facts*, when given, is told which form that is, for the "What Swarm sees in
-        this chat" panel: ``load`` (``whole``; ``rules`` with ``titles``, how many other
+        this chat" panel: ``load`` (``whole``; ``part``, some of it read on demand; ``rules`` with ``titles``, how many other
         entries are named, ``EVOLUTION_ONCE_SHOWN`` at most; ``summaries``; ``shared``, the parts a
         non-owner session gets), ``version``, which version of the file it was read from,
         and, for a file not given whole, ``file_tokens``, the size of the file itself.
@@ -1062,7 +1111,21 @@ class ContextDirectoryLoader:
             )
             content, load = selection.text, selection.load
 
+        later: list[OnDemandPart] = []
+        if spec.selector is None:
+            content, later, problem = on_demand(content)
+            if problem:
+                logger.warning("%s: on-demand markers are malformed (%s): the whole file "
+                               "is in the prompt", spec.filename, problem)
+            elif later and load == "whole":
+                load = "part"
         content = self._clean_content(content, spec.section_name, spec.filename)
+        if later:
+            content = "\n".join([
+                content, "",
+                "**Read before the work it is about** (whole, with "
+                f"`\"$SWARM_BACKEND_BIN\" cognition get {spec.filename}#<key>`):",
+                *(f"- `{part.key}`: {part.title}" for part in later)])
         if appendix_content and not exclude_filenames:
             appendix_rendered = self._clean_content(appendix_content, spec.section_name,
                                                     spec.filename)

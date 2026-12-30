@@ -20,8 +20,8 @@ SWARMAI = Path(__file__).resolve().parents[1] / "context" / "SWARMAI.md"
 def _section(text: str = None) -> str:
     text = text if text is not None else SWARMAI.read_text(encoding="utf-8")
     start = text.index("## My Workspace\n")
-    end = text.index("\n## ", start + 1)
-    return text[start:end]
+    end = text.find("\n## ", start + 1)
+    return text[start:end if end != -1 else None]
 
 
 def _bullet(section: str, lead: str) -> str:

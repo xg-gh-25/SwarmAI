@@ -1140,18 +1140,12 @@ class PromptBuilder:
 
         lines = [
             "\n## Deferred MCPs (available but not loaded)",
-            "These MCP tool servers are installed but NOT started (to save memory).",
-            "An MCP listed here being absent from your current tool handles means it is"
-            " NOT-YET-LOADED-THIS-SESSION — it does NOT mean the MCP is unavailable.",
-            "DEFAULT ROUTE when you need one: (1) tell the user which MCP you need and"
-            " why, (2) the UI shows an 'Enable' button — ask them to click it, (3) they"
-            " resend the message; the MCP's tools are then loaded for the rest of the"
-            " session. That is the whole path — one click + resend.",
-            "If the user's TOOLS file describes another working way to call that server,"
-            " you may use it instead.",
-            "Do NOT do any of these: declare the MCP unavailable, ask the user to"
-            " open a new tab/new chat, ask them to paste the content manually, or give up"
-            " the task.\n",
+            "Installed, not started in this session (to save memory): absent from your tool"
+            " handles does not mean unavailable. If the user's TOOLS file describes a working way to"
+            " call the server, use it. Otherwise name the MCP you need and why, and ask the"
+            " user to click 'Enable' in the chat and resend; its tools are then loaded for the"
+            " rest of the session. Never declare it unavailable, ask for a new tab, or ask"
+            " them to paste the content.\n",
         ]
         for item in deferred:
             desc = item.get("description", "")

@@ -119,6 +119,8 @@
   "folder_Archives": "存档",
   "folder_Pollinate": "作品",
   "listJoin": "、",
+  "load_part": "常用部分",
+  "partly_part": "每次都用得上的部分。只在某类工作里才用的，Swarm 做那类工作前再读。",
   "load_rules": "只带规则",
   "partly_rules": "反复犯的错给规则全文。剩下的 Swarm 需要时再读。",
   "partly_titles_one": "反复犯的错给规则全文，其余给最近 {{count}} 条标题。剩下的 Swarm 需要时再读。",

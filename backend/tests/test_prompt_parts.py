@@ -73,7 +73,7 @@ def _file_facts(context_dir, exclude=None):
 
 
 def test_a_context_file_says_how_it_is_loaded_and_how_big_it_is(tmp_path):
-    from core.context_directory_loader import CONTEXT_FILES, ContextDirectoryLoader
+    from core.context_directory_loader import CONTEXT_FILES, ContextDirectoryLoader, on_demand
     from core.memory_injection import EVOLUTION_ONCE_SHOWN
     from tests.test_context_budget import _write_big_timeline
     from tests.test_evolution_prompt_form import HEAD, _once
@@ -94,7 +94,9 @@ def test_a_context_file_says_how_it_is_loaded_and_how_big_it_is(tmp_path):
     assert files["TIMELINE.md"]["facts"] == {"load": "summaries", "file_tokens": size["TIMELINE.md"]}
     assert size["TIMELINE.md"] > 10 * files["TIMELINE.md"]["tokens"]
     for name in set(files) - set(size):
-        assert files[name]["facts"] == {"load": "whole"}, name
+        later = on_demand((ctx / name).read_text(encoding="utf-8"))[1]
+        assert files[name]["facts"].pop("load") == ("part" if later else "whole"), name
+        assert ("file_tokens" in files[name]["facts"]) == bool(later), name
 
 
 def test_corrections_with_no_entry_yet_are_whole_and_shared_rules_are_not(tmp_path):

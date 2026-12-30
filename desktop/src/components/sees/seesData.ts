@@ -59,7 +59,7 @@ export function partSizeOf(p: PromptPart, t: TFunction): string {
 /** How a context file is loaded, in a word or two, as the backend recorded it when it put it in
  *  (never worked out from the file's name); '' when it does not say, as an older SwarmAI. */
 export function loadOf(p: PromptPart, t: TFunction): string {
-  return ['whole', 'rules', 'summaries', 'shared'].includes(String(p.facts.load)) ? t(`ui.WhatSwarmSees.load_${p.facts.load}`) : '';
+  return ['whole', 'part', 'rules', 'summaries', 'shared'].includes(String(p.facts.load)) ? t(`ui.WhatSwarmSees.load_${p.facts.load}`) : '';
 }
 
 /** What of a file that is not given whole goes in, in a sentence. */
@@ -67,6 +67,7 @@ export function partlyOf(p: PromptPart, t: TFunction): string {
   const count = Number(p.facts.titles ?? 0);
   switch (p.facts.load) {
     case 'rules': return t(count ? 'ui.WhatSwarmSees.partly_titles' : 'ui.WhatSwarmSees.partly_rules', { count });
+    case 'part': return t('ui.WhatSwarmSees.partly_part');
     case 'summaries': return t('ui.WhatSwarmSees.partly_summaries');
     case 'shared': return t('ui.WhatSwarmSees.partly_shared');
     default: return '';

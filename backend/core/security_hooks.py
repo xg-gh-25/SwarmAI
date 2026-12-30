@@ -4815,6 +4815,24 @@ def _deny(reason: str) -> dict[str, Any]:
                                    "permissionDecisionReason": reason}}
 
 
+def _growth_note(name: str, record: dict[str, Any]) -> str:
+    """What the staged change adds to every later session, with the standard it is held to;
+    nothing when it adds nothing. A note, never a refusal: the person decides."""
+    from core import context_staging
+    try:
+        grown = context_staging.every_session_growth(record)
+    except Exception:  # noqa: BLE001 -- the change is staged either way
+        logger.debug("staged growth not measured", exc_info=True)
+        return ""
+    if grown <= 0:
+        return ""
+    return (f" It adds {grown} characters to every later session. Only a sentence that changes "
+            f"what you do in any session belongs there as plain text; what one kind of work needs "
+            f"goes between `<!-- on-demand <key>: <when it is needed> -->` and `<!-- /on-demand -->` "
+            f"in {name}, and a rule already said is edited, not added. If this change is not like "
+            f"that, stage the better version and tell the person which one to adopt.")
+
+
 async def _protected_write_verdict(tool_name: str, tool_input: dict[str, Any], cwd: str,
                                    session_id: str) -> "dict[str, Any] | None":
     """The deny for a call that writes a protected context file (staging the change when
@@ -4836,7 +4854,8 @@ async def _protected_write_verdict(tool_name: str, tool_input: dict[str, Any], c
             tool_name, tool_input, session_id=session_id), _STAGE_TIMEOUT_S)
     except context_staging.StagedEditInvalid as exc:
         return _deny(_unstaged_reason(hit["name"], f"and the edit does not apply: {exc}."))
-    return _deny(_staged_reason(hit["name"], tool_name, record["id"]))
+    return _deny(_staged_reason(hit["name"], tool_name, record["id"])
+                 + _growth_note(hit["name"], record))
 
 
 def create_governance_file_gate() -> Callable[..., Any]:

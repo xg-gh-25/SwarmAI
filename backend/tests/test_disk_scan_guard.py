@@ -190,7 +190,7 @@ def test_it_is_registered_on_the_bash_matcher_after_background_command_guard(mon
     bash = [(name, hook) for event, name, matcher, hook in recorded
             if event == "PreToolUse" and matcher == "Bash"]
     names = [name for name, _ in bash]
-    assert names.index("disk_scan_guard") == names.index("background_command_guard") + 1
+    assert names.index("disk_scan_guard") > names.index("background_command_guard")
     assert dict(bash)["disk_scan_guard"] is disk_scan_guard
 
 

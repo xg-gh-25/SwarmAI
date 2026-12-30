@@ -196,6 +196,14 @@ system prompt on every session start, in priority order (the source of truth is
 - **P10 (TIMELINE):** private append-only episodic memory, copy-only-if-missing (0o644);
   whole-unit selection within a 1.5K-token budget.
 
+**What every session carries is held to one standard** (AGENT.md, on-demand part
+`governance-intake`): plain text only for what changes how the agent acts in any session; what one
+kind of work needs is an on-demand part of the same file (`context_directory_loader.on_demand`),
+named in the prompt and read whole with `cognition get <FILE>#<key>`. A new feature never adds a
+paragraph of its own to `backend/context/`. `tests/test_on_demand_parts.py` (`CARRIED_MAX`) goes
+red when a product file carries more than before; raise the number only with the reason in the
+commit message.
+
 Key behaviors:
 - `ContextDirectoryLoader.ensure_directory()` runs at session start — two-mode copy
   (system files overwrite; user/agent files preserve).

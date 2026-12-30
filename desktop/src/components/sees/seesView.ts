@@ -42,4 +42,4 @@ export const showsGiven = (part: PromptPart, { local, key, searching }: { local:
 
 /** The file says something else than what Swarm was given, so both can be read. */
 export const hasBothSides = (part: PromptPart, local: boolean): boolean =>
-  local && !!part.file && (!!part.facts.changed || ['rules', 'summaries', 'shared'].includes(String(part.facts.load)));
+  local && !!part.file && (!!part.facts.changed || ['part', 'rules', 'summaries', 'shared'].includes(String(part.facts.load)));

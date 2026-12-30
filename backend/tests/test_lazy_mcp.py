@@ -412,14 +412,13 @@ class TestDeferredPromptInjection:
         text = self._guidance_text().lower()
         assert "new tab" in text or "new chat" in text
         assert "paste" in text
-        assert "give up" in text or "do not give up" in text or "don't give up" in text
+        assert "never declare it unavailable" in text
 
     def test_guidance_lets_a_tools_file_route_stand(self):
         """Enable + resend is the default, not the only route: a TOOLS.md that describes
         another working way to call the server must not be contradicted here."""
         text = self._guidance_text()
-        assert "DEFAULT ROUTE" in text
-        assert "TOOLS file describes another working way to call that server" in text
+        assert "TOOLS file describes a working way to call the server, use it" in text
         assert "only correct route" not in text
 
 

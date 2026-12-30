@@ -455,6 +455,21 @@ def _proposed(record: dict[str, Any], current: bytes) -> bytes:
     raise NotAdoptable("a shell command is never run")
 
 
+def every_session_growth(record: dict[str, Any]) -> int:
+    """How many characters adopting *record* adds to what every session carries of its file
+    (its on-demand parts wait: ``context_directory_loader.on_demand``); negative when it
+    takes some away. The agent is told with the staging, so it can put what only one kind
+    of work needs into such a part, or replace a sentence, before the person is asked."""
+    from core.context_directory_loader import on_demand
+    before = _read(record["path"])
+    after = _proposed(record, before)
+
+    def carried(data: bytes) -> int:
+        return sum(len(line) for line in on_demand(data.decode("utf-8"))[0].splitlines())
+
+    return carried(after) - carried(before)
+
+
 def diff(record: dict[str, Any]) -> str:
     """What adopting *record* changes, as a unified diff against the file now (a bash
     record: its command); a conflict is said in one line."""

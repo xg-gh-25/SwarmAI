@@ -29,6 +29,9 @@ prevents? (3) belongs here — principle → SOUL, one-off → EVOLUTION, better
 SOUL P7. Before drafting, ask whether a clearer skill, a better tool result, a mechanism or an
 edit to an existing rule fixes it: a new sentence in the prompt is the last resort. An addition
 that would dilute the set must REPLACE an existing rule or not land.
+Then its form: plain text only if it changes what you do in any session; what one kind of work
+needs is an on-demand part of the same file (the standard: `"$SWARM_BACKEND_BIN" cognition get
+AGENT.md#governance-intake`).
 
 ## Intake Classification (on every governance change)
 

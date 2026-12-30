@@ -352,6 +352,8 @@ _STORE_RANK = {"memory": 0, "evolution": 1, "timeline": 2, "context": 3}
 _ID_RE = re.compile(r"[0-9a-f]{8}")
 _PAST_ID_RE = re.compile(r"[0-9a-f]{8}[0-9a-f-]{1,28}")    # a session's or message's id, bare
 _LOC_RE = re.compile(r"^(?P<path>.+):(?P<line>\d+)$")
+# a part of a context file every session names and none carries (context_directory_loader.on_demand)
+_PART_RE = re.compile(r"^(?P<file>[A-Z]+\.md)#(?P<key>[a-z0-9][a-z0-9-]*)$")
 # a Library location as find prints it: "<source>.md", or "<source>.md#<heading>" in a
 # "not shown" note (recall_filter._pointer), with the note's " (N characters)" tail allowed
 _LIB_RE = re.compile(r"^(?:Knowledge/)?(?P<src>[^#]+?\.md)(?:#(?P<heading>.*?))?"
@@ -385,6 +387,30 @@ def get(ref: str) -> list[Unit]:
         return []
     store = _store_of(path)
     return _unit_at(store, path, int(m.group("line"))) if store else []
+
+
+def _on_demand_part(name: str, key: str) -> "Got | None":
+    """The on-demand part *key* of the context file *name*, whole; None when there is none.
+    A product file is read on a worker Hive too: its prompt names the same parts."""
+    from core.context_directory_loader import CONTEXT_FILES as SPECS, on_demand
+    spec = next((s for s in SPECS if s.filename == name and s.selector is None), None)
+    if spec is None:
+        return None
+    refused = worker_refusal("context")
+    if refused and spec.user_customized and not spec.template_owned:
+        return Got(refused=refused)
+    path = context_dir() / name
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    from core.ddd_entry_lifecycle import unit_id
+    for part in on_demand(raw)[1]:
+        if part.key == key:
+            line = raw[:raw.index(part.text)].count("\n") + 1
+            return Got("context", [Unit(str(path), name, line, "context", name, part.title,
+                                        "block", part.text, unit_id(part.text))])
+    return None
 
 
 @dataclass
@@ -447,6 +473,8 @@ def locate(ref: str, *, around: int = 0, after: Optional[str] = None) -> Got:
       then past sessions;
     - ``msg:<id>`` or ``session:<id>``, or such an id bare: a past message, with *around*
       neighbours, or the user messages of a session, from *after* one of them;
+    - ``<FILE>.md#<key>``: a part of a context file that every session names and none
+      carries (``context_directory_loader.on_demand``);
     - ``<source>.md`` or ``<source>.md#<heading>``: the Library index (``library_get``);
     - ``<path>:<line>``: absolute, relative to the workspace, or relative to ``.context``
       (for a ``.context`` file only): a ``.context`` store file, or a file of a Brain
@@ -461,6 +489,10 @@ def locate(ref: str, *, around: int = 0, after: Optional[str] = None) -> Got:
     ref = (ref or "").strip()
     if is_past_ref(ref):
         return _past(ref, around, after)
+    named = _PART_RE.match(ref)
+    part = _on_demand_part(named.group("file"), named.group("key")) if named else None
+    if part is not None:
+        return part
     refused = worker_refusal("memory") or ""
     if _ID_RE.fullmatch(ref):
         found = [] if refused else get(ref)
