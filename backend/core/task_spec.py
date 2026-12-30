@@ -669,10 +669,10 @@ def admit(spec: dict[str, Any]) -> list[str]:
 WHEN_TO_RUN_CHECKS = ("While you work, run only the tests of what you change: the test files of "
                       "the changed functions and of their direct callers, with the repository's "
                       "own test command (the checks below are not your inner loop). The checks below are "
-                      "the widest run: never run a whole test suite, in batches either, also "
-                      "when the text of the task asks for it. " + "Taking a fix out to see its test go "
+                      "the widest run: never run a whole test suite, in batches either, "
+                      "unless the task quotes the person asking for it. " + "Taking a fix out to see its test go "
                       "red (mutation_check): once per defect you fix, and for a new feature only the few "
-                      "rules whose silent loss would do harm, at most five in all; never every rule. ")
+                      "rules whose silent loss would do harm; never every rule. ")
 
 
 #: How a task that changes a page checks it: the smallest set that answers the change's

@@ -149,7 +149,7 @@ async def at_start(session: Optional[str]) -> Optional[dict[str, Any]]:
     return {"machines": [m.name for m in facts.machines],
             "instruction": f"Before the first line is written: these Hives have room: "
                            f"{placement_state.words(facts.machines)}. A chat conducts, Hives execute (AGENT R1): "
-                           "name the parts of the work, send it out now (s_swarm-out), whatever its size, and "
+                           "name the parts of the work, send it out now (s_swarm-out, by AGENT R1), and "
                            f"record the part that has to stay: {_STAY}"}
 
 

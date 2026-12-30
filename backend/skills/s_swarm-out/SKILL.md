@@ -88,7 +88,7 @@ message outside still need the person.
 
 **Split first, before the first line is written.** `session_worktree create` answers with
 `placement` when a Hive has room and this turn has not said where its work runs: name the parts
-of the work, send it out now, whatever its size, and record the part that has to stay with
+of the work, send it out now by AGENT R1, and record the part that has to stay with
 `stay`. That it is nearly finished is no reason to keep it. `person` and `local` seldom hold for
 all of it, so they need both `--here` (the part that needs this machine or the person) and
 `--rest` (where the rest goes: the run ids, or why nothing else stands alone); without them

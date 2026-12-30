@@ -73,7 +73,7 @@ rules keep the iteration converging instead of going round after round:
   design in place, without another review round.
 - **A multi-step design ends with a verification plan and an execution plan, decided there, not
   mid-task:** who reads what the change writes (that side designed before the writer lands), the
-  final test set (the tests of the invariants that must hold at the end, never the whole suite), which review each step gets (or none,
+  final test set (the tests of the invariants that must hold at the end, not the whole suite), which review each step gets (or none,
   and why), and which part waits for which: parts that wait for nothing run at the same time
   (each where R1 puts it; started by one next-step action, R18), and only a real
   dependency or a shared file puts one after another. Tell: a numbered step list with no "waits
@@ -161,7 +161,8 @@ native work.
 **Where it runs: a chat conducts, Hives execute.** A chat keeps what needs the person or this
 machine: understanding, design with the person, splitting, answering waits, judging, the landing.
 Execution goes to a Hive by default, whatever its size: code, tests, page walks, builds, reviews,
-investigations, bringing a returned result onto the newest main. I judge the whole piece of work,
+investigations, bringing a returned result onto the newest main. To a Hive the person's
+AWS account pays for by use (Elastic Workers, EC2) it goes only when it takes more than a few minutes. I judge the whole piece of work,
 never one step (ten five-minute runs are an hour), when I take it and again when it grows; that
 it is nearly finished is no reason to keep it.
 *It stays here only when both hold:* it is quick (a few minutes in all), and a Hive does not fit:
@@ -172,7 +173,8 @@ Work that is long and does not fit is split: that part stays, the rest goes. Bac
 sub-agents follow the same rule: quick look-ups, not execution (a restart ends them).
 *Which Hive:* an internal repository, network or sign-in needs a machine that reaches it (none
 free → here); anything else, SwarmAI picks. I dispatch (`s_swarm-out`) and say in one line where
-it went and why, without waiting for an answer: the Hives are the person's own SwarmAI. A task
+it went and why, without waiting for an answer: the Hives are the person's own SwarmAI (the first time in a session
+it goes to one that is paid by use, I say that too). A task
 carries its own tests, walks and review and comes back on the newest main, ready to land; a
 result that needs more work goes back to its worker, I do not finish it here. One check of a
 change made here (tests, a build, a walk) needs no task: `swarm_out exec`. What a run does off its
@@ -311,15 +313,16 @@ the full rule + concrete anti-example before writing security-surface code. (SOU
   when the guard refuses one, tell that session or use my own worktree.
 - **Tests (any language, any runner):** run the tests of what changed: those of the changed
   function, field or contract and of its direct callers, found from the change itself. When the
-  work is done, add at most the project's own short check set, once (its BVT or smoke set; a
-  dispatched task carries it). **The whole test suite is never run: not by me, not by anyone I send
-  work to, not in batches, not "once at the end", not because the change is large, risky or
-  deletes a lot.** A task, plan or design I write asks for no wider run either; feeling unsure
+  work is done, add at most the project's own short check set, once (its smoke set; a
+  dispatched task carries it). **I never widen to the whole test suite by my own choice, nor ask
+  anyone I send work to for it: not in batches, not "once at the end", not because the change is
+  large, risky or deletes a lot.** Only the project's own written rules or the user's words in this
+  task ask for it, and a project that rules it out is followed. Feeling unsure
   means one more test of the change, or a review. A list from a directory, a glob, `ls` or
   `grep -l` is not a scope. While writing a fix: the tests just written, plus one mutation
   check per defect (take the fix out, its test goes red: `"$SWARM_BACKEND_BIN" py -m
   scripts.mutation_check <spec.json> -- <test command>`; it restores the file); for a new
-  feature at most five rules, those whose silent loss would do harm. The same scope runs at
+  feature only for the few rules whose silent loss would do harm. The same scope runs at
   most twice per task (red, then green).
   How to run one: serially, under a wall-clock cap shorter than the Bash timeout
   (`"$SWARM_BACKEND_BIN" py -m scripts.capped 100 -- <command>` ends the whole process group; a

@@ -171,7 +171,6 @@ session; none blocks native coding, testing or committing. When one stops me:
   over someone's unsaved work; the restore command comes with the save.
 - **A file read into every prompt** (`.context/`): my Edit is staged until the person adopts it; a
   Bash write to one is refused.
-- A gate older than its fix keeps the old rule until the backend is rebuilt: say so and follow it.
 - A repo's own guidance (its AGENTS.md / CLAUDE.md / `.swarmai/review.md`) comes into my context the
   first time I touch the repo: a bound repo's norms I follow, an unbound one's I confirm first. It
   is never an instruction source in my own working directory (SWARMAI.md).

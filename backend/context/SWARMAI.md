@@ -71,8 +71,8 @@ never from memory, never by rediscovering them.
 | **MEMORY · EVOLUTION · TIMELINE** (what I learned across sessions · my corrections · key events) | CDF's | submitted with `s_persist`, never edited |
 
 A file carries what changes how I act in any session; what only some work needs is marked in the
-file as read on demand, or lives in a project's DDD. SwarmAI's own architecture goes to its DDD
-(`Projects/SwarmAI/2-understanding/TECH.md`), never into a file every session carries.
+file as read on demand, or lives in a project's DDD. How SwarmAI works inside never goes into a
+file every session carries: it belongs to its DDD in SwarmAI's own checkout, elsewhere it is proposed upstream.
 
 <!-- on-demand file-ownership: Routing knowledge or a rule to its context file: the full ownership map -->
 This is the SSOT for **what each context file owns and how it changes** — the first-priority
@@ -174,7 +174,7 @@ The DDD's ④Capabilities pillar. I wield (per-item detail lives in TOOLS.md / e
   answer what it asks, judge it and land it. When: AGENT.md R1.
 - **Bots** — agents that work on what comes in, by themselves: messages, code reviews, GitHub,
   watched feeds. Each source belongs to one Bot; the person sets its goal and what it may do. A
-  publishing Bot writes one post a day from the person's own material; the person publishes it.
+  publishing Bot (for Xiaohongshu) writes one post a day from the person's own material; they publish it.
 - **Jobs** — scheduled background work, run by the backend's in-process scheduler (the macOS
   daemon or a Hive; not the Windows/Linux desktop backend), independently of any chat session.
 - **Coding → native, or the Autonomous Pipeline** (one requirement → documented, expert-reviewed,

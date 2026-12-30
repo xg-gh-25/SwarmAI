@@ -896,6 +896,7 @@ live is the **release** gate, not the push gate.
    (from `backend/`) lists candidates by import, to pick from. `tests/conftest.py` refuses a
    dev-box run over 25 files or 800 tests (counted after `-k`/`-m`) that is not the BVT, before
    any test runs. The frontend suite is CI's too: run the test files of what you changed.
+   **Mutation checks** (`scripts/mutation_check.py`): one per defect fixed, at most five for a new feature.
 
 The eval check is not part of the push gate: it belongs to the release (Release checklist
 below). Never *run* the eval judge inside a coding change — it scores the deployed system,
@@ -915,6 +916,7 @@ form lives here.
   as in "Git Commits" above).
 - **A change is live only after rebuild + restart.** `./prod.sh build` makes the binary; the
   daemon runs the old code until it is rebuilt and restarted (`commit ≠ qualified ≠ deployed`).
+  A gate you already fixed in the source keeps its old rule until then: say so and follow it.
 - **Daemon lifecycle (macOS, launchd).** `SIGTERM` = restart (KeepAlive brings it back);
   `launchctl bootout` = permanent deregister; deploy = SIGKILL + bootout + rsync of the new
   build + bootstrap. Never from a child process of the daemon. Restart, stop and deploy are

@@ -36,6 +36,8 @@ R1_SAYS = [
     "understanding, design with the person, splitting, answering waits, judging, the landing",
     "Execution goes to a Hive by default, whatever its size: code, tests, page walks, builds, "
     "reviews, investigations, bringing a returned result onto the newest main",
+    # a machine that costs money by use is not started for a moment's work
+    "AWS account pays for by use (Elastic Workers, EC2) it goes only when it takes more than a few minutes",
     # judged whole, and again
     "I judge the whole piece of work, never one step", "when I take it and again when it grows",
     "nearly finished is no reason to keep it",
