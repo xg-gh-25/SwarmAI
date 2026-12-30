@@ -16,7 +16,8 @@ from core.bots.inputs import BotThread, ReviewComment
 from core.bots.review_sources import github as gh_review
 from core.bots.review_sources.github import GitHubReviewSource, RevisionMoved
 from core.inbox.sources.base import SendFailed, SourceAuthError
-from core.inbox.sources.common import ReadToolRefused, SourceUnavailable
+from core.inbox.sources.common import RateLimited, ReadToolRefused, SourceUnavailable
+from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.inbox_source_fakes import FakeGh
 
 API = "https://api.github.com"
@@ -132,18 +133,20 @@ def _paths(gh, method="GET"):
 
 async def test_discovery_filters_by_accepted_repos_and_reviews_only_stable_heads(tmp_path):
     world = World()
+    world.prs[8] = _pr(8, SHA1, updated="2026-12-08T10:00:00Z")
     gh = world.fake()
     clock = Clock()
     src = _source(gh, tmp_path, clock)
 
     threads, cursor = await src.pending("bot-1", {})
-    # the merged one is stable at once; the open one was only just seen as this head
+    # the merged one is stable at once; the open one was only just pushed
     assert [t.id for t in threads] == ["github:acme/widgets#10@1"]
     assert cursor == {}
     t = threads[0]
     assert t.input == "code_review" and t.ref["sha"] == SHA1 and t.ref["revision"] == 1
     assert t.ref["source"] == "github" and t.ref["change"] == "acme/widgets#10" and t.ref["packages"] == [REPO]
-    assert t.facts == {"author": "ana", "status": "merged", "files": ["acme/widgets:src/x.py"], "source": "github"}
+    assert t.facts == {"author": "ana", "status": "merged", "files": ["acme/widgets:src/x.py"], "source": "github",
+                       "made_at": "2026-12-08T09:50:00+00:00"}
     # a repository the person did not accept is never even read
     assert not any(p.startswith("repos/other/repo") for p in _paths(gh))
 
@@ -152,7 +155,7 @@ async def test_discovery_filters_by_accepted_repos_and_reviews_only_stable_heads
     assert [t.id for t in threads] == ["github:acme/widgets#8@1"]
 
     # a new head is a new revision, reviewed only after it held for 10 minutes
-    world.prs[8] = _pr(8, SHA2)
+    world.prs[8] = _pr(8, SHA2, updated="2026-12-08T10:12:00Z")
     clock.at = T0 + timedelta(minutes=12)
     done = {"github:acme/widgets#10": 1, "github:acme/widgets#8": 1}
     assert (await src.pending("bot-1", done))[0] == []
@@ -168,14 +171,17 @@ async def test_discovery_filters_by_accepted_repos_and_reviews_only_stable_heads
 async def test_outstanding_counts_each_stable_head_until_the_cursor_is_past_it(tmp_path):
     world = World()
     world.merged_hits = []
+    world.prs[8] = _pr(8, SHA1, updated="2026-12-08T09:55:00Z")
     clock = Clock()
     src = _source(world.fake(), tmp_path, clock)
-    assert await src.outstanding("bot-1", {}) == 0           # seen, not yet stable
-    clock.at = T0 + timedelta(minutes=10)
+    assert await src.outstanding("bot-1", {}) == 0           # pushed five minutes ago at the latest
+    assert src.next_look("bot-1") == 300
+    world.prs[8]["updated_at"] = "2026-12-08T10:04:00Z"      # a comment: no new head
+    clock.at = T0 + timedelta(minutes=5)
     assert await src.outstanding("bot-1", {}) == 1
     assert await src.outstanding("bot-1", {}) == 1           # no wake handled it yet: still
     assert await src.outstanding("bot-1", {"github:acme/widgets#8": 1}) == 0
-    world.prs[8] = _pr(8, SHA2)
+    world.prs[8] = _pr(8, SHA2, updated="2026-12-08T10:05:00Z")
     assert await src.outstanding("bot-1", {"github:acme/widgets#8": 1}) == 0   # new head, not stable
     clock.at = T0 + timedelta(minutes=21)
     assert await src.outstanding("bot-1", {"github:acme/widgets#8": 1}) == 1
@@ -489,7 +495,7 @@ def test_install_registers_the_github_review_source(monkeypatch):
     seen = {}
     monkeypatch.setattr(gh_review, "register_review_source", lambda source, adapter: seen.update({source: adapter}))
     adapter = gh_review.install({"hostname": "ghe.example.com"})
-    assert seen == {"github": adapter} and adapter.WORK == "review" and adapter.POLL_EVERY_S == 300
+    assert seen == {"github": adapter} and adapter.WORK == "review" and adapter.POLL_EVERY_S == 60
     assert adapter.hostname == "ghe.example.com"
     assert inputs.ReviewComment(body="x").file == ""
 
@@ -501,7 +507,7 @@ async def test_a_pull_request_the_person_reviewed_is_found_again_by_reviewed_by(
     world = World()
     world.open_hits, world.merged_hits = [], []        # no longer review-requested: reviewed
     world.reviewed_open_hits = [_hit(8)]
-    world.prs[8] = _pr(8, SHA2)                          # pushed after revision 1 was reviewed
+    world.prs[8] = _pr(8, SHA2, updated="2026-12-08T10:00:00Z")      # pushed after revision 1 was reviewed
     clock = Clock()
     src = _source(world.fake(), tmp_path, clock)
     assert (await src.pending("bot-1", {"github:acme/widgets#8": 1}))[0] == []
@@ -513,7 +519,7 @@ async def test_a_pull_request_the_person_reviewed_is_found_again_by_reviewed_by(
 async def test_the_first_run_cap_holds_on_later_wakes_until_the_head_changes(tmp_path):
     world = World()
     world.merged_hits = []
-    world.prs[8] = _pr(8, SHA1, updated="2026-12-05T09:00:00Z")
+    world.prs[8] = _pr(8, SHA1, updated="2026-11-30T09:00:00Z")      # out of the page's window too
     clock = Clock()
     src = _source(world.fake(), tmp_path, clock)
     await src.pending("bot-1", None)                     # first sight: not stable yet
@@ -523,7 +529,7 @@ async def test_the_first_run_cap_holds_on_later_wakes_until_the_head_changes(tmp
     assert (await src.pending("bot-1", {}))[0] == []     # the cursor is a dict now: still skipped
     # another Bot that is past its first run is not held by this Bot's baseline
     assert [t.id for t in (await src.pending("bot-2", {}))[0]] == ["github:acme/widgets#8@1"]
-    world.prs[8] = _pr(8, SHA2)
+    world.prs[8] = _pr(8, SHA2, updated="2026-12-08T10:22:00Z")
     clock.at = T0 + timedelta(minutes=22)
     assert (await src.pending("bot-1", {}))[0] == []     # the new head is not stable yet
     clock.at = T0 + timedelta(minutes=33)
@@ -715,42 +721,94 @@ async def test_a_renamed_file_whose_old_name_has_control_characters_stays_out_of
     assert threads and all("y.py" not in f for t in threads for f in t.facts["files"])
 
 
-async def test_a_first_run_baseline_never_goes_down(tmp_path):
+async def test_a_head_pushed_back_is_new_work_and_the_page_numbers_it_alike(tmp_path):
     world = World()
     world.merged_hits = []
-    old = "2026-12-01T09:00:00Z"
     clock = Clock()
     src = _source(world.fake(), tmp_path, clock)
-    for sha in (SHA1, SHA2, SHA1):                       # old heads, the last one going back
-        world.prs[8] = _pr(8, sha, updated=old)
-        assert (await src.pending("bot-1", None))[0] == []
-    world.prs[8] = _pr(8, SHA2, updated=old)             # revision 2 again: at the baseline
-    assert (await src.pending("bot-1", {}))[0] == []     # seen as the head, not stable yet
-    clock.at = T0 + timedelta(minutes=10)
-    assert (await src.pending("bot-1", {}))[0] == []     # stable, and not above the baseline
+    key, done = "github:acme/widgets#8", {}
+    for n, sha in enumerate((SHA1, SHA2, SHA1), start=1):        # the third is the first again
+        clock.at += timedelta(hours=1)
+        world.prs[8] = _pr(8, sha, updated=clock.at.isoformat())
+        assert await src.outstanding("bot-1", done) == 0
+        clock.at += timedelta(minutes=10)
+        (thread,), _ = await src.pending("bot-1", done)
+        assert (thread.ref["revision"], thread.ref["sha"]) == (n, sha)
+        assert (await src.change_state(BotThread(id="g", input="code_review", ref={**thread.ref, "revision": n})))["revision"] == n
+        if done:        # as the page asks: by the review before
+            assert (await src.change_state(BotThread(id="g", input="code_review", ref=last)))["revision"] == n
+        last, done = thread.ref, {key: n}
+    assert await src.outstanding("bot-1", done) == 0
+
+
+@pytest.mark.parametrize("ref, revs, seen, head, number", [
+    ({"revision": 1}, {SHA1: 1}, SHA1, SHA2, 2),                  # never reviewed: a new head is the next one
+    ({"revision": 1}, {SHA1: 1, SHA2: 2}, SHA2, SHA2, 2),
+    ({"revision": 1}, {SHA1: 1, SHA2: 2, "3" * 40: 3}, "3" * 40, SHA2, 4),      # pushed back, not looked at yet
+    ({"revision": 1, "sha": SHA1}, {SHA1: 1, SHA2: 2, "3" * 40: 3}, "3" * 40, SHA2, 4),
+    ({"revision": 5, "sha": SHA1}, {SHA2: 5}, SHA2, SHA2, 6),     # a lost read state: never the reviewed one's number
+    ({}, None, "", SHA2, 0),
+])
+def test_the_page_numbers_a_head_as_the_next_wake_will(ref, revs, seen, head, number):
+    assert GitHubReviewSource._revision_now(revs and {"revs": revs, "head": seen}, head, ref) == number
+
+
+async def test_an_open_one_the_person_approved_before_the_first_run_stays_unreviewed(tmp_path):
+    world = World()
+    world.merged_hits = []
+    world.prs[8] = _pr(8, SHA1, updated="2026-12-05T09:00:00Z")
+    world.reviews = [{"id": 1, "state": "APPROVED", "user": dict(ME)}]
+    clock = Clock()
+    src = _source(world.fake(), tmp_path, clock)
+    assert (await src.pending("bot-1", None))[0] == []
+    clock.at = T0 + timedelta(hours=1)
+    assert (await src.pending("bot-1", {}))[0] == []
+    world.prs[8] = _pr(8, SHA1, merged=True, updated="2026-12-08T11:00:00Z", merged_at="2026-12-08T11:00:00Z")
+    assert (await src.pending("bot-1", {}))[0] == [], "nor once it is merged"
+
+
+async def test_a_closed_one_the_search_still_lists_wakes_nobody(tmp_path):
+    world = World()
+    world.open_hits, world.merged_hits = [{**_hit(8), "updated_at": "2026-12-08T09:50:00Z"}], []
+    src = _source(world.fake(), tmp_path)
+    assert await src.outstanding("bot-1", {}) == 1
+    world.prs[8] = {**_pr(8, SHA1), "state": "closed"}
+    assert (await src.pending("bot-1", {}))[0] == []
+    assert await src.outstanding("bot-1", {}) == 0
+
+
+async def test_a_scan_cut_short_keeps_what_it_learned(tmp_path):
+    world = World()
+    world.open_hits, world.merged_hits = [_hit(8), _hit(9)], []
+    src = _source(world.fake({("GET", f"repos/{REPO}/pulls/9"): (1, "gh: too many requests (HTTP 429)")}), tmp_path)
+    with pytest.raises(RateLimited):
+        await src.outstanding("bot-1", {})
+    assert json.loads((tmp_path / "state.json").read_text())["prs"]["acme/widgets#8"]["head"] == SHA1
 
 
 async def test_the_first_run_window_is_measured_from_the_bots_first_wake(tmp_path):
     world = World()
-    world.merged_hits = []
-    world.prs[8] = _pr(8, SHA1, updated="2026-12-08T08:00:00Z")      # 2 hours before the first wake
+    world.open_hits, world.merged_hits = [], []
+    world.prs[10] = _pr(10, SHA1, merged=True, merged_at="2026-12-08T08:00:00Z")     # 2 hours before the first wake
     clock = Clock()
     src = _source(world.fake(), tmp_path, clock)
-    assert (await src.pending("bot-1", None))[0] == []               # not stable yet: nothing chosen
+    assert (await src.pending("bot-1", None))[0] == []
+    world.merged_hits = [_hit(10)]
     clock.at = T0 + timedelta(hours=23)                               # the next wake, cursor still None
-    assert [t.id for t in (await src.pending("bot-1", None))[0]] == ["github:acme/widgets#8@1"]
+    assert [t.id for t in (await src.pending("bot-1", None))[0]] == ["github:acme/widgets#10@1"]
 
 
 async def test_a_cursor_back_at_none_starts_a_new_first_run_window(tmp_path):
     world = World()
-    world.merged_hits = []
-    world.prs[8] = _pr(8, SHA1, updated="2026-12-09T10:00:00Z")      # a day after the first wake
+    world.open_hits, world.merged_hits = [], []
+    world.prs[10] = _pr(10, SHA1, merged=True, merged_at="2026-12-09T10:00:00Z")     # a day after the first wake
     clock = Clock()
     src = _source(world.fake(), tmp_path, clock)
     await src.pending("bot-1", None)
     clock.at = T0 + timedelta(hours=1)
     await src.pending("bot-1", {})                                    # the first run is over
     clock.at = T0 + timedelta(days=7)                                 # the cursor is reset
+    world.merged_hits = [_hit(10)]
     assert (await src.pending("bot-1", None))[0] == []                # six days old: not reviewed
 
 
@@ -863,6 +921,7 @@ def _slow(gh, latency=45):
 
 async def test_slow_gh_reads_are_answers(tmp_path):
     world = World()
+    world.open_hits = []
     threads, _ = await _source(_slow(world.fake()), tmp_path, Clock()).pending("bot-1", {})
     assert [t.id for t in threads] == ["github:acme/widgets#10@1"]
 

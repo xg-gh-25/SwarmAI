@@ -2,7 +2,7 @@
 title: "A review Bot's page: what waits for my approval, and everything it reviewed"
 created: 2026-12-30
 updated: 2026-12-30
-status: accepted, built
+status: accepted, built; what waits is only what the Bot reviewed, and timely (same day, second change)
 ---
 # A review Bot's page: what waits for my approval, and everything it reviewed
 
@@ -17,6 +17,10 @@ Code: `backend/core/bots/review_table.py` (the rules), `review_live.py` (what is
 Who comes here: the person whose name is on the comments and who approves changes. They ask: what
 waits for my approval, and what does the Bot advise? What was reviewed, what did we say, can the
 author see it, was it fixed, where is the change now?
+
+**Second change, 2026-12-30.** The person: "Bot 没review 过的 别让我看", and that reviews and the
+state of a change must be timely. What this changed is marked in the sections below; the reasons
+the page gives for what is not reviewed are in "Still to be reviewed", the times in "Timely".
 
 ## The window and the numbers
 Everything is the last 7 days (a change that moved on the review site in them). Four numbers in one
@@ -35,25 +39,59 @@ counted nowhere. A change opened, merged or cancelled moves between them at the 
 
 ## 等你 Review & Approve
 Every open change with the person in its reviewer list, not their own, whose current version they
-have not approved, whether the Bot reviewed it or not. First what the Bot advises to approve, then
-by last update. Per change: title, one line of what it does (or why the Bot did not read it), the
+have not approved **and the Bot has reviewed**. First what the Bot advises to approve, then
+by last update. Per change: title, one line of what it does, the
 author, who approved the current version (or: the person approved version n and the author updated
 since, approve again), and four labelled facts:
 
 | Fact | Says |
 |---|---|
 | CR 状态 | below it: version n and how long ago it was updated |
-| Bot 看过没有 | 看过第 n 版 · 只看过第 n 版 · 没看过 |
-| Comments | how many problems, how many not fixed; 没有; — when not read |
+| Bot 看过没有 | 看过第 n 版 (the current one, always) |
+| Comments | how many problems, how many not fixed; 没有 |
 | Bot 建议 | see below |
 
-Advice, by rule, first match (the existing `advice`, made whole for this page): not read → 你自己审;
-read an older version only → 等 Bot 看完新版; a problem not fixed → 先别 Approve，等作者修; the review
+Advice, by rule, first match (the existing `advice`, made whole for this page): a problem not fixed → 先别 Approve，等作者修; the review
 says it conflicts with a decision or repeats another change → 不要 Approve，方向不对; a required check
 failed → 先别 Approve，〈check〉没过; a required check could not run → 先去看看，〈check〉没跑成; else 直接
 Approve. So a failed required check is never "直接 Approve"; one still running holds nothing back.
 Only 直接 Approve has the filled main button 去 CRUX 批准; else 去 CRUX 看 (for another review site
 its own name). The person approves there; nothing approves for them.
+
+## Still to be reviewed
+A change that would wait for the person but whose current version the Bot has not reviewed is in no
+list, no number, not on the overview and not in the count beside the Bot. One quiet line under the
+list tells of them, and opens to their titles with the reason each:
+
+- 还有 2 个，Bot 审完就会列在这里 · 1 个 Bot 审不了 ("2 more: they show here once the Bot has
+  reviewed them · 1 the Bot does not review");
+- when the Bot itself is what holds them up: 〈why〉，还有 2 个没审, with the button to where the
+  person puts it right (the Bot's settings; the model's, when that cannot be reached).
+
+The reason, first match (`review_table`, ``held``; the first three are final):
+
+| Code | 中文 | English |
+|---|---|---|
+| `too_large` | 这个 CR 太大，Bot 读不全 | This change is too large for the Bot to read whole |
+| `failed` | Bot 试过几次都没审成，不再试了 | The Bot tried and could not review it; it does not try again |
+| `scope` | 它改的包都不在这个 Bot 审的范围里 | It changes no package this Bot reviews |
+| `paused` | Bot 暂停了 | The Bot is paused |
+| `confirm` | Bot 的设置改过，等你确认 | The Bot's settings were changed and it waits for your confirmation |
+| `sign_in` | Bot 没登录 CRUX | The Bot is not signed in to CRUX |
+| `offline` | 现在读不到 CRUX | CRUX cannot be read right now |
+| `no_model` | 现在连不上模型 | The model cannot be reached right now |
+| `not_started` | Bot 还没启动，设置没做完 | The Bot's setup is not finished, so it has not started |
+| `retry` | 上次没审成，Bot 会自动再试 | The last try did not work out; the Bot tries again by itself |
+| `new` | 刚更新，Bot 等一会儿再审，作者可能还在改 | Just updated: the Bot waits a moment in case the author is not done |
+| `next` | 马上轮到它 | Its turn comes next |
+| `unknown` | Bot 还没审，也没有记下原因 | The Bot has not reviewed it yet; no reason was recorded |
+
+`unknown` is left for a change whose wait has been over for half an hour while the Bot is online and
+reviews nothing: then no reason is known, and that is what it says. A change that is no longer open
+shows its reason in the table only, with two more: 你确认审查范围之前就有了，不补审 (it was closed before
+the person confirmed what the Bot reviews) and 它已经取消了，不用审. What is still to come here is
+what the Bot takes up: the rule of the page and of the review are one (`2026-12-08-bots-review.md`
+§3.6).
 
 **CR 状态**, first match: 已合入 · 已取消 · a required check failed: 〈check〉没过 · approval rules met:
 已批准，等合入 · a required check still runs or waits: 〈check〉还在跑 · 等批准. A state that could not
@@ -80,9 +118,26 @@ where nothing else reads them, and so does the folded list of published comments
 Open questions the Bot asks (escalations, SOP proposals, changed records) stay on top as today.
 
 ## Keeps
-The page answers from stored records and the background's reads only: opening it calls no review
-site. The background reads stay bounded per round; a merged or cancelled change with nothing open is
-not read again. The state is read every 5 minutes and on the refresh button; the head says when.
+The page answers from stored records and the background's reads only: opening it waits for no review
+site. The background reads stay bounded; a merged or cancelled change with nothing open is
+not read again. The head always says when the site was last read, also while it is read again.
+
+## Timely
+- **The review.** From a revision being made to its review starting: `stable_after_s`, then at most
+  a tick of the runtime. How: `2026-12-08-bots-review.md` §3.7.
+- **The state of a change.** The list is read about once a minute, one read for the check and the
+  page, so status, version and approvals are about a minute old. A single change is read
+  when its row changed, else every 5 minutes, as before (its checks, whether a comment was fixed).
+- **Looking at the page** (`POST /{id}/reviews/refresh?look=true`): opening it, and coming back to
+  the window (also from the review site after "go and approve"), start a read at once when the last
+  is older than a minute. What is shown stays, with what is open in it, until the answer is there;
+  the number beside the Bot follows the list.
+- **A rate limit** makes every background read of that site quiet for a minute, twice as long each
+  time it comes again soon, at most a quarter of an hour (`review_sources/pace.py`).
+- **Measured** on made-up hours (`tests/test_bots_review_timing.py`: the real runtime, source and
+  store on a clock that jumps; three days of 47 to 66 revisions after a week of 170 reviewed changes, `stable_after_s:
+  120`): start of the review p90 15.1 / 19.5 / 22.5 minutes before, 2.8 / 3.0 / 3.5 after; single reads a
+  minute 45 / 45 / 48 before, 39 / 38 / 40 after; the list 0.5 times a minute before, 1.5 after.
 
 ## As built
 - The state of every change comes from one read of the review queue per round, with the cancelled
@@ -95,12 +150,9 @@ not read again. The state is read every 5 minutes and on the refresh button; the
 - A queue that could not be read is said at the head of the page (a new change may be missing); a
   site that is not signed in or limits the calls is left alone for the rest of the round. A
   once-per-version read that failed waits a quarter of an hour, then is tried again.
-- Why the Bot did not read a change, first match: it is too large to read whole (这个 CR 太大，Bot
-  读不全); the review failed otherwise (Bot 没审成, the recorded English reason small beside it); on a
-  source of which it reviews every change, the version was made before the person confirmed that
-  (你确认审查范围之前就有了，不补审); on another source, none of its packages is one it reviews; the Bot
-  is paused; it was updated a moment ago; else no reason was recorded. A newer version that is
-  left out this way is not waited for: 你自己审, not 等 Bot 看完新版.
+- Why the Bot did not review a change: "Still to be reviewed". In the table of the approved ones a
+  merged or closed change it never read says the same, or, on a source of which it reviews every
+  change, that it was there before the person confirmed that (你确认审查范围之前就有了，不补审).
 - What the person wrote by hand counts wherever it stands, also at the top of the change; only the
   Bot's own review-level comment is a summary, and an answer under a comment is none. On GitHub
   this is the line comments, a review's own text and the conversation.

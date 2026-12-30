@@ -28,7 +28,8 @@ Per Bot (``<bots>/<id>/``):
   for one with the ``code_review`` input ``"review_scope": [package or repository]``
   (``method.review_scope``) and, when its definition names ``review.every_change_from``,
   ``"every_change": {source: ISO time}``: when the person confirmed or accepted a definition
-  naming that source, the moment after which its changes count (``method.every_change_since``).
+  naming that source, the moment after which its changes count, but for what is open and waits
+  for the person (``method.every_change_since``).
   The time stays while the definition keeps the source (a rename, a resume or a new SOP does
   not move it); a source taken out and named again, or a review input added again, gets a new
   one — the SOP text and inputs the person accepted (an older version's

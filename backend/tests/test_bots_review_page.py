@@ -18,6 +18,7 @@ import pytest
 
 from core.bots import executor, inputs, review_live, review_table, store
 from core.bots.review_sources import crux
+from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review import BOT, _clean, install, ready  # noqa: F401 — fixtures used by name
 from tests.test_bots_review_crux import ALIAS, HOST, Clock, page
 from tests.test_bots_review_crux_follow import FollowServer, comment, make
@@ -90,18 +91,20 @@ def note(ref: str, **kw) -> dict:
 
 # ── what waits for the person ────────────────────────────────────────────────
 
-def test_the_list_is_every_open_change_of_the_queue_not_mine_and_not_approved_by_me(client):
+def test_the_list_is_what_the_bot_reviewed_and_the_rest_is_told_apart(client):
     _site(listed("CR-1"), listed("CR-2"), listed("CR-3", by=(ME.upper(),)), listed("CR-4", by=("ana",)),
           listed("CR-5", author=ME), listed("CR-6", "merged"), listed("CR-7", "abandoned"), listed("CR-8", "unknown"),
           listed("CR-9", hours=24 * 7 + 2))
-    _reviewed("CR-1", at=_now() - timedelta(hours=1), blocking=False)
+    for cid in ("CR-1", "CR-4"):
+        _reviewed(cid, at=_now() - timedelta(hours=1), blocking=False)
     _refresh()
     rows = _rows(client)
-    # CR-2 was never reviewed, CR-4 is approved by someone else only: both are still the person's
-    assert _waits(rows) == {"CR-1", "CR-2", "CR-4"}
-    assert set(review_table.waiting(list(rows.values()))) == {"approve:crux:CR-1", "approve:crux:CR-2", "approve:crux:CR-4"}
+    # CR-4 is approved by someone else only: still the person's; CR-2 the Bot never reviewed
+    assert _waits(rows) == {"CR-1", "CR-4"}
+    assert set(review_table.waiting(list(rows.values()))) == {"approve:crux:CR-1", "approve:crux:CR-4"}
+    assert {c for c, r in rows.items() if r["held"]} == {"CR-2"}, "of what is the person's to approve, and nothing else"
     assert "CR-9" not in rows, "it did not move in the last 7 days"
-    assert (rows["CR-1"]["advice"], rows["CR-2"]["advice"]) == ("approve", "review_yourself")
+    assert (rows["CR-1"]["advice"], rows["CR-2"]["advice"]) == ("approve", None)
     assert rows["CR-2"]["title"] == "Queue title of CR-2" and rows["CR-2"]["reviewed_at"] is None
     assert rows["CR-5"]["own"] is True and rows["CR-4"]["approved_by"] == ["ana"]
     # it is merged, or taken from the person's list, at the next read
@@ -118,7 +121,9 @@ def test_the_list_is_every_open_change_of_the_queue_not_mine_and_not_approved_by
 def test_the_card_counts_the_list_only(client):
     from core.bots.definition import load_bot
     from routers import bots as router
-    _site(listed("CR-1"), listed("CR-2", "merged"))
+    # CR-3 was never reviewed: in no number
+    _site(listed("CR-1"), listed("CR-2", "merged"), listed("CR-3"))
+    _reviewed("CR-1", at=_now())
     _reviewed("CR-2", at=_now())       # merged with its problem unfixed
     _refresh()
     assert router._review_keys(BOT, load_bot(router._workspace(), BOT)) == {"approve:crux:CR-1"}
@@ -126,6 +131,7 @@ def test_the_card_counts_the_list_only(client):
 
 def test_opening_the_page_reads_no_review_site(client):
     site = _site(listed("CR-1"))
+    _reviewed("CR-1", at=_now(), blocking=False)
     _refresh()
     site.calls.clear()
     assert _waits(_rows(client)) == {"CR-1"} and site.calls == []
@@ -161,11 +167,16 @@ def test_a_queue_that_does_not_tell_the_version_never_makes_an_old_read_fresh(cl
     kept = review_live.load(BOT)
     old = (_now() - timedelta(seconds=review_live.stale_after_s() + 60)).isoformat()
     kept["crux:CR-1"]["state_at"] = old
-    (row,) = review_table.rows(_records(), review_live._take_queue(kept, {"crux": site.listed}, _now().isoformat()))["rows"]
+    (row,) = review_table.rows(_records(), review_live._take_queue(kept, {"crux": site.listed}, read_now()))["rows"]
     assert (row["advice"], row["cr"]["code"], row["waits"]) == ("look", "unread", True)
     # merged is merged, whatever the version
-    done = review_live._take_queue(kept, {"crux": [listed("CR-1", "merged", rev=None)]}, _now().isoformat())
+    done = review_live._take_queue(kept, {"crux": [listed("CR-1", "merged", rev=None)]}, read_now())
     assert review_table.rows(_records(), done)["rows"][0]["cr"]["code"] == "merged"
+
+
+def read_now() -> dict:
+    """The queues, read now."""
+    return {s: {"read_at": _now().isoformat(), "error": ""} for s in ("crux", "github")}
 
 
 def _records() -> list:
@@ -259,6 +270,8 @@ def test_the_persons_refresh_during_a_round_is_made_after_it(monkeypatch):
 def test_an_approval_of_an_older_version_is_said_and_asks_again(client):
     site = _site(listed("CR-1", rev=4), listed("CR-2", "merged", rev=3, by=("ana",)), listed("CR-3", by=(ME,)))
     site.approvers = {("CR-1", 2): ["ana", ME], ("CR-2", 1): [ME]}
+    executor.record(BOT, "review", stage="done", outcome="done", key="crux:CR-1", source="crux", change="CR-1", revision=4,
+                    thread="crux:CR-1@4", refs=[], comments=[], status="open")
     for _ in range(3):
         _refresh()
     rows = _rows(client)
@@ -329,65 +342,101 @@ def test_checks_of_another_version_say_nothing(client):
     _refresh()
     assert _rows(client)["CR-1"]["cr"] == {"code": "failed", "check": "Dry Run Build", "kind": "build"}
     # a newer version is out and could not be looked at itself
-    kept = review_live._take_queue(review_live.load(BOT), {"crux": [listed("CR-1", rev=3)]}, _now().isoformat())
+    kept = review_live._take_queue(review_live.load(BOT), {"crux": [listed("CR-1", rev=3)]}, read_now())
     (row,) = review_table.rows([], kept)["rows"]
     assert (row["newest"], row["cr"]["code"]) == (3, "unchecked")
 
 
 # ── why the Bot did not read it ──────────────────────────────────────────────
 
-def test_why_a_change_was_not_read(client):
-    site = _site(listed("CR-1"), listed("CR-2"), listed("CR-3", hours=0.1), listed("CR-4"))
-    ready_scope = store.get_accepted(BOT).get("review_scope")
-    site.states = {c: {"packages": p} for c, p in
-                   {"CR-1": ready_scope or ["PkgA"], "CR-2": ["Elsewhere"], "CR-3": ready_scope or ["PkgA"],
-                    "CR-4": ready_scope or ["PkgA"]}.items()}
-    executor.record(BOT, "review", stage="done", outcome="failed", key="crux:CR-1", source="crux", change="CR-1",
-                    revision=2, reason="the diff could not be fetched")
+def _say(**bot) -> dict:
+    """Why each change was not reviewed, by the page's rules with these facts of the Bot."""
+    return {r["change"]: (r["held"] or r["unread"] or {}).get("code") for r in review_table.rows(
+        _records(), review_live.load(BOT), bot=bot)["rows"]}
+
+
+def test_why_a_change_was_not_reviewed(client):
+    made = lambda hours: (_now() - timedelta(hours=hours)).isoformat()  # noqa: E731
+    site = _site(*(listed(f"CR-{n}") for n in range(1, 10)))
+    site.states = {f"CR-{n}": {"packages": ["PkgA"], "made_at": made(5)} for n in range(1, 10)}
+    site.states["CR-2"]["packages"] = ["Elsewhere"]
+    site.states["CR-3"]["made_at"], site.states["CR-4"]["made_at"] = made(0.05), made(0.3)
+
+    def failed(cid: str, wake: str, **kw):
+        executor.record(BOT, "review", stage="done", outcome="failed", key=f"crux:{cid}", source="crux", change=cid, revision=2,
+                        thread=f"crux:{cid}@2", wake=wake, **{"reason": "the diff could not be fetched", **kw})
+    failed("CR-1", "w0")
+    for wake in ("w1", "w2", "w3"):         # three tries beside a review that was done: it is not tried again
+        failed("CR-5", wake)
+        executor.record(BOT, "review", stage="done", outcome="done", key="crux:CR-90", change="CR-90", source="crux",
+                        revision=1, thread="crux:CR-90@1", wake=wake)
+    failed("CR-6", "w1", reason="review page CR-6: too large to read", unreadable=True)
+    executor.record(BOT, "wake", wake="w1", outcome="done", review_left={"crux:CR-7": 2})
+    _reviewed("CR-8", at=_now() - timedelta(hours=6), blocking=False)
+    site.listed[7]["revision"] = 3          # a newer version is out since
     _refresh()
-    bot = {"scope": ["PkgA"], "paused": False}
-    from core.bots import ledger
-    say = lambda **kw: {r["change"]: r["unread"]["code"] for r in review_table.rows(  # noqa: E731
-        ledger.read_ledger(BOT), review_live.load(BOT), bot={**bot, **kw})["rows"]}
-    assert say() == {"CR-1": "failed", "CR-2": "scope", "CR-3": "new", "CR-4": "unknown"}
-    assert say(paused=True)["CR-4"] == "paused"
-    assert _rows(client)["CR-1"]["unread"]["why"] == "the diff could not be fetched"
+    bot = {"scope": ["PkgA"], "stable_after_s": 600}
+    got = _say(**bot)
+    got.pop("CR-90")
+    assert got == {"CR-1": "retry", "CR-2": "scope", "CR-3": "new", "CR-4": "next", "CR-5": "failed", "CR-6": "too_large",
+                   "CR-7": "scope", "CR-8": "unknown", "CR-9": "unknown"}
+    assert _say(**bot, working=True)["CR-9"] == "next", "it reviews the others first"
+    # what holds the Bot up is the reason of all it would review, and of none it cannot
+    for code in ("paused", "confirm", "not_started", "no_model"):
+        got = _say(**bot, stops={"code": code})
+        assert {c for c, w in got.items() if w == code} == {"CR-1", "CR-3", "CR-4", "CR-8", "CR-9"}
+    assert _say(**bot, stops={"code": "sign_in", "sources": ("github",)})["CR-9"] == "unknown", "another site's sign-in"
+    rows = {r["change"]: r for r in review_table.rows(_records(), review_live.load(BOT), bot=bot)["rows"]}
+    assert rows["CR-1"]["held"] == {"code": "retry", "why": "the diff could not be fetched", "final": False}
+    assert {c for c, r in rows.items() if r["held"] and r["held"]["final"]} == {"CR-2", "CR-5", "CR-6", "CR-7"}
+    # resuming or confirming the Bot is trying again: what was before counts no more
+    assert _say(**bot, since=(_now() + timedelta(minutes=1)).isoformat())["CR-5"] == "unknown"
 
 
-def test_where_every_change_is_reviewed_the_packages_decide_nothing(client):
-    """The same queue as above, on a source of which the Bot reviews every change."""
+@pytest.mark.parametrize("status, stops", [
+    (("changed", {}), {"code": "confirm"}), (("paused", {}), {"code": "paused"}), (("no_model", {}), {"code": "no_model"}),
+    (("no_method", {}), {"code": "not_started"}), (("definition_problems", {}), {"code": "not_started"}),
+    (("offline", {"sources": [{"source": "crux", "fix": "sign in"}]}), {"code": "sign_in", "sources": ("crux",)}),
+    (("offline", {"sources": [{"source": "crux", "fix": ""}]}), {"code": "offline", "sources": ("crux",)}),
+    (("online", {"failed": 3}), None), (("working", {}), None), (("connecting", {}), None),
+])
+def test_what_stops_the_bot(status, stops):
+    from core.bots.runner import Status
+    assert review_table.stops_of(Status("x", "", status[0], status[1])) == stops
+
+
+def test_the_page_says_that_the_bot_waits_for_a_confirm(client, monkeypatch):
+    from core.bots import runner
+    _site(listed("CR-1"))
+    _refresh()
+    monkeypatch.setattr(runner, "bot_status", lambda *a, **k: runner.Status(runner.CHANGED, "", "changed", {"kinds": ["definition"]}))
+    assert _rows(client)["CR-1"]["held"] == {"code": "confirm", "why": "", "final": False}
+
+
+def test_where_every_change_is_reviewed_only_what_is_closed_from_before_is_not(client):
     asked = _now() - timedelta(hours=3)
     made = lambda hours: (_now() - timedelta(hours=hours)).isoformat()  # noqa: E731
-    site = _site(listed("CR-1", hours=1), listed("CR-2", hours=1), listed("CR-3", hours=5), listed("CR-4", "merged", hours=1, by=(ME,)),
-                 listed("CR-5", hours=1), listed("CR-6", hours=1))
-    site.states = {"CR-1": {"packages": ["Elsewhere"], "made_at": made(1)},
-                   # made before, and touched since (its merge, a new reviewer): still not reviewed
-                   "CR-2": {"packages": ["Elsewhere"], "made_at": made(4)},
-                   "CR-3": {"packages": ["PkgA"]},      # no later than its last update
-                   "CR-4": {"packages": ["Elsewhere"], "made_at": made(4)},
-                   "CR-5": {"packages": ["PkgA"], "made_at": made(4)}, "CR-6": {"made_at": made(4), "revision": 3}}
-    site.listed[5]["revision"] = 3
-    executor.record(BOT, "review", stage="done", outcome="failed", key="crux:CR-5", source="crux", change="CR-5",
-                    revision=2, reason="review page CR-5: too large to read", unreadable=True)
-    _reviewed("CR-6", at=_now() - timedelta(hours=4), blocking=False)
+    site = _site(listed("CR-1", hours=1), listed("CR-2", hours=1), listed("CR-4", "merged", hours=1, by=(ME,)))
+    site.states = {"CR-1": {"packages": ["Elsewhere"], "made_at": made(1)}, "CR-2": {"packages": ["Elsewhere"], "made_at": made(4)},
+                   # made before, and touched since (its merge): still not reviewed
+                   "CR-4": {"packages": ["Elsewhere"], "made_at": made(4)}}
     for _ in range(2):
         _refresh()
-    bot = {"scope": ["PkgA"], "paused": False}
-    say = lambda every: {r["change"]: (r["unread"] or {}).get("code") for r in review_table.rows(  # noqa: E731
-        _records(), review_live.load(BOT), bot={**bot, "every": every})["rows"]}
-    assert say({"crux": asked.isoformat()}) == {
-        "CR-1": "unknown", "CR-2": "before", "CR-3": "before", "CR-4": "before", "CR-5": "too_large", "CR-6": None}
+    every = {"every": {"crux": asked.isoformat()}, "scope": ["PkgA"], "working": True}
+    assert _say(**every) == {"CR-1": "next", "CR-2": "next", "CR-4": "before"}
     # another source's, or none: the packages decide
-    for every in ({"github": asked.isoformat()}, {}):
-        got = say(every)
-        assert (got["CR-1"], got["CR-2"], got["CR-3"], got["CR-4"]) == ("scope", "scope", "unknown", "scope")
-    # a version it will not review is not waited for
-    advice = lambda every: next(r["advice"] for r in review_table.rows(  # noqa: E731
-        _records(), review_live.load(BOT), bot={**bot, "every": every})["rows"] if r["change"] == "CR-6")
-    assert (advice({"crux": asked.isoformat()}), advice({})) == ("review_yourself", "wait_bot")
+    for other in ({"github": asked.isoformat()}, {}):
+        assert set(_say(**{**every, "every": other}).values()) == {"scope"}
     # a newer revision than the one whose time is known is judged by its own
-    newer = review_live._take_queue(review_live.load(BOT), {"crux": [listed("CR-2", rev=3, hours=0.9)]}, _now().isoformat())
+    newer = review_live._take_queue(review_live.load(BOT), {"crux": [listed("CR-2", rev=3, hours=0.9)]}, read_now())
     assert "made_at" not in newer["crux:CR-2"]["state"]
+
+
+def test_one_no_longer_open_is_never_said_to_come_next(client):
+    site = _site(listed("CR-1", "abandoned", hours=5), listed("CR-2", "merged", hours=5), listed("CR-3", hours=5))
+    site.states = {f"CR-{n}": {"packages": ["PkgA"]} for n in (1, 2, 3)}
+    _refresh()
+    assert _say(working=True) == {"CR-1": "closed", "CR-2": "unknown", "CR-3": "next"}
 
 
 def test_the_page_and_the_queue_take_the_sources_the_person_confirmed(client, monkeypatch):
@@ -402,10 +451,11 @@ def test_the_page_and_the_queue_take_the_sources_the_person_confirmed(client, mo
     site.queue = queue
     _refresh()
     assert review_live.every_since(BOT) == {}
-    monkeypatch.setattr(review_live, "every_since", lambda bot_id: {"crux": _now().isoformat()})
+    since = {"crux": _now().isoformat()}
+    monkeypatch.setattr(review_live, "every_since", lambda bot_id: since)
     _refresh()
     assert seen == [{}, {"every": True}]
-    assert _rows(client)["CR-1"]["unread"]["code"] == "before"
+    assert _say(every=since, scope=["PkgA"], working=True)["CR-1"] == "next", "open: reviewed though it was there before"
 
 
 def test_a_failed_check_is_never_approved_over(client):
@@ -478,7 +528,7 @@ def test_a_comment_the_person_wrote_by_hand_counts_once_and_apart_from_the_bots(
     # on a change the Bot never read it is a comment given all the same
     assert rows["CR-2"]["comments"] == {"count": 1, "seen": "draft", "drafts": 1, "problems": 1, "open": 1, "fix": "open",
                                         "unread": False}
-    assert rows["CR-2"]["advice"] == "review_yourself"
+    assert rows["CR-2"]["waits"] is False and rows["CR-2"]["held"]["code"]
 
 
 def test_comments_that_block_nothing_are_fixed_once_the_site_says_so_of_all(client):
@@ -726,7 +776,7 @@ def test_github_says_what_its_search_tells_and_nothing_more(tmp_path):
     state = asyncio.run(src.change_state(BotThread(id="g", input="code_review", ref={"source": "github", "change": f"{REPO}#8"})))
     assert "gates" not in state
     # so the page says its checks are not known, and an approval is read with the change itself
-    kept = review_live._take_queue({}, {"github": [got]}, _now().isoformat())
+    kept = review_live._take_queue({}, {"github": [got]}, read_now())
     assert "approved_by" not in kept[f"github:{REPO}#8"]["state"] and "state_at" not in kept[f"github:{REPO}#8"]
     assert review_table._cr("open", False, None)["code"] == "unchecked"
 

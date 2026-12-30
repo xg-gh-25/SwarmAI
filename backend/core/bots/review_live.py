@@ -8,7 +8,9 @@ whole; tests and the Feature Map seed write a made-up one directly): ``queues`` 
 {"read_at", "error"}}``: when its review queue was last read, and what is wrong since, ``""``
 when nothing is), and per change (its ledger ``key``):
 
-- ``queued``: the change's row in the person's review queue (``{title, author, url}``), None
+- ``queued``: the change's row in the person's review queue (``{title, author, url, mark}``;
+  ``mark``: its status, version, last update and approvals; ``read_mark``: the mark its own read
+  was made at), None
   once the queue was read without it, absent while its source has no queue to read;
 - ``state`` (``{status, approved, approved_by, revision, changed_at, updated_at, made_at}``;
   ``made_at``: when that revision was made, only its own read tells) with
@@ -41,10 +43,14 @@ the first read of that status: the source's time may move later.
 
 **Who reads the source** (``refresh``): the Bot runtime, from its loop
 (``core.bots.triggers``: each review Bot at most once per the ``code_review`` input's check
-interval; ``due_bots``), and the person's refresh button (``start``, ``POST
+interval, about a minute; ``due_bots``), the person opening the page or coming back to it when the
+last read is older than ``LOOK_S`` (``look``), and their refresh button (``start``, ``POST
 /api/bots/{id}/reviews/refresh``). A round reads each set-up source's queue once
-(``queue``, ``review_table.DAYS`` back): the state of every change in it, reviewed or not. Then it
-reads single changes, at most ``MAX_PER_ROUND``, ``AT_ONCE`` at a time, each waited for at
+(``queue``, ``review_table.DAYS`` back; the check of the same minute reads the same list,
+``review_sources.pace``): the state of every change in it, reviewed or not. Then it
+reads single changes, each only when its row changed since its own read or that is
+``SINGLES_EVERY_S`` old (``_its_turn``; the person's refresh reads them all), at most
+``MAX_PER_ROUND`` in ``SINGLES_EVERY_S`` whatever the number of rounds, ``AT_ONCE`` at a time, each waited for at
 most ``READ_TIMEOUT_S``, only through each source's own allowed read calls (``_due``):
 
 - the state and the Bot's comments of a reviewed change ``review_table.needs_live`` keeps
@@ -59,26 +65,27 @@ most ``READ_TIMEOUT_S``, only through each source's own allowed read calls (``_d
   waits its turn and holds no other back. The current revision's are read again only when its status, its
   last update or its approvals changed, or the person asks for a refresh: a comment alone moves nothing
   a source tells, so one written later is seen then. A problem of theirs that still stands on an
-  open change is looked at every round, as the Bot's are: it holds the advice back.
+  open change is looked at each time the change is read, as the Bot's are: it holds the advice back.
 
 A source whose queue could not be read for an ended sign-in or a rate limit is not asked for
-single changes in that round. First the changes of the page's own window; among them the open ones, then the merged, then
+single changes in that round, and one that limits its reads during it no further. First the changes of the page's own window; among them the open ones, then the merged, then
 the cancelled; then the never tried, then the ones tried longest ago. So the open changes of
 the week stay fresh and the rest are read in turn. One round per Bot at a time: a refresh
 asked for while one runs is that round (``start`` returns it), and the person's is made
 right after it, as it reads more. A paused Bot is kept fresh
 too: the reads are reads only, and what is reviewed is decided elsewhere. The runtime's loop
 cancels the rounds when it stops (``cancel_all``: a merge already running on its thread
-still writes its result whole). After each round the problems merged unfixed are looked at
-in the code as it is now, in a task of its own (``core.bots.review_after_merge.start``).
+still writes its result whole). After a round, once per ``SINGLES_EVERY_S``, the problems merged
+unfixed are looked at in the code as it is now, in a task of its own
+(``core.bots.review_after_merge.start``).
 
-**Fresh or stale** (``stale_after_s``): a state read longer ago than ``STALE_ROUNDS``
-check intervals, or never read, is stale: the page says it could not be read. One read
-longer ago than ``LATE_ROUNDS`` of them (``late_after_s``) says when it was.
+**Fresh or stale** (``stale_after_s``): a state read longer ago than ``STALE_ROUNDS`` times
+``SINGLES_EVERY_S``, or never read, is stale: the page says it could not be read. One read
+longer ago than ``LATE_ROUNDS`` times it (``late_after_s``) says when it was.
 
-Public: ``load``, ``queues``, ``every_since``, ``refresh``, ``start``, ``refreshing``, ``cancel_all``, ``due_bots``, ``interval``,
+Public: ``load``, ``queues``, ``every_since``, ``refresh``, ``start``, ``look``, ``refreshing``, ``cancel_all``, ``due_bots``, ``interval``,
 ``stale_after_s``, ``late_after_s``, ``put_checks``, ``put_published``, ``STORE_FILE``, ``MAX_PER_ROUND``,
-``MAX_ONCE``, ``RETRY_S``, ``AT_ONCE``, ``READ_TIMEOUT_S``, ``STALE_ROUNDS``, ``LATE_ROUNDS``.
+``MAX_ONCE``, ``RETRY_S``, ``AT_ONCE``, ``READ_TIMEOUT_S``, ``SINGLES_EVERY_S``, ``LOOK_S``, ``STALE_ROUNDS``, ``LATE_ROUNDS``.
 """
 from __future__ import annotations
 
@@ -98,6 +105,12 @@ VERSION = 1
 MAX_PER_ROUND = 60
 AT_ONCE = 6
 READ_TIMEOUT_S = 30.0
+#: how often a single change is read when its row did not change, and the span ``MAX_PER_ROUND``
+#: bounds: the queue is read every round, the changes in turn
+SINGLES_EVERY_S = 300.0
+#: how old the last read may be when the person looks at the page (``look``)
+LOOK_S = 60.0
+#: in ``SINGLES_EVERY_S``: when a change's own read is too old to go by, and when that is said
 STALE_ROUNDS = 3
 LATE_ROUNDS = 2
 #: reads made once per change and revision that one round makes of a change
@@ -112,6 +125,10 @@ _lock = threading.Lock()
 _rounds: dict[str, asyncio.Task] = {}
 #: bot -> the loop time its last background round started (``due_bots``)
 _started: dict[str, float] = {}
+#: bot -> (when, how many) single changes its rounds read of late (``_room_for``)
+_singles: dict[str, list[tuple[datetime, int]]] = {}
+#: bot -> the loop time a round last started the looks at merged code (``_round``)
+_looks: dict[str, float] = {}
 #: the bots whose person asked for a refresh while a round ran (``start``)
 _asked: set[str] = set()
 
@@ -167,14 +184,42 @@ def interval() -> float:
     return inputs.check_every(adapter) if adapter is not None else float(inputs.CHECK_EVERY_S)
 
 
+def _singles_every() -> float:
+    return max(SINGLES_EVERY_S, interval())
+
+
 def stale_after_s() -> float:
     """How old a stored state may be and still be fresh (module docstring)."""
-    return STALE_ROUNDS * interval()
+    return STALE_ROUNDS * _singles_every()
 
 
 def late_after_s() -> float:
     """How old a stored state may be before the page says when it was read."""
-    return LATE_ROUNDS * interval()
+    return LATE_ROUNDS * _singles_every()
+
+
+def _its_turn(entry: dict, now: datetime) -> bool:
+    """The change is read by itself in this round (module docstring, Who reads the source): its
+    row in the queue changed since it was, or that was ``SINGLES_EVERY_S`` ago; every round when
+    they come no more often than that."""
+    from core.bots import review_table
+    if interval() >= SINGLES_EVERY_S or entry.get("tried_at") is None:
+        return True
+    queued = entry.get("queued") or {}
+    if "mark" in queued and queued["mark"] != entry.get("read_mark"):
+        return True
+    at = review_table._when(entry["tried_at"])
+    # half a round early: a read is stamped when its round ends
+    return at is None or (now - at).total_seconds() >= SINGLES_EVERY_S - interval() / 2
+
+
+def _room_for(bot_id: str, now: datetime) -> int:
+    """How many single changes a round may read now: ``MAX_PER_ROUND`` in ``SINGLES_EVERY_S``."""
+    if interval() >= SINGLES_EVERY_S:
+        return MAX_PER_ROUND
+    since = now - timedelta(seconds=SINGLES_EVERY_S - interval() / 2)
+    _singles[bot_id] = [(at, n) for at, n in _singles.get(bot_id, []) if at > since]
+    return max(0, MAX_PER_ROUND - sum(n for _at, n in _singles[bot_id]))
 
 
 def _own_at(entry: dict) -> str:
@@ -291,9 +336,9 @@ class _Todo(NamedTuple):
 
 
 def _due(records: list[dict], kept: dict[str, dict], now: datetime, asked: bool = False,
-         down: frozenset[str] = frozenset()) -> list[_Todo]:
+         down: frozenset[str] = frozenset(), most: Optional[int] = None) -> list[_Todo]:
     """The changes to read this round, in the order of the module docstring (Who reads the
-    source); *asked*: the person asked for it; *down*: the sources not to ask now."""
+    source), at most *most*; *asked*: the person asked for it; *down*: the sources not to ask now."""
     from core.bots import inputs, review_table
     week = now - timedelta(days=review_table.DAYS)
     sources = inputs.review_sources()
@@ -305,6 +350,8 @@ def _due(records: list[dict], kept: dict[str, dict], now: datetime, asked: bool 
         if key.partition(":")[0] in down:
             continue
         record, entry = recent.get(key), kept.get(key) or {}
+        if not asked and not _its_turn(entry, now):
+            continue
         said = (entry.get("state") or {}).get("status")
         groups: list = []
         if record is not None:
@@ -338,7 +385,7 @@ def _due(records: list[dict], kept: dict[str, dict], now: datetime, asked: bool 
         rank = 1 if said == "merged" else 2 if said == "abandoned" else 0
         return (0 if any(m and m >= week for m in moved) else 1, rank, 0 if at is None else 1, at.timestamp() if at else 0.0)
     # sorted is stable: among equals, the newest change first
-    return [t for t, _e, _s in sorted(out, key=order)[:MAX_PER_ROUND]]
+    return [t for t, _e, _s in sorted(out, key=order)[:MAX_PER_ROUND if most is None else most]]
 
 
 def _slim(details: dict) -> dict:
@@ -365,17 +412,20 @@ def _take_state(entry: dict, state: dict, at: str) -> None:
     entry.update(state=state, state_at=at, version_at=version_at)
 
 
-def _take_queue(kept: dict[str, dict], queues: dict[str, list[dict]], at: str) -> dict[str, dict]:
-    """*kept* with what the *queues* (``{source: its queue}``) read at *at* say (module docstring)."""
+def _take_queue(kept: dict[str, dict], queues: dict[str, list[dict]], read: dict[str, dict]) -> dict[str, dict]:
+    """*kept* with what the *queues* (``{source: its queue}``), read when *read* (the store's
+    ``queues``) says, tell (module docstring). A state read since is not put back."""
     out = {k: ({**e, "queued": None} if k.partition(":")[0] in queues else e) for k, e in kept.items()}
     for source, listed in queues.items():
+        at = read[source]["read_at"]
         for q in listed:
             key = f"{source}:{q['change']}"
-            entry = out[key] = {**(out.get(key) or {}), "queued": {k: q.get(k) for k in ("title", "author", "url")},
+            mark = [q["status"], q.get("revision"), q.get("updated_at"), sorted(q.get("approved_by") or ())]
+            entry = out[key] = {**(out.get(key) or {}), "queued": {**{k: q.get(k) for k in ("title", "author", "url")}, "mark": mark},
                                 "you": q.get("you") or ""}
             old = entry.get("state") or {}
             # its row is of its newest revision, which may be open again: merged stays merged
-            if old.get("status") == "merged" and q["status"] != "merged":
+            if old.get("status") == "merged" and q["status"] != "merged" or str(entry.get("state_at") or "") > at:
                 continue
             if not q.get("revision") and q["status"] in ("open", "unknown"):
                 # it is open, but of which version is not told: how old that is stays as it was
@@ -440,12 +490,11 @@ def put_published(bot_id: str, said: dict[str, dict[str, Any]]) -> None:
 
 
 class _Queues(NamedTuple):
-    """What a round read of the review queues at ``at``: ``rows`` (``{source: its queue}``) of
-    those read, ``read`` (the store's ``queues``) of all asked, ``down``: the ones whose sign-in
+    """What a round read of the review queues: ``rows`` (``{source: its queue}``) of
+    those read, ``read`` (the store's ``queues``: when) of all asked, ``down``: the ones whose sign-in
     ended or that limit us now."""
     rows: dict
     read: dict
-    at: str
     down: frozenset = frozenset()
 
 
@@ -453,9 +502,9 @@ def _merge(bot_id: str, got: dict[str, tuple[list[str], dict]], keep: set[str], 
            listed: Optional[_Queues] = None) -> None:
     """Write what a round read into the store (module docstring). Blocking."""
     from core.bots import inputs
-    listed, sources = listed or _Queues({}, {}, at), inputs.review_sources()
+    listed, sources = listed or _Queues({}, {}), inputs.review_sources()
     with _lock:
-        kept = _take_queue(_to_write(bot_id), listed.rows, listed.at)
+        kept = _take_queue(_to_write(bot_id), listed.rows, listed.read)
         for key, (refs, res) in got.items():
             entry = dict(kept.get(key) or {})
             if res.get("state") is not None:
@@ -480,7 +529,8 @@ def _merge(bot_id: str, got: dict[str, tuple[list[str], dict]], keep: set[str], 
                 # {read: whether it went well}
                 entry["failed"] = {**{x: t for x, t in (entry.get("failed") or {}).items() if x not in res["asked"]},
                                    **{x: at for x, well in res["asked"].items() if not well}}
-            entry.update(error=str(res.get("error") or "")[:300], tried_at=at)
+            entry.update(error=str(res.get("error") or "")[:300], tried_at=at,
+                         read_mark=(entry.get("queued") or {}).get("mark"))
             kept[key] = entry
         for key, entry in kept.items():
             source = key.partition(":")[0]
@@ -492,8 +542,16 @@ def _merge(bot_id: str, got: dict[str, tuple[list[str], dict]], keep: set[str], 
         _save(bot_id, {k: v for k, v in kept.items() if k in keep or _in_queue(v, now)}, listed.read)
 
 
-async def _one(todo: _Todo, gate: asyncio.Semaphore) -> dict:
-    """What the source says of one change; never raises but for a cancellation."""
+def _quiet(source: Any) -> bool:
+    """The source limits its reads now (``review_sources.pace``)."""
+    from core.bots import inputs
+    pace = getattr(inputs.review_sources().get(str(source or "")), "pace", None)
+    return pace is not None and pace.quiet_for() > 0
+
+
+async def _one(todo: _Todo, gate: asyncio.Semaphore) -> Optional[dict]:
+    """What the source says of one change; None when it limits its reads by the time it is this
+    one's turn. Never raises but for a cancellation."""
     from core.bots import review_table
     out: dict = {"state": None, "facts": {}, "details": None, "whole": False, "error": ""}
 
@@ -502,6 +560,8 @@ async def _one(todo: _Todo, gate: asyncio.Semaphore) -> dict:
             await review_table.read_live(todo.record, todo.groups, out)
         await _read_once(todo, out)
     async with gate:
+        if _quiet(todo.record.get("source")):
+            return None
         try:
             await asyncio.wait_for(read(), timeout=READ_TIMEOUT_S)
         except asyncio.TimeoutError:
@@ -543,9 +603,10 @@ async def _read_once(todo: _Todo, out: dict) -> None:
             out["error"] = out["error"] or f"{read.what} of version {read.revision} could not be read ({type(exc).__name__})"
 
 
-async def _queues(bot_id: str, before: dict[str, dict], every: dict[str, str]) -> _Queues:
+async def _queues(bot_id: str, before: dict[str, dict], every: dict[str, str], fresh: bool = False) -> _Queues:
     """The person's review queue in each set-up source that has one. One that cannot be read
-    leaves what the store holds, and is said to be (*before*: the store's ``queues``; *every*: ``every_since``)."""
+    leaves what the store holds, and is said to be (*before*: the store's ``queues``; *every*: ``every_since``;
+    *fresh*: not what another reader got a moment ago)."""
     from core.bots import inputs, review_table
     from core.inbox.sources.base import SourceAuthError
     from core.inbox.sources.common import RateLimited
@@ -557,9 +618,12 @@ async def _queues(bot_id: str, before: dict[str, dict], every: dict[str, str]) -
         if not callable(fn) or not await inputs.is_configured(adapter):
             continue
         last = before.get(source) or {}
+        if fresh and getattr(adapter, "pace", None) is not None:
+            adapter.pace.forget()
         try:
             rows[source] = list(await asyncio.wait_for(fn(bot_id, review_table.DAYS, **({"every": True} if source in every else {})), timeout=READ_TIMEOUT_S))
-            read[source] = {"read_at": datetime.now(timezone.utc).isoformat(), "error": ""}
+            age = timedelta(seconds=getattr(adapter, "queue_age", 0.0))
+            read[source] = {"read_at": (datetime.now(timezone.utc) - age).isoformat(), "error": ""}
             if last.get("error"):
                 logger.warning("bots review live: the review queue of %s is read again", source)
         except asyncio.CancelledError:
@@ -571,7 +635,7 @@ async def _queues(bot_id: str, before: dict[str, dict], every: dict[str, str]) -
                        "bots review live: the review queue of %s was not read (%s)", source, why)
             if isinstance(exc, (SourceAuthError, RateLimited)):
                 down.add(source)
-    return _Queues(rows, read, datetime.now(timezone.utc).isoformat(), frozenset(down))
+    return _Queues(rows, read, frozenset(down))
 
 
 async def refresh(bot_id: str, *, now: Optional[datetime] = None, asked: bool = False) -> dict:
@@ -584,13 +648,15 @@ async def refresh(bot_id: str, *, now: Optional[datetime] = None, asked: bool = 
     now = now or datetime.now(timezone.utc)
     records = await executors.run_in("io", ledger.read_ledger, bot_id)
     listed = await _queues(bot_id, await executors.run_in("io", queues, bot_id),
-                           await executors.run_in("io", every_since, bot_id))
-    kept = _take_queue(await executors.run_in("io", load, bot_id), listed.rows, listed.at)
-    todo = _due(records, kept, now, asked, listed.down)
+                           await executors.run_in("io", every_since, bot_id), asked)
+    kept = _take_queue(await executors.run_in("io", load, bot_id), listed.rows, listed.read)
+    todo = _due(records, kept, now, asked, listed.down, MAX_PER_ROUND if asked else _room_for(bot_id, now))
+    _singles.setdefault(bot_id, []).append((now, len(todo)))
     if not todo and not listed.read:
         return {"read": 0, "failed": 0}
     gate = asyncio.Semaphore(AT_ONCE)
     results = await asyncio.gather(*(_one(t, gate) for t in todo))
+    todo, results = [t for t, res in zip(todo, results) if res is not None], [res for res in results if res is not None]
     got = {str(t.record.get("key")): (sorted(ref for _of, refs in t.groups for ref in refs), res)
            for t, res in zip(todo, results)}
     keep = {str(r.get("key")) for r in review_table.latest(records, now, review_table.MAX_DAYS)}
@@ -600,10 +666,14 @@ async def refresh(bot_id: str, *, now: Optional[datetime] = None, asked: bool = 
 
 
 async def _round(bot_id: str, asked: bool) -> None:
-    from core.bots import review_after_merge
+    from core.bots import inputs, review_after_merge
     try:
         await (refresh(bot_id, asked=True) if asked else refresh(bot_id))
-        review_after_merge.start(bot_id)
+        now, last = asyncio.get_running_loop().time(), _looks.get(bot_id)
+        if (asked or last is None or now - last >= _singles_every() - interval() / 2) \
+                and not any(_quiet(source) for source in inputs.review_sources()):
+            _looks[bot_id] = now
+            review_after_merge.start(bot_id)
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001 — the next round reads again; the page says how old it is
@@ -636,6 +706,20 @@ def start(bot_id: str, *, asked: bool = False) -> asyncio.Task:
                 start(bot_id, asked=True)
     task.add_done_callback(ended)
     return task
+
+
+def look(bot_id: str) -> bool:
+    """The person looks at the page: a round now when the queue was last read more than
+    ``LOOK_S`` ago (or never). Whether one runs. Blocking (the store), so its caller starts it
+    (``start``) on the loop."""
+    from core.bots import inputs, review_table
+    now, sources = datetime.now(timezone.utc), inputs.review_sources()
+    # (one that is no longer set up is never read again; one without a queue: when one of its
+    # changes was last read)
+    read = [q.get("read_at") for s, q in queues(bot_id).items() if s in sources and inputs.source_configured(sources[s])] or \
+        [max((str(e.get("tried_at") or "") for e in load(bot_id).values()), default="")]
+    ages = [(now - at).total_seconds() if (at := review_table._when(x)) else LOOK_S + 1 for x in read]
+    return refreshing(bot_id) or max(ages) > LOOK_S
 
 
 def cancel_all() -> None:

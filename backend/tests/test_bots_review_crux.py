@@ -54,6 +54,7 @@ import asyncio
 import copy
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -67,6 +68,7 @@ from core.bots.review_sources.crux import (
 from core.inbox.sources.base import SourceAuthError
 from core.inbox.sources.common import SourceUnavailable
 from core.mcp_stdio_client import McpToolError
+from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 
 NOW = 1_800_000_000.0
 ALIAS = "tester"
@@ -190,6 +192,17 @@ class FakeServer:
         self.listed += 1
         return copy.deepcopy(self.tools)
 
+    def _touched(self, markdown: str) -> str:
+        """The page as the site gives it: a row's last touch is its change's own last update."""
+        def told(line: str) -> str:
+            change = re.search(r"CR-\d+", line)
+            info = self.changes.get(change.group(0)) if change and line.startswith("|") else None
+            if info is None:
+                return line
+            at = datetime.fromtimestamp(info["lastUpdatedAt"], timezone(timedelta(hours=-8)))
+            return re.sub(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PST", f"{at:%Y-%m-%d %H:%M:%S} PST", line)
+        return "\n".join(map(told, markdown.split("\n")))
+
     async def call_tool(self, name, args, *, timeout=None):
         self.calls.append((name, copy.deepcopy(args)))
         if self.auth_expired:
@@ -197,11 +210,11 @@ class FakeServer:
         if name == "ReadInternalWebsites":
             url = args["urls"][0]
             if "/reviews/from-user/" in url:
-                return wrap({"content": {"status": "success", "content": self.own_queue}})
+                return wrap({"content": {"status": "success", "content": self._touched(self.own_queue)}})
             if "/reviews/to-user/" in url:
                 if self.queue_raw:
-                    return text_result(self.queue)
-                return wrap({"content": {"status": "success", "content": self.queue}})
+                    return text_result(self._touched(self.queue))
+                return wrap({"content": {"status": "success", "content": self._touched(self.queue)}})
             m = re.fullmatch(rf"https://{re.escape(HOST)}/reviews/(CR-\d+)\?include-all-comments=true&diffConfig=all", url)
             if m and m.group(1) in self.pages:
                 return text_result(self.page_notice + json.dumps({"content": self.pages[m.group(1)]}))
@@ -354,23 +367,31 @@ def _infos(server) -> list[str]:
     return [a["cr"] for n, a in server.calls if n == "CodeReviewReadActions" and a["action"] == "get-cr-info"]
 
 
-async def test_a_backlog_costs_a_check_one_call_and_the_wake_reads_it_all(source, server):
+async def test_a_backlog_costs_a_check_one_call_and_is_read_a_few_at_a_time(source, server):
     # measured 2026-12-23: after days without a check, one call per queued change outlasted
     # the runtime's 120 s check budget every time, so the Bot never woke
     changes = [f"CR-1000001{i:02d}" for i in range(30)]
     for c in changes:
-        server.add_change(c, 1, merged=True, updated=NOW - 60)
+        server.add_change(c, 1, merged=True, updated=NOW - (30 if c == changes[20] else 60))
     server.queue = page([row(c, 1, "SHIPPED") for c in changes])
     assert await source.outstanding("bot1", {}) == 1
-    assert _infos(server) == [changes[0]]
-    threads, _ = await source.pending("bot1", {})
-    assert [t.id for t in threads] == [f"crux:{c}@1" for c in changes]
+    assert _infos(server) == [changes[20]]
+    # each read gives some, the last moved first: with a site that refuses after some reads, a
+    # read of them all would give none, every time
+    done, seen = {}, []
+    while len(seen) < len(changes):
+        server.calls.clear()
+        threads, _ = await source.pending("bot1", done)
+        assert 0 < len(threads) <= crux.TAKES and len(_infos(server)) <= crux.TAKES + 1
+        seen += [t.ref["change"] for t in threads]
+        done = {f"crux:{c}": 1 for c in seen}
+    assert seen == [changes[20], *changes[:20], *changes[21:]]
 
 
 async def test_a_check_cut_short_keeps_its_progress(source, server, clock, monkeypatch):
     changes = [f"CR-1000002{i:02d}" for i in range(5)]
     for c in changes:
-        server.add_change(c, 1, updated=NOW - 1200)          # open: stable once seen unchanged
+        server.add_change(c, 1, updated=NOW - 60)            # open, made less than ten minutes ago
     server.queue = page([row(c, 1) for c in changes])
     real = server.call_tool
 
@@ -384,16 +405,19 @@ async def test_a_check_cut_short_keeps_its_progress(source, server, clock, monke
     monkeypatch.setattr(server, "call_tool", real)
     clock.t += 300
     server.calls.clear()
-    # the three changes the cut-short check saw count as seen unchanged: one call, a wake
-    assert await source.outstanding("bot1", {}) == 1
-    assert _infos(server) == [changes[0]]
+    # what the cut-short check learned of three changes stands: only the others are asked about
+    assert await source.outstanding("bot1", {}) == 0
+    assert _infos(server) == changes[3:]
+
 
 async def test_open_revision_becomes_pending_once_stable(source, server, clock):
-    server.add_change("CR-100000001", 2, updated=NOW - 1200)
+    server.add_change("CR-100000001", 2, updated=NOW - 100)                     # made 200 s ago
     server.queue = page([row("CR-100000001", 2)])
-    assert await source.outstanding("bot1", None) == 0      # first sight: not yet seen unchanged
-    clock.t += 300
-    assert await source.outstanding("bot1", None) == 1      # same revision, 25 minutes old
+    assert await source.outstanding("bot1", None) == 0
+    assert source.next_look("bot1") == 400                  # asked about again when its wait is over
+    server.changes["CR-100000001"]["lastUpdatedAt"] = NOW + 390                 # its build ended
+    clock.t += 400
+    assert await source.outstanding("bot1", None) == 1      # ten minutes after it was made
     assert await source.outstanding("bot1", None) == 1      # still: no wake handled it yet
     assert await source.outstanding("bot1", {"crux:CR-100000001": 2}) == 0   # past the cursor
     threads, cursor = await source.pending("bot1", None)
@@ -407,13 +431,15 @@ async def test_open_revision_becomes_pending_once_stable(source, server, clock):
     assert cursor is None
 
 
-async def test_recently_updated_revision_is_not_stable(source, server, clock):
+async def test_a_revision_whose_time_the_site_does_not_say_waits_from_when_it_was_seen(source, server, clock):
     server.add_change("CR-100000001", 1, updated=NOW - 120)
+    del server.changes["CR-100000001"]["createdAt"]
     server.queue = page([row("CR-100000001", 1)])
-    await source.outstanding("bot1", None)
-    clock.t += 300                                   # seen twice, but updated 7 minutes ago
     assert await source.outstanding("bot1", None) == 0
-    clock.t += 300
+    server.changes["CR-100000001"]["lastUpdatedAt"] = NOW + 400     # touched since: no new revision
+    clock.t += 400
+    assert await source.outstanding("bot1", None) == 0
+    clock.t += 100                                   # ten minutes after its first known touch
     assert await source.outstanding("bot1", None) == 1
 
 
@@ -485,8 +511,8 @@ async def test_read_state_lives_in_app_data_and_drops_what_was_reported(source, 
     server.queue = page([row("CR-100000001", 1)])
     await source.outstanding("bot1", None)
     state = json.loads(path.read_text())
-    assert state["seen"] == {"CR-100000001": 1}
-    assert not {"reported", "replied", "since", "reported_by_wait"} & set(state)
+    assert state["known"]["CR-100000001"]["revision"] == 1
+    assert not {"seen", "reported", "replied", "since", "reported_by_wait"} & set(state)
     from config import get_app_data_dir
     assert crux._default_state_dir() == get_app_data_dir() / "bots" / "review_sources"
 
@@ -970,7 +996,7 @@ def test_install_registers_the_review_source(tmp_path, server):
     adapter = crux.install(OPTIONS, client=server, state_dir=tmp_path)
     try:
         assert inputs.review_sources().get("crux") is adapter
-        assert adapter.WORK == "review" and adapter.POLL_EVERY_S == 300 and adapter.server_id == "builder-mcp"
+        assert adapter.WORK == "review" and adapter.POLL_EVERY_S == 60 and adapter.server_id == "builder-mcp"
     finally:
         inputs.register_review_source("crux", None)
 
@@ -1004,7 +1030,7 @@ async def test_first_run_floor_is_per_bot(source, server, clock):
     threads, _ = await source.pending("new-bot", {"crux:CR-100000009": 1})
     assert [t.id for t in threads] == ["crux:CR-100000005@1"]
     calls = [a for n, a in server.calls if n == "CodeReviewReadActions" and a["cr"] == "CR-100000004"]
-    assert len(calls) == 1                            # the known facts rule it out without a call
+    assert calls == []                                # last touched before the floor, its row says: no call
 
 
 async def test_steering_subfolders_and_relative_links(source, server, tmp_path):
@@ -1624,7 +1650,7 @@ async def test_own_changes_on_reads_both_and_a_change_in_both_is_one_thread(serv
     reads = _queue_reads(server)
     assert [u.split("?")[0] for u in reads] == [f"https://{HOST}/reviews/to-user/{ALIAS}",
                                                 f"https://{HOST}/reviews/from-user/{ALIAS}"]
-    assert reads[0].split("?")[1] == reads[1].split("?")[1]                 # the same days
+    assert reads[0].split("?")[1].replace("&canceled=true", "") == reads[1].split("?")[1]                 # the same days
     infos = [a["cr"] for n, a in server.calls if n == "CodeReviewReadActions" and a["action"] == "get-cr-info"]
     assert infos.count("CR-100000012") == 1
     # the same cursor rules the own rows: a reviewed revision is not pending again
@@ -1635,10 +1661,10 @@ async def test_own_changes_on_reads_both_and_a_change_in_both_is_one_thread(serv
 async def test_own_rows_follow_the_package_filter_and_stability(server, clock, tmp_path):
     src = CruxReviewSource({**OWN, "packages": ["PkgB"]}, client=server, state_dir=tmp_path, clock=clock)
     server.add_change("CR-100000013", 1, merged=True, updated=NOW - 60)                 # PkgA: filtered
-    server.add_change("CR-100000014", 1, updated=NOW - 1200, packages=("PkgB",),
+    server.add_change("CR-100000014", 1, updated=NOW - 200, packages=("PkgB",),
                       files=(("PkgB", "a.txt", "MODIFIED"),))
     server.own_queue = own_page([own_row("CR-100000013", 1), own_row("CR-100000014", 1, "OPEN")])
-    assert await src.outstanding("bot1", None) == 0   # first sight of an open revision
+    assert await src.outstanding("bot1", None) == 0   # made five minutes ago
     clock.t += 300
     assert await src.outstanding("bot1", None) == 1
     threads, _ = await src.pending("bot1", None)
@@ -1747,8 +1773,7 @@ async def test_slow_reads_are_answers(source, server, clock):
     _slow(server)
     server.add_change("CR-100000001", 2, updated=NOW - 1200)
     server.queue = page([row("CR-100000001", 2)])
-    assert await source.outstanding("bot1", None) == 0
-    clock.t += 300
+    assert await source.outstanding("bot1", None) == 1
     threads, _ = await source.pending("bot1", None)
     assert [t.id for t in threads] == ["crux:CR-100000001@2"]
 

@@ -18,6 +18,7 @@ import pytest
 
 from core.bots import inputs, ledger, method, record_hashes, review, runner, store, triggers
 from core.bots.definition import load_bot
+from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review import (BOT, FakeReview, _clean, change, install, make_workspace,  # noqa: F401
                                     ready, recall, reviews, session, wake)
 from tests.test_bots_review_crux import (ALIAS, HOST, NOW, FakeServer, Clock, own_page, own_row, page, row,  # noqa: F401
@@ -217,41 +218,71 @@ def _pr(number, sha, created, repo="other/repo", login="ana", **kw):
     return pr
 
 
-async def test_github_gives_every_repository_and_only_heads_made_since(tmp_path):
+async def test_crux_reviews_what_is_open_and_waits_for_the_person_whenever_it_was_made(tmp_path):
+    from core.bots.review_sources.crux import CruxReviewSource
+    server, clock = FakeServer(), Clock()
+    src = CruxReviewSource({"alias": ALIAS, "host": HOST}, client=server, state_dir=tmp_path, clock=clock)
+    asked, day = NOW - 600, 86400
+    queue = []
+    for cid, days, by, author, status in (
+            ("CR-1", 1, "", "ana", "OPEN"), ("CR-2", 6.5, "__ bob", "ana", "PENDING"),      # these two wait for them
+            ("CR-3", 1, f"__ bob, {ALIAS.upper()}", "ana", "OPEN"), ("CR-4", 1, "", ALIAS, "OPEN"),    # approved; their own
+            ("CR-5", 7.5, "", "ana", "OPEN"), ("CR-6", 1, "", "ana", "SHIPPED"), ("CR-7", 1, "", "ana", "CANCELED")):
+        server.add_change(cid, 2, updated=NOW - days * day, merged=status == "SHIPPED")
+        queue.append(row(cid, 2, status).replace("[someone][1]", f"[{author}][1]").replace("||" + status, f"|{by}|{status}"))
+    server.queue = page(queue)
+    for cursor in (None, {"crux:CR-9": 1}):
+        found, _c = await src.pending("b", cursor, every_since=_iso(asked))
+        assert [t.id for t in found] == ["crux:CR-1@2", "crux:CR-2@2"]
+    # a Bot of some packages, enabled now: the same two, and what moved in the day before
+    server.changes["CR-3"]["lastUpdatedAt"] = server.changes["CR-4"]["lastUpdatedAt"] = server.changes["CR-6"]["lastUpdatedAt"] = NOW - 2 * day
+    fresh = CruxReviewSource({"alias": ALIAS, "host": HOST}, client=server, state_dir=tmp_path / "2", clock=clock)
+    assert [t.id for t in (await fresh.pending("new", None))[0]] == ["crux:CR-1@2", "crux:CR-2@2"]
+
+
+async def test_github_reviews_what_is_open_and_waits_and_else_only_heads_made_since(tmp_path):
     world = gh.World()
     before, after = "2026-12-08T08:00:00Z", "2026-12-08T09:30:00Z"
     asked = "2026-12-08T09:00:00+00:00"
     mine = {**gh._hit(11, "other/repo"), "user": dict(gh.ME)}
-    world.open_hits, world.merged_hits = [gh._hit(8), gh._hit(9, "other/repo"), mine], []
-    world.prs[8] = _pr(8, gh.SHA1, before)          # in the accepted repository, there already
-    world.prs[9] = _pr(9, gh.SHA1, after)
+    world.open_hits, world.merged_hits = [gh._hit(8), gh._hit(9, "other/repo"), mine], [gh._hit(10)]
+    world.prs[8] = _pr(8, gh.SHA1, before, updated=before)          # open from before
+    world.prs[9] = _pr(9, gh.SHA1, after, updated="2026-12-08T10:00:00Z")
+    world.prs[10] = _pr(10, gh.SHA1, before, merged=True, merged_at=after, updated=after)      # made before, merged since
     clock = gh.Clock()
     fake = world.fake({("GET", "repos/other/repo/pulls/9/files"): lambda body: world.files})
     src = gh._source(fake, tmp_path, clock)
 
     async def ids(cursor=None, **kw):
         return [t.id for t in (await src.pending("b", cursor or {}, **kw))[0]]
-    assert await ids(every_since=asked) == []       # seen, not yet stable
+    assert await ids(every_since=asked) == ["github:acme/widgets#8@1"]      # 9 was pushed just now
     clock.at = gh.T0 + timedelta(minutes=11)
-    assert await ids(every_since=asked) == ["github:other/repo#9@1"]
+    assert await ids(every_since=asked) == ["github:acme/widgets#8@1", "github:other/repo#9@1"]
     assert not any("pulls/11" in p for p in gh._paths(fake))         # the person's own, outside the scope
-    # the older one's next push is new work, though its number was taken as seen
+    # approved by them, 8 waits for nobody; a comment of theirs approves nothing
+    world.reviews = [{"id": 1, "state": "APPROVED", "user": dict(gh.ME)}, {"id": 2, "state": "COMMENTED", "user": dict(gh.ME)}]
+    assert await ids({"github:other/repo#9": 1}, every_since=asked) == ["github:acme/widgets#8@1"], "read once per update"
+    world.prs[8]["updated_at"] = "2026-12-08T10:11:00Z"
+    world.open_hits[0]["updated_at"] = "2026-12-08T10:11:00Z"
+    assert await ids({"github:other/repo#9": 1}, every_since=asked) == []
+    # its next push is new work, though they approved the head before
     world.prs[8] = _pr(8, gh.SHA2, before, updated="2026-12-08T10:12:00Z")
+    world.open_hits[0]["updated_at"] = "2026-12-08T10:12:00Z"
     clock.at = gh.T0 + timedelta(minutes=12)
     assert await ids({"github:other/repo#9": 1}, every_since=asked) == []
     clock.at = gh.T0 + timedelta(minutes=23)
     assert await ids({"github:other/repo#9": 1}, every_since=asked) == ["github:acme/widgets#8@2"]
     assert await src.outstanding("b", {"github:other/repo#9": 1}, every_since=asked) == 1
     # without the key only the accepted repositories
-    assert await ids() == ["github:acme/widgets#8@2"]
+    assert "github:other/repo#9@1" not in await ids()
 
 
-async def test_github_keeps_no_mark_of_the_key_and_reads_no_ruled_out_pull_request_twice(tmp_path):
+async def test_github_keeps_no_mark_of_the_key_and_reads_no_pull_request_twice(tmp_path):
     world, asked = gh.World(), "2026-12-08T09:00:00+00:00"
-    touched = {8: "2026-12-08T08:30:00Z", 9: "2026-12-08T09:50:00Z"}
-    world.open_hits = [{**gh._hit(8), "updated_at": touched[8]}, {**gh._hit(9, "other/repo"), "updated_at": touched[9]}]
-    world.merged_hits = []
-    world.prs[8] = _pr(8, gh.SHA1, "2026-12-08T08:00:00Z", updated=touched[8])
+    touched = {8: "2026-12-08T08:30:00Z", 9: "2026-12-08T10:00:00Z"}
+    world.open_hits = [{**gh._hit(9, "other/repo"), "updated_at": touched[9]}]
+    world.merged_hits = [{**gh._hit(8), "updated_at": touched[8]}]
+    world.prs[8] = _pr(8, gh.SHA1, "2026-12-08T08:00:00Z", merged=True, merged_at=touched[8], updated=touched[8])
     world.prs[9] = _pr(9, gh.SHA1, "2026-12-08T09:30:00Z", updated=touched[9])
     clock = gh.Clock()
     fake = world.fake({("GET", "repos/other/repo/pulls/9/files"): lambda body: world.files})
@@ -262,14 +293,15 @@ async def test_github_keeps_no_mark_of_the_key_and_reads_no_ruled_out_pull_reque
     assert await src.outstanding("b", {}, every_since=asked) == 0
     clock.at = gh.T0 + timedelta(minutes=11)
     assert await src.outstanding("b", {}, every_since=asked) == 1
-    assert pulls() == ["8", "9", "9"]               # #8 was there: once; #9 waits: until it is handled
+    assert pulls() == ["8", "9"]                    # each once: its hit says that nothing changed
+    assert [t.id for t in (await src.pending("b", {}, every_since=asked))[0]] == ["github:other/repo#9@1"]
+    assert pulls() == ["8", "9", "9"]               # and by the wake that takes it
     assert await src.outstanding("b", {"github:other/repo#9": 1}, every_since=asked) == 0
-    assert pulls() == ["8", "9", "9"]
     # touched again: read again
-    world.open_hits[1]["updated_at"] = "2026-12-08T10:20:00Z"
+    world.open_hits[0]["updated_at"] = "2026-12-08T10:20:00Z"
     assert await src.outstanding("b", {"github:other/repo#9": 1}, every_since=asked) == 0
     assert pulls() == ["8", "9", "9", "9"]
-    # the key taken out: #8, waiting in an accepted repository, is reviewed as without it
+    # the key taken out: #8, in an accepted repository, is reviewed as without it
     assert [t.id for t in (await src.pending("b", {}))[0]] == ["github:acme/widgets#8@1"]
 
 

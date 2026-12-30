@@ -168,8 +168,11 @@ export interface ReviewedChange {
   what: string;
   summary: string;
   direction: { fit: 'aligned' | 'concern' | 'conflict' | 'duplicate'; why: string } | null;
-  /** why the Bot has no review of it; null when it has */
-  unread: { code: 'too_large' | 'failed' | 'before' | 'scope' | 'paused' | 'new' | 'unknown'; why: string } | null;
+  /** why the Bot never reviewed it; null when it did, any version */
+  unread: { code: UnreviewedCode; why: string } | null;
+  /** it would wait for the person had the Bot reviewed its current version: why it did not yet;
+   *  `final`: and never will. In no number */
+  held: { code: UnreviewedCode; why: string; final: boolean } | null;
   findings: ReviewFinding[];
   comments: { count: number; seen: ReviewFinding['seen'] | null; drafts: number; problems: number; open: number; fix: ReviewFinding['fix']; unread: boolean };
   status: 'open' | 'merged' | 'abandoned' | 'unknown';
@@ -177,13 +180,18 @@ export interface ReviewedChange {
   /** who approved the current version; null: not known */
   approved_by: string[] | null;
   approved_you: { revision: number | null; older: boolean } | null;
-  /** it waits for the person's review and approval, and what is advised */
+  /** the Bot reviewed its current version and it is the person's to approve, and what is advised */
   waits: boolean;
-  advice: 'review_yourself' | 'wait_bot' | 'wait_fix' | 'dont_approve' | 'check_failed' | 'look' | 'look_fault' | 'look_checks' | 'look_version' | 'look_comments' | 'approve' | null;
+  advice: 'wait_fix' | 'dont_approve' | 'check_failed' | 'look' | 'look_fault' | 'look_checks' | 'look_version' | 'look_comments' | 'approve' | null;
   live_at: string | null;
   /** its state was read long enough ago to say when */
   read_late: boolean;
 }
+
+/** Why the Bot did not review a change's current version (backend core/bots/review_table `_why`). */
+export type UnreviewedCode = 'too_large' | 'failed' | 'retry' | 'before' | 'closed' | 'scope' | 'new' | 'next' | 'unknown' | StopCode;
+/** What stops the Bot itself, which the person puts right. */
+export type StopCode = 'paused' | 'confirm' | 'sign_in' | 'offline' | 'no_model' | 'not_started';
 
 export interface ReviewTable {
   days: number;
@@ -316,7 +324,7 @@ export interface WeeklyRow {
 
 /** A review Bot's bar (backend core/bots/definition.ReviewBar): a finding below
  *  `min_confidence` or outside `severities` is never a comment; `silent` writes nothing on a
- *  change where none passes; a new revision is reviewed `stable_after_s` after it stops changing. */
+ *  change where none passes; a new revision is reviewed `stable_after_s` after it was made. */
 export interface ReviewBar {
   min_confidence: number;
   severities: string[];
@@ -521,6 +529,12 @@ export const botsService = {
    *  background and this returns at once. */
   async refreshReviews(id: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/reviews/refresh`, null);
+  },
+  /** The person opened the page or came back to it: read again when the last read is older than
+   *  a minute. Whether a read runs now. */
+  async lookAtReviews(id: string): Promise<boolean> {
+    const { data } = await api.post<{ refreshing: boolean }>(`/bots/${enc(id)}/reviews/refresh`, null, { params: { look: true } });
+    return data.refreshing;
   },
   /** The person's choice about one problem (recorded in the Bot's ledger). */
   async reviewChoice(id: string, item: string, choice: ReviewChoice): Promise<void> {

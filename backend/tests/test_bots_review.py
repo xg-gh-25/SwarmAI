@@ -455,7 +455,7 @@ def test_9_only_the_failed_change_is_tried_again(tmp_path, monkeypatch, session,
                                           fail_fetch={"crux:CR-2@1"}))
     # one change failing while another is reviewed is that change's problem, not the Bot's
     assert wake(ws) == "done"
-    assert [r["outcome"] for r in reviews()] == ["done", "failed"]
+    assert {r["change"]: r["outcome"] for r in reviews()} == {"CR-1": "done", "CR-2": "failed"}
     assert "1 change(s) reviewed; 1 could not be reviewed: crux:CR-2@1" in last_wake()["reason"]
     assert ledger.summary_for(BOT)["failure_streak"] == 0
     src.fail_fetch = set()

@@ -13,7 +13,7 @@
       min_confidence: 7       # 7-10: a finding below it is never a comment
       severities: [blocking, non-blocking, suggestion, nitpick]  # the ones that may be comments
       when_clean: summary     # summary | silent: nothing at all is written on a clean change
-      stable_after_s: 600     # 0-1800: how long a new revision stays unchanged before review
+      stable_after_s: 600     # 0-1800: how long after a revision was made it is reviewed
       every_change_from: [crux]   # crux, github: review every change in that queue (default: none)
 
 The person drafts it with Swarm in an owner session. ``load_bot`` never raises: what
@@ -50,8 +50,9 @@ floor, so they are not part of what the person accepts. The fifth, ``every_chang
 (a list of ``EVERY_CHANGE_SOURCES``, default none), widens what the Bot reviews: every change
 in the person's queue of that source, whatever its packages, instead of only those touching a
 package a Brain binds. It counts only from the moment the person confirmed or accepted a
-definition naming the source, which the acceptance keeps (``store``, ``every_change``), and
-only for revisions made after it (``core.bots.method.every_change_since``).
+definition naming the source, which the acceptance keeps (``store``, ``every_change``): for
+revisions made after it (``core.bots.method.every_change_since``), and of the older ones only
+for what is still open and waits for the person.
 
 Public: ``BOTS_DIR``, ``BotDefinition``, ``ReviewBar``, ``REVIEW_KEYS``, ``WHEN_CLEAN``, ``EVERY_CHANGE_SOURCES``, ``load_bot``, ``list_bots``, ``bot_dir``,
 ``valid_bot_id`` (never one of ``RESERVED_IDS``), ``with_input``, ``without_input``.

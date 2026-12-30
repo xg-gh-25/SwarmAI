@@ -9,7 +9,10 @@
  *   - a state or a sending guessed where it is not known;
  *   - a problem merged unfixed the person cannot hand over, close or put back; one on an open
  *     change offered that way; a hand-over recorded though no chat took it;
- *   - a table that shows everything at once, or loses the changes the Bot never read.
+ *   - a table that shows everything at once, or loses the changes the Bot never read;
+ *   - a change the Bot did not review among what waits, or one that is nowhere, or one whose
+ *     reason is not told, or that the person could put right and is not led to;
+ *   - a page that goes blank, or that stays old, when the person comes back to it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -17,6 +20,7 @@ import type { BotDetail, ReviewTable, ReviewedChange } from '../../../services/b
 import tableFixture from '../../layout/__fixtures__/bot-reviews.json';
 import reviewPage from '../../layout/__fixtures__/bot-page-review.json';
 import * as opener from '../../../utils/openExternal';
+import * as settingsEvents from '../../common/settingsEvents';
 import { openBots, row, serve, said } from './harness';
 
 const TABLE = tableFixture as unknown as ReviewTable;
@@ -44,8 +48,8 @@ describe('the numbers', () => {
   it('each is the rows it leads to; pressed again, all are back', async () => {
     page();
     await screen.findByTestId('bot-reviews-table');
-    expect(said(number('waits'))).toBe('7Waiting for your review & approval');
-    expect(within(byId('bot-reviews-waits')).getAllByRole('article')).toHaveLength(7);
+    expect(said(number('waits'))).toBe('5Waiting for your review & approval');
+    expect(within(byId('bot-reviews-waits')).getAllByRole('article')).toHaveLength(5);
     expect(said(number('reviewed'))).toBe('12Reviewed1 your own');
     expect(number('reviewed').getAttribute('aria-pressed')).toBe('true');
     expect(said(number('commented'))).toBe("6Got comments1 the author can't see");
@@ -82,7 +86,7 @@ describe('what waits for the person', () => {
     page();
     const list = await screen.findByTestId('bot-reviews-waits');
     const ids = within(list).getAllByRole('article').map((x) => x.dataset.testid!.replace('bot-reviews-waits-', ''));
-    expect(ids).toEqual(['CR-1001', 'CR-1013', 'CR-1010', 'CR-1006', 'CR-1005', 'CR-1015', 'CR-1002']);
+    expect(ids).toEqual(['CR-1001', 'CR-1006', 'CR-1005', 'CR-1015', 'CR-1002']);
     const main = ids.filter((id) => byId(`bot-reviews-go-${id}`).dataset.main);
     expect(main).toEqual(['CR-1001']);
     expect(said(byId('bot-reviews-go-CR-1001'))).toBe('Approve on CRUX');
@@ -95,12 +99,9 @@ describe('what waits for the person', () => {
     const facts = (id: string) => within(byId(`bot-reviews-waits-${id}`)).getAllByRole('definition').map((x) => said(x));
     expect(facts('CR-1005')).toEqual(['The build is still runningVersion 2 · updated 4 hours ago', 'Read version 2', '1 problem, 1 not fixed', "Don't approve yet, wait for the author's fix"]);
     expect(facts('CR-1006')[0]).toMatch(/^The build failed/);
-    expect(facts('CR-1010')).toEqual([expect.stringMatching(/^Approved, not merged yetVersion 3/), 'Read only version 2', 'None', 'Wait until the Bot has read the new version']);
-    expect(facts('CR-1013').slice(1)).toEqual(['Not read', '—', 'Review it yourself']);
     expect(facts('CR-1015')[3]).toBe("Don't approve, the direction is wrongCR-1011 already loads the rates at start; this adds a second copy to keep in step.");
     // read too long ago: said, with when, never a guess
     expect(facts('CR-1002')[0]).toMatch(/^Its state could not be read.*State last read \d\d\/\d\d \d\d:\d\d$/);
-    expect(byId('bot-reviews-waits-CR-1013').textContent).toContain('Just updated, the Bot has not got to it yet');
     expect(byId('bot-reviews-waits-CR-1001').textContent).toContain('This version approved by ana');
     expect(byId('bot-reviews-waits-CR-1006').textContent).toContain('You approved version 1 and the author updated it since: approve again');
   });
@@ -124,13 +125,42 @@ describe('what waits for the person', () => {
     }
   });
 
-  it('why the Bot did not review one is in the page\'s words; the recorded reason is small beside them', async () => {
-    const why = (code: string, text = '') => ({ ...one('CR-1013'), change: `CR-${code}`, unread: { code, why: text } }) as ReviewedChange;
-    page([why('too_large'), why('before'), why('failed', 'the review did not finish in 30 minutes')]);
-    expect((await screen.findByTestId('bot-reviews-waits-CR-too_large')).textContent).toContain('This change is too large for the Bot to read whole');
-    expect(byId('bot-reviews-waits-CR-before').textContent).toContain('It was there before you confirmed what the Bot reviews, so it is not reviewed');
-    expect(byId('bot-reviews-waits-CR-failed').querySelector('p')?.textContent).toBe('The Bot could not review it');
+  it('what the Bot has still to review is one line, in no number, and opens to the reasons', async () => {
+    page();
+    const line = await screen.findByTestId('bot-reviews-held');
+    expect(said(line)).toBe('2 more: they show here once the Bot has reviewed them · 1 the Bot does not review');
+    expect(within(line).queryByTestId('bot-reviews-held-go')).toBeNull();        // nothing for the person to put right
+    fireEvent.click(within(line).getByRole('button'));
+    const all = within(line).getAllByRole('listitem').map((x) => said(x));
+    expect(all).toEqual([
+      'Split the order tableJust updated: the Bot waits a moment in case the author is not donetom · CR-1013',
+      'Page the order historyIts turn comes nexttom · CR-1010',
+      'Import the old order archiveThis change is too large for the Bot to read wholeli · CR-1016']);
+    // it is no change to approve: nothing in it leads to the review site
+    expect(within(line).getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('when the Bot itself holds them up, the line says so and leads to where it is put right', async () => {
+    const held = (code: string, why = '', final = false) => ({ ...one('CR-1013'), change: `CR-${code}`, held: { code, why, final } }) as ReviewedChange;
+    page([held('confirm'), { ...held('confirm'), change: 'CR-2' }, held('failed', 'the review did not finish in 30 minutes', true)]);
+    const line = await screen.findByTestId('bot-reviews-held');
+    expect(said(within(line).getAllByRole('button')[0])).toBe("The Bot's settings were changed and it waits for your confirmation: 2 more wait for its review · 1 the Bot does not review");
+    expect(byId('bot-reviews-waits-none')).toBeTruthy();
+    fireEvent.click(within(line).getAllByRole('button')[0]);
     expect(screen.getAllByTestId('bot-reviews-why').map((x) => [x.tagName, x.textContent])).toEqual([['SMALL', 'the review did not finish in 30 minutes']]);
+    fireEvent.click(within(line).getByTestId('bot-reviews-held-go'));
+    await waitFor(() => expect(screen.queryByTestId('bot-reviews-held')).toBeNull());       // the Bot's settings are open
+    cleanup();
+    vi.restoreAllMocks();
+    const settings = vi.spyOn(settingsEvents, 'openSettings').mockImplementation(() => undefined);
+    page([held('no_model')]);
+    fireEvent.click(await screen.findByTestId('bot-reviews-held-go'));
+    expect(settings).toHaveBeenCalledWith('ai-models');
+    cleanup();
+    vi.restoreAllMocks();
+    page([one('CR-1001')]);
+    await screen.findByTestId('bot-reviews-waits');
+    expect(screen.queryByTestId('bot-reviews-held')).toBeNull();
   });
 
   it('what the Bot could not make sure of is said, and gets no approve button', async () => {
@@ -280,6 +310,46 @@ describe('the page around it', () => {
     expect(await screen.findByTestId('bot-reviews-error')).toBeTruthy();
   });
 
+  it('opening it and coming back to it ask for a read, and what is shown stays meanwhile', async () => {
+    const { bots } = page();
+    bots.lookAtReviews.mockResolvedValue(false);
+    await screen.findByTestId('bot-reviews-waits');
+    expect(bots.lookAtReviews.mock.calls).toEqual([['rev']]);
+    const reads = bots.reviews.mock.calls.length;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(bots.lookAtReviews).toHaveBeenCalledTimes(2);
+    expect(bots.reviews).toHaveBeenCalledTimes(reads);            // read less than a minute ago: nothing to fetch
+    // one runs now: the table is read again until it ended, and stays where it is
+    bots.lookAtReviews.mockResolvedValue(true);
+    fireEvent.click(within(byId('bot-reviews-held')).getByRole('button'));
+    const list = byId('bot-reviews-waits');
+    let answer: (t: ReviewTable) => void = () => undefined;
+    bots.reviews.mockImplementation(() => new Promise((r) => { answer = r; }));
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(bots.reviews).toHaveBeenCalledTimes(reads + 1));
+    expect(byId('bot-reviews-waits')).toBe(list);
+    await act(async () => { answer({ ...TABLE, refreshing: true, rows: TABLE.rows.filter((r) => r.change !== 'CR-1001') }); });
+    await waitFor(() => expect(within(byId('bot-reviews-waits')).getAllByRole('article')).toHaveLength(4));
+    expect(byId('bot-reviews-waits')).toBe(list);
+    expect(within(byId('bot-reviews-held')).getAllByRole('listitem')).toHaveLength(3);        // still open
+    // when it was last read is told also while it is read again
+    expect(byId('bot-title').parentElement!.textContent).toMatch(/Last 7 days · .*\d\d\/\d\d \d\d:\d\d · Updating…/);
+    // the number beside the Bot is this list's: asked for again
+    await waitFor(() => expect(bots.roster.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it('a wake of the Bot does not take the page away while it is read again', async () => {
+    const s = serve({ roster: [row('rev', { waits: { approve: 5 } })], details: [DETAIL] });
+    s.bots.reviews.mockResolvedValue(TABLE);
+    const { qc: client } = openBots({ target: { bot: 'rev' } });
+    await screen.findByTestId('bot-reviews-waits');
+    s.bots.reviews.mockImplementation(() => new Promise(() => undefined));
+    s.bots.detail.mockResolvedValue({ ...DETAIL, last_wake_at: '2026-12-30T09:00:00Z' });
+    await act(async () => { await client.invalidateQueries(); });
+    expect(byId('bot-reviews-waits')).toBeTruthy();
+    expect(screen.queryByTestId('bot-reviews-loading')).toBeNull();
+  });
+
   it('the overview lists what waits with the advice, and no problem merged unfixed', async () => {
     const s = serve({ roster: [row('rev', { name: 'Reviewer', attention_count: 7, waits: { approve: 7 } })], details: [DETAIL] });
     s.bots.reviews.mockResolvedValue(TABLE);
@@ -287,7 +357,7 @@ describe('the page around it', () => {
     const part = await screen.findByTestId('bots-part-approve-rev');
     await waitFor(() => expect(within(part).getAllByTestId('bots-approve')).toHaveLength(3));
     expect(said(within(part).getAllByTestId('bots-approve')[0])).toMatch(/^.*Add retry to the order lookupApprove it · maria · CR-1001Approve on CRUX$/);
-    expect(said(within(part).getAllByTestId('bots-approve')[1])).toContain('Review it yourself');
+    expect(part.textContent).not.toMatch(/CR-1013|CR-1010/);          // not reviewed: not asked about here either
     expect(screen.queryByText('Cache never evicts')).toBeNull();
   });
 });

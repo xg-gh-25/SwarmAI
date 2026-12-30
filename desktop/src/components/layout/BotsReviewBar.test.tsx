@@ -66,7 +66,7 @@ describe('the review bar', () => {
     expect(within(bar).getByTestId('bot-review-bar-confidence').textContent).toBe('Comments only at confidence 9 or more');
     expect(within(bar).getByTestId('bot-review-bar-severities').textContent).toBe('Only these may be comments: blocking, non-blocking');
     expect(within(bar).getByTestId('bot-review-bar-clean').textContent).toBe('A clean change gets no comment at all');
-    expect(within(bar).getByTestId('bot-review-bar-stable').textContent).toBe('Reviews a new revision 60 s after it stops changing');
+    expect(within(bar).getByTestId('bot-review-bar-stable').textContent).toBe('Reviews a new revision 60 s after it was made');
   });
 
   it('says the default writes a summary, and shows nothing without a bar', () => {

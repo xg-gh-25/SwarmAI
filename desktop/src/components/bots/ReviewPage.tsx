@@ -1,29 +1,32 @@
 /**
  * ReviewPage — a Bot that reviews code changes (docs/design/2026-12-30-review-bot-page.md):
- * four numbers of the last 7 days, the changes that wait for the person's review and
- * approval, and one table of what was reviewed.
+ * four numbers of the last 7 days, the changes the Bot reviewed that wait for the person's
+ * approval (one quiet line under them for what it has still to review), and one table of what
+ * was reviewed.
  *
- * It answers from what the Bot runtime keeps fresh (GET /bots/{id}/reviews): opening it reads
- * no review site. The person approves on the review site; nothing here approves for them. The
+ * It answers from what the Bot runtime keeps fresh (GET /bots/{id}/reviews): opening it waits
+ * for no review site. Opening it and coming back to the window ask for a read when the last one
+ * is older than a minute (`useLook`); what is shown stays until its answer is there. The person approves on the review site; nothing here approves for them. The
  * numbers choose what the table shows, and nothing else does. In an opened row a problem
  * merged unfixed can be handed to Swarm (a chat starts with the comment), left alone, or said
  * to be fixed; each is recorded at once and can be taken back in the same place.
  *
  * @exports ReviewPage, useReviews
  */
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { botsService, type BotDetail, type ReviewChoice, type ReviewedChange, type ReviewFinding } from '../../services/bots';
 import { webUrl } from '../inbox/parts';
 import { reviewFollowPrompt } from '../inbox/chatPrompt';
 import { openExternal } from '../../utils/openExternal';
-import { Act, Face, Go, Open, Section, Tally, type Hue, type TallyPart } from '../look';
+import { openSettings } from '../common/settingsEvents';
+import { Act, Chevron, Face, Go, Open, Section, Tally, type Hue, type TallyPart } from '../look';
 import { OpenLink, PageHead, Quote, useBots } from './kit';
 import { Decisions, asksOf, proposalsOf, useRun } from './decisions';
-import { adviceText, approvedText, changeId, crText, lineOf, placeOf, shortTime, siteOf, titleOf, versionText, waitingOf } from './reviewText';
+import { adviceText, approvedText, changeId, crText, heldOf, lineOf, placeOf, shortTime, siteOf, stopOf, titleOf, versionText, waitingOf, whyText } from './reviewText';
 
 /** How often the page reads again: while the Bot runtime reads the review site, and otherwise. */
 const REFRESH_POLL_MS = 1500;
@@ -37,13 +40,48 @@ const SHOWS: Record<Shown, (r: ReviewedChange) => boolean> = {
   all: (r) => !r.unread, commented: (r) => r.comments.count > 0, approved: (r) => !!r.approved_you };
 
 export function useReviews(botId: string, lastWake: string | null | undefined) {
-  return useQuery({ ...overlayQuery.botReviews(botId, lastWake), refetchInterval: (x) => (x.state.data?.refreshing ? REFRESH_POLL_MS : LOOK_MS) });
+  // read again after each wake, under another key: what was there stays until it is
+  return useQuery({ ...overlayQuery.botReviews(botId, lastWake), placeholderData: keepPreviousData, refetchInterval: (x) => (x.state.data?.refreshing ? REFRESH_POLL_MS : LOOK_MS) });
+}
+
+/** The page is looked at, now and whenever the window is come back to (from the review site,
+ *  another app): *onRead* once a read runs because of it. */
+function useLook(botId: string, onRead: () => void) {
+  const then = useRef(onRead);
+  then.current = onRead;
+  useEffect(() => {
+    let here = true;
+    let asking = false;
+    const look = () => {
+      if (asking || document.visibilityState === 'hidden') return;
+      asking = true;
+      // not answered: the runtime reads by itself all the same
+      botsService.lookAtReviews(botId).then((runs) => { if (runs && here) then.current(); }, () => undefined).finally(() => { asking = false; });
+    };
+    look();
+    window.addEventListener('focus', look);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      here = false;
+      window.removeEventListener('focus', look);
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, [botId]);
 }
 
 export function ReviewPage({ bot }: { bot: BotDetail }) {
   const { t } = useTranslation();
   const { gone } = useBots();
+  const qc = useQueryClient();
   const q = useReviews(bot.id, bot.last_wake_at);
+  useLook(bot.id, () => { void q.refetch(); });
+  // the number beside the Bot is this list's: read again when the list changed
+  const count = q.data && waitingOf(q.data.rows).length;
+  const counted = useRef(count);
+  useEffect(() => {
+    if (counted.current !== undefined && count !== undefined && counted.current !== count) void qc.invalidateQueries({ queryKey: overlayQuery.botsRoster().queryKey });
+    counted.current = count ?? counted.current;
+  }, [count, qc]);
   const [shown, setShown] = useState<Shown>('all');
   const [limit, setLimit] = useState(FIRST_ROWS);
   const waits = useRef<HTMLElement | null>(null);
@@ -71,7 +109,7 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
   return (
     <>
       <PageHead title={title || t(read_at && !unread_queue ? 'ui.BotReviewTable.noneWaits' : read_at ? 'ui.BotReviewTable.notAllRead' : 'ui.BotReviewTable.notReadYet')}
-        sub={[t('ui.BotReviewTable.window'), refreshing ? t('ui.BotReviewTable.refreshing') : read_at && t('ui.InboxOverlay.updatedAt', { time: shortTime(read_at) })].filter(Boolean).join(' · ')} />
+        sub={[t('ui.BotReviewTable.window'), read_at && t('ui.InboxOverlay.updatedAt', { time: shortTime(read_at) }), refreshing && t('ui.BotReviewTable.refreshing')].filter(Boolean).join(' · ')} />
       {unread_queue && <p className="bt-note mb-4" role="status" data-testid="bot-reviews-unread-queue">{t('ui.BotReviewTable.queueUnread', { site: siteOf({ source: unread_queue }) })}</p>}
       {q.isError && <p className="bt-note mb-4" data-tone="error" role="alert">{t('ui.BotReviewTable.unreadable')}</p>}
       <Decisions bot={bot} />
@@ -84,6 +122,7 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
               {waiting.map((r) => <Waiting key={changeId(r)} row={r} />)}
             </div>
           )}
+          <Held rows={heldOf(rows)} />
         </section>
         <section ref={table} tabIndex={-1} className="bt-goal mt-7" aria-label={t(`ui.BotReviewTable.table_${shown}`)}>
           <Section title={t(`ui.BotReviewTable.table_${shown}`)} icon="rate_review" hue={0} count={list.length} />
@@ -113,6 +152,41 @@ const Say = ({ hue, children }: { hue?: Hue; children: ReactNode }) => <span cla
 /** Why a review failed, as it was recorded (in English): small, beside the page's own words. */
 const Why = ({ text }: { text: string }) => <small className="lk-cut2" title={text} lang="en" data-testid="bot-reviews-why">{text}</small>;
 
+/** What the Bot has still to review, or cannot, in one quiet line: opened, their titles with the
+ *  reason each. When the Bot itself is what holds them up it leads to where that is put right. */
+function Held({ rows }: { rows: ReviewedChange[] }) {
+  const { t } = useTranslation();
+  const { openGear } = useBots();
+  const [open, setOpen] = useState(false);
+  if (!rows.length) return null;
+  const never = rows.filter((r) => r.held?.final);
+  const stopped = rows.filter(stopOf);
+  const still = rows.length - never.length - stopped.length;
+  const line = [stopped.length > 0 && t('ui.BotReviewTable.heldStopped', { why: whyText(stopped[0], t), count: stopped.length }),
+    still > 0 && t('ui.BotReviewTable.heldStill', { count: still }), never.length > 0 && t('ui.BotReviewTable.heldNever', { count: never.length })].filter(Boolean).join(' · ');
+  const model = stopped.length > 0 && stopOf(stopped[0]) === 'no_model';
+  return (
+    <div className="bt-held" data-testid="bot-reviews-held">
+      <div className="bt-held-line">
+        <button type="button" className="text-left" aria-expanded={open} onClick={() => setOpen(!open)}>{line}<Chevron down /></button>
+        {stopped.length > 0 && <Act small onClick={() => (model ? openSettings('ai-models') : openGear('settings'))} data-testid="bot-reviews-held-go">{t(model ? 'ui.Bots.modelSettings' : 'ui.BotsOverlay.goSettings')}</Act>}
+      </div>
+      {open && (
+        <ul>
+          {rows.map((r) => (
+            <li key={changeId(r)} data-testid={`bot-reviews-held-${r.change}`}>
+              <b className="lk-cut">{titleOf(r)}</b>
+              <span>{whyText(r, t)}</span>
+              <small>{[r.author, r.change].filter(Boolean).join(' · ')}</small>
+              {r.held?.why && <Why text={r.held.why} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Waiting({ row: r }: { row: ReviewedChange }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
@@ -130,7 +204,6 @@ function Waiting({ row: r }: { row: ReviewedChange }) {
         <div className="lk-say">
           <h3>{titleOf(r)}</h3>
           {line && <p className="lk-cut2" title={line}>{line}</p>}
-          {r.unread?.why && <Why text={r.unread.why} />}
           <small>{[r.author, r.change, approvedText(r, t)].filter(Boolean).join(' · ')}</small>
         </div>
         <Act main={main} out data-testid={`bot-reviews-go-${r.change}`}
@@ -140,8 +213,8 @@ function Waiting({ row: r }: { row: ReviewedChange }) {
       {failed && <span className="bt-note select-all" data-tone="error" role="alert">{t('ui.BotsReview.openFailed', { url: r.url })}</span>}
       <dl>
         {fact('cr', <Say hue={CR_HUE[r.cr.code]}>{crText(r, t)}</Say>, versionText(r, t))}
-        {fact('read', r.unread ? t('ui.BotReviewTable.read_none') : t(r.newest > (r.revision ?? 0) ? 'ui.BotReviewTable.read_older' : 'ui.BotReviewTable.read_this', { n: r.revision }))}
-        {fact('comments', r.unread ? '—' : problems ? <Say hue={said === 'Open' ? 'error' : said === 'Unsure' ? 'soon' : 'good'}>{t(`ui.BotReviewTable.problems${said}`, { count: problems, open })}</Say>
+        {fact('read', t('ui.BotReviewTable.read_this', { n: r.revision }))}
+        {fact('comments', problems ? <Say hue={said === 'Open' ? 'error' : said === 'Unsure' ? 'soon' : 'good'}>{t(`ui.BotReviewTable.problems${said}`, { count: problems, open })}</Say>
           : unread ? <Say hue="soon">{t('ui.BotReviewTable.commentsUnread')}</Say> : count ? t('ui.BotReviewTable.noProblems', { count }) : t('ui.BotReviewTable.none'))}
         {fact('advice', <b>{adviceText(r, t)}</b>, r.advice === 'dont_approve' ? r.direction?.why : undefined)}
       </dl>

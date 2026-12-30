@@ -12,15 +12,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-30T01:31:01.498160+00:00",
-   "updated_at": "2026-12-30T01:01:01.498160+00:00",
+   "reviewed_at": "2026-12-30T03:56:28.979037+00:00",
+   "updated_at": "2026-12-30T03:26:28.979037+00:00",
    "what": "Queries that take longer than a second are written to the log.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [],
    "comments": {
     "count": 0,
@@ -42,9 +41,11 @@
     "revision": 1,
     "older": true
    },
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": true,
+   "held": null,
+   "unread": null,
    "advice": "check_failed"
   },
   {
@@ -58,15 +59,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-30T00:31:01.498160+00:00",
-   "updated_at": "2026-12-30T00:01:01.498160+00:00",
+   "reviewed_at": "2026-12-30T02:56:28.979037+00:00",
+   "updated_at": "2026-12-30T02:26:28.979037+00:00",
    "what": "The price of an order comes from the new price table instead of the old one.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [
     {
      "severity": "blocking",
@@ -107,9 +107,11 @@
    },
    "approved_by": [],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": true,
+   "held": null,
+   "unread": null,
    "advice": "wait_fix"
   },
   {
@@ -123,15 +125,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-29T23:31:01.498160+00:00",
-   "updated_at": "2026-12-29T23:01:01.498160+00:00",
+   "reviewed_at": "2026-12-30T01:56:28.979037+00:00",
+   "updated_at": "2026-12-30T01:26:28.979037+00:00",
    "what": "A lookup that times out is tried twice more, each after a longer wait.",
    "summary": "No problems found.",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [],
    "comments": {
     "count": 0,
@@ -152,9 +153,11 @@
     "ana"
    ],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": true,
+   "held": null,
+   "unread": null,
    "advice": "approve"
   },
   {
@@ -168,15 +171,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-29T21:31:01.498160+00:00",
-   "updated_at": "2026-12-29T21:01:01.498160+00:00",
+   "reviewed_at": "2026-12-29T23:56:28.979037+00:00",
+   "updated_at": "2026-12-29T23:26:28.979037+00:00",
    "what": "Keep a second copy of the rates.",
    "summary": "",
    "direction": {
     "fit": "duplicate",
     "why": "CR-1011 already loads the rates at start; this adds a second copy to keep in step."
    },
-   "unread": null,
    "findings": [],
    "comments": {
     "count": 0,
@@ -195,9 +197,11 @@
    },
    "approved_by": [],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": true,
+   "held": null,
+   "unread": null,
    "advice": "dont_approve"
   },
   {
@@ -211,15 +215,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 3,
-   "reviewed_at": "2026-12-29T20:31:01.498160+00:00",
-   "updated_at": "2026-12-30T03:31:01.498160+00:00",
+   "reviewed_at": "2026-12-29T22:56:28.979037+00:00",
+   "updated_at": "2026-12-30T06:32:28.979037+00:00",
    "what": "Page the order history.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [],
    "comments": {
     "count": 0,
@@ -240,10 +243,16 @@
     "ana"
    ],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
-   "waits": true,
-   "advice": "wait_bot"
+   "waits": false,
+   "held": {
+    "code": "next",
+    "why": "",
+    "final": false
+   },
+   "unread": null,
+   "advice": null
   },
   {
    "key": "crux:CR-1009",
@@ -256,15 +265,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-29T08:31:01.498160+00:00",
-   "updated_at": "2026-12-30T02:31:01.498160+00:00",
+   "reviewed_at": "2026-12-29T10:56:28.979037+00:00",
+   "updated_at": "2026-12-30T04:56:28.979037+00:00",
    "what": "Try the new queue client.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [],
    "comments": {
     "count": 0,
@@ -283,9 +291,11 @@
    },
    "approved_by": [],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": false,
+   "held": null,
+   "unread": null,
    "advice": null
   },
   {
@@ -299,15 +309,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-28T22:31:01.498160+00:00",
-   "updated_at": "2026-12-28T21:31:01.498160+00:00",
+   "reviewed_at": "2026-12-29T00:56:28.979037+00:00",
+   "updated_at": "2026-12-28T23:56:28.979037+00:00",
    "what": "Rename the cache metrics.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [],
    "comments": {
     "count": 0,
@@ -326,9 +335,11 @@
    },
    "approved_by": [],
    "approved_you": null,
-   "live_at": "2026-12-30T02:31:01.498160+00:00",
+   "live_at": "2026-12-30T04:56:28.979037+00:00",
    "read_late": true,
    "waits": true,
+   "held": null,
+   "unread": null,
    "advice": "look"
   },
   {
@@ -342,15 +353,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-28T04:31:01.498160+00:00",
-   "updated_at": "2026-12-28T08:31:01.498160+00:00",
+   "reviewed_at": "2026-12-28T06:56:28.979037+00:00",
+   "updated_at": "2026-12-28T10:56:28.979037+00:00",
    "what": "Bound the session map.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [
     {
      "severity": "blocking",
@@ -402,9 +412,11 @@
     "revision": 2,
     "older": false
    },
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": false,
+   "held": null,
+   "unread": null,
    "advice": null
   },
   {
@@ -418,15 +430,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-28T02:31:01.498160+00:00",
-   "updated_at": "2026-12-28T12:31:01.498160+00:00",
+   "reviewed_at": "2026-12-28T04:56:28.979037+00:00",
+   "updated_at": "2026-12-28T14:56:28.979037+00:00",
    "what": "Cache order totals.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [
     {
      "severity": "blocking",
@@ -447,8 +458,8 @@
      "choice": null,
      "check": {
       "verdict": "there",
-      "at": "2026-12-30T03:31:01.498160+00:00",
-      "looked_at": "2026-12-30T03:31:01.498160+00:00",
+      "at": "2026-12-30T05:56:28.979037+00:00",
+      "looked_at": "2026-12-30T05:56:28.979037+00:00",
       "told_at": null,
       "why": "Entries are still only ever added.",
       "by": []
@@ -476,9 +487,11 @@
     "ana"
    ],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": false,
+   "held": null,
+   "unread": null,
    "advice": null
   },
   {
@@ -492,15 +505,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-27T16:31:01.498160+00:00",
-   "updated_at": "2026-12-28T02:31:01.498160+00:00",
+   "reviewed_at": "2026-12-27T18:56:28.979037+00:00",
+   "updated_at": "2026-12-28T04:56:28.979037+00:00",
    "what": "Load the rates at start.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [
     {
      "severity": "blocking",
@@ -521,8 +533,8 @@
      "choice": null,
      "check": {
       "verdict": "gone",
-      "at": "2026-12-30T03:31:01.498160+00:00",
-      "looked_at": "2026-12-30T03:31:01.498160+00:00",
+      "at": "2026-12-30T05:56:28.979037+00:00",
+      "looked_at": "2026-12-30T05:56:28.979037+00:00",
       "told_at": null,
       "why": "The rates are loaded before the first read now.",
       "by": [
@@ -554,9 +566,11 @@
    },
    "approved_by": [],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": false,
+   "held": null,
+   "unread": null,
    "advice": null
   },
   {
@@ -570,15 +584,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-27T06:31:01.498160+00:00",
-   "updated_at": "2026-12-27T07:31:01.498160+00:00",
+   "reviewed_at": "2026-12-27T08:56:28.979037+00:00",
+   "updated_at": "2026-12-27T09:56:28.979037+00:00",
    "what": "Bump the client library.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [
     {
      "severity": null,
@@ -624,9 +637,11 @@
     "revision": 2,
     "older": false
    },
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": false,
+   "held": null,
+   "unread": null,
    "advice": null
   },
   {
@@ -640,15 +655,14 @@
    "you": "sam",
    "revision": 2,
    "newest": 2,
-   "reviewed_at": "2026-12-26T10:31:01.498160+00:00",
-   "updated_at": "2026-12-26T12:31:01.498160+00:00",
+   "reviewed_at": "2026-12-26T12:56:28.979037+00:00",
+   "updated_at": "2026-12-26T14:56:28.979037+00:00",
    "what": "Fix a typo in the README.",
    "summary": "",
    "direction": {
     "fit": "aligned",
     "why": "Matches the service's design."
    },
-   "unread": null,
    "findings": [],
    "comments": {
     "count": 0,
@@ -669,9 +683,11 @@
     "ana"
    ],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": false,
+   "held": null,
+   "unread": null,
    "advice": null
   },
   {
@@ -686,14 +702,10 @@
    "revision": null,
    "newest": 1,
    "reviewed_at": null,
-   "updated_at": "2026-12-30T04:25:01.498160+00:00",
+   "updated_at": "2026-12-30T06:50:28.979037+00:00",
    "what": "",
    "summary": "",
    "direction": null,
-   "unread": {
-    "code": "new",
-    "why": ""
-   },
    "findings": [],
    "comments": {
     "count": 0,
@@ -712,10 +724,67 @@
    },
    "approved_by": [],
    "approved_you": null,
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
-   "waits": true,
-   "advice": "review_yourself"
+   "waits": false,
+   "held": {
+    "code": "new",
+    "why": "",
+    "final": false
+   },
+   "unread": {
+    "code": "new",
+    "why": ""
+   },
+   "advice": null
+  },
+  {
+   "key": "crux:CR-1016",
+   "change": "CR-1016",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1016",
+   "title": "Import the old order archive",
+   "author": "li",
+   "own": false,
+   "you": "sam",
+   "revision": null,
+   "newest": 1,
+   "reviewed_at": null,
+   "updated_at": "2026-12-29T21:56:28.979037+00:00",
+   "what": "",
+   "summary": "",
+   "direction": null,
+   "findings": [],
+   "comments": {
+    "count": 0,
+    "seen": null,
+    "drafts": 0,
+    "problems": 0,
+    "open": 0,
+    "fix": null,
+    "unread": false
+   },
+   "status": "open",
+   "cr": {
+    "code": "waiting",
+    "check": "",
+    "kind": ""
+   },
+   "approved_by": [],
+   "approved_you": null,
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
+   "read_late": false,
+   "waits": false,
+   "held": {
+    "code": "too_large",
+    "why": "",
+    "final": true
+   },
+   "unread": {
+    "code": "too_large",
+    "why": ""
+   },
+   "advice": null
   },
   {
    "key": "crux:CR-1014",
@@ -729,14 +798,10 @@
    "revision": null,
    "newest": 1,
    "reviewed_at": null,
-   "updated_at": "2026-12-29T18:31:01.498160+00:00",
+   "updated_at": "2026-12-29T20:56:28.979037+00:00",
    "what": "",
    "summary": "",
    "direction": null,
-   "unread": {
-    "code": "unknown",
-    "why": ""
-   },
    "findings": [
     {
      "severity": null,
@@ -782,13 +847,18 @@
     "revision": 1,
     "older": false
    },
-   "live_at": "2026-12-30T04:28:01.498160+00:00",
+   "live_at": "2026-12-30T06:53:28.979037+00:00",
    "read_late": false,
    "waits": false,
+   "held": null,
+   "unread": {
+    "code": "unknown",
+    "why": ""
+   },
    "advice": null
   }
  ],
- "read_at": "2026-12-30T04:28:01.498160+00:00",
+ "read_at": "2026-12-30T06:53:28.979037+00:00",
  "unread_queue": null,
  "refreshing": false
 }

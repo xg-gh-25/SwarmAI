@@ -275,6 +275,15 @@
 /* ── a review Bot ── */
 .bt-goal { scroll-margin-top: 12px; }
 /* what waits: each change with its four facts, one under the other so they can be compared */
+/* what the Bot has still to review: one quiet line under the list, never a card of it */
+.bt-held { margin-top: 10px; padding: 0 6px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.bt-held-line { display: flex; align-items: center; gap: 12px; }
+.bt-held-line > button:first-child { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 0; }
+.bt-held-line > button:first-child:hover { color: var(--color-text); }
+.bt-held ul { margin-top: 4px; }
+.bt-held li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; padding: 8px 0; border-top: 1px solid var(--bt-line); }
+.bt-held li > b { font-weight: 500; color: var(--color-text-secondary); }
+.bt-held li > small { font-size: inherit; }
 .bt-asked { padding: 4px 18px; }
 .bt-asked > article { padding: 14px 0; }
 .bt-asked > article + article { border-top: 1px solid var(--bt-line); }

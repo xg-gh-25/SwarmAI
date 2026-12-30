@@ -68,13 +68,6 @@ def dated(cid: str = "CR-1", rev: int = 2, **kw) -> BotThread:
 # ── the advice rule ──────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("over,expected", [
-    # no finished review: before every other rule
-    ({"unread": {"code": "new"}, "newest": 5, "revision": 0, "open": 2}, "review_yourself"),
-    # only an older revision was reviewed: before its problems
-    ({"newest": 3, "open": 1, "fit": "conflict"}, "wait_bot"),
-    # one it leaves out on purpose is not waited for
-    ({"newest": 3, "passed_over": True}, "review_yourself"),
-    ({"passed_over": True}, "approve"),
     # a problem not fixed: before the direction
     ({"open": 1, "fit": "conflict"}, "wait_fix"),
     ({"fit": "conflict"}, "dont_approve"),
@@ -98,11 +91,9 @@ def dated(cid: str = "CR-1", rev: int = 2, **kw) -> BotThread:
     ({}, "approve"),
 ])
 def test_advice_branches_in_order(over, expected):
-    o = {"unread": None, "newest": 2, "revision": 2, "open": 0, "fit": None, "cr": "waiting", "known": True,
-         "comments_unread": False, "passed_over": False, "checks_unread": False, **over}
-    assert review_table.advice({"unread": o["unread"], "newest": o["newest"], "revision": o["revision"],
-                                "comments": {"open": o["open"], "unread": o["comments_unread"]},
-                                "version_known": o["known"], "passed_over": o["passed_over"], "checks_unread": o["checks_unread"], "direction": o["fit"] and {"fit": o["fit"]},
+    o = {"open": 0, "fit": None, "cr": "waiting", "known": True, "comments_unread": False, "checks_unread": False, **over}
+    assert review_table.advice({"comments": {"open": o["open"], "unread": o["comments_unread"]},
+                                "version_known": o["known"], "checks_unread": o["checks_unread"], "direction": o["fit"] and {"fit": o["fit"]},
                                 "cr": {"code": o["cr"]}}) == expected
 
 
@@ -346,7 +337,9 @@ def _reviewed(cid: str, *, at: datetime, blocking: bool = True, fit: str = "alig
 def client(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from core.bots import review_live
     from routers import bots as bots_router
+    monkeypatch.setattr(review_live, "_looks", {})      # when merged code was last looked at, in this process
     make_workspace(tmp_path, monkeypatch)
     app = FastAPI()
     app.include_router(bots_router.router)

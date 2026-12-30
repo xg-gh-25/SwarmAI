@@ -21,7 +21,8 @@ any more is out at once (``review.reviewable`` narrows the accepted scope to wha
 Brains bind at each wake). A change is reviewed, whole, when at least one of its packages is in
 the scope (``in_scope``); on a source the definition's ``review.every_change_from`` names, every
 change of the person's queue is, whatever its packages, once the person confirmed it
-(``every_change_since``). A package no Brain binds is reviewed by the method and by the
+(``every_change_since``: those made since, and what is open and waits for the person whenever it
+was made). A package no Brain binds is reviewed by the method and by the
 package's own standards. ``brains_binding`` is the other direction: the Brains that bind one of a
 change's packages, all a review whose comments go out unread may read (``core.bots.review``).
 

@@ -27,6 +27,8 @@ import pytest
 
 from core.bots import executor, inputs, ledger, review_after_merge as after, review_live, review_table, store
 from core.bots.inputs import BotThread
+from core.bots.review_sources import crux
+from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
     BOT, _clean, install, ready,
 )
@@ -62,8 +64,8 @@ def _waits() -> set:
 
 @pytest.mark.parametrize("word", ["CANCELED", "Cancelled", "canceled", "DISCARDED"])
 def test_a_cancelled_change_is_abandoned_everywhere(tmp_path, word):
-    server = FollowServer()
-    src = make(server, Clock(), tmp_path)
+    server, clock = FollowServer(), Clock()
+    src = make(server, clock, tmp_path)
     server.add_change(CR, 2)
     thread = asyncio.run(src._thread(asyncio.run(src._cr_info(CR)), 2))
     server.changes[CR]["status"] = word
@@ -73,9 +75,13 @@ def test_a_cancelled_change_is_abandoned_everywhere(tmp_path, word):
     assert asyncio.run(src.followups("bot1", follow)) == ([], {f"crux:{CR}": {"why": "abandoned", "revision": 2}})
     # nor is it reviewed when the queue still lists it
     server.queue = page([queue_row(CR, 2)])
+    server.calls.clear()
     for _ in range(2):
         assert asyncio.run(src.pending("bot1", {}, stable_after_s=0))[0] == []
+        assert asyncio.run(src.outstanding("bot1", {}, stable_after_s=0)) == 0, "and wakes nobody"
+    assert len([1 for _n, a in server.calls if a.get("action") == "get-cr-info"]) == 1, "asked about once"
     server.changes[CR]["status"] = "OPEN"
+    clock.t += crux.GONE_FOR_S
     assert [t.id for t in asyncio.run(src.pending("bot1", {}, stable_after_s=0))[0]] == [f"crux:{CR}@2"]
 
 
@@ -160,13 +166,15 @@ def test_a_newer_revision_is_named_and_waits_for_the_bot(client):
     live.facts = {"revision": 3}
     _refresh()
     got = _table(client)["CR-1"]
-    assert (got["newest"], got["revision"], got["advice"]) == (3, 2, "wait_bot")
-    assert _waits() == {"approve:crux:CR-1"}, "still the person's to approve"
+    assert (got["newest"], got["revision"], got["advice"], got["waits"]) == (3, 2, None, False)
+    assert got["held"] and got["unread"] is None, "it is told apart, and stays among the reviewed"
+    assert _waits() == set(), "nobody is asked about a version the Bot did not read"
     # the Bot reviewed it: the row is that review's, and approval is offered again
     _put("review", _now(), stage="done", outcome="done", thread="crux:CR-1@3", key="crux:CR-1", source="crux",
          change="CR-1", revision=3, status="open", refs=[], comments=[])
     got = _table(client)["CR-1"]
-    assert (got["revision"], got["newest"], got["advice"]) == (3, 3, "approve")
+    assert (got["revision"], got["newest"], got["advice"], got["held"]) == (3, 3, "approve", None)
+    assert _waits() == {"approve:crux:CR-1"}
 
 
 def test_the_sources_say_the_current_revision(tmp_path):

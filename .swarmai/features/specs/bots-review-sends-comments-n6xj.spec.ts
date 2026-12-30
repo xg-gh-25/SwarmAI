@@ -11,7 +11,7 @@ test('a review Bot sends its comments to the author when the person turns it on'
   let row = await open();
   // what it reviews: the whole queue of the source its definition names, from its acceptance on
   await expect(row.getByTestId('bot-every-change-crux')).toContainText('Internal review system: every change you are asked to review');
-  await expect(row.getByTestId('bot-every-change-crux')).toContainText('older ones are not reviewed');
+  await expect(row.getByTestId('bot-every-change-crux')).toContainText('of older ones, only what is still open and waits for your approval');
   await expect(row.getByTestId('bot-scope-count')).toHaveCount(0);      // no Brain binds a package here
   // nobody chose: it only writes drafts
   await expect(row.getByTestId('bot-publish-toggle')).toHaveAttribute('aria-checked', 'false');

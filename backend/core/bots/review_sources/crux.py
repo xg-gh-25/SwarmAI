@@ -46,8 +46,8 @@ reply alone wakes the Bot, and it keeps waking it until a finished review saw th
 (``answered`` in the Bot's own ledger): this source keeps no record of what it woke a Bot
 for.
 **A change's status** (``_status``) is ``get-cr-info``'s ``merged`` flag, else its status
-word, compared upper-cased: ``ABANDONED_STATUSES`` (the site says ``CANCELED``) is
-abandoned, ``OPEN_STATUSES`` open, and any other word ``unknown``, never open
+word, compared upper-cased: ``MERGED_STATUSES`` (the site says ``SHIPPED``, also before the
+flag is set) is merged, ``ABANDONED_STATUSES`` (``CANCELED``) is abandoned, ``OPEN_STATUSES`` open, and any other word ``unknown``, never open
 (``inputs.unknown_status`` logs it once). An abandoned change is not pending either.
 **The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``: the
 change's status, its current ``revision``, who approved it (``approved_by``,
@@ -61,7 +61,7 @@ a merged or abandoned one ``changed_at`` (``lastUpdatedAt``), and
 the answer has it.
 It also asks ``queue`` (the reviewer queue page with ``canceled=true``, one read a round:
 the status, title, author and approvers of every change of the week, also of those no Bot
-reviewed), ``change_state``'s ``gates`` (the approval rules and the required checks that
+reviewed; the same read the checks make), ``change_state``'s ``gates`` (the approval rules and the required checks that
 have not passed), ``approvers_at`` (who approved an older revision) and ``own_comments``
 (what the person wrote by hand).
 **After the merge** (``core.bots.review_after_merge``): ``file_now(thread, file)`` is the
@@ -76,8 +76,7 @@ are read for the same days and their rows are merged by change id (a change in b
 person being its author and a watcher, is one change, never reviewed twice); every rule
 below (stability, ``options.packages``, the cursor, the per-change state) applies to the
 merged rows alike, so turning the option on brings the person's own changes that are
-already stable and inside a Bot's floor (and the queue's look-back) at its next wake, as
-a change newly in the reviewer queue does. ``parse_queue`` reads either page's markdown table by column name
+already stable and inside a Bot's floor (and the queue's look-back) at its next wake. ``parse_queue`` reads either page's markdown table by column name
 (``ID``, ``Revision``, ``Status``; every other column is ignored, so the own page's table,
 which has no ``Author`` column, reads the same; a ``|`` inside a link's text, as a title's
 unescaped one, is not a cell border: ``_cells``), checks that every row has the header's
@@ -93,24 +92,31 @@ options (``set_alias``, validated by one read of the queue, both pages when
 (``options["alias"]``, ``options["host"]``), never from an environment variable or the OS
 user. The repository names no review host.
 
-**When a revision is pending** (§3.7): it is merged, or the change's ``lastUpdatedAt``
-is at least ``STABLE_S`` old and the previous queue read saw the same revision. The first
-run looks back ``FIRST_RUN_S`` (24 hours): for ``pending`` and ``outstanding`` that floor
-is per Bot (24 hours before its first read for that Bot, and never more than 24 hours
-back while its cursor is None).
-``options["packages"]``, when given, keeps only changes touching one of those packages.
-A Bot whose person wants every change of this queue reviewed (``every_since``, the moment they
-confirmed it) gets the whole queue, whatever the packages, and only revisions made at or
-after that moment: ``get-cr-info``'s ``createdAt`` is its latest revision's own (measured
-2026-12-30 on a change of four revisions), so a comment on, or the merge of, a revision that was
-there already, which moves ``lastUpdatedAt``, does not make it new.
-The small read state (the revision each change had at the last read, each Bot's floor,
-the facts of each queued change) is kept in the app data dir (``state_dir``), never in
+**When a revision is pending** (§3.7): its change is merged, or it was made at least
+``STABLE_S`` ago. When it was made is ``get-cr-info``'s ``createdAt``, its latest revision's own
+(measured 2026-12-30 on a change of four revisions); without it, no later than it was first seen
+here. What touches the change after that (a check, an approval, a comment moves
+``lastUpdatedAt``) does not make the wait start over. One found too new is told to the runtime
+with the seconds left (``next_look``).
+**Which ones** (``_scan``): every open change the page may ask the person about
+(``_waits_for_person``), whenever its revision was made. Of the rest (merged, the person's own,
+approved by them already) only what is new: last updated after the Bot's floor, which is per Bot
+(``FIRST_RUN_S``, 24 hours, before its first read, and never more than 24 hours back while its
+cursor is None), and for a Bot whose person wants every change of this queue reviewed
+(``every_since``, the moment they confirmed it) a revision made at or after that moment, so that
+the merge of one that was there already does not make it new. Such a Bot gets the whole queue,
+whatever the packages; else ``options["packages"]``, when given, keeps only changes touching one of them.
+**How often** (``pace``): the list is one read, shared by the check, the wake and the page's
+round; ``get-cr-info`` is asked once per revision, and once more by the wake that takes it. A
+followed change's replies move nothing the list shows, so they are read once per
+``FOLLOW_EVERY_S``. A rate limit makes all of it quiet for a while.
+The small read state (what was learned of each queued change's revision, each Bot's floor) is
+kept in the app data dir (``state_dir``), never in
 the workspace. It holds nothing about what a Bot was woken for or reviewed: that is the
 Bot's cursor, in its ledger (``core.bots.review.handled``).
 
 **Online and outstanding** (design 2026-12-14-bots-restart-reconcile R1): ``connect``
-starts the server and reads the queue once, over the same widest window ``outstanding``
+starts the server and reads the queue once, the same rows ``outstanding``
 reads (``LOOKBACK_DAYS``), so a connect that succeeds never reports a queue healthy that a
 check cannot read (a sign-in that expired raises
 ``SourceAuthError``); ``outstanding(bot_id, done, follow=..., stable_after_s=...)`` says
@@ -214,7 +220,10 @@ from core.bots.inputs import (
     REPLY_MAX, TICKET_PEOPLE, BotThread, ReviewComment, register_review_source, review_sources, unknown_status,
 )
 from core.inbox.sources.base import SourceAuthError
-from core.inbox.sources.common import ItemUnreadable, RateLimited, SourceUnavailable, looks_like_auth_failure
+from core.bots.review_sources.pace import Pace, soonest
+from core.inbox.sources.common import (
+    ItemUnreadable, RateLimited, SourceUnavailable, looks_like_auth_failure, rate_limit_from_text,
+)
 from core.mcp_stdio_client import MCP_HANG_S
 
 logger = logging.getLogger(__name__)
@@ -223,11 +232,22 @@ SOURCE = "crux"
 DEFAULT_SERVER = "builder-mcp"
 # The review system's own sign-in command; the server signs in with it (design §9).
 AUTH_FIX = "run mwinit -f"
-#: a revision unchanged this long (and seen by the previous read) is stable
+#: a revision made this long ago is stable
 STABLE_S = 600
+#: how often the changes the Bot follows are read for replies: nothing the queue shows moves
+#: when somebody replies, so each costs its own reads
+FOLLOW_EVERY_S = 300
+#: how long a change that is cancelled, though its row in the queue does not say so yet, is not
+#: asked about again
+GONE_FOR_S = 300
+#: how many changes one ``pending`` gives, the last moved first: each costs reads of its own, and a
+#: read the site refuses gives none, so a long backlog read at once would never be reviewed. The
+#: wake asks again while it reviews
+TAKES = 12
 #: how far back the first queue read looks
 FIRST_RUN_S = 24 * 3600
-#: how far back a later queue read looks
+#: how far back a queue read looks, and how lately an open change must have moved to be
+#: reviewed whenever it was made (the page's own window, ``review_table.DAYS``)
 LOOKBACK_DAYS = 7
 MAX_TICKETS = 5
 MAX_TICKET_TRIES = 10
@@ -239,6 +259,9 @@ MAX_STEERING_READS = 80
 READ_ACTIONS = frozenset({"get-cr-info", "get-cr-comments", "get-approval-status"})
 #: get-cr-info statuses of a change given up on (CANCELED is measured, the others not)
 ABANDONED_STATUSES = frozenset({"CANCELED", "CANCELLED", "DISCARDED", "ABANDONED", "CLOSED", "WITHDRAWN"})
+#: of one merged (measured: the queue page's word, and ``get-cr-info``'s, also before its
+#: ``merged`` flag is set)
+MERGED_STATUSES = frozenset({"SHIPPED", "MERGED"})
 #: and of one still in review (OPEN is measured; the queue page lists open and pending ones)
 OPEN_STATUSES = frozenset({"OPEN", "PENDING"})
 #: changes one reply may name (``changes_named``)
@@ -337,6 +360,7 @@ class QueueRow:
     author: str = ""
     approved_by: tuple[str, ...] = ()       # of this revision
     updated_at: Optional[str] = None        # ISO; None when the page's time is not one read here
+    asked: bool = True      # from the reviewer queue; False: only from the person's own page
 
 
 @dataclass(frozen=True)
@@ -499,6 +523,16 @@ def parse_queue(markdown: str) -> list[QueueRow]:
     if len(rows) != count:
         raise QueueFormatError(f"queue page lists {len(rows)} rows but cr_count says {count}")
     return rows
+
+
+def _newest(rows: list[QueueRow]) -> list[QueueRow]:
+    """One row per change, its newest revision's (one page may list a change twice, for the
+    person as reviewer and as watcher)."""
+    latest: dict[str, QueueRow] = {}
+    for row in rows:
+        if row.change not in latest or row.revision >= latest[row.change].revision:
+            latest[row.change] = row
+    return list(latest.values())
 
 
 def _queue_days(now: float, back: timedelta) -> tuple[str, str]:
@@ -774,7 +808,8 @@ def load_options(state_dir: Optional[Path] = None) -> dict:
 
 class CruxReviewSource:
     WORK = "review"
-    POLL_EVERY_S = 300
+    #: one page read a check, shared with the page's round (``pace``)
+    POLL_EVERY_S = 60
 
     def __init__(self, options: Optional[dict] = None, *, client: Any = None,
                  state_dir: Optional[Path] = None, clock: Callable[[], float] = time.time) -> None:
@@ -792,6 +827,12 @@ class CruxReviewSource:
         self._state_dir = state_dir
         self._clock = clock
         self._lock = asyncio.Lock()
+        self.pace = Pace(SOURCE, clock)
+        self.queue_age = 0.0        # of the list ``queue`` gave last, in seconds
+        #: Bot -> seconds from its last check until a revision's wait is over (``next_look``)
+        self._soon: dict[str, Optional[float]] = {}
+        #: Bot -> (the changes it follows, when their replies were read, how many wait)
+        self._followed: dict[str, tuple[Any, float, int]] = {}
         self._schemas: Optional[dict[str, dict]] = None
         self._replaced = False      # install replaced it: a server it starts now is stopped
 
@@ -927,6 +968,14 @@ class CruxReviewSource:
             return SourceAuthError(f"MCP server {self.server_id}: login expired", fix=AUTH_FIX)
         return None
 
+    def _limited(self, text: str) -> Optional[RateLimited]:
+        """The site limits our reads (*text* says so): quiet from now on (``pace``). A file that
+        is not there may be called ``rate_limit.py``: that is no limit."""
+        limit = None if _NOT_FOUND.search(text) else rate_limit_from_text(text)
+        if limit is not None:
+            self.pace.limited(limit)
+        return limit
+
     async def _invoke(self, tool: str, args: dict) -> dict:
         """The checked call's ``tools/call`` result; a server error is raised."""
         from core.mcp_stdio_client import McpError, McpToolError
@@ -936,14 +985,14 @@ class CruxReviewSource:
         try:
             return await client.call_tool(tool, args, timeout=MCP_HANG_S)
         except McpToolError as exc:
-            raise self._auth_error(str(exc)) or ServerError(f"{tool}: {exc}") from exc
+            raise self._auth_error(str(exc)) or self._limited(str(exc)) or ServerError(f"{tool}: {exc}") from exc
         except McpError as exc:
             detail = f"{exc}\n{getattr(client, 'stderr_tail', '')}"
-            raise self._auth_error(detail) or SourceUnavailable(f"{tool}: {exc}") from exc
+            raise self._auth_error(detail) or self._limited(str(exc)) or SourceUnavailable(f"{tool}: {exc}") from exc
 
     def _status_error(self, tool: str, payload: Any) -> SourceUnavailable:
         text = json.dumps(payload, ensure_ascii=False)[:2000]
-        return self._auth_error(text) or ServerError(f"{tool}: {text}")
+        return self._auth_error(text) or self._limited(text) or ServerError(f"{tool}: {text}")
 
     async def _call(self, tool: str, args: dict) -> Any:
         """The checked call's answer parsed as data: ``structuredContent`` when given, else
@@ -1029,6 +1078,26 @@ class CruxReviewSource:
         for which in pages:
             rows.extend(await self._read_queue_page(queue_url(host, alias, start, end, page=which)))
         return rows
+
+    async def _listed(self, days: int = LOOKBACK_DAYS) -> list[QueueRow]:
+        """The reviewer queue's rows of the last *days* days, the cancelled ones too, one per
+        change: its newest revision's. One read serves every asker of the same minute (``pace``)."""
+        alias, host = self._need_identity()
+        start, end = _queue_days(self._clock(), timedelta(days=days))
+        url = queue_url(host, alias, start, end, canceled=True)
+        return _newest(await self.pace.listed(url, lambda: self._read_queue_page(url)))
+
+    async def _to_look_at(self) -> list[QueueRow]:
+        """The rows a check or a wake looks at: the reviewer queue's, then the person's own
+        page's that are not among them (``own_changes``)."""
+        rows = await self._listed()
+        if not self.own_changes:
+            return rows
+        alias, host = self._need_identity()
+        url = queue_url(host, alias, *_queue_days(self._clock(), timedelta(days=LOOKBACK_DAYS)), page=FROM_USER)
+        own = _newest(await self.pace.listed(url, lambda: self._read_queue_page(url)))
+        known = {r.change for r in rows}
+        return [*rows, *(dataclasses.replace(r, asked=False) for r in own if r.change not in known)]
 
     async def _read_queue_page(self, url: str) -> list[QueueRow]:
         text = await self._read_site(url)
@@ -1143,90 +1212,104 @@ class CruxReviewSource:
     def _load_state(self) -> dict:
         data = _read_json(self._state_path())
         state = data if isinstance(data, dict) else {}
-        state.setdefault("seen", {})
         state.setdefault("known", {})
         state.setdefault("bots", {})
         # what an earlier build kept of what it woke the Bots for: no longer read (the
-        # Bot's own cursor is the record), dropped at the next save
-        for old in ("reported", "reported_by_wait", "replied", "since"):
+        # Bot's own cursor is the record) and which revision a read before saw, dropped at the
+        # next save
+        for old in ("reported", "reported_by_wait", "replied", "since", "seen"):
             state.pop(old, None)
         return state
+
+    def _save_state(self, state: dict) -> None:
+        """Write the read state, unless it is what the file holds (most checks learn nothing)."""
+        if state != _read_json(self._state_path()):
+            _write_json(self._state_path(), state)
 
     def _need_identity(self) -> tuple[str, str]:
         if not self.alias or not self.host:
             raise SourceUnavailable("crux: no alias or review host set; enter them once in the source options")
         return self.alias, self.host
 
+    def _waits_for_person(self, row: QueueRow, facts: dict) -> bool:
+        """The change is one the page may ask the person about (``review_table``): open, in their
+        reviewer queue, not their own, its current revision not approved by them, moved within the
+        page's window. It is reviewed whenever its revision was made."""
+        moved = max(_epoch(row.updated_at) or 0.0, _seconds(float(facts.get("updated_at") or 0)))
+        return row.asked and _word_status(row.status) == "open" and row.author.lower() != self.alias \
+            and self.alias not in {a.lower() for a in row.approved_by} and moved >= self._clock() - LOOKBACK_DAYS * 86400
+
     async def _scan(self, state: dict, floor: float, skip: Callable[[str, int], bool],
                     stable_s: float = STABLE_S, *, first_only: bool = False,
-                    every_since: Optional[float] = None) -> list[tuple[_Change, int]]:
-        """The stable pending revisions in the queue (module docstring) last updated at or
-        after *floor* whose change and queue revision *skip* does not rule out; updates
-        *state* (the caller saves it, also when the scan fails or is cancelled).
-        *first_only*: stop at the first one found (``outstanding`` only asks whether any
-        waits). *every_since*: every change of the queue, and no revision made before it.
+                    every_since: Optional[float] = None) -> tuple[list[Any], Optional[float]]:
+        """``(the changes whose current revision is pending, seconds until the next one's wait
+        is over)`` (module docstring, When a revision is pending), of those whose change and
+        revision *skip* does not rule out; updates *state* (the caller saves it, also when the
+        scan fails or is cancelled). *first_only*: stop at the first one found (``outstanding``
+        only asks whether any waits; it may be None there). *every_since*: every change of the queue, whatever its packages.
 
-        A scan cut short (*first_only*, a failed call, a cancellation) keeps what it saw:
-        each change it reached has its new ``seen`` and ``known`` entry, and a change it did
-        not reach keeps its last ``seen`` revision, so the next scan goes on from there and
-        a change's stability count is never reset by a scan that did not look at it.
-
-        ``state["known"]`` keeps each queued change's revision, ``lastUpdatedAt`` and
-        packages from its last ``get-cr-info``: a change whose queued revision is the known
-        one and that the known facts already rule out (updated before *floor*, outside
-        ``options.packages``) costs no call. A revision does not get older, so a known
-        ``lastUpdatedAt`` before the floor stays before it."""
-        alias, host = self._need_identity()
-        now = self._clock()
+        ``state["known"]`` keeps what ``get-cr-info`` said of each queued change's revision (when
+        it was made, its packages): a revision is asked about once, however often its row is
+        touched after that, and once more by the wake that takes it. A scan cut short keeps what
+        it learned."""
+        now, known, out, waits = self._clock(), state["known"], [], []
         packages = frozenset() if every_since is not None else self.packages
-        if every_since is not None:
-            floor = max(floor, every_since)
+        since = floor if every_since is None else max(floor, every_since)
+        rows = await self._to_look_at()
 
-        def made(facts: dict) -> float:
-            return float(facts.get("created_at") or facts.get("updated_at", 0))
-        back = min(max(timedelta(seconds=now - floor), timedelta(0)), timedelta(days=LOOKBACK_DAYS))
-        rows = await self._read_queue(alias, host, *_queue_days(now, back))
-        latest: dict[str, int] = {}
-        # merged by change id: a change can be listed twice in one page (reviewer and
-        # watcher) or in both pages (the person's own change they also watch)
-        for row in rows:
-            latest[row.change] = max(row.revision, latest.get(row.change, 0))
-        prev_seen: dict = state["seen"]
-        known: dict = state["known"]
-        seen: dict[str, int] = {}
-        out: list[tuple[_Change, int]] = []
-        try:
-            for change, queued in sorted(latest.items()):
-                if skip(change, queued):
-                    seen[change] = queued
-                    continue
-                facts = known.get(change)
-                if isinstance(facts, dict) and facts.get("revision") == queued and (
-                        float(facts.get("updated_at", 0)) < floor
-                        or (every_since is not None and made(facts) < every_since)
-                        or (packages and not packages & set(facts.get("packages") or ()))):
-                    seen[change] = queued
-                    continue
-                info = await self._cr_info(change)
-                seen[change] = info.revision
-                known[change] = {"revision": info.revision, "updated_at": info.updated_at,
+        async def learn(row: QueueRow) -> tuple[_Change, dict]:
+            info = await self._cr_info(row.change)
+            old = known.get(row.change)
+            seen = old.get("seen_at") if isinstance(old, dict) and old.get("revision") == info.revision else None
+            known[row.change] = {"revision": info.revision, "updated_at": info.updated_at,
                                  "created_at": _seconds(info.created_at) if info.created_at else None,
-                                 "packages": list(info.packages)}
-                if info.updated_at < floor or _status(info) == "abandoned":
+                                 "packages": list(info.packages), "seen_at": seen or now, "status": _status(info)}
+            return info, known[row.change]
+        for row in sorted(rows, key=lambda r: (-(_epoch(r.updated_at) or 0.0), r.change)):
+            if len(out) >= TAKES:
+                break
+            status = _word_status(row.status)
+            if status == "abandoned" or skip(row.change, row.revision):
+                continue
+            facts, info = known.get(row.change), None
+            if not isinstance(facts, dict) or not facts.get("revision") or facts["revision"] < row.revision:
+                if status == "merged" and row.updated_at and _epoch(row.updated_at) < since:
+                    continue        # merged before: nothing of it was made since
+                info, facts = await learn(row)
+                if skip(row.change, facts["revision"]):
                     continue
-                if every_since is not None and made(known[change]) < every_since:
+            if facts.get("status") == "merged":
+                status = "merged"       # the page may lag behind; a change does not leave merged
+            if facts.get("status") == "abandoned":
+                if now - float(facts.get("gone_at") or 0) < GONE_FOR_S:
                     continue
-                if packages and not packages & set(info.packages):
+                if info is None:
+                    info, facts = await learn(row)      # it may have been opened again
+                if facts["status"] == "abandoned":
+                    facts["gone_at"] = now              # its row says so later
                     continue
-                stable = info.merged or (now - info.updated_at >= stable_s and prev_seen.get(change) == info.revision)
-                if stable:
-                    out.append((info, info.revision))
-                    if first_only:
-                        break
-        finally:
-            state["seen"] = {**{c: r for c, r in prev_seen.items() if c in latest and c not in seen}, **seen}
-            state["known"] = {c: f for c, f in known.items() if c in latest}
-        return out
+            # when it was made; without the site's word, no later than it was first seen here
+            made = facts.get("created_at") or min(_seconds(float(facts["updated_at"])), facts.get("seen_at") or now)
+            if (status == "merged" or not self._waits_for_person(row, facts)) and (
+                    _seconds(float(facts["updated_at"])) < floor or every_since is not None and made < every_since):
+                continue
+            if packages and not packages & set(facts.get("packages") or ()):
+                continue
+            if status != "merged" and now - made < stable_s:
+                waits.append(made + stable_s - now)
+                continue
+            if first_only:
+                return [info], None
+            if info is None:
+                info, facts = await learn(row)
+                made = facts.get("created_at") or made
+                if facts["status"] not in ("merged", "abandoned") and now - made < stable_s:
+                    waits.append(made + stable_s - now)      # a newer one came since the page was read
+                    continue
+            if facts["status"] != "abandoned":
+                out.append(info)
+        state["known"] = {c: f for c, f in known.items() if c in {r.change for r in rows}}
+        return out, soonest(waits)
 
     # -- the §8 contract --------------------------------------------------
 
@@ -1234,17 +1317,16 @@ class CruxReviewSource:
         return bool(self.alias and self.host)
 
     async def connect(self) -> None:
-        """Start the server and read the queue once (module docstring, Online), over the
-        widest window ``outstanding`` reads: a connect that succeeds is the health report
+        """Start the server and read the queue once (module docstring, Online), the rows
+        ``outstanding`` reads: a connect that succeeds is the health report
         that clears an earlier failure, so it must read every row a check reads (a
         narrower read once called a queue healthy for days while every check failed on
         an older row). Raises ``SourceAuthError`` for a sign-in that expired,
         ``SourceUnavailable`` when the alias or host is not set or the queue cannot be read."""
-        alias, host = self._need_identity()
-        await self._read_queue(alias, host, *_queue_days(self._clock(), timedelta(days=LOOKBACK_DAYS)))
+        await self._to_look_at()
 
     def _floor(self, state: dict, bot_id: str, cursor: Any) -> float:
-        """The Bot's floor (module docstring, When a revision is pending); kept in *state*."""
+        """The Bot's floor (module docstring, Which ones); kept in *state*."""
         now = self._clock()
         bots: dict = state["bots"]
         if not isinstance(bots.get(bot_id), (int, float)):
@@ -1270,23 +1352,32 @@ class CruxReviewSource:
         """Whether anything waits for this Bot (module docstring, Online): 1 when a stable
         revision newer than *cursor*'s does (the scan stops at the first, so a backlog of
         hundreds of changes costs one check a few calls, never one call per change), else
-        the follow-up threads of *follow*; what ``pending`` and ``followups`` would give,
+        the follow-up threads of *follow*, read once per ``FOLLOW_EVERY_S``; what ``pending`` and ``followups`` would give,
         read without a review page. The runtime wakes a Bot on any count above 0."""
         last = self._done_at(cursor)
+        self._soon.pop(bot_id, None)        # a scan that fails leaves none that is over
         async with self._lock:
             state = self._load_state()
             floor = self._floor(state, bot_id, cursor)
             try:
-                found = await self._scan(state, floor, lambda c, r: last(c) >= r,
-                                         STABLE_S if stable_after_s is None else float(stable_after_s),
-                                         first_only=True, every_since=_epoch(every_since))
+                found, self._soon[bot_id] = await self._scan(
+                    state, floor, lambda c, r: last(c) >= r,
+                    STABLE_S if stable_after_s is None else float(stable_after_s),
+                    first_only=True, every_since=_epoch(every_since))
             finally:
-                _write_json(self._state_path(), state)
-        count = len(found)
-        if follow and not count:
-            threads, _stops = await self.followups(bot_id, follow)
-            count += len(threads)
+                self._save_state(state)
+        if found or not follow:
+            return len(found)
+        of, at, count = self._followed.get(bot_id, (None, 0.0, 0))
+        if of != follow or self._clock() - at >= FOLLOW_EVERY_S:
+            count = len((await self.followups(bot_id, follow))[0])
+            self._followed[bot_id] = (follow, self._clock(), count)
         return count
+
+    def next_look(self, bot_id: str) -> Optional[float]:
+        """Seconds from the Bot's last ``outstanding`` or ``pending`` until the wait of a revision it found too
+        new is over; None when there is none."""
+        return self._soon.get(bot_id)
 
     async def _replies(self, change: str, refs: list[str], revision: int) -> list[str]:
         """The refs of the replies under *refs* (``parentRef``) by someone other than the
@@ -1320,7 +1411,7 @@ class CruxReviewSource:
         args = {"action": "get-approval-status", "cr": change, **({"revision": revision} if revision else {})}
         try:
             inner = await self._call("CodeReviewReadActions", args)
-        except SourceAuthError:
+        except (SourceAuthError, RateLimited):
             raise
         except SourceUnavailable as exc:
             # a server without the read: following goes on
@@ -1352,18 +1443,16 @@ class CruxReviewSource:
     async def queue(self, bot_id: str, days: int, *, every: bool = False) -> list[dict]:
         """The person's reviewer queue of the last *days* days, for the Bots page's table: per
         change ``{"change", "revision", "status", "title", "author", "approved_by",
-        "updated_at", "url", "you"}``, cancelled ones too; whatever its packages, so *every* changes nothing. One page read; it changes nothing
-        ``pending`` keeps, so it never moves what is reviewed."""
+        "updated_at", "url", "you"}``, cancelled ones too; whatever its packages, so *every* changes
+        nothing. One page read, shared with the checks (``pace``); it changes nothing ``pending``
+        keeps, so it never moves what is reviewed."""
         alias, host = self._need_identity()
-        start, end = _queue_days(self._clock(), timedelta(days=days))
-        latest: dict[str, QueueRow] = {}
-        for row in await self._read_queue_page(queue_url(host, alias, start, end, canceled=True)):
-            if row.change not in latest or row.revision >= latest[row.change].revision:
-                latest[row.change] = row
+        rows = await self._listed(days)
+        self.queue_age = self.pace.age
         return [{"change": r.change, "revision": r.revision, "status": _word_status(r.status),
                  "title": r.title, "author": r.author, "approved_by": list(r.approved_by),
                  "updated_at": r.updated_at, "url": review_url(host, r.change), "you": alias}
-                for r in latest.values()]
+                for r in rows]
 
     async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
         """The follow-up threads and the stops of the changes in *follow* (module
@@ -1403,7 +1492,7 @@ class CruxReviewSource:
                 if not replies:
                     continue
                 base = await self._thread(now, revision)
-            except SourceAuthError:
+            except (SourceAuthError, RateLimited):
                 raise
             except SourceUnavailable as exc:
                 # this change waits for the next wake; the others go on
@@ -1419,24 +1508,28 @@ class CruxReviewSource:
         """The stable revisions newer than *cursor*'s (§8). The floor is per Bot: on its
         first run (cursor None) 24 hours back from now, kept in the read state so its later
         wakes, whose cursor is a dict, do not reach further back. A change whose review
-        page already shows a newer revision is left for a later read."""
+        page already shows a newer revision is left for a later read. At most ``TAKES`` of them."""
         last = self._done_at(cursor)
+        self._soon.pop(bot_id, None)        # a scan that fails leaves none that is over
         async with self._lock:
             state = self._load_state()
             floor = self._floor(state, bot_id, cursor)
             try:
-                found = await self._scan(state, floor, lambda c, r: last(c) >= r,
-                                         STABLE_S if stable_after_s is None else float(stable_after_s),
-                                         every_since=_epoch(every_since))
+                found, self._soon[bot_id] = await self._scan(state, floor, lambda c, r: last(c) >= r,
+                                                             STABLE_S if stable_after_s is None else float(stable_after_s),
+                                                             every_since=_epoch(every_since))
             finally:
-                _write_json(self._state_path(), state)
+                self._save_state(state)
         threads = []
-        for info, rev in found:
+        for info in found:
+            rev = info.revision
             try:
                 threads.append(await self._thread(info, rev))
             except RevisionMoved as exc:
                 logger.info("crux: %s left for a later read (%s)", info.change, exc)
             except RateLimited:
+                if threads:
+                    break       # what was read is reviewed; the rest still waits
                 raise
             except SourceUnavailable as exc:
                 # one change's page is that change's problem: the others go on, and its
@@ -1511,12 +1604,12 @@ class CruxReviewSource:
         for other in [c for c in dict.fromkeys(_NAMED.findall(text)) if c != change][:MAX_NAMED]:
             try:
                 info = await self._cr_info(other)
-            except SourceAuthError:
+            except (SourceAuthError, RateLimited):
                 raise
             except SourceUnavailable as exc:
                 logger.info("crux: %s, named in a reply, not read (%s)", other, exc)
                 continue
-            if info.merged and package in info.packages:
+            if _status(info) == "merged" and package in info.packages:
                 out.append({"change": other, "url": review_url(self.host, other), "at": _iso(info.updated_at)})
         return out
 
@@ -1711,7 +1804,7 @@ class CruxReviewSource:
                                                                    "publish": False})
                 except CallRefused:
                     raise
-                except (SourceAuthError, ServerError) as exc:   # the server refused: not written
+                except (SourceAuthError, ServerError, RateLimited) as exc:   # the server refused: not written
                     if not refs:
                         raise
                     raise DraftsPartlyWritten(f"crux: a draft on {change} failed: {exc}", refs,
@@ -1873,14 +1966,13 @@ def _checks(analyzers: Any) -> Optional[list[dict]]:
 
 def _status(info: _Change) -> str:
     """The change's status (module docstring, A change's status)."""
-    return "merged" if info.merged else _word_status(info.status, shipped=False)
+    return "merged" if info.merged else _word_status(info.status)
 
 
-def _word_status(status: str, *, shipped: bool = True) -> str:
-    """What a status word says; *shipped*: ``SHIPPED`` is merged (the queue page's row, which
-    has no flag for it)."""
+def _word_status(status: str) -> str:
+    """What a status word says, of the queue page's row or of ``get-cr-info``."""
     word = (status.split() or [""])[0].upper()
-    if shipped and word == "SHIPPED":
+    if word in MERGED_STATUSES:
         return "merged"
     if word in ABANDONED_STATUSES:
         return "abandoned"

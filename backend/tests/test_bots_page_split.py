@@ -228,13 +228,13 @@ def test_a_review_bots_card_holds_its_pages_count(monkeypatch):
     from types import SimpleNamespace
 
     from routers import bots as bots_router
-    monkeypatch.setattr(bots_router, "_review_table", lambda bot, days: {"rows": [
+    monkeypatch.setattr(bots_router, "_review_table", lambda bot, days, **kw: {"rows": [
         {"key": "crux:1", "waits": True}, {"key": "crux:2", "waits": False}]})
     reviews, other = SimpleNamespace(inputs=["code_review"]), SimpleNamespace(inputs=["inbox"])
     assert bots_router._review_keys("b", reviews) == {"approve:crux:1"}
     assert bots_router._review_keys("b", other) == frozenset()
 
-    def broken(bot, days):
+    def broken(bot, days, **kw):
         raise RuntimeError("no store")
     monkeypatch.setattr(bots_router, "_review_table", broken)
     assert bots_router._review_keys("b", reviews) is None, "unknown, never a smaller count"

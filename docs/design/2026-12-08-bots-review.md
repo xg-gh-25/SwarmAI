@@ -145,17 +145,23 @@ prompt 里是方法副本（§3.6）、SOP，以及变更的说明（放在围�
 - **审哪些变更**（2026-12-30 按本人的要求改）：变更里至少有一个包在这个范围里，就整个审（`method.in_scope`）；以前要求每个包都在，混合的变更会被悄悄跳过。
 - **某个来源的每个变更都审**：`bot.yaml` 的 `review.every_change_from`（`crux`、`github` 的列表，默认没有）。列出的来源，本人队列里的变更都审，不看包；没有 Brain 绑定的包按方法和它自己的规范审。本人自己的变更仍由 `own_changes` 决定（GitHub 没有这个选项，所以接受范围以外的仓库里本人自己的 PR 不审）。
   它放宽了范围，所以和 `review` 的其他键不同：从本人确认或接受写着它的定义那一刻起才算。那一刻记在受保护的接受记录里（`every_change`），改名、恢复运行、接受新 SOP 都不会移动它；去掉再写回，或者拿掉再加回代码评审输入，都从新的那一刻算起。
-- **已经在那里的不审**：上面那一刻之前产生的 revision，不论什么包都不审，之后被评论或合入也不审；它的下一个 revision 才审。crux 用 `get-cr-info` 的 `createdAt`（实测是最新 revision 自己的创建时间，不是变更的）；GitHub 不给推送时间，所以更早打开的 PR，第一次看到的 head 算已经在那里。
+- **还开着、等本人批准的，什么时候产生的都审**（2026-12-30 第二次改）：本人队列里还没合入、不是本人的、当前版本本人没批准、7 天内动过的变更，当前 revision 一定审，不看它是不是在上面那一刻之前就有。以前不审，结果本人一点「确认」，眼前那几个反而永远没人审。这条和工作页「等你」用同一个条件（`crux._waits_for_person`、`github._chosen` 的 `waiting`，对应 `review_table` 的 `waits` / `held`），页面会列的和 Bot 会审的是同一批；只审部分包的 Bot 也一样，范围外的记一次"不审"。
+- **已经合入或关掉的，不补审**：上面那一刻之前产生的 revision，之后被评论或合入也不审；它的下一个 revision 才审。crux 用 `get-cr-info` 的 `createdAt`（实测是最新 revision 自己的创建时间，不是变更的）；GitHub 不给推送时间，所以更早打开的 PR，第一次看到的 head 算已经在那里。
 
 ### 3.7 什么时候醒
 
-- **轮询在适配器里**：默认每 300 秒读一次"待我审"的队列。队列格式认不出来，就在输入的健康状态里报错，不会当成"没有新变更"。
-- **只审稳定的 revision**：新 revision 出现后，10 分钟没再变，或者已经合入，才算待审。
+- **大约每分钟读一次队列**（2026-12-30，之前 300 秒）：整页一次读，检查、醒来和工作页的刷新共用这一次（`review_sources/pace.py`）。队列格式认不出来，就在输入的健康状态里报错，不会当成"没有新变更"。
+- **单个变更只在需要时读**：一个 revision 的事实（什么时候产生、改了哪些包）只问一次，决定审它时再问一次；GitHub 只在搜索结果说它变了时才读。评论下的回复不会让队列里的行变化，所以仍是 5 分钟看一次。
+- **等待从 revision 产生算起**：产生满 `stable_after_s`（默认 10 分钟），或者已经合入，就待审。之后的评论、检查、批准会改 `lastUpdatedAt`，但代码没变，不重新计时。crux 用 `createdAt`；GitHub 不说推送时间，取第一次看到这个 head 的时间和当时 PR 最后更新时间里早的那个，之后不再变。
+- **来早了的，到点再看**：等待没到的，适配器告诉运行时还差几秒（`next_look`），到点就查，不等下一轮。
+- **限流就退让**：评审系统说太频繁，这个来源的后台读取全部停一分钟，紧接着又来就加倍，最多一刻钟；输入不算坏，也不算一次失败的醒来。失败的醒来 5 分钟后才再试，不会每分钟失败一次。
 - **有新东西才唤醒**：轮询发现待审的变更，才调用 `input_event(kind)`（`core/bots/triggers.py:3-4`）。没有就不唤醒，账本里也不写 `quiet`。
 - **逐条记完成**：游标按变更记。一个变更审失败，只有它重试（今天的语义是整批重来，`core/bots/inputs.py:13-15`）。
-- **第一次启用**只看最近 24 小时的变更。
+- **第一次启用**：还开着等本人批准的都审（§3.6），其余只看最近 24 小时的。
 - **登录过期**：轮询读不到，就把输入标成 `auth_failed`，给一条 Needs You，写明怎么重新登录。这时不唤醒 Bot，所以不会因此进熔断（`core/bots/runner.py:523`）。
-- 一个 Bot 同时只醒一次（`triggers.py:18-22`），一次醒来里一个变更一个会话，挨个审。花费按 Bot 记进 usage ledger。
+- 一个 Bot 同时只醒一次（`triggers.py`），一次醒来里一个变更一个会话，机器有余量时同时审 3 个（`review.AT_ONCE`），同一个变更的几个版本仍然一个接一个。最新产生的先审。一次最多取 12 个变更（`crux.TAKES`，最近动过的先取），这样评审系统限流时，长长的积压也每次都能审掉一些。审的时候每分钟再看一次队列，新来的排在最前面；Bot 这时被暂停，或者它的状态读不到，就不再开新的，所以既不等积压，也不等一个很长的审查；一次醒来最多开新审查 30 分钟。花费按 Bot 记进 usage ledger。
+- **指标在审完以后算**：以前每次醒来先把一周的评论重读一遍才开始审。现在先审，再从工作页存下的结果算，没存到的才去读。
+- **时间花在哪**（2026-12-30，用假造的三天重放，`stable_after_s: 120`，见 `tests/review_day.py`）：从产生到开始审平均 11.6–14.6 分钟，其中被检查、批准触碰而重新计时 33–41%，等第一次被看到 19–21%，等下一轮 13–22%，排在同一次醒来的别的事后面（重读一周评论、别的审查）21–24%，本人设的两分钟只占 2–4%（和第一次看到重叠）。改后 p90 从 15.1–22.5 分钟降到 2.8–3.5 分钟，单个变更的读取没有增加。
 
 ### 3.8 指标
 
@@ -180,7 +186,7 @@ prompt 里是方法副本（§3.6）、SOP，以及变更的说明（放在围�
 - `min_confidence`：7–10，默认 7。低于它的发现永远不写成评论（5 及以上仍只进给本人的消息）。
 - `severities`：`SEVERITIES` 的非空子集，默认全部。其他级别的发现直接丢弃，记进 `dropped`。
 - `when_clean`：`summary`（默认，今天的行为）或 `silent`：没有一条发现过门槛时，变更上什么都不写（不调 `post_drafts`，不发布），记录的原因是 "nothing to say: no finding passed the bar"。
-- `stable_after_s`：0–1800，默认 600。新 revision 停止变化多久才审；合入的照旧立刻可审。runner 只在不是默认值时把它传给 `pending`；轮询按读这个输入的 Bot 要的每个等待各读一次，源按等待分别记"已报过"，所以等得长的 Bot 到了自己的时间也会被唤醒；一个等待读失败，别的等待找到的照样唤醒。
+- `stable_after_s`：0–1800，默认 600。新 revision 产生多久以后审（§3.7）；合入的照旧立刻可审。runner 只在不是默认值时把它传给 `pending`。
 
 这些值只会让 Bot 更安静或更早，所以不算"比最严的宽松"，也不进接受记录。`review` 里只有 `every_change_from` 放宽范围，它的规则在 §3.6。
 
@@ -302,7 +308,7 @@ Measured 2026-12-08 through builder-mcp. Ids and names below are made up; tests 
 
 Identity: the person's alias is needed for the queue URL and the own-drafts check. Use an identity the source itself provides if one exists; otherwise the person enters it once in the source's options and the adapter validates it by one queue read. Never read it from an environment variable or the OS user.
 
-Stability (design §3.7): a revision is pending when merged, or when `lastUpdatedAt` is >=10 minutes old and the revision did not change since the previous poll. Keep the adapter's small poll state in app data (not the workspace); cap the first run at 24 hours.
+Stability: design §3.7 (since 2026-12-30 counted from `createdAt`, not `lastUpdatedAt`). Keep the adapter's small poll state in app data (not the workspace); cap the first run at 24 hours.
 
 ### 9.1 Measured 2026-12-08, second round (these replace any assumption above)
 

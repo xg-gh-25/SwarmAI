@@ -33,14 +33,18 @@ it cannot be built").
   `severities` (which of `blocking`, `non-blocking`, `suggestion`, `nitpick` may be
   comments, default all), `when_clean` (`summary`, default: a review-level comment on every
   reviewed revision; `silent`: nothing at all is written on a change where no finding
-  passes the bar) and `stable_after_s` (0-1800, default 600: how long a new revision stays
-  unchanged before it is reviewed; smaller suits packages that merge within minutes). None
+  passes the bar) and `stable_after_s` (0-1800, default 600: how long after a revision was made
+  it is reviewed; smaller suits packages that merge within minutes). None
   of these is looser than the default: they only make the Bot quieter or earlier. One more
   key there widens what it reviews: `every_change_from` (a list of `crux`, the internal
   review source, and `github`; default none): every change the person is asked to review on
   that source, whatever its packages. It counts from the moment the person enables the Bot,
-  or confirms the changed definition of one that runs, and only changes made after that are
-  reviewed. Write it only when the person said they want every change. After the
+  or confirms the changed definition of one that runs; what was merged or closed before that
+  is not reviewed. Write it only when the person said they want every change. Any review Bot
+  also reviews what is still open and waits for the person's approval, whenever it was made
+  (moved in the last 7 days), so enabling one starts with those; its page asks the person only
+  about changes it has reviewed. It reviews up to three changes at a time and starts about
+  `stable_after_s` after a revision is made. After the
   Bot's comments are published it follows the change until it is merged,
   abandoned or approved: each later revision's review sees its own open comments, and an
   author's reply under one wakes a follow-up that tells the person when one looks fixed.

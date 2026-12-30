@@ -127,13 +127,18 @@ text)`` -> ``[{"change", "url", "at"}]``, the merged changes a reply names (both
 ``{key: {"why": "merged" | "abandoned" | "approved", "revision": the revision it was seen
 at}}`` for the ones no longer to follow). A review source's ``outstanding(bot_id, done, *,
 follow, stable_after_s)`` counts the stable revisions newer than *done* and the follow-up
-threads of *follow*. ``pending``
-and ``outstanding`` may take ``stable_after_s`` (a Bot's review bar: seconds a new revision stays
-unchanged before it is pending), passed only when it is not the default, and ``every_since``
+threads of *follow*, and an optional ``next_look(bot_id)`` says in how many seconds the first
+revision it left out as too new is stable. ``pending``
+and ``outstanding`` may take ``stable_after_s`` (a Bot's review bar: seconds from when a revision
+was made until it is pending, whatever touches its change meanwhile), passed only when it is not
+the default, and ``every_since``
 (an ISO time, ``core.bots.method.every_change_since``), passed only to a source of which the
 person wants every change reviewed: the source then gives its whole queue, whatever the
-packages, and only revisions made after that time (one that was there already is not given
-later either, until its change gets a newer revision). The runner owns a review input's cursor
+packages. Whenever it was made, a revision is given that the page may ask the person about: its
+change open, in their queue, not their own, not approved by them, moved within
+``review_table.DAYS``; of the rest only revisions made after that time. A source reads its queue
+through its ``pace`` (``core.bots.review_sources.pace``): one read a minute for all, none for a
+while after a rate limit (``RateLimited``: what waits still waits, and the source is not ill). The runner owns a review input's cursor
 (``{"<source>:<change>": last revision handled}``, kept per change in the ledger's
 ``review`` records and the revisions a wake left on purpose: ``core.bots.review.handled``)
 and never takes the one ``pending`` returns. The ``code_review`` input
@@ -466,8 +471,10 @@ class ReviewSources:
 
     async def connect(self) -> None:
         """Bring every set-up source online (its own ``connect()``), each reported on its
-        own (``report_health``); raises only when none of them could be read."""
+        own (``report_health``); raises only when none of them could be read. One that limits
+        its reads now is neither read nor ill: its last report stands (so in every read here)."""
         from core.inbox.sources.base import SourceAuthError
+        from core.inbox.sources.common import RateLimited
         tried = ok = 0
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
             fn = getattr(adapter, "connect", None)
@@ -478,6 +485,9 @@ class ReviewSources:
             try:
                 if callable(fn):
                     await fn()
+            except RateLimited:
+                tried -= 1
+                continue
             except SourceAuthError as exc:
                 if is_registered(CODE_REVIEW, source, adapter):
                     report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "", why=str(exc))
@@ -498,6 +508,7 @@ class ReviewSources:
         source (each source's ``outstanding``), from *cursor* (``cursor_of``). A source
         that cannot be read is reported unhealthy and counts none; another's count stands."""
         from core.inbox.sources.base import SourceAuthError
+        from core.inbox.sources.common import RateLimited
         cur = cursor if isinstance(cursor, dict) else {}
         done = cur.get("done") if isinstance(cur.get("done"), dict) else {}
         follow = cur.get("follow") if isinstance(cur.get("follow"), dict) else {}
@@ -513,6 +524,8 @@ class ReviewSources:
                      **({"every_since": every[source]} if source in every else {})}
             try:
                 n = int(await fn(bot_id, done or None, follow=mine, **extra))
+            except RateLimited:
+                continue
             except SourceAuthError as exc:
                 if is_registered(CODE_REVIEW, source, adapter):
                     report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "", why=str(exc))
@@ -526,6 +539,12 @@ class ReviewSources:
                 report_health(CODE_REVIEW, source, True)
             total += max(0, n)
         return total
+
+    def next_look(self, bot_id: str) -> Optional[float]:
+        """Seconds from the Bot's last ``outstanding`` until a revision found too new is stable
+        (each source's optional ``next_look``): the runtime asks again then."""
+        soon = [fn(bot_id) for fn in (getattr(a, "next_look", None) for a in list(_REVIEW_SOURCES.values())) if callable(fn)]
+        return min((s for s in soon if s is not None), default=None)
 
     def _source(self, thread: BotThread) -> Any:
         source = str((thread.ref or {}).get("source") or "")
@@ -546,6 +565,7 @@ class ReviewSources:
         this machine (``source_configured``) is not asked at all, so one source the person
         never set up neither fails the wake nor hides another's changes."""
         from core.inbox.sources.base import SourceAuthError
+        from core.inbox.sources.common import RateLimited
         threads: list[BotThread] = []
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
             if not await is_configured(adapter):
@@ -555,6 +575,8 @@ class ReviewSources:
                 extra = {**({} if stable_after_s is None else {"stable_after_s": stable_after_s}),
                          **({"every_since": every_since[source]} if source in (every_since or {}) else {})}
                 found, _unchanged = await adapter.pending(bot_id, cursor, **extra)
+            except RateLimited:
+                continue        # what waits there still waits
             except SourceAuthError as exc:
                 report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "",
                               why=str(exc))
@@ -588,6 +610,7 @@ class ReviewSources:
         skipped, as in ``pending``. Each stop is ``{"why", "revision"}`` (the revision the
         source saw it at, or None)."""
         from core.inbox.sources.base import SourceAuthError
+        from core.inbox.sources.common import RateLimited
         threads: list[BotThread] = []
         stops: dict[str, dict] = {}
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
@@ -598,6 +621,8 @@ class ReviewSources:
                 continue
             try:
                 found, stopped = await fn(bot_id, mine)
+            except RateLimited:
+                continue
             except SourceAuthError as exc:
                 report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "", why=str(exc))
                 continue

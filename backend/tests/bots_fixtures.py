@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+import pytest
+
 from core.bots.inputs import BotMessage, BotThread, Participant, PersonalFact
 
 BOT = "inbox-bot"
@@ -166,3 +168,11 @@ def install_research(monkeypatch, text, *, reads: Optional[list[dict]] = None,
 def actions_block(actions: list[dict], notes: Optional[list[dict]] = None) -> str:
     import json
     return "I looked.\nACTIONS\n" + json.dumps({"actions": actions, "notes": notes or []})
+
+
+@pytest.fixture(autouse=True)
+def lists_read_anew(monkeypatch):
+    """A review source's list is read again at every ask, also while a test's clock stands still
+    (that one read serves a minute's askers: tests/test_bots_review_timing.py)."""
+    from core.bots.review_sources import pace
+    monkeypatch.setattr(pace, "REUSE_S", 0.0)

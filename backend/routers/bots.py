@@ -181,7 +181,7 @@ def _review_keys(bot_id: str, defn) -> Optional[frozenset]:
         return _NO_REPLIES
     from core.bots import review_table
     try:
-        return frozenset(review_table.waiting(_review_table(bot_id, review_table.DAYS)["rows"]))
+        return frozenset(review_table.waiting(_review_table(bot_id, review_table.DAYS, why=False)["rows"]))
     except Exception as exc:  # noqa: BLE001 — unknown, never a smaller count
         logger.info("bots: the reviewed changes of %s cannot be read (%s)", bot_id, type(exc).__name__)
         return None
@@ -671,14 +671,22 @@ async def bot_report(bot_id: str) -> dict:
     return await _nav(_report, bot_id)
 
 
-def _review_table(bot_id: str, days: int) -> dict:
+def _review_table(bot_id: str, days: int, *, why: bool = True) -> dict:
+    """*why*: with the reason of each change the Bot did not review; a count needs none."""
     from core.bots import ledger, review_live, review_table, store
-    scope = store.get_accepted(bot_id).get("review_scope")
+    bot: dict = {}
+    if why:
+        from core.bots.definition import load_bot
+        from core.bots.runner import WORKING, bot_status, tries_since_of
+        ws = _workspace()
+        defn, accepted = load_bot(ws, bot_id), store.get_accepted(bot_id)
+        status, scope = bot_status(ws, bot_id, defn), accepted.get("review_scope")
+        bot = {"scope": scope if isinstance(scope, list) else None, "every": review_live.every_since(bot_id),
+               "since": tries_since_of(bot_id, accepted), "stable_after_s": defn.review.stable_after_s,
+               "working": status.state == WORKING, "stops": review_table.stops_of(status)}
     return review_table.rows(ledger.read_ledger(bot_id), review_live.load(bot_id), days=days,
                              stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s(),
-                             bot={"scope": scope if isinstance(scope, list) else None,
-                                  "every": review_live.every_since(bot_id), "paused": store.is_paused(bot_id)},
-                             queues=review_live.queues(bot_id))
+                             bot=bot, queues=review_live.queues(bot_id))
 
 
 @router.get("/{bot_id}/reviews")
@@ -698,14 +706,21 @@ async def reviewed_changes(bot_id: str, request: Request, days: int = 7) -> dict
 
 
 @router.post("/{bot_id}/reviews/refresh")
-async def refresh_reviewed_changes(bot_id: str, request: Request) -> dict:
+async def refresh_reviewed_changes(bot_id: str, request: Request, look: bool = False) -> dict:
     """The person asks for the state of the reviewed changes now: one refresh round of the
     store starts (or the one running is it) and this returns at once; the page reads the
-    table again while ``refreshing`` says so (``core.bots.review_live.start``)."""
+    table again while ``refreshing`` says so (``core.bots.review_live.start``). *look*: they
+    opened the page or came back to it: a round starts only when the last read is older than
+    a minute (``review_live.look``)."""
     _the_person(request, "refreshing a Bot's reviewed changes")
     await _nav(_bot_or_404, bot_id)
     from core.bots import review_live
-    review_live.start(bot_id, asked=True)
+    if look:
+        if not await _nav(review_live.look, bot_id):
+            return {"refreshing": False}
+        review_live.start(bot_id)
+    else:
+        review_live.start(bot_id, asked=True)
     return {"refreshing": True}
 
 

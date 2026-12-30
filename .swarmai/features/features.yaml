@@ -692,13 +692,14 @@ features:
     spec: specs/bots-inbox-bot-goal-r4wk.spec.ts
   - id: bots-review-work-page-t6vn
     title: A review Bot's page says what waits for my approval and what was reviewed
-    reach: Click Bots in the left nav, then the review Bot in the list; press a number; press See more; open a row
-    expect: Within 2 s it shows four numbers of the last 7 days, the changes that wait for my review and approval with their state, whether the Bot read them, their comments and its advice, and one table newest first; the number beside the Bot is the approval list only; a number pressed shows its changes, pressed again all; an opened row says what the Bot found in today's code, and that it is fixed or not can be said there
+    reach: Click Bots in the left nav, then the review Bot in the list; open the line under the list; press a number; press See more; open a row
+    expect: Within 2 s it shows four numbers of the last 7 days, the changes the Bot reviewed that wait for my approval with their state, their comments and its advice, and one table newest first; what the Bot has still to review is one line under the list, in no number, and opens to the titles with the reason each; the number beside the Bot is the approval list only; a number pressed shows its changes, pressed again all; an opened row says what the Bot found in today's code, and that it is fixed or not can be said there
     target: app
     owns:
       - backend/core/bots/review_table.py
       - backend/core/bots/review_live.py
       - backend/core/bots/review_after_merge.py
+      - backend/core/bots/review_sources/pace.py
       - backend/routers/bots.py
       - desktop/src/components/bots/ReviewPage.tsx
       - desktop/src/components/bots/reviewText.ts

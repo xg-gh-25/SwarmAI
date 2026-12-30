@@ -3,8 +3,12 @@ docs/design/2026-12-08-bots-review.md §3).
 
 An input whose adapter says ``WORK = "review"`` (``core.bots.inputs``; the ``code_review``
 input) gives threads that are each one revision of one change. ``core.bots.runner`` hands
-them here after its pre-check, one at a time (``review_threads``), in change and revision
-order. Each thread:
+them here after its pre-check (``review_threads``): the change whose revision was made last
+first, ``AT_ONCE`` changes at the same time where the machine has room, the threads of one change
+one after another. While they are reviewed the queue is asked again (``MORE_EVERY_S``), and what
+came since is taken next, so a revision made now waits neither for a backlog nor for a long
+review. After ``WAKE_LASTS_S`` no other review starts: the rest still waits, for the next wake.
+Each thread:
 
 1. **Which.** A thread is reviewed only when its ``ref`` names a source, a change and a
    positive revision, at least one package it names is in the review scope the person accepted
@@ -159,7 +163,7 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import unquote, urlsplit
 
 from core.bots import model_gate
@@ -168,6 +172,13 @@ from core.bots.inputs import TICKET_PEOPLE, BotThread, ReviewComment
 logger = logging.getLogger(__name__)
 
 REVIEW_DIR = ".review"
+#: the changes one wake reviews at the same time, how often it asks for new ones meanwhile (or
+#: when one's wait is over), and how long it starts reviews (module docstring)
+AT_ONCE = 3
+MORE_EVERY_S = 60.0
+WAKE_LASTS_S = 30 * 60.0
+#: how long after its start a review counts as one whose session takes memory still (``_room``)
+STARTING_S = 60.0
 REVIEW_TIMEOUT_S = 30 * 60      # a hang guard: a review session never takes this long
 #: a finding of at least this confidence becomes a comment
 COMMENT_MIN = 7
@@ -349,20 +360,33 @@ LEFT = "review_left"
 LEFT_FOLLOW = "review_left_follow"
 
 
+def _began(records: list[dict]) -> Callable[[dict], str]:
+    """When what a record tells was decided: a wake's own record at the wake's start (its
+    ``started`` record), any other when it was written."""
+    starts = {r.get("wake"): str(r.get("at") or "") for r in records if r.get("kind") == "started"}
+
+    def at(r: dict) -> str:
+        return (r.get("kind") == "wake" and starts.get(r.get("wake"))) or str(r.get("at") or "")
+    return at
+
+
 def handled(records: list[dict], since: Optional[str] = None) -> Optional[dict]:
     """``{"<source>:<change>": last revision handled}``: the cursor (``cursor``), every
     revision whose tries ran out after *since* (``failed_tries``) and every revision a wake
     after *since* left on purpose (a wake record's ``LEFT``). What no wake takes up again
     until the person resumes or accepts the Bot again (*since*), so what wakes a review Bot
-    is exactly what a wake would review. None when it is empty (the input's first run)."""
+    is exactly what a wake would review. A wake decides by what it read at its start, so one
+    that began before *since* left nothing after it, whenever it ended. None when it is empty
+    (the input's first run)."""
     out: dict[str, int] = dict(cursor(records) or {})
 
     def note(key: Any, rev: Any) -> None:
         if isinstance(key, str) and ":" in key and _pos(rev):
             out[key] = max(out.get(key, 0), int(rev))
     failed: dict[str, dict] = {}
+    began = _began(records)
     for r in records:
-        if since and str(r.get("at") or "") <= since:
+        if since and began(r) <= since:
             continue
         if r.get("kind") == "wake" and isinstance(r.get(LEFT), dict):
             for key, rev in r[LEFT].items():
@@ -388,9 +412,10 @@ def handled_follow(records: list[dict], since: Optional[str] = None) -> dict[str
     tries (``failed_tries``). What a review source counts as outstanding follow-ups, so a
     follow-up no wake will review never wakes the Bot again."""
     left: set[str] = set()
+    began = _began(records)
     for r in records:
         if r.get("kind") == "wake" and isinstance(r.get(LEFT_FOLLOW), list) \
-                and not (since and str(r.get("at") or "") <= since):
+                and not (since and began(r) <= since):
             left.update(str(x) for x in r[LEFT_FOLLOW])
     out: dict[str, dict] = {}
     for key, info in following(records).items():
@@ -428,7 +453,7 @@ def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
     narrowed to it, never widened (a package no Brain binds any more is out at once; one
     bound since waits for the person's acceptance). *every*: the sources of which every change
     is reviewed (``method.every_change_since``); the source itself leaves out what was there
-    before the person asked for it."""
+    before the person asked for it and does not wait for them."""
     from core.bots.method import in_scope
     done = cursor(records) or {}
     finished = {r.get("thread") for r in _review_records(records)
@@ -467,6 +492,18 @@ def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
         seen.add(t.id)
         out.append(t)
     return sorted(out, key=lambda t: (change_key(t), _revision(t), _follow_n(t)))
+
+
+def turns_of(threads: list[BotThread]) -> list[list[BotThread]]:
+    """*threads* (``reviewable``'s) by change, the change whose revision was made last first."""
+    def made(t: BotThread) -> float:
+        facts = t.facts or {}
+        at = _when(facts.get("made_at") or facts.get("created_at"))
+        return at.timestamp() if at else 0.0
+    of: dict[str, list[BotThread]] = {}
+    for t in threads:
+        of.setdefault(change_key(t), []).append(t)
+    return sorted(of.values(), key=lambda mine: -max(map(made, mine)))
 
 
 def _follow_n(thread: BotThread) -> int:
@@ -587,7 +624,10 @@ def following(records: list[dict]) -> dict[str, dict]:
 # ── the folder ───────────────────────────────────────────────────────────────
 
 def _safe(part: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]", "_", str(part))[:120].lstrip(".") or "_"
+    """*part* as a file name; one that had to be changed for it gets its hash, so that no two
+    changes reviewed at once share a folder (``a/b_c#1`` and ``a_b/c#1``)."""
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", str(part))[:120].lstrip(".") or "_"
+    return name if name == str(part) else f"{name}-{hashlib.sha256(str(part).encode('utf-8')).hexdigest()[:8]}"
 
 
 def review_dir(workspace: Path, bot_id: str, thread: BotThread) -> Path:
@@ -1327,23 +1367,34 @@ def _row(thread: BotThread, **fields: Any) -> dict:
 
 
 async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepted: dict,
-                         goal: str, records: list[dict],
-                         since: Optional[str] = None) -> tuple[list[dict], list[str]]:
-    """Review each of *threads* (``reviewable``'s), one at a time (module docstring).
-    Returns ``(rows for the wake record, why each failed one failed)``. Never raises for a
+                         goal: str, records: list[dict], since: Optional[str] = None,
+                         more: Optional[Callable[[dict[str, int], set[str], set[str]], Awaitable[Optional[list[BotThread]]]]] = None,
+                         ) -> tuple[list[dict], list[str]]:
+    """Review each of *threads* (``reviewable``'s), a few changes at a time (module docstring).
+    *more*, given ``{change key: the last revision taken up here}``, the changes under way and
+    the ones that wait here: the newer ones to review now, or None: start nothing more. A
+    cancellation, or a record that could not be written (raised once the reviews under way have
+    ended: none is cut off between its drafts and their record), starts none either. Returns ``(rows for the wake record, why each failed one failed)``. Never raises for a
     thread's failure: that thread's record says why and the next thread goes on. A failed
     one that used up its last try (``given_up``, *since* as for ``reviewable``) is marked
     ``given_up`` in its row and told to the person."""
     from core import executors
     from core.bots.research import brain_catalog
     catalog = await executors.run_in("bots", brain_catalog, ctx.workspace) if threads else {}
-    rows: list[dict] = []
-    failures: list[str] = []
+    done: dict[str, dict] = {}
     earlier = _review_records(records)
     # every record so far and the ones this wake writes: a later thread of the same change
     # sees what an earlier one drafted and tried to resolve
     seen = list(records)
-    for thread in threads:
+    threads, turns = list(threads), turns_of(threads)
+    loop = asyncio.get_running_loop()
+    until, stop = loop.time() + WAKE_LASTS_S, False
+    broke: Optional[BaseException] = None
+    #: each review under way: its change and when it started
+    under_way: dict[asyncio.Task, tuple[str, float]] = {}
+    asking: Optional[asyncio.Task] = None
+
+    async def review(thread: BotThread) -> dict:
         ctx.threads[thread.id] = thread
         ctx.facts[thread.id] = {"work": "review", "input": dict(thread.facts or {})}
         try:
@@ -1354,15 +1405,85 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — one change never stops the next
+            if asyncio.current_task().cancelling():     # its last words while it is cancelled: no crash
+                raise asyncio.CancelledError from exc
             logger.warning("bots review: %s review of %s crashed", ctx.bot_id, thread.id, exc_info=True)
             why = f"the review crashed ({type(exc).__name__})"
             await _final(ctx, thread, outcome="failed", reason=why)
             row = _row(thread, outcome="failed", reason=why)
-        rows.append(row)
-        if row.get("outcome") == "failed":
-            failures.append(f"{thread.id}: {row.get('reason')}")
-        if row.get("blocked"):
-            break           # no review can run now: the rest stay outstanding
+        return row
+
+    async def work(mine: list[BotThread]) -> None:
+        nonlocal stop
+        for i, thread in enumerate(mine):
+            if stop or i and loop.time() >= until:
+                break
+            row = done[thread.id] = await review(thread)
+            # no review can run now: the rest stay outstanding
+            stop = stop or bool(row.get("blocked"))
+
+    def fill() -> None:
+        while turns and not stop and loop.time() < until and len(under_way) < AT_ONCE and (not under_way or _room(
+                sum(1 for _key, at in under_way.values() if loop.time() - at < STARTING_S))):
+            mine = turns.pop(0)
+            under_way[loop.create_task(work(mine))] = (change_key(mine[0]), loop.time())
+
+    async def look() -> Optional[list[BotThread]]:
+        taken: dict[str, int] = {}
+        for t in threads:
+            taken[change_key(t)] = max(_revision(t), taken.get(change_key(t), 0))
+        return await more(taken, {key for key, _at in under_way.values()}, {change_key(mine[0]) for mine in turns})
+
+    def next_ask() -> float:
+        """When the queue is asked again after a read of it that went well: once the wait of a
+        revision it found too new is over."""
+        soon = getattr(adapter, "next_look", None)
+        wait = soon(ctx.bot_id) if callable(soon) else None
+        return loop.time() + (MORE_EVERY_S if wait is None else min(MORE_EVERY_S, max(1.0, wait)))
+    ask_at = next_ask()
+    try:
+        fill()
+        while under_way:
+            may_ask = more is not None and not stop and loop.time() < until
+            if may_ask and asking is None and loop.time() >= ask_at:
+                asking = loop.create_task(look())
+            left = max(0.0, ask_at - loop.time()) if may_ask and asking is None else None
+            await asyncio.wait([*under_way, *([asking] if asking else [])], timeout=left, return_when=asyncio.FIRST_COMPLETED)
+            for task in [t for t in under_way if t.done()]:
+                del under_way[task]
+                if task.cancelled() or task.exception() is not None:
+                    stop = True
+                    broke = broke or (asyncio.CancelledError() if task.cancelled() else task.exception())
+            if asking is not None and asking.done():
+                asked, asking, ask_at = asking, None, loop.time() + MORE_EVERY_S
+                if asked.cancelled() or asked.exception() is not None:
+                    # what waits still waits, for the next wake
+                    logger.warning("bots review: %s could not look for new changes", ctx.bot_id,
+                                   exc_info=None if asked.cancelled() else asked.exception())
+                elif asked.result() is None:
+                    stop = True         # the Bot may start nothing more, a turn's second thread neither
+                else:
+                    ask_at = next_ask()
+                    # one whose older revision is reviewed now comes again once that is over; a
+                    # queued older revision is superseded
+                    busy = {key for key, _at in under_way.values()}
+                    new = [t for t in asked.result() if change_key(t) not in busy]
+                    newer = {change_key(t) for t in new}
+                    turns[:] = [*turns_of(new), *(mine for mine in turns if change_key(mine[0]) not in newer)]
+                    threads.extend(new)
+            fill()
+    finally:
+        # also when this wake is cancelled: nothing it started outlives it, and nothing starts
+        stop = True
+        rest = [t for t in (*under_way, asking) if t is not None and not t.done()]
+        for task in rest:
+            task.cancel()
+        if rest:
+            await asyncio.gather(*rest, return_exceptions=True)
+    if broke is not None:
+        raise broke
+    rows = [done[t.id] for t in threads if t.id in done]
+    failures = [f"{r['thread']}: {r.get('reason')}" for r in rows if r.get("outcome") == "failed"]
     for row in given_up(rows, records, since):
         row["given_up"] = True
         thread = ctx.threads[row["thread"]]
@@ -1370,6 +1491,19 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
                                 "change": (thread.ref or {}).get("change"), "revision": _revision(thread),
                                 "given_up": REVIEW_TRIES, "why": str(row.get("reason") or "")})
     return rows, failures
+
+
+def _room(starting: int = 0) -> bool:
+    """Whether the machine has memory for one more session beside those that run and the
+    *starting* ones of this wake, whose sessions take none yet: a second review never takes it
+    from the person's own chats."""
+    from core import session_registry
+    from core.resource_monitor import resource_monitor
+    router = session_registry.session_router
+    if router is None:
+        return True
+    budget = resource_monitor.spawn_budget(alive_count=router.alive_count + router.staged_spawn_count())
+    return budget.can_spawn and budget.headroom_mb >= budget.estimated_cost_mb * (starting + 1)
 
 
 def source_facts(thread: BotThread) -> dict:
@@ -1764,7 +1898,8 @@ def measures(records: list[dict], states: dict[str, bool], now: datetime,
 
 
 async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict:
-    """``measures`` for *bot_id* from its ledger, the comment states read from each
+    """``measures`` for *bot_id* from its ledger, the comment states as the page's rounds last
+    read them (``review_live``: minutes old), and of the comments they do not hold read from each
     source (the ``fixed`` of its ``comment_details``, optional; a source that cannot say,
     or keeps no state for a comment, gives none). A draft is often published later by the
     person, so whether one is published is the source's to say
@@ -1789,10 +1924,16 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
         refs = [str(x) for x in r.get("refs") or []]
         if r.get("stage") != "done" or not refs or at is None or at < since or r.get("source") in signed_out:
             continue
+        kept = live.get(str(r.get("key"))) or {}
+        held = set(kept.get("refs") or ()) if isinstance(kept.get("details"), dict) else set()
+        got = {ref: {"fixed": kept["details"][ref].get("fixed"), "published": (kept.get("published") or {}).get(ref)}
+               for ref in refs if ref in held and isinstance(kept["details"].get(ref), dict)}
+        ask = [ref for ref in refs if ref not in held]
         thread = _T(id=str(r.get("thread") or ""), input="code_review", ref=record_ref(r))
         try:
             # only the states: a source skips the reads the text and replies take
-            got = await REVIEW_SOURCES.comment_details(thread, refs, text=False)
+            if ask:
+                got.update(await REVIEW_SOURCES.comment_details(thread, ask, text=False) or {})
         except SourceAuthError:
             logger.info("bots review: comment states of %s not read, the login expired", r.get("source"))
             signed_out.add(r.get("source"))
@@ -1800,7 +1941,7 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
         except Exception:  # noqa: BLE001 — that change's comments are not counted
             logger.warning("bots review: comment states of %s unreadable", thread.id, exc_info=True)
             continue
-        told = {str(ref): d for ref, d in dict(got or {}).items() if isinstance(d, dict)}
+        told = {str(ref): d for ref, d in got.items() if isinstance(d, dict)}
         states.update(fixed_states({ref: d for ref, d in told.items() if d.get("published") is not False}, refs))
         if isinstance(r.get("key"), str):
             published.setdefault(r["key"], {}).update({ref: told.get(ref, {}).get("published") for ref in refs})

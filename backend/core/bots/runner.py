@@ -58,7 +58,8 @@
    wake.
 2c. **Reviews** (an input whose work is ``review``, ``inputs.work_of``; design
    2026-12-08-bots-review §3): its threads are revisions of changes, given to
-   ``core.bots.review`` instead of ② → ④, one at a time: fetched into the Bot's
+   ``core.bots.review`` instead of ② → ④, a few at a time, the newest first, with the ones
+   that came while it reviews: fetched into the Bot's
    ``.review/`` folder, one sealed read-only session each, the REVIEW block checked and
    the review's actions decided (``core.bots.actions``) and taken, one ``review`` ledger record each. Such an
    input's cursor is the runner's (``inputs.cursor_for``, ``review.handled``: per change,
@@ -562,6 +563,23 @@ async def _followups(adapter: Any, bot_id: str, records: list[dict], write, wake
     return list(threads)
 
 
+async def _to_review(kind: str, adapter: Any, view: Any, taken: Optional[dict[str, int]] = None) -> tuple[list, dict]:
+    """The revisions a review input has for the Bot past its cursor, which is the runner's, per
+    change (``core.bots.review.handled``), and past the ones *taken* up already; and ``{source:
+    since when}`` of those it reviews every change of."""
+    from core.bots import review as review_work
+    from core.bots.inputs import cursor_for
+    at = cursor_for(kind, adapter, view) or {}
+    done = dict(at.get("done") or {})
+    for key, revision in (taken or {}).items():
+        done[key] = max(revision, done.get(key, 0))
+    # the Bot's own wait for a stable revision only when it is not the default
+    stable, every = view.definition.review.stable_after_s, at.get("every_since") or {}
+    found, _unchanged = await adapter.pending(view.bot_id, done or None, **(
+        {} if stable == review_work.STABLE_S else {"stable_after_s": stable}), **({"every_since": every} if every else {}))
+    return found, every
+
+
 async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: datetime,
                 holder: dict) -> str:
     import functools
@@ -619,7 +637,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     if not_accepted:
         base["inputs_not_accepted"] = not_accepted
     review_found: list = []
-    review_adapter = None
+    review_adapter, review_kind = None, ""
     every_since: dict = {}
     read_kinds: list[str] = []
     for kind in defn.inputs:
@@ -631,16 +649,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         reviews = work_of(adapter) == REVIEW
         try:
             if reviews:
-                # a review input's cursor is the runner's, per change (core.bots.review.handled);
-                # the Bot's own wait for a stable revision only when it is not the default
-                stable = defn.review.stable_after_s
-                extra = {} if stable == review_work.STABLE_S else {"stable_after_s": stable}
-                at = cursor_for(kind, adapter, view) or {}
-                done = at.get("done") or None
-                every_since = at.get("every_since") or {}
-                if every_since:
-                    extra["every_since"] = every_since
-                found, _unchanged = await adapter.pending(bot_id, done, **extra)
+                found, every_since = await _to_review(kind, adapter, view)
             else:
                 found, cursor = await adapter.pending(bot_id, cursor_for(kind, adapter, view))
         except Exception as exc:  # noqa: BLE001 — that input waits for the next wake; its cursor stays
@@ -648,7 +657,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             input_errors[kind] = type(exc).__name__
             continue
         if reviews:
-            review_adapter = adapter
+            review_adapter, review_kind = adapter, kind
             review_found.extend(found)
             try:
                 review_found.extend(await _followups(adapter, bot_id, records, write, wake_id))
@@ -667,8 +676,8 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     if events:
         base["events"] = events
     review_todo: list = []
+    from core.bots import method as review_method
     if review_found:
-        from core.bots import method as review_method
         scope_now = await executors.run_in("bots", review_method.review_scope, workspace)
         review_todo = review_work.reviewable(review_found, accepted, records, scope_now,
                                              since=tries_since, every=every_since)
@@ -698,31 +707,78 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                              reviews=len(review_todo))
     # open loops and tracked items that are due get one reminder a day (no research)
     reminders = await executors.run_in("bots", loops.reminders_due, records, open_items, now)
-    measures, measure_notes = await _input_measures(adapters, bot_id)
     if input_errors:
         # recorded, and the wake counts as failed (an input that stays broken is named in the
         # Bot's status and in Needs You); the digest still goes out
         base["input_errors"] = input_errors
-    changed = bool(measures) and measures != summary["last_measures"]
     digest = await _digest(adapters, trigger, summary, today)
     answered, answered_told = await _answered(
         adapters, trigger.get("kind") == "timer" or _local_day(summary.get("last_timer_at")) == today.isoformat())
     by_id = {t.id: t for t in threads}
-    weekly = await executors.run_in("bots", _weekly, records, measures, defn, now)
     ctx = executor.WakeContext(bot_id=bot_id, definition=defn,
                                workspace=workspace, wake_id=wake_id, today=today,
                                threads=by_id, open_items=open_items,
                                digest=digest, told=dict(summary.get("told") or {}),
-                               weekly=weekly, answered=answered, answered_told=answered_told,
+                               answered=answered, answered_told=answered_told,
                                open_escalations=list(summary.get("open_escalations") or []))
-    # ③' the reviews, one change at a time: fetched, one sealed read-only session each, the
+    # ③' the reviews, a few changes at a time: fetched, one sealed read-only session each, the
     # executor's checks and actions, one ledger record each (core.bots.review)
     review_rows: list[dict] = []
     review_failures: list[str] = []
+
+    async def may_work() -> Optional[Any]:
+        # the Bot's state now; None once it may not work, works by another definition, goal or
+        # acceptance than this wake (the next one takes the rest), or cannot be read: a pause
+        # nobody can see is one
+        try:
+            state = await executors.run_in("bots", _load, workspace, bot_id)
+        except Exception:  # noqa: BLE001 — the reviews under way end, nothing new starts
+            logger.warning("bots: the state of %s cannot be read, its wake starts nothing more", bot_id, exc_info=True)
+            return None
+        same = (state.definition, state.goal, state.accepted) == (defn, goal, accepted)
+        return state if same and state.status.state not in (NOT_STARTED, PAUSED, CHANGED) else None
+
+    async def more(taken: dict[str, int], under_way: set[str], queued: set[str]) -> Optional[list]:
+        # what came while this wake reviews; None once the Bot may not work any more
+        nonlocal tries_since
+        state = await may_work()
+        if state is None:
+            return None
+        since = await executors.run_in("bots", tries_since_of, bot_id, state.accepted)
+        if since != tries_since:
+            # the person resumed it meanwhile, which asks for what was left once more
+            tries_since = since
+            for left_out in (review_work.LEFT, review_work.LEFT_FOLLOW):
+                base.pop(left_out, None)
+        # what this wake left on purpose is in no record yet
+        for key, revision in (base.get(review_work.LEFT) or {}).items():
+            taken[key] = max(revision, taken.get(key, 0))
+        found, every = await _to_review(review_kind, review_adapter, BotView(
+            bot_id=bot_id, definition=state.definition, records=state.records, summary=state.summary,
+            since=since, accepted=state.accepted), taken)
+        todo = review_work.reviewable(found, state.accepted, state.records, await executors.run_in(
+            "bots", review_method.review_scope, workspace), since=since, every=every) if found else []
+        left = review_work.left_of(found, todo)
+        if left:
+            base[review_work.LEFT] = {**(base.get(review_work.LEFT) or {}), **left}
+        # a change whose older revision is reviewed now is asked for again once that is over
+        todo = [t for t in todo if review_work.change_key(t) not in under_way]
+        if todo and await may_work() is None:     # paused while the source was read
+            return None
+        work = _PROGRESS.get(bot_id)
+        count = sum(1 for t in todo if review_work.change_key(t) not in queued)     # else one takes the other's place
+        if work is not None and count:
+            work.update({k: work.get(k, 0) + count for k in ("total", "left", "reviews")})
+        return todo
+
     if review_todo:
         review_rows, review_failures = await review_work.review_threads(
             ctx, review_todo, adapter=review_adapter, accepted=accepted, goal=goal,
-            records=records, since=tries_since)
+            records=records, since=tries_since, more=more)
+    # after the reviews: its reads (every comment of the week) would hold them back
+    measures, measure_notes = await _input_measures(adapters, bot_id)
+    changed = bool(measures) and measures != summary["last_measures"]
+    ctx.weekly = await executors.run_in("bots", _weekly, records, measures, defn, now)
 
     # one change that fails while others are reviewed never fails the wake: it uses up one
     # of its tries, and its own record says why (core.bots.review.wake_failed)

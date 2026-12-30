@@ -7,7 +7,7 @@ runtime keeps fresh (``core.bots.review_live``).
 that the Bot reviewed in them: each with its newest finished review (``latest``: ``stage:
 done``, ``outcome: done``, not a follow-up), and the ones of the person's review queue
 (the store's ``queued``) the Bot never finished a review of, whose ``unread`` says why
-(``_unread``). Newest review first, then the unread ones by their last update.
+(``_why``). Newest review first, then the unread ones by their last update.
 
 **A finding** is a comment in the person's name. ``by`` says whose: ``bot`` (written by a
 review of any revision, or kept for the person by an older version's: ``ref`` None; one a
@@ -39,11 +39,21 @@ beside the Bot and the nav only read it:
 - ``approved_you``: the newest revision the person approved, ``older`` when it is not the
   current one. ``approved_by``: who approved the current one, None when not known.
 - ``waits``: open, in the person's review queue, not their own, its current revision not
-  approved by them. A row whose state could not be read lately still waits, and says so.
-  ``waiting`` gives them as the keys every count is made of.
-- ``advice`` of one that waits, first match: ``review_yourself`` (no finished review, or its
-  newest revision is one the Bot leaves out on purpose, ``_before``),
-  ``wait_bot`` (only an older revision reviewed), ``wait_fix`` (a problem in any state but
+  approved by them, **and reviewed by the Bot**. A row whose state could not be read lately still
+  waits, and says so. ``waiting`` gives them as the keys every count is made of.
+- ``held``, of one that would wait had the Bot reviewed its current revision, else None: ``{"code",
+  "why", "final"}``, why it did not (``_why``), first match: ``too_large`` (its last try at this
+  revision found that it can never be read whole: the record's ``unreadable``), ``failed`` (its
+  tries ran out, with the ``why`` of the last), ``scope`` (it touches no package the Bot was given,
+  or a wake left it out for that; where the Bot reviews every change of the source the packages
+  decide nothing): these are ``final``, no review comes. Then what stops the Bot itself
+  (``stops_of``: ``paused``, ``confirm``: its records were changed and wait for the person's
+  confirmation, ``sign_in``, ``offline``, ``no_model``, ``not_started``), ``retry`` (the last try
+  failed, with its ``why``), ``new`` (its wait is not over), ``next`` (its turn comes), and
+  ``unknown`` once that is ``LONG_S`` ago and the Bot reviews nothing else. The same reasons are the
+  ``unread`` of a change that is not open, with ``before`` (``_before``) and ``closed`` (it was
+  abandoned) besides; a merged one is ``next`` for ``LONG_S`` only.
+- ``advice`` of one that waits, first match: ``wait_fix`` (a problem in any state but
   fixed: never approve while one may stand), ``dont_approve`` (``direction.fit`` ``conflict`` or
   ``duplicate``), ``check_failed`` (a required check failed: ``cr`` names it; one still running
   holds nothing back), then what keeps it from being sure: ``look`` (its state could not be read
@@ -100,10 +110,6 @@ _TITLE_MARK = re.compile(r"^(?:\[blocking\]\s*|blocking:\s*)", re.I)
 
 def advice(row: dict) -> str:
     """The advice on a *row* that waits (module docstring)."""
-    if row["unread"]:
-        return "review_yourself"
-    if row["newest"] > row["revision"]:
-        return "review_yourself" if row["passed_over"] else "wait_bot"
     if row["comments"]["open"]:
         return "wait_fix"
     if (row["direction"] or {}).get("fit") in ("conflict", "duplicate"):
@@ -470,41 +476,58 @@ def _cr(status: str, stale: bool, gates: Optional[dict]) -> dict:
     return say("check_unknown", checks[0]) if checks else say("waiting")
 
 
-#: a change updated this lately has not had its turn yet
-JUST_NOW_S = 30 * 60
+#: a change this long past its wait that the Bot, at work, did not take: no reason is known
+LONG_S = 30 * 60
+#: why a review never comes, whatever the Bot does (module docstring, ``held``)
+FINAL = ("too_large", "failed", "scope")
 
 
 def _before(source: Any, entry: dict, bot: dict) -> bool:
     """The Bot reviews every change of *source* and the current revision was made before the
-    person confirmed that (*bot*'s ``every``, ``method.every_change_since``): it is not reviewed,
-    on purpose. When it was made is the source's word, else no later than its last update."""
+    person confirmed that (*bot*'s ``every``, ``method.every_change_since``): one that is not
+    open any more is not reviewed then, on purpose. When it was made is the source's word, else
+    no later than its last update."""
     asked, state = _when((bot.get("every") or {}).get(source)), entry.get("state") or {}
     made = _when(state.get("made_at")) or _when(state.get("updated_at"))
     return asked is not None and made is not None and made < asked
 
 
-def _unread(key: str, records: list[dict], entry: dict, revision: int, now: datetime, bot: dict) -> dict:
-    """Why the Bot has no finished review of a change of the queue, from what is recorded:
-    ``too_large`` (its last try at this revision found that it can never be read whole: the
-    record's ``unreadable``), ``failed`` (with the ``why`` of that try), ``before`` (``_before``),
-    ``scope`` (it touches no package the Bot was given; where the Bot reviews every change of the
-    source the packages decide nothing), ``paused``, ``new`` (updated a moment ago), else ``unknown``."""
+def _why(key: str, records: list[dict], entry: dict, revision: int, now: datetime, bot: dict, waiting: bool) -> dict:
+    """Why the Bot has no finished review of the change's current *revision* (module docstring,
+    ``held``), from what is recorded: ``{"code", "why"}``. *waiting*: it would wait for the
+    person. *bot*: ``rows``'."""
     from core.bots.method import in_scope
+    from core.bots.review import LEFT, REVIEW_TRIES, failed_tries
+
+    def say(code: str, why: Any = "") -> dict:
+        return {"code": code, "why": str(why or "")}
+    since = bot.get("since")
     tried = [r for r in records if r.get("kind") == "review" and r.get("key") == key and r.get("stage") == "done"
-             and r.get("outcome") == "failed" and _pos(r.get("revision")) >= revision]
-    if tried:
-        return {"code": "too_large", "why": ""} if tried[-1].get("unreadable") is True \
-            else {"code": "failed", "why": str(tried[-1].get("reason") or "")}
-    source = key.partition(":")[0]
-    if _before(source, entry, bot):
-        return {"code": "before", "why": ""}
+             and r.get("outcome") == "failed" and _pos(r.get("revision")) >= revision and not _pos(r.get("follow"))
+             and not (since and str(r.get("at") or "") <= since)]
+    if tried and tried[-1].get("unreadable") is True:
+        return say("too_large")
+    if tried and failed_tries(records, tried[-1].get("thread"), since) >= REVIEW_TRIES:
+        return say("failed", tried[-1].get("reason"))
+    source, status = key.partition(":")[0], (entry.get("state") or {}).get("status")
+    if status == "abandoned":
+        return say("closed")
+    if not waiting and _before(source, entry, bot):
+        return say("before")
     packages = (entry.get("facts") or {}).get("packages")
-    if packages and source not in (bot.get("every") or {}) and bot.get("scope") is not None and not in_scope(packages, bot["scope"]):
-        return {"code": "scope", "why": ""}
-    if bot.get("paused"):
-        return {"code": "paused", "why": ""}
-    moved = _when((entry.get("state") or {}).get("updated_at"))
-    return {"code": "new" if moved and (now - moved).total_seconds() < JUST_NOW_S else "unknown", "why": ""}
+    if source not in (bot.get("every") or {}) and packages and bot.get("scope") is not None and not in_scope(packages, bot["scope"]) \
+            or any(r.get("kind") == "wake" and _pos((r.get(LEFT) or {}).get(key)) >= max(1, revision)
+                   for r in records if isinstance(r.get(LEFT), dict) and not (since and str(r.get("at") or "") <= since)):
+        return say("scope")
+    stops = bot.get("stops") or {}
+    if stops.get("code") and source in stops.get("sources", (source,)):
+        return say(stops["code"])
+    if tried:
+        return say("retry", tried[-1].get("reason"))
+    state = entry.get("state") or {}
+    made = _when(state.get("made_at")) or _when(state.get("updated_at"))
+    past = (now - made).total_seconds() - float(bot.get("stable_after_s") or 0) if made else 0.0
+    return say("new" if past < 0 else "next" if bot.get("working") and status != "merged" or past < LONG_S else "unknown")
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -604,7 +627,7 @@ def _row(record: dict, records: list[dict], entry: Optional[dict], *, now: datet
          comments: Optional[list[dict]] = None, choices: Optional[dict] = None) -> dict:
     """One row (module docstring): *record* the change's newest finished review, or what the
     queue says of one without (no ``outcome``); *entry* what the store holds of it; *you* the
-    person's name in its source; *bot*: ``{"scope", "every", "paused"}`` of the Bot."""
+    person's name in its source; *bot*: ``rows``'."""
     entry = entry if isinstance(entry, dict) else {}
     comments = _change_comments(record, records) if comments is None else comments
     choices = _choices(records) if choices is None else choices
@@ -617,7 +640,8 @@ def _row(record: dict, records: list[dict], entry: Optional[dict], *, now: datet
     elif not read and status == "unknown" and state.get("status") == "open":
         status = "open"
     stale = status in ("open", "unknown") and not read
-    revision, newest = _pos(record.get("revision")), _pos(state.get("revision"))
+    done, newest = bool(record.get("outcome")), _pos(state.get("revision"))
+    revision = _pos(record.get("revision")) if done else 0
     gates = entry.get("gates") if isinstance(entry.get("gates"), dict) and entry["gates"].get("revision") == newest \
         and (now - (_when(entry["gates"].get("at")) or now)).total_seconds() <= stale_s else None
     author = str(record.get("author") or facts.get("author") or "")
@@ -631,23 +655,25 @@ def _row(record: dict, records: list[dict], entry: Optional[dict], *, now: datet
     row = {
         "key": record.get("key"), "change": record.get("change"), "source": record.get("source"),
         "url": record.get("url"), "title": record.get("title") or facts.get("title") or "", "author": author,
-        "own": own, "you": you, "revision": revision or None, "newest": max(newest, revision),
+        "own": own, "you": you, "revision": revision or None, "newest": max(newest, _pos(record.get("revision"))),
         "reviewed_at": record.get("at"), "updated_at": state.get("updated_at"),
         "what": record.get("what") or "", "summary": record.get("summary") or "",
         "direction": record.get("direction") if isinstance(record.get("direction"), dict) else None,
-        "unread": None if record.get("outcome") else _unread(str(record.get("key")), records, entry, newest, now, bot or {}),
         "findings": findings, "comments": _summed(findings, status == "open" and entry.get("own_unread") is True), "status": status, "cr": _cr(status, stale, gates),
         "approved_by": state.get("approved_by"), "approved_you": approved,
         "live_at": entry.get("state_at"),
         "read_late": status in ("open", "unknown") and not _fresh(entry, now, stale_s if late_s is None else late_s),
-        # known open by a read, now or before; a source without a queue lists what it gave to review
-        "waits": status == "open" and state.get("status") == "open" and not own and not current
-        and entry.get("queued", True) is not None,
     }
+    # known open by a read, now or before; a source without a queue lists what it gave to review
+    asks = status == "open" and state.get("status") == "open" and not own and not current \
+        and entry.get("queued", True) is not None
+    read_it = done and row["newest"] <= revision
+    why = None if read_it else _why(str(record.get("key")), records, entry, newest, now, bot or {}, asks)
+    row.update(waits=asks and read_it, held={**why, "final": why["code"] in FINAL} if asks and why else None,
+               unread=None if done else why)
     known = _fresh({**entry, "state_at": entry.get("version_at", entry.get("state_at"))}, now, stale_s)
-    row["advice"] = advice({**row, "revision": revision, "version_known": known,
-                              "checks_unread": gates is None and entry.get("tells_checks") is True,
-                              "passed_over": _before(record.get("source"), entry, bot or {})}) if row["waits"] else None
+    row["advice"] = advice({**row, "version_known": known,
+                              "checks_unread": gates is None and entry.get("tells_checks") is True}) if row["waits"] else None
     return row
 
 
@@ -667,9 +693,22 @@ def items(records: list[dict], kept: Optional[dict] = None, *, now: Optional[dat
 
 
 def waiting(table: list[dict]) -> list[str]:
-    """What waits for the person among the rows of ``rows``, one key each: the changes to
-    review and approve. A problem merged unfixed is told in the table and counted nowhere."""
+    """What waits for the person among the rows of ``rows``, one key each: the changes the Bot
+    reviewed that are theirs to approve. A problem merged unfixed is told in the table and counted nowhere."""
     return [f"approve:{r['key']}" for r in table if r["waits"]]
+
+
+def stops_of(status: Any) -> Optional[dict]:
+    """What stops a Bot in *status* (``runner.Status``) from reviewing: ``{"code"}``, with the
+    ``sources`` it is about when it is not all of them; None for one that can."""
+    code = str(getattr(status, "code", "") or "")
+    if code == "offline":
+        ill = [s for s in status.params.get("sources") or () if isinstance(s, dict)]
+        return {"code": "sign_in" if any(s.get("fix") for s in ill) else "offline",
+                "sources": tuple(str(s.get("source") or "") for s in ill)}
+    named = {"paused": "paused", "changed": "confirm", "no_model": "no_model"}
+    # (records that cannot be checked right now are, at its next wake)
+    return None if code in ("online", "working", "connecting", "records_unchecked") else {"code": named.get(code, "not_started")}
 
 
 def _of_queue(key: str, entry: dict) -> dict:
@@ -690,9 +729,11 @@ def rows(records: list[dict], kept: Optional[dict] = None, *, days: int = DAYS, 
     when it never was; ``unread_queue`` the ``source`` whose queue could not be read last time,
     so that changes may be missing here, else None (*queues*: ``review_live.queues``).
     *stale_s*: how old a read may be and still be fresh (``review_live.stale_after_s``);
-    *late_s*: and not be said to be old (``read_late``; *stale_s* without one); *bot*: ``{"scope":
-    the packages it was given, "every": the sources of which it reviews every change and since when
-    (``review_live.every_since``), "paused"}``, for why a change was not read."""
+    *late_s*: and not be said to be old (``read_late``; *stale_s* without one); *bot*, for why a
+    change was not read (``_why``): ``{"scope": the packages it was given, "every": the sources of
+    which it reviews every change and since when (``review_live.every_since``), "since": from when
+    its tries count (``runner.tries_since_of``), "stable_after_s", "working", "stops": what stops
+    the Bot itself (``stops_of``)}``."""
     now = now or datetime.now(timezone.utc)
     days = max(1, min(MAX_DAYS, int(days)))
     kept = kept or {}

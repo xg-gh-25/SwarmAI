@@ -264,7 +264,7 @@ describe('a review Bot page', () => {
   });
 
   it.each([
-    ['confirmed', { crux: '2026-12-30T04:00:00+00:00' }, 'online', /every change you are asked to review.*older ones are not reviewed/],
+    ['confirmed', { crux: '2026-12-30T04:00:00+00:00' }, 'online', /every change you are asked to review.*of older ones, only what is still open/],
     ['confirmed by a version that did not know the key', {}, 'online', /starts when you accept the Bot again/],
     ['changed outside the page', {}, 'changed', /Starts when you confirm/],
   ])('says of which source it reviews every change (%s)', async (_how, since, status, words) => {

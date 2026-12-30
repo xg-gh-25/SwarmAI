@@ -243,6 +243,7 @@ def test_a_review_that_cannot_reach_the_model_stops_the_round_and_costs_no_chang
             return unattended.UnattendedRun(text=tr.block(tr.finding()))
         return unattended.UnattendedRun(stopped="error", detail="...", code=MODEL_BLOCKED_CODES["region"])
     monkeypatch.setattr(unattended, "run_unattended", run)
+    monkeypatch.setattr(review, "AT_ONCE", 1)
     assert tr.wake(ws) == "failed" and len(calls) == 2, "the third is not started"
     rec = tr.last_wake()
     assert rec["blocked"] == "region" and ledger.summary(tr.BOT)["failure_streak"] == 0

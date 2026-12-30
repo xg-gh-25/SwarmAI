@@ -27,6 +27,7 @@ import pytest
 
 from core.bots.review_sources.crux import CallRefused, CruxReviewSource
 from core.mcp_stdio_client import McpToolError
+from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review_crux import (
     ALIAS, NOW, OPTIONS, Clock, FakeServer, page, row, wrap,
 )
@@ -198,6 +199,12 @@ async def test_outstanding_counts_a_reply_until_a_review_saw_it(server, clock, t
     server.comments[(CR, 2)] = [comment("r2p11")]
     assert await src.outstanding("bot1", {}, follow=_follow()) == 0
     server.comments[(CR, 2)].append(comment("r2p12", author="someone", parent="r2p11"))
+    # nothing the queue shows moves with a reply: each look costs reads of its own, so they are few
+    calls = len([1 for n, _a in server.calls if n == "CodeReviewReadActions"])
+    clock.t += 60
+    assert await src.outstanding("bot1", {}, follow=_follow()) == 0
+    assert calls == len([1 for n, _a in server.calls if n == "CodeReviewReadActions"])
+    clock.t += 240
     assert await src.outstanding("bot1", {}, follow=_follow()) == 1
     assert await src.outstanding("bot1", {}, follow=_follow()) == 1       # no review saw it yet
     seen = _follow(answered=["r2p12"])                                    # a finished review saw it
@@ -276,6 +283,7 @@ async def test_github_pending_takes_stable_after_s(tmp_path):
     from tests.test_bots_review_github import T0, Clock as GhClock, World, _source
     world = World()
     world.merged_hits, world.reviewed_merged_hits = [], []
+    world.prs[8]["updated_at"] = "2026-12-08T10:00:00Z"        # pushed now
     clock = GhClock()
     src = _source(world.fake(), tmp_path, clock)
     assert (await src.pending("bot-1", {}))[0] == []          # first sight of the head
@@ -289,6 +297,7 @@ async def test_github_outstanding_counts_by_each_bots_wait(tmp_path):
     from tests.test_bots_review_github import T0, Clock as GhClock, World, _source
     world = World()
     world.merged_hits, world.reviewed_merged_hits = [], []
+    world.prs[8]["updated_at"] = "2026-12-08T10:00:00Z"        # pushed now
     clock = GhClock()
     src = _source(world.fake(), tmp_path, clock)
     assert await src.outstanding("bot-1", {}) == 0                        # first sight

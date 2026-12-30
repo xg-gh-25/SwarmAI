@@ -97,6 +97,10 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
         _review("CR-1010", h(8), title="Page the order history", author="tom"),
         _review("CR-1011", h(60), title="Load the rates at start", author="li", view="has-blocking",
                 comments=[_bug("r2p2", "Rates are read before they load", 21)]),
+        # tried and found too large to read whole
+        _line("review", h(8.8), stage="done", outcome="failed", thread=f"{SOURCE}:CR-1016@1", key=f"{SOURCE}:CR-1016",
+              source=SOURCE, change="CR-1016", revision=1, unreadable=True, wake="w2",
+              reason="the change cannot be read: too large"),
         _review("CR-1015", h(7), title="Keep a second copy of the rates", author="maria", fit="duplicate",
                 why="CR-1011 already loads the rates at start; this adds a second copy to keep in step."),
     ]
@@ -146,12 +150,15 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
              "content": "Say in the title which version."}]}}),
         f"{SOURCE}:CR-1008": entry("merged", hours=88, by=("ana",)),
         f"{SOURCE}:CR-1009": entry("abandoned", hours=2),
-        f"{SOURCE}:CR-1010": entry("open", revision=3, hours=1, met=True, by=("ana",)),
+        # a newer version than the one the Bot reviewed, a while ago: its turn is next
+        f"{SOURCE}:CR-1010": entry("open", revision=3, hours=0.4, met=True, by=("ana",)),
         f"{SOURCE}:CR-1011": entry("merged", details={"r2p1": top, "r2p2": detail(False)}, hours=50,
                                    checks={"r2p2": check("gone", "The rates are loaded before the first read now.", "CR-1012")}),
         f"{SOURCE}:CR-1015": entry("open", hours=7.5),
-        # in the person's review queue, and never read by the Bot
+        # in the person's review queue, and not reviewed yet: just updated, and one that is too
+        # large; and one merged without a review
         f"{SOURCE}:CR-1013": entry("open", revision=1, hours=0.1, queued=queued("CR-1013", "Split the order table", "tom")),
+        f"{SOURCE}:CR-1016": entry("open", revision=1, hours=9, queued=queued("CR-1016", "Import the old order archive", "li")),
         f"{SOURCE}:CR-1014": entry("merged", revision=1, hours=10, by=(YOU,), own={"1": {"at": "", "comments": [
             {**detail(False), "ref": "r1p1", "blocking": False, "published": True, "content": "Name the limit.",
              "location": "OrderService:src/orders/limits.py::4::4:"}]}},
@@ -174,6 +181,7 @@ def main() -> int:
     if args.json:
         from core.bots import ledger, review_live, review_table
         table = review_table.rows(ledger.read_ledger(BOT), review_live.load(BOT), now=now,
+                                  bot={"stable_after_s": 600},
                                   stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s())
         table["refreshing"] = False
         Path(args.json).write_text(json.dumps(table, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")

@@ -39,7 +39,10 @@ Bot's own cursor (``inputs.cursor_for``), or is an open loop's activity or remin
 the Bot's own ledger, so a wake that failed, was skipped or was killed leaves its work
 outstanding and a later check wakes the Bot again: nothing an adapter must remember can
 be lost. An input is asked once per ``inputs.check_every`` (its ``POLL_EVERY_S``, else
-``inputs.CHECK_EVERY_S``); the code that stores an input's new items may ask for a check
+``inputs.CHECK_EVERY_S``), and sooner when it says that something it saw is ready before that
+(its ``next_look``: a revision made a moment ago is asked about when its wait is over, not at the
+next round); after a wake that failed, not before ``inputs.CHECK_EVERY_S`` (``_after_wake``), so
+what fails every time is not tried every minute. The code that stores an input's new items may ask for a check
 at once (``check_now``, the Inbox's ingest does): a hint, never the record. Each
 ``outstanding`` (and ``connect``) reports the input's health (``inputs.report_health``,
 by the adapter itself for one that reports its sources', ``REPORTS_HEALTH``): a login
@@ -62,8 +65,8 @@ ledger has no timer wake today, marked ``made_up`` (design §8.2 A: the morning 
 still goes out that day).
 
 **Review state.** Each tick also starts, for each Bot that reads
-``code_review``, at most once per that input's check interval (the interval its source's
-list is polled at), a background round that reads the state now of the changes its Work
+``code_review``, at most once per that input's check interval (its sources' list is read
+about once a minute, one read for the check and the round), a background round that reads the state now of the changes its Work
 page shows and stores it (``refresh_reviews``, ``core.bots.review_live``): the page answers
 from that store and never reads the review source itself.
 
@@ -124,11 +127,24 @@ def _keep(task: asyncio.Task) -> asyncio.Task:
 async def _wake_loop(bot_id: str, trigger: dict) -> None:
     from core.bots import runner
     while True:
-        await runner.wake(bot_id, trigger)
+        _after_wake(bot_id, await runner.wake(bot_id, trigger))
         nxt = _again.pop(bot_id, None)
         if nxt is None:
             return
         trigger = nxt
+
+
+def _after_wake(bot_id: str, outcome: Any) -> None:
+    """After a failed wake the Bot's inputs are asked ``inputs.CHECK_EVERY_S`` later (module
+    docstring, Wake on outstanding work). The person's own "check now" waits for nothing."""
+    from core.bots import inputs
+    if outcome != "failed":
+        return
+    now = asyncio.get_running_loop().time()
+    for (bot, kind), _at in list(_checked.items()):
+        adapter = inputs.adapter_for(kind) if bot == bot_id else None
+        if adapter is not None:
+            _checked[(bot, kind)] = now + max(0.0, inputs.CHECK_EVERY_S - inputs.check_every(adapter))
 
 
 def request_wake(bot_id: str, trigger: dict) -> Optional[asyncio.Task]:
@@ -465,6 +481,10 @@ async def _check_bot(bot_id: str, kinds: Optional[set], force: bool,
                                 POLL_TIMEOUT_S)
         if ok and isinstance(count, int) and count > 0:
             reasons.append({"kind": "input", "value": kind})
+        soon = getattr(adapter, "next_look", None)
+        left = soon(bot_id) if ok and not count and callable(soon) else None
+        if left is not None and left < inputs.check_every(adapter):
+            _checked[(bot_id, kind)] = now + left - inputs.check_every(adapter)
     if await executors.run_in("io", model_gate.blocked):
         # the model cannot be reached: only what needs none wakes the Bot (a structured
         # input, a reminder due); the rest stays outstanding until ``_tick`` finds it back
