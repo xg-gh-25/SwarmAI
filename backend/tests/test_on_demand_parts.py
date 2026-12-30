@@ -22,8 +22,8 @@ PRODUCT = ("SWARMAI.md", "IDENTITY.md", "SOUL.md", "SELF.md", "AGENT.md")
 # means: ask the standard's one question of what you added. It waits for its work → an
 # on-demand part; it is said elsewhere → edit that. It is needed in every session → raise the
 # number in the same commit and say in its message what it replaces, or why it is worth it.
-CARRIED_MAX = {"SWARMAI.md": 10_700, "IDENTITY.md": 1_350, "SOUL.md": 14_300,
-               "SELF.md": 5_700, "AGENT.md": 33_600}
+CARRIED_MAX = {"SWARMAI.md": 10_900, "IDENTITY.md": 1_350, "SOUL.md": 14_300,
+               "SELF.md": 6_300, "AGENT.md": 34_200}
 
 TEXT = ("# T\n\n## One\nalways here\n\n<!-- on-demand deep-work: When the work is deep -->\n"
         "## Two\nfirst paragraph\n\nsecond paragraph\n<!-- /on-demand -->\n\n## Three\nalso here\n")
@@ -57,6 +57,34 @@ def test_a_worker_hive_reads_the_products_parts_but_not_the_persons(tmp_path, mo
     assert refused.refused == "not here" and not refused.units
 
 
+def test_a_shared_channel_keeps_the_text_it_could_not_read_by_command(tmp_path):
+    (tmp_path / "AGENT.md").write_text(TEXT, encoding="utf-8")
+    shown = ContextDirectoryLoader(context_dir=tmp_path).render_section(
+        _spec("AGENT.md"), exclude_filenames={"MEMORY.md"})
+    assert "first paragraph" in shown and "cognition get" not in shown
+
+
+def test_an_example_is_no_marker_and_the_appendix_has_no_parts(tmp_path, monkeypatch):
+    example = "a\n```\n<!-- on-demand k: t -->\nb\n<!-- /on-demand -->\n```\nc\n"
+    assert on_demand(example) == (example, [], None)
+    (tmp_path / "TOOLS.md").write_text(
+        TEXT + "\n## System appendix (auto-extracted)\n- see `<!-- on-demand x: y -->`\n",
+        encoding="utf-8")
+    monkeypatch.setattr(cognition, "context_dir", lambda: tmp_path)
+    assert cognition.locate("TOOLS.md#deep-work").units
+
+
+def test_the_card_says_what_leaves_every_session():
+    def card(old: str, new: str) -> str:
+        return context_staging.card_question({
+            "id": "a" * 16, "name": "STEERING.md", "kind": "edit", "tool": "Edit",
+            "location": "workspace", "path": "/x/.context/STEERING.md", "adoptable": True,
+            "payload": {"edits": [{"old_string": old, "new_string": new}]}})
+    part = "<!-- on-demand k: Pushing to the shop -->\nNEVER push\n<!-- /on-demand -->"
+    assert "not in every session: it is read only for: Pushing to the shop." in card("NEVER push", part)
+    assert "not in every session" not in card("NEVER push", "NEVER ever push")
+
+
 @pytest.mark.parametrize("raw,problem", [
     ("a\n<!-- on-demand k: t -->\nb\n", "unclosed"),
     ("a\n<!-- /on-demand -->\nb\n", "stray_close"),
@@ -78,6 +106,7 @@ def test_a_staged_change_says_what_it_adds_to_every_session(tmp_path):
                                        "replace_all": False}]}}
     assert context_staging.every_session_growth(record("also here, and more")) == 10
     assert "adds 10 characters" in _growth_note("TOOLS.md", record("also here, and more"))
+    assert _growth_note("MEMORY.md", record("also here, and more")) == ""
     waits = "also here\n<!-- on-demand k: When k -->\n" + "long " * 90 + "\n<!-- /on-demand -->"
     assert _growth_note("TOOLS.md", record(waits)) == ""
 

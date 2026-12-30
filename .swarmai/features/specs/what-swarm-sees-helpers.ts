@@ -47,7 +47,8 @@ export async function listsTheFiles(page: Page) {
   const list = page.getByTestId('sees-list');
   await expect(list.locator('.sw-row code')).toHaveText(FILES);
   const row = (id: string) => list.getByTestId(`sees-part-${id}`);
-  await expect(row('soul').locator('i')).toHaveText('Whole');
+  await expect(row('identity').locator('i')).toHaveText('Whole');
+  await expect(row('soul').locator('i')).toHaveText('What every chat needs');
   await expect(row('evolution').locator('i')).toHaveText('Rules only');
   await expect(row('evolution').locator('em')).toHaveText(/^[\d.]+K? of [\d.]+K?$/);
   await expect(row('timeline').locator('i')).toHaveText('Month summaries');

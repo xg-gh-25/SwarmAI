@@ -392,7 +392,8 @@ def get(ref: str) -> list[Unit]:
 def _on_demand_part(name: str, key: str) -> "Got | None":
     """The on-demand part *key* of the context file *name*, whole; None when there is none.
     A product file is read on a worker Hive too: its prompt names the same parts."""
-    from core.context_directory_loader import CONTEXT_FILES as SPECS, on_demand
+    from core.context_directory_loader import (CONTEXT_FILES as SPECS, _SYSTEM_APPENDIX_FILES,
+                                               on_demand, split_system_appendix)
     spec = next((s for s in SPECS if s.filename == name and s.selector is None), None)
     if spec is None:
         return None
@@ -405,7 +406,9 @@ def _on_demand_part(name: str, key: str) -> "Got | None":
     except (OSError, UnicodeDecodeError):
         return None
     from core.ddd_entry_lifecycle import unit_id
-    for part in on_demand(raw)[1]:
+    # parsed as the prompt parses it: the system appendix has no parts of its own
+    own = split_system_appendix(raw)[0] if name in _SYSTEM_APPENDIX_FILES else raw
+    for part in on_demand(own)[1]:
         if part.key == key:
             line = raw[:raw.index(part.text)].count("\n") + 1
             return Got("context", [Unit(str(path), name, line, "context", name, part.title,

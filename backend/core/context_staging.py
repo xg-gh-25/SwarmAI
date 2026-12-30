@@ -455,6 +455,26 @@ def _proposed(record: dict[str, Any], current: bytes) -> bytes:
     raise NotAdoptable("a shell command is never run")
 
 
+_LEAVES_RE = re.compile(r"<!--\s*on-demand\s+[a-z0-9-]+\s*:\s*([^\n]*?)\s*-->")
+
+
+def waits_for(record: dict[str, Any]) -> list[str]:
+    """When what *record* puts into on-demand parts is read (their titles, new in this
+    change): text the person may think of as a standing rule stops being in every session,
+    which the diff alone shows only as a comment line. From the record alone, like
+    ``proposal``, so the card stays the one that was shown."""
+    payload = record.get("payload") or {}
+    if record.get("kind") == KIND_WRITE:
+        pairs = [("", str(payload.get("content", "")))]
+    elif record.get("kind") == KIND_EDIT:
+        pairs = [(str(e.get("old_string", "")), str(e.get("new_string", "")))
+                 for e in payload.get("edits") or []]
+    else:
+        return []
+    return [title for old, new in pairs for title in _LEAVES_RE.findall(new)
+            if title not in _LEAVES_RE.findall(old)]
+
+
 def every_session_growth(record: dict[str, Any]) -> int:
     """How many characters adopting *record* adds to what every session carries of its file
     (its on-demand parts wait: ``context_directory_loader.on_demand``); negative when it
@@ -683,6 +703,10 @@ def card_question(record: dict[str, Any]) -> str:
     else:
         effect = (f"It cannot be adopted: {record.get('why_not_adoptable')}. "
                   f"{LABEL_DISCARD} drops it.")
+    waits = waits_for(record)
+    if waits:
+        effect += (" The text inside its on-demand parts is not in every session: it is read "
+                   f"only for: {_visible('; '.join(waits))}.")
     shown = proposal(record)
     if len(shown) > CARD_DIFF_MAX:
         lines = len(shown.splitlines())

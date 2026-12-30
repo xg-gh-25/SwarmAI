@@ -4819,6 +4819,9 @@ def _growth_note(name: str, record: dict[str, Any]) -> str:
     """What the staged change adds to every later session, with the standard it is held to;
     nothing when it adds nothing. A note, never a refusal: the person decides."""
     from core import context_staging
+    from core.context_directory_loader import CONTEXT_FILES
+    if any(spec.filename == name and spec.selector for spec in CONTEXT_FILES):
+        return ""             # CDF's files have no on-demand parts: their units go by scope
     try:
         grown = context_staging.every_session_growth(record)
     except Exception:  # noqa: BLE001 -- the change is staged either way

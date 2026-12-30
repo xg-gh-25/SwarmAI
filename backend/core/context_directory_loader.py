@@ -298,6 +298,7 @@ def channel_sections(raw: str) -> "tuple[str, str | None]":
 _ON_DEMAND_RE = re.compile(
     r"<!--\s*on-demand\s+(?P<key>[a-z0-9][a-z0-9-]*)\s*:\s*(?P<title>[^\n]*?)\s*-->"
     r"|<!--\s*(?P<end>/on-demand)\s*-->")
+_FENCED_RE = re.compile(r"^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -311,11 +312,14 @@ def on_demand(raw: str) -> "tuple[str, list[OnDemandPart], str | None]":
     """``(the text every session carries, the parts that wait, problem)`` for *raw*. Markup
     that does not pair (*problem*: ``"nested"``, ``"stray_close"``, ``"unclosed"``,
     ``"duplicate_key"``) leaves the whole text in: a slip in a marker never takes a rule
-    out of the prompt."""
+    out of the prompt. Markers inside a fenced code block are an example, not markup."""
     kept: list[str] = []
     parts: list[OnDemandPart] = []
     at, opened = 0, None
+    fenced = [m.span() for m in _FENCED_RE.finditer(raw)]
     for m in _ON_DEMAND_RE.finditer(raw):
+        if any(a <= m.start() < b for a, b in fenced):
+            continue
         if m.group("end"):
             if opened is None:
                 return raw, [], "stray_close"
@@ -1111,8 +1115,10 @@ class ContextDirectoryLoader:
             )
             content, load = selection.text, selection.load
 
+        # A shared channel gets the file as it stands: the command that reads a part is
+        # refused there (its stores are the person's).
         later: list[OnDemandPart] = []
-        if spec.selector is None:
+        if spec.selector is None and not exclude_filenames:
             content, later, problem = on_demand(content)
             if problem:
                 logger.warning("%s: on-demand markers are malformed (%s): the whole file "
