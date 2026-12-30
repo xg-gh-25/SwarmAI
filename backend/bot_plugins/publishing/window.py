@@ -41,7 +41,7 @@ from typing import Any, Optional
 
 from core import process_group
 from core.executors import run_in
-from core.social import read
+from bot_plugins.publishing import read
 
 logger = logging.getLogger(__name__)
 
@@ -408,7 +408,7 @@ class Window:
             logger.exception("social window: the last read was not kept")
 
     async def _deliver(self, payloads: list[dict], at: str, job: int) -> None:
-        from core.social import service
+        from bot_plugins.publishing import service
         try:
             error = (await service.on_payloads(self._store, payloads)).get("error")
         except Exception:                   # noqa: BLE001 - the person is sent to the other way in

@@ -14,7 +14,7 @@ What a session hands back is one fenced JSON block. Its texts are data here: the
 escaped and stored, never used as a path or a command, and a source it names counts only when it
 was given to it. The person's bar is applied here, by code, and no session is told it.
 
-``core.social.service`` starts a run, one at a time, ends one that raised, settles its topic
+``bot_plugins.publishing.service`` starts a run, one at a time, ends one that raised, settles its topic
 afterwards and tells the person.
 
 Public: ``make``, ``redraw``.
@@ -33,8 +33,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from core import executors
-from core.social import cards, checks, sources
-from core.social.store import Refused
+from bot_plugins.publishing import cards, checks, sources
+from bot_plugins.publishing.store import Refused
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ _draw = functools.partial(_on, "first_look")
 # ── one run ──────────────────────────────────────────────────────────────────
 
 async def make(store: Any, *, by: str, topic_id: Optional[str] = None) -> dict:
-    """Make one note; the ended run. ``core.social.service`` starts one at a time and ends the run
+    """Make one note; the ended run. ``bot_plugins.publishing.service`` starts one at a time and ends the run
     of whatever this raises."""
     run = await _io(store.set_run, by=by, topic_id=topic_id, step="material")
     work = store.work_dir / run["id"]
@@ -270,7 +270,7 @@ async def _session(store: Any, work: Path, step: str, rules: str, block: str, ab
     from core.bots import model_gate
     from core.unattended import READ_TOOLS, ReadScope, UnattendedRefused, run_unattended
     from utils.backend_bin import bundled_path
-    text = await _io(bundled_path("templates", "social", rules).read_text, encoding="utf-8")
+    text = await _io(bundled_path("bot_plugins", "publishing", "templates", rules).read_text, encoding="utf-8")
     limit = asyncio.timeout(SESSION_LIMIT_S)
     try:
         async with limit:

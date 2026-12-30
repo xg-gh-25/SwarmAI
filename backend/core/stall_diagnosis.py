@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 STARVED_CAUSES = frozenset({"low_battery", "memory", "cpu"})
 _PROBE_TIMEOUT_S = 2.0
 _POWER_SUPPLY = Path("/sys/class/power_supply")
-_APP_DIRS = ("core", "routers", "hooks", "jobs", "channels", "database", "skills", "middleware", "utils")
+_APP_DIRS = ("core", "routers", "hooks", "jobs", "channels", "database", "skills", "middleware", "utils",
+             "bot_plugins")
 _APP_FRAME_RE = re.compile(r"(?:^|/)(?:backend/)?((?:%s)/[\w/]+\.py)$" % "|".join(_APP_DIRS))
 
 

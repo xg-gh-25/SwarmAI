@@ -160,7 +160,7 @@ ROUTERS_DIR = _BACKEND / "routers"
 # loop-blocking it removes. A gate that makes new violations impossible is worth more
 # than 46 hand edits, and it is what this repo has repeatedly found to be the only
 # durable lever (SOUL P7: prose has been bypassed; build a gate outside the agent).
-STRICT_DIRS = (ROUTERS_DIR, _BACKEND / "channels")
+STRICT_DIRS = (ROUTERS_DIR, _BACKEND / "channels", _BACKEND / "bot_plugins")
 BASELINED_DIRS = (_BACKEND / "core",)
 BASELINE_PATH = pathlib.Path(__file__).with_name("async_blocking_baseline.json")
 
@@ -178,7 +178,7 @@ BASELINE_PATH = pathlib.Path(__file__).with_name("async_blocking_baseline.json")
 # That is a multi-run cleanup, and adding core/ here now would turn the gate RED with
 # no fix in this changeset — the exact anti-pattern this file warns about. Same
 # out-of-scope-but-named discipline as the sqlite3.connect class above.
-SCOPE_DIRS = (ROUTERS_DIR, _BACKEND / "channels")
+SCOPE_DIRS = STRICT_DIRS
 
 
 def _blocking_call_name(call: ast.Call) -> str | None:

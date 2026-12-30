@@ -1,5 +1,5 @@
 """``/api/social/{platform}``: the publishing Bot (docs/design/2026-12-29-publishing-bot.md,
-"Routes"). Thin: what a route does is ``core.social.service``.
+"Routes"). Thin: what a route does is ``bot_plugins.publishing.service``.
 
 Drafts, settings and readers' comments are the person's: only they and an owner's chat session
 read them (403 for anyone else), and a picture or the film also opens with the ``k`` those two
@@ -31,9 +31,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from starlette.datastructures import UploadFile
 
 from core import caller_identity, executors
-from core.social import service
-from core.social.codes import PROBLEMS
-from core.social.store import DRAFT_CHARS, Invalid, NotFound, Store, StoreError
+from bot_plugins.publishing import service
+from bot_plugins.publishing.codes import PROBLEMS
+from bot_plugins.publishing.store import DRAFT_CHARS, Invalid, NotFound, Store, StoreError
 
 router = APIRouter(prefix="/api/social/{platform}", tags=["social"])
 

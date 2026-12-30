@@ -1,4 +1,4 @@
-"""What the publishing Bot learns (core/social/learning.py, comments.py;
+"""What the publishing Bot learns (bot_plugins/publishing/learning.py, comments.py;
 docs/design/2026-12-29-publishing-bot.md, "What is learned").
 
 What is tested: the comparison rule (a group and the rest of four, 1.3 times, day 3, and that
@@ -15,8 +15,8 @@ import asyncio
 import pytest
 
 from core.bots import model_gate
-from core.social import comments, learning, service
-from core.social.store import Refused
+from bot_plugins.publishing import comments, learning, service
+from bot_plugins.publishing.store import Refused
 from tests.social_fakes import note, published, set_up
 
 

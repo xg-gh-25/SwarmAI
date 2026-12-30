@@ -1,4 +1,4 @@
-"""The publishing Bot's window (core/social/window.py, core/social/driver/).
+"""The publishing Bot's window (bot_plugins/publishing/window.py, bot_plugins/publishing/driver/).
 
 What is tested: on a page that stands in for the platform, the real driver on the pinned
 Chromium fills in everything, presses neither publish nor a copy that is not meant to be seen,
@@ -31,8 +31,8 @@ import psutil
 import pytest
 
 from core.feature_map import runtime
-from core.social import read
-from core.social import window as win
+from bot_plugins.publishing import read
+from bot_plugins.publishing import window as win
 
 FORM = """
 <button data-name="film-tab">上传视频</button>
@@ -161,7 +161,7 @@ class Platform:
 
 
 class Store:
-    """What core/social/store.py promises, in memory."""
+    """What bot_plugins/publishing/store.py promises, in memory."""
 
     def __init__(self, folder: Path, port: int, **notes) -> None:
         at = f"http://127.0.0.1:{port}"
@@ -219,10 +219,10 @@ def taken(monkeypatch) -> list:
     async def on_payloads(store, payloads):
         got.append(payloads)
         return {"notes": 1}
-    fake = types.ModuleType("core.social.service")
+    fake = types.ModuleType("bot_plugins.publishing.service")
     fake.on_payloads = on_payloads
-    monkeypatch.setitem(sys.modules, "core.social.service", fake)
-    monkeypatch.setattr("core.social.service", fake, raising=False)
+    monkeypatch.setitem(sys.modules, "bot_plugins.publishing.service", fake)
+    monkeypatch.setattr("bot_plugins.publishing.service", fake, raising=False)
     return got
 
 
@@ -698,7 +698,7 @@ class TestNotStarted:
         async def slow(store, payloads):
             await go.wait()
             return answers.pop(0)
-        sys.modules["core.social.service"].on_payloads = slow
+        sys.modules["bot_plugins.publishing.service"].on_payloads = slow
         window._loop = asyncio.get_running_loop()
         window._job = window._asked_read = 1
         for event in A_READ:

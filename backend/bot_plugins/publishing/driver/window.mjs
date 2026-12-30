@@ -1,4 +1,4 @@
-// One Chrome window of the person's, driven for one platform. core/social/window.py starts it.
+// One Chrome window of the person's, driven for one platform. bot_plugins/publishing/window.py starts it.
 //
 // argv[2]: how to start (JSON). stdin: one JSON command a line: `home`, `read`, `upload`, `stop`,
 // `front`. stdout: one JSON event a line, each with the `job` its command had.

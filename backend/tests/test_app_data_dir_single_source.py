@@ -23,7 +23,7 @@ from tests.test_skill_data_dir_resolver import _DUMP as _STANDALONE_DUMP
 
 BACKEND = Path(__file__).resolve().parents[1]
 ROOTS = ("core", "jobs", "routers", "hooks", "channels", "database", "middleware",
-         "utils", "main.py", "scripts", "model_registry.py", "config_settings.py")
+         "utils", "main.py", "scripts", "model_registry.py", "config_settings.py", "bot_plugins")
 
 ALLOWED = {
     "core/daemon_guard.py": "shared with swarmai_guardian.sh (${HOME}/.swarm-ai) and copied "

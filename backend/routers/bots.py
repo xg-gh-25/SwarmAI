@@ -511,7 +511,7 @@ async def bots_roster() -> dict:
     """What the Bots page lists (``core.bots.roster``): ``{"bots": [...], "channels_readable"}``,
     the person's Bots (their cards, ``kind: bot``) and then the channel Bots, each with its
     ``group``. ``channels_readable`` false: the Inbox's store could not be read, so the
-    channel Bots are missing, not absent. The publishing Bots do not come from it."""
+    channel Bots are missing, not absent. The Bots that come as plugins do not come from it."""
     from core.bots import roster
     mine = [{**card, "kind": "bot", "group": roster.WORK, "waiting": card.get("attention_count"),
              "fresh": 0} for card in await list_bots_route()]
@@ -520,12 +520,8 @@ async def bots_roster() -> dict:
     except Exception as exc:  # noqa: BLE001 — the person's own Bots still list
         logger.warning("bots: the channel Bots cannot be read (%s)", type(exc).__name__)
         channels, readable = [], False
-    try:
-        publishing = await _nav(roster.publishing_bots)
-    except Exception as exc:  # noqa: BLE001 — the other Bots still list
-        logger.warning("bots: the publishing Bots cannot be read (%s)", type(exc).__name__)
-        publishing = []
-    return {"bots": [*mine, *roster.with_publishing(channels, publishing)], "channels_readable": readable}
+    plugged = await _nav(roster.plugin_bots)      # one that fails is a row that says so
+    return {"bots": [*mine, *roster.in_order(channels, plugged)], "channels_readable": readable}
 
 
 @router.get("/attention-count")

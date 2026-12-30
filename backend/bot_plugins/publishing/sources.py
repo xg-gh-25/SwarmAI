@@ -24,12 +24,11 @@ import os
 import re
 from collections import Counter
 from dataclasses import dataclass
-from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Iterator, Optional
 
 from core.cjk_index import expand_cjk
-from core.social import learning
+from bot_plugins.publishing import learning
 
 logger = logging.getLogger(__name__)
 
@@ -174,24 +173,16 @@ async def signals(store: Any, settings: dict) -> "list[dict]":
     the person does not use them or the feeds cannot be read: a note never waits for them."""
     if not settings["use_signals"]:
         return []
-    from core.inbox import store as inbox
-    from core.inbox.heat import fair_share, heat_of
-    from core.inbox.models import Lane
-    from core.inbox.owners import SIGNALS
     from core.inbox.prompts import clip
-    from core.inbox.runner import TREND_ROWS
-    from database import db
+    from core.inbox.recent import feed_items
     try:
-        since = inbox.ts(inbox.now() - timedelta(days=SIGNAL_DAYS))
-        rows = await db.inbox_items_since(Lane.TREND.value, since, TREND_ROWS, owner=SIGNALS)
         # an address the store would not keep as a source is not shown as one
-        items = {m.url: m for m in map(inbox.item_message, rows) if store.ref_ok(SIGNAL + (m.url or ""))}
+        items = await feed_items(SIGNAL_DAYS, MAX_SIGNALS, accepts=lambda url: store.ref_ok(SIGNAL + url))
     except Exception:  # noqa: BLE001: evidence beside the person's own material, never needed
         logger.warning("social: the feeds could not be read", exc_info=True)
         return []
-    return [{"ref": SIGNAL + m.url, "title": clip(" ".join(m.title.split()), 200),
-             "text": clip(" ".join(m.text.split()), SIGNAL_TEXT), "heat": heat.words() if (heat := heat_of(m)) else ""}
-            for m in fair_share(items.values(), MAX_SIGNALS)]
+    return [{"ref": SIGNAL + i["url"], "title": clip(" ".join(i["title"].split()), 200),
+             "text": clip(" ".join(i["text"].split()), SIGNAL_TEXT), "heat": i["heat"]} for i in items]
 
 
 # ── the brief ────────────────────────────────────────────────────────────────
@@ -216,7 +207,7 @@ def _learned(finding: dict, lines: "dict[str, str]") -> str:
 def brief(store: Any, *, topic: Optional[dict], given: "list[dict]", feed: "list[dict]") -> dict:
     """What the sessions read first (``brief.json``). Folders, account and bar stay out of it."""
     from core.inbox.prompts import ExternalFence
-    from core.social import cards
+    from bot_plugins.publishing import cards
     settings, topics, notes = store.settings(), store.topics(), store.notes()
     names = {line["id"]: line["name"] for line in settings["lines"]}
     claim_of = {t["id"]: t["claim"] for t in topics}

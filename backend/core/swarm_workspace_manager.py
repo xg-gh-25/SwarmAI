@@ -28,6 +28,7 @@ import anyio
 import subprocess
 
 from core import process_group
+from core.bots import plugins
 from core.project_schema_migrations import CURRENT_SCHEMA_VERSION, migrate_if_needed
 from core.project_registry import DDD_CANONICAL_DOCS  # Run 0: single source of truth
 from core.ddd_paths import ddd_path, ddd_write_path  # six-section layout resolver (SSOT)
@@ -696,6 +697,9 @@ _RESERVED_NAMES = frozenset({
     *(f"LPT{i}" for i in range(1, 10)),
 })
 
+#: the Bot plugins' private folders (core/bots/plugins)
+PRIVATE_IGNORE_RULES = [f"{d}/" for d in plugins.private_dirs()]
+
 # .gitignore content for git-backed workspace
 GITIGNORE_CONTENT = """\
 *.db
@@ -731,9 +735,9 @@ Projects/*/.artifacts/runs/*/artifacts/feature-checks/
 # What a review Bot fetched for one review (a change's files, its diff): deleted when the
 # review ends, never content (core/bots/review).
 Bots/*/.review/
-# The publishing Bot's notes, numbers and readers' comments (core/social): the person's own,
+# The private folders of the Bots that come as plugins (core/bots/plugins): the person's own,
 # kept by the hourly local snapshots, never by git.
-Services/social/
+""" + "".join(f"{rule}\n" for rule in PRIVATE_IGNORE_RULES) + """\
 
 # ── Secrets + isolated corrupt stores — never commit ──
 # secrets.json holds API keys (0o600, see AppConfigManager). A store that could
@@ -835,8 +839,6 @@ _PROJECTION_UNTRACK_MARKER = ".swarm_projections_untracked"
 FEATURE_CHECKS_IGNORE_RULE = "Projects/*/.artifacts/runs/*/artifacts/feature-checks/"
 #: what a review Bot fetches for one review lives here until the review ends (core/bots/review)
 BOT_REVIEW_IGNORE_RULE = "Bots/*/.review/"
-#: the publishing Bot's folder: private (core/social)
-SOCIAL_IGNORE_RULE = "Services/social/"
 _FEATURE_CHECKS_PATHSPEC = ":(glob)Projects/*/.artifacts/runs/*/artifacts/feature-checks/**"
 # Written once the index holds no file under that pathspec.
 _FEATURE_CHECKS_UNTRACK_MARKER = ".swarm_feature_checks_untracked"
@@ -2119,7 +2121,7 @@ class SwarmWorkspaceManager:
                      "secrets.json", "*.corrupt-*", ".context/.eval-canary-daily.json",
                      ".claude/skills/", ".claude/experts/", _PROJECTION_UNTRACK_MARKER,
                      "Hive/", FEATURE_CHECKS_IGNORE_RULE, _FEATURE_CHECKS_UNTRACK_MARKER,
-                     BOT_REVIEW_IGNORE_RULE, SOCIAL_IGNORE_RULE]
+                     BOT_REVIEW_IGNORE_RULE, *PRIVATE_IGNORE_RULES]
                     + _PRIVACY_GITIGNORE_RULES
                 ):
                     if entry not in existing_rules:

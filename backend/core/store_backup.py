@@ -86,6 +86,8 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 from urllib.parse import quote
 
+from core.bots import plugins
+
 logger = logging.getLogger(__name__)
 
 #: The workspace stores that are backed up, relative to the workspace root.
@@ -94,10 +96,10 @@ SOURCES: tuple[str, ...] = (
     *(f"Knowledge/{name}" for name in (
         "Notes", "Designs", "Reports", "DailyActivity", "Learned", "Meetings", "Handoffs",
         "Archives", "JobResults", "Mockups")),
-    "Attachments", "Services/social")
+    "Attachments", *plugins.private_dirs())
 
 #: What a disk with too little room for all of them still gets a backup of.
-FIRST_SOURCES: tuple[str, ...] = (".context", "Projects", "Knowledge/Library", "Services/social")
+FIRST_SOURCES: tuple[str, ...] = (".context", "Projects", "Knowledge/Library", *plugins.private_dirs())
 
 #: The files the chats in data.db point to, by content (``core/message_attachments``). They are
 #: beside the database, not in the workspace, and a snapshot holds them under this name: on a
@@ -114,9 +116,9 @@ SKIP_DIR_NAMES: frozenset[str] = frozenset({
     ".mypy_cache", ".ruff_cache", ".tox", ".hypothesis",
 })
 
-#: Folders never entered, by their path in the workspace: what one writing session of a
-#: publishing Bot may read, removed when it ends (core/social).
-SKIP_PATHS = re.compile(r"Services/social/[^/]+/work")
+#: Folders never entered, by their path in the workspace: the temporary ones in a Bot plugin's
+#: private folder (core/bots/plugins; ``*`` stands for one name).
+SKIP_PATHS = re.compile("|".join(re.escape(d).replace(r"\*", "[^/]+") for d in plugins.temporary_dirs()) or r"(?!)")
 
 #: SQLite sidecar suffixes: not copied next to a database the backup API wrote.
 SQLITE_SIDECARS: tuple[str, ...] = ("-wal", "-shm", "-journal")
@@ -125,8 +127,8 @@ SQLITE_SIDECARS: tuple[str, ...] = ("-wal", "-shm", "-journal")
 SKIP_RULES: tuple[tuple[str, str], ...] = (
     ("directory named " + ", ".join(sorted(SKIP_DIR_NAMES)),
      "version-control internals and rebuildable trees (dependencies, caches)"),
-    ("the work folder of a publishing Bot (Services/social/<platform>/work)",
-     "copies of the person's own files for one writing session"),
+    ("the temporary folders of the Bots (" + ", ".join(plugins.temporary_dirs()) + ")",
+     "removed by the Bot when what made them ends"),
     ("directory inside the bindings mirror (<app data dir>/bindings)",
      "the bind-managed clones of bound repos, restorable from their remotes"),
     ("the folders " + " and ".join(PRODUCED_MEDIA),
@@ -549,7 +551,7 @@ def walk_sources(workspace: Path, sources: Iterable[str] = SOURCES,
                         if e.name in SKIP_DIR_NAMES:
                             _skip(e.name)
                         elif SKIP_PATHS.fullmatch(rel):
-                            _skip("publishing work folder")
+                            _skip("a Bot's temporary folder")
                         elif rule:
                             _skip(rule)
                         else:

@@ -1,4 +1,4 @@
-"""Numbers from the person's screenshots (core/social/screenshot.py).
+"""Numbers from the person's screenshots (bot_plugins/publishing/screenshot.py).
 
 What is tested: what the model copied becomes numbers, an empty field stays None, comments come
 back as text, and the call gets PNGs within its limits, a long capture in parts.
@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 from core.bots import model_gate
-from core.social import read, screenshot
+from bot_plugins.publishing import read, screenshot
 from jobs import bedrock
 
 BLANK = {**dict.fromkeys(read.NUMBERS, ""), "comment_texts": []}

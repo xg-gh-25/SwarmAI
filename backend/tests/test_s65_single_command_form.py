@@ -38,7 +38,8 @@ _RUN_SCRIPT = re.compile(r"python[\w.]*\s+\S*pipeline_v1\.py|scripts/pipeline_v1
 
 
 def test_no_product_text_tells_the_agent_to_run_the_script():
-    roots = ["core", "hooks", "routers", "jobs", "skills", "context", "templates", "channels"]
+    roots = ["core", "hooks", "routers", "jobs", "skills", "context", "templates", "channels",
+             "bot_plugins"]
     hits = []
     for root in roots:
         for path in (BACKEND / root).rglob("*"):

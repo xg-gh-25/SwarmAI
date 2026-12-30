@@ -309,6 +309,7 @@ _SOURCE_SCAN_SUITES = (
     "backend/tests/test_app_config_manager.py",
     "backend/tests/test_app_data_dir_single_source.py",
     "backend/tests/test_aws_account_integrity.py",
+    "backend/tests/test_bot_plugin_boundaries.py",
     "backend/tests/test_bots_inbox_delivery.py",
     "backend/tests/test_bots_k_records.py",
     "backend/tests/test_bots_ledger.py",

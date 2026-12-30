@@ -314,7 +314,8 @@ _WRITERS = frozenset({
 
 def _daemon_modules() -> list[Path]:
     return [*sorted((BACKEND / "routers").rglob("*.py")),
-            *sorted((BACKEND / "hooks").rglob("*.py")), BACKEND / "main.py"]
+            *sorted((BACKEND / "hooks").rglob("*.py")),
+            *sorted((BACKEND / "bot_plugins").rglob("*.py")), BACKEND / "main.py"]
 
 
 def _writer_references(path: Path, root: Path = BACKEND) -> list[str]:
@@ -336,7 +337,7 @@ def _writer_references(path: Path, root: Path = BACKEND) -> list[str]:
 
 
 def test_no_daemon_request_path_uses_a_graph_writer():
-    """routers/, hooks/ and main.py run in the daemon: a write there parses on the
+    """routers/, hooks/, bot_plugins/ and main.py run in the daemon: a write there parses on the
     chat loop's GIL. They start children instead (``spawn_build`` / ``spawn_child``)."""
     found = [hit for path in _daemon_modules() for hit in _writer_references(path)]
     assert found == [], found

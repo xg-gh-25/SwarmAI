@@ -1,6 +1,6 @@
 """What stops a note: code only, no model. Run after the review and after each edit.
 
-``problems`` returns codes with their params (``core/social/codes.py``); the page writes the
+``problems`` returns codes with their params (``bot_plugins/publishing/codes.py``); the page writes the
 sentences. A person's own edit is held to the platform's limits and the banned words only: the
 text is theirs. Everything else is held to all of it, first of all to its sources: every number
 of two digits or more must stand in one of them. A film with no sources was finished elsewhere,
@@ -16,8 +16,8 @@ import re
 import unicodedata
 from typing import Any, Iterable, Optional
 
-from core.social import cards, sources
-from core.social.topics import claim_key
+from bot_plugins.publishing import cards, sources
+from bot_plugins.publishing.topics import claim_key
 
 # A run of letters is only tried from its start and is bounded: a long text must not take long.
 _ENDINGS = "com|cn|org|net|io|dev|ai|app|co|me|ly|cc|gg|tv|to|xyz|top|info|edu|gov|link|site|page"

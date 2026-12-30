@@ -19,7 +19,7 @@ sys.path[0] = os.getcwd()       # as `python -m uvicorn` has it, in place of thi
 
 def stand_in(at: str) -> None:
     from core.feature_map import runtime
-    from core.social import platforms, window
+    from bot_plugins.publishing import platforms, window
     for name, real in list(platforms.PLATFORMS.items()):
         platforms.PLATFORMS[name] = dataclasses.replace(
             real, hosts=("127.0.0.1",), publish_url=f"{at}/publish/publish", home_url=f"{at}/new/home",

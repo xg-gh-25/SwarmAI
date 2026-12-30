@@ -1,4 +1,4 @@
-"""What stops a note (core/social/checks) and what may be copied for a session (core/social/sources).
+"""What stops a note (bot_plugins/publishing/checks) and what may be copied for a session (bot_plugins/publishing/sources).
 
 Method: the real store with real files in a folder of the person's, beside the workspace.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from core.social import checks, sources
+from bot_plugins.publishing import checks, sources
 from tests import social_fakes as fakes
 from tests.social_fakes import COVER, PAGE, change, topic, write
 

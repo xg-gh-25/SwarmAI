@@ -1766,13 +1766,10 @@ async def lifespan(app: FastAPI):
             _crux_review.install()
         except Exception:  # noqa: BLE001 — a review source that cannot load leaves the rest running
             logger.warning("bots: the code-review sources could not be registered", exc_info=True)
-        # The publishing Bot's timer and window (core/social): the same rule, so one backend
-        # writes its files and no Hive opens a signed-in page
-        from core.social import service as _social
-        from core.social.platforms import PLATFORMS as _social_platforms
-        from core.social.store import Store as _SocialStore
-        for _platform in _social_platforms:
-            _social.start(_SocialStore(_platform))
+        # What the Bots that come as plugins run by themselves (core/bots/plugins): the same
+        # rule, so one backend writes their files and no Hive acts as the person
+        from core.bots import plugins as _bot_plugins
+        _bot_plugins.start_all()
         _inbox_bot_seed_task = asyncio.create_task(_inbox_connect.seed_if_connected(),
                                                    name="bots-seed-inbox")
 
@@ -2067,7 +2064,7 @@ async def lifespan(app: FastAPI):
             from core.swarm_out import cancel_refresh as _swarm_out_cancel_refresh
             _swarm_out_cancel_refresh()
         if _inbox_runner_on:
-            await _social.stop()
+            await _bot_plugins.stop_all()
             await _auto_reply.stop_tasks()
             await _inbox_runner.stop()
         if _scheduler_task and not _scheduler_task.done():
@@ -2345,9 +2342,10 @@ app.include_router(inbox_auto_router, tags=["inbox"])  # prefix set in router
 # routes that change a Bot's policy, goal, acceptance, pause and Brain visibility.
 from routers.bots import router as bots_router
 app.include_router(bots_router, tags=["bots"])  # prefix set in router
-# The publishing Bot (design 2026-12-29-publishing-bot): /api/social/{platform}
-from routers.social import router as social_router
-app.include_router(social_router, tags=["social"])  # prefix set in router
+# The Bots that come as plugins (core/bots/plugins): each its own routes. One that cannot be
+# loaded is left out; a manifest that cannot be read ends the start here.
+from core.bots.plugins import include_routes as include_plugin_routes
+include_plugin_routes(app)
 # SHIP (core/ship_engine): the person's grant to push, an owner's hold / release / fix, ship now
 from routers.ship_push import router as ship_push_router  # noqa: E402
 app.include_router(ship_push_router, tags=["ship"])  # prefix /api/ship set in router

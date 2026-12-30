@@ -1,10 +1,10 @@
 """The publishing Bot from a chat (docs/design/2026-12-29-publishing-bot.md): read a note,
 change its words, and see or add topics, over the daemon's ``/api/social`` routes.
 
-    "$SWARM_BACKEND_BIN" py -m scripts.social note show <note id>
-    "$SWARM_BACKEND_BIN" py -m scripts.social note edit <note id> --file <json|-> --edited-at <the note's edited_at, or none>
-    "$SWARM_BACKEND_BIN" py -m scripts.social topics
-    "$SWARM_BACKEND_BIN" py -m scripts.social topic add --file <json|->
+    "$SWARM_BACKEND_BIN" py -m bot_plugins.publishing.cli note show <note id>
+    "$SWARM_BACKEND_BIN" py -m bot_plugins.publishing.cli note edit <note id> --file <json|-> --edited-at <the note's edited_at, or none>
+    "$SWARM_BACKEND_BIN" py -m bot_plugins.publishing.cli topics
+    "$SWARM_BACKEND_BIN" py -m bot_plugins.publishing.cli topic add --file <json|->
 
 ``note edit`` takes ``{"title"?, "body"?, "tags"?, "cards"?}``; new cards are drawn again.
 ``--edited-at`` is the value ``note show`` printed: when the note was changed since, nothing is
@@ -65,8 +65,8 @@ def _json(file: str) -> dict:
 
 
 def _parser() -> argparse.ArgumentParser:
-    from core.social.platforms import PLATFORMS
-    ap = argparse.ArgumentParser(prog="scripts.social")
+    from bot_plugins.publishing.platforms import PLATFORMS
+    ap = argparse.ArgumentParser(prog="bot_plugins.publishing.cli")
     ap.add_argument("--platform", choices=sorted(PLATFORMS), default=next(iter(PLATFORMS)))
     what = ap.add_subparsers(dest="what", required=True)
     note = what.add_parser("note").add_subparsers(dest="do", required=True)

@@ -36,8 +36,8 @@ from typing import Any, Awaitable, Callable, Optional
 
 from core import executors
 from core.bots import dm, model_gate
-from core.social import codes, comments as comment_rules, learning, topics as topic_rules
-from core.social.store import (METRICS, MAX_COVER, MAX_FILM, Invalid, NotFound, Refused, Store, _time, now, number)
+from bot_plugins.publishing import codes, comments as comment_rules, learning, topics as topic_rules
+from bot_plugins.publishing.store import (METRICS, MAX_COVER, MAX_FILM, Invalid, NotFound, Refused, Store, _time, now, number)
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +263,7 @@ async def make_now(store: Store, *, by: str, topic_id: Optional[str] = None) -> 
 
 
 async def _make(store: Store, by: str, topic_id: Optional[str]) -> None:
-    from core.social import making
+    from bot_plugins.publishing import making
     pid = store.platform.id
     try:
         try:
@@ -401,7 +401,7 @@ def overview(store: Store) -> dict:
     # shows at worst "still going", and looks again in seconds
     window_state, run, learns = CLOSED_WINDOW, _shown_run(store), _learns(store)
     if settings and on:
-        from core.social import window as window_part
+        from bot_plugins.publishing import window as window_part
         window_state = window_part.of(store).state()
     notes, comments = store.notes(), store.comments()
     texts = {c["id"]: c["text"] for c in comments}
@@ -441,7 +441,7 @@ def standing(store: Store) -> Optional[dict]:
 async def edit_note(store: Store, note_id: str, changes: dict, *, edited_at: Optional[str], by_person: bool) -> dict:
     """Change the words of a note; new ``cards`` are drawn and taken with their pages. What the
     checks say stays in ``problems``: it stops the upload, not the edit."""
-    from core.social import checks, making
+    from bot_plugins.publishing import checks, making
     async with _note_lock(store, note_id):
         note = await _io(store.note, note_id)
         if note["edited_at"] != edited_at:
@@ -500,7 +500,7 @@ def _plain_file(value: str, field: str) -> Path:
 
 async def add_film(store: Store, fields: dict, *, file: str, cover: str, by_person: bool) -> dict:
     """A finished film becomes a ``ready`` note; its files are copied."""
-    from core.social import checks
+    from bot_plugins.publishing import checks
 
     def add() -> dict:
         lines = {x["id"] for x in store.settings().get("lines") or []}
@@ -524,7 +524,7 @@ async def add_film(store: Store, fields: dict, *, file: str, cover: str, by_pers
 def _problems_now(store: Store, note: dict) -> list[dict]:
     """What stops an upload now: the limits and words as the settings are today, and what the
     last check of a model's text left (``codes.PERSON_PROBLEMS`` are the ones asked again)."""
-    from core.social import checks
+    from bot_plugins.publishing import checks
     left = [p for p in note["problems"] if p.get("code") not in codes.PERSON_PROBLEMS]
     return checks.problems(store, note, by_person=True) + left
 
@@ -532,7 +532,7 @@ def _problems_now(store: Store, note: dict) -> list[dict]:
 async def set_note_state(store: Store, note_id: str, to: str, *, seen: Optional[str] = None) -> dict:
     """The person's click. Taking back a rejected note draws its pages first, and so does a
     dropped one whose pages went."""
-    from core.social import checks, making
+    from bot_plugins.publishing import checks, making
     async with _note_lock(store, note_id):
         note = await _io(store.note, note_id)
         if note["state"] == to:
@@ -561,7 +561,7 @@ async def set_note_state(store: Store, note_id: str, to: str, *, seen: Optional[
             return note_view(store, note_id)
         moved = await _io(move)
         if uploading and here(store):   # nothing more is filled into a page that is theirs again
-            from core.social import window as window_part
+            from bot_plugins.publishing import window as window_part
             await window_part.of(store).leave(note_id)
         return moved
 
@@ -569,7 +569,7 @@ async def set_note_state(store: Store, note_id: str, to: str, *, seen: Optional[
 async def window(store: Store, for_: str, note_id: Optional[str] = None) -> dict:
     """Open the window for the creator page (``home``), the numbers (``read``) or an upload;
     ``front`` brings the open one forward. The window's state."""
-    from core.social import window as window_part
+    from bot_plugins.publishing import window as window_part
     need_here(store)
     if not await _io(store.is_set_up):
         raise Refused("not_set_up", "the Bot is not set up")
@@ -615,7 +615,7 @@ async def _learn(store: Store, note_ids: list[str]) -> None:
 
 async def read_pictures(store: Store, note_id: str, pictures: list[bytes]) -> dict:
     """What the pictures say, for the person to confirm; nothing is stored."""
-    from core.social import screenshot
+    from bot_plugins.publishing import screenshot
     note = await _io(store.note, note_id)
     if note["state"] != "published":
         raise Refused("state", "the note is not published", state=note["state"])
@@ -660,7 +660,7 @@ def _known(name: str, value: Any) -> Any:
 async def on_payloads(store: Store, payloads: list[dict]) -> dict:
     """What the platform's page loaded for itself: the numbers and comments of the notes it
     names. ``{"notes": n}``, or ``{"error": "page_changed"}`` when nothing in it was known."""
-    from core.social import read
+    from bot_plugins.publishing import read
 
     def keep() -> tuple[int, list[str]]:
         published = [n for n in store.notes() if n["state"] == "published"]

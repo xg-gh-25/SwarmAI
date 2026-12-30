@@ -46,7 +46,7 @@ EXEMPT = frozenset({
     "core/process_group.py",
 })
 # Every production source under backend/: whole top-level packages and modules.
-ROOTS = ("apps", "channels", "core", "database", "hooks", "jobs", "mcp_servers",
+ROOTS = ("apps", "bot_plugins", "channels", "core", "database", "hooks", "jobs", "mcp_servers",
          "middleware", "routers", "scripts", "skills", "templates", "utils")
 TOP_LEVEL = ("config.py", "config_settings.py", "desktop_main.py", "main.py",
              "model_registry.py")

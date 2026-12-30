@@ -1,7 +1,7 @@
 """Only the carriers look a Hive up by id (design docs/design/2026-11-20-swarm-out-multi-carrier.md
 §4.3, §13 invariant 2; R2.2).
 
-Question: does any module under backend/core, backend/routers or backend/jobs outside
+Question: does any module under backend/core, backend/routers, backend/jobs or backend/bot_plugins outside
 backend/core/carriers call (or define) ``_instance(`` / ``_instance_up(``? Every per-run
 operation must resolve the run's handle and go through its carrier, and every machine-level
 one through the carrier's location: a request to an AgentCore session that has already
@@ -14,7 +14,7 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 PATTERN = re.compile(r"(^|[^a-zA-Z_])_instance(_up)?\(")
-ROOTS = ("core", "routers", "jobs")
+ROOTS = ("core", "routers", "jobs", "bot_plugins")
 ALLOWED = BACKEND / "core" / "carriers"
 
 

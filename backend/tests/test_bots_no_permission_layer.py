@@ -402,7 +402,7 @@ def test_no_permission_layer_remains():
     assert not {"policy", "visibility"} & set(record_hashes.KINDS)
     assert not hasattr(store, "get_policy") and not hasattr(store, "set_brain_visibility")
     # no text that offers or describes it: code, the desktop app, skills, product docs
-    texts = _source_texts("backend/core", "backend/routers", "backend/skills", "backend/context",
+    texts = _source_texts("backend/core", "backend/routers", "backend/skills", "backend/context", "backend/bot_plugins",
                           "desktop/src", "AGENTS.md")
     banned = re.compile(r"bots change|bot_change_gate|chat[-_]change|reply-classes|brain-visibility"
                         r"|internal-ok|auto_classes|permission ladder|/api/bots/[^\s\"'`]*policy"

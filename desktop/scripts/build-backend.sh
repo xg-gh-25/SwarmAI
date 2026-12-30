@@ -320,10 +320,11 @@ datas += [('core/media_tools_data', 'core/media_tools_data')]
 # Computer use's denylist and send rules (core/computer_use/guards.py reads both beside itself;
 # without them every computer-use action is refused)
 datas += [('core/computer_use/data', 'core/computer_use/data')]
-# The publishing Bot's Node drivers (core/social: the window, the cards), run by path on the
-# pinned Node: only .py is packed by itself
-import glob as _glob
-datas += [(_p, _os.path.dirname(_p)) for _p in sorted(_glob.glob('core/social/**/*.mjs', recursive=True))]
+# What a Bot plugin runs or reads by path beside its code (Node drivers, templates): only .py is
+# packed by itself, so every other file of bot_plugins/ goes in, whatever plugin it is of
+for _broot, _bdirs, _bfiles in _os.walk('bot_plugins'):
+    _bdirs[:] = [d for d in _bdirs if d != '__pycache__']
+    datas += [(_os.path.join(_broot, _bf), _broot) for _bf in _bfiles if not _bf.endswith('.py')]
 # App Platform Phase A: canonical built-in manifests are provenance inputs; runtime
 # consumes only the generated immutable index (no manifest scan on request paths).
 datas += [('apps', 'apps')]
@@ -369,6 +370,7 @@ import glob
 LOCAL_PACKAGES = [
     'core', 'routers', 'schemas', 'database', 'middleware',
     'channels', 'mcp_servers', 'hooks', 'jobs', 'utils', 'scripts', 'generated',
+    'bot_plugins',
 ]
 
 local_modules = ['main', 'config']
@@ -545,6 +547,22 @@ echo "To deploy to daemon: ./dev.sh deploy  (or ./prod.sh build)"
 
 # The executable path within the onedir bundle
 OUTPUT_EXECUTABLE="$OUTPUT_BINARY_DIR/$BACKEND_EXE"
+
+# Every Bot plugin, and every module of one, has to load in the packaged backend
+# (core/bots/plugins): they are loaded by name, which PyInstaller cannot see, and the running
+# backend goes on without one that fails, so a module left out would work from a checkout and be
+# missing here with no build error. The names come from the files that were packed. It starts no
+# server, so it runs on every platform.
+echo "Loading every Bot plugin in the packaged backend..."
+IMPORT_PROBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/swarmai-import-probe.XXXXXX")"
+PLUGIN_MODULES="$("$HOST_PYTHON" -c 'from pathlib import Path; print(*(".".join(p.with_suffix("").parts) for p in sorted(Path("bot_plugins").rglob("*.py")) if p.name != "__init__.py"))' | tr -d '\r')"
+[ -n "$PLUGIN_MODULES" ] || { echo "❌ No module of a Bot plugin found in $BUILD_DIR"; exit 1; }
+# shellcheck disable=SC2086  # one argument per module
+if ! SWARMAI_MODE=subprocess SWARM_DATA_DIR="$IMPORT_PROBE_DIR" "$OUTPUT_EXECUTABLE" py -m core.bots.plugins $PLUGIN_MODULES; then
+    echo "❌ A Bot plugin cannot be loaded in the packaged backend (see above)"
+    exit 1
+fi
+rm -rf "$IMPORT_PROBE_DIR"
 
 # ── Post-build verification ──────────────────────────────────────
 # Ensures the binary has all capabilities that can silently degrade.

@@ -1,5 +1,5 @@
 """Every code the publishing Bot's backend gives has a text on the page, in both languages
-(core/social/codes.py, desktop/src/i18n/locales/{en,zh}/ui/Publish.json).
+(bot_plugins/publishing/codes.py, desktop/src/i18n/locales/{en,zh}/ui/Publish.json).
 
 What is tested: no part raises a code outside the closed lists; each code, and each value a text
 is chosen by (a step, a place, a cover, a rate), has its key in both languages; a text names no
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from core.social import cards, codes, learning, making
+from bot_plugins.publishing import cards, codes, learning, making
 
 BACKEND = Path(__file__).resolve().parents[1]
 TEXTS = {lang: json.loads((BACKEND.parent / f"desktop/src/i18n/locales/{lang}/ui/Publish.json").read_text("utf-8"))
@@ -34,7 +34,7 @@ def _constants(node):
 
 
 def raised():
-    for file in [*(BACKEND / "core/social").glob("*.py"), BACKEND / "routers/social.py"]:
+    for file in (BACKEND / "bot_plugins/publishing").glob("*.py"):
         for node in ast.walk(ast.parse(file.read_text("utf-8"))):
             name = getattr(getattr(node, "func", None), "id", None) if isinstance(node, ast.Call) else None
             if name not in RAISED or (name == "add" and file.name != "checks.py"):

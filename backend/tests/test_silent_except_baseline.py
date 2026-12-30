@@ -62,7 +62,7 @@ import pathlib
 # Scope + baseline location.
 # ---------------------------------------------------------------------------
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
-SCOPE_DIRS = ("routers", "core", "channels")
+SCOPE_DIRS = ("routers", "core", "channels", "bot_plugins")
 BASELINE_PATH = pathlib.Path(__file__).resolve().parent / "silent_except_baseline.json"
 
 # Logging method names that count as "the handler communicated the error".
@@ -535,7 +535,7 @@ def test_scanner_ignores_logging_in_unused_nested_def():
 # except is a bug anywhere, and there is no reason to let one land in jobs/ or hooks/.
 # ---------------------------------------------------------------------------
 _BARE_EXCEPT_SCOPE = ("routers", "core", "channels", "jobs", "hooks", "utils",
-                      "database", "skills", "middleware")
+                      "database", "skills", "middleware", "bot_plugins")
 
 
 def _find_bare_excepts() -> list[str]:

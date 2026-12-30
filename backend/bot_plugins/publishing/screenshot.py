@@ -16,7 +16,7 @@ from typing import Any
 
 from core import executors
 from core.bots import model_gate
-from core.social.read import COUNTS, NUMBERS, number, rate
+from bot_plugins.publishing.read import COUNTS, NUMBERS, number, rate
 
 FEATURE = "social.screenshot"       # the usage ledger's name for this call
 MAX_PIXELS = 60_000_000

@@ -35,7 +35,7 @@ class Platform:
     home_url: str
     #: the option that says a note holds AI-made content, as the page writes it
     ai_label: str
-    #: the page driver's file in ``core/social/driver/``
+    #: the page driver's file in ``bot_plugins/publishing/driver/``
     driver: str
 
     def limits(self) -> dict:

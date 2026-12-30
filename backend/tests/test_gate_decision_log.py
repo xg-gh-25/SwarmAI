@@ -140,7 +140,7 @@ def test_no_legacy_force_variables_left():
     root = Path(__file__).resolve().parent.parent
     pat = re.compile(r"SWARM_(?!GATE_FORCE)[A-Z_]+_FORCE\b")
     hits = [f"{p.relative_to(root)}:{i}"
-            for d in ("core", "scripts", "routers", "hooks", "jobs")
+            for d in ("core", "scripts", "routers", "hooks", "jobs", "bot_plugins")
             for p in (root / d).rglob("*.py")
             for i, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1)
             if pat.search(line)]

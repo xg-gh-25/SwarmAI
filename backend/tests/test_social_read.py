@@ -1,4 +1,4 @@
-"""Numbers and comments out of a data page's JSON (core/social/read.py).
+"""Numbers and comments out of a data page's JSON (bot_plugins/publishing/read.py).
 
 What is tested: numbers in every form the platform writes them, what is missing stays None,
 notes are found at any depth and under either spelling of a field, a list that is no list of
@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.social import read
+from bot_plugins.publishing import read
 
 ZONE = timezone(timedelta(hours=8))
 URL = "https://creator.example/api/list"

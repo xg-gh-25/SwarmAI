@@ -285,11 +285,12 @@ def runs_later_rules() -> list[str]:
     every later prompt. Only workspace paths: a job's Bash can write nothing outside the
     workspace and the temp dir (the sandbox's allowWrite), and a job has no file-writing
     tool at all (``jobs.executor``)."""
+    from core.bots import plugins
     ws = _workspace()
     return [
         _dir(ws / "Services" / "swarm-jobs"),
-        # the publishing Bot: its settings are the person's words to every later writing session
-        _dir(ws / "Services" / "social"),
+        # a Bot plugin's private folder: its settings are the person's words to every later session
+        *(_dir(ws / d) for d in plugins.private_dirs()),
         _dir(ws / ".claude"),
         rule_path(ws / "Projects") + "/*/4-capabilities/**",
         rule_path(ws) + "/**/.git/**",

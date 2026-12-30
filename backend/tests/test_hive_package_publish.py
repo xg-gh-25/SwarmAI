@@ -46,7 +46,7 @@ def _verify(*args: str) -> subprocess.CompletedProcess:
 
 # the smallest package every structure check accepts
 BASE = ["VERSION", "BUILD.json", "backend/main.py", "backend/pyproject.toml", "backend/requirements.lock.txt", "backend/core/a.py",
-        "backend/database/a.py", "backend/routers/a.py", "backend/skills/s_x/SKILL.md",
+        "backend/database/a.py", "backend/routers/a.py", "backend/bot_plugins/a.py", "backend/skills/s_x/SKILL.md",
         "backend/context/SOUL.md", "backend/hive/a.py", "backend/generated/apps_index.json",
         "desktop/dist/index.html", "desktop/resources/default-agent.json",
         "desktop/dist/assets/a.js", "hive/swarmai-hive.sh", "hive/swarmai-hive.service",

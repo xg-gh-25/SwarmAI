@@ -1,5 +1,5 @@
 """What the tests of the publishing Bot share: a workspace, a set-up store, two cards, and small fakes of
-the parts that write, draw and drive the window (core/social/{making,checks,window,read,
+the parts that write, draw and drive the window (bot_plugins/publishing/{making,checks,window,read,
 screenshot}.py), by the signatures of docs/design/2026-12-29-publishing-bot.md."""
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-import core.social as social
-from core.social import store as store_module
-from core.social.store import Store, now
+import bot_plugins.publishing as social
+from bot_plugins.publishing import store as store_module
+from bot_plugins.publishing.store import Store, now
 
 PLATFORM = "xiaohongshu"
 COVER = {"type": "big", "tag": "标签", "lines": ["瓶颈没有消失", "只是搬了家"], "note": "先看清它搬到了哪里。"}
@@ -175,6 +175,6 @@ def install(monkeypatch) -> Parts:
             lists_nothing=lambda payloads: False,
             match=lambda notes, found: [(n["id"], f) for f in found for n in notes if n["title"] == f["title"]]),
     }.items():
-        monkeypatch.setitem(sys.modules, f"core.social.{name}", fake)
+        monkeypatch.setitem(sys.modules, f"bot_plugins.publishing.{name}", fake)
         monkeypatch.setattr(social, name, fake, raising=False)
     return parts

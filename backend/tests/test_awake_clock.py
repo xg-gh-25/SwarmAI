@@ -76,7 +76,7 @@ def test_every_reader_of_last_used_compares_on_the_awake_clock():
     offenders = []
     for path in [*root.glob("core/**/*.py"), *root.glob("routers/*.py"),
                  *root.glob("channels/**/*.py"), *root.glob("jobs/**/*.py"),
-                 *root.glob("hooks/*.py"), root / "main.py"]:
+                 *root.glob("hooks/*.py"), *root.glob("bot_plugins/**/*.py"), root / "main.py"]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for fn in ast.walk(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):

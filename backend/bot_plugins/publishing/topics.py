@@ -1,6 +1,6 @@
 """The topics the person picks from: their order, the one that is next, and the claims that
 were used (docs/design/2026-12-29-publishing-bot.md). Pure rules over the list of topics,
-called by ``core.social.store`` under its lock; ``from_comment`` is the one that goes over
+called by ``bot_plugins.publishing.store`` under its lock; ``from_comment`` is the one that goes over
 the store.
 
 The order in the list is the order they are written in, so the one marked ``next`` is always

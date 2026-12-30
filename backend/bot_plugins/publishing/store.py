@@ -21,7 +21,7 @@ pages go 30 days later), a topic's ``was`` (its state before it was written) and
 a comment's ``kind`` null until it was read.
 
 Public: ``Store``, ``StoreError``, ``NotFound``, ``Refused``, ``Invalid``, ``METRICS``,
-``now``, ``social_root``, ``holds_social``.
+``now``, ``social_root``.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Optional, Union
 from urllib.parse import urlsplit
 
-from core.social import platforms, topics as topic_rules
+from bot_plugins.publishing import platforms, topics as topic_rules
 
 logger = logging.getLogger(__name__)
 
@@ -112,15 +112,6 @@ def now() -> datetime:
 def social_root(workspace: Optional[Path] = None) -> Path:
     from config import get_swarmws
     return Path(workspace or get_swarmws()) / "Services" / "social"
-
-
-def holds_social(path: Path) -> bool:
-    """*path* is in the publishing Bots' folder, or is a folder that holds it: what a route for
-    any file of the workspace asks before it changes one, since the settings are read as the
-    person's words. Blocking."""
-    from utils.disk_spelling import fold
-    root, target = (Path(fold(str(p.resolve()))) for p in (social_root(), Path(path)))
-    return target == root or root in target.parents or target in root.parents
 
 
 def _new_id() -> str:

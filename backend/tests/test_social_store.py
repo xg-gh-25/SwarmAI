@@ -1,4 +1,4 @@
-"""The publishing Bot's files (core/social/store.py, topics.py;
+"""The publishing Bot's files (bot_plugins/publishing/store.py, topics.py;
 docs/design/2026-12-29-publishing-bot.md, "What is kept, and where").
 
 What is tested: concurrent changes lose nothing; a note moves only as the transition table
@@ -17,8 +17,8 @@ from datetime import timedelta
 
 import pytest
 
-from core.social import store as store_module, topics as topic_rules
-from core.social.store import MOVES, Invalid, NotFound, Refused, Store
+from bot_plugins.publishing import store as store_module, topics as topic_rules
+from bot_plugins.publishing.store import MOVES, Invalid, NotFound, Refused, Store
 from tests.social_fakes import PLATFORM, draw, note, published, set_up, settings
 
 

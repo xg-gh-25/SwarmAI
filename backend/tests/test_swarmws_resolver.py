@@ -25,7 +25,7 @@ import pytest
 
 BACKEND = Path(__file__).resolve().parents[1]
 PRODUCT = ("core", "jobs", "routers", "hooks", "channels", "database", "middleware",
-           "utils", "main.py", "scripts")
+           "utils", "main.py", "scripts", "bot_plugins")
 # every variable name a workspace was ever read from; only config reads them
 ENV_NAMES = {"SWARMWS", "SWARM_WORKSPACE", "SWARMWS_DIR", "SWARM_WS", "SWARMAI_WORKSPACE"}
 

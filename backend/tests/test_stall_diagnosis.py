@@ -51,6 +51,8 @@ def test_busy_with_names_our_innermost_frame():
     assert sd.busy_with(f, lambda _f: False) == "core/run_worktree.py:_iter_runs"
     assert sd.busy_with(f, lambda _f: True) is None  # loop thread waiting
     assert sd.busy_with(None, lambda _f: False) is None
+    plugin = _frame_chain(("/Users/a/swarmai/backend/bot_plugins/publishing/window.py", "state"))
+    assert sd.busy_with(plugin, lambda _f: False) == "bot_plugins/publishing/window.py:state"
 
 
 def test_heartbeat_writes_the_stall_while_stalled(tmp_path, monkeypatch):

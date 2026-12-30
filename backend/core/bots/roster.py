@@ -20,15 +20,17 @@ The work channels without an Inbox Bot (the person deleted it, or it could not b
 listed the same way, as ``inbox`` (``inbox_alone``): what waits there is counted, since it
 is the person's work, and a message collected is never out of reach.
 
-A **publishing Bot** (``core.social``, docs/design/2026-12-29-publishing-bot.md) has the same
-row once it is set up, after GitHub Community (``with_publishing``). Its ``waiting`` is the
-finished notes and the comments worth answering, and it reads its own files, never the Inbox's
-store, so one that cannot be read hides neither.
+A Bot that **comes as a plugin** (``core.bots.plugins``, docs/design/2026-12-30-bots-as-plugins.md)
+has the same row once it is set up (``plugin_bots``), at the place it names (``PLACES``: GitHub
+Community and the feeds have theirs). It never reads the Inbox's store, so one that cannot be
+read hides neither. One whose plugin failed comes last, ``offline`` with the code
+``failed_to_load``, ``status_params`` ``{step: load | start | list, error: <kind>}`` and a plain
+``status_reason``; a person who never set it up sees nothing of it.
 
 ``group`` puts each Bot where the page lists it: ``work``, then ``external``.
 
 Public: ``WORK``, ``EXTERNAL``, ``SURE``, ``channel_bots``, ``inbox_alone``,
-``publishing_bots``, ``with_publishing``.
+``plugin_bots``, ``in_order``, ``PLACES``, ``FAILED``.
 """
 from __future__ import annotations
 
@@ -40,6 +42,12 @@ from core.inbox.owners import GITHUB, INBOX, SIGNALS, owner_of
 WORK = "work"
 EXTERNAL = "external"
 _CHANNELS = (GITHUB, SIGNALS)
+#: where each stands among the external Bots, smallest first; a plugin names a number between
+PLACES = {GITHUB: 10, SIGNALS: 30}
+LAST = 1_000        # a plugin that failed: what it says of its own place is in its code
+FAILED = "failed_to_load"
+_FAILED_AT = {"load": "Its code could not be loaded", "start": "It could not be started",
+              "list": "It could not say how it stands"}
 #: a feed that could not be read for this long is said to be failing (one failed read of any
 #: source is not: it is tried again at the next one)
 FEED_STALLED = timedelta(days=1)
@@ -72,12 +80,16 @@ def _status(rows: list[dict]) -> tuple[str, str, dict]:
     return "online", "online", {}
 
 
-def _row(owner: str, rows: list[dict]) -> dict:
-    state, code, params = _status(rows)
-    pulls = [r["last_pull_at"] for r in rows if r["last_pull_at"]]
-    return {"id": owner, "kind": "channel", "group": EXTERNAL, "status": state, "status_code": code,
+def _base(bot_id: str, state: str, code: str, params: dict) -> dict:
+    return {"id": bot_id, "kind": "channel", "group": EXTERNAL, "status": state, "status_code": code,
             "status_params": params, "status_reason": "", "waiting": 0, "fresh": 0, "attention_count": 0,
-            "waits": {}, "last_wake_at": max(pulls) if pulls else None, "sources": [r["id"] for r in rows]}
+            "waits": {}, "last_wake_at": None, "sources": []}
+
+
+def _row(owner: str, rows: list[dict]) -> dict:
+    pulls = [r["last_pull_at"] for r in rows if r["last_pull_at"]]
+    return {**_base(owner, *_status(rows)), "last_wake_at": max(pulls) if pulls else None,
+            "sources": [r["id"] for r in rows]}
 
 
 async def _github_waits(counts: dict) -> dict[str, int]:
@@ -132,24 +144,18 @@ async def inbox_alone(keys: Optional[Iterable[str]]) -> Optional[dict]:
     return {**_row(INBOX, rows), "group": WORK, "waiting": count, "attention_count": count, "waits": by_kind(keys)}
 
 
-def publishing_bots() -> list[dict]:
-    """The row of each publishing Bot that is set up (module docstring). Blocking."""
-    from core.social import service
-    from core.social.platforms import PLATFORMS
-    from core.social.store import Store
-    out = []
-    for platform in PLATFORMS:
-        now = service.standing(Store(platform))
-        if now is None:
-            continue
-        status = "online" if now["enabled"] else "paused"
-        out.append({"id": platform, "kind": "channel", "group": EXTERNAL, "status": status, "status_code": status,
-                    "status_params": now["params"], "status_reason": "", "waiting": now["waiting"], "fresh": 0,
-                    "attention_count": 0, "waits": {}, "last_wake_at": now["last_wake_at"], "sources": []})
-    return out
+def plugin_bots() -> list[tuple[int, dict]]:
+    """``(place, row)`` of the Bots that come as plugins (module docstring). Blocking."""
+    from core.bots import plugins
+    rows, failed = plugins.standings()
+    return [*((r.place, {**_base(r.id, r.status, r.status, dict(r.params)), "waiting": r.waiting,
+                         "last_wake_at": r.last_wake_at}) for r in rows),
+            *((LAST, {**_base(f.id, "offline", FAILED, {"step": f.step, "error": f.error}),
+                      "status_reason": f"{_FAILED_AT[f.step]} ({f.error}). SwarmAI's log has the details."})
+              for f in failed)]
 
 
-def with_publishing(channels: list[dict], publishing: list[dict]) -> list[dict]:
-    """*channels* with the publishing Bots after GitHub Community, before the feeds."""
-    at = next((i for i, row in enumerate(channels) if row["id"] == SIGNALS), len(channels))
-    return [*channels[:at], *publishing, *channels[at:]]
+def in_order(channels: list[dict], plugged: list[tuple[int, dict]]) -> list[dict]:
+    """The channel Bots and the plugins' as the page lists them; the Inbox's row first."""
+    placed = [*((PLACES.get(row["id"], 0), row) for row in channels), *plugged]
+    return [row for _place, row in sorted(placed, key=lambda p: p[0])]

@@ -794,12 +794,12 @@ def write_actor(http: Request, *targets: Path) -> str:
     agent's file-tool write to one is staged by governance_file_gate instead); a job may
     not write what its own sandbox may not (``caller_policy.refuse_job_path``). Returns
     ``user`` for the person, else the caller's label."""
+    from core.bots import plugins
     from core.caller_policy import refuse_job_path
-    from core.social.store import holds_social
     caller = caller_identity.of_request(http)
     for target in targets:
-        if holds_social(target):
-            caller_identity.require_person(caller, "changing the publishing Bot")
+        if plugins.holds_private(target):
+            caller_identity.require_person(caller, "changing a Bot's private folder")
         if _holds_context_file(target):
             caller_identity.require_person(caller, "editing a context file read into every prompt")
         refuse_job_path(caller, target)

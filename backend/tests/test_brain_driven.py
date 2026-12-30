@@ -339,7 +339,7 @@ def test_production_code_has_no_decay_audit_or_usage_writer():
     from pathlib import Path
     backend = Path(__file__).resolve().parents[1]
     hits = []
-    for top in ("core", "jobs", "routers", "hooks", "scripts", "channels", "utils"):
+    for top in ("core", "jobs", "routers", "hooks", "scripts", "channels", "utils", "bot_plugins"):
         for py in sorted((backend / top).rglob("*.py")) if (backend / top).is_dir() else ():
             if "/tests/" in str(py):
                 continue

@@ -1,4 +1,4 @@
-"""The pages of a note (core/social/cards).
+"""The pages of a note (bot_plugins/publishing/cards).
 
 What is tested: what a card may hold and that every text of it is shown as text; and, on the
 pinned browser when this machine has it (nothing here installs it), that pages are really
@@ -11,8 +11,8 @@ import pytest
 from PIL import Image
 
 from core.feature_map import runtime
-from core.social import cards
-from core.social.platforms import PLATFORMS
+from bot_plugins.publishing import cards
+from bot_plugins.publishing.platforms import PLATFORMS
 from tests.social_fakes import COVER, PAGE, PLATFORM as PLATFORM_ID, installed_runtime
 
 PLATFORM = PLATFORMS[PLATFORM_ID]

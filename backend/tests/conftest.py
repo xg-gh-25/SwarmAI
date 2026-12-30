@@ -1128,7 +1128,7 @@ def _no_live_bound_repos_for_ship_ci(monkeypatch):
 # sandbox — never an unrelated path.
 _APP_MODULE_PREFIXES = (
     "jobs", "core", "routers", "hooks", "database", "channels",
-    "middleware", "utils", "config", "main",
+    "middleware", "utils", "config", "main", "bot_plugins",
 )
 
 

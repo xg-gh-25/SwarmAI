@@ -22,7 +22,7 @@ BODY = ("Not all of it, every year. A third is enough.\n\nAfter a year soil pack
 
 def later(folder: Path) -> None:
     from PIL import Image
-    from core.social.store import Store, now
+    from bot_plugins.publishing.store import Store, now
     store = Store("xiaohongshu")
     store.save_settings({
         "lines": [{"id": "balcony", "name": "Balcony vegetables", "about": "What a pot can grow"},

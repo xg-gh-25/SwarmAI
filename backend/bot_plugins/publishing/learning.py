@@ -24,7 +24,7 @@ import secrets
 from statistics import fmean
 from typing import Any, Optional
 
-from core.social.store import NotFound, now
+from bot_plugins.publishing.store import NotFound, now
 
 logger = logging.getLogger(__name__)
 

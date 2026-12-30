@@ -1,4 +1,4 @@
-"""How a note is made (core/social/making).
+"""How a note is made (bot_plugins/publishing/making).
 
 Method: the real store on a temporary workspace. The sessions are played by ``Sessions``, which keeps what
 each was given and what its folder held at that moment. The pages are faked but in the test that
@@ -20,8 +20,8 @@ from PIL import Image
 from core import unattended
 from core.bots import model_gate
 from core.feature_map import runtime
-from core.social import cards, checks, making, service, sources
-from core.social.store import Refused
+from bot_plugins.publishing import cards, checks, making, service, sources
+from bot_plugins.publishing.store import Refused
 from tests.social_fakes import COVER, PAGE, PLATFORM, change, flow_store, installed_runtime, topic, write
 
 NOTE = {"title": "瓶颈只是搬了家", "title_form": "contrast", "body": "写代码快了 85 倍，等的时间更长。" * 7, "tags": ["#研发 效能"],
@@ -372,7 +372,7 @@ async def test_topics_are_proposed_when_fewer_than_five_are_open(store, sessions
 
 
 async def test_proposals_without_room_beside_the_open_topics_end_the_run_without_one(store, sessions, monkeypatch):
-    from core.social import topics as topic_rules
+    from bot_plugins.publishing import topics as topic_rules
     monkeypatch.setattr(topic_rules, "MAX_OPEN", 5)
     for i in ids(store):
         store.update_topic(i, line="removed")

@@ -6,7 +6,8 @@ status: active
 ---
 # The publishing Bot, first for Xiaohongshu
 
-Status: in force. Code: `backend/core/social/`, `backend/routers/social.py`,
+Status: in force. Code: `backend/bot_plugins/publishing/`
+(a plugin: `2026-12-30-bots-as-plugins.md`),
 `desktop/src/components/bots/publish/PublishPage.tsx` and what it imports.
 
 A Bot in the group External that writes one post a day from the person's own published
@@ -59,7 +60,7 @@ acceptance of the page ("Where the page differs from the mockup", below).
 
 ## What is kept, and where
 
-`<workspace>/Services/social/<platform>/`, written only by the backend (`core/social/store.py`,
+`<workspace>/Services/social/<platform>/`, written only by the backend (`bot_plugins/publishing/store.py`,
 one lock, each file replaced whole by a rename):
 
 ```
@@ -76,8 +77,10 @@ of every answer the address and the names of its fields are kept, and of one wit
 it those, written new from what was read, never the answer itself (`read.only_known`). `on_payloads` is
 handed the same, and nothing of an answer without any.
 
-The app's routes for any file of the workspace change this folder for the person only
-(`store.holds_social`), and a job's sandbox may not write it (`core/protected_paths.py`), since the
+The folder and its `work/` are named once, in the plugin's `manifest.py`; what follows is read
+from there (`core/bots/plugins.py`) and holds also when the Bot's code cannot be loaded. The app's
+routes for any file of the workspace change this folder for the person only
+(`plugins.holds_private`), and a job's sandbox may not write it (`core/protected_paths.py`), since the
 settings are read as the person's words. They show it as they show every file of the workspace: a
 program that can ask them can open the files themselves, and the person looks at a picture and hands a
 file to a chat through them.
@@ -184,7 +187,7 @@ as one; every text is plain, `title` may hold one line break):
 The limits of one page do not all fit at once: `cards.ROOM` says what surely does beside the longest
 title, the sessions read it in their brief, and a page that is too full is `card_too_long`.
 
-**Codes** (closed lists in `core/social/codes.py`; the page has a sentence for each):
+**Codes** (closed lists in `bot_plugins/publishing/codes.py`; the page has a sentence for each):
 
 | list | codes (params) |
 |---|---|
@@ -228,7 +231,7 @@ so their address carries the note's own `media` (query `k`), which only those tw
 opens this one note's pictures until the backend ends. Every change needs the person, except those
 marked **chat**, which an owner's chat session may also make. Where the service does not run every
 change is 409 `not_here`: a second backend would write over what the first one does, and the page
-only shows. All codes stand in `core/social/codes.py`; a test compares them with the page's texts.
+only shows. All codes stand in `bot_plugins/publishing/codes.py`; a test compares them with the page's texts.
 
 | route | does |
 |---|---|
@@ -255,10 +258,10 @@ answering, `fresh: 0`, `waits: {}`, `last_wake_at`, `sources: []`) and
 apart from the Inbox's rows, so an Inbox store that cannot be read does not hide it. The platform's
 id is a reserved Bot id. Where the service does not run (a Hive, a second backend: `here` false),
 making and the window answer 409 `not_here`. What a chat changes is checked as a run's note is; what
-the person types is checked for the limits and the banned words. An agent in a chat uses `"$SWARM_BACKEND_BIN" py -m scripts.social note show|note edit|topic
+the person types is checked for the limits and the banned words. An agent in a chat uses `"$SWARM_BACKEND_BIN" py -m bot_plugins.publishing.cli note show|note edit|topic
 add|topics` over these routes; the prompts the page puts into a chat name that command.
 
-## How a note is made (`core/social/making.py`)
+## How a note is made (`bot_plugins/publishing/making.py`)
 
 One at a time. By the timer at `at` (local time, once a day, made up after a late start on the
 same day), or when the person asks. The timer writes nothing on a day that has a note made or
@@ -276,19 +279,19 @@ a time that had passed when it was set (at the setup, or changed later) is not m
    workspace, where a sealed session cannot read. With them goes `brief.json`: the settings, the topic,
    past titles and claims, the applied findings as sentences, the signals (fenced).
 2. **Writing.** A sealed read-only session whose scope is that one folder. The rules are
-   `templates/social/writer.md` (product text), then the person's `voice` and `reader`. It ends
+   `bot_plugins/publishing/templates/writer.md` (product text), then the person's `voice` and `reader`. It ends
    with one `note-json` block of one note, or of `{"none": "<why>"}`.
-3. **Review.** Another sealed session with the same scope and `templates/social/reviewer.md`: it
+3. **Review.** Another sealed session with the same scope and `bot_plugins/publishing/templates/reviewer.md`: it
    did not write the note, holds each claim against its source, corrects, scores, and lists what
    it changed and why.
-4. **Checks**, code only (`core/social/checks.py`), after the review and after each edit: the
+4. **Checks**, code only (`bot_plugins/publishing/checks.py`), after the review and after each edit: the
    platform's limits; a banned word, a link or contact details; every number of two digits or more
    stands in a named source; a card's text fits; the claim is not one already used. A
    feed item alone carries no note (`no_source`). A film without sources was finished elsewhere:
    its numbers are not checked. A person's own
    edit is checked for the platform's limits, those of a card and the banned words only: the text is theirs, and
    what stands in `problems` stops the upload.
-5. **Pages** (`core/social/cards.py`): fixed layouts filled with escaped text, never HTML from the
+5. **Pages** (`bot_plugins/publishing/cards.py`): fixed layouts filled with escaped text, never HTML from the
    model; drawn by the pinned headless Chromium at the platform's size; a text that does not fit
    is made smaller down to a floor, then refused; so is a character no font of the machine has. The
    settings' `account` stands at the foot of each page.
@@ -296,7 +299,7 @@ a time that had passed when it was set (at the setup, or changed later) is not m
 Below `min_score` or failing a check: `rejected`, with the reason in words, and "still publish" on
 the page. Then one message to the person when `notify` is on: ready, or why there is none.
 
-## The window (`core/social/window.py`, `core/social/driver/`)
+## The window (`bot_plugins/publishing/window.py`, `bot_plugins/publishing/driver/`)
 
 The installed Google Chrome with the kept profile, driven by the pinned Node Playwright
 (`channel: 'chrome'`, headed, `chromiumSandbox: true`: this browser is signed in and on the open
@@ -320,7 +323,7 @@ route refuses a note with `problems`; the window does not look at them. A topic 
 offer of that very word, after some seconds the first offer that has it, else the plain word.
 
 Read: in the same window, before an upload and on "Update the numbers": the account's own data
-page is opened, and the JSON the page loads from the platform's own hosts goes to `service.on_payloads`. `core/social/
+page is opened, and the JSON the page loads from the platform's own hosts goes to `service.on_payloads`. `bot_plugins/publishing/
 read.py` finds notes by title and publishing day and writes a read; the same for comments when
 the page has them. A shape it does not know gives `page_changed`, no number, and the screenshot
 way stays. At most one read of the same page in ten minutes:
@@ -329,7 +332,7 @@ only when a published note is there. A payload is `{"url": <address without its 
 <the JSON>}`; what the sign-in page loaded is not among them. The window's folder holds
 `last-read.json`, `window.json` (when a read was tried, when it gave numbers, how the last one failed) and `driver.log`.
 
-## What is learned (`core/social/learning.py`)
+## What is learned (`bot_plugins/publishing/learning.py`)
 
 - **Comparison**, code only. Of one day the newer number holds, and one it does not know stays from an
   earlier read of that day; a rate is taken from the latest read that knows both its numbers. The rate is collects per 100 views, follows per 1000 views and the
@@ -408,9 +411,9 @@ the post itself.
 
 | part | files |
 |---|---|
-| store, routes, roster, learning, CLI | `core/social/{platforms,codes,store,learning,topics,comments,service}.py`, `routers/social.py`, `scripts/social.py`, `core/bots/{roster,definition}.py`, `routers/bots.py` (the roster), `main.py`, `core/{swarm_workspace_manager,store_backup}.py` |
-| making and drawing | `core/social/{making,sources,checks,cards}.py`, `core/social/cards_driver.mjs`, `templates/social/` |
-| window and reading | `core/social/{window,read,screenshot}.py`, `core/social/driver/`; the data files of `desktop/scripts/build-backend.sh` for both `.mjs` places (only `.py` is packed by itself) |
+| store, routes, roster, learning, CLI | `bot_plugins/publishing/{manifest,plugin,platforms,codes,store,learning,topics,comments,service,routes,cli}.py`, connected through `core/bots/plugins.py` |
+| making and drawing | `bot_plugins/publishing/{making,sources,checks,cards}.py`, `bot_plugins/publishing/cards_driver.mjs`, `bot_plugins/publishing/templates/` |
+| window and reading | `bot_plugins/publishing/{window,read,screenshot}.py`, `bot_plugins/publishing/driver/`; `desktop/scripts/build-backend.sh` packs every file of `bot_plugins/` |
 | the page | `desktop/src/components/bots/publish/`, `desktop/src/services/social.ts`, the touched Bots files, locales |
 
 What the parts call of each other, so that each is written and tested alone (a stub in the tests):

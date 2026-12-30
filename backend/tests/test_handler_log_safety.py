@@ -51,7 +51,7 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 # Wider than the silent-swallow baseline's SCOPE_DIRS on purpose: that baseline is
 # scoped to where the debt was inventoried, but a crashing log line is a bug anywhere.
 SCOPE_DIRS = ("routers", "core", "channels", "jobs", "hooks", "utils", "database",
-              "middleware", "services")
+              "middleware", "services", "bot_plugins")
 
 _LOG_METHODS = frozenset({
     "error", "warning", "exception", "warn", "critical", "info", "debug",

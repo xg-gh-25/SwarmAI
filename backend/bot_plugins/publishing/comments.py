@@ -14,7 +14,7 @@ import logging
 import re
 from typing import Any
 
-from core.social.store import DRAFT_CHARS, NotFound
+from bot_plugins.publishing.store import DRAFT_CHARS, NotFound
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def sanitize(answer: Any, ids: list[str], questions: dict[str, str]) -> dict[str
     """What the answer says about each of *ids*, everything outside its lists dropped.
     *questions*: the open questions known before, each with the first one it is like. A comment
     is only like an earlier question, and is put with the first one of those."""
-    from core.social import checks
+    from bot_plugins.publishing import checks
     rows = answer.get("comments") if isinstance(answer, dict) else None
     said = {r["id"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)} \
         if isinstance(rows, list) else {}

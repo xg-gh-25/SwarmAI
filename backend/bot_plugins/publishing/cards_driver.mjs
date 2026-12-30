@@ -1,4 +1,4 @@
-// Draws a note's pages (core/social/cards.py). argv: the pinned Playwright's address. stdin: JSON
+// Draws a note's pages (bot_plugins/publishing/cards.py). argv: the pinned Playwright's address. stdin: JSON
 // {pages: [html], width, height, scale, sizes}. Writes 01.png, 02.png, … into its own folder and
 // {"problem", "card"} to stdout. Exit 0: drawn, or a card is refused; 1: it failed (stderr).
 import cp from 'node:child_process';

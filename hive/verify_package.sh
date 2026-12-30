@@ -80,6 +80,7 @@ check "^backend/requirements.lock.txt$" "requirements.lock.txt (uv.lock's set wi
 check "^backend/core/"                 "core/ module"
 check "^backend/database/"             "database/ module"
 check "^backend/routers/"              "routers/ module"
+check "^backend/bot_plugins/"          "bot_plugins/ (the Bots that come as plugins)"
 check "^backend/skills/"               "skills/ directory"
 check "^backend/context/"              "context/ templates"
 check "^backend/hive/"                 "hive/ module (provisioner, etc.)"
