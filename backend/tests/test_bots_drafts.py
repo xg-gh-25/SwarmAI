@@ -52,8 +52,8 @@ def ws(tmp_path, monkeypatch):
     t.mkdir(parents=True)
     (t / "bot.yaml").write_text(YAML, encoding="utf-8")
     (t / "SOP.md").write_text(SOP, encoding="utf-8")
-    shutil.copytree(drafts.templates_root() / "inbox", root / "inbox")
-    monkeypatch.setattr(drafts, "templates_root", lambda: root)
+    shutil.copytree(drafts.template_dirs()["inbox"], root / "inbox")
+    monkeypatch.setattr(drafts, "template_dirs", lambda: {p.name: p for p in root.iterdir()})
     monkeypatch.setattr(inputs, "readable_kinds", lambda: ["inbox"])
     shutil.rmtree(store.bot_store_dir(BOT), ignore_errors=True)
     _forget()
@@ -63,6 +63,8 @@ def ws(tmp_path, monkeypatch):
 def _app():
     from routers import bots as bots_router
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     return app
 
@@ -106,17 +108,17 @@ async def test_adding_from_a_template_makes_a_draft_and_writes_nothing_protected
 
 
 async def test_a_template_with_a_link_or_a_linked_bots_folder_is_refused(ws, tmp_path):
-    root = drafts.templates_root()
-    (root / BOT / "evil.md").symlink_to(tmp_path / "elsewhere.py")
+    template = drafts.template_dirs()[BOT]
+    (template / "evil.md").symlink_to(tmp_path / "elsewhere.py")
     with pytest.raises(drafts.DraftError, match="link"):
         drafts.add_from_template(ws, BOT)
     assert not (ws / "Bots" / BOT).exists()
-    (root / BOT / "evil.md").unlink()
+    (template / "evil.md").unlink()
     # anything but bot.yaml and SOP.md is not a template's
-    (root / BOT / "notes.txt").write_text("x", encoding="utf-8")
+    (template / "notes.txt").write_text("x", encoding="utf-8")
     with pytest.raises(drafts.DraftError, match="may not have"):
         drafts.add_from_template(ws, BOT)
-    (root / BOT / "notes.txt").unlink()
+    (template / "notes.txt").unlink()
     assert not (ws / "Bots" / BOT).exists()
     (ws / "Bots").mkdir(exist_ok=True)
     (ws / "Bots" / BOT).symlink_to(tmp_path)

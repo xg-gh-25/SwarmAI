@@ -118,7 +118,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # the directory (core/protected_paths.toolkit_rules). No such directory = a public install.
     "internal_toolkit_dir": "",
     # the language the person uses the desktop app in ("zh" / "en"), set by the app:
-    # what the Inbox writes its own sentences in (core/inbox/runner._user_profile)
+    # what the Inbox writes its own sentences in (core/inbox/profile.user_profile)
     "ui_language": "",
     # Where the person sends finished files, added in the Canvas's send-out menu:
     # [{"name", "how"}], both the person's own words. The app writes them into the message

@@ -27,6 +27,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from bot_plugins.review import sources as review_inputs
 from core.bots import inputs
 from core.bots.review_sources import crux, github
 from routers import bots as bots_router
@@ -64,13 +65,15 @@ def registered(state, monkeypatch):
     github.install()
     crux.install()
     yield
-    inputs.register_review_source(crux.SOURCE, None)
-    inputs.register_review_source(github.SOURCE, None)
+    review_inputs.register_review_source(crux.SOURCE, None)
+    review_inputs.register_review_source(github.SOURCE, None)
 
 
 @pytest.fixture
 def client(registered):
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     tc = TestClient(app)
     tc.caller = with_caller(app)          # the person; a test may change it
@@ -84,17 +87,17 @@ def test_only_the_person_sets_up_crux(client, server, state, who):
     assert r.status_code == 403
     assert "the person's decision" in r.json()["detail"] and who.kind in r.json()["detail"]
     assert server.calls == [] and crux.load_options(state) == {}
-    assert inputs.review_sources()[crux.SOURCE].configured() is False
+    assert review_inputs.review_sources()[crux.SOURCE].configured() is False
 
 
 def test_a_good_read_saves_and_the_live_source_takes_it(client, server, state):
-    inputs.report_health(inputs.CODE_REVIEW, crux.SOURCE, False, crux.AUTH_FIX, why="login expired")
+    inputs.report_health(review_inputs.CODE_REVIEW, crux.SOURCE, False, crux.AUTH_FIX, why="login expired")
     r = client.put(URL, json={"alias": " Tester ", "host": "Review.Example.Test"})
     assert r.status_code == 200
     assert r.json() == {"alias": ALIAS, "host": HOST, "own_changes": False, "configured": True}
     assert crux.load_options(state) == {"alias": ALIAS, "host": HOST}       # off: never turned on
     assert len(server.calls) == 1 and server.calls[0][1]["urls"][0].startswith(f"https://{HOST}/reviews/to-user/{ALIAS}?")
-    assert inputs.review_sources()[crux.SOURCE].configured() is True
+    assert review_inputs.review_sources()[crux.SOURCE].configured() is True
     listed = {s["source"]: s for s in client.get("/api/bots/review-sources").json()}
     assert listed["crux"]["configured"] is True and listed["crux"]["health"]["ok"] is True
 
@@ -116,7 +119,7 @@ def test_a_failed_read_is_422_with_the_reason(client, server, state):
     r = client.put(URL, json={"alias": ALIAS, "host": HOST})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "not_saved"
     assert r.json()["detail"]["message"]
-    assert crux.load_options(state) == {} and inputs.review_sources()[crux.SOURCE].configured() is False
+    assert crux.load_options(state) == {} and review_inputs.review_sources()[crux.SOURCE].configured() is False
 
 
 def test_an_expired_login_says_its_fix(client, server, state):
@@ -138,7 +141,7 @@ def test_an_unexpected_error_is_422_never_500(client, state, monkeypatch):
 
 def test_the_list_names_both_sources_with_their_state_and_no_options(client, server, state, monkeypatch):
     monkeypatch.setattr(github.shutil, "which", lambda name: "/usr/bin/gh")
-    inputs.report_health(inputs.CODE_REVIEW, github.SOURCE, False, "gh auth login", why="not logged in")
+    inputs.report_health(review_inputs.CODE_REVIEW, github.SOURCE, False, "gh auth login", why="not logged in")
     assert client.put(URL, json={"alias": ALIAS, "host": HOST}).status_code == 200
     r = client.get("/api/bots/review-sources")
     assert r.status_code == 200
@@ -211,11 +214,11 @@ def test_a_read_replaced_while_it_ran_reports_nothing(registered, monkeypatch):
 
     class Old(New):
         async def outstanding(self, bot_id, cursor, **kw):
-            inputs.register_review_source(crux.SOURCE, New())     # replaced meanwhile
+            review_inputs.register_review_source(crux.SOURCE, New())     # replaced meanwhile
             raise SourceAuthError("login expired", fix=crux.AUTH_FIX)
 
-    inputs.register_review_source(crux.SOURCE, Old())
-    assert asyncio.run(inputs.REVIEW_SOURCES.outstanding("bot", {})) == 0
+    review_inputs.register_review_source(crux.SOURCE, Old())
+    assert asyncio.run(review_inputs.REVIEW_SOURCES.outstanding("bot", {})) == 0
     assert [h for h in inputs.health() if h["source"] == crux.SOURCE] == []
 
 
@@ -231,11 +234,11 @@ def test_a_read_replaced_while_it_ran_still_counts_what_it_found(registered, mon
 
     class Old(New):
         async def outstanding(self, bot_id, cursor, **kw):
-            inputs.register_review_source(crux.SOURCE, New())     # replaced meanwhile
+            review_inputs.register_review_source(crux.SOURCE, New())     # replaced meanwhile
             return 1                                            # and it found a new revision
 
-    inputs.register_review_source(crux.SOURCE, Old())
-    assert asyncio.run(inputs.REVIEW_SOURCES.outstanding("bot", {})) == 1
+    review_inputs.register_review_source(crux.SOURCE, Old())
+    assert asyncio.run(review_inputs.REVIEW_SOURCES.outstanding("bot", {})) == 1
     assert [h for h in inputs.health() if h["source"] == crux.SOURCE] == []
 
 
@@ -274,7 +277,7 @@ def test_a_replaced_source_stops_the_server_it_was_still_starting(state, monkeyp
                 await first
             assert old._client is None
         finally:
-            inputs.register_review_source(crux.SOURCE, None)
+            review_inputs.register_review_source(crux.SOURCE, None)
     asyncio.run(run())
     assert len(made) == 1 and made[0].closed == 1
 
@@ -282,7 +285,7 @@ def test_a_replaced_source_stops_the_server_it_was_still_starting(state, monkeyp
 def test_a_save_with_no_live_source_reports_no_health(client, server, state):
     """crux not registered (it failed to load at startup): the options are saved, and no
     health entry is made up for a source nobody reads."""
-    inputs.register_review_source(crux.SOURCE, None)
+    review_inputs.register_review_source(crux.SOURCE, None)
     assert client.put(URL, json={"alias": ALIAS, "host": HOST}).status_code == 200
     assert crux.load_options(state) == {"alias": ALIAS, "host": HOST}
     assert [h for h in inputs.health() if h["source"] == crux.SOURCE] == []
@@ -295,7 +298,7 @@ def test_own_changes_is_saved_read_on_both_pages_and_listed(client, server, stat
     assert crux.load_options(state) == {"alias": ALIAS, "host": HOST, "own_changes": True}
     assert [a["urls"][0].split("?")[0] for _, a in server.calls] == [
         f"https://{HOST}/reviews/to-user/{ALIAS}", f"https://{HOST}/reviews/from-user/{ALIAS}"]
-    assert inputs.review_sources()[crux.SOURCE].own_changes is True
+    assert review_inputs.review_sources()[crux.SOURCE].own_changes is True
     rows = {s["source"]: s for s in client.get("/api/bots/review-sources").json()}
     assert rows["crux"]["own_changes"] is True
     # a body without it keeps the saved choice
@@ -303,7 +306,7 @@ def test_own_changes_is_saved_read_on_both_pages_and_listed(client, server, stat
     assert crux.load_options(state)["own_changes"] is True
     # turned off again: saved and taken at once
     assert client.put(URL, json={"alias": ALIAS, "host": HOST, "own_changes": False}).json()["own_changes"] is False
-    assert inputs.review_sources()[crux.SOURCE].own_changes is False
+    assert review_inputs.review_sources()[crux.SOURCE].own_changes is False
 
 
 def test_an_own_page_that_cannot_be_read_saves_nothing(client, server, state):

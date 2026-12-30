@@ -51,7 +51,7 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from core.bots.actions import ACTIONS, REVIEW_ACTIONS
+from core.bots.actions import ACTIONS, WORK_ACTIONS
 from core.bots.inputs import BotThread, PersonalFact
 
 logger = logging.getLogger(__name__)
@@ -290,8 +290,8 @@ def build_message(*, bot_name: str, goal: str, keeps: str, sop: str, group: Grou
     # writes: data, like the facts (the goal and the SOP are the person's own, checked)
     bot_text = json.dumps({"name": bot_name, "keeps": keeps}, ensure_ascii=False)
     fence = ExternalFence.for_texts([facts_json, unit_text, personal_text, open_text, bot_text])
-    # the review actions are the executor's own, on a change under review (core.bots.review)
-    actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS if a not in REVIEW_ACTIONS)
+    # an action of a plugin's work is taken by that work, on its own threads
+    actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS if a not in WORK_ACTIONS)
     parts = [
         fence.preamble(),
         "The Bot, as its definition names it:\n" + fence.wrap(bot_text),

@@ -1,0 +1,2 @@
+{"wake": "w1", "trigger": {"kind": "timer", "value": "08:30"}, "v": 1, "at": "2026-12-30T06:11:06.976810+00:00", "bot": "inbox", "kind": "started"}
+{"wake": "w1", "trigger": {"kind": "timer", "value": "08:30"}, "outcome": "done", "reason": "1 thread(s)", "cursors": {"inbox": {"at": "2026-12-29T08:00:00.000000+00:00", "id": "it_1"}}, "measures": {"misrouted": 1, "stored_p90_s": 40}, "v": 1, "at": "2026-12-30T06:11:06.976993+00:00", "bot": "inbox", "kind": "wake"}

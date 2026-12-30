@@ -1,5 +1,5 @@
-"""How hot a feed item is where it was found, and what is chosen by it: the items the daily
-pick reads, and the two lists of the External Signals page.
+"""How hot a feed item is where it was found, and what is chosen by it: for the day's picks of the
+feeds, and for whoever uses them as material (``core.inbox.recent``).
 
 A feed that knows it puts ``extra["heat"] = {"value": <number>, "unit": <unit>}`` on an item's
 ``Message``. Two values compare only inside one unit (812 points and 340 stars a day do not),
@@ -9,8 +9,7 @@ first; with no heat anywhere that is simply newest first.
 
 Design: docs/design/2026-12-27-bots-redesign.md.
 
-Key public symbols: ``Heat``, ``heat_of``, ``hottest_first``, ``fair_share``,
-``repositories``, ``models``, ``REPOSITORY_KINDS``, ``MODEL_KINDS``.
+Key public symbols: ``Heat``, ``heat_of``, ``hottest_first``, ``fair_share``.
 """
 from __future__ import annotations
 
@@ -18,8 +17,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from itertools import zip_longest
-from typing import Callable, Hashable, Iterable, Optional
-from urllib.parse import urlparse
+from typing import Hashable, Iterable, Optional
 
 from core.inbox.models import Message
 
@@ -31,13 +29,6 @@ UNITS = {
     "trending": "trending score",
     "upvotes": "upvotes",
 }
-
-REPOSITORY_KINDS = ("feed:github-rising", "feed:github-trending")
-MODEL_KINDS = ("feed:hugging-face",)
-LIST_ROWS = 8
-
-#: what a Hugging Face address starts with when it is not a model's (`<owner>/<name>`)
-_NOT_A_MODEL = frozenset({"papers", "datasets", "spaces", "blog", "collections", "posts", "learn", "docs"})
 
 
 @dataclass(frozen=True)
@@ -106,35 +97,3 @@ def fair_share(items: Iterable[Message], limit: int) -> list[Message]:
                 taken[i] += 1
                 left -= 1
     return [m for n, q in zip(taken, queues) for m in q[:n]]
-
-
-def _path(m: Message) -> list[str]:
-    return [p.lower() for p in urlparse(m.url).path.split("/") if p]
-
-
-def _once(items: Iterable[Message], key: Callable[[Message], Hashable]) -> list[Message]:
-    first: dict[Hashable, Message] = {}
-    for m in hottest_first(items):
-        first.setdefault(key(m), m)
-    return list(first.values())[:LIST_ROWS]
-
-
-def _owner_and_name(m: Message) -> Hashable:
-    """``owner/name`` of a repository or model, however its address goes on or is written."""
-    path = _path(m)
-    return tuple(path[:2]) if len(path) >= 2 else (m.url or m.external_id)
-
-
-def repositories(items: Iterable[Message]) -> list[Message]:
-    """The hottest repositories of the feeds that follow them, each once."""
-    return _once((m for m in items if m.thread.source_kind in REPOSITORY_KINDS), _owner_and_name)
-
-
-def _is_model(m: Message) -> bool:
-    path = _path(m)
-    return urlparse(m.url).hostname == "huggingface.co" and len(path) >= 1 and path[0] not in _NOT_A_MODEL
-
-
-def models(items: Iterable[Message]) -> list[Message]:
-    """The hottest models of the feeds that follow them, each once."""
-    return _once((m for m in items if m.thread.source_kind in MODEL_KINDS and _is_model(m)), _owner_and_name)

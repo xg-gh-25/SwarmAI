@@ -1,18 +1,13 @@
-"""Bots the product ships as templates (design docs/design/2026-11-27-bots.md §8, B3).
+"""Bots the product ships as templates (design docs/design/2026-11-27-bots.md §8, B3): each a folder
+(``bot.yaml``, ``SOP.md``) its plugin's manifest names (``core.bots.manifest``, ``TEMPLATES``).
 
-The Inbox Bot is every user's once they connect a work channel (Slack, mail:
-``core.inbox.owners``): ``seed_inbox_bot`` is called after such a source is connected
-(``core.inbox.connect.add``) and at startup on the backend that runs the Inbox
-(``main``), and does this only when ``Bots/inbox`` does not exist and the Bot's protected
+The person adds one from the page (``core.bots.drafts``), or its plugin makes it for them:
+``seed`` does this only when ``Bots/<id>`` does not exist and the Bot's protected
 store holds none of its records (``store.has_records``):
 
-- writes ``Bots/inbox/bot.yaml`` (through ``definition_io.create_new``, the one writer of a
-  definition) and ``SOP.md`` from ``templates/bots/inbox`` (shipped with the backend),
-  creating the folder (never through a link, never over a file).
-  When the person has an Outlook mail source (``core.inbox.sources.calendar``), the
-  definition lists ``calendar`` as its second input (``inputs: [inbox, calendar]``);
-  otherwise it is the shipped file as it is. An existing Bot is never rewritten: it gets
-  the calendar from the Bot page (``store.add_input``);
+- writes ``Bots/<id>/bot.yaml`` (through ``definition_io.create_new``, the one writer of a
+  definition; the shipped file, or the text the plugin made of it) and ``SOP.md``,
+  creating the folder (never through a link, never over a file). An existing Bot is never rewritten;
 - accepts the SOP, only while ``SOP.md``'s bytes are the shipped template's (what is
   accepted is product text, never text a session wrote meanwhile), with the definition's
   inputs, last: a seed that fails before it removes the folder it made, so the next one
@@ -23,28 +18,27 @@ works to its default goal, its definition's ``keeps`` line (``research.goal_line
 whose protected store holds a record (its acceptance, or an older version's
 ``policy.json``) is the person's: deleting its folder does not bring the template back.
 
-Public: ``INBOX_BOT``, ``template_dir``, ``definition_bytes``, ``seed_inbox_bot``.
+Public: ``template_dirs``, ``seed``.
 """
 from __future__ import annotations
 
 import logging
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import yaml
 
+from core.bots import plugins
 from core.bots.definition import BOTS_DIR, DEFINITION_FILE, SOP_FILE
 
 logger = logging.getLogger(__name__)
 
-INBOX_BOT = "inbox"
-_FILES = (DEFINITION_FILE, SOP_FILE)
 
-
-def template_dir(bot_id: str = INBOX_BOT) -> Path:
+def template_dirs() -> dict[str, Path]:
+    """The shipped templates: ``{Bot id: its folder}``."""
     from utils.backend_bin import bundled_path
-    return bundled_path("templates", "bots", bot_id)
+    return {bot_id: bundled_path(*folder.split("/")) for bot_id, folder in plugins.templates().items()}
 
 
 def _write_new(path: Path, data: bytes) -> None:
@@ -54,40 +48,6 @@ def _write_new(path: Path, data: bytes) -> None:
         fh.write(data)
 
 
-#: the template's inputs line, and the one written when the person has an Outlook mail source
-_INPUTS_LINE = b"inputs: [inbox]\n"
-_INPUTS_WITH_CALENDAR = b"inputs: [inbox, calendar]\n"
-
-
-def definition_bytes(source: Path, calendar: bool) -> bytes:
-    """The template's ``bot.yaml``, with ``calendar`` as the second input when *calendar*.
-    Raises ValueError when the shipped file no longer has the line this replaces."""
-    data = (source / DEFINITION_FILE).read_bytes()
-    if not calendar:
-        return data
-    if data.count(_INPUTS_LINE) != 1:
-        raise ValueError("the Inbox Bot template's inputs line is not the one expected")
-    return data.replace(_INPUTS_LINE, _INPUTS_WITH_CALENDAR)
-
-
-def seed_inbox_bot(workspace: Path, calendar: Optional[bool] = None) -> Optional[str]:
-    """Create the Inbox Bot from its template (module docstring). *calendar*: whether the
-    person has an Outlook mail source (None: look, ``calendar.has_outlook_source``).
-    Returns ``created`` or None when nothing was done. Blocking (file writes, one
-    read-only query); raises OSError on a write that fails half-way and ValueError for a
-    shipped template it cannot read, before anything is made (the caller logs both)."""
-    ws = Path(workspace)
-    if not _may_seed(ws, INBOX_BOT):
-        return None
-    source = template_dir(INBOX_BOT)
-    if calendar is None:
-        from core.inbox.sources.calendar import has_outlook_source
-        calendar = has_outlook_source()
-    files = {name: (source / name).read_bytes() for name in _FILES}
-    files[DEFINITION_FILE] = definition_bytes(source, calendar)
-    return _seed(ws, INBOX_BOT, files, "the Inbox Bot")
-
-
 def _may_seed(ws: Path, bot_id: str) -> bool:
     from core.bots import store
     root = ws / BOTS_DIR
@@ -95,6 +55,21 @@ def _may_seed(ws: Path, bot_id: str) -> bool:
     if root.is_symlink() or folder.is_symlink() or folder.exists():
         return False
     return not store.has_records(bot_id)   # a record: the person's Bot, removed on purpose
+
+
+def seed(workspace: Path, bot_id: str, definition: "Optional[Callable[[bytes], bytes]]" = None) -> Optional[str]:
+    """Create Bot *bot_id* from its template (module docstring); *definition* makes the ``bot.yaml``
+    from the shipped one. Returns ``created`` or None when nothing was done. Blocking (file writes);
+    raises OSError on a write that fails half-way and ValueError for a shipped template it cannot
+    read, before anything is made."""
+    ws = Path(workspace)
+    if not _may_seed(ws, bot_id):
+        return None
+    source = template_dirs()[bot_id]
+    files = {name: (source / name).read_bytes() for name in (DEFINITION_FILE, SOP_FILE)}
+    if definition is not None:
+        files[DEFINITION_FILE] = definition(files[DEFINITION_FILE])
+    return _seed(ws, bot_id, files, f"the Bot {bot_id}")
 
 
 def _seed(ws: Path, bot_id: str, files: dict[str, bytes], what: str) -> Optional[str]:

@@ -1,4 +1,4 @@
-"""Prompt text for Inbox triage, drafting and the trend summary, and the fence that wraps
+"""Prompt text for Inbox triage and drafting, and the fence that wraps
 external text in them.
 
 Design: docs/design/2026-11-20-inbox.md §6. Every message the Inbox reads was written by
@@ -14,7 +14,7 @@ The system prompts below are fixed text plus the person's own profile; no messag
 title or author name ever reaches them.
 
 Key public symbols: ``ExternalFence``, ``clip``, ``TRIAGE_SYSTEM``, ``DRAFT_SYSTEM``,
-``ASSISTANT_WRITES``, ``TRENDS_SYSTEM``, ``ANSWERED_SYSTEM``, ``STANDS_SYSTEM``, ``GROUPS_SYSTEM``, ``with_profile``.
+``ASSISTANT_WRITES``, ``ANSWERED_SYSTEM``, ``STANDS_SYSTEM``, ``GROUPS_SYSTEM``, ``with_profile``.
 """
 from __future__ import annotations
 
@@ -147,28 +147,6 @@ Rules:
 
 Output format: the first line is `LANG: <code>` with the ISO 639-1 code of the reply's
 language (zh, en, ja, ...), then an empty line, then the reply."""
-
-
-TRENDS_SYSTEM = """You read one day's feed and watched-repository items for one person and name the 3 to 5
-things that are moving today and most worth their time.
-
-A pick is a trend, not a headline. Look first for the same movement in several places: when
-items from different feeds or authors show it (several projects answering the same need, a
-release and the discussion of it), make one pick that names the movement and cites those
-items. A single item is a pick only when it matters by itself. Never join items that merely
-share a word or a broad subject.
-
-For each pick give:
-- items: the ids of the 1 to 5 items that show it, the strongest first.
-- title: a short headline in the person's language that names what is moving.
-- why: one sentence, in the person's language, on why it matters to this person (their work,
-  their projects), not a summary of the items.
-
-Some items show their heat where they were found (points, stars a day). It compares items of
-the same unit only, and it says what is loud, not what matters to this person.
-
-The person's language is the app language their profile below names ("App language: ..."); when
-it names none, the language the profile is written in; without a profile, English. Cite each item in at most one pick. Answer only through the answer tool."""
 
 
 _LANGUAGE = """The person's language is the app language their profile below names ("App language: ..."); when

@@ -228,7 +228,7 @@ def test_unreadable_record_reported_after_bound(tmp_path, monkeypatch):
         assert record_hashes.changed(BOT) == ["goal"]
         # counted on the Bot's card (core/bots/cards ``records:<bot>``), never in Needs You
         from routers import bots as bots_router
-        card = bots_router._card(BOT)
+        card = bots_router._card(bots_router._definitions(BOT)[0], {})
         assert card["status_code"] == "changed" and card["attention_count"] == 1
         assert [i.id for i in attention_authority._collect_bots(ws) if i.source == "bot"] == []
     finally:

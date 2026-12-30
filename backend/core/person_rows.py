@@ -90,10 +90,10 @@ def _dispatch_opening() -> str:
 def _product_openings() -> tuple[str, ...]:
     """How the messages SwarmAI sends by itself begin, from the constants that send them."""
     from core import attention_auto, job_message, todo_close_judge
-    from core.bots import research, review
+    from core.bots import plugins, research
     return (_opening(attention_auto.PREAMBLE), attention_auto.ATTENDED_HEAD, job_message.HEAD_PREFIX,
             _opening(todo_close_judge.PREAMBLE),
-            _opening(research.RESEARCH_PREAMBLE), _opening(review.REVIEW_PREAMBLE))
+            _opening(research.RESEARCH_PREAMBLE), *plugins.openings())
 
 
 def is_click_prompt(text: str) -> bool:

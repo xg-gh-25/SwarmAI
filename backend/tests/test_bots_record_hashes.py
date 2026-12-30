@@ -112,7 +112,7 @@ async def test_a_record_written_another_way_stops_the_bot(tmp_path, monkeypatch)
     assert len(ledger.read_ledger(ib.BOT)) == before, "a changed Bot writes nothing"
     # the person's to confirm on the Bots page: its card counts it (core/bots/cards
     # ``records:<bot>``) and says what changed; Needs You does not repeat it
-    card = bots_router._card(ib.BOT)
+    card = bots_router._card(bots_router._definitions(ib.BOT)[0], {})
     assert card["status_code"] == "changed" and "what you accepted" in card["status_reason"]
     assert card["attention_count"] == 1
     assert [i.id for i in _collect_bots(ws) if i.source == "bot"] == []
@@ -140,6 +140,8 @@ async def test_the_persons_confirm_lets_it_wake_again(tmp_path, monkeypatch):
     path = record_hashes.record_path(ib.BOT, "accepted")
     path.write_text(path.read_text(encoding="utf-8") + " ", encoding="utf-8")
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     who = with_caller(app, AGENT)
     url = f"/api/bots/{ib.BOT}/records/confirm"

@@ -15,6 +15,7 @@ import asyncio
 from datetime import date
 from pathlib import Path
 
+from core.inbox import to_person
 from core.bots import dm, ledger, runner
 from core.bots.triggers import should_run
 from core.inbox import bot_input
@@ -61,14 +62,14 @@ def _last():
 
 async def test_resolver_returns_owner_slack_id():
     await fx.clear()
-    assert bot_input.owner_slack_id() is None
+    assert to_person.owner_slack_id() is None
     await ib.add_slack_source("slack-2", me=Identity(ids=frozenset({"U0OTHER99"}), display="x"),
                               created="2026-11-29T00:00:00.000000+00:00")
     await ib.add_slack_source("slack-1", created="2026-11-01T00:00:00.000000+00:00")
     await fx.add_source("mail-1", kind="mail")
-    assert bot_input.owner_slack_id() == ib.OWNER, "the person's oldest Slack source"
+    assert to_person.owner_slack_id() == ib.OWNER, "the person's oldest Slack source"
     old = dm._owner_resolver
-    dm.set_owner_resolver(bot_input.owner_slack_id)
+    dm.set_owner_resolver(to_person.owner_slack_id)
     try:
         assert dm.build_owner_dm([dm.DMItem("a", "b", "", "reply", "l")]).recipient == ib.OWNER
     finally:
@@ -116,9 +117,9 @@ async def test_delivery_posts_only_to_own_identity(monkeypatch):
     await fx.clear()
     fake = ib.install_slack(monkeypatch, ib.FakeSlack())
     await ib.add_slack_source()
-    assert await bot_input.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text="• Priya")) == \
+    assert await to_person.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text="• Priya")) == \
         "sent to you on Slack"
-    result = await bot_input.deliver_to_owner(dm.OwnerDM(recipient="U0ATTACK1", text="• x"))
+    result = await to_person.deliver_to_owner(dm.OwnerDM(recipient="U0ATTACK1", text="• x"))
     assert result.startswith("not sent")
     assert fake.posts == ["• Priya"] and fake.replies == []
     # the one Slack call a Bot message makes takes no channel: post_to_self(text)
@@ -158,7 +159,7 @@ async def _through(monkeypatch, bot, text="• Priya\n  swarmai://bots/inbox"):
     fake = ib.install_slack(monkeypatch, ib.FakeSlack())
     await ib.add_slack_source()
     monkeypatch.setattr(channel_gateway, "_adapters", {"ch-slack": bot})
-    return await bot_input.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text=text)), fake.posts
+    return await to_person.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text=text)), fake.posts
 
 
 async def test_a_connected_slack_bot_carries_the_message(monkeypatch):
@@ -173,7 +174,7 @@ async def test_a_connected_slack_bot_carries_the_message(monkeypatch):
 
 
 async def test_nothing_posted_through_the_bot_goes_through_the_source(monkeypatch):
-    monkeypatch.setattr(bot_input, "OPEN_DM_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(to_person, "OPEN_DM_TIMEOUT_S", 0.05)
     for name, bot in (("not connected", _Bot(ready=False)), ("no DM", _Bot(channel=None)),
                       ("the DM does not open", _Bot(hang="open")), ("refused", _Bot(ts=None))):
         result, own = await _through(monkeypatch, bot)
@@ -181,7 +182,7 @@ async def test_nothing_posted_through_the_bot_goes_through_the_source(monkeypatc
 
 
 async def test_a_post_the_bot_never_answered_is_not_posted_again(monkeypatch):
-    monkeypatch.setattr(bot_input, "DELIVERY_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(to_person, "DELIVERY_TIMEOUT_S", 0.3)
     result, own = await _through(monkeypatch, _Bot(hang="post"))
     assert result.startswith("not sent: Slack gave the bot no clear answer") and own == []
 
@@ -364,17 +365,17 @@ def _calls(path: Path) -> set[str]:
 
 
 def test_bot_code_has_no_other_send_path():
-    files = sorted((BACKEND / "core" / "bots").glob("*.py")) + [BACKEND / "core" / "inbox" / "bot_input.py"]
+    files = sorted((BACKEND / "core" / "bots").glob("*.py")) + [BACKEND / "core" / "inbox" / n for n in ("bot_input.py", "to_person.py")]
     sending = {"reply", "send_item", "post_message", "_post", "postMessage", "send", "resend",
                "call_tool", "send_message"}
     for path in files:
         found = _calls(path) & sending
         assert not found, f"{path.name} calls {found}: a Bot sends only the person's own DM"
     # the one post: the person's own DM, looked up on their Slack source
-    src = (BACKEND / "core" / "inbox" / "bot_input.py").read_text(encoding="utf-8")
+    src = (BACKEND / "core" / "inbox" / "to_person.py").read_text(encoding="utf-8")
     assert src.count('getattr(source, "post_to_self"') == 1
     assert all("post_to_self" not in p.read_text(encoding="utf-8") for p in files
-               if p.name != "bot_input.py")
+               if p.name != "to_person.py")
 
 
 def test_no_delivery_or_timer_on_non_owner_backend():
@@ -386,8 +387,8 @@ def test_no_delivery_or_timer_on_non_owner_backend():
     assert not inbox_runner.should_run("hive", True)
     main = (BACKEND / "main.py").read_text(encoding="utf-8")
     gate = main.index("if _inbox_runner_on:")
-    install = main.index("_inbox_bot_input.install()")
-    assert gate < install < main.index("# ── Swarm Out bridge"), \
+    install = main.index("_to_person.install()")
+    assert gate < install < main.index("_bot_plugins.start_all()") < main.index("# ── Swarm Out bridge"), \
         "the Bot input, resolver and delivery are installed only where the Inbox runner runs"
 
 
@@ -488,5 +489,5 @@ async def test_every_call_of_a_delivery_is_within_its_budget(monkeypatch):
         return await real_post(text)
 
     fake.whoami, fake.post_to_self = whoami, post_to_self
-    assert await bot_input.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text="• Priya")) == "sent to you on Slack"
-    assert len(seen) == 2 and all(by_budget and t <= bot_input.DELIVERY_TIMEOUT_S for t, by_budget in seen)
+    assert await to_person.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text="• Priya")) == "sent to you on Slack"
+    assert len(seen) == 2 and all(by_budget and t <= to_person.DELIVERY_TIMEOUT_S for t, by_budget in seen)

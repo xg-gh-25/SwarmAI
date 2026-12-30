@@ -11,7 +11,8 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import api from '../../services/api';
 import { brainsBehind, brainsChanged, getBrainsWithPinned } from '../../services/ddd';
 import { _resetReads, enter, readsNow, showPage } from '../../services/reads';
-import { overlayQuery, prefetchNav } from './overlayQueries';
+import { inboxItems } from '../bots/inboxItems';
+import { NAV_PREFETCH, overlayQuery, prefetchNav } from './overlayQueries';
 
 const sent: { url: string; signal?: AbortSignal }[] = [];
 const real = api.defaults.adapter;
@@ -62,6 +63,12 @@ describe('a page and its reads', () => {
     await waitFor(() => expect(urls()).toContain('/bots/roster'));
     expect(readsNow()).toMatchObject({ page: [], background: 2 });
   });
+});
+
+it('what the nav reads ahead of the Inbox is what its page asks for, the quiet list without its closed parts', () => {
+  const ahead = NAV_PREFETCH.bots!({}).map((q) => q.queryKey);
+  expect(ahead).toEqual(expect.arrayContaining([inboxItems('reply').queryKey, inboxItems('aware').queryKey]));
+  expect(inboxItems('aware').queryKey).not.toEqual(overlayQuery.inboxItems('aware', 'inbox').queryKey);
 });
 
 it('a Brain page opened by any of its tabs takes what is read ahead for it', async () => {

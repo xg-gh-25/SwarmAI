@@ -25,9 +25,8 @@ One pull of a source:
    stored; it closes what it answers by rule (``follow_up.answered_by``: the items of its
    thread that wait on them, received at or before it; the rest of a 1:1 DM is step 7's), after a
    ``replied`` owner-feedback row is written for each open item it answers
-   (``core.inbox.feedback``), and goes, in memory only, to the Bots' open loops
-   (``core.inbox.open_loops.hand_off``, with the others' messages of a conversation
-   source, without their text). A message of the product's own Slack delivery bot (an
+   (``core.inbox.feedback``), and goes, in memory only, to the plugins that read it
+   (``stored`` below). A message of the product's own Slack delivery bot (an
    author in the source's ``store.delivery_bot_ids``: the Inbox Bot's notices pulled back
    from the person's DM with it) is stored as SKIP, triaged, with no triage candidate, so
    no model answer can raise it, and is not handed to the open loops. Any other
@@ -68,12 +67,10 @@ One pull of a source:
    second pull in a row cut that way is an ``error`` (with the fix and the failing streak
    above): a call that hangs on every pull is a failure the person sees.
 
-7. Follow-up (the Inbox Bot's own sources, ``core.inbox.owners``; then the automatic replies are
-   woken, ``core.inbox.auto_reply.engine``, a task of their own), once the pull's cursor and
-   health are stored: the open items are followed (``follow_up.run``: answered elsewhere, by a
-   reaction, or moved on), its reads in what the pull left of the source's budget; then the
-   groups' entries (``groups.update``). Neither can fail the pull, change the source's health or
-   put off its next pull.
+7. What the source's Bot does with it (``core.bots.contract.Messages``, ``pulled``: the Inbox follows its open
+   items and brings the groups' entries up to date), once the pull's cursor and
+   health are stored; its reads have what the pull left of the source's budget. It cannot
+   fail the pull, change the source's health or put off its next pull.
 
 Triage floors: a direct message or mention whose author the person replied to on the same
 source in the last ``triage.HISTORY_DAYS`` days (an item of theirs closed as replied, or a
@@ -89,16 +86,15 @@ days (``feedback.sweep_ignored``), then dismisses the open items older than
 ``store.ITEM_TTL_DAYS`` and those of the product's own delivery bot (``store.sweep_items``:
 no owner feedback, the person did nothing).
 
-The first pull after 07:00 local each day also writes the trend summary
-(``trends.summarize`` over the last 24 h of the feeds' TREND items: the External Signals
-Bot's daily pick, ``core.inbox.owners``).
+Around a round the Bot plugins do their own part (``contract.Messages``), each kept from harming a pull:
+``prepare`` before the sources are read, ``complete`` and ``named`` for who wrote a message, ``stored`` and
+``changed`` when something new is kept, ``round`` once a round pulled something.
 
-Triage, drafting and the trend summary are async contract functions (``core/inbox/
-{triage,trends}.py``); their model calls run off the event loop inside them. The runner's
+Triage and drafting are async contract functions; their model calls run off the event loop inside them. The runner's
 own blocking work (file reads) runs on the Inbox pool (``store.run_blocking``).
 
 Public: ``should_run``, ``start``, ``stop``, ``wake``, ``pull_now``, ``run_cycle``,
-``pull_source``, ``remove_source``, ``next_delay``, ``kick_summary``,
+``pull_source``, ``remove_source``, ``next_delay``, ``prepare_sources``, ``names``,
 ``backoff_delay``, ``backoff_of``.
 """
 from __future__ import annotations
@@ -110,24 +106,20 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Optional
 
+from core.bots import plugins
 from core.inbox import health as source_health
-from core.inbox import assistants, feedback, follow_up, groups, send, store, triage, trends
+from core.inbox import feedback, follow_up, groups, send, store, triage
 from core.inbox.models import Candidate, Lane, Message, SourceCategory, SourceHealth, TriageResult
-from core.inbox.owners import INBOX, SIGNALS, owner_of
+from core.inbox.owners import owner_of
+from core.inbox.profile import user_profile
 from core.inbox.sources.base import SourceAuthError
 from core.inbox.sources.common import RateLimited, operation_budget
 
 logger = logging.getLogger(__name__)
 
 RUN_MODES = ("daemon", "subprocess")
-MAX_SLEEP_S = 900.0   # also how soon a config.yaml feed edit made elsewhere is seen
+MAX_SLEEP_S = 900.0   # also how soon an edit made elsewhere (config.yaml) is seen
 MIN_SLEEP_S = 5.0
-TREND_SUMMARY_HOUR = 7
-#: how long "less like this" on a feed item weighs on the daily pick
-LESS_LIKE_WINDOW = timedelta(days=60)
-LESS_LIKE_ITEMS = 60       # how many of those the pick is told; one press can mark up to 5
-TREND_ROWS = 5_000         # a day's feed items: all of them, trends.summarize chooses
-SUMMARY_TIMEOUT_S = 300.0
 #: the ``last_error`` of a pull that ended at its time budget before every read
 BUDGET_CUT_NOTE = "the pull's time budget ran out before every read; the rest is read at the next pull"
 REMOVE_WAIT_S = 15.0   # how long a removal waits for a running pull before answering "busy"
@@ -155,7 +147,7 @@ def _primitives() -> tuple[asyncio.Lock, asyncio.Event]:
     time; one daemon loop in production)."""
     loop = asyncio.get_running_loop()
     if _loop_state.get("loop") is not loop:
-        _loop_state.update(loop=loop, lock=asyncio.Lock(), wake=asyncio.Event(), summary=None)
+        _loop_state.update(loop=loop, lock=asyncio.Lock(), wake=asyncio.Event())
     return _loop_state["lock"], _loop_state["wake"]
 
 
@@ -272,19 +264,16 @@ def _log_end(task: asyncio.Task) -> None:
 
 
 async def stop() -> None:
-    """Stop the runner and a trend summary still running (no model call on the person's
-    messages outlives the runner)."""
+    """Stop the runner."""
     global _task
     task, _task = _task, None
-    summary = _loop_state.pop("summary", None)
-    for t in (task, summary):
-        if t is not None and not t.done():
-            t.cancel()
+    if task is not None:
+        if not task.done():
+            task.cancel()
             try:
-                await t
+                await task
             except asyncio.CancelledError:
                 pass
-    if task is not None:
         logger.info("Inbox runner stopped")
 
 
@@ -292,13 +281,13 @@ async def run_cycle(at: Optional[datetime] = None) -> int:
     """Pull every due source, one at a time. Returns how many."""
     from database import db
     at = at or store.now()
-    await store.sync_feed_source()
+    await prepare_sources()
     pulled = 0
     for row in due_sources(await db.inbox_list_sources(), at):
         await _pull_locked(row["id"], at)
         pulled += 1
     if pulled:
-        kick_summary()
+        _after_round()
     # REPLY items left unanswered for two days (core.inbox.feedback): one query a cycle
     await feedback.sweep_ignored()
     # then the one-week window and the product's own notices (store.sweep_items)
@@ -309,38 +298,36 @@ async def run_cycle(at: Optional[datetime] = None) -> int:
 async def pull_now(source_ids: Optional[list[str]] = None) -> int:
     """The person's refresh / retry: pull now, ignoring the interval."""
     from database import db
-    await store.sync_feed_source()
+    await prepare_sources()
     rows = [r for r in await db.inbox_list_sources() if r["enabled"]]
     if source_ids is not None:
         rows = [r for r in rows if r["id"] in source_ids]
     for row in rows:
         await _pull_locked(row["id"])
     if rows:
-        kick_summary()
+        _after_round()
     return len(rows)
 
 
-def kick_summary() -> Optional[asyncio.Task]:
-    """Start the daily trend summary in the background, unless one is already running.
-    It never holds the pull lock: a slow model call delays no pull, and two kicks (a
-    refresh during a cycle) write the day's summary once."""
-    _primitives()
-    running = _loop_state.get("summary")
-    if running is not None and not running.done():
-        return None
-    task = asyncio.get_running_loop().create_task(_summarize_once(), name="inbox-trend-summary")
-    _loop_state["summary"] = task
-    return task
+async def prepare_sources() -> dict[str, str]:
+    """Before the sources are read or listed: the Bot plugins bring their own source rows up to
+    date (``contract.Messages.prepare``). ``{source id: what its row says of itself}``."""
+    said: dict[str, str] = {}
+    for name, prepare in plugins.having("messages.prepare"):
+        try:
+            said.update(await prepare())
+        except Exception:  # noqa: BLE001 — its row stays as it was; the others are read
+            logger.exception("inbox: the sources of the plugin %s could not be brought up to date", name)
+    return said
 
 
-async def _summarize_once() -> None:
-    try:
-        # bounds a model call that never returns; a slow one finishes well inside it
-        await asyncio.wait_for(maybe_summarize_trends(), SUMMARY_TIMEOUT_S)
-    except asyncio.TimeoutError:
-        logger.warning("inbox: trend summary gave no answer within %d s", int(SUMMARY_TIMEOUT_S))
-    except Exception:  # noqa: BLE001 — tried again after the next pull
-        logger.exception("inbox: trend summary failed")
+def _after_round() -> None:
+    """A round that pulled something ended (``contract.Messages.round``)."""
+    for name, begin in plugins.having("messages.round"):
+        try:
+            begin()
+        except Exception:  # noqa: BLE001 — begun again after the next round
+            logger.exception("inbox: the plugin %s could not begin its work after a round", name)
 
 
 class PullRunning(Exception):
@@ -416,7 +403,7 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
             can_send = category is SourceCategory.CONVERSATION and bool(await source.can_send())
             await send.reconcile_unknown(row, source)
             result = await source.pull(row.get("cursor"))
-            messages = await assistants.with_handles(source, result.messages, me)
+            messages = await _complete(source, result.messages, me)
             await _check_proposed(row, source)
             left = budget.remaining()
         try:
@@ -452,10 +439,8 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
             sid, stamp, cursor=result.cursor if result.cursor is not None else row.get("cursor"),
             me=store.identity_to_json(me), can_send=1 if can_send else 0, health=health,
             fix=detail, last_error=note, last_pull_at=stamp, failing_s=failing)
-        if category is SourceCategory.CONVERSATION and owner_of(row["kind"]) == INBOX:
-            await _follow_up(row, source, me, 0.0 if limited is not None or cut else left)
-            from core.inbox.auto_reply import engine as auto_reply
-            auto_reply.wake()
+        if category is SourceCategory.CONVERSATION:
+            await _pulled(row, source, me, 0.0 if limited is not None or cut else left)
         return health
     except RateLimited as exc:
         # not the person's to fix: no Needs You, the next pull waits. The backend answered,
@@ -497,22 +482,50 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
                 logger.debug("inbox: source close failed", exc_info=True)
 
 
-async def _follow_up(row: dict, source, me, left: float) -> None:
-    """Step 7. *left*: the seconds of the source's budget its pull did not use; with none, what
-    is known already still closes items, and no conversation is read."""
-    profile = await store.run_blocking(_user_profile)
+async def _complete(source, messages, me) -> list[Message]:
+    """The pulled messages, completed by the plugins that can (``contract.Messages.complete``)."""
+    messages = list(messages)
+    for name, complete in plugins.having("messages.complete"):
+        try:
+            messages = await complete(source, messages, me)
+        except (SourceAuthError, RateLimited):
+            raise
+        except Exception:  # noqa: BLE001 — stored as they came
+            logger.warning("inbox: the plugin %s could not complete the messages", name, exc_info=True)
+    return messages
+
+
+async def _pulled(row: dict, source, me, left: float) -> None:
+    """Step 7: what the Bot of this source does once it was pulled. *left*: the seconds of the
+    source's budget its pull did not use."""
+    plugin = plugins.of_owner(owner_of(row["kind"]))
+    if plugin is None or plugin.messages.pulled is None:
+        return
     try:
-        with operation_budget(left):
-            done = await follow_up.run(row, source, me, profile=profile)
-        if done["closed"] or done["changed"]:
-            from core.bots.triggers import check_now
-            check_now("inbox")
-    except Exception:  # noqa: BLE001 — the pull itself stands; followed up at the next one
-        logger.warning("inbox: following up the open items of %s failed", row["id"], exc_info=True)
-    try:
-        await groups.update(row, profile=profile)
-    except Exception:  # noqa: BLE001 — as above
-        logger.warning("inbox: the group entries of %s failed", row["id"], exc_info=True)
+        await plugin.messages.pulled(row, source, me, left)
+    except Exception:  # noqa: BLE001 — the pull itself stands; done again at the next one
+        logger.warning("inbox: what follows a pull of %s failed", row["id"], exc_info=True)
+
+
+async def names() -> "Names":
+    """Who a message is from as it is shown to the person and to a model
+    (``contract.Messages.named``); as it is stored when no plugin says."""
+    for name, named in plugins.having("messages.named"):
+        try:
+            return await named()
+        except Exception:  # noqa: BLE001 — shown as it is stored
+            logger.warning("inbox: the plugin %s could not name the authors", name, exc_info=True)
+    return Names()
+
+
+class Names:
+    """Every author by their own name."""
+
+    def row(self, row: dict) -> dict:
+        return row
+
+    def message(self, m: Message) -> Message:
+        return m
 
 
 # ── ingest ───────────────────────────────────────────────────────────────────
@@ -634,34 +647,43 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     closed = 0
     for msg in own:
         closed += await follow_up.answered_by(sid, msg)
-    # the Bots' open loops (core.inbox.open_loops; design 2026-11-27-bots §8.2 C): the
-    # person's own messages with their text, in memory only, the others' without it
-    handed = 0
-    for_inbox = owner_of(row["kind"]) == INBOX      # the Inbox Bot reads its own sources only
-    if category is SourceCategory.CONVERSATION and for_inbox and (own or kept):
-        from core.inbox.open_loops import hand_off
-        handed = await hand_off(sid, me, own, [m for m, _l, _f in kept])
-    elif category is SourceCategory.CONVERSATION and kept:
-        # another Bot's source: only that someone wrote, so a loop kept from before the
-        # sources were split still closes when it is answered; it opens none
-        from core.inbox.open_loops import hand_off
-        await hand_off(sid, me, [], [m for m, _l, _f in kept])
+    # the person's own words are never stored: this is the only moment a plugin can read them
+    handed = await _stored(row, me, own, [m for m, _l, _f in kept]) if category is SourceCategory.CONVERSATION else 0
     triaged = await _triage(sid, candidates, quiet) if candidates else 0
     new_items = sum(1 for _i, ins in stored.values() if ins)
-    if for_inbox and (new_items or closed or triaged or handed):
+    if new_items or closed or triaged or handed:
         # new items, items the person answered, or items a triage answer moved (an item a
-        # failed triage left behind is triaged at a later pull): the Bots on the Inbox are
-        # checked now (core.bots.triggers.check_now), a hint only. What wakes a Bot is what
-        # is past its own cursor, so an item no wake finished wakes it at a later check
-        # whether or not this hint ran. Returns at once, the check runs in its own task
-        from core.bots.triggers import check_now
-        check_now("inbox")
+        # failed triage left behind is triaged at a later pull)
+        _changed(row)
     return {"stored": new_items, "closed": closed, "triaged": triaged, "own": len(own)}
+
+
+async def _stored(row: dict, me, own: list[Message], others: list[Message]) -> int:
+    """Hand a pull's messages to the plugins that read them (``contract.Messages.stored``).
+    Returns how many of the person's own they took."""
+    taken = 0
+    for name, stored in plugins.having("messages.stored") if own or others else ():
+        try:
+            taken += await stored(row, me, own, others)
+        except Exception:  # noqa: BLE001 — the pull's own work never fails on a Bot
+            logger.warning("inbox: handing messages to the plugin %s failed", name, exc_info=True)
+    return taken
+
+
+def _changed(row: dict) -> None:
+    """Tell the Bot of this source that its items are new or moved (``contract.Messages.changed``)."""
+    plugin = plugins.of_owner(owner_of(row["kind"]))
+    if plugin is None or plugin.messages.changed is None:
+        return
+    try:
+        plugin.messages.changed()
+    except Exception:  # noqa: BLE001 — a hint only: its next check finds the same work
+        logger.warning("inbox: the Bot of %s could not be told", row["id"], exc_info=True)
 
 
 async def _context(source_id: str) -> triage.TriageContext:
     from database import db
-    profile = await store.run_blocking(_user_profile)
+    profile = await store.run_blocking(user_profile)
     examples = []
     # only a relane says "this was not a reply": a dismiss (handled elsewhere) means the
     # person did answer, outside the Inbox, and teaches nothing about the lane
@@ -676,41 +698,12 @@ async def _context(source_id: str) -> triage.TriageContext:
     return triage.TriageContext(user_profile=profile, examples=tuple(examples))
 
 
-_LANGUAGES = {"zh": "Chinese (简体中文)", "en": "English"}
-
-
-def _app_language() -> str:
-    try:
-        from core.app_config_manager import AppConfigManager
-        return _LANGUAGES.get(str(AppConfigManager.instance().get("ui_language") or ""), "")
-    except Exception as exc:  # noqa: BLE001 — no setting: the profile's language
-        logger.debug("inbox: ui_language unreadable (%s)", type(exc).__name__)
-        return ""
-
-
-def _user_profile() -> str:
-    """The person's profile (USER.md) as triage and trend context, after the language
-    they use the app in when the app has said it (``ui_language``): the Inbox's own
-    sentences (the reason line, trend titles) are written in that language. Measured: a
-    profile written in English made every reason English for a person using the app in
-    Chinese. Blocking: a file read."""
-    language = _app_language()
-    head = f"App language: {language}\n\n" if language else ""
-    try:
-        from core.project_registry import get_swarmws
-        path = get_swarmws() / ".context" / "USER.md"
-        return head + (path.read_text(encoding="utf-8")[:3000] if path.is_file() else "")
-    except Exception as exc:  # noqa: BLE001 — no profile: triage without it
-        logger.debug("inbox: USER.md unreadable (%s)", type(exc).__name__)
-        return head
-
-
 async def _triage(source_id: str, candidates: list[Candidate],
                   quiet: frozenset[str] = frozenset()) -> int:
     from database import db
     context = await _context(source_id)
     candidates, _raised = await _history_floor(source_id, candidates)
-    named = await assistants.load()     # only what the model is shown is turned
+    named = await names()     # only what the model is shown is turned
     done = 0
     # one batch per model call, applied as it comes back: a backlog is never all-or-nothing
     for i in range(0, len(candidates), triage.MAX_BATCH):
@@ -770,50 +763,3 @@ async def _history_floor(source_id: str, candidates: list[Candidate]) -> tuple[l
 def _covers_exactly(batch: list[Candidate], results: list[TriageResult]) -> bool:
     ids = [r.id for r in results]
     return len(ids) == len(set(ids)) and set(ids) == {c.id for c in batch}
-
-
-# ── trend summary ────────────────────────────────────────────────────────────
-
-async def maybe_summarize_trends() -> bool:
-    """The first pull after 07:00 local each day writes the day's trend summary."""
-    from database import db
-    local = datetime.now().astimezone()
-    if local.hour < TREND_SUMMARY_HOUR:
-        return False
-    day = local.date().isoformat()
-    latest = await db.inbox_latest_trend_summary()
-    if latest and latest["day"] == day:
-        return False
-    rows = await db.inbox_items_since(Lane.TREND.value,
-                                      store.ts(store.now() - timedelta(hours=24)), TREND_ROWS, owner=SIGNALS)
-    if not rows:
-        return False
-    try:
-        less = await db.inbox_less_like(store.ts(store.now() - LESS_LIKE_WINDOW), LESS_LIKE_ITEMS)
-        points = await trends.summarize(
-            [store.item_message(r) for r in rows], await store.run_blocking(_user_profile),
-            less=[f"{r['source_kind'].partition(':')[2]}: {r['title'] or r['excerpt'][:120]}" for r in less])
-    except Exception as exc:  # noqa: BLE001 — tried again at the next pull
-        logger.info("inbox: trend summary failed (%s)", type(exc).__name__)
-        return False
-    # external ids are unique per source only: a source links to an item only when
-    # exactly one trend item has its id
-    by_ext: dict[str, list[dict]] = {}
-    for r in rows:
-        by_ext.setdefault(r["external_id"], []).append(r)
-    out = []
-    for p in points:
-        sources = []
-        for s in p.sources:
-            matches = by_ext.get(s.external_id) or []
-            item = matches[0] if len(matches) == 1 else None
-            sources.append({"title": s.title, "source_label": s.source_label,
-                            "item_id": item["id"] if item else None, "url": item["url"] if item else ""})
-        # the first source is also the point's own item: how a point was stored before it
-        # could have several
-        out.append({"title": p.title, "why": p.why, **{k: sources[0][k] for k in ("source_label", "item_id", "url")},
-                    "sources": sources})
-    await db.inbox_put_trend_summary({"id": store.new_id("ts"), "day": day,
-                                      "generated_at": store.ts(store.now()),
-                                      "points": json.dumps(out, ensure_ascii=False)})
-    return True

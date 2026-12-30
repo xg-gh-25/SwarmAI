@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from core.inbox.models import Message, ThreadRef
-from core.inbox.trends import SummaryRejected, summarize
+from bot_plugins.signals.trends import SummaryRejected, summarize
 from tests.inbox_model_fake import FakeBedrock, tool_reply
 
 NOW = datetime.now(timezone.utc)

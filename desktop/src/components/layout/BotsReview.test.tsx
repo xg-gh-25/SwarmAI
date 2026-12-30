@@ -66,7 +66,8 @@ function renderBots(tab?: BotsTarget['tab']) {
 
 /** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
 const asRoster = async () => ({ channels_readable: true, bots: (await svc.list()).map((c) => ({
-  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0,
+  plugin: 'review' })) });
 beforeEach(() => {
   svc.roster.mockImplementation(asRoster);
   svc.wakes.mockResolvedValue({ wakes: HISTORY.wakes, more: false });

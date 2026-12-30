@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from bot_plugins.review import sources as review_inputs
 from core.bots import inputs, ledger, method, record_hashes, review, runner, store, triggers
 from core.bots.definition import load_bot
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
@@ -132,11 +133,11 @@ async def test_what_wakes_the_bot_is_asked_with_the_same_moment(bot):
     bot.yaml.write_text(edit_, encoding="utf-8")
     record_hashes.confirm(BOT)
     _state, view = triggers._view(BOT)
-    cursor = inputs.cursor_for("code_review", inputs.REVIEW_SOURCES, view)
+    cursor = inputs.cursor_for("code_review", review_inputs.REVIEW_SOURCES, view)
     assert cursor["every_since"] == since()
     bot.src.threads = [change("CR-1", 1, packages=("PkgUnbound",))]
     bot.src.made = {"crux:CR-1@1": OLD}
-    assert await inputs.REVIEW_SOURCES.outstanding(BOT, cursor) == 0
+    assert await review_inputs.REVIEW_SOURCES.outstanding(BOT, cursor) == 0
     assert bot.src.asked == [since()["crux"]]
 
 
@@ -354,12 +355,12 @@ async def _folder(tmp_path, tickets: dict, title="Bound it AB-1"):
     into = tmp_path / "review"
     src = CruxReviewSource({"alias": ALIAS, "host": HOST}, client=server, state_dir=tmp_path / "s", clock=Clock())
     written = await src.fetch(thread_for("CR-1", 1, title=title), into)
-    assert inputs.TICKET_PEOPLE not in written
+    assert review_inputs.TICKET_PEOPLE not in written
     return into
 
 
 def _left(folder) -> set[str]:
-    assert not (folder / inputs.TICKET_PEOPLE).exists()
+    assert not (folder / review_inputs.TICKET_PEOPLE).exists()
     root = folder / "tickets"
     return {p.name for p in root.iterdir()} if root.is_dir() else set()
 
@@ -393,7 +394,7 @@ def test_people_that_cannot_be_read_keep_the_ticket_out(tmp_path, author, people
     def lay(raw):
         (tmp_path / "tickets").mkdir(exist_ok=True)
         (tmp_path / "tickets" / "AB-1.md").write_text("secret")
-        (tmp_path / inputs.TICKET_PEOPLE).write_text(raw)
+        (tmp_path / review_inputs.TICKET_PEOPLE).write_text(raw)
     lay(json.dumps({"AB-1": {"people": people, "text": "secret"}, "../x": {"people": ["alice"], "text": "t"}}))
     review._tickets_for(tmp_path, author, True)
     assert _left(tmp_path) == set() and not (tmp_path.parent / "x.md").exists()
@@ -418,7 +419,7 @@ async def test_a_quote_across_a_tickets_lines_is_seen(tmp_path, publish):
 def test_a_publishing_review_reads_the_authors_ticket_and_still_cannot_quote_it(bot, session, monkeypatch):  # noqa: F811
     from core import unattended
     from tests.test_bots_review import block, finding
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     bot.src.threads = [change("CR-1", 2, title="AB-1 AB-2")]
     words = "one two three four five six seven eight nine"
     real_fetch, real_run, seen = bot.src.fetch, unattended.run_unattended, []
@@ -428,13 +429,13 @@ def test_a_publishing_review_reads_the_authors_ticket_and_still_cannot_quote_it(
         (into / "tickets").mkdir()
         for key in ("AB-1", "AB-2"):
             (into / "tickets" / f"{key}.md").write_text(words)
-        (into / inputs.TICKET_PEOPLE).write_text(json.dumps(
+        (into / review_inputs.TICKET_PEOPLE).write_text(json.dumps(
             {"AB-1": {"people": ["alice"], "text": words}, "AB-2": {"people": ["bob"], "text": words}}))
         return got
 
     async def run(message, **kw):
         folder = bot.ws / "Bots" / BOT / ".review" / "CR-1@2"
-        seen.append(({p.name for p in (folder / "tickets").iterdir()}, inputs.TICKET_PEOPLE in message))
+        seen.append(({p.name for p in (folder / "tickets").iterdir()}, review_inputs.TICKET_PEOPLE in message))
         return await real_run(message, **kw)
     bot.src.fetch = fetch
     monkeypatch.setattr(unattended, "run_unattended", run)
@@ -451,7 +452,7 @@ async def test_github_names_an_issues_author_and_assignees(tmp_path):
     issue.update(user={"login": "ana"}, assignees=[{"login": "bo"}, None])
     into = tmp_path / "review"
     await gh._source(world.fake(extra), tmp_path).fetch(gh._thread(), into)
-    assert json.loads((into / inputs.TICKET_PEOPLE).read_text())["issue-12"]["people"] == ["ana", "bo"]
+    assert json.loads((into / review_inputs.TICKET_PEOPLE).read_text())["issue-12"]["people"] == ["ana", "bo"]
     review._tickets_for(into, "bo", True)
     assert _left(into) == {"issue-12.md"}
 
@@ -460,7 +461,7 @@ async def test_github_names_an_issues_author_and_assignees(tmp_path):
 
 def test_a_renamed_bot_keeps_its_id_and_records_and_signs_with_its_new_name(bot):
     from core import human_settings
-    from routers.bots import _card
+    from routers.bots import _card, _definitions
     bot.src.threads = [change("CR-1", 1)]
     assert wake(bot.ws) == "done"
     goal, records = store.get_goal(BOT), ledger.read_ledger(BOT)
@@ -471,6 +472,6 @@ def test_a_renamed_bot_keeps_its_id_and_records_and_signs_with_its_new_name(bot)
     assert reviewed() == ["CR-1", "CR-2"]                   # what it reviewed is not reviewed again
     assert all("Drafted by Careful Reader," in c.body and "Review Bot" not in c.body for c in bot.src.posted[1][1])
     assert store.get_goal(BOT) == goal and ledger.read_ledger(BOT)[:len(records)] == records
-    assert (_card(BOT)["id"], _card(BOT)["name"]) == (BOT, "Careful Reader")
+    assert (_card(_definitions(BOT)[0], {})["id"], _card(_definitions(BOT)[0], {})["name"]) == (BOT, "Careful Reader")
     (setting,) = human_settings._bots()
     assert setting["scope"] == {"kind": "bot", "id": BOT, "name": "Careful Reader"}

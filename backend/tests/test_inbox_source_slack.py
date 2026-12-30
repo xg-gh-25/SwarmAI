@@ -185,8 +185,8 @@ def test_factory_picks_backend_and_family():
     assert isinstance(create(SourceConfig(id="s", kind="slack", backend="slack-web")), SlackWebSource)
     with pytest.raises(ValueError, match="tool mapping"):
         create(SourceConfig(id="s", kind="slack", backend="mcp:other-slack"))
-    from core.inbox.store import ensure_sources_loaded
-    ensure_sources_loaded()
+    from core.inbox.store import source_modules
+    source_modules()
 
     assert isinstance(create_source(_config()), SlackMcpSource)
 

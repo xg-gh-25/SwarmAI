@@ -12,7 +12,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.bots import executor, inputs, ledger, review, review_live, review_table
+from bot_plugins.review import sources as review_inputs
+from core.bots import executor, ledger, review, review_live, review_table
 from core.bots.inputs import BotThread
 from tests.caller_helpers import NOT_PERSON, with_caller
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
@@ -342,6 +343,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(review_live, "_looks", {})      # when merged code was last looked at, in this process
     make_workspace(tmp_path, monkeypatch)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     tc = TestClient(app)
     tc.caller = with_caller(app)
@@ -354,7 +357,7 @@ def _now() -> datetime:
 
 def test_the_table_rows_live_state_and_counts(client, monkeypatch):
     live = LiveSource(fixed={})
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=3))                        # open blocking -> wait
     _reviewed("CR-2", at=now - timedelta(hours=2), blocking=False)        # -> approve
@@ -386,7 +389,7 @@ def test_the_table_rows_live_state_and_counts(client, monkeypatch):
 
 
 def test_a_problem_merged_unfixed_is_told_and_counted_nowhere(client):
-    inputs.register_review_source("crux", LiveSource(status="merged"))
+    review_inputs.register_review_source("crux", LiveSource(status="merged"))
     _reviewed("CR-1", at=_now())
     table = _read(client).json()["rows"]
     # nobody resolves a comment after the merge: until the code was looked at it is not known
@@ -397,7 +400,7 @@ def test_a_problem_merged_unfixed_is_told_and_counted_nowhere(client):
 
 def test_a_live_read_that_fails_shows_the_recorded_status(client):
     live = LiveSource(fail=True)
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=1), blocking=False)
     _reviewed("CR-2", at=now, blocking=True)
@@ -422,7 +425,7 @@ def test_a_live_read_that_fails_shows_the_recorded_status(client):
 
 def test_a_source_that_does_not_answer_in_time_shows_the_recorded_status(client, monkeypatch):
     monkeypatch.setattr(review_live, "READ_TIMEOUT_S", 0.2)
-    inputs.register_review_source("crux", LiveSource(hang=True))
+    review_inputs.register_review_source("crux", LiveSource(hang=True))
     _reviewed("CR-1", at=_now(), blocking=False, status="open")
     (row,) = _read(client).json()["rows"]
     assert _error(row["change"]) == "the review source did not answer in 0.2 s"
@@ -432,7 +435,7 @@ def test_a_source_that_does_not_answer_in_time_shows_the_recorded_status(client,
 def test_rows_over_the_bound_of_a_round_are_read_by_the_next(client, monkeypatch):
     monkeypatch.setattr(review_live, "MAX_PER_ROUND", 1)
     live = LiveSource()
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=1), blocking=False)
     _reviewed("CR-2", at=now, blocking=False)
@@ -452,7 +455,7 @@ def test_a_source_not_set_up_here_says_so(client):
 
 
 def test_a_record_from_before_the_table_still_has_its_blocking_comments(client):
-    inputs.register_review_source("crux", LiveSource())
+    review_inputs.register_review_source("crux", LiveSource())
     executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-4@2", key="crux:CR-4",
                     source="crux", change="CR-4", revision=2, status="open", view="has-blocking",
                     refs=["r2p1", "r2p2", "r2p3"], blocking_refs=["r2p3"], top_ref="r2p1", published=True)
@@ -465,7 +468,7 @@ def test_a_record_from_before_the_table_still_has_its_blocking_comments(client):
 @pytest.mark.parametrize("who", NOT_PERSON)
 def test_only_the_person_reads_the_table(client, who):
     live = LiveSource()
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now())
     client.caller["caller"] = who
     r = client.get(f"/api/bots/{BOT}/reviews")
@@ -478,7 +481,7 @@ def test_only_the_person_reads_the_table(client, who):
 
 
 def test_the_window_is_bounded(client):
-    inputs.register_review_source("crux", LiveSource())
+    review_inputs.register_review_source("crux", LiveSource())
     _reviewed("CR-1", at=_now() - timedelta(days=20), blocking=False)
     assert client.get(f"/api/bots/{BOT}/reviews?days=7").json()["rows"] == []
     body = client.get(f"/api/bots/{BOT}/reviews?days=400").json()
@@ -565,7 +568,7 @@ def test_comment_details_read_while_the_change_state_fails_are_shown(client):
         async def change_state(self, thread):
             raise RuntimeError("no state")
     live = Half(fixed={"r2p2": True})
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now(), status="open")
     (row,) = _read(client).json()["rows"]
     assert row["cr"]["code"] == "unread" and _by_kind(row, "blocking")[0]["state"] == "fixed"
@@ -573,7 +576,7 @@ def test_comment_details_read_while_the_change_state_fails_are_shown(client):
 
 def test_an_earlier_revisions_comment_is_read_on_its_revision(client):
     live = LiveSource()
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=2))
     _put("review", now, stage="done", outcome="done", thread="crux:CR-1@3", key="crux:CR-1", source="crux",
@@ -587,7 +590,7 @@ def test_an_earlier_revisions_comment_is_read_on_its_revision(client):
 
 def test_a_cancelled_round_cancels_its_reads_and_writes_nothing(tmp_path, monkeypatch):
     make_workspace(tmp_path, monkeypatch)
-    inputs.register_review_source("crux", LiveSource(hang=True))
+    review_inputs.register_review_source("crux", LiveSource(hang=True))
     _reviewed("CR-1", at=_now(), blocking=False)
     started: list = []
 
@@ -636,7 +639,7 @@ def test_a_crux_created_time_no_date_has_gives_none(tmp_path):
 
 def test_a_merged_row_without_bot_comments_is_final_and_never_read(client):
     live = LiveSource()
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=3), blocking=False, status="merged")     # final, no refs
     _reviewed("CR-2", at=now - timedelta(hours=2), blocking=False, status="abandoned")  # may be opened again
@@ -658,7 +661,7 @@ def test_a_merged_row_without_bot_comments_is_final_and_never_read(client):
 def test_only_the_rows_to_read_count_toward_the_live_bound(client, monkeypatch):
     monkeypatch.setattr(review_live, "MAX_PER_ROUND", 1)
     live = LiveSource()
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=1), blocking=False)
     _reviewed("CR-2", at=now, blocking=False, status="merged")
@@ -676,7 +679,7 @@ def test_a_legacy_record_gets_its_comments_text_place_and_replies_from_the_sourc
                  "r2p3": "Name it clearer"},
         location={"r2p1": "TOP", "r2p2": "v4:PkgA:src/x.py::3::5:", "r2p3": "v4:PkgA:src/y.py::9::9:"},
         replies={"r2p2": [{"author": "carol", "text": "Fixed in rev 3."}]})
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-4@2", key="crux:CR-4",
                     source="crux", change="CR-4", revision=2, status="open", view="has-blocking",
                     refs=["r2p1", "r2p2", "r2p3"], blocking_refs=["r2p2"], published=True)
@@ -726,7 +729,7 @@ def test_the_records_own_text_wins_over_the_source():
 
 def test_title_and_author_come_from_the_live_read_when_the_record_lacks_them(client):
     live = LiveSource(facts={"title": "Live title", "author": "dave"})
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-4@2", key="crux:CR-4",
                     source="crux", change="CR-4", revision=2, status="open", refs=[])
     _reviewed("CR-5", at=_now() + timedelta(seconds=1), blocking=False)
@@ -754,7 +757,7 @@ def test_the_measures_read_fixed_from_comment_details(client, monkeypatch):
             asked.append(text)
             states = {"r2p1": None, "r2p2": True, "r2p3": False}
             return {r: {"fixed": states[r], "content": "", "location": None, "replies": []} for r in refs}
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", Details())
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", Details())
     now = _now()
     _put("review", now - timedelta(hours=1), stage="done", outcome="done", thread="crux:CR-1@2",
          key="crux:CR-1", source="crux", change="CR-1", revision=2, status="open", published=True,
@@ -772,7 +775,7 @@ def test_the_fixed_share_counts_the_comments_the_person_published(client, monkey
             states = {"r2p1": (True, True), "r2p2": (False, True), "r2p3": (False, False)}
             return {r: {"fixed": states[r][0], "published": states[r][1], "content": "",
                         "location": None, "replies": []} for r in refs}
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", Details())
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", Details())
     now = _now()
     _put("review", now - timedelta(hours=1), stage="done", outcome="done", thread="crux:CR-1@2",
          key="crux:CR-1", source="crux", change="CR-1", revision=2, status="open", published=False,
@@ -786,7 +789,7 @@ def test_a_change_merged_after_its_review_counts_as_merged(client, monkeypatch, 
     class Details:
         async def comment_details(self, thread, refs, *, text=True):
             return {r: {"fixed": True, "published": True} for r in refs}
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", Details())
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", Details())
     now = _now()
     _put("review", now - timedelta(hours=2), stage="done", outcome="done", thread="crux:CR-1@2",
          key="crux:CR-1", source="crux", change="CR-1", revision=2, status="open", refs=["r2p1"])
@@ -806,7 +809,7 @@ def test_the_measures_ask_a_source_whose_login_expired_once(client, monkeypatch)
         async def comment_details(self, thread, refs, *, text=True):
             asked.append(thread.id)
             raise SourceAuthError("login expired")
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", SignedOut())
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", SignedOut())
     now = _now()
     for n in (1, 2, 3):
         _put("review", now - timedelta(hours=n), stage="done", outcome="done", thread=f"crux:CR-{n}@1",
@@ -839,7 +842,7 @@ def _store(entries: dict) -> None:
 
 def test_the_page_never_calls_the_source_and_answers_from_the_store(client):
     source = NoCalls()
-    inputs.register_review_source("crux", source)
+    review_inputs.register_review_source("crux", source)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=3), blocking=False)                 # fresh, open
     _reviewed("CR-2", at=now - timedelta(hours=2), blocking=False)                 # read long ago
@@ -867,7 +870,7 @@ def test_the_page_never_calls_the_source_and_answers_from_the_store(client):
 
 def test_a_failed_round_keeps_the_old_state_with_its_old_time(client):
     live = LiveSource()
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now())
     _refresh()
     first = review_live.load(BOT)["crux:CR-1"]
@@ -901,18 +904,18 @@ def test_a_partial_comment_read_keeps_the_comments_it_missed():
 def test_the_runtime_refreshes_each_review_bot_once_per_interval(client, monkeypatch):
     from core.bots import triggers
     live = LiveSource()
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now())
     started: list = []
     monkeypatch.setattr(review_live, "start", lambda bot_id: started.append(bot_id))
     every = review_live.interval()
-    assert asyncio.run(triggers.refresh_reviews(1000.0)) == [BOT]
-    assert asyncio.run(triggers.refresh_reviews(1000.0 + every - 1)) == []
-    assert asyncio.run(triggers.refresh_reviews(1000.0 + every)) == [BOT]
+    assert asyncio.run(triggers.look_after(1000.0)) == [BOT]
+    assert asyncio.run(triggers.look_after(1000.0 + every - 1)) == []
+    assert asyncio.run(triggers.look_after(1000.0 + every)) == [BOT]
     assert started == [BOT, BOT]
     # no review source registered: nothing to read
-    inputs.register_review_source("crux", None)
-    assert asyncio.run(triggers.refresh_reviews(1000.0 + 3 * every)) == []
+    review_inputs.register_review_source("crux", None)
+    assert asyncio.run(triggers.look_after(1000.0 + 3 * every)) == []
 
 
 def test_the_tick_starts_the_review_refresh(monkeypatch):
@@ -927,7 +930,7 @@ def test_the_tick_starts_the_review_refresh(monkeypatch):
         return []
     monkeypatch.setattr(triggers, "_reconnect", nothing)
     monkeypatch.setattr(triggers, "check", nothing)
-    monkeypatch.setattr(triggers, "refresh_reviews", refresh)
+    monkeypatch.setattr(triggers, "look_after", refresh)
     asyncio.run(triggers._tick(5.0, datetime.now))
     assert seen == [5.0]
 
@@ -956,7 +959,7 @@ def test_the_refresh_route_returns_at_once_and_the_table_says_it_runs(client, mo
 
 
 def test_the_persons_choices_are_recorded_and_fit_their_item(client):
-    inputs.register_review_source("crux", LiveSource(status="merged"))
+    review_inputs.register_review_source("crux", LiveSource(status="merged"))
     _reviewed("CR-1", at=_now(), for_you=[{"title": "Maybe", "confidence": 6, "body": "b"}])
     (row,) = _read(client).json()["rows"]
     (bug,) = row["findings"]

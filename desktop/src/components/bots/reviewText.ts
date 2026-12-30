@@ -37,7 +37,7 @@ export const waitingOf = (rows: ReviewedChange[]) => rows.filter((r) => r.waits)
  *  first, then what it never will. */
 export const heldOf = (rows: ReviewedChange[]) => rows.filter((r) => r.held)
   .sort((a, b) => Number(a.held?.final) - Number(b.held?.final) || at(b.updated_at) - at(a.updated_at));
-const STOPS: ReadonlySet<string> = new Set<StopCode>(['paused', 'confirm', 'sign_in', 'offline', 'no_model', 'not_started']);
+const STOPS: ReadonlySet<string> = new Set<StopCode>(['paused', 'confirm', 'sign_in', 'offline', 'no_model', 'failed_to_load', 'not_started']);
 /** What stops the Bot itself from reviewing it, else null. */
 export const stopOf = (r: ReviewedChange) => (r.held && STOPS.has(r.held.code) ? (r.held.code as StopCode) : null);
 /** Why the Bot did not review it, in words. */

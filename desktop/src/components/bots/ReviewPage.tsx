@@ -11,11 +11,11 @@
  * merged unfixed can be handed to Swarm (a chat starts with the comment), left alone, or said
  * to be fixed; each is recorded at once and can be taken back in the same place.
  *
- * @exports ReviewPage, useReviews
+ * @exports ReviewPage
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { botsService, type BotDetail, type ReviewChoice, type ReviewedChange, type ReviewFinding } from '../../services/bots';
@@ -26,11 +26,9 @@ import { openSettings } from '../common/settingsEvents';
 import { Act, Chevron, Face, Go, Open, Section, Tally, type Hue, type TallyPart } from '../look';
 import { OpenLink, PageHead, Quote, useBots } from './kit';
 import { Decisions, asksOf, proposalsOf, useRun } from './decisions';
+import { useReviews } from './useReviews';
 import { adviceText, approvedText, changeId, crText, heldOf, lineOf, placeOf, shortTime, siteOf, stopOf, titleOf, versionText, waitingOf, whyText } from './reviewText';
 
-/** How often the page reads again: while the Bot runtime reads the review site, and otherwise. */
-const REFRESH_POLL_MS = 1500;
-const LOOK_MS = 60_000;
 /** Rows of the table at first, and what "See more" adds. */
 const FIRST_ROWS = 10;
 const MORE_ROWS = 20;
@@ -38,11 +36,6 @@ const MORE_ROWS = 20;
 type Shown = 'all' | 'commented' | 'approved';
 const SHOWS: Record<Shown, (r: ReviewedChange) => boolean> = {
   all: (r) => !r.unread, commented: (r) => r.comments.count > 0, approved: (r) => !!r.approved_you };
-
-export function useReviews(botId: string, lastWake: string | null | undefined) {
-  // read again after each wake, under another key: what was there stays until it is
-  return useQuery({ ...overlayQuery.botReviews(botId, lastWake), placeholderData: keepPreviousData, refetchInterval: (x) => (x.state.data?.refreshing ? REFRESH_POLL_MS : LOOK_MS) });
-}
 
 /** The page is looked at, now and whenever the window is come back to (from the review site,
  *  another app): *onRead* once a read runs because of it. */
@@ -153,7 +146,8 @@ const Say = ({ hue, children }: { hue?: Hue; children: ReactNode }) => <span cla
 const Why = ({ text }: { text: string }) => <small className="lk-cut2" title={text} lang="en" data-testid="bot-reviews-why">{text}</small>;
 
 /** What the Bot has still to review, or cannot, in one quiet line: opened, their titles with the
- *  reason each. When the Bot itself is what holds them up it leads to where that is put right. */
+ *  reason each. When the Bot itself is what holds them up it leads to where that is put right (nowhere for one
+ *  that could not be started). */
 function Held({ rows }: { rows: ReviewedChange[] }) {
   const { t } = useTranslation();
   const { openGear } = useBots();
@@ -164,12 +158,13 @@ function Held({ rows }: { rows: ReviewedChange[] }) {
   const still = rows.length - never.length - stopped.length;
   const line = [stopped.length > 0 && t('ui.BotReviewTable.heldStopped', { why: whyText(stopped[0], t), count: stopped.length }),
     still > 0 && t('ui.BotReviewTable.heldStill', { count: still }), never.length > 0 && t('ui.BotReviewTable.heldNever', { count: never.length })].filter(Boolean).join(' · ');
-  const model = stopped.length > 0 && stopOf(stopped[0]) === 'no_model';
+  const by = stopped.length > 0 ? stopOf(stopped[0]) : null;
+  const model = by === 'no_model';
   return (
     <div className="bt-held" data-testid="bot-reviews-held">
       <div className="bt-held-line">
         <button type="button" className="text-left" aria-expanded={open} onClick={() => setOpen(!open)}>{line}<Chevron down /></button>
-        {stopped.length > 0 && <Act small onClick={() => (model ? openSettings('ai-models') : openGear('settings'))} data-testid="bot-reviews-held-go">{t(model ? 'ui.Bots.modelSettings' : 'ui.BotsOverlay.goSettings')}</Act>}
+        {by && by !== 'failed_to_load' && <Act small onClick={() => (model ? openSettings('ai-models') : openGear('settings'))} data-testid="bot-reviews-held-go">{t(model ? 'ui.Bots.modelSettings' : 'ui.BotsOverlay.goSettings')}</Act>}
       </div>
       {open && (
         <ul>

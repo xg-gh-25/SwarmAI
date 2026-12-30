@@ -8,13 +8,6 @@
       - timer: "08:00"        # wake at this local time every day
     measures: [misrouted]     # optional: the measures the weekly report lists first
     report: weekly            # weekly | none
-    method: s_some-review/references/bot-mode.md   # optional: <skill>/<file>, a review's method
-    review:                   # optional, a Bot that reviews a change: its review bar
-      min_confidence: 7       # 7-10: a finding below it is never a comment
-      severities: [blocking, non-blocking, suggestion, nitpick]  # the ones that may be comments
-      when_clean: summary     # summary | silent: nothing at all is written on a clean change
-      stable_after_s: 600     # 0-1800: how long after a revision was made it is reviewed
-      every_change_from: [crux]   # crux, github: review every change in that queue (default: none)
 
 The person drafts it with Swarm in an owner session. ``load_bot`` never raises: what
 is wrong is listed in ``problems``, and a Bot with a problem is never woken
@@ -30,31 +23,15 @@ The goal is not here: it is the person's words, kept in the protected store
 (``store.add_input``, the Bot page's "add" of an input); ``without_input(text, kind)`` takes
 one out with its triggers (``store.remove_input``).
 
-``measures`` name measures the product computes (an input's own, ``report.DIRECTIONS``). Any
+``measures`` name measures the product computes (an input's own, ``report.known``). Any
 other id (an older version's measure script) is ignored, and so is an older file's ``headline``.
 
-``method`` (design 2026-12-08-bots-review §3.6) names one file of a skill written for a
-Bot that reviews a change: ``<skill folder>/<path in it>`` (a relative path of ``.md`` file,
-no ``..``). What a wake uses is the copy of its text the person accepted
-(``store.accept``, ``core.bots.method``), never the file.
+A key that belongs to an input (``manifest.Input.keys``) is read by the plugin that brings the input
+(``contract.Definition.read``) and is ``defn.<key>``, for every Bot: its default where the file has
+none. When that plugin failed the file has no meaning here: ``core.bots.store.not_started`` names it,
+the Bot does not wake, and the definition has none of those keys.
 
-``review`` (design 2026-12-08-bots-review §3.10) is a review Bot's bar, enforced by code
-(``core.bots.review.parse_review`` and ``_one``), never by a prompt: ``min_confidence``
-(7-10, default ``review.COMMENT_MIN``), ``severities`` (a non-empty subset of
-``review.SEVERITIES``, default all), ``when_clean`` (``summary``, default, or ``silent``: a
-review where no finding passes the bar writes nothing on the change) and
-``stable_after_s`` (0-1800, default ``review.STABLE_S``: how long a new revision stays
-unchanged before it is reviewed; a merged one is reviewable at once). Each key may be left
-out. These four only make the Bot quieter or earlier, never looser than the product's
-floor, so they are not part of what the person accepts. The fifth, ``every_change_from``
-(a list of ``EVERY_CHANGE_SOURCES``, default none), widens what the Bot reviews: every change
-in the person's queue of that source, whatever its packages, instead of only those touching a
-package a Brain binds. It counts only from the moment the person confirmed or accepted a
-definition naming the source, which the acceptance keeps (``store``, ``every_change``): for
-revisions made after it (``core.bots.method.every_change_since``), and of the older ones only
-for what is still open and waits for the person.
-
-Public: ``BOTS_DIR``, ``BotDefinition``, ``ReviewBar``, ``REVIEW_KEYS``, ``WHEN_CLEAN``, ``EVERY_CHANGE_SOURCES``, ``load_bot``, ``list_bots``, ``bot_dir``,
+Public: ``BOTS_DIR``, ``BotDefinition``, ``load_bot``, ``list_bots``, ``bot_dir``,
 ``valid_bot_id`` (never one of ``RESERVED_IDS``), ``with_input``, ``without_input``.
 """
 from __future__ import annotations
@@ -67,8 +44,7 @@ from typing import Any, Optional
 import yaml
 
 from core.bots import plugins
-from core.bots.report import DIRECTIONS
-from core.bots.review import COMMENT_MIN, SEVERITIES, STABLE_S
+from core.bots.report import known
 
 BOTS_DIR = "Bots"
 DEFINITION_FILE = "bot.yaml"
@@ -80,39 +56,13 @@ _TIME_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 REPORTS = ("weekly", "none")
 #: the keys of ``bot.yaml``; ``runtime`` and ``headline`` are ignored (module docstring)
 _KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report",
-         "method", "review"}
-#: the keys of ``review`` (module docstring)
-REVIEW_KEYS = ("min_confidence", "severities", "when_clean", "stable_after_s", "every_change_from")
-#: the review sources ``every_change_from`` may name
-EVERY_CHANGE_SOURCES = ("crux", "github")
-#: what a review with no finding past the bar writes on the change
-WHEN_CLEAN = ("summary", "silent")
-MIN_CONFIDENCE_RANGE = (7, 10)
-STABLE_AFTER_RANGE = (0, 1800)
-#: ``method``: a skill folder name, then a relative path of a ``.md`` file inside it
-_METHOD_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]{0,80})/((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}/){0,4}"
-                        r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}\.md)")
+         *(k for i in plugins.inputs().values() for k in i.keys)}
 
 
 @dataclass(frozen=True)
 class Trigger:
     kind: str           # input | timer
     value: str          # the input kind, or HH:MM local time
-
-
-@dataclass(frozen=True)
-class ReviewBar:
-    """A review Bot's bar (module docstring, ``review``); the defaults are the product's."""
-    min_confidence: int = COMMENT_MIN
-    severities: tuple[str, ...] = tuple(SEVERITIES)
-    when_clean: str = "summary"
-    stable_after_s: int = STABLE_S
-    every_change_from: tuple[str, ...] = ()
-
-    def to_dict(self) -> dict:
-        return {"min_confidence": self.min_confidence, "severities": list(self.severities),
-                "when_clean": self.when_clean, "stable_after_s": self.stable_after_s,
-                "every_change_from": list(self.every_change_from)}
 
 
 @dataclass
@@ -124,11 +74,17 @@ class BotDefinition:
     triggers: list[Trigger] = field(default_factory=list)
     measures: list[str] = field(default_factory=list)
     report: str = "weekly"
-    #: ``<skill>/<file>`` of the review method ('' for none, module docstring)
-    method: str = ""
-    #: the review bar (module docstring); the product's defaults when bot.yaml has none
-    review: ReviewBar = field(default_factory=ReviewBar)
+    #: the keys an input's plugin reads (module docstring), each also an attribute
+    own: dict[str, Any] = field(default_factory=dict)
+    #: which of those keys the file has
+    has: frozenset[str] = frozenset()
     problems: list[str] = field(default_factory=list)
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self.__dict__["own"][name]
+        except KeyError:
+            raise AttributeError(name) from None
 
     @property
     def timers(self) -> list[str]:
@@ -138,11 +94,10 @@ class BotDefinition:
         return any(t.kind == "input" and t.value == kind for t in self.triggers)
 
 
-#: words the Bots API uses as routes beside ``/api/bots/{id}`` (routers/bots.py): a Bot
-#: with one of these ids could never be opened, so none is a Bot id
-#: (``github``, ``signals`` and the plugins' ids name the Bots of core/bots/roster beside them)
-RESERVED_IDS = frozenset({"inputs", "templates", "review-sources", "attention-count", "roster",
-                          "github", "signals", *plugins.ids()})
+#: words the Bots API uses as routes beside ``/api/bots/{id}`` (routers/bots.py and the
+#: plugins' own), so a Bot with one of these ids could never be opened, and the ids of the
+#: Bots the plugins bring
+RESERVED_IDS = frozenset({"inputs", "templates", "attention-count", "roster", *plugins.routes(), *plugins.ids()})
 
 
 def valid_bot_id(bot_id: Any) -> bool:
@@ -161,54 +116,6 @@ def bot_dir(workspace: Path, bot_id: str) -> Path:
     return bots_root(workspace) / bot_id
 
 
-def _whole(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _review(raw: Any, out: BotDefinition, problems: list[str]) -> None:
-    """``review`` into ``out.review`` (module docstring); each wrong value is a problem and
-    leaves the bar at the product's default."""
-    if raw is None:
-        return
-    if not isinstance(raw, dict):
-        problems.append(f"review is a mapping of {', '.join(REVIEW_KEYS)}")
-        return
-    for key in sorted(set(map(str, raw)) - set(REVIEW_KEYS)):
-        problems.append(f"unknown key review.{key}")
-    confidence, severities, when_clean, stable = COMMENT_MIN, tuple(SEVERITIES), "summary", STABLE_S
-    low, high = MIN_CONFIDENCE_RANGE
-    value = raw.get("min_confidence", COMMENT_MIN)
-    if not _whole(value) or not low <= value <= high:
-        problems.append(f"review.min_confidence is a whole number from {low} to {high}")
-    else:
-        confidence = value
-    value = raw.get("severities", list(SEVERITIES))
-    if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value) \
-            or any(v not in SEVERITIES for v in value):
-        problems.append(f"review.severities is a non-empty list of {', '.join(SEVERITIES)}")
-    else:
-        severities = tuple(s for s in SEVERITIES if s in value)
-    value = raw.get("when_clean", "summary")
-    if value not in WHEN_CLEAN:
-        problems.append(f"review.when_clean is one of {', '.join(WHEN_CLEAN)}")
-    else:
-        when_clean = value
-    low, high = STABLE_AFTER_RANGE
-    value = raw.get("stable_after_s", STABLE_S)
-    if not _whole(value) or not low <= value <= high:
-        problems.append(f"review.stable_after_s is a whole number of seconds from {low} to {high}")
-    else:
-        stable = value
-    every: tuple[str, ...] = ()
-    value = raw.get("every_change_from", [])
-    if not isinstance(value, list) or any(v not in EVERY_CHANGE_SOURCES for v in value):
-        problems.append(f"review.every_change_from is a list of {', '.join(EVERY_CHANGE_SOURCES)}")
-    else:
-        every = tuple(s for s in EVERY_CHANGE_SOURCES if s in value)
-    out.review = ReviewBar(min_confidence=confidence, severities=severities,
-                           when_clean=when_clean, stable_after_s=stable, every_change_from=every)
-
-
 def _text(doc: dict, key: str, problems: list[str]) -> str:
     value = doc.get(key)
     if not isinstance(value, str) or not value.strip():
@@ -217,12 +124,23 @@ def _text(doc: dict, key: str, problems: list[str]) -> str:
     return " ".join(value.split())
 
 
+def _own_keys(out: BotDefinition, doc: dict) -> None:
+    """The keys the plugins read (module docstring) into *out*."""
+    out.has = frozenset(k for i in plugins.inputs().values() for k in i.keys if k in doc)
+    for name, definition in plugins.having("definition"):
+        try:
+            out.own.update(definition.read(doc, out.problems))
+        except Exception as exc:  # noqa: BLE001: never raises (load_bot); the Bot does not run on a guess
+            out.problems.append(f"its keys of the {name} plugin cannot be read ({type(exc).__name__})")
+
+
 def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDefinition:
     """The definition of Bot *bot_id*, with every problem listed. Never raises. With
     *text*, that text is checked as its ``bot.yaml`` instead of the file (a change is
     checked before it is written: ``store.remove_input``)."""
     from core.bots.inputs import INPUT_KINDS
     out = BotDefinition(id=str(bot_id))
+    _own_keys(out, {})          # also one that cannot be read has them, at their defaults
     if not valid_bot_id(bot_id):
         out.problems.append("the folder name is not a Bot id (a-z, 0-9 and -)")
         return out
@@ -282,7 +200,7 @@ def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDef
     for measure in measures:
         if not isinstance(measure, str) or not _MEASURE_RE.fullmatch(measure):
             problems.append(f"measure {measure!r} is not a measure id (a-z, 0-9 and _)")
-        elif measure in DIRECTIONS and measure not in out.measures:
+        elif known(measure) and measure not in out.measures:
             out.measures.append(measure)
 
     report = doc.get("report", "weekly")
@@ -293,15 +211,7 @@ def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDef
     else:
         out.report = report
 
-    method = doc.get("method")
-    if method is not None:
-        if not isinstance(method, str) or not _METHOD_RE.fullmatch(method) \
-                or any(part in ("", ".", "..") for part in method.split("/")):
-            problems.append(f"method {method!r} is not <skill>/<file>.md (a skill folder, then a "
-                            "file inside it)")
-        else:
-            out.method = method
-    _review(doc.get("review"), out, problems)
+    _own_keys(out, doc)
     return out
 
 

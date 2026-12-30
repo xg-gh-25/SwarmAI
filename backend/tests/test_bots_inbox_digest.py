@@ -148,6 +148,8 @@ async def test_watch_change_is_the_persons(tmp_path, monkeypatch):
     ws = ib.make_workspace(tmp_path, monkeypatch)
     ib.ready_inbox_bot(ws)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     who = with_caller(app, JOB)
     url = f"/api/bots/{ib.BOT}/watch"

@@ -217,7 +217,7 @@ describe('nothing to decide', () => {
     const row = (id: string, attention_count: number, waits: Record<string, number>, over = {}) => ({ id, kind: 'bot', group: 'work', name: id, status: 'online', status_reason: '', status_code: 'online',
       status_params: {}, attention_count, last_wake_at: null, waits, fresh: 0, ...over });
     routes['GET /bots/attention-count'] = { bots: [{ id: 'inbox', attention_count: 6 }, { id: 'cr', attention_count: 12 }, { id: 'quiet', attention_count: 0 }] };
-    routes['GET /bots/roster'] = { bots: [row('inbox', 6, { due: 6 }), row('cr', 12, { approve: 2, unfixed: 10 }), row('quiet', 0, {})], channels_readable: true };
+    routes['GET /bots/roster'] = { bots: [row('inbox', 6, { due: 6 }, { plugin: 'inbox' }), row('cr', 12, { approve: 2, unfixed: 10 }, { plugin: 'review' }), row('quiet', 0, {})], channels_readable: true };
     const seen: unknown[] = [];
     const on = (e: Event) => seen.push((e as CustomEvent).detail.bot);
     window.addEventListener('swarm:open-bot', on);

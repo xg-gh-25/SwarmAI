@@ -39,8 +39,9 @@ mid-send does not cancel it, so the row always reaches its outcome.
 Two callers start a send:
 
 - the person's click in the app (origin ``click``), through the route;
-- ``core.inbox.auto_reply`` (origin ``AUTO_REPLY``), a program: no model session reaches it. It
-  passes ``last_look``, which is given the source and the thread just read for the target check
+- a program of a Bot plugin, once the person turned it on: no model session reaches it. Its origin
+  (``automatic(name)``) is one its manifest declares (``SENDS``), and is refused while the choice that allows it
+  is not as the person's route wrote it. It passes ``last_look``, which is given the source and the thread just read for the target check
   and raises unless every condition still holds (what it raises reaches the caller as it is). Its row is reserved only
   while the item is open and nothing was ever sent for it, in one statement.
 
@@ -49,7 +50,7 @@ version recorded with origin ``slack_button`` is the person's own; those an olde
 sent (``auto:bot:<id>``) and the automatic replies are reconciled like any other and recorded
 as ``origin: auto`` feedback; a resend of one is the person's click.
 
-Public: ``AUTO_REPLY``, ``SendRefused``, ``target_for``, ``send_item``, ``not_sent``,
+Public: ``CLICK``, ``automatic``, ``SendRefused``, ``target_for``, ``send_item``, ``not_sent``,
 ``resend``, ``recover_reserved``, ``reconcile_unknown``, ``REPLY_TIMEOUT_S``.
 """
 from __future__ import annotations
@@ -79,8 +80,8 @@ logger = logging.getLogger(__name__)
 
 #: bounds a reply that hangs; the outcome is then ``unknown``, never retried
 REPLY_TIMEOUT_S = 120.0
-#: the origin of an automatic reply (core.inbox.auto_reply)
-AUTO_REPLY = f"{SendOrigin.AUTO.value}:inbox-reply"
+#: the origin of the person's click
+CLICK = SendOrigin.CLICK.value
 
 _IN_FLIGHT: set[asyncio.Task] = set()
 _SPAN_JOIN = 8
@@ -97,6 +98,23 @@ class SendRefused(Exception):
 
     def detail(self) -> dict:
         return {"code": self.code, "message": self.message, **self.extra}
+
+
+def automatic(name: str) -> str:
+    """The origin of what a plugin sends by itself as *name* (its manifest's ``SENDS``)."""
+    return f"{SendOrigin.AUTO.value}:{name}"
+
+
+async def _may(origin: str) -> None:
+    """Refuse a send that is neither the person's click nor allowed by a choice of theirs."""
+    if origin == CLICK:
+        return
+    from core.bots import plugins, store as bots
+    allowed = plugins.sends().get(origin.removeprefix(automatic("")))
+    if allowed is None or not origin.startswith(automatic("")):
+        raise SendRefused(403, "not_declared", f"nothing sends as {origin!r}")
+    if not await store.run_blocking(bots.chosen, *allowed):
+        raise SendRefused(403, "not_chosen", "the person did not turn this on")
 
 
 def _target_json(target: ReplyTarget) -> str:
@@ -205,12 +223,13 @@ async def _checks(item: dict, source_row: dict, source: Source, text: str,
 
 
 async def send_item(item_id: str, text: str, shown_sha: str,
-                    draft_id: Optional[str] = None, *, origin: str = SendOrigin.CLICK.value,
+                    draft_id: Optional[str] = None, *, origin: str,
                     send_id: Optional[str] = None,
                     last_look: Optional[Callable[[Source, Thread], Awaitable[None]]] = None) -> dict:
     """Send one reply (module docstring): the person's click, or with *origin*, *send_id* and
     *last_look* an automatic one. Returns ``SendOut`` fields."""
     from database import db
+    await _may(origin)
     item, source_row = await _load(item_id)
     source = await _open(source_row)
     handed_over = False

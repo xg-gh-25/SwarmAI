@@ -22,7 +22,7 @@ ESC = [{"escalation": "e-plain", "asks": "only-person-can-decide"},
 
 
 def _facts(**kw):
-    args = dict(open_escalations=ESC, inbox_reply_keys=frozenset(), proposals=["p1", "p2"],
+    args = dict(open_escalations=ESC, waiting=frozenset(), proposals=["p1", "p2"],
                 draft=False, changed=False)
     args.update(kw)
     return cards.card_facts("inbox", **args)
@@ -32,11 +32,11 @@ def test_attention_count():
     replies = frozenset({"reply:ib-a", "reply:ib-b"})
     # an SOP proposal and the escalation asking for it are one decision (one row on the
     # page): proposal:p1 only; an escalation about a proposal no longer waiting is an ask
-    assert _facts(inbox_reply_keys=replies)["attention_count"] == 2 + 2 + 2
-    assert _facts(inbox_reply_keys=replies, changed=True)["attention_count"] == 7, "records:<bot> once"
+    assert _facts(waiting=replies)["attention_count"] == 2 + 2 + 2
+    assert _facts(waiting=replies, changed=True)["attention_count"] == 7, "records:<bot> once"
     # different user actions add up even on one thread; the same key counts once
     same_thread = [{"escalation": "e-x", "thread": "ib-a"}, {"escalation": "e-x", "thread": "ib-a"}]
-    assert _facts(inbox_reply_keys=frozenset({"reply:ib-a"}), open_escalations=same_thread,
+    assert _facts(waiting=frozenset({"reply:ib-a"}), open_escalations=same_thread,
                   proposals=[])["attention_count"] == 2
     # several open escalations about one thread (an older version recorded one per rewording
     # of the same ask) are one thing to do; an SOP proposal is told apart by its text
@@ -49,11 +49,11 @@ def test_attention_count():
             {"escalation": "s2", "asks": "sop-change-request", "text_sha": "bb"}]
     assert _facts(open_escalations=sops, proposals=[])["attention_count"] == 2
     # a draft is one thing to do, whatever old records say
-    assert _facts(draft=True, changed=None, proposals=None, inbox_reply_keys=None) == {"attention_count": 1, "waits": {"draft": 1}}
+    assert _facts(draft=True, changed=None, proposals=None, waiting=None) == {"attention_count": 1, "waits": {"draft": 1}}
     # nothing waits
     assert _facts(open_escalations=[], proposals=[])["attention_count"] == 0
     # a source that could not be read: no partial sum
-    assert _facts(inbox_reply_keys=None)["attention_count"] is None
+    assert _facts(waiting=None)["attention_count"] is None
     assert _facts(proposals=None)["attention_count"] is None
     assert _facts(changed=None)["attention_count"] is None
     assert _facts(open_escalations=None)["attention_count"] is None
@@ -61,7 +61,7 @@ def test_attention_count():
 
 def _inbox_bot(ws):
     """An enabled Bot ``inbox`` (the Inbox Bot) next to the fixture's Bot."""
-    from core.bots.templates import INBOX_BOT
+    from bot_plugins.inbox.template import INBOX_BOT
     shutil.copytree(ws / "Bots" / BOT, ws / "Bots" / INBOX_BOT)
     store.set_goal(INBOX_BOT, "Nobody who needs my reply is missed.")
     store.accept(ws, INBOX_BOT)
@@ -92,6 +92,8 @@ def test_list_route_one_read_each(tmp_path, monkeypatch):
         return [("slack-1", "D1:1"), ("slack-1", "D2:2")]
     monkeypatch.setattr(db, "inbox_reply_threads", reply_threads, raising=False)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     c = TestClient(app)
     with_caller(app)
@@ -133,6 +135,8 @@ def test_a_list_of_many_bots_parses_no_unchanged_ledger(tmp_path, monkeypatch):
         return []
     monkeypatch.setattr(db, "inbox_reply_threads", none, raising=False)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     c = TestClient(app)
     with_caller(app)

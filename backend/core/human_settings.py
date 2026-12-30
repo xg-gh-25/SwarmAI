@@ -328,7 +328,7 @@ async def _inbox() -> "list[dict]":
                                "name": s.channel_label or s.kind},
                         rid=f"inbox_source:{s.id}",
                         change=_editor("bot-settings", "PATCH", f"/api/inbox/sources/{s.id}",
-                                       {"enabled": "true | false"}, bot="inbox")))
+                                       {"enabled": "true | false"}, bot=s.bot)))
     return out
 
 

@@ -58,24 +58,7 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   recorded are never open, since nothing can act on them any more (``_open_escalations``):
   a reply-class proposal (an escalation with ``auto_class``) and a Bot policy change (a
   ``policy-change-request`` with no ``proposal``: the Bot policy it asked to change is gone);
-- ``review`` — one revision of one change a review Bot took up (core/bots/review):
-  ``{thread, key, revision, stage}`` with ``stage`` ``drafted`` (the refs of the drafts just
-  written, before anything else), ``publishing`` (written right before its one publish
-  attempt, when the person chose that the Bot publishes) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``left_refs`` (drafts a failed
-  write left on the change), ``view``,
-  ``findings``, ``for_you``, ``published``, ``publish``, ``actions``, ``files`` (name and
-  sha256 of each file fetched, never its text), ``context``, ``source``, ``change``,
-  ``url``, ``status``, ``pending_at``, ``first_seen``, ``drafted_at``, the source's
-  ``title``, ``author``, ``created_at``, ``packages`` and ``thread_ref``, and the review's
-  ``what``, ``decisions``, ``direction``, ``summary`` and ``comments``, which the Bots
-  page's table reads, ``core.bots.review_table``); the change's cursor
-  is the last revision with a ``done`` one (``review.cursor``);
-- ``review_choice`` ``{item, key, choice, by}`` — what the person chose on a review
-  Bot's page about one problem (``item``, the id the table gives it,
-  ``core.bots.review_table``; ``key`` its change): ``no_follow`` (not followed up), ``handed``
-  (a chat was started to follow it up), ``fixed`` or ``not_fixed`` (whether it is fixed since,
-  over what the Bot found in the code); ``by`` ``person``. The newest choice of an item is the
-  one that holds. An older version's also say ``todo``, ``ignore`` or ``sent``;
+- what the plugins write (``manifest.RECORDS``), each described where it is written;
 - an older version's ``class_change`` records and ``auto_send`` action rows (its
   automatic replies) stay as they are: read as history, never written now.
 
@@ -122,11 +105,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from core.bots import plugins
+
 logger = logging.getLogger(__name__)
 
 VERSION = 1
 KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed", "class_change",
-         "review", "follow", "started", "review_choice")
+         "started", *plugins.records())
 #: wakes failed in a row that make a Needs You BLOCKING item and the failure the Bot's
 #: status names (core.bots.runner)
 FAILURE_STREAK = 3

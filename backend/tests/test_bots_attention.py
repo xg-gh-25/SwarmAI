@@ -18,7 +18,7 @@ def _bot_items(ws):
 
 def _card(ws):
     from routers import bots as bots_router
-    return bots_router._card(BOT)
+    return bots_router._card(bots_router._definitions(BOT)[0], {})
 
 
 def test_a_bots_decisions_count_on_its_card_not_in_needs_you(tmp_path, monkeypatch):

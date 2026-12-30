@@ -5,11 +5,7 @@
  * backend's English words for a code it does not know, so a newer backend never shows a
  * blank.
  *
- * A review Bot's view of a change (`view` of a review row, design 2026-12-08-bots-review §3.2)
- * is said the same way: by its code, else as the backend sent it.
- *
- * @exports statusReason, didNotStart, whyNotStarted, failureWords, botsLoadError, reviewViewWords, KNOWN_STATUS_CODES,
- *   REVIEW_INPUT
+ * @exports statusReason, didNotStart, whyNotStarted, failureWords, botsLoadError, KNOWN_STATUS_CODES
  */
 import { isApiError } from '../../services/api';
 import type { BotCard } from '../../services/bots';
@@ -22,8 +18,12 @@ export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unch
 
 /** SwarmAI could not start this Bot: nothing of its page is loaded (design 2026-12-30-bots-as-plugins). */
 export const didNotStart = (bot: Pick<BotCard, 'status_code'> | undefined): boolean => bot?.status_code === 'failed_to_load';
-/** What went wrong there, as the backend has it. */
-export const whyNotStarted = (bot: Pick<BotCard, 'status_params' | 'status_reason'>): string => String(bot.status_params?.reason ?? '') || bot.status_reason;
+/** Which step failed there, with the kind of error; the backend's sentence for a step this page
+ *  does not know. */
+export function whyNotStarted({ status_params: p, status_reason }: Pick<BotCard, 'status_params' | 'status_reason'>, t: T): string {
+  const step = String(p?.step ?? '');
+  return step ? t(`ui.BotsOverlay.failedAt_${step}`, { error: String(p?.error ?? ''), defaultValue: status_reason }) : status_reason;
+}
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 
@@ -68,7 +68,7 @@ export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' 
       return t('ui.BotsOverlay.reason_changed', {
         kinds: strings(p.kinds).map((k) => t(`ui.BotsOverlay.record_${k}`, { defaultValue: k })).join(', ') });
     case 'failed_to_load':
-      return t('ui.BotsOverlay.reason_failed_to_load', { reason: whyNotStarted(bot) });
+      return t('ui.BotsOverlay.reason_failed_to_load', { reason: whyNotStarted(bot, t) });
     case 'definition_problems':
       return t('ui.BotsOverlay.reason_definition_problems', { problems: strings(p.problems).join('; ') });
     case 'no_method':
@@ -84,16 +84,4 @@ export function botsLoadError(e: unknown, what: 'list' | 'bot' | 'draft' | 'temp
   const thing = t(`ui.BotsOverlay.loadWhat_${what}`);
   if (isApiError(e) && e.statusCode < 500) return t('ui.BotsOverlay.loadRejected', { what: thing, status: e.statusCode });
   return t('ui.BotsOverlay.loadUnavailable', { what: thing });
-}
-
-/** The input a review Bot reads (backend core/bots/inputs.INPUT_KINDS "code_review"). */
-export const REVIEW_INPUT = 'code_review';
-
-/** The views a review session may give (design 2026-12-08-bots-review §3.2). */
-const KNOWN_VIEWS: Record<string, string> = { 'looks-good': 'looksGood', 'has-blocking': 'hasBlocking', comments: 'comments' };
-
-/** A review Bot's view of a change in words: by its code, else as the backend sent it. */
-export function reviewViewWords(view: string, t: T): string {
-  const key = KNOWN_VIEWS[view];
-  return key ? t(`ui.BotsReview.view_${key}`) : view;
 }

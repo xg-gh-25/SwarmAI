@@ -64,11 +64,9 @@ app was closed, a stop killed the timer's wake) is made up once at the start
 ledger has no timer wake today, marked ``made_up`` (design §8.2 A: the morning digest
 still goes out that day).
 
-**Review state.** Each tick also starts, for each Bot that reads
-``code_review``, at most once per that input's check interval (its sources' list is read
-about once a minute, one read for the check and the round), a background round that reads the state now of the changes its Work
-page shows and stores it (``refresh_reviews``, ``core.bots.review_live``): the page answers
-from that store and never reads the review source itself.
+**What a plugin's work looks after.** Each tick also asks the work each plugin brings to start what is due
+in the background (``look_after``, ``contract.Work.look_after``: a review Bot's changes read again, so its
+page answers from what is stored).
 
 One wake per Bot at a time (``request_wake``): a wake asked for while the Bot is awake
 marks it to wake once more when that wake ends, so it is never lost and never runs twice
@@ -84,7 +82,7 @@ probe) never runs it, and there a Bot's status is read from its ledger alone
 
 Public: ``should_run``, ``request_wake``, ``check_now``, ``check``,
 ``connect_inputs``, ``resume_interrupted``, ``reconcile_at_start``, ``run_timer_loop``,
-``running_here``, ``missed_timers``, ``due_timers``, ``refresh_reviews``, ``TIMER_TICK_S``, ``RUN_MODES``,
+``running_here``, ``missed_timers``, ``due_timers``, ``look_after``, ``TIMER_TICK_S``, ``RUN_MODES``,
 ``POLL_TIMEOUT_S``, ``CONNECT_TIMEOUT_S``, ``RESUME_LIMIT``.
 """
 from __future__ import annotations
@@ -94,6 +92,8 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
+
+from core.bots import plugins
 
 logger = logging.getLogger(__name__)
 
@@ -333,11 +333,7 @@ async def connect_inputs(timeout: float = CONNECT_TIMEOUT_S) -> list[str]:
     todo = []
     for (kind, adapter), ok in zip(found, ready):
         if kind not in read or not ok:
-            for src in await executors.run_in("io", inputs.health_sources, kind) or [""]:
-                inputs.forget_health(kind, src)
-            if kind == inputs.CODE_REVIEW:
-                for src in inputs.review_sources():
-                    inputs.forget_health(kind, src)
+            inputs.forget_kind(kind)
             continue
         fn = getattr(adapter, "connect", None)
         todo.append((kind, adapter, fn if callable(fn) else _nothing))
@@ -775,8 +771,12 @@ async def run_timer_loop(clock: Callable[[], datetime] = datetime.now) -> None:
     finally:
         _state["running"] = _state["ready"] = _state["holds"] = False
         start.cancel()
-        from core.bots import review_live
-        review_live.cancel_all()
+        for name, works in plugins.having("work"):
+            for work in works.values():
+                try:
+                    work.stop_looking()
+                except Exception:  # noqa: BLE001 — the others still stop
+                    logger.warning("bots: the work of the plugin %s did not stop", name, exc_info=True)
 
 
 async def _tick(now: float, clock: Callable[[], datetime]) -> None:
@@ -788,7 +788,7 @@ async def _tick(now: float, clock: Callable[[], datetime]) -> None:
         logger.warning("bots: whether the model answers could not be asked", exc_info=True)
         back = False
     await check(now=now, force=back, clock=clock)
-    await refresh_reviews(now)
+    await look_after(now)
 
 
 def _definitions() -> list[Any]:
@@ -798,21 +798,21 @@ def _definitions() -> list[Any]:
     return [load_bot(ws, bot_id) for bot_id in _bot_ids()]
 
 
-async def refresh_reviews(now: float) -> list[str]:
-    """Start the background round of each review Bot due (module docstring, Review
-    state; ``core.bots.review_live``): the Bots started. Each round runs in a task of its
-    own, so a slow source never holds the next check back. Never raises but for a
+async def look_after(now: float) -> list[str]:
+    """Every plugin's work starts what is due (module docstring): the Bots started, each in a task of
+    its own, so a slow source never holds the next check back. Never raises but for a
     cancellation."""
     from core import executors
-    from core.bots import review_live
+    out: list[str] = []
     try:
         defs = await executors.run_in("io", _definitions)
-        due = review_live.due_bots(defs, now)
-        for bot_id in due:
-            review_live.start(bot_id)
-        return due
-    except asyncio.CancelledError:
-        raise
     except Exception:  # noqa: BLE001 — tried again at the next tick
-        logger.warning("bots: the review states could not be refreshed", exc_info=True)
-        return []
+        logger.warning("bots: the definitions could not be read", exc_info=True)
+        return out
+    for name, works in plugins.having("work"):
+        for work in works.values():
+            try:
+                out += await work.look_after(defs, now)
+            except Exception:  # noqa: BLE001 — tried again at the next tick
+                logger.warning("bots: the work of the plugin %s could not be looked after", name, exc_info=True)
+    return out

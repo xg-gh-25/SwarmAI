@@ -42,7 +42,7 @@ const inbox = vi.hoisted(() => ({
   counts: vi.fn<() => Promise<InboxCounts>>(),
   items: vi.fn<(lane: string) => Promise<ItemOut[]>>(),
   target: vi.fn(), draft: vi.fn(), markShown: vi.fn(), sends: vi.fn(), trendSummary: vi.fn(),
-  sources: vi.fn(), listFeeds: vi.fn(), availableSources: vi.fn(), refresh: vi.fn(),
+  sources: vi.fn(), availableSources: vi.fn(), refresh: vi.fn(),
 }));
 vi.mock('../../services/inbox', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/inbox')>();
@@ -82,12 +82,12 @@ beforeEach(async () => {
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
   inbox.trendSummary.mockResolvedValue({ generated_at: new Date().toISOString(), points: [], feeds: 0 });
   inbox.sources.mockResolvedValue([]);
-  inbox.listFeeds.mockResolvedValue([]);
   inbox.availableSources.mockResolvedValue([]);
 });
 /** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
 const asRoster = async () => ({ channels_readable: true, bots: (await bots.list()).map((c) => ({
-  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0,
+  plugin: c.id === 'inbox' ? 'inbox' : '' })) });
 beforeEach(() => { bots.roster.mockImplementation(asRoster); });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });

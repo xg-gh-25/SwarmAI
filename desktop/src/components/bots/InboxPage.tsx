@@ -29,7 +29,8 @@ import { MenuButton, channelIcon, clockTime, relTime } from '../inbox/parts';
 import { inboxChatPrompt } from '../inbox/chatPrompt';
 import { Act, Chevron, type Hue, DateTile, Face, Open, Section } from '../look';
 import { dueTile, dueWithin, type Due } from './agenda';
-import { Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots, type RestGroup } from './kit';
+import { ADD, Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots, type RestGroup } from './kit';
+import { inboxItems, useInboxItems } from './inboxItems';
 import { AnsweredRow, GroupsLately, checkedText } from './followed';
 import { AutoWaiting, HeldNote, autoGroups, useAuto } from './AutoReply';
 import { DraftBox, SendButton, sameSender, useItemKeys, useReply, useDiscuss } from './reply';
@@ -40,22 +41,11 @@ const SNOOZE: Array<{ until: SnoozeUntil; option: string; when: string }> = [
   { until: 'tomorrow', option: 'ui.InboxOverlay.reply.laterOption.tomorrow', when: 'ui.InboxOverlay.reply.laterWhen.tomorrow' },
   { until: 'next_week', option: 'ui.InboxOverlay.reply.laterOption.nextWeek', when: 'ui.InboxOverlay.reply.laterWhen.nextWeek' }];
 
-/** The rows this page puts first, for the overview's card too. */
-export function useInboxItems() {
-  const { gone } = useBots();
-  const reply = useQuery(overlayQuery.inboxItems('reply', 'inbox'));
-  const aware = useQuery(overlayQuery.inboxItems('aware', 'inbox'));
-  const kept = (rows: ItemOut[] | undefined) => (rows ?? []).filter((x) => !gone.has(x.id));
-  const replies = kept(reply.data);
-  const others = kept(aware.data);
-  return { reply, aware, replies, others, week: dueWithin(others, 'week') };
-}
-
-export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () => void }) {
+export function InboxPage({ bot }: { bot?: BotDetail }) {
   const { t } = useTranslation();
-  const { picked, pick, hold, passOn, putAway, gone } = useBots();
+  const { picked, pick, hold, passOn, putAway, gone, go } = useBots();
   const { reply, aware, replies, others, week } = useInboxItems();
-  const trend = useQuery(overlayQuery.inboxItems('trend', 'inbox'));
+  const trend = useQuery(inboxItems('trend'));
   const groups = useQuery(overlayQuery.inboxGroups('inbox'));
   const answered = useQuery(overlayQuery.inboxAnswered('inbox'));
   const counts = useQuery(overlayQuery.inboxCounts('inbox'));
@@ -92,7 +82,7 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
     return (
       <Calm icon="add_link" title={t('ui.InboxOverlay.reply.noChannelsTitle')} sub={t('ui.Bots.noChannelsBody')}>
         <div className="bt-acts justify-center">
-          <Act main icon="add_link" onClick={onConnect} data-testid="inbox-add-channels">{t('ui.InboxOverlay.reply.noChannelsAction')}</Act>
+          <Act main icon="add_link" onClick={() => go(ADD)} data-testid="inbox-add-channels">{t('ui.InboxOverlay.reply.noChannelsAction')}</Act>
         </div>
       </Calm>
     );

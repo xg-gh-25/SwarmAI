@@ -1,0 +1,11 @@
+name: Careful Reader
+keeps: every change you are asked to review is read before you open it
+inputs: [code_review]   # a comment of the person's
+triggers:
+  - input: code_review
+method: s_example-review/references/bot-mode.md
+review:
+  min_confidence: 8
+  when_clean: silent
+  every_change_from: [github]
+measures: [reviewed_share]

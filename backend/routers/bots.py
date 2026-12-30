@@ -6,50 +6,36 @@ as it is now with its hash (``current``: what Accept accepts), and the proposals
 waiting (not accepted, not declined, and not one whose escalation the person closed)),
 ``GET /api/bots/{id}/wakes`` (its wakes by page, newest first) and ``GET
 /api/bots/{id}/report`` (its weekly report, ``core.bots.report``, and each measure's line):
-a page that shows the Bot's work never reads its history,
-``GET /api/bots/review-sources`` (each code-review source, whether
-it is set up here and its last health report, never an option or a secret). One read is
-the person's only: ``GET /api/bots/{id}/reviews?days=7`` (a review Bot's reviewed changes
-with their state as the Bot runtime keeps it fresh in the background with the person's own
-logins, ``core.bots.review_live``, never read from the source when the page opens; the
-advice and the person's choices, ``core.bots.review_table``; 403 for anyone else).
+a page that shows the Bot's work never reads its history.
 
 Each card's status is ``runner.bot_status``'s state. ``status_reason`` is the English
 sentence; ``status_code`` and ``status_params`` are what the page translates. Each
 card also says how many things wait for the person (``attention_count``),
-``core.bots.cards``: from one ledger read of the Bot, and for the Inbox Bot the Inbox's
-reply threads, read once for the whole list (design 2026-12-01-bots-entry-closeout §5.3).
+``core.bots.cards``: from one ledger read of the Bot, and what the plugin that draws it says
+waits there (``contract.Plugin.waiting``), read once for the whole list (design
+2026-12-01-bots-entry-closeout §5.3). ``plugin`` names that plugin ("" for the page every Bot has).
+
+A plugin's own routes stand beside these (``bot_plugins/<name>``). While a plugin a Bot needs did not
+start, every change of that Bot but a pause is refused (``plugins.whole_bot``, 409 ``failed_to_load``).
 
 Changes, one route each: ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
-people and projects the person wants to hear about), ``PUT /{id}/publish`` (whether a review
-Bot publishes its comments once a review is done or leaves them as drafts,
-``core.bots.store.publishes``; 409 for a draft or a Bot that reviews nothing),
+people and projects the person wants to hear about),
 ``POST /{id}/accept``
 (the SOP whose hash the page showed, or a proposed SOP whose text hash the page showed; a
 body without it is refused with 422, another text with 409), ``POST /{id}/escalations/{escalation}/close`` (the person answered what the Bot
 asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
 ``POST /{id}/tracked/{item}/close`` (the person closed something the Bot keeps track of
 that is not an open loop, ``executor.close_tracked``),
-``POST /{id}/reviews/refresh`` (read the reviewed changes' state now, in the background:
-it returns at once), ``POST /{id}/reviews/choice`` (the person's choice about one problem
-of a review Bot's page, recorded in the ledger),
 ``POST /{id}/pause`` and ``/resume``, ``POST /{id}/inputs/{kind}`` (the person adds an
 input the Bot does not read, again after taking it away or one ``bot.yaml`` names that was
 never accepted: any input kind whose source is ready, the checks the seed makes, offered in
-the page's ``offers``; the SOP stays as accepted), ``DELETE /{id}/inputs/{kind}`` (never the
-Inbox Bot's ``inbox``), ``POST /{id}/proposals/{proposal}/decline`` (the person declines
-an SOP the Bot proposed: it is marked declined and its escalation closed),
-``PUT /review-sources/crux`` (the internal review system's alias and host,
-and whether the person's own changes are read too (``own_changes``),
-saved by ``crux.set_alias`` only after one queue read with them works; a refused value or a
-failed read is 422 with the reason; its two small option-file accesses are crux's own, on
-the event loop). Each one is the person's decision
+the page's ``offers``; the SOP stays as accepted), ``DELETE /{id}/inputs/{kind}`` (never one
+the Bot cannot be without, ``manifest.Input.kept_by``), ``POST /{id}/proposals/{proposal}/decline`` (the person declines
+an SOP the Bot proposed: it is marked declined and its escalation closed). Each one is the person's decision
 (``core.caller_identity.require_person`` on the request's caller, 403 for anyone else): no
 agent CLI, job or script SwarmAI started can change a Bot, and a route that records who
 decided passes the caller's label (``person``) to the executor. What they write is the
-protected store (``core.bots.store``), which no session can write either. Each save of the
-crux options is logged, and so is its refusal, so a save that never arrived can be told
-from one that was refused. A Bot has no other permission setting (core.bots.actions): there
+protected store (``core.bots.store``), which no session can write either. A Bot has no other permission setting (core.bots.actions): there
 is no route for any.
 
 One route is a chat session's, not the person's: ``POST /{id}/draft`` (the skill
@@ -67,38 +53,44 @@ import logging
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field, StrictBool
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from core import caller_identity
+from core.bots import plugins
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/bots", tags=["bots"])
+router = APIRouter(prefix="/api/bots", tags=["bots"], dependencies=[Depends(plugins.whole_bot)])
 
 
 class GoalIn(BaseModel):
     said: str = Field(..., min_length=1, max_length=4000)
 
 
-class AcceptIn(BaseModel):
+class _Shown(BaseModel):
+    """A body that says what the page showed: beside its own fields ``<key>_sha``, the sha256 of the text of
+    each part a plugin keeps with the acceptance (``current``, ``drafts.draft_view``); a part left out was not
+    shown, and is never accepted unseen."""
+    model_config = ConfigDict(extra="allow")
+
+    def shown(self) -> dict[str, str]:
+        said = self.model_extra or {}
+        names = [f"{key}_sha" for i in plugins.inputs().values() for key in i.keys]
+        return {n: said[n] for n in names if isinstance(said.get(n), str)}
+
+
+class AcceptIn(_Shown):
     proposal_id: Optional[str] = Field(None, max_length=64)
     #: the sha256 of the proposal text the page showed: only that text is accepted
     proposal_sha: Optional[str] = Field(None, max_length=64)
     #: the sha256 of the SOP text the page showed (the page's ``current``), needed when no
     #: proposal is accepted
     sop_sha: Optional[str] = Field(None, max_length=64)
-    #: the sha256 of the review method's text the page showed (``current.method``): only
-    #: that text is accepted; absent, the copy accepted before stays (none: refused)
-    method_sha: Optional[str] = Field(None, max_length=64)
 
 
 class WatchIn(BaseModel):
     people: list[str] = Field(default_factory=list, max_length=50)
     projects: list[str] = Field(default_factory=list, max_length=50)
-
-
-class PublishIn(BaseModel):
-    publish: StrictBool
 
 
 class CloseIn(BaseModel):
@@ -111,21 +103,6 @@ class LoopCloseIn(BaseModel):
 
 class TrackedCloseIn(BaseModel):
     why: Literal["done", "not needed"] = "done"
-
-
-class ReviewChoiceIn(BaseModel):
-    #: the item id the table gave (``core.bots.review_table``, choices)
-    item: str = Field(..., min_length=1, max_length=400)
-    choice: Literal["no_follow", "handed", "fixed", "not_fixed"]
-
-
-class CruxSourceIn(BaseModel):
-    #: checked by ``crux.set_alias`` (its own shapes); the bounds only keep a body small
-    alias: str = Field(..., max_length=200)
-    host: str = Field(..., max_length=300)
-    #: also read the person's own queue page (``crux`` module docstring, Queue); off
-    #: until the person turns it on, and a body without it keeps the saved choice
-    own_changes: Optional[bool] = None
 
 
 def _workspace() -> Path:
@@ -153,10 +130,6 @@ def _bot_or_404(bot_id: str) -> str:
     return bot_id
 
 
-#: the replies-waiting keys of a Bot that is not the Inbox Bot: none apply (cards.waiting_keys)
-_NO_REPLIES: frozenset = frozenset()
-
-
 def _changed_fact(bot_id: str, status) -> Optional[bool]:
     """Whether the Bot's protected records were changed outside the page, from its status
     (a status decided before that check, as definition problems, checks it here); None
@@ -174,29 +147,41 @@ def _changed_fact(bot_id: str, status) -> Optional[bool]:
         return None
 
 
-def _review_keys(bot_id: str, defn) -> Optional[frozenset]:
-    """What waits for the person on a review Bot's page (``review_table.waiting``), as
-    attention keys; none for any other Bot, None when its table cannot be computed."""
-    if "code_review" not in defn.inputs:
-        return _NO_REPLIES
-    from core.bots import review_table
-    try:
-        return frozenset(review_table.waiting(_review_table(bot_id, review_table.DAYS, why=False)["rows"]))
-    except Exception as exc:  # noqa: BLE001 — unknown, never a smaller count
-        logger.info("bots: the reviewed changes of %s cannot be read (%s)", bot_id, type(exc).__name__)
-        return None
+def _definitions(only: Optional[str] = None) -> list:
+    """The definition of every Bot, or of Bot *only*. Blocking."""
+    from core.bots.definition import list_bots, load_bot
+    ws = _workspace()
+    return [load_bot(ws, b) for b in ([only] if only is not None else list_bots(ws))]
 
 
-def _card(bot_id: str, reply_keys: Optional[frozenset] = _NO_REPLIES) -> dict:
-    """One Bot's card. *reply_keys*: the Inbox's reply-waiting keys for the Inbox Bot (None:
-    the Inbox could not be read).
+def _drawn_by(defn, draft: bool, accepted: dict) -> str:
+    """The plugin that draws the Bot (``plugins.drawn_by``): by the inputs it reads, a draft's by the ones it
+    would read."""
+    from core.bots.inputs import accepted_inputs
+    have = accepted_inputs(accepted)
+    return plugins.drawn_by(defn.id, [k for k in defn.inputs if draft or k in have])
+
+
+async def _waiting(definitions: list) -> dict[str, Optional[frozenset]]:
+    """What waits for the person on each Bot beside what every Bot has, as attention keys (``cards``), by the
+    plugin that draws it; None for one that cannot be read, nothing for one no plugin says anything of."""
+    out: dict[str, Optional[frozenset]] = {}
+    for name, waiting in plugins.having("waiting"):
+        mine = [d for d in definitions if plugins.drawn_by(d.id, d.inputs) == name]
+        try:
+            out.update(await waiting(mine) if mine else {})
+        except Exception as exc:  # noqa: BLE001 — unreadable: the count is unknown, not smaller
+            logger.info("bots: what waits on the Bots of %s cannot be read (%s)", name, type(exc).__name__)
+            out.update({d.id: None for d in mine})
+    return out
+
+
+def _card(defn, waiting: dict[str, Optional[frozenset]]) -> dict:
+    """One Bot's card. *waiting*: ``_waiting``'s answer.
     One read of the ledger gives the status and the count. Blocking."""
     from core.bots import cards, drafts, ledger, store
-    from core.bots.definition import load_bot
     from core.bots.runner import bot_status
-    from core.bots.templates import INBOX_BOT
-    ws = _workspace()
-    defn = load_bot(ws, bot_id)
+    ws, bot_id = _workspace(), defn.id
 
     since = store.resumed_at(bot_id)
 
@@ -219,11 +204,12 @@ def _card(bot_id: str, reply_keys: Optional[frozenset] = _NO_REPLIES) -> dict:
     except Exception as exc:  # noqa: BLE001 — unreadable: the count is unknown, not smaller
         logger.info("bots: the proposals of %s cannot be read (%s)", bot_id, type(exc).__name__)
         proposals = None
-    facts = cards.card_facts(
-        bot_id, open_escalations=summary["open_escalations"],
-        inbox_reply_keys=reply_keys if bot_id == INBOX_BOT else _review_keys(bot_id, defn),
+    # one whose plugin failed can be answered nothing: the page says why, and nothing on it counts
+    facts = {"attention_count": 0, "waits": {}} if status.code == plugins.FAILED else cards.card_facts(
+        bot_id, open_escalations=summary["open_escalations"], waiting=waiting.get(bot_id, frozenset()),
         proposals=proposals, draft=draft, changed=None if draft else _changed_fact(bot_id, status))
     return {"id": bot_id, "name": defn.name or bot_id, "keeps": defn.keeps,
+            "plugin": _drawn_by(defn, draft, store.get_accepted(bot_id)),
             "status": status.state,
             "status_reason": status.reason, "status_code": status.code,
             "status_params": dict(status.params),
@@ -236,62 +222,23 @@ def _card(bot_id: str, reply_keys: Optional[frozenset] = _NO_REPLIES) -> dict:
             **facts}
 
 
-def _list(reply_threads: Optional[frozenset] = None) -> list[dict]:
-    """Every Bot's card; *reply_threads*: the Inbox's reply-waiting threads, read once for
-    the list (None: they could not be read)."""
-    from core.bots.definition import list_bots
-    return [_card(b, reply_threads) for b in list_bots(_workspace())]
+async def _cards() -> list[dict]:
+    """Every Bot's card."""
+    definitions = await _nav(_definitions)
+    waiting = await _waiting(definitions)
+    return await _nav(lambda: [_card(d, waiting) for d in definitions])
 
 
-async def _reply_threads() -> Optional[frozenset]:
-    """The attention keys of what waits for the person in the Inbox (cards.waiting_keys): a
-    thread that waits on their reply, and what they must do within the week
-    (``core.inbox.agenda``: notices that are one thing to do count once). None when they
-    cannot be read."""
-    from core.inbox.agenda import week_keys
-    from core.inbox.bot_input import thread_id
-    from core.inbox.owners import INBOX
-    from database import db
-    try:
-        threads = await db.inbox_reply_threads(INBOX)
-        due = week_keys(await db.inbox_list_items("aware", owner=INBOX))     # the page's own rows
-    except Exception as exc:  # noqa: BLE001 — unreadable: the Inbox Bot's count is unknown
-        logger.info("bots: what waits in the Inbox cannot be read (%s)", type(exc).__name__)
-        return None
-    return frozenset(f"reply:{thread_id(s, k)}" for s, k in threads) | due
-
-
-#: the input kinds in the order the page offers them
-_INPUT_ORDER = ("inbox", "calendar")
-#: why an input whose source is not connected cannot be added
-_NOT_READY = {"inbox": "the Inbox needs a work channel (Slack or mail) connected",
-              "calendar": "the calendar needs an Outlook mail source in the Inbox"}
-
-
-async def _ready_kinds() -> frozenset:
-    """The input kinds whose source is connected here, by the checks the Inbox Bot's seed
-    makes: ``inbox`` when a conversation source is connected (``connect.seed_if_connected``),
-    ``calendar`` when an Outlook mail source is (``calendar.has_outlook_source``)."""
-    from core.inbox.models import SourceCategory
-    from core.inbox.owners import INBOX, owner_of
-    from core.inbox.sources.calendar import has_outlook_source
-    from database import db
-    ready = set()
-    try:
-        rows = [r for r in await db.inbox_list_sources() if owner_of(r.get("kind")) == INBOX]
-    except Exception as exc:  # noqa: BLE001 — unreadable: nothing is offered now
-        logger.info("bots: the Inbox sources cannot be read (%s)", type(exc).__name__)
-        rows = []
-    if any(r.get("category") == SourceCategory.CONVERSATION.value for r in rows):
-        ready.add("inbox")
-    if await _nav(has_outlook_source):
-        ready.add("calendar")
-    return frozenset(ready)
-
-
-def _input_order() -> list[str]:
-    from core.bots.inputs import INPUT_KINDS
-    return [*[k for k in _INPUT_ORDER if k in INPUT_KINDS], *sorted(INPUT_KINDS - set(_INPUT_ORDER))]
+async def _ready() -> dict[str, str]:
+    """``{input kind: "" when it can be read on this machine now, else why not}``, as each plugin says;
+    a kind nobody says anything of cannot."""
+    out: dict[str, str] = {}
+    for name, ready in plugins.having("ready"):
+        try:
+            out.update(await ready())
+        except Exception as exc:  # noqa: BLE001 — unreadable: nothing of it is offered now
+            logger.info("bots: the inputs of %s cannot be checked (%s)", name, type(exc).__name__)
+    return out
 
 
 def _read_sop(path: Path) -> Optional[str]:
@@ -305,26 +252,16 @@ def _read_sop(path: Path) -> Optional[str]:
         return None
 
 
-def _current(ws: Path, bot_id: str) -> dict:
-    """The SOP as it is on disk now, with the sha256 of its text ``store.accept`` records:
-    what Accept accepts."""
+def _current(ws: Path, defn) -> dict:
+    """The SOP as it is on disk now, with the sha256 of its text ``store.accept`` records, and what the
+    plugins' parts would be (``contract.Definition.shown``): what Accept accepts."""
     import hashlib
     from core.bots.definition import SOP_FILE, bot_dir
-    sop = _read_sop(bot_dir(ws, bot_id) / SOP_FILE)
-    from core.bots import method as review_method
-    from core.bots.definition import load_bot
-    name = load_bot(ws, bot_id).method
-    current_method = None
-    if name:
-        # the review method as its skill holds it now: what Accept copies (``method_sha``)
-        try:
-            current_method = review_method.read_method(name)
-        except review_method.MethodError as exc:
-            current_method = {"name": name, "text": None, "sha": None, "why": str(exc)}
+    sop = _read_sop(bot_dir(ws, defn.id) / SOP_FILE)
     out = {"sop": {"text": sop,
                    "sha": hashlib.sha256(sop.encode("utf-8")).hexdigest() if sop is not None else None}}
-    if name:
-        out["method"] = current_method
+    for _name, own in plugins.having("definition"):
+        out.update(own.shown(defn))
     return out
 
 
@@ -385,49 +322,10 @@ def _definition_text(ws: Path, bot_id: str) -> Optional[str]:
         return None
 
 
-def _method_view(defn, accepted: dict) -> Optional[dict]:
-    """``{name, text, sha, newer, upstream_sha, why}`` of the accepted method copy, None for
-    a Bot without a method (``core.bots.method.drift``)."""
-    from core.bots import method as review_method
-    if not defn.method:
-        return None
-    copy = accepted.get("method") if isinstance(accepted.get("method"), dict) else {}
-    copy = copy if copy.get("name") == defn.method else {}
-    drift = review_method.drift(accepted, defn.method) or {}
-    return {"name": defn.method, "text": copy.get("text"), "sha": copy.get("sha"),
-            "newer": drift.get("newer", False), "upstream_sha": drift.get("upstream_sha"),
-            "why": drift.get("why", "")}
-
-
-def _review_view(defn, accepted: dict) -> dict:
-    """``method``, ``review_scope``, ``review`` (its bar, bot.yaml ``review``) and
-    ``every_change`` (``{source: since when}`` of the sources of which it reviews every change
-    now, ``method.every_change_since``) of a Bot that reviews (it names a method or reads
-    ``code_review``), and for an enabled one that
-    reads ``code_review`` ``publish`` (the person's choice, ``store.publishes``); nothing for
-    any other Bot."""
-    from core.bots import drafts, store
-    from core.bots.inputs import CODE_REVIEW
-    from core.bots.method import every_change_since
-    if not defn.method and CODE_REVIEW not in defn.inputs:
-        return {}
-    return {"method": _method_view(defn, accepted),
-            "review_scope": list(accepted.get("review_scope") or []),
-            "review": defn.review.to_dict(),
-            "every_change": every_change_since(accepted, defn.review.every_change_from),
-            **({"publish": store.publishes(defn.id)}
-               if CODE_REVIEW in defn.inputs and not drafts.is_draft(_workspace(), defn.id) else {})}
-
-
-def _detail(bot_id: str, ready: frozenset = frozenset(),
-            reply_threads: Optional[list] = None) -> dict:
-    """One Bot's page. *ready*: the input kinds whose source is connected (``_ready_kinds``); *reply_threads*: the Inbox's
-    reply-waiting threads for the Inbox Bot's count (None: unread), as the list has them.
-    Blocking."""
+def _detail(defn, ready: dict[str, str], waiting: dict[str, Optional[frozenset]]) -> dict:
+    """One Bot's page. *ready*: ``_ready``'s answer; *waiting*: ``_waiting``'s. Blocking."""
     from core.bots import ledger, loops, store
-    from core.bots.definition import load_bot
-    ws = _workspace()
-    defn = load_bot(ws, bot_id)
+    ws, bot_id = _workspace(), defn.id
     summary = ledger.summary_for(bot_id)
     accepted = store.get_accepted(bot_id)
     from core.bots.inputs import accepted_inputs
@@ -438,11 +336,13 @@ def _detail(bot_id: str, ready: frozenset = frozenset(),
     except record_hashes.RecordsUnchecked:
         changed = []
     return {
-        **_card(bot_id, reply_threads),
+        **_card(defn, waiting),
         # the inputs the page can add with one click: every kind whose source is connected
         # and that a wake does not read (taken away earlier, or named in bot.yaml but never
         # accepted); "add" calls POST /{id}/inputs/{kind}
-        "offers": [k for k in _input_order() if k in ready and k not in have],
+        "offers": [k for k, i in plugins.inputs().items() if i.add and ready.get(k) == "" and k not in have],
+        # the inputs it cannot be without
+        "kept_inputs": [k for k, i in plugins.inputs().items() if i.kept_by == bot_id],
         "definition": {"inputs": defn.inputs,
                        "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
                        "measures": defn.measures, "report": defn.report,
@@ -454,11 +354,8 @@ def _detail(bot_id: str, ready: frozenset = frozenset(),
         "accepted": {"sop_sha": (accepted.get("sop") or {}).get("sha"),
                      "at": accepted.get("at"),
                      "inputs": [k for k in defn.inputs if k in have]},
-        # a review Bot's accepted method (the copy that runs) and whether its skill holds a
-        # newer one (shown, never a change of the Bot: core.bots.method), and the packages
-        # or repositories it reviews (design 2026-12-08-bots-review §3.6, §8); a Bot that
-        # does not review has neither key, its page as before
-        **_review_view(defn, accepted),
+        # what the plugins say of it (contract.Definition.view)
+        **{k: v for _name, own in plugins.having("definition") for k, v in own.view(defn, accepted, summary).items()},
         # which protected records were changed outside this page (record_hashes), and
         # the accepted SOP whole when the acceptance is one of them: the person reads
         # what a confirm would keep
@@ -468,13 +365,10 @@ def _detail(bot_id: str, ready: frozenset = frozenset(),
         "definition_text": _definition_text(ws, bot_id) if "definition" in changed else None,
         "paused": store.is_paused(bot_id),
         # the SOP as it is now, with the hash Accept sends back
-        "current": _current(ws, bot_id),
+        "current": _current(ws, defn),
         "watch": store.get_watch(bot_id),
-        # a wake of late reviewed a change: what it published stays listed once the review
-        # input is taken away. The wakes are ``/wakes``, the measures ``/report``: with them a
+        # the wakes are ``/wakes``, the measures ``/report``: with them a
         # Bot that woke eight times a day for a year answered 480 KB on every read of its page
-        "reviewed": any(isinstance(a, dict) and a.get("kind") == "review"
-                        for w in summary["last_wakes"] for a in w.get("actions") or []),
         "summary": {**{k: summary[k] for k in ("failure_streak", "open_items")},
                     # one row per thing asked (ledger.escalation_subject), as the card
                     # counts: Done on it closes every open one of its subject
@@ -490,38 +384,24 @@ def _detail(bot_id: str, ready: frozenset = frozenset(),
 
 @router.get("")
 async def list_bots_route() -> list[dict]:
-    from core.bots.definition import list_bots
-    from core.bots.templates import INBOX_BOT
-    bots = await _nav(list_bots, _workspace())
-    # the Inbox's reply threads: once for the list, only when there is an Inbox Bot
-    replies = await _reply_threads() if INBOX_BOT in bots else frozenset()
-    return await _nav(_list, replies)
+    return await _cards()
 
 
-async def _inbox_alone(bots: set[str]) -> list[dict]:
-    """The Inbox's own row when its Bot is not among *bots* (``core.bots.roster.inbox_alone``)."""
+async def _roster(counted: bool = False) -> tuple[list[dict], bool]:
     from core.bots import roster
-    from core.bots.templates import INBOX_BOT
-    row = None if INBOX_BOT in bots else await roster.inbox_alone(await _reply_threads())
-    return [row] if row else []
+    mine = [roster.card(c) for c in await _cards()]
+    own, readable = await roster.rows((b["id"] for b in mine), counted=counted)
+    return [*mine, *own], readable
 
 
 @router.get("/roster")
 async def bots_roster() -> dict:
     """What the Bots page lists (``core.bots.roster``): ``{"bots": [...], "channels_readable"}``,
-    the person's Bots (their cards, ``kind: bot``) and then the channel Bots, each with its
-    ``group``. ``channels_readable`` false: the Inbox's store could not be read, so the
-    channel Bots are missing, not absent. The Bots that come as plugins do not come from it."""
-    from core.bots import roster
-    mine = [{**card, "kind": "bot", "group": roster.WORK, "waiting": card.get("attention_count"),
-             "fresh": 0} for card in await list_bots_route()]
-    try:
-        channels, readable = [*await _inbox_alone({b["id"] for b in mine}), *await roster.channel_bots()], True
-    except Exception as exc:  # noqa: BLE001 — the person's own Bots still list
-        logger.warning("bots: the channel Bots cannot be read (%s)", type(exc).__name__)
-        channels, readable = [], False
-    plugged = await _nav(roster.plugin_bots)      # one that fails is a row that says so
-    return {"bots": [*mine, *roster.in_order(channels, plugged)], "channels_readable": readable}
+    the person's Bots (their cards, ``kind: bot``) and then the plugins' own, each with its
+    ``group``. ``channels_readable`` false: the message sources could not be read, so
+    some of those are missing, not absent."""
+    bots, readable = await _roster()
+    return {"bots": bots, "channels_readable": readable}
 
 
 @router.get("/attention-count")
@@ -531,27 +411,16 @@ async def bots_attention_count() -> dict:
     it is a draft, ``{"bots": [{id, attention_count, draft}]}``. The list's own cards: the nav polls
     this while the app is open. A Bot's decisions are counted here and decided on
     the Bots page, never in Needs You (AGENT.md § Escalation, Needs You admission)."""
-    from core.bots.definition import list_bots
-    from core.bots.templates import INBOX_BOT
-    bots = await _nav(list_bots, _workspace())
-    replies = await _reply_threads() if INBOX_BOT in bots else frozenset()
-    rows = await _nav(_list, replies)
-    try:
-        rows = [*rows, *await _inbox_alone(set(bots))]
-    except Exception as exc:  # noqa: BLE001 — the other Bots still count
-        logger.warning("bots: the Inbox cannot be read (%s)", type(exc).__name__)
+    bots, _readable = await _roster(counted=True)
     return {"bots": [{"id": r.get("id"), "attention_count": r.get("attention_count"),
-                      "draft": bool(r.get("draft"))} for r in rows]}
+                      "draft": bool(r.get("draft"))} for r in bots]}
 
 
 @router.get("/inputs")
 async def list_inputs_route() -> dict:
     """``{"connected": [kinds]}``: the inputs a Bot could read on this machine now (the
     s_bot-builder skill asks before it proposes one)."""
-    kinds = set(await _ready_kinds())
-    if any(s["configured"] for s in await list_review_sources_route()):
-        kinds.add("code_review")
-    return {"connected": sorted(kinds)}
+    return {"connected": sorted(k for k, why in (await _ready()).items() if not why)}
 
 
 @router.get("/templates")
@@ -574,61 +443,12 @@ async def add_from_template_route(template_id: str, request: Request) -> dict:
     return {"id": bot_id}
 
 
-def _review_sources() -> list[dict]:
-    """Each registered review source, whether it is set up here and its last health
-    report (``inputs.health``: whether it could be read, the fix and why), and for the
-    crux source whether it reads the person's own changes too (``own_changes``, so the
-    page's checkbox starts as saved). No other option, no alias, no host, no secret.
-    Blocking (a source's ``configured`` may look at the disk)."""
-    from core.bots import inputs
-    from core.bots.review_sources.crux import CruxReviewSource
-    reports = {h["source"]: h for h in inputs.health() if h["kind"] == inputs.CODE_REVIEW}
-    out = []
-    for source, adapter in sorted(inputs.review_sources().items()):
-        report = reports.get(source)
-        row = {"source": source, "configured": inputs.source_configured(adapter),
-               "health": {k: report[k] for k in ("ok", "fix", "why", "at")} if report else None}
-        if isinstance(adapter, CruxReviewSource):
-            row["own_changes"] = adapter.own_changes
-        out.append(row)
-    return out
-
-
-@router.get("/review-sources")
-async def list_review_sources_route() -> list[dict]:
-    """The code-review sources for a review Bot's settings and the Add page (design 2026-12-08-bots-review §4)."""
-    return await _nav(_review_sources)
-
-
-@router.put("/review-sources/crux")
-async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
-    """The person sets the internal review system's alias and host, and whether their own
-    changes are read too (design 2026-12-08-bots-review §4): ``crux.set_alias`` saves them
-    only after one read of the queue with them succeeds (both pages when ``own_changes``
-    is on), and the live source takes them at once. A refused value or a read
-    that fails is 422 with the reason; nothing is saved then."""
-    _the_person(request, "setting up the code-review source")
-    from core.bots import settings
-    try:
-        options = await settings.set_crux_source(body.alias, body.host, body.own_changes)
-    except Exception as exc:  # noqa: BLE001 — any failure is a refusal the page says, never a 500
-        logger.info("bots: the crux set-up was refused (%s: %s)", type(exc).__name__, exc,
-                    exc_info=not isinstance(exc, (ValueError, PermissionError, RuntimeError)))
-        raise HTTPException(status_code=422, detail={"code": "not_saved",
-                                                     "message": settings.crux_refusal(exc)})
-    logger.info("bots: the crux source was saved on the page (own_changes %s)",
-                options.get("own_changes") is True)
-    return {"alias": options["alias"], "host": options["host"],
-            "own_changes": options.get("own_changes") is True, "configured": True}
-
-
 @router.get("/{bot_id}")
 async def get_bot(bot_id: str) -> dict:
     await _nav(_bot_or_404, bot_id)
-    from core.bots.templates import INBOX_BOT
-    # the Inbox Bot's count reads the Inbox's reply threads, as the list does
-    replies = await _reply_threads() if bot_id == INBOX_BOT else frozenset()
-    return await _nav(_detail, bot_id, await _ready_kinds(), replies)
+    definitions = await _nav(_definitions, bot_id)
+    ready, waiting = await _ready(), await _waiting(definitions)
+    return await _nav(_detail, definitions[0], ready, waiting)
 
 
 #: a page of wakes, and the readings of a measure's line (it is drawn 96 px wide)
@@ -671,74 +491,6 @@ async def bot_report(bot_id: str) -> dict:
     return await _nav(_report, bot_id)
 
 
-def _review_table(bot_id: str, days: int, *, why: bool = True) -> dict:
-    """*why*: with the reason of each change the Bot did not review; a count needs none."""
-    from core.bots import ledger, review_live, review_table, store
-    bot: dict = {}
-    if why:
-        from core.bots.definition import load_bot
-        from core.bots.runner import WORKING, bot_status, tries_since_of
-        ws = _workspace()
-        defn, accepted = load_bot(ws, bot_id), store.get_accepted(bot_id)
-        status, scope = bot_status(ws, bot_id, defn), accepted.get("review_scope")
-        bot = {"scope": scope if isinstance(scope, list) else None, "every": review_live.every_since(bot_id),
-               "since": tries_since_of(bot_id, accepted), "stable_after_s": defn.review.stable_after_s,
-               "working": status.state == WORKING, "stops": review_table.stops_of(status)}
-    return review_table.rows(ledger.read_ledger(bot_id), review_live.load(bot_id), days=days,
-                             stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s(),
-                             bot=bot, queues=review_live.queues(bot_id))
-
-
-@router.get("/{bot_id}/reviews")
-async def reviewed_changes(bot_id: str, request: Request, days: int = 7) -> dict:
-    """A review Bot's page (``core.bots.review_table``): one row per change of the last
-    *days* days (1-30), reviewed or in the person's review queue, as the Bot runtime last
-    read it (``core.bots.review_live``: kept fresh in the background; this read never calls
-    a review site), with what waits, the advice computed by rule and the person's choices.
-    ``refreshing``: a refresh of the store runs now. Only the person: it was read with the
-    person's own review-system logins (module docstring)."""
-    _the_person(request, "reading a Bot's reviewed changes")
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import review_live
-    table = await _nav(_review_table, bot_id, days)
-    table["refreshing"] = review_live.refreshing(bot_id)
-    return table
-
-
-@router.post("/{bot_id}/reviews/refresh")
-async def refresh_reviewed_changes(bot_id: str, request: Request, look: bool = False) -> dict:
-    """The person asks for the state of the reviewed changes now: one refresh round of the
-    store starts (or the one running is it) and this returns at once; the page reads the
-    table again while ``refreshing`` says so (``core.bots.review_live.start``). *look*: they
-    opened the page or came back to it: a round starts only when the last read is older than
-    a minute (``review_live.look``)."""
-    _the_person(request, "refreshing a Bot's reviewed changes")
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import review_live
-    if look:
-        if not await _nav(review_live.look, bot_id):
-            return {"refreshing": False}
-        review_live.start(bot_id)
-    else:
-        review_live.start(bot_id, asked=True)
-    return {"refreshing": True}
-
-
-@router.post("/{bot_id}/reviews/choice")
-async def review_choice(bot_id: str, body: ReviewChoiceIn, request: Request) -> dict:
-    """The person's choice about one problem of the page (not followed up, a chat started to
-    follow it up, fixed or not fixed since), recorded in the Bot's ledger
-    (``executor.record_review_choice``). 404 for a problem the table does not show."""
-    by = _the_person(request, "recording a choice on a Bot's reviewed changes")
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import executor
-    rec = await _nav(lambda: executor.record_review_choice(bot_id, body.item, body.choice, by=by))
-    if rec is None:
-        raise HTTPException(status_code=404, detail={"code": "not_found",
-                                                     "message": "no such item for that choice"})
-    return {"item": body.item, "choice": body.choice}
-
-
 @router.put("/{bot_id}/goal")
 async def put_goal(bot_id: str, body: GoalIn, request: Request) -> dict:
     _the_person(request, "changing a Bot's goal")
@@ -766,30 +518,6 @@ async def put_watch(bot_id: str, body: WatchIn, request: Request) -> dict:
     return {"watch": watch}
 
 
-def _set_publish(bot_id: str, publish: bool) -> Optional[bool]:
-    """Record the choice; None for a Bot it means nothing for (a draft, or one that reviews
-    nothing). Blocking."""
-    from core.bots import drafts, store
-    from core.bots.definition import load_bot
-    from core.bots.inputs import CODE_REVIEW
-    ws = _workspace()
-    if drafts.is_draft(ws, bot_id) or CODE_REVIEW not in load_bot(ws, bot_id).inputs:
-        return None
-    return store.set_publish(bot_id, publish)
-
-
-@router.put("/{bot_id}/publish")
-async def put_publish(bot_id: str, body: PublishIn, request: Request) -> dict:
-    _the_person(request, "choosing whether a Bot publishes its review comments")
-    await _nav(_bot_or_404, bot_id)
-    chosen = await _nav(_set_publish, bot_id, body.publish)
-    if chosen is None:
-        raise HTTPException(status_code=409, detail={"code": "not_a_review_bot",
-                                                     "message": "this Bot reviews no changes"})
-    logger.info("bots: %s %s its review comments from now on", bot_id, "publishes" if chosen else "drafts")
-    return {"publish": chosen}
-
-
 class _NotShown(Exception):
     """The files are not what the page showed (accept: 409)."""
 
@@ -811,11 +539,11 @@ def _accept(bot_id: str, body: AcceptIn) -> dict:
             raise LookupError("no such proposal waiting")
         if body.proposal_sha != waiting[body.proposal_id].get("sha"):
             raise _NotShown("this is not the proposal you were shown: open the page again")
-    elif body.sop_sha != _current(ws, bot_id)["sop"]["sha"]:
+    elif body.sop_sha != _current(ws, _definitions(bot_id)[0])["sop"]["sha"]:
         raise _NotShown("the SOP changed after you opened the page: open it again")
     return store.accept(ws, bot_id, body.proposal_id, body.proposal_sha,
                         expect=body.sop_sha if body.proposal_id is None else body.proposal_sha,
-                        method_sha=body.method_sha)
+                        **body.shown())
 
 
 @router.post("/{bot_id}/accept")
@@ -850,26 +578,27 @@ async def accept(bot_id: str, body: AcceptIn, request: Request) -> dict:
     return {"sop_sha": record["sop"]["sha"], "at": record["at"]}
 
 
-def _add_input(bot_id: str, kind: str, ready: frozenset) -> dict:
+def _add_input(bot_id: str, kind: str, ready: dict[str, str]) -> dict:
     from core.bots import store
-    from core.bots.inputs import INPUT_KINDS
-    if kind not in INPUT_KINDS:
+    given = plugins.inputs().get(kind)
+    if given is None:
         raise store.AcceptError(f"unknown input {kind!r}")
-    if kind not in ready:
-        raise store.AcceptError(_NOT_READY.get(kind, f"{kind} has no source connected"))
+    why = ready.get(kind, "nothing") if given.add else "nothing"
+    if why:
+        raise store.AcceptError(why if why != "nothing" else f"{kind} has no source connected")
     return store.add_input(_workspace(), bot_id, kind)
 
 
 @router.post("/{bot_id}/inputs/{kind}")
 async def add_input_route(bot_id: str, kind: str, request: Request) -> dict:
     """The person adds an input to their Bot (``store.add_input``): any input kind whose
-    source is connected (``_ready_kinds``), also one taken away before (its ledger cursor
+    source is connected (``_ready``), also one taken away before (its ledger cursor
     stayed, so it reads on) or one ``bot.yaml`` names that was never accepted."""
     _the_person(request, "adding an input to a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     try:
-        record = await _nav(_add_input, bot_id, kind, await _ready_kinds())
+        record = await _nav(_add_input, bot_id, kind, await _ready())
     except store.AcceptError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_added", "message": str(exc)})
     return {"inputs": record.get("inputs") or []}
@@ -907,15 +636,12 @@ async def make_chat_draft(bot_id: str, body: ChatDraftIn, request: Request) -> d
     return {"draft": bot_id, "goal_event": draft["goal_event"]}
 
 
-class EnableIn(BaseModel):
+class EnableIn(_Shown):
     goal: str
     sop_sha: str
     goal_from: Literal["chat", "typed"] = "typed"
     #: the hash of the bot.yaml the form showed (``drafts.draft_view``)
     definition_sha: str
-    #: the hash of the review method's text the form showed (``drafts.draft_view``'s
-    #: ``method.sha``): required for a draft that names a method
-    method_sha: Optional[str] = Field(None, max_length=64)
 
 
 @router.post("/{bot_id}/enable")
@@ -929,7 +655,7 @@ async def enable_route(bot_id: str, body: EnableIn, request: Request) -> dict:
         ws = _workspace()
         return await _nav(lambda: drafts.enable(
             ws, bot_id, body.goal, body.sop_sha, body.goal_from,
-            definition_sha=body.definition_sha, method_sha=body.method_sha))
+            definition_sha=body.definition_sha, **body.shown()))
     except drafts.DraftError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_enabled", "message": str(exc)})
 
@@ -952,15 +678,15 @@ async def confirm_records(bot_id: str, request: Request) -> dict:
 @router.delete("/{bot_id}/inputs/{kind}")
 async def remove_input_route(bot_id: str, kind: str, request: Request) -> dict:
     """The person takes an input away from their Bot (``store.remove_input``: its triggers
-    go with it, its ledger cursor stays; never the last input, and never the Inbox Bot's
-    Inbox: that Bot is the Inbox)."""
+    go with it, its ledger cursor stays; never the last input, and never one the Bot cannot be
+    without, ``manifest.Input.kept_by``)."""
     _the_person(request, "taking an input away from a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
-    from core.bots.templates import INBOX_BOT
-    if bot_id == INBOX_BOT and kind == "inbox":
+    given = plugins.inputs().get(kind)
+    if given is not None and given.kept_by == bot_id:
         raise HTTPException(status_code=422, detail={
-            "code": "not_removed", "message": "the Inbox Bot always reads the Inbox: pause it instead"})
+            "code": "not_removed", "message": f"this Bot always reads its {kind}: pause it instead"})
     try:
         record = await _nav(store.remove_input, _workspace(), bot_id, kind)
     except store.AcceptError as exc:
@@ -1038,20 +764,18 @@ async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
     _the_person(request, "pausing or resuming a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
-    from core.bots.templates import INBOX_BOT
     await _nav(store.set_paused, bot_id, paused)
     if not paused:
         await _catch_up(bot_id)
-    if bot_id == INBOX_BOT:
-        # after the pause is written: a send that has not begun finds it, one that waits is stopped
-        from core.inbox.auto_reply import engine as auto_reply
-        if paused:
-            await auto_reply.stop_all("paused")
-        else:
-            auto_reply.wake()
-    # the card answered is the list's card: the Inbox Bot's count reads the Inbox's replies
-    replies = await _reply_threads() if bot_id == INBOX_BOT else frozenset()
-    return await _nav(_card, bot_id, replies)
+    for name, told in plugins.having("paused"):
+        try:
+            await told(bot_id, paused)
+        except Exception:  # noqa: BLE001 — it is written, and each reads it before it acts
+            logger.warning("bots: the plugin %s could not be told that %s was paused or resumed", name, bot_id,
+                           exc_info=True)
+    definitions = await _nav(_definitions, bot_id)
+    waiting = await _waiting(definitions)
+    return await _nav(_card, definitions[0], waiting)      # the list's card
 
 
 async def _catch_up(bot_id: str) -> None:

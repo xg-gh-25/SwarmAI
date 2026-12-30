@@ -23,6 +23,7 @@ from datetime import timedelta
 import httpx
 import pytest
 
+from bot_plugins.signals import messages as signals
 from core.inbox import connect, runner, store
 from core.inbox.models import Lane
 from core.inbox.sources import base
@@ -45,7 +46,7 @@ async def env(monkeypatch):
         return []
 
     monkeypatch.setattr(runner.triage, "triage", no_triage)
-    monkeypatch.setattr(runner, "_user_profile", lambda: "")
+    monkeypatch.setattr(runner, "user_profile", lambda: "")
     yield fake
     runner._backoff.clear()
 
@@ -241,11 +242,11 @@ async def test_new_conversation_sources_default_to_150_and_existing_rows_keep_th
     assert store.default_interval_s("github") == 150
     assert store.default_interval_s("mail") == 900, "mail stays at 15 minutes"
 
-    monkeypatch.setattr(store, "_enabled_feeds", lambda: [])
+    monkeypatch.setattr(signals, "enabled_feeds", lambda: [])
     await fx.add_source("old", interval_s=900)                  # the person's existing source
     await runner.pull_source(await db.inbox_get_source("old"))
     await connect.update("old", enabled=True)
-    await store.sync_feed_source()
+    await signals.sync_feed_source()
     assert (await db.inbox_get_source("old"))["interval_s"] == 900, "no silent rewrite"
 
     assert SourcePatchRequest(interval_s=150).interval_s == 150
@@ -297,7 +298,7 @@ async def test_sources_endpoint_reports_latency_percentiles(env, monkeypatch):
     import aiosqlite
     from database import db
     from database.sqlite import close_all_pools
-    monkeypatch.setattr(store, "_enabled_feeds", lambda: [])
+    monkeypatch.setattr(signals, "enabled_feeds", lambda: [])
     await close_all_pools()
     async with aiosqlite.connect(str(db.db_path)) as conn:     # connected a day ago
         await conn.execute("UPDATE inbox_sources SET created_at = ? WHERE id = 's1'",
@@ -321,7 +322,7 @@ async def test_sources_endpoint_reports_latency_percentiles(env, monkeypatch):
 
 async def test_a_failing_latency_query_still_lists_the_sources(env, monkeypatch):
     from database import db
-    monkeypatch.setattr(store, "_enabled_feeds", lambda: [])
+    monkeypatch.setattr(signals, "enabled_feeds", lambda: [])
 
     async def broken(*_a, **_k):
         raise RuntimeError("disk")

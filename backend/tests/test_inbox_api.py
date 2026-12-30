@@ -1,4 +1,5 @@
-"""The /api/inbox routes (routers/inbox.py) against the contract in schemas/inbox.py.
+"""The /api/inbox routes (routers/inbox.py, bot_plugins/signals/routes.py) against their contracts
+(schemas/inbox.py, and what the feeds' routes say of themselves).
 
 - Every route the contract lists exists with its method (read from the contract's own
   route list, so a route dropped from the router turns this red).
@@ -22,6 +23,7 @@ from typing import Union
 import pytest
 import yaml
 
+from bot_plugins.signals import routes as feeds_routes, schemas as feeds_contract
 from core.inbox import drafts, runner, store
 from core.inbox.models import Lane
 from routers.inbox import router
@@ -30,8 +32,12 @@ from tests import inbox_fakes as fx
 from tests.caller_helpers import AGENT, JOB, NOT_PERSON, PERSON
 
 
+#: the messages' own routes, and those of the Bot of the feeds beside them
+ROUTES = [*router.routes, *feeds_routes.router.routes]
+
+
 def _contract_routes() -> set[tuple[str, str]]:
-    doc = contract.__doc__
+    doc = contract.__doc__ + feeds_routes.__doc__
     routes = set()
     for method, path in re.findall(r"``(GET|POST|PUT|PATCH|DELETE)\s+(/api/inbox/[^`?\s]+)", doc):
         routes.add((method, path))
@@ -49,7 +55,7 @@ def _norm(path: str) -> str:
 
 
 def test_every_contract_route_exists():
-    served = {(m, _norm(r.path)) for r in router.routes for m in r.methods}
+    served = {(m, _norm(r.path)) for r in ROUTES for m in r.methods}
     expected = {(m, _norm(p)) for m, p in _contract_routes()}
     assert len(expected) >= 25
     assert {("PATCH", "/api/inbox/sources/{id}"), ("DELETE", "/api/inbox/sources/{id}"),
@@ -59,7 +65,7 @@ def test_every_contract_route_exists():
 
 
 def test_routes_return_the_contract_models():
-    by_route = {(m, _norm(r.path)): r.response_model for r in router.routes for m in r.methods}
+    by_route = {(m, _norm(r.path)): r.response_model for r in ROUTES for m in r.methods}
     assert by_route[("GET", "/api/inbox/counts")] is contract.InboxCounts
     assert by_route[("GET", "/api/inbox/items")] == Union[list[contract.ItemOut], list[contract.ItemBrief]]
     assert by_route[("GET", "/api/inbox/items/{id}")] is contract.ItemOut
@@ -71,17 +77,17 @@ def test_routes_return_the_contract_models():
     assert by_route[("GET", "/api/inbox/sends")] is contract.SendsOut
     assert by_route[("POST", "/api/inbox/sends/{id}/not-sent")] is contract.SendOut
     assert by_route[("POST", "/api/inbox/sends/{id}/resend")] is contract.SendOut
-    assert by_route[("GET", "/api/inbox/trends/summary")] is contract.TrendSummaryOut
+    assert by_route[("GET", "/api/inbox/trends/summary")] is feeds_contract.TrendSummaryOut
     assert by_route[("GET", "/api/inbox/sources")] == list[contract.SourceOut]
     assert by_route[("POST", "/api/inbox/sources/{id}/retry")] is contract.SourceOut
     assert by_route[("POST", "/api/inbox/refresh")] is contract.InboxCounts
-    assert by_route[("GET", "/api/inbox/feeds")] is contract.FeedsOut
+    assert by_route[("GET", "/api/inbox/feeds")] is feeds_contract.FeedsOut
     assert by_route[("POST", "/api/inbox/sources/available")] == list[contract.AvailableSourceOut]
     assert by_route[("POST", "/api/inbox/sources")] is contract.SourceOut
     assert by_route[("PATCH", "/api/inbox/sources/{id}")] is contract.SourceOut
     assert by_route[("DELETE", "/api/inbox/sources/{id}")] is contract.SourceDeletedOut
     assert by_route[("POST", "/api/inbox/sources/{id}/secret")] is contract.SourceOut
-    declared = {(m, _norm(r.path)): r.responses for r in router.routes for m in r.methods}
+    declared = {(m, _norm(r.path)): r.responses for r in ROUTES for m in r.methods}
     for path in ("/api/inbox/items/{id}/send", "/api/inbox/sends/{id}/not-sent", "/api/inbox/sends/{id}/resend"):
         assert declared[("POST", path)][409]["model"] is contract.SendRefusalBody
 
@@ -126,7 +132,7 @@ async def test_reads_return_their_shapes(env):
     assert sends.need_you == [] and sends.sent == []
     sources = [contract.SourceOut(**s) for s in (await http.get("/api/inbox/sources")).json()]
     assert [(s.id, s.health, s.identity, s.detail) for s in sources] == [("s1", "ok", "@me", "watching 2 channels")]
-    summary = contract.TrendSummaryOut(**(await http.get("/api/inbox/trends/summary")).json())
+    summary = feeds_contract.TrendSummaryOut(**(await http.get("/api/inbox/trends/summary")).json())
     assert summary.points == [] and summary.feeds == 0
     assert (await http.get("/api/inbox/items/nope/target")).status_code == 404
 

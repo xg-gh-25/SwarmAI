@@ -12,6 +12,6 @@ Key components:
   - job_manager: CRUD operations for user jobs
   - system_jobs: Default system job definitions (code, not YAML)
 
-The feed fetchers live in ``core/inbox/feeds`` (the Inbox's feed source); the feed
+The feed fetchers live in ``bot_plugins/signals/feeds`` (the Inbox's feed source); the feed
 configuration stays in ``Services/swarm-jobs/config.yaml`` (``config_io``).
 """

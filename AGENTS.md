@@ -113,12 +113,19 @@ backend/
 │   ├── first_look.py          # A page's pictures looked at by a model that knows nothing else; kept by content.
 │   │                          #   turn_look (a chat turn's end), feature_map/look (after a replay), look_facts (what is shown)
 │   ├── canvas_page.py         # The scripts the Canvas adds to an HTML page (templates/canvas/)
-│   ├── bots/plugins.py        # How a Bot that comes as a plugin is connected; a plugin that fails harms nobody
+│   ├── bots/                  # The Bot runtime and page. plugins.py connects every Bot, by what its manifest says (manifest.py)
+│   │                          #   and its code fills in (contract.py); a plugin that fails stops its own Bots only
+│   ├── inbox/                 # The messages of every source: collected, kept, sent. What one Bot does with them is its plugin's
 │   └── ...                    # code_intel, embedding, knowledge, memory, cultivation, evolution
-├── bot_plugins/               # One folder per such Bot; a new one is a folder and a line in __init__.py. It uses only
-│   │                          #   the shared modules tests/test_bot_plugin_boundaries.py lists; no shared code imports it
-│   └── publishing/            # The publishing Bot: notes and topics (store), writing (making), pages (cards),
-│                              #   the platform's window (window, driver/), numbers (read, screenshot), learning
+├── bot_plugins/               # One folder per Bot of SwarmAI's own; a new one is a folder, a line in __init__.py and one in
+│   │                          #   desktop/src/components/bots/plugins.ts (docs/design/2026-12-30-all-bots-as-plugins.md §5). It uses only
+│   │                          #   the shared modules tests/test_bot_plugin_boundaries.py lists; no shared code imports it or asks which Bot it is
+│   ├── github/                # GitHub Community: the person's notifications, one message source
+│   ├── signals/               # External Signals: the feeds (feeds/, source), the day's picks (trends), their routes
+│   ├── publishing/            # The publishing Bot: notes and topics (store), writing (making), pages (cards),
+│   │                          #   the platform's window (window, driver/), numbers (read, screenshot), learning
+│   ├── review/                # The Bots that review code changes; the work itself is still in core/bots/review*.py
+│   └── inbox/                 # The Inbox Bot; its input and automatic replies are still in core/inbox/
 ├── database/sqlite.py         # SQLite + WAL + FTS5 + migrations
 ├── utils/file_lock.py         # Cross-platform flock (fcntl/msvcrt) — USE THIS, not raw fcntl
 ├── hooks/                     # Post-session hooks (context health, evolution, ingestion kick, etc.)
@@ -319,7 +326,7 @@ implementations in `security_hooks.py`). By category:
    name. A Bot has no permission settings
    of its own: it is a session nobody watches, so what it would send or publish as the person is
    left as a draft for them (`core/bots/actions.py`). The one exception is the person's own
-   yes/no per review Bot, to publish its comments once a review is done (`core/bots/store.publishes`,
+   yes/no per review Bot, to publish its comments once a review is done (`core/bots/store.chosen`,
    `PUT /api/bots/{id}/publish`, the person only; safeguards in `core/bots/review.py`). Everything else a Bash command does on
    this machine is decided without asking (design §3.2): allowed, saved first and allowed, or
    refused with what to do instead. Every agent CLI spawn (`core/exec_shims.agent_env`:

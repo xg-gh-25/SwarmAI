@@ -48,7 +48,7 @@ for.
 **A change's status** (``_status``) is ``get-cr-info``'s ``merged`` flag, else its status
 word, compared upper-cased: ``MERGED_STATUSES`` (the site says ``SHIPPED``, also before the
 flag is set) is merged, ``ABANDONED_STATUSES`` (``CANCELED``) is abandoned, ``OPEN_STATUSES`` open, and any other word ``unknown``, never open
-(``inputs.unknown_status`` logs it once). An abandoned change is not pending either.
+(``bot_plugins.review.sources.unknown_status`` logs it once). An abandoned change is not pending either.
 **The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``: the
 change's status, its current ``revision``, who approved it (``approved_by``,
 ``get-approval-status``, as Following reads it), with its ``title``
@@ -170,7 +170,7 @@ change ids (at most ``MAX_TICKETS`` read; one that cannot be read is skipped), a
 ``comments.json`` (the page's ``allComments`` of the reviewed revision and earlier, with
 ``ref``, ``revision``, ``author``, ``content``, ``location``, ``importance``,
 ``published``, ``fixed`` only, and ``parentRef`` on a reply). Beside them, not among the paths
-returned, ``ticket-people.json`` (``inputs.TICKET_PEOPLE``): each ticket's people, the
+returned, ``ticket-people.json`` (``bot_plugins.review.sources.TICKET_PEOPLE``): each ticket's people, the
 ``username`` of its ``assignee``, ``onBehalfOf`` (the requester) and ``creator`` (a display
 ``name`` names nobody), and its own fields only (``_TICKET_OWN``: nothing of a linked ticket);
 the core deletes it before the review session starts. A comment repeating a run of
@@ -216,9 +216,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterator, Optional
 from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
-from core.bots.inputs import (
-    REPLY_MAX, TICKET_PEOPLE, BotThread, ReviewComment, register_review_source, review_sources, unknown_status,
-)
+from bot_plugins.review.sources import REPLY_MAX, TICKET_PEOPLE, ReviewComment, register_review_source, review_sources, unknown_status
+from core.bots.inputs import BotThread
 from core.inbox.sources.base import SourceAuthError
 from core.bots.review_sources.pace import Pace, soonest
 from core.inbox.sources.common import (

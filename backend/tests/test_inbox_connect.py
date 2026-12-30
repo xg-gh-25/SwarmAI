@@ -93,13 +93,15 @@ async def env(monkeypatch):
     monkeypatch.setattr(credentials, "read_secret", vault.read)
     monkeypatch.setattr(credentials, "delete_secret", vault.delete)
     ConnSource.behaviour = {}
+    monkeypatch.setattr(store, "_modules", None)     # inbox_fakes.install leaves it empty
+    store.source_modules()
     monkeypatch.setitem(base._REGISTRY, "conn", ConnSource)
     connect._cache.clear()
-    connect._gh_cache.clear()
+    connect._login_cache.clear()
     async with fx.client() as http:
         yield vault, http
     connect._cache.clear()
-    connect._gh_cache.clear()
+    connect._login_cache.clear()
 
 
 def _add(secret: Optional[str] = TOKEN, **options):

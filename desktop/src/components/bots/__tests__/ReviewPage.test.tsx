@@ -20,6 +20,7 @@ import type { BotDetail, ReviewTable, ReviewedChange } from '../../../services/b
 import tableFixture from '../../layout/__fixtures__/bot-reviews.json';
 import reviewPage from '../../layout/__fixtures__/bot-page-review.json';
 import * as opener from '../../../utils/openExternal';
+import i18n from '../../../i18n';
 import * as settingsEvents from '../../common/settingsEvents';
 import { openBots, row, serve, said } from './harness';
 
@@ -31,7 +32,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const byId = (id: string) => screen.getByTestId(id);
 
 function page(rows: ReviewedChange[] = TABLE.rows, over: Partial<ReviewTable> = {}) {
-  const s = serve({ roster: [row('rev', { name: 'Reviewer', attention_count: 7, waits: { approve: 7 } })], details: [DETAIL] });
+  const s = serve({ roster: [row('rev', { name: 'Reviewer', plugin: 'review', attention_count: 7, waits: { approve: 7 } })], details: [DETAIL] });
   s.bots.reviews.mockImplementation(async () => ({ ...TABLE, ...over, rows }));
   vi.spyOn(opener, 'openExternal').mockResolvedValue(undefined);
   return { ...s, ...openBots({ target: { bot: 'rev' } }) };
@@ -163,6 +164,16 @@ describe('what waits for the person', () => {
     expect(screen.queryByTestId('bot-reviews-held')).toBeNull();
   });
 
+  it.each([['en', 'The Bot could not be started: 1 more waits for its review'], ['zh', 'Bot 没能启动，还有 1 个没审']])('one that could not be started says so in %s, and leads to no settings: it has none now', async (language, line) => {
+    await i18n.changeLanguage(language);
+    try {
+      page([{ ...one('CR-1013'), held: { code: 'failed_to_load', why: '', final: false } }]);
+      const held = await screen.findByTestId('bot-reviews-held');
+      expect(said(within(held).getAllByRole('button')[0])).toBe(line);
+      expect(within(held).queryByTestId('bot-reviews-held-go')).toBeNull();
+    } finally { await i18n.changeLanguage('en'); }
+  });
+
   it('what the Bot could not make sure of is said, and gets no approve button', async () => {
     const ready = one('CR-1001');
     page([{ ...ready, advice: 'look_comments', comments: { ...ready.comments, unread: true } }, { ...one('CR-1006'), advice: 'look_version' }]);
@@ -290,7 +301,7 @@ describe('a row', () => {
 describe('the page around it', () => {
   it('an open question of the Bot stands on top', async () => {
     const asking = { ...DETAIL, summary: { ...DETAIL.summary, open_escalations: [{ escalation: 'e1', asks: 'x', summary: 'May I?', at: '2026-12-26T00:00:00Z' }] } } as BotDetail;
-    const s = serve({ roster: [row('rev')], details: [asking] });
+    const s = serve({ roster: [row('rev', { plugin: 'review' })], details: [asking] });
     s.bots.reviews.mockResolvedValue({ days: 7, rows: [], read_at: TABLE.read_at });
     openBots({ target: { bot: 'rev' } });
     expect((await screen.findByTestId('bot-title')).textContent).toBe('1 thing for you to decide');
@@ -304,7 +315,7 @@ describe('the page around it', () => {
     await waitFor(() => expect(bots.refreshReviews).toHaveBeenCalledWith('rev'));
     cleanup();
     vi.restoreAllMocks();
-    const s = serve({ roster: [row('rev')], details: [DETAIL] });
+    const s = serve({ roster: [row('rev', { plugin: 'review' })], details: [DETAIL] });
     s.bots.reviews.mockRejectedValue(new Error('500'));
     openBots({ target: { bot: 'rev' } });
     expect(await screen.findByTestId('bot-reviews-error')).toBeTruthy();
@@ -339,7 +350,7 @@ describe('the page around it', () => {
   });
 
   it('a wake of the Bot does not take the page away while it is read again', async () => {
-    const s = serve({ roster: [row('rev', { waits: { approve: 5 } })], details: [DETAIL] });
+    const s = serve({ roster: [row('rev', { plugin: 'review', waits: { approve: 5 } })], details: [DETAIL] });
     s.bots.reviews.mockResolvedValue(TABLE);
     const { qc: client } = openBots({ target: { bot: 'rev' } });
     await screen.findByTestId('bot-reviews-waits');
@@ -351,7 +362,7 @@ describe('the page around it', () => {
   });
 
   it('the overview lists what waits with the advice, and no problem merged unfixed', async () => {
-    const s = serve({ roster: [row('rev', { name: 'Reviewer', attention_count: 7, waits: { approve: 7 } })], details: [DETAIL] });
+    const s = serve({ roster: [row('rev', { name: 'Reviewer', plugin: 'review', attention_count: 7, waits: { approve: 7 } })], details: [DETAIL] });
     s.bots.reviews.mockResolvedValue(TABLE);
     openBots();
     const part = await screen.findByTestId('bots-part-approve-rev');

@@ -59,8 +59,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from core.bots import inputs
-from core.bots.inputs import BotThread, ReviewComment
+from bot_plugins.review import sources as review_inputs
+from bot_plugins.review.sources import ReviewComment
+from core.bots.inputs import BotThread
 from core.bots.review_sources import crux
 from core.bots.review_sources.crux import (
     AUTH_FIX, CallRefused, CruxReviewSource, QueueFormatError, RevisionMoved, parse_queue,
@@ -556,7 +557,7 @@ async def test_fetch_writes_exactly_the_layout(source, server, tmp_path):
                 "comments.json"}
     assert set(written) == expected
     on_disk = {p.relative_to(into).as_posix() for p in into.rglob("*") if p.is_file()}
-    assert on_disk == expected | {inputs.TICKET_PEOPLE}      # the core's, gone before a session starts
+    assert on_disk == expected | {review_inputs.TICKET_PEOPLE}      # the core's, gone before a session starts
     meta = json.loads((into / "change.json").read_text())
     assert meta["change"] == "CR-100000001" and meta["revision"] == 2 and meta["description"] == desc
     assert meta["files"] == ["PkgA:src/x.py", "PkgA:old.py", "PkgB:app.json"]
@@ -995,10 +996,10 @@ async def test_set_alias_keeps_the_saved_host_and_needs_one(server, tmp_path):
 def test_install_registers_the_review_source(tmp_path, server):
     adapter = crux.install(OPTIONS, client=server, state_dir=tmp_path)
     try:
-        assert inputs.review_sources().get("crux") is adapter
+        assert review_inputs.review_sources().get("crux") is adapter
         assert adapter.WORK == "review" and adapter.POLL_EVERY_S == 60 and adapter.server_id == "builder-mcp"
     finally:
-        inputs.register_review_source("crux", None)
+        review_inputs.register_review_source("crux", None)
 
 
 
@@ -1449,7 +1450,7 @@ async def test_comment_details_gives_the_replies_under_each_ref(source, server):
     assert set(got) == {"r2p1", "r2p2"}, "a reply is not one of the refs asked"
     assert got["r2p2"]["location"] == "v4:PkgA:src/x.py::3::5:"
     assert got["r2p2"]["content"].startswith("**[blocking]")
-    assert got["r2p2"]["replies"] == [{"author": "bob", "text": "x" * inputs.REPLY_MAX},
+    assert got["r2p2"]["replies"] == [{"author": "bob", "text": "x" * review_inputs.REPLY_MAX},
                                       {"author": "carol", "text": "Fixed in rev 3."}]
     assert got["r2p1"]["replies"] == [{"author": "bob", "text": "On the summary."}]
     reads = [a for n, a in server.calls if n == "CodeReviewReadActions"]
@@ -1504,7 +1505,7 @@ async def test_install_closes_the_replaced_adapter(made_clients, tmp_path):
         await asyncio.sleep(0)
         assert made_clients[0].closed == 1
     finally:
-        inputs.register_review_source("crux", None)
+        review_inputs.register_review_source("crux", None)
 
 
 
@@ -1601,9 +1602,9 @@ async def test_set_alias_updates_the_registered_source_at_once(server, tmp_path)
     assert old.configured() is False
     server.queue = page([])
     await crux.set_alias("Tester", host=HOST, state_dir=tmp_path, client=server)
-    live = inputs.review_sources()["crux"]
+    live = review_inputs.review_sources()["crux"]
     assert live is not old and live.configured() is True
-    inputs.register_review_source("crux", None)
+    review_inputs.register_review_source("crux", None)
 
 
 # -- the person's own changes (own_changes) -----------------------------------------

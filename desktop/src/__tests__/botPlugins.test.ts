@@ -1,18 +1,21 @@
 /**
- * The line between the shared app and the Bot plugins (design 2026-12-30-bots-as-plugins §3).
+ * The line between the shared app and the Bot plugins (designs 2026-12-30-bots-as-plugins §3,
+ * 2026-12-30-all-bots-as-plugins §2.4).
  *
  * 1. Shared code imports no plugin; only the list (components/bots/plugins.ts) does.
  * 2. A plugin imports shared modules from ALLOWED only, and never another plugin.
- * 3. Shared code names no Bot a plugin brings.
+ * 3. The page and the backend (backend/bot_plugins) list the same plugins.
+ * 4. The shared Bots pages do not ask which Bot it is: nothing in them is compared with, or keyed
+ *    by, a name a plugin registers there (a Bot, an input, a kind of source).
  *
- * 1 and 2 read the import statements of the sources and nothing else (tests are left out: they
- * are not shipped). It is there for a slip, not against somebody who means to go around it.
+ * It reads the sources and nothing else (tests are left out: they are not shipped). It is there
+ * for a slip, not against somebody who means to go around it.
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import ts from 'typescript';
-import { PLUGINS } from '../components/bots/botPlugin';
+import * as pagePlugins from '../components/bots/plugins';
 
 const SRC = join(__dirname, '..');
 const LIST = 'components/bots/plugins.ts';
@@ -20,6 +23,11 @@ const LIST = 'components/bots/plugins.ts';
 const ALLOWED = [
   'components/bots/botPlugin',        // what it fills in
   'components/bots/kit',              // the parts and the state of a Bot's page
+  'components/bots/homeParts',        // a section on the overview of Bots
+  'components/bots/waits',            // the kinds of what waits, and their words
+  'components/bots/SettingRow',       // one decision in the settings every Bot has
+  'components/bots/reply',            // an answer the person writes, and its draft
+  'components/inbox/chatPrompt',      // somebody else's words in a prompt, as data
   'components/inbox/parts',           // how a day and an hour are written
   'components/layout/OverlayState',   // loading, could not be read
   'components/layout/botsText',
@@ -28,8 +36,27 @@ const ALLOWED = [
   'hooks/useLayer',
   'services/api',
   'services/bots',
+  'services/inbox',                   // what the message layer collected, whoever shows it
   'services/tauri',
   'utils/clipboard',
+  'utils/openExternal',
+];
+/** Files of one Bot that still stand among the shared ones: its folder reaches them there. The
+ *  line of a file goes when the file moves in. */
+const STILL_OUTSIDE = [
+  // the review of code changes
+  'components/bots/ReviewPage',
+  'components/bots/reviewText',
+  'components/bots/useReviews',
+  'components/layout/BotReviewSources',
+  'components/layout/BotsReview',
+  'components/layout/overlayShell',
+  // the Inbox
+  'components/bots/InboxPage',
+  'components/bots/AutoReplySettings',
+  'components/bots/agenda',
+  'components/bots/followed',
+  'components/bots/inboxItems',
 ];
 
 function importsOf(file: string, text: string): string[] {
@@ -47,6 +74,8 @@ function importsOf(file: string, text: string): string[] {
 
 const pluginOfPath = (path: string) => /^botPlugins\/([^/]+)/.exec(path)?.[1];
 
+const MAY = [...ALLOWED, ...STILL_OUTSIDE];
+
 /** What *file* (a path under src/) imports across the line, each in words. */
 function faults(file: string, text: string): string[] {
   const own = file.split('/').length > 2 ? pluginOfPath(file) : undefined;
@@ -55,7 +84,7 @@ function faults(file: string, text: string): string[] {
     const other = pluginOfPath(target);
     if (!own) return other && file !== LIST ? [`${file} imports the plugin ${other}: only ${LIST} may`] : [];
     if (other) return other === own ? [] : [`${file} imports the plugin ${other}: plugins do not import each other`];
-    return ALLOWED.includes(target) ? [] : [`${file} imports ${target}, which is not in ALLOWED`];
+    return MAY.includes(target) ? [] : [`${file} imports ${target}, which is not in ALLOWED`];
   });
 }
 
@@ -77,13 +106,7 @@ describe('the line between the app and the Bot plugins', () => {
   it('what is allowed is used: a line nobody needs goes', () => {
     const used = new Set(read.filter((x) => inPlugin(x.file)).flatMap(({ file, text }) =>
       importsOf(file, text).filter((s) => s.startsWith('.')).map((s) => posix.join(posix.dirname(file), s))));
-    expect(ALLOWED.filter((x) => !used.has(x))).toEqual([]);
-  });
-
-  it('shared code names no Bot a plugin brings', () => {
-    const ids = PLUGINS.flatMap((p) => p.ids);
-    expect(ids.length).toBeGreaterThan(0);
-    expect(sources.filter((x) => !inPlugin(x.file)).flatMap(({ file, text }) => ids.filter((id) => text.includes(id)).map((id) => `${file} names ${id}`))).toEqual([]);
+    expect(MAY.filter((x) => !used.has(x))).toEqual([]);
   });
 
   it.each([
@@ -102,4 +125,57 @@ describe('the line between the app and the Bot plugins', () => {
     ['its own files, what is allowed, and packages', 'botPlugins/publishing/deep/x.tsx', "import a from '../model';\nimport { Act } from '../../../components/look';\nimport { useState } from 'react';"],
     ['a comment or a text about one', 'components/bots/kit.tsx', "// import x from '../../botPlugins/publishing'\nexport const s = \"import '../../botPlugins/publishing'\";"],
   ])('allows %s', (_what, file, text) => { expect(faults(file, text)).toEqual([]); });
+});
+
+const BACKEND = join(SRC, '../../backend/bot_plugins');
+/** The strings in the first tuple or dict called *name* at the margin of a Python file of names. */
+function namesIn(text: string, name: string): string[] {
+  const body = new RegExp(`^${name}(?:: [^=]+)? = ([({][\\s\\S]*?[)}])(?=\\n\\S|\\n*$)`, 'm').exec(text)?.[1] ?? '';
+  if (body.startsWith('(')) return [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  return [...body.matchAll(/^(?:\{| {4})"([^"]+)":/gm)].map((m) => m[1]);
+}
+const backendPlugins = namesIn(readFileSync(join(BACKEND, '__init__.py'), 'utf8'), 'PLUGINS');
+
+it('the page and the backend have the same plugins', () => {
+  expect(Object.keys(pagePlugins).sort()).toEqual([...backendPlugins].sort());
+});
+
+/** The names of *names* that *text* compares something with, or keys a table by. */
+function asked(file: string, text: string, names: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  const named = (n: ts.Node) => { if ((ts.isStringLiteralLike(n) || ts.isIdentifier(n)) && names.has(n.text)) out.push(`${file}: ${n.text}`); };
+  const literal = (n: ts.Node) => { if (ts.isStringLiteralLike(n)) named(n); };
+  const equals = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken];
+  const walk = (n: ts.Node): void => {
+    if (ts.isBinaryExpression(n) && equals.includes(n.operatorToken.kind)) { literal(n.left); literal(n.right); }
+    else if (ts.isCaseClause(n)) literal(n.expression);
+    else if (ts.isPropertyAssignment(n)) named(n.name);
+    ts.forEachChild(n, walk);
+  };
+  walk(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+  return out;
+}
+
+/** The icon of a kind of source, wherever one of its messages is shown (the colours are in index.css). */
+const CHANNEL_LOOKS = 'components/inbox/parts';
+
+describe('the shared Bots pages do not ask which Bot it is', () => {
+  const names = new Set(backendPlugins.flatMap((p) => {
+    const text = readFileSync(join(BACKEND, p, 'manifest.py'), 'utf8');
+    return [p, ...['IDS', 'TEMPLATES', 'INPUTS', 'SOURCES'].flatMap((x) => namesIn(text, x))];
+  }));
+  const shared = sources.filter(({ file }) => /^components\/(bots\/|inbox\/|layout\/[Bb]ot)/.test(file) && !file.endsWith('.css')
+    && ![...STILL_OUTSIDE, CHANNEL_LOOKS].includes(file.replace(/\.tsx?$/, '')));
+
+  it('in none of them', () => {
+    expect([...names]).toEqual(expect.arrayContaining(['inbox', 'calendar', 'code_review', 'github', 'feed', 'signals', 'xiaohongshu']));
+    expect(shared.length).toBeGreaterThan(15);   // the folders were read at all
+    expect(shared.flatMap(({ file, text }) => asked(file, text, names))).toEqual([]);
+  });
+
+  it.each([
+    ["row.id === 'inbox' ? a : b", 1], ["if ('code_review' !== kind) go();", 1], ["switch (k) { case 'feed': break; }", 1],
+    ["const HUE = { github: 2, 'signals': 3 };", 2],
+    ["const s = t('ui.Bots.name_github'); // id === 'inbox'\nread(inbox); x === 'deck';", 0],
+  ])('%s', (text, n) => { expect(asked('x.ts', text, names)).toHaveLength(n); });
 });

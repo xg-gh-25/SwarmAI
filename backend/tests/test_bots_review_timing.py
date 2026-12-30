@@ -14,6 +14,7 @@ from datetime import timedelta
 
 import pytest
 
+from bot_plugins.review import sources as review_inputs, work
 from core.bots import inputs, review, review_live, runner, store, triggers
 from core.bots.review_sources import crux, pace
 from core.bots.review_sources.crux import CruxReviewSource
@@ -39,7 +40,7 @@ def day(tmp_path, monkeypatch, recall):  # noqa: F811
         ready(ws)
         site = rd.Site([*changes, *week[0]])
         rd.remember(site, week, BOT)
-        inputs.register_review_source("crux", CruxReviewSource(
+        review_inputs.register_review_source("crux", CruxReviewSource(
             {"alias": ALIAS, "host": HOST}, client=site, state_dir=tmp_path / "state", clock=rd.now))
         return site
     return start
@@ -147,7 +148,7 @@ def test_a_bot_paused_while_it_reviews_starts_nothing_more(day, monkeypatch):
 def test_a_pause_that_comes_while_the_source_is_read_counts(day, monkeypatch, how):
     monkeypatch.setattr(rd, "review_time", lambda rnd: 10 * MIN)
     site, stopped = day([Change("CR-1", [-600.0]), Change("CR-2", [0.0])]), []
-    real, paused = runner._to_review, store.is_paused
+    real, paused = work._to_review, store.is_paused
 
     async def to_review(*a, **k):
         found = await real(*a, **k)
@@ -158,7 +159,7 @@ def test_a_pause_that_comes_while_the_source_is_read_counts(day, monkeypatch, ho
         if stopped and how == "unreadable":
             raise OSError("not readable now")
         return bool(stopped) or paused(bot)
-    monkeypatch.setattr(runner, "_to_review", to_review)
+    monkeypatch.setattr(work, "_to_review", to_review)
     monkeypatch.setattr(store, "is_paused", is_paused)
     assert set(rd.run(site, 0.15).started) == {("CR-1", 1)} and stopped
 
@@ -395,7 +396,7 @@ def test_opening_the_page_reads_when_the_last_read_is_older_than_a_minute(monkey
     from datetime import datetime, timezone
     at = (datetime.now(timezone.utc) - timedelta(seconds=age)).isoformat() if age is not None else None
     monkeypatch.setattr(review_live, "_rounds", {})
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", object())
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", object())
     # one taken away since is never read again: it starts nothing
     monkeypatch.setattr(review_live, "queues", lambda bot: {"gone": {"read_at": None, "error": ""}, "crux": {"read_at": at, "error": ""}})
     assert review_live.look(BOT) is starts

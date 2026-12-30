@@ -14,6 +14,8 @@ from dataclasses import replace
 
 import pytest
 
+from bot_plugins.inbox import template as inbox_template
+from bot_plugins.signals import messages as signals
 from core.bots import roster
 from core.inbox import bot_input, connect, owners, runner, store
 from core.inbox.models import ItemState, Lane, SourceCategory
@@ -32,6 +34,12 @@ async def _item(source_id: str, ext: str, lane: str, thread: int, origin: str = 
     return stored[ext][0]
 
 
+async def _external() -> list[dict]:
+    rows, readable = await roster.rows(())
+    assert readable
+    return [r for r in rows if r["group"] == roster.EXTERNAL]
+
+
 @pytest.fixture
 async def world(monkeypatch):
     await fx.clear()
@@ -39,7 +47,7 @@ async def world(monkeypatch):
 
     async def feeds_as_they_are():
         return 1
-    monkeypatch.setattr(store, "sync_feed_source", feeds_as_they_are)
+    monkeypatch.setattr(signals, "sync_feed_source", feeds_as_they_are)
     for sid, kind in SOURCES.items():
         await fx.add_source(sid, kind, category="feed" if kind == "feed" else "conversation")
     ids = {}
@@ -150,20 +158,18 @@ async def test_only_an_inbox_channels_pull_reaches_the_inbox_bot(world, monkeypa
 async def test_the_inbox_bot_is_made_for_a_work_channel_only(monkeypatch):
     made = []
 
-    async def seed():
-        made.append(1)
-    monkeypatch.setattr(connect, "seed_inbox_bot", seed)
+    monkeypatch.setattr(inbox_template, "seed_inbox_bot", lambda _ws: made.append(1))
     await fx.clear()
     await fx.add_source("github-1", "github")
-    await connect.seed_if_connected()
+    await inbox_template.seed_if_connected()
     assert made == []
     await fx.add_source("mail-1", "mail")
-    await connect.seed_if_connected()
+    await inbox_template.seed_if_connected()
     assert made == [1]
 
 
 async def test_the_days_pick_is_made_from_the_feeds_only(world, monkeypatch):
-    from core.inbox import trends
+    from bot_plugins.signals import trends
     given = []
 
     async def summarize(items, profile, *, less=()):
@@ -171,13 +177,13 @@ async def test_the_days_pick_is_made_from_the_feeds_only(world, monkeypatch):
         return []
     monkeypatch.setattr(trends, "summarize", summarize)
 
-    class Morning(runner.datetime):
+    class Morning(signals.datetime):
         @classmethod
         def now(cls, tz=None):
             return super().now(tz).astimezone().replace(hour=9)
-    monkeypatch.setattr(runner, "datetime", Morning)
+    monkeypatch.setattr(signals, "datetime", Morning)
     from database import db
-    assert await runner.maybe_summarize_trends() is True
+    assert await signals.maybe_summarize_trends() is True
     feed = await db.inbox_get_item(world[("feed", "trend")])
     assert given == [feed["external_id"]]
 
@@ -187,19 +193,19 @@ async def test_the_roster_lists_a_channel_bot_per_connected_source_and_never_cou
     stamp = store.ts(store.now())
     await db.inbox_update_source("github-1", stamp, health="auth_failed", fix="gh auth login",
                                  last_error="401")
-    got = {r["id"]: r for r in await roster.channel_bots()}
+    got = {r["id"]: r for r in await _external()}
     assert list(got) == ["github", "signals"]
-    github, signals = got["github"], got["signals"]
+    github, feeds = got["github"], got["signals"]
     assert (github["status"], github["status_params"]["sources"][0]["fix"]) == ("offline", "gh auth login")
-    assert (github["waiting"], github["fresh"], signals["waiting"]) == (2, 1, 0)
+    assert (github["waiting"], github["fresh"], feeds["waiting"]) == (2, 1, 0)
     assert {r["attention_count"] for r in got.values()} == {0}
-    assert signals["status"] == "connecting"
+    assert feeds["status"] == "connecting"
     await db.inbox_update_source("feed", stamp, last_pull_at=stamp)
-    assert (await roster.channel_bots())[1]["status"] == "online"
+    assert (await _external())[1]["status"] == "online"
     await db.inbox_update_source("feed", stamp, enabled=0)
-    assert (await roster.channel_bots())[1]["status"] == "paused"
+    assert (await _external())[1]["status"] == "paused"
     await fx.clear()
-    assert await roster.channel_bots() == [], "nothing connected: no channel Bot"
+    assert await _external() == [], "nothing connected: no channel Bot"
 
 
 async def test_the_inbox_bots_figures_and_its_calendar_leave_the_other_bots_out(world, monkeypatch):
@@ -222,9 +228,7 @@ async def test_the_inbox_bots_figures_and_its_calendar_leave_the_other_bots_out(
 async def test_a_channel_added_makes_the_inbox_bot_only_when_it_is_its_own(world, monkeypatch):
     made = []
 
-    async def seed():
-        made.append(1)
-    monkeypatch.setattr(connect, "seed_inbox_bot", seed)
+    monkeypatch.setattr(inbox_template, "seed_inbox_bot", lambda _ws: made.append(1))
     monkeypatch.setattr(runner, "wake", lambda: None)
     base_kinds = {"github": 0, "mail": 1}
     for kind, expected in base_kinds.items():
@@ -235,13 +239,13 @@ async def test_a_channel_added_makes_the_inbox_bot_only_when_it_is_its_own(world
 
 
 async def test_the_page_offers_the_inbox_for_a_work_channel_only(monkeypatch):
-    from routers import bots as bots_router
+    from bot_plugins.inbox import plugin as inbox_plugin
     await fx.clear()
     await fx.add_source("github-1", "github")
-    assert "inbox" not in await bots_router._ready_kinds()
+    assert (await inbox_plugin._ready())["inbox"]
     await fx.add_source("slack-1", "slack")
-    assert "inbox" in await bots_router._ready_kinds()
-    assert await bots_router._reply_threads() == frozenset()
+    assert (await inbox_plugin._ready())["inbox"] == ""
+    assert await inbox_plugin._keys() == frozenset()
     await _item("slack-1", "e1", "reply", 1)
     await _item("github-1", "e2", "reply", 2)
-    assert len(await bots_router._reply_threads()) == 1
+    assert len(await inbox_plugin._keys()) == 1

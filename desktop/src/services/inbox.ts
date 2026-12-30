@@ -19,32 +19,12 @@
  * Secrets (a Slack user token, a mail password) are sent once in a request body and
  * never come back: no type below has a field that could hold one.
  *
- * Feed configuration (`/api/inbox/feeds`, moved from the deleted Community page in the
- * same shape, `FeedsOut`); `listFeeds` maps it to the `FeedSource` shape the feed editor
- * reads.
+ * The feeds' own configuration (`/api/inbox/feeds`) is asked for by the Bot that has them.
  *
  * Key exports: `inboxService`, the schema types, `parseSendRefusal`,
  * `parseSourceRefusal`, `channelKey`.
  */
 import api from './api';
-
-/** One configured feed, a view of config.yaml `feeds:` (camelCase of `FeedOut`). */
-export interface FeedSource {
-  id: string;
-  name: string;
-  type: string;
-  enabled: boolean;
-  /** "manual" (default when absent) | "user" (edited in the Inbox) | an older config's value. */
-  managedBy: string;
-  /** The feed's editable string members (urls/keywords/repos/…), capped. */
-  members: string[];
-  /** The true total member count (even when `members` is capped). */
-  memberCount: number;
-  /** true when `members` is a capped view of a longer list. */
-  membersTruncated: boolean;
-  /** The config key the members live under (e.g. "urls"), or null = no editable members. */
-  memberKind: string | null;
-}
 
 export type LaneName = 'reply' | 'proposed' | 'aware' | 'trend';
 export type SendStatusName = 'reserved' | 'sent' | 'failed' | 'unknown';
@@ -54,8 +34,9 @@ export type SendsFilter = 'all' | 'mine' | 'auto';
 /** `reopen`: a feed item asked less of is taken back; an item closed because the person answered
  *  outside the app is still open after all. */
 export type ItemAction = 'later' | 'dismiss' | 'done' | 'to_aware' | 'mute_sender' | 'reopen';
-/** The Bot a source, an item or a send belongs to (backend core/inbox/owners.py): each in exactly one. */
-export type InboxBot = 'inbox' | 'github' | 'signals';
+/** The id of the Bot a source, an item or a send belongs to (backend core/inbox/owners.py): each to
+ *  exactly one. */
+export type InboxBot = string;
 /** When a snoozed item comes back: in 3 hours, tomorrow 9:00 local, next Monday 9:00 local. */
 export type SnoozeUntil = '3h' | 'tomorrow' | 'next_week';
 
@@ -295,6 +276,8 @@ export interface SourceLatency {
  *  backend and options). */
 export interface AvailableSourceOut {
   kind: string;
+  /** whose it would be (`InboxBot`) */
+  bot: InboxBot;
   backend: string;
   channel_label: string;
   label: string;
@@ -337,15 +320,6 @@ export interface SourceRefusal {
 
 export type AddSourceResult = { ok: true; source: SourceOut } | { ok: false; refusal: SourceRefusal };
 
-export interface FeedOut {
-  id: string; name: string; type: string; enabled: boolean; managed_by: string;
-  member_kind: string | null; member_count: number; members: string[]; members_truncated: boolean;
-}
-
-export interface FeedsOut {
-  sources: FeedOut[];
-}
-
 /** `SendRefusalOut` (backend/schemas/inbox.py). `code` is the
  *  reason (`target_changed`, `redacted`, `not_open`, `cannot_send`, `source_removed`,
  *  `forbidden` for a 403); `message` its text for the person; `spans` the [start, end)
@@ -369,12 +343,6 @@ export function channelKey(sourceKind: string): ChannelKey {
   if (k.startsWith('feed:')) return 'feed';
   return 'other';
 }
-
-/** The Bot a source of this kind belongs to (the backend's rule, core/inbox/owners.py). */
-export const botOfKind = (kind: string): InboxBot => {
-  const k = channelKey(kind);
-  return k === 'github' ? 'github' : k === 'feed' ? 'signals' : 'inbox';
-};
 
 const enc = encodeURIComponent;
 const ofBot = (bot: InboxBot | undefined, lead: '?' | '&') => (bot ? `${lead}bot=${bot}` : '');
@@ -457,10 +425,10 @@ export const inboxService = {
   async groups(bot: InboxBot): Promise<GroupOut[]> {
     return list<GroupOut>((await api.get(`/inbox/groups${ofBot(bot, '?')}`)).data);
   },
-  /** The Inbox Bot's own items to do later or only to know: what a row shows before it is
-   *  opened. What it does not say is empty here; `item` has it. */
-  async quietItems(lane: LaneName): Promise<ItemOut[]> {
-    return list<ItemBrief>((await api.get(`/inbox/items?lane=${enc(lane)}&bot=inbox&brief=1`)).data).map((x) => ({ ...UNSAID, ...x }));
+  /** A Bot's items to do later or only to know: what a row shows before it is opened. What it does
+   *  not say is empty here; `item` has it. */
+  async quietItems(lane: LaneName, bot: InboxBot): Promise<ItemOut[]> {
+    return list<ItemBrief>((await api.get(`/inbox/items?lane=${enc(lane)}${ofBot(bot, '&')}&brief=1`)).data).map((x) => ({ ...UNSAID, ...x }));
   },
   async item(id: string): Promise<ItemOut> {
     return (await api.get<ItemOut>(`/inbox/items/${enc(id)}`)).data;
@@ -559,37 +527,5 @@ export const inboxService = {
   },
   async refresh(): Promise<void> {
     await api.post('/inbox/refresh');
-  },
-
-  // ── feed configuration (config.yaml `feeds:`) ──
-  async listFeeds(): Promise<FeedSource[]> {
-    const d = (await api.get('/inbox/feeds')).data as Partial<FeedsOut> | undefined;
-    return list<Partial<FeedOut> & Pick<FeedOut, 'id' | 'name' | 'type' | 'enabled'>>(d?.sources).map((s) => ({
-      id: s.id,
-      name: s.name,
-      type: s.type,
-      enabled: s.enabled,
-      managedBy: s.managed_by ?? 'manual',
-      members: s.members ?? [],
-      memberCount: s.member_count ?? 0,
-      membersTruncated: s.members_truncated ?? false,
-      memberKind: s.member_kind ?? null,
-    }));
-  },
-  async addFeed(feed: { id: string; name: string; type: string }): Promise<void> {
-    await api.post('/inbox/feeds', feed);
-  },
-  async updateFeed(id: string, patch: { enabled: boolean }): Promise<void> {
-    await api.put(`/inbox/feeds/${enc(id)}`, patch);
-  },
-  async deleteFeed(id: string): Promise<void> {
-    await api.delete(`/inbox/feeds/${enc(id)}`);
-  },
-  // member values hold slashes (URLs): sent in the body, never the path
-  async addFeedMember(id: string, value: string): Promise<void> {
-    await api.post(`/inbox/feeds/${enc(id)}/members`, { value });
-  },
-  async deleteFeedMember(id: string, value: string): Promise<void> {
-    await api.delete(`/inbox/feeds/${enc(id)}/members`, { data: { value } });
   },
 };

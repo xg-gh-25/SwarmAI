@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from core.bots import inputs
-from core.bots.inputs import BotThread, ReviewComment
+from bot_plugins.review import sources as review_inputs
+from bot_plugins.review.sources import ReviewComment
+from core.bots.inputs import BotThread
 from core.bots.review_sources import github as gh_review
 from core.bots.review_sources.github import GitHubReviewSource, RevisionMoved
 from core.inbox.sources.base import SendFailed, SourceAuthError
@@ -497,7 +498,7 @@ def test_install_registers_the_github_review_source(monkeypatch):
     adapter = gh_review.install({"hostname": "ghe.example.com"})
     assert seen == {"github": adapter} and adapter.WORK == "review" and adapter.POLL_EVERY_S == 60
     assert adapter.hostname == "ghe.example.com"
-    assert inputs.ReviewComment(body="x").file == ""
+    assert review_inputs.ReviewComment(body="x").file == ""
 
 
 # -- review round fixes: discovery after a review, the first-run baseline, a lost state -----
@@ -825,7 +826,7 @@ async def test_comment_details_gives_each_inline_comment_its_body_place_and_repl
     """An inline comment: its thread's resolved flag, its body, its place and the replies
     under it (``in_reply_to_id``), oldest first, each text capped; the review's body has no
     thread; a ref the pull request does not list gets no entry."""
-    from core.bots.inputs import REPLY_MAX
+    from bot_plugins.review.sources import REPLY_MAX
     threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {
         "pageInfo": {"hasNextPage": False, "endCursor": None},
         "nodes": [{"isResolved": False, "comments": {"nodes": [{"databaseId": 900}, {"databaseId": 902}]}}]}}}}}

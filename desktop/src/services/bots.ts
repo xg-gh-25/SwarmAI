@@ -46,13 +46,15 @@ export interface BotCard {
   attention_count?: number | null;
   /** the same by kind (RosterRow.waits) */
   waits?: Record<string, number>;
+  /** the Bot plugin that draws it (backend bot_plugins); '' for the page every Bot has */
+  plugin?: string;
 }
 
 /** One row of the Bots page (GET /bots/roster, backend core/bots/roster.py): a Bot of the
  *  person's (``kind: bot``, with its card) or one that comes with its sources
  *  (``kind: channel``: GitHub Community, External Signals), which has no definition. */
 export interface RosterRow extends Pick<BotCard, 'id' | 'status' | 'status_reason' | 'status_code' | 'status_params'
-  | 'attention_count' | 'last_wake_at' | 'draft'> {
+  | 'attention_count' | 'last_wake_at' | 'draft' | 'plugin'> {
   kind: 'bot' | 'channel';
   group: 'work' | 'external';
   /** a channel Bot has none: the page names it */
@@ -79,11 +81,15 @@ export interface WakeAction {
   result: string;
 }
 
+/** What the own work of a Bot plugin left in a wake: `kind` says whose it is
+ *  (components/bots/botPlugin, `runs`). An action has none. */
+export interface WorkRow { kind: string }
+
 /** A review Bot's row for one change it reviewed in a wake (design
  *  docs/design/2026-12-08-bots-review.md §8): the change and its link, the revision, the
  *  Bot's view (the model's, said as such), how many findings, and whether its comments were
  *  published or only drafted (``reason``: why not published). */
-export interface ReviewRow {
+export interface ReviewRow extends WorkRow {
   kind: 'review';
   change: string;
   url: string;
@@ -95,9 +101,6 @@ export interface ReviewRow {
   unclear?: boolean;
   reason: string;
 }
-
-/** A wake's action row that is a review row, not an action verdict. */
-export const isReviewRow = (a: WakeAction | ReviewRow): a is ReviewRow => (a as ReviewRow).kind === 'review';
 
 /** What the person chose about a problem merged unfixed (backend core/bots/review_table
  *  CHOICES, recorded in the Bot's ledger): not followed up, handed to a chat, or fixed / not
@@ -191,7 +194,7 @@ export interface ReviewedChange {
 /** Why the Bot did not review a change's current version (backend core/bots/review_table `_why`). */
 export type UnreviewedCode = 'too_large' | 'failed' | 'retry' | 'before' | 'closed' | 'scope' | 'new' | 'next' | 'unknown' | StopCode;
 /** What stops the Bot itself, which the person puts right. */
-export type StopCode = 'paused' | 'confirm' | 'sign_in' | 'offline' | 'no_model' | 'not_started';
+export type StopCode = 'paused' | 'confirm' | 'sign_in' | 'offline' | 'no_model' | 'failed_to_load' | 'not_started';
 
 export interface ReviewTable {
   days: number;
@@ -210,8 +213,8 @@ export interface WakeRecord {
   trigger?: { kind: string; value: string };
   outcome: 'quiet' | 'done' | 'failed';
   reason?: string;
-  /** a review Bot's wake also carries one review row per change it reviewed */
-  actions?: Array<WakeAction | ReviewRow>;
+  /** what it decided, and a row for each thing a plugin's own work did (a change reviewed) */
+  actions?: Array<WakeAction | WorkRow>;
   measures?: Record<string, number | null>;
 }
 
@@ -322,7 +325,7 @@ export interface WeeklyRow {
   trend: 'better' | 'worse' | 'same' | null;
 }
 
-/** A review Bot's bar (backend core/bots/definition.ReviewBar): a finding below
+/** A review Bot's bar (backend bot_plugins/review/definition.ReviewBar): a finding below
  *  `min_confidence` or outside `severities` is never a comment; `silent` writes nothing on a
  *  change where none passes; a new revision is reviewed `stable_after_s` after it was made. */
 export interface ReviewBar {
@@ -365,6 +368,8 @@ export interface BotDetail extends BotCard {
   /** Inputs the page can add with one click: every kind whose source is connected and
    *  that a wake does not read (taken away earlier, or named in bot.yaml, never accepted). */
   offers?: string[];
+  /** the inputs it is there for: the person cannot take them away */
+  kept_inputs?: string[];
   paused: boolean;
   /** The protected records changed outside the Bots page (backend core/bots/record_hashes.KINDS). */
   records_changed?: Array<'goal' | 'accepted' | 'state' | 'watch' | 'publish' | 'definition'>;

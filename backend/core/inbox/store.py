@@ -12,10 +12,6 @@ Rules this module keeps:
   producer gave). Nothing is keyed by text.
 - **Private.** Items live only in ``data.db``. Nothing here writes a file, feeds a recall or
   Library index, or is listed in ``core/backup_manager.L2_TABLES``.
-- **Feeds keep their configuration in ``config.yaml``.** There is one feed source row (id
-  ``feed``): its cursor and health live in ``inbox_sources``; the feeds it pulls are read
-  from ``Services/swarm-jobs/config.yaml`` ``feeds:`` (``jobs.config_io``) each time the
-  source is opened, so a feed edit applies at the next pull.
 - **Mail text is repaired on read.** ``item_out`` and ``item_message`` show a mail item's
   title and excerpt through ``mojibake.undo_latin1`` (bytes the mail server read as
   Latin-1); the stored row is never rewritten.
@@ -78,12 +74,12 @@ Rules this module keeps:
   never by text.
 
 Key public symbols: ``ts`` / ``parse_ts`` / ``now``, ``run_blocking``, ``channel_label``, ``pull_budget_s``,
-``ensure_sources_loaded``, ``sync_feed_source``, ``open_source``, ``identity_from_row``,
+``source_modules``, ``open_source``, ``identity_from_row``,
 ``message_to_item_row``, ``item_message``, ``item_out``, ``quiet_senders``, ``send_out``, ``source_out``,
 ``counts``, ``settle_items``, ``sweep_items``, ``woken_meta``, ``delivery_bot_ids``,
 ``remember_delivery_bot``, ``group_out``, ``item_ref``, ``draft_outdated``, ``draft_read_at``, ``ITEM_TTL_DAYS``, ``mark_auth_failed``, ``delete_source_rows``,
 ``purge_send``, ``SendInFlight``,
-``latency_by_source``, ``latency_overall``, ``FEED_SOURCE_ID``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
+``latency_by_source``, ``latency_overall``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
 """
 from __future__ import annotations
 
@@ -96,6 +92,7 @@ import pkgutil
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from types import ModuleType
 from typing import Any, Callable, Optional, TypeVar
 from uuid import uuid4
 
@@ -108,15 +105,15 @@ from core.inbox.models import (
     SourceHealth,
     ThreadRef,
 )
+from core.bots import plugins
 from core.inbox import agenda
 from core.inbox.mojibake import undo_latin1
-from core.inbox.owners import INBOX, owner_of
+from core.inbox.owners import INBOX, base_kind, owner_of
 from core.inbox.sources import base as sources_base
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
-FEED_SOURCE_ID = "feed"
 DEFAULT_INTERVAL_S = {SourceCategory.CONVERSATION.value: 150, SourceCategory.FEED.value: 21_600}
 #: a kind whose new rows get another interval than their category's
 KIND_INTERVAL_S = {"mail": 900}
@@ -125,19 +122,17 @@ EXCERPT_CHARS = 2_000
 ITEM_TTL_DAYS = 7          # an open item older than this is dismissed (module docstring)
 MAX_DELIVERY_BOT_IDS = 20  # the ids of the delivery bots a source keeps, newest last
 
-_CHANNEL_LABELS = {"slack": "Slack", "github": "GitHub"}
+_CHANNEL_LABELS = {"slack": "Slack"}
 
 # The Inbox's own words on cards and channel settings, in the app's language
 # (core/ui_language): the frontend shows them as they are.
 _TEXT_EN = {
-    "mail": "Mail", "feed": "Feeds", "dm": "{label} DM", "mention": "{label} · @you",
-    "feeds": "{n} feeds", "watched_channels": "watching {n} channels",
-    "feeds_one": "1 feed", "watched_channels_one": "watching 1 channel",
+    "mail": "Mail", "dm": "{label} DM", "mention": "{label} · @you",
+    "watched_channels": "watching {n} channels", "watched_channels_one": "watching 1 channel",
 }
 _TEXT_ZH = {
-    "mail": "邮件", "feed": "信息流", "dm": "{label} 私信", "mention": "{label} · @你",
-    "feeds": "{n} 个 feed", "watched_channels": "关注 {n} 个频道",
-    "feeds_one": "1 个 feed", "watched_channels_one": "关注 1 个频道",
+    "mail": "邮件", "dm": "{label} 私信", "mention": "{label} · @你",
+    "watched_channels": "关注 {n} 个频道", "watched_channels_one": "关注 1 个频道",
 }
 
 
@@ -201,61 +196,37 @@ def default_interval_s(kind: str) -> int:
 
 
 def channel_label(kind: str) -> str:
-    base = (kind or "").split(":", 1)[0]
-    if base in ("mail", "feed"):
+    from core.ui_language import ui_language
+    base = base_kind(kind)
+    if base == "mail":
         return _t(base)
+    owned = plugins.sources().get(base)
+    if owned is not None:
+        return owned.label[ui_language() == "zh"]
     return _CHANNEL_LABELS.get(base, base or kind)
 
 
-_loaded = False
+_modules: Optional[list[ModuleType]] = None
 
 
-def ensure_sources_loaded() -> None:
-    """Import every module under ``core/inbox/sources`` once, so each registers its
-    factory (``sources/base.register_source``). A module that fails to import is logged
-    and skipped: the other sources still work."""
-    global _loaded
-    if _loaded:
-        return
-    _loaded = True
-    import core.inbox.sources as pkg
-    for info in pkgutil.iter_modules(pkg.__path__):
-        if info.name == "base" or info.name.startswith("_"):
-            continue
-        try:
-            importlib.import_module(f"core.inbox.sources.{info.name}")
-        except Exception as exc:  # noqa: BLE001 — one broken connector must not stop the rest
-            logger.warning("inbox: source module %s failed to import: %s", info.name,
-                           type(exc).__name__)
-
-
-def _enabled_feeds() -> list[dict]:
-    """The enabled feeds of config.yaml (blocking: a file read)."""
-    from jobs.config_io import read_config
-    feeds = read_config().get("feeds") or []
-    return [f for f in feeds if isinstance(f, dict) and f.get("enabled", True) is not False]
-
-
-async def sync_feed_source() -> int:
-    """Keep the one feed source row in step with config.yaml: enabled while at least one
-    feed is enabled. Returns the number of enabled feeds."""
-    from database import db
-    feeds = await run_blocking(_enabled_feeds)
-    row = await db.inbox_get_source(FEED_SOURCE_ID)
-    stamp = ts(now())
-    if row is None:
-        if not feeds:
-            return 0
-        await db.inbox_put_source({
-            "id": FEED_SOURCE_ID, "kind": "feed", "backend": "feed",
-            "category": SourceCategory.FEED.value, "config": "{}", "enabled": 1,
-            "interval_s": DEFAULT_INTERVAL_S[SourceCategory.FEED.value], "cursor": None,
-            "me": None, "can_send": 0, "health": SourceHealth.OK.value, "fix": "",
-            "last_pull_at": None, "last_attempt_at": None, "last_error": "",
-            "created_at": stamp, "updated_at": stamp})
-    elif bool(row["enabled"]) != bool(feeds):
-        await db.inbox_update_source(FEED_SOURCE_ID, stamp, enabled=1 if feeds else 0)
-    return len(feeds)
+def source_modules() -> list[ModuleType]:
+    """Every module that registers a kind of source (``sources/base.register_source``): those under
+    ``core/inbox/sources``, and the one each Bot plugin's manifest names for a source of its. They are
+    imported once, by any process that reads messages (``inbox submit`` is one of its own, which starts no
+    plugin). A module that fails to import is logged and skipped: the other sources still work."""
+    global _modules
+    if _modules is None:
+        import core.inbox.sources as pkg
+        names = [f"{pkg.__name__}.{info.name}" for info in pkgutil.iter_modules(pkg.__path__)
+                 if info.name != "base" and not info.name.startswith("_")]
+        found = []
+        for name in dict.fromkeys([*names, *(s.module for s in plugins.sources().values())]):
+            try:
+                found.append(importlib.import_module(name))
+            except Exception as exc:  # noqa: BLE001 — one broken connector must not stop the rest
+                logger.warning("inbox: source module %s failed to import: %s", name, type(exc).__name__)
+        _modules = found
+    return _modules
 
 
 def pull_budget_s(row: dict) -> float:
@@ -275,10 +246,8 @@ def pull_budget_s(row: dict) -> float:
 async def open_source(row: dict) -> sources_base.Source:
     """The source object for an ``inbox_sources`` row. Raises ``SourceNotFound`` when no
     connector of that kind is registered."""
-    ensure_sources_loaded()
+    source_modules()
     options = json.loads(row.get("config") or "{}")
-    if row["id"] == FEED_SOURCE_ID:
-        options = {**options, "feeds": await run_blocking(_enabled_feeds)}
     if row.get("interval_s"):
         options = {**options, "pull_budget_s": pull_budget_s(row)}
     return sources_base.create_source(sources_base.SourceConfig(
@@ -472,7 +441,7 @@ def _where(row: dict, meta: dict) -> str:
     if meta.get("where"):
         return str(meta["where"])
     label = channel_label(row["source_kind"])
-    if row["source_kind"] == "github" and (repo := _repo(row)):
+    if repo := _repo(row):
         return repo
     if meta.get("is_direct"):
         return _t("dm", label=label)
@@ -712,11 +681,11 @@ async def send_out(row: dict, *, item: Optional[dict] = None,
 
 # ── sources out, counts ──────────────────────────────────────────────────────
 
-def source_out(row: dict, *, feeds: Optional[int] = None,
+def source_out(row: dict, *, said: str = "",
                latency: Optional[dict] = None) -> dict:
     """A source as ``schemas.inbox.SourceOut`` fields. ``fix`` is shown only for a source
     that needs signing in again or fails; for a read-only source the same column holds its
-    ``status_detail``. ``latency``: the source's entry of ``latency_by_source``.
+    ``status_detail``. *said*: what its Bot says of it (``runner.prepare_sources``). ``latency``: the source's entry of ``latency_by_source``.
     ``stalled_since`` / ``problem``: when a failing conversation source last pulled, if it is
     stalled (``core/inbox/health.stalled_since``), and its last error in plain words
     (``health.plain_problem``)."""
@@ -725,14 +694,8 @@ def source_out(row: dict, *, feeds: Optional[int] = None,
     me = identity_from_row(row)
     identity = (me.display or (sorted(me.ids)[0] if me.ids else "")) if me else ""
     options = json.loads(row.get("config") or "{}")
-    if row["id"] == FEED_SOURCE_ID:
-        detail = _count("feeds", feeds) if feeds is not None else ""
-    else:
-        parts = []
-        for key in ("watched_channels",):
-            if isinstance(options.get(key), list) and options[key]:
-                parts.append(_count(key, len(options[key])))
-        detail = " · ".join(parts)
+    watched = options.get("watched_channels")
+    detail = said or (_count("watched_channels", len(watched)) if isinstance(watched, list) and watched else "")
     read_only = row["health"] == SourceHealth.READ_ONLY.value
     return {
         "id": row["id"], "kind": row["kind"], "bot": owner_of(row["kind"]),

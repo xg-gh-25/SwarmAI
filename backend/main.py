@@ -1745,33 +1745,14 @@ async def lifespan(app: FastAPI):
     _inbox_runner_on = _inbox_runner.should_run(backend_mode, _bjson_written)
     if _inbox_runner_on:
         _inbox_runner.start()
-        # answers by itself what is certain, once the person turned it on (core/inbox/auto_reply)
-        from core.inbox.auto_reply import engine as _auto_reply
-        _auto_reply.start()
-        # The Inbox as a Bot input, the person's own id and the Slack DM to them
-        # (core/inbox/bot_input.py, design 2026-11-27-bots §8): only where the Inbox runs,
-        # so no other backend acts as the person. The Inbox Bot is created from its
-        # template when a conversation source is connected (it starts once its goal is set).
-        from core.inbox import bot_input as _inbox_bot_input
-        from core.inbox import connect as _inbox_connect
-        _inbox_bot_input.install()
-        # The code-review sources of the code_review Bot input (design 2026-12-08-bots-review
-        # §4): registered here, with the Inbox, because they read as the person. A source not
-        # set up on this machine (no gh installed; no alias and host for crux) is never read
-        # (core.bots.inputs.source_configured), so registering both costs nothing until used.
-        try:
-            from core.bots.review_sources import crux as _crux_review
-            from core.bots.review_sources import github as _github_review
-            _github_review.install()
-            _crux_review.install()
-        except Exception:  # noqa: BLE001 — a review source that cannot load leaves the rest running
-            logger.warning("bots: the code-review sources could not be registered", exc_info=True)
-        # What the Bots that come as plugins run by themselves (core/bots/plugins): the same
-        # rule, so one backend writes their files and no Hive acts as the person
+        # Who the person is and how a message reaches them (core/inbox/to_person.py): of the message layer,
+        # so every Bot can tell them something whatever another Bot's plugin does
+        from core.inbox import to_person as _to_person
+        _to_person.install()
+        # What the Bot plugins run by themselves (core/bots/plugins), each on its own: their inputs, timers,
+        # automatic replies. The same rule, so one backend acts as the person and no Hive does
         from core.bots import plugins as _bot_plugins
         _bot_plugins.start_all()
-        _inbox_bot_seed_task = asyncio.create_task(_inbox_connect.seed_if_connected(),
-                                                   name="bots-seed-inbox")
 
     # ── Swarm Out bridge (hive only) ──────────────────────────────────
     # Mirrors this Hive's open prompts to S3 and delivers the Host's answers
@@ -2064,9 +2045,8 @@ async def lifespan(app: FastAPI):
             from core.swarm_out import cancel_refresh as _swarm_out_cancel_refresh
             _swarm_out_cancel_refresh()
         if _inbox_runner_on:
+            await _inbox_runner.stop()      # first: the end of a round starts what a plugin does after one
             await _bot_plugins.stop_all()
-            await _auto_reply.stop_tasks()
-            await _inbox_runner.stop()
         if _scheduler_task and not _scheduler_task.done():
             _scheduler_task.cancel()
             try:
@@ -2331,21 +2311,19 @@ app.include_router(canvas_review_router, tags=["canvas"])  # prefix set in route
 from routers.recall_metrics_api import router as recall_metrics_router
 app.include_router(recall_metrics_router, tags=["recall-metrics"])  # prefix set in router
 
-# Inbox (design 2026-11-20-inbox): /api/inbox, incl. the feed configuration
-# (/api/inbox/feeds).
+# The messages of every source (design 2026-11-20-inbox): /api/inbox
 from routers.inbox import router as inbox_router
-from routers.inbox_auto import router as inbox_auto_router
 app.include_router(inbox_router, tags=["inbox"])  # prefix set in router
-app.include_router(inbox_auto_router, tags=["inbox"])  # prefix set in router
 
+# The Bot plugins (core/bots/plugins): each its own routes, before the ones every Bot has, whose
+# /api/bots/{bot_id} would take their words. One that cannot be
+# loaded is left out; a manifest that cannot be read ends the start here.
+from core.bots.plugins import include_routes as include_plugin_routes
+include_plugin_routes(app)
 # Bots (design 2026-11-27-bots): /api/bots — read-only pages, and the caller-checked
 # routes that change a Bot's policy, goal, acceptance, pause and Brain visibility.
 from routers.bots import router as bots_router
 app.include_router(bots_router, tags=["bots"])  # prefix set in router
-# The Bots that come as plugins (core/bots/plugins): each its own routes. One that cannot be
-# loaded is left out; a manifest that cannot be read ends the start here.
-from core.bots.plugins import include_routes as include_plugin_routes
-include_plugin_routes(app)
 # SHIP (core/ship_engine): the person's grant to push, an owner's hold / release / fix, ship now
 from routers.ship_push import router as ship_push_router  # noqa: E402
 app.include_router(ship_push_router, tags=["ship"])  # prefix /api/ship set in router

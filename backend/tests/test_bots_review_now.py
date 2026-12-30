@@ -25,7 +25,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.bots import executor, inputs, ledger, review_after_merge as after, review_live, review_table, store
+from bot_plugins.review import sources as review_inputs
+from bot_plugins.review.work import record_choice
+from core.bots import inputs, ledger, review_after_merge as after, review_live, review_table, store
 from core.bots.inputs import BotThread
 from core.bots.review_sources import crux
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
@@ -56,7 +58,7 @@ def _table(tc, days: int = 7) -> dict:
 
 
 def _waits() -> set:
-    from routers import bots as router
+    from bot_plugins.review import routes as router
     return set(review_table.waiting(router._review_table(BOT, 7)["rows"]))
 
 
@@ -86,7 +88,7 @@ def test_a_cancelled_change_is_abandoned_everywhere(tmp_path, word):
 
 
 def test_a_status_word_not_known_is_unknown_and_logged_once(tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(inputs, "_UNKNOWN_WORDS", set())
+    monkeypatch.setattr(review_inputs, "_UNKNOWN_WORDS", set())
     server = FollowServer()
     src = make(server, Clock(), tmp_path)
     server.add_change(CR, 2)
@@ -105,7 +107,7 @@ def test_a_status_word_not_known_is_unknown_and_logged_once(tmp_path, monkeypatc
 
 def test_github_state_words(tmp_path, monkeypatch):
     from tests.test_bots_review_github import REPO, SHA1, World, _pr, _source
-    monkeypatch.setattr(inputs, "_UNKNOWN_WORDS", set())
+    monkeypatch.setattr(review_inputs, "_UNKNOWN_WORDS", set())
     world = World()
     src = _source(world.fake(), tmp_path)
     thread = BotThread(id="g", input="code_review", ref={"source": "github", "change": f"{REPO}#8"})
@@ -118,7 +120,7 @@ def test_github_state_words(tmp_path, monkeypatch):
 
 def test_a_cancelled_change_leaves_every_list_at_the_next_read(client):
     live = LiveSource()
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now(), blocking=False)
     _refresh()
     assert _table(client)["CR-1"]["advice"] == "approve" and _waits() == {"approve:crux:CR-1"}
@@ -128,15 +130,15 @@ def test_a_cancelled_change_leaves_every_list_at_the_next_read(client):
     assert (got["cr"]["code"], got["waits"], got["advice"]) == ("cancelled", False, None)
     assert _waits() == set()
     # the number beside the Bot and on the nav card is made of the same keys
-    from routers import bots as router
+    from bot_plugins.review import routes as router
     from core.bots.definition import load_bot
-    assert router._review_keys(BOT, load_bot(router._workspace(), BOT)) == frozenset()
+    assert router._keys(BOT) == frozenset()
 
 
 def test_a_state_not_known_is_never_open_or_offered(client, monkeypatch):
-    monkeypatch.setattr(inputs, "_UNKNOWN_WORDS", set())
+    monkeypatch.setattr(review_inputs, "_UNKNOWN_WORDS", set())
     live = LiveSource(status="unknown")
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now() - timedelta(hours=1), blocking=False)
     _reviewed("CR-2", at=_now(), blocking=True)
     _refresh()
@@ -159,7 +161,7 @@ def test_a_state_not_known_is_never_open_or_offered(client, monkeypatch):
 
 def test_a_newer_revision_is_named_and_waits_for_the_bot(client):
     live = LiveSource(facts={"revision": 2})
-    inputs.register_review_source("crux", live)
+    review_inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now() - timedelta(hours=1), blocking=False)
     _refresh()
     assert _table(client)["CR-1"]["advice"] == "approve"
@@ -273,7 +275,7 @@ def _merged_pair(src: Code) -> None:
 
 def test_a_problem_a_later_change_fixed_leaves_the_list_naming_it(client, model):
     src = Code(text=NEW)
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _merged_pair(src)
     _refresh()
     assert _bug(client)["fix"] == "unsure" and _waits() == set()
@@ -306,7 +308,7 @@ def test_the_model_gets_the_comment_and_the_file_as_data_and_no_reply():
 
 def test_still_there_is_asked_once_per_text_of_the_file(client, model):
     src = Code(text="cache = dict()\n")
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     model.answer = "there"
     _reviewed("CR-1", at=_now() - timedelta(hours=10), files=_files())
     assert _look() == 1
@@ -328,7 +330,7 @@ def test_still_there_is_asked_once_per_text_of_the_file(client, model):
 
 
 def test_a_file_untouched_since_the_review_needs_no_model(client, model):
-    inputs.register_review_source("crux", Code(text=OLD))
+    review_inputs.register_review_source("crux", Code(text=OLD))
     _reviewed("CR-1", at=_now(), files=_files())
     assert _look() == 1 and model.asked == []
     assert _bug(client)["check"]["verdict"] == "there"
@@ -336,7 +338,7 @@ def test_a_file_untouched_since_the_review_needs_no_model(client, model):
 
 def test_what_cannot_be_read_is_unsure_and_stays(client, model, monkeypatch):
     src = Code(text=None)
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now(), files=_files())
     assert _look() == 1 and model.asked == []
     assert _bug(client)["check"]["verdict"] == "unsure" and _bug(client)["fix"] == "unsure"
@@ -344,14 +346,14 @@ def test_what_cannot_be_read_is_unsure_and_stays(client, model, monkeypatch):
     src.text = "x" * (after.FILE_CHARS + 1)
     assert _look(_now() + timedelta(days=1)) == 1 and model.asked == [] and _bug(client)["check"]["verdict"] == "unsure"
     # a source that cannot read the code
-    inputs.register_review_source("crux", LiveSource(status="merged"))
+    review_inputs.register_review_source("crux", LiveSource(status="merged"))
     assert _look(_now() + timedelta(days=1)) == 1 and _bug(client)["check"]["verdict"] == "unsure"
 
 
 def test_the_change_a_reply_names_is_the_one(client, model):
     src = Code(text=NEW, replies={"r2p2": [{"author": "bob", "text": "Fixed in CR-7"}]})
     src.named = [{"change": "CR-7", "url": "https://reviews.example.com/r/CR-7", "at": (_now() - timedelta(hours=1)).isoformat()}]
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _merged_pair(src)
     _look()
     assert [c["change"] for c in _bug(client)["check"]["by"]] == ["CR-7"]
@@ -369,7 +371,7 @@ def test_a_reply_that_names_an_older_change_names_no_fix(client, model):
     src = Code(text=NEW, replies={"r2p2": [{"author": "bob", "text": "it came in with CR-7, or CR-8"}]})
     src.named = [{"change": "CR-7", "url": "", "at": (_now() - timedelta(days=30)).isoformat()},
                  {"change": "CR-8", "url": "", "at": None}]
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _merged_pair(src)
     _look()
     assert [c["change"] for c in _bug(client)["check"]["by"]] == ["CR-2"]
@@ -378,7 +380,7 @@ def test_a_reply_that_names_an_older_change_names_no_fix(client, model):
 def test_a_comment_on_an_older_change_does_not_make_it_the_fix(client, model):
     """The source's time of a merged change moves when someone comments on it later."""
     src = Code(text="cache = dict()\n")
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     model.answer = "there"
     _merged_pair(src)
     _put("review", _now(), stage="done", outcome="done", thread="crux:CR-2@2~1", key="crux:CR-2", source="crux",
@@ -392,7 +394,7 @@ def test_a_comment_on_an_older_change_does_not_make_it_the_fix(client, model):
 
 def test_a_verdict_stands_when_the_fix_cannot_be_named(client, model):
     src = Code(text=NEW, replies={"r2p2": [{"author": "bob", "text": "see CR-7"}]})
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
 
     async def broken(thread, file, text):
         raise RuntimeError("403")
@@ -405,7 +407,7 @@ def test_a_verdict_stands_when_the_fix_cannot_be_named(client, model):
 
 def test_a_reply_that_cannot_be_read_leaves_the_known_changes(client, model):
     src = Code(text=NEW, replies={"r2p2": [{"author": "bob", "text": "see CR-7"}]})
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
 
     async def broken(thread, file, text):
         raise RuntimeError("502")
@@ -417,7 +419,7 @@ def test_a_reply_that_cannot_be_read_leaves_the_known_changes(client, model):
 
 def test_a_change_merged_before_is_no_reason_to_look_again(client, model):
     src = Code(text="cache = dict()\n")
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     model.answer = "there"
     src.when = {"CR-1": _now() - timedelta(hours=2), "CR-2": _now() - timedelta(hours=3)}
     _reviewed("CR-1", at=_now() - timedelta(hours=1), files=_files())
@@ -427,7 +429,7 @@ def test_a_change_merged_before_is_no_reason_to_look_again(client, model):
 
 
 def test_a_fix_in_the_revision_that_was_merged_names_that_revision(client, model):
-    inputs.register_review_source("crux", Code(text=NEW, facts={"revision": 4}))
+    review_inputs.register_review_source("crux", Code(text=NEW, facts={"revision": 4}))
     _reviewed("CR-1", at=_now(), files=_files())
     _look()
     assert _bug(client)["check"]["by"] == [
@@ -436,7 +438,7 @@ def test_a_fix_in_the_revision_that_was_merged_names_that_revision(client, model
 
 def test_the_person_has_the_last_word_until_the_code_changes(client, model):
     src = Code(text=NEW)
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now() - timedelta(hours=10), files=_files())
     _look()
     choose = lambda c: client.post(f"/api/bots/{BOT}/reviews/choice", json={"item": "crux:CR-1#r2p2", "choice": c})  # noqa: E731
@@ -462,10 +464,10 @@ def test_the_person_has_the_last_word_until_the_code_changes(client, model):
 @pytest.mark.parametrize("how", ["a known change", "long after"])
 def test_a_fix_merged_after_the_person_said_not_fixed_is_judged(client, model, how):
     src = Code(text=NEW)
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now() - timedelta(hours=10), files=_files())
     _look()
-    executor.record_review_choice(BOT, "crux:CR-1#r2p2", "not_fixed", by="person")
+    record_choice(BOT, "crux:CR-1#r2p2", "not_fixed", by="person")
     src.text = "cache = Bounded(5)\n"
     if how == "a known change":
         src.when = {"CR-2": _now() + timedelta(seconds=5)}
@@ -487,7 +489,7 @@ def test_the_looks_are_bounded_and_a_failure_does_not_stop_the_rest(client, mode
     from core.inbox.sources.common import SourceUnavailable
     monkeypatch.setattr(after, "MAX_PER_ROUND", 2)
     src = Code(text=NEW)
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     for n in range(1, 4):
         _reviewed(f"CR-{n}", at=_now() - timedelta(hours=n), files=_files())
     assert _look() == 2 and _look() == 1 and _look() == 0
@@ -518,7 +520,7 @@ def test_the_looks_are_bounded_and_a_failure_does_not_stop_the_rest(client, mode
 
 def test_no_usable_answer_is_unsure_and_not_asked_again(client, model):
     from jobs.bedrock import StructuredOutputError
-    inputs.register_review_source("crux", Code(text=NEW))
+    review_inputs.register_review_source("crux", Code(text=NEW))
     _reviewed("CR-1", at=_now(), files=_files())
     _reviewed("CR-2", at=_now(), files=_files())
     model.answer = StructuredOutputError("truncated", "", "too long")
@@ -529,14 +531,14 @@ def test_no_usable_answer_is_unsure_and_not_asked_again(client, model):
 
 def test_what_the_person_does_during_a_round_is_seen_before_the_next_look(client, model):
     src = Code(text=NEW)
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     for n in (1, 2, 3):
         _reviewed(f"CR-{n}", at=_now() - timedelta(minutes=n), files=_files())
     looked = src.file_now
 
     async def meanwhile(thread, file):
         if src.reads == 0:
-            executor.record_review_choice(BOT, "crux:CR-2#r2p2", "no_follow", by="person")
+            record_choice(BOT, "crux:CR-2#r2p2", "no_follow", by="person")
         else:
             store.set_paused(BOT, True)
         return await looked(thread, file)
@@ -577,7 +579,7 @@ def test_a_store_that_cannot_be_opened_now_is_not_written_over(client, monkeypat
 def test_no_look_for_a_paused_bot_without_the_model_or_outside_the_pages_days(client, model, monkeypatch):
     from core.bots import model_gate
     src = Code(text=NEW)
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now() - timedelta(days=8), files=_files())
     assert _look() == 0
     _reviewed("CR-2", at=_now(), files=_files())
@@ -591,7 +593,7 @@ def test_no_look_for_a_paused_bot_without_the_model_or_outside_the_pages_days(cl
 
 
 def test_a_round_starts_the_looks_and_the_stop_cancels_them(client, monkeypatch):
-    inputs.register_review_source("crux", LiveSource())
+    review_inputs.register_review_source("crux", LiveSource())
     began = []
 
     async def slow(bot_id):
@@ -686,7 +688,7 @@ def test_when_it_was_merged_does_not_move_with_a_later_comment():
 
 def test_a_cancelled_change_opened_again_is_seen_once_the_hour_is_over(client):
     src = LiveSource(status="abandoned")
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now(), blocking=False)
     _refresh()
     src.status = "open"
@@ -700,7 +702,7 @@ def test_a_cancelled_change_opened_again_is_seen_once_the_hour_is_over(client):
 
 def test_an_approval_that_could_not_be_read_stays_as_it_was(client, tmp_path):
     src = LiveSource()
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now(), blocking=False)
     _refresh()
     src.approved, src.facts = True, {"approved_by": ["dana"]}
@@ -720,7 +722,7 @@ def test_an_approval_that_could_not_be_read_stays_as_it_was(client, tmp_path):
 
 def test_the_persons_refresh_reads_a_cancelled_change_too(client):
     src = LiveSource(status="abandoned")
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     _reviewed("CR-1", at=_now(), blocking=False)
     _refresh()
     src.status = "open"
@@ -750,7 +752,7 @@ def test_an_abandoned_change_is_read_last_and_not_said_to_be_old():
 
 def test_two_problems_of_one_change_are_told_apart(client, model):
     src = Code(text=NEW)
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     two = [{"severity": "blocking", "title": t, "file": FILE, "line": n, "end_line": n, "body": t, "blocking": True,
             "ref": f"r2p{n}", "published": True} for n, t in ((2, "Never evicts"), (3, "Not thread-safe"))]
     _put("review", _now(), stage="done", outcome="done", thread="crux:CR-1@2", key="crux:CR-1", source="crux",

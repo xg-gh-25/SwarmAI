@@ -188,12 +188,13 @@ async def _send(row: dict) -> int:
     try:
         await _still_asked(row["item_id"])
         out = await send.send_item(item["id"], row["text"], json.loads(row["facts"])["target_sha"],
-                                   origin=send.AUTO_REPLY, send_id=send_id, last_look=last_look)
+                                   origin=send.automatic("inbox-reply"), send_id=send_id, last_look=last_look)
     except Held as h:
         return await hold("waiting", h.line, h.reason, **h.params)
     except send.SendRefused as exc:
         for expect in ("waiting", "sending"):
-            await hold(expect, "3", "you_answered" if exc.code == "not_open" else "cannot_send")
+            await hold(expect, "" if exc.code == "not_chosen" else "3",
+                       {"not_open": "you_answered", "not_chosen": "turned_off"}.get(exc.code, "cannot_send"))
         return 0
     except asyncio.CancelledError:
         raise                               # the row stays as it is: recover() reads what became of it

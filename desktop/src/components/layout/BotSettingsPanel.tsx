@@ -9,12 +9,9 @@
  *    goal, its date and 修改, which opens the box.
  * 2. 运行 — the status and why it is not working, Pause / Resume (when it
  *    could run).
- * 3. 它审什么 — the sources it reviews whole (EveryChange), else a review Bot's packages
- *    (folded), whether it publishes its comments once a
- *    review is done or leaves them as drafts (the one place this is chosen), and its bar
- *    (ReviewBarLine).
+ * 3. what a Bot plugin adds for what it reads (`BotPlugin.adds.Row`).
  * 4. 它看什么 — the accepted inputs (each removable after a confirmation, never the last,
- *    never the Inbox Bot's Inbox), inputs named but not accepted, inputs it can add, when it
+ *    never one the Bot is there for, `kept_inputs`), inputs named but not accepted, inputs it can add, when it
  *    wakes, and the people and projects it watches (each added or removed in place).
  * 5. 它怎么做 — when the SOP was accepted; its text and method folded under 查看全文.
  *    When what is on disk differs from what was accepted (or nothing was), that is said and
@@ -24,12 +21,13 @@
  *
  * @exports BotSettingsPanel
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { botsService, type BotCard, type BotDetail } from '../../services/bots';
 import { fmtTs } from './overlayShell';
-import { Switch } from '../look';
 import { SectionLabel } from '../overlay';
-import { EveryChange, ReviewBarLine, isReviewBot, packagesCount } from './BotsReview';
+import { ErrorBoundary } from '../common/ErrorBoundary';
+import { addsTo } from '../bots/botPlugin';
+import { SettingRow } from '../bots/SettingRow';
 import { statusReason, type T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -43,20 +41,6 @@ const STATE_VAR: Record<BotCard['status'], string> = {
   offline: '--color-status-warning', paused: '--color-text-muted', not_started: '--color-text-muted',
   changed: '--color-status-error',
 };
-
-/** One decision: its label (and what it means) left, the answer right; stacked when narrow. */
-function Row({ label, hint, testid, children }: { label: string; hint?: string; testid?: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[176px_minmax(0,1fr)] gap-6 border-b border-[var(--color-border)] py-4 last:border-b-0 @max-[640px]:grid-cols-1 @max-[640px]:gap-2"
-      data-testid={testid}>
-      <div className="text-body font-semibold">
-        {label}
-        {hint && <span className={`block text-small font-normal ${muted}`}>{hint}</span>}
-      </div>
-      <div className="flex min-w-0 flex-col gap-2">{children}</div>
-    </div>
-  );
-}
 
 /** The people or projects it watches: chips, each removable, and a box to add one. */
 function WatchList({ kind, names, busy, onSave, t }: {
@@ -104,7 +88,7 @@ function triggerWords(triggers: BotDetail['definition']['triggers'], inputName: 
   }).join(' · ');
 }
 
-export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, isInbox, t }: {
+export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, t }: {
   bot: BotDetail; busy: boolean;
   run: (fn: () => Promise<unknown>) => Promise<void>;
   /** the goal box: the status line's "write the goal" focuses it */
@@ -112,14 +96,11 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
   /** the status in one sentence (BotPage's) */
   verdict: string;
   canPause: boolean;
-  /** the Inbox Bot: its Inbox input is never removed (that Bot is the Inbox) */
-  isInbox: boolean;
   t: T;
 }) {
   const [goal, setGoal] = useState('');
   const [editingGoal, setEditingGoal] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [showScope, setShowScope] = useState(false);
   // reset the editors only when the stored values change (a refetch builds new objects with
   // the same content, which must not wipe what the person is typing)
   useEffect(() => {
@@ -139,14 +120,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
   // what is on disk is not what was accepted (or nothing was): Accept stands out
   const sopDiffers = !!current?.sop.sha && !!bot.accepted.sop_sha && current.sop.sha !== bot.accepted.sop_sha;
   const needsAccept = !!current && (!bot.accepted.at || sopDiffers);
-  const review = isReviewBot(bot);
-  const scope = bot.review_scope ?? [];
-  const every = bot.review?.every_change_from ?? [];
-  const everySince = (source: string) => {
-    const at = bot.every_change?.[source];
-    return at ? t('ui.BotsReview.everyChangeSince', { time: fmtTs(at) })
-      : t(bot.status === 'changed' ? 'ui.BotsReview.everyChangeOnConfirm' : 'ui.BotsReview.everyChangeOnAccept');
-  };
   const watch = { people: bot.watch?.people ?? [], projects: bot.watch?.projects ?? [] };
   const saveWatch = (kind: 'people' | 'projects', next: string[]) => {
     void run(() => botsService.setWatch(bot.id, { ...watch, [kind]: next }));
@@ -199,7 +172,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
         </section>
       )}
 
-      <Row label={t('ui.BotsOverlay.goal')} hint={t('ui.BotSettings.goalHint')} testid="bot-settings-goal">
+      <SettingRow label={t('ui.BotsOverlay.goal')} hint={t('ui.BotSettings.goalHint')} testid="bot-settings-goal">
         {bot.goal && !editingGoal ? (
           <>
             <p className="text-body border-l-2 border-[var(--color-primary)] pl-3" data-testid="bot-goal-current">{bot.goal.said}</p>
@@ -231,9 +204,9 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             </span>
           </>
         )}
-      </Row>
+      </SettingRow>
 
-      <Row label={t('ui.BotSettings.running')} testid="bot-runtime">
+      <SettingRow label={t('ui.BotSettings.running')} testid="bot-runtime">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body" data-testid="bot-pause">
           <span className="font-medium"
             style={{ color: `var(${Number(bot.status_params?.failed ?? 0) > 0 ? '--color-status-error' : STATE_VAR[bot.status]})` }}
@@ -247,41 +220,17 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             </button>
           )}
         </div>
-      </Row>
+      </SettingRow>
 
-      {review && (
-        <Row label={t('ui.BotSettings.reviews')} testid="bot-settings-review">
-          <EveryChange sources={every} when={everySince} t={t} />
-          {packagesCount(every, scope) && <span className="flex items-center gap-2 text-body" data-testid="bot-scope-count">
-            {!scope.length ? t('ui.BotsReview.scopeNone') : t(every.length ? 'ui.BotSettings.scopeCountRest' : 'ui.BotSettings.scopeCount', { count: scope.length })}
-            {scope.length > 0 && (
-              <button type="button" className="btn-sm btn-ghost" aria-expanded={showScope} data-testid="bot-scope-toggle"
-                onClick={() => setShowScope((v) => !v)}>{showScope ? t('ui.BotSettings.fold') : t('ui.BotSettings.unfold')}</button>
-            )}
-          </span>}
-          {showScope && packagesCount(every, scope) && (
-            <ul className="columns-2 gap-6 font-mono text-small @max-[640px]:columns-1" data-testid="bot-scope-list">
-              {scope.map((p) => <li key={p}>{p}</li>)}
-            </ul>
-          )}
-          {bot.publish !== undefined && (
-            <span className="flex items-center gap-2 text-body">
-              <Switch on={bot.publish} disabled={busy} aria-label={t('ui.BotSettings.publishOn')} data-testid="bot-publish-toggle"
-                onClick={() => { void run(() => botsService.setPublish(bot.id, !bot.publish)); }} />
-              <span data-testid="bot-publish-state">{t(bot.publish ? 'ui.BotSettings.publishOn' : 'ui.BotSettings.publishOff')}</span>
-            </span>
-          )}
-          {bot.review && <ReviewBarLine bar={bot.review} t={t} />}
-        </Row>
-      )}
+      {addsTo(bot).map(({ adds }, i) => adds?.Row && <ErrorBoundary key={i} variant="panel"><adds.Row bot={bot} busy={busy} run={run} /></ErrorBoundary>)}
 
-      <Row label={t('ui.BotSettings.watches')} testid="bot-inputs-row">
+      <SettingRow label={t('ui.BotSettings.watches')} testid="bot-inputs-row">
         {/* the inputs the person accepted; their channels are in the Bot's settings below */}
         <div className="flex flex-wrap items-center gap-1.5" data-testid="bot-inputs">
           {inputsHere.map((k) => (
             <span key={k} className={chip} data-testid={`bot-input-${k}`}>
               {inputName(k)}
-              {removing !== k && !(isInbox && k === 'inbox') && (
+              {removing !== k && !bot.kept_inputs?.includes(k) && (
                 <button type="button" className={`${muted} hover:text-[var(--color-text)]`} disabled={busy || inputsHere.length < 2}
                   title={inputsHere.length < 2 ? t('ui.BotsOverlay.lastInput') : t('ui.BotsOverlay.removeInput')}
                   aria-label={t('ui.BotsOverlay.removeInput')} data-testid={`bot-input-remove-${k}`}
@@ -323,9 +272,9 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
           <WatchList kind="people" names={watch.people} busy={busy} onSave={(n) => saveWatch('people', n)} t={t} />
           <WatchList kind="projects" names={watch.projects} busy={busy} onSave={(n) => saveWatch('projects', n)} t={t} />
         </div>
-      </Row>
+      </SettingRow>
 
-      <Row label={t('ui.BotSettings.how')} hint={t('ui.BotSettings.howHint')} testid="bot-accepted">
+      <SettingRow label={t('ui.BotSettings.how')} hint={t('ui.BotSettings.howHint')} testid="bot-accepted">
         <span className="text-body">
           {bot.accepted.at ? t('ui.BotsOverlay.acceptedAt', { time: fmtTs(bot.accepted.at) }) : t('ui.BotsOverlay.notAccepted')}
         </span>
@@ -348,7 +297,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             </div>
           </details>
         )}
-      </Row>
+      </SettingRow>
 
     </div>
   );

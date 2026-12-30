@@ -178,6 +178,8 @@ def test_accept_route_answers_409_naming_bot_yaml(tmp_path, monkeypatch):
     from tests.caller_helpers import with_caller
     ws = _accepted_bot(tmp_path, monkeypatch)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     c = TestClient(app)
     with_caller(app)

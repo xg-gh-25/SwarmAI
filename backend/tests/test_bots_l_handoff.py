@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from bot_plugins.inbox import template as inbox_template
 from core.bots import executor, ledger
 from routers import bots as bots_router
 from tests import bots_fixtures as bf
@@ -19,6 +20,8 @@ from tests.caller_helpers import AGENT, PERSON, with_caller
 def client(tmp_path, monkeypatch):
     ws = bf.make_workspace(tmp_path, monkeypatch)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     tc = TestClient(app)
     tc.caller = with_caller(app)
@@ -82,8 +85,8 @@ def test_seed_writes_through_definition_io(tmp_path, monkeypatch):
         written.append(path.name)
         return real_write(path, data)
     monkeypatch.setattr(templates, "_write_new", other_files)
-    assert templates.seed_inbox_bot(ws, calendar=False) == "created"
-    assert made == [templates.INBOX_BOT], "bot.yaml through definition_io.create_new"
+    assert inbox_template.seed_inbox_bot(ws, calendar=False) == "created"
+    assert made == [inbox_template.INBOX_BOT], "bot.yaml through definition_io.create_new"
     assert "bot.yaml" not in written and written == ["SOP.md"]
-    assert (ws / "Bots" / templates.INBOX_BOT / "bot.yaml").read_bytes() == \
-        (templates.template_dir() / "bot.yaml").read_bytes()
+    assert (ws / "Bots" / inbox_template.INBOX_BOT / "bot.yaml").read_bytes() == \
+        (templates.template_dirs()["inbox"] / "bot.yaml").read_bytes()

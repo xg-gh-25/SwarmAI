@@ -20,8 +20,7 @@
  *   on: a read again (Reload, after such a refusal) shows the files as they are now and
  *   keeps what they typed; Discard puts the draft's own goal back. A draft with problems
  *   lists them and offers no Enable.
- *   A review draft (design 2026-12-08-bots-review §3.9) also shows what it reviews and the
- *   method it runs by (BotsReview.ReviewScope); a reply draft's form is unchanged.
+ *   What a Bot plugin has to say of a draft stands before the SOP (`BotPlugin.Draft`).
  *
  * @exports BotTemplatesPane, BotDraftPage
  */
@@ -37,7 +36,8 @@ import { botsService, type BotCard } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
 import { Act, Icon, Section, Tag } from '../look';
 import { botsLoadError } from './botsText';
-import { ReviewScope, isReviewDraft } from './BotsReview';
+import { PLUGINS } from '../bots/botPlugin';
+import { PluginPart } from '../bots/PluginPart';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
@@ -244,7 +244,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
           <span className="font-mono text-small pt-1">{t('ui.BotDrafts.definitionFile')}</span>
           <pre className={pre} data-testid="bot-draft-definition">{view.definition}</pre>
         </section>
-        {isReviewDraft(view) && <ReviewScope view={view} t={t} />}
+        {PLUGINS.map(({ Draft }, i) => Draft && <PluginPart key={i} of={bot.id} loading={null}><Draft view={view} /></PluginPart>)}
         <section className="flex flex-col gap-2">
           <SectionLabel>{t('ui.BotsOverlay.sop')}</SectionLabel>
           <pre className={pre} data-testid="bot-draft-sop">{view.sop.text}</pre>

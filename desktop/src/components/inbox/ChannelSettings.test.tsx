@@ -35,7 +35,6 @@ const svc = vi.hoisted(() => ({
   updateSource: vi.fn(),
   removeSource: vi.fn(),
   setSourceSecret: vi.fn(),
-  listFeeds: vi.fn(),
 }));
 vi.mock('../../services/inbox', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/inbox')>();
@@ -47,17 +46,16 @@ import { ChannelSettings } from './ChannelSettings';
 const source = (id: string, over: Partial<SourceOut> = {}): SourceOut => ({
   id, kind: 'slack', channel_label: 'Slack', backend: 'mcp:work-slack', identity: '@me', interval_s: 900,
   health: 'ok', fix: '', last_error: '', detail: '', status_detail: '',
-  enabled: true, options: { tool_family: 'slack-mcp', watched_channels: ['#ops'] }, ...over,
+  enabled: true, options: { tool_family: 'slack-mcp', watched_channels: ['#ops'] }, bot: BOT_OF[over.kind ?? ''] ?? 'inbox', ...over,
 });
 const available = (over: Partial<AvailableSourceOut> = {}): AvailableSourceOut => ({
   kind: 'slack', backend: 'mcp:work-slack', channel_label: 'Slack', label: 'work-slack', options: { tool_family: 'slack-mcp' },
-  identity: '', detail: 'slack-mcp', added: false, ...over,
+  identity: '', detail: 'slack-mcp', added: false, bot: BOT_OF[over.kind ?? ''] ?? 'inbox', ...over,
 });
 
 beforeEach(() => {
   svc.sources.mockResolvedValue([]);
   svc.availableSources.mockResolvedValue([]);
-  svc.listFeeds.mockResolvedValue([]);
   svc.addSource.mockResolvedValue({ ok: true, source: source('slack-new') });
   svc.updateSource.mockImplementation(async (id: string) => source(id));
   svc.removeSource.mockImplementation(async (id: string) => ({ id, items: 3, drafts: 1, sends: 1 }));
@@ -66,10 +64,13 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-function setup(bot: InboxBot = 'inbox') {
+/** Whose a source of this kind is: the backend says it with every source. */
+const BOT_OF: Record<string, string> = { github: 'github', feed: 'signals' };
+const Instead = () => <p data-testid="instead">The feeds</p>;
+function setup(bot: InboxBot = 'inbox', byHand = true) {
   const notify = vi.fn();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><ChannelSettings bot={bot} notify={notify} /></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><ChannelSettings bot={bot} notify={notify} byHand={byHand} Instead={bot === 'signals' ? Instead : undefined} /></QueryClientProvider>);
   return { notify };
 }
 
@@ -221,7 +222,7 @@ describe('Inbox channel settings: a connected source', () => {
     fireEvent.click(within(mail).getByTestId('inbox-source-settings'));
     expect(within(mail).getByTestId('inbox-source-quiet-input')).toHaveValue('');
     cleanup();
-    setup('github');
+    setup('github', false);
     const gh = await screen.findByTestId('inbox-source-row');
     fireEvent.click(within(gh).getByTestId('inbox-source-settings'));
     expect(within(gh).getByTestId('inbox-source-quiet-input')).toHaveValue('dependabot[bot]');
@@ -248,8 +249,9 @@ describe('Inbox channel settings: a connected source', () => {
     expect(await screen.findByTestId('inbox-source-status-detail')).toHaveTextContent('OUTLOOK_MCP_ENABLE_WRITES');
     expect(screen.getAllByTestId('inbox-source-row')).toHaveLength(1);
     cleanup();
-    setup('signals');   // the feeds are External Signals' own
+    setup('signals', false);   // the feeds are External Signals' own
     const feed = await screen.findByTestId('inbox-source-row');
+    expect(screen.getByTestId('instead')).toBeTruthy();
     fireEvent.click(within(feed).getByTestId('inbox-source-settings'));
     expect(within(feed).queryByTestId('inbox-source-remove')).toBeNull();
     expect(within(feed).queryByTestId('inbox-source-enabled')).toBeNull();

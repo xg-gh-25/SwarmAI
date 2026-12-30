@@ -18,6 +18,8 @@ from tests.caller_helpers import AGENT, NOT_PERSON, PERSON, with_caller
 def client(tmp_path, monkeypatch):
     ws = bf.make_workspace(tmp_path, monkeypatch)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     tc = TestClient(app)
     tc.caller = with_caller(app)          # the person; a test may change it

@@ -114,7 +114,7 @@ test_inbox_sources_common.py  # Inbox sources: pull/thread/find_sent use only RE
 test_inbox_source_slack.py  # Inbox Slack source (slack-mcp mapping, Web API): identity, dedup, reply into the given thread, find_sent, expired auth
 test_inbox_source_mail.py  # Inbox mail source (aws-outlook-mcp mapping, IMAP/SMTP): conversation split, Reply-To/external flags, read-only pulls, replies
 test_inbox_source_github.py  # Inbox GitHub source: notification reasons, feed-only tokens, per-subject replies, find_sent, gh auth errors
-test_inbox_source_feeds.py  # Inbox feed sources: one kind per feed fetcher (core/inbox/feeds), read only, cursor by publication time
+test_inbox_source_feeds.py  # Inbox feed sources: one kind per feed fetcher (bot_plugins/signals/feeds), read only, cursor by publication time
 test_wide_scope.py  # the dev-box refusal of a test run wider than one change's tests (conftest)
 test_xdist_worker_count.py  # a clamp shrinks the workers xdist starts, busy CPUs are not counted, the watchdog stops a worker with its reason (conftest)
 test_run_bvt_python.py  # run_bvt.sh runs the checkout's own venv python when it has one, else the python on PATH (CI)
@@ -141,7 +141,8 @@ test_inbox_connect.py  # Inbox sources: available list by real MCP tool lists an
 test_inbox_attention.py  # Needs You: one blocking item per Inbox source whose sign-in expired
 test_inbox_feed_config.py  # Inbox feed settings: config.yaml feeds parsed whole, members per type, per-kind member validation incl. SSRF IP literals
 test_inbox_deletion_sweep.py  # what the Inbox replaced (fallback_script, signal chain, Community) has no reader left
-test_bot_plugin_boundaries.py  # the shared code imports no Bot plugin, a plugin only the listed shared modules, a manifest nothing
+test_bot_plugin_boundaries.py  # the shared code imports no Bot plugin and asks no Bot who it is, a plugin uses only the listed shared modules, a manifest nothing
+test_bots_through_plugins.py  # Bots written by the version before run on with nothing to confirm; the five protections of a plugin that does not load; what may go out (records in tests/fixtures/bots_before_plugins)
 ci: test_bot_plugins.py  # a real backend with made-up plugins: one that fails harms nobody, its folder keeps its protections; a broken manifest ends the start
 test_social_store.py  # publishing Bot files: nothing lost at once, a note's allowed moves, source refs inside their folder, pages and cards together over a crash
 test_social_learning.py  # publishing Bot learning: four a side, 1.3 times, no single note carries it, null is never 0, readers' text fenced and never applied

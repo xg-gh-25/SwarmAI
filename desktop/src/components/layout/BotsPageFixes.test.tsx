@@ -49,7 +49,7 @@ const inbox = vi.hoisted(() => ({
   counts: vi.fn<() => Promise<InboxCounts>>(),
   items: vi.fn<(lane: string) => Promise<ItemOut[]>>(),
   target: vi.fn(), draft: vi.fn(), markShown: vi.fn(), sends: vi.fn(), trendSummary: vi.fn(),
-  sources: vi.fn(), listFeeds: vi.fn(), availableSources: vi.fn(), refresh: vi.fn(),
+  sources: vi.fn(), availableSources: vi.fn(), refresh: vi.fn(),
 }));
 vi.mock('../../services/inbox', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/inbox')>();
@@ -88,7 +88,6 @@ beforeEach(async () => {
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
   inbox.trendSummary.mockResolvedValue({ generated_at: new Date().toISOString(), points: [], feeds: 0 });
   inbox.sources.mockResolvedValue([]);
-  inbox.listFeeds.mockResolvedValue([]);
   inbox.availableSources.mockResolvedValue([]);
   for (const f of [bots.setGoal, bots.setPaused, bots.accept, bots.declineProposal, bots.addInput, bots.removeInput]) {
     f.mockResolvedValue(undefined);
@@ -96,7 +95,8 @@ beforeEach(async () => {
 });
 /** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
 const asRoster = async () => ({ channels_readable: true, bots: (await bots.list()).map((c) => ({
-  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0,
+  plugin: c.id === 'inbox' ? 'inbox' : '' })) });
 beforeEach(() => { bots.roster.mockImplementation(asRoster); });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -149,7 +149,7 @@ describe('the goal is written and changed in Settings (fix 1)', () => {
 
 describe('inputs (fix 2, fix 10: inputs never accepted)', () => {
   it('Remove asks first and is never offered on the Inbox Bot’s Inbox', async () => {
-    const two: BotDetail = { ...INBOX_BOT, definition: { ...INBOX_BOT.definition, inputs: ['inbox', 'calendar'] },
+    const two: BotDetail = { ...INBOX_BOT, kept_inputs: ['inbox'], definition: { ...INBOX_BOT.definition, inputs: ['inbox', 'calendar'] },
       accepted: { ...INBOX_BOT.accepted, inputs: ['inbox', 'calendar'] } };
     serve(two);
     renderBots({ target: { bot: 'inbox', tab: 'settings' } });

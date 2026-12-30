@@ -1,0 +1,23 @@
+{
+ "at": "2026-12-30T06:11:06.979756+00:00",
+ "every_change": {
+  "github": "2026-12-30T06:11:06.979756+00:00"
+ },
+ "inputs": [
+  "code_review"
+ ],
+ "method": {
+  "at": "2026-12-30T06:11:06.979814+00:00",
+  "name": "s_example-review/references/bot-mode.md",
+  "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "text": "# How to review\nRead it all.\n"
+ },
+ "review_scope": [
+  "octo/tools"
+ ],
+ "sop": {
+  "at": "2026-12-30T06:11:06.979756+00:00",
+  "sha": "<sha256 of SOP.md>",
+  "text": "Read the change whole. Comment only what you can show.\n"
+ }
+}

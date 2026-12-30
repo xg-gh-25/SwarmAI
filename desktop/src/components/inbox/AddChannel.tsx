@@ -15,7 +15,7 @@ import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateOverlay } from '../layout/overlayQueries';
-import { botOfKind, inboxService, type InboxBot, type AvailableSourceOut, type SourceCreateRequest, type SourceRefusal } from '../../services/inbox';
+import { inboxService, type InboxBot, type AvailableSourceOut, type SourceCreateRequest, type SourceRefusal } from '../../services/inbox';
 import { Avatar, channelIcon, channelVar } from './parts';
 import { Act, Section, Tag } from '../look';
 
@@ -64,8 +64,9 @@ function RefusalLine({ r }: { r: SourceRefusal }) {
   );
 }
 
-/** `bot`: only what would be that Bot's; without it, everything this machine can connect. */
-export function AddChannel({ notify, bot }: { notify: (msg: string) => void; bot?: InboxBot }) {
+/** `bot`: only what would be that Bot's; without it, everything this machine can connect. `byHand`:
+ *  with a Slack token or a mail server, too. */
+export function AddChannel({ notify, bot, byHand = !bot }: { notify: (msg: string) => void; bot?: InboxBot; byHand?: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: AVAILABLE_KEY, queryFn: () => inboxService.availableSources(), staleTime: 60_000 });
@@ -85,8 +86,7 @@ export function AddChannel({ notify, bot }: { notify: (msg: string) => void; bot
   };
 
   const keyOf = (a: AvailableSourceOut) => `${a.kind}|${a.backend}`;
-  const rows = (q.data ?? []).filter((a) => !bot || botOfKind(a.kind) === bot);
-  const byHand = !bot || bot === 'inbox';   // a Slack token, a mail server: work channels
+  const rows = (q.data ?? []).filter((a) => !bot || a.bot === bot);
 
   return (
     <section className="mt-9" data-testid="inbox-add-channel">

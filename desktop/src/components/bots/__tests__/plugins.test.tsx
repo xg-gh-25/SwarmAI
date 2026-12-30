@@ -3,7 +3,9 @@
  *
  * Invariants under test:
  *   - one line in the list (../plugins) is all: its row, page, settings, card on the "add" page,
- *     line on the overview and the name of its folder in "Get back" are there;
+ *     line on the overview and the name of its folder in "Get back" are there; so are what waits
+ *     because of it, its refresh, and its part of the settings of any Bot that reads what it reads;
+ *   - a Bot that reads two things has the parts of both plugins, whatever page draws it;
  *   - its page is loaded when it is opened, not before;
  *   - a part of it that throws says so in its own place: the roster, the other Bots and the rest
  *     of the page work, and the next Bot opened starts clean;
@@ -16,11 +18,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import i18n from '../../../i18n';
 import { storeBackupService } from '../../../services/storeBackup';
 import GetBack from '../../settings/app/GetBack';
+import type { BotDetail } from '../../../services/bots';
 import type { BotPlugin } from '../botPlugin';
-import { openBots, row, serve } from './harness';
+import { detail, openBots, row, serve } from './harness';
 
 /** What the made-up plugin does: `breaks` names the part that throws. */
-const world = vi.hoisted(() => ({ breaks: '', loaded: [] as string[], asked: [] as string[] }));
+const world = vi.hoisted(() => ({ breaks: '', loaded: [] as string[], asked: [] as string[], refreshed: [] as string[] }));
 const part = (name: string) => {
   world.asked.push(name);
   if (world.breaks === name) throw new Error(`${name} broke`);
@@ -30,24 +33,29 @@ const opened = <P,>(name: string, Of: (p: P) => React.ReactNode) =>
 const makeParts = () => ({
   Page: opened<{ id: string }>('page', ({ id }) => <p data-testid="weather-page">Page of {id}</p>),
   Settings: opened<{ id: string }>('settings', ({ id }) => <p data-testid="weather-settings">Settings of {id}</p>),
+  adds: { to: (bot: BotDetail) => bot.definition.inputs.includes('forecast'),
+    Group: opened<{ id: string }>('group', ({ id }) => <p data-testid="weather-group">Where {id} looks at the sky</p>) },
   AddCard: opened<{ onAdded: (id: string) => void }>('card', ({ onAdded }) => <button data-testid="weather-add" onClick={() => onAdded('weather')}>Add</button>),
 });
 /** Made before the shared modules load, which read the list as they do. */
-const weather = vi.hoisted(() => ({ ids: ['weather', 'tides'], icon: 'cloud', hue: 5, storeNames: { 'Services/weather': 'ui.Settings.storeLibrary' } }) as unknown as BotPlugin);
+const weather = vi.hoisted(() => ({ ids: ['weather', 'tides'], icon: 'cloud', hue: 5, storeNames: { 'Services/weather': 'ui.Settings.storeLibrary' },
+  waits: [{ kind: 'storm', text: (form: string, n: number) => (form === 'sec' ? 'Storms' : `${n} storms to look at`), look: { hue: 3, icon: 'thunderstorm' } }] }) as unknown as BotPlugin);
 // the one line in the list
 vi.mock('../plugins', async (real) => ({ ...(await real<object>()), weather }));
 Object.assign(weather, {
   name: () => { part('name'); return 'Weather'; },
   line: (r) => { part('line'); return `${String(r.status_params?.rain)} mm of rain`; },
   useHome: (r) => { part('home'); return { text: 'Take an umbrella', sub: `${String(r.status_params?.rain)} mm` }; },
-} satisfies Pick<BotPlugin, 'name' | 'line' | 'useHome'>);
+  Waiting: ({ row: r }) => <p data-testid="weather-waiting">{r.name}: {r.row?.waits.storm} storms</p>,
+  refresh: { of: (id, bot) => id === 'weather' || !!bot?.definition.inputs.includes('forecast'), run: async (id) => { world.refreshed.push(id); }, reads: 'bots' },
+} satisfies Pick<BotPlugin, 'name' | 'line' | 'useHome' | 'Waiting' | 'refresh'>);
 
-const ROW = row('weather', { kind: 'channel', group: 'external', name: undefined, status_params: { rain: 7 } });
+const ROW = row('weather', { plugin: 'weather', kind: 'channel', group: 'external', name: undefined, status_params: { rain: 7 } });
 const OTHER = row('signals', { kind: 'channel', group: 'external', name: undefined, fresh: 2 });
 const byId = (id: string) => screen.getByTestId(id);
 const open = async (id: string) => fireEvent.click(await screen.findByTestId(`bots-item-${id}`));
 
-beforeEach(() => { Object.assign(world, { breaks: '', loaded: [], asked: [] }); Object.assign(weather, makeParts()); });
+beforeEach(() => { Object.assign(world, { breaks: '', loaded: [], asked: [], refreshed: [] }); Object.assign(weather, makeParts()); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('one line in the list', () => {
@@ -72,6 +80,42 @@ describe('one line in the list', () => {
     expect(await screen.findByTestId('weather-page')).toBeTruthy();
   });
 
+  it('gives what waits its number, its section and its words, and its page a refresh', async () => {
+    const { bots } = serve({ roster: [{ ...ROW, attention_count: 2, waits: { storm: 2 } }, row('ops', { attention_count: 1, waits: { escalation: 1 } })],
+      details: [detail('ops')] });
+    openBots();
+    expect((await screen.findByTestId('weather-waiting')).textContent).toBe('Weather: 2 storms');
+    expect(document.querySelector('.lk-tally')!.textContent).toContain('2 storms to look at');
+    await open('weather');
+    await screen.findByTestId('weather-page');
+    const reads = bots.roster.mock.calls.length;
+    fireEvent.click(byId('bots-refresh'));
+    await waitFor(() => expect(world.refreshed).toEqual(['weather']));
+    await waitFor(() => expect(bots.roster.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it('gives a Bot of the person\'s its part of the settings; one that reads two things has both', async () => {
+    const reads = (id: string, inputs: string[]) => detail(id, { definition: { ...detail(id).definition, inputs }, accepted: { ...detail(id).accepted, inputs } });
+    const { bots } = serve({ roster: [row('two'), row('one'), row('none')],
+      details: [reads('two', ['code_review', 'forecast']), reads('one', ['forecast']), reads('none', ['calendar'])] });
+    openBots({ target: { bot: 'two', tab: 'settings' } });
+    expect((await screen.findByTestId('weather-group')).textContent).toBe('Where two looks at the sky');
+    expect(await screen.findByTestId('bots-review-sources')).toBeTruthy();
+    expect(byId('bot-settings-review')).toBeTruthy();
+    fireEvent.click(byId('bots-gear'));
+    fireEvent.click(await screen.findByTestId('bots-refresh'));                    // asks both to read again
+    await waitFor(() => expect(world.refreshed).toEqual(['two']));
+    expect(bots.refreshReviews).toHaveBeenCalledWith('two');
+    for (const [id, has] of [['one', true], ['none', false]] as const) {
+      await open(id);
+      if (!screen.queryByTestId('bot-gear')) fireEvent.click(await screen.findByTestId('bots-gear'));
+      await waitFor(() => expect(byId('bots-work').getAttribute('data-bot')).toBe(id));
+      await screen.findByTestId('bot-settings');
+      await waitFor(() => expect(!!screen.queryByTestId('weather-group')).toBe(has));
+      expect(screen.queryByTestId('bots-review-sources')).toBeNull();
+    }
+  });
+
   it('gives its folder a name in "Get back"', async () => {
     vi.spyOn(storeBackupService, 'files').mockResolvedValue({ snapshot: 's1', path: '', total: 1, cut: false,
       entries: [{ name: 'Services/weather', path: 'Services/weather', kind: 'folder', size: null, exists: true }] });
@@ -87,8 +131,8 @@ describe('one that breaks costs only itself', () => {
   const works = async () => {
     await open('signals');
     await waitFor(() => expect(byId('bots-work').getAttribute('data-bot')).toBe('signals'));
+    expect(await screen.findByTestId('bot-title')).toBeTruthy();
     expect(screen.queryByTestId('overlay-panel-error')).toBeNull();
-    expect(byId('bot-title')).toBeTruthy();
   };
 
   it('its page: said there, with the roster and the other Bots working', async () => {
@@ -152,11 +196,11 @@ describe('one that breaks costs only itself', () => {
 });
 
 describe('one that could not start', () => {
-  const DEAD = { ...ROW, status: 'offline', status_code: 'failed_to_load', status_reason: 'No module named clouds', status_params: {}, attention_count: null } as unknown as typeof ROW;
+  const DEAD = { ...ROW, status: 'not_started', status_code: 'failed_to_load', status_reason: 'It could not start: x', status_params: { step: 'load', error: 'ModuleNotFoundError' }, attention_count: 0 } as unknown as typeof ROW;
   afterEach(async () => { await i18n.changeLanguage('en'); });
 
-  it.each([['en', 'Could not start', 'Weather could not start', 'The reason: No module named clouds', 'Weather: It could not start: No module named clouds'],
-    ['zh', '没能启动', 'Weather没能启动', '原因：No module named clouds', 'Weather：没能启动：No module named clouds']])(
+  it.each([['en', 'Could not start', 'Weather could not start', 'The reason: its code could not be loaded (ModuleNotFoundError)', 'Weather: It could not start: its code could not be loaded (ModuleNotFoundError)'],
+    ['zh', '没能启动', 'Weather没能启动', '原因：它的代码加载不了（ModuleNotFoundError）', 'Weather：没能启动：它的代码加载不了（ModuleNotFoundError）']])(
     'says so and why (%s), and nothing of it is loaded', async (lang, state, title, reason, onOverview) => {
       await i18n.changeLanguage(lang);
       serve({ roster: [DEAD, OTHER] });
@@ -206,11 +250,5 @@ describe('one that could not start', () => {
     bots.roster.mockRejectedValue(new Error('down'));
     openBots({ target: { bot: ':add' } });
     expect(await screen.findByTestId('weather-add')).toBeTruthy();
-  });
-
-  it('the reason in the code\'s own words comes before the backend\'s sentence', async () => {
-    serve({ roster: [{ ...DEAD, status_reason: 'It could not start: x', status_params: { reason: 'x' } }] });
-    openBots({ target: { bot: 'weather' } });
-    expect((await screen.findByTestId('bot-calm')).textContent).toContain('The reason: x');
   });
 });

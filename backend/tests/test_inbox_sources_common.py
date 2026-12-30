@@ -14,7 +14,7 @@ from core.inbox.models import ThreadRef
 from core.inbox.sources import credentials
 from core.inbox.sources.base import SourceConfig, registered_kinds
 from core.inbox.sources.common import ReadToolRefused, ToolGate, matches_sent, normalize_text, strip_mail_quotes
-from core.inbox.sources.github import GitHubSource
+from bot_plugins.github.source import GitHubSource
 from core.inbox.sources.mail import ImapSmtpSource, OutlookMcpSource
 from core.inbox.sources.slack import SlackMcpSource, SlackWebSource
 from tests import test_inbox_source_github as gh_t
@@ -26,8 +26,8 @@ from tests.inbox_source_fakes import FakeImap
 
 def test_the_loader_registers_all_kinds(monkeypatch):
     from core.inbox import store
-    monkeypatch.setattr(store, "_loaded", False)   # inbox_fakes.install leaves it True
-    store.ensure_sources_loaded()
+    monkeypatch.setattr(store, "_modules", None)   # inbox_fakes.install leaves it True
+    store.source_modules()
 
     kinds = set(registered_kinds())
     assert {"slack", "mail", "github", "feed"} <= kinds

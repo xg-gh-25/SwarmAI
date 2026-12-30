@@ -5,19 +5,24 @@
 The records a wake reads and the person sets (``KINDS``):
 
 - a Bot's ``goal.jsonl``, ``accepted.json``, ``state.json`` (paused, resumed),
-  ``watch.json`` and ``publish.json`` (whether a review Bot publishes its comments;
-  ``core.bots.store``, in its protected store);
+  ``watch.json`` and the choices a wake reads (``manifest.Choice`` with ``stops``: whether a
+  review Bot publishes its comments; ``core.bots.store``, in its protected store);
 - the Bot's definition ``Bots/<id>/bot.yaml`` in the workspace, once the Bot has an
   acceptance (a draft's is not a running Bot's: the enable form checks it by its sha).
 
-The Inbox Bot's ``auto_reply.json`` (``core.inbox.auto_reply.settings``) has its rows here too,
-but is no record a wake reads: a change made elsewhere turns automatic replies off (``standing``)
-and stops no Bot.
+**The other rule.** A choice whose manifest says ``stops`` False (automatic replies) has its rows
+here too, but is no record a wake reads: a change made elsewhere turns it off (``standing``), stops
+no Bot and is in no ``changed`` and no ``confirm``. Were it there, confirming a Bot's records would
+turn on what somebody else wrote.
 
 Rows of the ``policy`` and ``visibility`` kinds that earlier versions wrote are left in the
-table and stop no Bot. ``policy.json`` is read for one value only, a review Bot's publish
-choice (``core.bots.store.publishes``), and counts only while it is the file its last row
+table and stop no Bot. A file an older version kept a choice in (``Choice.before``) is read for that
+one value (``core.bots.store.chosen``), and counts only while it is the file its last row
 says (``standing``).
+
+**While a plugin the Bot needs did not start, nothing is confirmed** (``store.whole``): what its
+records mean cannot be read then, and a confirm would lose what only the plugin keeps (since when a
+review Bot reviews every change).
 
 They are written only by the caller-checked Bot routes and the product template's seed --
 all through ``core.bots.store`` (the definition
@@ -46,7 +51,7 @@ files as they are then); after that a missing row means the row could not be wri
 without it -- each waits for the person's confirm. A missing file is not a change for a
 record whose absence starts nothing or narrows what the Bot does (no goal: its default
 goal; no acceptance or definition: the Bot is not started; no watch list: nothing extra
-is told), but it is for ``state`` and ``publish`` once a row says
+is told), but it is for ``state`` and a choice (``Choice.missing_is_change``) once a row says
 it existed (a removed ``state.json`` would resume a paused Bot; every acceptance writes one
 when there is none, so an accepted Bot always has it. A removed ``publish.json`` is a
 choice taken away). A file that cannot be read (its permissions, a disk error) makes the check
@@ -69,27 +74,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from core.bots import plugins
+
 logger = logging.getLogger(__name__)
 
 #: the protected records (module docstring)
-KINDS = ("goal", "accepted", "state", "watch", "publish", "definition")
-#: a Bot's own records in its protected store (what a failed enable puts back)
-STORE_KINDS = ("goal", "accepted", "state", "watch", "publish")
+STORE_KINDS = ("goal", "accepted", "state", "watch", *(c.kind for c in plugins.choices().values() if c.stops))
+#: ``STORE_KINDS``: a Bot's own records in its protected store (what a failed enable puts back)
+KINDS = (*STORE_KINDS, "definition")
 #: the kinds of schema v31 still checked (``baseline``); v32 added the others (``baseline_v32``)
 V31_KINDS = ("goal", "accepted")
-_FILES = {"goal": "goal.jsonl", "accepted": "accepted.json",
-          "state": "state.json", "watch": "watch.json", "publish": "publish.json",
-          "policy": "policy.json",      # an older version's: ``standing`` only
-          "auto_reply": "auto_reply.json"}
+_FILES = {"goal": "goal.jsonl", "accepted": "accepted.json", "state": "state.json", "watch": "watch.json",
+          **{c.kind: c.file for c in plugins.choices().values()},
+          # an older version's, under the name of its file: ``standing`` only
+          **{Path(c.before[0]).stem: c.before[0] for c in plugins.choices().values() if c.before}}
 #: a missing file of these kinds is a change once a row says it existed (a removed
-#: ``state.json`` would resume a paused Bot; every acceptance writes one, ``store.accept``;
-#: a removed ``publish.json`` is a choice taken away, ``store.publishes``)
-_MISSING_IS_CHANGE = frozenset({"state", "publish"})
+#: ``state.json`` would resume a paused Bot; every acceptance writes one, ``store.accept``)
+_MISSING_IS_CHANGE = frozenset({"state", *(c.kind for c in plugins.choices().values() if c.missing_is_change)})
 #: how the Bot page and Needs You name a record
 WORDS = {"goal": "its goal",
          "accepted": "what you accepted (SOP, inputs)",
          "state": "whether it is paused", "watch": "the people and projects it watches",
-         "publish": "whether it publishes its comments",
+         **{c.kind: c.words for c in plugins.choices().values() if c.stops},
          "definition": "its definition (bot.yaml)"}
 #: how long a record file may be unreadable before it is reported as changed
 UNREADABLE_BOUND_S = 15 * 60
@@ -253,14 +259,16 @@ def changed(bot_id: str) -> list[str]:
 
 def confirm(bot_id: str) -> list[str]:
     """The person looked at the records on the Bots page and keeps them: every changed one
-    becomes the latest row. A definition naming ``review.every_change_from`` counts from this
-    moment (``store.confirm_every_change``), written before the rows: stopped in between, the
-    definition still waits for a confirm. Returns the kinds confirmed. Raises RecordsUnchecked."""
+    becomes the latest row. What a plugin keeps with the acceptance follows the definition as it is now
+    (``store.confirm_kept``), written before the rows: stopped in between, the
+    definition still waits for a confirm. Returns the kinds confirmed. Raises RecordsUnchecked, and
+    ``plugins.NotStarted`` (nothing is written)."""
     from core.bots import store
+    store.whole(bot_id)
     with WRITE_LOCK:
         kinds = changed(bot_id)
         if {"definition", "accepted"} & set(kinds):
-            store.confirm_every_change(bot_id, trust="accepted" not in kinds)
+            store.confirm_kept(bot_id, trust="accepted" not in kinds)
         for kind in kinds:
             if not note(bot_id, kind):
                 raise RecordsUnchecked(f"the {kind} of {bot_id} could not be recorded")

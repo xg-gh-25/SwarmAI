@@ -11,7 +11,8 @@ from datetime import date
 
 from core.bots import ledger, runner, store
 from core.bots.definition import load_bot
-from core.bots.templates import INBOX_BOT, seed_inbox_bot, template_dir
+from bot_plugins.inbox.template import INBOX_BOT, seed_if_connected, seed_inbox_bot
+from core.bots.templates import template_dirs
 from core.inbox import connect
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
@@ -25,18 +26,18 @@ async def test_connecting_conversation_source_seeds_inbox_bot(tmp_path, monkeypa
     assert row["category"] == "conversation"
     folder = ws / "Bots" / INBOX_BOT
     for name in ("bot.yaml", "SOP.md"):
-        assert (folder / name).read_bytes() == (template_dir() / name).read_bytes()
+        assert (folder / name).read_bytes() == (template_dirs()["inbox"] / name).read_bytes()
     defn = load_bot(ws, INBOX_BOT)
     assert defn.problems == [] and defn.inputs == ["inbox"]
     assert defn.timers == ["08:30"] and defn.wakes_on_input("inbox")
     accepted = store.get_accepted(INBOX_BOT)
-    assert accepted["sop"]["text"] == (template_dir() / "SOP.md").read_text(encoding="utf-8")
+    assert accepted["sop"]["text"] == (template_dirs()["inbox"] / "SOP.md").read_text(encoding="utf-8")
     # a person who connected before Bots shipped gets it at the next start
     second = tmp_path / "second"
     second.mkdir()
     monkeypatch.setenv("SWARM_WORKSPACE", str(second))
     monkeypatch.setattr(store, "has_records", lambda bot_id: False)
-    await connect.seed_if_connected()
+    await seed_if_connected()
     assert (second / "Bots" / INBOX_BOT / "bot.yaml").is_file()
 
 
@@ -127,6 +128,6 @@ def test_no_autotodo_bot_is_shipped_or_seeded_at_startup():
     assert importlib.util.find_spec("core.todo_bot_input") is None
     main = (backend / "main.py").read_text(encoding="utf-8").lower()
     assert "autotodo" not in main and "todo_bot_input" not in main
-    sop = (template_dir() / "SOP.md").read_text(encoding="utf-8")
+    sop = (template_dirs()["inbox"] / "SOP.md").read_text(encoding="utf-8")
     for action in ("create_todo", "hand_off_todo", "close_todo", "update_todo"):
         assert action not in sop, action

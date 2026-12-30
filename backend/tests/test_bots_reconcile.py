@@ -34,6 +34,7 @@ from typing import Any, Optional
 
 import pytest
 
+from bot_plugins.review import sources as review_inputs
 from core.bots import inputs, ledger, research, runner, store, triggers
 from core.bots.inputs import BotMessage, BotThread, Participant
 from core.inbox.sources.base import SourceAuthError
@@ -509,7 +510,7 @@ def test_a_follow_up_no_wake_will_review_is_not_outstanding(monkeypatch):
     assert review.left_follow_ups([BotThread(id=tid, input="code_review", ref={"follow": 1})], []) == [tid]
     # the review input's cursor is built from it: what the runtime asks the sources about
     view = inputs.BotView(bot_id=BOT, definition=None, records=[*records, left], summary={})
-    assert inputs.REVIEW_SOURCES.cursor_of(view)["follow"] == {}
+    assert review_inputs.REVIEW_SOURCES.cursor_of(view)["follow"] == {}
 
 
 def test_a_check_and_a_start_leave_a_bot_with_a_running_wake_alone(tmp_path, monkeypatch, session, recall):

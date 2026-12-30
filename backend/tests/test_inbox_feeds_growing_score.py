@@ -1,4 +1,4 @@
-"""Feeds whose items qualify by a score that grows (``core.inbox.feeds.GROWING_SCORE``).
+"""Feeds whose items qualify by a score that grows (``bot_plugins.signals.feeds.GROWING_SCORE``).
 
 The pull tests drive the real path: config.yaml -> ``runner.pull_source`` -> the feed source
 -> the fetcher -> the store. Only the HTTP hosts are faked, with an ``httpx`` transport that
@@ -15,11 +15,12 @@ import httpx
 import pytest
 import yaml
 
+from bot_plugins.signals import messages as signals
 from core.inbox import runner, store, triage
-from core.inbox.feeds import ADAPTER_MAP, GROWING_SCORE, github_rising, github_trending, hacker_news, hugging_face
+from bot_plugins.signals.feeds import ADAPTER_MAP, GROWING_SCORE, github_rising, github_trending, hacker_news, hugging_face
 from core.inbox.models import Lane, Message, ThreadRef, TriageResult
 from core.inbox.sources.base import SourceConfig
-from core.inbox.sources.feeds import AllFeedsSource
+from bot_plugins.signals.source import AllFeedsSource
 from jobs.models import DEFAULT_MEMBERS, Feed, FeedType, RawSignal
 from tests import inbox_fakes as fx
 
@@ -90,9 +91,9 @@ async def inbox(tmp_path, monkeypatch):
     async def pull(*feeds: dict) -> dict[str, dict]:
         from database import db
         path.write_text(yaml.safe_dump({"feeds": list(feeds)}), encoding="utf-8")
-        if not await store.sync_feed_source():
+        if not await signals.sync_feed_source():
             return {}
-        assert await runner.pull_source(await db.inbox_get_source(store.FEED_SOURCE_ID)) == "ok"
+        assert await runner.pull_source(await db.inbox_get_source(signals.FEED_SOURCE_ID)) == "ok"
         rows = await db._inbox_fetch(f"SELECT {', '.join(db.INBOX_ITEM_COLS)} FROM inbox_items", (), db.INBOX_ITEM_COLS)
         return {r["url"]: r for r in rows}
 
@@ -176,7 +177,7 @@ def test_only_the_scored_feeds_ignore_the_cursor():
 # ── heat ─────────────────────────────────────────────────────────────────────
 
 def _row(url: str, heat=None) -> dict:
-    return store.message_to_item_row(store.FEED_SOURCE_ID, Message(
+    return store.message_to_item_row(signals.FEED_SOURCE_ID, Message(
         external_id=url, thread=ThreadRef("feed:x", {"url": url}), author_id="a", author_name="a",
         received_at=NOW, text="t", url=url, title="t", extra={} if heat is None else {"heat": heat}), Lane.TREND, None)
 
@@ -404,7 +405,7 @@ def test_one_failing_hugging_face_list_keeps_the_other(monkeypatch, broken, unit
 # ── a new workspace, and the settings ────────────────────────────────────────
 
 def test_a_new_workspace_watches_both_and_an_existing_config_is_kept(tmp_path):
-    from core.inbox.feeds.config import parse_sources
+    from bot_plugins.signals.feeds.config import parse_sources
     from core.swarm_workspace_manager import SwarmWorkspaceManager
     provision = SwarmWorkspaceManager()._provision_job_system
     path = tmp_path / "Services" / "swarm-jobs" / "config.yaml"

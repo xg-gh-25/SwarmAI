@@ -1,0 +1,16 @@
+/* External Signals' page; what the pages share is in components/bots/bots.css. */
+/* ── External Signals: a front page ── */
+.lk-focus.bt-lead { display: flex; flex-direction: column; align-items: flex-start; margin-bottom: 14px; padding: 20px 24px; }
+.bt-lead h3 { margin: 10px 0 6px; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); }
+.bt-lead p { max-width: 62em; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.bt-seconds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; }
+.bt-second { display: flex; flex-direction: column; min-width: 0; padding: 16px 16px 12px 18px; }
+.bt-second-top { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
+.bt-second h3 { margin: 6px 0 4px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
+.bt-second p { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
+.bt-headline { text-align: left; }
+.bt-headline:hover { color: var(--bt-link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+/* the entries a pick cites */
+.bt-srcs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; width: 100%; max-width: 62em; margin: 8px 0 0 -8px; }
+.bt-heat { flex: none; font-size: var(--text-small); line-height: var(--text-small--line-height); font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
+.bt-day-name { padding: 12px 18px 0; font-size: var(--text-small); line-height: var(--text-small--line-height); font-weight: 600; color: var(--color-text-muted); }

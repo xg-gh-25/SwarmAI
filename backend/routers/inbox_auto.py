@@ -11,6 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 
 from core import caller_identity
+from core.bots import plugins
 from core.inbox import store
 from core.inbox.auto_reply import engine, settings as person, views
 from schemas.inbox_auto import (
@@ -52,6 +53,8 @@ async def put_settings(body: AutoSettingsIn, request: Request) -> AutoOut:
         now = await store.run_blocking(lambda: person.save(**changes))
     except person.SettingsError as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "value": exc.value, "message": str(exc)})
+    except plugins.NotStarted as exc:
+        raise exc.answer()
     if now.mode != "on":
         # after it is written: a send that has not begun finds it, one that waits is stopped
         await engine.stop_all("turned_off")

@@ -22,7 +22,8 @@ from httpx import ASGITransport, AsyncClient
 from core.bots import inputs, ledger, record_hashes, runner, store
 from core.bots.definition import load_bot
 from core.bots.executor import record
-from core.bots.templates import INBOX_BOT, seed_inbox_bot, template_dir
+from bot_plugins.inbox.template import INBOX_BOT, seed_inbox_bot
+from core.bots.templates import template_dirs
 from core.inbox import bot_input
 from core.inbox import store as inbox_store
 from core.inbox.calendar_input import CalendarAdapter, event_thread_id
@@ -342,7 +343,7 @@ async def test_template_adds_calendar_only_with_outlook_source(tmp_path, monkeyp
     ws = ib.make_workspace(tmp_path, monkeypatch)
     assert seed_inbox_bot(ws) == "created"          # no Outlook mail source
     folder = ws / "Bots" / INBOX_BOT
-    assert (folder / "bot.yaml").read_bytes() == (template_dir() / "bot.yaml").read_bytes()
+    assert (folder / "bot.yaml").read_bytes() == (template_dirs()["inbox"] / "bot.yaml").read_bytes()
     assert load_bot(ws, INBOX_BOT).inputs == ["inbox"]
     assert store.get_accepted(INBOX_BOT)["inputs"] == ["inbox"]
     # with an Outlook mail source: calendar is the second input, accepted with the SOP
@@ -354,7 +355,7 @@ async def test_template_adds_calendar_only_with_outlook_source(tmp_path, monkeyp
     text = (other / "Bots" / INBOX_BOT / "bot.yaml").read_text(encoding="utf-8")
     assert "inputs: [inbox, calendar]\n" in text
     assert text.replace("inputs: [inbox, calendar]", "inputs: [inbox]") == \
-        (template_dir() / "bot.yaml").read_text(encoding="utf-8"), "nothing else differs"
+        (template_dirs()["inbox"] / "bot.yaml").read_text(encoding="utf-8"), "nothing else differs"
     assert load_bot(other, INBOX_BOT).inputs == ["inbox", "calendar"]
     assert store.get_accepted(INBOX_BOT)["inputs"] == ["inbox", "calendar"]
     # an existing Bot is not rewritten when an Outlook source comes later
@@ -401,6 +402,8 @@ async def test_add_calendar_route_is_the_persons(tmp_path, monkeypatch):
     before = yaml_path.read_text(encoding="utf-8")
     accepted = store.get_accepted(INBOX_BOT)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     who = with_caller(app, AGENT)
     url = f"/api/bots/{INBOX_BOT}/inputs/calendar"
@@ -527,7 +530,11 @@ def test_a_broken_template_raises_before_anything_is_made(tmp_path, monkeypatch)
     from core.bots import templates
     ws = ib.make_workspace(tmp_path, monkeypatch)
     for broken in (b"inputs: [inbox\n", b"- just a list\n"):
-        monkeypatch.setattr(templates, "definition_bytes", lambda source, calendar, b=broken: b)
+        source = tmp_path / "template"
+        source.mkdir(exist_ok=True)
+        (source / "bot.yaml").write_bytes(broken)
+        (source / "SOP.md").write_text("Do it.\n")
+        monkeypatch.setattr(templates, "template_dirs", lambda: {INBOX_BOT: source})
         try:
             seed_inbox_bot(ws, calendar=False)
             raise AssertionError("not refused")

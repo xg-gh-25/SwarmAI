@@ -4,13 +4,13 @@ For each action research proposed, the executor asks ``actions.decide`` (a pure 
 of the action and the reader's facts) and then:
 
 - ``allow``: runs the action's backend function (``_ACTIONS``, one per action of
-  ``actions.ACTIONS`` except the review actions, which ``core.bots.review`` takes on the
-  change under review: research cannot propose those);
+  ``actions.ACTIONS`` except ``actions.WORK_ACTIONS``, which a plugin's work takes on its own
+  threads: research cannot propose those);
 - ``hold``: runs nothing; the action is recorded as prepared for the person. These are the
   actions that reach outside as the person (``actions.OUTWARD``: ``send_reply``, whose
-  draft the person sends in the app, and a review's publish and resolve): a Bot's session
-  is unattended, so nobody can approve them there (a review's publish runs when the person
-  chose it for that Bot beforehand);
+  draft the person sends in the app, and what a plugin declares ``as_you``): a Bot's session
+  is unattended, so nobody can approve them there (one whose choice the person made for that Bot
+  beforehand runs);
 - ``refuse``: runs nothing; recorded with the reason (not an action, or a thread the Bot
   was not shown).
 
@@ -22,10 +22,6 @@ The actions:
 - ``notify_self`` — the thread goes into the wake's one message to the person
   (``send_wake_message``);
 - ``track_item`` / ``close_item`` — an ``open`` / ``close`` ledger record;
-- ``draft_review`` / ``publish_review`` / ``resolve_review`` — a review's own actions,
-  taken on the change a review thread is by ``core.bots.review`` (decided by
-  ``actions.decide`` too, never proposed by research); the wake's message tells each
-  review that needs the person;
 - ``escalate`` / ``propose_sop_change`` — an ``escalation``
   ledger record (the SOP text kept as a proposal in the protected store), shown as the
   Bot's one Needs You REVIEW item; nothing changes until the person acts. Its id is the
@@ -58,11 +54,8 @@ close of one.
 ``execute_actions`` and, on a wake that ends before research, by the runner): the
 person's direct message (``core.bots.dm``: fields and a link; the recipient from the owner resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
 needs the person today, design §8.2 A), then the open-loop reminders due
-(``WakeContext.reminders``: who, what, due, the action and a link), then the reviews
-that wait for the person (``WakeContext.review_told``: the change, how many comments were
-published or drafted for them to publish and why, the findings only for them, the comments that look fixed for
-them to resolve, or that its review failed its last try and is not tried again; numbers and ids, never a comment's
-text), then each thread
+(``WakeContext.reminders``: who, what, due, the action and a link), then what a plugin's work leaves for the
+person (``WakeContext.told_work``), then each thread
 to know: the ones ``notify_self`` named and the ones the person watches (``WakeContext.watched``, §8.2 D). A thread is told
 once per set of its facts (``facts_sha``; ``WakeContext.told``, from the ledger's earlier
 delivered messages). Nothing to tell: no message. No owner id, a delivery that fails or
@@ -73,13 +66,12 @@ It is also the only writer of the Bot's ledger (``record`` → ``ledger.append_r
 a wake writes through its context, ``WakeContext.arecord``, on the ``bots`` pool and never
 on the event loop). The page's
 answers to an escalation (``close_escalation``, ``close_escalations_for_proposal``) are
-ledger records too, so they are written here, and so are the person's choices on a review
-Bot's Work page (``record_review_choice``).
+ledger records too, so they are written here.
 
 Public: ``WakeContext``, ``execute_actions``, ``send_wake_message``, ``facts_sha``,
 ``record``, ``close_escalation``, ``close_escalations_for_proposal``,
 ``run_loop_activity``, ``ReminderPlan``, ``remind_loops``, ``settle_reminders``,
-``close_loop``, ``close_tracked``, ``record_review_choice``.
+``close_loop``, ``close_tracked``.
 """
 from __future__ import annotations
 
@@ -93,7 +85,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
-from core.bots import ledger
+from core.bots import ledger, plugins
 from core.bots.actions import ALLOW, HOLD, PROPOSALS, decide
 from core.bots.definition import BotDefinition
 from core.bots.inputs import BotThread, adapter_for
@@ -133,9 +125,9 @@ class WakeContext:
     weekly: Optional[dict] = None
     #: the escalations open when the wake began (one already asked is not asked again)
     open_escalations: list[dict] = field(default_factory=list)
-    #: the reviews the wake's message tells (``core.bots.review``): each ``{thread,
-    #: author, change, revision, comments, for_you, published, unclear, not_sent, why}``, numbers and ids only
-    review_told: list[dict] = field(default_factory=list)
+    #: what the wake's message tells of a plugin's work, by the work's name: each a ``{"thread", ...}``
+    #: its ``contract.Work.lines`` words, numbers and ids only
+    told_work: dict[str, list[dict]] = field(default_factory=dict)
 
     def record(self, kind: str, **fields: Any) -> dict:
         """Write one record (blocking: a wake calls ``arecord``)."""
@@ -210,12 +202,6 @@ def _dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
     return items
 
 
-_MEASURE_EN = {"handled_by_hand_share": "handled by hand", "misrouted": "misrouted",
-               "stored_p90_s": "arrival to Inbox p90", "draft_ready_p90_s": "arrival to draft p90",
-               "sent_unedited_share": "drafts sent unedited"}
-_MEASURE_ZH = {"handled_by_hand_share": "你亲手处理的比例", "misrouted": "分错",
-               "stored_p90_s": "到达到进 Inbox p90", "draft_ready_p90_s": "到达到草稿备好 p90",
-               "sent_unedited_share": "草稿原样发出"}
 _WEEKLY_EN = {"title": "{name} · this week's report", "line": "baseline {b} · this week {t}",
               "vs_baseline": "{d} vs baseline", "vs_last": "{d} vs last week", "none": "none"}
 _WEEKLY_ZH = {"title": "{name} · 本周周报", "line": "基线 {b} · 本周 {t}",
@@ -242,11 +228,13 @@ def _weekly_dm_items(ctx: WakeContext, weekly: dict) -> list:
     """The message's lines for the week's report: each measure's baseline, this week and the
     change, numbers only (design 2026-12-01-bot-weekly-report §4); every line opens the Bot."""
     from core.bots.dm import DMItem, report_link
+    from core.bots import report
     from core.ui_language import text
     items = []
     for row in weekly.get("rows") or []:
         name, unit = str(row.get("measure")), row.get("unit")
-        label = text(_MEASURE_EN, _MEASURE_ZH, name) if name in _MEASURE_EN else name
+        measure = report.measure_of(name)
+        label = text(*({0: w} for w in measure.words), 0) if measure and measure.words else name
         base = row.get("baseline")
         line = text(_WEEKLY_EN, _WEEKLY_ZH, "line",
                     b=_fmt_measure(unit, base) if base is not None else text(_WEEKLY_EN, _WEEKLY_ZH, "none"),
@@ -256,57 +244,6 @@ def _weekly_dm_items(ctx: WakeContext, weekly: dict) -> list:
             line += " · " + text(_WEEKLY_EN, _WEEKLY_ZH, key, d=_fmt_measure(unit, row["delta"], True))
         items.append(DMItem(who=label, what=line, due="", action="", link=report_link(ctx.bot_id)))
     return items
-
-
-def _review_dm_items(ctx: WakeContext, reviews: list[dict]) -> list:
-    """The message's lines for the reviews it tells (``core.bots.review``): the change, how
-    many comments were published or drafted for you to publish, how many findings only you hear about,
-    the comments that look fixed for you to resolve, and why; numbers and ids, never a comment's text (the person reads
-    those in the review system, and the findings for them on the Bot page)."""
-    from core.bots.dm import DMItem, open_link
-    from core.ui_language import text
-    items = []
-    for r in reviews:
-        state = "given_up" if r.get("given_up") else "published" if r.get("published") else \
-            "unclear" if r.get("unclear") else "drafted" if r.get("drafted") else "none"
-        what = text(_REVIEW_EN, _REVIEW_ZH, state,
-                    change=_dm_text(r.get("change")), rev=r.get("revision"),
-                    n=int(r.get("given_up") or r.get("comments") or 0))
-        if r.get("for_you"):
-            what += text(_REVIEW_EN, _REVIEW_ZH, "for_you", n=int(r["for_you"]))
-        if r.get("resolve_held"):
-            what += text(_REVIEW_EN, _REVIEW_ZH, "resolve_held", n=int(r["resolve_held"]))
-        action = text(_REVIEW_EN, _REVIEW_ZH, "action")
-        if r.get("not_sent"):       # a field of its own: the message cuts each one short (core.bots.dm)
-            action = text(_REVIEW_EN, _REVIEW_ZH, "not_sent", why=_dm_text(str(r["not_sent"])[:200]))
-        elif r.get("why"):
-            what += " · " + _dm_text(str(r["why"])[:200])
-        items.append(DMItem(who=_dm_text(r.get("author")) or "", what=what, due="",
-                            action=action,
-                            link=open_link(ctx.bot_id, str(r.get("thread")))))
-    return items
-
-
-_REVIEW_EN = {"drafted": "review of {change} rev {rev}: {n} comment(s) drafted for you to publish",
-              "published": "review of {change} rev {rev}: {n} comment(s) published",
-              "unclear": "review of {change} rev {rev}: {n} comment(s) written, published or not is unclear",
-              "none": "review of {change} rev {rev}: no comment written",
-              "given_up": "review of {change} rev {rev}: failed {n} times, not tried again "
-                          "until you resume the Bot",
-              "for_you": "; {n} finding(s) for you only (lower confidence)",
-              "resolve_held": "; {n} of its own comment(s) look fixed: resolve them yourself",
-              "not_sent": "not sent: {why}",
-              "action": "look at it in the review system and on the Bot page"}
-_REVIEW_ZH = {"drafted": "{change} 第 {rev} 版的评审：写好 {n} 条草稿评论，等你发布",
-              "published": "{change} 第 {rev} 版的评审：已发布 {n} 条评论",
-              "unclear": "{change} 第 {rev} 版的评审：写好 {n} 条评论，发没发出去不清楚",
-              "none": "{change} 第 {rev} 版的评审：没写评论",
-              "given_up": "{change} 第 {rev} 版的评审：失败 {n} 次，恢复 Bot 之前不再重试",
-              "for_you": "；另有 {n} 条只给你看（置信度较低）",
-              "resolve_held": "；它自己的 {n} 条评论看来已解决，请你去标为已解决",
-              "not_sent": "没发出去：{why}",
-              "action": "在评审系统和 Bot 页上看"}
-
 
 
 async def _notify_self(ctx: WakeContext, action: dict) -> str:
@@ -330,6 +267,11 @@ def facts_sha(facts: dict) -> str:
     shown = {k: facts.get(k) for k in ("needs_reply", "ask_kind", "due", "projects")}
     shown["lane"] = (facts.get("input") or {}).get("lane") if isinstance(facts.get("input"), dict) else None
     return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+
+
+def _work_of(name: str) -> Any:
+    """How the work *name* is done (``contract.Work``): its plugin's, which did it in this wake."""
+    return next(works[name] for _plugin, works in plugins.having("work") if name in works)
 
 
 def _digest_items(ctx: WakeContext) -> list:
@@ -407,12 +349,14 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
     entry: dict = {"built": False, "delivered": False, "why": "", "result": "",
                    "threads": new, "told": {}, "digest": None}
     weekly = ctx.weekly if (ctx.weekly or {}).get("rows") else None
-    reviews = [r for r in ctx.review_told if r.get("thread") in ctx.threads]
-    if not new and not digest and not loops_told and not weekly and not reviews and not ctx.answered:
+    of_work = {name: kept for name, told_ in ctx.told_work.items()
+               if (kept := [r for r in told_ if r.get("thread") in ctx.threads])}
+    works = sum(map(len, of_work.values()))
+    if not new and not digest and not loops_told and not weekly and not works and not ctx.answered:
         ctx.dm = None
         return None
-    if reviews:
-        entry["reviews"] = [r["thread"] for r in reviews]
+    for name, told_ in of_work.items():
+        entry[f"{name}s"] = [r["thread"] for r in told_]
     digest_n = len(digest["items"]) if digest else 0
     if digest:
         entry["digest"] = {"kind": digest["kind"], "day": digest.get("day"),
@@ -429,7 +373,8 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
         items = (_digest_items(ctx) + _answered_line(ctx)
                  + [_loop_dm_item(ctx, loop, getattr(drafts.get(str(loop["item"])), "verdict", None)
                                   == ALLOW) for loop in loops_told]
-                 + _review_dm_items(ctx, reviews) + _dm_items(ctx, new))
+                 + [line for name, told_ in of_work.items() for line in _work_of(name).lines(ctx, told_)]
+                 + _dm_items(ctx, new))
         # the week's report goes last: the message's own news first, then the numbers
         news = len(items)
         items += _weekly_dm_items(ctx, weekly) if weekly else []
@@ -438,10 +383,10 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
         # lines past it fold into "+N more"), or when it is alone in the message: longer
         # than one message, it never fits, and its link opens the whole table
         entry["weekly_shown"] = bool(weekly) and (len(items) <= MAX_ITEMS or news == 0)
-        if not (digest_n or new or loops_told or reviews or ctx.answered):
+        if not (digest_n or new or loops_told or works or ctx.answered):
             title = _weekly_title(ctx)
         else:
-            title = _title(ctx, digest_n, len(new) + len(reviews) + bool(ctx.answered), len(loops_told))
+            title = _title(ctx, digest_n, len(new) + works + bool(ctx.answered), len(loops_told))
         return build_owner_dm(items, title=title)
     try:
         message = await executors.run_in("bots", build)
@@ -893,17 +838,6 @@ def close_tracked(bot_id: str, item: str, why: str, *, by: str) -> bool:
         return False
     record(bot_id, "close", item=item, why=str(why)[:300], by=by)
     return True
-
-
-def record_review_choice(bot_id: str, item: str, choice: str, *, by: str) -> Optional[dict]:
-    """The person's choice (``review_table.CHOICES``) about one problem on a review Bot's
-    page: a ``review_choice`` record with the decider *by* (the route's caller label:
-    ``person``). None when the table shows no such problem. Blocking."""
-    from core.bots import review_live, review_table
-    key = review_table.items(ledger.read_ledger(bot_id), review_live.load(bot_id)).get(item)
-    if key is None or choice not in review_table.CHOICES:
-        return None
-    return record(bot_id, "review_choice", item=item, key=key, choice=choice, by=by)
 
 
 def close_loop(bot_id: str, item: str, why: str, *, by: str) -> bool:

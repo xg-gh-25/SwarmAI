@@ -6,14 +6,7 @@
 
 - ``wakes``: how many, by outcome (``quiet`` / ``done`` / ``failed``);
 - ``drafts``: the drafts it prepared;
-- ``reviews``: a review Bot's reviews (design docs/design/2026-12-08-bots-review.md §8: a
-  wake's ``{"kind": "review", ...}`` rows): ``reviewed`` the revisions of changes reviewed
-  to the end (``outcome: done``); of the comments the Bot wrote in the window (the refs of its ``review``
-  records), ``published`` the published ones and ``kept`` the drafts left on the change
-  for the person to publish. The person may publish them later, so which is which is what the
-  review system said at the last look, a wake's or the background round's, stored by
-  ``core.bots.review_live``: opening the report reads no source, and a comment not looked up
-  yet, or that the source does not tell of, is in neither;
+- what the plugins' work says of itself (``contract.Work.report``), each part under a name of its own;
 - ``messages``: its messages to the person that were delivered, and ``digests`` among them;
 - ``rows``: the weekly table (design docs/design/2026-12-01-bot-weekly-report.md), one row
   per measure: its baseline, last week's and this week's reading, and the change;
@@ -44,7 +37,7 @@ ISO week at or after Monday ``PUSH_AT`` local time, once the Bot's first wake is
 ``trend`` is the change's verdict a row carries (better, worse, same, or None for a measure
 of unknown direction).
 
-Public: ``DAYS``, ``PUSH_AT``, ``DIRECTIONS``, ``UNITS``, ``HISTORY_MAX``, ``weekly_report``,
+Public: ``DAYS``, ``PUSH_AT``, ``measure_of``, ``known``, ``HISTORY_MAX``, ``weekly_report``,
 ``baseline``, ``rows``, ``trend``, ``history``, ``week_due``.
 """
 from __future__ import annotations
@@ -54,21 +47,26 @@ import re
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
 
+from core.bots import plugins
+from core.bots.contract import Measure
+
 logger = logging.getLogger(__name__)
 
 DAYS = 7
 #: Monday's local time from which a wake carries the week's report (the Inbox Bot's timer)
 PUSH_AT = time(8, 30)
-#: which way is better for the measures the product computes (an input's own)
-DIRECTIONS = {"handled_by_hand_share": "down", "misrouted": "down", "stored_p90_s": "down",
-              "draft_ready_p90_s": "down", "sent_unedited_share": "up",
-              # a review Bot's (core/bots/review.measures)
-              "reviewed_share": "up", "review_ready_p90_s": "down",
-              "fixed_share_open": "up", "fixed_share_merged": "up"}
-UNITS = {"handled_by_hand_share": "share", "sent_unedited_share": "share", "misrouted": "count",
-         "stored_p90_s": "seconds", "draft_ready_p90_s": "seconds",
-         "reviewed_share": "share", "review_ready_p90_s": "seconds",
-         "fixed_share_open": "share", "fixed_share_merged": "share"}
+
+
+def measure_of(name: str) -> Optional[Measure]:
+    """The measure *name* of a plugin (``contract.Plugin.measures``), None for one the product does not
+    compute."""
+    return next((m[name] for _plugin, m in plugins.having("measures") if name in m), None)
+
+
+def known(name: str) -> bool:
+    return measure_of(name) is not None
+
+
 #: ledger records of things a Bot did (core/bots/ledger.KINDS without its wakes)
 _ACTION_KINDS = frozenset({"open", "close", "remind", "escalation", "escalation_closed",
                            "class_change"})
@@ -85,42 +83,36 @@ _WEEK_RE = re.compile(r"\d{4}-W\d{2}")
 def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
                   now: Optional[datetime] = None, definition_measures: tuple[str, ...] = ()) -> dict:
     """The report of the last ``DAYS`` days (module docstring). Blocking (file reads)."""
-    from core.bots import ledger, review_live
+    from core.bots import ledger
     records = ledger.read_ledger(bot_id) if records is None else records
     until = now or datetime.now(timezone.utc)
     since = (until - timedelta(days=DAYS)).isoformat()
     wakes = [r for r in records if r.get("kind") == "wake" and str(r.get("at") or "") >= since]
     outcomes = {k: 0 for k in ("quiet", "done", "failed")}
     drafts = messages = digests = 0
-    reviews = {"reviewed": 0, **_comments([r for r in records if str(r.get("at") or "") >= since],
-                                          review_live.load(bot_id))}
+    of_work: dict = {}
+    for name, works in plugins.having("work"):
+        for work in works.values():
+            try:
+                of_work.update(work.report(bot_id, records, since))
+            except Exception:  # noqa: BLE001 — the rest of the report stands without it
+                logger.warning("bots: the report of %s has no part of the plugin %s", bot_id, name, exc_info=True)
     for w in wakes:
         if w.get("outcome") in outcomes and not w.get("blocked"):
             outcomes[w["outcome"]] += 1
         for a in w.get("actions") or []:
             if not isinstance(a, dict):
                 continue
-            if a.get("kind") == "review":
-                reviews["reviewed"] += a.get("outcome") == "done"
-            elif a.get("action") == "draft_reply" and str(a.get("result") or "").startswith("draft prepared"):
+            if a.get("action") == "draft_reply" and str(a.get("result") or "").startswith("draft prepared"):
                 drafts += 1
         dm = w.get("dm")
         if isinstance(dm, dict) and dm.get("delivered"):
             messages += 1
             digests += bool(dm.get("digest"))
-    return {"wakes": outcomes, "drafts": drafts, "reviews": reviews,
+    return {"wakes": outcomes, "drafts": drafts, **of_work,
             "messages": messages, "digests": digests,
             "rows": rows(records, tuple(definition_measures)),
             "history": history(records, bot_id)}
-
-
-def _comments(records: list[dict], live: dict[str, dict]) -> dict[str, int]:
-    """``{"published", "kept"}`` of the comments *records* wrote, each once, by what the
-    stored looks *live* (``review_live.load``) say of them (module docstring)."""
-    written = {(str(r.get("key")), str(ref)) for r in records
-               if r.get("kind") == "review" and r.get("stage") == "done" for ref in r.get("refs") or []}
-    said = [((live.get(key) or {}).get("published") or {}).get(ref) for key, ref in written]
-    return {"published": said.count(True), "kept": said.count(False)}
 
 
 def _snapshot(value: Any) -> Optional[dict]:
@@ -205,10 +197,10 @@ def _readings(records: list[dict]) -> dict[str, list[tuple[datetime, float]]]:
 def trend(name: str, delta: float, against: Optional[float]) -> Optional[str]:
     """Whether a change of *delta* against *against* is better, worse or the same for
     measure *name*; None when its direction is not known (module docstring)."""
-    direction = DIRECTIONS.get(name)
-    if direction is None:
+    measure = measure_of(name)
+    if measure is None:
         return None
-    unit = UNITS.get(name)
+    unit, direction = measure.unit, measure.better
     if unit == "share":
         same = abs(delta) < SAME_SHARE
     elif unit == "seconds" and against:
@@ -226,9 +218,10 @@ def rows(records: list[dict], measures: tuple[str, ...] = ()) -> list[dict]:
     does not compute (an older version's script: its last reading never changes) has none."""
     base = baseline(records) or {}
     readings = _readings(records)
-    names = [n for n in dict.fromkeys([*measures, *base, *readings]) if n in DIRECTIONS]
+    names = [n for n in dict.fromkeys([*measures, *base, *readings]) if known(n)]
     out = []
     for name in names:
+        measure = measure_of(name)
         series = readings.get(name) or []
         this_at, this = series[-1] if series else (None, None)
         last = None
@@ -240,7 +233,7 @@ def rows(records: list[dict], measures: tuple[str, ...] = ()) -> list[dict]:
         compare, against = ("baseline", b) if b is not None else (
             ("last_week", last) if last is not None else (None, None))
         delta = this - against if this is not None and against is not None else None
-        out.append({"measure": name, "unit": UNITS.get(name), "direction": DIRECTIONS.get(name),
+        out.append({"measure": name, "unit": measure.unit, "direction": measure.better,
                     "baseline": b, "last_week": last, "this_week": this, "compare": compare,
                     "delta": delta,
                     "trend": trend(name, delta, against) if delta is not None else None})

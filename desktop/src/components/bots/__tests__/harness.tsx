@@ -33,9 +33,11 @@ export const item = (id: string, over: Partial<ItemOut> = {}): ItemOut => ({
   needs_action: false, due: null, thread_count: 1, when: '', batch: '', confidence: null, ...over });
 export const due = (id: string, days: number, over: Partial<ItemOut> = {}) => item(id, { lane: 'aware', needs_action: true, due: inDays(days),
   when: days < 0 ? 'late' : days <= 7 ? 'week' : 'later', ...over });
+/** The plugin the backend says draws the Bots of these ids. */
+const DRAWN: Record<string, string> = { inbox: 'inbox', github: 'github', signals: 'signals', xiaohongshu: 'publishing' };
 export const row = (id: string, over: Partial<RosterRow> = {}): RosterRow => ({
   id, name: id, kind: 'bot', group: 'work', status: 'online', status_reason: '', status_code: 'online', status_params: {},
-  attention_count: 0, last_wake_at: null, waits: {}, fresh: 0, ...over });
+  attention_count: 0, last_wake_at: null, waits: {}, fresh: 0, plugin: DRAWN[id] ?? '', ...over });
 /** Who a reply to an item reaches: as its draft kept it, and as the source says. */
 export const reaches = (id: string, over: Partial<TargetOut> = {}): TargetOut => ({
   label: `DM · ${id}`, recipients: [id], public: false, flags: [], target_sha: `sha-${id}`, can_send: true, ...over });
@@ -112,7 +114,6 @@ export function serve(over: Partial<World> = {}) {
   inbox.send.mockImplementation(async (id: string) => { away(id); return { ok: true, send: { id: 's', item_id: id, status: 'sent' } }; });
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
   inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [], feeds: 0, day: '', read_from: 0, earlier: [], repositories: [], models: [] });
-  inbox.listFeeds.mockResolvedValue([]);
   inbox.availableSources.mockResolvedValue([]);
   bots.roster.mockImplementation(async () => ({ bots: world.roster, channels_readable: true }));
   bots.detail.mockImplementation(async (id: string) => {

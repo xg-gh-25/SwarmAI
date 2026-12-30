@@ -1,0 +1,13 @@
+{
+ "ask_for": [],
+ "assistants": [],
+ "brains": [],
+ "files": [],
+ "mode": "on",
+ "only_for": [
+  "priya"
+ ],
+ "only_some": true,
+ "sign": false,
+ "since": "2026-12-30T06:11:06.967552+00:00"
+}

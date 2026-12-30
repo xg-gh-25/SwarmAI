@@ -1,0 +1,7 @@
+name: Inbox Bot
+keeps: everyone who waits on your reply gets one, and nothing you must handle is dropped
+inputs: [inbox, calendar]
+triggers:
+  - input: inbox
+  - timer: "08:30"
+report: weekly

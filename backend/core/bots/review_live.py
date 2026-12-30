@@ -98,6 +98,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from bot_plugins.review import sources as review_inputs
+
 logger = logging.getLogger(__name__)
 
 STORE_FILE = "review_live.json"
@@ -180,7 +182,7 @@ def interval() -> float:
     """Seconds between two polls of the review sources (the ``code_review`` input's check
     interval)."""
     from core.bots import inputs
-    adapter = inputs.adapter_for(inputs.CODE_REVIEW)
+    adapter = inputs.adapter_for(review_inputs.CODE_REVIEW)
     return inputs.check_every(adapter) if adapter is not None else float(inputs.CHECK_EVERY_S)
 
 
@@ -339,9 +341,9 @@ def _due(records: list[dict], kept: dict[str, dict], now: datetime, asked: bool 
          down: frozenset[str] = frozenset(), most: Optional[int] = None) -> list[_Todo]:
     """The changes to read this round, in the order of the module docstring (Who reads the
     source), at most *most*; *asked*: the person asked for it; *down*: the sources not to ask now."""
-    from core.bots import inputs, review_table
+    from core.bots import review_table
     week = now - timedelta(days=review_table.DAYS)
-    sources = inputs.review_sources()
+    sources = review_inputs.review_sources()
     # one reviewed long ago that is in the queue again too: its review says what was read
     recent = {str(r["key"]): r for r in review_table.latest(records, now, None)
               if _reviewed_lately(r, now) or _in_queue(kept.get(str(r["key"])) or {}, now)}
@@ -501,8 +503,7 @@ class _Queues(NamedTuple):
 def _merge(bot_id: str, got: dict[str, tuple[list[str], dict]], keep: set[str], at: str,
            listed: Optional[_Queues] = None) -> None:
     """Write what a round read into the store (module docstring). Blocking."""
-    from core.bots import inputs
-    listed, sources = listed or _Queues({}, {}), inputs.review_sources()
+    listed, sources = listed or _Queues({}, {}), review_inputs.review_sources()
     with _lock:
         kept = _take_queue(_to_write(bot_id), listed.rows, listed.read)
         for key, (refs, res) in got.items():
@@ -545,7 +546,7 @@ def _merge(bot_id: str, got: dict[str, tuple[list[str], dict]], keep: set[str], 
 def _quiet(source: Any) -> bool:
     """The source limits its reads now (``review_sources.pace``)."""
     from core.bots import inputs
-    pace = getattr(inputs.review_sources().get(str(source or "")), "pace", None)
+    pace = getattr(review_inputs.review_sources().get(str(source or "")), "pace", None)
     return pace is not None and pace.quiet_for() > 0
 
 
@@ -573,7 +574,8 @@ async def _one(todo: _Todo, gate: asyncio.Semaphore) -> Optional[dict]:
 async def _read_once(todo: _Todo, out: dict) -> None:
     """``_once``'s reads into *out*, with ``asked`` (``{read: whether it went well}``): one
     that does not end before the change's time is up is held as failed."""
-    from core.bots.inputs import REVIEW_SOURCES, BotThread
+    from bot_plugins.review.sources import REVIEW_SOURCES
+    from core.bots.inputs import BotThread
     from core.bots.review import record_ref
     from core.inbox.sources.base import SourceAuthError
     from core.inbox.sources.common import RateLimited
@@ -613,7 +615,7 @@ async def _queues(bot_id: str, before: dict[str, dict], every: dict[str, str], f
     rows: dict[str, list[dict]] = {}
     read: dict[str, dict] = {}
     down = set()
-    for source, adapter in sorted(inputs.review_sources().items()):
+    for source, adapter in sorted(review_inputs.review_sources().items()):
         fn = getattr(adapter, "queue", None)
         if not callable(fn) or not await inputs.is_configured(adapter):
             continue
@@ -671,7 +673,7 @@ async def _round(bot_id: str, asked: bool) -> None:
         await (refresh(bot_id, asked=True) if asked else refresh(bot_id))
         now, last = asyncio.get_running_loop().time(), _looks.get(bot_id)
         if (asked or last is None or now - last >= _singles_every() - interval() / 2) \
-                and not any(_quiet(source) for source in inputs.review_sources()):
+                and not any(_quiet(source) for source in review_inputs.review_sources()):
             _looks[bot_id] = now
             review_after_merge.start(bot_id)
     except asyncio.CancelledError:
@@ -713,7 +715,7 @@ def look(bot_id: str) -> bool:
     ``LOOK_S`` ago (or never). Whether one runs. Blocking (the store), so its caller starts it
     (``start``) on the loop."""
     from core.bots import inputs, review_table
-    now, sources = datetime.now(timezone.utc), inputs.review_sources()
+    now, sources = datetime.now(timezone.utc), review_inputs.review_sources()
     # (one that is no longer set up is never read again; one without a queue: when one of its
     # changes was last read)
     read = [q.get("read_at") for s, q in queues(bot_id).items() if s in sources and inputs.source_configured(sources[s])] or \
@@ -739,12 +741,12 @@ def due_bots(definitions: list[Any], now: float) -> list[str]:
     ``interval``): each definition without problems that reads ``code_review``, while a
     review source is registered. Each one returned counts as started now."""
     from core.bots import inputs
-    if inputs.adapter_for(inputs.CODE_REVIEW) is None:
+    if inputs.adapter_for(review_inputs.CODE_REVIEW) is None:
         return []
     every = interval()
     out = []
     for defn in definitions:
-        if defn.problems or inputs.CODE_REVIEW not in defn.inputs:
+        if defn.problems or review_inputs.CODE_REVIEW not in defn.inputs:
             continue
         last = _started.get(defn.id)
         if last is not None and now - last < every:

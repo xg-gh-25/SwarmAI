@@ -5,7 +5,7 @@ tests and the skills that ship (backend/, desktop/src/, desktop/scripts/, script
 name may appear only where a test or a retired-key list says it is gone. Design docs and
 run records keep their history and are not searched.
 
-Also pinned here: the moved homes are the ones read (ADAPTER_MAP from core.inbox.feeds,
+Also pinned here: the moved homes are the ones read (ADAPTER_MAP from bot_plugins.signals.feeds,
 the SSRF-guarded client from core.http_client, the feed type of the desktop feed editor
 from services/inbox), the workspace no longer creates Knowledge/Signals, and the skill
 docs name the Inbox instead of the signal chain.
@@ -112,12 +112,12 @@ def test_main_mounts_no_community_router():
 
 
 def test_moved_homes_are_the_ones_read():
-    from core.inbox.feeds import ADAPTER_MAP
-    from core.inbox.sources import feeds as feed_source
+    from bot_plugins.signals.feeds import ADAPTER_MAP
+    from bot_plugins.signals import source as feed_source
     assert feed_source.ADAPTER_MAP is ADAPTER_MAP
     notify = (BACKEND / "skills" / "s_notify" / "notify.py").read_text(encoding="utf-8")
     assert "from core.http_client import safe_client" in notify
-    editor = (REPO / "desktop/src/components/inbox/FeedEditor.tsx").read_text(encoding="utf-8")
+    editor = (REPO / "desktop/src/botPlugins/signals/feeds.ts").read_text(encoding="utf-8")
     assert "from '../../services/inbox'" in editor and "services/community" not in editor
 
 

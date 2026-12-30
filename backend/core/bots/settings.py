@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from bot_plugins.review import sources as review_inputs
+
 logger = logging.getLogger(__name__)
 
 #: the longest refusal reason a caller is sent (a server's error answer can be long)
@@ -50,6 +52,6 @@ async def set_crux_source(alias: str, host: str, own_changes: Optional[bool]) ->
     # the read just made worked: the live source is healthy (a login failure reported
     # earlier is over; a read still running with the old options reports none,
     # inputs.is_registered)
-    if isinstance(inputs.review_sources().get(crux.SOURCE), crux.CruxReviewSource):
-        inputs.report_health(inputs.CODE_REVIEW, crux.SOURCE, True)
+    if isinstance(review_inputs.review_sources().get(crux.SOURCE), crux.CruxReviewSource):
+        inputs.report_health(review_inputs.CODE_REVIEW, crux.SOURCE, True)
     return options

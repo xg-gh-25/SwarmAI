@@ -48,7 +48,8 @@ beside the Bot and the nav only read it:
   or a wake left it out for that; where the Bot reviews every change of the source the packages
   decide nothing): these are ``final``, no review comes. Then what stops the Bot itself
   (``stops_of``: ``paused``, ``confirm``: its records were changed and wait for the person's
-  confirmation, ``sign_in``, ``offline``, ``no_model``, ``not_started``), ``retry`` (the last try
+  confirmation, ``sign_in``, ``offline``, ``no_model``, ``failed_to_load``: a plugin it reads through could
+  not be started, ``not_started``), ``retry`` (the last try
   failed, with its ``why``), ``new`` (its wait is not over), ``next`` (its turn comes), and
   ``unknown`` once that is ``LONG_S`` ago and the Bot reviews nothing else. The same reasons are the
   ``unread`` of a change that is not open, with ``before`` (``_before``) and ``closed`` (it was
@@ -65,13 +66,13 @@ beside the Bot and the nav only read it:
   source says so of every comment, else None) and ``unread`` (what the person wrote
   by hand on an open change was not all read: the store's ``own_unread``).
 
-**The person's choices** (``review_choice`` ledger records, ``executor.record_review_choice``)
+**The person's choices** (``review_choice`` ledger records, ``bot_plugins.review.work.record_choice``)
 are about a problem written on the change, by its ``item`` id, assigned from what the records
 hold and never from its text (``<key>#<ref>``): ``CHOICES``; the newest holds.
 
 **Reading the source** (``read_live``, for ``review_live``): the change's state
 (``change_state``) and each comment of the Bot (``comment_details``, per revision they were
-written on), through ``inputs.REVIEW_SOURCES``, so only a source's own allowed calls are
+written on), through ``bot_plugins.review.sources.REVIEW_SOURCES``, so only a source's own allowed calls are
 made. ``needs_live``: which reviewed changes are kept fresh.
 
 Public: ``rows``, ``items``, ``waiting``, ``unfixed``, ``advice``, ``latest``, ``read_live``, ``needs_live``,
@@ -287,7 +288,7 @@ def _from_source(detail: dict) -> dict:
 def _replies(detail: Optional[dict]) -> Optional[list[dict]]:
     if detail is None:
         return None
-    from core.bots.inputs import REPLY_MAX
+    from bot_plugins.review.sources import REPLY_MAX
     got = detail.get("replies")
     return [{"author": str(r.get("author") or ""), "text": str(r.get("text") or "")[:REPLY_MAX]}
             for r in got if isinstance(r, dict)] if isinstance(got, list) else []
@@ -321,7 +322,8 @@ async def read_live(record: dict, groups: list[tuple[dict, list[str]]], out: Opt
     "error"}`` from the record's source (module docstring, Live); never raises but for a
     cancellation. A source that is not registered, or says it is not set up here, is not
     called. *out*: filled as it goes, so that a caller out of time has what was read."""
-    from core.bots.inputs import REVIEW_SOURCES, BotThread, is_configured, review_sources, unknown_status
+    from bot_plugins.review.sources import REVIEW_SOURCES, review_sources, unknown_status
+    from core.bots.inputs import BotThread, is_configured
     from core.bots.review import record_ref
     from core.inbox.sources.base import SourceAuthError
     thread = BotThread(id=str(record.get("thread") or ""), input="code_review", ref=record_ref(record))
@@ -706,7 +708,7 @@ def stops_of(status: Any) -> Optional[dict]:
         ill = [s for s in status.params.get("sources") or () if isinstance(s, dict)]
         return {"code": "sign_in" if any(s.get("fix") for s in ill) else "offline",
                 "sources": tuple(str(s.get("source") or "") for s in ill)}
-    named = {"paused": "paused", "changed": "confirm", "no_model": "no_model"}
+    named = {"paused": "paused", "changed": "confirm", "no_model": "no_model", "failed_to_load": "failed_to_load"}
     # (records that cannot be checked right now are, at its next wake)
     return None if code in ("online", "working", "connecting", "records_unchecked") else {"code": named.get(code, "not_started")}
 

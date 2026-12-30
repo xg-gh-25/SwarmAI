@@ -1,0 +1,16 @@
+/* GitHub Community's page; what the pages share is in components/bots/bots.css. */
+/* ── GitHub: which post, then the post and our comment side by side ── */
+.bt-queue { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(190px, 1fr); gap: 8px; margin-bottom: 12px; padding: 2px; overflow-x: auto; scrollbar-width: thin; }
+.bt-queue button { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; border-radius: 14px; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); background: var(--color-card); }
+.bt-queue button:hover { background: color-mix(in srgb, var(--color-text) 5%, var(--color-card)); }
+.bt-queue button[aria-current] { background: color-mix(in srgb, var(--h) 20%, var(--color-card)); }
+.bt-queue .lk-say { min-width: 0; }
+.bt-queue i { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-style: normal; font-size: var(--text-meta); font-weight: 600; color: var(--color-text-secondary); background: color-mix(in srgb, var(--color-text) 10%, transparent); }
+.bt-queue [aria-current] i { color: var(--color-card); background: var(--h); }
+.lk-focus.bt-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); padding: 0; overflow: hidden; }
+.bt-post { min-width: 0; padding: 18px 20px; }
+.bt-ours { min-width: 0; padding: 18px 20px; background: color-mix(in srgb, var(--h) 8%, transparent); }
+.bt-ours .bt-paper { margin-top: 0; }
+@container bots-work (max-width: 860px) {
+  .lk-focus.bt-pair { grid-template-columns: minmax(0, 1fr); }
+}

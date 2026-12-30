@@ -8,7 +8,7 @@
  *    line of its readings; the other measures below in a table (this week, last week,
  *    baseline, change). Every measure is named in words; any other measure's own name is
  *    shown as it is.
- * 3. What it did this week, in one sentence (report.wakes / reviews / drafts / messages),
+ * 3. What it did this week, in one sentence (report.wakes, what a Bot plugin's work came to, drafts, messages),
  *    and, when nothing can be compared yet, that this is its first week.
  * The page computes nothing about the measures: the rows are core/bots/report.rows'. It is read
  * when the page is opened (GET /bots/{id}/report), not with the Bot.
@@ -23,6 +23,7 @@ import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { Hint, tableHeadClass } from '../overlay';
 import { botsLoadError, type T } from './botsText';
+import { PLUGINS, weekOf } from '../bots/botPlugin';
 
 const muted = 'text-[var(--color-text-muted)]';
 /** How many measures are big numbers at the top. */
@@ -56,7 +57,7 @@ function fmtDuration(s: number, t: T): string {
   return t('ui.BotReport.dur_hm', { h: Math.floor(v / 3600), m: Math.round((v % 3600) / 60) });
 }
 
-/** A measure's value in its unit (the row's ``unit``, core/bots/report.UNITS); a measure
+/** A measure's value in its unit (the row's ``unit``, core/bots/contract.Measure); a measure
  *  script's value has no known unit and is shown as it is. */
 export function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, t: T, delta = false): string {
   if (v === null) return '—';
@@ -87,10 +88,7 @@ function weekSentence(report: WeeklyReport, t: T): string {
   const total = w.quiet + w.done + w.failed;
   const parts = [w.failed > 0 ? t('ui.BotReport.wakesFailed', { count: total, failed: w.failed })
     : t('ui.BotReport.wakes', { count: total })];
-  const r = report.reviews;
-  if (r && r.reviewed > 0) parts.push(t('ui.BotReport.reviewed', { count: r.reviewed }));
-  if (r && r.published > 0) parts.push(t('ui.BotReport.published', { count: r.published }));
-  if (r && r.kept > 0) parts.push(t('ui.BotReport.kept', { count: r.kept }));
+  parts.push(...PLUGINS.flatMap((p) => weekOf(p, report, t)));
   if (report.drafts > 0) parts.push(t('ui.BotReport.drafts', { count: report.drafts }));
   if (report.messages > 0) {
     parts.push(report.digests > 0 ? t('ui.BotReport.messagesDigests', { count: report.messages, digests: report.digests })

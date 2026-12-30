@@ -21,7 +21,7 @@ from httpx import ASGITransport, AsyncClient
 from core.bots import ledger, store
 from core.bots.definition import load_bot, without_input
 from core.bots.executor import record
-from core.bots.templates import INBOX_BOT
+from bot_plugins.inbox.template import INBOX_BOT
 from tests.caller_helpers import AGENT, PERSON, with_caller
 from tests.test_bots_calendar_input import _setup
 
@@ -132,6 +132,8 @@ async def test_taking_an_input_away_is_the_persons(tmp_path, monkeypatch):
     from routers import bots as bots_router
     await _with_calendar(monkeypatch, tmp_path)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     who = with_caller(app, AGENT)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as c:

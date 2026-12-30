@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 # ── SSRF egress guard (BSC-A2, run_cd11637a) ────────────────────────────────
 # The shared outbound-fetch chokepoint is used by the feed fetchers in
-# core/inbox/feeds/ (rss/github_trending/github_rising/github_releases/weibo_trending/
+# bot_plugins/signals/feeds/ (rss/github_trending/github_rising/github_releases/weibo_trending/
 # hacker_news/hugging_face/trending). External feed content can drive fetches + redirects toward
 # internal/metadata endpoints. This guard validates the RESOLVED IP at connect
 # time (rebind-safe — see _ValidatingTransport) and rejects non-https schemes.

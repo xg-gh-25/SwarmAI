@@ -58,7 +58,7 @@ async def test_it_goes_out_once_after_the_wait_with_its_own_origin(co):
     assert row["state"] == "done" and co.asked_directory() == asked + 1, "the directory is asked again right before"
     assert [(p["channel"], p["text"]) for p in co.world.posted] == [(w.DM, w.REPLY)]
     (sent,) = await sends()
-    assert (sent["id"], sent["origin"], sent["status"]) == (row["send_id"], send.AUTO_REPLY, "sent")
+    assert (sent["id"], sent["origin"], sent["status"]) == (row["send_id"], send.automatic("inbox-reply"), "sent")
     assert (await db.inbox_get_item(row["item_id"]))["state"] == "replied"
     await engine.send_due()
     assert await engine.decide_new() == 0 and len(co.world.posted) == 1
@@ -141,7 +141,7 @@ async def test_a_send_is_reserved_only_for_what_waits_on_a_reply(co):
     row = await co.waiting()
     await _act("to_aware", row["item_id"])
     stamp = store.ts(store.now())
-    new = {"id": "snd_y", "item_id": row["item_id"], "source_id": "s1", "draft_id": None, "origin": send.AUTO_REPLY,
+    new = {"id": "snd_y", "item_id": row["item_id"], "source_id": "s1", "draft_id": None, "origin": send.automatic("inbox-reply"),
            "target": "{}", "target_sha": "", "text": "x", "status": "reserved", "external_msg_id": None, "url": "",
            "error": "", "created_at": stamp, "sent_at": None, "updated_at": stamp}
     assert await db.inbox_insert_send(new, only="first") is False and await db.inbox_insert_send(new, only="open") is True
@@ -246,6 +246,8 @@ async def test_pausing_the_bot_on_its_page_stops_what_waits(co):
     from httpx import ASGITransport, AsyncClient
     from routers import bots as routes
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(routes.router)
     caller_helpers.with_caller(app)
     row = await co.waiting()
@@ -307,7 +309,7 @@ async def test_never_twice(co, reserved, state):
     await db.inbox_auto_move(row["id"], store.ts(store.now()), expect="waiting", state="sending", send_id="snd_1")
     if reserved:
         stamp = store.ts(store.now())
-        await db.inbox_insert_send({"id": "snd_1", "item_id": row["item_id"], "source_id": "s1", "origin": send.AUTO_REPLY,
+        await db.inbox_insert_send({"id": "snd_1", "item_id": row["item_id"], "source_id": "s1", "origin": send.automatic("inbox-reply"),
                                     "target": json.dumps({"recipients": [w.DM]}), "target_sha": "x", "text": w.REPLY, "url": "",
                                     "status": "reserved", "error": "", "created_at": stamp, "updated_at": stamp})
     await send.recover_reserved()
@@ -501,7 +503,7 @@ async def test_an_offer_to_delete_grows_old(co, monkeypatch):
 
 async def test_the_day_has_one_line_on_what_was_answered(co, monkeypatch):
     from core.bots import dm, runner as bots
-    from core.bots.templates import INBOX_BOT
+    from bot_plugins.inbox.template import INBOX_BOT
     from tests import inbox_bot_fixtures as ib
     from config import get_swarmws
     from pathlib import Path

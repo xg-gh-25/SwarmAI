@@ -32,7 +32,6 @@ Routes:
 - ``GET  /api/inbox/sends?filter=all|mine|auto`` -> ``SendsOut``     (needs-you first, then sent by day)
 - ``POST /api/inbox/sends/{id}/not-sent``       -> ``SendOut``       (the person confirms an unknown send failed)
 - ``POST /api/inbox/sends/{id}/resend``         -> ``SendOut``       (only a failed send whose source can send)
-- ``GET  /api/inbox/trends/summary``            -> ``TrendSummaryOut``
 - ``GET  /api/inbox/sources``                   -> ``list[SourceOut]`` (each with its ``latency``:
   arrival -> stored and arrival -> first draft, p50 / p90 over the last 7 days)
 - ``POST /api/inbox/sources/available``         -> ``list[AvailableSourceOut]`` (what this machine can
@@ -48,18 +47,14 @@ Routes:
   ``imap``; the value is never returned or logged)
 - ``POST /api/inbox/sources/{id}/retry``        -> ``SourceOut``
 - ``POST /api/inbox/refresh``                   -> ``InboxCounts`` (pull every due source now)
-- feed configuration (moved from the deleted Community page, same shapes):
-  ``GET/POST /api/inbox/feeds``, ``PUT/DELETE /api/inbox/feeds/{id}``,
-  ``POST/DELETE /api/inbox/feeds/{id}/members``. ``GET /api/inbox/feeds`` -> ``FeedsOut``.
 
-**Writes carry a caller credential.** Every POST, PUT, PATCH and DELETE above, the feed
-routes included, is refused with 401 without one (``middleware/caller_identity.py``). The
+A Bot's own routes on what it collects are its plugin's (``bot_plugins/``).
+
+**Writes carry a caller credential.** Every POST, PUT, PATCH and DELETE above is refused with 401 without one (``middleware/caller_identity.py``). The
 three routes that send or unlock a send, ``/draft/shown``, and the source writes (add,
 change, remove, store a secret) are the person's decision
 (``core.caller_identity.require_person``: 403 ``{"detail": "<what> is the person's
-decision ...", "code": "not_the_person"}`` for any other caller); a feed write is refused
-(403, ``"code": "caller_refused"``) to a job's caller, since a feed is fetched by a
-scheduled job.
+decision ...", "code": "not_the_person"}`` for any other caller).
 
 **Errors** use FastAPI's envelope ``{"detail": ...}``. The 409 of ``/send``,
 ``/not-sent``, ``/resend`` and ``/draft/shown`` is ``SendRefusalBody`` (``detail`` is a ``SendRefusalOut``);
@@ -269,56 +264,10 @@ class ItemsActionOut(BaseModel):
     handled: int                 # items set to done (open threads of the given rows included)
 
 
-class TrendSource(BaseModel):
-    """One feed item a pick cites."""
-    title: str = ""
-    source_label: str = ""
-    item_id: Optional[str] = None
-    url: str = ""
-    less: bool = False            # the person asked for less like it
-
-
-class TrendPoint(BaseModel):
-    """One pick: what is moving and why it matters to the person. ``source_label``,
-    ``item_id`` and ``url`` are its first source's."""
-    title: str
-    why: str
-    source_label: str
-    item_id: Optional[str] = None
-    url: str = ""
-    sources: list[TrendSource] = Field(default_factory=list)
-    less: bool = False            # the person asked for less like it: like each of its sources
-
-
 class ItemHeat(BaseModel):
     """How hot an item is where it was found; comparable inside one unit only."""
     value: float
     unit: Literal["points", "stars_per_day", "stars_today", "trending", "upvotes"]
-
-
-class RisingItem(BaseModel):
-    """One row of the page's lists: a repository or a model."""
-    title: str
-    description: str = ""         # one line
-    url: str = ""
-    heat: Optional[ItemHeat] = None
-
-
-class TrendSummaryOut(BaseModel):
-    generated_at: Optional[str] = None
-    points: list[TrendPoint] = Field(default_factory=list)
-    feeds: int = 0
-    day: str = ""                 # the day `points` were picked, YYYY-MM-DD local
-    read_from: int = 0            # how many feed items arrived in the last 24 h
-    earlier: list[TrendDay] = Field(default_factory=list)   # the days before, newest first
-    repositories: list[RisingItem] = Field(default_factory=list)   # last 7 days, hottest first
-    models: list[RisingItem] = Field(default_factory=list)         # last 7 days, hottest first
-
-
-class TrendDay(BaseModel):
-    """One earlier day's pick of the feeds."""
-    day: str                      # YYYY-MM-DD, local
-    points: list[TrendPoint] = Field(default_factory=list)
 
 
 class SourceLatency(BaseModel):
@@ -337,7 +286,7 @@ class SourceLatency(BaseModel):
 class SourceOut(BaseModel):
     id: str
     kind: str
-    bot: str = "inbox"           # whose it is: inbox | github | signals (core.inbox.owners)
+    bot: str                     # whose it is (core.inbox.owners)
     channel_label: str
     backend: str                 # "mcp:slack-mcp", "slack-web", "imap", "gh", "feed"
     identity: str = ""           # "@xg", an address, a login
@@ -377,27 +326,11 @@ class SendRefusalBody(BaseModel):
     detail: SendRefusalOut
 
 
-class FeedOut(BaseModel):
-    """One feed of config.yaml ``feeds:`` (``core.inbox.feeds.config.parse_sources``)."""
-    id: str
-    name: str
-    type: str
-    enabled: bool = True
-    managed_by: str = "manual"
-    member_kind: Optional[str] = None
-    member_count: int = 0
-    members: list[str] = Field(default_factory=list)
-    members_truncated: bool = False
-
-
-class FeedsOut(BaseModel):
-    sources: list[FeedOut]
-
-
 class AvailableSourceOut(BaseModel):
     """A source this machine can connect with one click (``POST /api/inbox/sources`` with
     ``kind``, ``backend`` and ``options`` as given)."""
-    kind: str                    # slack | mail | github
+    kind: str
+    bot: str                     # whose it will be (core.inbox.owners)
     backend: str                 # "mcp:<server id>", "gh"
     channel_label: str
     label: str                   # what the row shows: the server id, "GitHub CLI"

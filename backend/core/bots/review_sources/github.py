@@ -2,7 +2,7 @@
 
 Design: ``docs/design/2026-12-08-bots-review.md`` §3.1, §3.7, §4 and the §8 contract.
 Everything goes through the person's own ``gh`` login, run the way the Inbox GitHub source
-runs it (``core.inbox.sources.github``): ``gh api`` without a shell, GitHub Enterprise
+runs it (``core.inbox.gh``): ``gh api`` without a shell, GitHub Enterprise
 Server with ``options["hostname"]`` passed as ``--hostname``, request bodies on stdin
 (``--input -``), API paths built only from validated parts (``owner/repo``, numbers, hex
 shas, constant names). ``READ_TOOLS`` / ``WRITE_TOOLS`` name each endpoint family a call
@@ -66,7 +66,7 @@ author chose to target, and never the head the author wrote. A file whose name c
 a control character is left out of the diff and the facts (it could forge diff
 headers). The same
 repository's issues named ``#<n>`` in the title under ``tickets/issue-<n>.md``, and beside them,
-not among the paths returned, ``ticket-people.json`` (``inputs.TICKET_PEOPLE``): the
+not among the paths returned, ``ticket-people.json`` (``bot_plugins.review.sources.TICKET_PEOPLE``): the
 logins of each issue's author and assignees. No other
 link is followed. Ids like ``ABC-12`` name no GitHub record: they are listed in
 ``change.json`` as ``tickets_not_read``. The head is read before and after the file list:
@@ -150,13 +150,12 @@ from pathlib import Path
 from typing import Any, Callable, ClassVar, Optional
 from urllib.parse import quote, urlparse
 
-from core.bots.inputs import (
-    REPLY_MAX, TICKET_PEOPLE, BotThread, ReviewComment, register_review_source, unknown_status,
-)
+from bot_plugins.review.sources import REPLY_MAX, TICKET_PEOPLE, ReviewComment, register_review_source, unknown_status
+from core.bots.inputs import BotThread
 from core.bots.review_sources.pace import Pace, soonest
 from core.inbox.sources.base import SendFailed, SourceAuthError
 from core.inbox.sources.common import RateLimited, SourceUnavailable, ToolGate, parse_time, rate_limit_from_text
-from core.inbox.sources.github import Runner, _run_gh
+from core.inbox.gh import Runner, run_gh
 from core.mcp_stdio_client import MCP_HANG_S
 
 logger = logging.getLogger(__name__)
@@ -384,7 +383,7 @@ class GitHubReviewSource:
         if host and not _HOST.match(host):
             raise ValueError(f"invalid GitHub hostname {host!r}")
         self.hostname = host
-        self._runner = runner or _run_gh
+        self._runner = runner or run_gh
         self._scope = scope or _accepted_scope
         self._merged_lookback = timedelta(hours=float(opts.get("merged_lookback_hours", 72)))
         self._now = now or (lambda: datetime.now(timezone.utc))

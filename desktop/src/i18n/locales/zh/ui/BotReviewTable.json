@@ -66,6 +66,7 @@
   "unread_sign_in": "Bot 没登录 {{site}}",
   "unread_offline": "现在读不到 {{site}}",
   "unread_no_model": "现在连不上模型",
+  "unread_failed_to_load": "Bot 没能启动",
   "unread_not_started": "Bot 还没启动，设置没做完",
   "unread_new": "刚更新，Bot 等一会儿再审，作者可能还在改",
   "unread_next": "马上轮到它",

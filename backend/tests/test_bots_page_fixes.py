@@ -37,6 +37,8 @@ from tests.caller_helpers import AGENT, PERSON, with_caller
 
 def _app():
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     return app, with_caller(app)
 
@@ -135,7 +137,7 @@ async def _clean_inbox():
 
 
 async def test_an_input_taken_away_can_be_added_again(tmp_path, monkeypatch, _clean_inbox):
-    from core.bots.templates import INBOX_BOT
+    from bot_plugins.inbox.template import INBOX_BOT
     ws = await _inbox_bot(monkeypatch, tmp_path)
     assert store.get_accepted(INBOX_BOT)["inputs"] == ["inbox", "calendar"]
     app, who = _app()
@@ -153,7 +155,7 @@ async def test_an_input_taken_away_can_be_added_again(tmp_path, monkeypatch, _cl
 
 
 async def test_an_input_bot_yaml_names_but_never_accepted_can_be_added(tmp_path, monkeypatch, _clean_inbox):
-    from core.bots.templates import INBOX_BOT
+    from bot_plugins.inbox.template import INBOX_BOT
     from tests.test_bots_calendar_input import add_outlook_source
     ws = await _inbox_bot(monkeypatch, tmp_path, outlook=False)
     await add_outlook_source()
@@ -174,7 +176,7 @@ async def test_an_input_whose_source_is_missing_is_not_added(tmp_path, monkeypat
     """The checks the seed makes: the calendar needs an Outlook mail source, the Inbox a
     conversation source."""
     from database import db
-    from core.bots.templates import INBOX_BOT
+    from bot_plugins.inbox.template import INBOX_BOT
     ws = await _inbox_bot(monkeypatch, tmp_path, outlook=False)
     app, _who = _app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as c:
@@ -197,7 +199,7 @@ async def test_an_input_whose_source_is_missing_is_not_added(tmp_path, monkeypat
 
 
 async def test_the_inbox_bots_inbox_input_is_never_taken_away(tmp_path, monkeypatch, _clean_inbox):
-    from core.bots.templates import INBOX_BOT
+    from bot_plugins.inbox.template import INBOX_BOT
     ws = await _inbox_bot(monkeypatch, tmp_path)
     before = (ws / "Bots" / INBOX_BOT / "bot.yaml").read_text(encoding="utf-8")
     app, _who = _app()

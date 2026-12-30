@@ -1,9 +1,10 @@
 """Where the shared code ends and a Bot plugin begins (docs/design/2026-12-30-bots-as-plugins.md §3).
 
-What is tested: the shared code imports no plugin (one module reads the list of their names); a
+What is tested: the shared code imports no plugin (one module reads the list of their names) and compares
+with no name a plugin declares; a
 plugin imports only the shared modules listed here, and no other plugin; a manifest and the
 packages' ``__init__`` import nothing, so a folder's rules are read whatever else is broken.
-Method: the import statements are read (ast), nothing else: it is for honest mistakes, no parser
+Method: the import statements and the comparisons are read (ast), nothing else: it is for honest mistakes, no parser
 for tricks. What a module loads by name (``importlib``) is not looked at.
 """
 from __future__ import annotations
@@ -22,22 +23,74 @@ READS_THE_LIST = "core/bots/plugins.py"
 SHARED = frozenset({
     "config",                       # where the workspace and the app's data are
     "core.artifact_thumbs",         # the environment of a browser without network
+    "core.bots.cards",              # what waits for the person, counted
+    "core.bots.contract",           # the contract
+    "core.bots.definition",         # a Bot's bot.yaml
     "core.bots.dm",                 # a message to the person
+    "core.bots.drafts",             # a Bot the person has not enabled
+    "core.bots.executor",           # the ledger's one writer
+    "core.bots.inputs",             # what an input gives a Bot
+    "core.bots.ledger",             # what a Bot did
     "core.bots.model_gate",         # waiting for a model that cannot be reached
-    "core.bots.plugins",            # the contract
+    "core.bots.runner",             # how a Bot stands now
+    "core.bots.store",              # a Bot's protected records
+    "core.bots.templates",          # a Bot made from a shipped template
+    "core.bots.triggers",           # a hint that a Bot has work
     "core.caller_identity",         # who asks: the person, their chat, someone else
+    "core.caller_policy",           # what a job may not do
     "core.cjk_index",               # words of a text without spaces
     "core.daemon_api",              # a command asks the running backend
     "core.data_safety",             # a file that cannot be read is set aside, never overwritten
     "core.executors",               # blocking work off the event loop
     "core.feature_map.runtime",     # the pinned Node and browser
+    "core.http_client",             # the one client for addresses from outside
+    "core.inbox.gh",                # one call of the GitHub CLI
+    "core.inbox.heat",              # how hot a feed item is
+    "core.inbox.models",            # a message, a thread, a source
+    "core.inbox.owners",            # whose a message is
+    "core.inbox.profile",           # the person's profile, for a model
     "core.inbox.prompts",           # strangers' text, fenced and cut
     "core.inbox.recent",            # the recent items of the feeds
+    "core.inbox.runner",            # collecting messages
+    "core.inbox.sources.base",      # what a message source is
+    "core.inbox.sources.common",    # the time and the tools of a source
+    "core.inbox.standing",          # how a Bot stands that only reads
+    "core.inbox.store",             # the messages kept
     "core.process_group",           # a process that ends with the backend
+    "core.ui_language",             # a text in the person's language
     "core.unattended",              # a session nobody watches
+    "database",                     # the rows of the messages, and what a plugin keeps with them
     "jobs.bedrock",                 # one structured call to the model
+    "jobs.config_io",               # config.yaml, written by one path
+    "jobs.models",                  # what config.yaml holds
+    "jobs.paths",                   # where it is
+    "routers.bots",                 # which Bots there are and who may change one
+    "schemas.inbox",                # the shapes of a message
     "utils.backend_bin",            # a file that ships with the app
 })
+
+#: The files of a plugin that still stand in the shared folders: they move into it, and their line
+#: goes then. Such a file may use its plugin, and only its plugin may use it but for what is
+#: named with it.
+STILL_OUTSIDE = {
+    "review": {
+        "core.bots.method", "core.bots.review", "core.bots.review_after_merge", "core.bots.review_live",
+        "core.bots.review_sources", "core.bots.review_sources.crux", "core.bots.review_sources.github",
+        "core.bots.review_sources.pace",
+        "core.bots.review_table", "core.bots.settings",
+    },
+    "inbox": {
+        "core.inbox.assistants", "core.inbox.bot_input", "core.inbox.calendar_input", "core.inbox.open_loops",
+        *(f"core.inbox.auto_reply{m}" for m in ("", ".directory", ".engine", ".facts", ".lines", ".questions",
+                                                ".settings", ".views", ".writer")),
+        "core.inbox.sources.calendar", "routers.inbox_auto",
+        # they stay for what every source needs of them (closing what was answered, dates, the mark of a
+        # group's entry); what the Inbox does with them moves
+        "core.inbox.agenda", "core.inbox.follow_up", "core.inbox.groups",
+    },
+}
+#: of those, what the shared code uses too
+STAYS = {"core.inbox.agenda", "core.inbox.follow_up", "core.inbox.groups"}
 
 
 def _imports(path: Path) -> list[tuple[int, str, list[str]]]:
@@ -58,9 +111,23 @@ def _ours(module: str) -> bool:
     return top.is_dir() or top.with_suffix(".py").is_file()
 
 
+def _module(path: Path) -> str:
+    return ".".join(path.relative_to(BACKEND).with_suffix("").parts).removesuffix(".__init__")
+
+
+def _named(module: str, names: list[str]) -> set[str]:
+    return {module, *(f"{module}.{n}" for n in names)}
+
+
 def shared_code_that_knows_a_plugin(path: Path) -> list[str]:
     rel, out = path.relative_to(BACKEND).as_posix(), []
+    own = next((name for name, files in STILL_OUTSIDE.items() if _module(path) in files), "")
+    theirs = set().union(*(files for name, files in STILL_OUTSIDE.items() if name != own)) - STAYS
     for line, module, names in _imports(path):
+        if own and all(n.startswith(f"{PLUGINS}.{own}") for n in _named(module, names)):
+            continue
+        for used in sorted(_named(module, names) & theirs):
+            out.append(f"{rel}:{line}: the shared code imports {used}, which is a Bot plugin's")
         if module.split(".")[0] == PLUGINS and not (rel == READS_THE_LIST and (module, names) == (PLUGINS, ["PLUGINS"])):
             out.append(f"{rel}:{line}: the shared code imports a Bot plugin ({module}); it is reached "
                        f"through core.bots.plugins")
@@ -70,13 +137,14 @@ def shared_code_that_knows_a_plugin(path: Path) -> list[str]:
 def what_a_plugin_may_not_import(path: Path) -> list[str]:
     rel = path.relative_to(BACKEND)
     own, out = ".".join(rel.parts[:2]), []
+    outside = STILL_OUTSIDE.get(rel.parts[1], set())
     for line, module, names in _imports(path):
-        if rel.name in ("manifest.py", "__init__.py"):
+        if rel.name == "manifest.py" or rel.name == "__init__.py" and len(rel.parts) <= 3:
             if module != "__future__":
                 out.append(f"{rel}:{line}: imports {module}; this file holds data only")
-        elif module == own or module.startswith(f"{own}.") or not _ours(module) or module in SHARED:
+        elif module == own or module.startswith(f"{own}.") or not _ours(module) or module in SHARED | outside:
             continue
-        elif not names or not all(f"{module}.{n}" in SHARED or f"{module}.{n}" == own for n in names):
+        elif not names or not all(f"{module}.{n}" in SHARED | outside or f"{module}.{n}" == own for n in names):
             out.append(f"{rel}:{line}: imports {module} ({', '.join(names)}), which a plugin may not use; the "
                        f"shared modules it may are SHARED in tests/test_bot_plugin_boundaries.py")
     return out
@@ -111,6 +179,10 @@ def test_nothing_is_listed_that_no_plugin_uses():
     ("main.py", "def f():\n    import bot_plugins.publishing.store"),
     ("main.py", "from bot_plugins import PLUGINS"),
     (READS_THE_LIST, "from bot_plugins import PLUGINS, publishing"),
+    ("core/bots/runner.py", "from core.bots import review"),
+    ("core/inbox/runner.py", "def f():\n    from core.inbox.auto_reply import engine"),
+    ("core/bots/review.py", "from bot_plugins.inbox import template"),
+    ("core/bots/review.py", "from core.inbox import bot_input"),
 ])
 def test_a_shared_file_with_a_plugin_in_it_is_found(tmp_path, monkeypatch, where, code):
     assert shared_code_that_knows_a_plugin(_write(tmp_path, monkeypatch, where, code))
@@ -119,11 +191,14 @@ def test_a_shared_file_with_a_plugin_in_it_is_found(tmp_path, monkeypatch, where
 @pytest.mark.parametrize("where, code, fine", [
     ("bot_plugins/a/x.py", "import json\nfrom PIL import Image\nfrom core import executors\nfrom core.bots import dm", True),
     ("bot_plugins/a/x.py", "from bot_plugins.a import store\nfrom . import store\nfrom .store import S\nfrom bot_plugins import a", True),
-    ("bot_plugins/a/x.py", "from core.inbox import store", False),
-    ("bot_plugins/a/x.py", "from core.inbox.store import counts", False),
+    ("bot_plugins/a/x.py", "from core.inbox import store", True),
+    ("bot_plugins/a/x.py", "from core.inbox import send", False),
+    ("bot_plugins/a/x.py", "from core.inbox.submit import submit", False),
+    ("bot_plugins/a/x.py", "from core.bots import review", False),
+    ("bot_plugins/review/x.py", "from core.bots import review", True),
     ("bot_plugins/a/x.py", "from core import executors, session_unit", False),
     ("bot_plugins/a/x.py", "import core.session_unit", False),
-    ("bot_plugins/a/x.py", "def f():\n    from database import db", False),
+    ("bot_plugins/a/x.py", "def f():\n    from core.bots import record_hashes", False),
     ("bot_plugins/a/x.py", "from bot_plugins.b import store", False),
     ("bot_plugins/a/x.py", "from bot_plugins import b", False),
     ("bot_plugins/a/x.py", "from ..b import store", False),
@@ -134,6 +209,56 @@ def test_a_shared_file_with_a_plugin_in_it_is_found(tmp_path, monkeypatch, where
 ])
 def test_what_a_plugin_may_import(tmp_path, monkeypatch, where, code, fine):
     assert bool(what_a_plugin_may_not_import(_write(tmp_path, monkeypatch, where, code))) is not fine
+
+
+# ── the shared code asks no Bot who it is ──
+
+#: the shared code of the Bots and the messages; the names a plugin declares are ordinary words elsewhere
+ASKS = ("core/bots", "core/inbox", "routers/bots.py", "routers/inbox.py", "schemas/inbox.py", "core/human_settings.py",
+        "core/person_rows.py")
+#: a comparison with a word that only looks like a plugin's name
+OTHER_WORDS = {("core/inbox/sources/mail.py", "auto_reply")}      # a value of the mail header Precedence
+
+
+def _declared() -> set[str]:
+    from core.bots import plugins
+    out: set[str] = set()
+    for m in plugins._manifests().values():
+        out |= {m.plugin, *m.bots, *m.inputs, *m.sources, *m.actions, *m.choices, *m.sends, *m.records}
+        out |= {word for i in m.inputs.values() for word in (i.work, *i.keys) if word}
+    return out
+
+
+def branches_on_a_bot(path: Path, names: set[str]) -> list[str]:
+    """Comparisons of the file with a name a plugin declares."""
+    rel, out = path.relative_to(BACKEND).as_posix(), []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.Compare):
+            continue
+        for side in (node.left, *node.comparators):
+            for c in (side, *getattr(side, "elts", ())):
+                if isinstance(c, ast.Constant) and isinstance(c.value, str) and c.value in names \
+                        and (rel, c.value) not in OTHER_WORDS:
+                    out.append(f"{rel}:{node.lineno}: {ast.unparse(node)}: what is special to {c.value!r} is said by its "
+                               f"plugin (bot_plugins/)")
+    return out
+
+
+def test_the_shared_code_does_not_ask_which_bot_it_is():
+    names, theirs = _declared(), set().union(*STILL_OUTSIDE.values()) - STAYS
+    assert {"inbox", "code_review", "github", "signals", "publish", "publish_review"} <= names
+    files = [p for top in ASKS for p in ([BACKEND / top] if top.endswith(".py") else sorted((BACKEND / top).rglob("*.py")))
+             if _module(p) not in theirs]
+    assert len(files) > 40
+    assert [hit for p in files for hit in branches_on_a_bot(p, names)] == []
+
+
+@pytest.mark.parametrize("code, found", [
+    ("if bot_id == 'inbox':\n    pass", True), ("x = kind in ('a', 'github')", True), ("x = 'inbox'", False),
+    ("x = kind == 'slack'", False)])
+def test_a_branch_on_a_bot_is_found(tmp_path, monkeypatch, code, found):
+    path = _write(tmp_path, monkeypatch, "core/bots/x.py", code)
+    assert bool(branches_on_a_bot(path, {"inbox", "github"})) is found
 
 
 def _write(tmp_path: Path, monkeypatch, where: str, code: str) -> Path:

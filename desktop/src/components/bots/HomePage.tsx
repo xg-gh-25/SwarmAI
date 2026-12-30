@@ -3,54 +3,39 @@
  * waits for an answer (the first one large, with its draft), what is due within the week, what
  * waits for review and approval, what a Bot asks; then what is new and can wait.
  * The numbers on top say what the total is made of and lead to their section. A thing opens on
- * its Bot's page; only "done" and "approve" act from here.
+ * its Bot's page; only "done" and "approve" act from here. What a plugin's Bot has is drawn by the
+ * plugin (`BotPlugin.Waiting`, `useHome`); what any Bot asks is drawn here.
  *
  * The numbers are the roster's (`waits`), the rows each page's own: a section whose rows are
  * still being read, or cannot be, says so and still leads to its Bot.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
-import { inboxService, type ItemOut, type TrendSummaryOut } from '../../services/inbox';
 import { didNotStart, statusReason } from '../layout/botsText';
 import type { RosterRow } from '../../services/bots';
 import { ErrorBoundary } from '../common/ErrorBoundary';
-import { channelIcon, clockTime, relTime, webUrl } from '../inbox/parts';
-import { openExternal } from '../../utils/openExternal';
-import { Act, Chevron, DateTile, Face, Go, Icon, Section, Tally, type Hue, type TallyPart } from '../look';
-import { dueTile } from './agenda';
+import { clockTime } from '../inbox/parts';
+import { Chevron, Tally, type Hue, type TallyPart } from '../look';
 import { asksOf, proposalsOf } from './decisions';
-import { checkedText } from './followed';
-import { useInboxItems } from './InboxPage';
-import { useDiscuss, useDraft } from './reply';
-import { useReviews } from './ReviewPage';
-import { adviceText, changeId, readText, siteOf, titleOf, waitingOf } from './reviewText';
+import { HomePart, NoRows, ROWS } from './homeParts';
 import { settingsOf } from './stopped';
-import { pluginOf, type BotPlugin, type HomeLine } from './botPlugin';
-import { INBOX_BOT, JOBS, waitsLong, type BotRow } from './roster';
+import { PLUGINS, type BotPlugin, type HomeLine } from './botPlugin';
+import type { BotRow } from './roster';
+import { ASKS, DRAFT, waitsOf, type WaitKind } from './waits';
 import { jobHealth } from './jobHealth';
-import { Calm, Mark, PageHead, StopLine, useBots } from './kit';
+import { Calm, JOBS, Mark, PageHead, StopLine, useBots } from './kit';
 
-/** Rows a section lists before "more". */
-const ROWS = 3;
-
-type Kind = 'reply' | 'due' | 'approve' | 'asks' | 'draft';
-const KINDS: Array<[Kind, Hue, string]> = [['reply', 0, 'chat'], ['due', 'soon', 'event'], ['asks', 2, 'help'], ['draft', 2, 'smart_toy'],
-  ['approve', 1, 'verified']];
-const LOOK = Object.fromEntries(KINDS.map(([k, hue, icon]) => [k, { hue, icon }])) as Record<Kind, { hue: Hue; icon: string }>;
-
-function waitsOf(r: BotRow, k: Kind): number {
-  const w = r.row?.waits ?? {};
-  return k === 'asks' ? (w.escalation ?? 0) + (w.proposal ?? 0) + (w.records ?? 0) : w[k] ?? 0;
-}
+const kindsOf = (first: boolean) => PLUGINS.filter((p) => !!p.waitsFirst === first).flatMap((p) => p.waits ?? []);
+/** The numbers on top, in the order of their sections. */
+const KINDS = [...kindsOf(true), ASKS, DRAFT, ...kindsOf(false)].flatMap((of) => (of.look ? [{ of, hue: of.look.hue }] : []));
 
 /** Shown once the roster was read: a list that is loading or cannot be read never says that
  *  nothing waits, and neither does a Bot whose count is unknown. */
 export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   const { t } = useTranslation();
   const { go, openGear } = useBots();
-  const trends = useQuery({ ...overlayQuery.inboxTrends(), enabled: rows.some((r) => r.key === 'signals') });
   const jobs = useQuery(overlayQuery.jobsRoster());
   // what the Bot plugins have, each asked in a place of its own (`PluginHome`)
   const [told, setTold] = useState<Record<string, HomeLine>>({});
@@ -59,7 +44,7 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   const waiting = rows.filter((r) => r.count > 0);
   const unknown = rows.filter((r) => r.unknown);
   const total = waiting.reduce((n, r) => n + r.count, 0);
-  const news: Array<{ r: BotRow; text: string; sub: string; hue: Hue }> = rows.map((r) => ({ r, hue: r.hue, ...newsOf(r, trends.data) })).filter((x) => x.text);
+  const news: Array<{ r: BotRow; text: string; sub: string; hue: Hue }> = rows.map((r) => ({ r, hue: r.hue, ...(told[r.key] ?? NOTHING) })).filter((x) => x.text);
   const failing = (jobs.data ?? []).filter((j) => jobHealth(j) === 'failing');
   const jobsRow = rows.find((r) => r.key === JOBS);
   if (failing.length && jobsRow) {
@@ -75,17 +60,16 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   }
   const at = readAt ? clockTime(new Date(readAt).toISOString()) : '';
   const bots = rows.length - 1;
-  const parts: TallyPart[] = KINDS.map(([key, hue]) => ({ key, hue, n: waiting.reduce((n, r) => n + waitsOf(r, key), 0) }))
-    .filter((p) => p.n > 0).map((p) => ({ ...p, what: t(`ui.Bots.tally_${p.key}`, { count: p.n }),
-      onGo: () => body.current?.querySelector(`[data-kind="${p.key}"]`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }) }));
-  const has = (k: Kind) => waiting.filter((r) => waitsOf(r, k) > 0);
-  const inbox = waiting.find((r) => r.key === INBOX_BOT);
+  const parts: TallyPart[] = KINDS.map((k) => ({ ...k, n: waiting.reduce((n, r) => n + waitsOf(r.row?.waits, k.of), 0) }))
+    .filter((p) => p.n > 0).map(({ of, hue, n }) => ({ key: of.kind, hue, n, what: of.text('tally', n, t),
+      onGo: () => body.current?.querySelector(`[data-kind="${of.kind}"]`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }) }));
+  const has = (...kinds: readonly WaitKind[]) => waiting.filter((r) => kinds.some((k) => waitsOf(r.row?.waits, k) > 0));
+  const sections = (first: boolean) => PLUGINS.filter((p) => !!p.waitsFirst === first).map(({ Waiting, waits = [] }) => Waiting && has(...waits).map((r) => (
+    <ErrorBoundary key={`${waits[0]?.kind}-${r.key}`} variant="panel"><Waiting row={r} /></ErrorBoundary>)));
   return (
     <div ref={body}>
-      {rows.map(({ key, row }) => {
-        const plugin = row && !didNotStart(row) && pluginOf(key);
-        return plugin && <ErrorBoundary key={key}><PluginHome plugin={plugin} row={row} tell={tell} /></ErrorBoundary>;
-      })}
+      {rows.map(({ key, row, plugin }) => row && plugin?.useHome && !didNotStart(row)
+        && <ErrorBoundary key={key}><PluginHome useHome={plugin.useHome} row={row} tell={tell} /></ErrorBoundary>)}
       <PageHead title={total ? t('ui.Bots.homeWaiting', { count: total }) : unknown.length ? t('ui.Bots.homeUnknown') : t('ui.Bots.homeCalm')}
         sub={[t('ui.Bots.botsCount', { count: bots }), at && t('ui.InboxOverlay.updatedAt', { time: at })].filter(Boolean).join(' · ')} />
       {[...stopped].map(([why, list]) => (
@@ -96,10 +80,9 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
       {parts.length > 1 && <Tally parts={parts} />}
       {waiting.length > 0 ? (
         <div data-testid="bots-cards">
-          {inbox && <InboxFirst r={inbox} />}
-          {has('asks').map((r) => <Asks key={r.key} r={r} kind="asks" />)}
-          {has('draft').map((r) => <Asks key={r.key} r={r} kind="draft" />)}
-          {has('approve').map((r) => <Approve key={r.key} r={r} />)}
+          {sections(true)}
+          {[ASKS, DRAFT].map((k) => has(k).map((r) => <Asks key={`${k.kind}-${r.key}`} r={r} of={k} />))}
+          {sections(false)}
         </div>
       ) : news.length === 0 && !unknown.length && <Calm title={t('ui.Bots.nothingForYou')} sub={t('ui.Bots.nothingSub')} />}
       {news.length > 0 && (
@@ -117,24 +100,13 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
       )}
     </div>
   );
-
-  /** What an external Bot has that can wait. */
-  function newsOf(r: BotRow, picks: TrendSummaryOut | undefined): HomeLine {
-    if (!r.row || didNotStart(r.row)) return NOTHING;
-    if (pluginOf(r.key)) return told[r.key] ?? NOTHING;
-    if (r.group !== 'external') return NOTHING;
-    if (r.key === 'signals') return { text: r.row.fresh > 0 ? picks?.points[0]?.title ?? '' : '', sub: r.line };
-    const { post = 0, answer = 0 } = r.row.waits;
-    return post ? { text: waitsLong({ ...r.row, waits: { post } }, t), sub: answer ? waitsLong({ ...r.row, waits: { answer } }, t) : '' }
-      : { text: waitsLong({ ...r.row, waits: { answer } }, t), sub: '' };
-  }
 }
 
 const NOTHING: HomeLine = { text: '', sub: '' };
 /** Asks one Bot plugin for its line and draws nothing: one that throws has none, and the
  *  overview stands. Told before the page is painted. */
-function PluginHome({ plugin, row, tell }: { plugin: BotPlugin; row: RosterRow; tell: (id: string, line: HomeLine) => void }) {
-  const { text, sub } = plugin.useHome(row);
+function PluginHome({ useHome, row, tell }: { useHome: NonNullable<BotPlugin['useHome']>; row: RosterRow; tell: (id: string, line: HomeLine) => void }) {
+  const { text, sub } = useHome(row);
   useLayoutEffect(() => {
     tell(row.id, { text, sub });
     return () => tell(row.id, NOTHING);
@@ -142,151 +114,17 @@ function PluginHome({ plugin, row, tell }: { plugin: BotPlugin; row: RosterRow; 
   return null;
 }
 
-/** One section of a kind: its heading leads to the Bot; `more` is what is not listed. */
-function Part({ r, kind, more = 0, plain, beside, children }: { r: BotRow; kind: Kind; more?: number; plain?: boolean; /** next to a part of the same Bot, which leads there */ beside?: boolean; children: ReactNode }) {
-  const { t } = useTranslation();
-  const { go } = useBots();
-  const { hue, icon } = LOOK[kind];
-  return (
-    <section className="bt-part" data-kind={kind} data-testid={`bots-part-${kind}-${r.key}`}>
-      <Section title={t(`ui.Bots.sec_${kind}`)} icon={icon} hue={hue}>
-        {!beside && <Go onClick={() => go(r.key)} data-testid={`bots-part-go-${kind}-${r.key}`}>{t('ui.Bots.goTo', { name: r.name })}</Go>}
-      </Section>
-      {plain ? children : (
-        <div className="lk-card">
-          <div className="lk-rows">{children}</div>
-          {more > 0 && <div className="bt-more"><Go onClick={() => go(r.key)}>{t('ui.Bots.moreN', { count: more })}</Go></div>}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** No row for a number above: they are being read, could not be, or went meanwhile. For the
- *  last the numbers are read again, once. */
-function NoRows({ q }: { q: { isPending: boolean; isError: boolean } }) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const went = !q.isPending && !q.isError;
-  useEffect(() => { if (went) void qc.invalidateQueries({ queryKey: overlayQuery.botsRoster().queryKey }); }, [went, qc]);
-  return <p className="bt-note px-3 py-2" role="status" data-testid="bots-part-unread">{t(q.isError ? 'ui.Bots.partUnread' : went ? 'ui.Bots.partWent' : 'ui.Bots.partReading')}</p>;
-}
-
-function InboxFirst({ r }: { r: BotRow }) {
-  const { t, i18n } = useTranslation();
-  const { go } = useBots();
-  const { reply, aware, replies, week } = useInboxItems();
-  const [first, ...others] = replies;
-  const waits = waitsOf(r, 'reply') > 0;
-  const dues = waitsOf(r, 'due') > 0;
-  return (
-    <div className="bt-two" data-even>
-      {waits && (
-        <Part r={r} kind="reply" plain>
-          {!first ? <div className="lk-card"><NoRows q={reply} /></div> : (
-            <>
-              <First key={first.id} item={first} />
-              {others.length > 0 && (
-                <div className="lk-card mt-2.5">
-                  <div className="lk-rows">
-                    {others.slice(0, ROWS - 1).map((x) => (
-                      <button key={x.id} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'reply', id: x.id })} data-testid="bots-card-thing">
-                        <Face name={x.author} small />
-                        <span className="lk-say"><span className="lk-cut2">{x.ask || x.excerpt}</span><small className="lk-cut">{x.author}</small></span><Chevron />
-                      </button>
-                    ))}
-                  </div>
-                  {others.length > ROWS - 1 && <div className="bt-more"><Go onClick={() => go(r.key)}>{t('ui.Bots.moreN', { count: others.length - ROWS + 1 })}</Go></div>}
-                </div>
-              )}
-            </>
-          )}
-        </Part>
-      )}
-      {dues && (
-        <Part r={r} kind="due" beside={waits} more={week.length - ROWS}>
-          {!week.length && <NoRows q={aware} />}
-          {week.slice(0, ROWS).map(({ item }) => (
-            <button key={item.id} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'week', id: item.id })} data-testid="bots-card-thing">
-              <DateTile {...dueTile(item, i18n.language, t)} />
-              <span className="lk-say"><span className="lk-cut2">{item.ask || item.excerpt}</span><small className="lk-cut">{item.author}</small></span><Chevron />
-            </button>
-          ))}
-        </Part>
-      )}
-    </div>
-  );
-}
-
-/** Who has waited for an answer, with the whole draft. It is changed and sent in the Inbox, or
- *  worked out in a chat first. */
-function First({ item }: { item: ItemOut }) {
-  const { t } = useTranslation();
-  const { go, putAway } = useBots();
-  const { text, making } = useDraft(item);
-  const discuss = useDiscuss(item);
-  const open = () => go(INBOX_BOT, { zone: 'reply', id: item.id });
-  return (
-    <article className="lk-focus" data-hue={0} data-testid="bots-first" data-item-id={item.id}>
-      <div className="bt-from">
-        <Face name={item.author} badge={channelIcon(item.source_kind)} />
-        <div className="min-w-0">
-          <b className="truncate">{item.author}</b>
-          <span className="bt-from-meta">{[item.author_role, item.where || item.channel_label, relTime(item.received_at, t), checkedText(item, t)].filter(Boolean).join(' · ')}</span>
-        </div>
-      </div>
-      <h3 className="bt-ask bt-ask-cut">{item.ask || item.excerpt}</h3>
-      <div className="bt-paper" data-testid="bots-first-draft">
-        <div className="bt-paper-head"><Icon n="edit_note" />{t(text.trim() ? 'ui.Bots.hasDraft' : 'ui.Bots.draft')}</div>
-        <p>{text.trim() ? text : t(making ? 'ui.InboxOverlay.reply.drafting' : 'ui.Bots.noDraft')}</p>
-      </div>
-      <div className="lk-acts mt-3.5">
-        <Act main icon="rate_review" onClick={open} data-testid="bots-first-open">{t(text.trim() ? 'ui.Bots.readDraft' : 'ui.Bots.openIt')}</Act>
-        <Act icon="forum" onClick={discuss} data-testid="bots-first-discuss">{t('ui.Bots.discuss')}</Act>
-        <Act icon="check" title={t('ui.Bots.doneElsewhere')} data-testid="bots-first-done"
-          // the next one stands here at once: the second click of a double click is not for it
-          onClick={(e) => e.detail < 2 && putAway({ ids: [item.id], write: (asOf) => inboxService.action(item.id, 'dismiss', undefined, asOf), said: t('ui.Bots.done'), counted: { bot: INBOX_BOT, kind: 'reply' } })}>
-          {t('ui.Bots.done')}</Act>
-      </div>
-    </article>
-  );
-}
-
-function Approve({ r }: { r: BotRow }) {
-  const { t } = useTranslation();
-  const { notify } = useBots();
-  const q = useReviews(r.key, r.row?.last_wake_at);
-  const waiting = waitingOf(q.data?.rows ?? []);
-  const open = (url: string) => {
-    const to = webUrl(url);
-    const failed = () => notify(t('ui.BotsReview.openFailed', { url }));
-    if (to) openExternal(to).catch(failed); else failed();
-  };
-  return (
-    <Part r={r} kind="approve" more={waiting.length - ROWS}>
-      {!waiting.length && <NoRows q={q} />}
-      {waiting.slice(0, ROWS).map((x) => (
-        <div key={changeId(x)} className="lk-row" data-testid="bots-approve">
-          <Face name={x.author || x.change} small />
-          <span className="lk-say"><b className="lk-cut font-semibold">{titleOf(x)}</b><small className="lk-cut">{[adviceText(x, t), x.author, x.change, readText(x, t)].filter(Boolean).join(' · ')}</small></span>
-          <Act small out onClick={() => open(x.url)}>{t(x.advice === 'approve' ? 'ui.BotReviewTable.goApprove' : 'ui.BotReviewTable.goLook', { site: siteOf(x) })}</Act>
-        </div>
-      ))}
-    </Part>
-  );
-}
-
 /** What a Bot asks about itself, or a Bot built and not enabled yet. */
-function Asks({ r, kind }: { r: BotRow; kind: 'asks' | 'draft' }) {
+function Asks({ r, of }: { r: BotRow; of: WaitKind }) {
   const { t } = useTranslation();
   const { go, gone } = useBots();
-  const q = useQuery({ ...overlayQuery.botDetail(r.key), enabled: kind === 'asks' });
-  const things = kind === 'draft' ? [{ id: r.key, zone: '', text: r.row?.keeps || t('ui.Bots.long_draft') }]
+  const q = useQuery({ ...overlayQuery.botDetail(r.key), enabled: of === ASKS });
+  const things = of === DRAFT ? [{ id: r.key, zone: '', text: r.row?.keeps || t('ui.Bots.long_draft') }]
     : [...(q.data ? asksOf(q.data, gone) : []).map((e) => ({ id: e.escalation, zone: 'ask', text: e.summary })),
       ...(q.data ? proposalsOf(q.data, gone) : []).map((p) => ({ id: p.id, zone: 'ask', text: t('ui.Bots.wantsNewWay') }))];
-  if (kind === 'asks' && (r.row?.waits.records ?? 0) > 0) things.push({ id: r.key, zone: '', text: t('ui.Bots.recordsChanged') });
+  if (of === ASKS && (r.row?.waits.records ?? 0) > 0) things.push({ id: r.key, zone: '', text: t('ui.Bots.recordsChanged') });
   return (
-    <Part r={r} kind={kind} more={things.length - ROWS}>
+    <HomePart r={r} of={of} more={things.length - ROWS}>
       {!things.length && <NoRows q={q} />}
       {things.slice(0, ROWS).map((x) => (
         <button key={x.id} type="button" className="lk-row text-left" onClick={() => go(r.key, x.zone ? { zone: x.zone, id: x.id } : undefined)} data-testid="bots-card-thing">
@@ -294,6 +132,6 @@ function Asks({ r, kind }: { r: BotRow; kind: 'asks' | 'draft' }) {
           <span className="lk-say"><span className="lk-cut2">{x.text}</span><small className="lk-cut">{r.name}</small></span><Chevron />
         </button>
       ))}
-    </Part>
+    </HomePart>
   );
 }

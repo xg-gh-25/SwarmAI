@@ -99,7 +99,7 @@ class FakeSource:
 
 
 def install(fake: FakeSource, kind: str = "fake") -> FakeSource:
-    store._loaded = True   # no real connector module is imported by these tests
+    store._modules = []   # no real connector module is imported by these tests
     base.register_source(kind, lambda cfg: fake)
     return fake
 
@@ -149,6 +149,8 @@ def app(caller=None):
     from routers.inbox import router as inbox_router
     from tests.caller_helpers import PERSON, with_caller
     application = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(application)
     application.include_router(inbox_router)
     application.state.caller = with_caller(application, PERSON if caller is None else caller)
     return application

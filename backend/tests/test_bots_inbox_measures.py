@@ -80,6 +80,8 @@ async def test_bot_page_shows_report_and_all_measures(tmp_path, monkeypatch):
     from routers import bots as bots_router
     await test_wake_records_inbox_measures(tmp_path, monkeypatch)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as c:
         page = (await c.get(f"/api/bots/{ib.BOT}")).json()

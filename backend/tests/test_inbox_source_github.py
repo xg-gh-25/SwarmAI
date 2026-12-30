@@ -7,7 +7,7 @@ import pytest
 
 from core.inbox.models import ThreadRef
 from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig
-from core.inbox.sources.github import GitHubSource, create
+from bot_plugins.github.source import GitHubSource, create
 from tests.inbox_source_fakes import FakeGh
 
 API = "https://api.github.com"
@@ -213,7 +213,7 @@ async def test_gh_is_killed_on_timeout_and_on_cancel(monkeypatch):
     import asyncio as aio
     import sys
 
-    from core.inbox.sources import github as gh_mod
+    from core.inbox import gh as gh_mod
 
     procs = []
     real = aio.create_subprocess_exec
@@ -226,8 +226,8 @@ async def test_gh_is_killed_on_timeout_and_on_cancel(monkeypatch):
     monkeypatch.setattr(gh_mod.asyncio, "create_subprocess_exec", spy)
     slow = [sys.executable, "-c", "import time; time.sleep(30)"]
     with pytest.raises(aio.TimeoutError):
-        await gh_mod._run_gh(slow, None, 0.3)
-    task = aio.create_task(gh_mod._run_gh(slow, None, 30))
+        await gh_mod.run_gh(slow, None, 0.3)
+    task = aio.create_task(gh_mod.run_gh(slow, None, 30))
     await aio.sleep(0.5)
     task.cancel()
     with pytest.raises(aio.CancelledError):

@@ -767,27 +767,21 @@ def test_topics_comments_and_findings(store, client):
 # ── the roster, the CLI and the folder ──
 
 def test_the_roster_lists_the_bot_once_it_is_set_up(store, client, monkeypatch):
-    from core.bots import roster
     from core.bots.definition import valid_bot_id
+    from database import db
     note(store)
     made = published(store, 4)["id"]
     store.add_comments(made, [{"text": "why?"}, {"text": "nice"}])
     store.change("comments", lambda c: (c[0].update(kind="question"), c[1].update(kind="agrees")))
     (row,) = client.get("/api/bots/roster").json()["bots"]
-    assert row == {"id": PLATFORM, "kind": "channel", "group": "external", "status": "online", "status_code": "online",
+    assert row == {"id": PLATFORM, "kind": "channel", "plugin": "publishing", "group": "external", "status": "online", "status_code": "online",
                    "status_params": {"ready": 1, "uploading": 0, "comments": 1, "today": "done"}, "status_reason": "",
                    "waiting": 2, "fresh": 0, "attention_count": 0, "waits": {}, "last_wake_at": None, "sources": []}
-    plain = roster._row("github", [])
-    assert set(row) == set(plain) and not valid_bot_id(PLATFORM)
-
-    async def channels():
-        return [{"id": "github"}, {"id": "signals"}]
-    monkeypatch.setattr(roster, "channel_bots", channels)
-    assert [b["id"] for b in client.get("/api/bots/roster").json()["bots"]] == ["github", PLATFORM, "signals"]
+    assert not valid_bot_id(PLATFORM)
 
     async def broken():
         raise RuntimeError("db locked")
-    monkeypatch.setattr(roster, "channel_bots", broken)
+    monkeypatch.setattr(db, "inbox_list_sources", broken)
     got = client.get("/api/bots/roster").json()
     assert [b["id"] for b in got["bots"]] == [PLATFORM] and got["channels_readable"] is False
 

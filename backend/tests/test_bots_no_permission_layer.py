@@ -22,8 +22,11 @@ from pathlib import Path
 
 import pytest
 
+from bot_plugins.review import sources as review_inputs
+from bot_plugins.inbox import template as inbox_template
 from core.bots import actions, ledger, method, record_hashes, research, review, runner, store
-from core.bots.inputs import BotThread, ReviewComment
+from bot_plugins.review.sources import ReviewComment
+from core.bots.inputs import BotThread
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT, FakeUnit
 
@@ -292,13 +295,13 @@ def _change(rev: int) -> BotThread:
 def test_review_drafts_and_leaves_publishing_and_resolving_to_the_person(tmp_path, monkeypatch):
     from core import unattended
     from core.bots import inputs
-    monkeypatch.setattr(inputs, "_REVIEW_SOURCES", {})
+    monkeypatch.setattr(review_inputs, "_REVIEW_SOURCES", {})
     monkeypatch.setattr(inputs, "_HEALTH", {})
     monkeypatch.setattr(inputs, "_ADAPTERS", {k: a for k, a in inputs._ADAPTERS.items() if k != "code_review"})
     ws = _review_workspace(tmp_path, monkeypatch)
     store.accept(ws, REVIEW_BOT, inputs=["code_review"])
     src = FakeReview(threads=[_change(2)])
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     recall_calls = bf.install_recall(monkeypatch, {
         "Alpha": [FakeUnit("a1a1", "Projects/Alpha/TECH.md", 3, "ALPHA-UNIT")],
         "Beta": [FakeUnit("b2b2", "Projects/Beta/TECH.md", 7, "BETA-UNIT")]})
@@ -342,7 +345,7 @@ def test_no_review_source_can_resolve_or_publish_on_its_own():
     from core.bots import inputs
     from core.bots.review_sources import crux, github
     for name in ("resolve_comments", "can_resolve"):
-        assert not hasattr(inputs.ReviewSources, name), name
+        assert not hasattr(review_inputs.ReviewSources, name), name
         assert not hasattr(crux.CruxReviewSource, name), name
         assert not hasattr(github.GitHubReviewSource, name), name
     src = crux.CruxReviewSource({"alias": "me", "host": "code.example.com"})
@@ -353,8 +356,8 @@ def test_no_review_source_can_resolve_or_publish_on_its_own():
 
 def test_crux_own_changes_still_saved():
     from core.bots.review_sources import crux
-    from routers import bots as bots_router
-    assert "own_changes" in bots_router.CruxSourceIn.model_fields
+    from bot_plugins.review.routes import CruxSourceIn
+    assert "own_changes" in CruxSourceIn.model_fields
     url = crux.queue_url("code.example.com", "me", "2026-12-01", "2026-12-08", page=crux.FROM_USER)
     assert crux.CruxReviewSource({"alias": "me", "host": "code.example.com",
                                   "own_changes": True})._url_allowed(url)
@@ -472,21 +475,21 @@ def test_seed_keeps_a_removed_inbox_bot_removed(tmp_path, monkeypatch):
     ws.mkdir()
     monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
     # an older version's Inbox Bot, its folder since removed by the person: only its policy is left
-    folder = store.bot_store_dir(templates.INBOX_BOT)
+    folder = store.bot_store_dir(inbox_template.INBOX_BOT)
     folder.mkdir(parents=True)
     (folder / "policy.json").write_text(json.dumps(OLD_POLICY), encoding="utf-8")
-    assert templates.seed_inbox_bot(ws, calendar=False) is None
-    assert not (ws / "Bots" / templates.INBOX_BOT).exists()
+    assert inbox_template.seed_inbox_bot(ws, calendar=False) is None
+    assert not (ws / "Bots" / inbox_template.INBOX_BOT).exists()
     (folder / "policy.json").unlink()
     folder.rmdir()
     # a new install: the seed makes it, accepted and with no policy; removed, it stays removed
-    assert templates.seed_inbox_bot(ws, calendar=False) == "created"
-    assert store.get_accepted(templates.INBOX_BOT).get("sop")
+    assert inbox_template.seed_inbox_bot(ws, calendar=False) == "created"
+    assert store.get_accepted(inbox_template.INBOX_BOT).get("sop")
     assert not (folder / "policy.json").exists()
     import shutil
-    shutil.rmtree(ws / "Bots" / templates.INBOX_BOT)
-    assert store.has_records(templates.INBOX_BOT)
-    assert templates.seed_inbox_bot(ws, calendar=False) is None
+    shutil.rmtree(ws / "Bots" / inbox_template.INBOX_BOT)
+    assert store.has_records(inbox_template.INBOX_BOT)
+    assert inbox_template.seed_inbox_bot(ws, calendar=False) is None
 
 
 def test_enable_without_a_policy(tmp_path, monkeypatch):

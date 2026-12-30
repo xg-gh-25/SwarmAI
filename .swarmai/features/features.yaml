@@ -696,6 +696,8 @@ features:
     expect: Within 2 s it shows four numbers of the last 7 days, the changes the Bot reviewed that wait for my approval with their state, their comments and its advice, and one table newest first; what the Bot has still to review is one line under the list, in no number, and opens to the titles with the reason each; the number beside the Bot is the approval list only; a number pressed shows its changes, pressed again all; an opened row says what the Bot found in today's code, and that it is fixed or not can be said there
     target: app
     owns:
+      - backend/bot_plugins/review/
+      - desktop/src/botPlugins/review/
       - backend/core/bots/review_table.py
       - backend/core/bots/review_live.py
       - backend/core/bots/review_after_merge.py
@@ -711,6 +713,8 @@ features:
     expect: It names the source of which it reviews every change; it starts at only writing drafts; turned on, it says the comments go to the author once a review is done, and says so again when the page is opened again
     target: app
     owns:
+      - backend/bot_plugins/review/
+      - desktop/src/botPlugins/review/
       - backend/core/bots/store.py
       - backend/routers/bots.py
       - desktop/src/components/layout/BotSettingsPanel.tsx
@@ -722,6 +726,8 @@ features:
     expect: One person waits, though two groups talk; the answered question says where it was answered and is back among those that wait after Still open; the group goes after Seen
     target: app
     owns:
+      - backend/bot_plugins/inbox/
+      - desktop/src/botPlugins/inbox/
       - backend/core/inbox/
       - backend/routers/inbox.py
       - desktop/src/components/bots/InboxPage.tsx
@@ -734,6 +740,7 @@ features:
     expect: The Inbox opens at once; the list says the Bots are loading, then lists them
     target: app
     owns:
+      - desktop/src/botPlugins/inbox/
       - backend/routers/bots.py
       - desktop/src/components/bots/BotsContent.tsx
       - desktop/src/components/bots/InboxPage.tsx
@@ -746,6 +753,7 @@ features:
     expect: The Bots and the Inbox (the first message, its draft and who it goes to) are there long before the slow background answers, and a reply can be written and another message opened; the sixth chat is written too
     target: app
     owns:
+      - desktop/src/botPlugins/inbox/
       - desktop/src/components/bots/
       - desktop/src/index.css
       - backend/core/swarm_out_answer.py
@@ -765,6 +773,7 @@ features:
     expect: The overview shows the prepared reply whole; the draft box holds the half-written text; a chat opens with it
     target: app
     owns:
+      - desktop/src/botPlugins/inbox/
       - desktop/src/components/bots/BotsContent.tsx
       - desktop/src/components/bots/InboxPage.tsx
       - desktop/src/components/bots/roster.tsx
@@ -795,6 +804,8 @@ features:
     expect: The reply counts down on top and is gone after Stop; a draft says why it was not answered by itself; after the wrong mark nothing more goes out and the settings show Trial
     target: app
     owns:
+      - backend/bot_plugins/inbox/
+      - desktop/src/botPlugins/inbox/
       - backend/core/inbox/auto_reply/
       - backend/routers/inbox_auto.py
       - backend/schemas/inbox_auto.py
@@ -835,8 +846,8 @@ features:
     expect: Every feed has its name, a switch and a delete, and no setting without an effect; a feed added by id, name and type is listed, can be switched off and removed
     target: app
     owns:
-      - backend/core/inbox/feeds/
-      - desktop/src/components/inbox/FeedEditor.tsx
+      - backend/bot_plugins/signals/
+      - desktop/src/botPlugins/signals/
     spec: specs/bots-feed-settings-k5hd.spec.ts
   # page-fit-*: one a place, each owning its place's folder. For what all pages stand on (the
   # shell, the shared page parts, the style sheets) only Bots is looked at: it has a list beside

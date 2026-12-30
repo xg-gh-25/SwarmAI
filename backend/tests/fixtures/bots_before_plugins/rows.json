@@ -1,0 +1,100 @@
+[
+ [
+  "careful-reader",
+  "accepted",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.982388+00:00"
+ ],
+ [
+  "careful-reader",
+  "definition",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.989406+00:00"
+ ],
+ [
+  "careful-reader",
+  "publish",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:07.039355+00:00"
+ ],
+ [
+  "careful-reader",
+  "state",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.998519+00:00"
+ ],
+ [
+  "inbox",
+  "accepted",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.779077+00:00"
+ ],
+ [
+  "inbox",
+  "auto_reply",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.969884+00:00"
+ ],
+ [
+  "inbox",
+  "definition",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.786243+00:00"
+ ],
+ [
+  "inbox",
+  "goal",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.885634+00:00"
+ ],
+ [
+  "inbox",
+  "state",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.795466+00:00"
+ ],
+ [
+  "inbox",
+  "watch",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:06.896464+00:00"
+ ],
+ [
+  "old-reader",
+  "accepted",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:07.010769+00:00"
+ ],
+ [
+  "old-reader",
+  "definition",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:07.018071+00:00"
+ ],
+ [
+  "old-reader",
+  "policy",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:07.046509+00:00"
+ ],
+ [
+  "old-reader",
+  "state",
+  1,
+  "<sha256 of the file>",
+  "2026-12-30T06:11:07.028485+00:00"
+ ]
+]

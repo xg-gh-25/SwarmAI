@@ -67,7 +67,7 @@ class TestTrendingAdapterBasic:
 
     def test_fetch_trending_returns_raw_signals(self):
         """Adapter returns list of RawSignal from newsnow API."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed()
 
@@ -76,7 +76,7 @@ class TestTrendingAdapterBasic:
         mock_resp.json.return_value = MOCK_NEWSNOW_RESPONSE
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -90,7 +90,7 @@ class TestTrendingAdapterBasic:
 
     def test_signal_has_correct_fields(self):
         """Each signal has title, url, source (platform name)."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [{"id": "weibo", "name": "微博"}],
@@ -103,7 +103,7 @@ class TestTrendingAdapterBasic:
         mock_resp.json.return_value = MOCK_NEWSNOW_RESPONSE
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -118,7 +118,7 @@ class TestTrendingAdapterBasic:
 
     def test_fetches_all_configured_platforms(self):
         """Adapter makes one request per configured platform."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [
@@ -135,7 +135,7 @@ class TestTrendingAdapterBasic:
         mock_resp.json.return_value = MOCK_NEWSNOW_RESPONSE
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -149,7 +149,7 @@ class TestTrendingAdapterBasic:
 
     def test_top_n_limits_per_platform(self):
         """top_n config limits items taken per platform."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [{"id": "weibo", "name": "微博"}],
@@ -162,7 +162,7 @@ class TestTrendingAdapterBasic:
         mock_resp.json.return_value = MOCK_NEWSNOW_RESPONSE  # 3 items
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -174,7 +174,7 @@ class TestTrendingAdapterBasic:
 
     def test_rank_stored_in_summary(self):
         """Signal summary includes rank position for downstream analysis."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [{"id": "weibo", "name": "微博"}],
@@ -187,7 +187,7 @@ class TestTrendingAdapterBasic:
         mock_resp.json.return_value = MOCK_NEWSNOW_RESPONSE
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -211,8 +211,8 @@ class TestTrendingRegistration:
         assert FeedType.TRENDING == "trending"
 
     def test_adapter_map_has_trending(self):
-        """core.inbox.feeds ADAPTER_MAP includes trending adapter."""
-        from core.inbox.feeds import ADAPTER_MAP
+        """bot_plugins.signals.feeds ADAPTER_MAP includes trending adapter."""
+        from bot_plugins.signals.feeds import ADAPTER_MAP
 
         assert FeedType.TRENDING in ADAPTER_MAP
 
@@ -224,7 +224,7 @@ class TestTrendingEdgeCases:
 
     def test_api_error_skips_platform_continues(self):
         """If one platform fails, adapter continues with others."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [
@@ -240,7 +240,7 @@ class TestTrendingEdgeCases:
         good_resp.json.return_value = MOCK_NEWSNOW_RESPONSE
         good_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             # First call fails, second succeeds
             mock_client.get.side_effect = [Exception("API down"), good_resp]
@@ -254,7 +254,7 @@ class TestTrendingEdgeCases:
 
     def test_empty_items_returns_empty_list(self):
         """Empty items array → valid empty RawSignal list."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [{"id": "weibo", "name": "微博"}],
@@ -267,7 +267,7 @@ class TestTrendingEdgeCases:
         mock_resp.json.return_value = {"status": "success", "items": []}
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -279,7 +279,7 @@ class TestTrendingEdgeCases:
 
     def test_cache_status_accepted(self):
         """API returning status=cache is treated as valid data."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [{"id": "weibo", "name": "微博"}],
@@ -292,7 +292,7 @@ class TestTrendingEdgeCases:
         mock_resp.json.return_value = MOCK_CACHE_RESPONSE
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -305,7 +305,7 @@ class TestTrendingEdgeCases:
 
     def test_error_status_skips_platform(self):
         """API returning status=error → skip platform, no crash."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [{"id": "weibo", "name": "微博"}],
@@ -318,7 +318,7 @@ class TestTrendingEdgeCases:
         mock_resp.json.return_value = MOCK_ERROR_RESPONSE
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -330,7 +330,7 @@ class TestTrendingEdgeCases:
 
     def test_skips_items_with_empty_title(self):
         """Items with None/empty title are skipped."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [{"id": "weibo", "name": "微博"}],
@@ -350,7 +350,7 @@ class TestTrendingEdgeCases:
         }
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -363,7 +363,7 @@ class TestTrendingEdgeCases:
 
     def test_no_platforms_configured(self):
         """Empty platforms list → empty result, no crash."""
-        from core.inbox.feeds.trending import fetch_trending
+        from bot_plugins.signals.feeds.trending import fetch_trending
 
         feed = _make_trending_feed(config={
             "platforms": [],
@@ -371,7 +371,7 @@ class TestTrendingEdgeCases:
             "request_interval_ms": 0,
         })
 
-        with patch("core.inbox.feeds.trending.safe_client"):
+        with patch("bot_plugins.signals.feeds.trending.safe_client"):
             signals = fetch_trending(feed)
 
         assert signals == []

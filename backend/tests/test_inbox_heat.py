@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from bot_plugins.signals import rising
 from core.inbox import heat
 from core.inbox.models import Message, ThreadRef
 
@@ -52,10 +53,10 @@ def test_two_rss_feeds_are_two_feeds_and_a_list_with_many_platforms_is_one():
 
 
 def test_a_repository_is_listed_once_whoever_found_it():
-    rising, trending = heat.REPOSITORY_KINDS
-    got = heat.repositories([
-        item("r1", rising, 340, "stars_per_day", url="https://github.com/Acme/Kit"),
-        item("r2", rising, 500, "stars_per_day", url="https://github.com/acme/other"),
+    new, trending = rising.REPOSITORY_KINDS
+    got = rising.repositories([
+        item("r1", new, 340, "stars_per_day", url="https://github.com/Acme/Kit"),
+        item("r2", new, 500, "stars_per_day", url="https://github.com/acme/other"),
         item("t1", trending, 90, "stars_today", url="https://github.com/acme/kit/"),
         item("t2", trending, 40, "stars_today", url="https://github.com/acme/third"),
         item("t3", trending, url="https://github.com/acme/cold"),
@@ -65,14 +66,14 @@ def test_a_repository_is_listed_once_whoever_found_it():
 
 def test_the_lists_hold_eight_and_models_are_models():
     hf = "https://huggingface.co/"
-    got = heat.models([item(f"m{i}", "feed:hugging-face", i + 1, "trending", url=f"{hf}org/m{i}") for i in range(10)]
+    got = rising.models([item(f"m{i}", "feed:hugging-face", i + 1, "trending", url=f"{hf}org/m{i}") for i in range(10)]
                       + [item("paper", "feed:hugging-face", 99, "upvotes", url=f"{hf}papers/2612.01234"),
                          item("arxiv", "feed:hugging-face", 98, "upvotes", url="https://arxiv.org/abs/2612.01234")])
     assert ids(got) == [f"m{i}" for i in range(9, 1, -1)]
 
 
 def test_no_heat_anywhere_is_newest_first():
-    kind = heat.REPOSITORY_KINDS[1]
+    kind = rising.REPOSITORY_KINDS[1]
     items = [item(f"r{i}", kind, url=f"https://github.com/o/r{i}", hours=i + 1) for i in range(3)]
-    assert ids(heat.repositories(items[::-1])) == ids(heat.fair_share(items[::-1], 9)) == ["r0", "r1", "r2"]
-    assert heat.repositories([]) == heat.models([]) == heat.fair_share([], 5) == []
+    assert ids(rising.repositories(items[::-1])) == ids(heat.fair_share(items[::-1], 9)) == ["r0", "r1", "r2"]
+    assert rising.repositories([]) == rising.models([]) == heat.fair_share([], 5) == []

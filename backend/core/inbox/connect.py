@@ -6,7 +6,8 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4 ("加一个渠道"). The routes 
 - **What can be connected without typing anything** (``available``): every enabled stdio
   MCP server of the person's MCP configuration whose ``tools/list`` offers all the read
   tools of a tool mapping a source module ships (its ``MCP_FAMILIES``: the slack-mcp and
-  aws-outlook-mcp families today), and ``gh`` when it is logged in. A server is matched by
+  aws-outlook-mcp families today), and a command whose own login reaches a source
+  (``LOGIN`` of its module: ``gh``) when it is logged in. A server is matched by
   the tools it really offers, never by its name. Each server is started once to list its
   tools and closed again: at most ``PROBE_CONCURRENCY`` at a time in the whole process,
   each bounded by ``PROBE_TIMEOUT_S``, and one probe per server configuration at a time
@@ -21,9 +22,7 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4 ("加一个渠道"). The routes 
   message and its ``fix``; nothing is stored. Options never carry a secret (a key that
   names one, or a value that looks like a credential, is refused; and ``source_out`` shows
   only an allowlist of options). The same identity on the same kind and backend is added
-  once. Once it is stored, the Inbox Bot is created from its product template when the
-  person has none yet (``seed_inbox_bot``, design 2026-11-27-bots §8; it starts only once
-  its goal is written).
+  once. Once it is stored, the Bot it belongs to is told (``core.bots.contract.Plugin``, ``connected``).
 - **Changing a source** (``update``): ``enabled``, ``interval_s``, and the options a person
   edits (Slack ``watched_channels``, mail ``extra_addresses``, any conversation source's
   ``quiet_senders``).
@@ -35,7 +34,7 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4 ("加一个渠道"). The routes 
   text that would carry it.
 
 Key public symbols: ``ConnectRefused``, ``available``, ``add``, ``update``, ``remove``,
-``set_secret``, ``seed_inbox_bot``, ``seed_if_connected``, ``PROBE_TIMEOUT_S``,
+``set_secret``, ``PROBE_TIMEOUT_S``,
 ``CACHE_TTL_S``.
 """
 from __future__ import annotations
@@ -45,15 +44,15 @@ import hashlib
 import json
 import logging
 import re
-import sys
 import time
 from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
 
+from core.bots import plugins
 from core.inbox import runner, store
 from core.inbox.models import Identity, SourceCategory, SourceHealth
-from core.inbox.owners import INBOX, owner_of
+from core.inbox.owners import owner_of
 from core.inbox.sources import base as sources_base
 
 logger = logging.getLogger(__name__)
@@ -61,7 +60,7 @@ logger = logging.getLogger(__name__)
 PROBE_TIMEOUT_S = 20.0        # starting one MCP server and listing its tools
 PROBE_CONCURRENCY = 4
 CACHE_TTL_S = 300.0
-GH_TIMEOUT_S = 30.0
+LOGIN_TIMEOUT_S = 30.0
 WHOAMI_TIMEOUT_S = 90.0       # an MCP server's first start can take a while
 MAX_OPTIONS_BYTES = 8_000
 MAX_LIST_ITEM_CHARS = 200
@@ -76,7 +75,8 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _EDITABLE_OPTIONS = {"watched_channels": "slack", "extra_addresses": "mail", "quiet_senders": "*"}
 
 _cache: dict[tuple, tuple[float, Optional[frozenset[str]]]] = {}
-_gh_cache: dict[str, tuple[float, Optional[dict]]] = {}
+#: (kind, backend) -> (when, who is signed in) of the sources a command's own login reaches
+_login_cache: dict[tuple[str, str], tuple[float, Optional[dict]]] = {}
 _add_lock: dict[int, asyncio.Lock] = {}
 # per event loop: the process-wide probe limit and the probe running for each server config
 _probe_gate: dict[int, asyncio.Semaphore] = {}
@@ -101,12 +101,8 @@ class ConnectRefused(Exception):
 def mcp_families() -> list[tuple[str, str, type]]:
     """``(kind, family, source class)`` for every MCP tool mapping a source module ships
     (a module with ``KIND`` and ``MCP_FAMILIES``)."""
-    store.ensure_sources_loaded()
     out: list[tuple[str, str, type]] = []
-    for name in sorted(sys.modules):
-        if not name.startswith("core.inbox.sources."):
-            continue
-        module = sys.modules[name]
+    for module in store.source_modules():
         kind, families = getattr(module, "KIND", None), getattr(module, "MCP_FAMILIES", None)
         if isinstance(kind, str) and isinstance(families, dict):
             out.extend((kind, family, cls) for family, cls in sorted(families.items()))
@@ -184,30 +180,35 @@ async def server_tools(server_id: str, *, refresh: bool = False) -> Optional[fro
     return await asyncio.shield(running)
 
 
-async def _gh_identity(*, refresh: bool = False) -> Optional[dict]:
-    """``{"identity", "detail"}`` when the GitHub CLI is logged in, else ``None``."""
-    hit = _gh_cache.get("gh")
+def _logins() -> list[tuple[str, str, str]]:
+    """``(kind, backend, label)`` of every source reached with the login of a command on this machine
+    (a source module with ``KIND`` and ``LOGIN``: that backend and its name)."""
+    return [(m.KIND, *m.LOGIN) for m in store.source_modules() if getattr(m, "LOGIN", None)]
+
+
+async def _signed_in(kind: str, backend: str, *, refresh: bool = False) -> Optional[dict]:
+    """``{"identity", "detail"}`` when that login works, else ``None``."""
+    hit = _login_cache.get((kind, backend))
     if hit is not None and not refresh and time.monotonic() - hit[0] < CACHE_TTL_S:
         return hit[1]
     found: Optional[dict] = None
     source = None
     try:
-        store.ensure_sources_loaded()
         source = sources_base.create_source(sources_base.SourceConfig(
-            id="available-probe", kind="github", backend="gh"))
-        me = await asyncio.wait_for(source.whoami(), GH_TIMEOUT_S)
+            id="available-probe", kind=kind, backend=backend))
+        me = await asyncio.wait_for(source.whoami(), LOGIN_TIMEOUT_S)
         login = str(getattr(source, "login", "") or "")
         found = {"identity": f"@{login}" if login else me.display,
                  "detail": store.status_detail_of(source)}
-    except Exception as exc:  # noqa: BLE001 — no gh, not logged in, no network: not offered
-        logger.info("inbox: gh is not available (%s)", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 — not installed, not logged in, no network: not offered
+        logger.info("inbox: %s is not available (%s)", backend, type(exc).__name__)
     finally:
         if source is not None:
             try:
                 await source.close()
             except Exception:  # noqa: BLE001
                 logger.debug("inbox: probe close failed", exc_info=True)
-    _gh_cache["gh"] = (time.monotonic(), found)
+    _login_cache[(kind, backend)] = (time.monotonic(), found)
     return found
 
 
@@ -216,9 +217,10 @@ async def available(*, refresh: bool = False) -> list[dict]:
     without typing anything."""
     from database import db
     servers = await store.run_blocking(_configured_servers)
-    families = mcp_families()
-    tools, gh = await asyncio.gather(asyncio.gather(*(server_tools(s, refresh=refresh) for s in servers)),
-                                     _gh_identity(refresh=refresh))
+    families, logins = mcp_families(), _logins()
+    tools, signed_in = await asyncio.gather(
+        asyncio.gather(*(server_tools(s, refresh=refresh) for s in servers)),
+        asyncio.gather(*(_signed_in(kind, backend, refresh=refresh) for kind, backend, _label in logins)))
     rows = await db.inbox_list_sources()
     added = {(r["kind"], r["backend"]) for r in rows}
     out: list[dict] = []
@@ -233,11 +235,12 @@ async def available(*, refresh: bool = False) -> list[dict]:
             out.append({"kind": kind, "backend": backend, "channel_label": store.channel_label(kind),
                         "label": server_id, "options": {"tool_family": family}, "identity": "",
                         "detail": family, "added": (kind, backend) in added})
-    if gh is not None:
-        out.append({"kind": "github", "backend": "gh", "channel_label": store.channel_label("github"),
-                    "label": "GitHub CLI (gh)", "options": {}, "identity": gh["identity"],
-                    "detail": gh["detail"], "added": ("github", "gh") in added})
-    return out
+    for (kind, backend, label), who in zip(logins, signed_in):
+        if who is not None:
+            out.append({"kind": kind, "backend": backend, "channel_label": store.channel_label(kind),
+                        "label": label, "options": {}, "identity": who["identity"],
+                        "detail": who["detail"], "added": (kind, backend) in added})
+    return [{**row, "bot": owner_of(row["kind"])} for row in out]
 
 
 # ── add ────────────────────────────────────────────────────────────────────────
@@ -309,7 +312,7 @@ async def add(kind: str, backend: str, options: Any, secrets: dict[str, str]) ->
     """Store a new conversation source after its ``whoami`` succeeded. Returns its row.
     Raises ``ConnectRefused``; nothing is stored then."""
     from database import db
-    store.ensure_sources_loaded()
+    store.source_modules()
     kind, backend = str(kind or "").strip(), str(backend or "").strip()
     if kind not in sources_base.registered_kinds():
         raise ConnectRefused(422, "invalid_source", f"no source of kind {kind!r}")
@@ -380,38 +383,19 @@ async def add(kind: str, backend: str, options: Any, secrets: dict[str, str]) ->
             logger.debug("inbox: source close failed", exc_info=True)
     logger.info("inbox: source %s added (%s, %s)", source_id, kind, backend)
     runner.wake()
-    if owner_of(kind) == INBOX:
-        await seed_inbox_bot()
+    await _connected(kind)
     return await db.inbox_get_source(source_id) or row
 
 
-async def seed_if_connected() -> None:
-    """At startup: when a work channel is connected (a conversation source of the Inbox
-    Bot's, ``core.inbox.owners``), the Inbox Bot exists (``seed_inbox_bot``; a person who
-    connected before Bots shipped gets it too)."""
-    from database import db
-    try:
-        rows = await db.inbox_list_sources()
-    except Exception as exc:  # noqa: BLE001 — tried again at the next start
-        logger.warning("inbox: sources unreadable for the Inbox Bot (%s)", type(exc).__name__)
+async def _connected(kind: str) -> None:
+    """Tell the Bot this source belongs to (``contract.Plugin.connected``). Never fails the connect."""
+    plugin = plugins.of_owner(owner_of(kind))
+    if plugin is None or plugin.connected is None:
         return
-    if any(r["category"] == SourceCategory.CONVERSATION.value and owner_of(r["kind"]) == INBOX
-           for r in rows):
-        await seed_inbox_bot()
-
-
-async def seed_inbox_bot() -> None:
-    """A work channel is connected: every user gets the Inbox Bot from its product
-    template (``core.bots.templates.seed_inbox_bot``; it starts once the person writes its
-    goal). Never fails the connect."""
     try:
-        from pathlib import Path
-
-        from config import get_swarmws
-        from core.bots.templates import seed_inbox_bot as seed
-        await store.run_blocking(seed, Path(get_swarmws()))
-    except Exception as exc:  # noqa: BLE001 — the source is connected all the same
-        logger.warning("inbox: the Inbox Bot could not be created (%s)", type(exc).__name__)
+        await plugin.connected(kind)
+    except Exception:  # noqa: BLE001 — the source is connected all the same
+        logger.warning("inbox: the Bot of a new %s source could not be told", kind, exc_info=True)
 
 
 # ── change, remove, secrets ───────────────────────────────────────────────────
@@ -449,7 +433,7 @@ async def update(source_id: str, *, enabled: Optional[bool] = None, interval_s: 
     from database import db
     row = await _row(source_id)
     lists = {k: v for k, v in (lists or {}).items() if v is not None}
-    if source_id == store.FEED_SOURCE_ID and (enabled is not None or lists):
+    if row["category"] != SourceCategory.CONVERSATION.value and (enabled is not None or lists):
         raise ConnectRefused(422, "feed_source",
                              "the feed source follows config.yaml: change the feeds under Feeds")
     fields: dict[str, Any] = {}
@@ -473,12 +457,9 @@ async def update(source_id: str, *, enabled: Optional[bool] = None, interval_s: 
 
 def _all_secret_names() -> frozenset[str]:
     """Every secret name a shipped source backend reads."""
-    store.ensure_sources_loaded()
     names: set[str] = set()
-    for mod_name in list(sys.modules):
-        if not mod_name.startswith("core.inbox.sources."):
-            continue
-        for value in vars(sys.modules[mod_name]).values():
+    for module in store.source_modules():
+        for value in vars(module).values():
             secret_names = getattr(value, "SECRET_NAMES", None) if isinstance(value, type) else None
             if isinstance(secret_names, frozenset):
                 names |= {str(n) for n in secret_names}
@@ -487,8 +468,7 @@ def _all_secret_names() -> frozenset[str]:
 
 async def remove(source_id: str) -> dict:
     """Remove a conversation source, everything it pulled, and its secrets."""
-    await _row(source_id)
-    if source_id == store.FEED_SOURCE_ID:
+    if (await _row(source_id))["category"] != SourceCategory.CONVERSATION.value:
         raise ConnectRefused(422, "feed_source",
                              "the feed source follows config.yaml: remove the feeds under Feeds")
     try:

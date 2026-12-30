@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from core.inbox.profile import user_profile
+from bot_plugins.signals import messages as signals
 from core.inbox import runner, send, store, triage
 from core.inbox.models import Lane, SendReceipt, TriageResult
 from core.inbox.sources.base import SourceAuthError
@@ -283,7 +285,7 @@ async def test_runner_keeps_running_when_recovery_fails(env, monkeypatch):
 
 
 async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
-    from core.inbox import trends
+    from bot_plugins.signals import trends
     from core.inbox.models import Lane as L
     from database import db
     await fx.add_source("s2")
@@ -303,12 +305,12 @@ async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
                 for t, cited in (("A", ["same"]), ("B", ["only", "same"]))]
 
     monkeypatch.setattr(trends, "summarize", summarize)
-    monkeypatch.setattr(runner, "TREND_SUMMARY_HOUR", 0)
-    first = runner.kick_summary()
-    assert runner.kick_summary() is None, "a second kick while one runs starts nothing"
+    monkeypatch.setattr(signals, "TREND_SUMMARY_HOUR", 0)
+    first = signals.kick_summary()
+    assert signals.kick_summary() is None, "a second kick while one runs starts nothing"
     await first
-    assert runner.kick_summary() is not None
-    await runner._loop_state["summary"]
+    assert signals.kick_summary() is not None
+    await signals._summary
     assert len(calls) == 1, "one summary a day, even when a refresh races a cycle"
     import json as _json
     points = _json.loads((await db.inbox_latest_trend_summary())["points"])
@@ -318,7 +320,7 @@ async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
 
 
 async def test_the_pick_is_given_the_whole_day_not_its_newest_two_hundred(env, monkeypatch):
-    from core.inbox import trends
+    from bot_plugins.signals import trends
     from core.inbox.models import Lane as L
     from database import db
     rows = []
@@ -334,13 +336,13 @@ async def test_the_pick_is_given_the_whole_day_not_its_newest_two_hundred(env, m
         return []
 
     monkeypatch.setattr(trends, "summarize", summarize)
-    monkeypatch.setattr(runner, "TREND_SUMMARY_HOUR", 0)
-    assert await runner.maybe_summarize_trends() is True
+    monkeypatch.setattr(signals, "TREND_SUMMARY_HOUR", 0)
+    assert await signals.maybe_summarize_trends() is True
     assert len(given) == 230
 
 
 async def test_a_slow_trend_summary_never_holds_a_pull(env, monkeypatch):
-    from core.inbox import trends
+    from bot_plugins.signals import trends
     from core.inbox.models import Lane as L
     from database import db
     row = store.message_to_item_row("s1", fx.msg("t", thread=9), L.TREND, None)
@@ -354,17 +356,17 @@ async def test_a_slow_trend_summary_never_holds_a_pull(env, monkeypatch):
         return []
 
     monkeypatch.setattr(trends, "summarize", hang)
-    monkeypatch.setattr(runner, "TREND_SUMMARY_HOUR", 0)
-    task = runner.kick_summary()
+    monkeypatch.setattr(signals, "TREND_SUMMARY_HOUR", 0)
+    task = signals.kick_summary()
     await asyncio.wait_for(started.wait(), 5)
     await asyncio.wait_for(runner.pull_now(["s1"]), 5)   # not blocked by the summary
-    await runner.stop()                                  # and stop() ends it
+    await signals.stop_summary()                         # and its stop ends it
     assert task.cancelled()
     assert await db.inbox_latest_trend_summary() is None
 
 
 async def test_a_summary_that_never_answers_is_bounded(env, monkeypatch):
-    from core.inbox import trends
+    from bot_plugins.signals import trends
     from core.inbox.models import Lane as L
     from database import db
     row = store.message_to_item_row("s1", fx.msg("t", thread=9), L.TREND, None)
@@ -375,11 +377,11 @@ async def test_a_summary_that_never_answers_is_bounded(env, monkeypatch):
         await asyncio.sleep(30)
 
     monkeypatch.setattr(trends, "summarize", hang)
-    monkeypatch.setattr(runner, "TREND_SUMMARY_HOUR", 0)
-    monkeypatch.setattr(runner, "SUMMARY_TIMEOUT_S", 0.1)
-    await asyncio.wait_for(runner.kick_summary(), 5)
-    assert runner.kick_summary() is not None, "a timed-out summary does not block the next"
-    await runner.stop()
+    monkeypatch.setattr(signals, "TREND_SUMMARY_HOUR", 0)
+    monkeypatch.setattr(signals, "SUMMARY_TIMEOUT_S", 0.1)
+    await asyncio.wait_for(signals.kick_summary(), 5)
+    assert signals.kick_summary() is not None, "a timed-out summary does not block the next"
+    await signals.stop_summary()
 
 
 async def test_an_unanswered_item_triaged_to_reply_stays_open(env):
@@ -418,15 +420,16 @@ async def test_item_answered_while_its_batch_was_rejected_stays_replied(env):
     assert await db.inbox_list_items("reply") == []
 
 
-async def test_a_new_loop_does_not_inherit_a_summary(env):
+async def test_a_new_loop_does_not_inherit_a_summary(env, monkeypatch):
     """A summary task of an earlier event loop (a test's, or a restarted loop) never
     blocks the summary of the current one."""
-    stale = asyncio.get_running_loop().create_future()
-    runner._loop_state.update(loop=object(), summary=stale)
-    task = runner.kick_summary()
+    other = asyncio.new_event_loop()
+    stale = other.create_future()
+    monkeypatch.setattr(signals, "_summary", stale)
+    task = signals.kick_summary()
     assert task is not None
     await task
-    stale.cancel()
+    other.close()
 
 
 def test_the_profile_names_the_app_language_when_the_app_has_set_one(monkeypatch, tmp_path):
@@ -443,10 +446,10 @@ def test_the_profile_names_the_app_language_when_the_app_has_set_one(monkeypatch
         def get(self, key, default=None):
             return values.get(key, default)
     monkeypatch.setattr(AppConfigManager, "instance", classmethod(lambda cls: Cfg()))
-    profile = runner._user_profile()
+    profile = user_profile()
     assert profile.startswith("App language: Chinese") and "Name: XG." in profile
     values["ui_language"] = ""
-    assert runner._user_profile() == "Name: XG. Role: builder."
+    assert user_profile() == "Name: XG. Role: builder."
 
 
 # -- time: one budget for every call of a pull ---------------------------------------

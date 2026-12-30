@@ -266,7 +266,8 @@ def test_every_desktop_read_outside_desktop_is_declared():
 def test_this_tree_declares_the_contract_reads():
     declared = _declared()
     want = {
-        "desktop/src/services/__tests__/inbox.test.ts": {"backend/schemas/inbox.py"},
+        "desktop/src/services/__tests__/inbox.test.ts": {
+            "backend/schemas/inbox.py", "backend/bot_plugins/signals/routes.py"},
         "desktop/src/utils/terminalAttachment.test.ts": {"backend/schemas/message.py"},
         "desktop/src/components/layout/cognitionLevelText.test.ts":
             {"backend/tests/fixtures/north_star_trend_wording.json"},

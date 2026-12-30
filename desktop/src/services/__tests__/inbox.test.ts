@@ -31,13 +31,16 @@ vi.mock('../api', async (importOriginal) => {
 });
 
 import { inboxService, parseSendRefusal, channelKey, textSha } from '../inbox';
+import { feedsService } from '../../botPlugins/signals/feeds';
 
 beforeEach(() => { calls.length = 0; respond.mockReset(); respond.mockImplementation(() => ({ data: {}, status: 200 })); });
 
-/** Routes from the schema docstring: "GET  /api/inbox/x", "GET/POST /api/inbox/feeds". */
+/** Routes from the docstrings of the schema and of the feeds' routes: "GET  /api/inbox/x",
+ *  "GET/POST /api/inbox/feeds". */
 function schemaRoutes(): Array<{ method: string; path: string }> {
-  const src = readFileSync(join(__dirname, '../../../../backend/schemas/inbox.py'), 'utf8');
-  const doc = src.slice(0, src.indexOf('"""', 3));
+  const doc = [readFileSync(join(__dirname, '../../../../backend/schemas/inbox.py'), 'utf8'),
+    readFileSync(join(__dirname, '../../../../backend/bot_plugins/signals/routes.py'), 'utf8')]
+    .map((src) => src.slice(0, src.indexOf('"""', 3))).join('\n');
   const out: Array<{ method: string; path: string }> = [];
   for (const m of doc.matchAll(/((?:GET|POST|PUT|PATCH|DELETE)(?:\/(?:GET|POST|PUT|PATCH|DELETE))*)\s+`*(\/api\/inbox[^\s`?,]*)/g)) {
     for (const method of m[1].split('/')) out.push({ method, path: m[2] });
@@ -53,12 +56,13 @@ describe('inbox client: the schema is covered', () => {
     const routes = schemaRoutes();
     expect(routes.length).toBeGreaterThan(20); // the scan really reads the docstring
     expect(routes).toContainEqual({ method: 'PATCH', path: '/api/inbox/sources/{id}' });
+    expect(routes).toContainEqual({ method: 'DELETE', path: '/api/inbox/feeds/{id}/members' });
     respond.mockImplementation(() => ({ data: {}, status: 200 }));
     await inboxService.counts('inbox');
     for (const lane of ['reply', 'proposed', 'aware', 'trend'] as const) await inboxService.items(lane);
     await inboxService.answered('inbox');
     await inboxService.groups('inbox');
-    await inboxService.quietItems('aware');
+    await inboxService.quietItems('aware', 'inbox');
     await inboxService.item('i1');
     await inboxService.target('i1');
     await inboxService.draft('i1');
@@ -80,12 +84,12 @@ describe('inbox client: the schema is covered', () => {
     await inboxService.removeSource('slack-1');
     await inboxService.setSourceSecret('slack-1', 'user_token', 't');
     await inboxService.refresh();
-    await inboxService.listFeeds();
-    await inboxService.addFeed({ id: 'f', name: 'F', type: 'rss' });
-    await inboxService.updateFeed('f', { enabled: false });
-    await inboxService.deleteFeed('f');
-    await inboxService.addFeedMember('f', 'https://a/b');
-    await inboxService.deleteFeedMember('f', 'https://a/b');
+    await feedsService.list();
+    await feedsService.add({ id: 'f', name: 'F', type: 'rss' });
+    await feedsService.update('f', { enabled: false });
+    await feedsService.remove('f');
+    await feedsService.addMember('f', 'https://a/b');
+    await feedsService.removeMember('f', 'https://a/b');
     const missing = routes.filter((r) => !calls.some((c) => c.method === r.method && asRegex(r.path).test(c.url)));
     expect(missing).toEqual([]);
     // the client never adds a second /api (the axios instance prepends it)
@@ -111,11 +115,11 @@ describe('inbox client: writes carry no constant app header', () => {
     await inboxService.resend('s1');
     await inboxService.retrySource('mail');
     await inboxService.refresh();
-    await inboxService.addFeed({ id: 'f', name: 'F', type: 'rss' });
-    await inboxService.updateFeed('f', { enabled: false });
-    await inboxService.deleteFeed('f');
-    await inboxService.addFeedMember('f', 'v');
-    await inboxService.deleteFeedMember('f', 'v');
+    await feedsService.add({ id: 'f', name: 'F', type: 'rss' });
+    await feedsService.update('f', { enabled: false });
+    await feedsService.remove('f');
+    await feedsService.addMember('f', 'v');
+    await feedsService.removeMember('f', 'v');
     await inboxService.addSource({ kind: 'slack', backend: 'slack-web' });
     await inboxService.updateSource('s', { interval_s: 900 });
     await inboxService.removeSource('s');
@@ -201,7 +205,7 @@ describe('inbox client: tolerant reads', () => {
 
   it('feeds are read from {sources} and mapped to the FeedSource shape', async () => {
     respond.mockImplementation(() => ({ status: 200, data: { sources: [{ id: 'a', name: 'A', type: 'rss', tier: 't', enabled: true, managed_by: 'user', member_kind: 'urls', members: ['u'], member_count: 1 }] } }));
-    expect(await inboxService.listFeeds()).toEqual([{ id: 'a', name: 'A', type: 'rss', enabled: true, managedBy: 'user', members: ['u'], memberCount: 1, membersTruncated: false, memberKind: 'urls' }]);
+    expect(await feedsService.list()).toEqual([{ id: 'a', name: 'A', type: 'rss', enabled: true, managedBy: 'user', members: ['u'], memberCount: 1, membersTruncated: false, memberKind: 'urls' }]);
   });
 
   it('channelKey maps every source kind to a channel colour family', () => {

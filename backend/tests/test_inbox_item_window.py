@@ -21,6 +21,8 @@ from typing import Optional
 
 import pytest
 
+from core.inbox import to_person
+from bot_plugins.signals import messages as signals
 from core.bots import dm
 from core.bots.inputs import BotThread
 from core.inbox import bot_input, runner, store, triage
@@ -137,7 +139,7 @@ async def test_run_cycle_sweeps_after_the_ignored_sweep(slack, monkeypatch):
         return await real_sweep(*a, **k)
     monkeypatch.setattr(runner.feedback, "sweep_ignored", ignored)
     monkeypatch.setattr(store, "sweep_items", sweep)
-    monkeypatch.setattr(store, "sync_feed_source", _nothing)
+    monkeypatch.setattr(signals, "sync_feed_source", _nothing)
     await db.inbox_update_source("slack-1", store.ts(store.now()), enabled=0)
     item = await ib.add_item("e1", lane="reply", hours_ago=8 * DAY_H)
     await runner.run_cycle()
@@ -220,11 +222,11 @@ async def test_a_delivery_through_the_bot_keeps_its_ids_on_the_source(slack, mon
     monkeypatch.setattr(channel_gateway, "_adapters", {"ch-slack": bot})
     await db.inbox_update_source("slack-1", store.ts(store.now()),
                                  config=json.dumps({"quiet_senders": ["u0quiet"]}))
-    monkeypatch.setattr(dm, "_owner_resolver", bot_input.owner_slack_id)
+    monkeypatch.setattr(dm, "_owner_resolver", to_person.owner_slack_id)
     message = dm.build_owner_dm([dm.DMItem(who="Priya", what="waits", due="", action="reply",
                                            link=dm.open_link(ib.BOT, "ib-1"))],
                                 title="Inbox")
-    result = await bot_input.deliver_to_owner(message)
+    result = await to_person.deliver_to_owner(message)
     assert result.startswith("sent to you on Slack") and bot.posts
     row = await db.inbox_get_source("slack-1")
     assert store.delivery_bot_ids(row) == {BOT_USER.lower(), BOT_ID.lower()}

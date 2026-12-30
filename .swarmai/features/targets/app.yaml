@@ -85,12 +85,12 @@ env:
 start_states:
   home: {setup: [[curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]]}
   # a new user's Inbox Bot, made from its template as connecting the first conversation
-  # channel makes it (core/bots/templates.seed_inbox_bot): SOP accepted, no goal yet
+  # channel makes it (bot_plugins/inbox/template.seed_inbox_bot): SOP accepted, no goal yet
   inbox-bot:
     setup:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c,
-         "from config import get_swarmws; from core.bots.templates import seed_inbox_bot; ws = get_swarmws(); ws.mkdir(parents=True, exist_ok=True); assert seed_inbox_bot(ws, calendar=False) == 'created'"]
+         "from config import get_swarmws; from bot_plugins.inbox.template import seed_inbox_bot; ws = get_swarmws(); ws.mkdir(parents=True, exist_ok=True); assert seed_inbox_bot(ws, calendar=False) == 'created'"]
   # one Slack channel whose items were followed: one waits, one was answered in a chat, two
   # groups said something (fixtures/inbox_followed/seed.py, through the backend's own store)
   inbox-followed:

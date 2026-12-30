@@ -45,8 +45,10 @@ interface Counted { bot: string; kind: string; n?: number }
 /** Put away; `at`: when it was written, from when on what is read no longer counts it. */
 export interface Leaving extends Counted { at?: number }
 type Attention = Pick<BotCard, 'id' | 'attention_count' | 'draft'>;
-/** What GitHub Community has is in words only: in no number (backend core/bots/roster). */
-const IN_WORDS = new Set(['post', 'unsure', 'answer']);
+/** What is not a Bot: a Bot id cannot start with ':'. */
+export const HOME = ':home';
+export const ADD = ':add';
+export const JOBS = ':jobs';
 
 /** The Bots read at `readAt` without what was put away since: the list, the overview and the
  *  page say the same number at once, whatever is read in between. */
@@ -55,7 +57,7 @@ export function without<R extends Attention & { waits?: Record<string, number> }
   return !left.length ? rows : rows.map((r) => left.filter((c) => c.bot === r.id).reduce((x, { kind, n = 1 }) => {
     const less = (v: number) => Math.max(0, v - n);
     return { ...x, ...(x.waits && { waits: { ...x.waits, [kind]: less(x.waits[kind] ?? 0) } }),
-      ...(typeof x.attention_count === 'number' && !IN_WORDS.has(kind) && { attention_count: less(x.attention_count) }) };
+      ...(typeof x.attention_count === 'number' && { attention_count: less(x.attention_count) }) };
   }, r));
 }
 

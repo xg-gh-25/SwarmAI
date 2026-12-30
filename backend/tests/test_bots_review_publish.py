@@ -1,5 +1,5 @@
 """A review Bot publishes its comments when its person chose so (core/bots/review._publish,
-core/bots/store.publishes, PUT /api/bots/{id}/publish; design
+core/bots/store.chosen, PUT /api/bots/{id}/publish; design
 docs/design/2026-12-08-bots-review.md §3.5).
 
 Held here: the choice is read from the protected store, never from bot.yaml; an older
@@ -90,51 +90,51 @@ def _drop_done(thread_id):
 # ── the choice ───────────────────────────────────────────────────────────────
 
 def test_the_choice_is_the_stores_and_never_bot_yamls(bot):
-    assert store.publishes(BOT) is False                    # the product default
+    assert store.chosen(BOT, "publish") is False                    # the product default
     path = bot.ws / "Bots" / BOT / "bot.yaml"
     path.write_text(path.read_text() + "publish: true\npublish_review: auto\n", encoding="utf-8")
-    assert store.publishes(BOT) is False
-    store.set_publish(BOT, True)
-    assert store.publishes(BOT) is True
+    assert store.chosen(BOT, "publish") is False
+    store.set_choice(BOT, "publish", True)
+    assert store.chosen(BOT, "publish") is True
     assert (store.bot_store_dir(BOT) / "publish.json").exists() and "publish" not in record_hashes.changed(BOT)
-    store.set_publish(BOT, False)
-    assert store.publishes(BOT) is False
+    store.set_choice(BOT, "publish", False)
+    assert store.chosen(BOT, "publish") is False
 
 
 def test_an_earlier_auto_is_taken_and_nothing_else_of_that_file(bot):
     path = _old_policy("auto")
     before = path.read_bytes()
-    assert store.publishes(BOT) is True
+    assert store.chosen(BOT, "publish") is True
     assert path.read_bytes() == before and not (store.bot_store_dir(BOT) / "publish.json").exists()
     # the choice made since wins, either way
-    store.set_publish(BOT, False)
-    assert store.publishes(BOT) is False
+    store.set_choice(BOT, "publish", False)
+    assert store.chosen(BOT, "publish") is False
     (store.bot_store_dir(BOT) / "publish.json").unlink()
     _forget("publish")
     for value in ("person", "AUTO", True, None, ["auto"]):
         _old_policy(value)
-        assert store.publishes(BOT) is False, value
+        assert store.chosen(BOT, "publish") is False, value
     for raw in ("{torn", "[]", '"auto"', '{"policy": "auto"}', '{"act": {"publish_review": "auto"}}',
                 '{"policy": {"act": {"resolve_review": "auto", "send_reply": "auto"}}}'):
         _old_policy(None, raw=raw)
-        assert store.publishes(BOT) is False, raw
+        assert store.chosen(BOT, "publish") is False, raw
 
 
 def test_a_policy_file_that_version_did_not_write_is_nobodys_choice(bot):
     _old_policy("auto", recorded=False)                     # no row at all
-    assert store.publishes(BOT) is False
+    assert store.chosen(BOT, "publish") is False
     _old_policy("person")
     _old_policy("auto", recorded=False)                     # edited since
-    assert store.publishes(BOT) is False
+    assert store.chosen(BOT, "publish") is False
 
 
 def test_an_unreadable_or_removed_choice_never_brings_the_old_one_back(bot):
     _old_policy("auto")
-    store.set_publish(BOT, False)
+    store.set_choice(BOT, "publish", False)
     path = store.bot_store_dir(BOT) / "publish.json"
     for raw in ("{torn", "[]", '{"publish": "yes"}', '{"publish": 1}'):
         path.write_text(raw, encoding="utf-8")
-        assert store.publishes(BOT) is False, raw
+        assert store.chosen(BOT, "publish") is False, raw
         assert "publish" in record_hashes.changed(BOT)
     # removed around the page: the Bot does not wake until the person looks
     path.unlink()
@@ -143,7 +143,7 @@ def test_an_unreadable_or_removed_choice_never_brings_the_old_one_back(bot):
     assert wake(bot.ws) == runner.CHANGED and bot.src.posted == [] and bot.src.published == []
     # the person confirms the records as they are: still no choice to publish
     assert "publish" in record_hashes.confirm(BOT)
-    assert record_hashes.changed(BOT) == [] and store.publishes(BOT) is False
+    assert record_hashes.changed(BOT) == [] and store.chosen(BOT, "publish") is False
 
 
 # ── off, and on ──────────────────────────────────────────────────────────────
@@ -158,7 +158,7 @@ def test_off_no_publish_call_reaches_the_source(bot):
 
 @pytest.mark.parametrize("how", ["switch", "earlier"])
 def test_on_the_bots_own_comments_go_out_once(bot, how):
-    store.set_publish(BOT, True) if how == "switch" else _old_policy("auto")
+    store.set_choice(BOT, "publish", True) if how == "switch" else _old_policy("auto")
     assert wake(bot.ws) == "done"
     refs = bot.src.drafts["crux:CR-1@2"]
     assert len(refs) == 2 and bot.src.published == bot.src.sent == [("crux:CR-1@2", refs)]
@@ -181,7 +181,7 @@ def test_on_the_bots_own_comments_go_out_once(bot, how):
 
 
 def test_a_merged_changes_comments_go_out_too(bot):
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     bot.src.threads = [change("CR-2", 1, status="merged")]
     assert wake(bot.ws) == "done"
     assert [t for t, _ in bot.src.sent] == ["crux:CR-2@1"] and reviews()[-1]["status"] == "merged"
@@ -191,7 +191,7 @@ def test_a_silent_clean_review_publishes_nothing(bot, session):  # noqa: F811
     path = bot.ws / "Bots" / BOT / "bot.yaml"
     path.write_text(path.read_text() + "review:\n  when_clean: silent\n", encoding="utf-8")
     store.accept(bot.ws, BOT, inputs=["code_review"]) if not record_hashes.changed(BOT) else record_hashes.confirm(BOT)
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     session.answer = block()
     assert wake(bot.ws) == "done"
     assert bot.src.posted == [] and bot.src.published == []
@@ -205,7 +205,7 @@ def test_a_silent_clean_review_publishes_nothing(bot, session):  # noqa: F811
 def test_what_goes_out_unread_was_written_from_less(bot, session, recall, publish, public, brains):  # noqa: F811
     """The change's author writes part of what the session reads: what is not there to read
     cannot be talked into a comment."""
-    store.set_publish(BOT, publish)
+    store.set_choice(BOT, "publish", publish)
     bot.src.threads = [change("CR-3", 1, packages=("pkga",), public=public)]
     assert wake(bot.ws) == "done"
     ((message, kw),) = session.calls
@@ -220,7 +220,7 @@ def test_what_goes_out_unread_was_written_from_less(bot, session, recall, publis
 def test_a_ticket_whose_people_are_not_known_is_read_only_when_the_person_reads_first(bot, monkeypatch, publish):
     """The change's author names the ticket (its title); it may be one only the person can read."""
     from core import unattended
-    store.set_publish(BOT, publish)
+    store.set_choice(BOT, "publish", publish)
     real_fetch, real_run, seen = bot.src.fetch, unattended.run_unattended, []
 
     async def fetch(thread, into):
@@ -240,7 +240,7 @@ def test_a_ticket_whose_people_are_not_known_is_read_only_when_the_person_reads_
 
 
 def test_tickets_that_cannot_be_taken_out_stop_the_review(bot, session, monkeypatch):  # noqa: F811
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     real_fetch = bot.src.fetch
 
     async def fetch(thread, into):
@@ -263,7 +263,7 @@ def test_tickets_that_cannot_be_taken_out_stop_the_review(bot, session, monkeypa
 # ── what stops it ────────────────────────────────────────────────────────────
 
 def test_a_draft_of_the_persons_own_there_stops_it(bot):
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     bot.src.extra = {"crux:CR-1@2": ["r2p99"]}
     assert wake(bot.ws) == "done"
     assert bot.src.sent == []
@@ -277,13 +277,13 @@ def _edit_state():
 
 
 @pytest.mark.parametrize("during, why", [
-    (lambda: store.set_publish(BOT, False), "turned publishing off"),
+    (lambda: store.set_choice(BOT, "publish", False), "turned publishing off"),
     (lambda: store.set_paused(BOT, True), "paused"),
     (_edit_state, "changed outside the Bots page"),
     (lambda: triggers._state.update(running=False), "only where your Bots run"),
 ], ids=["choice", "pause", "record", "elsewhere"])
 def test_what_changed_during_the_review_stops_it(bot, during, why):
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     bot.src.on_post = lambda _t: during()
     assert wake(bot.ws) == "done"
     assert bot.src.posted and bot.src.published == [] and reviews("publishing") == []
@@ -291,7 +291,7 @@ def test_what_changed_during_the_review_stops_it(bot, during, why):
 
 
 def test_records_that_cannot_be_read_again_stop_it(bot, monkeypatch):
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
 
     def broken(_bot_id):
         raise record_hashes.RecordsUnchecked("no database")
@@ -301,7 +301,7 @@ def test_records_that_cannot_be_read_again_stop_it(bot, monkeypatch):
 
 
 def test_a_choice_made_during_the_review_waits_for_the_next_one(bot):
-    bot.src.on_post = lambda _t: store.set_publish(BOT, True)
+    bot.src.on_post = lambda _t: store.set_choice(BOT, "publish", True)
     assert wake(bot.ws) == "done"
     assert bot.src.published == [] and reviews()[-1]["published"] is False
     bot.src.on_post, bot.src.threads = None, [change("CR-1", 3)]
@@ -312,7 +312,7 @@ def test_a_choice_made_during_the_review_waits_for_the_next_one(bot):
 # ── once, whatever happens ───────────────────────────────────────────────────
 
 def test_an_attempt_on_record_is_never_made_again(bot):
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     bot.src.raises = True
     assert wake(bot.ws) == "done"
     (done,) = reviews()
@@ -329,7 +329,7 @@ def test_an_attempt_on_record_is_never_made_again(bot):
 
 
 def test_a_stop_during_the_publish_call_leaves_the_attempt(bot):
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
 
     async def stopped(thread, refs):
         bot.src.published.append((thread.id, refs))
@@ -344,7 +344,7 @@ def test_a_stop_during_the_publish_call_leaves_the_attempt(bot):
 
 
 def test_a_crash_before_the_attempt_publishes_the_same_drafts_once(bot, monkeypatch):
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     real = review._still_publishable
 
     async def crash(*a, **k):
@@ -366,7 +366,7 @@ def test_drafts_written_before_are_never_published(bot, wrote):
         bot.src.drafts["crux:CR-1@2"] = ["r2p1", "r2p2"]
         ledger.append_record(BOT, "review", stage="drafted", thread="crux:CR-1@2", key="crux:CR-1", revision=2,
                              refs=["r2p1", "r2p2"], findings=1, view="comments")
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     assert wake(bot.ws) == "done"
     assert bot.src.published == [] and reviews()[-1]["reason"] == "drafts only: you publish them"
     assert reviews()[-1]["refs"] == bot.src.drafts["crux:CR-1@2"]
@@ -391,7 +391,7 @@ def test_the_message_says_what_happened(bot, monkeypatch, case, words):
         return "sent"
     monkeypatch.setattr(dm, "_owner_resolver", lambda: "U-me")
     monkeypatch.setattr(dm, "_delivery", deliver)
-    store.set_publish(BOT, True)
+    store.set_choice(BOT, "publish", True)
     bot.src.extra = {"crux:CR-1@2": ["r2p99"]} if case == "foreign" else {}
     bot.src.raises = case == "unknown"
     if case == "paused":
@@ -407,6 +407,8 @@ def test_only_the_person_sets_it_and_only_for_an_enabled_review_bot(bot):
     from fastapi.testclient import TestClient
     from routers import bots as bots_router
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     c = TestClient(app)
     caller = with_caller(app)
@@ -415,10 +417,10 @@ def test_only_the_person_sets_it_and_only_for_an_enabled_review_bot(bot):
     for who in NOT_PERSON:
         caller["caller"] = who
         assert c.put(url, json={"publish": True}).status_code == 403, who.kind
-    assert store.publishes(BOT) is False
+    assert store.chosen(BOT, "publish") is False
     caller["caller"] = PERSON
     assert c.put(url, json={"publish": True}).json() == {"publish": True}
-    assert store.publishes(BOT) is True and c.get(f"/api/bots/{BOT}").json()["publish"] is True
+    assert store.chosen(BOT, "publish") is True and c.get(f"/api/bots/{BOT}").json()["publish"] is True
     for body in ({"publish": "true"}, {"publish": 1}, {}):
         assert c.put(url, json=body).status_code == 422, body
     # a Bot that reviews nothing, and a draft, have no such choice

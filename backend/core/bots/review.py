@@ -74,7 +74,7 @@ Each thread:
    (``post_drafts``), and the refs it returns are recorded at once (a ``review`` record,
    ``stage: drafted``), so a review run again after a crash never drafts twice: it reuses
    those refs. ``publish_review`` is held, the drafts staying for the person to publish,
-   unless the person chose that this Bot publishes them (``store.publishes``, a yes/no only
+   unless the person chose that this Bot publishes them (``store.chosen``, a yes/no only
    they can set). Then (``_publish``) the choice must have been on when the review began
    (kept with the drafts, ``publish_on``: drafts an older version or a Bot without the choice
    wrote are never published) and is read again right before, with the paused state and the
@@ -101,12 +101,12 @@ Each thread:
    one already done is never done twice. A failure in a wake where another review was done
    is the change's own (the Bot works) and uses up one of its ``REVIEW_TRIES`` tries since
    the Bot last resumed or was accepted (``failed_tries``); after the last the change is
-   not tried again and the person is told (``given_up``, a ``review_told`` line). A wake
+   not tried again and the person is told (``given_up``, a ``told_work`` line). A wake
    where reviews failed and none was done is a failed wake (``wake_failed``: a lapsed
    login, the model out of reach) and uses up no try. So one bad change never stops the
    Bot, and a Bot that cannot review anything still stops.
 
-**The review bar** (``bot.yaml`` ``review``, ``core.bots.definition.ReviewBar``) is applied
+**The review bar** (``bot.yaml`` ``review``, ``bot_plugins.review.definition.ReviewBar``) is applied
 here, never by a prompt: a finding below its ``min_confidence`` is never a comment (at
 ``TELL_MIN`` or more it is only the person's), one whose severity is not in its
 ``severities`` is dropped (counted in ``dropped``), and with ``when_clean: silent`` a review
@@ -167,7 +167,8 @@ from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import unquote, urlsplit
 
 from core.bots import model_gate
-from core.bots.inputs import TICKET_PEOPLE, BotThread, ReviewComment
+from bot_plugins.review.sources import TICKET_PEOPLE, ReviewComment
+from core.bots.inputs import BotThread
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +186,7 @@ COMMENT_MIN = 7
 #: a finding of at least this confidence (and under ``COMMENT_MIN``) goes to the person
 TELL_MIN = 5
 #: how long a new revision stays unchanged before it is reviewed, unless the Bot's review
-#: bar says otherwise (``core.bots.definition.ReviewBar.stable_after_s``); each source
+#: bar says otherwise (``bot_plugins.review.definition.ReviewBar.stable_after_s``); each source
 #: keeps the same default
 STABLE_S = 600
 #: the record's reason when a silent Bot had nothing to say (module docstring)
@@ -1065,13 +1066,13 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
                  open_refs: Optional[list[str]] = None) -> ReviewOutcome:
     """The checked last REVIEW block of *text* (module docstring, 4.). *tickets*: the
     text of each ticket fetched for the review (``_tickets``), which no comment may
-    quote. *bar*: the Bot's review bar (``definition.ReviewBar``; the product's when None):
+    quote. *bar*: the Bot's review bar (``ReviewBar``; the product's when None):
     a finding under its ``min_confidence`` is never a comment, one outside its
     ``severities`` is dropped. *open_refs*: the Bot's own open comments shown to the review
     (``own_comments``), the only refs its ``resolved`` may name. A follow-up thread's
     findings are all dropped. Raises ReviewFailed when there is none, it is not one JSON
     object, or it names another change or revision."""
-    from core.bots.definition import ReviewBar
+    from bot_plugins.review.definition import ReviewBar
     bar = bar if isinstance(bar, ReviewBar) else ReviewBar()
     follow_up = is_follow_up(thread)
     found = list(_REVIEW_LINE.finditer(text or ""))
@@ -1487,7 +1488,7 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
     for row in given_up(rows, records, since):
         row["given_up"] = True
         thread = ctx.threads[row["thread"]]
-        ctx.review_told.append({"thread": thread.id, "author": (thread.facts or {}).get("author") or "",
+        ctx.told_work.setdefault("review", []).append({"thread": thread.id, "author": (thread.facts or {}).get("author") or "",
                                 "change": (thread.ref or {}).get("change"), "revision": _revision(thread),
                                 "given_up": REVIEW_TRIES, "why": str(row.get("reason") or "")})
     return rows, failures
@@ -1568,7 +1569,7 @@ def other_changes(thread: BotThread, records: list[dict], threads: list[BotThrea
 
 
 def _bar(ctx) -> Any:
-    from core.bots.definition import ReviewBar
+    from bot_plugins.review.definition import ReviewBar
     bar = getattr(getattr(ctx, "definition", None), "review", None)
     return bar if isinstance(bar, ReviewBar) else ReviewBar()
 
@@ -1611,7 +1612,7 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
     prior = next((r for r in reversed(earlier) if r.get("refs") and r.get("stage") != "publishing"), None)
     # the person's choice as the review begins, or as it was when these drafts were written
     publish_on = prior.get("publish_on") is True if prior is not None \
-        else await executors.run_in("bots", store.publishes, ctx.bot_id)
+        else await executors.run_in("bots", store.chosen, ctx.bot_id, "publish")
     prefixes = [str((thread.ref or {}).get("url") or "")]
     outcome: Optional[ReviewOutcome] = None
     context: dict = {}
@@ -1742,7 +1743,7 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
     # a publish whose outcome is not known), of findings only for them, and of resolving kept
     # for them
     if refs or told or held:
-        ctx.review_told.append({"thread": thread.id, "author": (thread.facts or {}).get("author") or "",
+        ctx.told_work.setdefault("review", []).append({"thread": thread.id, "author": (thread.facts or {}).get("author") or "",
                                 "change": (thread.ref or {}).get("change"),
                                 "revision": _revision(thread), "comments": n_comments,
                                 "for_you": len(told), "published": published,
@@ -1807,7 +1808,7 @@ async def _still_publishable(ctx, thread: BotThread, facts: dict) -> Any:
 
     def read() -> tuple[bool, bool, list[str]]:
         # the values before their hashes, as a wake reads them (``runner._load``)
-        return store.publishes(ctx.bot_id), store.is_paused(ctx.bot_id), record_hashes.changed(ctx.bot_id)
+        return store.chosen(ctx.bot_id, "publish"), store.is_paused(ctx.bot_id), record_hashes.changed(ctx.bot_id)
     try:
         chosen, paused, changed = await executors.run_in("bots", read)
     except Exception:  # noqa: BLE001 — cannot tell (RecordsUnchecked too): not published
@@ -1909,7 +1910,8 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
     the weekly report (``core.bots.report``)."""
     from core import executors
     from core.bots import ledger, review_live
-    from core.bots.inputs import REVIEW_SOURCES, BotThread as _T
+    from bot_plugins.review.sources import REVIEW_SOURCES
+    from core.bots.inputs import BotThread as _T
     from core.inbox.sources.base import SourceAuthError
     now = now or datetime.now(timezone.utc)
     records = await executors.run_in("bots", ledger.read_ledger, bot_id)

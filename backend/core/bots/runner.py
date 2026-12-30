@@ -3,7 +3,8 @@
 ``wake(bot_id, trigger)`` never raises. In order:
 
 1. **Status** (``bot_status``, computed when read from facts: design
-   2026-12-14-bots-restart-reconcile O2, R3): a draft the person has not enabled
+   2026-12-14-bots-restart-reconcile O2, R3): a Bot with a plugin it needs that failed is ``not_started``
+   whatever else it is (``store.not_started``); a draft the person has not enabled
    (``core.bots.drafts``), a Bot whose definition has problems or that has no accepted SOP
    is ``not_started`` (not set up: its code says which setting and where). It never lacks a goal: without
    the person's own it works to its default, the ``keeps`` line of its definition
@@ -56,24 +57,14 @@
    that failed and is tried again is no change; a thread given up on after
    ``loops.READ_ATTEMPTS`` is). A reader failure on a thread never fails the
    wake.
-2c. **Reviews** (an input whose work is ``review``, ``inputs.work_of``; design
-   2026-12-08-bots-review §3): its threads are revisions of changes, given to
-   ``core.bots.review`` instead of ② → ④, a few at a time, the newest first, with the ones
-   that came while it reviews: fetched into the Bot's
-   ``.review/`` folder, one sealed read-only session each, the REVIEW block checked and
-   the review's actions decided (``core.bots.actions``) and taken, one ``review`` ledger record each. Such an
-   input's cursor is the runner's (``inputs.cursor_for``, ``review.handled``: per change,
-   from those records), so a review that failed is the only one tried again, and a review
-   a stop killed is done at the next wake while the ones it finished stay done. The
-   revisions ``pending`` listed, and the follow-ups ``followups`` listed, that the wake
-   does not take up (out of the accepted scope, newer than their change's merge, out of
-   tries) are written in the wake record (``review.LEFT``, ``review.LEFT_FOLLOW``): they no
-   longer wake the Bot. A failed review makes
-   the wake ``failed`` (the others it reviewed stay done). ``pending`` gets the Bot's ``review.stable_after_s`` when it
-   is not the default; the changes the Bot follows (``review.following``) go to the
-   input's ``followups``, whose follow-up threads join the ones to review and whose stops
-   are written as ``follow`` records (``_followups``); a failure there is the input's
-   error, and the revisions ``pending`` found are still reviewed.
+2c. **Work of a plugin's own** (an input whose manifest names one, ``contract.Work``): what it takes up of
+   that input's threads (``take_up``) goes to it instead of ② → ④ (``do``), each thing
+   with its own ledger record. While it works it may take up what came since (``contract.Wake``). Such an
+   input's cursor is what those records say (``inputs.cursor_for``), so
+   what failed is the only thing tried again, and what
+   a stop killed is done at the next wake while what it finished stays done. What it
+   left on purpose is written in the wake record (``Taken.notes``) and no longer wakes the Bot. A part it could
+   not read is the input's error; the rest is still done.
 3. **Reader** (``core.bots.reader``): one tool-less structured call per thread. The
    input's own facts are kept next to the reader's (``facts.input``), and a thread the
    input says waits on a reply keeps ``needs_reply`` whatever the reader answered. A
@@ -119,7 +110,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from core.bots import ledger, loops
+from core.bots import ledger, loops, plugins
+from core.bots.contract import Taken, Wake
 from core.bots.definition import BotDefinition, load_bot
 
 logger = logging.getLogger(__name__)
@@ -169,10 +161,10 @@ def _workspace() -> Path:
     return Path(get_swarmws())
 
 
-#: ``bot_status`` codes (``Status.code``); the page translates each (the UI string
+#: ``bot_status`` codes (``Status.code``) beside the ones a plugin gives (``contract.Definition.unset``); the page translates each (the UI string
 #: ``ui.BotsOverlay.reason_<code>``) with its params, and shows ``reason`` for any other
 STATUS_CODES = ("draft", "definition_problems", "records_unchecked", "changed",
-                "no_sop", "no_method", "paused", "connecting", "online", "working",
+                "no_sop", plugins.FAILED, "paused", "connecting", "online", "working",
                 "offline", "no_input", "no_model")
 
 
@@ -181,9 +173,13 @@ def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition]
     """The Bot's status (module docstring), with its code and params (``STATUS_CODES``).
     Blocking (file reads, one query)."""
     from core.bots import drafts, record_hashes, store
+    defn = definition or load_bot(workspace, bot_id)
+    failed = store.not_started(bot_id, defn)
+    if failed is not None:
+        # first: what its records and definition mean is not known without that plugin
+        return Status(NOT_STARTED, failed.reason, code=plugins.FAILED, params={"step": failed.step, "error": failed.error})
     if drafts.is_draft(workspace, bot_id):
         return Status(NOT_STARTED, DRAFT_REASON, code="draft")
-    defn = definition or load_bot(workspace, bot_id)
     if defn.problems:
         return Status(NOT_STARTED, "its definition has problems: " + "; ".join(defn.problems),
                       code="definition_problems", params={"problems": list(defn.problems)})
@@ -199,11 +195,11 @@ def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition]
                       code="changed", params={"kinds": list(kinds)})
     if not (store.get_accepted(bot_id).get("sop") or {}).get("text"):
         return Status(NOT_STARTED, "its SOP is not accepted yet", code="no_sop")
-    if defn.method and ((store.get_accepted(bot_id).get("method") or {}).get("name") != defn.method
-                        or not (store.get_accepted(bot_id).get("method") or {}).get("text")):
-        # a review runs only on the copy of its method the person accepted (core/bots/method)
-        return Status(NOT_STARTED, "its review method is not accepted yet: accept it on this page",
-                      code="no_method", params={"method": defn.method})
+    for _name, own in plugins.having("definition"):
+        unset = own.unset(defn, store.get_accepted(bot_id))
+        if unset is not None:
+            code, reason, params = unset
+            return Status(NOT_STARTED, reason, code=code, params=params)
     return running_status(bot_id, summary, store.is_paused(bot_id), defn,
                           store.get_accepted(bot_id))
 
@@ -245,16 +241,13 @@ def progress(bot_id: str) -> Optional[dict]:
     if got is None:
         return None
     out = dict(got)
-    reviews = got.get("reviews") or 0
-    if reviews:
+    for work, taken in out.pop("works", ()):
         try:
-            finished = sum(1 for r in ledger.read_ledger(bot_id, kinds=("review",))
-                           if r.get("wake") == got.get("wake") and r.get("stage") == "done")
+            finished = work.finished(ledger.read_ledger(bot_id), str(got.get("wake")))
         except Exception as exc:  # noqa: BLE001 — the count is a fact for the page only
             logger.warning("bots: the progress of %s could not be read (%s)", bot_id, type(exc).__name__)
             finished = 0
-        out["left"] = max(0, int(got.get("total") or 0) - min(finished, reviews))
-    out.pop("reviews", None)
+        out["left"] = max(0, out["left"] - min(finished, taken))
     return out
 
 
@@ -343,16 +336,14 @@ def _load(workspace: Path, bot_id: str) -> WakeState:
 
 
 def tries_since_of(bot_id: str, accepted: Optional[dict]) -> Optional[str]:
-    """The latest of the Bot's last resume, its acceptance and the moment the person confirmed
-    that it reviews every change of a source (``every_change``): each is the person saying
-    "try again" (a change's review tries count from it, ``core.bots.review.failed_tries``,
-    and what a wake left on purpose is handled only after it, ``review.handled``: one left
-    because no Brain binds its packages is reviewed once every change is).
+    """The latest of the Bot's last resume, its acceptance and what else a plugin says asks for it
+    (``contract.Definition.asked_again``): each is the person saying
+    "try again" (what failed or was left on purpose before it is taken up again).
     Blocking."""
     from core.bots import store
     accepted = accepted or {}
-    every = accepted.get("every_change")
-    moments = (store.resumed_at(bot_id), accepted.get("at"), *(every.values() if isinstance(every, dict) else ()))
+    moments = (store.resumed_at(bot_id), accepted.get("at"),
+               *(at for _name, own in plugins.having("definition") for at in own.asked_again(accepted)))
     return max((x for x in moments if isinstance(x, str) and x), default=None)
 
 
@@ -442,9 +433,8 @@ def _facts_sha(facts: dict) -> str:
     return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
 
 
-def _review_actions(rows: list[dict]) -> dict:
-    """A wake record's ``actions`` when it reviewed something (a Bot that reviews nothing
-    writes its records as before)."""
+def _work_actions(rows: list[dict]) -> dict:
+    """A wake record's ``actions`` when a plugin's work did something."""
     return {"actions": rows} if rows else {}
 
 
@@ -538,60 +528,13 @@ def _crash_record(bot_id: str, holder: dict, reason: str) -> None:
         logger.warning("bots: the failed wake of %s could not be recorded", bot_id, exc_info=True)
 
 
-async def _followups(adapter: Any, bot_id: str, records: list[dict], write, wake_id: str) -> list:
-    """The follow-up threads of the changes the Bot follows (``core.bots.review.following``,
-    the input's ``followups``), and a ``follow`` record (``stage: stopped``) for each change
-    the input says is merged, abandoned or approved; that record joins *records*, so this
-    wake already follows it no more. Raises as ``pending`` does (the input's error)."""
-    from core.bots import review as review_work
-    follow = review_work.following(records)
-    fn = getattr(adapter, "followups", None)
-    if not follow or not callable(fn):
-        return []
-    threads, stops = await fn(bot_id, follow)
-    for key, stop in sorted((stops or {}).items()):
-        if key not in follow:
-            continue
-        stop = stop if isinstance(stop, dict) else {"why": stop}
-        seen_at = stop.get("revision")
-        # the revision the source saw it at (a change merged at a newer revision than the one
-        # followed still gets that one reviewed), else the one followed
-        revision = seen_at if isinstance(seen_at, int) and not isinstance(seen_at, bool) \
-            and seen_at >= follow[key]["revision"] else follow[key]["revision"]
-        rec = await write("follow", stage="stopped", key=key, revision=revision,
-                          change=follow[key].get("change"), source=follow[key].get("source"),
-                          why=str(stop.get("why") or "")[:40], wake=wake_id)
-        if isinstance(rec, dict):
-            records.append(rec)
-    return list(threads)
-
-
-async def _to_review(kind: str, adapter: Any, view: Any, taken: Optional[dict[str, int]] = None) -> tuple[list, dict]:
-    """The revisions a review input has for the Bot past its cursor, which is the runner's, per
-    change (``core.bots.review.handled``), and past the ones *taken* up already; and ``{source:
-    since when}`` of those it reviews every change of."""
-    from core.bots import review as review_work
-    from core.bots.inputs import cursor_for
-    at = cursor_for(kind, adapter, view) or {}
-    done = dict(at.get("done") or {})
-    for key, revision in (taken or {}).items():
-        done[key] = max(revision, done.get(key, 0))
-    # the Bot's own wait for a stable revision only when it is not the default
-    stable, every = view.definition.review.stable_after_s, at.get("every_since") or {}
-    found, _unchanged = await adapter.pending(view.bot_id, done or None, **(
-        {} if stable == review_work.STABLE_S else {"stable_after_s": stable}), **({"every_since": every} if every else {}))
-    return found, every
-
-
 async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: datetime,
                 holder: dict) -> str:
     import functools
 
     from core import executors
     from core.bots import executor, model_gate, research
-    from core.bots import review as review_work
-    from core.bots.inputs import (PERSONAL_KINDS, REVIEW, BotView, accepted_inputs, adapter_for,
-                                  cursor_for, is_structured, work_of)
+    from core.bots.inputs import PERSONAL_KINDS, BotView, accepted_inputs, adapter_for, cursor_for, is_structured
     from core.bots.reader import read_thread
 
     state = await executors.run_in("bots", _load, workspace, bot_id)
@@ -639,34 +582,34 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     not_accepted = [k for k in defn.inputs if k not in accepted_kinds]
     if not_accepted:
         base["inputs_not_accepted"] = not_accepted
-    review_found: list = []
-    review_adapter, review_kind = None, ""
-    every_since: dict = {}
-    read_kinds: list[str] = []
+    ctx = executor.WakeContext(bot_id=bot_id, definition=defn, workspace=workspace, wake_id=wake_id, today=today,
+                               told=dict(summary.get("told") or {}),
+                               open_escalations=list(summary.get("open_escalations") or []))
+    #: what the plugins' work of its inputs took up: (its name, how it is done, the adapter, what)
+    works: list[tuple[str, Any, Any, Taken]] = []
     for kind in defn.inputs:
         adapter = adapter_for(kind)
         if adapter is None or kind in not_accepted:
             continue
         adapters.append(adapter)
-        read_kinds.append(kind)
-        reviews = work_of(adapter) == REVIEW
         try:
-            if reviews:
-                found, every_since = await _to_review(kind, adapter, view)
+            own = plugins.work_on(kind)
+            if own is not None:
+                name, work = own
+                taken = await work.take_up(ctx, adapter, state, view)
             else:
                 found, cursor = await adapter.pending(bot_id, cursor_for(kind, adapter, view))
         except Exception as exc:  # noqa: BLE001 — that input waits for the next wake; its cursor stays
             logger.warning("bots: %s input %s has nothing readable now", bot_id, kind, exc_info=True)
             input_errors[kind] = type(exc).__name__
             continue
-        if reviews:
-            review_adapter, review_kind = adapter, kind
-            review_found.extend(found)
-            try:
-                review_found.extend(await _followups(adapter, bot_id, records, write, wake_id))
-            except Exception as exc:  # noqa: BLE001 — the reviews it found still go on
-                logger.warning("bots: %s could not follow its commented changes", bot_id, exc_info=True)
-                input_errors[kind] = f"following its commented changes: {type(exc).__name__}"
+        if own is not None:
+            # its cursor is what its own records say (``cursor_of``), never one a wake saves
+            base.update(taken.notes)
+            if taken.problem:
+                input_errors[kind] = taken.problem      # what it could read is still done
+            if taken.todo:
+                works.append((name, work, adapter, taken))
             continue
         if is_structured(adapter):
             # facts only: recorded by id and facts hash (no title, no attendee list),
@@ -678,25 +621,11 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         cursors[kind] = cursor
     if events:
         base["events"] = events
-    review_todo: list = []
-    from core.bots import method as review_method
-    if review_found:
-        scope_now = await executors.run_in("bots", review_method.review_scope, workspace)
-        review_todo = review_work.reviewable(review_found, accepted, records, scope_now,
-                                             since=tries_since, every=every_since)
-        # what the input listed and this wake does not take up, on purpose: recorded, so it
-        # no longer counts as outstanding (core.bots.review.handled)
-        left = review_work.left_of(review_found, review_todo)
-        if left:
-            base[review_work.LEFT] = left
-        left_follow = review_work.left_follow_ups(review_found, review_todo)
-        if left_follow:
-            base[review_work.LEFT_FOLLOW] = left_follow
     open_items = await executors.run_in("bots", loops.normalize_items, summary["open_items"])
     # someone else's message matters only in a thread a waiting loop is about
     activity, unread = loops.relevant(loops.pending(bot_id, defn.inputs), open_items)
     loops.mark_done(bot_id, unread)
-    if threads or review_todo or activity:
+    if threads or works or activity:
         blocked = await executors.run_in("io", model_gate.blocked)
         if blocked:
             # the model cannot be reached: what needs it stays outstanding (no cursor of an
@@ -705,9 +634,9 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             model_gate.hold()
             for t in threads:
                 cursors.pop(t.input, None)
-            threads, review_todo, activity = [], [], []
-    _PROGRESS[bot_id].update(total=len(threads) + len(review_todo), left=len(threads) + len(review_todo),
-                             reviews=len(review_todo))
+            threads, works, activity = [], [], []
+    total = len(threads) + sum(len(taken.todo) for *_w, taken in works)
+    _PROGRESS[bot_id].update(total=total, left=total, works=[[work, len(taken.todo)] for _n, work, _a, taken in works])
     # open loops and tracked items that are due get one reminder a day (no research)
     reminders = await executors.run_in("bots", loops.reminders_due, records, open_items, now)
     if input_errors:
@@ -718,117 +647,76 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     answered, answered_told = await _answered(
         adapters, trigger.get("kind") == "timer" or _local_day(summary.get("last_timer_at")) == today.isoformat())
     by_id = {t.id: t for t in threads}
-    ctx = executor.WakeContext(bot_id=bot_id, definition=defn,
-                               workspace=workspace, wake_id=wake_id, today=today,
-                               threads=by_id, open_items=open_items,
-                               digest=digest, told=dict(summary.get("told") or {}),
-                               answered=answered, answered_told=answered_told,
-                               open_escalations=list(summary.get("open_escalations") or []))
-    # ③' the reviews, a few changes at a time: fetched, one sealed read-only session each, the
-    # executor's checks and actions, one ledger record each (core.bots.review)
-    review_rows: list[dict] = []
-    review_failures: list[str] = []
+    ctx.threads, ctx.open_items, ctx.digest = by_id, open_items, digest
+    ctx.answered, ctx.answered_told = answered, answered_told
+    # ③' the plugins' own work, one after the other, with a record of each thing
+    work_rows: list[dict] = []
+    work_reasons, broke, out_of_reach = [], "", ""
 
-    async def may_work() -> Optional[Any]:
-        # the Bot's state now; None once it may not work, works by another definition, goal or
-        # acceptance than this wake (the next one takes the rest), or cannot be read: a pause
-        # nobody can see is one
+    async def as_it_is_now() -> Optional[tuple[WakeState, BotView]]:
+        # ``contract.Wake.now``: a state that cannot be read is None, a pause nobody can see is one
         try:
-            state = await executors.run_in("bots", _load, workspace, bot_id)
-        except Exception:  # noqa: BLE001 — the reviews under way end, nothing new starts
+            got = await executors.run_in("bots", _load, workspace, bot_id)
+            since = await executors.run_in("bots", tries_since_of, bot_id, got.accepted)
+        except Exception:  # noqa: BLE001 — what is under way ends, nothing new starts
             logger.warning("bots: the state of %s cannot be read, its wake starts nothing more", bot_id, exc_info=True)
             return None
-        same = (state.definition, state.goal, state.accepted) == (defn, goal, accepted)
-        return state if same and state.status.state not in (NOT_STARTED, PAUSED, CHANGED) else None
-
-    async def more(taken: dict[str, int], under_way: set[str], queued: set[str]) -> Optional[list]:
-        # what came while this wake reviews; None once the Bot may not work any more
-        nonlocal tries_since
-        state = await may_work()
-        if state is None:
+        if (got.definition, got.goal, got.accepted) != (defn, goal, accepted) \
+                or got.status.state in (NOT_STARTED, PAUSED, CHANGED):
             return None
-        since = await executors.run_in("bots", tries_since_of, bot_id, state.accepted)
-        if since != tries_since:
-            # the person resumed it meanwhile, which asks for what was left once more
-            tries_since = since
-            for left_out in (review_work.LEFT, review_work.LEFT_FOLLOW):
-                base.pop(left_out, None)
-        # what this wake left on purpose is in no record yet
-        for key, revision in (base.get(review_work.LEFT) or {}).items():
-            taken[key] = max(revision, taken.get(key, 0))
-        found, every = await _to_review(review_kind, review_adapter, BotView(
-            bot_id=bot_id, definition=state.definition, records=state.records, summary=state.summary,
-            since=since, accepted=state.accepted), taken)
-        todo = review_work.reviewable(found, state.accepted, state.records, await executors.run_in(
-            "bots", review_method.review_scope, workspace), since=since, every=every) if found else []
-        left = review_work.left_of(found, todo)
-        if left:
-            base[review_work.LEFT] = {**(base.get(review_work.LEFT) or {}), **left}
-        # a change whose older revision is reviewed now is asked for again once that is over
-        todo = [t for t in todo if review_work.change_key(t) not in under_way]
-        if todo and await may_work() is None:     # paused while the source was read
-            return None
-        work = _PROGRESS.get(bot_id)
-        count = sum(1 for t in todo if review_work.change_key(t) not in queued)     # else one takes the other's place
-        if work is not None and count:
-            work.update({k: work.get(k, 0) + count for k in ("total", "left", "reviews")})
-        return todo
+        return got, BotView(bot_id=bot_id, definition=got.definition, records=got.records, summary=got.summary,
+                            since=since, accepted=got.accepted)
 
-    if review_todo:
-        review_rows, review_failures = await review_work.review_threads(
-            ctx, review_todo, adapter=review_adapter, accepted=accepted, goal=goal,
-            records=records, since=tries_since, more=more)
-    # after the reviews: its reads (every comment of the week) would hold them back
+    for index, (_name, work, adapter, taken) in enumerate(works):
+        def more(count: int, at: int = index) -> None:
+            running = _PROGRESS.get(bot_id)
+            if running is not None and count:
+                running["works"][at][1] += count
+                running.update(total=running["total"] + count, left=running["left"] + count)
+        said = tuple(taken.notes)
+        try:
+            done = await work.do(ctx, adapter, state, view, taken, Wake(now=as_it_is_now, more=more))
+        finally:        # also when it was cut off: the crash record says what it left as well
+            for key in said:
+                base.pop(key, None)
+            base.update(taken.notes)
+        work_rows += done.rows
+        work_reasons += [done.reason] if done.reason else []
+        broke, out_of_reach = broke or done.failed, out_of_reach or done.blocked
+    work_reason = "; ".join(work_reasons)
+    # after that work: its reads would hold it back
     measures, measure_notes = await _input_measures(adapters, bot_id)
     changed = bool(measures) and measures != summary["last_measures"]
     ctx.weekly = await executors.run_in("bots", _weekly, records, measures, defn, now)
-
-    # one change that fails while others are reviewed never fails the wake: it uses up one
-    # of its tries, and its own record says why (core.bots.review.wake_failed)
-    review_broke = review_work.wake_failed([r for r in review_rows if not r.get("blocked")])
-    out_of_reach = next((r["blocked"] for r in review_rows if r.get("blocked")), None)
     if out_of_reach:
         base["blocked"] = out_of_reach
-
-    def review_reason() -> str:
-        done = sum(1 for r in review_rows if r.get("outcome") != "failed")
-        parts = [f"{done} change(s) reviewed"] if done else []
-        if review_failures and not review_broke:
-            parts.append(f"{len(review_failures)} could not be reviewed: " + "; ".join(review_failures)[:200])
-        stopped = [r["thread"] for r in review_rows if r.get("given_up")]
-        if stopped:
-            parts.append("not tried again: " + ", ".join(stopped)[:200])
-        return "; ".join(parts)
-
-    def review_failed() -> str:
-        return "a review failed: " + "; ".join(review_failures)[:250]
 
     def ended(outcome: str, reason: str) -> tuple[str, str]:
         # why the wake failed, when it did. A failure of its own is never hidden behind the
         # model being out of reach: only a wake with no other one keeps ``blocked``
         if base.get("blocked"):
             outcome, reason = "failed", model_gate.words(base["blocked"])
-        if review_broke:
-            outcome, reason = "failed", review_failed()
+        if broke:
+            outcome, reason = "failed", broke
         if input_errors:
             outcome, reason = "failed", _input_failure(input_errors)
-        if review_broke or input_errors:
+        if broke or input_errors:
             base.pop("blocked", None)
         return outcome, reason
     if not threads and not activity and not reminders:
-        dm = await executor.send_wake_message(ctx) if digest or answered or ctx.weekly or ctx.review_told else None
+        dm = await executor.send_wake_message(ctx) if digest or answered or ctx.weekly or ctx.told_work else None
         # a message counts only once it went out: one that was built and not delivered
         # changed nothing (its digest and report go out again at the next wake)
         told = bool(dm and dm.get("delivered"))
-        outcome = "done" if changed or told or events or review_rows else "quiet"
-        reason = review_reason() or ("the digest" if told and dm.get("digest") else "") or \
+        outcome = "done" if changed or told or events or work_rows else "quiet"
+        reason = work_reason or ("the digest" if told and dm.get("digest") else "") or \
             ("the week's report" if told and ctx.weekly else "what was answered" if told else "") \
             or ("measures changed" if changed else "") or \
             (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if dm and not told:
             reason += f"; the message was not sent ({str(dm.get('why') or 'not delivered')[:120]})"
         outcome, reason = ended(outcome, reason)
-        await write("wake", **base, outcome=outcome, reason=reason, **_review_actions(review_rows),
+        await write("wake", **base, outcome=outcome, reason=reason, **_work_actions(work_rows),
                     measures=measures, measure_notes=measure_notes, cursors=cursors, dm=dm)
         return outcome
 
@@ -848,7 +736,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         ctx.notify, ctx.watched = [], []
         dm = await executor.send_wake_message(ctx)
         loop_rows.extend(await executor.settle_reminders(ctx))
-        await write("wake", **base, outcome="failed", reason=reason[:300], **_review_actions(review_rows),
+        await write("wake", **base, outcome="failed", reason=reason[:300], **_work_actions(work_rows),
                     threads=thread_rows, facts=ctx.facts, context=context, loops=loop_rows,
                     measures=measures, measure_notes=measure_notes, dm=dm)
         return "failed"
@@ -875,15 +763,15 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         told_digest = bool(dm and dm.get("digest"))
         told_weekly = bool(dm and dm.get("report_week"))
         outcome = ("done" if changes or changed or told_digest or told_weekly
-                   or review_rows else "quiet")
-        reason = review_reason() or (f"{len(changes)} open-loop change(s)" if changes else
+                   or work_rows else "quiet")
+        reason = work_reason or (f"{len(changes)} open-loop change(s)" if changes else
                   "the digest" if told_digest else
                   "the week's report" if told_weekly else
                   "measures changed" if changed else "no open-loop change")
         if not_done:
             reason += f"; {not_done} not done"
         outcome, reason = ended(outcome, reason)
-        await write("wake", **base, outcome=outcome, reason=reason, **_review_actions(review_rows),
+        await write("wake", **base, outcome=outcome, reason=reason, **_work_actions(work_rows),
                     loops=loop_rows, measures=measures, measure_notes=measure_notes,
                     cursors=cursors, dm=dm)
         return outcome
@@ -949,10 +837,10 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     # ⑤ executor (the wake's message goes out at its end), then the reminders it carried
     rows = await executor.execute_actions(ctx, proposals)
     loop_rows.extend(await executor.settle_reminders(ctx))
-    outcome, reason = ended("done", "; ".join(x for x in (f"{len(threads)} thread(s)", review_reason()) if x))
+    outcome, reason = ended("done", "; ".join(x for x in (f"{len(threads)} thread(s)", work_reason) if x))
     await write("wake", **base, outcome=outcome, reason=reason,
                 threads=thread_rows, facts=ctx.facts, brains=sorted({b for g in groups for b in g.brains}),
                 context=context, notes=sum(len(v) for v in ctx.notes.values()),
-                actions=[*review_rows, *rows], loops=loop_rows,
+                actions=[*work_rows, *rows], loops=loop_rows,
                 measures=measures, measure_notes=measure_notes, cursors=cursors, dm=ctx.dm)
     return outcome

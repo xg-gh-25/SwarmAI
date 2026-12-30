@@ -100,6 +100,8 @@ def ledger(tmp_path, monkeypatch):
 def _app(caller=AGENT):
     from routers import bots as bots_router
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     holder = with_caller(app, caller)
     return app, holder

@@ -1,24 +1,28 @@
-"""How a Bot that comes with SwarmAI as a plugin is connected (docs/design/2026-12-30-bots-as-plugins.md):
-the one place the shared code learns of it, by the names in ``bot_plugins.PLUGINS``.
+"""How a Bot that comes with SwarmAI as a plugin is connected (docs/design/2026-12-30-bots-as-plugins.md,
+2026-12-30-all-bots-as-plugins.md): the one place the shared code learns of it, by the names in
+``bot_plugins.PLUGINS``.
 
 A plugin is a folder ``backend/bot_plugins/<name>/`` with two modules read here:
 
-``manifest.py``  data only, no import, so it is read whatever the rest does:
-    ``IDS``           the ids of the Bots it brings: no Bot of the person's may take one;
-    ``PRIVATE_DIRS``  ``{folder of the workspace: (temporary folders in it, "*" for one name)}``.
-                      Each folder is ignored by the workspace's git, in the hourly backups
-                      without its temporary folders, closed to jobs, and changed through the
-                      file routes by the person only.
-``plugin.py``    ``PLUGIN``, a ``Plugin``: its routes, its rows on the Bots page, and what runs.
+``manifest.py``  data only, no import, so it is read whatever the rest does: whose something is and
+                 what may go out (``core.bots.manifest``).
+``plugin.py``    ``PLUGIN``, a ``core.bots.contract.Plugin``: its routes, its rows on the Bots page, what
+                 runs, and how what its Bots read is worked on.
 
 **A manifest that cannot be read raises ``ManifestError`` and the backend does not start**: going
-on without it would silently end the backup and the protection of a private folder.
+on without it would silently end the backup and the protection of a private folder, give a source's
+messages to another Bot, or let go what waits for the person.
 
 **A plugin that fails takes nothing else with it.** Each is loaded, started, listed and stopped by
-itself; an error is logged and the others go on. Its Bots are then listed as failed
-(``core.bots.roster``), for a person who has used it (one of its private folders exists), with the
-step and the kind of error, never the error's own words, which may hold what the folder does; the
-log has them.
+itself; an error is logged and the others go on. Its Bots are then listed as failed, for a person who
+has used it (one of its private folders exists, or a message source of its is connected; a Bot with a
+folder of its own is always listed), with the step and the kind of error, never the error's own
+words, which may hold what the folder does; the log has them. Nothing of a failed plugin is asked again
+until the backend starts again, but for one that only could not say how its Bots stand.
+
+**A Bot needs every plugin of what it reads** (``failure_of``): with one of them missing the whole Bot
+stops, and nothing but a pause writes its records (``core.bots.store``), since what its keys mean
+cannot be read.
 
 It is no security boundary: a plugin is SwarmAI's own code in SwarmAI's process.
 
@@ -26,49 +30,38 @@ It is no security boundary: a plugin is SwarmAI's own code in SwarmAI's process.
 imports some only when it needs them), and exits 1 when one cannot be loaded. The build runs it on
 the packaged backend with every module of ``bot_plugins/``: one left out would else be seen by nobody.
 
-Public: ``Plugin``, ``Row``, ``Failed``, ``ManifestError``, ``ids``, ``private_dirs``,
-``temporary_dirs``, ``holds_private``, ``include_routes``, ``start_all``, ``stop_all``, ``standings``.
+Public: ``FAILED``, ``Failed``, ``NotStarted``, ``Listed``, ``ManifestError``, ``ids``, ``templates``, ``routes``, ``private_dirs``,
+``temporary_dirs``, ``holds_private``, ``inputs``, ``sources``, ``owners``, ``rest_owner``, ``actions``,
+``choices``, ``sends``, ``records``, ``openings``, ``drawn_by``; ``loaded``, ``having``, ``of_owner``, ``work_on``,
+``any_failed``, ``failure_of``, ``whole_bot``, ``include_routes``, ``start_all``, ``stop_all``, ``standings``.
 """
 from __future__ import annotations
 
 import importlib
 import json
 import logging
-import re
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Optional
+
+from fastapi import Depends, HTTPException, Request
 
 from bot_plugins import PLUGINS
+from core.bots import manifest as manifests
+from core.bots.contract import STATUSES, Plugin, Row, Work
+from core.bots.manifest import Action, Choice, Input, Manifest, ManifestError, Source
 
 if TYPE_CHECKING:
-    from fastapi import APIRouter, FastAPI
+    from fastapi import FastAPI
 
 logger = logging.getLogger(__name__)
 
-_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
-_PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
-#: at least two names: a whole top folder of the workspace is never one Bot's
-_DIR = re.compile(rf"{_PART}(/{_PART})+")
-_TEMPORARY = re.compile(rf"(\*|{_PART})(/(\*|{_PART}))*")
-
-
-STATUSES = ("online", "paused")
-
-
-@dataclass(frozen=True)
-class Row:
-    """One Bot on the Bots page, as its plugin says it stands."""
-    id: str
-    #: where it is listed among the Bots of the outside, smallest first (``core.bots.roster.PLACES``)
-    place: int
-    status: str                                     # one of STATUSES
-    params: Mapping[str, Any] = field(default_factory=dict)
-    #: what waits for the person there
-    waiting: int = 0
-    last_wake_at: Optional[str] = None
+#: the ``status_code`` of a Bot whose plugin failed
+FAILED = "failed_to_load"
+_FAILED_AT = {"load": "Its code could not be loaded", "start": "It could not be started",
+              "list": "It could not say how it stands"}
 
 
 @dataclass(frozen=True)
@@ -79,60 +72,68 @@ class Failed:
     #: the kind of error, never its words (module docstring)
     error: str
 
+    @property
+    def reason(self) -> str:
+        return f"{_FAILED_AT[self.step]} ({self.error}). SwarmAI's log has the details."
+
+
+class NotStarted(RuntimeError):
+    """A write of a Bot's records was refused: ``failed`` is the plugin of what it reads that failed."""
+
+    def __init__(self, failed: Failed) -> None:
+        super().__init__(f"nothing was changed: {failed.reason[0].lower()}{failed.reason[1:]}")
+        self.failed = failed
+
+    def answer(self) -> HTTPException:
+        """What a route says of it: 409 ``failed_to_load``."""
+        return HTTPException(status_code=409, detail={"code": FAILED, "message": self.failed.reason,
+                                                      "step": self.failed.step, "error": self.failed.error})
+
 
 @dataclass(frozen=True)
-class Plugin:
-    router: "APIRouter"
-    #: its Bots that are set up; blocking
-    rows: Callable[[], "list[Row]"]
-    #: what runs by itself: on the event loop, on the one backend that acts for the person
-    start: Callable[[], None]
-    stop: Callable[[], Awaitable[None]]
-
-
-class ManifestError(Exception):
-    """A plugin's manifest is missing, cannot be read or says something it may not."""
-
-
-@dataclass(frozen=True)
-class _Manifest:
-    ids: "tuple[str, ...]"
-    private_dirs: "Mapping[str, tuple[str, ...]]"
+class Listed:
+    """One of the plugins' own rows (``standings``)."""
+    row: "Row | Failed"
+    place: int
+    counted: bool
+    plugin: str
 
 
 # ── manifests: read whatever else a plugin does ──────────────────────────────
 
-def _manifest(name: str) -> _Manifest:
+def _manifest(name: str) -> Manifest:
     try:
         module = importlib.import_module(f"bot_plugins.{name}.manifest")
-        found, dirs = module.IDS, module.PRIVATE_DIRS
     except Exception as exc:
         raise ManifestError(f"the manifest of the Bot plugin {name!r} cannot be read: "
                             f"{type(exc).__name__}: {exc}") from exc
-
-    def texts(value: Any, form: "re.Pattern[str]") -> bool:      # a bare string is no tuple of its letters
-        return isinstance(value, tuple) and all(isinstance(v, str) and form.fullmatch(v) for v in value)
-
-    if not (found and texts(found, _ID)):
-        raise ManifestError(f"the manifest of the Bot plugin {name!r}: IDS is a tuple of Bot ids")
-    if not (isinstance(dirs, dict) and texts(tuple(dirs), _DIR) and all(texts(t, _TEMPORARY) for t in dirs.values())):
-        raise ManifestError(f"the manifest of the Bot plugin {name!r}: PRIVATE_DIRS maps a folder of the "
-                            "workspace to a tuple of the temporary folders in it")
-    return _Manifest(found, dirs)
+    return manifests.read(name, module)
 
 
 @lru_cache(maxsize=1)
-def _manifests() -> "dict[str, _Manifest]":
+def _manifests() -> "dict[str, Manifest]":
     out = {name: _manifest(name) for name in PLUGINS}
-    every = [i for m in out.values() for i in m.ids]
-    if len(set(every)) != len(every):
-        raise ManifestError(f"two Bot plugins bring a Bot of the same id: {', '.join(every)}")
+    manifests.check_all(out.values())
     return out
 
 
+def _every(what: str) -> "dict[str, Any]":
+    return {k: v for m in _manifests().values() for k, v in getattr(m, what).items()}
+
+
 def ids() -> "tuple[str, ...]":
-    """The ids of the Bots the plugins bring."""
+    """The ids of the Bots the plugins bring without a folder of the person's."""
     return tuple(i for m in _manifests().values() for i in m.ids)
+
+
+def templates() -> "dict[str, str]":
+    """The Bots that ship as a template: ``{id: its folder under the backend's}``."""
+    return _every("templates")
+
+
+def routes() -> "tuple[str, ...]":
+    """The words their routes use beside ``/api/bots/{id}``."""
+    return tuple(r for m in _manifests().values() for r in m.routes)
 
 
 def private_dirs() -> "tuple[str, ...]":
@@ -143,6 +144,67 @@ def private_dirs() -> "tuple[str, ...]":
 def temporary_dirs() -> "tuple[str, ...]":
     """The folders in them that are removed when what made them ends; ``*`` stands for one name."""
     return tuple(f"{d}/{t}" for m in _manifests().values() for d, inner in m.private_dirs.items() for t in inner)
+
+
+def inputs() -> "dict[str, Input]":
+    """What a Bot can read, by kind, in the plugins' order."""
+    return _every("inputs")
+
+
+def sources() -> "dict[str, Source]":
+    """The message sources that are a plugin's by name, by kind."""
+    return _every("sources")
+
+
+def owners() -> "dict[str, tuple[str, ...]]":
+    """The Bots message sources belong to, each with the kinds that are its by name."""
+    return {m.owner: tuple(m.sources) for m in _manifests().values() if m.owner}
+
+
+def rest_owner() -> str:
+    """The Bot every message source nobody names belongs to."""
+    return next((m.owner for m in _manifests().values() if m.other_sources), "")
+
+
+def actions() -> "dict[str, Action]":
+    return _every("actions")
+
+
+def choices() -> "dict[str, Choice]":
+    return _every("choices")
+
+
+def sends() -> "dict[str, tuple[str, str]]":
+    """What is sent without the person's click: ``{name: (Bot, the choice that allows it)}``."""
+    return _every("sends")
+
+
+def records() -> "tuple[str, ...]":
+    """The kinds of record the plugins write into a Bot's ledger."""
+    return tuple(r for m in _manifests().values() for r in m.records)
+
+
+def openings() -> "tuple[str, ...]":
+    """How the prompts the plugins send by themselves begin."""
+    return tuple(o for m in _manifests().values() for o in m.openings)
+
+
+def _needed(bot_id: str, kinds: Iterable[str] = (), keys: Iterable[str] = ()) -> "list[str]":
+    """The plugins Bot *bot_id* cannot be without: the one whose Bot it is, those of the inputs
+    *kinds* it reads and of the *keys* its ``bot.yaml`` has."""
+    kinds, keys = set(kinds), set(keys)
+    return [name for name, m in _manifests().items()
+            if bot_id in m.bots or kinds & set(m.inputs) or any(keys & set(i.keys) for i in m.inputs.values())]
+
+
+def drawn_by(bot_id: str, kinds: Iterable[str] = ()) -> str:
+    """The plugin that draws Bot *bot_id*, which reads *kinds*: the one whose Bot it is, else the one
+    of its first input that brings work of its own; "" for the page every Bot has."""
+    for name, m in _manifests().items():
+        if bot_id in m.bots:
+            return name
+    by = {k: name for name, m in _manifests().items() for k, i in m.inputs.items() if i.work}
+    return next((by[k] for k in kinds if k in by), "")
 
 
 def _workspace() -> Path:
@@ -176,29 +238,94 @@ def _fail(name: str, step: str, exc: Exception) -> "tuple[str, str]":
     return step, type(exc).__name__
 
 
-def _load() -> "dict[str, Plugin]":
-    """The plugins that load, by name; each is tried once."""
-    _manifests()
-    for name in PLUGINS:
-        if name in _loaded or name in _failed:
-            continue
+def loaded(name: str) -> Optional[Plugin]:
+    """Plugin *name*, None when it failed. Its code is loaded the first time, tried once."""
+    if name in _failed:
+        return None
+    if name not in _loaded:
         try:
             plugin = importlib.import_module(f"bot_plugins.{name}.plugin").PLUGIN
             if not isinstance(plugin, Plugin):
-                raise TypeError("PLUGIN is no core.bots.plugins.Plugin")
+                raise TypeError("PLUGIN is no core.bots.contract.Plugin")
+            missing = {i.work for i in _manifests()[name].inputs.values() if i.work} - set(plugin.work)
+            if missing:
+                raise TypeError(f"its manifest names work it does not bring: {', '.join(sorted(missing))}")
+            if plugin.definition is None and any(i.keys for i in _manifests()[name].inputs.values()):
+                raise TypeError("its manifest names keys of bot.yaml, and it has no Definition to read them")
             _loaded[name] = plugin
         except Exception as exc:  # noqa: BLE001: whatever its code does, the others load
             _failed[name] = _fail(name, "load", exc)
-    return _loaded
+            return None
+    return _loaded[name]
+
+
+def _load() -> "dict[str, Plugin]":
+    """The plugins that load, by name."""
+    return {name: plugin for name in _manifests() if (plugin := loaded(name)) is not None}
+
+
+def having(part: str) -> "Iterator[tuple[str, Any]]":
+    """``(plugin, its part)`` of each plugin that has *part* (a field of ``contract.Plugin``, or
+    ``messages.<field>``). The caller sees that one that fails harms no other."""
+    for name, plugin in _load().items():
+        value: Any = plugin
+        for field in part.split("."):
+            value = getattr(value, field)
+        if value:
+            yield name, value
+
+
+def of_owner(bot_id: str) -> Optional[Plugin]:
+    """The plugin whose Bot *bot_id* owns message sources; None when it failed."""
+    return next((loaded(name) for name, m in _manifests().items() if m.owner and m.owner == bot_id), None)
+
+
+def work_on(kind: str) -> "Optional[tuple[str, Work]]":
+    """``(its name, how it is done)`` of the work input *kind* brings, None when that is messages to
+    answer. Raises ``LookupError`` when its plugin failed."""
+    for name, m in _manifests().items():
+        given = m.inputs.get(kind)
+        if given is not None and given.work:
+            plugin = loaded(name)
+            if plugin is None:
+                raise LookupError(f"the plugin of the input {kind} did not start")
+            return given.work, plugin.work[given.work]
+    return None
+
+
+def any_failed() -> bool:
+    return len(_load()) < len(_manifests())
+
+
+def failure_of(bot_id: str, kinds: Iterable[str] = (), keys: Iterable[str] = ()) -> Optional[Failed]:
+    """What stops Bot *bot_id*, which reads *kinds* and whose ``bot.yaml`` has *keys*: a plugin it needs
+    that failed; None when it has them all."""
+    for name in _needed(bot_id, kinds, keys):
+        if loaded(name) is None:
+            return Failed(bot_id, *_failed[name])
+    return None
+
+
+async def whole_bot(request: Request) -> None:
+    """A dependency of every route that names a Bot (``bot_id``): while a plugin the Bot needs failed, only a
+    pause changes it (409 ``failed_to_load``)."""
+    bot_id = request.path_params.get("bot_id")
+    if not bot_id or request.method in ("GET", "HEAD") or request.url.path.endswith("/pause"):
+        return
+    from core import executors
+    from core.bots import store
+    failed = await executors.run_in("nav", store.not_started, bot_id)
+    if failed is not None:
+        raise NotStarted(failed).answer()
 
 
 def include_routes(app: "FastAPI") -> None:
-    """Add every plugin's routes to *app*. Raises ``ManifestError`` only."""
-    for name, plugin in list(_load().items()):
+    """Add every plugin's routes to *app* (``whole_bot``). Raises ``ManifestError`` only."""
+    for name, plugin in _load().items():
         try:
-            app.include_router(plugin.router)
+            if plugin.router is not None:
+                app.include_router(plugin.router, dependencies=[Depends(whole_bot)])
         except Exception as exc:  # noqa: BLE001
-            del _loaded[name]
             _failed[name] = _fail(name, "load", exc)
 
 
@@ -207,7 +334,8 @@ def start_all() -> None:
     for name, plugin in _load().items():
         _started.append(name)
         try:
-            plugin.start()
+            if plugin.start is not None:
+                plugin.start()
         except Exception as exc:  # noqa: BLE001
             _failed[name] = _fail(name, "start", exc)
 
@@ -217,53 +345,75 @@ async def stop_all() -> None:
     while _started:
         name = _started.pop()
         try:
-            await _loaded[name].stop()
+            stop = _loaded[name].stop
+            if stop is not None:
+                await stop()
         except Exception as exc:  # noqa: BLE001
             _fail(name, "stop", exc)
 
 
-def _rows(name: str) -> "list[Row]":
-    rows = list(_loaded[name].rows())
+async def _rows(name: str, plugin: Plugin) -> "list[Row]":
+    rows = list(await plugin.rows()) if plugin.rows is not None else []
     for row in rows:
-        if not (isinstance(row, Row) and row.id in _manifests()[name].ids and isinstance(row.place, int)
-                and isinstance(row.waiting, int) and isinstance(row.params, Mapping) and row.status in STATUSES):
+        if not (isinstance(row, Row) and row.id in _manifests()[name].bots and isinstance(row.waiting, (int, type(None)))
+                and isinstance(row.fresh, int) and isinstance(row.params, dict) and isinstance(row.waits, dict)
+                and row.status in STATUSES):
             raise ValueError("no row of a Bot of its manifest, or a value of another kind in it")
     json.dumps([asdict(row) for row in rows], allow_nan=False)      # what cannot be sent fails here, not with the whole list
     return rows
 
 
-def _used(name: str) -> bool:
-    """Whether the person has set up one of its Bots: a private folder of it is there."""
-    return any((_workspace() / d).is_dir() for d in _manifests()[name].private_dirs)
+async def _used(m: Manifest) -> bool:
+    """Whether the person uses it: a private folder of it is there, or a message source of its Bot is
+    connected. Raises when the sources cannot be read."""
+    from core import executors
+    if await executors.run_in("nav", lambda: any((_workspace() / d).is_dir() for d in m.private_dirs)):
+        return True
+    if not m.owner:
+        return False
+    from core.inbox.owners import owner_of
+    from database import db
+    return any(owner_of(r["kind"]) == m.owner for r in await db.inbox_list_sources())
 
 
-def standings() -> "tuple[list[Row], list[Failed]]":
-    """Every plugin's Bots that are set up, and the ones of a plugin that failed (module
-    docstring). Blocking; raises nothing a plugin does."""
-    rows: "list[Row]" = []
-    failed: "list[Failed]" = []
-    _load()
-    for name in PLUGINS:
-        why = _failed.get(name)
-        if why is None:
+async def standings(mine: Iterable[str], *, counted: bool = False) -> "tuple[list[Listed], bool]":
+    """The plugins' own rows in the page's order: their Bots that are set up, and those of a plugin that
+    failed (module docstring); *mine*: the Bots that have a folder, and so a card of their own; *counted*: only
+    the plugins whose waiting is the person's work. The second
+    value is False when a row is missing because the message sources could not be read. Raises nothing a
+    plugin does."""
+    from core import executors
+    mine, out, readable = set(mine), [], True
+    await executors.run_in("nav", _load)
+    for name, m in _manifests().items():
+        listed = set(m.bots) - mine
+        if not listed or counted and not m.counted:
+            continue
+        why, plugin = _failed.get(name), loaded(name)
+        if plugin is not None:
             try:
-                rows += _rows(name)
+                rows = await _rows(name, plugin)
                 _unlisted.pop(name, None)
+                out += [Listed(r, m.place, m.counted, name) for r in rows if r.id in listed]
                 continue
             except Exception as exc:  # noqa: BLE001: said on the page, asked again the next time
                 why = ("list", type(exc).__name__)
                 if _unlisted.get(name) != why:
                     _unlisted[name] = _fail(name, "list", exc)
-        if _used(name):
-            failed += [Failed(i, *why) for i in _manifests()[name].ids]
-    return rows, failed
+        try:
+            if await _used(m):
+                out += [Listed(Failed(i, *why), m.place, m.counted, name) for i in m.bots if i in listed]
+        except Exception as exc:  # noqa: BLE001: not known whether it is used: the page says the sources cannot be read
+            logger.warning("bots: the message sources of %s cannot be read (%s)", name, type(exc).__name__)
+            readable = False
+    return sorted(out, key=lambda x: x.place), readable
 
 
 def main(modules: "list[str]") -> int:
     """Load every plugin and *modules* (module docstring); 0 when all of them do."""
     logging.basicConfig(level=logging.ERROR)
     _load()
-    for name in PLUGINS:
+    for name in _manifests():
         print(f"Bot plugin {name}: {'cannot be loaded (' + _failed[name][1] + ')' if name in _failed else 'loads'}")
     missing = []
     for module in modules:
@@ -278,5 +428,5 @@ def main(modules: "list[str]") -> int:
 
 
 if __name__ == "__main__":
-    # under its own name, which is the module the plugins import ``Plugin`` from
+    # under its own name, which is the module everything else reads it from
     sys.exit(importlib.import_module("core.bots.plugins").main(sys.argv[1:]))

@@ -114,7 +114,7 @@ def test_the_timer_loop_wakes_through_request_wake(tmp_path, monkeypatch):
 def test_the_inbox_runner_calls_the_hook_after_storing_and_main_starts_the_timer():
     src = (Path(__file__).resolve().parents[1] / "core" / "inbox" / "runner.py").read_text()
     store_at = src.index("stored = await db.inbox_insert_items(")
-    hook_at = src.index('check_now("inbox")', src.index("async def ingest("))
+    hook_at = src.index("_changed(row)", src.index("async def ingest("))
     assert hook_at > store_at
     main = (Path(__file__).resolve().parents[1] / "main.py").read_text()
     start = main.index("from core.bots.triggers import run_timer_loop")

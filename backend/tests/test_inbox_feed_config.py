@@ -1,4 +1,4 @@
-"""The Inbox feed settings: config.yaml ``feeds:`` read by core.inbox.feeds.config and
+"""The Inbox feed settings: config.yaml ``feeds:`` read by bot_plugins.signals.feeds.config and
 written by the /api/inbox/feeds handlers of routers/inbox.py (moved from the deleted
 Community page with the same behaviour).
 
@@ -15,7 +15,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from core.inbox.feeds.config import parse_sources
+from bot_plugins.signals.feeds.config import parse_sources
 
 # ── Sources (config.yaml feeds) ──────────────────────────────────────────────
 
@@ -134,7 +134,7 @@ def test_parse_sources_no_member_type_has_null_kind(tmp_path: Path) -> None:
 
 def test_parse_sources_members_truncated_flag(tmp_path: Path) -> None:
     # A very long member list is capped in the payload with an honest truncated flag.
-    from core.inbox.feeds.config import MEMBER_CAP as _MEMBER_CAP
+    from bot_plugins.signals.feeds.config import MEMBER_CAP as _MEMBER_CAP
 
     urls = [f"https://x{i}.com/f" for i in range(_MEMBER_CAP + 5)]
     p = tmp_path / "c.yaml"
@@ -185,7 +185,7 @@ def test_parse_sources_skips_blank_id(tmp_path: Path) -> None:
 import asyncio
 
 import jobs.config_io as config_io
-from routers.inbox import (
+from bot_plugins.signals.routes import (
     NewFeed, FeedPatch, add_feed, update_feed, delete_feed,
 )
 from fastapi import HTTPException
@@ -406,7 +406,7 @@ def test_member_key_edits_the_same_list_the_adapter_reads() -> None:
     feed_members only needs the config dict.
     """
     from jobs.models import FeedType, MEMBER_KEY
-    from core.inbox.feeds.config import feed_members
+    from bot_plugins.signals.feeds.config import feed_members
 
     EDITABLE = {
         FeedType.RSS: "urls",
@@ -435,7 +435,7 @@ def test_member_key_edits_the_same_list_the_adapter_reads() -> None:
 
 
 def test_add_member_appends_and_stamps_user(tmp_config_members: Path) -> None:
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     _run(add_member("rssf", MemberBody(value="https://c.com/feed"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config_members.read_text())
@@ -447,7 +447,7 @@ def test_add_member_appends_and_stamps_user(tmp_config_members: Path) -> None:
 def test_add_member_rejects_invalid_url_for_rss(tmp_config_members: Path) -> None:
     # #8 strict: an rss feed's members are urls — a non-URL value ("hello world") would
     # land in config.urls and silently fail at fetch time. Reject 422 up front.
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
         _run(add_member("rssf", MemberBody(value="hello world"), _PERSON_REQ))
@@ -455,7 +455,7 @@ def test_add_member_rejects_invalid_url_for_rss(tmp_config_members: Path) -> Non
 
 
 def test_add_member_accepts_valid_url_for_rss(tmp_config_members: Path) -> None:
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     _run(add_member("rssf", MemberBody(value="https://valid.com/feed.xml"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config_members.read_text())
@@ -470,7 +470,7 @@ def test_add_member_rejects_invalid_repo_shape(tmp_config_members: Path, monkeyp
     data = yaml.safe_load(cfg.read_text())
     data["feeds"].append({"id": "ghr", "name": "GHR", "type": "github-releases", "enabled": True, "config": {"repos": ["a/b"]}})
     cfg.write_text(cio.CONFIG_HEADER + yaml.dump(data, sort_keys=False))
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
         _run(add_member("ghr", MemberBody(value="noslash"), _PERSON_REQ))
@@ -485,7 +485,7 @@ def test_add_member_accepts_valid_repo(tmp_config_members: Path) -> None:
     import jobs.config_io as cio
     data["feeds"].append({"id": "ghr2", "name": "GHR2", "type": "github-releases", "enabled": True, "config": {"repos": []}})
     tmp_config_members.write_text(cio.CONFIG_HEADER + yaml.dump(data, sort_keys=False))
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     _run(add_member("ghr2", MemberBody(value="owner/repo"), _PERSON_REQ))
     got = yaml.safe_load(tmp_config_members.read_text())
@@ -499,7 +499,7 @@ def test_add_member_keyword_is_free_text(tmp_config_members: Path) -> None:
     import jobs.config_io as cio
     data["feeds"].append({"id": "hnf", "name": "HN", "type": "hacker-news", "enabled": True, "config": {"keywords": []}})
     tmp_config_members.write_text(cio.CONFIG_HEADER + yaml.dump(data, sort_keys=False))
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     _run(add_member("hnf", MemberBody(value="context engineering"), _PERSON_REQ))  # spaces OK for keywords
     got = yaml.safe_load(tmp_config_members.read_text())
@@ -508,7 +508,7 @@ def test_add_member_keyword_is_free_text(tmp_config_members: Path) -> None:
 
 
 def test_add_member_rejects_empty(tmp_config_members: Path) -> None:
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
         _run(add_member("rssf", MemberBody(value="   "), _PERSON_REQ))
@@ -516,7 +516,7 @@ def test_add_member_rejects_empty(tmp_config_members: Path) -> None:
 
 
 def test_add_member_rejects_duplicate(tmp_config_members: Path) -> None:
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
         _run(add_member("rssf", MemberBody(value="https://a.com/feed"), _PERSON_REQ))
@@ -525,7 +525,7 @@ def test_add_member_rejects_duplicate(tmp_config_members: Path) -> None:
 
 def test_add_member_rejects_no_member_type(tmp_config_members: Path) -> None:
     # github-trending has no editable string members → 422, never a silent crash.
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
         _run(add_member("gtf", MemberBody(value="anything"), _PERSON_REQ))
@@ -533,7 +533,7 @@ def test_add_member_rejects_no_member_type(tmp_config_members: Path) -> None:
 
 
 def test_add_member_missing_feed_404(tmp_config_members: Path) -> None:
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
         _run(add_member("ghost", MemberBody(value="x"), _PERSON_REQ))
@@ -541,7 +541,7 @@ def test_add_member_missing_feed_404(tmp_config_members: Path) -> None:
 
 
 def test_delete_member_removes(tmp_config_members: Path) -> None:
-    from routers.inbox import delete_member, MemberBody
+    from bot_plugins.signals.routes import delete_member, MemberBody
 
     res = _run(delete_member("rssf", MemberBody(value="https://a.com/feed"), _PERSON_REQ))
     assert res["removed"] is True
@@ -553,7 +553,7 @@ def test_delete_member_removes(tmp_config_members: Path) -> None:
 
 def test_delete_member_idempotent_missing(tmp_config_members: Path) -> None:
     # deleting an absent member is a 200 no-op (not 500) — safe double-click.
-    from routers.inbox import delete_member, MemberBody
+    from bot_plugins.signals.routes import delete_member, MemberBody
 
     res = _run(delete_member("rssf", MemberBody(value="https://not-there.com"), _PERSON_REQ))
     assert res["ok"] is True
@@ -562,7 +562,7 @@ def test_delete_member_idempotent_missing(tmp_config_members: Path) -> None:
 
 def test_add_member_slash_value_roundtrips(tmp_config_members: Path) -> None:
     # A member value with slashes (URL) round-trips (body param, not path param).
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     _run(add_member("rssf", MemberBody(value="https://x.com/a/b/c?d=e"), _PERSON_REQ))
     data = yaml.safe_load(tmp_config_members.read_text())
@@ -577,7 +577,7 @@ def test_delete_member_body_arrives_over_http(tmp_config_members: Path) -> None:
     # not silently no-op, since MemberBody is required). Guards the value-in-body contract.
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from routers.inbox import router
+    from bot_plugins.signals.routes import router
 
     app = FastAPI()
     app.include_router(router)
@@ -595,7 +595,7 @@ def test_member_writes_serialize_on_the_config_lock(tmp_config_members: Path) ->
     # B3: concurrent member writes all persist (shared sidecar flock). This is the
     # mutation-target — disabling the flock makes concurrent adds clobber (RED).
     import threading
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     def _add(i: int) -> None:
         _run(add_member("rssf", MemberBody(value=f"https://feed{i}.com/f"), _PERSON_REQ))
@@ -629,7 +629,7 @@ def test_member_writes_serialize_on_the_config_lock(tmp_config_members: Path) ->
     "http://[fd00::1]/feed",                        # private IPv6
 ])
 def test_add_member_rejects_ssrf_ip_url_for_rss(tmp_config_members: Path, bad_url: str) -> None:
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
         _run(add_member("rssf", MemberBody(value=bad_url), _PERSON_REQ))
@@ -643,7 +643,7 @@ def test_add_member_rejects_ssrf_ip_url_for_rss(tmp_config_members: Path, bad_ur
 ])
 def test_add_member_accepts_public_url_for_rss(tmp_config_members: Path, ok_url: str) -> None:
     # The SSRF guard must NOT over-reach — public hosts + public IP literals still validate.
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
     _run(add_member("rssf", MemberBody(value=ok_url), _PERSON_REQ))
     data = yaml.safe_load(tmp_config_members.read_text())
     f = next(x for x in data["feeds"] if x["id"] == "rssf")
@@ -654,7 +654,7 @@ def test_add_member_rejects_http_url_for_rss(tmp_config_members: Path) -> None:
     # http:// must be rejected at write time: the RSS egress guard is https-ONLY
     # (core.http_client._validate_egress), so an http URL passes no fetch — it
     # would be a dead subscription silently failing forever. Align write-gate ↔ fetch.
-    from routers.inbox import add_member, MemberBody
+    from bot_plugins.signals.routes import add_member, MemberBody
 
     with pytest.raises(HTTPException) as ei:
         _run(add_member("rssf", MemberBody(value="http://blog.aws.amazon.com/rss"), _PERSON_REQ))

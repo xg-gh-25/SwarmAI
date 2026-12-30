@@ -40,7 +40,7 @@ Add 2-3 bullet observations about patterns:
 
 ## Inbox Trend Lane
 
-The fetcher (`backend/core/inbox/feeds/github_trending.py`) is one of the Inbox's feed
+The fetcher (`backend/bot_plugins/signals/feeds/github_trending.py`) is one of the Inbox's feed
 sources. When the `github-trending` feed is enabled, the Inbox pulls it on its feed
 interval and its repos land in the Inbox **trend** lane, next to the other watched feeds;
 the Inbox's daily trend summary covers them too. Nothing is posted anywhere on its own.

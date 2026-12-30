@@ -16,7 +16,7 @@ from datetime import timedelta
 
 async def seed() -> None:
     from config import get_swarmws
-    from core.bots.templates import seed_inbox_bot
+    from bot_plugins.inbox.template import seed_inbox_bot
     from core.inbox import send, store
     from core.inbox.auto_reply import settings as person
     from core.inbox.models import Identity, ItemState, Lane, Message, ThreadRef
@@ -62,7 +62,7 @@ async def seed() -> None:
     await decided(kim, "held", line="2", reason="not_on_your_list")
     tomas = await message(3, "Tomas", ":sparkles: Nova：which port does the preview use?", 90, "", ItemState.REPLIED)
     await db.inbox_insert_send({
-        "id": "snd_1", "item_id": tomas["id"], "source_id": "slack-1", "origin": send.AUTO_REPLY, "target_sha": "", "status": "sent",
+        "id": "snd_1", "item_id": tomas["id"], "source_id": "slack-1", "origin": send.automatic("inbox-reply"), "target_sha": "", "status": "sent",
         "target": json.dumps({"label": "Tomas", "recipients": ["D0TOMAS01"]}), "text": "Nova, the preview uses port 4173.\n(sent automatically)",
         "external_msg_id": "D0TOMAS01:1.1", "url": "https://acme.slack.example/archives/D0TOMAS01/p11", "error": "",
         "created_at": store.ts(now - timedelta(minutes=87)), "sent_at": store.ts(now - timedelta(minutes=87)), "updated_at": stamp})

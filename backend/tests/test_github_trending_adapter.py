@@ -90,7 +90,7 @@ def mock_trending_response():
     mock_resp.text = MOCK_TRENDING_HTML
     mock_resp.raise_for_status = MagicMock()
 
-    with patch("core.inbox.feeds.github_trending.safe_client") as mock_client_ctx:
+    with patch("bot_plugins.signals.feeds.github_trending.safe_client") as mock_client_ctx:
         mock_client = MagicMock()
         mock_client.get.return_value = mock_resp
         mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -105,7 +105,7 @@ class TestGitHubTrendingAdapterBasic:
 
     def test_fetch_returns_raw_signals(self, mock_trending_response):
         """Adapter returns list of RawSignal from GitHub Trending page."""
-        from core.inbox.feeds.github_trending import fetch_github_trending
+        from bot_plugins.signals.feeds.github_trending import fetch_github_trending
 
         feed = _make_github_trending_feed()
         signals = fetch_github_trending(feed)
@@ -116,7 +116,7 @@ class TestGitHubTrendingAdapterBasic:
 
     def test_signal_fields_correct(self, mock_trending_response):
         """Each signal has owner/name title, description, language, url, stars_today."""
-        from core.inbox.feeds.github_trending import fetch_github_trending
+        from bot_plugins.signals.feeds.github_trending import fetch_github_trending
 
         feed = _make_github_trending_feed()
         signals = fetch_github_trending(feed)
@@ -129,7 +129,7 @@ class TestGitHubTrendingAdapterBasic:
 
     def test_top_n_limits_results(self):
         """top_n config limits number of repos returned."""
-        from core.inbox.feeds.github_trending import fetch_github_trending
+        from bot_plugins.signals.feeds.github_trending import fetch_github_trending
 
         feed = _make_github_trending_feed(config={
             "spoken_language": "",
@@ -142,7 +142,7 @@ class TestGitHubTrendingAdapterBasic:
         mock_resp.text = MOCK_TRENDING_HTML  # 3 repos
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.github_trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.github_trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -154,7 +154,7 @@ class TestGitHubTrendingAdapterBasic:
 
     def test_empty_description_handled(self, mock_trending_response):
         """Repo with no description doesn't crash."""
-        from core.inbox.feeds.github_trending import fetch_github_trending
+        from bot_plugins.signals.feeds.github_trending import fetch_github_trending
 
         feed = _make_github_trending_feed()
         signals = fetch_github_trending(feed)
@@ -176,8 +176,8 @@ class TestGitHubTrendingRegistration:
         assert FeedType.GITHUB_TRENDING == "github-trending"
 
     def test_adapter_map_has_github_trending(self):
-        """core.inbox.feeds ADAPTER_MAP includes github_trending adapter."""
-        from core.inbox.feeds import ADAPTER_MAP
+        """bot_plugins.signals.feeds ADAPTER_MAP includes github_trending adapter."""
+        from bot_plugins.signals.feeds import ADAPTER_MAP
 
         assert FeedType.GITHUB_TRENDING in ADAPTER_MAP
 
@@ -189,11 +189,11 @@ class TestGitHubTrendingEdgeCases:
 
     def test_http_error_returns_empty_list(self):
         """HTTP error → empty list, no crash."""
-        from core.inbox.feeds.github_trending import fetch_github_trending
+        from bot_plugins.signals.feeds.github_trending import fetch_github_trending
 
         feed = _make_github_trending_feed()
 
-        with patch("core.inbox.feeds.github_trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.github_trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.side_effect = Exception("403 Forbidden")
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -205,7 +205,7 @@ class TestGitHubTrendingEdgeCases:
 
     def test_no_box_rows_returns_empty_list(self):
         """Page with no article.Box-row → empty list."""
-        from core.inbox.feeds.github_trending import fetch_github_trending
+        from bot_plugins.signals.feeds.github_trending import fetch_github_trending
 
         feed = _make_github_trending_feed()
 
@@ -214,7 +214,7 @@ class TestGitHubTrendingEdgeCases:
         mock_resp.text = "<html><body><div>No repos today</div></body></html>"
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.github_trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.github_trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)
@@ -226,7 +226,7 @@ class TestGitHubTrendingEdgeCases:
 
     def test_malformed_repo_link_skipped(self):
         """Article without a valid repo link is skipped."""
-        from core.inbox.feeds.github_trending import fetch_github_trending
+        from bot_plugins.signals.feeds.github_trending import fetch_github_trending
 
         feed = _make_github_trending_feed()
 
@@ -255,7 +255,7 @@ class TestGitHubTrendingEdgeCases:
         mock_resp.text = bad_html
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("core.inbox.feeds.github_trending.safe_client") as mock_client_ctx:
+        with patch("bot_plugins.signals.feeds.github_trending.safe_client") as mock_client_ctx:
             mock_client = MagicMock()
             mock_client.get.return_value = mock_resp
             mock_client_ctx.return_value.__enter__ = MagicMock(return_value=mock_client)

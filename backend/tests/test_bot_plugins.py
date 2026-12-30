@@ -2,7 +2,7 @@
 
 What is tested: a made-up plugin, added with one line in the list and no other shared file, is
 listed at its place, serves its routes, starts and stops, and its private folder has the five
-protections; one that fails while it loads, starts or says how it stands leaves the backend, the
+protections; one that fails while it loads, starts or says how it stands is at its own place, and leaves the backend, the
 other Bots and the saving of files working, keeps its folder protected and is listed as failed to
 a person who used it; a manifest that cannot be read ends the start.
 Methodology: a copy of ``bot_plugins/`` with more plugins in it stands before the real one on the
@@ -27,7 +27,9 @@ import pytest
 
 from core import process_group
 from core.bots import plugins
-from core.bots.plugins import Failed, ManifestError, Row
+from core.bots.contract import Plugin, Row
+from core.bots.manifest import Manifest, ManifestError
+from core.bots.plugins import Failed
 
 BACKEND = Path(__file__).resolve().parents[1]
 #: each fails at one step, "well" at none; "unused" fails too, for a person who never set it up
@@ -44,6 +46,7 @@ def _add(root: Path, name: str, code: str, manifest: str | None = None) -> None:
     (folder / "__init__.py").write_text("")
     (folder / "manifest.py").write_text(manifest or textwrap.dedent(f"""\
         IDS = ("{name}-bot",)
+        PLACE = 15
         PRIVATE_DIRS = {{"Services/{name}": ("*/draft",)}}
         """))
     (folder / "plugin.py").write_text(textwrap.dedent(code))
@@ -55,7 +58,7 @@ def _code(fails: str) -> str:
         from pathlib import Path
         from fastapi import APIRouter
         from core import caller_identity
-        from core.bots.plugins import Plugin, Row
+        from core.bots.contract import Plugin, Row
 
         FAILS = "{fails}"
         LOG = Path(os.environ["PLUGIN_LOG"])
@@ -73,9 +76,9 @@ def _code(fails: str) -> str:
         async def get():
             return {{"works": FAILS}}
 
-        def rows():
+        async def rows():
             step("list")
-            return [Row(id="{fails}-bot", place=15, status="online", params={{"ready": 2}}, waiting=2)]
+            return [Row(id="{fails}-bot", status="online", params={{"ready": 2}}, waiting=2)]
 
         async def stop():
             step("stop")
@@ -156,10 +159,10 @@ def test_a_plugin_works_and_a_broken_one_harms_nobody(root, backend):
     assert (well["status_code"], well["status_params"], well["waiting"]) == ("online", {"ready": 2}, 2)
     for step in BROKEN:
         failed = rows[f"{step}-bot"]
-        assert (failed["status"], failed["status_code"]) == ("offline", "failed_to_load")
+        assert (failed["status"], failed["status_code"]) == ("not_started", "failed_to_load")
         assert failed["status_params"] == {"step": step, "error": "RuntimeError"} and failed["status_reason"]
         assert set(failed) == set(well) and "secret" not in json.dumps(failed)
-    assert [b["id"] for b in got["bots"]][0] == "well-bot", "a failed one is listed last"
+    assert [b["id"] for b in got["bots"]] == ["list-bot", "start-bot", "load-bot", "well-bot", "signals"], "each at its own place"
 
     assert _ask(port, "GET", "/api/well-bot") == (200, {"works": "well"})
     chat = (root / "key").read_text()       # a chat of the person's: it may change files, never a Bot's folder
@@ -205,10 +208,15 @@ def test_the_folder_of_a_broken_plugin_is_backed_up_and_closed_to_jobs(root):
 
 
 @pytest.mark.parametrize("manifest", [
-    "raise RuntimeError('x')", "IDS = ('a',)", "IDS = ('a')\nPRIVATE_DIRS = {}", "IDS = ()\nPRIVATE_DIRS = {}",
+    "raise RuntimeError('x')", "IDS = ('a')", "IDS = ('a',)\nACTIONZ = {}", "IDS = ('a',)\nPLACE = '1'",
     "IDS = ('a',)\nPRIVATE_DIRS = {'Services': ()}", "IDS = ('a',)\nPRIVATE_DIRS = {'Services/../x': ()}",
     "IDS = ('a',)\nPRIVATE_DIRS = {'/etc/x': ()}", "IDS = ('a',)\nPRIVATE_DIRS = {'Services/a': 'tmp'}",
-    "IDS = ('xiaohongshu',)\nPRIVATE_DIRS = {}"])
+    "IDS = ('xiaohongshu',)", "INPUTS = {'x': {'wrok': 'y'}}", "TEMPLATES = {'a': '/etc/x'}",
+    "SOURCES = {'x': {'module': 'a.b', 'label': ('X', 'X')}}", "IDS = ('a', 'b')\nOTHER_SOURCES = True",
+    "ACTIONS = {'x': {'work': 'w', 'as_you': True}}", "ACTIONS = {'x': {'work': 'w', 'choice': 'c'}}", "ACTIONS = {'x': {}}",
+    "CHOICES = {'x': {'file': 'x.json', 'stops': True}}", "CHOICES = {'x': {'file': '../x.json', 'stops': False}}",
+    "CHOICES = {'x': {'file': 'x.json', 'stops': False, 'missing_is_change': True}}",
+    "IDS = ('a',)\nSENDS = {'x': ('a', 'none')}"])
 def test_a_manifest_that_says_nothing_clear_is_refused(root, monkeypatch, manifest):
     _add(root, "odd", "PLUGIN = None", manifest)
     monkeypatch.syspath_prepend(str(root))
@@ -247,45 +255,50 @@ def one(tmp_path, monkeypatch):
     (tmp_path / "Services" / "one").mkdir(parents=True)
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(plugins, "PLUGINS", ("one",))
-    monkeypatch.setattr(plugins, "_manifests", lambda: {"one": plugins._Manifest(("a", "b"), {"Services/one": ()})})
+    monkeypatch.setattr(plugins, "_manifests", lambda: {"one": Manifest("one", ids=("a", "b"), place=7, private_dirs={"Services/one": ()})})
     for name in ("_failed", "_unlisted"):
         monkeypatch.setattr(plugins, name, {})
 
     def with_rows(rows):
-        monkeypatch.setattr(plugins, "_loaded", {"one": plugins.Plugin(router=None, rows=rows, start=None, stop=None)})
+        monkeypatch.setattr(plugins, "_loaded", {"one": Plugin(rows=rows)})
     return with_rows
 
 
 @pytest.mark.parametrize("row", [
-    Row("other", 1, "online"), Row("a", "1", "online"), Row("a", 1, "online", {"n": float("nan")}),
-    Row("a", 1, "online", {"n": object()}), Row("a", 1, "online", None), Row("a", 1, "online", waiting=None),
-    Row("a", 1, "failed_to_load"), {"id": "a"}])
-def test_a_row_that_would_break_the_whole_list_fails_its_plugin_only(one, row):
+    Row("other", "online"), Row("a", "online", {"n": float("nan")}), Row("a", "online", {"n": object()}),
+    Row("a", "online", None), Row("a", "online", waiting="2"), Row("a", "online", waits=None), Row("a", "failed_to_load"),
+    {"id": "a"}])
+async def test_a_row_that_would_break_the_whole_list_fails_its_plugin_only(one, row):
     from core.bots import roster
-    one(lambda: [Row("b", 1, "online"), row])
-    assert [(place, r["id"], r["status_code"]) for place, r in roster.plugin_bots()] == [
-        (roster.LAST, "a", "failed_to_load"), (roster.LAST, "b", "failed_to_load")]
+
+    async def rows():
+        return [Row("b", "online"), row]
+    one(rows)
+    got, readable = await roster.rows(())
+    assert readable and [(r["id"], r["status_code"]) for r in got] == [("a", "failed_to_load"), ("b", "failed_to_load")]
 
 
-def test_a_list_that_fails_is_logged_once_and_comes_back(one, caplog):
+async def test_a_list_that_fails_is_logged_once_and_comes_back(one, caplog):
     works = []
 
-    def rows():
+    async def rows():
         if not works:
             raise OSError("no disk")
-        return [Row("a", 1, "online")]
+        return [Row("a", "online")]
     one(rows)
     for _ in range(3):
-        assert plugins.standings() == ([], [Failed("a", "list", "OSError"), Failed("b", "list", "OSError")])
+        listed, readable = await plugins.standings(["b"])       # b has a folder, and so a card of its own
+        assert readable and [(x.row, x.place) for x in listed] == [(Failed("a", "list", "OSError"), 7)]
     assert len(caplog.records) == 1
     works.append(1)
-    assert plugins.standings() == ([Row("a", 1, "online")], [])
+    assert [x.row for x in (await plugins.standings([]))[0]] == [Row("a", "online")]
 
 
 def test_the_manifest_names_what_the_publishing_bot_has(tmp_path):
     from bot_plugins.publishing.platforms import PLATFORMS
     from bot_plugins.publishing.store import Store
-    assert set(plugins._manifest("publishing").ids) == set(PLATFORMS)
-    store = Store(plugins.ids()[0], tmp_path)
+    said = plugins._manifest("publishing")
+    assert set(said.ids) == set(PLATFORMS)
+    store = Store(said.ids[0], tmp_path)
     (top,), (temporary,) = plugins.private_dirs(), plugins.temporary_dirs()
     assert store.root.parent == tmp_path / top and store.work_dir == tmp_path / temporary.replace("*", store.root.name)

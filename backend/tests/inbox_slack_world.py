@@ -130,7 +130,7 @@ class SlackWorld:
 
     async def connect(self, source_id: str = "s1") -> dict:
         """The world as a stored Slack source."""
-        store._loaded = True
+        store._modules = []
         base.register_source("slack", lambda cfg: SlackMcpSource(cfg, client=self.mcp))
         return await fx.add_source(source_id, "slack", interval_s=150)
 

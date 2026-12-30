@@ -306,11 +306,11 @@ export const overlayQuery = {
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
-  /** The Inbox's quiet lists are read without what their rows do not show closed
-   *  (`inboxItem` when one is opened). */
-  inboxItems: (lane: LaneName, bot: InboxBot) => ({
-    queryKey: ['overlay', 'inbox', 'items', bot, lane] as const,
-    queryFn: asks(() => (bot === 'inbox' && lane !== 'reply' ? inboxService.quietItems(lane) : inboxService.items(lane, bot))),
+  /** `quiet`: read without what its rows do not show closed (`inboxItem` when one is opened). Part of
+   *  the key: a row read so is never taken for a whole one. */
+  inboxItems: (lane: LaneName, bot: InboxBot, quiet = false) => ({
+    queryKey: ['overlay', 'inbox', 'items', bot, lane, quiet ? 'quiet' : 'whole'] as const,
+    queryFn: asks(() => (quiet ? inboxService.quietItems(lane, bot) : inboxService.items(lane, bot))),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
@@ -318,13 +318,6 @@ export const overlayQuery = {
   inboxItem: (id: string) => ({
     queryKey: ['overlay', 'inbox', 'item', id] as const,
     queryFn: asks(() => inboxService.item(id)),
-    staleTime: OVERLAY_STALE_MS,
-    retry: false,
-  }),
-  /** Every entry of the feeds that holds the words (External Signals' search). */
-  inboxSearch: (bot: InboxBot, lane: LaneName, words: string) => ({
-    queryKey: ['overlay', 'inbox', 'search', bot, lane, words] as const,
-    queryFn: asks(() => inboxService.items(lane, bot, words)),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
@@ -371,12 +364,6 @@ export const overlayQuery = {
   inboxSources: () => ({
     queryKey: ['overlay', 'inbox', 'sources'] as const,
     queryFn: asks(() => inboxService.sources()),
-    staleTime: OVERLAY_STALE_MS,
-    retry: false,
-  }),
-  inboxFeeds: () => ({
-    queryKey: ['overlay', 'inbox', 'feeds'] as const,
-    queryFn: asks(() => inboxService.listFeeds()),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
@@ -518,7 +505,7 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   // one page: what is to decide, and the person's own list beside it
   'needs-you': () => [overlayQuery.needsYou(), overlayQuery.todo(TODO_DEFAULT_DAYS)],
   // Bots opens on the overview: the roster, what waits in the Inbox, today's picks, the jobs
-  bots: () => [overlayQuery.botsRoster(), overlayQuery.inboxItems('reply', 'inbox'), overlayQuery.inboxItems('aware', 'inbox'),
+  bots: () => [overlayQuery.botsRoster(), overlayQuery.inboxItems('reply', 'inbox'), overlayQuery.inboxItems('aware', 'inbox', true),
     overlayQuery.inboxTrends(), overlayQuery.jobsRoster()],
   // the list + the last-shown location's own summary (its tree loads on open)
   swarmws: () => [overlayQuery.workspaceLocations(), overlayQuery.workspaceSummary(lastWorkspaceLocation)],

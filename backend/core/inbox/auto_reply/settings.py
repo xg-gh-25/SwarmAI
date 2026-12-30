@@ -69,8 +69,8 @@ class Settings:
 
 
 def _bot() -> str:
-    from core.bots.templates import INBOX_BOT
-    return INBOX_BOT
+    from core.inbox.owners import INBOX
+    return INBOX
 
 
 def _path() -> Path:
@@ -119,12 +119,15 @@ def load() -> Settings:
 
 
 def save(**changes: Any) -> Settings:
-    """The person's change (only the fields named). Raises ``SettingsError``."""
+    """The person's change (only the fields named). Raises ``SettingsError``, and ``plugins.NotStarted``
+    while the Inbox Bot's plugin does not run: then only a step down of the mode, a kind of pause, is written."""
     from core.bots import record_hashes, store
     from core.inbox import store as inbox
     from core.inbox.auto_reply import directory, facts, writer
     with record_hashes.WRITE_LOCK:
         before = load()
+        if set(changes) != {"mode"} or changes["mode"] not in MODES[:MODES.index(before.mode)]:
+            store.whole(_bot())
         if before.outside == "unchecked":
             raise SettingsError("unchecked")
         after = _read({**before.out(), **changes})

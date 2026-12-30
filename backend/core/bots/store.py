@@ -23,16 +23,8 @@ Per Bot (``<bots>/<id>/``):
   never the goal. Without one the Bot works to its default goal, the ``keeps`` line of its
   definition (design 2026-12-14-bots-restart-reconcile D1: read when a prompt is built,
   ``core.bots.research.goal_line``, and never written here);
-- ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "inputs": [kind], "at"}`` and, for a Bot whose definition names a review ``method``, ``"method":
-  {"name", "sha", "text", "at"}`` (a copy of the method's text, ``core.bots.method``) and
-  for one with the ``code_review`` input ``"review_scope": [package or repository]``
-  (``method.review_scope``) and, when its definition names ``review.every_change_from``,
-  ``"every_change": {source: ISO time}``: when the person confirmed or accepted a definition
-  naming that source, the moment after which its changes count, but for what is open and waits
-  for the person (``method.every_change_since``).
-  The time stays while the definition keeps the source (a rename, a resume or a new SOP does
-  not move it); a source taken out and named again, or a review input added again, gets a new
-  one — the SOP text and inputs the person accepted (an older version's
+- ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "inputs": [kind], "at"}`` and what the plugins of its
+  inputs keep with it (``contract.Definition.accept``) — the SOP text and inputs the person accepted (an older version's
   record also has ``scripts``, never read)
   (each acceptance also records the hash of ``bot.yaml`` as it is: from then on the
   definition is a protected record; a proposal's text is written into ``SOP.md`` only once
@@ -51,12 +43,11 @@ Per Bot (``<bots>/<id>/``):
 - ``watch.json``    ``{"people": [...], "projects": [...], "at"}`` — the people (ids or
   names) and projects (Brain ids) the person wants to hear about (design §8.2 D), set on
   the Bot page;
-- ``publish.json``  ``{"publish": bool, "at"}`` — a review Bot's one choice: publish its
-  comments once a review is done, or keep them as drafts for the person (``publishes``,
-  ``set_publish``; ``PUT /{id}/publish``). While none was ever made here the answer is the person's own
-  choice under an older version, when there is one: ``policy.json``'s
-  ``act.publish_review: auto``, as that version recorded it (its hash row,
-  ``record_hashes.standing``); else drafts;
+- a **choice** a plugin declares (``manifest.Choice``), one file each: ``{<kind>: bool, "at"}``, a yes or
+  a no of the person's (``chosen``, ``set_choice``; one with a file of another form says what in it is a
+  yes, ``Choice.yes``). While none was ever made here the answer is the
+  person's own under an older version, when the manifest says where that one kept it, as that version
+  recorded it (its hash row, ``record_hashes.standing``); else no;
 - ``proposals/<id>.json`` an SOP change the Bot proposed (written by the executor),
   shown whole on the Bot page until the person accepts it; accepting names the hash of the
   text shown, and the SOP is written by a rename, never through a link;
@@ -64,11 +55,14 @@ Per Bot (``<bots>/<id>/``):
 
 A Bot has no permission settings of its own (core.bots.actions): a ``policy.json`` in a
 Bot's folder and a ``brain_visibility.json`` here, written by earlier versions, are left as
-they are and never read, but for that one value of ``policy.json`` (``publish.json`` above).
+they are and never read, but for a choice kept there (above).
+
+**A Bot whose plugin did not start is left as it is** (``whole``): every write here but a pause and the
+ledger's own is refused with ``plugins.NotStarted``, since what its records mean cannot be read.
 
 Files are replaced whole (temp file + rename), so a reader never sees half of one.
 Each write of ``goal.jsonl``, ``accepted.json``, ``state.json``, ``watch.json`` and
-``publish.json`` here also records the file's sha256
+a choice here also records the file's sha256
 (``core.bots.record_hashes.note``, under its ``WRITE_LOCK``), and so does every acceptance
 and input change for the Bot's ``bot.yaml`` (through ``core.bots.definition_io``): a wake
 that finds any other content does not run until the person confirms it on the Bots page
@@ -77,7 +71,7 @@ that finds any other content does not run until the person confirms it on the Bo
 Public: ``bots_root``, ``bot_store_dir``, ``has_records``, ``get_goal``,
 ``set_goal``, ``check_goal``, ``GoalError``, ``get_accepted``, ``accept``, ``add_input``,
 ``remove_input``, ``AcceptError``,
-``get_watch``, ``set_watch``, ``WatchError``, ``publishes``, ``set_publish``,
+``get_watch``, ``set_watch``, ``WatchError``, ``chosen``, ``set_choice``, ``not_started``, ``whole``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
 (each with the ``sha`` of its text).
 """
@@ -91,9 +85,10 @@ import secrets
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
-from core.bots.definition import SOP_FILE, bot_dir, load_bot, valid_bot_id
+from core.bots import plugins
+from core.bots.definition import SOP_FILE, BotDefinition, bot_dir, load_bot, valid_bot_id
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +132,24 @@ def bot_store_dir(bot_id: str) -> Path:
     return bots_root() / bot_id
 
 
+def not_started(bot_id: str, defn: Optional[BotDefinition] = None, kinds: Iterable[str] = ()) -> Optional[plugins.Failed]:
+    """The plugin that failed of those the Bot needs for what it reads, as it is defined now (*defn*) or was
+    accepted, and for *kinds*; None when it has them all. Blocking (file reads)."""
+    if not plugins.any_failed():
+        return None
+    from config import get_swarmws
+    from core.bots.inputs import accepted_inputs
+    defn = defn or load_bot(Path(get_swarmws()), bot_id)
+    return plugins.failure_of(bot_id, {*defn.inputs, *accepted_inputs(get_accepted(bot_id)), *kinds}, defn.has)
+
+
+def whole(bot_id: str, kinds: Iterable[str] = ()) -> None:
+    """Raise ``plugins.NotStarted`` when a plugin the Bot needs failed (module docstring)."""
+    failed = not_started(bot_id, kinds=kinds)
+    if failed is not None:
+        raise plugins.NotStarted(failed)
+
+
 def _read_json(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -164,7 +177,7 @@ def _write_json(path: Path, value: Any) -> None:
 #: the files of a Bot's protected store, any of which makes the Bot the person's (an
 #: older version's ``policy.json`` too: core.bots.templates)
 _RECORD_FILES = ("policy.json", "goal.jsonl", "accepted.json", "state.json", "watch.json",
-                 "publish.json")
+                 *(c.file for c in plugins.choices().values() if c.stops))
 
 
 def has_records(bot_id: str) -> bool:
@@ -247,6 +260,7 @@ def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None,
     """Set the Bot's goal to the person's words *said* (``check_goal``). Raises
     GoalError; then nothing is written."""
     from core.person_words import quote_key
+    whole(bot_id)
     said, event, source = check_goal(said, session_id=session_id, event_id=event_id)
     row = {"said": said, "key": quote_key(said), "source": source, "event": event,
            "at": _now()}
@@ -304,63 +318,37 @@ def _write_sop(folder: Path, text: str) -> None:
         raise
 
 
-def _every_change(defn, inputs: Any, prior: dict, now: str) -> dict:
-    """``{"every_change": {source: at}}`` of an acceptance (module docstring), ``{}`` when the
-    definition names no source: the time *prior* has for it, else *now*."""
-    from core.bots import method
-    from core.bots.inputs import CODE_REVIEW
-    names = defn.review.every_change_from if CODE_REVIEW in inputs else ()
-    kept = method.every_change_since(prior, names)
-    return {"every_change": {s: kept.get(s, now) for s in names}} if names else {}
-
-
-def confirm_every_change(bot_id: str, *, trust: bool) -> None:
+def confirm_kept(bot_id: str, *, trust: bool) -> None:
     """The person confirmed the Bot's records as they are (``record_hashes.confirm``, under its
-    lock, before it records them): the acceptance gets the times of the sources the definition
-    names now. *trust* False: the acceptance itself was changed around the Bots page, so its
-    times are nobody's and all start now."""
+    lock, before it records them): what the plugins keep with the acceptance follows the definition
+    as it is now (``contract.Definition.confirm``). *trust* False: the acceptance itself was changed
+    around the Bots page."""
     from config import get_swarmws
-    from core.bots.inputs import accepted_inputs
     accepted = get_accepted(bot_id)
     if not accepted:
         return
-    rest = {k: v for k, v in accepted.items() if k != "every_change"}
-    record = {**rest, **_every_change(load_bot(Path(get_swarmws()), bot_id), accepted_inputs(accepted),
-                                      accepted if trust else {}, _now())}
+    defn, record = load_bot(Path(get_swarmws()), bot_id), accepted
+    for _name, definition in plugins.having("definition"):
+        record = definition.confirm(defn, record, trust, _now())
     if record != accepted:
         _write_accepted(bot_id, record)
 
 
-def _review_parts(workspace: Path, defn, inputs: list[str], method_sha: Optional[str]) -> dict:
-    """The review parts of an acceptance (module docstring): the method's copy and the
-    review scope, for a definition that has them. Raises AcceptError."""
-    from core.bots import method
-    from core.bots.inputs import CODE_REVIEW
+def _kept(defn: BotDefinition, of: str, *args: Any) -> dict:
+    """What the plugins keep with an acceptance (``contract.Definition``, its method *of*). Raises
+    AcceptError with a plugin's reason to refuse."""
     out: dict = {}
-    if defn.method:
-        prior = get_accepted(defn.id).get("method")
-        if method_sha is None:
-            # nothing shown, nothing new accepted: the copy the person accepted before stays
-            # (an SOP proposal accepted later never takes a method they did not see)
-            if not (isinstance(prior, dict) and prior.get("name") == defn.method and prior.get("text")):
-                raise AcceptError("the review method was not shown to you: open it and accept it")
-            out["method"] = dict(prior)
-        else:
-            try:
-                got = method.read_method(defn.method)
-            except method.MethodError as exc:
-                raise AcceptError(f"the method cannot be accepted: {exc}") from None
-            if got["sha"] != method_sha:
-                raise AcceptError("the method changed after you opened it: open it again")
-            out["method"] = {**got, "at": _now()}
-    if CODE_REVIEW in inputs:
-        out["review_scope"] = method.review_scope(Path(workspace))
+    for _name, definition in plugins.having("definition"):
+        try:
+            out.update(getattr(definition, of)(*args))
+        except ValueError as exc:
+            raise AcceptError(str(exc)) from None
     return out
 
 
 def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
            proposal_sha: Optional[str] = None, *, inputs: Optional[list[str]] = None,
-           expect: Optional[str] = None, method_sha: Optional[str] = None) -> dict:
+           expect: Optional[str] = None, **shown: Any) -> dict:
     """The person accepts the Bot as it is: its SOP text is recorded. With *proposal_id*, the proposed SOP is first written to
     ``Bots/<id>/SOP.md``, only when *proposal_sha* is the hash of the text the page showed.
     The accepted inputs stay the ones accepted before (those the definition still lists):
@@ -371,12 +359,10 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     right before the record is written. A protected record of the Bot changed
     outside the Bots page (``record_hashes.changed``) is refused before anything is
     written (``RecordsChanged``, naming them): accepting would make a ``bot.yaml`` nobody
-    looked at the protected one. A definition with a review ``method`` gets the copy of its
-    text as the skill holds it now when *method_sha* is the sha the person was shown (any
-    other is refused); without *method_sha* it keeps the copy accepted before, and with
-    none before it is refused: a method is never accepted unseen. One with the
-    ``code_review`` input gets the review scope the Brains bind (``core.bots.method``). Raises AcceptError; then nothing is recorded."""
+    looked at the protected one. *shown*: what the page showed of the parts the plugins keep
+    (``contract.Definition.accept``: nothing of them is accepted unseen). Raises AcceptError; then nothing is recorded."""
     from core.bots import record_hashes
+    whole(bot_id)
     defn = load_bot(Path(workspace), bot_id)
     if defn.problems:
         raise AcceptError("the definition has problems: " + "; ".join(defn.problems))
@@ -416,8 +402,7 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
         now = _now()
         accepted_kinds = [k for k in defn.inputs if k in keep]
         record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "inputs": accepted_kinds, "at": now,
-                  **_review_parts(Path(workspace), defn, accepted_kinds, method_sha),
-                  **_every_change(defn, accepted_kinds, get_accepted(bot_id), now)}
+                  **_kept(defn, "accept", Path(workspace), defn, accepted_kinds, get_accepted(bot_id), shown, now)}
         _write_accepted(bot_id, record)
         # the person accepted the Bot as its definition is now: its bot.yaml is protected
         # from here on (core.bots.record_hashes, closeout §5.6)
@@ -457,6 +442,7 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
     ws = Path(workspace)
     if kind not in INPUT_KINDS:
         raise AcceptError(f"unknown input {kind!r}")
+    whole(bot_id, [kind])
     before = load_bot(ws, bot_id)
     if before.problems:
         raise AcceptError("the definition has problems: " + "; ".join(before.problems))
@@ -489,13 +475,7 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
     accepted = get_accepted(bot_id)
     have = accepted_inputs(accepted) | {kind}
     record = {**accepted, "inputs": [k for k in before.inputs if k in have], "inputs_at": _now()}
-    from core.bots.inputs import CODE_REVIEW
-    if kind == CODE_REVIEW:
-        # the person's click adds the reviews of what the Bot's Brains bind now
-        from core.bots import method
-        record["review_scope"] = method.review_scope(ws)
-        # and what was there before the click stays unreviewed, also after it was taken away
-        record.update(_every_change(before, record["inputs"], {}, record["inputs_at"]))
+    record.update(_kept(before, "add", ws, before, kind, record, record["inputs_at"]))
     _write_accepted(bot_id, record)
     return record
 
@@ -518,6 +498,7 @@ def remove_input(workspace: Path, bot_id: str, kind: str) -> dict:
     ws = Path(workspace)
     if kind not in INPUT_KINDS:
         raise AcceptError(f"unknown input {kind!r}")
+    whole(bot_id, [kind])
     before = load_bot(ws, bot_id)
     if before.problems:
         raise AcceptError("the definition has problems: " + "; ".join(before.problems))
@@ -589,6 +570,7 @@ def get_watch(bot_id: str) -> dict:
 
 def set_watch(bot_id: str, raw: Any) -> dict:
     """Replace the watch list. Raises WatchError (nothing written)."""
+    whole(bot_id)
     if not isinstance(raw, dict) or set(raw) - {"people", "projects"}:
         raise WatchError("a watch list holds people and projects")
     out: dict[str, list[str]] = {}
@@ -609,43 +591,55 @@ def set_watch(bot_id: str, raw: Any) -> dict:
     return out
 
 
-# ── publishing a review's comments ───────────────────────────────────────────
+# ── the choices plugins declare (manifest.Choice) ────────────────────────────
 
-def publishes(bot_id: str) -> bool:
-    """Whether the person chose that this review Bot publishes its comments once a review is
-    done (module docstring, ``publish.json``). False (drafts) for anything that cannot be
-    read as that choice. Blocking."""
+def chosen(bot_id: str, kind: str) -> bool:
+    """Whether the person said yes to choice *kind* (module docstring). False for anything that cannot
+    be read as a yes, and for one that stops no Bot (``Choice.stops``) when it is not the file the person's
+    route wrote. Blocking."""
+    from core.bots import record_hashes
+    choice = plugins.choices()[kind]
+    if not choice.stops:
+        with record_hashes.WRITE_LOCK:
+            return _says_yes(bot_id, choice) and record_hashes.standing(bot_id, kind) == "ours"
+    return _says_yes(bot_id, choice)
+
+
+def _says_yes(bot_id: str, choice: plugins.Choice) -> bool:
     try:
-        data = json.loads((bot_store_dir(bot_id) / "publish.json").read_text(encoding="utf-8"))
+        data = json.loads((bot_store_dir(bot_id) / choice.file).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return _published_before(bot_id)
+        return _chosen_before(bot_id, choice)
     except (OSError, ValueError):
-        logger.warning("bots store: the publish choice of %s is unreadable: drafts only", bot_id)
+        logger.warning("bots store: the choice %s of %s is unreadable: no", choice.kind, bot_id)
         return False
-    return isinstance(data, dict) and data.get("publish") is True
+    key, yes = choice.yes or (choice.kind, True)
+    said = data.get(key) if isinstance(data, dict) else None
+    return type(said) is type(yes) and said == yes
 
 
-def _published_before(bot_id: str) -> bool:
-    """The choice the person made under an older version: its ``policy.json`` says
-    ``act.publish_review: auto`` and is the file that version recorded (a copy written or
-    edited around it is nobody's choice), and they made none since (a removed
-    ``publish.json`` never brings this one back). Nothing else of the file is read."""
+def _chosen_before(bot_id: str, choice: plugins.Choice) -> bool:
+    """The choice the person made under an older version: its file says so and is the file that version
+    recorded (a copy written or edited around it is nobody's choice), and they made none since (a
+    removed file of now never brings this one back). Nothing else of the file is read."""
     from core.bots import record_hashes
-    if record_hashes.ever_noted(bot_id, "publish"):
+    if choice.before is None or record_hashes.ever_noted(bot_id, choice.kind):
         return False
-    value = _read_json(bot_store_dir(bot_id) / "policy.json")
-    for key in ("policy", "act", "publish_review"):
+    file, keys, yes = choice.before
+    value = _read_json(bot_store_dir(bot_id) / file)
+    for key in keys:
         value = value.get(key) if isinstance(value, dict) else None
-    return value == "auto" and record_hashes.standing(bot_id, "policy") == "ours"
+    return value == yes and record_hashes.standing(bot_id, Path(file).stem) == "ours"
 
 
-def set_publish(bot_id: str, publish: bool) -> bool:
-    """The person's choice (``publishes``), written whole. Called by its route only."""
+def set_choice(bot_id: str, kind: str, yes: bool) -> bool:
+    """The person's choice (``chosen``), written whole. Called by its route only."""
     from core.bots import record_hashes
+    whole(bot_id)
     with record_hashes.WRITE_LOCK:
-        _write_json(bot_store_dir(bot_id) / "publish.json", {"publish": publish is True, "at": _now()})
-        record_hashes.note(bot_id, "publish")
-    return publish is True
+        _write_json(bot_store_dir(bot_id) / plugins.choices()[kind].file, {kind: yes is True, "at": _now()})
+        record_hashes.note(bot_id, kind)
+    return yes is True
 
 
 # ── paused ───────────────────────────────────────────────────────────────────
@@ -657,8 +651,11 @@ def is_paused(bot_id: str) -> bool:
 
 def set_paused(bot_id: str, paused: bool) -> None:
     """Pause the Bot, or resume it: resuming also starts its failure streak again
-    (``resumed_at``), so a Bot's failed wakes are no longer named until it fails again."""
+    (``resumed_at``), so a Bot's failed wakes are no longer named until it fails again. A pause
+    is always written; a Bot whose plugin did not start is not resumed (``whole``)."""
     from core.bots import record_hashes
+    if not paused:
+        whole(bot_id)
     with record_hashes.WRITE_LOCK:
         prev = _read_json(bot_store_dir(bot_id) / "state.json")
         prev = prev if isinstance(prev, dict) else {}
@@ -725,6 +722,7 @@ def decline_proposal(bot_id: str, proposal_id: str) -> bool:
     there is no such proposal or it is decided already (accepted or declined), and then
     nothing is written. ``list_proposals`` still returns a declined one (with its
     ``declined_at``); the Bot page lists only those still waiting."""
+    whole(bot_id)
     data = _proposal(bot_id, proposal_id)
     if data is None or data.get("accepted_at") or data.get("declined_at"):
         return False

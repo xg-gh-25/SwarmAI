@@ -7,13 +7,12 @@ protected store is written for it, so it never wakes (``runner.bot_status``: not
 "a draft"). Two ways make one, both writing only workspace files:
 
 - ``add_from_template(ws, template_id)``: copies a shipped template's files
-  (``templates_root()/<id>/``: ``bot.yaml`` and ``SOP.md``, nothing else) into ``Bots/<id>/``
+  (``templates.template_dirs()``: ``bot.yaml`` and ``SOP.md``, nothing else) into ``Bots/<id>/``
   -- through directory descriptors, never through a link, never over a file, the folder
   must not exist and the id must have no protected records (a Bot of that id is the
   person's to bring back) -- and writes ``draft.json`` (``made_by: "template"``; the goal
-  is typed in the enable form). A failure leaves nothing it made. The legacy
-  ``templates.seed_inbox_bot`` (the Inbox Bot made when the first conversation channel is
-  connected) is left as it is;
+  is typed in the enable form). A failure leaves nothing it made. A plugin that makes its Bot for the
+  person uses ``templates.seed`` instead, which makes no draft;
 - the chat skill ``s_bot-builder`` writes ``bot.yaml`` and ``SOP.md``, then
   asks the daemon for the draft (``make_chat_draft``, ``POST /api/bots/{id}/draft`` with
   its session's caller key): the definition is checked, and the goal's
@@ -47,11 +46,11 @@ keeps its rows, and rows that cannot be deleted stay behind files that are gone,
 later enable still runs (``_held`` looks only at files that are not what their rows say).
 Then ``draft.json`` goes: it is a Bot like any other. A Bot
 has no permission settings to enable (core.bots.actions): what it sends or publishes is
-left for the person (whether a review Bot publishes its comments is chosen in its settings
-once it is enabled).
+left for the person (a choice an input brings, ``manifest.Choice``, is made in its settings once it is
+enabled).
 
 Public: ``DRAFT_FILE``, ``CHAT``, ``GOAL_FROM``, ``DraftError``,
-``templates_root``, ``list_templates``, ``add_from_template``, ``make_chat_draft``,
+``list_templates``, ``add_from_template``, ``make_chat_draft``,
 ``read_draft``, ``goal_check``, ``is_draft``, ``draft_view``, ``enable``.
 """
 from __future__ import annotations
@@ -63,8 +62,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from core.bots.definition import (BOTS_DIR, DEFINITION_FILE, SOP_FILE, bot_dir, load_bot,
-                                  valid_bot_id)
+from core.bots import plugins
+from core.bots.definition import BOTS_DIR, DEFINITION_FILE, SOP_FILE, bot_dir, load_bot, valid_bot_id
+from core.bots.templates import template_dirs
 
 logger = logging.getLogger(__name__)
 
@@ -81,11 +81,6 @@ MAX_DRAFT_BYTES = 64_000
 
 class DraftError(ValueError):
     """Why a draft was not made or not enabled."""
-
-
-def templates_root() -> Path:
-    from utils.backend_bin import bundled_path
-    return bundled_path("templates", "bots")
 
 
 def _template_files(folder: Path) -> dict[str, bytes]:
@@ -111,24 +106,18 @@ def list_templates(workspace: Path) -> list[dict]:
     from core.bots.inputs import readable_kinds
     ready = set(readable_kinds())
     out = []
-    try:
-        folders = sorted(p for p in templates_root().iterdir() if p.is_dir() and not p.is_symlink())
-    except OSError:
-        return out
-    for folder in folders:
-        if not valid_bot_id(folder.name):
-            continue
+    for bot_id, folder in sorted(template_dirs().items()):
         try:
             doc = yaml.safe_load((folder / DEFINITION_FILE).read_text(encoding="utf-8")) or {}
         except Exception as exc:  # noqa: BLE001 — a broken template is left out, logged
-            logger.warning("bots: template %s cannot be read (%s)", folder.name, type(exc).__name__)
+            logger.warning("bots: template %s cannot be read (%s)", bot_id, type(exc).__name__)
             continue
         inputs = [str(k) for k in doc.get("inputs") or []]
-        out.append({"id": folder.name, "name": str(doc.get("name") or folder.name),
+        out.append({"id": bot_id, "name": str(doc.get("name") or bot_id),
                     "keeps": str(doc.get("keeps") or ""),
                     "inputs": [{"kind": k, "ready": k in ready} for k in inputs],
                     "measures": [str(m) for m in doc.get("measures") or []],
-                    "added": (Path(workspace) / BOTS_DIR / folder.name).exists()})
+                    "added": (Path(workspace) / BOTS_DIR / bot_id).exists()})
     return out
 
 
@@ -165,11 +154,12 @@ def add_from_template(workspace: Path, template_id: str) -> str:
     """Copy template *template_id* into ``Bots/<id>/`` and write its ``draft.json`` (module
     docstring). Returns the new Bot's id. Raises DraftError (nothing is left half made)."""
     ws = Path(workspace)
-    if not valid_bot_id(template_id):
+    source = template_dirs().get(template_id)
+    if source is None or not source.is_dir() or source.is_symlink():
         raise DraftError("no such template")
-    source = templates_root() / template_id
-    if not source.is_dir() or source.is_symlink():
-        raise DraftError("no such template")
+    failed = plugins.failure_of(template_id)
+    if failed is not None:
+        raise DraftError(str(plugins.NotStarted(failed)))
     files = _template_files(source)
     draft = {"v": DRAFT_VERSION, "made_by": "template", "at": _now(), "template": template_id}
     from core.bots import record_hashes, store
@@ -425,24 +415,16 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
     sop, sop_sha = text(folder / SOP_FILE)
     if sop_sha is None or not sop.strip():
         problems.append(f"{SOP_FILE} cannot be read or is empty")
-    from core.bots import method as review_method
-    from core.bots.inputs import CODE_REVIEW
-    method_view = None
-    if defn.method:
-        try:
-            method_view = review_method.read_method(defn.method)
-        except review_method.MethodError as exc:
-            problems.append(f"method: {exc}")
-    scope: list[str] = []
-    if CODE_REVIEW in defn.inputs:
-        scope = review_method.review_scope(ws)
+    from core.bots import store
+    failed = store.not_started(bot_id, defn)
+    if failed is not None:
+        problems.append(failed.reason)
+    kept: dict[str, Any] = {}
+    for _name, own in plugins.having("definition"):
+        kept.update(own.draft(ws, defn, problems))
     return {"draft": draft, "problems": problems, "definition": definition,
-            # the review method's text and sha the form shows (accepted as this copy) and
-            # the packages or repositories it would review (design 2026-12-08-bots-review §8)
-            "method": method_view, "review_scope": scope,
-            # bot.yaml ``review``: its bar, never looser than the product's, and the sources of
-            # which it would review every change from its enabling on (``every_change_from``)
-            "review": defn.review.to_dict(),
+            # what the plugins would keep with the acceptance, as the form shows it
+            **kept,
             "definition_sha": definition_sha,
             "inputs": defn.inputs,
             "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
@@ -508,7 +490,7 @@ def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> No
 
 
 def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str, goal_from: str = "typed", *,
-           definition_sha: Optional[str], method_sha: Optional[str] = None) -> dict:
+           definition_sha: Optional[str], **shown: Any) -> dict:
     """Enable draft *bot_id* (module docstring). Returns ``{"enabled": bot_id}``. Raises
     DraftError; then every record is as it was and the Bot is still a draft.
     *definition_sha*, *sop_sha*: the hashes of ``bot.yaml`` and ``SOP.md`` the form
@@ -522,9 +504,8 @@ def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str, goal_from: str
     ``record_hashes.WRITE_LOCK`` throughout, so no other write of a protected record
     through the store interleaves; the acceptance is written last, after checking the SOP
     against what the form showed (``store.accept(expect=...)``), so the Bot is
-    enabled at that one write or not at all. A definition with a review method is enabled
-    only with *method_sha*, the sha of the method's text the form showed, and that text is
-    what is accepted (``store.accept`` reads it again and compares)."""
+    enabled at that one write or not at all. *shown*: what the form showed of the parts the plugins keep
+    (``store.accept``)."""
     from core.bots import record_hashes, store
     ws = Path(workspace)
     with record_hashes.WRITE_LOCK:
@@ -559,10 +540,6 @@ def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str, goal_from: str
             raise DraftError(f"{SOP_FILE} changed after you opened the draft: open it again")
         if definition_sha != view["definition_sha"]:
             raise DraftError(f"{DEFINITION_FILE} changed after you opened the draft: open it again")
-        shown_method = (view.get("method") or {}).get("sha")
-        if shown_method is not None and method_sha != shown_method:
-            # a review method is accepted only as the text the form showed (never unseen)
-            raise DraftError("the review method is not the one you were shown: open the draft again")
         try:
             before = _snapshot(bot_id)
             held = _held(bot_id, before)
@@ -576,8 +553,7 @@ def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str, goal_from: str
         try:
             if own_goal:
                 store.set_goal(bot_id, goal, **goal_args)
-            store.accept(ws, bot_id, inputs=view["inputs"], expect=sop_sha,
-                         method_sha=shown_method)
+            store.accept(ws, bot_id, inputs=view["inputs"], expect=sop_sha, **shown)
         except BaseException as exc:
             _put_back(bot_id, before)
             if isinstance(exc, DraftError):

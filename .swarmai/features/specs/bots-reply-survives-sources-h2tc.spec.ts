@@ -21,7 +21,7 @@ const COUNTS = { sends_need_you: 0, updated_at: now };
 const TARGET = { label: 'Slack DM · Priya', recipients: ['U0PRIYA01'], public: false, flags: [], target_sha: 'sha-1', can_send: true };
 const DRAFT = { id: 'dr_1', item_id: ITEM.id, text: `Yes, I will look at it today. ${'The dates and the owners are what I read first. '.repeat(12)}That is all.`, note: '', created_at: now };
 
-const INBOX = { id: 'inbox', kind: 'channel', group: 'work', status: 'online', status_code: 'online', status_params: {}, status_reason: '',
+const INBOX = { id: 'inbox', kind: 'channel', plugin: 'inbox', group: 'work', status: 'online', status_code: 'online', status_params: {}, status_reason: '',
   attention_count: 1, waits: { reply: 1 }, waiting: 1, fresh: 0, last_wake_at: now, sources: ['slack-1'] };
 
 test('a half-written reply survives a visit to another page', { tag: '@start:home' }, async ({ page }) => {

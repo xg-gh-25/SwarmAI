@@ -2,6 +2,7 @@
  "id": "inbox-bot",
  "name": "Inbox Bot",
  "keeps": "nobody who needs a reply is missed",
+ "plugin": "",
  "status": "online",
  "status_reason": "online",
  "status_code": "online",
@@ -10,6 +11,7 @@
  "open_escalations": 1,
  "draft": false,
  "offers": [],
+ "kept_inputs": [],
  "definition": {
   "inputs": [
    "inbox"

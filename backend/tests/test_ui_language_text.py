@@ -10,6 +10,7 @@ the Swarm Out wake markers are English while the old Chinese ones are still reco
 - The OS Eval HTML report (scripts/eval_runner).
 """
 from __future__ import annotations
+from bot_plugins.signals import messages as signals
 
 import json
 import re
@@ -87,14 +88,14 @@ def test_inbox_labels_follow_ui_language(app_language):
     assert store._where(row, {"mentions_me": True}) == "Slack · @you"
     assert store._where(row, {"where": "#general thread"}) == "#general thread"
     assert store.source_out(_source_row(config=watched))["detail"] == "watching 2 channels"
-    assert store.source_out(_source_row(id="feed", kind="feed"), feeds=22)["detail"] == "22 feeds"
+    assert store.source_out(_source_row(id="feed", kind="feed"), said=signals._said(22))["detail"] == "22 feeds"
 
     app_language("zh")
     assert [store.channel_label(k) for k in ("mail", "feed", "slack")] == ["邮件", "信息流", "Slack"]
     assert store._where(row, {"is_direct": True}) == "Slack 私信"
     assert store._where(row, {"mentions_me": True}) == "Slack · @你"
     assert store.source_out(_source_row(config=watched))["detail"] == "关注 2 个频道"
-    assert store.source_out(_source_row(id="feed", kind="feed"), feeds=22)["detail"] == "22 个 feed"
+    assert store.source_out(_source_row(id="feed", kind="feed"), said=signals._said(22))["detail"] == "22 个 feed"
 
 
 async def test_inbox_notes_and_fixes_follow_ui_language(app_language):
@@ -152,10 +153,10 @@ async def test_connect_feed_refusals_are_english(monkeypatch):
     from core.inbox import connect, store
 
     async def row(source_id):
-        return {"id": source_id, "kind": "feed", "config": "{}"}
+        return {"id": source_id, "kind": "feed", "category": "feed", "config": "{}"}
     monkeypatch.setattr(connect, "_row", row)
-    for call in (lambda: connect.update(store.FEED_SOURCE_ID, enabled=False),
-                 lambda: connect.remove(store.FEED_SOURCE_ID)):
+    for call in (lambda: connect.update(signals.FEED_SOURCE_ID, enabled=False),
+                 lambda: connect.remove(signals.FEED_SOURCE_ID)):
         with pytest.raises(connect.ConnectRefused) as info:
             await call()
         assert info.value.code == "feed_source"

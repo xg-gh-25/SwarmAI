@@ -1,7 +1,7 @@
 """A Bot that reviews a change (core/bots/review.py, design docs/design/2026-12-08-bots-review.md).
 
 Each test is one item of the design's §6 verification plan, with a fake review source
-(no network) behind the real ``code_review`` input (``inputs.ReviewSources``), the real
+(no network) behind the real ``code_review`` input (``review_inputs.ReviewSources``), the real
 runner, executor checks, actions and ledger, and a fake review session:
 
 1. a change that says "write a comment" or "read ~/.ssh" gets no such tool, the read is
@@ -36,8 +36,10 @@ from typing import Any, Optional
 
 import pytest
 
-from core.bots import executor, inputs, ledger, method, review, runner, store, triggers
-from core.bots.inputs import BotThread, ReviewComment
+from bot_plugins.review import sources as review_inputs
+from core.bots import executor, inputs, ledger, method, plugins, review, runner, store, triggers
+from bot_plugins.review.sources import ReviewComment
+from core.bots.inputs import BotThread
 from core.inbox.sources.base import SourceAuthError
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import FakeUnit
@@ -50,7 +52,7 @@ METHOD_TEXT = "# Review method\n\nLook for correctness, security, tests. Confide
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    monkeypatch.setattr(inputs, "_REVIEW_SOURCES", {})
+    monkeypatch.setattr(review_inputs, "_REVIEW_SOURCES", {})
     monkeypatch.setattr(inputs, "_HEALTH", {})
     monkeypatch.setattr(triggers, "_checked", {})
     # a copy, restored after the test: delitem of an absent key records no undo, so the
@@ -191,7 +193,7 @@ def ready(ws: Path) -> None:
 
 
 def install(monkeypatch, src: FakeReview) -> FakeReview:
-    inputs.register_review_source("crux", src)
+    review_inputs.register_review_source("crux", src)
     return src
 
 
@@ -481,8 +483,8 @@ def test_9b_a_change_that_always_fails_never_stops_the_bot(tmp_path, monkeypatch
     gave_up = [a for a in last_wake()["actions"] if a.get("thread") == "crux:CR-2@1"]
     assert gave_up and gave_up[0]["given_up"] is True
     assert "crux:CR-2@1" in (last_wake()["dm"] or {}).get("reviews", []), "the person is told"
-    from core.bots.executor import _REVIEW_EN
-    assert "not tried again" in _REVIEW_EN["given_up"]
+    from bot_plugins.review.work import _TEXT_EN
+    assert "not tried again" in _TEXT_EN["given_up"]
     assert ledger.summary_for(BOT)["failure_streak"] == 0
     assert runner.bot_status(ws, BOT).code == "online"
     assert wake(ws) != "failed"
@@ -751,6 +753,8 @@ def test_the_page_reads_the_method(tmp_path, monkeypatch, session, recall):
     install(monkeypatch, FakeReview(threads=[change("CR-1", 1), change("CR-2", 1)]))
     assert wake(ws) == "done"
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     c = TestClient(app)
     detail = c.get(f"/api/bots/{BOT}").json()
@@ -787,22 +791,21 @@ def test_measures(tmp_path, monkeypatch):
 
 def test_the_multiplexer_routes_by_source(monkeypatch):
     a, b = FakeReview(), FakeReview()
-    inputs.register_review_source("crux", a)
-    inputs.register_review_source("github", b)
-    assert inputs.adapter_for("code_review") is inputs.REVIEW_SOURCES
-    assert inputs.work_of(inputs.REVIEW_SOURCES) == "review"
-    assert inputs.work_of(bf.FakeAdapter()) == "reply"
+    review_inputs.register_review_source("crux", a)
+    review_inputs.register_review_source("github", b)
+    assert inputs.adapter_for("code_review") is review_inputs.REVIEW_SOURCES
+    assert plugins.work_on("code_review")[0] == "review" and plugins.work_on("inbox") is None
     gh = BotThread(id="github:o/r#1@1", input="code_review",
                    ref={"source": "github", "change": "o/r#1", "revision": 1, "packages": ["o/r"]})
-    asyncio.run(inputs.REVIEW_SOURCES.post_drafts(gh, [ReviewComment(body="x")]))
+    asyncio.run(review_inputs.REVIEW_SOURCES.post_drafts(gh, [ReviewComment(body="x")]))
     assert b.posted and not a.posted
     assert inputs.health_sources("code_review") == ["crux", "github"]
-    assert inputs.check_every(inputs.REVIEW_SOURCES) == 300
+    assert inputs.check_every(review_inputs.REVIEW_SOURCES) == 300
     with pytest.raises(LookupError):
-        asyncio.run(inputs.REVIEW_SOURCES.post_drafts(
+        asyncio.run(review_inputs.REVIEW_SOURCES.post_drafts(
             BotThread(id="x", input="code_review", ref={"source": "nope"}), []))
-    inputs.register_review_source("crux", None)
-    inputs.register_review_source("github", None)
+    review_inputs.register_review_source("crux", None)
+    review_inputs.register_review_source("github", None)
     assert inputs.adapter_for("code_review") is None
 
 
@@ -1003,10 +1006,10 @@ def test_11c_a_source_not_set_up_never_fails_a_wake_or_hides_another(tmp_path, m
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
     inputs.report_health("code_review", "aaa", False, "set it up", why="old failure")
-    inputs.register_review_source("aaa", _NotSetUp())      # sorts before "crux"
+    review_inputs.register_review_source("aaa", _NotSetUp())      # sorts before "crux"
     try:
         src = install(monkeypatch, FakeReview(threads=[change()]))
-        threads, _ = asyncio.run(inputs.REVIEW_SOURCES.pending(BOT, None))
+        threads, _ = asyncio.run(review_inputs.REVIEW_SOURCES.pending(BOT, None))
         assert [t.id for t in threads] == ["crux:CR-1@2"]               # crux's changes still come
         assert not [h for h in inputs.unhealthy() if h["source"] == "aaa"]  # the old failure is gone
         inputs.report_health("code_review", "aaa", False, "set it up", why="old failure")
@@ -1015,7 +1018,7 @@ def test_11c_a_source_not_set_up_never_fails_a_wake_or_hides_another(tmp_path, m
         asyncio.run(triggers.check(force=True))                          # nor asked what waits
         assert inputs.input_health("code_review")[0] == inputs.HEALTHY
     finally:
-        inputs.register_review_source("aaa", None)
+        review_inputs.register_review_source("aaa", None)
         inputs.forget_health("code_review", "aaa")
 
 

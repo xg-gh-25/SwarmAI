@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from core.inbox import to_person
 from core.inbox import store
 from core.inbox.models import (
     Identity,
@@ -93,7 +94,7 @@ class FakeSlack:
 def install_slack(monkeypatch, fake: FakeSlack) -> FakeSlack:
     """The fake as the ``slack`` source factory for this test only (the real Slack
     connector's factory comes back after it)."""
-    monkeypatch.setattr(store, "_loaded", True)
+    monkeypatch.setattr(store, "_modules", [])
     monkeypatch.setitem(base._REGISTRY, "slack", lambda cfg: fake)
     return fake
 
@@ -153,7 +154,7 @@ def make_workspace(tmp_path: Path, monkeypatch, brains: tuple[str, ...] = ("Alph
 def ready_inbox_bot(ws: Path) -> None:
     """The Inbox Bot from its template, with the person's goal written on the Bot page."""
     from core.bots import store as bot_store
-    from core.bots.templates import seed_inbox_bot
+    from bot_plugins.inbox.template import seed_inbox_bot
     assert seed_inbox_bot(ws) == "created"
     bot_store.set_goal(BOT, GOAL)
 
@@ -163,8 +164,8 @@ def install_inbox_input(monkeypatch):
     from core.bots import dm, inputs
     from core.inbox import bot_input
     monkeypatch.setitem(inputs._ADAPTERS, "inbox", bot_input.InboxAdapter())
-    monkeypatch.setattr(dm, "_owner_resolver", bot_input.owner_slack_id)
-    monkeypatch.setattr(dm, "_delivery", bot_input.deliver_to_owner)
+    monkeypatch.setattr(dm, "_owner_resolver", to_person.owner_slack_id)
+    monkeypatch.setattr(dm, "_delivery", to_person.deliver_to_owner)
 
 
 DRAFT_TEXT = "Hi Priya, I can review the Alpha launch plan on Thursday; the rollout starts 12 Dec."

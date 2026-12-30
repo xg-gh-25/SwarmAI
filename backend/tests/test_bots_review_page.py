@@ -16,7 +16,8 @@ from datetime import timedelta
 
 import pytest
 
-from core.bots import executor, inputs, review_live, review_table, store
+from bot_plugins.review import sources as review_inputs
+from core.bots import executor, review_live, review_table, store
 from core.bots.review_sources import crux
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review import BOT, _clean, install, ready  # noqa: F401 — fixtures used by name
@@ -72,7 +73,7 @@ def listed(cid: str, status: str = "open", *, rev: int = 2, by: tuple = (), auth
 
 def _site(*rows: dict, **kw) -> Site:
     site = Site(*rows, **kw)
-    inputs.register_review_source("crux", site)
+    review_inputs.register_review_source("crux", site)
     return site
 
 
@@ -119,14 +120,13 @@ def test_the_list_is_what_the_bot_reviewed_and_the_rest_is_told_apart(client):
 
 
 def test_the_card_counts_the_list_only(client):
-    from core.bots.definition import load_bot
-    from routers import bots as router
+    from bot_plugins.review import routes as router
     # CR-3 was never reviewed: in no number
     _site(listed("CR-1"), listed("CR-2", "merged"), listed("CR-3"))
     _reviewed("CR-1", at=_now())
     _reviewed("CR-2", at=_now())       # merged with its problem unfixed
     _refresh()
-    assert router._review_keys(BOT, load_bot(router._workspace(), BOT)) == {"approve:crux:CR-1"}
+    assert router._keys(BOT) == {"approve:crux:CR-1"}
 
 
 def test_opening_the_page_reads_no_review_site(client):
@@ -236,7 +236,7 @@ def test_what_was_never_read_comes_first_and_one_failing_read_holds_no_other_bac
 def test_a_source_no_longer_read_keeps_no_change_for_ever(client):
     _site(listed("CR-1"))
     _refresh()
-    inputs.register_review_source("crux", LiveSource())
+    review_inputs.register_review_source("crux", LiveSource())
     kept = review_live.load(BOT)
     kept["crux:CR-1"]["state"]["updated_at"] = (_now() - timedelta(days=review_table.MAX_DAYS + 1)).isoformat()
     review_live._save(BOT, kept)

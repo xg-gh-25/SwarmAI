@@ -1,4 +1,4 @@
-"""A review Bot's bar (bot.yaml ``review``; core/bots/definition.py ``ReviewBar``, enforced in
+"""A review Bot's bar (bot.yaml ``review``; bot_plugins/review/definition.py ``ReviewBar``, enforced in
 core/bots/review.py ``parse_review`` and ``_one``; design docs/design/2026-12-08-bots-review.md
 §3.10).
 
@@ -22,8 +22,10 @@ import asyncio
 import json
 from pathlib import Path
 
+from bot_plugins.review import sources as review_inputs
 from core.bots import drafts, inputs, review, runner, triggers
-from core.bots.definition import ReviewBar, load_bot
+from bot_plugins.review.definition import ReviewBar
+from core.bots.definition import load_bot
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
     BOT, FakeReview, _clean, block, change, finding, install, make_workspace, ready,
     recall, reviews, session, wake,
@@ -163,6 +165,8 @@ def test_the_bar_is_shown(tmp_path, monkeypatch):
     path.write_text(with_bar, encoding="utf-8")
     ready(ws)
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     page = TestClient(app).get(f"/api/bots/{BOT}").json()
     assert page["review"] == want
@@ -209,7 +213,7 @@ def test_each_bot_is_asked_what_waits_with_its_own_wait(tmp_path, monkeypatch):
     record_hashes.confirm(BOT)
     asyncio.run(triggers.check(force=True))
     assert src.poll_kwargs[-1] == {"stable_after_s": 120}
-    assert inputs.adapter_for("code_review") is inputs.REVIEW_SOURCES
+    assert inputs.adapter_for("code_review") is review_inputs.REVIEW_SOURCES
     assert runner is not None
 
 
@@ -224,13 +228,13 @@ def test_a_source_that_cannot_be_read_never_hides_anothers_work(tmp_path, monkey
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
     install(monkeypatch, _Broken(threads=[]))
-    inputs.register_review_source("github", _Waits(threads=[change("CR-7", 1)]))
+    review_inputs.register_review_source("github", _Waits(threads=[change("CR-7", 1)]))
     woke: list = []
     monkeypatch.setattr(triggers, "request_wake", lambda *a, **k: woke.append(a))
     try:
         assert asyncio.run(triggers.check(force=True)) == {BOT: {"kind": "input", "value": "code_review"}}
         assert woke == [(BOT, {"kind": "input", "value": "code_review"})]
     finally:
-        inputs.register_review_source("github", None)
+        review_inputs.register_review_source("github", None)
     (health,) = inputs.unhealthy()            # the failure is still reported
     assert health["source"] == "crux"

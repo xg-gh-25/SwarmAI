@@ -340,6 +340,6 @@ async def test_an_inbox_channel_is_listed_with_whether_it_is_read(ws):
         assert len(rows) == 1 and rows[0]["value"] is False and not rows[0]["is_default"]
         assert rows[0]["change"] == {"kind": "editor", "editor": "bot-settings", "method": "PATCH",
                                      "path": "/api/inbox/sources/feed-1",
-                                     "body": {"enabled": "true | false"}, "bot": "inbox"}
+                                     "body": {"enabled": "true | false"}, "bot": "signals"}
     finally:
         await db.inbox_delete_source("feed-1")

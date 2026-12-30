@@ -32,6 +32,8 @@ def _sha(text: str) -> str:
 
 def _client() -> TestClient:
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     who = with_caller(app)
     who["caller"] = PERSON

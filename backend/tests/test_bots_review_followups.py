@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from core.bots import inputs, ledger, report, review, review_live
+from bot_plugins.review import sources as review_inputs
+from core.bots import ledger, report, review, review_live
 from core.bots.store import _write_json
 from tests.test_bots_review import (_clean, block, change, finding, install,  # noqa: F401
                                     make_workspace, ready, recall, reviews, session, wake,
@@ -101,7 +102,7 @@ def test_the_weekly_report_counts_what_the_review_system_says_is_published(monke
     """The Bot leaves drafts and the person publishes them: the report follows what the last
     look saw, and opening it reads no source."""
     source = Said({"p1": False, "p2": False, "p3": None})
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", source)
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", source)
     records = [_wrote("CR-1", ["p1", "p2", "p3", "p4"])]
     assert _counts(records) == (0, 0), "nothing looked up yet: on neither side"
     _look(monkeypatch, records, by)
@@ -123,7 +124,7 @@ def test_the_weekly_report_keeps_a_published_comment_a_later_review_saw_fixed(mo
     """The round no longer asks about a comment a later review saw fixed (``settled``): what
     was said of it before stays."""
     source = Said({"p1": True, "q1": False})
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", source)
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", source)
     first = _wrote("CR-1", ["p1"], days=2)
     _look(monkeypatch, [first], "the background round")
     records = [first, _wrote("CR-1", ["q1"], thread="crux:CR-1@3", revision=3, settled=["p1"])]
@@ -133,7 +134,7 @@ def test_the_weekly_report_keeps_a_published_comment_a_later_review_saw_fixed(mo
 
 def test_a_settled_change_stored_before_published_was_kept_is_read_once_more(monkeypatch):
     source = Said({"p1": True}, status="merged", fixed=True)
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", source)
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", source)
     records = [_wrote("CR-1", ["p1"], status="merged")]
     _write_json(review_live._path("review-bot"), {"v": review_live.VERSION, "changes": {"crux:CR-1": {
         "state": {"status": "merged", "approved": False}, "state_at": NOW.isoformat(),
@@ -152,14 +153,14 @@ def test_a_wakes_older_read_stored_late_does_not_make_a_published_comment_a_draf
 
 
 def test_the_weekly_report_counts_each_comment_of_the_week_once(monkeypatch):
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", Said({"p1": True, "p2": False, "old": True}))
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", Said({"p1": True, "p2": False, "old": True}))
     records = [_wrote("CR-9", ["old"], days=8), _wrote("CR-1", ["p1", "p2"]), _wrote("CR-1", ["p1", "p2"])]
     _look(monkeypatch, records, "the background round")
     assert _counts(records) == (1, 1)
 
 
 def test_a_wake_keeps_its_measures_when_what_it_looked_up_cannot_be_stored(monkeypatch):
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", Said({"p1": True}))
+    monkeypatch.setitem(review_inputs._REVIEW_SOURCES, "crux", Said({"p1": True}))
     monkeypatch.setattr(ledger, "read_ledger", lambda bot, **kw: [_wrote("CR-1", ["p1"])])
 
     def broken(*a):

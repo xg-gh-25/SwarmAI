@@ -1,12 +1,15 @@
 """The recent items of the feeds, for whoever uses them as material (a Bot plugin): the one way to
-them from outside the Inbox, so nobody else reads its tables.
+them, so nobody else reads the tables. What was collected is there whatever the feeds' own plugin does.
 
-Public: ``feed_items``.
+Public: ``feed_items``, ``TREND_ROWS``.
 """
 from __future__ import annotations
 
 from datetime import timedelta
 from typing import Callable
+
+#: the most items one look at the last days reads
+TREND_ROWS = 5_000
 
 
 async def feed_items(days: int, limit: int, *, accepts: Callable[[str], bool]) -> "list[dict]":
@@ -17,11 +20,10 @@ async def feed_items(days: int, limit: int, *, accepts: Callable[[str], bool]) -
     from core.inbox import store
     from core.inbox.heat import fair_share, heat_of
     from core.inbox.models import Lane
-    from core.inbox.owners import SIGNALS
-    from core.inbox.runner import TREND_ROWS
+    from core.inbox.owners import owner_of
     from database import db
     since = store.ts(store.now() - timedelta(days=days))
-    rows = await db.inbox_items_since(Lane.TREND.value, since, TREND_ROWS, owner=SIGNALS)
+    rows = await db.inbox_items_since(Lane.TREND.value, since, TREND_ROWS, owner=owner_of("feed"))
     items = {m.url: m for m in map(store.item_message, rows) if accepts(m.url or "")}
     return [{"url": m.url, "title": m.title, "text": m.text, "heat": heat.words() if (heat := heat_of(m)) else ""}
             for m in fair_share(items.values(), limit)]

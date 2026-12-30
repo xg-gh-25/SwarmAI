@@ -63,7 +63,7 @@ async def env(monkeypatch):
     await fx.clear()
     fake = fx.install(fx.FakeSource())
     await fx.add_source()
-    monkeypatch.setattr(runner, "_user_profile", lambda: "")
+    monkeypatch.setattr(runner, "user_profile", lambda: "")
     yield fake
 
 

@@ -8,26 +8,21 @@
  *
  * Above ten rows it has a search; Alt+Up / Alt+Down walk it; it folds to its marks.
  *
- * What a Bot plugin's row looks like and says comes from the plugin (./botPlugin).
+ * What a Bot plugin's row looks like and says comes from the plugin (./botPlugin); each kind of
+ * what waits says itself (./waits).
  *
- * @exports BotRow, rosterRows, waitsShort, waitsLong, markOf, HOME, ADD, JOBS, Roster, INBOX_BOT
+ * @exports BotRow, rosterRows, waitsLong, Roster
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RosterRow } from '../../services/bots';
 import type { JobRosterRow } from '../../services/jobs';
 import { didNotStart, type T } from '../layout/botsText';
-import { lineOf, nameOf, pluginOf } from './botPlugin';
+import { lineOf, nameOf, pluginOf, PLUGINS, type BotPlugin } from './botPlugin';
 import { jobHealth } from './jobHealth';
-import { Ic, Mark, isTextField } from './kit';
+import { ADD, HOME, Ic, JOBS, Mark, isTextField } from './kit';
+import { ASKS, DRAFT, waitsOf } from './waits';
 import { isMac } from '../../utils/platform';
-
-/** The Inbox Bot's id (backend core/bots/templates.INBOX_BOT). */
-export const INBOX_BOT = 'inbox';
-/** What is not a Bot: a Bot id cannot start with ':'. */
-export const HOME = ':home';
-export const ADD = ':add';
-export const JOBS = ':jobs';
 
 const ALT = isMac() ? '⌥' : 'Alt+';
 
@@ -48,40 +43,27 @@ export interface BotRow {
   line: string;
   tone?: 'error' | 'warning' | 'off';
   toneLabel?: string;
-  /** absent for the jobs, and for the Inbox before the roster is read */
+  /** absent for the jobs, and for a Bot shown before the roster is read */
   row?: RosterRow;
+  /** what draws it; absent: the page every Bot has */
+  plugin?: BotPlugin;
 }
 
-const OWN_MARK: Record<string, [string, number]> = {
-  [INBOX_BOT]: ['inbox', 0], github: ['forum', 2], signals: ['newspaper', 3], [JOBS]: ['schedule', 5],
-};
 const ICONS = ['shield', 'person_search', 'visibility', 'deployed_code', 'smart_display', 'bar_chart', 'notifications',
   'database', 'factory', 'flag', 'rocket_launch', 'menu_book', 'groups', 'receipt_long', 'verified_user', 'science'];
 
-export function markOf(id: string, waits: Record<string, number>): [string, number] {
-  const own = OWN_MARK[id];
-  if (own) return own;
-  const plugin = pluginOf(id);
-  if (plugin) return [plugin.icon, plugin.hue];
+/** Its plugin's mark; what the plugin leaves open is by the Bot's id, always the same. */
+function markOf(id: string, plugin: BotPlugin | undefined): [string, number] {
   let n = 0;
   for (const ch of id) n = (n * 31 + (ch.codePointAt(0) ?? 0)) % 9973;
-  // a Bot that reviews changes shares one icon; its hue still tells two of them apart
-  return ['approve' in waits ? 'rate_review' : ICONS[n % ICONS.length], 1 + (n % 5)];
+  return [plugin?.icon ?? ICONS[n % ICONS.length], plugin?.hue ?? 1 + (n % 5)];
 }
 
+const KINDS = [...PLUGINS.flatMap((p) => p.waits ?? []), DRAFT, ASKS];
 /** What waits, one phrase per kind that has any, in the order it matters. */
-function phrases(waits: Record<string, number>, form: 'short' | 'long', t: T): string[] {
-  const asks = (waits.escalation ?? 0) + (waits.proposal ?? 0) + (waits.records ?? 0);
-  const n: Record<string, number> = { reply: waits.reply ?? 0, due: waits.due ?? 0, approve: waits.approve ?? 0,
-    post: waits.post ?? 0, answer: waits.answer ?? 0, draft: waits.draft ?? 0, asks };
-  return Object.entries(n).filter(([, count]) => count > 0).map(([k, count]) => (form === 'short' ? t(`ui.Bots.short_${k}`, { count }) : t(`ui.Bots.long_${k}`, { count })));
-}
-export function waitsShort(r: RosterRow, t: T): string {
-  const plugin = pluginOf(r.id);
-  if (plugin) return lineOf(plugin, r, t);
-  return r.fresh > 0 && r.id === 'signals' ? t('ui.Bots.short_picks', { count: r.fresh }) : phrases(r.waits, 'short', t).join(' · ');
-}
-export const waitsLong = (r: RosterRow, t: T) => phrases(r.waits, 'long', t).join(t('ui.Bots.comma'));
+const phrases = (r: RosterRow, form: 'short' | 'long', t: T): string[] =>
+  KINDS.map((k) => ({ k, count: waitsOf(r.waits, k) })).filter((x) => x.count > 0).map(({ k, count }) => k.text(form, count, t));
+export const waitsLong = (r: RosterRow, t: T) => phrases(r, 'long', t).join(t('ui.Bots.comma'));
 
 const failed = (r: RosterRow) => Number((r.status_params ?? {}).failed ?? 0) > 0;
 function toneOf(r: RosterRow): BotRow['tone'] {
@@ -91,31 +73,29 @@ function toneOf(r: RosterRow): BotRow['tone'] {
   return r.status === 'paused' || r.status === 'not_started' ? 'off' : undefined;
 }
 
-function nameOfRow(r: RosterRow, t: T): string {
-  if (r.id === INBOX_BOT) return t('ui.navTable.inbox');
-  const plugin = pluginOf(r.id);
-  if (plugin) return nameOf(plugin, r.id, t);
-  return r.kind === 'channel' ? t(`ui.Bots.name_${r.id}`, { defaultValue: r.name ?? r.id }) : r.name ?? r.id;
-}
-
-/** The rows in the page's order. The Inbox shows before the roster is read (or when it cannot
- *  be): its page reads its own data. */
+/** The rows in the page's order. A Bot whose page reads its own data (`BotPlugin.early`) shows
+ *  before the roster is read, or when it cannot be. */
 export function rosterRows(rows: RosterRow[] | undefined, jobs: JobRosterRow[] | undefined, t: T): BotRow[] {
   const bots = (rows ?? []).map((r): BotRow => {
-    const [icon, hue] = markOf(r.id, r.waits);
+    const plugin = pluginOf(r);
+    const [icon, hue] = markOf(r.id, plugin);
     const tone = toneOf(r);
     // one that did not start has nothing else to say, and nothing of it is asked
     const dead = didNotStart(r);
     const state = dead ? t('ui.BotsOverlay.state_failed_to_load') : failed(r) ? t('ui.Bots.failing') : t(`ui.BotsOverlay.state_${r.status}`);
-    return { key: r.id, row: r, group: r.group === 'external' ? 'external' : 'work', icon, hue,
-      name: nameOfRow(r, t),
-      count: r.attention_count ?? 0, unknown: r.attention_count == null && !dead, line: (dead ? '' : waitsShort(r, t)) || (tone ? state : ''),
+    const line = dead ? '' : plugin?.line ? lineOf(plugin, r, t) : phrases(r, 'short', t).join(' · ');
+    return { key: r.id, row: r, plugin, group: r.group === 'external' ? 'external' : 'work', icon, hue, name: nameOf(plugin, r, t),
+      count: r.attention_count ?? 0, unknown: r.attention_count == null && !dead, line: line || (tone ? state : ''),
       tone, toneLabel: tone && state };
   });
   if (!rows) {
-    bots.push({ key: INBOX_BOT, group: 'work', icon: 'inbox', hue: 0, name: t('ui.navTable.inbox'), count: 0, line: '' });
+    for (const plugin of PLUGINS.filter((p) => p.early)) {
+      const [id] = plugin.ids;
+      const [icon, hue] = markOf(id, plugin);
+      bots.push({ key: id, plugin, group: 'work', icon, hue, name: nameOf(plugin, { id }, t), count: 0, line: '' });
+    }
   }
-  bots.sort((a, b) => Number(b.key === INBOX_BOT) - Number(a.key === INBOX_BOT));   // stable: the backend's order otherwise
+  bots.sort((a, b) => Number(!!b.plugin?.early) - Number(!!a.plugin?.early));   // stable: the backend's order otherwise
   const failing = (jobs ?? []).filter((j) => jobHealth(j) === 'failing').length;
   const line = !jobs ? '' : [t('ui.Bots.jobsCount', { count: jobs.length }), failing > 0 && t('ui.Bots.jobsFailing', { count: failing })]
     .filter(Boolean).join(' · ');

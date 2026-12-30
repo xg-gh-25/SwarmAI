@@ -82,7 +82,7 @@ def _bots(now: datetime) -> None:
     from config import get_swarmws
     from core.bots import ledger, review_live
     from core.bots.store import _write_json
-    from core.bots.templates import seed_inbox_bot
+    from bot_plugins.inbox.template import seed_inbox_bot
     ws = Path(get_swarmws())
     ws.mkdir(parents=True, exist_ok=True)
     seed_inbox_bot(ws, calendar=False)

@@ -341,6 +341,8 @@ def test_owner_done_message_closes_the_commitment(bot, monkeypatch):
 def client(bot):
     from routers import bots as bots_router
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     tc = TestClient(app)
     tc.caller = with_caller(app)          # the person; a test may change it

@@ -5,7 +5,7 @@ A blocking comment on a merged change stays open on the review site for good: no
 back to resolve it. So the Bot looks at the code itself. After each round of
 ``core.bots.review_live`` (``start``) it takes the problems not known to be fixed
 (``review_table.unfixed``, the page's own days only), and for each one due reads
-the comment's file on the branch the change went to (``inputs.REVIEW_SOURCES.file_now``: the
+the comment's file on the branch the change went to (``bot_plugins.review.sources``, ``file_now``: the
 source's own allowed reads) and says: ``gone``, ``there`` or ``unsure``.
 
 **When a comment is due** (``_due``): it was never looked at; a change that touched the same
@@ -215,7 +215,8 @@ async def _fixed_by(thread: Any, row: dict, finding: dict, check: dict, later: l
     """The changes that may have fixed *finding* (module docstring, Which change); *state*:
     the stored one of its change."""
     from core.bots import review_table
-    from core.bots.inputs import REVIEW_SOURCES, BotThread
+    from bot_plugins.review.sources import REVIEW_SOURCES
+    from core.bots.inputs import BotThread
     from core.bots.review import record_ref
     # the last look that found it there, or that the person corrected: fixed after that
     stood = max((t for t in (review_table._when(finding["said"].not_fixed_at),
@@ -269,7 +270,8 @@ async def _look(row: dict, finding: dict, check: dict, later: list[dict], record
                 kept: dict, now: str) -> dict:
     """The new check of *finding* (module docstring). Raises what the reads raise, or
     ``_ModelFailed``."""
-    from core.bots.inputs import REVIEW_SOURCES, BotThread
+    from bot_plugins.review.sources import REVIEW_SOURCES
+    from core.bots.inputs import BotThread
     from core.bots.review import record_ref
     # the newest review of that revision which read the change's files
     wrote = next(r for r in reversed(records) if r.get("kind") == "review" and r.get("key") == row["key"]

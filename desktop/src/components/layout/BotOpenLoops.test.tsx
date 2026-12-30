@@ -42,7 +42,8 @@ const card = (d: BotDetail): BotCard => ({
 
 /** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
 const asRoster = async () => ({ channels_readable: true, bots: (await svc.list()).map((c) => ({
-  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0,
+  plugin: c.id === 'inbox' ? 'inbox' : '' })) });
 beforeEach(() => { svc.roster.mockImplementation(asRoster); });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });

@@ -52,7 +52,7 @@ class FeedType(str, Enum):
 
 
 # Per-FeedType editable-member config key — the SINGLE SOURCE for "which config
-# key holds this feed's editable string members" (consumed by core.inbox.feeds.config.parse_sources
+# key holds this feed's editable string members" (consumed by bot_plugins.signals.feeds.config.parse_sources
 # + the /api/inbox/feeds/{id}/members endpoints). A feed's members are the individual
 # subscriptions inside it: an RSS feed's urls, a Hacker-News feed's keywords, etc.
 # `None` = this feed type has no user-editable string-list members.

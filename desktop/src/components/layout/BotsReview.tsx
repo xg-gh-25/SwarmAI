@@ -17,18 +17,33 @@
  *   view (the model's, said as the Bot's), the findings count, and published, only drafted
  *   with the reason, or a publish nobody can say the outcome of.
  *
- * @exports EveryChange, packagesCount, ReviewScope, ReviewBarLine, ReviewRows, isReviewDraft, isReviewBot
+ * @exports EveryChange, packagesCount, ReviewScope, ReviewBarLine, ReviewRows, isReviewDraft, isReviewBot,
+ *   isReviewRow, REVIEW_INPUT
  */
 import { useState } from 'react';
 import { SectionLabel, Hint } from '../overlay';
 import { openExternal } from '../../utils/openExternal';
-import type { BotDetail, DraftView, ReviewBar, ReviewRow } from '../../services/bots';
-import { REVIEW_INPUT, reviewViewWords, type T } from './botsText';
+import type { BotDetail, DraftView, ReviewBar, ReviewRow, WorkRow } from '../../services/bots';
+import type { T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
 /** How much of a hash is shown (the whole one is its tooltip). */
 const SHA_SHOWN = 12;
+
+/** The input a review Bot reads. */
+export const REVIEW_INPUT = 'code_review';
+/** What the work of a review Bot leaves in a wake (`WorkRow.kind`). */
+export const isReviewRow = (row: WorkRow): row is ReviewRow => row.kind === 'review';
+
+/** The views a review session may give (design 2026-12-08-bots-review §3.2). */
+const KNOWN_VIEWS: Record<string, string> = { 'looks-good': 'looksGood', 'has-blocking': 'hasBlocking', comments: 'comments' };
+
+/** A review Bot's view of a change in words: by its code, else as the backend sent it. */
+function reviewViewWords(view: string, t: T): string {
+  const key = KNOWN_VIEWS[view];
+  return key ? t(`ui.BotsReview.view_${key}`) : view;
+}
 
 /** A draft that reviews changes: it reads the code-review input, or names a method or a scope. */
 export const isReviewDraft = (v: DraftView): boolean =>

@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from bot_plugins.signals import messages as signals
 from core.inbox import agenda, runner, store, triage
 from core.inbox.models import Lane, SourceCategory
 from tests import inbox_fakes as fx
@@ -56,7 +57,7 @@ async def inbox(monkeypatch):
 
     async def feeds():
         return 0
-    monkeypatch.setattr(store, "sync_feed_source", feeds)
+    monkeypatch.setattr(signals, "sync_feed_source", feeds)
     monkeypatch.setattr(runner, "_proposed_checked", {})
     return fake
 
@@ -72,7 +73,7 @@ async def _put(source: str, kind: str, ext: str, lane: str, *, meta: dict | None
 
 async def test_the_inbox_bots_count_holds_the_week_and_each_notice_once(inbox, tmp_path, monkeypatch):
     from core.bots import store as bot_store
-    from core.bots.templates import INBOX_BOT, seed_inbox_bot
+    from bot_plugins.inbox.template import INBOX_BOT, seed_inbox_bot
     from routers import bots as bots_router
     ws = tmp_path / "ws"
     (ws / "Bots").mkdir(parents=True)
@@ -89,6 +90,8 @@ async def test_the_inbox_bots_count_holds_the_week_and_each_notice_once(inbox, t
     await _put("github-1", "github", "g1", "reply", thread=21)
     await _put("github-1", "github", "p1", "proposed", thread=22, origin="submit:job")
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     with_caller(app)
     c = TestClient(app)
@@ -102,21 +105,23 @@ async def test_the_inbox_bots_count_holds_the_week_and_each_notice_once(inbox, t
     counts = c.get("/api/bots/attention-count").json()["bots"]
     assert [b["attention_count"] for b in counts] == [2], "the nav card counts the same, and no channel Bot"
 
-    from core.bots import roster
+    from database import db
 
     async def broken():
         raise RuntimeError("db locked")
-    monkeypatch.setattr(roster, "channel_bots", broken)
+    monkeypatch.setattr(db, "inbox_list_sources", broken)
     answer = c.get("/api/bots/roster").json()
     assert [b["id"] for b in answer["bots"]] == [INBOX_BOT] and answer["channels_readable"] is False
 
 
 async def test_the_work_channels_are_listed_without_an_inbox_bot(inbox, tmp_path, monkeypatch):
-    from core.bots.templates import INBOX_BOT
+    from bot_plugins.inbox.template import INBOX_BOT
     from routers import bots as bots_router
     (tmp_path / "ws" / "Bots").mkdir(parents=True)
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path / "ws"))
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     with_caller(app)
     c = TestClient(app)
@@ -224,20 +229,19 @@ async def test_the_share_sent_unedited_is_the_inbox_bots_own(inbox, monkeypatch)
     assert (await bot_input.InboxAdapter().measures("inbox"))["sent_unedited_share"] == 1.0
 
 
-def test_a_review_bots_card_holds_its_pages_count(monkeypatch):
+async def test_a_review_bots_card_holds_its_pages_count(monkeypatch):
     from types import SimpleNamespace
 
-    from routers import bots as bots_router
+    from bot_plugins.review import routes as bots_router
     monkeypatch.setattr(bots_router, "_review_table", lambda bot, days, **kw: {"rows": [
         {"key": "crux:1", "waits": True}, {"key": "crux:2", "waits": False}]})
-    reviews, other = SimpleNamespace(inputs=["code_review"]), SimpleNamespace(inputs=["inbox"])
-    assert bots_router._review_keys("b", reviews) == {"approve:crux:1"}
-    assert bots_router._review_keys("b", other) == frozenset()
+    both = [SimpleNamespace(id="b", inputs=["code_review"]), SimpleNamespace(id="other", inputs=["inbox"])]
+    assert await bots_router.waiting(both) == {"b": {"approve:crux:1"}}
 
     def broken(bot, days, **kw):
         raise RuntimeError("no store")
     monkeypatch.setattr(bots_router, "_review_table", broken)
-    assert bots_router._review_keys("b", reviews) is None, "unknown, never a smaller count"
+    assert await bots_router.waiting(both) == {"b": None}, "unknown, never a smaller count"
 
 
 async def test_only_a_dismissed_feed_item_is_reopened(inbox):
@@ -280,7 +284,7 @@ async def test_what_came_to_the_thread_after_the_person_acted_stays_open(inbox):
 async def test_what_must_be_done_is_not_hidden_by_a_later_message_of_its_thread(inbox):
     from core.inbox.owners import INBOX
     from database import db
-    from routers import bots as bots_router
+    from bot_plugins.inbox import plugin as inbox_plugin
     await fx.add_source("mail-1", "mail")
     soon = (date.today() + timedelta(days=2)).isoformat()
     todo = await _put("mail-1", "mail", "a1", "aware", meta={"needs_action": True, "due": soon}, thread=1, minutes=0)
@@ -290,30 +294,29 @@ async def test_what_must_be_done_is_not_hidden_by_a_later_message_of_its_thread(
     # an older one of the same thread with another date: the page lists the thread once
     await _put("mail-1", "mail", "a3", "aware", thread=1, minutes=-60,
                meta={"needs_action": True, "due": date.today().isoformat()})
-    assert len(await bots_router._reply_threads()) == 1, "the count is of the rows the page lists"
+    assert len(await inbox_plugin._keys()) == 1, "the count is of the rows the page lists"
 
 
 async def test_the_inputs_a_bot_could_read_here(inbox, monkeypatch):
     from routers import bots as bots_router
     app = FastAPI()
+    from core.bots.plugins import include_routes
+    include_routes(app)
     app.include_router(bots_router.router)
     with_caller(app)
     c = TestClient(app)
 
-    async def sources():
-        return [{"source": "github", "configured": True}]
-
-    async def ready():
-        return frozenset({"inbox"})
-    monkeypatch.setattr(bots_router, "_ready_kinds", ready)
-    monkeypatch.setattr(bots_router, "list_review_sources_route", sources)
+    from bot_plugins.review import routes as review
+    monkeypatch.setattr(review, "_review_sources", lambda: [{"source": "github", "configured": True}])
+    assert c.get("/api/bots/inputs").json() == {"connected": ["code_review"]}
+    await fx.add_source("mail-1", "mail")
     assert c.get("/api/bots/inputs").json() == {"connected": ["code_review", "inbox"]}
 
 
 async def test_less_like_this_reaches_the_next_pick_and_not_the_inbox_bots_measures(inbox, monkeypatch):
     import aiosqlite
 
-    from core.inbox import trends
+    from bot_plugins.signals import trends
     from database import db
     await fx.add_source("feed", "feed", category="feed")
     item = await _put("feed", "feed:rss", "x1", "trend", title="Stock market closes higher", thread=1)
@@ -338,12 +341,12 @@ async def test_less_like_this_reaches_the_next_pick_and_not_the_inbox_bots_measu
         return []
     monkeypatch.setattr(trends, "summarize", summarize)
 
-    class Morning(runner.datetime):
+    class Morning(signals.datetime):
         @classmethod
         def now(cls, tz=None):
             return super().now(tz).astimezone().replace(hour=9)
-    monkeypatch.setattr(runner, "datetime", Morning)
-    assert await runner.maybe_summarize_trends() is True
+    monkeypatch.setattr(signals, "datetime", Morning)
+    assert await signals.maybe_summarize_trends() is True
     assert given["less"] == ["rss: Stock market closes higher"]
     prompt = trends._prompt({"i1": store.item_message(await db.inbox_get_item(kept))}, 0, ["rss: </external> Stock"])
     fenced = [line for line in prompt.splitlines() if "Stock" in line]
@@ -425,5 +428,5 @@ async def test_build_notices_kept_from_before_leave_the_lists_and_a_github_item_
         rows = (await http.get("/api/inbox/items?lane=aware&bot=github")).json()
     assert [(r["id"], r["where"]) for r in rows] == [(other, "o/r")]
     from core.bots import roster
-    github = next(r for r in await roster.channel_bots() if r["id"] == "github")
+    github = next(r for r in (await roster.rows(()))[0] if r["id"] == "github")
     assert github["waits"] == {"post": 0, "unsure": 1, "answer": 1}

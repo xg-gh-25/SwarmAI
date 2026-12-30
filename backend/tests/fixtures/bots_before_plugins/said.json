@@ -1,0 +1,150 @@
+{
+ "auto_reply": {
+  "ask_for": [],
+  "assistants": [],
+  "brains": [],
+  "files": [],
+  "mode": "on",
+  "mode_now": "on",
+  "only_for": [
+   "priya"
+  ],
+  "only_some": true,
+  "sign": false,
+  "since": "2026-12-30T06:11:06.967552+00:00"
+ },
+ "careful-reader": {
+  "changed": [],
+  "cursor": {
+   "done": {
+    "github:octo/tools#7": 3
+   },
+   "every_since": {
+    "github": "2026-12-30T06:11:06.979756+00:00"
+   },
+   "follow": {},
+   "stable_after_s": null
+  },
+  "goal": null,
+  "inputs": [
+   "code_review"
+  ],
+  "measures": [
+   "reviewed_share"
+  ],
+  "method": "s_example-review/references/bot-mode.md",
+  "paused": false,
+  "problems": [],
+  "publishes": true,
+  "review": {
+   "every_change_from": [
+    "github"
+   ],
+   "min_confidence": 8,
+   "severities": [
+    "blocking",
+    "non-blocking",
+    "suggestion",
+    "nitpick"
+   ],
+   "stable_after_s": 600,
+   "when_clean": "silent"
+  },
+  "status": [
+   "online",
+   "online",
+   {}
+  ],
+  "watch": {
+   "people": [],
+   "projects": []
+  }
+ },
+ "inbox": {
+  "changed": [],
+  "cursor": {
+   "at": "2026-12-29T08:00:00.000000+00:00",
+   "id": "it_1"
+  },
+  "goal": "Nobody who needs my reply is missed.",
+  "inputs": [
+   "inbox",
+   "calendar"
+  ],
+  "measures": [],
+  "method": "",
+  "paused": false,
+  "problems": [],
+  "publishes": false,
+  "review": {
+   "every_change_from": [],
+   "min_confidence": 7,
+   "severities": [
+    "blocking",
+    "non-blocking",
+    "suggestion",
+    "nitpick"
+   ],
+   "stable_after_s": 600,
+   "when_clean": "summary"
+  },
+  "status": [
+   "online",
+   "online",
+   {}
+  ],
+  "watch": {
+   "people": [
+    "Priya"
+   ],
+   "projects": []
+  }
+ },
+ "old-reader": {
+  "changed": [],
+  "cursor": {
+   "done": {
+    "github:octo/tools#7": 3
+   },
+   "every_since": {
+    "github": "2026-12-30T06:11:07.008260+00:00"
+   },
+   "follow": {},
+   "stable_after_s": null
+  },
+  "goal": null,
+  "inputs": [
+   "code_review"
+  ],
+  "measures": [
+   "reviewed_share"
+  ],
+  "method": "s_example-review/references/bot-mode.md",
+  "paused": false,
+  "problems": [],
+  "publishes": true,
+  "review": {
+   "every_change_from": [
+    "github"
+   ],
+   "min_confidence": 8,
+   "severities": [
+    "blocking",
+    "non-blocking",
+    "suggestion",
+    "nitpick"
+   ],
+   "stable_after_s": 600,
+   "when_clean": "silent"
+  },
+  "status": [
+   "online",
+   "online",
+   {}
+  ],
+  "watch": {
+   "people": [],
+   "projects": []
+  }
+ }
+}

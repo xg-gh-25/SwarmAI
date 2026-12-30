@@ -1,8 +1,12 @@
 /**
- * plugins — the list of the Bots that bring their own page. One line adds one: it is then in
- * the roster, opens its page and settings, has its card on the "add" page and its line on the
- * overview. What a plugin fills in is `BotPlugin` (./botPlugin).
+ * plugins — the list of the Bot plugins, each under the name of its folder, which is also what the
+ * backend calls it (backend/bot_plugins). One line adds one. What a plugin fills in is `BotPlugin`
+ * (./botPlugin); the order is the one in which the kinds of what waits are said.
  *
  * This is the only shared file that may import a plugin (src/__tests__/botPlugins.test.ts).
  */
 export { publishing } from '../../botPlugins/publishing';
+export { inbox } from '../../botPlugins/inbox';
+export { review } from '../../botPlugins/review';
+export { github } from '../../botPlugins/github';
+export { signals } from '../../botPlugins/signals';

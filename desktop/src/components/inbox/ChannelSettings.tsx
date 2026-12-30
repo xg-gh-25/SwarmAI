@@ -14,26 +14,25 @@
  *      conversation source: 等你回复 → 这个发件人以后都不用回 adds a line, deleting the
  *      line undoes it), a new token / password for the Web API and IMAP backends, and
  *      移除 with a second confirm click (the backend then removes its items, drafts and
- *      send records too). The one feed row only has an interval: the feeds themselves
- *      are edited under 信息流;
- *   2. 加一个渠道 (AddChannel): one-click sources this machine can connect, and the
- *      manual Slack-token / IMAP forms;
- *   3. the feeds the Inbox watches (FeedEditor).
- * It is part of a Bot's settings (`bot`): only that Bot's sources are listed, the ones this
- * machine can add to it, and for External Signals the feeds instead of a channel to add.
+ *      send records too);
+ *   2. 加一个渠道 (AddChannel): one-click sources this machine can connect, and with `byHand` the
+ *      manual Slack-token / IMAP forms; or what the Bot has in its place (`Instead`): its
+ *      channels came with it, so all a person changes of one is how often it is read.
+ * It is part of a Bot's settings (`bot`): only that Bot's sources are listed, and the ones this
+ * machine can add to it.
  * Every write refetches the Inbox queries, so the page shows what the backend stored.
  */
-import { useState } from 'react';
+import { useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from '../layout/overlayQueries';
 import { OverlayEmpty, OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { isApiError } from '../../services/api';
-import { botOfKind, inboxService, type InboxBot, type SourceOut, type SourcePatchRequest } from '../../services/inbox';
+import { inboxService, type InboxBot, type SourceOut, type SourcePatchRequest } from '../../services/inbox';
 import { Avatar, channelIcon, channelVar, durationLabel, intervalLabel, minutesOf } from './parts';
-import { FeedEditor } from './FeedEditor';
 import { AddChannel } from './AddChannel';
+import { PluginPart } from '../bots/PluginPart';
 
 const HEALTH_VAR: Record<SourceOut['health'], string> = {
   ok: '--color-status-success',
@@ -44,7 +43,6 @@ const HEALTH_VAR: Record<SourceOut['health'], string> = {
 
 // the backend accepts 60 s and up (schemas.inbox ge=60); 150 s is a new chat channel's default
 const INTERVALS = [150, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 24 * 3600];
-const FEED_SOURCE_ID = 'feed';
 /** The secret each manual backend reads (sources/{slack,mail}.py SECRET_NAMES). */
 const SECRET_OF: Record<string, { name: string; labelKey: string }> = {
   'slack-web': { name: 'user_token', labelKey: 'ui.InboxOverlay.channels.secretToken' },
@@ -56,7 +54,7 @@ const LIST_OF: Record<string, { field: ListField; labelKey: string; hintKey: str
   slack: { field: 'watched_channels', labelKey: 'ui.InboxOverlay.channels.watchedChannels', hintKey: 'ui.InboxOverlay.channels.watchedChannelsHint' },
   mail: { field: 'extra_addresses', labelKey: 'ui.InboxOverlay.channels.extraAddresses', hintKey: 'ui.InboxOverlay.channels.extraAddressesHint' },
 };
-/** Every conversation source (not the feed row) lists the senders muted from 等你回复. */
+/** Every conversation source lists the senders muted from 等你回复. */
 const QUIET = { field: 'quiet_senders' as const, labelKey: 'ui.InboxOverlay.channels.quietSenders', hintKey: 'ui.InboxOverlay.channels.quietSendersHint' };
 /** One value per line (a comma also splits), trimmed, empty lines dropped. */
 const linesOf = (text: string) => text.split(/[\n,]/).map((v) => v.trim()).filter(Boolean);
@@ -80,11 +78,11 @@ function latencyParts(s: SourceOut, t: TFunction): string[] {
   return parts;
 }
 
-export function ChannelSettings({ bot, notify }: { bot: InboxBot; notify: (msg: string) => void }) {
+export function ChannelSettings({ bot, byHand, Instead, notify }: { bot: InboxBot; byHand?: boolean; Instead?: ComponentType<object>; notify: (msg: string) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery(overlayQuery.inboxSources());
-  const mine = (q.data ?? []).filter((s) => (s.bot ?? botOfKind(s.kind)) === bot);
+  const mine = (q.data ?? []).filter((s) => s.bot === bot);
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
@@ -168,28 +166,22 @@ export function ChannelSettings({ bot, notify }: { bot: InboxBot; notify: (msg: 
                     {t('ui.InboxOverlay.channels.settings')}
                   </button>
                 </div>
-                {open === s.id && <SourceSettings source={s} notify={notify} onRemoved={() => setOpen(null)} />}
+                {open === s.id && <SourceSettings source={s} fixed={!!Instead} notify={notify} onRemoved={() => setOpen(null)} />}
               </li>
             ))}
           </ul>
         )}
-        {bot === 'signals' ? (
-          <div className="mt-9">
-            <h2 className="mb-3 text-heading font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.feedsTitle')}</h2>
-            <FeedEditor />
-          </div>
-        ) : <AddChannel notify={notify} bot={bot} />}
+        {Instead ? <PluginPart of={bot}><Instead /></PluginPart> : <AddChannel notify={notify} bot={bot} byHand={!!byHand} />}
       </div>
     </section>
   );
 }
 
-function SourceSettings({ source: s, notify, onRemoved }: { source: SourceOut; notify: (msg: string) => void; onRemoved: () => void }) {
+function SourceSettings({ source: s, fixed, notify, onRemoved }: { source: SourceOut; /** it came with its Bot */ fixed: boolean; notify: (msg: string) => void; onRemoved: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const list = LIST_OF[s.kind];
   const secret = SECRET_OF[s.backend];
-  const isFeed = s.id === FEED_SOURCE_ID;
   const [secretValue, setSecretValue] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -227,7 +219,7 @@ function SourceSettings({ source: s, notify, onRemoved }: { source: SourceOut; n
   return (
     <div className="flex flex-col gap-4 px-3 pb-4 pl-[54px]" data-testid="inbox-source-settings-panel">
       <div className="flex flex-wrap items-center gap-4">
-        {!isFeed && (
+        {!fixed && (
           <label className="flex items-center gap-2 text-small text-[var(--color-text-muted)]">
             {t('ui.InboxOverlay.channels.enabled')}
             <button type="button" role="switch" aria-checked={isOn(s)} disabled={busy} data-testid="inbox-source-enabled"
@@ -255,7 +247,7 @@ function SourceSettings({ source: s, notify, onRemoved }: { source: SourceOut; n
         <ListSetting label={t(list.labelKey)} hint={t(list.hintKey)} initial={listOf(s.options?.[list.field])} busy={busy}
           testid="inbox-source-list" onSave={(v) => void patch({ [list.field]: v })} />
       )}
-      {!isFeed && (
+      {!fixed && (
         <ListSetting label={t(QUIET.labelKey)} hint={t(QUIET.hintKey)} initial={listOf(s.options?.[QUIET.field])} busy={busy}
           testid="inbox-source-quiet" onSave={(v) => void patch({ [QUIET.field]: v })} />
       )}
@@ -273,7 +265,7 @@ function SourceSettings({ source: s, notify, onRemoved }: { source: SourceOut; n
         </label>
       )}
 
-      {!isFeed && (
+      {!fixed && (
         <div className="flex items-center gap-3">
           {confirm ? (
             <>

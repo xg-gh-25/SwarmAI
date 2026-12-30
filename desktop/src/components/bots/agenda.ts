@@ -1,7 +1,7 @@
-/** What the message Bots show first and where: the Inbox's things to do with a date (the same
+/** What the Inbox shows first and where: the things to do with a date (the same
  *  notice for several accounts is one entry, backend core/inbox/agenda `batch`), soonest first,
  *  and the row an item is shown in. */
-import type { InboxBot, ItemOut, LaneName } from '../../services/inbox';
+import type { ItemOut, LaneName } from '../../services/inbox';
 import { daysUntil } from '../inbox/parts';
 import type { T } from '../layout/botsText';
 
@@ -32,17 +32,9 @@ export function dueTile({ due, due_passed: passed }: Dated, lang: string, t: T):
   return { top: new Intl.DateTimeFormat(lang.startsWith('zh') ? 'zh-CN' : 'en-US', { weekday: 'short' }).format(new Date(y, m - 1, day)), day: String(day) };
 }
 
-/** A drafted comment its producer is less sure of than this is folded away (backend
- *  core/bots/roster.SURE). */
-export const SURE = 7;
-
-/** Where a list's item shows on its Bot's page: its zone and row there (one row for several
+/** Where a list's item shows on its page: its zone and row there (one row for several
  *  notices that are one thing to do), and the quiet group it is folded in. */
-export function whereShown(bot: InboxBot, lane: LaneName, x: ItemOut, items: ItemOut[]): { zone: string; id: string; rest?: [string, string] } {
-  if (bot === 'github') {
-    if (lane !== 'proposed') return { zone: 'answer', id: x.id };
-    return (x.confidence ?? 10) >= SURE ? { zone: 'post', id: x.id } : { zone: 'github-low', id: x.id, rest: ['github-rest', 'unsure'] };
-  }
+export function whereShown(lane: LaneName, x: ItemOut, items: ItemOut[]): { zone: string; id: string; rest?: [string, string] } {
   if (lane === 'reply') return { zone: 'reply', id: x.id };
   if (!x.when) return { zone: 'inbox-later', id: x.id, rest: ['inbox-rest', 'know'] };
   const id = dueWithin(items, x.when).find((d) => d.ids.includes(x.id))?.item.id ?? x.id;

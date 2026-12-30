@@ -13,7 +13,6 @@
  * - `CategoryRail` the categories of 已发 as a row of chips above the content, with
  *                  counts; the chosen one is `aria-pressed`, each titled group a
  *                  `role="group"`, groups apart by a thin rule
- * - `feedLabel`    a trend item's feed name from its `feed:<type>` source kind
  * - `relTime` / `clockTime` / `dayKey` / `dayLabel` / `intervalLabel` / `minutesOf` /
  *   `durationLabel`  time text
  * - `daysUntil`    whole local days from today to a YYYY-MM-DD due date
@@ -301,21 +300,4 @@ export function CategoryRail<K extends string>({ groups, value, onChange, label,
       ))}
     </nav>
   );
-}
-
-const FEED_NAMES: Record<string, string> = {
-  rss: 'RSS', 'hacker-news': 'Hacker News', 'github-releases': 'GitHub Releases',
-  'github-trending': 'GitHub Trending', 'github-rising': 'GitHub Rising', 'hugging-face': 'Hugging Face',
-  'github-community': 'GitHub Community',
-  'github-people': 'GitHub People', 'weibo-trending': 'Weibo', trending: 'Trending',
-};
-
-/** The feed name of a trend item: `feed:hacker-news` → "Hacker News"; a type the app
- *  does not know is its words capitalised; a trend item from another channel keeps its
- *  channel label. */
-export function feedLabel(sourceKind: string, channelLabel: string): string {
-  const k = (sourceKind || '').toLowerCase();
-  if (!k.startsWith('feed:')) return channelLabel || sourceKind;
-  const type = k.slice(5);
-  return FEED_NAMES[type] ?? type.split(/[-_]/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
 }

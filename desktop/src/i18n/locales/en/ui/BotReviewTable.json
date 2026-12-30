@@ -66,6 +66,7 @@
   "unread_sign_in": "The Bot is not signed in to {{site}}",
   "unread_offline": "{{site}} cannot be read right now",
   "unread_no_model": "The model cannot be reached right now",
+  "unread_failed_to_load": "The Bot could not be started",
   "unread_not_started": "The Bot's setup is not finished, so it has not started",
   "unread_new": "Just updated: the Bot waits a moment in case the author is not done",
   "unread_next": "Its turn comes next",

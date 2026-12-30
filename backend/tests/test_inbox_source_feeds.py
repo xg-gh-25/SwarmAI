@@ -5,10 +5,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from bot_plugins.signals import messages as signals
 from core.inbox.models import SourceCategory, ThreadRef
 from core.inbox.sources.base import SendFailed, SourceConfig
-from core.inbox.sources.feeds import FEED_SOURCE_CLASSES, AllFeedsSource
-from core.inbox.feeds import ADAPTER_MAP
+from bot_plugins.signals.source import FEED_SOURCE_CLASSES, AllFeedsSource
+from bot_plugins.signals.feeds import ADAPTER_MAP
 from jobs.models import RawSignal
 
 NOW = datetime.now(timezone.utc)
@@ -116,7 +117,7 @@ async def test_one_broken_feed_does_not_stop_the_others():
 def test_rss_item_with_an_overflowing_date_keeps_the_feed(monkeypatch):
     """A third-party pubDate with an absurd year raises OverflowError in the date parser;
     it costs that item its date, never the other items of the feed."""
-    from core.inbox.feeds import rss
+    from bot_plugins.signals.feeds import rss
     from jobs.models import Feed
     xml = (b"<rss><channel><title>T</title>"
            b"<item><title>Bad</title><link>https://a.example/1</link>"
@@ -180,8 +181,8 @@ async def test_a_saved_feed_of_a_removed_type_leaves_the_others_working(saved_co
     monkeypatch.setitem(ADAPTER_MAP, FeedType.RSS, _rss)
     monkeypatch.setitem(ADAPTER_MAP, FeedType.HACKER_NEWS, _signals)
 
-    await store.sync_feed_source()
-    source = await store.open_source(await db.inbox_get_source(store.FEED_SOURCE_ID))
+    await signals.sync_feed_source()
+    source = await store.open_source(await db.inbox_get_source(signals.FEED_SOURCE_ID))
     result = await source.pull(json.dumps({"stocks": NOW.isoformat()}))   # a cursor of before the removal
 
     assert {m.extra["source_label"] for m in result.messages} == {"A blog", "Hacker News AI"}
@@ -221,8 +222,8 @@ async def test_a_stored_item_of_a_removed_type_still_shows(saved_config):
     from database import db
     from tests import inbox_fakes as fx
     url = "https://quote.eastmoney.com/301151.html"
-    await store.sync_feed_source()
-    await db.inbox_insert_items([store.message_to_item_row(store.FEED_SOURCE_ID, Message(
+    await signals.sync_feed_source()
+    await db.inbox_insert_items([store.message_to_item_row(signals.FEED_SOURCE_ID, Message(
         external_id=url, thread=ThreadRef("feed:eastmoney-market", {"url": url}), author_id="s", author_name="s",
         received_at=NOW - timedelta(hours=2), text="Change: +5%", url=url, title="Some share +5%",
         extra={"source_label": "Stocks"}), Lane.TREND, None)])

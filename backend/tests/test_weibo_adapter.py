@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from core.inbox.feeds.weibo_trending import (
+from bot_plugins.signals.feeds.weibo_trending import (
     fetch_weibo_trending,
     _fetch_hot_search,
     _parse_mblog,
@@ -53,7 +53,7 @@ MOCK_WEIBO_HOT_RESPONSE = {
 }
 
 
-@patch("core.inbox.feeds.weibo_trending.safe_client")
+@patch("bot_plugins.signals.feeds.weibo_trending.safe_client")
 def test_weibo_hot_search_filters_by_keyword(mock_client, weibo_feed):
     """Only signals matching business keywords are returned."""
     mock_response = MagicMock()
@@ -77,7 +77,7 @@ def test_weibo_hot_search_filters_by_keyword(mock_client, weibo_feed):
     assert "吃瓜第一名" not in titles
 
 
-@patch("core.inbox.feeds.weibo_trending.safe_client")
+@patch("bot_plugins.signals.feeds.weibo_trending.safe_client")
 def test_weibo_hot_search_output_shape(mock_client, weibo_feed):
     """Each signal has correct RawSignal fields."""
     mock_response = MagicMock()
@@ -100,7 +100,7 @@ def test_weibo_hot_search_output_shape(mock_client, weibo_feed):
     assert sig.published is not None
 
 
-@patch("core.inbox.feeds.weibo_trending.safe_client")
+@patch("bot_plugins.signals.feeds.weibo_trending.safe_client")
 def test_weibo_graceful_failure_on_api_error(mock_client, weibo_feed):
     """Returns empty list on HTTP error, never raises."""
     mock_http = MagicMock()
@@ -146,7 +146,7 @@ def test_feedtype_enum_has_weibo():
 
 def test_adapter_map_routes_weibo():
     """ADAPTER_MAP dispatches to the correct function."""
-    from core.inbox.feeds import ADAPTER_MAP
+    from bot_plugins.signals.feeds import ADAPTER_MAP
 
     assert FeedType.WEIBO_TRENDING in ADAPTER_MAP
     assert ADAPTER_MAP[FeedType.WEIBO_TRENDING] is fetch_weibo_trending
@@ -166,11 +166,11 @@ def _client(mock_client, payload):
 
 
 def test_default_keywords_are_empty():
-    from core.inbox.feeds import weibo_trending
+    from bot_plugins.signals.feeds import weibo_trending
     assert weibo_trending.DEFAULT_KEYWORDS == []
 
 
-@patch("core.inbox.feeds.weibo_trending.safe_client")
+@patch("bot_plugins.signals.feeds.weibo_trending.safe_client")
 def test_no_keywords_keeps_every_item(mock_client):
     """Weibo: no keywords configured (or an empty list) keeps every hot-search item and
     runs no keyword search; the person's own keywords still filter."""

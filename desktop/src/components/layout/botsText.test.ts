@@ -64,3 +64,25 @@ describe('statusReason of a Bot that can run', () => {
     await i18n.changeLanguage('en');
   });
 });
+
+describe('a Bot that could not start', () => {
+  const t = ((key: string, opts?: Record<string, unknown>) => i18n.t(key, opts)) as never;
+  const say = (params: Record<string, unknown>) =>
+    statusReason({ status_code: 'failed_to_load', status_params: params, status_reason: 'the backend says so' } as never, t);
+
+  it.each([
+    ['load', 'It could not start: its code could not be loaded (KeyError)', '没能启动：它的代码加载不了（KeyError）'],
+    ['start', 'It could not start: it failed while starting (KeyError)', '没能启动：启动时出错了（KeyError）'],
+    ['list', 'It could not start: it could not say how it stands (KeyError)', '没能启动：读不到它现在的情况（KeyError）'],
+  ])('at the step %s: said in the person\'s language, with the kind of error', async (step, en, zh) => {
+    await i18n.changeLanguage('en');
+    expect(say({ step, error: 'KeyError' })).toBe(en);
+    await i18n.changeLanguage('zh');
+    expect(say({ step, error: 'KeyError' })).toBe(zh);
+  });
+
+  it.each([[{}], [{ step: 'dance', error: 'KeyError' }]])('a step this page does not know %j: the backend\'s words', async (params) => {
+    await i18n.changeLanguage('en');
+    expect(say(params)).toBe('It could not start: the backend says so');
+  });
+});
