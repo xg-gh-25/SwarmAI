@@ -1446,11 +1446,14 @@ async def _maybe_inject_recall_inner(
     # A worker Hive runs tasks for other dispatches and Brains: its sessions,
     # Knowledge and memory are theirs, not this task's. Only the task's own Brain
     # (the DDD leg above) is recalled; the other legs never run, first or follow-up
-    # (design 2026-10-29-hive-run-record-and-worker-role §3.2).
-    from core.app_role import is_worker
-    if is_worker():
+    # (design 2026-10-29-hive-run-record-and-worker-role §3.2). The person's own machine
+    # holds their Knowledge and memory, so it recalls as their computer does.
+    from core.app_role import reads_own_memory
+    if not reads_own_memory():
         unit._recall_injected = True
         return None
+    from core import workspace_mirror
+    workspace_mirror.index_soon()
 
     if unit._recall_injected:
         # The first recall already ran; a later message on a NEW topic gets a

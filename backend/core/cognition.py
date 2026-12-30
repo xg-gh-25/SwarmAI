@@ -277,16 +277,19 @@ def worker_refusal(store: str) -> Optional[str]:
     """Why *store* is not read here, or None: on a worker Hive only the Brains and code are
     (the rule its push recall follows, session_router). Every route that reads a store
     asks this: find, get and map."""
-    from core.app_role import is_worker
+    from core.app_role import is_worker, reads_own_memory
     s = STORES.get(store)
-    return WORKER_NOTE if s is not None and is_worker() and not s.on_worker else None
+    if s is None or s.on_worker or not is_worker():
+        return None
+    # the person's copy of the workspace has every store but the sessions (a database)
+    return None if s.name != "session" and reads_own_memory() else WORKER_NOTE
 
 
 def worker_library(rows: list) -> list:
     """*rows* of the Library leg, on a worker Hive only those inside ``Knowledge/Library``
     (the synced General Brain; the rest of its Knowledge is other dispatches')."""
-    from core.app_role import is_worker
-    if not is_worker():
+    from core.app_role import reads_own_memory
+    if reads_own_memory():
         return rows
     return [r for r in rows if str(r.get("source") or "").startswith("Library/")]
 
@@ -495,9 +498,9 @@ def library_get(*, unit_id: Optional[str] = None, source: Optional[str] = None,
     from core.recall_multi import (_knowledge_shape_text, _knowledge_text, is_external_source,
                                    is_repo_doc_source)
     from core.run_protocol.run_knowledge import item_id
-    from core.app_role import is_worker
+    from core.app_role import reads_own_memory
     from core.vec_db import open_vec_db
-    if source.startswith(BIND_KEY_PREFIX) or (is_worker() and not source.startswith("Library/")):
+    if source.startswith(BIND_KEY_PREFIX) or (not reads_own_memory() and not source.startswith("Library/")):
         return []
     # (source_file, chunk_index) is the table's unique index: one source is a range read
     sql = "SELECT source_file, heading, content FROM knowledge_chunks WHERE source_file = ?"

@@ -974,3 +974,19 @@ def test_a_dispatch_writes_in_place_only_on_a_hive_that_keeps_the_mark(ws, monke
         d = calls["dispatch"][-1]
         assert {r["name"]: r["access"] for r in d["repos"]} == {"lib": "read", "widget": want}, cap
         assert ("A change to widget is delivered from here" in d["segment"]) is (want == "write")
+
+
+def test_an_internal_project_runs_on_the_persons_machine_only_whatever_the_task_carries(ws):
+    mixed = _brain(ws, "Mixed")
+    (mixed / "bindings.yaml").write_text(BINDINGS + (
+        "  - repo: svc\n    kind: internal\n    clone: \"ssh://git.example.com/pkg/svc\"\n"
+        "    delivery_contract: {remote_kind: code-amazon-cr, branch: mainline, review_path: crux, auto_send: manual-push}\n"))
+    (mixed / "deliverables").mkdir()
+    (mixed / "deliverables" / "mock.html").write_text("x")
+    _brain(ws, "Lib")
+    # it carries the public repository only, and is internal all the same
+    assert _build(ws, "Mixed", "x", "y", repos=["lib"])["private"] == ["svc is an internal repository"]
+    # a public project's task that names an internal project's file
+    assert _build(ws, "Lib", "like Projects/Mixed/deliverables/mock.html", "y")["private"] == [
+        "the task names files of Mixed, an internal project"]
+    assert _build(ws, "Lib", "like Projects/Lib/ci.yml", "y")["private"] == []

@@ -2424,8 +2424,11 @@ def create_dangerous_command_gate(
         # a class that agent answers for (core/approval_class.HOST_CLASSES, decided from the
         # rules the command trips) is posted for it below; anything else would be the
         # person's to approve, and nobody is asked, so it is denied at once with the rule:
-        # the session does it another way or reports it.
-        if pin and not pin.get("broken"):
+        # the session does it another way or reports it. On the person's own machine
+        # (app_role.is_persons_copy) it is asked, as on their computer: the card reaches them
+        # as the run's wait.
+        from core.app_role import is_persons_copy
+        if pin and not pin.get("broken") and not is_persons_copy():
             from core import approval_class as _ac
             if _approval_class_of(text, hits) not in _ac.HOST_CLASSES:
                 reason = (f"Command denied: {_reason_text(hit)}. This is a dispatched task, so "
@@ -2651,8 +2654,9 @@ def create_external_approval_gate(
         # 2026-11-01-brain-to-hive-zero-touch): an off-machine call is the person's to
         # approve (approval_class.OFF_MACHINE), and nobody is asked, so it is denied at
         # once and no wait is created. So is a tool nothing declares: the person would be
-        # asked about it.
-        if pin and not pin.get("broken"):
+        # asked about it. On the person's own machine it is asked, as on their computer.
+        from core.app_role import is_persons_copy
+        if pin and not pin.get("broken") and not is_persons_copy():
             logger.warning("[DENIED] %s tool on a dispatched task: %s",
                            "Undeclared" if undeclared else "External", tool_name)
             what = ("declares nothing about what it does, so the person would be asked about it"

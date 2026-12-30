@@ -760,12 +760,51 @@ def _work_repos(declared: list[dict], returns: Optional[str] = None) -> list[dic
     return out
 
 
-async def _send_files(deadline: Any, client: httpx.AsyncClient, hive: str, work_id: str, text: str,
+async def _mirror(deadline: Any, inst: dict[str, Any]) -> bool:
+    """Whether the Hive is the person's own machine and holds their whole workspace now
+    (core/workspace_mirror). The first step of a dispatch and a correction, before the Brain is
+    synced and the session pinned to it. It never fails one: False sends the files the text names."""
+    from core import brain_sync_host, workspace_mirror
+    if not brain_sync_host.receives_internal(inst):
+        return False
+    step, started = f"copying the workspace to {inst.get('name')}", time.monotonic()
+    deadline.begin(step)
+    try:
+        # at most a quarter of what is left: the clone and the session need the rest
+        return await workspace_mirror.sync(inst, max(0.0, min(workspace_mirror.WAIT_S, deadline.left() / 4)))
+    finally:
+        deadline.took(step, started)
+
+
+async def _internal_stays_home(inst: dict[str, Any], row: dict[str, Any], text: str) -> None:
+    """Refuse a correction that would take an internal project to a machine that is not the
+    person's own (placement keeps a new task from it, core/task_spec ``private``)."""
+    from core import brain_sync_host, task_spec
+    from core.project_registry import get_swarmws
+    if brain_sync_host.receives_internal(inst):
+        return
+    # what a new round is sent again is checked too: the task, and the files it went with
+    kept = row.get("task_files") if isinstance(row.get("task_files"), dict) else {}
+    named = "\n".join([str(row.get("round_task") or ""), text,
+                       *(f"`{n}`" for k in ("sent", "left") for n in kept.get(k) or [])])
+    why = await asyncio.to_thread(task_spec.correction_needs, get_swarmws(),
+                                  (row.get("project_agent") or {}).get("brain"), named)
+    if why:
+        raise SwarmOutError(f"{'; '.join(why)}, which runs only on your own machine; nothing was sent. "
+                            "Send it as a new task")
+
+
+async def _send_files(deadline: Any, client: httpx.AsyncClient, inst: dict[str, Any], work_id: str, text: str,
                       brain: Optional[str], also: Optional[list[str]] = None,
-                      synced: bool = True) -> tuple[str, dict[str, Any]]:
-    """``task_files.send`` within the dispatch's time, its failure as a dispatch's. A text that
-    names no path takes no step."""
-    from core import task_files
+                      synced: bool = True, whole: bool = False) -> tuple[str, dict[str, Any]]:
+    """What the text needs of the person's workspace: nothing more on a machine that holds the
+    *whole* of it (``_mirror``), else the files the text names (``task_files.send``, within the
+    dispatch's time, its failure as a dispatch's; none named, no step)."""
+    from core import task_files, workspace_mirror
+    from core.project_registry import get_swarmws
+    hive = inst.get("name")
+    if whole:
+        return workspace_mirror.note(get_swarmws(), inst), {"workspace": "whole"}
     if not also and not task_files._names(text):
         return "", {"sent": [], "left": []}
     try:
@@ -875,7 +914,7 @@ async def dispatch(title: str, task: str, origin: str = "swarm-out",
                    agent: Optional[dict] = None, extra: Optional[dict] = None,
                    dispatch_id: Optional[str] = None,
                    checks: Optional[dict[str, Any]] = None,
-                   model: Optional[str] = None) -> dict[str, Any]:
+                   model: Optional[str] = None, whole: bool = False) -> dict[str, Any]:
     """Start the task on the location whose round placement opened; return {dispatch_id,
     hive, session_id, title, sent_at, repos}. ``repos``: ``[{url, ref[, sha]}]`` the task works on (core/task_repos; ``sha``:
     this machine's commit, its bundle kept on the Hive first by ``_ship_repos``).
@@ -883,7 +922,7 @@ async def dispatch(title: str, task: str, origin: str = "swarm-out",
     Agent the Hive pins the session to (``dispatch_spec``). ``extra``: what the dispatch
     card shows besides (``brief``, ``hive_reason``, ``brain_sync``, ``repo_notes``),
     kept on the row; never over the row's own fields (core/swarm_out_card).
-    ``dispatch_id``: the id ``dispatch_spec`` chose (its pipeline run is named after it);
+    ``whole``: the machine holds the person's whole workspace (``_mirror``). ``dispatch_id``: the id ``dispatch_spec`` chose (its pipeline run is named after it);
     a new one otherwise. The row keeps the run's round (``rounds``: the handle placement
     opened, ``deadline.opened``, with the session; no credential). The round is
     addressed through its carrier (``connect`` and ``registry.client_for``: a Hive's record, or an elastic round's session endpoint),
@@ -958,8 +997,8 @@ async def dispatch(title: str, task: str, origin: str = "swarm-out",
         try:
             # what the task names in this workspace goes with it (core/task_files)
             files_said, files_row = await _send_files(
-                deadline, client, name, dispatch_id, f"{task}\n{(agent or {}).get('acceptance') or ''}",
-                (agent or {}).get("brain"))
+                deadline, client, inst, dispatch_id, f"{task}\n{(agent or {}).get('acceptance') or ''}",
+                (agent or {}).get("brain"), whole=whole)
         except BaseException:
             await _release_work(client, dispatch_id)
             raise
@@ -2082,6 +2121,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     checks_by_id = isinstance(caps, dict) and caps["task_checks"] is True
     detach = checks_by_id and caps["task_checks_detach"] is True
     spec = await _in_place_on(deadline, inst, spec)
+    whole = await _mirror(deadline, inst)
 
     cache = _BATCH.get()
 
@@ -2111,6 +2151,8 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     # the MCP servers by name, remembered answers, overrides, ship grants, user and plugin
     # skills; never stops the dispatch either
     host = await _sync_host(deadline, inst)
+    if whole:
+        spec = {**spec, "reserved": []}       # the person's own machine asks them (app_role.is_persons_copy)
     agent = {k: spec[k] for k in ("brain", "mode", "revision", "profile", "acceptance", "gates")}
     agent["policies"] = list(spec.get("policies") or [])
     run_id = pipeline_run_id(dispatch_id) if spec["execution"]["how"] == "pipeline" else None
@@ -2153,6 +2195,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
                           for r in spec["repos"]],
                          segment=task_spec.segment(spec, run_id, work_id=work_id, detach=detach),
                          agent=agent, dispatch_id=dispatch_id, deadline=deadline,
+                         **({"whole": True} if whole else {}),
                          checks=work_checks(spec) if checks_by_id else None,
                          **({"model": frozen["model"]} if frozen and frozen.get("model") else {}),
                          extra={"brief": " ".join((brief or "").split())[:MAX_BRIEF_CHARS],
@@ -3949,6 +3992,7 @@ async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _
     reopen = getattr(car, "next_round", None)
     target = handle
     if reopen is not None:
+        await _internal_stays_home({}, row, text)        # before a round is opened for it
         # one correction of a run at a time decides where it goes and, for a new round,
         # opens and keeps it: a second waits, and then finds the round it named superseded
         async with _round_lock(dispatch_id):
@@ -3975,6 +4019,7 @@ async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _
                         _REFRESHES.add(task)
                         task.add_done_callback(_REFRESHES.discard)
     conn = await registry.carrier(target.carrier).connect(target)
+    await _internal_stays_home(conn, row, text)
     pin = None
     if _pipeline_task(row):
         cap = await _has_cap(conn, "pipeline_rerun")
@@ -3987,12 +4032,14 @@ async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _
     # the round's chat session (an elastic round's run_ref is its runtime session)
     session = handle.session or row.get("session_id")
     step = f"sending the correction to Hive {row.get('hive') or conn.get('name') or ''}".rstrip()
+    whole = await _mirror(deadline, conn)
     started = time.monotonic()
     deadline.begin(step)
     try:
         async with registry.client_for(conn) as client:
-            files_said, _row = await _send_files(deadline, client, str(conn.get("name") or ""), dispatch_id, text,
-                                                  (row.get("project_agent") or {}).get("brain"), synced=False)
+            files_said, _row = await _send_files(deadline, client, conn, dispatch_id, text,
+                                                  (row.get("project_agent") or {}).get("brain"), synced=False,
+                                                  whole=whole)
             sid = await _start_session(client, message + files_said, project_agent=pin, session_id=session,
                                        **({"origin": origin} if origin else {}))
     except SwarmOutSessionRefused as e:
@@ -4150,7 +4197,7 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
         before = [*(kept_files.get("sent") or []), *(kept_files.get("left") or [])] \
             if fresh and isinstance(kept_files, dict) else None
         try:
-            files_said, _row = await _send_files(deadline, client, str(conn["name"]), dispatch_id, named,
+            files_said, _row = await _send_files(deadline, client, conn, dispatch_id, named,
                                                  (agent or {}).get("brain"), before, synced=fresh)
         except BaseException:
             if fresh:

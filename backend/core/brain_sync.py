@@ -342,13 +342,9 @@ def _collect(root: Path, general: bool) -> dict[str, bytes]:
     if not general and old_layout(root):
         raise SyncError("this Brain is in the old layout (docs at its root); migrate it to "
                         "2-understanding/ first", 409)
-    ignored = hive_ignore_patterns(Path(root))
     files: dict[str, bytes] = {}
     total = 0
-    named = internal_named(Path(root), general)
-    for rel in _walk(Path(root), general, bool(named)):
-        if is_ignored(rel, ignored) or (stays_home(rel) and rel.split("/")[1] not in named):
-            continue
+    for rel in _synced(root, general, True):
         p = Path(root) / rel
         if rel.endswith(".md"):
             with md_lock(p, blocking=False) as got:
@@ -366,13 +362,24 @@ def _collect(root: Path, general: bool) -> dict[str, bytes]:
     return files
 
 
+def _synced(root: Path, general: bool, internal: bool) -> list[str]:
+    """The files of a Brain that its package answers for (*internal*: with the internal skills
+    its Project Agent names). What its ``.hive-ignore`` keeps out, and any other internal skill,
+    is on a Hive only where it holds the person's whole workspace (core/workspace_mirror), and is
+    neither compared nor removed there."""
+    root = Path(root)
+    ignored, named = hive_ignore_patterns(root), internal_named(root, general) if internal else frozenset()
+    return [rel for rel in _walk(root, general, bool(named))
+            if not is_ignored(rel, ignored) and not (stays_home(rel) and rel.split("/")[1] not in named)]
+
+
 def installed_files(root: Path, general: bool) -> dict[str, bytes]:
     """The allowlisted files a Hive has for a Brain, as they are on its disk (a file
     that is not a regular file, or vanished, is left out: it counts as changed).
     Internal toolchain skills count where this Hive keeps them (``keeps_internal_here``)."""
     internal = keeps_internal_here()
     out: dict[str, bytes] = {}
-    for rel in _walk(Path(root), general, internal):
+    for rel in _synced(root, general, internal):
         try:
             out[rel] = _read_plain(Path(root) / rel, MAX_UNPACKED_BYTES)
         except SyncError:
@@ -572,13 +579,18 @@ def install(workspace: Path, brain: str, files: dict[str, bytes], digest: str) -
         # a failed install leaves no record (the Brain then reads "not synced" and is not
         # dispatchable), and a link or file where a directory belongs fails here, before
         # any file of the new version is written
+        try:
+            before = json.loads(_read_plain(root / STATE_FILE, 4 << 20).decode("utf-8")).get("files") or {}
+        except (SyncError, ValueError, AttributeError):
+            before = {}
         _remove(root_fd, STATE_FILE)
         for rel in sorted(files):
             dfd, _name = _walk_to(root_fd, rel, create=True)
             os.close(dfd)
         for rel in sorted(files):
             _write(root_fd, rel, files[rel])
-        for rel in _walk(root, general, internal):
+        # what the last package brought goes when this one does not bring it
+        for rel in {*_synced(root, general, internal), *(r for r in before if allowlisted(r, general, internal))}:
             if rel not in files:
                 _remove(root_fd, rel)
         for rel in RETIRED_FILES:          # no longer shipped, so _walk no longer sees it

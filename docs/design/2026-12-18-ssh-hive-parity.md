@@ -62,7 +62,9 @@ change.
   writes them, every setter refuses there, and the directory is a control file.
 - **D4** Delivery happens on the Hive, under the Host's grants; results return to the Host as
   before.
-- **D5** Private context is not sent to Hive sessions.
+- **D5** Private context is not sent to Hive sessions. **Replaced 2026-12-30 (the person):** their
+  own machine holds everything this computer holds and may do everything it may do; only Elastic
+  Workers and EC2 are kept from internal projects. See §7.
 - **D6** Internal content is synced at runtime into the Hive's data directory only: nothing of
   it goes into the Hive's image, the release package or the repository, and no image is pushed.
 
@@ -97,7 +99,27 @@ still on disk.
   (as the ship grants and approval stores are). A shell write is stopped only where the
   session's sandbox is on, as for those files.
 
+## 7. The two rules since 2026-12-30
+
+1. **The person's own machine is a second computer of theirs.** The whole workspace, private context
+   included, is copied to it before each task and correction (`core/workspace_mirror`); a session
+   there reads the person's memory and Knowledge, and an action that asks the person here asks them
+   there too, as the run's wait, instead of being refused (`core/app_role.is_persons_copy`). It is
+   still a worker: cognition is written here only, and jobs, Bots and channels run once.
+   Each Brain's synced files still go only by the Brain sync, which keeps the version a running task
+   reads. A command whose effect stays on that machine (`kill -9`, `chmod -R 777`) may still be
+   approved by the agent that sent the task, as before: what it could damage there is a copy.
+   Turning the machine's private-network setting off ends all of this at once; the files copied
+   stay there until the person deletes them.
+2. **An internal project never runs on Elastic Workers or EC2** (`core/task_spec.private_needs`): the
+   project decides, whatever the task carries, and so does a task or a correction that names an internal project's files.
+
+This replaces what §2 says of private context and of the dispatched run's approval rule, for this
+kind of machine only.
+
 ## Change Log
+
+- 2026-12-30: §7, replacing D5 and two points of §2.
 
 - 2026-12-18: written with the implementation of P1, P3 and P4.
 - 2026-12-18: corrections from review: the Host reaches each machine through its tunnel for pushes and withdraws, a withdraw is retried until it reaches the machine, SHIP on the Hive keys and checks a clone by its work order's URL, synced overrides and the toolkit's delivery count only for what this daemon installed and aligned, digests are keyed per install, and only the person changes `reaches_private`.

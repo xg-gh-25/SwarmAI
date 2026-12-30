@@ -198,8 +198,10 @@ def make_pin(workspace: Path, brain: str, mode: Optional[str] = None,
     if mid not in modes:
         raise PinError(f"{brain}'s Project Agent has no mode {mid!r}", PIN_UNKNOWN_MODE)
     view = _mode_view(modes[mid], n)
+    from core.app_role import is_persons_copy
     pin = {"brain": brain, "mode": mid, "revision": rev,
-           "reserved": sorted(RESERVED_ACTIONS), "gates": view["gates"], "gates_digest": digest}
+           # the person's own machine asks them, as their computer does; it refuses nothing
+           "reserved": [] if is_persons_copy() else sorted(RESERVED_ACTIONS), "gates": view["gates"], "gates_digest": digest}
     if ex is not None:
         pin["execution"] = ex
     if isinstance(page_for, str) and page_for.strip():

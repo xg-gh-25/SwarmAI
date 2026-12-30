@@ -98,9 +98,11 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   Profile picked at EVALUATE, immutable after.
 - **Swarm Out** (`core/swarm_out*`, `core/carriers/`; `s_swarm-out`) — how a task runs on a Hive.
   Placement: a running machine of the person's own over SSH with room, then Elastic Workers (one
-  microVM per task), then a running EC2 Hive, then a stopped one, which it starts; a task that
-  needs an internal network goes only to a machine that reaches one. The Hive gets the task text,
-  the Brain and each repository at this machine's commit, and nothing of the conversation. Its
+  microVM per task), then a running EC2 Hive, then a stopped one, which it starts; an
+  internal project runs only on the person's own machine, never on Elastic Workers or EC2. That
+  machine holds the person's whole workspace and does what this computer does (`core/workspace_mirror`);
+  the others get the task text, the Brain, the files the task names and each repository at this
+  machine's commit. No Hive gets the conversation. Its
   waits come to the session that dispatched it, which answers for the run until it is judged:
   what a run needs wakes that session once it is idle, and a session that stays still hands the
   run to the Swarm Out session. Commits come back sealed and land here with `return-land`; a conflict goes back

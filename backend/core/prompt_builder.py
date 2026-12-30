@@ -1686,10 +1686,10 @@ class PromptBuilder:
                         bootstrap = ""
                 daily_activity, daily_chats = "", 0
                 daily_activity_dir = Path(working_directory) / "Knowledge" / "DailyActivity"
-                from core.app_role import is_worker
+                from core.app_role import is_worker, reads_own_memory
                 # a worker Hive injects none: what is there is an earlier dispatched
                 # task's text, which must not reach the next one (core/app_role)
-                if daily_activity_dir.is_dir() and not is_channel and not is_worker():
+                if daily_activity_dir.is_dir() and not is_channel and reads_own_memory():
                     from core.memory_injection import select_daily_activity
                     selection = select_daily_activity(
                         Path(working_directory),
@@ -2816,7 +2816,9 @@ class PromptBuilder:
         from core.project_agent_session import current_pin
         session_env = exec_shims.agent_env(session_env)
         _pin = await current_pin(session_context)
-        if _pin:
+        # on the person's own machine it asks, as on their computer
+        from core.app_role import is_persons_copy
+        if _pin and not is_persons_copy():
             session_env = exec_shims.nobody_to_ask(
                 session_env, RESERVED_ACTIONS if _pin.get("broken") else _pin["reserved"])
         # this session's caller key; a non-owner channel session's is restricted

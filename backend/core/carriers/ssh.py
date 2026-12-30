@@ -808,6 +808,13 @@ async def probe_all() -> list[str]:
         host_sync.retry_withdraws_soon()
     except Exception as e:  # noqa: BLE001 — next round
         logger.info("carriers.ssh: pending withdraws not retried (%s)", type(e).__name__)
+    try:
+        # the person's workspace on their own machines, kept in line between tasks
+        from core import workspace_mirror
+        for r in running:
+            workspace_mirror.sync_soon(r)
+    except Exception as e:  # noqa: BLE001 — the next task or round copies it
+        logger.warning("carriers.ssh: workspace mirror not started (%s)", type(e).__name__)
     return [str(r["id"]) for r in running if _WHY.get(str(r["id"])) == HIVE_SILENT]
 
 

@@ -1,4 +1,6 @@
-"""task_files — the files of the person's workspace a task names go to the Hive with it.
+"""task_files — the files of the person's workspace a task names go to the Hive with it, where the
+Hive does not hold the workspace (EC2, Elastic Workers, a first copy to the person's own machine that
+still runs: core/workspace_mirror).
 
 A Hive gets the Brain's documents (core/brain_sync's allowlist) and the repositories. A mockup
 under ``deliverables/``, a report under ``Knowledge/`` or another Brain's document is neither,
@@ -169,7 +171,7 @@ def _said(items: list[str]) -> str:
 
 def left_note(left: list[tuple[str, str]]) -> str:
     """For whoever is about to send the task: what it names that will not be there."""
-    return ("Not on the Hive: " + _said([f"{n} ({why})" for n, why in left])
+    return ("Not on the Hive, unless it is the person's own machine, which has every file: " + _said([f"{n} ({why})" for n, why in left])
             + ". What else the task names in this workspace goes with it. If the task has to read one of "
               "these, name a smaller part of it or say in the task what it says.")
 

@@ -862,6 +862,10 @@ def withdraw(workspace: Path) -> dict[str, Any]:
     from core import hive_ssh_mode, mcp_alignment
     if not hive_ssh_mode.active():
         raise HostSyncError(REASONS[0], 409)
+    # it is the person's second computer no more: its sessions stop reading their memory
+    # (core/workspace_mirror); the files themselves are the person's to delete
+    from core.app_role import COPY_MARK
+    (Path(workspace) / COPY_MARK).unlink(missing_ok=True)
     target = _target()
     gone = False
     if _ours(target) is not None:
@@ -930,6 +934,8 @@ async def _withdraw_from(inst: dict[str, Any]) -> bool:
     hive = _hive_key(inst)
     if not hive:
         return False
+    from core import workspace_mirror
+    await workspace_mirror.stop(inst)
     try:
         # pending before it is asked: a request cancelled midway (a dispatch's time
         # budget) is still asked again
