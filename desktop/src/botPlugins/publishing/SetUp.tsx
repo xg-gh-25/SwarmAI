@@ -9,14 +9,14 @@ import './publish.css';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { overlayQuery } from '../../layout/overlayQueries';
-import { PUBLISH_PLATFORMS, socialService, type SocialSettings } from '../../../services/social';
-import { Act, Section, Setting, Switch, Tag } from '../../look';
-import { Mark } from '../kit';
-import { markOf } from '../roster';
+import { PUBLISH_PLATFORMS, socialService, type SocialSettings } from './social';
+import { Act, Section, Setting, Switch, Tag } from '../../components/look';
+import { Mark } from '../../components/bots/kit';
 import { useDo, useHeld } from './api';
 import { emptySettings, newLineId } from './model';
 import { Banned, Bar, Box, HourBox, Language, Live, Sources, refusedOf, type Refused } from './fields';
+import { pageQuery } from './queries';
+import { MARK, nameOf } from './row';
 
 /** `onAdded` opens the Bot. */
 export function PublisherCards({ onAdded }: { onAdded: (id: string) => void }) {
@@ -25,7 +25,7 @@ export function PublisherCards({ onAdded }: { onAdded: (id: string) => void }) {
 
 function PublisherCard({ platform, onAdded }: { platform: string; onAdded: () => void }) {
   const { t, i18n } = useTranslation();
-  const q = useQuery(overlayQuery.socialPage(platform));
+  const q = useQuery(pageQuery(platform));
   const { run, busy } = useDo();
   const [form, setForm] = useHeld<SocialSettings>(`${platform}/setup`);
   const latest = useRef(form);
@@ -34,8 +34,7 @@ function PublisherCard({ platform, onAdded }: { platform: string; onAdded: () =>
   const [saved, setSaved] = useState(false);
   // closed, not thrown away: what was filled in is there again
   const [shut, setShut] = useState(false);
-  const name = t(`ui.Bots.name_${platform}`);
-  const [icon, hue] = markOf(platform, {});
+  const name = nameOf(platform, t);
   // the backend may not have it (an older one): then there is nothing to offer
   if (!q.data) return null;
   const missing = form && [!form.lines.some((l) => l.name) && 'ui.Publish.needLine', !form.sources.length && 'ui.Publish.needFolder'].filter((x): x is string => !!x);
@@ -54,7 +53,7 @@ function PublisherCard({ platform, onAdded }: { platform: string; onAdded: () =>
   return (
     <section className="mt-9 pb-settings" data-testid={`publish-add-${platform}`}>
       <div className="lk-card pb-add">
-        <Mark icon={icon} hue={hue} />
+        <Mark icon={MARK.icon} hue={MARK.hue} />
         <div className="min-w-0 flex-1">
           <h3 className="text-heading font-semibold">{name}</h3>
           <p className="text-body text-[var(--color-text-secondary)]">{t('ui.Publish.addWhat', { name })}</p>
@@ -76,7 +75,7 @@ function PublisherCard({ platform, onAdded }: { platform: string; onAdded: () =>
         </div>
       )}
       {saved && (
-        <article className="lk-focus mt-3" data-hue={hue} data-testid="publish-sign-in-once">
+        <article className="lk-focus mt-3" data-hue={MARK.hue} data-testid="publish-sign-in-once">
           <h3 className="bt-ask">{t('ui.Publish.signInOnce', { name })}</h3>
           <p className="pb-claim">{t('ui.Publish.signInOnceNote', { name })}</p>
           <div className="lk-acts mt-4">

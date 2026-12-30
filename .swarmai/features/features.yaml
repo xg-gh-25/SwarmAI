@@ -837,6 +837,7 @@ features:
     expect: Nothing runs past the page's edge or is cut off where no scroll reaches it, in the small window either
     target: app
     owns:
+      - desktop/src/botPlugins/
       - desktop/src/components/bots/
       - desktop/src/components/inbox/
       - desktop/src/components/layout/
@@ -922,11 +923,8 @@ features:
     expect: The post stands on the page with its drawn pages; a title that is too long stops the upload and says so; the window is filled in up to the press that is the person's, and closing it before loses nothing; the post is out only once the person says so; its numbers are read from the platform's own page, and what that page does not give is named
     target: app
     owns:
-      - backend/core/social/
-      - backend/routers/social.py
-      - backend/templates/social/
-      - desktop/src/components/bots/publish/
-      - desktop/src/services/social.ts
+      - backend/bot_plugins/publishing/
+      - desktop/src/botPlugins/publishing/
       - .swarmai/features/fixtures/publish_bot/
     spec: specs/bots-publish-first-post-k4rt.spec.ts
   - id: bots-publish-days-on-v7mw
@@ -935,9 +933,7 @@ features:
     expect: The chosen topic is first; the numbers stand with the day after publishing only once they were confirmed, and one that is not on the picture stays unknown; the question has a drafted reply and becomes the next topic
     target: app
     owns:
-      - backend/core/social/
-      - backend/routers/social.py
-      - desktop/src/components/bots/publish/
-      - desktop/src/services/social.ts
+      - backend/bot_plugins/publishing/
+      - desktop/src/botPlugins/publishing/
       - .swarmai/features/fixtures/publish_bot/
     spec: specs/bots-publish-days-on-v7mw.spec.ts

@@ -9,10 +9,10 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Act, Go, Section, Tag } from '../../look';
-import { webUrl } from '../../inbox/parts';
-import { socialService, type Topic } from '../../../services/social';
-import { OpenLink, useBots } from '../kit';
+import { Act, Go, Section, Tag } from '../../components/look';
+import { webUrl } from '../../components/inbox/parts';
+import { socialService, type Topic } from './social';
+import { OpenLink, useBots } from '../../components/bots/kit';
 import { useMake, usePublish } from './api';
 import { isRunning, nextWhen, openTopics } from './model';
 import { topicChatPrompt } from './prompts';

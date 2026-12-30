@@ -8,11 +8,12 @@
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { invalidateOverlay, overlayQuery } from '../../layout/overlayQueries';
-import { socialService, type SocialPage, type SocialSettings } from '../../../services/social';
-import { useBots } from '../kit';
+import { invalidateOverlay } from '../../components/layout/overlayQueries';
+import { socialService, type SocialPage, type SocialSettings } from './social';
+import { useBots } from '../../components/bots/kit';
 import { useHeld } from './api';
 import { refusedOf, type Refused } from './fields';
+import { pageQuery } from './queries';
 
 /** What was typed or chosen here stays in its box when it is refused; a switch goes back. */
 const KEPT = new Set<string>(['lines', 'voice', 'reader', 'banned', 'sources', 'account'] satisfies Array<keyof SocialSettings>);
@@ -34,7 +35,7 @@ export function useSettings(platform: string, stored: SocialSettings) {
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const { values, refused } = held ?? NONE;
   const settings: SocialSettings = { ...stored, ...values };
-  const { queryKey } = overlayQuery.socialPage(platform);
+  const { queryKey } = pageQuery(platform);
   const inForce = () => qc.getQueryData<SocialPage>(queryKey)?.settings ?? stored;
   /** The settings at this moment, also for a write that comes after the page was left. */
   const now = (): SocialSettings => ({ ...inForce(), ...heldNow()?.values });

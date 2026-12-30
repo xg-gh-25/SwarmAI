@@ -7,10 +7,10 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Act, Chevron, Go, Section } from '../../look';
-import { pictureUrl, socialService, type NoteRow } from '../../../services/social';
-import { clockTime } from '../../inbox/parts';
-import { StopLine, useArrive, useBots } from '../kit';
+import { Act, Chevron, Go, Section } from '../../components/look';
+import { pictureUrl, socialService, type NoteRow } from './social';
+import { clockTime } from '../../components/inbox/parts';
+import { StopLine, useArrive, useBots } from '../../components/bots/kit';
 import { usePublish } from './api';
 import { newestRead, numberText, UNKNOWN } from './model';
 import { dateTime, dayText, formText, lineName, windowErrorText } from './words';

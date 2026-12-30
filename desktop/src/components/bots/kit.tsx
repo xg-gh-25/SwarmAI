@@ -374,9 +374,9 @@ export function StopLine({ children, action, onAction, tone = 'warning', testid 
   );
 }
 
-export function Calm({ title, sub, icon = 'done_all', children }: { title: string; sub?: string; icon?: string; children?: ReactNode }) {
+export function Calm({ title, sub, icon = 'done_all', tone, children }: { title: string; sub?: string; icon?: string; tone?: 'error'; children?: ReactNode }) {
   return (
-    <div className="bt-calm" data-testid="bot-calm">
+    <div className="bt-calm" data-tone={tone} data-testid="bot-calm">
       <Ic n={icon} />
       <b>{title}</b>
       {sub && <span>{sub}</span>}

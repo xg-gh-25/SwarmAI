@@ -1,6 +1,6 @@
 /** Made-up answers of the publishing service for one made-up person (a balcony gardener), in
  *  every state the page has. Dates count from now, so "today" and "day 3" stay what they say. */
-import type { Finding, Note, NoteRead, NoteRow, SocialComment, SocialPage, SocialRun, SocialSettings, SocialWindow, Topic, WindowStep } from '../../../../services/social';
+import type { Finding, Note, NoteRead, NoteRow, SocialComment, SocialPage, SocialRun, SocialSettings, SocialWindow, Topic, WindowStep } from '../social';
 
 const DAY = 86_400_000;
 export const ago = (days: number, minutes = 0) => new Date(Date.now() - days * DAY - minutes * 60_000).toISOString();

@@ -15,12 +15,11 @@ import { useEffect, useMemo, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { overlayQuery } from '../../layout/overlayQueries';
-import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
-import { clockTime } from '../../inbox/parts';
-import { Act, Open, Section } from '../../look';
-import { pictureUrl, socialService, type NoteRow, type SocialRun, type Topic } from '../../../services/social';
-import { LineRow, Mark, OpenLink, PageHead, Quote, Rest, StopLine, useBots, type RestGroup } from '../kit';
+import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
+import { clockTime } from '../../components/inbox/parts';
+import { Act, Open, Section } from '../../components/look';
+import { pictureUrl, socialService, type NoteRow, type SocialRun, type Topic } from './social';
+import { LineRow, Mark, OpenLink, PageHead, Quote, Rest, StopLine, useBots, type RestGroup } from '../../components/bots/kit';
 import { ELSEWHERE, PublishContext, useDo, useMake, usePublish, type PublishApi } from './api';
 import { Comments } from './Comments';
 import { Learned } from './Learned';
@@ -31,20 +30,22 @@ import { Published, Totals } from './Published';
 import { Topics, toTopics } from './Topics';
 import { askText, WindowCard, WritingCard } from './WindowCard';
 import { dayText, lineName, problemText, reasonText, windowErrorText } from './words';
+import { noteQuery, pageQuery } from './queries';
+import { nameOf } from './row';
 
 const WATCH_MS = 3000;
 /** The timer, a chat or the model coming back can start something while the page stands open. */
 const LOOK_MS = 60_000;
 const CHROME = 'https://www.google.com/chrome/';
 
-export function PublishPage({ platform }: { platform: string }) {
+export function PublishPage({ id: platform }: { id: string }) {
   const { t } = useTranslation();
   const { picked, pick, hold, gone } = useBots();
-  const q = useQuery({ ...overlayQuery.socialPage(platform), refetchInterval: (x) => (needsWatching(x.state.data) ? WATCH_MS : LOOK_MS) });
+  const q = useQuery({ ...pageQuery(platform), refetchInterval: (x) => (needsWatching(x.state.data) ? WATCH_MS : LOOK_MS) });
   const { run, busy } = useDo();
   // what was just put away is in no list and on no card
   const page = useMemo(() => q.data && { ...q.data, notes: q.data.notes.filter((n) => !gone.has(n.id)) }, [q.data, gone]);
-  const api = useMemo<PublishApi | null>(() => (page ? { platform, name: t(`ui.Bots.name_${platform}`), page, run, busy: busy ?? (page.here ? null : ELSEWHERE), openNote: (id) => pick('published', id) } : null),
+  const api = useMemo<PublishApi | null>(() => (page ? { platform, name: nameOf(platform, t), page, run, busy: busy ?? (page.here ? null : ELSEWHERE), openNote: (id) => pick('published', id) } : null),
     [platform, t, page, run, busy, pick]);
   if (!page || !api) {
     return q.isError ? <OverlayError testid="publish-load-error" message={t('ui.Publish.loadError')} onRetry={() => { void q.refetch(); }} /> : <OverlayLoading />;
@@ -283,7 +284,7 @@ function NotNow({ shown }: { shown: string[] }) {
 function Read({ note, said }: { note: NoteRow; /** why stands over it already */ said?: boolean }) {
   const { t } = useTranslation();
   const { platform } = usePublish();
-  const q = useQuery(overlayQuery.socialNote(platform, note.id));
+  const q = useQuery(noteQuery(platform, note.id));
   return (
     <>
       {!said && note.review.reason && <p className="pb-claim">{note.review.reason}</p>}

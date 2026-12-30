@@ -7,9 +7,9 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Act, Chevron, Go, Section, Tag, type Hue } from '../../look';
-import { socialService, type Finding } from '../../../services/social';
-import { useBots } from '../kit';
+import { Act, Chevron, Go, Section, Tag, type Hue } from '../../components/look';
+import { socialService, type Finding } from './social';
+import { useBots } from '../../components/bots/kit';
 import { useMakeNext, usePublish } from './api';
 import { rateText } from './model';
 import { findingHead, findingText } from './words';

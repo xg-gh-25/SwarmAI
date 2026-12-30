@@ -6,9 +6,9 @@
  */
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isDesktop } from '../../../services/tauri';
-import type { SocialSettings } from '../../../services/social';
-import { Act, Tag } from '../../look';
+import { isDesktop } from '../../services/tauri';
+import type { SocialSettings } from './social';
+import { Act, Tag } from '../../components/look';
 import { isEnter, useHeld } from './api';
 import { fieldOf, refusalText } from './words';
 

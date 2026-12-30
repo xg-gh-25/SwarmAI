@@ -8,13 +8,14 @@
  * The numbers are the roster's (`waits`), the rows each page's own: a section whose rows are
  * still being read, or cannot be, says so and still leads to its Bot.
  */
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
-import { isPublisher } from '../../services/social';
 import { inboxService, type ItemOut, type TrendSummaryOut } from '../../services/inbox';
-import { statusReason } from '../layout/botsText';
+import { didNotStart, statusReason } from '../layout/botsText';
+import type { RosterRow } from '../../services/bots';
+import { ErrorBoundary } from '../common/ErrorBoundary';
 import { channelIcon, clockTime, relTime, webUrl } from '../inbox/parts';
 import { openExternal } from '../../utils/openExternal';
 import { Act, Chevron, DateTile, Face, Go, Icon, Section, Tally, type Hue, type TallyPart } from '../look';
@@ -26,7 +27,7 @@ import { useDiscuss, useDraft } from './reply';
 import { useReviews } from './ReviewPage';
 import { adviceText, changeId, readText, siteOf, titleOf, waitingOf } from './reviewText';
 import { settingsOf } from './stopped';
-import { mainOf } from './publish/model';
+import { pluginOf, type BotPlugin, type HomeLine } from './botPlugin';
 import { INBOX_BOT, JOBS, waitsLong, type BotRow } from './roster';
 import { jobHealth } from './jobHealth';
 import { Calm, Mark, PageHead, StopLine, useBots } from './kit';
@@ -51,9 +52,9 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   const { go, openGear } = useBots();
   const trends = useQuery({ ...overlayQuery.inboxTrends(), enabled: rows.some((r) => r.key === 'signals') });
   const jobs = useQuery(overlayQuery.jobsRoster());
-  // the title of the note a publishing Bot has ready
-  const publisher = rows.find((r) => isPublisher(r.key) && (r.row?.status_params?.ready || r.row?.status_params?.uploading));
-  const published = useQuery({ ...overlayQuery.socialPage(publisher?.key ?? ''), enabled: !!publisher });
+  // what the Bot plugins have, each asked in a place of its own (`PluginHome`)
+  const [told, setTold] = useState<Record<string, HomeLine>>({});
+  const tell = useCallback((id: string, line: HomeLine) => setTold((all) => ({ ...all, [id]: line })), []);
   const body = useRef<HTMLDivElement | null>(null);
   const waiting = rows.filter((r) => r.count > 0);
   const unknown = rows.filter((r) => r.unknown);
@@ -81,6 +82,10 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   const inbox = waiting.find((r) => r.key === INBOX_BOT);
   return (
     <div ref={body}>
+      {rows.map(({ key, row }) => {
+        const plugin = row && !didNotStart(row) && pluginOf(key);
+        return plugin && <ErrorBoundary key={key}><PluginHome plugin={plugin} row={row} tell={tell} /></ErrorBoundary>;
+      })}
       <PageHead title={total ? t('ui.Bots.homeWaiting', { count: total }) : unknown.length ? t('ui.Bots.homeUnknown') : t('ui.Bots.homeCalm')}
         sub={[t('ui.Bots.botsCount', { count: bots }), at && t('ui.InboxOverlay.updatedAt', { time: at })].filter(Boolean).join(' · ')} />
       {[...stopped].map(([why, list]) => (
@@ -114,23 +119,27 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   );
 
   /** What an external Bot has that can wait. */
-  function newsOf(r: BotRow, picks: TrendSummaryOut | undefined): { text: string; sub: string } {
-    if (r.group !== 'external' || !r.row) return { text: '', sub: '' };
+  function newsOf(r: BotRow, picks: TrendSummaryOut | undefined): HomeLine {
+    if (!r.row || didNotStart(r.row)) return NOTHING;
+    if (pluginOf(r.key)) return told[r.key] ?? NOTHING;
+    if (r.group !== 'external') return NOTHING;
     if (r.key === 'signals') return { text: r.row.fresh > 0 ? picks?.points[0]?.title ?? '' : '', sub: r.line };
-    if (isPublisher(r.key)) {
-      // only what the person can do something with; that today's is out is said on its row
-      const p = r.row.status_params ?? {};
-      const note = published.data && mainOf(published.data, null);
-      if (p.ready || p.uploading) {
-        const what = p.uploading ? t('ui.Bots.publish_uploading') : t('ui.Publish.head_ready', { count: Number(p.ready) });
-        return note && 'note' in note ? { text: note.note.title, sub: what } : { text: what, sub: '' };
-      }
-      return { text: p.comments ? t('ui.Bots.publish_comments', { count: Number(p.comments) }) : '', sub: '' };
-    }
     const { post = 0, answer = 0 } = r.row.waits;
     return post ? { text: waitsLong({ ...r.row, waits: { post } }, t), sub: answer ? waitsLong({ ...r.row, waits: { answer } }, t) : '' }
       : { text: waitsLong({ ...r.row, waits: { answer } }, t), sub: '' };
   }
+}
+
+const NOTHING: HomeLine = { text: '', sub: '' };
+/** Asks one Bot plugin for its line and draws nothing: one that throws has none, and the
+ *  overview stands. Told before the page is painted. */
+function PluginHome({ plugin, row, tell }: { plugin: BotPlugin; row: RosterRow; tell: (id: string, line: HomeLine) => void }) {
+  const { text, sub } = plugin.useHome(row);
+  useLayoutEffect(() => {
+    tell(row.id, { text, sub });
+    return () => tell(row.id, NOTHING);
+  }, [tell, row.id, text, sub]);
+  return null;
 }
 
 /** One section of a kind: its heading leads to the Bot; `more` is what is not listed. */

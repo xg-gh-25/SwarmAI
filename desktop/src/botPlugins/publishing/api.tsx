@@ -14,12 +14,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { invalidateOverlay, overlayQuery } from '../../layout/overlayQueries';
-import { isApiError } from '../../../services/api';
-import { socialService, type Note, type NoteRow, type SocialPage } from '../../../services/social';
-import { useBots } from '../kit';
+import { invalidateOverlay } from '../../components/layout/overlayQueries';
+import { isApiError } from '../../services/api';
+import { socialService, type Note, type NoteRow, type SocialPage } from './social';
+import { useBots } from '../../components/bots/kit';
 import { FIELDS, tagsOf, textOf, type Field } from './model';
 import { refusalOf, refusalText } from './words';
+import { noteQuery } from './queries';
 
 export type Run = (key: string, act: () => Promise<unknown>, said?: string) => Promise<boolean>;
 
@@ -106,7 +107,7 @@ export function useMakeNext(): (comment: string) => void {
  *  came in, or its comments were read while its page was open. */
 export function useNote(row: NoteRow) {
   const { platform, page } = usePublish();
-  const q = useQuery(overlayQuery.socialNote(platform, row.id));
+  const q = useQuery(noteQuery(platform, row.id));
   const stamp = `${row.state} ${row.edited_at} ${row.last_read?.at} ${row.judgment} ${row.media} ${!!page.learning}`;
   const seen = useRef(stamp);
   const { refetch } = q;
@@ -153,7 +154,7 @@ export function useNoteEdit(platform: string, note: Note): NoteEditing {
   const { setEdit, editOf } = useBots();
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState('');
-  const { queryKey } = overlayQuery.socialNote(platform, note.id);
+  const { queryKey } = noteQuery(platform, note.id);
   const keyOf = useCallback((f: Field) => `${platform}/${note.id}/${f}`, [platform, note.id]);
   const stored = useCallback(() => qc.getQueryData<Note>(queryKey) ?? note, [qc, note, queryKey]);
 

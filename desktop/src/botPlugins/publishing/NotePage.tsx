@@ -7,12 +7,12 @@
  * @exports NotePage
  */
 import { useTranslation } from 'react-i18next';
-import { useEscape } from '../../../hooks/useLayer';
-import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
-import { clockTime } from '../../inbox/parts';
-import { Act, Section, Tag } from '../../look';
-import { socialService, type NoteRead, type NoteRow, type NumberName } from '../../../services/social';
-import { useArrive, useBots } from '../kit';
+import { useEscape } from '../../hooks/useLayer';
+import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
+import { clockTime } from '../../components/inbox/parts';
+import { Act, Section, Tag } from '../../components/look';
+import { socialService, type NoteRead, type NoteRow, type NumberName } from './social';
+import { useArrive, useBots } from '../../components/bots/kit';
 import { useNote, usePublish } from './api';
 import { CommentRows } from './Comments';
 import { FindingActs } from './Learned';

@@ -7,10 +7,10 @@
  *   refusalOf, fieldOf, refusalText, dayText, dateTime
  */
 import type { TFunction } from 'i18next';
-import { isApiError } from '../../../services/api';
-import type { Coded, Finding, NoteRow, SocialPage } from '../../../services/social';
-import { clockTime, dayKey, dayLabel } from '../../inbox/parts';
-import { reasonOf } from '../kit';
+import { isApiError } from '../../services/api';
+import type { Coded, Finding, NoteRow, SocialPage } from './social';
+import { clockTime, dayKey, dayLabel } from '../../components/inbox/parts';
+import { reasonOf } from '../../components/bots/kit';
 import { rateText } from './model';
 
 const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');

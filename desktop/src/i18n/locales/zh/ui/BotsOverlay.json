@@ -100,6 +100,8 @@
   "state_online": "在线",
   "state_working": "工作中",
   "state_offline": "离线",
+  "state_failed_to_load": "没能启动",
+  "reason_failed_to_load": "没能启动：{{reason}}",
   "reason_connecting": "启动后它的输入正在上线。",
   "reason_working_one": "工作中：还剩 {{left}} / {{total}} 项。",
   "reason_working_other": "工作中：还剩 {{left}} / {{total}} 项。",

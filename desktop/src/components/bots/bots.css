@@ -214,6 +214,7 @@
 .bt-stop > span { flex: 1; min-width: 0; }
 .bt-calm { padding: 60px 28px; text-align: center; color: var(--color-text-muted); font-size: var(--text-body); line-height: var(--text-body--line-height); }
 .bt-calm .material-symbols-outlined { font-size: 34px; color: var(--color-status-success); }
+.bt-calm[data-tone='error'] .material-symbols-outlined { color: var(--color-status-error); }
 .bt-calm b { display: block; margin-top: 6px; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); }
 
 /* ── what the pages share ── */

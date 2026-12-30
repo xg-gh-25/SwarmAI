@@ -15,6 +15,7 @@
  * Key exports:
  * - `OVERLAY_STALE_MS`   the one freshness window (30 s)
  * - `overlayQuery`       the option builders, per overlay
+ * - `asks`               a read given up with its query, for a page that defines its own
  * - `NAV_PREFETCH`       what to prefetch for a nav item
  * - `prefetchNav(qc, id)` / `invalidateOverlay(qc, id)`
  * - `forgetChat(qc, id)`, `CHAT_DELETED_EVENT`  a chat was deleted
@@ -62,7 +63,7 @@ type Ctx = { signal?: AbortSignal } | void;
 /** A read that is given up with its query: every request `fn` starts at once has the query's
  *  signal, so leaving a page ends what it was still waiting for. `slow`: the page is there
  *  without it. */
-const asks = <T,>(fn: () => Promise<T>, slow = false) => (ctx: Ctx): Promise<T> => asking({ signal: ctx?.signal, slow }, fn);
+export const asks = <T,>(fn: () => Promise<T>, slow = false) => (ctx: Ctx): Promise<T> => asking({ signal: ctx?.signal, slow }, fn);
 /** The same of a service that is loaded with its page. */
 const ofLoaded = <S,>(load: () => Promise<S>) => <T,>(fn: (s: S) => Promise<T>) => async (ctx: Ctx): Promise<T> => {
   const how = asked();        // said of this read, not of what runs once the service is here
@@ -70,7 +71,6 @@ const ofLoaded = <S,>(load: () => Promise<S>) => <T,>(fn: (s: S) => Promise<T>) 
   return asking(how ?? {}, () => asks(() => fn(s))(ctx));
 };
 const ofBots = ofLoaded(bots);
-const ofSocial = ofLoaded(() => import('../../services/social').then((m) => m.socialService));
 
 /** A JSON GET whose body is the data (typed by the overlay that reads it). */
 const getJson = <T,>(url: string) => asks(async (): Promise<T> => (await api.get<T>(url)).data);
@@ -415,18 +415,6 @@ export const overlayQuery = {
     queryKey: ['overlay', 'bots', 'detail', id] as const,
     queryFn: ofBots((s) => s.detail(id)),
     staleTime: OVERLAY_STALE_MS,
-  }),
-  /** A publishing Bot's page and one of its notes whole. Read anew at every opening: a chat may
-   *  have changed a note or the topics. Under 'bots', so an action there refreshes the roster too. */
-  socialPage: (platform: string) => ({
-    queryKey: ['overlay', 'bots', 'social', platform] as const,
-    queryFn: ofSocial((s) => s.page(platform)),
-    staleTime: 0,
-  }),
-  socialNote: (platform: string, id: string) => ({
-    queryKey: ['overlay', 'bots', 'social-note', platform, id] as const,
-    queryFn: ofSocial((s) => s.note(platform, id)),
-    staleTime: 0,
   }),
   /** A Bot's wakes, newest first, for useInfiniteQuery: a page asks after the last one's end. */
   botWakes: (id: string) => ({

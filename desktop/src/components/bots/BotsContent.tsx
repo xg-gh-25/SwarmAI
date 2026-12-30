@@ -3,9 +3,10 @@
  * Bot on the left (./roster), and on the right the overview, one Bot, the scheduled jobs or
  * the page to add one. Each Bot is laid out for what the person does there: the Inbox answers
  * (./InboxPage), a review Bot approves (./ReviewPage), GitHub Community posts (./GithubPage),
- * External Signals is read (./SignalsPage), a publishing Bot has one post a day to look at
- * (./publish/PublishPage), any other Bot asks (./WorkPage). What is not its
- * work (settings, sent, runs, weekly report) is behind the gear in the bar (./GearPage).
+ * External Signals is read (./SignalsPage), a Bot plugin brings its own page (./botPlugin),
+ * any other Bot asks (./WorkPage). One that could not start says so and why, and nothing of it
+ * is loaded. What is not its work (settings, sent, runs, weekly report) is behind the gear in
+ * the bar (./GearPage).
  *
  * It opens on the overview. The page's name in the bar goes back there (PAGE_HOME_EVENT); the
  * `jobs` surface opens it on the jobs (`startOn`), and so does `swarm:show-jobs` again. A
@@ -22,7 +23,7 @@
  * @exports BotsContent
  */
 import './bots.css';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEscape } from '../../hooks/useLayer';
@@ -31,16 +32,16 @@ import { invalidateOverlay, overlayQuery } from '../layout/overlayQueries';
 import type { DispatchPrompt } from '../layout/overlayRegistry';
 import { OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { BotDraftPage } from '../layout/BotDrafts';
-import { botsLoadError, statusReason, REVIEW_INPUT } from '../layout/botsText';
+import { botsLoadError, didNotStart, statusReason, whyNotStarted, REVIEW_INPUT } from '../layout/botsText';
 import type { BotsTarget } from '../../contexts/LayoutContext';
 import { inboxService, type InboxBot, type LaneName } from '../../services/inbox';
 import { showPart } from '../../services/reads';
 import { whereShown } from './agenda';
 import { botsService, type BotCard } from '../../services/bots';
-import { isPublisher } from '../../services/social';
 import { ADD, HOME, INBOX_BOT, JOBS, Roster, rosterRows } from './roster';
 import { BarButton, BarControls, BotsApiContext, Calm, StopLine, ToastLines, useBotsApi, without, type GearTab } from './kit';
 import { AddPage } from './AddPage';
+import { pluginOf } from './botPlugin';
 import { GearPage } from './GearPage';
 import { GithubPage } from './GithubPage';
 import { HomePage } from './HomePage';
@@ -48,11 +49,9 @@ import { InboxPage } from './InboxPage';
 import { JobsPage } from './JobsPage';
 import { ReviewPage } from './ReviewPage';
 import { SignalsPage } from './SignalsPage';
+import { PluginPart } from './PluginPart';
 import { settingsOf } from './stopped';
 import { WorkPage } from './WorkPage';
-
-/** Loaded when it is opened: Bots opens as fast for everybody who has no such Bot. */
-const PublishPage = lazy(() => import('./publish/PublishPage').then((m) => ({ default: m.PublishPage })));
 
 /** How often the roster and a Bot's page are read again while a status settles by itself. */
 const SETTLE_POLL_MS = 3000;
@@ -82,7 +81,7 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
   const jobsQ = useQuery(overlayQuery.jobsRoster());
 
   const [current, setCurrent] = useState<string>(target?.bot ?? (startOn === 'jobs' ? JOBS : HOME));
-  const [gear, setGear] = useState<GearTab | null>(gearOf(target?.tab));
+  const [gearAt, setGear] = useState<GearTab | null>(gearOf(target?.tab));
   const workRef = useRef<HTMLDivElement | null>(null);
 
   const open = useCallback((key: string) => { setCurrent(key); setGear(null); }, []);
@@ -96,6 +95,11 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
   const rows = useMemo(() => rosterRows(rosterQ.data && without(rosterQ.data.bots, leaving, rosterQ.dataUpdatedAt), jobsQ.data, t),
     [rosterQ.data, rosterQ.dataUpdatedAt, leaving, jobsQ.data, t]);
   pickRef.current = api.pick;
+  const row = rows.find((r) => r.key === current);
+  const card = row?.row;
+  const dead = didNotStart(card);
+  // a link may lead to the settings of one that did not start: they are not there
+  const gear = dead ? null : gearAt;
 
   // which of its pages, for the log of what was slow (services/pageWatch)
   useLayoutEffect(() => { showPart(gear ? `${current} ${gear}` : current); }, [current, gear]);
@@ -148,9 +152,8 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
     else if (target.thread) notify(t('ui.BotsOverlay.linkOldThread'));
   }, [target, findItem, notify, t]);
 
-  const row = rows.find((r) => r.key === current);
-  const card = row?.row;
-  const isBot = card?.kind === 'bot';
+  const isBot = card?.kind === 'bot' && !dead;
+  const plugin = dead ? undefined : pluginOf(current);
   // a Bot asked for that the roster does not have: read again once, then said not found
   const known = current.startsWith(':') || !!row;
   const [askedAgain, setAskedAgain] = useState<string | null>(null);
@@ -185,7 +188,7 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
   };
 
   const messages = current === INBOX_BOT || current === 'github' || current === 'signals';
-  const hasGear = messages || isPublisher(current) || (isBot && !card?.draft);
+  const hasGear = messages || !!plugin || (isBot && !card?.draft);
   const noDetail = detailQ.isError && !detail
     ? <OverlayError testid="bot-load-error" message={botsLoadError(detailQ.error, 'bot', t)} onRetry={() => { void detailQ.refetch(); }} />
     : <OverlayLoading />;
@@ -194,12 +197,13 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
       if (roster) return <HomePage rows={rows} readAt={rosterQ.dataUpdatedAt} />;
       return rosterQ.isError ? listError(false) : <OverlayLoading />;
     }
-    if (current === ADD) return <AddPage onAdded={open} onDispatch={onDispatch} close={close} />;
+    if (current === ADD) return <AddPage onAdded={open} onDispatch={onDispatch} close={close} without={rosterQ.isPending ? undefined : (roster?.bots ?? []).filter(didNotStart).map((r) => r.id)} />;
     if (current === JOBS) return <JobsPage />;
     if (!known) {
       return roster && !isFetching && askedAgain === current
         ? <Calm icon="search_off" title={t('ui.BotsOverlay.notFound', { id: current })} /> : <OverlayLoading />;
     }
+    if (card && dead) return <Calm icon="error" tone="error" title={t('ui.Bots.notStarted', { name: row?.name })} sub={t('ui.Bots.notStartedWhy', { reason: whyNotStarted(card) })}><p>{t('ui.Bots.notStartedNote')}</p></Calm>;
     if (card?.draft) return <BotDraftPage bot={card as unknown as BotCard} />;
     if (gear) {
       return isBot && !detail ? noDetail
@@ -208,12 +212,12 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
     if (current === INBOX_BOT) return <InboxPage bot={detail} onConnect={() => open(ADD)} />;
     if (current === 'github') return <GithubPage />;
     if (current === 'signals') return <SignalsPage />;
-    if (isPublisher(current)) return <Suspense fallback={<OverlayLoading />}><PublishPage platform={current} /></Suspense>;
+    if (plugin) return <PluginPart of={current}><plugin.Page id={current} /></PluginPart>;
     if (!detail) return noDetail;
     return reviews ? <ReviewPage key={detail.id} bot={detail} /> : <WorkPage bot={detail} />;
   };
   // why it does not work now, over its work (its settings say it themselves)
-  const why = card && !card.draft && !gear && row?.tone ? statusReason(card, t) : '';
+  const why = card && !card.draft && !dead && !gear && row?.tone ? statusReason(card, t) : '';
   const listError = (compact: boolean) => (
     <OverlayError compact={compact} testid={compact ? 'bots-load-error' : 'bots-home-error'} message={botsLoadError(rosterQ.error, 'list', t)} onRetry={() => { void refetch(); }} />);
   const note = rosterQ.isError && !roster ? listError(true) : roster?.channels_readable === false ? (

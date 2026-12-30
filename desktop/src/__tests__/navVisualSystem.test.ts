@@ -19,7 +19,7 @@
  * listed. Each migrated file drops to zero; the system is done when KNOWN is empty.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SRC = join(__dirname, '..');
@@ -145,18 +145,6 @@ export const FILES = [
   'components/bots/AddPage.tsx',
   'components/bots/roster.tsx',
   'components/bots/kit.tsx',
-  'components/bots/publish/PublishPage.tsx',
-  'components/bots/publish/NoteCard.tsx',
-  'components/bots/publish/NotePage.tsx',
-  'components/bots/publish/WindowCard.tsx',
-  'components/bots/publish/ReadIn.tsx',
-  'components/bots/publish/Topics.tsx',
-  'components/bots/publish/Comments.tsx',
-  'components/bots/publish/Learned.tsx',
-  'components/bots/publish/Published.tsx',
-  'components/bots/publish/Settings.tsx',
-  'components/bots/publish/fields.tsx',
-  'components/bots/publish/SetUp.tsx',
   'components/bots/reply.tsx',
   'components/bots/decisions.tsx',
   'components/inbox/parts.tsx',
@@ -252,6 +240,9 @@ export const FILES = [
   'pages/chat/components/SessionTabBar.tsx',
   'pages/chat/components/AlertsPill.tsx',
   'pages/chat/components/TabStatusIndicator.tsx',
+  // every Bot plugin, without being listed: one more is held to this from its first file
+  ...(readdirSync(join(SRC, 'botPlugins'), { recursive: true }) as string[]).map((p) => `botPlugins/${p.replace(/\\/g, '/')}`)
+    .filter((p) => p.endsWith('.tsx') && !/__tests__|\.test\./.test(p)),
 ];
 
 const B = '(?<![\\w-])';
@@ -312,8 +303,7 @@ function rawButtons(s: string): number {
 export function measure(): Record<string, Partial<Record<Kind, number>>> {
   const out: Record<string, Partial<Record<Kind, number>>> = {};
   for (const rel of FILES) {
-    let s: string;
-    try { s = readFileSync(join(SRC, rel), 'utf8'); } catch { continue; }
+    const s = readFileSync(join(SRC, rel), 'utf8');   // a listed file that moved fails here: it would go unread
     const clean = stripFallbacks(s);
     const row: Partial<Record<Kind, number>> = {};
     for (const [k, re] of Object.entries(PATTERNS)) {
@@ -337,6 +327,10 @@ const KNOWN: Record<string, Partial<Record<Kind, number>>> = {
 describe('nav visual system', () => {
   it('bypass counts equal the known baseline (a ratchet: only shrink it)', () => {
     expect(measure()).toEqual(KNOWN);
+  });
+
+  it('reads the Bot plugins too', () => {
+    expect(FILES.filter((f) => f.startsWith('botPlugins/')).length).toBeGreaterThan(10);
   });
 
   it('the shared overlay components themselves use only the system', () => {

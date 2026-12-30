@@ -100,6 +100,8 @@
   "state_online": "Online",
   "state_working": "Working",
   "state_offline": "Offline",
+  "state_failed_to_load": "Could not start",
+  "reason_failed_to_load": "It could not start: {{reason}}",
   "reason_connecting": "Its inputs are coming online after the start.",
   "reason_working_one": "Working: {{left}} of {{total}} item left.",
   "reason_working_other": "Working: {{left}} of {{total}} items left.",

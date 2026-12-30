@@ -446,5 +446,15 @@
   "window_busy_home": "正在打开窗口，第一次要几分钟。",
   "window_gone_read": "还没读完，窗口就关掉了，数字没有更新。",
   "window_gone_home": "窗口关掉了。",
-  "lineRemoved": "去掉了「{{name}}」"
+  "lineRemoved": "去掉了「{{name}}」",
+  "name_xiaohongshu": "小红书",
+  "row_uploading": "等你点发布",
+  "row_ready_one": "{{count}} 篇可发",
+  "row_ready_other": "{{count}} 篇可发",
+  "row_writing": "正在写",
+  "row_done": "今天发完了",
+  "row_none": "今天没稿",
+  "row_comments_one": "{{count}} 条评论待回",
+  "row_comments_other": "{{count}} 条评论待回",
+  "store": "发布 Bot"
 }

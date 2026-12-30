@@ -9,17 +9,17 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { useDialogLayer } from '../../../hooks/useLayer';
-import { overlayQuery } from '../../layout/overlayQueries';
-import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
-import { Act, Icon, Tag } from '../../look';
-import { filmUrl, pictureUrl, socialService, type Note, type NoteRow } from '../../../services/social';
-import { webUrl } from '../../inbox/parts';
-import { OpenLink, useArrive, useBots } from '../kit';
+import { useDialogLayer } from '../../hooks/useLayer';
+import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
+import { Act, Icon, Tag } from '../../components/look';
+import { filmUrl, pictureUrl, socialService, type Note, type NoteRow } from './social';
+import { webUrl } from '../../components/inbox/parts';
+import { OpenLink, useArrive, useBots } from '../../components/bots/kit';
 import { isEnter, useNote, useNoteEdit, usePublish, type NoteEditing } from './api';
 import { measure, problemsNow, type Field } from './model';
 import { noteChatPrompt } from './prompts';
 import { formText, lineName, problemText } from './words';
+import { noteQuery } from './queries';
 
 /** The pages of a note, one large and all of them below; a film plays in place. */
 export function Pictures({ note }: { note: NoteRow | Note }) {
@@ -113,7 +113,7 @@ function Words({ note }: { note: Note }) {
   // what is typed goes along, or nothing goes; what stops it is asked of the text as stored now
   const upload = () => run('upload', async () => {
     if (!await edit.save()) return;
-    if ((await qc.fetchQuery({ ...overlayQuery.socialNote(platform, note.id), staleTime: 0 })).problems.length) return;
+    if ((await qc.fetchQuery({ ...noteQuery(platform, note.id), staleTime: 0 })).problems.length) return;
     await socialService.upload(platform, note.id);
   });
   const published = () => run('published', async () => {

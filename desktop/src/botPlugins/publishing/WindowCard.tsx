@@ -9,15 +9,15 @@
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useQuery } from '@tanstack/react-query';
-import { copyToClipboard } from '../../../utils/clipboard';
-import { overlayQuery } from '../../layout/overlayQueries';
-import { clockTime } from '../../inbox/parts';
-import { Act, Icon } from '../../look';
-import { RUN_STEPS, pictureUrl, socialService, type NoteRow, type SocialRun, type WindowStep } from '../../../services/social';
-import { useArrive, useBots } from '../kit';
+import { copyToClipboard } from '../../utils/clipboard';
+import { clockTime } from '../../components/inbox/parts';
+import { Act, Icon } from '../../components/look';
+import { RUN_STEPS, pictureUrl, socialService, type NoteRow, type SocialRun, type WindowStep } from './social';
+import { useArrive, useBots } from '../../components/bots/kit';
 import { usePublish } from './api';
 import { FIELDS, textOf, type Field } from './model';
 import { formText, lineName } from './words';
+import { noteQuery } from './queries';
 
 export interface Step { id: string; label: string; state: 'todo' | 'now' | 'done' | 'person'; note?: string; yours?: boolean }
 const MARK: Record<Step['state'], string> = { done: 'check_circle', now: 'pending', todo: 'radio_button_unchecked', person: 'touch_app' };
@@ -62,7 +62,7 @@ export function WindowCard({ note }: { note: NoteRow }) {
   const { t } = useTranslation();
   const { platform, name, page, run, busy } = usePublish();
   const { notify } = useBots();
-  const whole = useQuery(overlayQuery.socialNote(platform, note.id)).data;
+  const whole = useQuery(noteQuery(platform, note.id)).data;
   const title = useArrive<HTMLHeadingElement>(note.id);
   const steps = page.window?.steps ?? [];
   const now = steps.find((s) => s.state === 'now');

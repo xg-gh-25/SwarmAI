@@ -446,5 +446,15 @@
   "window_busy_home": "Opening the window. The first time this takes some minutes.",
   "window_gone_read": "The window was closed before the numbers were read. They are as old as before.",
   "window_gone_home": "The window closed.",
-  "lineRemoved": "\"{{name}}\" removed"
+  "lineRemoved": "\"{{name}}\" removed",
+  "name_xiaohongshu": "Xiaohongshu",
+  "row_uploading": "Waiting for you to publish",
+  "row_ready_one": "{{count}} post ready",
+  "row_ready_other": "{{count}} posts ready",
+  "row_writing": "Writing",
+  "row_done": "Today's is out",
+  "row_none": "No post today",
+  "row_comments_one": "{{count}} comment to answer",
+  "row_comments_other": "{{count}} comments to answer",
+  "store": "Publishing Bots"
 }

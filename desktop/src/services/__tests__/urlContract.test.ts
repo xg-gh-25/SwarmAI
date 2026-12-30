@@ -42,8 +42,12 @@ const SERVICES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DOUBLE_PREFIX_RE =
   /\bapi\s*\.\s*(?:get|post|put|delete|patch|request)\s*(?:<[^>]*>)?\s*\(\s*[`'"]\/api(?:\/|['"`]|\$\{)/;
 
+const PLUGINS_DIR = join(SERVICES_DIR, '..', 'botPlugins');
+
+/** The services, and those the Bot plugins bring (src/botPlugins/<plugin>/). */
 function listServiceFiles(): string[] {
-  return readdirSync(SERVICES_DIR)
+  return [SERVICES_DIR, ...readdirSync(PLUGINS_DIR, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(PLUGINS_DIR, e.name))]
+    .flatMap((dir) => readdirSync(dir).map((f) => join(dir, f)))
     .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
     .filter((f) => !f.endsWith('.test.ts') && !f.endsWith('.property.test.ts'));
 }
@@ -51,8 +55,10 @@ function listServiceFiles(): string[] {
 describe('URL path contract — shared axios instance takes BARE paths', () => {
   it('no service passes a /api-prefixed literal to the shared api.<verb>() instance', () => {
     const offenders: string[] = [];
-    for (const file of listServiceFiles()) {
-      const src = readFileSync(join(SERVICES_DIR, file), 'utf-8');
+    const files = listServiceFiles();
+    expect(files.some((f) => f.startsWith(PLUGINS_DIR))).toBe(true);
+    for (const file of files) {
+      const src = readFileSync(file, 'utf-8');
       const lines = src.split('\n');
       lines.forEach((line, i) => {
         if (DOUBLE_PREFIX_RE.test(line)) {

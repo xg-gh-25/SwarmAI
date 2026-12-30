@@ -12,15 +12,16 @@ import './publish.css';
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { overlayQuery } from '../../layout/overlayQueries';
-import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
-import { socialService, type SocialLine, type SocialPage, type SocialSettings } from '../../../services/social';
-import { Act, Icon, Section, Switch } from '../../look';
-import { PageHead, StopLine, useBots } from '../kit';
+import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
+import { socialService, type SocialLine, type SocialPage, type SocialSettings } from './social';
+import { Act, Icon, Section, Switch } from '../../components/look';
+import { PageHead, StopLine, useBots } from '../../components/bots/kit';
 import { useDo, useHeld } from './api';
 import { Banned, Bar, Box, HourBox, Language, Sources } from './fields';
 import { newLineId } from './model';
 import { useSettings } from './settingsStore';
+import { pageQuery } from './queries';
+import { nameOf } from './row';
 
 const MAX_LINES = 8;
 /** Where the Bot does not run its settings are only looked at. */
@@ -28,9 +29,9 @@ const Fixed = createContext(false);
 /** How the numbers of one note come into the next, in five steps. */
 const LOOP = [['publish', 'campaign'], ['read', 'monitoring'], ['comments', 'forum'], ['learn', 'lightbulb'], ['write', 'edit_note']] as const;
 
-export function PublishSettings({ platform }: { platform: string }) {
+export function PublishSettings({ id: platform }: { id: string }) {
   const { t } = useTranslation();
-  const q = useQuery(overlayQuery.socialPage(platform));
+  const q = useQuery(pageQuery(platform));
   if (!q.data?.settings) return q.isError ? <OverlayError message={t('ui.Publish.loadError')} onRetry={() => { void q.refetch(); }} /> : <OverlayLoading />;
   return <Rows platform={platform} page={q.data} stored={q.data.settings} />;
 }
@@ -39,7 +40,7 @@ function Rows({ platform, page, stored }: { platform: string; page: SocialPage; 
   const { t } = useTranslation();
   const { run, busy } = useDo();
   const { settings: s, now, refused, save, retry } = useSettings(platform, stored);
-  const name = t(`ui.Bots.name_${platform}`);
+  const name = nameOf(platform, t);
   const id = useId();
   // new lines without a name yet: kept, and stored once they have one
   const [held, hold] = useHeld<SocialLine[]>(`${platform}/new-lines`);

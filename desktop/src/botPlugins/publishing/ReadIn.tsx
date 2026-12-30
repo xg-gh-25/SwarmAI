@@ -7,8 +7,8 @@
  */
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Act } from '../../look';
-import { NUMBERS, socialService, type NoteRow, type NumberName, type Numbers } from '../../../services/social';
+import { Act } from '../../components/look';
+import { NUMBERS, socialService, type NoteRow, type NumberName, type Numbers } from './social';
 import { useHeld, usePublish } from './api';
 import { parseCount, parsePercent } from './model';
 import { refusalText } from './words';

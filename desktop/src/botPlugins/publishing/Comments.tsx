@@ -9,11 +9,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { copyToClipboard } from '../../../utils/clipboard';
-import { invalidateOverlay } from '../../layout/overlayQueries';
-import { Act, Go, Open, Section, Tag } from '../../look';
-import { socialService } from '../../../services/social';
-import { useBots } from '../kit';
+import { copyToClipboard } from '../../utils/clipboard';
+import { invalidateOverlay } from '../../components/layout/overlayQueries';
+import { Act, Go, Open, Section, Tag } from '../../components/look';
+import { socialService } from './social';
+import { useBots } from '../../components/bots/kit';
 import { useHeld, useMakeNext, usePublish } from './api';
 import { openComments, type CommentGroup } from './model';
 import { refusalText } from './words';

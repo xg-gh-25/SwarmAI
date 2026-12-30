@@ -7,9 +7,9 @@
  *   openTopics, numberText, rateText, readAtUpload, newestRead, readsOf, parseCount, parsePercent, newLineId,
  *   emptySettings, FIELDS
  */
-import { dayKey } from '../../inbox/parts';
-import { NUMBERS } from '../../../services/social';
-import type { Coded, Limits, Note, NoteRead, NoteRow, SocialComment, SocialPage, SocialRun, SocialSettings, Topic } from '../../../services/social';
+import { dayKey } from '../../components/inbox/parts';
+import { NUMBERS } from './social';
+import type { Coded, Limits, Note, NoteRead, NoteRow, SocialComment, SocialPage, SocialRun, SocialSettings, Topic } from './social';
 
 /** From this many finished notes on the timer writes no more (design, "How a note is made"). */
 const ENOUGH_READY = 3;

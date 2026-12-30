@@ -3,7 +3,7 @@
  *
  * navVisualSystem.test.ts reads tsx; a size written in a .css file passed it, and the Bots
  * and place pages grew more than twenty sizes of their own (up to 64px). Every stylesheet
- * under components/ is read here, so a new one is held to this without being listed.
+ * under components/ and botPlugins/ is read here, so a new one is held to this without being listed.
  *
  * Allowed: `var(--text-<step>)` (also inside clamp), `inherit`, 0 (hidden text), an `em` size for inline code,
  * and any size for a Material Symbols glyph, which is an icon and not text.
@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const ROOT = join(__dirname, '..', 'components');
+const SRC = join(__dirname, '..');
 const STEPS = ['meta', 'small', 'body', 'heading', 'title', 'display', 'figure'];
 const STEP = new RegExp(`var\\(--text-(?:${STEPS.join('|')})\\)`, 'g');
 
@@ -45,20 +45,20 @@ function stylesheets(dir: string): string[] {
 }
 
 describe('type in the component stylesheets', () => {
-  const files = stylesheets(ROOT);
+  const files = ['components', 'botPlugins'].flatMap((d) => stylesheets(join(SRC, d)));
 
   it('finds the page stylesheets', () => {
-    const names = files.map((f) => relative(ROOT, f));
-    expect(names).toEqual(expect.arrayContaining(['bots/bots.css', 'places/place.css', 'places/needs/needs.css']));
+    const names = files.map((f) => relative(SRC, f).replace(/\\/g, '/'));
+    expect(names).toEqual(expect.arrayContaining(['components/bots/bots.css', 'components/places/place.css', 'components/places/needs/needs.css', 'botPlugins/publishing/publish.css']));
   });
 
   it('every step has a size and a line height in index.css: an undefined one falls back silently', () => {
-    const app = readFileSync(join(ROOT, '..', 'index.css'), 'utf8');
+    const app = readFileSync(join(SRC, 'index.css'), 'utf8');
     const missing = STEPS.flatMap((s) => [`--text-${s}:`, `--text-${s}--line-height:`]).filter((v) => !app.includes(v));
     expect(missing).toEqual([]);
   });
 
-  it.each(files.map((f) => [relative(ROOT, f), f]))('%s uses only the type steps, 400 and 600', (_name, file) => {
+  it.each(files.map((f) => [relative(SRC, f), f]))('%s uses only the type steps, 400 and 600', (_name, file) => {
     expect(typeFaults(readFileSync(file, 'utf8'))).toEqual([]);
   });
 

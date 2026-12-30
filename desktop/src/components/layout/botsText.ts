@@ -8,7 +8,7 @@
  * A review Bot's view of a change (`view` of a review row, design 2026-12-08-bots-review §3.2)
  * is said the same way: by its code, else as the backend sent it.
  *
- * @exports statusReason, failureWords, botsLoadError, reviewViewWords, KNOWN_STATUS_CODES,
+ * @exports statusReason, didNotStart, whyNotStarted, failureWords, botsLoadError, reviewViewWords, KNOWN_STATUS_CODES,
  *   REVIEW_INPUT
  */
 import { isApiError } from '../../services/api';
@@ -18,7 +18,12 @@ export type T = (k: string, o?: Record<string, unknown>) => string;
 
 /** The status codes the page translates (core/bots/runner.STATUS_CODES). */
 export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unchecked', 'changed',
-  'no_sop', 'no_method', 'paused', 'connecting', 'online', 'working', 'offline', 'no_input', 'no_model'] as const;
+  'no_sop', 'no_method', 'paused', 'connecting', 'online', 'working', 'offline', 'no_input', 'no_model', 'failed_to_load'] as const;
+
+/** SwarmAI could not start this Bot: nothing of its page is loaded (design 2026-12-30-bots-as-plugins). */
+export const didNotStart = (bot: Pick<BotCard, 'status_code'> | undefined): boolean => bot?.status_code === 'failed_to_load';
+/** What went wrong there, as the backend has it. */
+export const whyNotStarted = (bot: Pick<BotCard, 'status_params' | 'status_reason'>): string => String(bot.status_params?.reason ?? '') || bot.status_reason;
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 
@@ -62,6 +67,8 @@ export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' 
     case 'changed':
       return t('ui.BotsOverlay.reason_changed', {
         kinds: strings(p.kinds).map((k) => t(`ui.BotsOverlay.record_${k}`, { defaultValue: k })).join(', ') });
+    case 'failed_to_load':
+      return t('ui.BotsOverlay.reason_failed_to_load', { reason: whyNotStarted(bot) });
     case 'definition_problems':
       return t('ui.BotsOverlay.reason_definition_problems', { problems: strings(p.problems).join('; ') });
     case 'no_method':

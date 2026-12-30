@@ -17,16 +17,17 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { ApiError } from '../../../../services/api';
-import { socialService, type Note, type SocialPage } from '../../../../services/social';
-import { overlayQuery } from '../../../layout/overlayQueries';
-import i18n from '../../../../i18n';
-import { publishes } from '../../roster';
-import { copyToClipboard } from '../../../../utils/clipboard';
-import { openBots, row, said, serve, writeNow } from '../../__tests__/harness';
+import { ApiError } from '../../../services/api';
+import { socialService, type Note, type SocialPage } from '../social';
+import { overlayQuery } from '../../../components/layout/overlayQueries';
+import i18n from '../../../i18n';
+import { line } from '../row';
+import { copyToClipboard } from '../../../utils/clipboard';
+import { openBots, row, said, serve, writeNow } from '../../../components/bots/__tests__/harness';
 import { BODY, ago, comment, finding, full, note, page, readsOfPub1, run, topic, whole, window_ } from './fixtures';
+import { pageQuery } from '../queries';
 
-vi.mock('../../../../utils/clipboard', () => ({ copyToClipboard: vi.fn(async () => true) }));
+vi.mock('../../../utils/clipboard', () => ({ copyToClipboard: vi.fn(async () => true) }));
 const byId = (id: string) => screen.getByTestId(id);
 const none = (id: string) => expect(screen.queryByTestId(id)).toBeNull();
 const refusal = (status: number, detail: unknown) => new ApiError({ code: 'X', message: 'why', status, data: { detail } } as never, status);
@@ -224,7 +225,7 @@ describe('the one card, by state', () => {
     const { qc } = open(only(note('n-1')));
     expect(await screen.findByTestId('publish-note')).toHaveAttribute('data-item-id', 'n-1');
     state = { ...state, notes: [note('n-2', { made_at: new Date(Date.now() + 1000).toISOString() }), ...state.notes] };
-    await act(async () => { await qc.invalidateQueries({ queryKey: overlayQuery.socialPage('xiaohongshu').queryKey }); });
+    await act(async () => { await qc.invalidateQueries({ queryKey: pageQuery('xiaohongshu').queryKey }); });
     expect(await screen.findByTestId('bot-rest-ready')).toBeTruthy();
     expect(byId('publish-note')).toHaveAttribute('data-item-id', 'n-1');
   });
@@ -423,7 +424,7 @@ describe('changing a note in place', () => {
     await screen.findByTestId('publish-title');
     notes['n-1'] = { title: 'Changed in a chat', edited_at: 'v2' };
     state = only(note('n-1', { title: 'Changed in a chat', edited_at: 'v2' }));
-    await act(async () => { await qc.refetchQueries({ queryKey: overlayQuery.socialPage('xiaohongshu').queryKey }); });
+    await act(async () => { await qc.refetchQueries({ queryKey: pageQuery('xiaohongshu').queryKey }); });
     await waitFor(() => expect(byId('publish-title')).toHaveValue('Changed in a chat'));
   });
 
@@ -514,7 +515,7 @@ describe('what a chat gets', () => {
     fireEvent.click(await screen.findByTestId(button));
     const [prompt, how] = onDispatch.mock.calls[0];
     expect(how).toEqual({ autoSend: false });
-    expect(prompt).toContain(`py -m scripts.social note show ${published ?? 'n-1'}`);
+    expect(prompt).toContain(`py -m bot_plugins.publishing.cli note show ${published ?? 'n-1'}`);
     expect(prompt).toContain(state.notes.find((n) => n.id === (published ?? 'n-1'))!.title);
     expect(prompt.endsWith(ending)).toBe(true);
   });
@@ -522,7 +523,7 @@ describe('what a chat gets', () => {
   it('"my own topic" names the command that adds one', async () => {
     const { onDispatch } = open(full());
     fireEvent.click(await screen.findByTestId('publish-own-topic'));
-    expect(onDispatch.mock.calls[0][0]).toContain('py -m scripts.social topic add');
+    expect(onDispatch.mock.calls[0][0]).toContain('py -m bot_plugins.publishing.cli topic add');
     expect(onDispatch.mock.calls[0][1]).toEqual({ autoSend: false });
   });
 });
@@ -751,7 +752,7 @@ describe('numbers', () => {
     expect(await screen.findByTestId('publish-take-back')).toBeTruthy();
     const read = { ...readsOfPub1[2], day: 1 };
     state = { ...state, notes: state.notes.map((n) => (n.id === 'pub-0' ? { ...n, last_read: read } : n)) };
-    await act(async () => { await qc.invalidateQueries({ queryKey: overlayQuery.socialPage('xiaohongshu').queryKey }); });
+    await act(async () => { await qc.invalidateQueries({ queryKey: pageQuery('xiaohongshu').queryKey }); });
     await waitFor(() => expect(byId('publish-numbers').textContent).toContain('2,140'));
     none('publish-take-back');
   });
@@ -763,7 +764,7 @@ describe('numbers', () => {
     await waitFor(() => expect(said(screen.getByTestId('publish-comment'))).toBe('Comment c-9Not answered'));
     notes['pub-1'] = { comments: [comment('c-9')] };
     state = { ...state, learning: false };
-    await act(async () => { await qc.invalidateQueries({ queryKey: overlayQuery.socialPage('xiaohongshu').queryKey }); });
+    await act(async () => { await qc.invalidateQueries({ queryKey: pageQuery('xiaohongshu').queryKey }); });
     await waitFor(() => expect(said(screen.getByTestId('publish-comment'))).toBe('Comment c-9QuestionNot answered'));
   });
 
@@ -920,8 +921,8 @@ describe('in the list of Bots', () => {
   });
 
   it.each([[{ uploading: 1, comments: 2 }, 'Waiting for you to publish'], [{ today: 'writing', comments: 2 }, 'Writing'], [{ today: 'done', comments: 2 }, 'Today\'s is out'], [{ today: 'none' }, 'No post today'],
-    [{ today: 'open', comments: 1 }, '1 comment to answer'], [{ today: 'open' }, '']])('its line for %o', (params, line) => {
-    expect(publishes({ ...ROW, status_params: params }, i18n.t.bind(i18n))).toBe(line);
+    [{ today: 'open', comments: 1 }, '1 comment to answer'], [{ today: 'open' }, '']])('its line for %o', (params, words) => {
+    expect(line({ ...ROW, status_params: params }, i18n.t.bind(i18n))).toBe(words);
   });
 });
 

@@ -7,14 +7,13 @@
  * An address of a picture or a film is made from ids the backend issued. What the Bot holds is
  * the person's: each read carries their caller key, and a picture's address the note's own (`media`).
  *
- * @exports socialService, pictureUrl, filmUrl, PUBLISH_PLATFORMS, isPublisher, and the shapes
+ * @exports socialService, pictureUrl, filmUrl, PUBLISH_PLATFORMS, and the shapes
  */
-import api from './api';
-import { getApiBaseUrl } from './tauri';
+import api from '../../services/api';
+import { getApiBaseUrl } from '../../services/tauri';
 
 /** The platforms this app has a page for: each id is also its Bot's id. */
 export const PUBLISH_PLATFORMS = ['xiaohongshu'] as const;
-export const isPublisher = (bot: string): boolean => (PUBLISH_PLATFORMS as readonly string[]).includes(bot);
 
 export interface Coded { code: string; params?: Record<string, unknown> }
 
