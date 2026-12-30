@@ -75,6 +75,8 @@ desktop = [
 # its message and its author fields, for secrets and for internal names (the person's own
 # list lives outside this repository: SWARM_DATA_DIR/internal-terms.txt, which SHIP sets for
 # every scan; a missing list holds the push, an empty one checks the generic patterns only).
+# The scans that take {origin} or {range} also read a landing's own commits before it lands
+# (ship_engine.landing_finding), so a finding stops its author, not everyone at the push.
 scans = [
   "python scripts/security_scan.py",
   "python scripts/ship_range_scan.py secrets {origin}..HEAD",

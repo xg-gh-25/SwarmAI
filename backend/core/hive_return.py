@@ -1690,6 +1690,11 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
     if c.returncode != 0 or not _SHA_RE.fullmatch(new):
         logger.warning("hive_return: commit-tree failed: %s", c.stderr.decode("utf-8", "replace")[:300])
         raise ReturnError("the landing commit could not be made")
+    from core.ship_engine import landing_finding
+    found = landing_finding(repo, branch, head, new)
+    if found:
+        raise ReturnError(f"{found}\nFor a finding in the message give another summary; for one in a file send "
+                          f"the run back with the correction, or land it by hand from {state['ref']}{by_hand}.")
     # the merge below moves whatever is checked out: the person may have switched branches
     # while this landing waited for the lock or built its commit
     if _target_branch(repo, None) != branch:

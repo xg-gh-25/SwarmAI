@@ -983,6 +983,38 @@ def _run_scans(repo: Path, tip: str, origin: str, scans: "tuple[str, ...]", key:
     return {"ok": all(e["exit"] == 0 for e in exits), "exits": exits, "at": int(time.time())}
 
 
+def landing_finding(repo: "str | Path", branch: str, base: str, tip: str) -> Optional[str]:
+    """Why the commits ``base..tip`` may not land on *branch* yet: what the repository's
+    range scans (the ``[ship] scans`` that take ``{origin}`` or ``{range}``; a scan of the
+    whole tree is slow and waits for the push) found in them, or None. A finding then stops
+    its author while the commit can still be rewritten; at the push it holds every landing
+    above it too (32 of 1469 landings here, 44 others waiting behind them).
+
+    It catches mistakes and decides nothing: the scan before the push is unchanged, so only a
+    finding (exit 1) speaks, and a scan that cannot run says nothing. Only where SHIP pushes
+    *branch*. Blocking: git and the scans' processes."""
+    from core import ship_policy
+    from core.repo_pipeline_config import ship_settings
+    repo, branch = Path(repo), branch.removeprefix("refs/heads/")
+    try:
+        if not ship_policy.grants_push(repo, branch):
+            return None
+        settings, _problems = ship_settings(repo, base)
+        scans = tuple(s for s in settings.scans if "{origin}" in s or "{range}" in s)
+        if not scans or unknown_placeholders(scans):
+            return None
+        r = _run_scans(repo, tip, base, scans, "landing-" + _scan_key(tip, base, scans),
+                       settings.scan_path, _rule_paths(repo, base, settings))
+        said = [_clean(line, 300) for e in r["exits"] if e["exit"] == 1
+                for line in Path(e["log"]).read_text(encoding="utf-8", errors="replace").splitlines()]
+    except Exception:  # noqa: BLE001 — the scan before the push decides; this one never stops a landing by failing
+        logger.warning("ship_engine: the landing on %s was not scanned", repo.name, exc_info=True)
+        return None
+    return "\n".join(["the exposure scans found something in what this lands; nothing was merged. Rewrite "
+                      "the commit with neutral text, or put a false positive's fingerprint, with its "
+                      "reason, in the repository's allowlist in this same landing.", *said[:40]]) if said else None
+
+
 def _looked(missing: "list[str]", scan_path: "tuple[str, ...]", repo: Optional[Path]) -> "list[str]":
     """Each missing program with where it was looked for (the hold's why and its facts, so
     the wake names the same place; repo config and Host facts only)."""

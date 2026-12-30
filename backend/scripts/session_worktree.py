@@ -295,6 +295,11 @@ def land(path: str) -> dict:
                       "git's reason and run land again: " + rw._stopped(p))
     head = _out(wt, "rev-parse", "HEAD")
     try:
+        # before the lock: a finding stops its author here, not everyone at SHIP's push
+        from core.ship_engine import landing_finding
+        found = landing_finding(main, base, target if rebased else _sits_on(main, head, base, target), head)
+        if found:
+            raise Refused(found)
         with _landing(main):
             out = _merge(main, wt, branch, base, local, target, where, head, rebased, common)
     except Refused as exc:
