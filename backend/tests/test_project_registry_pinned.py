@@ -30,10 +30,10 @@ class TestGetPinnedProjects:
         assert pr.get_pinned_projects() == ["SwarmAI", "Alpha", "Zeta"]
 
     def test_no_name_is_pinned_by_code(self, monkeypatch, tmp_path):
-        """A project called AIDLC or CMHK_SalesIntel is not pinned unless it says so."""
+        """A project called AIDLC or Customer_SalesIntel is not pinned unless it says so."""
         from core import project_registry as pr
         projects = tmp_path / "Projects"
-        for n in ("SwarmAI", "AIDLC", "CMHK_SalesIntel"):
+        for n in ("SwarmAI", "AIDLC", "Customer_SalesIntel"):
             _project(projects, n)
         monkeypatch.setattr(pr, "get_projects_dir", lambda: projects)
         assert pr.get_pinned_projects() == ["SwarmAI"]

@@ -100,10 +100,10 @@ class TestBuildHealthMap:
     def test_map_keys_are_subset_of_skill_names(self):
         # Gate-1 BLOCK-3: the map must NOT contain a metrics-only skill that is not in the
         # visible skill_names list (else an internal/filtered skill leaks via a map key).
-        stats = [_stats(name="s_used"), _stats(name="s_cmhk_internal")]
-        m = build_health_map(stats, ["s_used"])  # s_cmhk_internal NOT in visible list
+        stats = [_stats(name="s_used"), _stats(name="s_acme_internal")]
+        m = build_health_map(stats, ["s_used"])  # s_acme_internal NOT in visible list
         assert set(m.keys()) == {"s_used"}
-        assert "s_cmhk_internal" not in m
+        assert "s_acme_internal" not in m
 
     def test_detail_fields_present_for_drawer(self):
         stats = [_stats(name="s_used", last_used="2026-08-01")]

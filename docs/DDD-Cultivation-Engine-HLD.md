@@ -139,7 +139,7 @@ by adding a brain "type" — and never by adding a seventh section.
 | DDD | Governs | Read-out |
 |-----|---------|----------|
 | **AIDLC** | 1..N derived `code-repo` assets (e.g. a bound preset repo) | knowledge-primary — value is intrinsic (the AIDLC methodology stands alone) yet it also governs repos |
-| **CMHK_SalesIntel** | a `data-source` (semantic contract + MCP) + its own `skill-set` | data-agent — value is the data-caliber moat |
+| **Customer_SalesIntel** | a `data-source` (semantic contract + MCP) + its own `skill-set` | data-agent — value is the data-caliber moat |
 | **SwarmAI** | the SwarmAI product `code-repo` | code-repo brain — value is the product source it governs |
 
 ---
@@ -230,7 +230,7 @@ rewrites are designed-not-yet-built (see Paradigm doc §3.7).*
 version-lock, branch, deploy-pipeline reference, review path, refresh policy. **All DATA** —
 executed *via* ④ capabilities; the deploy pipeline itself runs on Amazon infra, referenced
 here, never run by the DDD. This is the `0..N` governed-asset set (§3.4) made concrete.
-**GOVERN.** *Live — declared per DDD (e.g. CMHK_SalesIntel's `data-source` asset; SwarmAI's
+**GOVERN.** *Live — declared per DDD (e.g. Customer_SalesIntel's `data-source` asset; SwarmAI's
 `code-repo`).*
 
 ### ⑥ Code-Intel Refresher — *how this brain keeps its code-graph fresh*

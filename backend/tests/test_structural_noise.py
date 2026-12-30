@@ -52,7 +52,7 @@ class TestStructuralNoise:
             "This is what you are currently showing the user in the app (a request-time snapshot)") is True
         # (b) build-log / gradle / brazil output
         assert structural_noise(
-            "> Configure project : BrazilPlugin was loaded for project 'IVTHubClientConfig'") is True
+            "> Configure project : BrazilPlugin was loaded for project 'ServiceHubClientConfig'") is True
         assert structural_noise("> Task :writeBrazilEnvironment Wrote Brazil environment variables") is True
         # (c) raw conversation carrying an attachment marker
         assert structural_noise(

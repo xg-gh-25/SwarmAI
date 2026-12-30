@@ -176,7 +176,7 @@ class TestDeepCheck:
 
 
 class TestDddCompleteness:
-    """DDD 4-doc completeness detection — the gap that let CMHK_SalesIntel
+    """DDD 4-doc completeness detection — the gap that let Customer_SalesIntel
     sit with only IMPROVEMENT.md (3 missing docs) for >1 month unwarned."""
 
     def test_half_created_project_warns(self, hook, workspace):

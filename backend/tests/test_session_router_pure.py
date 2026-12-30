@@ -91,7 +91,7 @@ class TestDddRuntimeInjection:
     _inject_ddd_for_active_project (no mock of the function under test).
 
     ENV-INDEPENDENT (run_20bd4a7b follow-up): previously these named the real
-    CMHK_SalesIntel project and only passed where its DDD docs happened to exist
+    Customer_SalesIntel project and only passed where its DDD docs happened to exist
     on the developer's disk — a hidden host coupling AND a leak class (a
     git-tracked test naming a real private customer). The autouse fixture below
     now builds SYNTHETIC projects in a tmp dir and points the recall root at it

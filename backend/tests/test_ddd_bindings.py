@@ -180,7 +180,7 @@ def test_reject_non_list_bindings(tmp_path: Path):
 
 
 def test_a_manifest_that_binds_no_repo_loads_as_zero_bindings(tmp_path: Path):
-    """A DDD that governs a skill-set, jobs or nothing (CMHK_SalesIntel,
+    """A DDD that governs a skill-set, jobs or nothing (Customer_SalesIntel,
     GitHub_Community, PhysicalAI) has a valid bindings.yaml with governed_assets but
     no ``bindings:`` array: it binds no repo, it is not malformed. Every reader
     (repo_changes, needs_human_review, classify_project) then sees zero bindings
@@ -615,8 +615,8 @@ def test_delivery_group_takes_a_version_set_name_and_refuses_free_text():
     from pydantic import ValidationError
     from core.ddd_bindings import DeliveryContract
     base = {"remote_kind": "code-amazon-cr", "build_system": "brazil", "branch": "mainline"}
-    c = DeliveryContract(**base, delivery_group="CMHKMatrixService/development")
-    assert c.delivery_group == "CMHKMatrixService/development"
+    c = DeliveryContract(**base, delivery_group="AcmeService/development")
+    assert c.delivery_group == "AcmeService/development"
     assert DeliveryContract(**base, delivery_group="vs1").delivery_group == "vs1"
     for bad in ("two words", "/leading-slash", "a:b", ""):
         with pytest.raises(ValidationError):

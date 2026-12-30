@@ -742,7 +742,7 @@ class ContextHealthHook:
             findings += self._check_self_report_drift(context_dir)
 
         # 13. DDD completeness — detect HALF-CREATED projects (≥1 but <4 standard
-        #     DDD docs). This is the gap that let CMHK_SalesIntel sit with only
+        #     DDD docs). This is the gap that let Customer_SalesIntel sit with only
         #     IMPROVEMENT.md (3 missing docs) for >1 month unwarned: cultivation
         #     checks CONTENT freshness, the (now-removed) project-section
         #     writer silently skipped missing docs, and nothing checked

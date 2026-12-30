@@ -156,7 +156,7 @@ Done means: <acceptance>
 拒绝时说明是哪一条，不悄悄换地方跑：
 
 - Brain 存在，有 `project-agent.yaml`，`project_agent.validate` 没有问题，`status: reviewed`，`placements` 里有 `hive`。
-- 简报能打出来：白名单里的文档都不在写入中，大小不超过上限。上限拟定 20 MB。实测文本部分 SwarmAI 约 5 MB、CMHK_SalesIntel 约 1 MB、SecDLC 约 0.75 MB、itsdangerous 56 KB。
+- 简报能打出来：白名单里的文档都不在写入中，大小不超过上限。上限拟定 20 MB。实测文本部分 SwarmAI 约 5 MB、Customer_SalesIntel 约 1 MB、SecDLC 约 0.75 MB、itsdangerous 56 KB。
 - `bindings.yaml` 里要用的每个仓库都有 Hive 拉得到的远端，`task_repos.parse` 通过。
 - 带了 `--acceptance`。
 - 目标 Hive 能接收简报（§4 的接口存在），而且没有同一个 Brain 用别的简报在跑的 run。
@@ -202,6 +202,6 @@ Done means: <acceptance>
 
 1. **方向：** 简报装进 Hive 自己的 `Projects/<brain>/`（r2），代价是 Hive 自己对这个 Brain 的认知写入会被下一次安装覆盖（§6）。r1 的独立目录方案因为要改约 65 处路径，已经放弃。我建议按 r2 做。
 2. **能不能派到 Hive：** 只看 Project Agent，即人审成 `reviewed` 并写了 `hive`。不另设名单，也不看 `distribution`。我建议这样，规则只有一处。
-3. **没有定义的 Brain：** 先用 s_project-manager 给常用的几个（SwarmAI、SecDLC、CMHK_SalesIntel）生成草稿给你审，itsdangerous 也请你审一遍。派发时不提供"只带 DDD、不带走法"的降级。我建议这样：没有定义，就不知道该怎么交付。
+3. **没有定义的 Brain：** 先用 s_project-manager 给常用的几个（SwarmAI、SecDLC、Customer_SalesIntel）生成草稿给你审，itsdangerous 也请你审一遍。派发时不提供"只带 DDD、不带走法"的降级。我建议这样：没有定义，就不知道该怎么交付。
 4. **领域 skill：** v1 只把 SKILL.md 当文档放进简报（agent 读了照做），还是在 Hive 上注册成真的 skill。我建议 v1 只当文档。
 5. **Hive 上的简报文件要不要设成只读权限：** 设了以后，Hive 自己的 cultivation 写这个 Brain 会失败并留下 ERROR，这样能看出第二个大脑在哪里还想写。不设的话，写入会被下一次安装悄悄覆盖。我建议设只读，让问题看得见。

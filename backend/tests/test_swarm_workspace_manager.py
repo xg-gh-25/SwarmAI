@@ -977,18 +977,18 @@ class TestPrivacyGitignoreAndUntrack:
         Projects/SwarmAI is NOT — verifies the Projects/* + !SwarmAI pattern."""
         ws = os.path.join(temp_dir, "SwarmWS")
         os.makedirs(os.path.join(ws, "Projects", "SwarmAI"))
-        os.makedirs(os.path.join(ws, "Projects", "CMHK_Private"))
+        os.makedirs(os.path.join(ws, "Projects", "Customer_Private"))
         (Path(ws) / ".gitignore").write_text(GITIGNORE_CONTENT, encoding="utf-8")
         self._init_git(ws)
         (Path(ws) / "Projects" / "SwarmAI" / "PRODUCT.md").write_text("x", encoding="utf-8")
-        (Path(ws) / "Projects" / "CMHK_Private" / "PRODUCT.md").write_text("y", encoding="utf-8")
+        (Path(ws) / "Projects" / "Customer_Private" / "PRODUCT.md").write_text("y", encoding="utf-8")
 
         def _ignored(rel: str) -> bool:
             return subprocess.run(
                 ["git", "check-ignore", "-q", rel], cwd=ws, timeout=30
             ).returncode == 0
 
-        assert _ignored("Projects/CMHK_Private/PRODUCT.md") is True
+        assert _ignored("Projects/Customer_Private/PRODUCT.md") is True
         assert _ignored("Projects/SwarmAI/PRODUCT.md") is False
         assert _ignored(".context/MEMORY.md") is True
 
@@ -999,10 +999,10 @@ class TestPrivacyGitignoreAndUntrack:
         + personal .context from the index, while Projects/SwarmAI + Knowledge
         stay tracked."""
         ws = os.path.join(temp_dir, "SwarmWS")
-        for d in ("Projects/SwarmAI", "Projects/CMHK_Private", ".context", "Knowledge"):
+        for d in ("Projects/SwarmAI", "Projects/Customer_Private", ".context", "Knowledge"):
             os.makedirs(os.path.join(ws, d), exist_ok=True)
         (Path(ws) / "Projects" / "SwarmAI" / "P.md").write_text("s", encoding="utf-8")
-        (Path(ws) / "Projects" / "CMHK_Private" / "P.md").write_text("c", encoding="utf-8")
+        (Path(ws) / "Projects" / "Customer_Private" / "P.md").write_text("c", encoding="utf-8")
         (Path(ws) / ".context" / "MEMORY.md").write_text("m", encoding="utf-8")
         (Path(ws) / ".context" / "SOUL.md").write_text("soul", encoding="utf-8")
         (Path(ws) / "Knowledge" / "n.md").write_text("k", encoding="utf-8")
@@ -1018,7 +1018,7 @@ class TestPrivacyGitignoreAndUntrack:
             ["git", "ls-files"], cwd=ws, capture_output=True, text=True, timeout=30
         ).stdout
         # private content untracked
-        assert "Projects/CMHK_Private/P.md" not in tracked
+        assert "Projects/Customer_Private/P.md" not in tracked
         assert ".context/MEMORY.md" not in tracked
         # public / framework content STILL tracked
         assert "Projects/SwarmAI/P.md" in tracked
@@ -1028,9 +1028,9 @@ class TestPrivacyGitignoreAndUntrack:
     def test_rm_cached_keeps_disk_files(self, temp_dir):
         """AC4: untracking is --cached only — private files remain on disk."""
         ws = os.path.join(temp_dir, "SwarmWS")
-        os.makedirs(os.path.join(ws, "Projects", "CMHK_Private"))
+        os.makedirs(os.path.join(ws, "Projects", "Customer_Private"))
         os.makedirs(os.path.join(ws, ".context"))
-        priv = Path(ws) / "Projects" / "CMHK_Private" / "P.md"
+        priv = Path(ws) / "Projects" / "Customer_Private" / "P.md"
         mem = Path(ws) / ".context" / "MEMORY.md"
         priv.write_text("secret", encoding="utf-8")
         mem.write_text("mem", encoding="utf-8")
@@ -1048,7 +1048,7 @@ class TestPrivacyGitignoreAndUntrack:
     def test_migration_fail_open_non_git(self, temp_dir):
         """AC3: running the untrack in a non-git dir must not raise."""
         ws = os.path.join(temp_dir, "SwarmWS")
-        os.makedirs(os.path.join(ws, "Projects", "CMHK_Private"))
+        os.makedirs(os.path.join(ws, "Projects", "Customer_Private"))
         # no git init
         SwarmWorkspaceManager()._untrack_private_content(ws)  # must not raise
 
@@ -1067,8 +1067,8 @@ class TestPrivacyGitignoreAndUntrack:
     def test_migration_idempotent(self, temp_dir):
         """AC5: a second run is a no-op (marker gate) and does not raise."""
         ws = os.path.join(temp_dir, "SwarmWS")
-        os.makedirs(os.path.join(ws, "Projects", "CMHK_Private"))
-        (Path(ws) / "Projects" / "CMHK_Private" / "P.md").write_text("c", encoding="utf-8")
+        os.makedirs(os.path.join(ws, "Projects", "Customer_Private"))
+        (Path(ws) / "Projects" / "Customer_Private" / "P.md").write_text("c", encoding="utf-8")
         self._init_git(ws)
         subprocess.run(["git", "add", "-A"], cwd=ws, timeout=30)
         subprocess.run(["git", "commit", "-qm", "x"], cwd=ws, timeout=30)
