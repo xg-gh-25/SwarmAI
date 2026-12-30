@@ -869,6 +869,40 @@ def closed_state(rec: dict, dispatch_id: Optional[str] = None) -> Optional[str]:
     return None
 
 
+def cleared_screenshots(dispatch_id: str) -> list[str]:
+    """The paths of the run's acceptance screenshots that were deleted after its change was
+    accepted (core/hive_evidence). To look at only."""
+    return look(dispatch_id).get("cleared_screenshots") or []
+
+
+def mark_screenshot_cleared(dispatch_id: str, path: str) -> None:
+    def change(rec):
+        if not rec:                    # there is one, unreadable just now: never written over
+            raise OSError("the settle record cannot be read")
+        rec["cleared_screenshots"] = [*(rec.get("cleared_screenshots") or []), path]
+    _update(dispatch_id, change)
+
+
+def accepted_at(dispatch_id: str, rec: dict, parent_run: Optional[str] = None) -> Optional[str]:
+    """When the run's change was accepted, by its record *rec*: the time it settled as passed
+    with its commits landed. A child its lead run (*parent_run*) took (``set_handled``) counts
+    once that lead run completed, from then on. None for every other run (open, waiting for a
+    judgment, discarded, reverted, expired, its Hive gone, a repository's commits rejected) and
+    for a time that cannot be read. Blocking (file reads)."""
+    from core import hive_return, swarm_run
+    s = rec.get("settled") if isinstance(rec.get("settled"), dict) else {}
+    at = _iso(s.get("at"))
+    if at is None or any(st.get("status") == "rejected" for st in hive_return.states_of(dispatch_id)):
+        return None
+    if s.get("outcome") == "passed" and s.get("code") in (None, "landed"):
+        return s["at"]
+    if s.get("outcome") == "handled" and (rec.get("handled") or {}).get("by") == "lead":
+        lead, ended = swarm_run.lead(parent_run), swarm_run.last_change(parent_run)
+        if lead is not None and lead.status == "completed" and ended is not None:
+            return datetime.fromtimestamp(max(ended, at.timestamp()), timezone.utc).isoformat()
+    return None
+
+
 #: the stages a person sees (design 2026-10-31-swarm-out-run-review §1.2). ``closed``: the
 #: run ended without being accepted; ``why`` says how (``discarded``, ``reverted``,
 #: ``expired``, ``hive_gone``). One stage, because no reader treats those endings

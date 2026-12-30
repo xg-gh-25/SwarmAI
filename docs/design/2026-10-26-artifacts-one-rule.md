@@ -129,7 +129,7 @@ acceptance screenshots, they belong under Changes, and it must say so.
 **The rule** (`hive_files.acceptance_pictures`, the only place): a returned file
 (`deliverables/hive/<day>-<dispatch>/…`) is evidence and no product when it is a picture and
 its run also brought commits back (a `bundle` entry in the run's kept record, of any round:
-`hive_records.brought_commits`; what it was sent for comes from the dispatch log). Everything else stays a product: a document, page or film of
+`hive_records.brought_commits`; what it was sent for comes from the dispatch log). A note beside the files keeps the answer for when the record is gone (§2d). Everything else stays a product: a document, page or film of
 a code run; every file of a run without commits, or of one sent for an answer or a document
 (what that one committed was delivered from where it worked; the picture is what was asked for).
 
@@ -149,10 +149,58 @@ in the *Landed* section, which cannot tell), and when the pictures came back; by
 was before the change, so the words say when it was taken (while the change was checked), never
 that it shows the result. It is no changed file: the tab's count leaves it out.
 
-**Limits.** A run's kept record is removed 30 days after its last change
-(`hive_records.RETENTION_DAYS`); without it nothing tells whether the run changed code, and its
-pictures are listed as products again. The same without its line in the dispatch log. A picture a code task was asked to make outside the
-repository (a poster beside the change) is listed as evidence.
+The list's own top line has the number of pictures and goes to them: they are the last section,
+and a long list hides it (`changes-to-acceptance`; no control in the header).
+
+**Limits.** A run whose record was removed before there was a note says nothing about its
+pictures: they are listed as products and never cleared. A picture a code task was asked to make outside the
+repository (a poster beside the change) is listed as evidence, and cleared like it: star it to keep it.
+
+## 2d. Addendum 2026-12-30: acceptance screenshots are cleared 7 days after the acceptance
+
+The person: keep the acceptance screenshots 7 more days after the change was accepted, then
+delete the pictures and say 「截图已清理」 in their place; finished work is not deleted. Nothing had
+ever removed a returned file (measured on the person's files: 1,150 such pictures, 188 MB).
+
+**The note** (`core/hive_evidence`, `.acceptance.json` in the run's folder): the task's title and
+each returned picture with its sha256. A folder has one when its pictures are evidence (§2c): the
+run's record, which says so, goes 30 days after its last activity (`hive_records.RETENTION_DAYS`),
+the files stay. Written while there is a record: when files are placed, and for folders without
+one at every placement and before records are removed. `acceptance_pictures` is still the only
+place that is asked; it reads the note first. A returned file is never placed on the note.
+
+When the change was accepted is not in the note: the run's settle record has it, and nothing removes
+that. It also keeps what was cleared (`cleared_screenshots`): a folder brought back from a backup
+brings its old note along, and must not be cleared again.
+
+**What goes:** a picture the note lists, of a run whose change was accepted more than 7 days ago
+(`swarm_out_settle.accepted_at`: settled as passed, its commits landed and none rejected, at the
+time it was settled; a Swarm Run's child once its lead run took it and completed, from then on).
+**What stays:**
+
+- every other run's: open, waiting for a judgment, discarded, reverted, expired, its Hive gone,
+  a time that cannot be read, or a record that was gone before there was a note;
+- a picture the person starred or commented on (in any session), or whose bytes are no longer
+  the returned ones;
+- every picture of a folder that holds a page (`PAGES`), and each whose name without its extension
+  stands anywhere in a text file of the folder, as written or URL-decoded, a plain mention
+  included. A text file that cannot be read keeps them all;
+- everything that is no picture the run returned.
+
+*Rejected:* telling a picture a document shows from one it only mentions. There is always one
+more way to write a reference, and what the parser did not know would have been deleted; two
+reviews found their problems there. The rule above errs by keeping, and on the person's files it
+keeps about the same pictures. (A file with a zero byte near its start is taken for a binary one
+and not searched.)
+
+**When:** after a run's files were placed (`hive_files.place_pending`): no timer. Off the event
+loop, each run under the lock its files are placed under, not waited for; no new folder after 5 s,
+the rest at the next placement, in another order each time. No link is followed; folders left
+empty go. One log line (how many, how many MB); it never fails the placement. A picture is said
+to be cleared before it is removed, so a crash leaves at most that one where it is.
+
+**What is shown:** Changes keeps the run's group and says "Screenshots cleared" ("Other
+screenshots cleared" beside some that stayed); the run's own page leaves the files out.
 
 ## 3. Cost
 
@@ -161,7 +209,10 @@ verdict it follows: one `products.json`-free classification (path rules only). N
 on send or per token.
 
 §2c: no work without a picture under `deliverables/hive/`; else one short file per run and, when
-one brought commits, one read of the dispatch log, off the event loop.
+one without a note brought commits, one read of the dispatch log, off the event loop.
+
+§2d: at a placement only. Measured on 150 runs with 3,561 files: 0.8 s for the first pass (591
+pictures cleared), 0.1 s after that.
 
 §2b: a dict entry per Bash / file tool call; per watcher batch, off the event loop, the words
 of the running commands are looked up on disk; at a turn's end, only when the answer names

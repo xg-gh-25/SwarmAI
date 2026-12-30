@@ -459,15 +459,15 @@ def read(session_id: str, db_path: str, outputs: Iterable[dict] = (),
 
 def _acceptance(outputs: Iterable[dict], workspace: Optional[str]) -> list[dict]:
     """The acceptance screenshots among *outputs*, one group per run, the newest first:
-    ``{id, title, merged, at, pictures: [{path, absolutePath}]}``. ``title``: the task's;
+    ``{id, title, merged, at, pictures: [{path, absolutePath}], cleared}``. ``title``: the task's;
     ``merged``: ``_run_merged``, False says nothing; ``at``: when its newest picture came
-    back; ``path``: below the run's outputs folder, by name. A picture no longer there is
+    back; ``path``: below the run's outputs folder, by name; ``cleared``: how many were removed
+    after the change was accepted (core/hive_evidence). Any other picture no longer there is
     left out. What cannot be read leaves the file where it is without this rule, under
     Artifacts (``hive_files.acceptance_pictures``)."""
     from core.hive_files import run_file
     from core.product_registry import ProductRegistry
-    rows = {r["absolutePath"]: r for r in outputs
-            if run_file(r["absolutePath"]) and not r.get("deleted") and os.path.isfile(r["absolutePath"])}
+    rows = {r["absolutePath"]: r for r in outputs if run_file(r["absolutePath"])}
     if not rows or not workspace:
         return []
     try:
@@ -478,12 +478,17 @@ def _acceptance(outputs: Iterable[dict], workspace: Optional[str]) -> list[dict]
     groups: dict[str, dict] = {}
     for path, row in rows.items():
         of = facts[path]["evidence"]
-        if of is None:
+        here = os.path.isfile(path)
+        if of is None or (row.get("deleted") if here else not of.cleared):
             continue
         g = groups.setdefault(of.run, {"id": of.run, "title": of.title, "merged": _run_merged(of.run),
-                                       "at": "", "pictures": []})
-        g["at"] = max(g["at"], str(row.get("lastAt") or ""))
-        g["pictures"].append({"path": of.path.removeprefix(f"Outputs/{of.run}/"), "absolutePath": path})
+                                       "at": "", "pictures": [], "cleared": 0})
+        # its removal may be a later write of the row (the workspace watcher saw it go)
+        g["at"] = max(g["at"], str(row.get("lastAt" if here else "firstAt") or ""))
+        if here:
+            g["pictures"].append({"path": of.path.removeprefix(f"Outputs/{of.run}/"), "absolutePath": path})
+        else:
+            g["cleared"] += 1
     for g in groups.values():                 # by name, so before/x.png stands next to after/x.png
         g["pictures"].sort(key=lambda p: (os.path.basename(p["path"]), p["path"]))
     return sorted(groups.values(), key=lambda g: g["at"], reverse=True)

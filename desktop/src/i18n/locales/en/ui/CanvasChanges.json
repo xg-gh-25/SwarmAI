@@ -67,6 +67,10 @@
   "pictureGone": "This picture can't be shown. It may have been moved or deleted.",
   "moreScreenshots_one": "▸ {{count}} more screenshot",
   "moreScreenshots_other": "▸ {{count}} more screenshots",
+  "screenshotsCleared": "Screenshots cleared",
+  "otherScreenshotsCleared": "Other screenshots cleared",
+  "toAcceptance_one": "Go to the acceptance screenshot",
+  "toAcceptance_other": "Go to the {{count}} acceptance screenshots",
   "acceptanceOne": "Acceptance screenshot",
   "openPicture": "Open to zoom in or comment"
 }

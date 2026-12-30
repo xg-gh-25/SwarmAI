@@ -139,6 +139,8 @@ export interface AcceptanceRun {
   at: string;
   /** `path`: as the run named it */
   pictures: { path: string; absolutePath: string }[];
+  /** how many were removed, 7 days after the change was accepted (core/hive_evidence) */
+  cleared: number;
 }
 
 /** The session's Changes (core/session_changes.read). */

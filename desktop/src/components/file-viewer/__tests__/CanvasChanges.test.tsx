@@ -14,7 +14,8 @@
  * session replayed walks in (counts, "N not checked again", or "not known" after a restart)
  * and opens the run card's FeatureChecks view, and is absent without a replay; "Acceptance
  * screenshots" lists each Hive run's pictures under its task's title, says they are evidence,
- * counts none as a changed file and shows one on a click; an
+ * counts none as a changed file and shows one on a click, says when they were cleared, and is
+ * reached from the list's top line; an
  * empty session says so; the tab reads
  * Changes only; a newly opened file brings the Artifacts tab forward; the Changes
  * tab hides (never unmounts) the file viewer.
@@ -25,6 +26,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import { useState } from 'react';
+import { readFileSync } from 'node:fs';
 
 const artifacts = vi.fn();
 const changes = vi.fn();
@@ -440,6 +442,44 @@ describe('Changes tab (this session\'s transcript)', () => {
     expect(screen.getByTestId('changes-picture-gone')).toBeTruthy();
     fireEvent.click(rows[0]);                                                // the next one is asked for again
     expect(screen.getByTestId('changes-picture').getAttribute('alt')).toBe('after/changes-regular.png');
+  });
+
+  it('acceptance screenshots: once cleared the run stays and says so; what is left says the others were', async () => {
+    await load({ ...EMPTY, acceptance: [{ ...RUN, pictures: [], cleared: 2 }, { ...RUN, id: 'so_ba9876543210', cleared: 1 }, { ...RUN, id: 'so_aa9876543210', cleared: 0 }] });
+    render(<Tab />);
+    const [all, some, none] = await screen.findAllByTestId('changes-acceptance-run');
+    expect(all.textContent).toContain('Canvas: show what is not merged');
+    expect(within(all).getByTestId('changes-acceptance-cleared').textContent).toBe('Screenshots cleared');
+    expect(within(all).queryByTestId('changes-acceptance-picture')).toBeNull();
+    expect(within(some).getByTestId('changes-acceptance-cleared').textContent).toBe('Other screenshots cleared');
+    expect(within(some).getAllByTestId('changes-acceptance-picture')).toHaveLength(2);
+    expect(within(none).queryByTestId('changes-acceptance-cleared')).toBeNull();
+    expect(screen.queryByTestId('changes-to-acceptance')).toBeNull();          // they are the first section already
+    const words = (lang: string) => JSON.parse(readFileSync(`src/i18n/locales/${lang}/ui/CanvasChanges.json`, 'utf8'));
+    expect(words('zh').screenshotsCleared).toBe('截图已清理');
+  });
+
+  it('acceptance screenshots: the list\'s top line has their count and goes to them', async () => {
+    await load({ ...CHANGES, featureChecks: [FC], acceptance: [RUN] });
+    render(<Tab />);
+    const jump = await screen.findByTestId('changes-to-acceptance');
+    expect(jump.textContent).toBe('image2');
+    expect(jump.getAttribute('aria-label')).toBe('Go to the 2 acceptance screenshots');
+    expect(jump.parentElement).toBe(screen.getByTestId('changes-nav').firstElementChild);   // no line of its own
+    const nav = screen.getByTestId('changes-nav');
+    const section = screen.getByTestId('changes-acceptance-section').parentElement!;
+    Object.defineProperty(nav, 'offsetTop', { value: 10 });
+    Object.defineProperty(section, 'offsetTop', { value: 510 });
+    fireEvent.click(jump);
+    expect(nav.parentElement!.scrollTop).toBe(500);
+    expect(document.activeElement).toBe(section);
+  });
+
+  it('acceptance screenshots: nothing to go to once all were cleared', async () => {
+    await load({ ...CHANGES, acceptance: [{ ...RUN, pictures: [], cleared: 2 }] });
+    render(<Tab />);
+    expect((await screen.findByTestId('changes-acceptance-section')).textContent?.trim()).toBe('Acceptance screenshots');
+    expect(screen.queryByTestId('changes-to-acceptance')).toBeNull();
   });
 
   it('acceptance screenshots: no section without one', async () => {

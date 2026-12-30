@@ -481,6 +481,13 @@ class ProductRegistry:
         """Whether a product is stored under exactly *path* (no path is resolved here)."""
         return any(e.get("path") == path for e in self._read().get("products", []))
 
+    def starred(self) -> set[str]:
+        """The stored paths of the favorites. Raises when the store is there and cannot be
+        read: a caller about to delete a file must not take that for "none"."""
+        path = self._store_path()
+        rows = json.loads(path.read_text(encoding="utf-8"))["products"] if path.is_file() else []
+        return {e["path"] for e in rows if e.get("starred")}
+
     def set_starred(self, path: str, starred: bool) -> bool:
         """run_2b7230be: toggle the `starred` favorite flag on an EXISTING product row.
 

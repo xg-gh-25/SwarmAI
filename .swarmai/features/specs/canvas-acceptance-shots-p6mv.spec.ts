@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { freshTab, tabList } from './chat-helpers';
 
@@ -50,6 +51,35 @@ async function runsCameBack(page: Page, sid: string) {
   writeFileSync(join(data!, 'state', 'canvas_sessions', `${sid}.json`), JSON.stringify({ version: 1, rows, backfilled: true }));
 }
 
+/** The chat also checked features in eight repositories (as canvas-feature-checks-w3nq writes
+ *  it): enough above the screenshots that they start below the visible part of the list. */
+function checkedElsewhere(sid: string) {
+  const session = createHash('sha256').update(sid).digest('hex').slice(0, 12);
+  for (let i = 1; i <= 8; i++) {
+    const dir = join(process.env.SWARM_DATA_DIR!, 'feature_map', 'SwarmAI', `repo${i}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'ledger.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), feature: 'home-opens-a1b2', walk: 'opens',
+      project: 'regular', key: 'home-opens-a1b2::opens::regular', hash: 'h1', commit: 'abcdef0123456789', clean: true, code_tree: null,
+      checkout: `/checkouts/repo${i}`, trigger: 'replay', run: null, result: 'pass', reason: '', duration_s: 1, evidence: '', evidence_files: [], session })}\n`);
+  }
+}
+
+/** What the cleanup leaves 7 days after the change was accepted, and the run's record gone as it
+ *  is after 30: the pictures removed, the note beside the report that says what they were, and in
+ *  the settle record that they were cleared (backend/core/hive_evidence; its own tests run the
+ *  cleanup itself). */
+function cleared() {
+  const data = process.env.SWARM_DATA_DIR!;
+  const folder = join(data, 'SwarmWS', 'Projects', 'Atlas', 'deliverables', 'hive', `2026-12-29-${CODE}`);
+  for (const when of ['after', 'before']) rmSync(join(folder, 'Outputs', CODE, when), { recursive: true });
+  rmSync(join(data, 'state', 'swarm-out', 'records', CODE), { recursive: true });
+  const pictures = ['after', 'before'].map((when) => `Outputs/${CODE}/${when}/changes-regular.png`);
+  writeFileSync(join(folder, '.acceptance.json'), JSON.stringify({ run: CODE, title: TASK,
+    pictures: Object.fromEntries(pictures.map((p) => [p, '0'.repeat(64)])) }));
+  const settle = join(data, 'state', 'swarm-out', 'settle', `${CODE}.json`);
+  writeFileSync(settle, JSON.stringify({ ...JSON.parse(readFileSync(settle, 'utf8')), cleared_screenshots: pictures }));
+}
+
 test('pictures that came back with a code change are its acceptance screenshots, under Changes', { tag: '@start:chat' }, async ({ page, request }) => {
   test.setTimeout(150_000);
   const { input } = await freshTab(page);
@@ -61,6 +91,7 @@ test('pictures that came back with a code change are its acceptance screenshots,
   const sid = sessions.find((s) => (s.title ?? '').includes('acceptance pictures walk'))?.id;
   expect(sid).toBeTruthy();
   await runsCameBack(page, sid!);
+  checkedElsewhere(sid!);
 
   await page.reload();                                          // the app starts again
   const mine = tabList(page).filter({ hasText: 'acceptance pictures walk' }).last();
@@ -81,6 +112,12 @@ test('pictures that came back with a code change are its acceptance screenshots,
   await expect(nav.getByTestId('changes-acceptance-note')).toContainText('evidence, not finished work');
   const run = nav.getByTestId('changes-acceptance-run');
   await expect(run).toHaveCount(1);
+  // a long list above them: the top line has their count and goes to them
+  await expect(run).not.toBeInViewport();
+  const jump = nav.getByTestId('changes-to-acceptance');
+  await expect(jump).toBeInViewport({ ratio: 1 });
+  await jump.click();
+  await expect(run.getByTestId('changes-acceptance-picture').first()).toBeInViewport({ ratio: 1 });
   await expect(run).toContainText(TASK);
   await expect(run.getByTestId('changes-acceptance-merged')).toHaveText('merged');
   await expect(run).not.toContainText('so_');
@@ -100,4 +137,15 @@ test('pictures that came back with a code change are its acceptance screenshots,
   await detail.getByTestId('changes-picture-open').click();
   await expect(page.getByTestId('image-stage').filter({ visible: true })).toBeVisible();
   await expect(page.getByTestId('canvas-tab-artifacts')).toContainText('2');
+
+  // later they are cleared: the run stays under Changes and says so, the report is untouched
+  cleared();
+  await page.getByTestId('canvas-tab-changes').click();
+  await page.getByTestId('canvas-changes-refresh').click();
+  await expect(run.getByTestId('changes-acceptance-cleared')).toHaveText('Screenshots cleared');
+  await expect(run).toContainText(TASK);
+  await expect(run.getByTestId('changes-acceptance-picture')).toHaveCount(0);
+  await page.getByTestId('canvas-tab-artifacts').click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'What was built' })).toHaveCount(1);
 });

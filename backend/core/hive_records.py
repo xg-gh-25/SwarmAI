@@ -1177,7 +1177,10 @@ async def pull(row: dict, inst: Any) -> dict:
 
 def sweep_host(now: Optional[float] = None) -> dict:
     """On this machine: remove kept records untouched for RETENTION_DAYS and stale
-    temporary files of interrupted pulls."""
+    temporary files of interrupted pulls. What they say of the pictures their runs brought back
+    is written next to those first (core/hive_evidence)."""
+    from core import hive_evidence
+    hive_evidence.keep_notes()
     return _sweep_dirs(_host_root(), DISPATCH_RE, time.time() if now is None else now)
 
 

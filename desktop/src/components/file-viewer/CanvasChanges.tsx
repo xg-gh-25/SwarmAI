@@ -21,8 +21,9 @@
  *     (design 2026-12-03-feature-map-evidence-retention-and-native-review §5.3);
  *   - Acceptance screenshots: per Hive run that brought commits back, the pictures it took
  *     while its change was checked, under the task's title and one line that says they are
- *     evidence; never counted as changed files; no section without one
- *     (design 2026-10-26-artifacts-one-rule §2c).
+ *     evidence; never counted as changed files; no section without one; the group stays, and
+ *     says so, once they were cleared (design 2026-10-26-artifacts-one-rule §2c, §2d). The
+ *     list's own top line has their count, which goes to them: they come last.
  * `ChangesDetail` is the content card below it (a turn file's diff, a landing's
  * commits and files, each file's diff from the landing's two trees, a repo's
  * feature checks as the run card shows them, `FeatureChecks`, or a screenshot fitted to the
@@ -355,6 +356,11 @@ function AcceptanceBlock({ run, selected, onSelect }: { run: AcceptanceRun; sele
           {more ? t('ui.CanvasChanges.fewer') : t('ui.CanvasChanges.moreScreenshots', { count: run.pictures.length - SHOWN })}
         </button>
       )}
+      {!!run.cleared && (
+        <div data-testid="changes-acceptance-cleared" className={NOTE}>
+          {t(run.pictures.length ? 'ui.CanvasChanges.otherScreenshotsCleared' : 'ui.CanvasChanges.screenshotsCleared')}
+        </div>
+      )}
     </div>
   );
 }
@@ -375,6 +381,8 @@ export function ChangesNav({ selected, onSelect }: {
   const { data, error, loading, sessionId } = useCanvasSession();
   // opening the tab re-reads (a landing made outside a turn shows up)
   useEffect(() => { void refreshCanvasChanges(); }, []);
+  const nav = useRef<HTMLDivElement>(null);
+  const shots = useRef<HTMLDivElement>(null);
   const msg = 'px-2 py-2 text-[12px] text-[var(--color-text-muted)]';
   if (!sessionId) return <div className={msg}>{t('ui.CanvasChanges.noSession')}</div>;
   const c = data?.changes;
@@ -397,32 +405,50 @@ export function ChangesNav({ selected, onSelect }: {
   }
   const key = changesKey(selected);
   const multiRepo = new Set([...unmerged, ...c.turns].flatMap((g) => g.files.map((f) => f.gitRoot))).size > 1;
+  const pictures = acceptance.reduce((n, r) => n + r.pictures.length, 0);
+  // the sections above the screenshots; the first one's line is the list's top line
+  const top = unmerged.length || unread.length ? 'notMerged' : c.turns.length ? 'filesChanged'
+    : c.landed.length || notes.length ? 'landed' : checks.length ? 'featureChecks' : null;
+  const toPictures = () => {
+    const list = nav.current?.parentElement;
+    if (!list || !shots.current) return;
+    // the list alone scrolls (scrollIntoView would move what is around it too)
+    list.scrollTop = shots.current.offsetTop - nav.current!.offsetTop;
+    shots.current.focus({ preventScroll: true });
+  };
+  const jump = (at: typeof top) => at === top && pictures > 0 && (
+    <button type="button" onClick={toPictures} data-testid="changes-to-acceptance"
+      title={t('ui.CanvasChanges.toAcceptance', { count: pictures })} aria-label={t('ui.CanvasChanges.toAcceptance', { count: pictures })}
+      className="ml-auto shrink-0 inline-flex items-center gap-1 px-1 rounded font-normal tabular-nums hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]">
+      <span className="material-symbols-outlined icon-xs" aria-hidden="true">image</span>{pictures}
+    </button>
+  );
   return (
-    <div data-testid="changes-nav" aria-busy={loading.changes}>
-      {(unmerged.length > 0 || unread.length > 0) && <div className={SECTION}>{t('ui.CanvasChanges.notMerged')}</div>}
+    <div ref={nav} data-testid="changes-nav" aria-busy={loading.changes}>
+      {(unmerged.length > 0 || unread.length > 0) && <div className={SECTION}>{t('ui.CanvasChanges.notMerged')}{jump('notMerged')}</div>}
       {unmerged.map((w) => <UnmergedBlock key={w.id} work={w} multiRepo={multiRepo} selected={selected} onSelect={onSelect} />)}
       {unread.map((u) => (
         <div key={`${u.repo}:${u.branch}`} data-testid="changes-unmerged-note" className={NOTE}>{t('ui.CanvasChanges.unmergedUnreadable', u)}</div>
       ))}
-      {c.turns.length > 0 && <div className={SECTION}>{t('ui.CanvasChanges.filesChanged')}</div>}
+      {c.turns.length > 0 && <div className={SECTION}>{t('ui.CanvasChanges.filesChanged')}{jump('filesChanged')}</div>}
       {c.turns.map((t) => <TurnBlock key={t.id} turn={t} multiRepo={multiRepo} selected={selected} onSelect={onSelect} />)}
       {c.olderTurns > 0 && <div data-testid="changes-older" className={NOTE}>{t('ui.CanvasChanges.olderTurns', { count: c.olderTurns })}</div>}
-      {(c.landed.length > 0 || notes.length > 0) && <div className={`${SECTION} mt-1`}>{t('ui.CanvasChanges.landed')}</div>}
+      {(c.landed.length > 0 || notes.length > 0) && <div className={`${SECTION} mt-1`}>{t('ui.CanvasChanges.landed')}{jump('landed')}</div>}
       {c.landed.map((l) => <LandingRow key={`${l.gitRoot}@${l.new}`} l={l} on={key === `${l.gitRoot}@${l.new}`} onSelect={onSelect} />)}
       {notes.map((n) => <div key={n} data-testid="changes-landed-note" className={NOTE}>{n}</div>)}
-      {checks.length > 0 && <div data-testid="changes-feature-section" className={`${SECTION} mt-1`}>{t('ui.CanvasChanges.featureChecks')}</div>}
+      {checks.length > 0 && <div data-testid="changes-feature-section" className={`${SECTION} mt-1`}>{t('ui.CanvasChanges.featureChecks')}{jump('featureChecks')}</div>}
       {checks.map((fc) => (
         <FeatureRepoRow key={fc.repo} fc={fc} on={key === changesKey({ kind: 'features', repo: fc.repo })} onSelect={onSelect} />
       ))}
       {acceptance.length > 0 && (
-        <>
+        <div ref={shots} tabIndex={-1} className="outline-none">
           <div data-testid="changes-acceptance-section" className={`${SECTION} mt-1`}>
-            {t('ui.CanvasChanges.acceptance')} <span data-testid="changes-acceptance-count" className="font-normal tabular-nums">{acceptance.reduce((n, r) => n + r.pictures.length, 0)}</span>
+            {t('ui.CanvasChanges.acceptance')} {pictures > 0 && <span data-testid="changes-acceptance-count" className="font-normal tabular-nums">{pictures}</span>}
           </div>
           <div data-testid="changes-acceptance-note" className="px-2 pb-1 text-[11.5px] text-[var(--color-text-muted)]">{t('ui.CanvasChanges.acceptanceNote')}</div>
-        </>
+          {acceptance.map((run) => <AcceptanceBlock key={run.id} run={run} selected={selected} onSelect={onSelect} />)}
+        </div>
       )}
-      {acceptance.map((run) => <AcceptanceBlock key={run.id} run={run} selected={selected} onSelect={onSelect} />)}
       {!c.scannedAll && (
         <div data-testid="changes-not-scanned" className={NOTE}>{t('ui.CanvasChanges.notScanned')}</div>
       )}

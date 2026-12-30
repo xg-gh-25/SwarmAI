@@ -495,9 +495,10 @@ features:
   - id: canvas-acceptance-shots-p6mv
     title: Screenshots a Hive took while it checked a code change stand under Changes, not among the Artifacts
     reach: In a chat that sent a code task to a Hive, open the Canvas once it came back with pictures; look at Artifacts, then at Changes, and click a picture
-    expect: Artifacts lists the report the run wrote and the picture another run was asked for, none of the screenshots; Changes lists them under Acceptance screenshots with the task's title, says they are evidence and that the change is merged, and counts no changed file; a click shows the picture as wide as the Canvas with its file name and the task's title above it, a click on that opens it in the viewer; the same after a restart
+    expect: Artifacts lists the report the run wrote and the picture another run was asked for, none of the screenshots; Changes lists them under Acceptance screenshots, reached from the top line of a long list, with the task's title, says they are evidence and that the change is merged, and counts no changed file; a click shows the picture as wide as the Canvas with its file name and the task's title above it, a click on that opens it in the viewer; the same after a restart; once they were cleared the task stays there and says Screenshots cleared, and the report is still among the Artifacts
     target: app
     owns:
+      - backend/core/hive_evidence.py
       - backend/core/hive_files.py
       - backend/core/session_changes.py
       - desktop/src/components/file-viewer/CanvasChanges.tsx

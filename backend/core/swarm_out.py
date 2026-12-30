@@ -4406,7 +4406,8 @@ async def run_result(dispatch_id: str) -> dict[str, Any]:
     answers = await asyncio.to_thread(swarm_out_actor.host_answers, dispatch_id)
     # every decision on the run, oldest first (design 2026-11-02-hive-run-decision-record §3)
     settle_rec = await asyncio.to_thread(swarm_out_settle.load, dispatch_id)
-    return {"dispatch_id": dispatch_id, "record": _shown_checks(rec), "host_answers": answers,
+    return {"dispatch_id": dispatch_id, "host_answers": answers,
+            "record": await asyncio.to_thread(_without_cleared, dispatch_id, _shown_checks(rec)),
             "decisions": swarm_out_record.entries(settle_rec), "ask_person": swarm_out_record.ask(settle_rec),
             # the protected files of each repository already taken back (never fetched for this)
             "reviews": await asyncio.to_thread(hive_return.reviews, dispatch_id)}
@@ -4422,6 +4423,22 @@ def _shown_checks(rec: Any) -> Any:
     checks = [{**c, "status": swarm_out_results.check_status(c.get("status"))} if isinstance(c, dict) else c
               for c in res["checks"]]
     return {**rec, "result": {**res, "checks": checks}}
+
+
+def _without_cleared(dispatch_id: str, rec: Any) -> Any:
+    """The record without the acceptance screenshots that were cleared after the change was
+    accepted (core/hive_evidence): their rows would open nothing. Blocking."""
+    from core import hive_files, swarm_out_settle
+    from core.project_registry import get_swarmws
+    cleared = swarm_out_settle.cleared_screenshots(dispatch_id)
+    if not cleared or not isinstance(rec, dict) or not isinstance(rec.get("result"), dict):
+        return rec
+    work = rec["result"].get("work") or {}
+
+    def gone(f: dict) -> bool:
+        of = hive_files.run_file(f.get("local") or "")
+        return of is not None and of.path in cleared and not Path(get_swarmws(), f["local"]).exists()
+    return {**rec, "result": {**rec["result"], "work": {**work, "files": [f for f in work.get("files") or [] if not gone(f)]}}}
 
 
 async def refresh_result(dispatch_id: str) -> dict[str, Any]:

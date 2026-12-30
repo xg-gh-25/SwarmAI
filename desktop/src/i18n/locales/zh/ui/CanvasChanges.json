@@ -67,6 +67,10 @@
   "pictureGone": "这张图片无法显示，可能已被移动或删除。",
   "moreScreenshots_one": "▸ 还有 {{count}} 张截图",
   "moreScreenshots_other": "▸ 还有 {{count}} 张截图",
+  "screenshotsCleared": "截图已清理",
+  "otherScreenshotsCleared": "其余截图已清理",
+  "toAcceptance_one": "看 {{count}} 张验收截图",
+  "toAcceptance_other": "看 {{count}} 张验收截图",
   "acceptanceOne": "验收截图",
   "openPicture": "打开，可以放大和评论"
 }

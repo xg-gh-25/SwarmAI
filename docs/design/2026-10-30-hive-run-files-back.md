@@ -62,6 +62,13 @@ and nothing here could open it.
    brought commits back: they are the change's acceptance screenshots and stand under Changes
    (since 2026-12-30, `2026-10-26-artifacts-one-rule.md` §2c).
 
+7. **Returned files stay, except acceptance screenshots** (since 2026-12-30,
+   `2026-10-26-artifacts-one-rule.md` §2d). After each placement, the screenshots of a change
+   accepted more than 7 days ago are removed (`core/hive_evidence`). Documents, pages, films and
+   the pictures of a run without commits are never removed. The run's folder also holds a small note,
+   `.acceptance.json`, that says what its pictures are once the run's record is gone; a returned
+   file is never placed on it.
+
 ## 3. Not changed
 
 - Code in repositories still comes back as commits (`hive_bundle` → `hive_return`).

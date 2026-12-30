@@ -4,8 +4,8 @@ docs/design/2026-10-26-artifacts-one-rule.md §2c).
 
 Questions: (1) does a session that answers for a code run list its report under Artifacts and
 its pictures under Changes, with the task's title; (2) does a run without commits, or one that
-returns a document, keep every file in Artifacts; (3) does a file stay in Artifacts when the
-run's record is gone or cannot be read; (4) do the Outputs page and All Chats give the same
+returns a document, keep every file in Artifacts; (3) does the note beside the files answer
+when the run's record is gone or cannot be read, and a file without one stay in Artifacts; (4) do the Outputs page and All Chats give the same
 answer; (5) do rows recorded before the rule, and a restart, read the same; (6) does another
 session never see them.
 
@@ -134,17 +134,21 @@ def test_a_document_a_page_or_a_film_of_a_code_run_is_no_picture(run):
 
 
 @pytest.mark.parametrize("damage", ["gone", "unreadable"])
-def test_without_a_readable_record_the_file_stays_in_artifacts(run, damage):
+@pytest.mark.parametrize("noted", [True, False])
+def test_without_a_readable_record_the_note_beside_the_files_speaks_for_them(run, damage, noted):
+    """A run's record is removed after 30 days, its files stay (core/hive_evidence)."""
     import shutil
-    from core import hive_records as hr
+    from core import hive_evidence, hive_records as hr
     run.back(*PICTURES)
     assert run.artifacts() == []
     if damage == "gone":
         shutil.rmtree(hr.local_dir(DID))
     else:
         (hr.local_dir(DID) / hr.MANIFEST).write_bytes(b"\xff\xfe\x00")
-    assert run.artifacts() == sorted(PICTURES)
-    assert run.changes()["acceptance"] == []
+    if not noted:
+        (run.ws / HERE.removesuffix(f"/{OUT}") / hive_evidence.NOTE).unlink()
+    assert run.artifacts() == ([] if noted else sorted(PICTURES))
+    assert _shown(run.changes()) == ([(run.row["title"], sorted(PICTURES))] if noted else [])
 
 
 def test_commits_of_an_earlier_round_count(run):
@@ -208,8 +212,9 @@ def test_a_landed_run_says_merged_and_one_taken_back_does_not(run):
 @pytest.mark.parametrize("log", [None, b"\xff\xfe\x00"])
 def test_a_run_the_log_cannot_name_keeps_its_pictures_in_artifacts(run, log):
     """What the run was sent for is not known then: a picture may be what was asked for."""
-    from core import swarm_out
+    from core import hive_evidence, swarm_out
     run.back(*PICTURES)
+    (run.ws / HERE.removesuffix(f"/{OUT}") / hive_evidence.NOTE).unlink()        # a run from before the note
     swarm_out._log_path().unlink()
     if log:
         swarm_out._log_path().write_bytes(log)

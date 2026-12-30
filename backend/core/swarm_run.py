@@ -105,6 +105,13 @@ def _stamp(run_id: str) -> Optional[tuple]:
     return (st.st_mtime_ns, st.st_size, ct.st_mtime_ns)
 
 
+def last_change(run_id: Optional[str]) -> Optional[float]:
+    """When the lead run's audit log was last written (epoch): of an ended run, when it ended
+    or later. None when there is none."""
+    stamp = _stamp(run_id) if isinstance(run_id, str) and RUN_ID_RE.fullmatch(run_id) else None
+    return stamp[0] / 1e9 if stamp else None
+
+
 def _run_dirs(run_id: str) -> tuple:
     """Where the run's directory is now, as ``load_engine`` looks for it besides the
     audit files (``find_run_dir``: exactly one ``Projects/*/.artifacts/runs/<run_id>``):

@@ -62,6 +62,7 @@ came, its placement decides), any other one unless the file came back after it.
 - ``returned(dispatch_id)``                 — host: the placed ones with their record's sha256
 - ``run_file(path)`` / ``acceptance_pictures(paths)`` — host: the run a placed file is of; which
   files are pictures a run took while it checked a change it brought commits of
+- ``evidence_runs(runs)``                   — host: the runs whose pictures those are, by their records
 - ``note_not_sealed(record_dir)`` / ``not_sealed(dispatch_id)`` — host: why a listed file
   never came
 """
@@ -153,10 +154,12 @@ _RUN_FILE = re.compile(r"(?:^|/)deliverables/hive/(?:\d{4}-\d{2}-\d{2}|undated)-
 
 class RunFile(NamedTuple):
     """A file a run brought back: the run, the path it came back as and, from
-    ``acceptance_pictures``, the task's title."""
+    ``acceptance_pictures``, the task's title and whether the picture was cleared
+    (core/hive_evidence)."""
     run: str
     path: str
     title: str = ""
+    cleared: bool = False
 
 
 def run_file(path: str) -> Optional[RunFile]:
@@ -166,6 +169,17 @@ def run_file(path: str) -> Optional[RunFile]:
     return RunFile(m.group(1), m.group(2)) if m else None
 
 
+def evidence_runs(runs: Iterable[str]) -> dict[str, dict]:
+    """Those of *runs* whose pictures are acceptance evidence, by their records, with their line
+    of the dispatch log. A run whose record, or whose line in the log, is gone is none. Raises
+    (OSError, ValueError) when the log cannot be read. Blocking (a manifest per run, the
+    dispatch log once)."""
+    from core import hive_records, hive_return, swarm_out
+    runs = {r for r in runs if hive_records.brought_commits(r)}
+    return {r["dispatch_id"]: r for r in (swarm_out._read_log() if runs else ())
+            if r["dispatch_id"] in runs and hive_return.returns_commits(r)}
+
+
 def acceptance_pictures(paths: Iterable[str]) -> dict[str, RunFile]:
     """Those of *paths* that are acceptance evidence and no product: a picture a run brought
     back that also brought back commits, so it was taken while that change was checked. The
@@ -173,24 +187,26 @@ def acceptance_pictures(paths: Iterable[str]) -> dict[str, RunFile]:
     list is read (a row recorded earlier follows it too). Not evidence: any other kind of
     file; a picture of a run without commits, or of one sent for an answer or a document
     (``hive_return.returns_commits``: what it committed was delivered from where it worked,
-    the picture is what was asked for); one whose run's record, or its line in the dispatch
-    log, is gone or cannot be read.
-    Blocking (a manifest per run, the dispatch log once); never raises."""
+    the picture is what was asked for); one that neither the note beside the files
+    (core/hive_evidence: it outlives the run's record) nor the record (``evidence_runs``)
+    speaks for. Blocking (a note per run, or its manifest and the dispatch log once); never
+    raises."""
+    from core import hive_evidence, swarm_out_settle
     from core.product_registry import IMAGE_EXTENSIONS
     found = {p: f for p in paths if os.path.splitext(p)[1].lower() in IMAGE_EXTENSIONS and (f := run_file(p))}
     if not found:
         return {}
-    from core import hive_records, hive_return, swarm_out
-    runs = {r for r in {f.run for f in found.values()} if hive_records.brought_commits(r)}
-    if not runs:
-        return {}
+    from core.project_registry import get_swarmws
+    folder = {p: Path(get_swarmws(), p[:-len(f.path)]) for p, f in found.items()}
+    said: dict = {d: hive_evidence.read_note(d) for d in set(folder.values())}
     try:
-        rows = {r["dispatch_id"]: r for r in swarm_out._read_log() if r["dispatch_id"] in runs}
+        rows = evidence_runs({f.run for p, f in found.items() if not said[folder[p]]})
     except (OSError, ValueError) as exc:
         logger.warning("hive_files: the dispatch log was not read (%s)", type(exc).__name__)
-        return {}
-    return {p: f._replace(title=str(rows[f.run].get("title") or "")) for p, f in found.items()
-            if f.run in rows and hive_return.returns_commits(rows[f.run])}
+        rows = {}
+    cleared = {run: swarm_out_settle.cleared_screenshots(run) for run in {f.run for f in found.values()}}
+    return {p: f._replace(title=str(by.get("title") or ""), cleared=f.path in cleared[f.run])
+            for p, f in found.items() if (by := said[folder[p]] or rows.get(f.run))}
 
 
 def safe_rel(rel: Any) -> bool:
@@ -556,8 +572,9 @@ def destination(workspace: Path, row: dict) -> tuple[Path, str]:
 
 
 def _place_one(ws: Path, row: dict, src: Path, rel: str) -> str:
-    from core import brain_sync
-    if not safe_rel(rel):
+    from core import brain_sync, hive_evidence
+    # nor onto the note: a run does not say what its files are
+    if not safe_rel(rel) or rel.split("/")[0].casefold() == hive_evidence.NOTE:
         raise ValueError("not a path that comes back")
     root, folder = destination(ws, row)
     pfd = os.open(str(root.parent), brain_sync._DIR_FLAGS)
@@ -576,8 +593,9 @@ def _place_one(ws: Path, row: dict, src: Path, rel: str) -> str:
 def place_pending(row: dict, record_dir: Path) -> None:
     """Place every kept ``file`` entry not placed yet (a failure is tried again on the
     next pull) and remove the kept copy of each one placed. ``placed.json`` =
-    ``{seq: {path, listed, local, error}}``, written under the record's lock. Never raises."""
-    from core import hive_records
+    ``{seq: {path, listed, local, error}}``, written under the record's lock. Then
+    the acceptance screenshots nobody needs any more are cleared (core/hive_evidence). Never raises."""
+    from core import hive_evidence, hive_records
     from core.project_registry import get_swarmws
     d = Path(record_dir)
     try:
@@ -612,6 +630,8 @@ def place_pending(row: dict, record_dir: Path) -> None:
                     swarm_out_record.append_quietly(row["dispatch_id"], "product", "place_files",
                                                     f"{len(fresh)} file(s) placed in the Brain")
         list_outputs(row)
+        if fresh and row.get("dispatch_id"):
+            hive_evidence.sweep(row["dispatch_id"])
     except Exception as exc:  # noqa: BLE001 — the record's state never breaks the pull
         logger.warning("hive_files: placing for %s failed (%s)", row.get("dispatch_id"), type(exc).__name__)
 
@@ -679,13 +699,19 @@ def returned(dispatch_id: str) -> list[dict]:
     can tell whether the copy here is still the bytes the run returned."""
     from core import hive_records
     try:
-        d = hive_records.local_dir(dispatch_id)
+        return returned_in(hive_records.local_dir(dispatch_id))
     except ValueError:
         return []
+
+
+def returned_in(d: Path) -> list[dict]:
+    """``returned`` of one kept record (a round's: ``hive_records.round_dirs``), in the order
+    the files came."""
+    from core import hive_records
     sha = {str(e["seq"]): e.get("sha256") for e in hive_records._read_manifest(d)
            if e.get("kind") == "file"}
     return [{"path": v.get("path"), "local": v["local"], "sha256": sha.get(seq)}
-            for seq, v in sorted(_load(d).items()) if v.get("local")]
+            for seq, v in sorted(_load(d).items(), key=lambda x: int(x[0])) if v.get("local")]
 
 
 def _valid_not_sealed(items: Any) -> list[dict]:
