@@ -527,7 +527,7 @@ async def test_fetch_writes_exactly_the_layout(source, server, tmp_path):
                 "comments.json"}
     assert set(written) == expected
     on_disk = {p.relative_to(into).as_posix() for p in into.rglob("*") if p.is_file()}
-    assert on_disk == expected
+    assert on_disk == expected | {inputs.TICKET_PEOPLE}      # the core's, gone before a session starts
     meta = json.loads((into / "change.json").read_text())
     assert meta["change"] == "CR-100000001" and meta["revision"] == 2 and meta["description"] == desc
     assert meta["files"] == ["PkgA:src/x.py", "PkgA:old.py", "PkgB:app.json"]

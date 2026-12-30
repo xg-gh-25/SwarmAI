@@ -1,6 +1,12 @@
 {
   "scope": "审查范围",
-  "scopeHint": "只审这些包和仓库。以后 Brain 里新加的，你接受之前不审。",
+  "everyChange": "{{source}}：请你评审的每个变更",
+  "everyChangeSince": "只审 {{time}} 之后产生的，更早的不审。",
+  "everyChangeOnEnable": "只审你启用之后产生的，更早的不审。",
+  "everyChangeOnConfirm": "你在上面确认改动过的记录后开始。",
+  "everyChangeOnAccept": "还没开始：在“它怎么做”里重新接受这个 Bot 后开始。",
+  "scopeHint": "变更只要改到其中一个包或仓库，就整个审。以后 Brain 里新加的，你接受之前不算。",
+  "scopeHintRest": "其他来源：变更只要改到其中一个包或仓库，就整个审。以后 Brain 里新加的，你接受之前不算。",
   "scopeNone": "还没有：它什么都不审。",
   "method": "审查方法：",
   "methodShow": "展开方法全文",

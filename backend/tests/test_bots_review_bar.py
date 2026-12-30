@@ -39,7 +39,7 @@ def test_the_review_mapping_is_checked(tmp_path, monkeypatch, session):
     ws = make_workspace(tmp_path, monkeypatch)
     assert load_bot(ws, BOT).review == ReviewBar()
     assert ReviewBar().to_dict() == {"min_confidence": 7, "severities": list(review.SEVERITIES),
-                                     "when_clean": "summary", "stable_after_s": review.STABLE_S}
+                                     "when_clean": "summary", "stable_after_s": review.STABLE_S, "every_change_from": []}
     base = (ws / "Bots" / BOT / "bot.yaml").read_text(encoding="utf-8")
     path = ws / "Bots" / BOT / "bot.yaml"
     path.write_text(base + "review:\n  min_confidence: 9\n  severities: [nitpick, blocking]\n"
@@ -153,7 +153,7 @@ def test_the_bar_is_shown(tmp_path, monkeypatch):
     (ws / "Bots" / BOT / "draft.json").write_text(json.dumps({
         "v": 1, "made_by": "template", "at": "2026-12-08T00:00:00+00:00"}), encoding="utf-8")
     view = drafts.draft_view(ws, BOT)
-    want = {"min_confidence": 9, "severities": ["blocking"], "when_clean": "silent", "stable_after_s": 60}
+    want = {"min_confidence": 9, "severities": ["blocking"], "when_clean": "silent", "stable_after_s": 60, "every_change_from": []}
     assert view["review"] == want
     # without the mapping: the product's defaults
     path = ws / "Bots" / BOT / "bot.yaml"

@@ -15,8 +15,9 @@ it cannot be built").
   their Outlook mail source; structured facts only: times, attendees' ids, response
   status) and `code_review` (the changes waiting for the person's review, read with their
   own login from each review source this machine has: one revision of one change at a
-  time, only once it stopped changing, only in the packages or repositories the Brains
-  bind; the internal review source can also read the person's own changes, when the
+  time, only once it stopped changing, and only when at least one of its packages or
+  repositories is one the Brains bind, unless the Bot takes every change of that source,
+  `every_change_from` below; the internal review source can also read the person's own changes, when the
   person turns on "Also review my own changes" for it in the review Bot's settings). Nothing
   else.
 - **The work an input brings**: `inbox` and `calendar` bring messages to answer; a Bot on
@@ -34,7 +35,12 @@ it cannot be built").
   reviewed revision; `silent`: nothing at all is written on a change where no finding
   passes the bar) and `stable_after_s` (0-1800, default 600: how long a new revision stays
   unchanged before it is reviewed; smaller suits packages that merge within minutes). None
-  of them is looser than the default: they only make the Bot quieter or earlier. After the
+  of these is looser than the default: they only make the Bot quieter or earlier. One more
+  key there widens what it reviews: `every_change_from` (a list of `crux`, the internal
+  review source, and `github`; default none): every change the person is asked to review on
+  that source, whatever its packages. It counts from the moment the person enables the Bot,
+  or confirms the changed definition of one that runs, and only changes made after that are
+  reviewed. Write it only when the person said they want every change. After the
   Bot's comments are published it follows the change until it is merged,
   abandoned or approved: each later revision's review sees its own open comments, and an
   author's reply under one wakes a follow-up that tells the person when one looks fixed.
@@ -60,13 +66,15 @@ it cannot be built").
   done" in its settings, once it is enabled: then each review's comments are published as
   the person, once, and only when they have no other draft on that revision, and such a
   review reads only the Brains that bind the change's packages (none for a public
-  repository) and no ticket. That switch is
+  repository) and only the tickets the change's author is on. That switch is
   theirs; `bot.yaml` has no key for it. No Bot approves a change.
 - **Reads beyond its inputs**: the Brains a thread names (research picks them), and the
   person's own facts the input gives (the Inbox: whether the person wrote to that
-  participant lately). A review reads the Brains, never personal facts; the packages it
-  reviews are the ones the Brains bind, as they were when the person accepted the Bot; one
-  no Brain binds any more is out at once, one bound later waits for a new acceptance.
+  participant lately). A review reads the Brains, never personal facts. The packages that
+  make a change its own are the ones the Brains bind, as they were when the person accepted
+  the Bot; one no Brain binds any more is out at once, one bound later waits for a new
+  acceptance. One such package is enough: the change is reviewed whole, its other packages by
+  the method and their own standards.
 - **Measures**: the `inbox` input brings its own (`handled_by_hand_share`, `misrouted`,
   `stored_p90_s` and others), and so does `code_review` (`reviewed_share`,
   `review_ready_p90_s`, `fixed_share_open`, `fixed_share_merged`). `calendar` brings none. A Bot has no
@@ -138,6 +146,11 @@ A review Bot has `inputs: [code_review]`, a trigger `{input: code_review}` and, 
 person picked a method, `method: <skill>/<file>` (check the file exists in that skill).
 
 `Bots/<id>/SOP.md`: the SOP the person agreed to.
+
+To rename a Bot that exists, change only `name` in its `bot.yaml` (and the old name in
+`keeps` or `SOP.md`, when they say it), never the folder: the folder is its id, which its
+records and history hang on. The Bot stops until the person confirms the change on the Bots
+page; from then on every place and every later comment carries the new name.
 
 Then ask for the draft. Write the request with your file tools to a file in your scratch
 directory (never a heredoc), e.g. `draft-request.json`:

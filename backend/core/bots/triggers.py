@@ -246,7 +246,8 @@ def _view(bot_id: str) -> Any:
     from core.bots.inputs import BotView
     state = runner._load(_workspace(), bot_id)
     return state, BotView(bot_id=bot_id, definition=state.definition, records=state.records,
-                          summary=state.summary, since=runner.tries_since_of(bot_id, state.accepted))
+                          summary=state.summary, since=runner.tries_since_of(bot_id, state.accepted),
+                          accepted=state.accepted)
 
 
 def _can_wake(state: Any) -> bool:

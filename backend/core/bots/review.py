@@ -7,9 +7,11 @@ them here after its pre-check, one at a time (``review_threads``), in change and
 order. Each thread:
 
 1. **Which.** A thread is reviewed only when its ``ref`` names a source, a change and a
-   positive revision, every package it names is in the review scope the person accepted
-   (``core.bots.method.in_scope``) and the ledger has no finished review of it
-   (``reviewable``). The others are left out without a record.
+   positive revision, at least one package it names is in the review scope the person accepted
+   (``core.bots.method.in_scope``) or its source is one of which the person wants every change
+   reviewed (``method.every_change_since``), and the ledger has no finished review of it
+   (``reviewable``). The change is then reviewed whole, its other packages too. The others
+   are left out without a record.
 2. **Fetch** (product code): the input's ``fetch(thread, into)`` writes what the review
    reads into ``Bots/<id>/.review/<change>@<revision>/`` (gitignored by the workspace
    ``.gitignore`` the product seeds, ``core.swarm_workspace_manager``), which is deleted
@@ -25,8 +27,16 @@ order. Each thread:
    change's author writes part of what the session reads: it gets no more of the person's
    knowledge than the change's readers are about, only the Brains that bind one of the
    change's packages (``method.brains_binding``), none at all for a change anyone can
-   read (``BotThread.public``), and no ticket: the author picks those by the title, and one
-   may be a ticket only the person can read.
+   read (``BotThread.public``), and of the tickets the title names only those the author is on
+   (``_tickets_for``). The author picks the tickets by the title and the fetch reads them as the
+   person, so one may be a ticket the author cannot open; a comment would then carry it to them.
+   A ticket whose own fields name the author as its assignee, requester or creator has nothing
+   to carry: they can read it, and could write it on their change themselves. The names come
+   from the ticket's own read (``TICKET_PEOPLE``, written by the source), never from the change,
+   and are compared exactly with the author the source gives; any other ticket, and one whose
+   people were not read, is deleted before the session starts. What is kept is the ticket's own
+   text without what it links to: a linked ticket has people of its own. The change's other
+   readers may not be on the ticket, so a comment repeating a run of it is still dropped (4.).
 4. **The REVIEW block** (``parse_review``), checked here, every check deterministic
    (§3.3): a block naming another change or revision is void as a whole; a finding on a
    file the change does not touch, or with a line that is not a positive whole number, is
@@ -35,8 +45,8 @@ order. Each thread:
    text has a length bound; a mention or a reference to another repository's issue is
    broken (``_quiet``), so a comment notifies nobody; a comment the credential redactor
    (``channels.egress_redactor``) would change is dropped. A ticket the change's title
-   names was fetched for the review (``tickets/<id>.md``), and the change's author picks
-   those ids, so a ticket may be one only the person can read: a finding that repeats a
+   names was fetched for the review (``tickets/<id>.md``), and it may be one the change's
+   readers cannot open: a finding that repeats a
    run of ``QUOTE_WORDS`` (8) or more consecutive words of any fetched ticket's text is
    dropped, and so is every sentence of the summary that holds part of such a run
    (``TicketQuotes``: words compared case-folded and whitespace-normalised, on both sides
@@ -153,7 +163,7 @@ from typing import Any, Optional
 from urllib.parse import unquote, urlsplit
 
 from core.bots import model_gate
-from core.bots.inputs import BotThread, ReviewComment
+from core.bots.inputs import TICKET_PEOPLE, BotThread, ReviewComment
 
 logger = logging.getLogger(__name__)
 
@@ -408,14 +418,17 @@ def left_of(found: list[BotThread], taken: list[BotThread]) -> dict[str, int]:
 
 
 def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
-               scope_now: Optional[list[str]] = None, since: Optional[str] = None) -> list[BotThread]:
+               scope_now: Optional[list[str]] = None, since: Optional[str] = None,
+               every: Any = ()) -> list[BotThread]:
     """The threads a wake reviews (module docstring, 1.), in change and revision order: a
     follow-up once, while its change is followed and its revision is the last reviewed; no
     revision newer than the one its change merged at; none whose review already failed
     ``REVIEW_TRIES`` counted times after *since* (the Bot's last resume or acceptance).
     *scope_now*: what the Brains bind now (``method.review_scope``); the accepted scope
     narrowed to it, never widened (a package no Brain binds any more is out at once; one
-    bound since waits for the person's acceptance)."""
+    bound since waits for the person's acceptance). *every*: the sources of which every change
+    is reviewed (``method.every_change_since``); the source itself leaves out what was there
+    before the person asked for it."""
     from core.bots.method import in_scope
     done = cursor(records) or {}
     finished = {r.get("thread") for r in _review_records(records)
@@ -433,7 +446,7 @@ def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
         if not ref.get("source") or not ref.get("change") or _revision(t) < 1:
             logger.warning("bots review: a thread without a change and revision is left out")
             continue
-        if not in_scope(ref.get("packages"), scope):
+        if ref["source"] not in every and not in_scope(ref.get("packages"), scope):
             continue
         key, rev = change_key(t), _revision(t)
         if t.id in seen:
@@ -695,6 +708,38 @@ def settled_refs(folder: Path, refs: list[str]) -> list[str]:
         return []
     rows = {c["ref"]: c for c in data if isinstance(c, dict) and isinstance(c.get("ref"), str)}
     return [r for r in refs if r not in rows or rows[r].get("fixed") is True]
+
+
+def _ticket_people(folder: Path) -> dict:
+    """Read and delete the source's ``TICKET_PEOPLE``; ``{}`` when there is none it can read.
+    Raises ReviewFailed when it is still there."""
+    path = folder / TICKET_PEOPLE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() and not path.is_symlink() else {}
+    except (OSError, ValueError):
+        data = {}
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        raise ReviewFailed(f"the tickets' people could not be taken out of the review ({type(exc).__name__})") from None
+    return data if isinstance(data, dict) else {}
+
+
+def _tickets_for(folder: Path, author: Any, publish_on: bool) -> None:
+    """Leave in *folder* the tickets this review may read (module docstring, 3.): all of them
+    when the person reads its comments first, else the own text of those *author* is on."""
+    people = _ticket_people(folder)
+    if not publish_on:
+        return
+    _without_tickets(folder)
+    for key, ticket in people.items():
+        names = ticket.get("people") if isinstance(ticket, dict) else None
+        text = ticket.get("text") if isinstance(ticket, dict) else None
+        if not _TICKET_ID.fullmatch(key) or not isinstance(names, list) or not isinstance(text, str) \
+                or not isinstance(author, str) or not author or author not in names:
+            continue
+        (folder / TICKETS_DIR).mkdir(exist_ok=True)
+        (folder / TICKETS_DIR / f"{key}.md").write_text(text, encoding="utf-8")
 
 
 def _without_tickets(folder: Path) -> None:
@@ -1218,8 +1263,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
         raise ReviewFailed(f"the change cannot be read: {exc}", unreadable=True) from None
     except Exception as exc:  # noqa: BLE001 — recorded; this change is tried again
         raise ReviewFailed(f"the change could not be fetched ({type(exc).__name__})") from None
-    if publish_on:
-        await executors.run_in("bots", _without_tickets, folder)
+    await executors.run_in("bots", _tickets_for, folder, (thread.facts or {}).get("author"), publish_on)
     files = await executors.run_in("bots", _inventory, folder)
     description = await executors.run_in("bots", _description, folder)
     own = await executors.run_in("bots", own_comments, folder, list(own_refs or ())) if own_refs else []

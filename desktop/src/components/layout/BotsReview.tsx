@@ -3,6 +3,9 @@
  * docs/design/2026-12-08-bots-review.md §3.9, against the API shapes of §8; mock
  * docs/design/2026-12-08-bots-review-mockup.html). A reply Bot renders none of it.
  *
+ * - `EveryChange`: the sources of which it reviews every change the person is asked to review
+ *   (bot.yaml `review.every_change_from`), each with the moment it counts from. In the enable
+ *   form and in the settings, before the packages, which then say what the other sources give.
  * - `ReviewScope`: in a review draft's enable form, what it reviews (the packages or repos,
  *   recorded when it is enabled) and the method file it runs by: its name and hash, the text
  *   one click away (a copy of it is kept when the Bot is enabled, §3.6).
@@ -17,7 +20,7 @@
  *   name in the last 30 days, newest first (GET /bots/{id}/published-comments); shown only
  *   when it has published.
  *
- * @exports ReviewScope, ReviewBarLine, ReviewRows, PublishedComments, isReviewDraft, isReviewBot
+ * @exports EveryChange, packagesCount, ReviewScope, ReviewBarLine, ReviewRows, PublishedComments, isReviewDraft, isReviewBot
  */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -81,14 +84,39 @@ export function ReviewBarLine({ bar, t }: { bar: ReviewBar; t: T }) {
   );
 }
 
+const SOURCES = ['crux', 'github'];
+/** Whether the packages are worth a line: not once every source is taken whole, and with one
+ *  taken whole not when there is no package. */
+export const packagesCount = (every: string[], scope: string[]): boolean =>
+  !every.length || (scope.length > 0 && SOURCES.some((s) => !every.includes(s)));
+
+/** One line per source reviewed whole; *when* says from which moment (or what is missing). */
+export function EveryChange({ sources, when, t }: { sources: string[]; when: (source: string) => string; t: T }) {
+  if (!sources.length) return null;
+  return (
+    <ul className="flex flex-col gap-1" data-testid="bot-every-change">
+      {sources.map((s) => (
+        <li key={s} className="flex flex-col" data-testid={`bot-every-change-${s}`}>
+          <span className="text-body">{t('ui.BotsReview.everyChange', { source: t(`ui.BotReviewSources.${s}Name`) })}</span>
+          <span className={`text-small ${muted}`}>{when(s)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ReviewScope({ view, t }: { view: DraftView; t: T }) {
   const scope = view.review_scope ?? [];
+  const every = view.review?.every_change_from ?? [];
   const method = view.method ?? null;
   return (
     <section className="flex flex-col gap-2" data-testid="bot-draft-review">
       <SectionLabel>{t('ui.BotsReview.scope')}</SectionLabel>
-      <Hint>{t('ui.BotsReview.scopeHint')}</Hint>
-      {scope.length > 0 ? (
+      <EveryChange sources={every} when={() => t('ui.BotsReview.everyChangeOnEnable')} t={t} />
+      {packagesCount(every, scope) && (
+        <Hint>{t(every.length ? 'ui.BotsReview.scopeHintRest' : 'ui.BotsReview.scopeHint')}</Hint>
+      )}
+      {!packagesCount(every, scope) ? null : scope.length > 0 ? (
         <ul className="flex flex-col gap-0.5 font-mono text-small" data-testid="bot-draft-review-scope">
           {scope.map((s) => <li key={s}>{s}</li>)}
         </ul>

@@ -215,7 +215,7 @@ def test_what_goes_out_unread_was_written_from_less(bot, session, recall, publis
 
 
 @pytest.mark.parametrize("publish", [False, True])
-def test_a_ticket_is_read_only_when_the_person_reads_the_drafts_first(bot, monkeypatch, publish):
+def test_a_ticket_whose_people_are_not_known_is_read_only_when_the_person_reads_first(bot, monkeypatch, publish):
     """The change's author names the ticket (its title); it may be one only the person can read."""
     from core import unattended
     store.set_publish(BOT, publish)

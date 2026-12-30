@@ -61,7 +61,8 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "bot.yaml").write_text(
         "name: CR Bot\nkeeps: every change I am asked to review gets a careful first look\n"
-        "inputs: [code_review]\ntriggers:\n  - input: code_review\nruntime:\n  home: local\nreport: none\n",
+        "inputs: [code_review]\ntriggers:\n  - input: code_review\nruntime:\n  home: local\nreport: none\n"
+        "review:\n  every_change_from: [crux]\n",
         encoding="utf-8")
     (folder / "SOP.md").write_text("# SOP\n\nReview each change once; be specific.\n", encoding="utf-8")
     if accept:

@@ -400,17 +400,21 @@ def _method_view(defn, accepted: dict) -> Optional[dict]:
 
 
 def _review_view(defn, accepted: dict) -> dict:
-    """``method``, ``review_scope`` and ``review`` (its bar, bot.yaml ``review``) of a Bot
-    that reviews (it names a method or reads ``code_review``), and for an enabled one that
+    """``method``, ``review_scope``, ``review`` (its bar, bot.yaml ``review``) and
+    ``every_change`` (``{source: since when}`` of the sources of which it reviews every change
+    now, ``method.every_change_since``) of a Bot that reviews (it names a method or reads
+    ``code_review``), and for an enabled one that
     reads ``code_review`` ``publish`` (the person's choice, ``store.publishes``); nothing for
     any other Bot."""
     from core.bots import drafts, store
     from core.bots.inputs import CODE_REVIEW
+    from core.bots.method import every_change_since
     if not defn.method and CODE_REVIEW not in defn.inputs:
         return {}
     return {"method": _method_view(defn, accepted),
             "review_scope": list(accepted.get("review_scope") or []),
             "review": defn.review.to_dict(),
+            "every_change": every_change_since(accepted, defn.review.every_change_from),
             **({"publish": store.publishes(defn.id)}
                if CODE_REVIEW in defn.inputs and not drafts.is_draft(_workspace(), defn.id) else {})}
 

@@ -26,7 +26,12 @@ Per Bot (``<bots>/<id>/``):
 - ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "inputs": [kind], "at"}`` and, for a Bot whose definition names a review ``method``, ``"method":
   {"name", "sha", "text", "at"}`` (a copy of the method's text, ``core.bots.method``) and
   for one with the ``code_review`` input ``"review_scope": [package or repository]``
-  (``method.review_scope``) — the SOP text and inputs the person accepted (an older version's
+  (``method.review_scope``) and, when its definition names ``review.every_change_from``,
+  ``"every_change": {source: ISO time}``: when the person confirmed or accepted a definition
+  naming that source, the moment after which its changes count (``method.every_change_since``).
+  The time stays while the definition keeps the source (a rename, a resume or a new SOP does
+  not move it); a source taken out and named again, or a review input added again, gets a new
+  one — the SOP text and inputs the person accepted (an older version's
   record also has ``scripts``, never read)
   (each acceptance also records the hash of ``bot.yaml`` as it is: from then on the
   definition is a protected record; a proposal's text is written into ``SOP.md`` only once
@@ -298,6 +303,33 @@ def _write_sop(folder: Path, text: str) -> None:
         raise
 
 
+def _every_change(defn, inputs: Any, prior: dict, now: str) -> dict:
+    """``{"every_change": {source: at}}`` of an acceptance (module docstring), ``{}`` when the
+    definition names no source: the time *prior* has for it, else *now*."""
+    from core.bots import method
+    from core.bots.inputs import CODE_REVIEW
+    names = defn.review.every_change_from if CODE_REVIEW in inputs else ()
+    kept = method.every_change_since(prior, names)
+    return {"every_change": {s: kept.get(s, now) for s in names}} if names else {}
+
+
+def confirm_every_change(bot_id: str, *, trust: bool) -> None:
+    """The person confirmed the Bot's records as they are (``record_hashes.confirm``, under its
+    lock, before it records them): the acceptance gets the times of the sources the definition
+    names now. *trust* False: the acceptance itself was changed around the Bots page, so its
+    times are nobody's and all start now."""
+    from config import get_swarmws
+    from core.bots.inputs import accepted_inputs
+    accepted = get_accepted(bot_id)
+    if not accepted:
+        return
+    rest = {k: v for k, v in accepted.items() if k != "every_change"}
+    record = {**rest, **_every_change(load_bot(Path(get_swarmws()), bot_id), accepted_inputs(accepted),
+                                      accepted if trust else {}, _now())}
+    if record != accepted:
+        _write_accepted(bot_id, record)
+
+
 def _review_parts(workspace: Path, defn, inputs: list[str], method_sha: Optional[str]) -> dict:
     """The review parts of an acceptance (module docstring): the method's copy and the
     review scope, for a definition that has them. Raises AcceptError."""
@@ -383,7 +415,8 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
         now = _now()
         accepted_kinds = [k for k in defn.inputs if k in keep]
         record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "inputs": accepted_kinds, "at": now,
-                  **_review_parts(Path(workspace), defn, accepted_kinds, method_sha)}
+                  **_review_parts(Path(workspace), defn, accepted_kinds, method_sha),
+                  **_every_change(defn, accepted_kinds, get_accepted(bot_id), now)}
         _write_accepted(bot_id, record)
         # the person accepted the Bot as its definition is now: its bot.yaml is protected
         # from here on (core.bots.record_hashes, closeout §5.6)
@@ -460,6 +493,8 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
         # the person's click adds the reviews of what the Bot's Brains bind now
         from core.bots import method
         record["review_scope"] = method.review_scope(ws)
+        # and what was there before the click stays unreviewed, also after it was taken away
+        record.update(_every_change(before, record["inputs"], {}, record["inputs_at"]))
     _write_accepted(bot_id, record)
     return record
 

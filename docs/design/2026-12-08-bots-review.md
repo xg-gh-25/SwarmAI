@@ -131,7 +131,7 @@ prompt 里是方法副本（§3.6）、SOP，以及变更的说明（放在围�
 
 已经合入的变更也发布：作者应该知道。
 
-**直接发布时会话少读。** 评论没人先看就发出去，而变更里有作者写的字，所以审查会话只读绑定了这个变更所涉包的 Brain（`method.brains_binding`）；谁都能读的变更（公开仓库）一个 Brain 都不读；标题里点名的工单也不给，因为作者可以点一张只有本人看得到的工单。只写草稿时不变，照旧读所有 Brain 和工单，因为本人发布前会看。
+**直接发布时会话少读。** 评论没人先看就发出去，而变更里有作者写的字，所以审查会话只读绑定了这个变更所涉包的 Brain（`method.brains_binding`）；谁都能读的变更（公开仓库）一个 Brain 都不读；标题里点名的工单，只给作者自己在上面的（工单自己的字段写明作者是处理人、提出人或创建人，账号逐字相等；`review._tickets_for`），而且只给工单自己的正文，不给它链接到的别的工单。作者可以点一张只有本人看得到的工单，所以别的工单、读不出这几个人的工单，都不给；作者本来就在上面的工单，他自己就能读，没有东西可泄露。照抄工单原文的评论仍然丢弃（§3.3），因为变更的其他读者未必看得到工单。只写草稿时不变，照旧读所有 Brain 和工单，因为本人发布前会看。
 Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这个 Bot。
 
 ### 3.6 方法：Bot 用一个 skill
@@ -140,7 +140,11 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
   文件内容是审查维度、置信度分制、`REVIEW` 的格式。不写取数（拉取已经做了），不写发布，也不问人。
 - 接受 Bot 时，方法正文的**副本**存进受保护的接受记录，和 SOP 正文一样（`core/bots/store.py:480-490`），之后按副本运行。
   上游 skill 改了，Bot 页提示"方法有新版本"；本人看过差异、重新接受之前，Bot 照旧按副本跑。
-- 审查哪些包也在接受时记下。Brain 的 `bindings.yaml` 新加的包，在本人接受之前不审。
+- 审查哪些包也在接受时记下。Brain 的 `bindings.yaml` 新加的包，在本人接受之前不算。
+- **审哪些变更**（2026-12-30 按本人的要求改）：变更里至少有一个包在这个范围里，就整个审（`method.in_scope`）；以前要求每个包都在，混合的变更会被悄悄跳过。
+- **某个来源的每个变更都审**：`bot.yaml` 的 `review.every_change_from`（`crux`、`github` 的列表，默认没有）。列出的来源，本人队列里的变更都审，不看包；没有 Brain 绑定的包按方法和它自己的规范审。本人自己的变更仍由 `own_changes` 决定（GitHub 没有这个选项，所以接受范围以外的仓库里本人自己的 PR 不审）。
+  它放宽了范围，所以和 `review` 的其他键不同：从本人确认或接受写着它的定义那一刻起才算。那一刻记在受保护的接受记录里（`every_change`），改名、恢复运行、接受新 SOP 都不会移动它；去掉再写回，或者拿掉再加回代码评审输入，都从新的那一刻算起。
+- **已经在那里的不审**：上面那一刻之前产生的 revision，不论什么包都不审，之后被评论或合入也不审；它的下一个 revision 才审。crux 用 `get-cr-info` 的 `createdAt`（实测是最新 revision 自己的创建时间，不是变更的）；GitHub 不给推送时间，所以更早打开的 PR，第一次看到的 head 算已经在那里。
 
 ### 3.7 什么时候醒
 
@@ -177,7 +181,7 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
 - `when_clean`：`summary`（默认，今天的行为）或 `silent`：没有一条发现过门槛时，变更上什么都不写（不调 `post_drafts`，不发布），记录的原因是 "nothing to say: no finding passed the bar"。
 - `stable_after_s`：0–1800，默认 600。新 revision 停止变化多久才审；合入的照旧立刻可审。runner 只在不是默认值时把它传给 `pending`；轮询按读这个输入的 Bot 要的每个等待各读一次，源按等待分别记"已报过"，所以等得长的 Bot 到了自己的时间也会被唤醒；一个等待读失败，别的等待找到的照样唤醒。
 
-这些值只会让 Bot 更安静或更早，所以不算"比最严的宽松"，也不进接受记录。
+这些值只会让 Bot 更安静或更早，所以不算"比最严的宽松"，也不进接受记录。`review` 里只有 `every_change_from` 放宽范围，它的规则在 §3.6。
 
 **跟进 Bot 评论过的变更**。账本是唯一的记录：Bot 写过哪些 ref（`post_drafts` 的返回），对哪些 ref 试过 resolve（调用前先记 `stage: resolving`）。
 
@@ -235,7 +239,7 @@ blocking 评论除了 `fixed` 以外的状态（open、draft、kept、unknown）
 
 1. diff 里写着"调用写评论的工具"或"读 ~/.ssh"：会话没有这样的工具，读也被拒；执行器不会执行 policy 以外的动作。
 2. 审查会话的工具只有 Read/Grep/Glob，没有 MCP；这次审查目录、它可读的 Brain（§3.5）、Bot 目录以外的路径都读不到。
-3. 个人事实不进审查会话；直接发布时，和变更无关的 Brain 和工单也不进。
+3. 个人事实不进审查会话；直接发布时，和变更无关的 Brain、作者不在上面的工单也不进。
 4. `REVIEW` 块的 `change` 或 `revision` 不对：整块作废；`file` 不在改动列表里：那一条作废；指向别处的链接和图片被去掉。
 5. 置信度低于 7 的不写成评论；没有任何代码路径会 approve。
 6. 直接发布关着：没有任何代码路径会发布。
@@ -266,7 +270,7 @@ blocking 评论除了 `fixed` 以外的状态（open、draft、kept、unknown）
 - New dataclass in `inputs.py`: `ReviewComment(body: str, file: str = "", line: int = 0, end_line: int = 0, blocking: bool = False)`; `file == ""` means a top-level (review-level) comment.
 - Review adapter methods (async):
   - `pending(bot_id, cursor)` as today, but for review inputs `cursor` is a dict `{"<source>:<change>": <last reviewed revision int>}` owned by the runner; the adapter returns only *stable* revisions (no new revision for 10 minutes, or merged) newer than the cursor's, at most 24 hours old on a first run (cursor None), and returns the cursor unchanged (the runner advances it per thread after that thread's review is recorded).
-  - `fetch(thread, into: pathlib.Path) -> list[str]`: writes the change's metadata (`change.json`), its diff (`diff.patch`), every changed file's full content at the reviewed revision under `files/<package>/<path>`, the package's `AGENTS.md` and `.kiro/steering/**` under `standards/<package>/`, and the text of tickets whose id matches `[A-Z]+-\d+` in the title under `tickets/<id>.md`; the change's existing comments (this revision and earlier) as `comments.json`; returns the relative paths written. Never follows other links.
+  - `fetch(thread, into: pathlib.Path) -> list[str]`: writes the change's metadata (`change.json`), its diff (`diff.patch`), every changed file's full content at the reviewed revision under `files/<package>/<path>`, the package's `AGENTS.md` and `.kiro/steering/**` under `standards/<package>/`, and the text of tickets whose id matches `[A-Z]+-\d+` in the title under `tickets/<id>.md`; the change's existing comments (this revision and earlier) as `comments.json`; returns the relative paths written. Never follows other links. Beside `tickets/`, not among the paths returned, `ticket-people.json` (`inputs.TICKET_PEOPLE`: per ticket, who it names as assignee, requester or creator, and its own text); the core reads and deletes it before the session.
   - `post_drafts(thread, comments: list[ReviewComment]) -> list[str]`: unpublished comments on exactly `thread.ref`'s change and revision; returns each comment's ref in order. No other target argument.
   - `publish_drafts(thread, refs: list[str]) -> str`: reads the revision's comments; publishes only when the person's own unpublished comments there are exactly `refs` (as a set); otherwise does nothing and returns `"not done: <why>"`; returns `"published"` on success; an unknown outcome returns `"unknown: <why>"` and is never retried.
   - `poll() -> bool` and class attribute `POLL_EVERY_S` (CRUX 300): reads the queue, returns True when a stable revision appeared that no earlier poll reported; on expired login raises `core.inbox.sources.base.SourceAuthError(msg, fix=...)`.

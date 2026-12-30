@@ -694,7 +694,7 @@ features:
   - id: bots-review-sends-comments-n6xj
     title: A review Bot sends its comments to the author when the person turns it on
     reach: Click Bots in the left nav, then the review Bot, then the gear; under What it reviews use the switch
-    expect: It starts at only writing drafts; turned on, it says the comments go to the author once a review is done, and says so again when the page is opened again
+    expect: It names the source of which it reviews every change; it starts at only writing drafts; turned on, it says the comments go to the author once a review is done, and says so again when the page is opened again
     target: app
     owns:
       - backend/core/bots/store.py

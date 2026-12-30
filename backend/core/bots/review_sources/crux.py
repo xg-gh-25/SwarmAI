@@ -94,6 +94,11 @@ run looks back ``FIRST_RUN_S`` (24 hours): for ``pending`` and ``outstanding`` t
 is per Bot (24 hours before its first read for that Bot, and never more than 24 hours
 back while its cursor is None).
 ``options["packages"]``, when given, keeps only changes touching one of those packages.
+A Bot whose person wants every change of this queue reviewed (``every_since``, the moment they
+confirmed it) gets the whole queue, whatever the packages, and only revisions made at or
+after that moment: ``get-cr-info``'s ``createdAt`` is its latest revision's own (measured
+2026-12-30 on a change of four revisions), so a comment on, or the merge of, a revision that was
+there already, which moves ``lastUpdatedAt``, does not make it new.
 The small read state (the revision each change had at the last read, each Bot's floor,
 the facts of each queued change) is kept in the app data dir (``state_dir``), never in
 the workspace. It holds nothing about what a Bot was woken for or reviewed: that is the
@@ -153,7 +158,11 @@ skipped, and a package without a base commit gets none; the author's edit of one
 change ids (at most ``MAX_TICKETS`` read; one that cannot be read is skipped), and
 ``comments.json`` (the page's ``allComments`` of the reviewed revision and earlier, with
 ``ref``, ``revision``, ``author``, ``content``, ``location``, ``importance``,
-``published``, ``fixed`` only, and ``parentRef`` on a reply). A comment repeating a run of
+``published``, ``fixed`` only, and ``parentRef`` on a reply). Beside them, not among the paths
+returned, ``ticket-people.json`` (``inputs.TICKET_PEOPLE``): each ticket's people, the
+``username`` of its ``assignee``, ``onBehalfOf`` (the requester) and ``creator`` (a display
+``name`` names nobody), and its own fields only (``_TICKET_OWN``: nothing of a linked ticket);
+the core deletes it before the review session starts. A comment repeating a run of
 a ticket's text is not this module's to stop: the core executor's ticket-quote check drops
 it before drafting (design §3.3). The steering folder is read through its blob page, whose links inside the
 folder (absolute, host-relative or relative) name its entries; that page shape is
@@ -197,7 +206,7 @@ from typing import Any, Callable, Iterator, Optional
 from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
 from core.bots.inputs import (
-    REPLY_MAX, BotThread, ReviewComment, register_review_source, review_sources, unknown_status,
+    REPLY_MAX, TICKET_PEOPLE, BotThread, ReviewComment, register_review_source, review_sources, unknown_status,
 )
 from core.inbox.sources.base import SourceAuthError
 from core.inbox.sources.common import ItemUnreadable, RateLimited, SourceUnavailable, looks_like_auth_failure
@@ -237,6 +246,10 @@ ALLOWED_TOOLS = frozenset({
 })
 _QUEUE_PARAMS = frozenset({"open", "pending", "shipped", "start_time", "end_time"})
 _PAGE_QUERY = (("include-all-comments", "true"), ("diffConfig", "all"))
+#: who a ticket says may know it, and the fields that are its own (measured 2026-12-30:
+#: ``TaskeiGetTask`` answers ``{"task": {...}}``; related, parent and sub tasks are others')
+_TICKET_PEOPLE = ("assignee", "onBehalfOf", "creator")
+_TICKET_OWN = ("shortId", "name", "description", "status", "type", "priority", "comments")
 _COMMENT_KEYS = ("ref", "revision", "author", "content", "location", "importance", "published", "fixed")
 #: how ``CodeReviewWriteActions create-comment`` names a file-level comment's place (it
 #: takes no ``location``; measured 2026-12-09)
@@ -326,7 +339,7 @@ class _Change:
     author: str
     packages: tuple[str, ...]
     status: str = ""        # get-cr-info's status, upper-cased (OPEN, SHIPPED, ...)
-    created_at: Optional[float] = None    # get-cr-info's createdAt (epoch seconds), when given
+    created_at: Optional[float] = None    # get-cr-info's createdAt: the latest revision's, when given
     branches: tuple[tuple[str, str], ...] = ()     # (package, the branch it goes to)
 
 
@@ -1104,12 +1117,13 @@ class CruxReviewSource:
         return self.alias, self.host
 
     async def _scan(self, state: dict, floor: float, skip: Callable[[str, int], bool],
-                    stable_s: float = STABLE_S, *, first_only: bool = False) -> list[tuple[_Change, int]]:
+                    stable_s: float = STABLE_S, *, first_only: bool = False,
+                    every_since: Optional[float] = None) -> list[tuple[_Change, int]]:
         """The stable pending revisions in the queue (module docstring) last updated at or
         after *floor* whose change and queue revision *skip* does not rule out; updates
         *state* (the caller saves it, also when the scan fails or is cancelled).
         *first_only*: stop at the first one found (``outstanding`` only asks whether any
-        waits).
+        waits). *every_since*: every change of the queue, and no revision made before it.
 
         A scan cut short (*first_only*, a failed call, a cancellation) keeps what it saw:
         each change it reached has its new ``seen`` and ``known`` entry, and a change it did
@@ -1123,6 +1137,12 @@ class CruxReviewSource:
         ``lastUpdatedAt`` before the floor stays before it."""
         alias, host = self._need_identity()
         now = self._clock()
+        packages = frozenset() if every_since is not None else self.packages
+        if every_since is not None:
+            floor = max(floor, every_since)
+
+        def made(facts: dict) -> float:
+            return float(facts.get("created_at") or facts.get("updated_at", 0))
         back = min(max(timedelta(seconds=now - floor), timedelta(0)), timedelta(days=LOOKBACK_DAYS))
         rows = await self._read_queue(alias, host, *_queue_days(now, back))
         latest: dict[str, int] = {}
@@ -1142,16 +1162,20 @@ class CruxReviewSource:
                 facts = known.get(change)
                 if isinstance(facts, dict) and facts.get("revision") == queued and (
                         float(facts.get("updated_at", 0)) < floor
-                        or (self.packages and not self.packages & set(facts.get("packages") or ()))):
+                        or (every_since is not None and made(facts) < every_since)
+                        or (packages and not packages & set(facts.get("packages") or ()))):
                     seen[change] = queued
                     continue
                 info = await self._cr_info(change)
                 seen[change] = info.revision
                 known[change] = {"revision": info.revision, "updated_at": info.updated_at,
+                                 "created_at": _seconds(info.created_at) if info.created_at else None,
                                  "packages": list(info.packages)}
                 if info.updated_at < floor or _status(info) == "abandoned":
                     continue
-                if self.packages and not self.packages & set(info.packages):
+                if every_since is not None and made(known[change]) < every_since:
+                    continue
+                if packages and not packages & set(info.packages):
                     continue
                 stable = info.merged or (now - info.updated_at >= stable_s and prev_seen.get(change) == info.revision)
                 if stable:
@@ -1201,7 +1225,7 @@ class CruxReviewSource:
         return last
 
     async def outstanding(self, bot_id: str, cursor: Any, *, follow: Optional[dict] = None,
-                          stable_after_s: Optional[float] = None) -> int:
+                          stable_after_s: Optional[float] = None, every_since: Optional[str] = None) -> int:
         """Whether anything waits for this Bot (module docstring, Online): 1 when a stable
         revision newer than *cursor*'s does (the scan stops at the first, so a backlog of
         hundreds of changes costs one check a few calls, never one call per change), else
@@ -1214,7 +1238,7 @@ class CruxReviewSource:
             try:
                 found = await self._scan(state, floor, lambda c, r: last(c) >= r,
                                          STABLE_S if stable_after_s is None else float(stable_after_s),
-                                         first_only=True)
+                                         first_only=True, every_since=_epoch(every_since))
             finally:
                 _write_json(self._state_path(), state)
         count = len(found)
@@ -1317,8 +1341,8 @@ class CruxReviewSource:
                 ref={**base.ref, "follow": n}, facts={**base.facts, "replies": replies}))
         return threads, stops
 
-    async def pending(self, bot_id: str, cursor: Any, *,
-                      stable_after_s: Optional[float] = None) -> tuple[list[BotThread], Any]:
+    async def pending(self, bot_id: str, cursor: Any, *, stable_after_s: Optional[float] = None,
+                      every_since: Optional[str] = None) -> tuple[list[BotThread], Any]:
         """The stable revisions newer than *cursor*'s (§8). The floor is per Bot: on its
         first run (cursor None) 24 hours back from now, kept in the read state so its later
         wakes, whose cursor is a dict, do not reach further back. A change whose review
@@ -1329,7 +1353,8 @@ class CruxReviewSource:
             floor = self._floor(state, bot_id, cursor)
             try:
                 found = await self._scan(state, floor, lambda c, r: last(c) >= r,
-                                         STABLE_S if stable_after_s is None else float(stable_after_s))
+                                         STABLE_S if stable_after_s is None else float(stable_after_s),
+                                         every_since=_epoch(every_since))
             finally:
                 _write_json(self._state_path(), state)
         threads = []
@@ -1479,14 +1504,18 @@ class CruxReviewSource:
                 for rel, text in await self._steering(pkg.name, pkg.base):
                     put(("standards", pkg.name, *STEERING.split("/"), *rel.split("/")), text)
         read = 0
+        people: dict[str, dict] = {}
         candidates = [t for t in dict.fromkeys(_TICKET.findall(thread.title or "")) if not t.startswith("CR-")]
         for ticket in candidates[:MAX_TICKET_TRIES]:
             if read >= MAX_TICKETS:
                 break
-            text = await self._ticket(ticket)
-            if text is not None:
-                put(("tickets", f"{ticket}.md"), text)
+            data = await self._ticket(ticket)
+            if data is not None:
+                put(("tickets", f"{ticket}.md"), _ticket_text(ticket, data))
+                people[ticket] = _ticket_known_to(ticket, data)
                 read += 1
+        await asyncio.to_thread((base / TICKET_PEOPLE).write_text, json.dumps(people, ensure_ascii=False),
+                                encoding="utf-8")
         # a reply carries the comment it answers (``parentRef``); a top-level comment has none
         comments = [{**{k: c.get(k) for k in _COMMENT_KEYS},
                      **({"parentRef": parent} if isinstance(parent := c.get("parentRef") or c.get("parent_ref"), str)
@@ -1537,8 +1566,8 @@ class CruxReviewSource:
                                    package, STEERING, rel)
         return out
 
-    async def _ticket(self, ticket: str) -> Optional[str]:
-        """The ticket's text, or None when it cannot be read (an expired login raises)."""
+    async def _ticket(self, ticket: str) -> Any:
+        """The ticket as the server gives it, or None when it cannot be read (an expired login raises)."""
         schema = await self._schema("TaskeiGetTask")
         props = list((schema.get("properties") or {}).keys())
         required = list(schema.get("required") or ())
@@ -1547,15 +1576,12 @@ class CruxReviewSource:
             logger.warning("crux: TaskeiGetTask takes no single argument; tickets are not read")
             return None
         try:
-            data = await self._call("TaskeiGetTask", {name: ticket})
+            return await self._call("TaskeiGetTask", {name: ticket})
         except SourceAuthError:
             raise
         except SourceUnavailable as exc:
             logger.info("crux: ticket %s not read (%s)", ticket, type(exc).__name__)
             return None
-        if isinstance(data, str):
-            return f"# {ticket}\n\n{data}\n"
-        return f"# {ticket}\n\n```json\n{json.dumps(data, indent=2, ensure_ascii=False)}\n```\n"
 
     async def post_drafts(self, thread: BotThread, comments: list[ReviewComment]) -> list[str]:
         change, revision = self._target(thread)
@@ -1737,12 +1763,46 @@ def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _ticket_text(ticket: str, data: Any) -> str:
+    return f"# {ticket}\n\n{_plain(data)}\n"
+
+
+def _plain(value: Any, pad: str = "") -> str:
+    """*value* as text, every string in it as it is, its line breaks too: the check that no
+    comment repeats a ticket compares words, and JSON's ``\\n`` would join the two around it."""
+    if isinstance(value, dict):
+        pairs = [(f"{k}:", v) for k, v in value.items()]
+    elif isinstance(value, list):
+        pairs = [("-", v) for v in value]
+    else:
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return "\n".join(f"{pad}{k}\n{_plain(v, pad + '  ')}" if isinstance(v, (dict, list)) and v
+                     else f"{pad}{k} {_plain(v)}" for k, v in pairs)
+
+
+def _ticket_known_to(ticket: str, data: Any) -> dict:
+    """The ticket's entry of ``TICKET_PEOPLE`` (module docstring, Fetch); no people when the
+    answer is not in the shape measured."""
+    task = data.get("task") if isinstance(data, dict) else None
+    task = task if isinstance(task, dict) else {}
+    people = [who.get("username") for who in (task.get(k) for k in _TICKET_PEOPLE) if isinstance(who, dict)]
+    return {"people": sorted({p for p in people if isinstance(p, str) and p}),
+            "text": _ticket_text(ticket, {k: task[k] for k in _TICKET_OWN if k in task})}
+
+
+def _epoch(at: Optional[str]) -> Optional[float]:
+    return None if at is None else datetime.fromisoformat(at).timestamp()
+
+
+def _seconds(epoch: float) -> float:
+    return epoch / 1000 if epoch > 1e11 else epoch
+
+
 def _iso(epoch: float) -> Optional[str]:
     """*epoch* (get-cr-info's seconds; a value in milliseconds is read as such) as an ISO
     UTC time; None for a value no date has (a malformed answer never fails a read)."""
-    seconds = epoch / 1000 if epoch > 1e11 else epoch
     try:
-        return datetime.fromtimestamp(seconds, tz=timezone.utc).isoformat()
+        return datetime.fromtimestamp(_seconds(epoch), tz=timezone.utc).isoformat()
     except (ValueError, OverflowError, OSError):
         return None
 

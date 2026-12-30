@@ -1,6 +1,12 @@
 {
   "scope": "What it reviews",
-  "scopeHint": "Only these packages and repos. One added to a Brain later is reviewed only after you accept it.",
+  "everyChange": "{{source}}: every change you are asked to review",
+  "everyChangeSince": "Made after {{time}}; older ones are not reviewed.",
+  "everyChangeOnEnable": "Made after you enable it; older ones are not reviewed.",
+  "everyChangeOnConfirm": "Starts when you confirm its changed records above.",
+  "everyChangeOnAccept": "Not yet: starts when you accept the Bot again, under How it works.",
+  "scopeHint": "Every change that touches one of these packages or repos, whole. One added to a Brain later counts only after you accept it.",
+  "scopeHintRest": "On other sources, every change that touches one of these packages or repos, whole. One added to a Brain later counts only after you accept it.",
   "scopeNone": "None yet: it reviews nothing.",
   "method": "Method:",
   "methodShow": "Show the method",

@@ -253,9 +253,14 @@ def changed(bot_id: str) -> list[str]:
 
 def confirm(bot_id: str) -> list[str]:
     """The person looked at the records on the Bots page and keeps them: every changed one
-    becomes the latest row. Returns the kinds confirmed. Raises RecordsUnchecked."""
+    becomes the latest row. A definition naming ``review.every_change_from`` counts from this
+    moment (``store.confirm_every_change``), written before the rows: stopped in between, the
+    definition still waits for a confirm. Returns the kinds confirmed. Raises RecordsUnchecked."""
+    from core.bots import store
     with WRITE_LOCK:
         kinds = changed(bot_id)
+        if {"definition", "accepted"} & set(kinds):
+            store.confirm_every_change(bot_id, trust="accepted" not in kinds)
         for kind in kinds:
             if not note(bot_id, kind):
                 raise RecordsUnchecked(f"the {kind} of {bot_id} could not be recorded")

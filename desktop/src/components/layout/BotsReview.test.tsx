@@ -135,6 +135,24 @@ describe('a review draft enable form', () => {
     expect(screen.getByTestId('bot-draft-method-none').textContent).toBe('ui.BotsReview.methodNone');
     expect(screen.queryByTestId('bot-draft-review-scope')).toBeNull();
   });
+
+  it('says of which source every change is reviewed, and what the packages still decide', () => {
+    const t: T = (k, o) => (o ? `${k} ${JSON.stringify(o)}` : k);
+    const view = (every: string[], scope: string[] = ['PkgA']) => ({ ...DRAFT, review_scope: scope,
+      review: { min_confidence: 7, severities: ['blocking'], when_clean: 'summary' as const, stable_after_s: 600, every_change_from: every } });
+    const r = render(<ReviewScope view={view(['crux'])} t={t} />);
+    expect(screen.getByTestId('bot-every-change-crux').textContent)
+      .toBe('ui.BotsReview.everyChange {"source":"ui.BotReviewSources.cruxName"}ui.BotsReview.everyChangeOnEnable');
+    expect(screen.getByTestId('bot-draft-review').textContent).toContain('ui.BotsReview.scopeHintRest');
+    expect(screen.getByTestId('bot-draft-review-scope').textContent).toBe('PkgA');
+    // no package at all is no warning any more: it does review
+    r.rerender(<ReviewScope view={view(['crux'], [])} t={t} />);
+    expect(screen.queryByTestId('bot-draft-review-scope-none')).toBeNull();
+    // every source whole: the packages decide nothing, so none is named
+    r.rerender(<ReviewScope view={view(['crux', 'github'])} t={t} />);
+    expect(screen.queryByTestId('bot-draft-review-scope')).toBeNull();
+    expect(screen.getByTestId('bot-draft-review').textContent).not.toContain('scopeHint');
+  });
 });
 
 describe('a review Bot page', () => {
@@ -259,6 +277,31 @@ describe('a review Bot page', () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(svc.setPublish).toHaveBeenCalledWith('cr-review', !publish));
     await waitFor(() => expect(screen.getByTestId('bot-publish-toggle').getAttribute('aria-checked')).toBe(String(!publish)));
+  });
+
+  it.each([
+    ['confirmed', { crux: '2026-12-30T04:00:00+00:00' }, 'online', /every change you are asked to review.*older ones are not reviewed/],
+    ['confirmed by a version that did not know the key', {}, 'online', /starts when you accept the Bot again/],
+    ['changed outside the page', {}, 'changed', /Starts when you confirm/],
+  ])('says of which source it reviews every change (%s)', async (_how, since, status, words) => {
+    svc.list.mockResolvedValue([reviewCard]);
+    svc.publishedComments.mockResolvedValue([]);
+    svc.detail.mockResolvedValue({ ...PAGE, status: status as BotCard['status'], every_change: since as Record<string, string>, review_scope: ['PkgA'],
+      review: { min_confidence: 7, severities: ['blocking'], when_clean: 'summary', stable_after_s: 600, every_change_from: ['crux'] } });
+    renderBots('settings');
+    const row = await screen.findByTestId('bot-settings-review');
+    expect(within(row).getByTestId('bot-every-change-crux').textContent).toMatch(words);
+    expect(within(row).getByTestId('bot-scope-count').textContent).toContain('On other sources');
+  });
+
+  it.each([[['crux'], null], [[], 'None yet: it reviews nothing.']])('with no package and every change of %j', async (every, words) => {
+    svc.list.mockResolvedValue([reviewCard]);
+    svc.publishedComments.mockResolvedValue([]);
+    svc.detail.mockResolvedValue({ ...PAGE, review_scope: [],
+      review: { min_confidence: 7, severities: ['blocking'], when_clean: 'summary', stable_after_s: 600, every_change_from: every } });
+    renderBots('settings');
+    const row = await screen.findByTestId('bot-settings-review');
+    expect(within(row).queryByTestId('bot-scope-count')?.textContent ?? null).toBe(words);
   });
 
   it('shows no switch where the backend gives no choice', async () => {

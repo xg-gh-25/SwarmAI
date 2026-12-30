@@ -145,7 +145,7 @@ async def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, t
     aws = _one(reply, "aws_account")
     assert aws["value"] is None and aws["change"]["editor"] == "aws-account"
 
-    assert _one(reply, "bot_paused", bf.BOT)["value"] is True
+    assert _one(reply, "bot_paused", "Inbox Bot")["value"] is True      # its name, not its id
 
     # every row says what it is in one sentence, and names a way to change it
     for r in reply["settings"]:

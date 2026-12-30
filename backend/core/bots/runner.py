@@ -608,7 +608,8 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     _PROGRESS[bot_id] = {"wake": wake_id, "since": now.isoformat(), "total": 0, "left": 0}
     tries_since = await executors.run_in("bots", tries_since_of, bot_id, accepted)
     # the Bot's cursor on each input, read where the runtime reads it (inputs.cursor_for)
-    view = BotView(bot_id=bot_id, definition=defn, records=records, summary=summary, since=tries_since)
+    view = BotView(bot_id=bot_id, definition=defn, records=records, summary=summary, since=tries_since,
+                   accepted=accepted)
 
     # ① pre-check: no model call
     threads, cursors, adapters, events = [], {}, [], []
@@ -619,6 +620,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         base["inputs_not_accepted"] = not_accepted
     review_found: list = []
     review_adapter = None
+    every_since: dict = {}
     read_kinds: list[str] = []
     for kind in defn.inputs:
         adapter = adapter_for(kind)
@@ -633,7 +635,11 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                 # the Bot's own wait for a stable revision only when it is not the default
                 stable = defn.review.stable_after_s
                 extra = {} if stable == review_work.STABLE_S else {"stable_after_s": stable}
-                done = (cursor_for(kind, adapter, view) or {}).get("done") or None
+                at = cursor_for(kind, adapter, view) or {}
+                done = at.get("done") or None
+                every_since = at.get("every_since") or {}
+                if every_since:
+                    extra["every_since"] = every_since
                 found, _unchanged = await adapter.pending(bot_id, done, **extra)
             else:
                 found, cursor = await adapter.pending(bot_id, cursor_for(kind, adapter, view))
@@ -665,7 +671,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         from core.bots import method as review_method
         scope_now = await executors.run_in("bots", review_method.review_scope, workspace)
         review_todo = review_work.reviewable(review_found, accepted, records, scope_now,
-                                             since=tries_since)
+                                             since=tries_since, every=every_since)
         # what the input listed and this wake does not take up, on purpose: recorded, so it
         # no longer counts as outstanding (core.bots.review.handled)
         left = review_work.left_of(review_found, review_todo)

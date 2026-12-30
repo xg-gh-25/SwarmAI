@@ -9,7 +9,8 @@
  *    goal, its date and 修改, which opens the box.
  * 2. 运行 — the status and why it is not working, Pause / Resume (when it
  *    could run); a review Bot's published comments folded under it (what stops it).
- * 3. 它审什么 — a review Bot's packages (folded), whether it publishes its comments once a
+ * 3. 它审什么 — the sources it reviews whole (EveryChange), else a review Bot's packages
+ *    (folded), whether it publishes its comments once a
  *    review is done or leaves them as drafts (the one place this is chosen), and its bar
  *    (ReviewBarLine).
  * 4. 它看什么 — the accepted inputs (each removable after a confirmation, never the last,
@@ -28,7 +29,7 @@ import { botsService, type BotCard, type BotDetail } from '../../services/bots';
 import { fmtTs } from './overlayShell';
 import { Switch } from '../look';
 import { SectionLabel } from '../overlay';
-import { PublishedComments, ReviewBarLine, isReviewBot } from './BotsReview';
+import { EveryChange, PublishedComments, ReviewBarLine, isReviewBot, packagesCount } from './BotsReview';
 import { statusReason, type T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -140,6 +141,12 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
   const needsAccept = !!current && (!bot.accepted.at || sopDiffers);
   const review = isReviewBot(bot);
   const scope = bot.review_scope ?? [];
+  const every = bot.review?.every_change_from ?? [];
+  const everySince = (source: string) => {
+    const at = bot.every_change?.[source];
+    return at ? t('ui.BotsReview.everyChangeSince', { time: fmtTs(at) })
+      : t(bot.status === 'changed' ? 'ui.BotsReview.everyChangeOnConfirm' : 'ui.BotsReview.everyChangeOnAccept');
+  };
   const watch = { people: bot.watch?.people ?? [], projects: bot.watch?.projects ?? [] };
   const saveWatch = (kind: 'people' | 'projects', next: string[]) => {
     void run(() => botsService.setWatch(bot.id, { ...watch, [kind]: next }));
@@ -252,14 +259,15 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
 
       {review && (
         <Row label={t('ui.BotSettings.reviews')} testid="bot-settings-review">
-          <span className="flex items-center gap-2 text-body">
-            {t('ui.BotSettings.scopeCount', { count: scope.length })}
+          <EveryChange sources={every} when={everySince} t={t} />
+          {packagesCount(every, scope) && <span className="flex items-center gap-2 text-body" data-testid="bot-scope-count">
+            {!scope.length ? t('ui.BotsReview.scopeNone') : t(every.length ? 'ui.BotSettings.scopeCountRest' : 'ui.BotSettings.scopeCount', { count: scope.length })}
             {scope.length > 0 && (
               <button type="button" className="btn-sm btn-ghost" aria-expanded={showScope} data-testid="bot-scope-toggle"
                 onClick={() => setShowScope((v) => !v)}>{showScope ? t('ui.BotSettings.fold') : t('ui.BotSettings.unfold')}</button>
             )}
-          </span>
-          {showScope && (
+          </span>}
+          {showScope && packagesCount(every, scope) && (
             <ul className="columns-2 gap-6 font-mono text-small @max-[640px]:columns-1" data-testid="bot-scope-list">
               {scope.map((p) => <li key={p}>{p}</li>)}
             </ul>

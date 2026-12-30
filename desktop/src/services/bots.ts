@@ -358,6 +358,9 @@ export interface ReviewBar {
   severities: string[];
   when_clean: 'summary' | 'silent';
   stable_after_s: number;
+  /** the review sources (`crux`, `github`) of which it is to review every change in the
+   *  person's queue, whatever its packages; none: only changes touching a package in its scope */
+  every_change_from?: string[];
 }
 
 export interface BotDetail extends BotCard {
@@ -367,6 +370,9 @@ export interface BotDetail extends BotCard {
   review_scope?: string[];
   /** a review Bot only: its review bar (bot.yaml `review`) */
   review?: ReviewBar;
+  /** of the sources `review.every_change_from` names, those that count, each with when the
+   *  person confirmed it: only changes made after that moment are reviewed */
+  every_change?: Record<string, string>;
   /** an enabled Bot that reads code reviews only: the person's choice, its comments published
    *  once a review is done (true) or left as drafts for them */
   publish?: boolean;

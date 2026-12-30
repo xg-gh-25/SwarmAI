@@ -117,7 +117,11 @@ at}}`` for the ones no longer to follow). A review source's ``outstanding(bot_id
 follow, stable_after_s)`` counts the stable revisions newer than *done* and the follow-up
 threads of *follow*. ``pending``
 and ``outstanding`` may take ``stable_after_s`` (a Bot's review bar: seconds a new revision stays
-unchanged before it is pending), passed only when it is not the default. The runner owns a review input's cursor
+unchanged before it is pending), passed only when it is not the default, and ``every_since``
+(an ISO time, ``core.bots.method.every_change_since``), passed only to a source of which the
+person wants every change reviewed: the source then gives its whole queue, whatever the
+packages, and only revisions made after that time (one that was there already is not given
+later either, until its change gets a newer revision). The runner owns a review input's cursor
 (``{"<source>:<change>": last revision handled}``, kept per change in the ledger's
 ``review`` records and the revisions a wake left on purpose: ``core.bots.review.handled``)
 and never takes the one ``pending`` returns. The ``code_review`` input
@@ -308,6 +312,8 @@ class BotView:
     records: list
     summary: dict
     since: Optional[str] = None
+    #: the person's acceptance (``store.get_accepted``)
+    accepted: Optional[dict] = None
 
 
 def cursor_for(kind: str, adapter: Any, view: BotView) -> Any:
@@ -377,6 +383,10 @@ class ReviewComment:
     blocking: bool = False
 
 
+#: a file a source's ``fetch`` writes beside ``tickets/`` (module docstring): ``{ticket id:
+#: {"people": [who the ticket names as assignee, requester or creator], "text": its own text,
+#: nothing of a ticket it links to}}``; ``core.bots.review`` reads and deletes it before a session
+TICKET_PEOPLE = "ticket-people.json"
 #: the input kind every review source serves
 CODE_REVIEW = "code_review"
 #: the most characters of one reply a source's ``comment_details`` gives
@@ -432,12 +442,15 @@ class ReviewSources:
         """A review Bot's cursor, from its ledger (``core.bots.review``): ``done`` (each
         change's last revision handled, ``review.handled``), ``follow`` (the changes it
         follows whose next follow-up a wake would still take, ``review.handled_follow``)
-        and its ``stable_after_s`` when not the default."""
-        from core.bots import review
-        stable = getattr(getattr(view.definition, "review", None), "stable_after_s", review.STABLE_S)
+        its ``stable_after_s`` when not the default and ``every_since`` (the sources of which it
+        reviews every change, ``method.every_change_since``)."""
+        from core.bots import method, review
+        bar = getattr(view.definition, "review", None)
+        stable = getattr(bar, "stable_after_s", review.STABLE_S)
         return {"done": review.handled(view.records, view.since) or {},
                 "follow": review.handled_follow(view.records, view.since),
-                "stable_after_s": None if stable == review.STABLE_S else stable}
+                "stable_after_s": None if stable == review.STABLE_S else stable,
+                "every_since": method.every_change_since(view.accepted, getattr(bar, "every_change_from", ()))}
 
     async def connect(self) -> None:
         """Bring every set-up source online (its own ``connect()``), each reported on its
@@ -477,13 +490,15 @@ class ReviewSources:
         done = cur.get("done") if isinstance(cur.get("done"), dict) else {}
         follow = cur.get("follow") if isinstance(cur.get("follow"), dict) else {}
         stable = cur.get("stable_after_s")
+        every = cur.get("every_since") or {}
         total = 0
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
             fn = getattr(adapter, "outstanding", None)
             if not callable(fn) or not await is_configured(adapter):
                 continue
             mine = {k: v for k, v in follow.items() if isinstance(v, dict) and v.get("source") == source}
-            extra = {} if stable is None else {"stable_after_s": stable}
+            extra = {**({} if stable is None else {"stable_after_s": stable}),
+                     **({"every_since": every[source]} if source in every else {})}
             try:
                 n = int(await fn(bot_id, done or None, follow=mine, **extra))
             except SourceAuthError as exc:
@@ -508,10 +523,12 @@ class ReviewSources:
         return adapter
 
     async def pending(self, bot_id: str, cursor: Any, *,
-                      stable_after_s: Optional[int] = None) -> tuple[list[BotThread], Any]:
+                      stable_after_s: Optional[int] = None,
+                      every_since: Optional[dict] = None) -> tuple[list[BotThread], Any]:
         """Every source's stable revisions newer than *cursor* (the runner's per-change
         dict, given to each source whole: its keys carry the source); *stable_after_s*,
-        when given, goes to each source (module docstring). A source whose login
+        when given, goes to each source, and *every_since* (``{source: ISO time}``) to the
+        source it names (module docstring). A source whose login
         expired is reported (``report_health``) and skipped, so the Bot does not fail on
         it; any other error is the input's (the wake records it). A source not set up on
         this machine (``source_configured``) is not asked at all, so one source the person
@@ -523,10 +540,9 @@ class ReviewSources:
                 forget_health(CODE_REVIEW, source)
                 continue
             try:
-                if stable_after_s is None:
-                    found, _unchanged = await adapter.pending(bot_id, cursor)
-                else:
-                    found, _unchanged = await adapter.pending(bot_id, cursor, stable_after_s=stable_after_s)
+                extra = {**({} if stable_after_s is None else {"stable_after_s": stable_after_s}),
+                         **({"every_since": every_since[source]} if source in (every_since or {}) else {})}
+                found, _unchanged = await adapter.pending(bot_id, cursor, **extra)
             except SourceAuthError as exc:
                 report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "",
                               why=str(exc))

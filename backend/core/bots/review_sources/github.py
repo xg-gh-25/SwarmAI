@@ -13,7 +13,13 @@ may use; anything else is refused by the adapter itself.
 ``reviewed-by:@me`` (GitHub drops a reviewer from the first once they review, and a later
 push still needs its review), kept only for the repositories the person
 accepted for review (the acceptance's ``review_scope``, ``core.bots.store.get_accepted``;
-names that are not ``owner/repo`` belong to other sources). Each hit is read once
+names that are not ``owner/repo`` belong to other sources). A Bot whose person wants every
+change reviewed (``every_since``, the moment they confirmed it) gets the pull requests of every
+repository but, outside the accepted ones, the person's own, and only heads that were not
+there at that moment: of a pull request opened after it, or one this adapter saw move to a
+new head after it; one ruled out so, or handled already, is read again only once its search hit
+says it changed. GitHub does not say when a head was pushed, so the first head this adapter
+sees of an older pull request counts as there already; its next push is reviewed. Each hit is read once
 (``pulls/<n>``) for its head sha. A search answer that is not a list of pull requests
 raises: it never reads as "nothing new".
 
@@ -53,7 +59,9 @@ never enters a URL), the repository's ``AGENTS.md`` and ``.kiro/steering/**`` fr
 author chose to target, and never the head the author wrote. A file whose name carries
 a control character is left out of the diff and the facts (it could forge diff
 headers). The same
-repository's issues named ``#<n>`` in the title under ``tickets/issue-<n>.md``. No other
+repository's issues named ``#<n>`` in the title under ``tickets/issue-<n>.md``, and beside them,
+not among the paths returned, ``ticket-people.json`` (``inputs.TICKET_PEOPLE``): the
+logins of each issue's author and assignees. No other
 link is followed. Ids like ``ABC-12`` name no GitHub record: they are listed in
 ``change.json`` as ``tickets_not_read``. The head is read before and after the file list:
 a pull request that moved on raises ``RevisionMoved``. ``comments.json``: the pull
@@ -132,7 +140,9 @@ from pathlib import Path
 from typing import Any, Callable, ClassVar, Optional
 from urllib.parse import quote, urlparse
 
-from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_review_source, unknown_status
+from core.bots.inputs import (
+    REPLY_MAX, TICKET_PEOPLE, BotThread, ReviewComment, register_review_source, unknown_status,
+)
 from core.inbox.sources.base import SendFailed, SourceAuthError
 from core.inbox.sources.common import RateLimited, SourceUnavailable, ToolGate, parse_time, rate_limit_from_text
 from core.inbox.sources.github import Runner, _run_gh
@@ -527,7 +537,7 @@ class GitHubReviewSource:
             return None
         return raw if len(raw) <= cap else None
 
-    async def _search(self, scope: frozenset[str]) -> dict[tuple[str, int], dict]:
+    async def _search(self, scope: frozenset[str], every: bool = False) -> dict[tuple[str, int], dict]:
         since = (self._now() - self._merged_lookback).strftime("%Y-%m-%d")
         hits: dict[tuple[str, int], dict] = {}
         # GitHub drops a reviewer from review-requested once they submit a review, so a
@@ -548,7 +558,7 @@ class GitHubReviewSource:
                     number = item.get("number") if isinstance(item, dict) else None
                     if repo is None or not _int(number) or not isinstance(item.get("pull_request"), dict):
                         raise SourceUnavailable("a GitHub search hit is not a pull request this adapter can read")
-                    if repo.lower() in scope:
+                    if repo.lower() in scope or (every and not self._is_me(item.get("user"))):
                         hits[(repo, number)] = item
                 if len(items) < 100:
                     break
@@ -605,18 +615,29 @@ class GitHubReviewSource:
         tmp.write_text(json.dumps(state, sort_keys=True), "utf-8")
         os.replace(tmp, path)
 
-    async def _observe(self, state: dict, scope: frozenset[str]) -> list[tuple[str, dict, dict]]:
+    async def _observe(self, state: dict, scope: frozenset[str],
+                       settled: Optional[Callable[[str, dict], bool]] = None) -> list[tuple[str, dict, dict]]:
         """Read the queue, record each in-scope pull request's head in *state*, and return
-        ``(change, snapshot, state entry)`` for the open or merged ones."""
+        ``(change, snapshot, state entry)`` for the open or merged ones. *settled* (given when
+        every repository is read): whether an entry unchanged since its last read has nothing
+        for the Bot; such a pull request is not read again."""
         now = self._now()
         out = []
-        for (repo, number) in sorted(await self._search(scope)):
+        for (repo, number), hit in sorted((await self._search(scope, settled is not None)).items(),
+                                          key=lambda kv: kv[0]):
+            change = f"{repo}#{number}"
+            entry = state["prs"].get(change) or {}
+            if settled is not None and entry.get("head") and hit.get("updated_at") \
+                    and hit["updated_at"] == entry.get("touched") and settled(change, entry):
+                entry["seen"] = now.isoformat()
+                continue
             snap = await self._pull(repo, number)
             if snap["state"] != "open" and not snap["merged"]:
                 continue      # closed without merging since the search
-            change = f"{repo}#{number}"
             entry = state["prs"].setdefault(change, {})
+            entry.update(opened=snap["created_at"], touched=snap["updated_at"])
             if entry.get("head") != snap["sha"]:
+                entry["moved"] = bool(entry.get("head"))      # an earlier head was seen: this one is a push
                 entry["head"] = snap["sha"]
                 entry["since"] = now.isoformat()
             entry["seen"] = now.isoformat()
@@ -629,6 +650,15 @@ class GitHubReviewSource:
             return True
         since = parse_time(entry.get("since"))
         return since is not None and (now - since).total_seconds() >= wait
+
+    @staticmethod
+    def _made_after(entry: dict, at: datetime) -> bool:
+        """Whether the entry's head was not there yet at *at* (module docstring, Discovery)."""
+        opened, seen, touched = (parse_time(entry.get(k)) for k in ("opened", "since", "touched"))
+        if opened is not None and opened >= at:
+            return True
+        return bool(entry.get("moved")) and seen is not None and seen >= at \
+            and touched is not None and touched >= at
 
     @staticmethod
     def _revision(entry: dict, sha: str, reviewed: int) -> int:
@@ -650,12 +680,16 @@ class GitHubReviewSource:
         reviews = await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews")
         return any(r.get("commit_id") == sha and self._is_me(r.get("user")) for r in reviews)
 
-    async def _chosen(self, bot_id: str, cursor: Any, wait: float) -> list[tuple[str, dict, int]]:
+    async def _chosen(self, bot_id: str, cursor: Any, wait: float,
+                      every_since: Optional[str] = None) -> list[tuple[str, dict, int]]:
         """``(change, snapshot, revision)`` of each stable head newer than *cursor*'s, for
         this Bot (``pending``, ``outstanding``). Updates and saves the read state."""
         scope = self._scope(bot_id)
-        if not scope:
+        asked = None if every_since is None else datetime.fromisoformat(every_since)
+        if not scope and asked is None:
             return []
+        if asked is not None:
+            await self._whoami()        # whose own pull requests a search hit may be
         first = cursor is None
         marks = cursor if isinstance(cursor, dict) else {}
         chosen = []
@@ -673,7 +707,13 @@ class GitHubReviewSource:
             else:
                 first_runs.pop(bot_id, None)
                 started = now
-            observed = await self._observe(state, scope)
+
+            def settled(change: str, entry: dict) -> bool:
+                if first and bot_id not in (entry.get("baseline") or {}):
+                    return False        # its first run may still have to mark it as older
+                number = _int((entry.get("revs") or {}).get(entry["head"]))
+                return not self._made_after(entry, asked) or 0 < number <= _int(marks.get(f"{SOURCE}:{change}"))
+            observed = await self._observe(state, scope, settled if asked is not None else None)
             for change, snap, entry in observed:
                 # what an earlier build kept of what it woke the Bots for: no longer read
                 for mark in [k for k in entry if k == "reported" or k.startswith("reported_")]:
@@ -690,6 +730,10 @@ class GitHubReviewSource:
                         baseline[bot_id] = max(_int(baseline.get(bot_id)),
                                                self._revision(entry, snap["sha"], reviewed))
                         continue
+                if asked is not None and not self._made_after(entry, asked):
+                    # there already: left out of this read only (the person may take the key back)
+                    self._revision(entry, snap["sha"], reviewed)
+                    continue
                 if not self._stable(snap, entry, now, wait):
                     continue
                 if reviewed and not entry.get("revs") and \
@@ -705,17 +749,17 @@ class GitHubReviewSource:
         return chosen
 
     async def outstanding(self, bot_id: str, cursor: Any, *, follow: Optional[dict] = None,
-                          stable_after_s: Optional[float] = None) -> int:
+                          stable_after_s: Optional[float] = None, every_since: Optional[str] = None) -> int:
         """How many stable heads newer than *cursor*'s wait for this Bot (``_chosen``); this
         source follows no comments, so *follow* adds none."""
         wait = STABLE_AFTER_S if stable_after_s is None else float(stable_after_s)
-        return len(await self._chosen(bot_id, cursor, wait))
+        return len(await self._chosen(bot_id, cursor, wait, every_since))
 
-    async def pending(self, bot_id: str, cursor: Any, *,
-                      stable_after_s: Optional[float] = None) -> tuple[list[BotThread], Any]:
+    async def pending(self, bot_id: str, cursor: Any, *, stable_after_s: Optional[float] = None,
+                      every_since: Optional[str] = None) -> tuple[list[BotThread], Any]:
         wait = STABLE_AFTER_S if stable_after_s is None else float(stable_after_s)
         threads = []
-        for change, snap, revision in await self._chosen(bot_id, cursor, wait):
+        for change, snap, revision in await self._chosen(bot_id, cursor, wait, every_since):
             files = await self._files(snap["repo"], snap["number"])
             threads.append(self._thread(change, snap, revision, files))
         return threads, cursor
@@ -890,6 +934,7 @@ class GitHubReviewSource:
         if snap["standards_ref"]:
             await self._standards(repo, snap["standards_ref"], into, written, skipped)
         tickets = []
+        people: dict[str, dict] = {}
         for match in _ISSUE_REF.finditer(snap["title"]):
             n = int(match.group(1))
             if n != number and n not in tickets:
@@ -900,6 +945,9 @@ class GitHubReviewSource:
                 text = (f"# {issue.get('title') or ''}\n\n{issue.get('html_url') or ''} · {issue.get('state') or ''}\n\n"
                         f"{issue.get('body') or ''}\n")
                 await self._save(into, f"tickets/issue-{n}.md", text.encode("utf-8"), written)
+                logins = [(u or {}).get("login") for u in (issue.get("user"), *(issue.get("assignees") or []))]
+                people[f"issue-{n}"] = {"people": sorted({x for x in logins if isinstance(x, str) and x}), "text": text}
+        await self._save(into, TICKET_PEOPLE, json.dumps(people, ensure_ascii=False).encode("utf-8"), [])
         comments = await self._comments_file(repo, number, skipped)
         if comments is not None:
             await self._save(into, "comments.json",

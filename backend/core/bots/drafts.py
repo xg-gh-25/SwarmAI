@@ -440,7 +440,8 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
             # the review method's text and sha the form shows (accepted as this copy) and
             # the packages or repositories it would review (design 2026-12-08-bots-review §8)
             "method": method_view, "review_scope": scope,
-            # its review bar (bot.yaml ``review``): shown, never counted as looser
+            # bot.yaml ``review``: its bar, never looser than the product's, and the sources of
+            # which it would review every change from its enabling on (``every_change_from``)
             "review": defn.review.to_dict(),
             "definition_sha": definition_sha,
             "inputs": defn.inputs,

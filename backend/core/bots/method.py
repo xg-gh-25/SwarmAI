@@ -18,12 +18,15 @@ Brain's ``bindings.yaml``: ``bindings[].repo``, the ``owner/name`` of a GitHub c
 and the ``name`` of each ``governed_assets`` entry of kind ``code-repo``). A package a
 Brain binds later is not reviewed until the person accepts again, and one no Brain binds
 any more is out at once (``review.reviewable`` narrows the accepted scope to what the
-Brains bind at each wake); a change with a package outside the scope is not reviewed at
-all (``in_scope``). ``brains_binding`` is the other direction: the Brains that bind one of a
+Brains bind at each wake). A change is reviewed, whole, when at least one of its packages is in
+the scope (``in_scope``); on a source the definition's ``review.every_change_from`` names, every
+change of the person's queue is, whatever its packages, once the person confirmed it
+(``every_change_since``). A package no Brain binds is reviewed by the method and by the
+package's own standards. ``brains_binding`` is the other direction: the Brains that bind one of a
 change's packages, all a review whose comments go out unread may read (``core.bots.review``).
 
 Public: ``MethodError``, ``MAX_METHOD_BYTES``, ``skill_roots``, ``read_method``, ``drift``,
-``review_scope``, ``brains_binding``, ``in_scope``.
+``review_scope``, ``brains_binding``, ``in_scope``, ``every_change_since``.
 """
 from __future__ import annotations
 
@@ -31,6 +34,7 @@ import hashlib
 import logging
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -155,8 +159,24 @@ def brains_binding(workspace: Path, packages: Any) -> list[str]:
 
 
 def in_scope(packages: Any, scope: Any) -> bool:
-    """Whether every package of a change is in the accepted *scope* (case-insensitive); a
-    change that names none is not."""
+    """Whether at least one package of a change is in the accepted *scope* (case-insensitive)."""
     pkgs = [str(p) for p in packages or [] if str(p).strip()] if isinstance(packages, (list, tuple)) else []
     allowed = {str(s).casefold() for s in scope or []} if isinstance(scope, (list, tuple)) else set()
-    return bool(pkgs) and all(p.casefold() in allowed for p in pkgs)
+    return any(p.casefold() in allowed for p in pkgs)
+
+
+def every_change_since(accepted: Any, sources: Any) -> dict[str, str]:
+    """``{source: when the person confirmed it}`` of the review sources of which the Bot reviews
+    every change: those the definition names now (*sources*, ``ReviewBar.every_change_from``)
+    and the acceptance holds a time for (``store``, ``every_change``). A source named with no
+    time (its definition was confirmed by a version that did not know the key) is not one yet."""
+    kept = accepted.get("every_change") if isinstance(accepted, dict) else None
+    out: dict[str, str] = {}
+    for source in sources or ():
+        at = kept.get(source) if isinstance(kept, dict) else None
+        try:
+            if isinstance(at, str) and datetime.fromisoformat(at).tzinfo is not None:
+                out[source] = at
+        except ValueError:
+            continue
+    return out

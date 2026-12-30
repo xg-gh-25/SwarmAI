@@ -286,14 +286,14 @@ def _aws() -> "list[dict]":
 def _bots() -> "list[dict]":
     from config import get_swarmws
     from core.bots import store
-    from core.bots.definition import list_bots
+    from core.bots.definition import list_bots, load_bot
     ws = Path(get_swarmws())
     bots = list_bots(ws)
     if not bots:
         return []           # the group shows only when a Bot exists (module doc)
     rows: "list[dict]" = []
     for bot in bots:
-        scope = {"kind": "bot", "id": bot, "name": bot}
+        scope = {"kind": "bot", "id": bot, "name": load_bot(ws, bot).name or bot}
         rows.append(_row("bot_paused", store.is_paused(bot), default=False, scope=scope,
                          rid=f"bot_paused:{bot}",
                          change=_editor("bot-settings", "POST", f"/api/bots/{bot}/pause",

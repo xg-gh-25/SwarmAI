@@ -14,6 +14,7 @@
       severities: [blocking, non-blocking, suggestion, nitpick]  # the ones that may be comments
       when_clean: summary     # summary | silent: nothing at all is written on a clean change
       stable_after_s: 600     # 0-1800: how long a new revision stays unchanged before review
+      every_change_from: [crux]   # crux, github: review every change in that queue (default: none)
 
 The person drafts it with Swarm in an owner session. ``load_bot`` never raises: what
 is wrong is listed in ``problems``, and a Bot with a problem is never woken
@@ -44,10 +45,15 @@ no ``..``). What a wake uses is the copy of its text the person accepted
 review where no finding passes the bar writes nothing on the change) and
 ``stable_after_s`` (0-1800, default ``review.STABLE_S``: how long a new revision stays
 unchanged before it is reviewed; a merged one is reviewable at once). Each key may be left
-out. Every value only makes the Bot quieter or earlier, never looser than the product's
-floor, so it is not part of what the person accepts.
+out. These four only make the Bot quieter or earlier, never looser than the product's
+floor, so they are not part of what the person accepts. The fifth, ``every_change_from``
+(a list of ``EVERY_CHANGE_SOURCES``, default none), widens what the Bot reviews: every change
+in the person's queue of that source, whatever its packages, instead of only those touching a
+package a Brain binds. It counts only from the moment the person confirmed or accepted a
+definition naming the source, which the acceptance keeps (``store``, ``every_change``), and
+only for revisions made after it (``core.bots.method.every_change_since``).
 
-Public: ``BOTS_DIR``, ``BotDefinition``, ``ReviewBar``, ``REVIEW_KEYS``, ``WHEN_CLEAN``, ``load_bot``, ``list_bots``, ``bot_dir``,
+Public: ``BOTS_DIR``, ``BotDefinition``, ``ReviewBar``, ``REVIEW_KEYS``, ``WHEN_CLEAN``, ``EVERY_CHANGE_SOURCES``, ``load_bot``, ``list_bots``, ``bot_dir``,
 ``valid_bot_id`` (never one of ``RESERVED_IDS``), ``with_input``, ``without_input``.
 """
 from __future__ import annotations
@@ -75,7 +81,9 @@ REPORTS = ("weekly", "none")
 _KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report",
          "method", "review"}
 #: the keys of ``review`` (module docstring)
-REVIEW_KEYS = ("min_confidence", "severities", "when_clean", "stable_after_s")
+REVIEW_KEYS = ("min_confidence", "severities", "when_clean", "stable_after_s", "every_change_from")
+#: the review sources ``every_change_from`` may name
+EVERY_CHANGE_SOURCES = ("crux", "github")
 #: what a review with no finding past the bar writes on the change
 WHEN_CLEAN = ("summary", "silent")
 MIN_CONFIDENCE_RANGE = (7, 10)
@@ -98,10 +106,12 @@ class ReviewBar:
     severities: tuple[str, ...] = tuple(SEVERITIES)
     when_clean: str = "summary"
     stable_after_s: int = STABLE_S
+    every_change_from: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {"min_confidence": self.min_confidence, "severities": list(self.severities),
-                "when_clean": self.when_clean, "stable_after_s": self.stable_after_s}
+                "when_clean": self.when_clean, "stable_after_s": self.stable_after_s,
+                "every_change_from": list(self.every_change_from)}
 
 
 @dataclass
@@ -189,8 +199,14 @@ def _review(raw: Any, out: BotDefinition, problems: list[str]) -> None:
         problems.append(f"review.stable_after_s is a whole number of seconds from {low} to {high}")
     else:
         stable = value
+    every: tuple[str, ...] = ()
+    value = raw.get("every_change_from", [])
+    if not isinstance(value, list) or any(v not in EVERY_CHANGE_SOURCES for v in value):
+        problems.append(f"review.every_change_from is a list of {', '.join(EVERY_CHANGE_SOURCES)}")
+    else:
+        every = tuple(s for s in EVERY_CHANGE_SOURCES if s in value)
     out.review = ReviewBar(min_confidence=confidence, severities=severities,
-                           when_clean=when_clean, stable_after_s=stable)
+                           when_clean=when_clean, stable_after_s=stable, every_change_from=every)
 
 
 def _text(doc: dict, key: str, problems: list[str]) -> str:
