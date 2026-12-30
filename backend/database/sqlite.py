@@ -10,7 +10,7 @@ import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional, Sequence, TypeVar, Generic, ClassVar
+from typing import Any, Callable, Optional, Sequence, TypeVar, Generic, ClassVar
 from uuid import uuid4
 
 from config import get_app_data_dir

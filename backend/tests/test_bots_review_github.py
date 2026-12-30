@@ -727,7 +727,7 @@ async def test_a_head_pushed_back_is_new_work_and_the_page_numbers_it_alike(tmp_
     world.merged_hits = []
     clock = Clock()
     src = _source(world.fake(), tmp_path, clock)
-    key, done = "github:acme/widgets#8", {}
+    key, done, last = "github:acme/widgets#8", {}, None
     for n, sha in enumerate((SHA1, SHA2, SHA1), start=1):        # the third is the first again
         clock.at += timedelta(hours=1)
         world.prs[8] = _pr(8, sha, updated=clock.at.isoformat())

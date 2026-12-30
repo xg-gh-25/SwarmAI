@@ -17,6 +17,7 @@ import random
 import threading
 import time
 from pathlib import Path
+from typing import Optional
 
 import pytest
 from hypothesis import given, settings, strategies as st

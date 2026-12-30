@@ -18,8 +18,12 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from core.session_hooks import HookContext
+
+if TYPE_CHECKING:
+    from core.skill_metrics import SkillMetricsStore
 
 logger = logging.getLogger(__name__)
 

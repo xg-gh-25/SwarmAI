@@ -24,6 +24,7 @@ Lifecycle:
     the application via dependency injection.
 """
 
+import asyncio
 import logging
 import os
 import shutil
@@ -545,7 +546,6 @@ def refresh_lock() -> "asyncio.Lock":
     pool), here and at boot (``initialization_manager``). A process start takes it before its
     toolkit check (``core.internal_toolkit_refresh``), so it cannot slip in between the scan
     and the copy."""
-    import asyncio
 
     global _refresh_lock
     if _refresh_lock is None:

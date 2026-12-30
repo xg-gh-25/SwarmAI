@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional
@@ -1325,7 +1326,6 @@ def start_ddd_prebuild() -> "threading.Thread":
     """Run ``prebuild_all_ddd`` in its own daemon thread: off the event loop, the io
     pool and asyncio's default executor the chat path waits on, so the first session
     after a start finds every project's DDD corpus built (~0.9-1.3 s for SwarmAI's)."""
-    import threading
     thread = threading.Thread(target=prebuild_all_ddd, name="ddd-corpus-prebuild",
                               daemon=True)
     thread.start()

@@ -1,0 +1,13 @@
+# One rule on purpose: a name used in Python that is not defined or imported (F821).
+# Python finds it only when the line runs, so it ships through a green import and a test that
+# mocks the line: a refactor once left imports behind and every chat stream reaching them
+# stopped, and the Workspace tree answered 500 the same way. A name used only in a type
+# annotation counts too: import it, under `if TYPE_CHECKING:` when the import is heavy or
+# circular. CI and validations.json run `python -m ruff check --quiet .` from the repository root.
+#
+# Another rule is added only when it has caused a real failure here and is shown to catch
+# the code before that fix; style and formatting are not checked.
+target-version = "py311"
+
+[lint]
+select = ["F821"]

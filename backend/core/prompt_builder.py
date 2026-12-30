@@ -54,6 +54,8 @@ from model_registry import (
 )
 
 if TYPE_CHECKING:
+    from claude_agent_sdk import ClaudeAgentOptions
+
     from .app_config_manager import AppConfigManager
 
 logger = logging.getLogger(__name__)

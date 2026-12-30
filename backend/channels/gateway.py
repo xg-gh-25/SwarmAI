@@ -28,6 +28,7 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from channels.base import (
+    ChannelAdapter,
     InboundMessage,
     OutboundMessage,
     PermissionTier,

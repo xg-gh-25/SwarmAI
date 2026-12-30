@@ -19,9 +19,13 @@ What is tested:
 - Structure: no read-path module defines or calls a cutting function.
 """
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from core import recall_filter
 from core.recall_multi import _ddd_entry_hits, _memory_outside_prompt
+
+if TYPE_CHECKING:
+    from core.session_recall import SessionRecall
 
 BACKEND = Path(__file__).resolve().parents[1]
 

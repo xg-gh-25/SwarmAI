@@ -31,6 +31,8 @@ from model_registry import DEFAULT_CONTEXT_WINDOW
 from .turn_notice import turn_notice_event
 
 if TYPE_CHECKING:
+    from claude_agent_sdk import ClaudeAgentOptions
+
     from .session_unit import SessionUnit
 
 logger = logging.getLogger(__name__)

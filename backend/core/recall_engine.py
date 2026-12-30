@@ -12,6 +12,10 @@ Public symbols:
 
 import hashlib
 import logging
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from core.knowledge_store import KnowledgeStore
 
 logger = logging.getLogger(__name__)
 

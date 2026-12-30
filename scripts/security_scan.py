@@ -66,6 +66,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 # Repo root = parent of this script's dir (scripts/ lives at repo root). Anchored to
 # __file__, NEVER cwd — the CI job runs from repo root but bandit's own -b path would
@@ -182,7 +183,7 @@ def _git_ignored(root: Path, relpaths) -> set[str]:
     return {p for p in proc.stdout.split("\0") if p}
 
 
-def _die(msg: str, code: int = 2) -> "NoReturn":  # type: ignore[name-defined]
+def _die(msg: str, code: int = 2) -> NoReturn:
     print(f"security_scan: ERROR: {msg}", file=sys.stderr)
     sys.exit(code)
 

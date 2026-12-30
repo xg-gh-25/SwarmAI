@@ -13,7 +13,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import aiosqlite
 import httpx
@@ -27,6 +27,9 @@ from database import db
 from hive import accounts as hive_accounts
 from hive import claims as hive_claims
 from hive.provisioner import ALLOWED_INSTANCE_TYPES, HiveProvisioner, HIVE_NAME_RE, AMI_ID_RE, VERSION_RE
+
+if TYPE_CHECKING:
+    from hive.agentcore_provisioner import ElasticHive
 
 logger = logging.getLogger(__name__)
 

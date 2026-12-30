@@ -80,6 +80,9 @@ jobs:
         working-directory: ./backend
         run: python scripts/lint_process_lifetime.py
 
+      - name: Lint undefined names — a Python name used but not defined or imported (ruff.toml)
+        run: python -m ruff check --quiet .
+
       - name: Run BVT tests
         # Blocking gate. scripts/run_bvt.sh reads tests/bvt_manifest.txt (a listed file
         # that does not exist fails the run) and runs pytest with --timeout as a hang-guard

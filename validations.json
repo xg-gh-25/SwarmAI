@@ -16,6 +16,13 @@
       "call_type": "lint"
     },
     {
+      "id": "python-undefined-names",
+      "paths": ["**/*.py", "ruff.toml"],
+      "cwd": ".",
+      "argv": ["python", "-m", "ruff", "check", "--quiet", "."],
+      "call_type": "lint"
+    },
+    {
       "id": "backend-security-scan",
       "paths": ["backend/**/*.py"],
       "cwd": ".",
