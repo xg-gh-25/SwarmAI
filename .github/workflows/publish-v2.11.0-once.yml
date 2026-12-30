@@ -1,0 +1,69 @@
+name: Publish v2.11.0 once
+
+# One use, then deleted. The v2.11.0 release run (52764404201) built every installer and passed
+# everything but the install check of the macOS arm64 dmg: GitHub found no Apple-chip runner in
+# six attempts, so the check never started. The same check (scripts/verify_installer.sh --dmg)
+# passed by hand on an Apple-chip Mac, for the dmg whose sha256 is below. This publishes that
+# run's files the way the publish job of release.yml does.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  RUN: '52764404201'
+  VERSION: 2.11.0
+  COMMIT: 5c3293ae9bab131a34f51a41041286bff04fe31d
+  CHECKED_DMG: 6dd61c3d52054b2bf2eb26990788c32838d148637012863f7a8c93db7ee6c54a
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: v2.11.0
+
+      - name: The run is the tag's, and only the check that never started is missing
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$COMMIT" ]
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)" = "$COMMIT" ]
+          left="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success") | "\(.name | split(",")[0]) \(.conclusion) \(.steps | length)"' | sort)"
+          echo "$left"
+          [ "$left" = "$(printf 'publish skipped 0\nverify (macos-arm64 cancelled 0')" ]
+
+      - uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+          pattern: installer-*
+          path: artifacts
+
+      - uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+          name: hive-package
+          path: hive-package
+
+      - name: Prepare release files
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          find artifacts -type f -exec cp {} release/ \;
+          find hive-package -type f -exec cp {} release/ \;
+          echo "$CHECKED_DMG  release/SwarmAI_${VERSION}_aarch64.dmg" | sha256sum -c -
+          bash .github/scripts/gen-latest-json.sh "$VERSION" artifacts release/latest.json
+          ls -la release/
+
+      - name: Create the draft, then publish it
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" release/* --verify-tag --draft --title "SwarmAI v$VERSION" --notes "Being published"
+          bash .github/scripts/publish-release.sh "$VERSION" release "docs/releases/v$VERSION.md"
