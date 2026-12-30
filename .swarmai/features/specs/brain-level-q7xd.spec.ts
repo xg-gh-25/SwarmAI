@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('a Brain says where what it holds may go, and its level is changed there', { tag: '@start:one-hive' }, async ({ page }) => {
+test('a Brain says where what it holds may go, and its level is changed there', { tag: '@start:one-hive' }, async ({ page }, testInfo) => {
   await page.goto('/');
   await page.getByTestId('nav-brain').click();
   const panel = page.getByRole('region', { name: 'Brain' });
@@ -8,6 +8,12 @@ test('a Brain says where what it holds may go, and its level is changed there', 
   const level = panel.getByTestId('brain-level');
   const pick = level.getByRole('combobox', { name: 'Level' });
   const goes = level.getByTestId('brain-level-goes');
+  if (testInfo.project.name !== 'regular') {
+    // both windows run against one app: here is what the large one chose, read in the small one
+    await expect(pick).toHaveValue('public');
+    await expect(goes).toContainText('may go to every Hive of yours');
+    return;
+  }
   // nobody chose one and the switch is off: it goes everywhere, as before there were levels
   await expect(pick.getByRole('option', { selected: true })).toHaveText('Not chosen (public for now)');
   await expect(goes).toContainText('may go to every Hive of yours');

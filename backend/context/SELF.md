@@ -102,8 +102,8 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   Profile picked at EVALUATE, immutable after.
 - **Swarm Out** (`core/swarm_out*`, `core/carriers/`; `s_swarm-out`) — how a task runs on a Hive.
   Placement: a running machine of the person's own over SSH with room, then Elastic Workers (one
-  microVM per task), then a running EC2 Hive, then a stopped one, which it starts; an
-  internal project runs only on the person's own machine, never on Elastic Workers or EC2. Where a
+  microVM per task), then a running EC2 Hive, then a stopped one, which it starts; a
+  project bound to an internal repository runs only on the person's own machine, never on those two. Where a
   thing is kept decides where it may go (`core/content_level`): a project has a level (public,
   internal, private: its Brain page), `Knowledge/Library` is public (CDF never
   writes there), `Knowledge/Internal` internal (where CDF files general knowledge),
@@ -130,7 +130,8 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   person confirms. It drafts, the person sends; a review Bot publishes its own comments only
   when the person turned that on for it. Automatic replies (`inbox/auto_reply`, off until
   turned on, with a trial mode) send one whole source of the person's own, never text a model
-  wrote, only when every check holds, and never to a leader of the person's.
+  wrote, only when every check holds: never to a leader a people directory names, and without one only to
+  people the person listed.
 - **OS Eval** (`eval_runner` + `golden_set_store` + `eval_followups` + `ci_eval_gate`) —
   system-level self-eval in three lines: the **quick check** (deterministic probes, run on a
   temporary workspace, at the first session of each day and on demand), **offline tests** (a

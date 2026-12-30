@@ -2071,6 +2071,7 @@ Three-phase delivery building a closed-loop self-improvement pipeline for the ag
 - Human-in-the-loop approval for destructive operations
 - Error sanitization in production mode
 
+[2.11.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.11.0
 [2.10.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.10.1
 [2.10.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.10.0
 [2.9.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.9.0
