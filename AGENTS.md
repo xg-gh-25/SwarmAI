@@ -915,7 +915,11 @@ tagging:
    `cd backend && python scripts/ci_eval_gate.py`, a *pure check* (zero Bedrock cost) that the
    latest committed eval report is FRESH (its code_digest matches current eval-relevant code)
    and GREEN. `./prod.sh release` runs it.
-2. **Context strip-test review.** A zero-context reviewer (a sub-agent given no session
+2. **The changelog covers the version.** The commit that bumps `VERSION` also turns
+   `## [Unreleased]` in `CHANGELOG.md` into `## [X.Y.Z] - YYYY-MM-DD` with what changed
+   (a few lines; long notes go to `docs/releases/vX.Y.Z.md` and are linked).
+   `bash scripts/sync-version.sh check` and CI refuse a version with no section.
+3. **Context strip-test review.** A zero-context reviewer (a sub-agent given no session
    history) reads `git diff <last-tag>..HEAD -- backend/context` (`<last-tag>` =
    `git describe --tags --abbrev=0`) and applies the strip test to every added or changed
    sentence: remove this user, this machine and this repo — is it still true and useful on a

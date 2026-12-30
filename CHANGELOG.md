@@ -1,12 +1,144 @@
 # Changelog
+
+Every new version needs a section here: a release commit that changes `VERSION` without
+adding one fails CI (`scripts/sync-version.sh check`). Installers and full notes are on
+[GitHub Releases](https://github.com/xg-gh-25/SwarmAI/releases).
+
 ## [Unreleased]
+
+## [2.10.1] - 2026-12-25
+
+Holds everything in 2.10.0, which was built but never published.
+[Full notes](docs/releases/v2.10.1.md).
 
 ### Upgrade notes
 
-- A skill is owner-only (hidden from channel and other non-owner surfaces) only when its
-  SKILL.md frontmatter says `visibility: internal`. Skill names no longer make a skill
-  internal: the old reserved prefixes (a customer-name prefix, `ivt-`, `internal-`, `meddpicc`) are gone.
-  Before upgrading, add `visibility: internal` to every skill you kept private by its name.
+- **An older version cannot open the knowledge store after this update.** The store is
+  backed up before it is upgraded; do not go back to 2.9.0 on the same data.
+
+### Added
+
+- One line in the chat says where the work is (running, waiting for you, in the background,
+  stopped and why, finished), and what is still open is listed under the answer.
+- System notifications when a chat needs you, stops early or finishes long work while the
+  window is not in front.
+- A chat that was working continues by itself after a restart, or once the model can be
+  reached again.
+- Background agents and commands stay in sight above the input and can be stopped one by one.
+
+### Changed
+
+- The first message of a chat waits less for past context (slowest part: 186 ms to 69 ms
+  median on a large history); the Swarm Out list sends far less data.
+- Run, plan and commit ids in an answer show as the title of the work.
+- The weekly refresh of a Brain fetches each repository first, so it reads what the team merged.
+
+### Fixed
+
+- Two parts of the app can no longer upgrade the same database at once, and a database that
+  cannot be opened is no longer treated as empty.
+- An Elastic Workers run returns the result of its own task, not of a session its tests created.
+- A question can be answered while its chat waits for the answer.
+- A monthly job runs every month; before, it ran only once.
+
+## [2.10.0] - 2026-12-24
+
+Tagged but never published; shipped as part of 2.10.1.
+[Full notes](docs/releases/v2.10.0.md).
+
+### Added
+
+- Opus 5.6 and Sonnet 5.6, with per-family minimum versions.
+- Short names (aliases) for Hives and SSH machines.
+- An outside object (a tracker item, a mission) can be open in only one dispatch at a time.
+
+### Changed
+
+- Swarm Out's run view, Settings and History were redesigned.
+- A ToDo is created only when you ask for one and runs only when you take it.
+- In a turn you typed, the agent says how it read the request before its first tool call.
+- Hive clones commit as you, and secrets printed by a tool are masked before they reach the
+  Hive's session record.
+
+### Removed
+
+- The "wanted Hive count" setting.
+
+### Fixed
+
+- Landings that must merge together are delivered as one review; a CI run that is red only
+  because no runner picked up a job is rerun, not treated as a code failure.
+- A review Bot coming back from a long gap catches up from the first change waiting.
+
+## [2.9.0] - 2026-12-20
+
+[Full notes](docs/releases/v2.9.0.md).
+
+### Upgrade notes
+
+- The `s_peekaboo` skill is gone. Mac app automation is now **Computer use** (Capabilities,
+  macOS only): the `swarm_computer` tools and the `s_computer-use` skill, with a pinned
+  peekaboo SwarmAI installs itself. From Bash, peekaboo may only read (`see`, `image`,
+  `list`, `permissions`, `capture`); its input commands, and System Events keystroke /
+  click scripts, are refused.
+
+### Added
+
+- Computer use: SwarmAI can look at and operate native Mac apps through one guarded tool layer.
+- Push-to-talk: a global shortcut records a request and sends it to a Voice session.
+- A Hive on your own SSH machine gets your enabled MCP servers, skills and toolkit.
+- The release run publishes itself once CI and every installer check pass on the tagged commit.
+
+### Changed
+
+- A machine takes at most one run per 2 vCPU and per 8 GB; a finished run waiting for review
+  no longer takes a slot.
+- Declared checks run once at the end of a Hive run, and the backend BVT runs in parallel.
+- Hive images run Node 22.
+
+### Fixed
+
+- Every child process ends with whatever started it, and a zombie no longer counts as alive.
+- Scratch files a Hive task leaves outside its own folders are cleared.
+- The save before a git discard covers an empty index, a repository with no commit and a
+  merge conflict.
+- An app older than the installed backend no longer replaces it.
+
+## [2.8.0] - 2026-12-17
+
+[Full notes](https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.8.0).
+
+### Added
+
+- Code review Bots, for GitHub or another review source.
+- Hourly local snapshots of the context files, projects and Library, with `list` and `restore`.
+- `git` and `rm` safety shims: a discard is saved first, and one command restores it.
+- Per-repository delivery: `git push`, or a command you set.
+
+### Changed
+
+- Approvals are asked only for a short fixed list of actions; MCP tools are approved by
+  declaration.
+- Needs You holds only what you alone can decide.
+- Bots have no permission layer of their own and resume by themselves after a restart.
+
+### Removed
+
+- Over 100,000 lines: dead backend code and routes, unused frontend code, unread hooks and
+  gates, and the plugin marketplace chain.
+
+### Fixed
+
+- Slow networks no longer fail working MCP calls.
+- Elastic Workers recover after a network loss.
+- An idle delivery pass went from about 9 minutes to about 25 seconds.
+
+## [2.7.0] - 2026-12-02
+
+[Full notes](https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.7.0).
+
+### Upgrade notes
+
 - The backend refuses with 403 every POST, PUT, PATCH or DELETE whose `Origin` header is
   not one of the App's origins (`null` included), on the desktop and on a Hive. Requests
   without `Origin` (CLIs, jobs, Hive dispatch, curl) are unchanged. A tool that calls the
@@ -17,11 +149,270 @@
   `CORS_ORIGINS`: remove that line from your `.env`.
 - `POST /api/tasks` no longer accepts `type: "script"` (a shell command), and
   `GET /api/tasks/{id}/logs` is gone. Scheduled jobs of type `script` are not affected.
-- The `s_peekaboo` skill is gone. Mac app automation is now **Computer use** (Capabilities,
-  macOS only): the `swarm_computer` tools and the `s_computer-use` skill, with a pinned
-  peekaboo SwarmAI installs itself. From Bash, peekaboo may only read (`see`, `image`,
-  `list`, `permissions`, `capture`); its input commands, and System Events keystroke /
-  click scripts, are refused.
+- With a running Hive, SwarmAI dispatches long, stand-alone work to it and says so in one
+  line, without waiting for a yes. Push, publish and external messages still need you.
+
+### Added
+
+- Bots: goal-driven agents with their own page, record store and wake loop. The Inbox is now
+  the Inbox Bot.
+- A per-repository ship switch: landed work is scanned, pushed and followed through CI.
+- `s_motion-video`: explainer and ad videos as code-drawn animation.
+- PPTX export with text that stays editable in PowerPoint.
+
+### Changed
+
+- Elastic Workers come first when SwarmAI picks where a run goes.
+- An agent's write to a file read into every prompt is staged until you adopt it.
+- On macOS the backend runs from one fixed path under one signing identity, so privacy
+  permissions survive a rebuild.
+
+### Security
+
+- Every request carries caller credentials; scheduled agent jobs get only their declared
+  tools and a sandbox; one Hive key per person.
+
+## [2.6.0] - 2026-11-26
+
+[Full notes](https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.6.0).
+
+### Upgrade notes
+
+- **Fixed: a fresh install could delete your files on its second start.** A cleanup for an
+  old workspace layout removed anything with a legacy name (for example `index.md`,
+  `Knowledge/index.md`, `chats/`, `workspace/`, `ContextFiles/`). If you made a fresh install
+  of an earlier version, check that such files are still there.
+- Elastic Workers are on standby by default with one verified AWS account. Turn them off in
+  Swarm Out → Settings.
+- `KNOWLEDGE.md` is no longer a context file. An existing copy stays on disk.
+
+### Added
+
+- Inbox: Slack, mail, GitHub and feeds in one place, with drafted replies sent only on your click.
+- Elastic Workers on Amazon Bedrock AgentCore Runtime, and any machine you reach over SSH as a Hive.
+- Pollinate v2: works with versions, craft checks and PPTX export.
+- Feature Map: product features replayed as Playwright specs in a sandbox.
+- The Library reads PowerPoint, Word, PDF, HTML and SVG as text.
+
+### Changed
+
+- Needs You items that are Swarm's to handle start by themselves.
+- Commands the safety gate can prove safe no longer ask for approval.
+
+### Fixed
+
+- A failed Hive update rolls back to a Hive that can start.
+- A closed tab stays closed after a quick quit or reload.
+
+### Security
+
+- The replay sandbox on a Hive can no longer read the Hive user's own data.
+- Links from outside content open only as http, https or mailto.
+
+## [2.5.5] - 2026-11-16
+
+### Changed
+
+- The first chat after a restart starts faster, and shutdown closes idle sessions together.
+- Chinese keywords keep common words whole in recall.
+- The timeline records decisions, milestones and incidents only.
+
+### Fixed
+
+- A network or credentials outage no longer counts as a failed session review.
+- A PLAN that keeps failing its format check no longer skips REVIEW and TEST.
+- Existing Hives get the pinned, checksum-checked Caddy on update.
+
+## [2.5.4] - 2026-11-16
+
+### Fixed
+
+- A Hive run no longer waits forever for a deliverable the agent moved or deleted.
+- An accepted run no longer blocks its Hive from updating, restarting or stopping when idle.
+
+## [2.5.3] - 2026-11-16
+
+### Changed
+
+- The system prompt is the same for every session, so a new session reuses the prompt cache
+  (first call: about 44.6K cache tokens written before, about 7.9K now).
+- An idle Hive is stopped after 120 minutes and started by the next task
+  (`hive_idle_stop_minutes`, 0 turns this off).
+- Several tasks of one Brain can run on one Hive at once.
+
+### Fixed
+
+- A conversation that grew past the model's request size recovers instead of looping on
+  "Input is too long".
+- A session you stopped gets its post-session review.
+
+### Security
+
+- On a Hive, `/health` is exempt from auth only as the literal path, packages are checked
+  against `checksums.txt`, and the Hive role works only from the Hive's own IP.
+
+## [2.5.2] - 2026-11-15
+
+### Fixed
+
+- A Hive's `/tmp` is on the root disk and is cleaned after 3 days.
+- The skills of a Brain installed or deleted after start are picked up.
+- A Hive reads the latest release from `latest.json` instead of the GitHub REST API.
+
+## [2.5.1] - 2026-11-11
+
+### Upgrade notes
+
+- After updating the desktop app, update each Hive once to apply the origin lock.
+
+### Fixed
+
+- Creating a new Hive works again: the CloudFront origin header used a wrong field name.
+- An edit made right after the editor opens is no longer lost.
+
+## [2.5.0] - 2026-11-10
+
+Includes 2.4.5, which was a version number only and never tagged.
+
+### Added
+
+- Project Agent rules: a Brain's rules in your own words, delivered to the chat, every
+  reviewer and Hive tasks.
+- `.hive-ignore`: files of a Brain that never go to a Hive.
+- Pipeline runs carry their findings and decisions for the reviewer.
+
+### Fixed
+
+- A background task that never sends its end frame no longer holds its session.
+- A stuck Workspace read ends in Retry instead of an endless loading state.
+- The approval card shows the line that tripped the rule.
+- Status colours in the light theme are readable.
+
+## [2.4.4] - 2026-11-04
+
+### Added
+
+- Swarm Run: a pipeline run can hand parts of its work to your Hives, take back what is good
+  and land one change.
+- A Swarm Out task can start from a given commit (`--base`).
+
+### Fixed
+
+- Ending a check ends every process it started.
+- A Hive or CI runner without a git identity reaches REVIEW.
+
+## [2.4.3] - 2026-11-03
+
+### Added
+
+- A Hive task gets the tools its repository's CI jobs use.
+
+### Fixed
+
+- Month summaries of the timeline are stored; before, the store refused them silently.
+- The commit scan no longer copies commits into the timeline.
+
+## [2.4.2] - 2026-11-02
+
+### Fixed
+
+- A Hive run that dies says why (for example, out of memory).
+- A run whose Hive stopped answering is no longer settled as finished.
+- A later review can close a finding left open by an earlier one.
+
+## [2.4.1] - 2026-11-02
+
+### Changed
+
+- The agent that sends a Hive run reviews, lands and judges it; you are asked only about
+  landed results it cannot judge.
+
+### Fixed
+
+- The large run cards no longer slide under the macOS title bar.
+- A task that runs out of memory no longer stops the Hive.
+
+## [2.4.0] - 2026-11-01
+
+One brain, many hands: work runs by itself and in parallel on your own cloud machines.
+[Full notes](docs/releases/v2.4.0.md).
+
+### Upgrade notes
+
+- A skill is owner-only (hidden from channel and other non-owner surfaces) only when its
+  SKILL.md frontmatter says `visibility: internal`. Skill names no longer make a skill
+  internal: the old reserved prefixes (a customer-name prefix, `ivt-`, `internal-`, `meddpicc`) are gone.
+  Before upgrading, add `visibility: internal` to every skill you kept private by its name.
+- Chat always runs on Amazon Bedrock. Anthropic-direct API keys are no longer supported;
+  connect an AWS account or a Bedrock API key in Settings.
+- Slack credentials move to the macOS Keychain.
+- Bedrock model ids use the region prefix of your main region: check a model id you pinned.
+- Steer is on by default (`steer_busy_send` turns it off).
+
+### Added
+
+- Swarm Out: send tasks to Hives (your SwarmAI on AWS), follow them and bring the results home.
+- Autonomous Pipeline v1: a new event protocol, one worktree per run, and expert review
+  with a fixed number of rounds.
+- Brain Hub, the built-in General Brain, and a Project Agent per Brain.
+- `cognition find / get / map`: one read entrance for everything SwarmAI knows.
+- CDF: every session's lessons are extracted and filed by one flow.
+- Steer: a message sent while a turn runs goes into that turn.
+
+### Fixed
+
+- Two quadratic text scans that blocked the backend (999 ms to 23 ms, and 3.7 s to 14 ms).
+- A turn broken by a leaked tool call continues in-process instead of dead-ending.
+
+### Security
+
+- Every wait carries an approval class, and every answer records whether a person or an
+  agent gave it.
+- Non-owner channel sessions reach only public addresses and an allowlist of MCP tools.
+
+## [2.3.0] - 2026-10-15
+
+Published without written notes; compiled from the commits.
+
+### Added
+
+- An append-only Security Event Log of tool calls.
+- Pipeline runs record structured requirements and clarifications, and `REPORT.md` is
+  generated from the run's own record.
+- A design lint that checks front-end style files as the agent writes them.
+- Context compaction is announced in the conversation.
+
+### Changed
+
+- Compaction starts at 75% of the model's context window instead of a fixed size.
+- Token use no longer pauses a pipeline run.
+
+### Fixed
+
+- A turn that produces no token at all is detected as hung, and partial answers are saved.
+- Leaked tool-call text no longer feeds back into a resumed session.
+- Files opened by a `~` path no longer return 404.
+
+### Security
+
+- One check for every file path and id a caller supplies to the pipeline's artifacts.
+
+## [2.2.0] - 2026-09-30
+
+### Added
+
+- Artifacts as a searchable list grouped by time, with a permanent star and an entry in the
+  left navigation.
+- A workspace-level registry of the files SwarmAI made.
+
+### Changed
+
+- A larger context-file budget for models with a 1M context window.
+
+### Fixed
+
+- Artifacts no longer lists deck assets, dot-folders or attachments.
+- Pipeline reports are no longer removed from Artifacts by mistake.
 
 ## [2.1.0] - 2026-09-07
 
@@ -79,6 +470,40 @@ drift were closed at the source. **42 commits since v2.0.2 (9 features, 14 fixes
   stakeholder simulation, and an AI-ism checklist — with the no-em-dash/no-semicolon
   rule enforced as a gate rather than stated as a preference.
 
+## [2.0.2] - 2026-08-24
+
+### Changed
+
+- A new Hive starts with full project knowledge, a correct model configuration and the
+  public context files.
+- Custom pre-baked machine images for Hives, per account and region.
+
+### Removed
+
+- SwarmAI's own project knowledge, from the public repository.
+
+### Security
+
+- Capability, path and CORS hardening on the workspace and job-control endpoints, closing a
+  critical remote code execution chain.
+
+## [2.0.1] - 2026-08-23
+
+Published without written notes; compiled from the commits.
+
+### Fixed
+
+- A long but live turn is no longer ended as a false timeout.
+- A tab with history no longer loses its conversation after a restart.
+- PDF, image, video and audio files open in Canvas in the packaged app.
+- MCP servers from the global configuration no longer leak into a session.
+- Adding a channel that already exists updates it instead of creating a second one.
+- The Backup tab reports a refused or skipped backup as such.
+
+### Security
+
+- Agent writes to the identity and memory files are gated, and refused when in doubt.
+
 ## [2.0.0] - 2026-08-16
 
 The agent stopped being something you talk *to* and became something that inhabits
@@ -131,6 +556,321 @@ Nearly every workbench overlay was rebuilt — unified onto OverlayHost, de-jarg
 
 ### 📖 Docs
 - README rewritten around the **Four Ideas** (added Proprioception); new 60-second demo (GIF + MP4).
+
+## [1.28.1] - 2026-07-30
+
+### Fixed
+
+- The Windows and Linux desktop build, which 1.28.0 broke.
+
+## [1.28.0] - 2026-07-29
+
+macOS and Hive only; Windows followed in 1.28.1.
+
+### Added
+
+- Brain Hub: browse, review and distribute project knowledge.
+- Eval scores real sessions, with a Session Quality tab.
+
+### Changed
+
+- A persistent database connection pool.
+- One write path for `MEMORY.md`.
+
+### Fixed
+
+- The false "Backend offline" message under load.
+- A recall timeout on large session histories.
+
+## [1.27.0] - 2026-07-23
+
+### Added
+
+- Code intelligence for SQL and PL/SQL, and language-agnostic domain clustering.
+- The six-section project layout with governed assets.
+- `s_repo-to-ddd` (renamed from `s_ai-ready-repo`) and portable distribution of a project's
+  knowledge.
+- A zero-tolerance tier in Eval.
+
+### Fixed
+
+- Code intelligence no longer mixes projects.
+- The release gate reads a quoted tag correctly.
+
+## [1.26.2] - 2026-07-21
+
+### Fixed
+
+- Chinese lessons are no longer rejected as low quality.
+- Knowledge entries are checked for duplicates across the whole document before they are added.
+
+## [1.26.1] - 2026-07-19
+
+Tagged but never published; shipped as part of 1.26.2.
+
+### Fixed
+
+- Private projects and personal context files are kept out of the workspace's git history.
+
+## [1.26.0] - 2026-07-18
+
+### Added
+
+- Code intelligence v3: a domain layer and incremental merge.
+
+### Fixed
+
+- A startup probe that stalled a cold start for about 47 seconds.
+- A restore could leave a partial database.
+- The Windows build.
+- Recall matches the name of a section.
+
+### Security
+
+- Publishing a release by editing its draft goes through the release gate.
+
+## [1.25.0] - 2026-07-15
+
+### Fixed
+
+- An approval that waits longer than about 10 minutes no longer ends the session.
+- Pollinate supports deck-stage decks and clickable links in PDFs.
+
+## [1.24.1] - 2026-07-10
+
+### Added
+
+- Slack: per-channel activation, read-only access for teammates, and an Allow / Deny prompt
+  for the owner.
+- Project knowledge is injected into the system prompt at run time.
+- A release cannot be published while CI is red.
+
+### Fixed
+
+- Slack recovers from a connection that is alive but stuck.
+- Parallel pipeline runs no longer overwrite each other's artifacts.
+
+### Security
+
+- Non-owner sessions no longer receive the owner's private context files.
+
+## [1.24.0] - 2026-07-03
+
+### Added
+
+- Radar shows jobs and active pipeline runs, and says why a job failed.
+- An HTML deck layer in Pollinate with 34 design systems.
+- Knowledge entries can be retired.
+
+### Fixed
+
+- A finished pipeline run is never treated as crashed.
+- The agent answers after a permission is denied.
+
+## [1.23.0] - 2026-07-01
+
+### Changed
+
+- The streaming indicator follows the backend's state.
+- Every Eval case must point to content that exists.
+
+### Fixed
+
+- A message sent to a dead session recovers by itself.
+- A leaked tool call is retried once and then restarted cleanly, instead of looping.
+- Long streaming turns no longer freeze the view.
+
+## [1.22.0] - 2026-06-28
+
+### Changed
+
+- Recall is keyword search on plain files; the vector search was removed.
+- The system prompt carries fewer feed sections.
+
+### Added
+
+- Guards against commands that hang the shell and against irreversible external actions.
+- A live timer on a running tool.
+
+### Fixed
+
+- A crash of every session after an Agent SDK upgrade.
+- Recall of past sessions works again.
+
+## [1.21.0] - 2026-06-25
+
+### Added
+
+- A diagnosis step before any pipeline build.
+- A self-portrait of the system in every session, and a view of recurring mistakes.
+
+### Changed
+
+- One coordinator for every kind of session recovery.
+- Tabs are isolated: one tab can no longer evict another's session.
+
+### Fixed
+
+- Stale or missing chat content after a background tab or app nap.
+
+### Security
+
+- Shell commands cannot be sent to the background by default.
+
+## [1.20.1] - 2026-06-18
+
+Tagged but never published; shipped as part of 1.21.0.
+
+### Fixed
+
+- A streaming timeout that restarted itself in a loop.
+- Recovery that started in the middle of a long but healthy operation.
+
+## [1.20.0] - 2026-06-18
+
+### Added
+
+- The Eval system: golden cases, a quick session check, an LLM judge and a dashboard.
+- Session health checks with bounded self-healing.
+- A weekly review of recurring corrections.
+
+### Changed
+
+- The session module was split into three.
+- One writer for chat messages and one explicit streaming state per tab.
+
+## [1.19.0] - 2026-06-10
+
+### Added
+
+- Progress banners for sub-agents that run longer than expected.
+- Project knowledge is read while coding.
+- The Amazon narrative format in `s_docx`.
+
+### Fixed
+
+- A race and a path escape in the workspace explorer.
+
+## [1.18.2] - 2026-06-09
+
+### Changed
+
+- The turn limit of a session went from 200 to 400.
+
+### Fixed
+
+- Messages lost while the send queue drained.
+- A streaming indicator that stayed on, and page scroll outside the viewport.
+
+## [1.18.1] - 2026-06-08
+
+### Added
+
+- Review a selection in the file editor, with live refresh and highlighted changes.
+- Elapsed time while a tool runs.
+
+### Changed
+
+- Every pipeline profile includes THINK, and every run ends with a report.
+
+## [1.18.0] - 2026-06-07
+
+### Added
+
+- Weibo and East Money sources for Signals.
+- Files open by bare name from the workspace and projects.
+
+### Fixed
+
+- The spinner that never stopped on background tabs.
+
+## [1.17.7] - 2026-06-07
+
+### Added
+
+- Memory entries fade by age and use.
+
+### Fixed
+
+- Duplicated chat text, and an interrupted answer that leaked into the next one.
+- Too many entries in the daily log and the ToDo list.
+- A deadlock in build verification.
+
+## [1.17.6] - 2026-06-01
+
+### Added
+
+- The AI-ready repository engine: scan, enrich and generate.
+
+### Changed
+
+- A larger token budget for desktop sessions, and a smaller system prompt.
+
+### Fixed
+
+- Reaching the turn limit is no longer reported as an error.
+- A pipeline profile cannot be lowered after BUILD.
+
+## [1.17.5] - 2026-05-30
+
+### Fixed
+
+- A race in Slack presence that crashed the backend at startup.
+- Route prefixes and test files in code intelligence.
+
+## [1.17.4] - 2026-05-30
+
+Tagged but never published; shipped as part of 1.17.5.
+
+### Added
+
+- Code intelligence v2: a route-aware graph for 12 and more languages, and a file watcher.
+
+### Fixed
+
+- The Windows release build.
+
+## [1.17.3] - 2026-05-30
+
+Includes 1.17.2, which was a version number only and never tagged.
+
+### Changed
+
+- One source for the model configuration; no model id is hard-coded any more.
+- The health endpoint shows the SDK and CLI versions.
+
+### Fixed
+
+- A missing model map in the configuration no longer causes an error.
+
+## [1.17.1] - 2026-05-30
+
+### Added
+
+- Claude Opus 4.8 as the default model, and effort control for direct Bedrock calls.
+- An Insights group in the left sidebar.
+
+### Fixed
+
+- Calls to Opus 4.8 no longer send `temperature`, which it refuses.
+- Three silent failures in the pipeline's command line.
+
+## [1.17.0] - 2026-05-29
+
+### Added
+
+- A graph view of code intelligence, rebuilt when code changes.
+- Session insights captured as knowledge pages.
+- Pollinate v3.
+
+### Changed
+
+- Claude Agent SDK 0.1.58 to 0.2.87.
+
+### Fixed
+
+- A session stuck waiting for input recovers by itself.
+- A crash when the agent asked a question.
 
 ## [1.16.2] - 2026-05-20
 
@@ -1264,6 +2004,87 @@ Three-phase delivery building a closed-loop self-improvement pipeline for the ag
 - Human-in-the-loop approval for destructive operations
 - Error sanitization in production mode
 
+[2.10.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.10.1
+[2.10.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.10.0
+[2.9.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.9.0
+[2.8.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.8.0
+[2.7.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.7.0
+[2.6.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.6.0
+[2.5.5]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.5.5
+[2.5.4]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.5.4
+[2.5.3]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.5.3
+[2.5.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.5.2
+[2.5.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.5.1
+[2.5.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.5.0
+[2.4.4]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.4.4
+[2.4.3]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.4.3
+[2.4.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.4.2
+[2.4.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.4.1
+[2.4.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.4.0
+[2.3.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.3.0
+[2.2.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.2.0
+[2.1.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.1.0
+[2.0.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.0.2
+[2.0.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.0.1
+[2.0.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v2.0.0
+[1.28.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.28.1
+[1.28.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.28.0
+[1.27.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.27.0
+[1.26.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.26.2
+[1.26.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.26.1
+[1.26.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.26.0
+[1.25.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.25.0
+[1.24.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.24.1
+[1.24.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.24.0
+[1.23.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.23.0
+[1.22.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.22.0
+[1.21.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.21.0
+[1.20.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.20.1
+[1.20.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.20.0
+[1.19.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.19.0
+[1.18.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.18.2
+[1.18.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.18.1
+[1.18.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.18.0
+[1.17.7]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.17.7
+[1.17.6]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.17.6
+[1.17.5]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.17.5
+[1.17.4]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.17.4
+[1.17.3]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.17.3
+[1.17.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.17.1
+[1.17.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.17.0
+[1.16.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.16.2
+[1.16.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.16.1
+[1.16.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.16.0
+[1.15.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.15.0
+[1.14.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.14.1
+[1.14.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.14.0
+[1.13.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.13.0
+[1.12.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.12.2
+[1.12.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.12.1
+[1.12.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.12.0
+[1.11.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.11.0
+[1.10.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.10.2
+[1.10.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.10.1
+[1.10.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.10.0
+[1.9.3]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.9.3
+[1.9.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.9.2
+[1.9.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.9.1
+[1.9.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.9.0
+[1.8.4]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.8.4
+[1.8.3]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.8.3
+[1.8.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.8.2
+[1.8.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.8.1
+[1.8.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.8.0
+[1.7.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.7.0
+[1.6.3]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.6.3
+[1.6.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.6.1
+[1.6.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.6.0
+[1.5.4]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.5.4
+[1.5.3]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.5.3
+[1.5.2]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.5.2
+[1.5.1]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.5.1
+[1.5.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.5.0
+[1.4.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.4.0
 [1.3.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.3.0
 [1.2.3]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.2.3
 [1.2.0]: https://github.com/xg-gh-25/SwarmAI/releases/tag/v1.2.0

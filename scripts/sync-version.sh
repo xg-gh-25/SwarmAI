@@ -4,7 +4,8 @@
 # Usage:
 #   ./scripts/sync-version.sh          — sync current VERSION to all files
 #   ./scripts/sync-version.sh 1.7.0    — set VERSION to 1.7.0 and sync
-#   ./scripts/sync-version.sh check    — check if all files match (exit 1 if not)
+#   ./scripts/sync-version.sh check    — check if all files match and CHANGELOG.md has a
+#                                        section for VERSION (exit 1 if not)
 #
 # Targets synced:
 #   backend/config.py          — app_version: str = "X.Y.Z"
@@ -108,6 +109,21 @@ with open(sys.argv[1], 'w') as f:
     esac
 }
 
+# CHANGELOG.md is written by hand, so it is checked and never synced: it once went from
+# 2.1.0 to 2.10.1 with no section, because nothing tied it to the version. True when it has
+# `## [VERSION] - YYYY-MM-DD` with at least one line of text before the next section.
+_changelog_has_section() {
+    awk -v head="## [$VERSION] - " '
+        index($0, "## ") == 1 || /^\[[^]]+\]: / {
+            inside = index($0, head) == 1 &&
+                substr($0, length(head) + 1) ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t\r]*$/
+            next
+        }
+        inside && /[^ \t\r]/ && $0 !~ /^#/ { found = 1 }
+        END { exit !found }
+    ' "$PROJECT_ROOT/CHANGELOG.md"
+}
+
 # ── Execute ───────────────────────────────────────────────
 
 all_match=true
@@ -133,9 +149,20 @@ for target in "${TARGETS[@]}"; do
     fi
 done
 
+changelog_ok=true
+if _changelog_has_section; then
+    echo -e "${GREEN}✅${NC} CHANGELOG.md — has a section for $VERSION"
+else
+    changelog_ok=false
+    mark="${RED}❌"; [ "$MODE" = "check" ] || mark="${YELLOW}⚠️ "
+    echo -e "$mark${NC} CHANGELOG.md — no section for $VERSION. Add \"## [$VERSION] - YYYY-MM-DD\" with what changed (move the Unreleased notes into it)"
+fi
+
 echo ""
 if [ "$MODE" = "check" ]; then
-    if $all_match; then
+    if $all_match && ! $changelog_ok; then
+        exit 1
+    elif $all_match; then
         echo -e "${GREEN}All versions match: $VERSION${NC}"
         exit 0
     else

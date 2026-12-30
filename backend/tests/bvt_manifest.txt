@@ -172,6 +172,7 @@ test_recall_suite.py  # recall benchmark: scoring on a pinned corpus; every seed
 test_scenario_runner.py  # real-agent eval cases: stream parsing, infra failure is never a behaviour failure (the spawn replaced)
 test_prod_backend_tests_step.py  # prod.sh release and preflight stop on a failing backend test (the step run from prod.sh with a stand-in bash)
 test_swarm_select_tests.py  # the test selector; every test that scans *.py is registered (repo files, throwaway git repos)
+test_sync_version_changelog.py  # a VERSION with no CHANGELOG.md section fails the version check (bash on a temp tree)
 test_skill_data_dir_resolver.py  # skill scripts resolve the data dir one way (repo files only)
 test_skill_health.py  # skill health folding, and the frontend maps bound to the backend's names
 test_md2pdf_engine.py  # md2pdf.sh needs only the chosen engine (stand-in programs on PATH)

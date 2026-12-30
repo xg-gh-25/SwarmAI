@@ -226,7 +226,9 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Check all version files match
+      # Also: CHANGELOG.md has a section for VERSION. release.yml runs this job on the tagged
+      # commit, so a release without one is never published.
+      - name: Check all version files match and the changelog covers the version
         run: bash scripts/sync-version.sh check
 
       # Commit-trailer identity gate REMOVED 2026-08-16. It enforced a cosmetic
