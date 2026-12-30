@@ -265,6 +265,8 @@ _RUNS_INSIDE = ("$(", "`", "<(", ">(")
 _INTO_FILE_RE = re.compile(r">(?!\(|[>|]?\s*/dev/(?:null|stdout|stderr)(?:\s|$)|&\s*[\d-])")
 _COMMENT_RE = re.compile(r"(?m)(?:^|(?<=\s))#.*$")
 _HOME_WORD_RE = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
+_ASSIGN_RE = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
+_VAR_RE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 _GLOB_RE = re.compile(r"[*?\[]")
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _MAX_NAMED_PATHS = 200
@@ -328,15 +330,21 @@ def parse_bash_named_paths(command: str, base: str, home: str, _nested: bool = F
     asks the disk. ``NAME=path`` and ``--opt=path`` give the path, a glob the folder before it,
     ``bash -c '…'`` its own words, an interpreter's heredoc the paths its writes name
     (``parse_bash_heredoc_write_candidates``); any other heredoc is text. A program that only
-    reads (``_only_reads``) names nothing. After a ``cd`` to a folder that cannot be told (a
-    variable), a relative word says nothing. Pure, never raises; at most
+    reads (``_only_reads``) names nothing. A variable the command itself set to plain text
+    (``D=~/film; cd $D``) is read as that text; after a ``cd`` to a folder that cannot be told
+    (any other variable), a relative word says nothing. Pure, never raises; at most
     ``_MAX_NAMED_PATHS`` paths."""
     out: list[str] = []
     cur: "str | None" = base
     looped: list[str] = []      # what a ``for`` goes over: named once a program works on it
+    known: dict[str, str] = {}  # the variables set so far whose value can be told
+
+    def plain(word: str) -> str:
+        word = _VAR_RE.sub(lambda m: known.get(m[1] or m[2], m[0]), word)
+        return _HOME_WORD_RE.sub(lambda _m: home, word)
 
     def full(word: str) -> "str | None":
-        word = _HOME_WORD_RE.sub(lambda _m: home, word)
+        word = plain(word)
         g = _GLOB_RE.search(word)
         if g:
             word = word[:g.start()].rpartition("/")[0]
@@ -357,8 +365,17 @@ def parse_bash_named_paths(command: str, base: str, home: str, _nested: bool = F
             where = [t for t in tokens[1:] if not t.startswith("-")]
             cur = full(where[0]) if where else None
             continue
+        sets = [_ASSIGN_RE.fullmatch(t) for t in (tokens[1:] if tokens[:1] == ["export"] else tokens)]
+        if sets and all(sets):
+            for m in sets:
+                value = plain(m[2])
+                if value and len(value) <= 1024 and "$" not in value and "`" not in value:
+                    known[m[1]] = value
+                else:
+                    known.pop(m[1], None)
         if _only_reads(tokens):
             if tokens[:1] == ["for"]:
+                known.pop(tokens[1] if len(tokens) > 1 else "", None)
                 looped += [p for p in map(full, tokens[3:]) if p]
             continue
         program = command_tokens(tokens)
