@@ -147,16 +147,19 @@ def _new(finding: dict) -> dict:
             "decided_at": None, **finding}
 
 
-def refresh(store) -> None:
-    """Bring the comparisons and the questions up to the notes and comments there are now."""
+def refresh(store, *, compare: bool = True) -> None:
+    """Bring the comparisons and the questions up to the notes and comments there are now. Without
+    *compare* no groups are compared, and of the comparisons there were, those the person decided
+    about stay as they decided. What they decided about anything is never overwritten."""
     def merge(rows: list[dict]) -> None:
         # read under the same lock: an older look would bring back what was settled meanwhile
-        found = _compare(store.notes()) + _asked(store.comments())
+        found = (_compare(store.notes()) if compare else []) + _asked(store.comments())
         closed = {_key(r) for r in rows if r["state"] in _CLOSED}
         old = {_key(r): r for r in rows if r["about"] != "note" and r["state"] not in _CLOSED}
-        kept = [r for r in rows if r["about"] == "note" or r["state"] in _CLOSED]
+        kept = [r for r in rows if r["about"] == "note" or r["state"] in _CLOSED
+                or not compare and r.get("decided_at")]
         for f in found:
-            if _key(f) in closed:
+            if _key(f) in closed or not compare and old.get(_key(f), {}).get("decided_at"):
                 continue
             was = old.get(_key(f))
             kept.append({**was, **f} if was and was["code"] == f["code"] else _new(f))
@@ -193,7 +196,7 @@ def _prompt(store, note: dict) -> str:
     others = [row(n, r) for n in store.notes() if n["id"] != note["id"] and (r := mature(n))]
     lines = [{"id": x["id"], "name": x["name"]} for x in store.settings().get("lines") or []]
     return "\n\n".join([
-        f"Answer in this language: {store.settings().get('language')}.",
+        f"Answer in this language: {store.settings().get('own_language') or store.settings().get('language')}.",
         "The lines: " + json.dumps(lines, ensure_ascii=False),
         "The post: " + json.dumps({**row(note, mature(note)), "cover_says": _cover_text(note)}, ensure_ascii=False),
         "The others, the newest first: " + json.dumps(others[:30], ensure_ascii=False)])

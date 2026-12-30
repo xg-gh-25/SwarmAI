@@ -270,6 +270,10 @@ async def test_signals_are_the_feeds_https_items_or_none(store, monkeypatch):
 
     async def rows(*_a, **_kw):
         return [row("https://a.example/1"), row("http://a.example/2"), row("javascript:alert(1)"), row("https://a.example/ü")]
+
+    async def feeds():      # else it takes the sources another test file left in the shared database
+        return [{"kind": "feed:rss", "category": "feed"}]
+    monkeypatch.setattr(db, "inbox_list_sources", feeds)
     monkeypatch.setattr(db, "inbox_items_since", rows, raising=False)
     assert await sources.signals(store, {"use_signals": False}) == []
     assert [s["ref"] for s in await sources.signals(store, {"use_signals": True})] == ["signal:https://a.example/1"]

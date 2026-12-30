@@ -97,11 +97,14 @@ def from_comment(store, comment_id: str) -> dict:
     root = comment.get("same_as") or comment_id
     alike = [c["id"] for c in store.comments()
              if c["state"] == "open" and root in (c["id"], c.get("same_as"))]
-    title, claim = _ASKED["zh" if store.settings().get("language", "").startswith("zh") else "en"]
+    language = store.settings().get("own_language") or store.settings().get("language", "")
+    title, claim = _ASKED["zh" if language.startswith("zh") else "en"]
     lines = [x["id"] for x in store.settings().get("lines") or []]
+    name, room = note["title"], TITLE_CHARS - len(title.format(note=""))
+    name = name if len(name) <= room else f"{name[:room - 1].rstrip()}…"      # a title may be longer than a topic's
     # the settings may have changed since the note: a line or a source that went is left out
     return store.take_comments([comment_id, *(c for c in alike if c != comment_id)], {
         "line": note["line"] if note["line"] in lines else next(iter(lines), None),
-        "title": title.format(note=note["title"]),
+        "title": title.format(note=name),
         "claim": claim.format(note=note["title"], id=comment_id),
         "sources": [s["ref"] for s in note["sources"] if store.ref_ok(s["ref"])], "from": "comments"})

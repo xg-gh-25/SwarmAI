@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import functools
 import json
 import logging
 import os
@@ -408,9 +409,12 @@ class Window:
             logger.exception("social window: the last read was not kept")
 
     async def _deliver(self, payloads: list[dict], at: str, job: int) -> None:
-        from bot_plugins.publishing import service
         try:
-            error = (await service.on_payloads(self._store, payloads)).get("error")
+            # a store of the Social Bot takes them itself; the publishing Bot's go to its service
+            if (take := getattr(self._store, "on_payloads", None)) is None:
+                from bot_plugins.publishing import service
+                take = functools.partial(service.on_payloads, self._store)
+            error = (await take(payloads)).get("error")
         except Exception:                   # noqa: BLE001 - the person is sent to the other way in
             logger.exception("social window: the numbers were not taken")
             error = "page_changed"

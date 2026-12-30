@@ -44,6 +44,7 @@ exact form of each. Leave out what the Bot does not have.
 |---|---|
 | `IDS` | The Bots it brings that have no folder of the person's. |
 | `TEMPLATES` | The Bots it ships as a folder that becomes the person's (`Bots/<id>/`). |
+| `FORMER` | Ids its Bots had before, each with the id now: no Bot of the person's may take one. |
 | `PLACE` | Where its rows stand in the list, smallest first. |
 | `COUNTED` | What waits there is the person's work, and counts in the number on the nav. |
 | `PRIVATE_DIRS` | Its private folders in the workspace: not in git, backed up, closed to jobs, changed by the person only. |

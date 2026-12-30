@@ -265,6 +265,10 @@ def check_settings(raw: Any, old: dict) -> dict:
 class Store:
     """The files of one platform in one workspace (module docstring)."""
 
+    #: the fields a new note has, and those that are its text: a store of a Bot that keeps more has more
+    NOTE = _NOTE
+    TEXT = _TEXT
+
     def __init__(self, platform_id: str, workspace: Optional[Path] = None) -> None:
         self.platform = platforms.get(platform_id)
         self.platform_id = platform_id
@@ -458,7 +462,7 @@ class Store:
     def new_note(self, fields: dict, *, film: Optional[Path] = None, cover: Optional[bytes] = None) -> dict:
         """A new note, ``ready`` or ``rejected``, with an id of its own. *film* and *cover* are
         copied first: the note is there only once it is whole."""
-        note = {**copy.deepcopy(_NOTE), **{k: v for k, v in fields.items() if k in _NOTE and k not in _FIXED}}
+        note = {**copy.deepcopy(self.NOTE), **{k: v for k, v in fields.items() if k in self.NOTE and k not in _FIXED}}
         if note["state"] not in ("ready", "rejected"):
             raise Refused("state", f"a new note cannot be {note['state']}")
         note["id"], note["made_at"] = _new_id(), now().isoformat()
@@ -485,7 +489,7 @@ class Store:
                     **changes: Any) -> dict:
         """Change a note. ``Refused`` when it is in none of *expect_state*, when ``MOVES`` does
         not lead to the new state, or when its text is changed while it is uploaded."""
-        unknown = set(changes) - (set(_NOTE) - _FIXED)
+        unknown = set(changes) - (set(self.NOTE) - _FIXED)
         if unknown:
             raise ValueError(f"not a note's field to change: {', '.join(sorted(unknown))}")
         with _lock:
@@ -494,7 +498,7 @@ class Store:
             expected = {expect_state} if isinstance(expect_state, str) else set(expect_state or {was})
             if was not in expected:
                 raise Refused("uploading" if was == "uploading" else "state", f"the note is {was}", state=was)
-            if was == "uploading" and _TEXT & set(changes):
+            if was == "uploading" and self.TEXT & set(changes):
                 raise Refused("uploading", "the note is being uploaded", state=was)
             if to != was:
                 self._move(note, to)
@@ -719,13 +723,7 @@ class Store:
         cut_run = None
         with _lock:
             run = self.run()
-            shutil.rmtree(self.work_dir, ignore_errors=True)
-            for cut in self.root.glob("notes/.new-*"):
-                shutil.rmtree(cut, ignore_errors=True)
-            for note in self.notes():
-                self._finish_swap(note["id"])
-                if note["state"] == "uploading":
-                    self.update_note(note["id"], state="ready")
+            self.tidy_notes()
             since = _time(run["started_at"]) if run else None
             written = {n["topic_id"] for n in self.notes()
                        if since and (made := _time(n["made_at"])) and made >= since}
@@ -737,6 +735,18 @@ class Store:
                 cut_run = self.set_run(result="failed", reason={"code": "interrupted", "params": {}})
         self.expire()
         return cut_run
+
+    def tidy_notes(self) -> None:
+        """The part of ``tidy`` that is about the notes: half a copy goes, half a change of pages is
+        finished, an upload nobody watches any more is none."""
+        with _lock:
+            shutil.rmtree(self.work_dir, ignore_errors=True)
+            for cut in self.root.glob("notes/.new-*"):
+                shutil.rmtree(cut, ignore_errors=True)
+            for note in self.notes():
+                self._finish_swap(note["id"])
+                if note["state"] == "uploading":
+                    self.update_note(note["id"], state="ready")
 
     def expire(self) -> None:
         """The pages of a note put away 30 days ago go; its words and cards stay."""

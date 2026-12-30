@@ -96,8 +96,9 @@ class BotDefinition:
 
 #: words the Bots API uses as routes beside ``/api/bots/{id}`` (routers/bots.py and the
 #: plugins' own), so a Bot with one of these ids could never be opened, and the ids of the
-#: Bots the plugins bring
-RESERVED_IDS = frozenset({"inputs", "templates", "attention-count", "roster", *plugins.routes(), *plugins.ids()})
+#: Bots the plugins bring, and had before
+RESERVED_IDS = frozenset({"inputs", "templates", "attention-count", "roster", *plugins.routes(), *plugins.ids(),
+                          *plugins.former()})
 
 
 def valid_bot_id(bot_id: Any) -> bool:

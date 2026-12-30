@@ -7,6 +7,7 @@ not load. Every name below may be left out; one that is not among them is a mist
                    such an id.
 ``TEMPLATES``      ``{id: folder under the backend's}``: the Bots it ships as a template (``Bots/<id>/`` is
                    then the person's). A Bot of that id is drawn by this plugin.
+``FORMER``         ``{id it had before: the id now}``: no Bot of the person's may take the old one either.
 ``PLACE``          where its own rows stand on the Bots page, smallest first (``IDS``, and a template's
                    id while the person has no such Bot).
 ``COUNTED``        what waits on those rows is the person's work: among the work Bots, and in the number
@@ -123,6 +124,7 @@ class Manifest:
     plugin: str
     ids: "tuple[str, ...]" = ()
     templates: Mapping[str, str] = field(default_factory=dict)
+    former: Mapping[str, str] = field(default_factory=dict)
     place: int = 0
     counted: bool = False
     private_dirs: "Mapping[str, tuple[str, ...]]" = field(default_factory=dict)
@@ -177,7 +179,7 @@ def read(name: str, module: ModuleType) -> Manifest:
         return ManifestError(f"the manifest of the Bot plugin {name!r}: {what}")
 
     said = {k: v for k, v in vars(module).items() if k.isupper()}
-    known = {*_DECLARED, *_PLAIN, "TEMPLATES", "PRIVATE_DIRS", "SENDS"}
+    known = {*_DECLARED, *_PLAIN, "TEMPLATES", "FORMER", "PRIVATE_DIRS", "SENDS"}
     if set(said) - known:
         raise wrong(f"{', '.join(sorted(set(said) - known))} is not a name of a manifest (core/bots/manifest.py)")
     out: "dict[str, Any]" = {}
@@ -186,7 +188,7 @@ def read(name: str, module: ModuleType) -> Manifest:
             if not _is(said[key], like):
                 raise wrong(f"{key} is not of the form core/bots/manifest.py gives it")
             out[key.lower()] = said[key]
-    for key, of, to in (("TEMPLATES", _ID, _DIR), ("PRIVATE_DIRS", _DIR, (_TEMPORARY,)), ("SENDS", _WORD, (_WORD,))):
+    for key, of, to in (("TEMPLATES", _ID, _DIR), ("FORMER", _ID, _ID), ("PRIVATE_DIRS", _DIR, (_TEMPORARY,)), ("SENDS", _WORD, (_WORD,))):
         value = said.get(key, {})
         if not (isinstance(value, dict) and all(_is(k, of) and _is(v, to) for k, v in value.items())):
             raise wrong(f"{key} is not of the form core/bots/manifest.py gives it")
@@ -203,6 +205,8 @@ def read(name: str, module: ModuleType) -> Manifest:
             made[kind] = cls(kind, **given)
         out[key.lower()] = made
     got = Manifest(plugin=name, **out)
+    if not set(got.former.values()) <= set(got.bots):
+        raise wrong("FORMER names a Bot it does not bring")
     if (got.sources or got.other_sources) and len(got.bots) != 1:
         raise wrong("message sources belong to one Bot: it brings exactly one")
     for s in got.sources.values():
@@ -229,5 +233,8 @@ def check_all(manifests: "Iterable[Manifest]") -> None:
         twice = sorted({n for n in names if names.count(n) > 1})
         if twice:
             raise ManifestError(f"two Bot plugins bring the same {what}: {', '.join(twice)}")
+    ids = [n for m in every for n in (*m.bots, *m.former)]
+    if len(ids) != len(set(ids)):
+        raise ManifestError("a former id is a Bot's, or two Bots had it")
     if sum(m.other_sources for m in every) > 1:
         raise ManifestError("two Bot plugins take the message sources nobody names")

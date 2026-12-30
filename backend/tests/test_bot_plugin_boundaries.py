@@ -19,6 +19,10 @@ PLUGINS = "bot_plugins"
 #: the one module of the shared code that reads the list ``bot_plugins.PLUGINS``
 READS_THE_LIST = "core/bots/plugins.py"
 
+#: A plugin that is written beside the one it replaces, and in no list yet: ``{it: the one whose parts it uses}``
+#: (docs/design/2026-12-31-social-bot.md, "How it is built"). The switch empties this.
+BUILDING = {"social": "publishing"}
+
 #: What a plugin may use of the shared code. A new line here is a decision: is this for every Bot?
 SHARED = frozenset({
     "channels.egress_redactor",     # no secret in a text that leaves
@@ -83,6 +87,7 @@ SHARED = frozenset({
     "core.resource_monitor",        # whether one more session fits this machine
     "core.session_registry",        # the sessions that run now
     "core.skill_manager",           # where the skills are
+    "core.store_backup",            # a checked copy of the person's files before they are moved
     "core.ui_language",             # a text in the person's language
     "core.unattended",              # a session nobody watches
     "database",                     # the rows of the messages, and what a plugin keeps with them
@@ -123,11 +128,12 @@ def shared_code_that_knows_a_plugin(path: Path) -> list[str]:
 def what_a_plugin_may_not_import(path: Path) -> list[str]:
     rel = path.relative_to(BACKEND)
     own, out = ".".join(rel.parts[:2]), []
+    replaces = f"{PLUGINS}.{BUILDING[rel.parts[1]]}" if rel.parts[1] in BUILDING else own
     for line, module, names in _imports(path):
         if rel.name == "manifest.py" or rel.name == "__init__.py" and len(rel.parts) <= 3:
             if module != "__future__":
                 out.append(f"{rel}:{line}: imports {module}; this file holds data only")
-        elif module == own or module.startswith(f"{own}.") or not _ours(module) or module in SHARED:
+        elif module in (own, replaces) or module.startswith((f"{own}.", f"{replaces}.")) or not _ours(module) or module in SHARED:
             continue
         elif not names or not all(f"{module}.{n}" in SHARED or f"{module}.{n}" == own for n in names):
             out.append(f"{rel}:{line}: imports {module} ({', '.join(names)}), which a plugin may not use; the "
@@ -149,8 +155,8 @@ def test_the_shared_code_imports_no_plugin():
 def test_each_folder_is_in_the_list_and_each_name_has_its_two_files():
     from bot_plugins import PLUGINS as names
     folders = {p.name for p in (BACKEND / PLUGINS).iterdir() if p.is_dir() and any(p.glob("*.py"))}
-    assert folders == set(names) and len(names) == len(set(names)), "a folder and its line in bot_plugins/__init__.py go together"
-    for name in names:
+    assert folders - set(BUILDING) == set(names) and len(names) == len(set(names)) and not set(BUILDING) & set(names), "a folder and its line in bot_plugins/__init__.py go together"
+    for name in (*names, *BUILDING):
         assert (BACKEND / PLUGINS / name / "manifest.py").is_file() and (BACKEND / PLUGINS / name / "plugin.py").is_file(), name
 
 

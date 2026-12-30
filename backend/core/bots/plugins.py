@@ -126,6 +126,11 @@ def ids() -> "tuple[str, ...]":
     return tuple(i for m in _manifests().values() for i in m.ids)
 
 
+def former() -> "dict[str, str]":
+    """The ids Bots of theirs had before, each with the id it has now."""
+    return _every("former")
+
+
 def templates() -> "dict[str, str]":
     """The Bots that ship as a template: ``{id: its folder under the backend's}``."""
     return _every("templates")
