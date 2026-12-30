@@ -84,7 +84,9 @@ export function ReviewBarLine({ bar, t }: { bar: ReviewBar; t: T }) {
   );
 }
 
-const SOURCES = ['crux', 'github'];
+/** Each review source and the key of its name, written whole so the check for unused texts sees it. */
+const SOURCE_NAME: Record<string, string> = { crux: 'ui.BotReviewSources.cruxName', github: 'ui.BotReviewSources.githubName' };
+const SOURCES = Object.keys(SOURCE_NAME);
 /** Whether the packages are worth a line: not once every source is taken whole, and with one
  *  taken whole not when there is no package. */
 export const packagesCount = (every: string[], scope: string[]): boolean =>
@@ -97,7 +99,7 @@ export function EveryChange({ sources, when, t }: { sources: string[]; when: (so
     <ul className="flex flex-col gap-1" data-testid="bot-every-change">
       {sources.map((s) => (
         <li key={s} className="flex flex-col" data-testid={`bot-every-change-${s}`}>
-          <span className="text-body">{t('ui.BotsReview.everyChange', { source: t(`ui.BotReviewSources.${s}Name`) })}</span>
+          <span className="text-body">{t('ui.BotsReview.everyChange', { source: SOURCE_NAME[s] ? t(SOURCE_NAME[s]) : s })}</span>
           <span className={`text-small ${muted}`}>{when(s)}</span>
         </li>
       ))}
