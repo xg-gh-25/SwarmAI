@@ -282,7 +282,7 @@
 .bt-held-line > button:first-child:hover { color: var(--color-text); }
 .bt-held ul { margin-top: 4px; }
 .bt-held li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; padding: 8px 0; border-top: 1px solid var(--bt-line); }
-.bt-held li > b { font-weight: 500; color: var(--color-text-secondary); }
+.bt-held li > b { font-weight: 400; color: var(--color-text-secondary); }
 .bt-held li > small { font-size: inherit; }
 .bt-asked { padding: 4px 18px; }
 .bt-asked > article { padding: 14px 0; }
