@@ -27,11 +27,11 @@ function whyNot(e: unknown, { t }: Lang): string {
   return code && REFUSED.has(code) ? t(`ui.Settings.getBackNo_${code}`) : reasonOf(e);
 }
 
-const STORES: Record<string, string> = {
+const storeNames = (): Record<string, string> => ({
   '.context': 'ui.Settings.storeContext', Projects: 'ui.Settings.storeProjects', 'Knowledge/Library': 'ui.Settings.storeLibrary',
   Attachments: 'ui.Settings.storeAttachments',
   ...Object.assign({}, ...PLUGINS.map((p) => p.storeNames)),
-};
+});
 /** The store *path* is in: a folder in Knowledge or Services is one, any other top folder is. */
 const storeOf = (path: string) => /^(?:(?:Knowledge|Services)\/)?[^/]+/.exec(path)?.[0] ?? '';
 /** A store is one step of the way, though the library is two folders deep. */
@@ -43,7 +43,10 @@ function stepsOf(path: string): string[] {
 }
 /** The file name the backend gives what is kept; the time in it is known only afterwards. */
 const keptAs = (name: string) => `${name}.before-restore-…`;
-const nameOf = (path: string, { t }: Lang) => (STORES[path] ? t(STORES[path]) : storeOf(path) === path ? path : path.slice(path.lastIndexOf('/') + 1));
+const nameOf = (path: string, { t }: Lang) => {
+  const known = storeNames()[path];
+  return known ? t(known) : storeOf(path) === path ? path : path.slice(path.lastIndexOf('/') + 1);
+};
 
 export default function GetBack({ snapshots, onClose, onRunning }: { snapshots: Snapshot[]; onClose: () => void; onRunning: (yes: boolean) => void }) {
   const { t } = useTranslation();

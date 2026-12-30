@@ -29,7 +29,7 @@ import { Calm, JOBS, Mark, PageHead, StopLine, useBots } from './kit';
 
 const kindsOf = (first: boolean) => PLUGINS.filter((p) => !!p.waitsFirst === first).flatMap((p) => p.waits ?? []);
 /** The numbers on top, in the order of their sections. */
-const KINDS = [...kindsOf(true), ASKS, DRAFT, ...kindsOf(false)].flatMap((of) => (of.look ? [{ of, hue: of.look.hue }] : []));
+const kinds = () => [...kindsOf(true), ASKS, DRAFT, ...kindsOf(false)].flatMap((of) => (of.look ? [{ of, hue: of.look.hue }] : []));
 
 /** Shown once the roster was read: a list that is loading or cannot be read never says that
  *  nothing waits, and neither does a Bot whose count is unknown. */
@@ -60,7 +60,7 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   }
   const at = readAt ? clockTime(new Date(readAt).toISOString()) : '';
   const bots = rows.length - 1;
-  const parts: TallyPart[] = KINDS.map((k) => ({ ...k, n: waiting.reduce((n, r) => n + waitsOf(r.row?.waits, k.of), 0) }))
+  const parts: TallyPart[] = kinds().map((k) => ({ ...k, n: waiting.reduce((n, r) => n + waitsOf(r.row?.waits, k.of), 0) }))
     .filter((p) => p.n > 0).map(({ of, hue, n }) => ({ key: of.kind, hue, n, what: of.text('tally', n, t),
       onGo: () => body.current?.querySelector(`[data-kind="${of.kind}"]`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }) }));
   const has = (...kinds: readonly WaitKind[]) => waiting.filter((r) => kinds.some((k) => waitsOf(r.row?.waits, k) > 0));

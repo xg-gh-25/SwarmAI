@@ -62,7 +62,7 @@ interface BotsContentProps {
 
 const gearOf = (tab: BotsTarget['tab']): GearTab | null => (tab === 'settings' || tab === 'report' ? tab : null);
 /** The lists an item can be in. */
-const LISTS = PLUGINS.flatMap(({ ids, items }) => (items ? items.lanes.map((lane) => ({ bot: ids[0], lane, ...items })) : []));
+const lists = () => PLUGINS.flatMap(({ ids, items }) => (items ? items.lanes.map((lane) => ({ bot: ids[0], lane, ...items })) : []));
 
 export function BotsContent({ close, onDispatch, target, startOn }: BotsContentProps) {
   const { t } = useTranslation();
@@ -118,7 +118,7 @@ export function BotsContent({ close, onDispatch, target, startOn }: BotsContentP
     // just put away by the person: it is in the server's list for some seconds more
     if (goneNow.current.has(id)) { notify(t('ui.Bots.itemGone')); return; }
     let unread = false;
-    for (const { bot, lane, read: list, where } of LISTS) {
+    for (const { bot, lane, read: list, where } of lists()) {
       const read = () => qc.fetchQuery({ ...list(lane), staleTime: 0 });
       // the page that was reading the same list was just left, and its read ended with it
       const items = await read().catch((e: unknown) => (isCancelledError(e) ? read() : Promise.reject(e)))

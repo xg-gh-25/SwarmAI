@@ -59,10 +59,11 @@ function markOf(id: string, plugin: BotPlugin | undefined): [string, number] {
   return [plugin?.icon ?? ICONS[n % ICONS.length], plugin?.hue ?? 1 + (n % 5)];
 }
 
-const KINDS = [...PLUGINS.flatMap((p) => p.waits ?? []), DRAFT, ASKS];
+// asked for when a line is drawn, never while the app's files are still loading
+const kinds = () => [...PLUGINS.flatMap((p) => p.waits ?? []), DRAFT, ASKS];
 /** What waits, one phrase per kind that has any, in the order it matters. */
 const phrases = (r: RosterRow, form: 'short' | 'long', t: T): string[] =>
-  KINDS.map((k) => ({ k, count: waitsOf(r.waits, k) })).filter((x) => x.count > 0).map(({ k, count }) => k.text(form, count, t));
+  kinds().map((k) => ({ k, count: waitsOf(r.waits, k) })).filter((x) => x.count > 0).map(({ k, count }) => k.text(form, count, t));
 export const waitsLong = (r: RosterRow, t: T) => phrases(r, 'long', t).join(t('ui.Bots.comma'));
 
 const failed = (r: RosterRow) => Number((r.status_params ?? {}).failed ?? 0) > 0;
