@@ -13,7 +13,7 @@ export const signals: BotPlugin = {
   name: (_id, t) => t('ui.Bots.name_signals'),
   line,
   Page: lazy(() => import('./SignalsPage').then((m) => ({ default: m.SignalsPage }))),
-  channels: { Instead: lazy(() => import('./Feeds').then((m) => ({ default: m.Feeds }))) },
+  channels: { Instead: lazy(() => import('./FeedSettings').then((m) => ({ default: m.FeedSettings }))) },
   useHome,
   refresh: { of: (id) => id === ID, run: () => inboxService.refresh(), reads: 'inbox' },
 };

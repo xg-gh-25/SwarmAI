@@ -1,9 +1,9 @@
-/** Feeds — in the settings of External Signals, where another Bot has "add a channel": the feeds it
+/** FeedSettings — in the settings of External Signals, where another Bot has "add a channel": the feeds it
  *  reads. */
 import { useTranslation } from 'react-i18next';
 import { FeedEditor } from './FeedEditor';
 
-export function Feeds() {
+export function FeedSettings() {
   const { t } = useTranslation();
   return (
     <div className="mt-9">
