@@ -73,7 +73,7 @@ def test_send_reply_is_held_for_the_person_without_a_policy(tmp_path, monkeypatc
                              {"action": "draft_reply", "thread": "t1", "args": {}}])
     ws, adapter, _ = _setup(tmp_path, monkeypatch, threads=[bf.thread("t1")], research_text=text)
     assert not (store.bot_store_dir(BOT) / "policy.json").exists()
-    assert _wake(ws) == "done"
+    assert _wake(ws) == "done", _last_wake()
     rows = {r["action"]: r for r in _last_wake()["actions"]}
     assert rows["send_reply"]["verdict"] == actions.HOLD
     assert rows["send_reply"]["result"] == "prepared for the person"
@@ -95,7 +95,7 @@ def test_other_actions_run_without_a_policy(tmp_path, monkeypatch):
     ]
     ws, adapter, _ = _setup(tmp_path, monkeypatch, threads=[bf.thread("t1", external=True)],
                             research_text=bf.actions_block(proposed))
-    assert _wake(ws) == "done"
+    assert _wake(ws) == "done", _last_wake()
     rows = {r["action"]: r for r in _last_wake()["actions"]}
     assert {a["action"] for a in proposed} == set(rows)
     assert all(r["verdict"] == actions.ALLOW for r in rows.values()), rows
@@ -139,7 +139,7 @@ def test_a_bots_proposed_todo_writes_nothing(tmp_path, monkeypatch):
                 for n in _TODO_ACTIONS]
     ws, _adapter, _ = _setup(tmp_path, monkeypatch, threads=[bf.thread("t1", external=True)],
                              research_text=bf.actions_block(proposed))
-    assert _wake(ws) == "done"
+    assert _wake(ws) == "done", _last_wake()
     rows = {r["action"]: r for r in _last_wake()["actions"]}
     assert set(rows) == set(_TODO_ACTIONS)
     assert all(r["verdict"] == actions.REFUSE for r in rows.values()), rows
@@ -205,7 +205,7 @@ def test_an_external_thread_gets_every_named_brain_and_the_persons_facts(tmp_pat
     ws, _adapter, sessions = _setup(
         tmp_path, monkeypatch, threads=[bf.thread("ext", external=True)],
         research_text=bf.actions_block([]), personal=personal)
-    assert _wake(ws) == "done"
+    assert _wake(ws) == "done", _last_wake()
     (call,) = sessions
     assert set(call.kwargs["read_scope"].roots) == {
         str(ws / "Projects" / "Alpha"), str(ws / "Projects" / "Beta"), str(ws / "Bots" / BOT)}
@@ -315,7 +315,7 @@ def test_review_drafts_and_leaves_publishing_and_resolving_to_the_person(tmp_pat
     monkeypatch.setattr(unattended, "run_unattended", run)
     assert not (store.bot_store_dir(REVIEW_BOT) / "policy.json").exists()
 
-    assert _wake(ws, REVIEW_BOT, "code_review") == "done"
+    assert _wake(ws, REVIEW_BOT, "code_review") == "done", _last_wake(REVIEW_BOT)
     (done,) = [r for r in ledger.read_ledger(REVIEW_BOT) if r["kind"] == "review" and r.get("stage") == "done"]
     acts = {a["action"]: a for a in done["actions"]}
     assert acts["draft_review"]["verdict"] == actions.ALLOW and done["refs"] == ["r2p1", "r2p2"]
@@ -459,7 +459,7 @@ def test_old_stored_policy_loads_harmlessly(tmp_path, monkeypatch):
     assert status.state not in (runner.NOT_STARTED, runner.CHANGED, runner.PAUSED), status
     # neither the reply class nor the policy change can be acted on any more: only the SOP
     assert [e["escalation"] for e in ledger.summary(BOT)["open_escalations"]] == ["esc-sop"]
-    assert _wake(ws) == "done"
+    assert _wake(ws) == "done", _last_wake()
     assert _last_wake()["actions"][0]["verdict"] == actions.ALLOW and adapter.drafts
     assert {p: p.read_bytes() for p in before} == before
 

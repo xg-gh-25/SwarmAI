@@ -863,6 +863,21 @@ def _reset_recall_health_counters():
         getattr(mod, "_ddd_inject_count", {}).clear()
     yield
 
+
+@pytest.fixture(autouse=True)
+def _forget_an_unreachable_model():
+    """Start every test with a model the Bots can reach.
+
+    core.bots.model_gate remembers in the process that a model call failed, and holds every
+    wake until a probe answers. A test whose wake failed that way (a CI runner has no
+    credentials) left it so, and every later test of its worker that wakes a Bot saw
+    "failed": red or green by how xdist dealt the files out. Test isolation only.
+    """
+    mod = _sys.modules.get("core.bots.model_gate")
+    if mod is not None:
+        mod._state.update(kind="", since="", ask_at=0.0, held=False, back_at=None)
+    yield
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_teardown(item, nextitem):
     """Put the real ``database.db`` back into every app module that kept a mock of it.
