@@ -18,7 +18,8 @@ for (const theme of ['light', 'dark']) {
     const strip = page.getByTestId('sees-strip');
     const text = page.getByTestId('markdown-preview-box');
     await readsInTheCanvas(page, panel.getByTestId('sees-part-agent'), 'AGENT.md');
-    await expect(strip).toContainText(/Swarm gets all of it, [\d.]+K tokens\./);
+    await expect(strip).toContainText(/What Swarm gets\s*[\d.]+K.*The whole file\s*[\d.]+K/s);
+    await expect(strip).toContainText('What every chat needs.');
     await expect(text).toBeVisible();
     const next = await readsInTheCanvas(page, panel.getByTestId('sees-part-soul'), 'SOUL.md');
     expect(next.widthKept).toBe(true);
