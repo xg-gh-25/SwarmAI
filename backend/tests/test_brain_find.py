@@ -255,6 +255,14 @@ def _index(ws):
         sync_knowledge_index(store, ws / "Knowledge")
 
 
+def test_an_entry_in_the_internal_folder_says_where_it_is(ws):
+    (ws / "Knowledge/Internal").mkdir()
+    (ws / "Knowledge/Internal/dig.md").write_text("# D\n\n## Models\n\n" + _entry("model", "Wombat hole", "cand-i1.unit", "A bandicoot digs."), encoding="utf-8")
+    _index(ws)
+    (hit,) = brain_find.search(ws, "bandicoot")["items"]
+    assert (hit["brain"], hit["path"], hit["title"]) == ("General", "Knowledge/Internal/dig.md", "Wombat hole")
+
+
 def test_a_heading_that_stands_twice_shows_the_section_that_matched(ws):
     (ws / "Knowledge/Notes/days.md").write_text("# Days\n\n## Monday\n\n### Notes\n\nA bilby, one.\n\n## Tuesday\n\n### Notes\n\nA numbat, two.\n\nAnd more.\n", encoding="utf-8")
     _index(ws)

@@ -287,6 +287,31 @@ def test_general_brain_find_get_map(ws, capsys):
     assert capsys.readouterr().out.splitlines()[0].startswith("General: ")
 
 
+def test_the_general_brain_reads_its_internal_folder_too(ws, monkeypatch, capsys):
+    """CDF files general knowledge in Knowledge/Internal: found, listed and read back like
+    the Library's, once in a search over everything, and never on another's Hive."""
+    from core.run_protocol import run_knowledge
+    inside = ws / "Knowledge" / "Internal"
+    (inside / "Links").mkdir(parents=True)
+    (inside / "wombats.md").write_text("# W\n\n## Lessons\n\n- [guideline] **Wombat rule** — wombats dig.\n", encoding="utf-8")
+    (inside / "Links" / "w.md").write_text("# L\n\nA link about numbats.\n", encoding="utf-8")
+    assert knowledge_cli.main(["find", "--project", "General", "--query", "wombats dig"], prog="cognition") == 0
+    m = re.search(r"- `([0-9a-f]{8})` · (\S+wombats\.md:\d+)", capsys.readouterr().out)
+    assert m
+    for ref in (m.group(1), m.group(2), "Knowledge/Internal/wombats.md:5"):
+        assert knowledge_cli.main(["get", ref], prog="cognition") == 0
+        assert "Wombat rule" in capsys.readouterr().out
+    assert knowledge_cli.main(["find", "--project", "General", "--query", "numbats"], prog="cognition") == 0
+    assert "Links/w.md" in capsys.readouterr().out
+    monkeypatch.setattr(run_knowledge, "_library_leg", lambda q: [
+        {"kind": "library", "source": "Internal/wombats.md", "id": "aaaaaaaa", "text": "wombats dig"}])
+    assert knowledge_cli.main(["find", "--in", "all", "--query", "wombats dig"], prog="cognition") == 0
+    assert capsys.readouterr().out.count("Wombat rule") == 1
+    monkeypatch.setenv("SWARMAI_MODE", "hive")
+    assert knowledge_cli.main(["find", "--project", "General", "--query", "wombats dig"], prog="cognition") == 0
+    assert "Wombat rule" not in capsys.readouterr().out
+
+
 def test_all_search_lists_library_hits_of_the_general_brain_once(ws, monkeypatch, capsys):
     from core.run_protocol import run_knowledge
     monkeypatch.setattr(run_knowledge, "_library_leg", lambda q: [

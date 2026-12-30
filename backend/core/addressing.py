@@ -20,8 +20,8 @@ on its own and cite what it found:
   built-in General Brain (on a Hive, the version the session's turn holds when a newer one
   was installed since: ``core.brain_versions``; ``stable_root`` is always the stable dir). Every function above takes a Brain name, so ``General`` has a unit
   table, a map and ids like a project DDD (cognition entrance design §1.3 item 6): its
-  top-level ``*.md`` files are its documents (the same set as CDF's ``brain_files``), the
-  ``*.md`` files of its subfolders its corpus. ``project_root`` stays the project's dir only:
+  top-level ``*.md`` files, with those of ``Knowledge/Internal`` (``general_folders``), are its
+  documents (the same set as CDF's ``brain_files``), the ``*.md`` files of their subfolders its corpus. ``project_root`` stays the project's dir only:
   its other callers mean a ``Projects/`` folder, and the General Brain has none (a project
   dir would let Brain CRUD act on it).
 
@@ -34,6 +34,7 @@ unreadable DDD: what cannot be read is left out and named in ``skipped``.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -188,17 +189,36 @@ def _tree_files(root: Path, top: Path, store: str, skipped: list[str]) -> list[t
     return out
 
 
+def general_folders(root: Path) -> list[Path]:
+    """The folders the General Brain is kept in: *root*, and the workspace's
+    ``Knowledge/Internal`` CDF writes to (``contracts_v2``), where the workspace is the person's.
+    A package a Hive received may carry those documents inside itself (``brain_sync.INTERNAL_PART``)."""
+    from core.app_role import reads_own_memory
+    from core.brain_sync import INTERNAL_PART
+    from core.ingestion.contracts_v2 import GENERAL_BRAIN_DIR
+    from core.project_registry import get_swarmws
+    beside = get_swarmws() / GENERAL_BRAIN_DIR
+    own = reads_own_memory() and not (root / INTERNAL_PART).is_dir()
+    return [root, beside] if own and beside.is_dir() and not beside.is_symlink() else [root]
+
+
+def _rel(path: Path, root: Path) -> str:
+    """*path* from *root*; ``../Internal/x.md`` for the General Brain's folder beside it."""
+    return os.path.relpath(path, root)
+
+
 def _general_docs(root: Path) -> list[tuple[str, str, Path]]:
-    """The General Brain's documents: its top-level ``*.md`` (CDF's ``brain_files``)."""
-    return [("doc", p.name, p) for p in sorted(root.glob("*.md")) if _readable_file(p, root)]
+    """The General Brain's documents: the top-level ``*.md`` of its folders (CDF's ``brain_files``)."""
+    return [("doc", p.name, p) for d in general_folders(root) for p in sorted(d.glob("*.md")) if _readable_file(p, d)]
 
 
 def _general_corpus(root: Path, skipped: list[str]) -> list[tuple[str, str, Path]]:
     """The ``*.md`` files of the General Brain's subfolders (not hidden, not links)."""
     out: list[tuple[str, str, Path]] = []
-    for d in sorted(root.iterdir()):
-        if d.is_dir() and not d.is_symlink() and not d.name.startswith("."):
-            out += _tree_files(root, d, "corpus", skipped)
+    for folder in general_folders(root):
+        for d in sorted(folder.iterdir()):
+            if d.is_dir() and not d.is_symlink() and not d.name.startswith("."):
+                out += [(store, _rel(p, root), p) for store, _doc, p in _tree_files(folder, d, "corpus", skipped)]
     return out
 
 
@@ -227,7 +247,7 @@ def _file_units(store: str, doc: str, path: Path, root: Path, text: str) -> list
     from core.ddd_entry_lifecycle import split_blocks_at, unit_id
     from core.memory_index import section_spans
     lines = text.splitlines()
-    rel = str(path.relative_to(root))
+    rel = _rel(path, root)
     out: list[Unit] = []
     spans = section_spans(text)
     bounds = [("", 0, spans[0][1] - 1 if spans else len(lines))] + spans
@@ -257,13 +277,13 @@ def ddd_units(project: str) -> UnitTable:
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            table.skipped.append(f"{path.relative_to(root)}: unreadable ({type(exc).__name__})")
+            table.skipped.append(f"{_rel(path, root)}: unreadable ({type(exc).__name__})")
             continue
         try:
             table.units += _file_units(store, doc, path, root, text)
         except Exception as exc:  # noqa: BLE001 -- one file that fails is left out alone
             logger.warning("addressing: %s skipped", path, exc_info=True)
-            table.skipped.append(f"{path.relative_to(root)}: not parsed ({type(exc).__name__})")
+            table.skipped.append(f"{_rel(path, root)}: not parsed ({type(exc).__name__})")
     return table
 
 
@@ -346,7 +366,7 @@ def _map(project: str, root: Path, size: str, budget: Optional[int]) -> str:
     if general:
         from core.project_agent import GENERAL_BRAIN
         project = GENERAL_BRAIN
-    head = [f"General Brain ({project}): {root}" if general else f"DDD of project {project}: {root}"]
+    head = [f"General Brain ({project}): {', '.join(map(str, general_folders(root)))}" if general else f"DDD of project {project}: {root}"]
     rows: list[str] = []
     docs = _general_docs(root) if general else _doc_files(root)
     if not docs:
@@ -371,7 +391,7 @@ def _map(project: str, root: Path, size: str, budget: Optional[int]) -> str:
     if size == "full" and general:
         corpus = _general_corpus(root, skipped)
         if corpus:
-            rows.append(f"{root}/ subfolders (reference, {len(corpus)} files)")
+            rows.append(f"subfolders of {', '.join(f'{d}/' for d in general_folders(root))} (reference, {len(corpus)} files)")
             for _s, rel, p in corpus:
                 try:
                     rows.append(f"  {rel} ({_k(p.stat().st_size)})")
@@ -535,7 +555,8 @@ def matches(project: str, ref: str) -> list[Unit]:
         # a path under the stable dir names the same file of the version this session reads
         path = table.root.resolve() / path.relative_to(stable.resolve())
     line = int(m.group("line"))
-    if line < 1 or not _inside(path, table.root):
+    folders = general_folders(table.root) if is_general(project) else [table.root]
+    if line < 1 or not any(_inside(path, d) for d in folders):
         return []
     mine = sorted((u for u in table.units if Path(u.path).resolve() == path), key=lambda u: u.line)
     for u in mine:

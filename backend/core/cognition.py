@@ -7,8 +7,8 @@ command) reads every store below, each cut into whole units with ``path:line`` a
 
 ``STORES`` is the table of what can be read:
 
-- ``ddd`` — a Brain: a project's DDD, or the General Brain (``Knowledge/Library``),
-  through ``addressing`` (its unit table, map and ids);
+- ``ddd`` — a Brain: a project's DDD, or the General Brain (``Knowledge/Library`` and
+  ``Knowledge/Internal``), through ``addressing`` (its unit table, map and ids);
 - ``library`` — the full-text index of ``Knowledge/`` (``run_knowledge._library_leg``); a hit
   reads back by its id or its location from the same index (``library_get``);
 - ``memory`` / ``evolution`` / ``timeline`` / ``context`` — the workspace's ``.context/``
@@ -74,7 +74,7 @@ CONTEXT_FILES = ("SWARMAI.md", "IDENTITY.md", "SOUL.md", "SELF.md", "AGENT.md", 
 
 STORES: dict[str, Store] = {s.name: s for s in (
     Store("ddd", "a Brain: a project's DDD (--project P), or the General Brain (--project General, "
-                 "Knowledge/Library)", "ddd", needs_project=True, on_worker=True),
+                 "Knowledge/Library and Knowledge/Internal)", "ddd", needs_project=True, on_worker=True),
     Store("library", "full-text search of Knowledge/ (Notes, Reports, Designs, Meetings, "
                      "DailyActivity, Library ...)", "library", on_worker=True),
     Store("memory", "MEMORY.md and its archives: cross-session principles, decisions, corrections",
@@ -237,6 +237,10 @@ def _rank(units: list[Unit], query: str, top: int, budget: int) -> tuple[list[Un
     return take_whole(best, budget, lambda u: len(u.text))
 
 
+#: where the full-text index keeps the General Brain's documents (below ``Knowledge/``)
+GENERAL_SOURCES = ("Library/", "Internal/")
+
+
 def find_store(store: str, query: str, *, project: Optional[str] = None,
                doc: Optional[str] = None, top: int = 8, budget: int = 12_000,
                general_searched: bool = False) -> Hits:
@@ -253,8 +257,8 @@ def find_store(store: str, query: str, *, project: Optional[str] = None,
             rows = worker_library(_library_leg(query))
             hits.notes = [str(r.get("text") or "") for r in rows if not r.get("id")]
             rows = [r for r in rows if r.get("id")]
-            if general_searched:   # the General Brain's units already stand for Knowledge/Library
-                rows = [r for r in rows if not str(r.get("source") or "").startswith("Library/")]
+            if general_searched:   # the General Brain's units already stand for its two folders
+                rows = [r for r in rows if not str(r.get("source") or "").startswith(GENERAL_SOURCES)]
             from core.recall_multi import is_external_source, is_repo_doc_source
             for r in rows:
                 src = str(r.get("source") or "")
@@ -438,7 +442,7 @@ def _brain_of(path: Path) -> Optional[str]:
     if kept is not None:
         return kept if kept == GENERAL_BRAIN or addressing.project_root(kept) is not None else None
     lib = addressing.stable_root(GENERAL_BRAIN)
-    if lib is not None and path.is_relative_to(lib.resolve()):
+    if lib is not None and any(path.is_relative_to(d.resolve()) for d in addressing.general_folders(lib)):
         return GENERAL_BRAIN
     try:
         rel = path.relative_to(get_projects_dir().resolve())

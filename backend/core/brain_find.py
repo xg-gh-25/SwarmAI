@@ -26,6 +26,7 @@ Public: ``search``, ``recent``, ``of_brain``, ``MAX_HITS``, ``RECENT_MAX``.
 from __future__ import annotations
 
 import logging
+import posixpath
 import re
 import threading
 from dataclasses import replace
@@ -169,7 +170,7 @@ def _of_unit(workspace: Path, store: str, brain: Optional[str], u: Unit,
     kind, title, text, day = _parts(u.text)
     archived = u.store == "archive" or "-archive" in u.doc
     base = (".context" if brain is None else "Knowledge/Library" if brain == GENERAL_BRAIN else f"Projects/{brain}")
-    rel = f"{base}/{u.rel}"
+    rel = posixpath.normpath(f"{base}/{u.rel}")     # ../Internal/x.md: the General Brain's other folder
     unit_id = cand_marker(u.text)
     date = (written.get(unit_id or "") or {}).get("written_at") or day
     if date is None and u.store == "corpus":
@@ -262,9 +263,9 @@ def _whole_section(source: str, heading: str, chunk: str) -> tuple[str, Optional
 
 def _library(query: str) -> list[dict[str, Any]]:
     """The documents that no other part of the search reads: the General Brain's units stand
-    for ``Library/``, MEMORY's and EVOLUTION's for their archives."""
+    for ``Library/`` and ``Internal/``, MEMORY's and EVOLUTION's for their archives."""
     from core.recall_multi import is_repo_doc_source
-    rows = [r for r in cognition.worker_library(_indexed(query)) if not r["source"].startswith(("Library/", ".context/"))]
+    rows = [r for r in cognition.worker_library(_indexed(query)) if not r["source"].startswith((*cognition.GENERAL_SOURCES, ".context/"))]
     out = []
     for r in rows[:MAX_HITS]:
         if not is_repo_doc_source(r["source"]):
