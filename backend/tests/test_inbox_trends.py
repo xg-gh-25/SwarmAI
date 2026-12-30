@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.inbox.models import Message, ThreadRef
+from core.messages.models import Message, ThreadRef
 from bot_plugins.signals.trends import SummaryRejected, summarize
 from tests.inbox_model_fake import FakeBedrock, tool_reply
 

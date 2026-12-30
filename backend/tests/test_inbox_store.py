@@ -17,15 +17,16 @@ from pathlib import Path
 
 import pytest
 
-from core.inbox import store
-from core.inbox.models import Lane
+from core.messages import store
+from core.messages.models import Lane
 from database.sqlite import CURRENT_SCHEMA_VERSION, SQLiteDatabase, close_all_pools
 from tests import inbox_fakes as fx
 
 BACKEND = Path(__file__).resolve().parents[1]
-INBOX_MODULES = [BACKEND / "core" / "inbox" / f"{m}.py"
-                 for m in ("store", "runner", "send", "caller", "submit", "drafting", "feedback",
-                           "bot_input")] + [BACKEND / "routers" / "inbox.py"]
+INBOX_MODULES = [*(BACKEND / "core" / "messages" / f"{m}.py"
+                   for m in ("store", "runner", "send", "submit", "drafting", "feedback", "answered", "groups")),
+                 *(BACKEND / "bot_plugins" / "inbox" / f"{m}.py" for m in ("bot_input", "follow_up", "groups", "routes")),
+                 BACKEND / "routers" / "inbox.py"]
 
 
 def _tables(path: Path) -> set[str]:
@@ -159,7 +160,7 @@ def test_channel_label(kind, label):
 def test_inbox_code_reaches_the_database_only_through_its_methods():
     """Inbox SQL lives in database/sqlite.py (db.inbox_*): no Inbox module borrows the
     database's raw connection pool to run its own statements."""
-    for path in sorted((BACKEND / "core" / "inbox").rglob("*.py")) + [BACKEND / "routers" / "inbox.py"]:
+    for path in [*(BACKEND / "core" / "messages").rglob("*.py"), *(BACKEND / "bot_plugins" / "inbox").rglob("*.py"), BACKEND / "routers" / "inbox.py"]:
         text = path.read_text(encoding="utf-8")
         assert "_get_pool" not in text, f"{path.relative_to(BACKEND)} borrows the database pool"
 

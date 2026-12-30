@@ -19,7 +19,7 @@ from bot_plugins.review import review, review_live
 from core.bots import inputs, runner, store, triggers
 from bot_plugins.review.review_sources import crux, pace
 from bot_plugins.review.review_sources.crux import CruxReviewSource
-from core.inbox.sources.common import RateLimited
+from core.messages.sources.common import RateLimited
 from tests import review_day as rd
 from tests.review_day import MIN, Change
 from tests.test_bots_review import BOT, _clean, change, make_workspace, ready, recall  # noqa: F401

@@ -272,7 +272,7 @@ def goal_line(goal: str) -> str:
 def build_message(*, bot_name: str, goal: str, keeps: str, sop: str, group: Group,
                   facts: dict[str, dict], units: list[dict], personal: list[dict],
                   open_items: list[dict], roots: list[str], today: date) -> str:
-    from core.inbox.prompts import ExternalFence
+    from core.messages.prompts import ExternalFence
     shown_facts = {t.id: {**(facts.get(t.id) or {}), "title": t.title,
                           "participants": [{"id": p.id, "name": p.name, "external": p.external,
                                             "is_owner": p.is_owner} for p in t.participants],

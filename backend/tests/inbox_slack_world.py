@@ -9,9 +9,10 @@ import time
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
-from core.inbox import follow_up, prompts, store
-from core.inbox.sources import base, slack
-from core.inbox.sources.slack import SlackMcpSource
+from bot_plugins.inbox import follow_up, prompts as asks
+from core.messages import prompts, store
+from core.messages.sources import base, slack
+from core.messages.sources.slack import SlackMcpSource
 from tests import inbox_fakes as fx
 from tests.inbox_model_fake import FakeBedrock, text_reply, tool_reply
 from tests.inbox_source_fakes import FakeMcp
@@ -165,8 +166,8 @@ class Models:
     def _reply(self, kw: dict) -> dict:
         system = "".join(p["text"] for p in kw["system"])
         text = "".join(p["text"] for p in kw["messages"][0]["content"])
-        for kind, start in (("triage", prompts.TRIAGE_SYSTEM), ("answered", prompts.ANSWERED_SYSTEM),
-                            ("stands", prompts.STANDS_SYSTEM), ("groups", prompts.GROUPS_SYSTEM)):
+        for kind, start in (("triage", prompts.TRIAGE_SYSTEM), ("answered", asks.ANSWERED_SYSTEM),
+                            ("stands", asks.STANDS_SYSTEM), ("groups", asks.GROUPS_SYSTEM)):
             if system.startswith(start):
                 self.asked.append((kind, text))
                 ids = re.findall(r'<item-[0-9a-f]+ id="((?:it|ig)_[0-9a-f]+)">', text)

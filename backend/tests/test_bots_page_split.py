@@ -1,5 +1,5 @@
 """What the Bots page's three message Bots show and count beside their lists
-(docs/design/2026-12-27-bots-redesign.md): the week's agenda (core/inbox/agenda), a review
+(docs/design/2026-12-27-bots-redesign.md): the week's agenda (core/messages/agenda, bot_plugins/inbox), a review
 Bot's count on its card, the roster route, a proposed reply withdrawn once its thread is closed,
 build notices kept out, a loop on another Bot's source, and the days' picks.
 
@@ -15,9 +15,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from bot_plugins.inbox.plugin import week_keys
 from bot_plugins.signals import messages as signals
-from core.inbox import agenda, runner, store, triage
-from core.inbox.models import Lane, SourceCategory
+from core.messages import agenda, runner, store, triage
+from core.messages.models import Lane, SourceCategory
 from tests import inbox_fakes as fx
 from tests.caller_helpers import with_caller
 
@@ -46,8 +47,8 @@ def test_the_same_notice_for_several_accounts_is_one_thing_to_do():
               aware("y", subject.format(1), due="2026-12-30", author="someone"),
               aware("z", "", due="2026-12-30"), aware("w", "", due="2026-12-30")]
     assert len({agenda.batch(r) for r in rows}) == 1
-    assert len(agenda.week_keys(rows + others, TODAY)) == 1 + 4
-    assert agenda.week_keys([aware("l", "late", due="2026-12-01")], TODAY) == frozenset()
+    assert len(week_keys(rows + others, TODAY)) == 1 + 4
+    assert week_keys([aware("l", "late", due="2026-12-01")], TODAY) == frozenset()
 
 
 @pytest.fixture
@@ -217,7 +218,7 @@ async def test_the_days_before_are_read_with_todays_pick(inbox):
 
 
 async def test_the_share_sent_unedited_is_the_inbox_bots_own(inbox, monkeypatch):
-    from core.inbox import bot_input
+    from bot_plugins.inbox import bot_input
     from database import db
     await fx.add_source("mail-1", "mail")
     await fx.add_source("github-1", "github")
@@ -282,7 +283,7 @@ async def test_what_came_to_the_thread_after_the_person_acted_stays_open(inbox):
 
 
 async def test_what_must_be_done_is_not_hidden_by_a_later_message_of_its_thread(inbox):
-    from core.inbox.owners import INBOX
+    from core.messages.owners import INBOX
     from database import db
     from bot_plugins.inbox import plugin as inbox_plugin
     await fx.add_source("mail-1", "mail")

@@ -6,8 +6,8 @@ status: active
 ---
 # The Bots page, and which Bot a message source belongs to
 
-Status: in force. Code: `backend/core/inbox/owners.py`, `backend/core/inbox/agenda.py`,
-`backend/core/inbox/trends.py`, `backend/core/inbox/heat.py`, `backend/core/bots/roster.py`, `backend/core/bots/model_gate.py`,
+Status: in force. Code: `backend/core/messages/owners.py`, `backend/core/messages/agenda.py`,
+`backend/bot_plugins/signals/trends.py`, `backend/core/messages/heat.py`, `backend/core/bots/roster.py`, `backend/core/bots/model_gate.py`,
 `backend/bot_plugins/review/review_table.py`, `backend/bot_plugins/review/review_live.py`,
 `backend/bot_plugins/review/review_after_merge.py`,
 `desktop/src/components/bots/`. It replaces the page layout of
@@ -30,7 +30,7 @@ wake failed.
   definition, no wake and no message of their own.
 - **A connected work channel is always listed.** Without an Inbox Bot (the person deleted it)
   the Inbox shows as a channel Bot does (`roster.inbox_alone`), and what waits there counts.
-- **An item follows what happens after it arrived** (`core/inbox/follow_up.py`,
+- **An item follows what happens after it arrived** (`bot_plugins/inbox/follow_up.py`,
   `2026-11-20-inbox.md` §11.6): answered in another place or with a reaction it goes, and stands
   in "You already answered" with where, when and "Still open", which is written at once and never
   undone by the same answer. When others wrote on, its sentence, date and draft are made again;

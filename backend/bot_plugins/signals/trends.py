@@ -5,13 +5,13 @@ Design: docs/design/2026-11-20-inbox.md §6.5. ``messages.py`` calls ``summarize
 the first round after 7:00 in the person's local time, with the feeds' items.
 
 The model reads up to ``MAX_ITEMS`` items, each feed's hottest in fair shares
-(``core.inbox.heat``), and names what is moving: a point cites the 1 to 5 items that show it.
+(``core.messages.heat``), and names what is moving: a point cites the 1 to 5 items that show it.
 
 The call is ``jobs.bedrock.structured`` (its one answer tool, only parsed). Each point names
 its items by the short ids of this call (``i1``, ``i2``, …) through the schema's ``enum``, so a point always references
 items that were passed in; the title shown comes from the first of them when the model gives
 none. Item text sits in the user turn inside a nonce fence
-(``core.inbox.prompts.ExternalFence``).
+(``core.messages.prompts.ExternalFence``).
 
 Key public symbols: ``TrendPointData``, ``TrendSourceData``, ``summarize``, ``SummaryRejected``.
 """
@@ -24,9 +24,9 @@ from typing import Sequence
 from urllib.parse import urlparse
 
 from core import executors
-from core.inbox.heat import fair_share, heat_of, received
-from core.inbox.models import Message
-from core.inbox.prompts import ExternalFence, clip, with_profile
+from core.messages.heat import fair_share, heat_of, received
+from core.messages.models import Message
+from core.messages.prompts import ExternalFence, clip, with_profile
 from jobs import bedrock
 
 SYSTEM = """You read one day's feed and watched-repository items for one person and name the 3 to 5

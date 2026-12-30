@@ -18,9 +18,9 @@ import asyncio
 
 import pytest
 
-from core.inbox import send
-from core.inbox.models import ReplyTarget
-from core.inbox.sources.base import SendFailed
+from core.messages import send
+from core.messages.models import ReplyTarget
+from core.messages.sources.base import SendFailed
 from tests import inbox_fakes as fx
 from tests.caller_helpers import NOT_PERSON
 
@@ -144,7 +144,7 @@ async def test_send_failed_with_a_fix_marks_the_source_auth_failed(env):
 
 
 async def test_resend_of_a_source_removed_meanwhile_is_refused_not_a_crash(env, monkeypatch):
-    from core.inbox import store
+    from core.messages import store
     from database import db
     fake, item, http = env
     sha = await _sha(http, item["id"])
@@ -242,7 +242,7 @@ async def test_a_failed_send_answered_later_no_longer_needs_the_person(env):
 async def test_the_reply_runs_within_the_sends_budget(env):
     """Every call of the reply takes what is left of REPLY_TIMEOUT_S, so a write with no
     time left is refused unsent instead of being cut after it went out."""
-    from core.inbox.sources.common import call_timeout
+    from core.messages.sources.common import call_timeout
     fake, item, http = env
     seen = []
     real = fake.reply

@@ -1,8 +1,8 @@
 """Inbox API (``/api/inbox``): the routes of ``schemas/inbox.py``.
 
 Design: ``docs/design/2026-11-20-inbox.md`` §7-§8. The route list and the shapes are the
-contract in ``schemas/inbox.py``; the domain work is in ``core/inbox/`` (store, runner,
-send, caller).
+contract in ``schemas/inbox.py``; the domain work is in ``core/messages/`` (store, runner,
+send).
 
 - The routes that send or unlock a send (``/items/{id}/send``, ``/sends/{id}/not-sent``,
   ``/sends/{id}/resend``) are the person's decision: ``core.caller_identity.require_person``
@@ -22,7 +22,7 @@ send, caller).
   caller refused is 403 ``{"detail": "<what> is the person's decision ...", "code":
   "not_the_person"}``. A refused
   source write carries ``SourceRefusalOut`` (with the source's ``fix`` when its ``whoami``
-  failed); adding, changing and removing sources is ``core/inbox/connect.py``.
+  failed); adding, changing and removing sources is ``core/messages/connect.py``.
 - The source writes (add, change, remove, store a secret) are the person's decision too:
   they decide whose messages are read and whose credentials are used. Listing what can be
   connected is a read (it starts the configured MCP servers to list their tools).
@@ -46,15 +46,14 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from core import caller_identity
 from core.bots import plugins
-from core.inbox import connect, drafting, feedback, groups, runner, send, store
-from core.inbox.models import ItemState, Lane, SendStatus, SourceHealth
-from core.inbox.owners import OWNERS
+from core.messages import connect, drafting, feedback, groups, runner, send, store
+from core.messages.models import ItemState, Lane, SendStatus, SourceHealth
+from core.messages.owners import OWNERS
 from schemas.inbox import (
     AvailableSourceOut,
     DraftOut,
     DraftShownOut,
     DraftShownRequest,
-    GroupOut,
     InboxCounts,
     ItemActionRequest,
     ItemBrief,
@@ -88,7 +87,7 @@ _SOURCE_ERRORS = {400: {"model": SourceRefusalBody}, 403: _NOT_THE_PERSON,
                   422: {"model": SourceRefusalBody}}
 
 
-#: whose items, sends or counts a read asks for (core.inbox.owners); absent: every source's
+#: whose items, sends or counts a read asks for (core.messages.owners); absent: every source's
 BotName = Literal[OWNERS]
 
 
@@ -161,15 +160,6 @@ async def list_answered(bot: Optional[BotName] = None) -> list[ItemOut]:
     return [ItemOut(**store.item_out(named.row(r))) for r in await db.inbox_answered(_week_ago(), bot)]
 
 
-@router.get("/groups", response_model=list[GroupOut])
-async def list_groups(bot: Optional[BotName] = None) -> list[GroupOut]:
-    """What groups said lately without naming the person, one entry a group."""
-    from database import db
-    sources = {s["id"]: s for s in await db.inbox_list_sources()}
-    rows = await db.inbox_group_entries(state=ItemState.OPEN.value, since=_week_ago(), owner=bot)
-    return [GroupOut(**store.group_out(r, sources.get(r["source_id"]))) for r in rows]
-
-
 @router.get("/items/{item_id}", response_model=ItemOut)
 async def get_item(item_id: str) -> ItemOut:
     """One item whole: what a row of a ``brief`` list says once it is opened."""
@@ -229,7 +219,7 @@ async def _draft_out(row: dict) -> DraftOut:
 
 
 async def _make_draft(item: dict) -> dict:
-    """One draft from the thread fetched fresh (``core.inbox.drafting.prepare_draft``:
+    """One draft from the thread fetched fresh (``core.messages.drafting.prepare_draft``:
     the only context is that thread and the person's own messages, design §6.3)."""
     try:
         return await drafting.prepare_draft(item)
@@ -287,8 +277,7 @@ async def mark_draft_shown(item_id: str, body: DraftShownRequest, request: Reque
 
 @router.post("/items/{item_id}/send", response_model=SendOut, responses=_SEND_ERRORS)
 async def send_reply(item_id: str, body: SendRequest, request: Request) -> SendOut:
-    """The person's click (design §8). An automatic reply goes out from no route
-    (``core.inbox.auto_reply``)."""
+    """The person's click (design §8). An automatic reply goes out from no route."""
     _the_person(request, "sending a message")
     try:
         return SendOut(**await send.send_item(item_id, body.text, body.target_sha, body.draft_id,
@@ -354,7 +343,7 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
             return {**fields, "meta": store.woken_meta(row, stamp)}
         return fields
     if body.action == "dismiss" and item["lane"] != Lane.TREND.value:
-        # what the person did, for the Inbox Bot's measures (core.inbox.feedback)
+        # what the person did, for the Inbox Bot's measures (core.messages.feedback)
         await feedback.record(item, "dismissed")
     if body.action in ("dismiss", "to_aware", "mute_sender"):
         await db.inbox_insert_feedback({
@@ -525,7 +514,7 @@ async def _source_out(source_id: str) -> SourceOut:
 
 @router.post("/sources/available", response_model=list[AvailableSourceOut], responses=_SOURCE_ERRORS)
 async def available_sources(refresh: bool = False) -> list[AvailableSourceOut]:
-    """What this machine can connect without typing anything (``core/inbox/connect.py``;
+    """What this machine can connect without typing anything (``core/messages/connect.py``;
     it starts the configured MCP servers to list their tools, bounded and cached there).
     A POST although it reads: starting the servers is a side effect, so it needs what every
     write needs (a caller credential, an Origin of the app), which a GET would not."""

@@ -147,7 +147,7 @@ def test_a_changed_sign_in_method_keeps_that_the_sign_in_had_ended(monkeypatch):
 
 
 def test_an_expired_inbox_channel_is_read_again_at_once(monkeypatch):
-    from core.inbox import runner
+    from core.messages import runner
     monkeypatch.setattr(aws_account, "signed_in_at", lambda: NOW)
     row = {"id": "mail-x", "enabled": 1, "interval_s": 900, "health": "auth_failed",
            "last_attempt_at": (NOW - timedelta(minutes=1)).isoformat()}

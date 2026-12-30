@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.inbox.drafts import make_draft
-from core.inbox.models import Identity, Message, ReplyTarget, Thread, ThreadRef
+from core.messages.drafts import make_draft
+from core.messages.models import Identity, Message, ReplyTarget, Thread, ThreadRef
 from jobs.bedrock import StructuredOutputError
 from tests.inbox_model_fake import FakeBedrock, text_reply
 
@@ -100,7 +100,7 @@ async def test_script_fallback_tells_chinese_from_japanese(monkeypatch, text, la
 
 
 async def test_draft_fence_nonce_avoids_the_subject(monkeypatch):
-    from core.inbox import prompts
+    from core.messages import prompts
     draws = iter(["c" * 16, "d" * 16])
     monkeypatch.setattr(prompts.secrets, "token_hex", lambda n: next(draws))
     fake = FakeBedrock(monkeypatch, text_reply("LANG: en\n\nOk."))

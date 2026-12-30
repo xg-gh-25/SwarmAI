@@ -15,8 +15,9 @@ from datetime import timedelta
 
 from core.bots import ledger
 from core.bots.dm import open_link
-from core.inbox import bot_input, runner as inbox_runner, store, triage
-from core.inbox.models import ItemState, Lane, SourceCategory, TriageResult
+from bot_plugins.inbox import bot_input
+from core.messages import runner as inbox_runner, store, triage
+from core.messages.models import ItemState, Lane, SourceCategory, TriageResult
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx

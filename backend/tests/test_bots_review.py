@@ -41,7 +41,7 @@ from bot_plugins.review import method, review
 from core.bots import executor, inputs, ledger, plugins, runner, store, triggers
 from bot_plugins.review.sources import ReviewComment
 from core.bots.inputs import BotThread
-from core.inbox.sources.base import SourceAuthError
+from core.messages.sources.base import SourceAuthError
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import FakeUnit
 
@@ -106,7 +106,7 @@ class FakeReview:
         if thread.id in self.fail_fetch:
             raise RuntimeError("the review system did not answer")
         if thread.id in self.unreadable:
-            from core.inbox.sources.common import ItemUnreadable
+            from core.messages.sources.common import ItemUnreadable
             raise ItemUnreadable("review page: too large to read")
         self.fetched.append((thread.id, Path(into)))
         (into / "change.json").write_text(json.dumps(
@@ -1052,7 +1052,7 @@ def test_10b_a_change_that_arrived_while_a_wake_failed_is_reviewed_at_the_next_h
     """A change came while the Bot's wake failed on its input: no new change arrives, and the
     next healthy check still wakes the Bot for it (it is past the Bot's cursor), the review
     is done, and the check after wakes nobody."""
-    from core.inbox.sources.common import SourceUnavailable
+    from core.messages.sources.common import SourceUnavailable
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
     src = install(monkeypatch, FakeReview(threads=[change()]))

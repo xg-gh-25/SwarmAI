@@ -4,7 +4,7 @@ a draft.
 ``build_owner_dm`` is the one place a Bot's message to the person is made:
 
 - the recipient is the person's own id, from the owner resolver (``set_owner_resolver``;
-  ``core.inbox.to_person`` registers the Slack user id of the person's own Inbox Slack
+  ``core.messages.to_person`` registers the Slack user id of the person's own Inbox Slack
   source). It takes no recipient argument: nothing a model proposed can choose who gets it;
 - the text is built from structured fields only (``DMItem``: who, what, due, the
   suggested action, a link that opens the Bot in SwarmAI; an empty field is left
@@ -18,7 +18,7 @@ a draft.
   (``channels.egress_redactor.redact_text``) before it is returned.
 
 Delivering the message is the input's (``set_delivery``;
-``core.inbox.to_person.deliver_to_owner`` posts it to the person's own Slack DM, only on the
+``core.messages.to_person.deliver_to_owner`` posts it to the person's own Slack DM, only on the
 backend that runs the Inbox); with no delivery registered, ``deliver`` reports that nothing
 was sent. The executor sends at most one message per wake (``executor.send_wake_message``).
 

@@ -1,0 +1,20 @@
+/* The Inbox, on its page, its settings and the overview; what the pages share is in components/bots/bots.css. */
+.bt-ask-cut { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+/* a reply about to go out by itself: as wide as the one that waits below it */
+.bt-auto { max-width: 800px; padding: 16px 20px; }
+.bt-auto .bt-said { margin-top: 12px; }
+.bt-auto-part { margin-bottom: 24px; }
+/* a note with its button on one line */
+.bt-beside { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.bt-beside > .bt-note { margin-top: 0; }
+/* a group's row reads from the top: its lines stand under its name */
+.lk-row.bt-group { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; }
+.lk-row.bt-group > .lk-say { flex: 1 1 260px; }
+.bt-group-said { margin-top: 4px; white-space: pre-line; color: var(--color-text-secondary); }
+/* who waits, and beside it what is due */
+.bt-two { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.bt-two > :only-child { grid-column: 1 / -1; max-width: 800px; }
+.bt-two .bt-part { margin-top: 0; }
+@container bots-work (max-width: 860px) {
+  .bt-two { grid-template-columns: minmax(0, 1fr); }
+}

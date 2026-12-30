@@ -1,5 +1,5 @@
-"""A colleague's assistant that begins its messages with its name (core/inbox/assistants.py,
-core/inbox/auto_reply/writer.py ``mark``).
+"""A colleague's assistant that begins its messages with its name (bot_plugins/inbox/assistants.py,
+bot_plugins/inbox/auto_reply/writer.py ``mark``).
 
 - What is a mark, in every written form, and what only looks like one.
 - The Inbox, triage, the draft and the group entry say that Nova wrote it, not Ana; what is
@@ -17,8 +17,9 @@ import json
 
 import pytest
 
-from core.inbox import assistants, runner, store
-from core.inbox.auto_reply import engine, settings as person, writer
+from bot_plugins.inbox import assistants
+from core.messages import runner, store
+from bot_plugins.inbox.auto_reply import engine, settings as person, writer
 from tests import inbox_auto_world as w
 from tests import inbox_fakes as fx
 from tests.inbox_slack_world import ME
@@ -150,7 +151,7 @@ async def test_triage_and_the_draft_are_told_who_asks(co):
     await co.ask(MARKED)
     told = co.mind.last("triage")
     assert "from: Nova (ana's assistant)" in told and "from: ana" not in told and "Nova：" not in told
-    from core.inbox import drafting
+    from core.messages import drafting
     from database import db
     (item,) = await db.inbox_list_items("reply")
     draft = await drafting.prepare_draft(item)
@@ -184,7 +185,7 @@ async def test_a_groups_entry_names_the_assistant(co):
 
 
 async def test_a_bot_reads_that_the_assistant_wrote(co):
-    from core.inbox.bot_input import InboxAdapter
+    from bot_plugins.inbox.bot_input import InboxAdapter
     await co.ask(MARKED)
     (thread,), _ = await InboxAdapter().pending("inbox", None)
     assert [(m.author_name, m.text, m.author_id) for m in thread.messages] == [("Nova (ana's assistant)", w.ASK, w.ANA)]
@@ -274,7 +275,7 @@ async def test_the_second_name_introduces_itself_too(co):
 
 
 async def test_a_same_named_account_of_another_company_has_no_assistant_here(co):
-    from core.inbox.models import Lane, Message, ThreadRef
+    from core.messages.models import Lane, Message, ThreadRef
     from database import db
     outside = Message(external_id="D0EXT:1", thread=ThreadRef("slack", {"channel": "D0EXT", "thread_ts": None}), author_id="U0EXT",
                       author_name="Ana", received_at=store.now(), text=MARKED, is_direct=True, extra={"handle": "ana", "external": True})

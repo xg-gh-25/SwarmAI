@@ -236,9 +236,9 @@ def test_replaced_checks_are_gone():
             assert gone not in text, (gone, p)
     # the process-tree check is used only inside the person-key claim
     users = {p.relative_to(BACKEND).as_posix() for p in backend_py
-             if re.search(r"\bcheck_caller\b|core\.inbox import caller|core\.inbox\.caller import",
+             if re.search(r"\bcheck_caller\b|core import caller\b|core\.caller import",
                           p.read_text(encoding="utf-8", errors="replace"))}
-    assert users <= {"core/caller_claim.py", "core/inbox/caller.py", "routers/caller.py"}, users
+    assert users <= {"core/caller_claim.py", "core/caller.py", "routers/caller.py"}, users
     for deleted in ("routers/auth.py", "middleware/auth.py", "schemas/auth.py", "middleware/rate_limit.py"):
         assert not (BACKEND / deleted).exists(), deleted
     from core import aws_account

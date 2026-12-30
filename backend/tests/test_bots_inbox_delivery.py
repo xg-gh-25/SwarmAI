@@ -1,4 +1,4 @@
-"""The Inbox Bot's message to the person (core/inbox/bot_input.py + core/bots/executor.py,
+"""The Inbox Bot's message to the person (bot_plugins/inbox/bot_input.py + core/bots/executor.py,
 design 2026-11-27-bots §8.3, §11 #5, B3).
 
 R2: the recipient is the Slack user id of the person's own Slack source; with none, no
@@ -15,12 +15,12 @@ import asyncio
 from datetime import date
 from pathlib import Path
 
-from core.inbox import to_person
+from core.messages import to_person
 from core.bots import dm, ledger, runner
 from core.bots.triggers import should_run
-from core.inbox import bot_input
-from core.inbox.models import Identity
-from core.inbox.sources.base import SendFailed
+from bot_plugins.inbox import bot_input
+from core.messages.models import Identity
+from core.messages.sources.base import SendFailed
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
@@ -124,7 +124,7 @@ async def test_delivery_posts_only_to_own_identity(monkeypatch):
     assert fake.posts == ["• Priya"] and fake.replies == []
     # the one Slack call a Bot message makes takes no channel: post_to_self(text)
     import inspect
-    from core.inbox.sources import slack
+    from core.messages.sources import slack
     assert list(inspect.signature(slack._SlackSource.post_to_self).parameters) == ["self", "text"]
 
 
@@ -365,21 +365,22 @@ def _calls(path: Path) -> set[str]:
 
 
 def test_bot_code_has_no_other_send_path():
-    files = [*(BACKEND / "core" / "bots").glob("*.py"), *(BACKEND / "bot_plugins" / "review").glob("*.py")] + [BACKEND / "core" / "inbox" / n for n in ("bot_input.py", "to_person.py")]
+    files = [*sorted((BACKEND / "core" / "bots").glob("*.py")), *sorted((BACKEND / "bot_plugins" / "review").glob("*.py")),
+             BACKEND / "bot_plugins" / "inbox" / "bot_input.py", BACKEND / "core" / "messages" / "to_person.py"]
     sending = {"reply", "send_item", "post_message", "_post", "postMessage", "send", "resend",
                "call_tool", "send_message"}
     for path in files:
         found = _calls(path) & sending
         assert not found, f"{path.name} calls {found}: a Bot sends only the person's own DM"
     # the one post: the person's own DM, looked up on their Slack source
-    src = (BACKEND / "core" / "inbox" / "to_person.py").read_text(encoding="utf-8")
+    src = (BACKEND / "core" / "messages" / "to_person.py").read_text(encoding="utf-8")
     assert src.count('getattr(source, "post_to_self"') == 1
     assert all("post_to_self" not in p.read_text(encoding="utf-8") for p in files
                if p.name != "to_person.py")
 
 
 def test_no_delivery_or_timer_on_non_owner_backend():
-    from core.inbox import runner as inbox_runner
+    from core.messages import runner as inbox_runner
     assert should_run("daemon", True) and should_run("subprocess", True)
     for mode, owns in (("daemon", False), ("subprocess", False), ("dev", True), ("dev", False),
                        ("hive", True), ("hive", False)):
@@ -473,7 +474,7 @@ async def test_a_reminder_whose_message_was_not_sent_is_tried_again(tmp_path, mo
 async def test_every_call_of_a_delivery_is_within_its_budget(monkeypatch):
     """whoami and the post share DELIVERY_TIMEOUT_S, so a post with no time left is refused
     unsent instead of being cut after it went out."""
-    from core.inbox.sources.common import call_timeout
+    from core.messages.sources.common import call_timeout
     await fx.clear()
     fake = ib.install_slack(monkeypatch, ib.FakeSlack())
     await ib.add_slack_source()

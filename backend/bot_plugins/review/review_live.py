@@ -577,8 +577,8 @@ async def _read_once(todo: _Todo, out: dict) -> None:
     from bot_plugins.review.sources import REVIEW_SOURCES
     from core.bots.inputs import BotThread
     from bot_plugins.review.review import record_ref
-    from core.inbox.sources.base import SourceAuthError
-    from core.inbox.sources.common import RateLimited
+    from core.messages.sources.base import SourceAuthError
+    from core.messages.sources.common import RateLimited
     for read in todo.once:
         ref = {**record_ref(todo.record), **({"revision": read.revision} if read.revision else {})}
         thread = BotThread(id=str(todo.record.get("key")), input="code_review", ref=ref)
@@ -611,8 +611,8 @@ async def _queues(bot_id: str, before: dict[str, dict], every: dict[str, str], f
     *fresh*: not what another reader got a moment ago)."""
     from bot_plugins.review import review_table
     from core.bots import inputs
-    from core.inbox.sources.base import SourceAuthError
-    from core.inbox.sources.common import RateLimited
+    from core.messages.sources.base import SourceAuthError
+    from core.messages.sources.common import RateLimited
     rows: dict[str, list[dict]] = {}
     read: dict[str, dict] = {}
     down = set()

@@ -236,7 +236,7 @@ def test_a_suffixed_untrusted_tag_closes_only_on_its_own_suffix():
 def test_the_client_default_is_the_hang_guard_not_a_cap_inside_an_operation():
     """A call (or a start) given no timeout waits up to MCP_HANG_S, never a tighter cap
     that would fail a slow answer inside an Inbox pull's budget."""
-    from core.inbox.sources.common import DEFAULT_PULL_BUDGET_S
+    from core.messages.sources.common import DEFAULT_PULL_BUDGET_S
     from core.mcp_stdio_client import MCP_HANG_S
 
     client = McpStdioClient(sys.executable, ["-c", "pass"])

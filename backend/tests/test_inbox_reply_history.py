@@ -1,5 +1,5 @@
-"""The counterparty-history floor of Inbox triage (core/inbox/triage.history_floor, applied by
-core/inbox/runner._triage), driven through the real runner and the real triage with only the
+"""The counterparty-history floor of Inbox triage (core/messages/triage.history_floor, applied by
+core/messages/runner._triage), driven through the real runner and the real triage with only the
 Bedrock call faked.
 
 - A direct message (or mention) from an author the person replied to on the same source in
@@ -21,8 +21,8 @@ from typing import Optional
 
 import pytest
 
-from core.inbox import runner, store, triage
-from core.inbox.models import Lane
+from core.messages import runner, store, triage
+from core.messages.models import Lane
 from tests import inbox_fakes as fx
 from tests.inbox_model_fake import FakeBedrock, tool_reply
 
@@ -204,7 +204,7 @@ async def test_a_failing_history_query_leaves_triage_as_before(env, monkeypatch)
 
 
 def test_history_floor_only_raises_direct_reply_rule_candidates():
-    from core.inbox.models import Candidate
+    from core.messages.models import Candidate
     m = fx.msg("x")
     cands = [
         Candidate(id="dm", source_kind="fake", message=m, rule_lane=Lane.REPLY, floor=Lane.AWARE),

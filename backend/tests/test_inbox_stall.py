@@ -1,4 +1,4 @@
-"""A source that silently stopped pulling reaches the owner (core/inbox/health.py; design
+"""A source that silently stopped pulling reaches the owner (core/messages/health.py; design
 2026-11-20-inbox §9).
 
 Invariants under test:
@@ -27,9 +27,9 @@ import pytest
 
 from core import attention_authority as aa
 from core import mcp_stdio_client
-from core.inbox import health, runner, store
-from core.inbox.sources import common
-from core.inbox.sources.common import SourceUnavailable
+from core.messages import health, runner, store
+from core.messages.sources import common
+from core.messages.sources.common import SourceUnavailable
 from core.mcp_stdio_client import McpServerSpec, McpTimeout, McpUnavailable
 from schemas.inbox import SourceOut
 from tests import inbox_fakes as fx
@@ -183,7 +183,7 @@ def test_feed_disabled_and_healthy_sources_give_none():
 
 
 async def test_a_rate_limit_ends_the_streak(env):
-    from core.inbox.sources.common import RateLimited
+    from core.messages.sources.common import RateLimited
     t0 = store.now()
     times = _every(t0, 2.5, 15)
     await _fail_times(env, t0, times, _timeout())

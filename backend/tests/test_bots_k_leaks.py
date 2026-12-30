@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 
-from core.inbox import store as inbox_store
-from core.inbox.models import Identity, Message, ThreadRef
+from core.messages import store as inbox_store
+from core.messages.models import Identity, Message, ThreadRef
 from tests import inbox_bot_fixtures as ib
 
 CHANNEL, TS = "C0LAUNCH1", "1764400000.000100"
@@ -21,8 +21,8 @@ def _channel_message(external_id: str, author: str, name: str, minutes_ago: floa
 
 
 async def test_slack_channel_target_is_public():
-    from core.inbox.sources.base import SourceConfig
-    from core.inbox.sources.slack import SlackMcpSource
+    from core.messages.sources.base import SourceConfig
+    from core.messages.sources.slack import SlackMcpSource
     src = SlackMcpSource(SourceConfig(id="slack-1", kind="slack", backend="mcp:slack-mcp"))
     src._me = Identity(ids=frozenset({ib.OWNER}), display="Owner")
     src._me_id = ib.OWNER

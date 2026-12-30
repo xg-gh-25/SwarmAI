@@ -18,7 +18,7 @@ not load. Every name below may be left out; one that is not among them is a mist
                    and are removed after: ignored by the workspace's git.
 ``ROUTES``         words its routes use beside ``/api/bots/{id}``: no Bot id either.
 ``INPUTS``         ``{kind: Input fields}``: what a Bot can read through it.
-``SOURCES``        ``{kind: Source fields}``: the message sources that are its (``core.inbox.owners``).
+``SOURCES``        ``{kind: Source fields}``: the message sources that are its (``core.messages.owners``).
 ``OTHER_SOURCES``  every message source nobody names is its. At most one plugin.
 ``ACTIONS``        ``{name: Action fields}``: what its Bots may do beside the actions every Bot has.
 ``CHOICES``        ``{kind: Choice fields}``: the choices only the person makes, each a file of the Bot's

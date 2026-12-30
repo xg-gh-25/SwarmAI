@@ -19,7 +19,7 @@
  * Secrets (a Slack user token, a mail password) are sent once in a request body and
  * never come back: no type below has a field that could hold one.
  *
- * The feeds' own configuration (`/api/inbox/feeds`) is asked for by the Bot that has them.
+ * The feeds' own configuration (`/api/inbox/feeds`) is asked for by the Bot that has them, and so is what groups said.
  *
  * Key exports: `inboxService`, the schema types, `parseSendRefusal`,
  * `parseSourceRefusal`, `channelKey`.
@@ -34,7 +34,7 @@ export type SendsFilter = 'all' | 'mine' | 'auto';
 /** `reopen`: a feed item asked less of is taken back; an item closed because the person answered
  *  outside the app is still open after all. */
 export type ItemAction = 'later' | 'dismiss' | 'done' | 'to_aware' | 'mute_sender' | 'reopen';
-/** The id of the Bot a source, an item or a send belongs to (backend core/inbox/owners.py): each to
+/** The id of the Bot a source, an item or a send belongs to (backend core/messages/owners.py): each to
  *  exactly one. */
 export type InboxBot = string;
 /** When a snoozed item comes back: in 3 hours, tomorrow 9:00 local, next Monday 9:00 local. */
@@ -86,7 +86,7 @@ export interface ItemOut {
   moved_at?: string | null;
   /** A `replied` item the person answered outside the app: how. */
   answered?: AnsweredOut | null;
-  /** Why it was not answered by itself, or that it is about to be (./inboxAuto). */
+  /** Why it was not answered by itself, or that it is about to be: what its Bot says beside it. */
   auto?: { id: string; state: string; line: string; reason: string; params: Record<string, string | number> } | null;
 }
 
@@ -100,24 +100,6 @@ export interface AnsweredOut {
   where: string;
   /** the reaction's name */
   emoji: string;
-}
-
-/** What one group said lately without naming the person; put away with `actMany`. */
-export interface GroupOut {
-  id: string;
-  channel_label: string;
-  /** "#team", or the members of a group DM */
-  name: string;
-  /** who spoke, the latest first */
-  people: string[];
-  messages: number;
-  /** 2 to 4 lines; '' until they are made */
-  summary: string;
-  /** the newest message the lines are about */
-  summary_until: string | null;
-  received_at: string;
-  url: string;
-  source_down: boolean;
 }
 
 /** A row of a quiet list (`?brief=1`): what it shows closed. */
@@ -420,10 +402,6 @@ export const inboxService = {
   /** What the person answered outside the app in the last week, newest first. */
   async answered(bot: InboxBot): Promise<ItemOut[]> {
     return list<ItemOut>((await api.get(`/inbox/answered${ofBot(bot, '?')}`)).data);
-  },
-  /** What groups said lately, one entry a group, newest first. */
-  async groups(bot: InboxBot): Promise<GroupOut[]> {
-    return list<GroupOut>((await api.get(`/inbox/groups${ofBot(bot, '?')}`)).data);
   },
   /** A Bot's items to do later or only to know: what a row shows before it is opened. What it does
    *  not say is empty here; `item` has it. */

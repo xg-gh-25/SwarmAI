@@ -186,7 +186,7 @@ def _records() -> list:
 
 
 def test_a_queue_that_could_not_be_read_is_said_and_a_quiet_week_is_read(client):
-    from core.inbox.sources.base import SourceAuthError
+    from core.messages.sources.base import SourceAuthError
     get = lambda: client.get(f"/api/bots/{BOT}/reviews").json()  # noqa: E731
     assert (get()["read_at"], get()["unread_queue"]) == (None, None), "never read"
     site = _site()

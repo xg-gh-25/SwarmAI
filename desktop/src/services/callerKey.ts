@@ -16,7 +16,7 @@
  * reads do (`services/ship.ts`), a review Bot's reviewed changes (`botPlugins/review/api.ts`,
  * read with the person's own review-system logins) and the versions of a Canvas file
  * (`services/canvasVersions.ts`: whether the person may restore one), the store backups
- * (`services/storeBackup.ts`) and who gets no automatic reply (`services/inboxAuto.ts`);
+ * (`services/storeBackup.ts`) and who gets no automatic reply (`botPlugins/inbox/auto.ts`);
  * they are read when a card, page or file opens, never polled. A Bot's page that holds
  * the person's drafts and what others wrote to them is asked again while it is open; the
  * browser keeps the preflight's answer, so that is one now and then, not one a read. A file read by its whole path

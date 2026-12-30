@@ -112,7 +112,7 @@ def test_the_timer_loop_wakes_through_request_wake(tmp_path, monkeypatch):
 
 
 def test_the_inbox_runner_calls_the_hook_after_storing_and_main_starts_the_timer():
-    src = (Path(__file__).resolve().parents[1] / "core" / "inbox" / "runner.py").read_text()
+    src = (Path(__file__).resolve().parents[1] / "core" / "messages" / "runner.py").read_text()
     store_at = src.index("stored = await db.inbox_insert_items(")
     hook_at = src.index("_changed(row)", src.index("async def ingest("))
     assert hook_at > store_at
@@ -140,8 +140,8 @@ def test_should_run_only_on_the_persons_owner_backend(mode, owner, expected):
 
 async def test_ingest_hints_the_inbox_bots(monkeypatch):
     from core.bots import triggers as trig
-    from core.inbox import runner as inbox_runner, triage
-    from core.inbox.models import Identity, Lane, SourceCategory
+    from core.messages import runner as inbox_runner, triage
+    from core.messages.models import Identity, Lane, SourceCategory
     from database import db
     from tests import inbox_fakes as fx
     await fx.clear()

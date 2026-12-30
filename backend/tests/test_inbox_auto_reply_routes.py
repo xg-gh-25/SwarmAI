@@ -1,4 +1,4 @@
-"""The routes of automatic replies (routers/inbox_auto.py): only the person turns them on, stops,
+"""The routes of automatic replies (bot_plugins/inbox/routes.py): only the person turns them on, stops,
 judges or takes back; what the page is given; and what the Slack source says of people and places
 over each backend."""
 from __future__ import annotations
@@ -7,10 +7,10 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from core.inbox.auto_reply import directory, engine, settings as person
-from core.inbox.models import ThreadRef
-from core.inbox.sources.base import SendFailed, SourceConfig
-from core.inbox.sources.slack import SlackWebSource
+from bot_plugins.inbox.auto_reply import directory, engine, settings as person
+from core.messages.models import ThreadRef
+from core.messages.sources.base import SendFailed, SourceConfig
+from core.messages.sources.slack import SlackWebSource
 from tests import inbox_auto_world as w
 from tests.caller_helpers import NOT_PERSON, with_caller
 
@@ -20,7 +20,7 @@ async def co(monkeypatch, tmp_path):
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from routers.inbox import router as inbox
-    from routers.inbox_auto import router
+    from bot_plugins.inbox.routes import router
     company = await w.open_company(monkeypatch, tmp_path)
     app = FastAPI()
     app.include_router(inbox)
@@ -123,7 +123,7 @@ async def test_answered_for_you(co):
 
 async def test_who_the_rule_holds_back_now(co, monkeypatch):
     from datetime import timedelta
-    from core.inbox import store
+    from core.messages import store
     co.world.person("U0MAX", "max")
     co.world.dm("D0MAX", "U0MAX")
     co.people["max"] = {"found": True, "level": 8, "chain": ["lou"]}
@@ -214,7 +214,7 @@ async def test_the_web_api_says_who_reads_along(info, shared, public):
     ("Confirm with 99999999-2222-3333-4444-555555555555", "99999999-2222-3333-4444-555555555555"),
     ({"preview": "Our id is 11111111-2222-3333-4444-555555555555"}, None)])
 async def test_the_token_is_never_taken_from_the_message(co, answer, token):
-    from core.inbox import store
+    from core.messages import store
     from database import db
     co.world.mcp.handlers["delete_message"] = lambda a: answer
     source = await store.open_source(await db.inbox_get_source("s1"))

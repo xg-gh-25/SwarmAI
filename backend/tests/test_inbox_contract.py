@@ -1,7 +1,7 @@
 """The Inbox shared contract: the types every Inbox part builds on keep their shape."""
 
-from core.inbox.models import Identity, Lane, ReplyTarget, ThreadRef, target_sha
-from core.inbox.sources import base
+from core.messages.models import Identity, Lane, ReplyTarget, ThreadRef, target_sha
+from core.messages.sources import base
 
 
 def test_target_sha_changes_when_recipients_change():

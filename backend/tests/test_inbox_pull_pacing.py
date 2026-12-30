@@ -24,12 +24,12 @@ import httpx
 import pytest
 
 from bot_plugins.signals import messages as signals
-from core.inbox import connect, runner, store
-from core.inbox.models import Lane
-from core.inbox.sources import base
-from core.inbox.sources.base import SendFailed, SourceAuthError
-from core.inbox.sources.common import RateLimited, parse_retry_after, rate_limit_from_text
-from core.inbox.sources.slack import SlackMcpSource, SlackWebSource
+from core.messages import connect, runner, store
+from core.messages.models import Lane
+from core.messages.sources import base
+from core.messages.sources.base import SendFailed, SourceAuthError
+from core.messages.sources.common import RateLimited, parse_retry_after, rate_limit_from_text
+from core.messages.sources.slack import SlackMcpSource, SlackWebSource
 from tests import inbox_fakes as fx
 from tests.inbox_source_fakes import FakeMcp, mcp_error
 from tests.test_inbox_source_slack import CURSOR, SlackApi, _config, _mcp_handlers
@@ -220,7 +220,7 @@ async def test_slack_web_429_and_mcp_rate_limit_end_the_pull_with_retry_after():
 
 
 async def test_github_rate_limit_backs_off_the_pull_and_still_fails_a_reply_cleanly():
-    from core.inbox.models import ThreadRef
+    from core.messages.models import ThreadRef
     from tests.test_inbox_source_github import _routes, _source
     limited = (1, "gh: API rate limit exceeded for user ID 4242. (HTTP 403)")
     src = _source(_routes({("GET", "notifications?all=true"): limited}))
@@ -264,7 +264,7 @@ async def test_pull_budget_never_exceeds_the_interval(env):
         await store.open_source({"id": "b", "kind": "budget", "backend": "x", "interval_s": interval,
                                  "config": json.dumps(options)})
         assert seen[-1]["pull_budget_s"] == budget, (interval, options)
-    import core.inbox.sources.slack  # noqa: F401 — the real Slack source reads the capped option
+    import core.messages.sources.slack  # noqa: F401 — the real Slack source reads the capped option
     src = await store.open_source({"id": "s", "kind": "slack", "backend": "mcp:slack-mcp",
                                    "interval_s": 90, "config": "{}"})
     assert src._budget_s == 90

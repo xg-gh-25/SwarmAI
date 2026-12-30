@@ -76,7 +76,7 @@ in parallel. The triggers queued meanwhile are merged into that one wake: a time
 **Where it runs.** ``should_run(backend_mode, owns_backend_json)`` decides: the owner
 backend (the one that wrote backend.json) on the person's own machine (``RUN_MODES``: the
 daemon on macOS, the app's child process on Windows / Linux, as the Inbox runner
-``core.inbox.runner``), never a Hive. A second backend on the person's machine (dev, a
+``core.messages.runner``), never a Hive. A second backend on the person's machine (dev, a
 probe) never runs it, and there a Bot's status is read from its ledger alone
 (``running_here``).
 
@@ -99,7 +99,7 @@ logger = logging.getLogger(__name__)
 
 TIMER_TICK_S = 30
 #: the backend modes a Bot runs in: the person's own machine (daemon on macOS, the app's
-#: child process on Windows / Linux), as the Inbox runner (``core.inbox.runner``)
+#: child process on Windows / Linux), as the Inbox runner (``core.messages.runner``)
 RUN_MODES = ("daemon", "subprocess")
 
 _running: dict[str, asyncio.Task] = {}
@@ -277,7 +277,7 @@ def _kinds_read() -> set[str]:
 
 
 def _fix_of(exc: BaseException) -> tuple[str, str]:
-    from core.inbox.sources.base import SourceAuthError
+    from core.messages.sources.base import SourceAuthError
     if isinstance(exc, SourceAuthError):
         return getattr(exc, "fix", "") or "", str(exc)
     if isinstance(exc, asyncio.TimeoutError):

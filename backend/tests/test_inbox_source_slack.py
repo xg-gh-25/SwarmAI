@@ -13,9 +13,9 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from core.inbox.models import ThreadRef
-from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig, create_source
-from core.inbox.sources.slack import SlackMcpSource, SlackWebSource, create
+from core.messages.models import ThreadRef
+from core.messages.sources.base import SendFailed, SourceAuthError, SourceConfig, create_source
+from core.messages.sources.slack import SlackMcpSource, SlackWebSource, create
 from core.mcp_stdio_client import McpToolRefused
 from tests.inbox_source_fakes import FakeMcp, mcp_error, mcp_timeout
 
@@ -185,7 +185,7 @@ def test_factory_picks_backend_and_family():
     assert isinstance(create(SourceConfig(id="s", kind="slack", backend="slack-web")), SlackWebSource)
     with pytest.raises(ValueError, match="tool mapping"):
         create(SourceConfig(id="s", kind="slack", backend="mcp:other-slack"))
-    from core.inbox.store import source_modules
+    from core.messages.store import source_modules
     source_modules()
 
     assert isinstance(create_source(_config()), SlackMcpSource)
@@ -387,7 +387,7 @@ async def test_search_overflow_is_logged(caplog):
 def test_history_rows_with_an_iso_timestamp_keep_the_permalink_ts():
     """slack-mcp's get_messages gives `timestamp` as an ISO time and no numeric `ts`; the
     message's real Slack ts (which a thread reply must name) is in its permalink."""
-    from core.inbox.sources.slack import _slack_ts, _ts
+    from core.messages.sources.slack import _slack_ts, _ts
 
     row = {"timestamp": "2026-11-20T01:02:03.456Z", "permalink": "https://x.slack.com/archives/D1/p1763600523456789",
            "user": {"id": "U2", "name": "ana"}, "text": "hi"}
@@ -429,7 +429,7 @@ async def test_marked_text_from_slack_mcp_reads_as_written_and_the_sent_reply_is
 
 
 def test_text_that_is_not_one_marked_block_is_kept_as_is():
-    from core.inbox.sources.slack import _plain_text
+    from core.messages.sources.slack import _plain_text
 
     assert _plain_text("plain <b>text</b>") == "plain <b>text</b>"
     two = _wrapped(ME, "1", "a b") + "\n" + _wrapped(ME, "2", "c")
@@ -441,7 +441,7 @@ def test_text_that_is_not_one_marked_block_is_kept_as_is():
 
 
 def _thread_in(channel, thread_ts=None):
-    from core.inbox.models import Thread
+    from core.messages.models import Thread
     return Thread(ref=ThreadRef("slack", {"channel": channel, "thread_ts": thread_ts}), messages=(), target=None)
 
 
@@ -560,7 +560,7 @@ async def test_a_slow_mcp_post_is_sent():
 
 
 async def test_slow_web_reads_and_post_are_answers(monkeypatch):
-    from core.inbox.sources import slack as slack_mod
+    from core.messages.sources import slack as slack_mod
     from tests.inbox_source_fakes import SlowAsyncio
 
     monkeypatch.setattr(slack_mod, "asyncio", SlowAsyncio(45))
@@ -575,7 +575,7 @@ async def test_slow_web_reads_and_post_are_answers(monkeypatch):
 
 
 async def test_a_web_read_still_running_when_the_budget_ends_keeps_the_position(monkeypatch):
-    from core.inbox.sources import slack as slack_mod
+    from core.messages.sources import slack as slack_mod
     from tests.inbox_source_fakes import SlowAsyncio
 
     monkeypatch.setattr(slack_mod, "asyncio", SlowAsyncio(200))
@@ -590,7 +590,7 @@ async def test_a_web_read_still_running_when_the_budget_ends_keeps_the_position(
 async def test_whoami_inside_an_operation_budget_ends_with_it():
     """A call before the pull's own budget starts (the runner's whoami) still ends at the
     operation's budget, never after the hang guard."""
-    from core.inbox.sources.common import BudgetExhausted, operation_budget
+    from core.messages.sources.common import BudgetExhausted, operation_budget
     slow = FakeMcp(_mcp_handlers(), latency={"search": 200})
     with operation_budget(120):
         with pytest.raises(BudgetExhausted):
@@ -598,7 +598,7 @@ async def test_whoami_inside_an_operation_budget_ends_with_it():
 
 
 async def test_a_post_with_no_time_left_is_not_sent():
-    from core.inbox.sources.common import operation_budget
+    from core.messages.sources.common import operation_budget
     mcp = FakeMcp(_mcp_handlers())
     with operation_budget(0):
         with pytest.raises(SendFailed):
@@ -763,8 +763,8 @@ async def test_the_web_api_knows_the_persons_organisation(org, team, external, m
 async def test_a_message_read_before_its_channel_is_known_is_marked_all_the_same(late):
     """The history of a DM says nothing of who is in it; the search's hit of the same message does,
     in this pull or, since a search lags, in the next."""
-    from core.inbox import store
-    from core.inbox.models import Lane
+    from core.messages import store
+    from core.messages.models import Lane
     from database import db
     from tests import inbox_fakes as fx
     says = {"on": not late}

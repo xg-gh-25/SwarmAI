@@ -24,10 +24,10 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from core.inbox import agenda, runner, store, triage
-from core.inbox.models import Candidate, ItemState, Lane, SourceCategory, TriageResult
-from core.inbox.prompts import TRIAGE_SYSTEM
-from core.inbox.sources.mail import is_automated_address
+from core.messages import agenda, runner, store, triage
+from core.messages.models import Candidate, ItemState, Lane, SourceCategory, TriageResult
+from core.messages.prompts import TRIAGE_SYSTEM
+from core.messages.sources.mail import is_automated_address
 from routers.inbox import snooze_until
 from tests import inbox_fakes as fx
 
@@ -94,7 +94,7 @@ def test_an_hour_a_message_names_is_kept_in_the_persons_time(shanghai, answer, k
 
 
 def test_a_mail_thread_is_its_conversation_not_one_message():
-    from core.inbox.models import ThreadRef
+    from core.messages.models import ThreadRef
     a = ThreadRef("mail", {"conversation_id": "c1", "message_id": "m1"})
     b = ThreadRef("mail", {"conversation_id": "c1", "message_id": "m2"})
     assert a.key() == b.key() and a.data["message_id"] == "m1", "the reply still knows its message"
@@ -354,8 +354,8 @@ async def test_sending_from_a_thread_row_answers_the_whole_conversation(env):
 
 
 async def test_two_proposals_for_two_messages_of_one_mail_conversation_are_two_items(env):
-    from core.inbox import submit
-    from core.inbox.models import ThreadRef
+    from core.messages import submit
+    from core.messages.models import ThreadRef
     fake, _http, _ = env
     fake.thread_messages = [fx.msg("q1", direct=False), fx.msg("mine", author="U_ME", direct=False)]
 

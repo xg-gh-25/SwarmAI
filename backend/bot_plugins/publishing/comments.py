@@ -78,7 +78,7 @@ def sanitize(answer: Any, ids: list[str], questions: dict[str, str]) -> dict[str
 
 
 def _prompt(store, note: dict, new: list[dict], questions: list[dict]) -> str:
-    from core.inbox.prompts import ExternalFence, clip
+    from core.messages.prompts import ExternalFence, clip
     fence = ExternalFence.for_texts([c["text"] for c in new + questions])
 
     def listed(rows: list[dict]) -> str:

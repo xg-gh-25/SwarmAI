@@ -140,7 +140,7 @@ def sanitize(answer: Any, brain_ids: list[str], people: list[str]) -> dict:
 
 
 def _prompt(thread: BotThread, brains: dict[str, str]) -> str:
-    from core.inbox.prompts import ExternalFence, clip
+    from core.messages.prompts import ExternalFence, clip
     msgs = list(thread.messages)[-THREAD_MESSAGES:]
     names = {p.id: p.name or p.id for p in thread.participants}
     texts = [thread.title] + [m.text for m in msgs] + list(names.values())
@@ -267,7 +267,7 @@ def sanitize_own(answer: Any, people: list[str], open_ids: list[str], earliest: 
 
 
 def _own_prompt(thread: BotThread, open_commitments: dict[str, dict], tz) -> str:
-    from core.inbox.prompts import ExternalFence, clip
+    from core.messages.prompts import ExternalFence, clip
     msgs = list(thread.messages)[-THREAD_MESSAGES:]
     names = {p.id: p.name or p.id for p in thread.participants}
 

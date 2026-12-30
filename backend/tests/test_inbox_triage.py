@@ -8,8 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.inbox.models import Candidate, Identity, Lane, Message, SourceCategory, ThreadRef
-from core.inbox.triage import TriageContext, TriageRejected, rule_lane, triage
+from core.messages.models import Candidate, Identity, Lane, Message, SourceCategory, ThreadRef
+from core.messages.triage import TriageContext, TriageRejected, rule_lane, triage
 from tests.inbox_model_fake import FakeBedrock, tool_reply
 
 ME = Identity(ids=frozenset({"U_ME", "me@example.com"}), display="Me")
@@ -176,7 +176,7 @@ async def test_triage_ceiling_keeps_feeds_and_automated_senders_out_of_reply(mon
 
 
 async def test_triage_splits_a_large_batch_into_bounded_calls(monkeypatch):
-    from core.inbox import triage as triage_mod
+    from core.messages import triage as triage_mod
 
     def reply(kw):
         enum = kw["tool_config"]["tools"][0]["toolSpec"]["inputSchema"]["json"]["properties"]["items"]["items"]["properties"]["id"]["enum"]
@@ -195,7 +195,7 @@ async def test_triage_splits_a_large_batch_into_bounded_calls(monkeypatch):
 
 
 async def test_triage_fence_nonce_avoids_every_fenced_text(monkeypatch):
-    from core.inbox import prompts
+    from core.messages import prompts
     draws = iter(["a" * 16, "b" * 16])
     monkeypatch.setattr(prompts.secrets, "token_hex", lambda n: next(draws))
     earlier = Message(external_id="p0", thread=ThreadRef("slack", {"channel": "C1"}), author_id="x" + "a" * 16,

@@ -2104,8 +2104,8 @@ def _collect_ssh_machines() -> list[AttentionItem]:
 def _inbox_source_items(rows: list[dict]) -> list[AttentionItem]:
     """The Needs You items of ``inbox_sources`` rows (enabled, health auth_failed or error;
     ``_collect_inbox_sources``)."""
-    from core.inbox import health
-    from core.inbox.store import channel_label
+    from core.messages import health
+    from core.messages.store import channel_label
 
     items: list[AttentionItem] = []
     for row in rows:
@@ -2153,7 +2153,7 @@ def _collect_inbox_sources() -> list[AttentionItem]:
 
     - health ``auth_failed``: its title names the channel and the fix the source gave (e.g.
       "gh auth login");
-    - health ``error`` and stalled (``core/inbox/health.stalled_since``: its current run of
+    - health ``error`` and stalled (``core/messages/health.stalled_since``: its current run of
       failed pulls covers more than max(3 x its interval, 30 min) of pull-window time, kept
       by the runner in ``failing_s``): its title says since when the channel has not been
       read, with the fix the runner kept (for an MCP server that times out, the likely

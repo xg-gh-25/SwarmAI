@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from bot_plugins.signals import messages as signals
-from core.inbox.models import SourceCategory, ThreadRef
-from core.inbox.sources.base import SendFailed, SourceConfig
+from core.messages.models import SourceCategory, ThreadRef
+from core.messages.sources.base import SendFailed, SourceConfig
 from bot_plugins.signals.source import FEED_SOURCE_CLASSES, AllFeedsSource
 from bot_plugins.signals.feeds import ADAPTER_MAP
 from jobs.models import RawSignal
@@ -62,11 +62,11 @@ async def test_feeds_are_read_only():
 
 
 # The store keeps ONE source row for every enabled feed: id and kind "feed", with the feeds
-# of config.yaml in options["feeds"] (core/inbox/store.open_source). It must resolve to a
+# of config.yaml in options["feeds"] (core/messages/store.open_source). It must resolve to a
 # registered source that pulls each feed with its own cursor.
 
 from jobs.models import FeedType  # noqa: E402
-from core.inbox.sources.base import create_source  # noqa: E402
+from core.messages.sources.base import create_source  # noqa: E402
 
 RSS = {"id": "blog", "name": "A blog", "type": "rss", "config": {"url": "https://blog.example/feed"}}
 COMMUNITY = {"id": "gh-tier1", "name": "Community tier 1", "type": "github-community", "config": {}}
@@ -175,7 +175,7 @@ async def test_a_saved_feed_of_a_removed_type_leaves_the_others_working(saved_co
     fetchers): the retired feeds, listed first, fetch nothing and raise nothing; every other
     feed is pulled; the file is not rewritten."""
     import json
-    from core.inbox import store
+    from core.messages import store
     from database import db
     assert not {t.value for t in FeedType} & set(RETIRED_TYPES)
     monkeypatch.setitem(ADAPTER_MAP, FeedType.RSS, _rss)
@@ -217,8 +217,8 @@ def test_the_job_config_check_skips_a_removed_type():
 
 
 async def test_a_stored_item_of_a_removed_type_still_shows(saved_config):
-    from core.inbox import store
-    from core.inbox.models import Lane, Message
+    from core.messages import store
+    from core.messages.models import Lane, Message
     from database import db
     from tests import inbox_fakes as fx
     url = "https://quote.eastmoney.com/301151.html"

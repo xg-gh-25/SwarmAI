@@ -189,13 +189,6 @@
   field-sizing: content;
 }
 .bt-draft:focus { border-color: color-mix(in srgb, var(--color-text) 28%, transparent); }
-/* a reply about to go out by itself: as wide as the one that waits below it */
-.bt-auto { max-width: 800px; padding: 16px 20px; }
-.bt-auto .bt-said { margin-top: 12px; }
-.bt-auto-part { margin: 0 0 24px; }
-/* a note with its button on one line */
-.bt-beside { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.bt-beside > .bt-note { margin-top: 0; }
 .bt-note { margin-top: 6px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .bt-note[data-tone="error"] { color: var(--color-status-error); }
 .bt-stop {
@@ -222,13 +215,8 @@
 :is(.bt-work, .pl-work) .btn-ghost { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
 :is(.bt-work, .pl-work) .btn-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 15%, transparent); }
 .bt-more { padding: 0 8px 8px; }
-/* a group's row reads from the top: its lines stand under its name */
-.lk-row.bt-group { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; }
-.lk-row.bt-group > .lk-say { flex: 1 1 260px; }
-.bt-group-said { margin-top: 4px; white-space: pre-line; color: var(--color-text-secondary); }
 .bt-bulk { display: flex; justify-content: flex-end; padding: 10px 12px 0; }
 .bt-ask { margin: 12px 0 10px; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); text-wrap: pretty; }
-.bt-ask-cut { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 :is(.bots-page, .place-page) :is(h3, .lk-row, .bt-line > button) { scroll-margin: 90px 0 220px; }
 /* what they wrote */
 .bt-said { padding: 11px 14px; border-radius: 4px 16px 16px; background: color-mix(in srgb, var(--color-text) 6%, transparent); }
@@ -245,11 +233,9 @@
 .bt-why > summary::-webkit-details-marker { display: none; }
 .bt-why > summary:hover { background: color-mix(in srgb, var(--color-text) 16%, transparent); }
 
-/* ── overview, Inbox ── */
+/* ── overview, and who an item is from ── */
 .bt-part { margin-top: 28px; }
-.bt-two .bt-part, .bt-part:first-child { margin-top: 0; }
-.bt-two { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-.bt-two > :only-child { grid-column: 1 / -1; max-width: 800px; }
+.bt-part:first-child { margin-top: 0; }
 .bt-from { display: flex; align-items: center; gap: 11px; font-size: var(--text-body); line-height: var(--text-body--line-height); }
 .bt-from b { display: block; font-weight: 600; color: var(--color-text); }
 .bt-from-meta { color: var(--color-text-muted); font-size: var(--text-small); }
@@ -324,7 +310,6 @@ button.bt-src:focus-visible { outline: 2px solid var(--color-text); outline-offs
 @container bots-work (max-width: 860px) {
   .bt-fail { grid-template-columns: 34px minmax(0, 1fr); }
   .bt-fail > .lk-acts { grid-column: 2; margin-top: 10px; }
-  .bt-two { grid-template-columns: minmax(0, 1fr); }
   .bt-line > button { grid-template-columns: 120px minmax(0, 1fr) fit-content(45%) auto; }
   .bt-line-body { padding-left: 14px; }
   .bt-job-cols, .bt-job > .lk-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) 160px 16px; }

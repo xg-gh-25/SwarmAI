@@ -175,8 +175,8 @@ class ReviewSources:
         """Bring every set-up source online (its own ``connect()``), each reported on its
         own (``report_health``); raises only when none of them could be read. One that limits
         its reads now is neither read nor ill: its last report stands (so in every read here)."""
-        from core.inbox.sources.base import SourceAuthError
-        from core.inbox.sources.common import RateLimited
+        from core.messages.sources.base import SourceAuthError
+        from core.messages.sources.common import RateLimited
         tried = ok = 0
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
             fn = getattr(adapter, "connect", None)
@@ -209,8 +209,8 @@ class ReviewSources:
         """The revisions and follow-ups waiting for this Bot on every healthy set-up
         source (each source's ``outstanding``), from *cursor* (``cursor_of``). A source
         that cannot be read is reported unhealthy and counts none; another's count stands."""
-        from core.inbox.sources.base import SourceAuthError
-        from core.inbox.sources.common import RateLimited
+        from core.messages.sources.base import SourceAuthError
+        from core.messages.sources.common import RateLimited
         cur = cursor if isinstance(cursor, dict) else {}
         done = cur.get("done") if isinstance(cur.get("done"), dict) else {}
         follow = cur.get("follow") if isinstance(cur.get("follow"), dict) else {}
@@ -266,8 +266,8 @@ class ReviewSources:
         it; any other error is the input's (the wake records it). A source not set up on
         this machine (``source_configured``) is not asked at all, so one source the person
         never set up neither fails the wake nor hides another's changes."""
-        from core.inbox.sources.base import SourceAuthError
-        from core.inbox.sources.common import RateLimited
+        from core.messages.sources.base import SourceAuthError
+        from core.messages.sources.common import RateLimited
         threads: list[BotThread] = []
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
             if not await is_configured(adapter):
@@ -311,8 +311,8 @@ class ReviewSources:
         without ``followups`` follows nothing. A source whose login expired is reported and
         skipped, as in ``pending``. Each stop is ``{"why", "revision"}`` (the revision the
         source saw it at, or None)."""
-        from core.inbox.sources.base import SourceAuthError
-        from core.inbox.sources.common import RateLimited
+        from core.messages.sources.base import SourceAuthError
+        from core.messages.sources.common import RateLimited
         threads: list[BotThread] = []
         stops: dict[str, dict] = {}
         for source, adapter in sorted(_REVIEW_SOURCES.items()):

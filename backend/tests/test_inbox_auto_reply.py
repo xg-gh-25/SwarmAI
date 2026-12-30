@@ -1,4 +1,4 @@
-"""Automatic replies (core/inbox/auto_reply): each of the seven lines alone keeps a reply a draft.
+"""Automatic replies (bot_plugins/inbox/auto_reply): each of the seven lines alone keeps a reply a draft.
 
 Driven through the real runner, Slack source, directory command and ledger, against a made-up
 company (tests/inbox_auto_world.py). First everything holds and the reply waits; every other test
@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from core.inbox.auto_reply import directory, facts, lines, settings as person, writer
+from bot_plugins.inbox.auto_reply import directory, facts, lines, settings as person, writer
 from tests import inbox_auto_world as w
 from tests.inbox_slack_world import ME
 
@@ -40,7 +40,7 @@ async def test_when_every_line_holds_the_reply_waits(co):
 
 
 async def test_it_is_off_until_the_person_turns_it_on(monkeypatch, tmp_path):
-    from core.inbox.auto_reply import engine
+    from bot_plugins.inbox.auto_reply import engine
     from database import db
     co = await w.open_company(monkeypatch, tmp_path, mode="off")
     assert person.load().mode == "off"
@@ -72,7 +72,7 @@ async def test_while_the_setting_cannot_be_checked_it_is_off_and_takes_no_change
 
 
 async def test_messages_from_before_it_was_turned_on_are_left(co):
-    from core.inbox.auto_reply import engine
+    from bot_plugins.inbox.auto_reply import engine
     await co.ask(ago=90)
     assert await engine.decide_new() == 0
 
@@ -146,14 +146,14 @@ async def test_where_slack_tells_no_guests_the_directory_or_the_person_vouches(c
 
 
 async def _who(co):
-    from core.inbox import store
+    from core.messages import store
     from database import db
     source = await store.open_source(await db.inbox_get_source("s1"))
     return await source.who(w.ANA)
 
 
 async def test_line_1_only_a_dm_or_a_mention(co):
-    from core.inbox import store
+    from core.messages import store
     from database import db
     item = await co.ask()
     await db.inbox_patch_meta(item["id"], store.ts(store.now()), {"is_direct": False, "mentions_me": False})
@@ -162,8 +162,8 @@ async def test_line_1_only_a_dm_or_a_mention(co):
 
 
 async def test_line_1_other_sources_are_never_decided(co):
-    from core.inbox import store
-    from core.inbox.auto_reply import engine
+    from core.messages import store
+    from bot_plugins.inbox.auto_reply import engine
     from database import db
     item = await co.ask()
     async with __import__("aiosqlite").connect(str(db.db_path)) as conn:
@@ -386,7 +386,7 @@ async def test_line_4_only_one_clear_question_of_fact(co, answer, reason):
 
 def test_line_4_a_person_is_one_individual_not_everybody_at_work():
     """"What somebody does, did or wants" was met by nearly every question at work."""
-    from core.inbox.auto_reply.questions import ASKED_SYSTEM
+    from bot_plugins.inbox.auto_reply.questions import ASKED_SYSTEM
     said = " ".join(ASKED_SYSTEM.split())
     assert "does, did or wants" not in said
     assert "one named or identifiable individual" in said and "not whether a team, a role or a group was told" in said
@@ -506,7 +506,7 @@ async def test_an_automatic_reply_is_never_a_source(co):
 
 async def test_nor_in_another_conversation_or_without_its_sign(co, monkeypatch):
     """An unsigned automatic reply in a public channel is no word of the person's for a DM."""
-    from core.inbox.sources.slack import SlackMcpSource
+    from core.messages.sources.slack import SlackMcpSource
     await w.turn("on", sign=False)
     co.world.channel("C0OPS", "ops")
     root = co.world.say("C0OPS", ME, w.FACT, ago=600)

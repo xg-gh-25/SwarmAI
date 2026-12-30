@@ -1420,7 +1420,7 @@ _BOT_RECORD_HASHES_DDL = (
     )""",
 )
 
-#: Inbox tables (v20, core/inbox/store.py, design docs/design/2026-11-20-inbox.md §5). The
+#: Inbox tables (v20, core/messages/store.py, design docs/design/2026-11-20-inbox.md §5). The
 #: person's own messages: never in a backup (core/backup_manager.L2_TABLES lists what is),
 #: never in the workspace's knowledge folders or a recall index. Times are UTC ISO-8601 of one fixed width, so a
 #: string comparison is a time comparison.
@@ -1521,7 +1521,7 @@ _INBOX_DDL = (
         created_at TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_inbox_feedback_source ON inbox_feedback(source_id, created_at)",
-    # What the person did with an item, with the thread's facts (v26, core/inbox/feedback.py;
+    # What the person did with an item, with the thread's facts (v26, core/messages/feedback.py;
     # design 2026-11-27-bots §8.5): the Inbox Bot's measures read it. A table of its own:
     # inbox_feedback's action CHECK admits only its three triage actions, and widening a
     # CHECK in SQLite is a table rebuild. One row per item and action.
@@ -1571,7 +1571,7 @@ _INBOX_DDL = (
         points TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_inbox_trend_summaries_day ON inbox_trend_summaries(day)",
-    # One decision about answering an item automatically (v40, core/inbox/auto_reply; design
+    # One decision about answering an item automatically (v40, bot_plugins/inbox/auto_reply; design
     # 2026-12-28-inbox-auto-reply): ``line`` / ``reason`` say which condition stopped it,
     # ``facts`` what it was decided from, ``sources`` what the reply rests on. A decision made
     # again (after a restart during its wait) leaves its row in state ``again``.
@@ -3266,7 +3266,7 @@ class SQLiteDatabase(BaseDatabase):
         if current_version < 27 and (
                 await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 26:
             # Version 27: inbox_sources.failing_s, the pull-window seconds covered by a
-            # source's current run of failed pulls (core/inbox/health.py: a source failing for
+            # source's current run of failed pulls (core/messages/health.py: a source failing for
             # long enough is stalled and reaches Needs You). Written by the runner on each
             # failed pull, reset by a successful one. Additive only: one nullable column, no
             # row touched; NULL counts as 0, so an existing failing source starts its streak
@@ -3322,7 +3322,7 @@ class SQLiteDatabase(BaseDatabase):
             # Version 29: the Bots permission ladder (design 2026-11-27-bots §6.3, B5):
             # inbox_drafts.target (the ReplyTarget JSON the draft was made for) and
             # target_sha (its fingerprint), so a Bot's automatic send is bound to what the
-            # draft targets (core.inbox.send.send_prepared). Additive only. Built in
+            # draft targets (core.messages.send.send_prepared). Additive only. Built in
             # parallel with v27 and v28 and first numbered 27, so a test build's "v27"
             # may already have these columns (v28 then adds what that build lacked): each
             # column is added only when it is missing.
@@ -3573,7 +3573,7 @@ class SQLiteDatabase(BaseDatabase):
 
         if current_version < 40 and (
                 await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 39:
-            # Version 40: inbox_auto_replies (core/inbox/auto_reply), in _INBOX_DDL. Additive
+            # Version 40: inbox_auto_replies (bot_plugins/inbox/auto_reply), in _INBOX_DDL. Additive
             # only: a new, empty table and its indexes.
             await conn.execute("BEGIN")
             try:
@@ -4550,9 +4550,9 @@ class SQLiteDatabase(BaseDatabase):
                 f"FROM sessions s WHERE done IS NOT NULL")).fetchall()
         return {r[0]: isinstance(r[1], int) and r[1] >= r[2] for r in rows}
 
-    # ── Inbox (schema v20, core/inbox/store.py) ───────────────────────
+    # ── Inbox (schema v20, core/messages/store.py) ───────────────────────
     # Thin typed access; the domain rules (what a state change means, which source a row
-    # opens) live in core/inbox/store.py. Every UPDATE names its columns from a fixed set.
+    # opens) live in core/messages/store.py. Every UPDATE names its columns from a fixed set.
     INBOX_SOURCE_COLS = ("id", "kind", "backend", "category", "config", "enabled", "interval_s",
                          "cursor", "me", "can_send", "health", "fix", "last_pull_at",
                          "last_attempt_at", "last_error", "failing_s", "created_at", "updated_at")
@@ -4718,10 +4718,10 @@ class SQLiteDatabase(BaseDatabase):
 
     @staticmethod
     def _inbox_owned(owner: Optional[str], column: str = "source_kind") -> tuple[str, list]:
-        """`` AND <the rows of owner>`` and its parameters (core.inbox.owners), or nothing."""
+        """`` AND <the rows of owner>`` and its parameters (core.messages.owners), or nothing."""
         if owner is None:
             return "", []
-        from core.inbox.owners import where
+        from core.messages.owners import where
         condition, params = where(owner, column)
         return f" AND {condition}", params
 
@@ -4731,7 +4731,7 @@ class SQLiteDatabase(BaseDatabase):
         an action before one that does not, so a later "thank you" never hides it), with
         ``thread_count`` = that thread's items in the lane and state. Newest first.
         PROPOSED items are one row each (a producer may propose twice in one thread, and
-        each draft is its own decision). ``owner``: only that Bot's (core.inbox.owners).
+        each draft is its own decision). ``owner``: only that Bot's (core.messages.owners).
         ``query``: only items whose title, sentence or text holds it (any case)."""
         owned, params = self._inbox_owned(owner)
         if query:
@@ -4875,7 +4875,7 @@ class SQLiteDatabase(BaseDatabase):
     #: something to do by a date
     _INBOX_WAITS = (f"(lane IN ('reply', 'proposed') OR (lane = 'aware' AND "
                     f"COALESCE(json_extract({_INBOX_META}, '$.due'), '') != ''))")
-    #: what a group said without naming the person (core/inbox/groups.py)
+    #: what a group said without naming the person (core/messages/groups.py)
     _INBOX_GROUP_TALK = (f"(lane = 'skip' AND origin = 'pull' AND COALESCE(json_extract({_INBOX_META}, '$.is_group'), 0) = 1 "
                          f"AND COALESCE(json_extract({_INBOX_META}, '$.mentions_me'), 0) = 0)")
 
@@ -4889,7 +4889,7 @@ class SQLiteDatabase(BaseDatabase):
         (``inbox_close_if_answered``), and stays open where it is otherwise. An item the person
         took back (meta ``still_open_at``) is closed only by what they did after that:
         ``said_at``, now when not given. ``answered``: how, a JSON object kept as the meta
-        ``answered`` of both (core/inbox/follow_up.py)."""
+        ``answered`` of both (core/messages/answered.py)."""
         meta = self._INBOX_META
         where = ("WHERE source_id = ? AND thread_key = ? AND received_at <= ? AND state IN ('open', 'snoozed') "
                  f"AND COALESCE(json_extract({meta}, '$.still_open_at'), '') < ? ")
@@ -5013,7 +5013,7 @@ class SQLiteDatabase(BaseDatabase):
             f"AND json_extract({self._INBOX_META}, '$.answered.id') IS NOT NULL AND updated_at >= ?{owned}) "
             "WHERE rn = 1 ORDER BY updated_at DESC, id LIMIT ?", (since, *params, limit), self.INBOX_ITEM_COLS)
 
-    # what groups said (core/inbox/groups.py): the messages are SKIP rows, each conversation's
+    # what groups said (core/messages/groups.py): the messages are SKIP rows, each conversation's
     # one entry is a row of origin 'group', in no lane any list, count or Bot reads
     async def inbox_group_newest(self, source_id: str, since: str) -> dict[str, tuple[str, str]]:
         """Per conversation (its channel): when its newest message without a mention was sent,
@@ -5330,7 +5330,7 @@ class SQLiteDatabase(BaseDatabase):
             await conn.commit()
             return cursor.rowcount
 
-    # automatic replies (core/inbox/auto_reply)
+    # automatic replies (bot_plugins/inbox/auto_reply)
     async def inbox_auto_insert(self, row: dict) -> bool:
         """One decision; False when the item already has one that stands."""
         cols = self.INBOX_AUTO_COLS

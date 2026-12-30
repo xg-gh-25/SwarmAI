@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import api from '../../services/api';
 import { brainsBehind, brainsChanged, getBrainsWithPinned } from '../../services/ddd';
 import { _resetReads, enter, readsNow, showPage } from '../../services/reads';
-import { inboxItems } from '../bots/inboxItems';
+import { inboxItems } from '../../botPlugins/inbox/items';
 import { NAV_PREFETCH, overlayQuery, prefetchNav } from './overlayQueries';
 
 const sent: { url: string; signal?: AbortSignal }[] = [];

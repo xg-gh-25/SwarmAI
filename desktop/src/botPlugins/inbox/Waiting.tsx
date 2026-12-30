@@ -3,10 +3,10 @@
  * its draft, and what is due within the week.
  */
 import { useTranslation } from 'react-i18next';
-import { dueTile } from '../../components/bots/agenda';
-import { checkedText } from '../../components/bots/followed';
+import { dueTile } from './agenda';
+import { checkedText } from './followed';
 import { HomePart, NoRows, ROWS } from '../../components/bots/homeParts';
-import { useInboxItems } from '../../components/bots/inboxItems';
+import { useInboxItems } from './items';
 import { useBots } from '../../components/bots/kit';
 import { useDiscuss, useDraft } from '../../components/bots/reply';
 import type { BotRow } from '../../components/bots/botPlugin';
@@ -15,6 +15,7 @@ import { channelIcon, relTime } from '../../components/inbox/parts';
 import { Act, Chevron, DateTile, Face, Go, Icon } from '../../components/look';
 import { inboxService, type ItemOut } from '../../services/inbox';
 import { DUE, REPLY } from './kinds';
+import './inbox.css';
 
 export function Waiting({ row: r }: { row: BotRow }) {
   const { t, i18n } = useTranslation();

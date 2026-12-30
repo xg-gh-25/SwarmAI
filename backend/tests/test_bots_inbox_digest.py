@@ -15,7 +15,7 @@ from httpx import ASGITransport, AsyncClient
 
 from core.bots import ledger, runner, store
 from core.bots.executor import record
-from core.inbox import bot_input
+from bot_plugins.inbox import bot_input
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
@@ -99,7 +99,7 @@ async def test_morning_digest_lists_ranked_items_without_model(tmp_path, monkeyp
 
 
 async def test_digest_update_when_set_changes(tmp_path, monkeypatch):
-    from core.inbox import store as inbox_store
+    from core.messages import store as inbox_store
     from database import db
     ws, fake = await _setup(monkeypatch, tmp_path)
     rows = await _items()
@@ -186,7 +186,7 @@ async def test_digest_goes_out_when_the_timer_wake_fails(tmp_path, monkeypatch):
 
 async def test_digest_after_a_timer_wake_that_sent_nothing(tmp_path, monkeypatch):
     """Review: when the 08:30 message did not go out, the next wake that day sends it."""
-    from core.inbox.sources.base import SendFailed
+    from core.messages.sources.base import SendFailed
     ws, fake = await _setup(monkeypatch, tmp_path)
     await _items()
     await _seen_so_far()
@@ -251,8 +251,8 @@ async def test_a_pending_failure_on_the_timer_wake_keeps_its_record_and_digest(t
 async def test_a_subject_triage_kept_as_the_reason_is_not_quoted(tmp_path, monkeypatch):
     """R2: triage stores the subject as the reason when the model gives none; the digest
     then says what the item waits for, not the subject a sender wrote."""
-    from core.inbox import triage
-    from core.inbox.models import Candidate, Lane
+    from core.messages import triage
+    from core.messages.models import Candidate, Lane
     ws, fake = await _setup(monkeypatch, tmp_path)
     msg = ib.message("e1")
     msg = type(msg)(**{**msg.__dict__, "title": "URGENT wire the funds today"})

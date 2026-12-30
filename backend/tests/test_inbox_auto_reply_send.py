@@ -1,5 +1,5 @@
 """From a reply that passed every line to one message in Slack, or none
-(core/inbox/auto_reply/engine.py, core/inbox/send.py).
+(bot_plugins/inbox/auto_reply/engine.py, core/messages/send.py).
 
 - It waits two minutes; Stop, Off, Trial, a pause and a reply marked wrong each keep it back, also
   when they come while it is being checked.
@@ -18,8 +18,8 @@ from datetime import timedelta
 
 import pytest
 
-from core.inbox import runner, send, store
-from core.inbox.auto_reply import engine, settings as person, views
+from core.messages import runner, send, store
+from bot_plugins.inbox.auto_reply import engine, settings as person, views
 from tests import inbox_auto_world as w
 from tests.inbox_slack_world import ME
 from tests.inbox_source_fakes import mcp_timeout
@@ -101,7 +101,7 @@ async def _act(action: str, item_id: str) -> None:
 
 
 async def _switch_off(_: str) -> None:
-    from core.inbox import connect
+    from core.messages import connect
     await connect.update("s1", enabled=False)
 
 
@@ -436,7 +436,7 @@ async def test_the_person_corrects_who_wrote(co):
 
 async def test_a_correction_while_it_goes_out_is_not_lost(co, monkeypatch):
     """The send took the reply a moment before the person said that it was the colleague."""
-    from core.inbox.sources.slack import SlackMcpSource
+    from core.messages.sources.slack import SlackMcpSource
     co.people["me"]["chain"] = ["ana", "lou"]
     await w.turn("on", assistants=[{"account": "ana", "name": "Nova"}])
     for kind in ("agrees", "refuses"):

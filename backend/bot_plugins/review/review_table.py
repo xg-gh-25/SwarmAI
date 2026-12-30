@@ -325,7 +325,7 @@ async def read_live(record: dict, groups: list[tuple[dict, list[str]]], out: Opt
     from bot_plugins.review.sources import REVIEW_SOURCES, review_sources, unknown_status
     from core.bots.inputs import BotThread, is_configured
     from bot_plugins.review.review import record_ref
-    from core.inbox.sources.base import SourceAuthError
+    from core.messages.sources.base import SourceAuthError
     thread = BotThread(id=str(record.get("thread") or ""), input="code_review", ref=record_ref(record))
     out = {} if out is None else out
     out.update(state=None, facts={}, you="", gates=None, details=None, whole=False, error="")

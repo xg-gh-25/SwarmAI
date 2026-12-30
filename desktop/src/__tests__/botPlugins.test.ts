@@ -7,6 +7,7 @@
  * 3. The page and the backend (backend/bot_plugins) list the same plugins.
  * 4. The shared Bots pages do not ask which Bot it is: nothing in them is compared with, or keyed
  *    by, a name a plugin registers there (a Bot, an input, a kind of source).
+ * 5. A shared page takes no look from a plugin's stylesheet, which goes with the plugin.
  *
  * It reads the sources and nothing else (tests are left out: they are not shipped). It is there
  * for a slip, not against somebody who means to go around it.
@@ -23,7 +24,7 @@ const LIST = 'components/bots/plugins.ts';
 const ALLOWED = [
   'components/bots/botPlugin',        // what it fills in
   'components/bots/kit',              // the parts and the state of a Bot's page
-  'components/bots/decisions',        // what every Bot asks the person
+  'components/bots/decisions',        // what a Bot asks about itself, and what it keeps track of
   'components/bots/homeParts',        // a section on the overview of Bots
   'components/bots/waits',            // the kinds of what waits, and their words
   'components/bots/SettingRow',       // one decision in the settings every Bot has
@@ -40,6 +41,7 @@ const ALLOWED = [
   'hooks/useLayer',
   'services/api',
   'services/bots',
+  'services/ddd',                     // the person's Brains, to name one
   'services/inbox',                   // what the message layer collected, whoever shows it
   'services/tauri',
   'utils/clipboard',
@@ -47,14 +49,7 @@ const ALLOWED = [
 ];
 /** Files of one Bot that still stand among the shared ones: its folder reaches them there. The
  *  line of a file goes when the file moves in. */
-const STILL_OUTSIDE = [
-  // the Inbox
-  'components/bots/InboxPage',
-  'components/bots/AutoReplySettings',
-  'components/bots/agenda',
-  'components/bots/followed',
-  'components/bots/inboxItems',
-];
+const STILL_OUTSIDE: string[] = [];
 
 function importsOf(file: string, text: string): string[] {
   const out: string[] = [];
@@ -122,6 +117,16 @@ describe('the line between the app and the Bot plugins', () => {
     ['its own files, what is allowed, and packages', 'botPlugins/publishing/deep/x.tsx', "import a from '../model';\nimport { Act } from '../../../components/look';\nimport { useState } from 'react';"],
     ['a comment or a text about one', 'components/bots/kit.tsx', "// import x from '../../botPlugins/publishing'\nexport const s = \"import '../../botPlugins/publishing'\";"],
   ])('allows %s', (_what, file, text) => { expect(faults(file, text)).toEqual([]); });
+});
+
+it('no shared page takes its look from a plugin\'s stylesheet', () => {
+  const classes = (own: boolean) => new Set(sources.filter(({ file }) => file.endsWith('.css') && inPlugin(file) === own)
+    .flatMap(({ text }) => [...text.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/\.(bt-[\w-]+)(?=[^{}]*\{)/g)].map((m) => m[1])));
+  const shared = classes(false);
+  const theirs = [...classes(true)].filter((c) => !shared.has(c));
+  expect(theirs).toEqual(expect.arrayContaining(['bt-queue', 'bt-lead', 'bt-two']));     // the stylesheets were read at all
+  const uses = new RegExp(`(?<![\\w-])(?:${theirs.join('|')})(?![\\w-])`);
+  expect(sources.filter(({ file, text }) => file.endsWith('.tsx') && !inPlugin(file) && uses.test(text)).map(({ file, text }) => `${file}: ${uses.exec(text)?.[0]}`)).toEqual([]);
 });
 
 const BACKEND = join(SRC, '../../backend/bot_plugins');

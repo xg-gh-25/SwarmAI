@@ -1738,16 +1738,16 @@ async def lifespan(app: FastAPI):
         _store_backup_task = asyncio.create_task(_store_backup.run_loop(), name="store-backup")
 
     # ── Inbox runner (daemon/subprocess, owner only) ─────────────────
-    # Pulls the person's channels on their own intervals (core/inbox/runner.py, design
+    # Pulls the person's channels on their own intervals (core/messages/runner.py, design
     # 2026-11-20-inbox §9). Not on a Hive (no access to the person's channels), not in
     # dev, and only by the backend that owns backend.json (one runner per data dir).
-    from core.inbox import runner as _inbox_runner
+    from core.messages import runner as _inbox_runner
     _inbox_runner_on = _inbox_runner.should_run(backend_mode, _bjson_written)
     if _inbox_runner_on:
         _inbox_runner.start()
-        # Who the person is and how a message reaches them (core/inbox/to_person.py): of the message layer,
+        # Who the person is and how a message reaches them (core/messages/to_person.py): of the message layer,
         # so every Bot can tell them something whatever another Bot's plugin does
-        from core.inbox import to_person as _to_person
+        from core.messages import to_person as _to_person
         _to_person.install()
         # What the Bot plugins run by themselves (core/bots/plugins), each on its own: their inputs, timers,
         # automatic replies. The same rule, so one backend acts as the person and no Hive does

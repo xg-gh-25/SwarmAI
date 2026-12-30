@@ -12,9 +12,9 @@ import re
 import time
 from typing import Any, Optional
 
-from core.inbox import runner, store
-from core.inbox.auto_reply import directory, engine, questions, settings as person, views
-from core.inbox.sources import base
+from core.messages import runner, store
+from bot_plugins.inbox.auto_reply import directory, engine, questions, settings as person, views
+from core.messages.sources import base
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
 from tests.inbox_model_fake import tool_reply

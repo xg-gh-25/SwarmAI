@@ -134,8 +134,6 @@ export const FILES = [
   'components/places/needs/QuietLists.tsx',
   'components/bots/BotsContent.tsx',
   'components/bots/HomePage.tsx',
-  'components/bots/InboxPage.tsx',
-  'components/bots/followed.tsx',
   'botPlugins/review/ReviewPage.tsx',
   'components/bots/WorkPage.tsx',
   'components/bots/JobsPage.tsx',

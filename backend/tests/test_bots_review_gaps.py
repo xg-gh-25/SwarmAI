@@ -17,8 +17,9 @@ from datetime import timedelta
 import pytest
 
 from core.bots import record_hashes, store
-from core.inbox import bot_input, store as inbox_store
-from core.inbox.models import Identity, ItemState, Lane, Message, ThreadRef
+from bot_plugins.inbox import bot_input
+from core.messages import store as inbox_store
+from core.messages.models import Identity, ItemState, Lane, Message, ThreadRef
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
@@ -198,7 +199,7 @@ def test_accept_route_answers_409_naming_bot_yaml(tmp_path, monkeypatch):
 # ── 3. a machine's mail ─────────────────────────────────────────────────────
 
 def test_mail_auto_reply_markers_set_is_bot():
-    from core.inbox.sources import mail
+    from core.messages.sources import mail
     from tests.test_inbox_source_mail import _cfg, _outlook
     src = mail.OutlookMcpSource(_cfg(), client=_outlook())
     me = Identity(ids=frozenset({ME}))

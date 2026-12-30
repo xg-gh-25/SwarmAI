@@ -33,8 +33,8 @@ def _source(sid: str, kind: str, category: str, at: str, can_send: bool = False)
 
 
 def _item(n: int, lane: str, sid: str, kind: str, at: datetime, **meta) -> dict:
-    from core.inbox import store
-    from core.inbox.models import ThreadRef
+    from core.messages import store
+    from core.messages.models import ThreadRef
     who, stamp = PEOPLE[n % len(PEOPLE)], store.ts(at)
     ref = ThreadRef(kind, {"channel": f"D{n}", "thread_ts": str(n)})
     return {"id": f"itm_{lane}_{n}", "source_id": sid, "external_id": f"{lane}-{n}", "source_kind": kind,
@@ -55,8 +55,8 @@ async def _seed_inbox(now: datetime) -> None:
 
 
 async def _inbox(now: datetime) -> None:
-    from core.inbox import store
-    from core.inbox.models import ReplyTarget, target_sha
+    from core.messages import store
+    from core.messages.models import ReplyTarget, target_sha
     from database import db
     await db.initialize()
     stamp = store.ts(now)

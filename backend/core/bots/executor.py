@@ -163,7 +163,7 @@ def _thread(ctx: WakeContext, action: dict) -> BotThread:
 
 
 async def _draft_reply(ctx: WakeContext, action: dict) -> str:
-    from core.inbox.drafts import ResearchNote
+    from core.messages.drafts import ResearchNote
     thread = _thread(ctx, action)
     adapter = adapter_for(thread.input)
     if adapter is None:
@@ -710,7 +710,7 @@ _LOOP_ZH = {"waiting": "在等回复：", "promised": "你答应过：", "tracke
 
 async def _follow_up_draft(ctx: WakeContext, loop: dict, now) -> str:
     from core.bots import loops
-    from core.inbox.drafts import ResearchNote
+    from core.messages.drafts import ResearchNote
     adapter = adapter_for(str(loop.get("input") or ""))
     if adapter is None:
         return "not done: the thread's input is not connected"

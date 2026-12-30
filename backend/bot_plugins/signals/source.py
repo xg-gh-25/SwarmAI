@@ -33,9 +33,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, ClassVar, Optional
 
-from core.inbox.models import Identity, Message, PullResult, SendReceipt, SourceCategory, Thread, ThreadRef
-from core.inbox.sources.base import SendFailed, SourceConfig, register_source
-from core.inbox.sources.common import ToolGate, parse_time
+from core.messages.models import Identity, Message, PullResult, SendReceipt, SourceCategory, Thread, ThreadRef
+from core.messages.sources.base import SendFailed, SourceConfig, register_source
+from core.messages.sources.common import ToolGate, parse_time
 from bot_plugins.signals.feeds import ADAPTER_MAP, GROWING_SCORE
 from jobs.models import Feed, FeedType
 

@@ -1,6 +1,6 @@
 """Open loops: what the person promised, and what they wait for (design §8.2 C, B3c).
 
-Every Bot can keep open loops; the Inbox feeds them (``core.inbox.open_loops``). Two
+Every Bot can keep open loops; an input feeds them (``note_activity``). Two
 kinds, both kept in the Bot's ledger as ``open`` / ``close`` records (``core.bots.ledger``)
 with a ``loop`` field, written only by the executor:
 
@@ -52,7 +52,7 @@ the same loops among the Bot's open items (``What the Bot keeps track of now``);
 close one (``close_item`` refuses a loop).
 
 The thread id and handle an input gives: ``ThreadActivity.thread`` is the input's own
-thread id (Inbox: ``core.inbox.open_loops.thread_id``) and ``ref`` its handle for the
+thread id (as in its ``BotThread``) and ``ref`` its handle for the
 adapter (Inbox: ``{source_id, thread_key, thread_ref}``); a follow-up draft calls
 ``adapter.draft_reply`` with a ``BotThread`` of that id, ref and the counterpart.
 

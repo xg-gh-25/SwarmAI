@@ -1,4 +1,4 @@
-"""The calendar as a Bot input (core/inbox/calendar_input.py, design 2026-11-27-bots §19).
+"""The calendar as a Bot input (bot_plugins/inbox/calendar_input.py, design 2026-11-27-bots §19).
 
 R2-R5: ``pending`` gives today's and tomorrow's new or changed events as fact threads; the
 morning digest lists, ranked across inputs, a meeting within 2 hours whose attendee waits
@@ -24,12 +24,12 @@ from core.bots.definition import load_bot
 from core.bots.executor import record
 from bot_plugins.inbox.template import INBOX_BOT, seed_inbox_bot
 from core.bots.templates import template_dirs
-from core.inbox import bot_input
-from core.inbox import store as inbox_store
-from core.inbox.calendar_input import CalendarAdapter, event_thread_id
-from core.inbox.models import Identity
-from core.inbox.sources.calendar import CalendarEvent
-from core.inbox.sources.common import SourceUnavailable
+from bot_plugins.inbox import bot_input
+from core.messages import store as inbox_store
+from bot_plugins.inbox.calendar_input import CalendarAdapter, event_thread_id
+from core.messages.models import Identity
+from bot_plugins.inbox.outlook_calendar import CalendarEvent
+from core.messages.sources.common import SourceUnavailable
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
@@ -142,7 +142,7 @@ def _lines(text: str) -> list[str]:
 
 
 async def test_pending_gives_new_or_changed_events_without_model(monkeypatch):
-    from core.inbox import calendar_input
+    from bot_plugins.inbox import calendar_input
     monkeypatch.setattr(calendar_input, "CACHE_S", 0.0)
     ib.no_unexpected_models(monkeypatch)
     fake = FakeCalendar(events_list=[MEETING, INVITE, LUNCH, replace(LUNCH, id="ev-x", cancelled=True),
@@ -168,7 +168,7 @@ async def test_pending_gives_new_or_changed_events_without_model(monkeypatch):
 
 
 async def test_unreadable_outlook_keeps_the_cursor(monkeypatch):
-    from core.inbox import calendar_input
+    from bot_plugins.inbox import calendar_input
     monkeypatch.setattr(calendar_input, "CACHE_S", 0.0)
     fake = FakeCalendar()
     adapter = CalendarAdapter(open_calendar=_opener(fake), clock=lambda: NOW)
@@ -226,7 +226,7 @@ async def test_accepted_meeting_without_waiting_thread_is_not_in_digest(tmp_path
     assert (item.at, item.title, item.who, item.reason, item.action) == ("09:30", "Team lunch", "", "", "")
     assert item.rank[:3] == (0, 0, "2026-11-29T09:30")
     # a meeting from a mail conversation whose Inbox item waits on the person's reply
-    from core.inbox.models import Lane, Message, ThreadRef
+    from core.messages.models import Lane, Message, ThreadRef
     from database import db
     ref = ThreadRef("mail", {"conversation_id": "conv-9", "message_id": "<m1@corp.example>"})
     msg = Message(external_id="<m1@corp.example>", thread=ref, author_id="ana@other.example",
@@ -489,7 +489,7 @@ def test_with_input_keeps_the_layout():
 
 
 def test_a_windows_time_zone_is_read_and_an_unknown_one_leaves_the_event_out():
-    from core.inbox.sources.calendar import parse_events
+    from bot_plugins.inbox.outlook_calendar import parse_events
     events = parse_events([
         {"id": "a", "subject": "A", "start": {"dateTime": "2026-11-29T10:00:00", "timeZone": "Pacific Standard Time"}},
         {"id": "b", "subject": "B", "start": {"dateTime": "2026-11-29T10:00:00", "timeZone": "Mars Standard Time"}},

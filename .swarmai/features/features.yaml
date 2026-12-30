@@ -253,7 +253,7 @@ features:
       - backend/core/hive_review.py
       - backend/core/hive_ssh_mode.py
       - backend/core/hive_workspace.py
-      - backend/core/inbox/
+      - backend/core/messages/
       - backend/core/ingestion/
       - backend/core/return_ways.py
       - backend/core/run_protocol/
@@ -722,10 +722,8 @@ features:
     owns:
       - backend/bot_plugins/inbox/
       - desktop/src/botPlugins/inbox/
-      - backend/core/inbox/
+      - backend/core/messages/
       - backend/routers/inbox.py
-      - desktop/src/components/bots/InboxPage.tsx
-      - desktop/src/components/bots/followed.tsx
       - .swarmai/features/fixtures/inbox_followed/
     spec: specs/bots-inbox-follows-q3zd.spec.ts
   - id: bots-inbox-while-slow-m8qd
@@ -737,7 +735,6 @@ features:
       - desktop/src/botPlugins/inbox/
       - backend/routers/bots.py
       - desktop/src/components/bots/BotsContent.tsx
-      - desktop/src/components/bots/InboxPage.tsx
       - desktop/src/components/bots/roster.tsx
       - desktop/src/components/inbox/
     spec: specs/bots-inbox-while-slow-m8qd.spec.ts
@@ -754,7 +751,6 @@ features:
       - backend/routers/bots.py
       - backend/routers/inbox.py
       - desktop/src/components/bots/BotsContent.tsx
-      - desktop/src/components/bots/InboxPage.tsx
       - desktop/src/components/bots/reply.tsx
       - desktop/src/components/layout/overlayQueries.ts
       - desktop/src/services/reads.ts
@@ -769,7 +765,6 @@ features:
     owns:
       - desktop/src/botPlugins/inbox/
       - desktop/src/components/bots/BotsContent.tsx
-      - desktop/src/components/bots/InboxPage.tsx
       - desktop/src/components/bots/roster.tsx
       - desktop/src/components/inbox/
     spec: specs/bots-reply-survives-sources-h2tc.spec.ts
@@ -800,12 +795,6 @@ features:
     owns:
       - backend/bot_plugins/inbox/
       - desktop/src/botPlugins/inbox/
-      - backend/core/inbox/auto_reply/
-      - backend/routers/inbox_auto.py
-      - backend/schemas/inbox_auto.py
-      - desktop/src/components/bots/AutoReply.tsx
-      - desktop/src/components/bots/AutoReplySettings.tsx
-      - desktop/src/services/inboxAuto.ts
       - .swarmai/features/fixtures/inbox_auto/
     spec: specs/bots-inbox-by-itself-w5ne.spec.ts
   - id: canvas-page-failed-k6zt

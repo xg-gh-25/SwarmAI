@@ -11,10 +11,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from core.inbox.models import ReplyTarget, Thread, ThreadRef
-from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig
-from core.inbox.sources.common import ReadToolRefused, SourceUnavailable
-from core.inbox.sources.mail import SENT_SAMPLE, ImapSmtpSource, OutlookMcpSource, create, split_conversations
+from core.messages.models import ReplyTarget, Thread, ThreadRef
+from core.messages.sources.base import SendFailed, SourceAuthError, SourceConfig
+from core.messages.sources.common import ReadToolRefused, SourceUnavailable
+from core.messages.sources.mail import SENT_SAMPLE, ImapSmtpSource, OutlookMcpSource, create, split_conversations
 from tests.inbox_source_fakes import FakeImap, FakeMcp, FakeSmtp, mcp_error, rfc822
 
 ME = "me@corp.example"
@@ -218,8 +218,8 @@ async def test_imap_pull_never_marks_seen():
 async def test_imap_an_auto_reply_does_not_wait_on_the_person(header):
     """An out-of-office answer addressed to the person is a machine's: the rules put it in
     SKIP, whose ceiling keeps it out of the reply lane whatever the model answers."""
-    from core.inbox import triage
-    from core.inbox.models import Lane, SourceCategory
+    from core.messages import triage
+    from core.messages.models import Lane, SourceCategory
     box = {"INBOX": {
         11: rfc822(message_id="<oof@x.example>", from_="Lee <lee@x.example>", to=ME, subject="Away: Plan",
                    body="I am out this week.", extra_headers=header),
@@ -287,7 +287,7 @@ async def test_imap_find_sent():
 
 
 def test_imap_quote_refuses_line_breaks():
-    from core.inbox.sources.mail import imap_quote
+    from core.messages.sources.mail import imap_quote
 
     assert imap_quote('a"b') == '"a\\"b"'
     with pytest.raises(ValueError):
@@ -563,7 +563,7 @@ async def test_the_external_sender_banner_is_not_the_message_text():
     src = OutlookMcpSource(_cfg(), client=_outlook(email_read=lambda a: conv))
     thread = await src.thread(ThreadRef("mail", {"conversation_id": "CONV-X"}))
     assert thread.messages[-1].text.startswith("Hi Xiaogang,")
-    from core.inbox.sources.mail import _without_banner
+    from core.messages.sources.mail import _without_banner
     assert _without_banner("CAUTION: wet floor\n\nreal text") == "CAUTION: wet floor\n\nreal text"
 
 
@@ -634,7 +634,7 @@ _REF = ThreadRef("mail", {"conversation_id": "CONV-1", "message_id": "<m1@corp.e
 
 
 async def test_a_failed_reply_is_never_sent_and_only_proven_failures_are_failed():
-    from core.inbox.sources.mail import ServerError
+    from core.messages.sources.mail import ServerError
     # busy: it may have gone out before the failure, so it is not SendFailed (send.py
     # records it unknown and the next pull's find_sent settles it)
     with pytest.raises(ServerError) as info:
@@ -750,7 +750,7 @@ async def test_a_slow_outlook_reply_is_sent():
 
 
 async def test_a_slow_imap_thread_read_before_a_reply_still_sends(monkeypatch):
-    from core.inbox.sources import mail as mail_mod
+    from core.messages.sources import mail as mail_mod
     from tests.inbox_source_fakes import SlowAsyncio
 
     monkeypatch.setattr(mail_mod, "asyncio", SlowAsyncio(90))
@@ -761,7 +761,7 @@ async def test_a_slow_imap_thread_read_before_a_reply_still_sends(monkeypatch):
 
 
 async def test_slow_imap_sent_reads_are_answers(monkeypatch):
-    from core.inbox.sources import mail as mail_mod
+    from core.messages.sources import mail as mail_mod
     from tests.inbox_source_fakes import SlowAsyncio
 
     monkeypatch.setattr(mail_mod, "asyncio", SlowAsyncio(90))
@@ -775,7 +775,7 @@ async def test_slow_imap_sent_reads_are_answers(monkeypatch):
 
 
 async def test_an_outlook_reply_with_no_time_left_is_not_sent():
-    from core.inbox.sources.common import operation_budget
+    from core.messages.sources.common import operation_budget
     mcp = _outlook()
     with operation_budget(0):
         with pytest.raises(SendFailed):
@@ -795,7 +795,7 @@ async def test_an_outlook_reply_the_client_never_sent_is_send_failed():
 async def test_can_send_cut_by_the_budget_is_not_a_read_only_source():
     """A tools/list the operation's budget cut says nothing about the tools: the pull ends
     at its budget (an error the runner records), never a read-only source."""
-    from core.inbox.sources.common import BudgetExhausted, operation_budget
+    from core.messages.sources.common import BudgetExhausted, operation_budget
     mcp = _outlook()
     mcp.latency = {"tools/list": 200}
     with operation_budget(120):

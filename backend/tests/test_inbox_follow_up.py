@@ -1,4 +1,4 @@
-"""An open Inbox item follows what happens after it arrived (core/inbox/follow_up.py), through
+"""An open Inbox item follows what happens after it arrived (bot_plugins/inbox/follow_up.py), through
 the real runner, Slack source and triage against a Slack in memory; only the model is faked.
 
 - The person answered in the 1:1 DM with whoever asked: closed at the next pull with where, when
@@ -20,8 +20,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.inbox import follow_up, runner, store
-from core.inbox.sources import base, slack
+from bot_plugins.inbox import follow_up
+from core.messages import runner, store
+from core.messages.sources import base, slack
 from tests import inbox_fakes as fx
 from tests.inbox_slack_world import ME, SITE, Models, SlackWorld, iso, rows
 from tests.inbox_source_fakes import FakeImap, mcp_error, mcp_timeout, rfc822
@@ -354,7 +355,7 @@ async def test_messages_are_fenced_as_data_in_every_question(env):
 # ── mail ─────────────────────────────────────────────────────────────────────
 
 async def test_a_reply_from_the_mail_app_closes_the_mail(env):
-    from core.inbox.sources.mail import ImapSmtpSource
+    from core.messages.sources.mail import ImapSmtpSource
     from email.utils import format_datetime
     now = datetime.now(timezone.utc)
     inbox = {1: rfc822(message_id="<q1@x.example>", from_="Bo <bo@x.example>", to="me@example.com",
@@ -607,7 +608,7 @@ async def test_a_draft_that_has_read_the_new_message_stands(env):
 
 
 async def test_a_mail_dated_in_the_future_does_not_freeze_its_item(env):
-    from core.inbox.sources.mail import ImapSmtpSource
+    from core.messages.sources.mail import ImapSmtpSource
     from database import db
     box = FakeImap({"INBOX": {1: rfc822(message_id="<q1@x.example>", from_="Bo <bo@x.example>", to="me@example.com",
                                         date="Thu, 20 Nov 2099 01:00:00 +0000")}, "Sent": {}}, flags={"Sent": "\\Sent"})
@@ -621,7 +622,7 @@ async def test_a_mail_dated_in_the_future_does_not_freeze_its_item(env):
 
 async def test_a_follow_up_in_a_group_that_does_not_name_the_person_gets_no_draft(env):
     from core.bots.inputs import BotThread
-    from core.inbox.bot_input import InboxAdapter
+    from bot_plugins.inbox.bot_input import InboxAdapter
     world, models = env
     world.channel("C0TEAM", "team")
     root = world.say("C0TEAM", ME, "I will send the notes", ago=30)
@@ -716,7 +717,7 @@ async def test_an_item_triage_never_answered_is_offered_to_it_again(env):
 
 async def test_a_mail_that_came_after_the_draft_puts_it_out_of_date_whatever_its_date(env):
     from email.utils import format_datetime
-    from core.inbox.sources.mail import ImapSmtpSource
+    from core.messages.sources.mail import ImapSmtpSource
     _world, models = env
     now = datetime.now(timezone.utc)
     box = FakeImap({"INBOX": {1: rfc822(message_id="<q1@x.example>", from_="Bo <bo@x.example>", to="me@example.com",
@@ -736,7 +737,7 @@ async def test_a_mail_that_came_after_the_draft_puts_it_out_of_date_whatever_its
 
 
 async def test_a_loop_in_a_group_dm_finds_the_message_that_named_the_person(env):
-    from core.inbox.models import ThreadRef
+    from core.messages.models import ThreadRef
     from database import db
     world, _ = env
     _ana, bo = await _two_ask_in_a_group_dm(world)
@@ -746,7 +747,7 @@ async def test_a_loop_in_a_group_dm_finds_the_message_that_named_the_person(env)
 
 
 async def test_no_model_for_one_of_several_counts_as_no_try(monkeypatch):
-    from core.inbox.ask import ask
+    from bot_plugins.inbox.ask import ask
     models = Models(monkeypatch)
 
     def answer(ids, text):
@@ -756,6 +757,6 @@ async def test_no_model_for_one_of_several_counts_as_no_try(monkeypatch):
             raise RuntimeError("no model")
         return [{"id": ids[0], "answered": False, "message": ""}]
     models.ask["answered"] = answer
-    from core.inbox.prompts import ANSWERED_SYSTEM
+    from bot_plugins.inbox.prompts import ANSWERED_SYSTEM
     entry = {"answered": {"type": "boolean"}, "message": {"type": "string"}}
     assert await ask(ANSWERED_SYSTEM, "t", [("it_a", "x"), ("it_b", "y")], entry, "w", feature="f") is None

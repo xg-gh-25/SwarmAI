@@ -1247,7 +1247,7 @@ def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: Bo
              folder: Path, today: Any, own: Optional[list[dict]] = None,
              others: Optional[list[dict]] = None) -> str:
     from core.bots.research import goal_line
-    from core.inbox.prompts import ExternalFence
+    from core.messages.prompts import ExternalFence
     ref, facts = thread.ref or {}, thread.facts or {}
     change = json.dumps({"change": ref.get("change"), "revision": ref.get("revision"),
                          "title": thread.title, "url": ref.get("url"),
@@ -1298,7 +1298,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     from bot_plugins.review.method import brains_binding
     from core.bots.research import _read_brain, recall
     from core.project_agent_session import brain_dir
-    from core.inbox.sources.common import ItemUnreadable
+    from core.messages.sources.common import ItemUnreadable
     try:
         await adapter.fetch(thread, folder)
     except ItemUnreadable as exc:     # its own words: it says what about the change
@@ -1914,7 +1914,7 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
     from core.bots import ledger
     from bot_plugins.review.sources import REVIEW_SOURCES
     from core.bots.inputs import BotThread as _T
-    from core.inbox.sources.base import SourceAuthError
+    from core.messages.sources.base import SourceAuthError
     now = now or datetime.now(timezone.utc)
     records = await executors.run_in("bots", ledger.read_ledger, bot_id)
     since = now - timedelta(days=MEASURE_DAYS)

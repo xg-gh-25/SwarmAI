@@ -56,8 +56,8 @@ from typing import Optional
 
 import psutil
 
-from core.inbox import caller as _peer
-from core.inbox.caller import CallerRefused
+from core import caller as _peer
+from core.caller import CallerRefused
 
 logger = logging.getLogger(__name__)
 

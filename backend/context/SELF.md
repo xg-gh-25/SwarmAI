@@ -124,7 +124,7 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   wakes the session that landed it, which owns it until green. My own `git push` of that branch
   is refused: `ship now` sends at once, `ship hold` keeps a landing back. Grant `off` (the
   default): pushing stays the person's. A run on Elastic Workers or EC2 never pushes.
-- **Bots** (`core/bots`, `core/inbox`) — each source has one owner (`inbox/owners`). A wake first
+- **Bots** (`core/bots`, `core/messages`) — each source has one owner (`messages/owners`). A wake first
   checks without a model whether anything is new; what others wrote is read as data, by a reader
   with no tools; a Bot whose protected settings were changed outside the app stops until the
   person confirms. It drafts, the person sends; a review Bot publishes its own comments only

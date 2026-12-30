@@ -31,15 +31,18 @@ vi.mock('../api', async (importOriginal) => {
 });
 
 import { inboxService, parseSendRefusal, channelKey, textSha } from '../inbox';
+import { inboxAutoService } from '../../botPlugins/inbox/auto';
+import { groupsService } from '../../botPlugins/inbox/queries';
 import { feedsService } from '../../botPlugins/signals/feeds';
 
 beforeEach(() => { calls.length = 0; respond.mockReset(); respond.mockImplementation(() => ({ data: {}, status: 200 })); });
 
-/** Routes from the docstrings of the schema and of the feeds' routes: "GET  /api/inbox/x",
+/** Routes from the docstrings of the schema and of what the Bots that have some add: "GET  /api/inbox/x",
  *  "GET/POST /api/inbox/feeds". */
 function schemaRoutes(): Array<{ method: string; path: string }> {
   const doc = [readFileSync(join(__dirname, '../../../../backend/schemas/inbox.py'), 'utf8'),
-    readFileSync(join(__dirname, '../../../../backend/bot_plugins/signals/routes.py'), 'utf8')]
+    readFileSync(join(__dirname, '../../../../backend/bot_plugins/signals/routes.py'), 'utf8'),
+    readFileSync(join(__dirname, '../../../../backend/bot_plugins/inbox/schemas.py'), 'utf8')]
     .map((src) => src.slice(0, src.indexOf('"""', 3))).join('\n');
   const out: Array<{ method: string; path: string }> = [];
   for (const m of doc.matchAll(/((?:GET|POST|PUT|PATCH|DELETE)(?:\/(?:GET|POST|PUT|PATCH|DELETE))*)\s+`*(\/api\/inbox[^\s`?,]*)/g)) {
@@ -57,11 +60,21 @@ describe('inbox client: the schema is covered', () => {
     expect(routes.length).toBeGreaterThan(20); // the scan really reads the docstring
     expect(routes).toContainEqual({ method: 'PATCH', path: '/api/inbox/sources/{id}' });
     expect(routes).toContainEqual({ method: 'DELETE', path: '/api/inbox/feeds/{id}/members' });
+    expect(routes).toContainEqual({ method: 'POST', path: '/api/inbox/auto/{id}/stop' });
+    expect(routes).toContainEqual({ method: 'GET', path: '/api/inbox/groups' });
     respond.mockImplementation(() => ({ data: {}, status: 200 }));
     await inboxService.counts('inbox');
     for (const lane of ['reply', 'proposed', 'aware', 'trend'] as const) await inboxService.items(lane);
     await inboxService.answered('inbox');
-    await inboxService.groups('inbox');
+    await groupsService.list('inbox');
+    await inboxAutoService.get();
+    await inboxAutoService.save({ mode: 'off' });
+    await inboxAutoService.heldBack();
+    await inboxAutoService.stop('a1');
+    await inboxAutoService.now('a1');
+    await inboxAutoService.mark('a1', 'right');
+    await inboxAutoService.writer('a1', 'colleague');
+    await inboxAutoService.takeBack('a1');
     await inboxService.quietItems('aware', 'inbox');
     await inboxService.item('i1');
     await inboxService.target('i1');

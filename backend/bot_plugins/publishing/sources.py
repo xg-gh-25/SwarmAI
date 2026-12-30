@@ -8,7 +8,7 @@ of its pattern, through no link), not hidden, a text of at most ``FILE_BYTES``. 
 under a name made here.
 
 Texts of strangers (feed items, readers' comments) stand in the brief inside one nonce fence
-(``core.inbox.prompts.ExternalFence``), one entry a line, since a session's Read cuts long lines.
+(``core.messages.prompts.ExternalFence``), one entry a line, since a session's Read cuts long lines.
 
 All of it blocks except ``signals``: call it on a worker thread.
 
@@ -173,8 +173,8 @@ async def signals(store: Any, settings: dict) -> "list[dict]":
     the person does not use them or the feeds cannot be read: a note never waits for them."""
     if not settings["use_signals"]:
         return []
-    from core.inbox.prompts import clip
-    from core.inbox.recent import feed_items
+    from core.messages.prompts import clip
+    from core.messages.recent import feed_items
     try:
         # an address the store would not keep as a source is not shown as one
         items = await feed_items(SIGNAL_DAYS, MAX_SIGNALS, accepts=lambda url: store.ref_ok(SIGNAL + url))
@@ -206,7 +206,7 @@ def _learned(finding: dict, lines: "dict[str, str]") -> str:
 
 def brief(store: Any, *, topic: Optional[dict], given: "list[dict]", feed: "list[dict]") -> dict:
     """What the sessions read first (``brief.json``). Folders, account and bar stay out of it."""
-    from core.inbox.prompts import ExternalFence
+    from core.messages.prompts import ExternalFence
     from bot_plugins.publishing import cards
     settings, topics, notes = store.settings(), store.topics(), store.notes()
     names = {line["id"]: line["name"] for line in settings["lines"]}

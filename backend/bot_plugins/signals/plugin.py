@@ -8,7 +8,7 @@ from datetime import datetime
 from bot_plugins.signals import messages
 from bot_plugins.signals.routes import router
 from core.bots.contract import Plugin, Row
-from core.inbox import standing
+from core.messages import standing
 
 
 async def _picked_today() -> int:

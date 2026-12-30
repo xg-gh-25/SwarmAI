@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Mapping, Optional
+from datetime import date
+from typing import Iterable, Mapping, Optional
 
+from bot_plugins.inbox import bot_input
+from bot_plugins.inbox.auto_reply import engine as auto_reply
 from bot_plugins.inbox.messages import MESSAGES
+from bot_plugins.inbox.outlook_calendar import has_outlook_source
+from bot_plugins.inbox.routes import router
 from bot_plugins.inbox.template import INBOX_BOT, connected, seed_if_connected
 from core.bots.contract import Measure, Plugin, Row
-from core.inbox import agenda, bot_input, standing
-from core.inbox.auto_reply import engine as auto_reply
-from core.inbox.models import SourceCategory
-from core.inbox.sources.calendar import has_outlook_source
-from routers.inbox_auto import router
+from core.messages import agenda, standing
+from core.messages.models import SourceCategory
 
 logger = logging.getLogger(__name__)
 
@@ -57,14 +59,19 @@ async def _ready() -> Mapping[str, str]:
             "calendar": "" if outlook else "the calendar needs an Outlook mail source in the Inbox"}
 
 
+def week_keys(rows: Iterable[dict], today: Optional[date] = None) -> frozenset[str]:
+    """One ``due:<batch>`` key per thing to do within the week among *rows*."""
+    return frozenset(f"due:{agenda.batch(r)}" for r in rows if agenda.when(r, today) == "week")
+
+
 async def _keys() -> Optional[frozenset]:
     """What waits for the person in the Inbox (``core.bots.cards``): a thread that waits on their
-    reply, and what they must do within the week (``core.inbox.agenda``: notices that are one
+    reply, and what they must do within the week (``core.messages.agenda``: notices that are one
     thing to do count once). None when it cannot be read."""
     from database import db
     try:
         threads = await db.inbox_reply_threads(INBOX_BOT)
-        due = agenda.week_keys(await db.inbox_list_items("aware", owner=INBOX_BOT))     # the page's own rows
+        due = week_keys(await db.inbox_list_items("aware", owner=INBOX_BOT))     # the page's own rows
     except Exception as exc:  # noqa: BLE001 — unreadable: the count is unknown
         logger.info("bots: what waits in the Inbox cannot be read (%s)", type(exc).__name__)
         return None

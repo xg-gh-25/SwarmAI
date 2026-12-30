@@ -1,4 +1,4 @@
-"""Which Bot a source belongs to (core/inbox/owners.py): the Inbox Bot's channels, GitHub and
+"""Which Bot a source belongs to (core/messages/owners.py): the Inbox Bot's channels, GitHub and
 the feeds are apart in every list, count and wake (docs/design/2026-12-27-bots-redesign.md).
 
 Methodology: one source of each kind with items in every lane, stored as a pull stores
@@ -17,8 +17,9 @@ import pytest
 from bot_plugins.inbox import template as inbox_template
 from bot_plugins.signals import messages as signals
 from core.bots import roster
-from core.inbox import bot_input, connect, owners, runner, store
-from core.inbox.models import ItemState, Lane, SourceCategory
+from bot_plugins.inbox import bot_input
+from core.messages import connect, owners, runner, store
+from core.messages.models import ItemState, Lane, SourceCategory
 from tests import inbox_fakes as fx
 
 SOURCES = {"slack-1": "slack", "mail-1": "mail", "github-1": "github", "feed": "feed"}
@@ -134,7 +135,7 @@ async def test_the_inbox_bots_input_reads_only_its_own_channels(world):
 @pytest.mark.parametrize("kind, told", [("slack", True), ("github", False)])
 async def test_only_an_inbox_channels_pull_reaches_the_inbox_bot(world, monkeypatch, kind, told):
     from core.bots import triggers
-    from core.inbox import open_loops
+    from bot_plugins.inbox import open_loops
     from database import db
     checks, handed = [], []
 
@@ -209,8 +210,8 @@ async def test_the_roster_lists_a_channel_bot_per_connected_source_and_never_cou
 
 
 async def test_the_inbox_bots_figures_and_its_calendar_leave_the_other_bots_out(world, monkeypatch):
-    from core.inbox import feedback
-    from core.inbox.calendar_input import CalendarAdapter
+    from core.messages import feedback
+    from bot_plugins.inbox.calendar_input import CalendarAdapter
     from database import db
     for sid in ("slack-1", "github-1"):         # the person answered a thread told only to know
         await feedback.record(await db.inbox_get_item(world[(sid, "aware")]), "replied", origin="elsewhere")

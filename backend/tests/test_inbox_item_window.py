@@ -1,5 +1,5 @@
-"""The Inbox's one-week window and the product's own Slack notices (core/inbox/store.py
-sweep_items / settle_items, core/inbox/runner.py ingest and run_cycle, core/inbox/bot_input.py).
+"""The Inbox's one-week window and the product's own Slack notices (core/messages/store.py
+sweep_items / settle_items, core/messages/runner.py ingest and run_cycle, bot_plugins/inbox/bot_input.py).
 
 - An open item of a shown lane older than ``store.ITEM_TTL_DAYS`` is dismissed with meta
   ``expired_at``, its reason kept; a younger one, a snoozed one and a SKIP item stay. Age
@@ -21,12 +21,13 @@ from typing import Optional
 
 import pytest
 
-from core.inbox import to_person
+from core.messages import to_person
 from bot_plugins.signals import messages as signals
 from core.bots import dm
 from core.bots.inputs import BotThread
-from core.inbox import bot_input, runner, store, triage
-from core.inbox.models import Lane, TriageResult
+from bot_plugins.inbox import bot_input
+from core.messages import runner, store, triage
+from core.messages.models import Lane, TriageResult
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
 

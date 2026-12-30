@@ -1,7 +1,5 @@
 """Inbox HTTP API contract (``/api/inbox``), shared by the router and the desktop client.
 
-Automatic replies have routes and shapes of their own (``schemas/inbox_auto.py``).
-
 Design: ``docs/design/2026-11-20-inbox.md`` §7-§8; the desktop mirror of these shapes is
 ``desktop/src/services/inbox.ts``. Every route below is served by ``routers/inbox.py``.
 
@@ -14,8 +12,6 @@ Routes:
 - ``GET  /api/inbox/items/{id}``                -> ``ItemOut``       (one item whole)
 - ``GET  /api/inbox/answered``                  -> ``list[ItemOut]`` (closed in the last week because the
   person answered outside the app: ``answered`` says how; ``reopen`` takes it back)
-- ``GET  /api/inbox/groups``                    -> ``list[GroupOut]`` (what groups said lately without naming
-  the person, one entry a group, newest first; in no lane and no count)
 - ``GET  /api/inbox/items/{id}/target``         -> ``TargetOut``     (resolved fresh from the source)
 - ``GET  /api/inbox/items/{id}/draft``          -> ``DraftOut``      (the latest draft, with the recipient it was
   written for; made on first read, and again when others wrote on in the conversation since)
@@ -79,7 +75,7 @@ class InboxCounts(BaseModel):
 
 
 class AnsweredOut(BaseModel):
-    """How the person answered outside the app (``core/inbox/follow_up.py``)."""
+    """How the person answered outside the app (``core/messages/answered.py``)."""
     # chat: in their 1:1 DM with the author · thread: in the same thread · group: at the top
     # level of the same group · mail: by mail · reaction: they reacted to the message
     how: Literal["chat", "thread", "group", "mail", "reaction"]
@@ -113,7 +109,7 @@ class ItemOut(BaseModel):
     due_passed: bool = False     # the message named an hour, and it is behind us
     thread_count: int = 1        # open items of this thread in this lane, this one included
     # AWARE items that need an action, by due date: late | week | later ("" asks nothing);
-    # `batch`: notices with the same value are one thing to do (core.inbox.agenda)
+    # `batch`: notices with the same value are one thing to do (core.messages.agenda)
     when: str = ""
     batch: str = ""
     confidence: Optional[int] = None  # PROPOSED items: how sure their producer is, 0-10
@@ -125,27 +121,12 @@ class ItemOut(BaseModel):
 
 
 class AutoStateOut(BaseModel):
-    """How an item stands with automatic replies (``schemas.inbox_auto``)."""
+    """What its Bot says beside an item (``contract.Messages.beside``): how it stands with automatic replies."""
     id: str
     state: str
     line: str = ""               # the condition that stopped it: "1" .. "7", "2a"
     reason: str = ""
     params: dict[str, str | int] = Field(default_factory=dict)
-
-
-class GroupOut(BaseModel):
-    """What one group said lately without naming the person (``core/inbox/groups.py``).
-    ``POST /items/actions`` ``done`` with its id puts it away until something new is said."""
-    id: str
-    channel_label: str
-    name: str                    # "#team", or the members of a group DM
-    people: list[str] = Field(default_factory=list)  # who spoke, the latest first
-    messages: int = 0            # in the day up to the newest, those already seen left out
-    summary: str = ""            # 2 to 4 lines; "" until it is made
-    summary_until: Optional[str] = None  # the newest message the lines are about
-    received_at: str             # the newest message
-    url: str = ""
-    source_down: bool = False
 
 
 class ItemBrief(BaseModel):
@@ -286,7 +267,7 @@ class SourceLatency(BaseModel):
 class SourceOut(BaseModel):
     id: str
     kind: str
-    bot: str                     # whose it is (core.inbox.owners)
+    bot: str                     # whose it is (core.messages.owners)
     channel_label: str
     backend: str                 # "mcp:slack-mcp", "slack-web", "imap", "gh", "feed"
     identity: str = ""           # "@xg", an address, a login
@@ -294,7 +275,7 @@ class SourceOut(BaseModel):
     health: SourceHealthName
     fix: str = ""                # the action shown for auth_failed ("运行 mwinit -f")
     last_error: str = ""
-    # a failing conversation source that has not pulled for long (core/inbox/health.py): its
+    # a failing conversation source that has not pulled for long (core/messages/health.py): its
     # last successful pull; None when it is not stalled
     stalled_since: Optional[str] = None
     problem: str = ""            # last_error in plain words ("MCP server "x" did not answer in time")
@@ -330,7 +311,7 @@ class AvailableSourceOut(BaseModel):
     """A source this machine can connect with one click (``POST /api/inbox/sources`` with
     ``kind``, ``backend`` and ``options`` as given)."""
     kind: str
-    bot: str                     # whose it will be (core.inbox.owners)
+    bot: str                     # whose it will be (core.messages.owners)
     backend: str                 # "mcp:<server id>", "gh"
     channel_label: str
     label: str                   # what the row shows: the server id, "GitHub CLI"

@@ -3,9 +3,10 @@
 import { vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { inboxService, type GroupOut, type ItemOut, type LaneName, type TargetOut } from '../../../services/inbox';
+import { inboxService, type ItemOut, type LaneName, type TargetOut } from '../../../services/inbox';
 import { botsService, type BotDetail, type BotReport, type RosterRow, type WakeRecord } from '../../../services/bots';
-import { inboxAutoService, type AutoOut } from '../../../services/inboxAuto';
+import { inboxAutoService, type AutoOut } from '../../../botPlugins/inbox/auto';
+import { groupsService, type GroupOut } from '../../../botPlugins/inbox/queries';
 import { jobsService, type JobRosterRow } from '../../../services/jobs';
 import { reviewService } from '../../../botPlugins/review/api';
 import { BotsContent } from '../BotsContent';
@@ -95,7 +96,7 @@ export function serve(over: Partial<World> = {}) {
   // a quiet list's rows come without the message's text and link; the item itself has them
   inbox.quietItems.mockImplementation(async (lane: LaneName) => (world.items[`inbox/${lane}`] ?? []).map((x) => ({ ...x, excerpt: '', url: '' })));
   inbox.item.mockImplementation(async (id: string) => Object.values(world.items).flat().find((x) => x.id === id));
-  inbox.groups.mockImplementation(async () => world.groups);
+  spies(groupsService).list.mockImplementation(async () => world.groups);
   inbox.answered.mockImplementation(async () => world.answered);
   inbox.action.mockImplementation(async (id: string, action: string) => {
     away(id);

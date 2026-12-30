@@ -32,9 +32,9 @@ from bot_plugins.signals.schemas import (
     TrendSummaryOut,
 )
 from core import caller_identity, caller_policy, executors
-from core.inbox import heat, runner, store
-from core.inbox.models import Lane, Message
-from core.inbox.recent import TREND_ROWS
+from core.messages import heat, runner, store
+from core.messages.models import Lane, Message
+from core.messages.recent import TREND_ROWS
 from schemas.inbox import ItemHeat
 
 router = APIRouter(prefix="/api/inbox", tags=["inbox"])

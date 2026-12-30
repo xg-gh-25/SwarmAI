@@ -12,9 +12,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from core.inbox import to_person
-from core.inbox import store
-from core.inbox.models import (
+from core.messages import to_person
+from core.messages import store
+from core.messages.models import (
     Identity,
     ItemState,
     Lane,
@@ -26,7 +26,7 @@ from core.inbox.models import (
     Thread,
     ThreadRef,
 )
-from core.inbox.sources import base
+from core.messages.sources import base
 
 OWNER = "U0OWNER01"
 ME = Identity(ids=frozenset({OWNER, "owner"}), display="Owner")
@@ -160,9 +160,9 @@ def ready_inbox_bot(ws: Path) -> None:
 
 
 def install_inbox_input(monkeypatch):
-    """What ``core.inbox.bot_input.install`` registers, undone after the test."""
+    """What ``bot_plugins.inbox.bot_input.install`` registers, undone after the test."""
     from core.bots import dm, inputs
-    from core.inbox import bot_input
+    from bot_plugins.inbox import bot_input
     monkeypatch.setitem(inputs._ADAPTERS, "inbox", bot_input.InboxAdapter())
     monkeypatch.setattr(dm, "_owner_resolver", to_person.owner_slack_id)
     monkeypatch.setattr(dm, "_delivery", to_person.deliver_to_owner)
@@ -172,8 +172,8 @@ DRAFT_TEXT = "Hi Priya, I can review the Alpha launch plan on Thursday; the roll
 
 
 def fake_drafter(monkeypatch, text: str = DRAFT_TEXT) -> list[str]:
-    """The drafter's one model call (``core.inbox.drafts._ask``); returns the prompts."""
-    from core.inbox import drafts
+    """The drafter's one model call (``core.messages.drafts._ask``); returns the prompts."""
+    from core.messages import drafts
     prompts: list[str] = []
 
     def ask(prompt):

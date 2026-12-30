@@ -34,7 +34,7 @@
  * `useDiscuss` opens a chat that works the reply out with the person (../inbox/chatPrompt): it
  * takes the draft as it stands, and what it saves is the draft here afterwards.
  *
- * @exports useReply, useDraft, useDiscuss, DraftBox, SendButton, useItemKeys, isSendKey, sameSender
+ * @exports useReply, useDraft, useDiscuss, DraftBox, SendButton, useItemKeys, isSendKey
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -358,15 +358,6 @@ export function SendButton({ reply, label }: { reply: Reply; label: string }) {
 
 export const isSendKey = (e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'key' | 'repeat'>) =>
   (e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.repeat;
-
-/** The other rows the server moves with a muted sender: the same source and sender id
- *  (compared lowercased, as it does); none when the item names no sender. */
-export const sameSender = (items: ItemOut[], item: ItemOut): string[] => {
-  const who = (item.author_id || '').trim().toLowerCase();
-  if (!who) return [];
-  return items.filter((x) => x.id !== item.id && x.source_id === item.source_id
-    && (x.author_id || '').trim().toLowerCase() === who).map((x) => x.id);
-};
 
 /** The keys of a page that shows one item of a list large (module docstring). */
 export function useItemKeys({ ids, current, onPick, onDone, onLater, onSend }: {

@@ -1,5 +1,5 @@
 """The two lists of the External Signals page: the hottest repositories and models of the feeds that follow
-them, without a model (``core.inbox.heat`` orders them).
+them, without a model (``core.messages.heat`` orders them).
 
 Public: ``repositories``, ``models``, ``REPOSITORY_KINDS``, ``MODEL_KINDS``.
 """
@@ -8,8 +8,8 @@ from __future__ import annotations
 from typing import Callable, Hashable, Iterable
 from urllib.parse import urlparse
 
-from core.inbox.heat import hottest_first
-from core.inbox.models import Message
+from core.messages.heat import hottest_first
+from core.messages.models import Message
 
 REPOSITORY_KINDS = ("feed:github-rising", "feed:github-trending")
 MODEL_KINDS = ("feed:hugging-face",)

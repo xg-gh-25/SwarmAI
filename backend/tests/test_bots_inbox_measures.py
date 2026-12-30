@@ -14,8 +14,8 @@ from datetime import date, timedelta
 from httpx import ASGITransport, AsyncClient
 
 from core.bots import ledger, runner
-from core.inbox import feedback, runner as inbox_runner, store
-from core.inbox.models import Identity, SourceCategory
+from core.messages import feedback, runner as inbox_runner, store
+from core.messages.models import Identity, SourceCategory
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
 

@@ -8,7 +8,7 @@ kind ``post`` (comments their producer is sure enough of, ``SURE``), ``unsure`` 
 from __future__ import annotations
 
 from core.bots.contract import Plugin, Row
-from core.inbox import standing, store
+from core.messages import standing, store
 
 GITHUB = "github"
 #: a proposed comment below this confidence (0-10) is folded away on the page; one whose

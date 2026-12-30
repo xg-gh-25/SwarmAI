@@ -2,7 +2,7 @@
 (docs/design/2026-12-29-publishing-bot.md): what the routes do, the day's timer, the topic
 and the message after a run, and what the platform's own pages told.
 
-It runs where ``start`` was called (``main.py``, by the rule of ``core.inbox.runner``): one
+It runs where ``start`` was called (``main.py``, by the rule of ``core.messages.runner``): one
 backend, never a Hive. Elsewhere only the reads answer: every change is ``not_here``.
 
 **The timer** looks every ``TICK_S``. At ``at`` (local time) it takes the day's one turn, also

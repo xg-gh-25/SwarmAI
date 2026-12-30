@@ -13,7 +13,7 @@ from core.bots import ledger, runner, store
 from core.bots.definition import load_bot
 from bot_plugins.inbox.template import INBOX_BOT, seed_if_connected, seed_inbox_bot
 from core.bots.templates import template_dirs
-from core.inbox import connect
+from core.messages import connect
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
 

@@ -3,8 +3,8 @@ the Swarm Out wake markers are English while the old Chinese ones are still reco
 
 - core/ui_language: ``zh`` gives Chinese, anything else (empty, ``en``, an unreadable
   setting) English.
-- Inbox cards and channel settings (core/inbox/store, drafts, submit, sources), the
-  feed refusals of core/inbox/connect, the mwinit hint only when the server's error names it.
+- Inbox cards and channel settings (core/messages/store, drafts, submit, sources), the
+  feed refusals of core/messages/connect, the mwinit hint only when the server's error names it.
 - The chat's repetition-loop notice (core/output_degeneration).
 - Swarm Out wakes (core/swarm_out_wake) and the run-intervention text rule.
 - The OS Eval HTML report (scripts/eval_runner).
@@ -77,7 +77,7 @@ def _source_row(**kw):
 
 
 def test_inbox_labels_follow_ui_language(app_language):
-    from core.inbox import store
+    from core.messages import store
     watched = json.dumps({"watched_channels": ["a", "b"]})
     row = {"source_kind": "slack"}
 
@@ -99,10 +99,10 @@ def test_inbox_labels_follow_ui_language(app_language):
 
 
 async def test_inbox_notes_and_fixes_follow_ui_language(app_language):
-    from core.inbox import drafts, submit
-    from core.inbox.sources.base import SourceConfig
-    from core.inbox.sources.common import source_text
-    from core.inbox.sources.mail import ImapSmtpSource
+    from core.messages import drafts, submit
+    from core.messages.sources.base import SourceConfig
+    from core.messages.sources.common import source_text
+    from core.messages.sources.mail import ImapSmtpSource
     from core.ui_language import text
 
     def no_smtp():
@@ -138,7 +138,7 @@ def test_mwinit_hint_follows_the_servers_error(app_language, monkeypatch, method
     """mwinit is named when the MCP server's own error names mwinit / Midway, whatever
     SwarmAI's AWS account signs in with; any other expired login gets the generic hint."""
     from core import aws_account
-    from core.inbox.sources.common import auth_fix_for
+    from core.messages.sources.common import auth_fix_for
     monkeypatch.setattr(aws_account, "remediation_method", lambda config=None: method)
     assert auth_fix_for("error: run mwinit to refresh your Midway cookie", "outlook") == \
         "Run mwinit -f; the Inbox then reads it again by itself"
@@ -150,7 +150,7 @@ def test_mwinit_hint_follows_the_servers_error(app_language, monkeypatch, method
 
 
 async def test_connect_feed_refusals_are_english(monkeypatch):
-    from core.inbox import connect, store
+    from core.messages import connect, store
 
     async def row(source_id):
         return {"id": source_id, "kind": "feed", "category": "feed", "config": "{}"}

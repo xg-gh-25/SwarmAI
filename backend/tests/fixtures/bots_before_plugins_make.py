@@ -2,6 +2,7 @@
 review Bot and the Inbox were read through ``bot_plugins`` (docs/design/2026-12-30-all-bots-as-plugins.md
 §4), and what it answered about them. Run once, on the commit before that change
 (``0735776c6``), from ``backend/``: it cannot be run on later code, which is what makes it a record.
+(The automatic replies' settings are named where they stand now; on that commit they were still in ``core/``.)
 
 ``data/`` is what lies on a person's disk (the workspace's ``Bots/``, the protected store),
 ``rows.json`` the rows of ``bot_record_hashes``, ``said.json`` the answers. Each sha256 was then replaced
@@ -44,7 +45,7 @@ def main() -> None:
     from core.bots import inputs, ledger, method, record_hashes, runner, store, templates
     from core.bots.definition import load_bot
     from core.bots.inputs import BotView
-    from core.inbox.auto_reply import settings
+    from bot_plugins.inbox.auto_reply import settings
     from database import db
 
     async def tables():

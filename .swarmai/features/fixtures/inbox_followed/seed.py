@@ -1,4 +1,4 @@
-"""An Inbox whose items were followed (core/inbox/follow_up, groups), for the walk that takes an
+"""An Inbox whose items were followed (bot_plugins/inbox/follow_up, groups), for the walk that takes an
 answered one back (start state ``inbox-followed``, targets/app.yaml): one Slack channel, a
 question that waits, one the person answered in a chat, one due, and two groups. Run from
 backend/ by the start state. The people and texts are made up; the rows are written through
@@ -15,8 +15,8 @@ from datetime import timedelta
 
 
 async def seed() -> None:
-    from core.inbox import store
-    from core.inbox.models import Identity, ItemState, Lane, Message, ThreadRef
+    from core.messages import store
+    from core.messages.models import Identity, ItemState, Lane, Message, ThreadRef
     from database import db
     from database.sqlite import close_all_pools
     await db.initialize()

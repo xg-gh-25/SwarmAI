@@ -7,7 +7,7 @@ session: an action on the system's fixed list of what only the person may approv
 approved there, so it is left for the person, as in any unattended session. For a Bot that
 is the actions that reach outside as the person (§3.1 item 5, ``OUTWARD``): sending a reply
 (``send_reply``: the draft waits for the person to send it in the app; an automatic reply is
-sent by a program after its own checks, ``core.inbox.auto_reply``, never by a Bot's session) and what
+sent by a program of a plugin after its own checks, ``manifest.SENDS``, never by a Bot's session) and what
 the plugins declare as going out in the person's name (``manifest.Action``, ``as_you``). Such an action
 runs only when the person made the choice its manifest names, for this Bot (``facts[<choice>]``, read by
 the executor from the protected store, ``core.bots.store.chosen``): that one yes/no is the person's approval

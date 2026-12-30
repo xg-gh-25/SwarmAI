@@ -29,7 +29,7 @@ from core import process_group
 from bot_plugins.review import sources as review_inputs
 from core.bots import actions, inputs, ledger, plugins, record_hashes, runner, store
 from core.bots.definition import load_bot
-from core.inbox.auto_reply import settings
+from bot_plugins.inbox.auto_reply import settings
 from tests.caller_helpers import with_caller
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -167,7 +167,7 @@ def test_every_bot_can_tell_the_person_something_when_the_inbox_does_not_load(ro
     said = _python(root, """
         import asyncio, json
         async def start():
-            from core.inbox import to_person
+            from core.messages import to_person
             from core.bots import dm, plugins
             to_person.install()
             plugins.start_all()
@@ -188,8 +188,8 @@ def test_a_command_of_its_own_finds_every_source_and_its_bot(root):
         plugin.write_text("raise RuntimeError('broken')\n")
     said = _python(root, """
         import asyncio, json
-        from core.inbox import store, submit
-        from core.inbox.owners import owner_of, where
+        from core.messages import store, submit
+        from core.messages.owners import owner_of, where
         def row(kind, backend):
             return {"id": kind, "kind": kind, "backend": backend, "category": "conversation",
                     "config": json.dumps({"host": "imap.example.com", "username": "me@example.com"})}
@@ -316,7 +316,7 @@ def test_an_action_nobody_declared_is_refused(name, thread):
 
 
 async def test_nothing_is_sent_by_itself_without_a_declaration_and_the_persons_choice(ws):
-    from core.inbox import send
+    from core.messages import send
     settings.save(mode="on")
     for origin, code in (("auto:something", "not_declared"), ("submit:job", "not_declared"), ("", "not_declared"),
                          ("inbox-reply", "not_declared")):
@@ -352,8 +352,8 @@ def test_the_prompt_a_review_begins_with_is_the_one_declared():
 # ── the recent items of the feeds ──
 
 async def test_the_recent_feed_items_are_there_without_the_feeds_plugin(monkeypatch):
-    from core.inbox import recent, store as messages
-    from core.inbox.models import Lane
+    from core.messages import recent, store as messages
+    from core.messages.models import Lane
     from database import db
     from tests import inbox_fakes as fx
     await fx.clear()

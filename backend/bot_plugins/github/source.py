@@ -49,8 +49,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, ClassVar, Optional
 from urllib.parse import quote, urlparse
 
-from core.inbox.gh import Runner, run_gh
-from core.inbox.models import (
+from core.messages.gh import Runner, run_gh
+from core.messages.models import (
     Identity,
     Message,
     PullResult,
@@ -60,8 +60,8 @@ from core.inbox.models import (
     Thread,
     ThreadRef,
 )
-from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig, register_source
-from core.inbox.sources.common import (
+from core.messages.sources.base import SendFailed, SourceAuthError, SourceConfig, register_source
+from core.messages.sources.common import (
     DEFAULT_PULL_BUDGET_S,
     BudgetExhausted,
     Deadline,
@@ -79,7 +79,7 @@ from core.inbox.sources.common import (
 logger = logging.getLogger(__name__)
 
 KIND = "github"
-#: it is reached with the login of a command on this machine (core.inbox.connect)
+#: it is reached with the login of a command on this machine (core.messages.connect)
 LOGIN = ("gh", "GitHub CLI (gh)")
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+(\?[A-Za-z0-9_.=&:%+-]*)?$")
@@ -505,7 +505,7 @@ class GitHubSource:
     async def thread_state(self, ref: ThreadRef) -> Optional[dict]:
         """``{"closed", "title"}`` of an issue, pull request or discussion now; None when the
         reference names none or it is not found (what a proposed reply is checked against,
-        ``core.inbox.runner``)."""
+        ``core.messages.runner``)."""
         repo, number, kind = self._parts(ref)
         if number is None or kind == "none":
             return None

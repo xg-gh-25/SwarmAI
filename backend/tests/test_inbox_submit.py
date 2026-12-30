@@ -1,4 +1,4 @@
-"""``inbox submit`` (core/inbox/submit.py) and its CLI (design §4, §8, §11 #9 and #15).
+"""``inbox submit`` (core/messages/submit.py) and its CLI (design §4, §8, §11 #9 and #15).
 
 - A submitted item is PROPOSED only, never REPLY, and only after source.thread confirms
   the thread exists, can be replied to, and the person is in it or it is public.
@@ -13,8 +13,8 @@ import json
 
 import pytest
 
-from core.inbox import submit
-from core.inbox.models import ReplyTarget
+from core.messages import submit
+from core.messages.models import ReplyTarget
 from tests import inbox_fakes as fx
 
 

@@ -15,6 +15,6 @@ INPUTS = {
 }
 
 #: automatic replies. Changed outside the page it reads as off and is set aside
-#: (``core.inbox.auto_reply.settings``): never a record a confirm keeps, or confirming would turn them on
+#: (``bot_plugins.inbox.auto_reply.settings``): never a record a confirm keeps, or confirming would turn them on
 CHOICES = {"auto_reply": {"file": "auto_reply.json", "stops": False, "yes": ("mode", "on")}}
 SENDS = {"inbox-reply": ("inbox", "auto_reply")}

@@ -1,4 +1,4 @@
-"""④ The drafter hook (core/inbox/drafts.py): make_draft takes the research notes a Bot
+"""④ The drafter hook (core/messages/drafts.py): make_draft takes the research notes a Bot
 wrote for the thread, fenced as data with their Brain and unit; without notes the prompt
 is exactly as before (design §4 ④)."""
 from __future__ import annotations
@@ -7,8 +7,8 @@ import asyncio
 import inspect
 import re
 
-from core.inbox import drafts
-from core.inbox.models import Identity, Thread
+from core.messages import drafts
+from core.messages.models import Identity, Thread
 from tests import inbox_fakes as fx
 
 

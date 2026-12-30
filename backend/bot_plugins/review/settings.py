@@ -23,8 +23,8 @@ def crux_refusal(exc: BaseException) -> str:
     ``REASON_CHARS``; a server that cannot start or answered with an error, and anything
     unexpected, in fixed words (the log has the detail)."""
     from bot_plugins.review.review_sources.crux import ServerError
-    from core.inbox.sources.base import SourceAuthError
-    from core.inbox.sources.common import SourceUnavailable
+    from core.messages.sources.base import SourceAuthError
+    from core.messages.sources.common import SourceUnavailable
     from core.mcp_stdio_client import McpUnavailable
     if isinstance(exc, SourceAuthError):
         text = f"{exc} ({exc.fix})" if exc.fix else str(exc)

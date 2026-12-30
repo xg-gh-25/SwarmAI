@@ -1,12 +1,12 @@
 """What the Inbox does while messages are collected (``core.bots.contract.Messages``).
 
 - Messages that begin with the mark of a colleague's assistant are completed with whose account they
-  come from, and shown as the assistant's (``core.inbox.assistants``).
+  come from, and shown as the assistant's (``assistants``).
 - The person's own messages go, in memory only, to the Bots' open loops, with the others' without their
-  text (``core.inbox.open_loops``; design 2026-11-27-bots §8.2 C).
-- Once a pull of its own channels is stored: its open items are followed (``core.inbox.follow_up``:
+  text (``open_loops``; design 2026-11-27-bots §8.2 C).
+- Once a pull of its own channels is stored: its open items are followed (``follow_up``:
   answered elsewhere, by a reaction, or moved on), the groups' entries brought up to date
-  (``core.inbox.groups``) and the automatic replies woken (``core.inbox.auto_reply.engine``, tasks of their own).
+  (``groups``) and the automatic replies woken (``auto_reply.engine``, tasks of their own).
 - A row of what waits for a reply says what the automatic replies do about it (``auto_reply.views``).
 
 Public: ``MESSAGES``.
@@ -16,18 +16,19 @@ from __future__ import annotations
 import logging
 from typing import Mapping
 
+from bot_plugins.inbox import assistants, follow_up, groups
+from bot_plugins.inbox.auto_reply import engine as auto_reply, views
 from core.bots.contract import Messages
-from core.inbox import assistants, follow_up, groups, store
-from core.inbox.auto_reply import engine as auto_reply, views
-from core.inbox.owners import INBOX, owner_of
-from core.inbox.profile import user_profile
-from core.inbox.sources.common import operation_budget
+from core.messages import store
+from core.messages.owners import INBOX, owner_of
+from core.messages.profile import user_profile
+from core.messages.sources.common import operation_budget
 
 logger = logging.getLogger(__name__)
 
 
 async def _stored(row: dict, me, own: list, others: list) -> int:
-    from core.inbox.open_loops import hand_off
+    from bot_plugins.inbox.open_loops import hand_off
     if owner_of(row["kind"]) == INBOX:      # the Inbox Bot reads its own sources only
         return await hand_off(row["id"], me, own, others)
     if others:

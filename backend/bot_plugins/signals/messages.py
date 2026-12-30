@@ -20,10 +20,10 @@ from typing import Mapping, Optional
 
 from bot_plugins.signals import trends
 from core.bots.contract import Messages
-from core.inbox import store
-from core.inbox.models import Lane, SourceCategory, SourceHealth
-from core.inbox.profile import user_profile
-from core.inbox.recent import TREND_ROWS
+from core.messages import store
+from core.messages.models import Lane, SourceCategory, SourceHealth
+from core.messages.profile import user_profile
+from core.messages.recent import TREND_ROWS
 from core.ui_language import text
 
 logger = logging.getLogger(__name__)

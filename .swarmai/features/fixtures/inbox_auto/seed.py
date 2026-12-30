@@ -1,4 +1,4 @@
-"""An Inbox Bot that answers by itself (core/inbox/auto_reply), for the walk that stops a reply
+"""An Inbox Bot that answers by itself (bot_plugins/inbox/auto_reply), for the walk that stops a reply
 and marks another wrong (start state ``inbox-auto``, targets/app.yaml). The Bot from its template,
 automatic replies on for two people named (there is no people directory), one Slack channel, and
 one message in each place a decision can be: about to go out, held, answered, in the trial.
@@ -17,9 +17,9 @@ from datetime import timedelta
 async def seed() -> None:
     from config import get_swarmws
     from bot_plugins.inbox.template import seed_inbox_bot
-    from core.inbox import send, store
-    from core.inbox.auto_reply import settings as person
-    from core.inbox.models import Identity, ItemState, Lane, Message, ThreadRef
+    from core.messages import send, store
+    from bot_plugins.inbox.auto_reply import settings as person
+    from core.messages.models import Identity, ItemState, Lane, Message, ThreadRef
     from database import db
     from database.sqlite import close_all_pools
     await db.initialize()

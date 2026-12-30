@@ -589,7 +589,7 @@ class ChannelGateway:
     def connected_slack_adapter(self) -> Optional[ChannelAdapter]:
         """The running Slack adapter that is connected now (``socket_ready``), the first by
         channel id; None when there is none. A Bot's message to the person goes through it
-        when there is one (core.inbox.bot_input)."""
+        when there is one (core.messages.to_person)."""
         for channel_id in sorted(self._adapters):
             adapter = self._adapters.get(channel_id)
             ready = getattr(adapter, "socket_ready", None)

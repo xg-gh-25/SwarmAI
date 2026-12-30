@@ -156,8 +156,8 @@ def run_knowledge(argv: "list[str]", prog: str = "knowledge") -> int:
 def run_inbox(argv: "list[str]") -> int:
     """``inbox submit``: jobs and skills hand the Inbox a proposed reply, or a record of
     one they sent; ``inbox draft``: a chat saves the reply it finished with the person
-    (core/inbox/submit.py). There is no HTTP route for either."""
-    from core.inbox.submit import main as inbox_main
+    (core/messages/submit.py). There is no HTTP route for either."""
+    from core.messages.submit import main as inbox_main
     return inbox_main(argv)
 
 

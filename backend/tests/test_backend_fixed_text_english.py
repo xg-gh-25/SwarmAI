@@ -34,14 +34,14 @@ MODULES = (
     "jobs/handlers/brain_mistake_audit.py",
     "core/ingestion/worker.py",
     "core/ui_language.py",
-    "core/inbox/store.py",
-    "core/inbox/drafts.py",
-    "core/inbox/submit.py",
-    "core/inbox/connect.py",
+    "core/messages/store.py",
+    "core/messages/drafts.py",
+    "core/messages/submit.py",
+    "core/messages/connect.py",
     "bot_plugins/github/source.py",
-    "core/inbox/sources/mail.py",
-    "core/inbox/sources/slack.py",
-    "core/inbox/sources/common.py",
+    "core/messages/sources/mail.py",
+    "core/messages/sources/slack.py",
+    "core/messages/sources/common.py",
     "bot_plugins/signals/feeds/weibo_trending.py",
     "core/output_degeneration.py",
     "core/streaming_orchestrator.py",
@@ -71,15 +71,15 @@ EXCEPTIONS = {
         "the outcome keys stored in the monthly report JSON and read by "
         "core/ingestion/cognition_level.py and the Cognition Level panel, which shows "
         "them through i18n; the report shows OUTCOME_LABELS",
-    ("core/inbox/sources/common.py", "_QUOTE_HEADERS"):
+    ("core/messages/sources/common.py", "_QUOTE_HEADERS"):
         "patterns matching the quote headers Chinese mail clients write; matched, never shown",
-    ("core/inbox/sources/common.py", "_FROM_LINE"):
+    ("core/messages/sources/common.py", "_FROM_LINE"):
         "the sender line of a Chinese mail client's quoted header; matched, never shown",
-    ("core/inbox/sources/common.py", "_SENT_LINE"):
+    ("core/messages/sources/common.py", "_SENT_LINE"):
         "the date line of a Chinese mail client's quoted header; matched, never shown",
-    ("core/inbox/sources/mail.py", "_BANNER_WORDS"):
+    ("core/messages/sources/mail.py", "_BANNER_WORDS"):
         "external-sender banner words in Chinese mail; matched to strip the banner, never shown",
-    ("core/inbox/sources/mail.py", "_REPLY_PREFIX"):
+    ("core/messages/sources/mail.py", "_REPLY_PREFIX"):
         "the reply prefix Chinese mail clients put on a subject; matched, never shown",
     ("core/swarm_out_wake.py", "LEGACY_MARKERS"):
         "the wake markers transcripts written before they became English still start with; "

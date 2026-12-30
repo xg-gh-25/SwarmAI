@@ -122,7 +122,7 @@ def _ask(prompt: str) -> dict:
 
 
 def _prompt(finding: dict, text: str) -> str:
-    from core.inbox.prompts import ExternalFence, clip
+    from core.messages.prompts import ExternalFence, clip
     comment = "\n\n".join(x for x in (str(finding.get("title") or ""), clip(str(finding.get("body") or ""), 6000)) if x)
     fence = ExternalFence.for_texts([comment, text, str(finding.get("file"))])
     lines = finding.get("line")
@@ -325,8 +325,8 @@ async def run(bot_id: str, *, now: Optional[datetime] = None) -> int:
     from core import executors
     from bot_plugins.review import review_live, review_table
     from core.bots import ledger, model_gate, store
-    from core.inbox.sources.base import SourceAuthError
-    from core.inbox.sources.common import RateLimited
+    from core.messages.sources.base import SourceAuthError
+    from core.messages.sources.common import RateLimited
     now = now or datetime.now(timezone.utc)
     if await executors.run_in("io", model_gate.blocked):
         return 0

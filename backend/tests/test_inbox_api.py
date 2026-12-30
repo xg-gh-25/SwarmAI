@@ -24,8 +24,8 @@ import pytest
 import yaml
 
 from bot_plugins.signals import routes as feeds_routes, schemas as feeds_contract
-from core.inbox import drafts, runner, store
-from core.inbox.models import Lane
+from core.messages import drafts, runner, store
+from core.messages.models import Lane
 from routers.inbox import router
 from schemas import inbox as contract
 from tests import inbox_fakes as fx
@@ -169,7 +169,7 @@ async def test_a_draft_says_who_it_was_written_for_without_asking_the_source(env
     """The recipient the draft kept comes with it; the source is not opened for it. A send with
     its fingerprint is checked against the source like any other: the same recipient goes out,
     a changed one is refused and sends nothing."""
-    from core.inbox import store
+    from core.messages import store
     fake, http, _made, _cfg = env
     item = await fx.add_item()
     await http.get(f"/api/inbox/items/{item['id']}/draft")
@@ -310,7 +310,7 @@ async def test_item_actions(env):
 
 
 async def test_refresh_and_retry_pull_now(env, monkeypatch):
-    from core.inbox import triage
+    from core.messages import triage
     fake, http, _made, _cfg = env
     monkeypatch.setattr(triage, "rule_lane", lambda m, me, c, quiet=frozenset(): triage.RuleVerdict(Lane.REPLY, Lane.AWARE))
 

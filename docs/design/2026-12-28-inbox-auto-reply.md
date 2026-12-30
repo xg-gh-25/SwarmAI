@@ -6,9 +6,9 @@ status: active
 ---
 # The Inbox Bot answers by itself, only when it is certain
 
-Status: in force. Code: `backend/core/inbox/auto_reply/` (one file per concern, listed in its
-`__init__.py`), `backend/routers/inbox_auto.py`, `backend/core/inbox/send.py`,
-`desktop/src/components/bots/AutoReply.tsx`, `desktop/src/components/bots/AutoReplySettings.tsx`.
+Status: in force. Code: `backend/bot_plugins/inbox/auto_reply/` (one file per concern, listed in its
+`__init__.py`), `backend/bot_plugins/inbox/routes.py`, `backend/core/messages/send.py`,
+`desktop/src/botPlugins/inbox/AutoReply.tsx`, `desktop/src/botPlugins/inbox/AutoReplySettings.tsx`.
 
 ## What it is
 
@@ -145,7 +145,7 @@ on     held | waiting (2 min) -> sending -> done
   whether the message still waits on a reply (the person may have moved it to "just know", or muted
   the sender) and whether the channel is still on. Lines 4 and 6 are not repeated: they judged a
   text that must be unchanged.
-- **The one send path.** `core.inbox.send.send_item` sends, as it does for the person: recipient
+- **The one send path.** `core.messages.send.send_item` sends, as it does for the person: recipient
   read again and compared, credentials looked for, the send reserved before it is handed over. The
   origin `auto:inbox-reply` tells it apart, and no route can set it.
 - **One winner.** Leaving `waiting` is one conditional statement in the database. Of Stop, Off, a

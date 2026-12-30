@@ -1,4 +1,4 @@
-"""Inbox runner (core/inbox/runner.py), with a fake source and fake triage.
+"""Inbox runner (core/messages/runner.py), with a fake source and fake triage.
 
 - Runs in daemon and subprocess mode by the backend that owns backend.json; never on a
   Hive or in dev (design §11 #12), and main.py starts it through that predicate.
@@ -20,11 +20,11 @@ from pathlib import Path
 
 import pytest
 
-from core.inbox.profile import user_profile
+from core.messages.profile import user_profile
 from bot_plugins.signals import messages as signals
-from core.inbox import runner, send, store, triage
-from core.inbox.models import Lane, SendReceipt, TriageResult
-from core.inbox.sources.base import SourceAuthError
+from core.messages import runner, send, store, triage
+from core.messages.models import Lane, SendReceipt, TriageResult
+from core.messages.sources.base import SourceAuthError
 from tests import inbox_fakes as fx
 
 
@@ -286,7 +286,7 @@ async def test_runner_keeps_running_when_recovery_fails(env, monkeypatch):
 
 async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
     from bot_plugins.signals import trends
-    from core.inbox.models import Lane as L
+    from core.messages.models import Lane as L
     from database import db
     await fx.add_source("s2")
     for sid in ("s1", "s2"):
@@ -321,7 +321,7 @@ async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
 
 async def test_the_pick_is_given_the_whole_day_not_its_newest_two_hundred(env, monkeypatch):
     from bot_plugins.signals import trends
-    from core.inbox.models import Lane as L
+    from core.messages.models import Lane as L
     from database import db
     rows = []
     for i in range(230):
@@ -343,7 +343,7 @@ async def test_the_pick_is_given_the_whole_day_not_its_newest_two_hundred(env, m
 
 async def test_a_slow_trend_summary_never_holds_a_pull(env, monkeypatch):
     from bot_plugins.signals import trends
-    from core.inbox.models import Lane as L
+    from core.messages.models import Lane as L
     from database import db
     row = store.message_to_item_row("s1", fx.msg("t", thread=9), L.TREND, None)
     row.update(received_at=store.ts(store.now()), source_kind="feed:rss")
@@ -367,7 +367,7 @@ async def test_a_slow_trend_summary_never_holds_a_pull(env, monkeypatch):
 
 async def test_a_summary_that_never_answers_is_bounded(env, monkeypatch):
     from bot_plugins.signals import trends
-    from core.inbox.models import Lane as L
+    from core.messages.models import Lane as L
     from database import db
     row = store.message_to_item_row("s1", fx.msg("t", thread=9), L.TREND, None)
     row.update(received_at=store.ts(store.now()), source_kind="feed:rss")
@@ -458,7 +458,7 @@ def test_the_profile_names_the_app_language_when_the_app_has_set_one(monkeypatch
 async def test_every_call_of_a_pull_runs_within_the_pulls_budget(env):
     """whoami, can_send and the pull itself share the source's pull budget, so a server
     that hangs before the pull cannot hold the pull lock past it."""
-    from core.inbox.sources.common import call_timeout
+    from core.messages.sources.common import call_timeout
     fake, _, _ = env
     await fx.add_source(config={"pull_budget_s": 40})
     seen: dict = {}
@@ -483,7 +483,7 @@ async def test_every_call_of_a_pull_runs_within_the_pulls_budget(env):
 
 
 async def test_a_source_that_hangs_before_the_pull_fails_at_the_budget(env):
-    from core.inbox.sources.common import call_timeout
+    from core.messages.sources.common import call_timeout
     fake, _, _ = env
     await fx.add_source(config={"pull_budget_s": 0.2})
 

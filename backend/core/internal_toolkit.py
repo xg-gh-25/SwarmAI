@@ -87,7 +87,7 @@ Each of ``cert_mint``, ``session_check`` and ``mounts`` may be declared alone; t
 whole by every reader, so a value one of them cannot use makes all of them refuse it.
 
 A toolkit may bring the company's people directory, asked who is a leader of the person before
-an automatic reply is sent (``core.inbox.auto_reply.directory`` has the contract)::
+an automatic reply is sent (``bot_plugins.inbox.auto_reply.directory`` has the contract)::
 
     [people_directory]
     lookup = "bin/people-lookup"

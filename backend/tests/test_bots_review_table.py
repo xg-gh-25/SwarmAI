@@ -803,7 +803,7 @@ def test_a_change_merged_after_its_review_counts_as_merged(client, monkeypatch, 
 
 
 def test_the_measures_ask_a_source_whose_login_expired_once(client, monkeypatch):
-    from core.inbox.sources.base import SourceAuthError
+    from core.messages.sources.base import SourceAuthError
     asked = []
 
     class SignedOut:

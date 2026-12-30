@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from core.inbox.models import ThreadRef
-from core.inbox.sources.base import SendFailed, SourceAuthError, SourceConfig
+from core.messages.models import ThreadRef
+from core.messages.sources.base import SendFailed, SourceAuthError, SourceConfig
 from bot_plugins.github.source import GitHubSource, create
 from tests.inbox_source_fakes import FakeGh
 
@@ -213,7 +213,7 @@ async def test_gh_is_killed_on_timeout_and_on_cancel(monkeypatch):
     import asyncio as aio
     import sys
 
-    from core.inbox import gh as gh_mod
+    from core.messages import gh as gh_mod
 
     procs = []
     real = aio.create_subprocess_exec
@@ -302,7 +302,7 @@ async def test_a_slow_gh_reply_is_sent():
 
 
 async def test_a_gh_reply_with_no_time_left_is_not_sent():
-    from core.inbox.sources.common import operation_budget
+    from core.messages.sources.common import operation_budget
     gh = _routes()
     issue = ThreadRef("github", {"host": "", "repo": "acme/widgets", "subject": "Issue", "number": 7, "kind": "issue"})
     with operation_budget(0):

@@ -16,10 +16,10 @@ import pytest
 import yaml
 
 from bot_plugins.signals import messages as signals
-from core.inbox import runner, store, triage
+from core.messages import runner, store, triage
 from bot_plugins.signals.feeds import ADAPTER_MAP, GROWING_SCORE, github_rising, github_trending, hacker_news, hugging_face
-from core.inbox.models import Lane, Message, ThreadRef, TriageResult
-from core.inbox.sources.base import SourceConfig
+from core.messages.models import Lane, Message, ThreadRef, TriageResult
+from core.messages.sources.base import SourceConfig
 from bot_plugins.signals.source import AllFeedsSource
 from jobs.models import DEFAULT_MEMBERS, Feed, FeedType, RawSignal
 from tests import inbox_fakes as fx

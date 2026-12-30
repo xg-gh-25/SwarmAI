@@ -33,7 +33,10 @@ SHARED = frozenset({
     "core.bots.executor",           # the ledger's one writer
     "core.bots.inputs",             # what an input gives a Bot
     "core.bots.ledger",             # what a Bot did
+    "core.bots.loops",              # what a Bot promised or waits for
     "core.bots.model_gate",         # waiting for a model that cannot be reached
+    "core.bots.plugins",            # a Bot that did not start, as a route says it
+    "core.bots.record_hashes",      # a choice's file, as the person's route wrote it (manifest.Choice.stops)
     "core.bots.research",           # a session that only reads, and what the Brains say
     "core.bots.runner",             # how a Bot stands now
     "core.bots.store",              # a Bot's protected records
@@ -42,26 +45,39 @@ SHARED = frozenset({
     "core.caller_identity",         # who asks: the person, their chat, someone else
     "core.caller_policy",           # what a job may not do
     "core.cjk_index",               # words of a text without spaces
+    "core.code_host_profiles",      # a command a toolkit declares
     "core.daemon_api",              # a command asks the running backend
     "core.data_safety",             # a file that cannot be read is set aside, never overwritten
     "core.executors",               # blocking work off the event loop
     "core.feature_map.runtime",     # the pinned Node and browser
     "core.http_client",             # the one client for addresses from outside
-    "core.inbox.gh",                # one call of the GitHub CLI
-    "core.inbox.heat",              # how hot a feed item is
-    "core.inbox.models",            # a message, a thread, a source
-    "core.inbox.owners",            # whose a message is
-    "core.inbox.profile",           # the person's profile, for a model
-    "core.inbox.prompts",           # strangers' text, fenced and cut
-    "core.inbox.recent",            # the recent items of the feeds
-    "core.inbox.runner",            # collecting messages
-    "core.inbox.sources.base",      # what a message source is
-    "core.inbox.sources.common",    # the time and the tools of a source
-    "core.inbox.standing",          # how a Bot stands that only reads
-    "core.inbox.store",             # the messages kept
+    "core.internal_toolkit",        # where a company's toolkit is
     "core.mcp_config_loader",       # which MCP servers are set up
     "core.mcp_stdio_client",        # one call of an MCP server
+    "core.memory_index",            # how well texts match words
+    "core.messages.agenda",         # when something falls due, and what is one thing to do
+    "core.messages.answered",       # an item the person answered outside the app
+    "core.messages.drafting",       # one draft of a reply
+    "core.messages.feedback",       # what the person did with an item
+    "core.messages.gh",             # one call of the GitHub CLI
+    "core.messages.groups",         # the mark of a group's entry
+    "core.messages.heat",           # how hot a feed item is
+    "core.messages.models",         # a message, a thread, a source
+    "core.messages.owners",         # whose a message is
+    "core.messages.profile",        # the person's profile, for a model
+    "core.messages.prompts",        # strangers' text, fenced and cut
+    "core.messages.recent",         # the recent items of the feeds
+    "core.messages.runner",         # collecting messages
+    "core.messages.send",           # the one way a message goes out
+    "core.messages.sources.base",   # what a message source is
+    "core.messages.sources.common",  # the time and the tools of a source
+    "core.messages.sources.mail",   # the server a mail source is reached through
+    "core.messages.standing",       # how a Bot stands that only reads
+    "core.messages.store",          # the messages kept
+    "core.messages.to_person",      # what a Slack user id looks like
     "core.process_group",           # a process that ends with the backend
+    "core.project_agent",           # the name of the General Brain
+    "core.project_agent_ddd",       # what a Brain says may be shared
     "core.project_agent_session",   # where a Brain's folder is
     "core.resource_monitor",        # whether one more session fits this machine
     "core.session_registry",        # the sessions that run now
@@ -81,19 +97,7 @@ SHARED = frozenset({
 #: The files of a plugin that still stand in the shared folders: they move into it, and their line
 #: goes then. Such a file may use its plugin, and only its plugin may use it but for what is
 #: named with it.
-STILL_OUTSIDE = {
-    "inbox": {
-        "core.inbox.assistants", "core.inbox.bot_input", "core.inbox.calendar_input", "core.inbox.open_loops",
-        *(f"core.inbox.auto_reply{m}" for m in ("", ".directory", ".engine", ".facts", ".lines", ".questions",
-                                                ".settings", ".views", ".writer")),
-        "core.inbox.sources.calendar", "routers.inbox_auto",
-        # they stay for what every source needs of them (closing what was answered, dates, the mark of a
-        # group's entry); what the Inbox does with them moves
-        "core.inbox.agenda", "core.inbox.follow_up", "core.inbox.groups",
-    },
-}
-#: of those, what the shared code uses too
-STAYS = {"core.inbox.agenda", "core.inbox.follow_up", "core.inbox.groups"}
+STILL_OUTSIDE: dict[str, set[str]] = {}
 
 
 def _imports(path: Path) -> list[tuple[int, str, list[str]]]:
@@ -125,7 +129,7 @@ def _named(module: str, names: list[str]) -> set[str]:
 def shared_code_that_knows_a_plugin(path: Path) -> list[str]:
     rel, out = path.relative_to(BACKEND).as_posix(), []
     own = next((name for name, files in STILL_OUTSIDE.items() if _module(path) in files), "")
-    theirs = set().union(*(files for name, files in STILL_OUTSIDE.items() if name != own)) - STAYS
+    theirs = set().union(*(files for name, files in STILL_OUTSIDE.items() if name != own))
     for line, module, names in _imports(path):
         if own and all(n.startswith(f"{PLUGINS}.{own}") for n in _named(module, names)):
             continue
@@ -182,8 +186,8 @@ def test_nothing_is_listed_that_no_plugin_uses():
     ("main.py", "def f():\n    import bot_plugins.publishing.store"),
     ("main.py", "from bot_plugins import PLUGINS"),
     (READS_THE_LIST, "from bot_plugins import PLUGINS, publishing"),
-    ("core/inbox/runner.py", "def f():\n    from core.inbox.auto_reply import engine"),
-    ("core/inbox/bot_input.py", "from bot_plugins.review import review"),
+    ("core/messages/runner.py", "def f():\n    from bot_plugins.inbox.auto_reply import engine"),
+    ("core/bots/runner.py", "from bot_plugins.review import review"),
 ])
 def test_a_shared_file_with_a_plugin_in_it_is_found(tmp_path, monkeypatch, where, code):
     assert shared_code_that_knows_a_plugin(_write(tmp_path, monkeypatch, where, code))
@@ -192,14 +196,12 @@ def test_a_shared_file_with_a_plugin_in_it_is_found(tmp_path, monkeypatch, where
 @pytest.mark.parametrize("where, code, fine", [
     ("bot_plugins/a/x.py", "import json\nfrom PIL import Image\nfrom core import executors\nfrom core.bots import dm", True),
     ("bot_plugins/a/x.py", "from bot_plugins.a import store\nfrom . import store\nfrom .store import S\nfrom bot_plugins import a", True),
-    ("bot_plugins/a/x.py", "from core.inbox import store", True),
-    ("bot_plugins/a/x.py", "from core.inbox import send", False),
-    ("bot_plugins/a/x.py", "from core.inbox.submit import submit", False),
-    ("bot_plugins/a/x.py", "from core.inbox import bot_input", False),
-    ("bot_plugins/inbox/x.py", "from core.inbox import bot_input", True),
+    ("bot_plugins/a/x.py", "from core.messages import store", True),
+    ("bot_plugins/a/x.py", "from core.messages import connect", False),
+    ("bot_plugins/a/x.py", "from core.messages.submit import submit", False),
     ("bot_plugins/a/x.py", "from core import executors, session_unit", False),
     ("bot_plugins/a/x.py", "import core.session_unit", False),
-    ("bot_plugins/a/x.py", "def f():\n    from core.bots import record_hashes", False),
+    ("bot_plugins/a/x.py", "def f():\n    from core.bots import definition_io", False),
     ("bot_plugins/a/x.py", "from bot_plugins.b import store", False),
     ("bot_plugins/a/x.py", "from bot_plugins import b", False),
     ("bot_plugins/a/x.py", "from ..b import store", False),
@@ -215,10 +217,10 @@ def test_what_a_plugin_may_import(tmp_path, monkeypatch, where, code, fine):
 # ── the shared code asks no Bot who it is ──
 
 #: the shared code of the Bots and the messages; the names a plugin declares are ordinary words elsewhere
-ASKS = ("core/bots", "core/inbox", "routers/bots.py", "routers/inbox.py", "schemas/inbox.py", "core/human_settings.py",
+ASKS = ("core/bots", "core/messages", "routers/bots.py", "routers/inbox.py", "schemas/inbox.py", "core/human_settings.py",
         "core/person_rows.py")
 #: a comparison with a word that only looks like a plugin's name
-OTHER_WORDS = {("core/inbox/sources/mail.py", "auto_reply")}      # a value of the mail header Precedence
+OTHER_WORDS = {("core/messages/sources/mail.py", "auto_reply")}      # a value of the mail header Precedence
 
 
 def _declared() -> set[str]:
@@ -246,7 +248,7 @@ def branches_on_a_bot(path: Path, names: set[str]) -> list[str]:
 
 
 def test_the_shared_code_does_not_ask_which_bot_it_is():
-    names, theirs = _declared(), set().union(*STILL_OUTSIDE.values()) - STAYS
+    names, theirs = _declared(), set().union(*STILL_OUTSIDE.values())
     assert {"inbox", "code_review", "github", "signals", "publish", "publish_review"} <= names
     files = [p for top in ASKS for p in ([BACKEND / top] if top.endswith(".py") else sorted((BACKEND / top).rglob("*.py")))
              if _module(p) not in theirs]

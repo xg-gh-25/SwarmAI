@@ -360,7 +360,7 @@ def _inbox_row(**kw):
 
 
 def inbox(mp, tmp):
-    from core.inbox import health
+    from core.messages import health
     # a naive time keeps its wall clock through astimezone(): the same text in any time zone
     mp.setattr(health, "stalled_since", lambda row: datetime(2026, 1, 2, 3, 4))
     mp.setattr(health, "plain_problem", lambda row: "timeout")

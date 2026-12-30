@@ -10,13 +10,13 @@ from datetime import datetime, timezone
 
 import pytest
 
-from core.inbox.models import ThreadRef
-from core.inbox.sources import credentials
-from core.inbox.sources.base import SourceConfig, registered_kinds
-from core.inbox.sources.common import ReadToolRefused, ToolGate, matches_sent, normalize_text, strip_mail_quotes
+from core.messages.models import ThreadRef
+from core.messages.sources import credentials
+from core.messages.sources.base import SourceConfig, registered_kinds
+from core.messages.sources.common import ReadToolRefused, ToolGate, matches_sent, normalize_text, strip_mail_quotes
 from bot_plugins.github.source import GitHubSource
-from core.inbox.sources.mail import ImapSmtpSource, OutlookMcpSource
-from core.inbox.sources.slack import SlackMcpSource, SlackWebSource
+from core.messages.sources.mail import ImapSmtpSource, OutlookMcpSource
+from core.messages.sources.slack import SlackMcpSource, SlackWebSource
 from tests import test_inbox_source_github as gh_t
 from tests import test_inbox_source_mail as mail_t
 from tests import test_inbox_source_slack as slack_t
@@ -25,7 +25,7 @@ from tests.inbox_source_fakes import FakeImap
 
 
 def test_the_loader_registers_all_kinds(monkeypatch):
-    from core.inbox import store
+    from core.messages import store
     monkeypatch.setattr(store, "_modules", None)   # inbox_fakes.install leaves it True
     store.source_modules()
 
@@ -179,7 +179,7 @@ def test_keychain_secret_goes_on_stdin_never_argv(monkeypatch):
 
 
 def test_auth_detection_reads_401_only_as_a_status():
-    from core.inbox.sources.common import looks_like_auth_failure
+    from core.messages.sources.common import looks_like_auth_failure
 
     assert looks_like_auth_failure("HTTP 401")
     assert looks_like_auth_failure("status: 401")
@@ -220,7 +220,7 @@ def test_a_source_family_must_list_the_arguments_of_every_tool():
     with pytest.raises(ValueError, match="no argument list"):
         CarelessMail(mail_t._cfg(), client=mail_t._outlook())
 
-    from core.inbox.sources.mail import _MailSource
+    from core.messages.sources.mail import _MailSource
 
     class NewMailFamily(_MailSource):  # a new family written from the base, lists forgotten
         READ_TOOLS = frozenset({"mail_list"})
@@ -232,7 +232,7 @@ def test_a_source_family_must_list_the_arguments_of_every_tool():
 
 def test_keychain_write_refuses_a_line_break_that_would_start_another_command(monkeypatch):
     """`security -i` runs one command per line; a newline in the value must never reach it."""
-    from core.inbox.sources import credentials
+    from core.messages.sources import credentials
 
     calls = []
     monkeypatch.setattr(credentials.subprocess, "run", lambda *a, **k: calls.append((a, k)))

@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 
 from core.bots import dm, executor, ledger, loops, reader, runner
 from core.bots.inputs import Participant
-from core.inbox.models import Identity, Message, SourceCategory, ThreadRef
+from core.messages.models import Identity, Message, SourceCategory, ThreadRef
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
 from tests.caller_helpers import NOT_PERSON, PERSON, with_caller
@@ -97,7 +97,7 @@ async def ingest(monkeypatch, messages):
     """One Inbox pull of *messages* through ``runner.ingest`` (triage faked, the Bots'
     check hint recorded, not run)."""
     from core.bots import triggers
-    from core.inbox import runner as inbox_runner, triage
+    from core.messages import runner as inbox_runner, triage
     from database import db
     events: list[str] = []
     monkeypatch.setattr(triggers, "check_now", lambda kind: events.append(kind))

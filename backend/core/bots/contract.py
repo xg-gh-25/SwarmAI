@@ -154,7 +154,7 @@ class Definition(Protocol):
 
 @dataclass(frozen=True)
 class Messages:
-    """What it does while messages are collected (``core.inbox.runner``)."""
+    """What it does while messages are collected (``core.messages.runner``)."""
     #: before the sources are read or listed: bring its source rows up to date; ``{source id: what its row says}``
     prepare: "Optional[Callable[[], Awaitable[Mapping[str, str]]]]" = None
     #: ``(source, messages, me)``: complete what was pulled before it is stored

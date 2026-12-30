@@ -20,7 +20,7 @@ import logging
 import time
 from typing import Any, Awaitable, Callable, Hashable, Optional
 
-from core.inbox.sources.common import RateLimited
+from core.messages.sources.common import RateLimited
 
 logger = logging.getLogger(__name__)
 

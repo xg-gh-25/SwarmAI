@@ -139,7 +139,7 @@ async def _bot(monkeypatch, tmp_path, fake=None):
     bf.install_recall(monkeypatch, {})
     bf.install_reader(monkeypatch, {})
     import json
-    from core.inbox import bot_input
+    from bot_plugins.inbox import bot_input
     _threads, cursor = await bot_input.InboxAdapter().pending(ib.BOT, None)
     # the Bot's first wake, two weeks ago (append_record stamps "now", so the line is
     # written as the ledger stores one): its readings are the baseline
@@ -174,7 +174,7 @@ async def test_the_report_rides_in_the_wake_message_once_a_week(tmp_path, monkey
 
 
 async def test_a_report_not_delivered_goes_with_the_next_wake(tmp_path, monkeypatch):
-    from core.inbox.sources.base import SendFailed
+    from core.messages.sources.base import SendFailed
     ws, fake = await _bot(monkeypatch, tmp_path,
                           fake=ib.FakeSlack(post_error=SendFailed("token revoked", fix="sign in")))
     await _wake_at(ws, MON)

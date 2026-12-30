@@ -24,7 +24,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from core import caller_claim, caller_identity, executors
-from core.inbox.caller import CallerRefused
+from core.caller import CallerRefused
 
 logger = logging.getLogger(__name__)
 

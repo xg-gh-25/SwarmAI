@@ -37,7 +37,7 @@ import pytest
 from bot_plugins.review import sources as review_inputs
 from core.bots import inputs, ledger, research, runner, store, triggers
 from core.bots.inputs import BotMessage, BotThread, Participant
-from core.inbox.sources.base import SourceAuthError
+from core.messages.sources.base import SourceAuthError
 from tests import bots_fixtures as bf
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
     BOT, FakeReview, _clean, change, install, make_workspace, ready, recall, reviews, session,
@@ -298,7 +298,7 @@ def test_a_source_that_never_answers_is_offline_within_the_connect_time(tmp_path
 
 async def test_the_inbox_bot_is_woken_by_an_item_past_its_cursor_after_a_killed_wake(tmp_path, monkeypatch):
     from core import unattended
-    from core.inbox import bot_input
+    from bot_plugins.inbox import bot_input
     from tests import inbox_bot_fixtures as ib
     from tests import inbox_fakes as fx
     await fx.clear()

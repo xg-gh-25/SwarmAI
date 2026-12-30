@@ -807,7 +807,7 @@ class SlackChannelAdapter(ChannelAdapter):
     def own_ids(self) -> tuple[str, ...]:
         """The ids this bot posts as (its user id, and its bot id when auth.test gave one):
         the Inbox keeps them so the bot's own messages, pulled back from the person's DM
-        with it, are never Inbox items (``core.inbox.store.delivery_bot_ids``)."""
+        with it, are never Inbox items (``core.messages.store.delivery_bot_ids``)."""
         return tuple(i for i in (self._bot_user_id, self._bot_id) if i)
 
     async def update_message(

@@ -1,4 +1,4 @@
-"""The Outlook calendar connector (core/inbox/sources/calendar.py, design 2026-11-27-bots §19).
+"""The Outlook calendar connector (bot_plugins/inbox/outlook_calendar.py, design 2026-11-27-bots §19).
 
 R1: it reads the calendar through the Outlook mail source's own MCP server, calls only
 ``calendar_view`` with date arguments named as the tool's schema names them, keeps facts
@@ -13,10 +13,10 @@ from datetime import date, timedelta, timezone
 
 import pytest
 
-from core.inbox import store
-from core.inbox.models import Identity
-from core.inbox.sources import calendar as cal
-from core.inbox.sources.common import ReadToolRefused, SourceUnavailable
+from core.messages import store
+from core.messages.models import Identity
+from bot_plugins.inbox import outlook_calendar as cal
+from core.messages.sources.common import ReadToolRefused, SourceUnavailable
 from tests import inbox_fakes as fx
 
 BODY = "Please paste the payroll export here before the call"

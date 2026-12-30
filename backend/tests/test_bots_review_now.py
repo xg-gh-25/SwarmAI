@@ -487,7 +487,7 @@ def test_a_fix_merged_after_the_person_said_not_fixed_is_judged(client, model, h
 
 
 def test_the_looks_are_bounded_and_a_failure_does_not_stop_the_rest(client, model, monkeypatch):
-    from core.inbox.sources.common import SourceUnavailable
+    from core.messages.sources.common import SourceUnavailable
     monkeypatch.setattr(after, "MAX_PER_ROUND", 2)
     src = Code(text=NEW)
     review_inputs.register_review_source("crux", src)

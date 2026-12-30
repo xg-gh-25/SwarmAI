@@ -203,7 +203,7 @@ def test_a_read_replaced_while_it_ran_reports_nothing(registered, monkeypatch):
     """set_alias re-registers crux while a read with the old options may still run: that
     read's failure must not come back over the new options' health."""
     import asyncio
-    from core.inbox.sources.base import SourceAuthError
+    from core.messages.sources.base import SourceAuthError
     monkeypatch.setattr(github.shutil, "which", lambda name: None)
 
     class New:
@@ -248,7 +248,7 @@ def test_a_replaced_source_stops_the_server_it_was_still_starting(state, monkeyp
     import asyncio
     import threading
     from core import mcp_stdio_client
-    from core.inbox.sources.common import SourceUnavailable
+    from core.messages.sources.common import SourceUnavailable
     started = threading.Event()
     go_on = threading.Event()
     made = []

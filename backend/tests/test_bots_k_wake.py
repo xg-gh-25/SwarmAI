@@ -74,7 +74,7 @@ def _records(kind: str, bot_id: str = BOT) -> list[dict]:
 # ── R7: follow-up drafts with the real Inbox adapter ────────────────────────
 
 async def test_waiting_loop_follow_up_draft_real_adapter(tmp_path, monkeypatch):
-    from core.inbox import bot_input
+    from bot_plugins.inbox import bot_input
     from database import db
     await fx.clear()
     ib.install_slack(monkeypatch, ib.FakeSlack(thread_messages=[ib.message("m0")]))
@@ -110,7 +110,7 @@ async def test_waiting_loop_follow_up_draft_real_adapter(tmp_path, monkeypatch):
 
 
 def test_open_loops_thread_id_matches_bot_input():
-    from core.inbox import bot_input, open_loops
+    from bot_plugins.inbox import bot_input, open_loops
     assert open_loops.thread_id("slack-1", "D0PRIYA01") == bot_input.thread_id("slack-1", "D0PRIYA01")
     # a loop recorded with the old id is read with the Inbox input's
     adapter = bot_input.InboxAdapter()

@@ -14,7 +14,7 @@ import hashlib
 
 import pytest
 
-from core.inbox import drafts
+from core.messages import drafts
 from schemas import inbox as contract
 from tests import inbox_fakes as fx
 from tests.caller_helpers import NOT_PERSON

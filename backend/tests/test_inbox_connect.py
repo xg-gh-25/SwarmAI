@@ -1,4 +1,4 @@
-"""Adding, configuring and removing Inbox sources (core/inbox/connect.py, /api/inbox/sources).
+"""Adding, configuring and removing Inbox sources (core/messages/connect.py, /api/inbox/sources).
 
 - The available list offers a configured MCP server only when its real tool list holds a
   shipped mapping's read tools, and gh only when its login works; already-added ones are
@@ -22,9 +22,9 @@ from typing import Optional
 
 import pytest
 
-from core.inbox import connect, store
-from core.inbox.models import Identity, SourceCategory
-from core.inbox.sources import base
+from core.messages import connect, store
+from core.messages.models import Identity, SourceCategory
+from core.messages.sources import base
 from core.mcp_stdio_client import McpProtocolError, McpServerSpec, McpUnavailable
 from tests import inbox_fakes as fx
 from tests.caller_helpers import NOT_PERSON
@@ -63,7 +63,7 @@ class ConnSource:
         self.cfg = cfg
 
     async def whoami(self) -> Identity:
-        from core.inbox.sources import credentials
+        from core.messages.sources import credentials
         token = credentials.read_secret(self.cfg.id, "user_token")
         error = self.behaviour.get("error")
         if error is not None:
@@ -88,7 +88,7 @@ async def env(monkeypatch):
     fx.install(fx.FakeSource())
     await fx.add_source()
     vault = Vault()
-    from core.inbox.sources import credentials
+    from core.messages.sources import credentials
     monkeypatch.setattr(credentials, "store_secret", vault.store)
     monkeypatch.setattr(credentials, "read_secret", vault.read)
     monkeypatch.setattr(credentials, "delete_secret", vault.delete)
@@ -146,7 +146,7 @@ def mcp_world(monkeypatch):
     """Four configured servers: a slack-mcp one under a person's own id, an Outlook one,
     one with unrelated tools and one that fails to start; listing is counted."""
     import core.mcp_stdio_client as mcp
-    from core.inbox.sources import mail, slack  # noqa: F401 - their MCP_FAMILIES are what match
+    from core.messages.sources import mail, slack  # noqa: F401 - their MCP_FAMILIES are what match
     tools = {
         "work-slack": ["search", "list_dms", "get_messages", "get_thread", "post_message", "extra"],
         "outlook": ["email_folders", "email_read", "email_search", "email_reply"],
@@ -220,7 +220,7 @@ async def test_the_real_layers_and_a_real_stdio_server_are_read(tmp_path, monkey
     """No fake between the MCP config files, the stdio client and the matching."""
     import json
     import sys
-    from core.inbox.sources import slack  # noqa: F401 - its MCP_FAMILIES is what matches
+    from core.messages.sources import slack  # noqa: F401 - its MCP_FAMILIES is what matches
     server = tmp_path / "server.py"
     server.write_text(
         "import json, sys\n"
@@ -449,7 +449,7 @@ async def test_delete_removes_items_drafts_sends_and_secrets(env):
 
 
 async def test_a_removal_during_a_long_pull_answers_busy_and_removes_nothing(env, monkeypatch):
-    from core.inbox import runner
+    from core.messages import runner
     from database import db
     _vault, http = env
     await fx.add_item("s1", "e1")

@@ -134,7 +134,7 @@ test_inbox_send.py  # Inbox send path: target_sha 409, one reply per double clic
 ci: test_inbox_auto_reply.py  # Inbox automatic replies: each of the seven lines alone leaves a draft, literal sources, leader rule and directory contract
 ci: test_inbox_auto_reply_send.py  # Inbox automatic replies: the wait, Stop, Off, a pause, a restart, a Slack timeout; one winner, nothing late, nothing twice
 test_inbox_auto_reply_routes.py  # /api/inbox/auto: every write is the person's; settings read as off unless their hash matches; one wrong goes back to Trial
-test_inbox_caller.py  # Inbox caller check on real loopback sockets: backend and its children refused, unknown peer refused
+test_caller.py  # the peer of a person-key claim: a vanished process is no peer, one spelling per address
 test_inbox_submit.py  # inbox submit: PROPOSED only after the thread check; --sent records without calling reply; CLI
 test_inbox_api.py  # /api/inbox: every contract route and model; draft on first read, own words only; refusal bodies; feed CRUD keeps its status codes; person-only routes refuse other callers, a job writes no feed
 test_inbox_connect.py  # Inbox sources: available list by real MCP tool lists and gh login, added only after whoami, secrets never returned or logged, delete removes items/drafts/sends

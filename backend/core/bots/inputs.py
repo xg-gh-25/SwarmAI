@@ -16,7 +16,7 @@ the status model and the default goal without code of its own:
 - ``connect()``: start its server or client and read who it is signed in as (one read):
   the runtime calls it at every backend start and again before it calls an unhealthy
   input healthy. It raises when the input cannot be read
-  (``core.inbox.sources.base.SourceAuthError`` with its ``fix`` for a sign-in the person
+  (``core.messages.sources.base.SourceAuthError`` with its ``fix`` for a sign-in the person
   must renew); returning is healthy;
 - ``outstanding(bot_id, cursor)`` -> int: how many items are past this Bot's *cursor*, read
   from the source's own list only (ids and versions: no content, no model call, cheap).
@@ -49,7 +49,7 @@ An adapter also answers:
   the Inbox gives the second); each one the executor puts into the research context is
   recorded in the ledger;
 - ``draft_reply(thread, notes)`` -> a short result line: prepare a reply in the app
-  (the Inbox: ``core.inbox.drafting.prepare_draft`` with the research notes); it never sends;
+  (the Inbox: ``core.messages.drafting.prepare_draft`` with the research notes); it never sends;
 - ``close_item(thread)`` -> a short result line: mark the thread's item done in the app.
 
 Two more an adapter may have (the runner looks them up with ``getattr``):
@@ -87,7 +87,7 @@ else it brings messages to answer, everything above. Its adapter then has what t
 **Health** (§3.7): ``report_health(kind, source, ok, fix)`` records whether a source could
 be read (the runtime, ``core.bots.triggers``, calls it on every ``connect`` and
 ``outstanding``; a source whose login expired raises
-``core.inbox.sources.base.SourceAuthError`` there). ``unhealthy()`` lists the sources
+``core.messages.sources.base.SourceAuthError`` there). ``unhealthy()`` lists the sources
 that could not, each with its fix: Needs You shows one item per source
 (``attention_authority._collect_bots``). In memory: a new backend has none until its
 inputs came online (``input_health``: ``connecting`` until then).

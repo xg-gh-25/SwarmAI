@@ -1,4 +1,4 @@
-"""A group is not a direct message (core/inbox/groups.py, triage.rule_lane), through the real
+"""A group is not a direct message (bot_plugins/inbox/groups.py, triage.rule_lane), through the real
 runner, Slack source and triage; the faked model would put everything it is offered in REPLY.
 
 - In a group DM, channel or room only an @mention of the person by name can wait for a reply;
@@ -15,7 +15,8 @@ import json
 
 import pytest
 
-from core.inbox import groups, runner, store
+from bot_plugins.inbox import groups
+from core.messages import runner, store
 from tests import inbox_fakes as fx
 from tests.inbox_slack_world import ME, Models, SlackWorld, iso, rows
 
@@ -89,7 +90,7 @@ async def test_a_one_to_one_dm_still_waits(env):
 
 
 async def test_one_entry_a_group_says_what_was_said(env):
-    from core.inbox.bot_input import InboxAdapter
+    from bot_plugins.inbox.bot_input import InboxAdapter
     world, models = env
     world.group_dm("C0TRIO", "ana", "bo", "me")
     world.channel("C0TEAM", "team")
@@ -194,8 +195,8 @@ async def test_a_message_that_comes_in_late_brings_a_seen_group_back(env):
     await pull()
     (entry,) = await get("/groups")
     await seen(entry["id"])
-    from core.inbox import store as st
-    from core.inbox.models import Lane, Message, ThreadRef
+    from core.messages import store as st
+    from core.messages.models import Lane, Message, ThreadRef
     from database import db
     late = Message(external_id="C0TEAM:5.5", thread=ThreadRef("slack", {"channel": "C0TEAM", "thread_ts": root}), author_id="U0BO",
                    author_name="bo", received_at=st.now() - st.timedelta(minutes=30), text="a typo in line two", is_group=True)

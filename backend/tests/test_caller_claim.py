@@ -25,7 +25,7 @@ from fastapi.testclient import TestClient
 
 from core import caller_claim, caller_identity
 from core.caller_identity import KeyRegistry
-from core.inbox.caller import CallerRefused
+from core.caller import CallerRefused
 from routers import caller as caller_router
 
 APP_EXE = "/Applications/SwarmAI.app/Contents/MacOS/SwarmAI"

@@ -1,4 +1,4 @@
-"""The Inbox as a Bot input (core/inbox/bot_input.py, design 2026-11-27-bots §8, B3).
+"""The Inbox as a Bot input (bot_plugins/inbox/bot_input.py, design 2026-11-27-bots §8, B3).
 
 R1: pending gives one thread per Inbox thread with the Inbox's own facts; draft_reply
 stores an ordinary Inbox draft (the overlay's route returns it) with the research notes
@@ -14,8 +14,8 @@ from datetime import date
 from core.bots import ledger, runner
 from core.bots.inputs import BotMessage, BotThread, Participant
 from core.bots.research import _alias_in, alias_matches
-from core.inbox import bot_input
-from core.inbox.drafts import ResearchNote
+from bot_plugins.inbox import bot_input
+from core.messages.drafts import ResearchNote
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
@@ -178,7 +178,7 @@ def test_redraft_keeps_the_persons_aliases(tmp_path):
 
 async def test_retriaged_item_is_seen_again(monkeypatch):
     """Review: an item a later triage raises to REPLY comes back to the Bot."""
-    from core.inbox import store
+    from core.messages import store
     from database import db
     await _setup(monkeypatch)
     item = await ib.add_item("e1", lane="aware")
@@ -195,10 +195,10 @@ async def test_retriaged_item_is_seen_again(monkeypatch):
 async def test_outside_authors_are_external(monkeypatch):
     """Review: a Slack Connect author, a shared channel, and mail with nothing to compare
     with are outside the organisation."""
-    from core.inbox import store
-    from core.inbox.models import Lane
-    from core.inbox.sources.base import SourceConfig
-    from core.inbox.sources.slack import SlackMcpSource
+    from core.messages import store
+    from core.messages.models import Lane
+    from core.messages.sources.base import SourceConfig
+    from core.messages.sources.slack import SlackMcpSource
     from database import db
     src = SlackMcpSource(SourceConfig(id="slack-1", kind="slack", backend="mcp:slack-mcp"))
 
@@ -244,8 +244,8 @@ async def test_outside_authors_are_external(monkeypatch):
 
 
 async def test_web_slack_knows_the_persons_workspace():
-    from core.inbox.sources.base import SourceConfig
-    from core.inbox.sources.slack import SlackWebSource
+    from core.messages.sources.base import SourceConfig
+    from core.messages.sources.slack import SlackWebSource
     src = SlackWebSource(SourceConfig(id="slack-1", kind="slack", backend="slack-web"),
                          token_reader=lambda: "xoxp-test")
 

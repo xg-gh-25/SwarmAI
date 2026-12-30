@@ -1,7 +1,7 @@
 /**
  * Tell the backend which language the person uses the app in (`ui_language` in its
  * config), so what it writes for them on its own (the Inbox's reason lines and trend
- * titles, core/inbox/profile.user_profile) is in that language. The language itself lives
+ * titles, core/messages/profile.user_profile) is in that language. The language itself lives
  * in localStorage (i18n/index.ts); this mirrors it once the backend is up and on every
  * change. A failed write only means the backend keeps its previous value.
  */

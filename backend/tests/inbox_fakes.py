@@ -1,6 +1,6 @@
 """Shared fakes for the Inbox core tests (not a test module).
 
-``FakeSource`` implements the ``core.inbox.sources.base.Source`` protocol in memory and
+``FakeSource`` implements the ``core.messages.sources.base.Source`` protocol in memory and
 counts every call; ``install`` registers it as the factory of kind ``fake``; ``clear``
 empties the ``inbox_*`` tables of the suite's test database (the conftest reset does not
 know them); ``add_source`` writes one source row; ``item_by_external`` reads one item by the id
@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from core.inbox import store
-from core.inbox.models import (
+from core.messages import store
+from core.messages.models import (
     Identity,
     Message,
     PullResult,
@@ -24,7 +24,7 @@ from core.inbox.models import (
     Thread,
     ThreadRef,
 )
-from core.inbox.sources import base
+from core.messages.sources import base
 
 INBOX_TABLES = ("inbox_sources", "inbox_items", "inbox_drafts", "inbox_sends", "inbox_owner_feedback",
                 "inbox_feedback", "inbox_trend_summaries", "inbox_send_buttons", "inbox_auto_replies")
@@ -133,7 +133,7 @@ async def add_source(source_id: str = "s1", kind: str = "fake", *,
 
 async def add_item(source_id: str = "s1", external_id: str = "e1", *, lane: str = "reply",
                    state: str = "open", thread: int = 1) -> dict:
-    from core.inbox.models import ItemState, Lane
+    from core.messages.models import ItemState, Lane
     from database import db
     row = store.message_to_item_row(source_id, msg(external_id, thread=thread), Lane(lane),
                                     None, state=ItemState(state))

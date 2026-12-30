@@ -376,7 +376,7 @@ async def _used(m: Manifest) -> bool:
         return True
     if not m.owner:
         return False
-    from core.inbox.owners import owner_of
+    from core.messages.owners import owner_of
     from database import db
     return any(owner_of(r["kind"]) == m.owner for r in await db.inbox_list_sources())
 

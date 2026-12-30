@@ -126,7 +126,8 @@ backend/
 │   │                          #   the platform's window (window, driver/), numbers (read, screenshot), learning
 │   ├── review/                # The Bots that review code changes: a review (review), its method and scope (method), the review
 │   │                          #   systems (review_sources/), what the page shows (review_table, review_live, review_after_merge)
-│   └── inbox/                 # The Inbox Bot; its input and automatic replies are still in core/inbox/
+│   └── inbox/                 # The Inbox Bot: what it reads (bot_input, calendar_input), what became of an item (follow_up,
+│                              #   groups), automatic replies (auto_reply/), its template and routes
 ├── database/sqlite.py         # SQLite + WAL + FTS5 + migrations
 ├── utils/file_lock.py         # Cross-platform flock (fcntl/msvcrt) — USE THIS, not raw fcntl
 ├── hooks/                     # Post-session hooks (context health, evolution, ingestion kick, etc.)

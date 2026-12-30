@@ -1,4 +1,4 @@
-"""What is chosen by heat (core/inbox/heat.py): compared inside one unit only, every feed its
+"""What is chosen by heat (core/messages/heat.py): compared inside one unit only, every feed its
 fair share, the two lists of the External Signals page, and all of it with no heat at all."""
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from bot_plugins.signals import rising
-from core.inbox import heat
-from core.inbox.models import Message, ThreadRef
+from core.messages import heat
+from core.messages.models import Message, ThreadRef
 
 NOW = datetime.now(timezone.utc)
 

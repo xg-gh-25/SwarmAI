@@ -66,8 +66,8 @@ from bot_plugins.review.review_sources import crux
 from bot_plugins.review.review_sources.crux import (
     AUTH_FIX, CallRefused, CruxReviewSource, QueueFormatError, RevisionMoved, parse_queue,
 )
-from core.inbox.sources.base import SourceAuthError
-from core.inbox.sources.common import SourceUnavailable
+from core.messages.sources.base import SourceAuthError
+from core.messages.sources.common import SourceUnavailable
 from core.mcp_stdio_client import McpToolError
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 

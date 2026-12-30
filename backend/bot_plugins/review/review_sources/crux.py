@@ -219,9 +219,9 @@ from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 from bot_plugins.review.sources import REPLY_MAX, TICKET_PEOPLE, ReviewComment, register_review_source, review_sources, unknown_status
 from core import executors
 from core.bots.inputs import BotThread
-from core.inbox.sources.base import SourceAuthError
+from core.messages.sources.base import SourceAuthError
 from bot_plugins.review.review_sources.pace import Pace, soonest
-from core.inbox.sources.common import (
+from core.messages.sources.common import (
     ItemUnreadable, RateLimited, SourceUnavailable, looks_like_auth_failure, rate_limit_from_text,
 )
 from core.mcp_stdio_client import MCP_HANG_S
