@@ -1,0 +1,99 @@
+{
+  "names": {"en": "Xiaohongshu", "zh": "小红书"},
+  "language": "zh",
+  "kinds": ["pages", "film"],
+  "ways": ["by_hand", "window"],
+  "count": "each",
+  "limits": {
+    "title_max": {"value": 20, "stops": true, "source": "https://creator.xiaohongshu.com/publish/publish?source=official", "checked": "2026-12-30"},
+    "body_max": {"value": 1000, "stops": true, "source": "https://creator.xiaohongshu.com/publish/publish?source=official", "checked": "2026-12-30"},
+    "page_max": {"value": 18, "stops": true, "source": "https://agora.xiaohongshu.com/doc/android", "checked": "2026-12-31"}
+  },
+  "ai_label": {
+    "must": true,
+    "say": {
+      "en": "On the publish page, under 「添加内容类型声明」, choose 「笔记含AI合成内容」. Xiaohongshu asks this of every note that AI wrote or only polished.",
+      "zh": "在发布页的「添加内容类型声明」里选「笔记含AI合成内容」。AI 写的要标，AI 只润色过的也要标。"
+    },
+    "source": "https://finance.sina.com.cn/tech/digi/2026-08-07/doc-inimnram0019917.shtml",
+    "checked": "2026-12-31"
+  },
+  "links": "none",
+  "publish_url": "https://creator.xiaohongshu.com/publish/publish?source=official",
+  "home_url": "https://creator.xiaohongshu.com/new/home",
+  "numbers": ["shown", "cover_rate", "views", "likes", "collects", "comments", "shares", "follows"],
+  "red_lines": [
+    {
+      "text": {
+        "en": "AI hosting. An account that now and then lets AI hosting write or publish its notes is warned or shown less; one whose public notes are all published that way is closed. The announcement of 10 March 2026, reprinted in full: 「对于普通账号偶发使用AI托管代写、代发笔记或进行互动，平台将根据违规程度，采取警告、限制内容分发等梯度处理措施」「主页所有公开笔记均为AI托管代发的账号，平台将予以封禁处理」. So change the note where it is not how you would say it, and publish it yourself.",
+        "zh": "AI 托管。偶尔用 AI 托管代写、代发会被警告或限流，主页笔记全是 AI 托管代发的会被封号。2026 年 3 月 10 日公告（全文转载）：「对于普通账号偶发使用AI托管代写、代发笔记或进行互动，平台将根据违规程度，采取警告、限制内容分发等梯度处理措施」「主页所有公开笔记均为AI托管代发的账号，平台将予以封禁处理」。所以不像你会说的地方要自己改，发布也要自己来。"
+      },
+      "source": "https://www.thepaper.cn/newsDetail_forward_32745953",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "Machine posting counts as cheating, and so does posting in bulk or very often: 「非正常模式地发布笔记，如批量发布、高频发布、机器发布等」 (community rules, 4.4.3). It costs from less reach up to the account. No number is given for \"very often\".",
+        "zh": "机器发布算作弊，批量发、发得太频繁也算：「非正常模式地发布笔记，如批量发布、高频发布、机器发布等」（《小红书社区规范》4.4.3）。处理从限制展示到禁言、封号。多频繁算「高频」，规范没有给数字。"
+      },
+      "source": "https://agree.xiaohongshu.com/h5/terms/ZXXY20221213003/-1",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "Filled-in titles. The platform took this out of its own share tool: 「为维护平台内容生态健康，小红书分享SDK将不再支持自动填充标题、文案、话题等内容」. It does not say how it judges a program that fills in the web page. So by hand: paste title, text and topics yourself.",
+        "zh": "自动填标题。平台把这个功能从官方分享工具里拿掉了：「为维护平台内容生态健康，小红书分享SDK将不再支持自动填充标题、文案、话题等内容」。程序替人填好网页算不算违规，平台没有说。所以标题、正文和话题请自己粘贴。"
+      },
+      "source": "https://agora.xiaohongshu.com/doc/js",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "A note with AI-made content and no label is shown to fewer people. The announcement of 12 February 2026, as quoted in the press: 「此类未主动标识的AI生成合成内容，平台将限制分发」.",
+        "zh": "含 AI 内容却没标的笔记会被限流。2026 年 2 月 12 日公告（据媒体引用）：「此类未主动标识的AI生成合成内容，平台将限制分发」。"
+      },
+      "source": "https://www.bianews.com/news/details?id=232136",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "No way out of the platform, in the text or in a picture: no 「网址链接、二维码、水印」 and no 「手机号、微信号、邮箱、地址」 (community rules, 3.2). To be safe, do not hint at where else something can be found either.",
+        "zh": "正文和图里都不能把人带出平台：不放「网址链接、二维码、水印」，也不放「手机号、微信号、邮箱、地址」（《小红书社区规范》3.2）。保险起见，「去某某网站搜」这类暗示也不写。"
+      },
+      "source": "https://agree.xiaohongshu.com/h5/terms/ZXXY20221213003/-1",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "No experience nobody had: the rules name content that is 「无真实体验经历、未还原真实感受」 (4.1.4). Every \"I\" and \"we\" stands in the material.",
+        "zh": "不写没有过的经历：规范点名「无真实体验经历、未还原真实感受」的内容（4.1.4）。每一句「我」和「我们」都要在素材里有。"
+      },
+      "source": "https://agree.xiaohongshu.com/h5/terms/ZXXY20221213003/-1",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "The cover promises only what the pages hold: 「标题党、图文不符」 are named as misconduct (4.1.3).",
+        "zh": "封面承诺的，后面几页要有：规范把「标题党、图文不符」列为不当行为（4.1.3）。"
+      },
+      "source": "https://agree.xiaohongshu.com/h5/terms/ZXXY20221213003/-1",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "Nothing confidential from work: 「未经授权披露商业机密或其他保密信息的内容」 is an infringement (5.2.4).",
+        "zh": "工作里的保密信息不写：「未经授权披露商业机密或其他保密信息的内容」算侵权（5.2.4）。"
+      },
+      "source": "https://agree.xiaohongshu.com/h5/terms/ZXXY20221213003/-1",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "No note that teaches how to raise an account with AI. The announcement of 6 August 2026, as reported: the platform is against 「传授使用 AI 洗稿、去水印、规避审核的起号方法」. A topic that teaches running an account by AI is left out here.",
+        "zh": "不教人用 AI 做号。2026 年 8 月 6 日公告（据媒体报道）反对「传授使用 AI 洗稿、去水印、规避审核的起号方法」。教人用 AI 运营账号的选题，不在这里发。"
+      },
+      "source": "https://finance.sina.com.cn/tech/digi/2026-08-07/doc-inimnram0019917.shtml",
+      "checked": "2026-12-31"
+    }
+  ]
+}

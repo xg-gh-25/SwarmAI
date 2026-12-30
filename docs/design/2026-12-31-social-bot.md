@@ -82,7 +82,7 @@ A person's change of a core (a block edited, added or taken out, an answer) rais
 
 ## A channel is a handbook
 
-`bot_plugins/publishing/handbooks/<channel>/`:
+`bot_plugins/social/handbooks/<channel>/`:
 
 - `handbook.json`: `{"names": {"en","zh"}, "language": "en", "kinds": ["posts"], "ways": ["intent","by_hand"], "count": "each|x", "limits": {"<limit>": {"value": 280, "stops": true, "source": "https://…", "checked": "2026-12-31"}}, "ai_label": {"must": true, "say": {"en","zh"}, "source", "checked"}, "links": "none|own", "publish_url", "home_url", "numbers": ["shown","likes",…], "red_lines": [{"text": {"en","zh"}, "source", "checked"}]}`
 - `guide.md`: who reads here and why they stop, how it is said, what is disliked; what is measured and what is only believed stand apart.

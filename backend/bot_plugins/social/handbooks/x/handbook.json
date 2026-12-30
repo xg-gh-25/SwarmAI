@@ -1,0 +1,65 @@
+{
+  "names": {"en": "X", "zh": "X"},
+  "language": "en",
+  "kinds": ["posts"],
+  "ways": ["intent", "by_hand"],
+  "count": "x",
+  "limits": {
+    "text_max": {"value": 280, "stops": true, "source": "https://docs.x.com/fundamentals/counting-characters", "checked": "2026-12-31"}
+  },
+  "ai_label": {
+    "must": false,
+    "say": {
+      "en": "X's option is for AI-made media: \"Disclose that the tweet contains AI-generated media.\" A post of text needs none. If you add an AI-made picture or film in X's window, choose the option there when it is offered.",
+      "zh": "X 的这个选项只针对 AI 生成的图片和视频，原文是「Disclose that the tweet contains AI-generated media.」纯文字的帖子不用勾。你在 X 的窗口里加了 AI 做的图或视频，看到这个选项就勾上。"
+    },
+    "source": "https://docs.x.com/x-api/posts/create-post",
+    "checked": "2026-12-31"
+  },
+  "links": "own",
+  "publish_url": "https://x.com/intent/tweet",
+  "home_url": "https://x.com/home",
+  "numbers": ["shown", "likes", "collects", "comments", "shares"],
+  "red_lines": [
+    {
+      "text": {
+        "en": "No program may work X's website: \"Non-API automation (scraping, browser automation) results in permanent suspension.\" The post goes out through X's own prefilled window, and you press Post.",
+        "zh": "不许用程序操作 X 的网页，原文是「Non-API automation (scraping, browser automation) results in permanent suspension.」（永久封号）。所以帖子只经过 X 自己的预填窗口，由你点发布。"
+      },
+      "source": "https://docs.x.com/developer-guidelines",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "No @mention of anyone who did not ask for it: the rules for programs say \"No unsolicited @mentions.\" A post is written without an @; you add one yourself when you mean that person.",
+        "zh": "不 @ 没有找过你的人，对程序的规定是「No unsolicited @mentions.」稿子里不写 @，你真想提到谁，自己加。"
+      },
+      "source": "https://docs.x.com/developer-guidelines",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "Replies to other people are typed by you. Since 23 February 2026 a program that uses X's paid interface may only reply to someone who mentioned or quoted the account, \"to reduce automated, low-quality replies\". The next text of your own thread is no such reply: it goes out through X's window.",
+        "zh": "回复别人要你自己打字。2026 年 2 月 23 日起，用 X 付费接口的程序只能回复提到或引用了这个账号的人，目的是「to reduce automated, low-quality replies」（减少自动生成的低质回复）。你自己连发的下一条不算，照样从 X 的窗口发。"
+      },
+      "source": "https://docs.x.com/changelog",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "Never the same text on two accounts: \"Never post identical or substantially similar content across multiple accounts\". A second account in another language needs a post of its own, not a translation line by line.",
+        "zh": "两个账号不发一样的内容，原文是「Never post identical or substantially similar content across multiple accounts」。另一种语言的账号要另写一篇，不能逐句翻译。"
+      },
+      "source": "https://docs.x.com/developer-terms/policy",
+      "checked": "2026-12-31"
+    },
+    {
+      "text": {
+        "en": "No trending topic or its hashtag to be seen by more people: X lists \"App posts to trending topics to gain visibility\" as \"Trend manipulation\".",
+        "zh": "不为了曝光去蹭热门话题或它的标签：X 把「App posts to trending topics to gain visibility」算作「Trend manipulation」（操纵热门）。"
+      },
+      "source": "https://docs.x.com/developer-guidelines",
+      "checked": "2026-12-31"
+    }
+  ]
+}
