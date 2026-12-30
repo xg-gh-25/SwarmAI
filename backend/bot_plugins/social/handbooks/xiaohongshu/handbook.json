@@ -12,7 +12,7 @@
   "ai_label": {
     "must": true,
     "say": {
-      "en": "On the publish page, under 「添加内容类型声明」, choose 「笔记含AI合成内容」. Xiaohongshu asks this of every note that AI wrote or only polished.",
+      "en": "On the publish page, under 「添加内容类型声明」, choose 「笔记含AI合成内容」. Xiaohongshu asks this of every post that AI wrote or only polished.",
       "zh": "在发布页的「添加内容类型声明」里选「笔记含AI合成内容」。AI 写的要标，AI 只润色过的也要标。"
     },
     "source": "https://finance.sina.com.cn/tech/digi/2026-08-07/doc-inimnram0019917.shtml",
@@ -25,7 +25,7 @@
   "red_lines": [
     {
       "text": {
-        "en": "AI hosting. An account that now and then lets AI hosting write or publish its notes is warned or shown less; one whose public notes are all published that way is closed. The announcement of 10 March 2026, reprinted in full: 「对于普通账号偶发使用AI托管代写、代发笔记或进行互动，平台将根据违规程度，采取警告、限制内容分发等梯度处理措施」「主页所有公开笔记均为AI托管代发的账号，平台将予以封禁处理」. So change the note where it is not how you would say it, and publish it yourself.",
+        "en": "AI hosting. An account that now and then lets AI hosting write or publish its posts is warned or shown less; one whose public posts are all published that way is closed. The announcement of 10 March 2026, reprinted in full: 「对于普通账号偶发使用AI托管代写、代发笔记或进行互动，平台将根据违规程度，采取警告、限制内容分发等梯度处理措施」「主页所有公开笔记均为AI托管代发的账号，平台将予以封禁处理」. So change the post where it is not how you would say it, and publish it yourself.",
         "zh": "AI 托管。偶尔用 AI 托管代写、代发会被警告或限流，主页笔记全是 AI 托管代发的会被封号。2026 年 3 月 10 日公告（全文转载）：「对于普通账号偶发使用AI托管代写、代发笔记或进行互动，平台将根据违规程度，采取警告、限制内容分发等梯度处理措施」「主页所有公开笔记均为AI托管代发的账号，平台将予以封禁处理」。所以不像你会说的地方要自己改，发布也要自己来。"
       },
       "source": "https://www.thepaper.cn/newsDetail_forward_32745953",
@@ -49,7 +49,7 @@
     },
     {
       "text": {
-        "en": "A note with AI-made content and no label is shown to fewer people. The announcement of 12 February 2026, as quoted in the press: 「此类未主动标识的AI生成合成内容，平台将限制分发」.",
+        "en": "A post with AI-made content and no label is shown to fewer people. The announcement of 12 February 2026, as quoted in the press: 「此类未主动标识的AI生成合成内容，平台将限制分发」.",
         "zh": "含 AI 内容却没标的笔记会被限流。2026 年 2 月 12 日公告（据媒体引用）：「此类未主动标识的AI生成合成内容，平台将限制分发」。"
       },
       "source": "https://www.bianews.com/news/details?id=232136",
@@ -89,7 +89,7 @@
     },
     {
       "text": {
-        "en": "No note that teaches how to raise an account with AI. The announcement of 6 August 2026, as reported: the platform is against 「传授使用 AI 洗稿、去水印、规避审核的起号方法」. A topic that teaches running an account by AI is left out here.",
+        "en": "No post that teaches how to raise an account with AI. The announcement of 6 August 2026, as reported: the platform is against 「传授使用 AI 洗稿、去水印、规避审核的起号方法」. A topic that teaches running an account by AI is left out here.",
         "zh": "不教人用 AI 做号。2026 年 8 月 6 日公告（据媒体报道）反对「传授使用 AI 洗稿、去水印、规避审核的起号方法」。教人用 AI 运营账号的选题，不在这里发。"
       },
       "source": "https://finance.sina.com.cn/tech/digi/2026-08-07/doc-inimnram0019917.shtml",

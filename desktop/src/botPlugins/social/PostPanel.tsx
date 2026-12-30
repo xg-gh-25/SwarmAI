@@ -11,10 +11,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useArrive, useBots } from '../../components/bots/kit';
 import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
 import { Act, Icon } from '../../components/look';
-import { useHeld, useNote, useNoteEdit, type NoteEditing, type Shape } from '../publishing/api';
-import { textOf as wordsOf, tagsOf, type Field } from '../publishing/model';
-import { socialService, type NoteRow } from '../publishing/social';
-import { WindowCard } from '../publishing/WindowCard';
+import { useHeld, useNote, useNoteEdit, type NoteEditing, type Shape } from './edit';
+import { textOf as wordsOf, tagsOf, type Field } from './note';
+import { social, type NoteRow, type Post } from './routes';
+import { WindowCard } from './WindowCard';
 import { useMake, useSocial } from './api';
 import { GoOut } from './GoOut';
 import { fillWindow, openNext, useGoing } from './going';
@@ -22,11 +22,10 @@ import { nextPart, outOf, partField, problemsLive, running, type Card, type Row 
 import { PostView } from './PostView';
 import { postChatPrompt } from './prompts';
 import { BOT } from './queries';
-import type { Post } from './routes';
 import { problemOf, sourceName, named } from './words';
 
 /** What of a post is typed into: its texts, or title, text and hashtags. */
-export const SHAPE: Shape<string, Post> = {
+export const SHAPE: Shape<string> = {
   fields: (p) => (p.kind === 'posts' ? (p.posts ?? []).map((_, i) => partField(i)) : ['title', 'body', 'tags']),
   text: (p, f) => (p.kind === 'posts' ? p.posts?.[Number(f.slice(5))] ?? '' : wordsOf(p, f as Field)),
   same: (f, a, b) => (f === 'tags' ? tagsOf(a).join(' ') === tagsOf(b).join(' ') : a === b),
@@ -99,17 +98,17 @@ function Saving({ edit, clash }: { edit: NoteEditing<string>; clash: boolean }) 
   if (clash) {
     return (
       <div className="pb-clash" role="alert" data-testid="social-conflict">
-        <p>{t('ui.Publish.conflict')}</p>
+        <p>{t('ui.Social.conflict')}</p>
         {Object.entries(edit.conflict).map(([f, text]) => <blockquote key={f}>{text}</blockquote>)}
         <div className="lk-acts">
-          <Act small icon="edit_note" onClick={() => edit.settle('mine')} data-testid="social-keep-mine">{t('ui.Publish.keepMine')}</Act>
-          <Act small icon="sync" onClick={() => edit.settle('theirs')} data-testid="social-take-theirs">{t('ui.Publish.takeTheirs')}</Act>
+          <Act small icon="edit_note" onClick={() => edit.settle('mine')} data-testid="social-keep-mine">{t('ui.Social.keepMine')}</Act>
+          <Act small icon="sync" onClick={() => edit.settle('theirs')} data-testid="social-take-theirs">{t('ui.Social.takeTheirs')}</Act>
         </div>
       </div>
     );
   }
-  if (edit.problem) return <p className="bt-note" data-tone="error" role="alert" data-testid="social-unsaved">{t('ui.Publish.unsaved')} {edit.problem} <button type="button" className="bt-link" onClick={() => { void edit.save(); }}>{t('ui.Bots.tryAgain')}</button></p>;
-  return edit.saving ? <p className="bt-note" role="status">{t('ui.Publish.saving')}</p> : null;
+  if (edit.problem) return <p className="bt-note" data-tone="error" role="alert" data-testid="social-unsaved">{t('ui.Social.unsaved')} {edit.problem} <button type="button" className="bt-link" onClick={() => { void edit.save(); }}>{t('ui.Bots.tryAgain')}</button></p>;
+  return edit.saving ? <p className="bt-note" role="status">{t('ui.Social.saving')}</p> : null;
 }
 
 /** What it rests on and what the review changed: asked for by a press, with the score beside it. */
@@ -125,9 +124,9 @@ function Rests({ post }: { post: Post }) {
   return (
     <div className="so-rests">
       <div className="lk-acts">
-        {from.length > 0 && tab('blocks', 'fact_check', t(blocks.length ? 'ui.Social.restsOn' : 'ui.Publish.sources', { count: from.length }))}
-        {changes.length > 0 && tab('review', 'rate_review', t('ui.Publish.reviewed', { count: changes.length }))}
-        {post.score != null && <span className="so-beside">{t('ui.Publish.score', { n: post.score })}</span>}
+        {from.length > 0 && tab('blocks', 'fact_check', t(blocks.length ? 'ui.Social.restsOn' : 'ui.Social.sources', { count: from.length }))}
+        {changes.length > 0 && tab('review', 'rate_review', t('ui.Social.reviewed', { count: changes.length }))}
+        {post.score != null && <span className="so-beside">{t('ui.Social.score', { n: post.score })}</span>}
       </div>
       {shown === 'blocks' && <ul className="pb-review" data-testid="social-blocks">{from.map((b) => { const s = sourceName(b.from, t); return <li key={b.key}><b>{b.text}</b><span className={s.path ? 'font-mono' : undefined}>{s.text}</span></li>; })}</ul>}
       {shown === 'review' && <ul className="pb-review" data-testid="social-review">{changes.map((c, i) => <li key={i}><b>{c.what}</b>{c.why && <span>{c.why}</span>}</li>)}</ul>}
@@ -154,9 +153,9 @@ function After({ card, row, post, edit, onAway }: { card: Card; row: Shown; post
       <div className="lk-acts so-after">
         {card.topic && <Act small icon="autorenew" aria-expanded={remark !== null} disabled={off || running(bot.run)} onClick={() => setRemark(remark === null ? '' : null)} data-testid="social-another">{t('ui.Social.another')}</Act>}
         <Act small icon="block" disabled={off} data-testid="social-not-for"
-          onClick={(e) => { if (e.detail < 2) { onAway(); putAway({ ids: [post.id], bot: BOT, at: { zone: `social-row-${card.key}`, id: c.id }, said: named(t, 'ui.Social.droppedFor', { name: name(c.id) }), write: () => socialService.setState(c.id, post.id, 'dropped', post.state) }); } }}>{t('ui.Social.notForThis')}</Act>
-        <Act small icon="forum" disabled={!bot.here} onClick={() => { void edit.save(); toChat(postChatPrompt({ ...post, channel: c.id }, name(c.id), 'change', t)); }} data-testid="social-chat">{t('ui.Publish.changeInChat')}</Act>
-        {c.way === 'window' && <Act small icon="check" disabled={off} title={t('ui.Publish.iPublishedHint')} onClick={() => { void run('published', async () => { if (await edit.save()) await socialService.setState(c.id, post.id, 'published', post.state); }); }} data-testid="social-i-published">{t('ui.Publish.iPublished')}</Act>}
+          onClick={(e) => { if (e.detail < 2) { onAway(); putAway({ ids: [post.id], bot: BOT, at: { zone: `social-row-${card.key}`, id: c.id }, said: named(t, 'ui.Social.droppedFor', { name: name(c.id) }), write: () => social.setState(c.id, post.id, 'dropped', post.state) }); } }}>{t('ui.Social.notForThis')}</Act>
+        <Act small icon="forum" disabled={!bot.here} onClick={() => { void edit.save(); toChat(postChatPrompt({ ...post, channel: c.id }, name(c.id), 'change', t)); }} data-testid="social-chat">{t('ui.Social.changeInChat')}</Act>
+        {c.way === 'window' && <Act small icon="check" disabled={off} title={t('ui.Social.iPublishedHint')} onClick={() => { void run('published', async () => { if (await edit.save()) await social.setState(c.id, post.id, 'published', post.state); }); }} data-testid="social-i-published">{t('ui.Social.iPublished')}</Act>}
       </div>
       {remark !== null && !running(bot.run) && (
         <form className="so-again" onSubmit={(e) => { e.preventDefault(); again(); }} data-testid="social-another-form">

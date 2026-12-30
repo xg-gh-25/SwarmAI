@@ -399,9 +399,11 @@ async def bots_roster() -> dict:
     """What the Bots page lists (``core.bots.roster``): ``{"bots": [...], "channels_readable"}``,
     the person's Bots (their cards, ``kind: bot``) and then the plugins' own, each with its
     ``group``. ``channels_readable`` false: the message sources could not be read, so
-    some of those are missing, not absent."""
+    some of those are missing, not absent. ``former``: the ids Bots had before, each with the one it has
+    now, so that an old link opens it."""
+    from core.bots import plugins
     bots, readable = await _roster()
-    return {"bots": bots, "channels_readable": readable}
+    return {"bots": bots, "channels_readable": readable, "former": plugins.former()}
 
 
 @router.get("/attention-count")

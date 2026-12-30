@@ -17,7 +17,7 @@ Routes:
   sent, so the turn's next request is the one refused.
 
 A session the app starts by itself carries no marker: its script says by which words of the prompt
-it is known (``when``). A structured call of the backend (``converse`` with a tool) is answered
+it is known (``when``, one or a list of them). A structured call of the backend (``converse`` with a tool) is answered
 with ``input`` of ``<scripts>/tool-<the tool's name>.yaml``, when there is one. A script's ``take``
 ({name: regex}) picks what only the run knows (an id, a path) out of the prompt and the tool
 outputs, the first match's group; ``{name}`` in its steps stands for it.
@@ -191,14 +191,16 @@ def choose(doc: dict) -> tuple[str | None, int, str]:
 
 
 def by_words(scripts: Path, doc: dict) -> tuple[str | None, int, str]:
-    """``choose`` for a session without a marker: the script whose ``when`` is in its first message."""
+    """``choose`` for a session without a marker: the script whose ``when`` (each of them, when
+    it is a list) is in its first message."""
     messages = [m for m in doc.get("messages") or [] if isinstance(m, dict)]
     if not doc.get("tools") or not messages:
         return None, 0, ""
     said = _texts(messages[0])
     for path in sorted(scripts.glob("*.yaml")):
         text = path.read_text(encoding="utf-8")
-        if "\nwhen:" in f"\n{text}" and str(yaml.safe_load(text)["when"]) in said:
+        when = yaml.safe_load(text)["when"] if "\nwhen:" in f"\n{text}" else []
+        if when and all(str(w) in said for w in (when if isinstance(when, list) else [when])):
             return path.stem, sum(1 for m in messages if m.get("role") == "assistant"), ""
     return None, 0, ""
 

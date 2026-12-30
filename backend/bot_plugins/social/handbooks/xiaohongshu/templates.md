@@ -78,12 +78,13 @@ It is told as the chore the user gets rid of, not as what it is built from.
 **When:** a real failure with numbers that may be told, and it is known what let it through. The technical cause need not
 be known. A reader outside the trade can be in the same place.
 
-**Structure:** 6 to 8 pages.
+**Structure:** 5 to 8 pages.
 
-1. 封面: the good numbers against the result.
-2. What had been checked, each thing by name.
-3. What had not been checked. One page of its own: it is the turn of the note.
+1. 封面: what was made, its good numbers, and the result against them.
+2. What had been checked, each thing by name, and by whom.
+3. What had not been checked, as the title of its page: it is the turn of the note.
 4. What the good numbers really said, and what they left open. Why nobody noticed only when the evidence says it.
+   Two sentences or fewer stand under the title of page 3, and this page goes.
 5. What to ask or do instead, 1 to 3 points, each small enough for tomorrow.
 6. Last page: the judgment in one sentence, or a question about how the reader's team does it.
 

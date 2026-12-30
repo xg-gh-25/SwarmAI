@@ -72,7 +72,7 @@
 
 **应用里还有：**
 
-- **Bots** 自己处理进来的东西：你的 Slack 和邮件收件箱、代码评审、GitHub、关注的信息源和定时任务。它们写草稿，回复和评审评论由你发出；除非你为它们打开了自动发送。
+- **Bots** 自己处理进来的东西：你的 Slack 和邮件收件箱、代码评审、GitHub、关注的信息源和定时任务。Social Bot 每天从你自己的素材里取一个选题，给你打开的每个平台（小红书和 X）各写一篇，由你发布。它们写草稿，回复和评审评论由你发出；除非你为它们打开了自动发送。
 - **Outputs** 按天收好 SwarmAI 做出来的每样东西，带图，也能回到做它的那个对话。
 - **操作电脑和语音**（macOS）：SwarmAI 能操作 Mac 上的原生应用，按一个快捷键就能直接说出要做什么。密码管理器和系统设置碰不到；发送、删除、付款需要你确认。
 - **对话会自己接着干**：重启之后、或模型一时连不上，都会自动继续；每个对话都明说活干完了没有、还剩什么。
@@ -232,7 +232,7 @@ cd ../desktop && npm install && npm run tauri:dev
 | **Swarm Out 与 Hive** | 并行派到你的 Hive，产出全部带回，派单的 agent 对 run 负责到底 | [设计](./docs/design/2026-12-28-swarm-out-and-settings.md) · [你自己的机器](./docs/design/2026-12-14-persistent-ssh-machine-hive.md) · [agent 跟到底](./docs/design/2026-10-31-swarm-out-agent-owns-its-runs.md) |
 | **授权** | 谁派的单谁负责；Swarm Out 和 Hive 的每个操作都登记在一张表里 | [审批](./docs/design/2026-10-31-hive-approvals-person-and-host.md) · [登记表](./docs/design/2026-10-31-swarm-out-ops-registry.md) |
 | **Ship loop** | 合并之后：推送、盯 CI，CI 变红就交回引起它的对话；只对你允许的仓库 | [设计](./docs/design/2026-12-01-ship-loop.md) |
-| **Bots** | 每个 Bot 负责一个来源：收件箱、代码评审、GitHub、信息源、定时任务 | [设计](./docs/design/2026-12-27-bots-redesign.md) |
+| **Bots** | 每个 Bot 负责一个来源：收件箱、代码评审、GitHub、信息源、社交平台、定时任务 | [设计](./docs/design/2026-12-27-bots-redesign.md) |
 | **Canvas** | 在对话旁边阅读、批注、修改、定稿 | [设计](./docs/design/2026-12-27-canvas-review-in-place.md) |
 | **操作电脑** | 通过一层受保护的工具操作 Mac 原生应用 | [设计](./docs/design/2026-12-18-computer-use.md) |
 | **代码智能** | 每个仓库一份代码图谱，自动构建；审查时能看到改动会影响哪些调用方 | [设计](./docs/design/2026-10-29-code-intel-unification.md) |

@@ -1,6 +1,6 @@
-"""A stand-in for the publishing Bot's platform, and the person's hands in its window.
+"""A stand-in for the Social Bot's platforms, and the person's hands in its window.
 
-The pages have the controls the Bot's page driver works with (bot_plugins/publishing/driver/xiaohongshu.mjs)
+The pages have the controls the Bot's page driver works with (bot_plugins/social/driver/xiaohongshu.mjs)
 and a publish button that nothing but a person may press. What a walk does as the person:
 
 - ``POST /fm/do`` ``{"act": "tab" | "publish"}``: press the tab for picture posts, or publish;

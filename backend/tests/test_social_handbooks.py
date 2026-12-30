@@ -15,8 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from bot_plugins.publishing.platforms import PLATFORMS
-from bot_plugins.publishing.store import COUNTS
+from bot_plugins.social.platforms import COUNTS, PLATFORMS
 
 BOOKS = Path(__file__).resolve().parents[1] / "bot_plugins/social/handbooks"
 FIELDS = {"names", "language", "kinds", "ways", "count", "limits", "ai_label", "links", "publish_url", "home_url", "numbers", "red_lines"}
@@ -63,11 +62,11 @@ def test_a_handbook_is_complete_and_every_rule_has_its_source_and_day(folder):
         assert set(line) == {"text", "source", "checked"} and _both(line["text"]) and _sourced(line), line
 
 
-def test_what_a_handbook_says_is_what_the_checks_hold(folder):
+@pytest.mark.parametrize("name", sorted(PLATFORMS))     # any other is declared by its handbook alone
+def test_what_a_handbook_says_is_what_the_checks_hold(name):
     """The writer reads the handbook, the checks the declaration in code: one rule, not two."""
-    if (platform := PLATFORMS.get(folder.name)) is None:
-        pytest.skip("declared by its handbook alone")
-    book = json.loads((folder / "handbook.json").read_text("utf-8"))
+    platform = PLATFORMS[name]
+    book = json.loads((BOOKS / name / "handbook.json").read_text("utf-8"))
     assert {k: v["value"] for k, v in book["limits"].items()} == {k: getattr(platform, k) for k in book["limits"]}
     assert (book["names"], book["publish_url"], book["home_url"]) == (platform.names, platform.publish_url, platform.home_url)
     assert all(platform.ai_label in text for text in book["ai_label"]["say"].values())

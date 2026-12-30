@@ -3,7 +3,7 @@
 
 The writer sees the blocks the plan chose and no document, and nothing of another channel's post: its
 folder holds neither. What it names as its blocks is kept whole with the note, and the note is held to
-those (``publishing.checks``). A note is ready once nothing stops it and its pages are in; a rejected
+those (``checks``). A note is ready once nothing stops it and its pages are in; a rejected
 one is kept with why. The post that gives way is put away only then.
 
 Public: ``write``, ``COUNTED``.
@@ -17,9 +17,9 @@ import re
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
-from bot_plugins.publishing import cards, checks, sources, steps
-from bot_plugins.publishing.steps import End, one_line
-from bot_plugins.social import evidence
+from bot_plugins.social import cards, checks, evidence, sources, steps
+from bot_plugins.social.notes import NotFound, Refused
+from bot_plugins.social.steps import End, one_line
 from bot_plugins.social.plan import Planned, Turn, learned, opening
 
 logger = logging.getLogger(__name__)
@@ -70,7 +70,7 @@ def _fill(work: Path, turn: Turn, topic: dict, planned: Planned, *, language: st
 def _form(answer: Any, kind: str, step: str) -> dict:
     """What a session wrote, as fields of a note; ``blocks`` still the ids it names."""
     if kind == "pages":
-        made = steps.form(answer, step, names="blocks")
+        made = steps.form(answer, step)
         try:        # as they are drawn and stored: only the fields of their type
             made["cards"] = [cards.clean(c, n) for n, c in enumerate(made["cards"], 1)]
         except cards.CardProblem:
@@ -109,7 +109,7 @@ async def write(work: Path, turn: Turn, topic: dict, planned: Planned, *, langua
     await steps.io(_fill, work, turn, topic, planned, language=language, comments=comments, remark=remark)
 
     async def session(role: str, step: str, answer: str) -> Any:
-        rules = [await steps.io(steps.rules, "social", name) for name in (role, f"{turn.kind}_form", f"{role}_answer")]
+        rules = [await steps.io(steps.rules, name) for name in (role, f"{turn.kind}_form", f"{role}_answer")]
         return await steps.ask(work, "\n\n".join(rules), workspace=store.workspace, step=step, answer=answer,
                                title=f"{turn.id}: {topic['title']}")
 
@@ -145,8 +145,10 @@ async def write(work: Path, turn: Turn, topic: dict, planned: Planned, *, langua
         except Exception:  # noqa: BLE001: the text is worth keeping, and its pages can be drawn again
             logger.exception("social: the pages of note %s could not be stored", stored["id"])
             return "rejected", {"code": "check_failed", "params": {"problems": note["problems"]}}, stored["id"]
-    if turn.replaces:
-        await steps.io(_give_way, store, turn.replaces)
+    if turn.replaces and not await steps.io(_gave_way, store, turn.replaces):
+        # the person sent or changed the one that is there: theirs stands, and this one is among what was put away
+        await steps.io(store.update_note, stored["id"], state="dropped")
+        return "skipped", {"code": "yours_stands", "params": {}}, stored["id"]
     return "ready", None, stored["id"]
 
 
@@ -180,13 +182,18 @@ def _hand_back(work: Path, note: dict) -> None:
     evidence.write_brief(work, {**brief, "problems": note["problems"]})
 
 
-def _give_way(store: Any, note: dict) -> None:
-    """Put *note* away, unless the person sent a text of it or changed it meanwhile: then both stand."""
+def _gave_way(store: Any, note: dict) -> bool:
+    """Put *note* away, unless the person sent a text of it, took it out or changed it meanwhile. A platform has one post
+    of a topic that waits: with two, the page would hide the one that is half out."""
     try:
-        if store.note(note["id"])["edited_at"] == note["edited_at"]:        # one that is partly out the store keeps
+        is_now = store.note(note["id"])
+        if is_now["edited_at"] != note["edited_at"] or is_now["state"] not in ("ready", "dropped") or is_now["sent"]:
+            return False
+        if is_now["state"] == "ready":
             store.update_note(note["id"], expect_state="ready", state="dropped")
-    except Exception:  # noqa: BLE001: the new post stands
-        logger.warning("social: note %s did not give way", note["id"], exc_info=True)
+    except (NotFound, Refused):         # it went out between the two, or is gone
+        return not store.note_dir(note["id"]).is_dir()
+    return True
 
 
 async def _pages(work: Path, turn: Turn, note: dict) -> Optional[dict]:

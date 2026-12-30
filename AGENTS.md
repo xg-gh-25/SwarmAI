@@ -122,8 +122,9 @@ backend/
 │   │                          #   the shared modules tests/test_bot_plugin_boundaries.py lists; no shared code imports it or asks which Bot it is
 │   ├── github/                # GitHub Community: the person's notifications, one message source
 │   ├── signals/               # External Signals: the feeds (feeds/, source), the day's picks (trends), their routes
-│   ├── publishing/            # The publishing Bot: notes and topics (store), writing (making), pages (cards),
-│   │                          #   the platform's window (window, driver/), numbers (read, screenshot), learning
+│   ├── social/                # The Social Bot: topics and their evidence, shared (store), one channel's posts (notes), a channel's
+│   │                          #   handbook (channels, handbooks/), a run (making: evidence, plan, writing, alike), pages (cards),
+│   │                          #   a platform's window (window, driver/), numbers (read, screenshot), learning, the move of old data
 │   ├── review/                # The Bots that review code changes: a review (review), its method and scope (method), the review
 │   │                          #   systems (review_sources/), what the page shows (review_table, review_live, review_after_merge)
 │   └── inbox/                 # The Inbox Bot: what it reads (bot_input, calendar_input), what became of an item (follow_up,

@@ -1,6 +1,6 @@
-# What its comment reader answers.
+# What its comment reader answers: points and where they stand, never a reply.
 take: {asks: '\[([0-9a-f]+)\] Does this work', agrees: '\[([0-9a-f]+)\] Same here'}
 input:
   comments:
-    - {id: "{asks}", kind: question, same_as: "", draft: "Yes, with less water."}
-    - {id: "{agrees}", kind: agrees, same_as: "", draft: ""}
+    - {id: "{asks}", kind: question, same_as: "", points: [{text: "It was tried with tomatoes only", source: post}]}
+    - {id: "{agrees}", kind: agrees, same_as: "", points: []}

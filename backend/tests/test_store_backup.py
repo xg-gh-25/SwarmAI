@@ -464,6 +464,15 @@ def test_a_second_snapshot_is_skipped_while_one_runs(env):
         sb._worker.join(5)
 
 
+def test_a_take_that_waited_past_its_second_names_the_snapshot_that_is_there(env, monkeypatch):
+    """Two takes at one start: the second waits for the first, whose name is of the second both began in."""
+    there = env["snap"](T0).snapshot
+    ticks = iter([T0, *(T0 + timedelta(seconds=n) for n in range(1, 50))])
+    monkeypatch.setattr(sb, "datetime", type("Clock", (datetime,), {"now": classmethod(lambda _c, _tz=None: next(ticks))}))
+    taken = sb.take("x", stores=(), data_dir=env["root"].parent.parent, workspace=env["ws"], min_free=0)
+    assert taken.snapshot == there
+
+
 def test_another_process_holding_the_lock_skips_the_snapshot(env):
     env["root"].mkdir(parents=True)
     with sb._StoresLock(env["root"]) as got:

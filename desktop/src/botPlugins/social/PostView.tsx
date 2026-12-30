@@ -4,17 +4,20 @@
  * line. One of pictures or a film has them large beside its title, text and hashtags. What is out is
  * marked and is no box any more.
  *
- * @exports PostView
+ * @exports PostView, ReadPost
  */
 import { useId, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
 import { OpenLink } from '../../components/bots/kit';
+import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
 import { Face, Tag } from '../../components/look';
-import { isEnter, type NoteEditing } from '../publishing/api';
-import { measure, type Field } from '../publishing/model';
-import { Pictures } from '../publishing/NoteCard';
+import { isEnter, type NoteEditing } from './edit';
+import { measure, type Field } from './note';
+import { Pictures } from './Pictures';
 import { count, limit, noteLimits, partField } from './model';
-import type { Channel, Post } from './routes';
+import { noteQuery } from './queries';
+import type { Channel, Post, PostRow } from './routes';
 import { outTime } from './words';
 
 export function PostView({ post: p, channel: c, edit, held }: { post: Post; channel: Channel; edit?: NoteEditing<string>; held: boolean }) {
@@ -48,7 +51,7 @@ export function PostView({ post: p, channel: c, edit, held }: { post: Post; chan
     );
   }
   const l = noteLimits(c);
-  const of = (f: Field, stored: string) => box(f, stored, t(`ui.Publish.field_${f}`), measure(f, text(f, stored), l));
+  const of = (f: Field, stored: string) => box(f, stored, t(`ui.Social.field_${f}`), measure(f, text(f, stored), l));
   return (
     <div className="so-note">
       <Pictures note={p} />
@@ -85,4 +88,12 @@ function Text({ f, label, value, n, fixed, onType, onLeave }: { f: string; label
       <span id={`${id}-n`} className="pb-count" data-over={(!n.ok && !fixed) || undefined} data-testid={`social-count-${f}`}>{Number.isFinite(n.max) ? `${n.n}/${n.max}` : n.n}{!n.ok && !fixed && <span className="sr-only"> {t('ui.Social.tooLong')}</span>}</span>
     </div>
   );
+}
+
+/** A post that is only read, as it would look. */
+export function ReadPost({ channel: c, post: p }: { channel: Channel; post: PostRow }) {
+  const { t } = useTranslation();
+  const q = useQuery(noteQuery(c.id, p.id));
+  if (!q.data) return q.isError ? <OverlayError compact message={t('ui.Social.postUnread')} onRetry={() => { void q.refetch(); }} /> : <OverlayLoading />;
+  return <PostView post={{ ...p, ...q.data } as Post} channel={c} held />;
 }

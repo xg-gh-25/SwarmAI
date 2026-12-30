@@ -18,6 +18,8 @@ describe('how long a text is', () => {
   it.each([
     ['each', 'a 中 🌱', 5], ['x', 'plain', 5], ['x', '中文', 4], ['x', '🌱', 2], ['x', '👩‍🌾', 2], ['x', 'see https://a.example/very/long/address/that/goes/on ok', 4 + 23 + 3],
     ['x', 'It’s “fine” – 3°', 16], ['x', 'https://a.example/log，' + '中'.repeat(100), 23 + 202], ['x', 'https://a.example/log.', 24], ['x', 'a\n\nb', 4], ['x', '  a ', 1], ['x', '5 # *', 5],
+    // as the backend counts them (backend/tests/test_social_channels.py)
+    ['x', 'example.com', 23], ['x', 'me@example.com', 14], ['x', '3.5 of 4.2', 10], ['x', 'asp.net', 23], ['x', 'see https://example.org/a/path?with=many&parts=1#here now', 4 + 23 + 4],
   ] as const)('%s: %s is %i', (how, text, n) => expect(count(how, text)).toBe(n));
 });
 

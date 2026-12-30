@@ -780,7 +780,7 @@ def _write_snapshot(root: Path, workspace: Path, now: datetime, result: Result,
     name = _ts(now)
     final = root / name
     if os.path.lexists(final):
-        result.status, result.reason = "skipped", f"a snapshot {name} exists"
+        result.status, result.snapshot, result.reason = "skipped", name, f"a snapshot {name} exists"
         return
     prev, prev_entries = _dedup_base(root)
     walk = walk_sources(workspace, sources, bindings, store=root, places=_places(root))
@@ -1299,8 +1299,8 @@ def take(why: str, *, stores: Optional[Iterable[str]] = None, files: bool = True
     if files:
         r = take_snapshot(root=data_dir / "backups" / "stores", workspace=workspace, now=now,
                           bindings=data_dir / "bindings", min_free=min_free, wait_s=wait_s)
-        if r.status == "skipped" and r.reason.startswith("a snapshot "):
-            snapshot = _ts(now or datetime.now(timezone.utc))     # one of this very second
+        if r.status == "skipped" and r.snapshot:
+            snapshot = r.snapshot       # one of the second this began in, by its own name: the wait may be longer
         elif r.status != "complete" or r.reason.startswith("low disk"):
             raise NotTaken(f"no snapshot of the files: {r.reason}")
         else:

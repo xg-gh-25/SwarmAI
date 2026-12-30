@@ -11,11 +11,9 @@
 import { useCallback } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { openExternal } from '../../utils/openExternal';
-import { useHeld, type Run } from '../publishing/api';
-import { noteQuery } from '../publishing/queries';
-import { socialService } from '../publishing/social';
-import { BOT } from './queries';
-import type { Channel, Post } from './routes';
+import { useHeld, type Run } from './edit';
+import { noteQuery, BOT } from './queries';
+import { social, type Channel, type Post } from './routes';
 
 /** `opened`: the text whose window was opened (0 for a post with one form). */
 export interface Going { on: boolean; folder?: boolean; copied?: string[]; opened?: number; url?: string; failed?: boolean }
@@ -27,7 +25,7 @@ export function useGoing(id: string): [Going | null, (change: Partial<Going> | n
   return [going, change];
 }
 
-interface Out { post: { id: string }; channel: Pick<Channel, 'id'>; qc: QueryClient; run: Run; /** stores what is typed; false: it could not */ save: () => Promise<boolean> }
+interface Out { post: { id: string }; channel: Pick<Channel, 'id' | 'way'>; qc: QueryClient; run: Run; /** stores what is typed; false: it could not */ save: () => Promise<boolean> }
 /** What is typed is stored, the post is read again, and nothing stops it; else nothing is opened. */
 async function asStored({ post, channel, qc, save }: Out): Promise<Post | null> {
   if (!await save()) return null;
@@ -37,7 +35,8 @@ async function asStored({ post, channel, qc, save }: Out): Promise<Post | null> 
 export const openNext = (out: Out & { n: number; set: (g: Partial<Going>) => void }) => out.run('open', async () => {
   const now = await asStored(out);
   if (!now) return;
-  if (!now.address) { out.set({ failed: true }); return; }
-  try { await openExternal(now.address); out.set({ opened: out.n, failed: false }); } catch { out.set({ failed: true }); }
+  const to = out.channel.way === 'intent' && now.kind === 'posts' ? now.addresses?.intent?.[out.n] : now.addresses?.publish;
+  // only what the browser took counts as opened
+  try { if (!to) throw new Error('no address'); await openExternal(to); out.set({ opened: out.n, failed: false }); } catch { out.set({ failed: true }); }
 });
-export const fillWindow = (out: Out) => out.run('upload', async () => { if (await asStored(out)) await socialService.upload(out.channel.id, out.post.id); });
+export const fillWindow = (out: Out) => out.run('upload', async () => { if (await asStored(out)) await social.upload(out.channel.id, out.post.id); });

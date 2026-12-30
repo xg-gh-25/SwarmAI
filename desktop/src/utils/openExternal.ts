@@ -10,6 +10,8 @@
  * @exports revealInFolder — reveal a file in the OS file manager (Finder/Explorer)
  */
 
+import { isDesktop } from '../services/tauri';
+
 /** The schemes a link may open with. Anything else (file:, javascript:, a custom app
  *  scheme) is refused here instead of being handed to the webview: the opener plugin's own
  *  scope refuses those too, and the old catch-all fallback then passed them to
@@ -17,7 +19,7 @@
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
 
 /** Open a URL in the system's default browser. Rejects a URL whose scheme is not
- *  http, https or mailto, before anything is opened. */
+ *  http, https or mailto, before anything is opened, and in the desktop app one the system did not open. */
 export async function openExternal(url: string): Promise<void> {
   let scheme: string;
   try {
@@ -26,13 +28,12 @@ export async function openExternal(url: string): Promise<void> {
     throw new Error(`not a URL: ${url}`);
   }
   if (!ALLOWED_SCHEMES.has(scheme)) throw new Error(`refused to open a ${scheme} link`);
-  try {
+  // the plugin works in the desktop app only, whose web view opens no tab: what the system could not
+  // open is said to the caller there, never passed on to a window.open that does nothing
+  if (isDesktop()) {
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(url);
-  } catch {
-    // outside Tauri (the browser dev server) the plugin is missing: open a new tab
-    window.open(url, '_blank', 'noopener,noreferrer');
-  }
+  } else window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 /** Open a local file path in its default system application (e.g. Preview for PDF). */

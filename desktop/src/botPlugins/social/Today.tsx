@@ -10,9 +10,9 @@ import { useTranslation } from 'react-i18next';
 import { clockTime } from '../../components/inbox/parts';
 import { Mark, Rest, StopLine, useBots, type RestGroup } from '../../components/bots/kit';
 import { Act, Icon, Section, Tag } from '../../components/look';
-import { today } from '../publishing/model';
-import { Steps } from '../publishing/WindowCard';
-import { dayText } from '../publishing/words';
+import { today } from './note';
+import { Steps } from './WindowCard';
+import { dayText, doingText, endedText, turnText, whyText } from './words';
 import { useMake, useSocial } from './api';
 import { asksNow, cards, doneToday, nextTopic, nextTurn, onChannels, openFor, putOff, rowsOf, running, type Card } from './model';
 import { BOT } from './queries';
@@ -22,7 +22,6 @@ import { ByHandNow, Head } from './Head';
 import { ToComments } from './Comments';
 import { rowText, TopicCard } from './TopicCard';
 import { WindowSays } from './WindowSays';
-import { doingText, endedText, turnText, whyText } from './words';
 
 export function Today() {
   const { t, i18n } = useTranslation();
@@ -41,8 +40,13 @@ export function Today() {
   const at = bot.settings?.at ?? '';
   const nothing = !ready.length && !now && !done.length;
   // beside other cards a run of today that gave less than was asked is said too
-  const trouble = last && !nothing && ['failed', 'waiting'].includes(last.result ?? '') ? last : null;
-  const title = [posts > 0 && t('ui.Social.head_ready', { count: posts }), asks.length > 0 && t(posts ? 'ui.Social.head_asksToo' : 'ui.Social.head_asks', { count: asks.length })].filter(Boolean).join(t('ui.Bots.comma'))
+  const trouble = last && !nothing && (['failed', 'waiting'].includes(last.result ?? '') || last.reason?.code === 'yours_stands') ? last : null;
+  const ended = now ? null : bot.run;       // a post that was sent back waits for the person whatever the day is
+  const of = ended?.topic_id && Object.keys(ended.channels).length > 0 && !ready.some((c) => c.key === ended.topic_id) ? bot.topics.find((x) => x.id === ended.topic_id) : undefined;
+  const triedRows = of ? rowsOf(bot, of.id, of) : [];
+  const sentBack = triedRows.some((r) => r.is === 'sent_back');
+  const back = triedRows.filter((r) => r.is === 'sent_back').length + ready.reduce((n, c) => n + c.rows.filter((r) => r.is === 'sent_back').length, 0);
+  const title = [posts > 0 && t('ui.Social.head_ready', { count: posts }), back > 0 && t('ui.Social.head_back', { count: back }), asks.length > 0 && t(posts || back ? 'ui.Social.head_asksToo' : 'ui.Social.head_asks', { count: asks.length })].filter(Boolean).join(t('ui.Bots.comma'))
     || t(now ? 'ui.Social.head_writing' : done.length ? 'ui.Social.head_done' : 'ui.Social.head_nothing');
   const made = ready[0]?.rows.find((r) => r.post)?.post;
   const zone = 'social-card';
@@ -59,15 +63,16 @@ export function Today() {
   const shown = asked ?? ready.find((c) => c.key === picked[zone]) ?? ready.find((c) => c.key === kept.current) ?? ready[0];
   kept.current = shown?.key;
   const askOpen = asks.find((x) => x.id === picked['social-ask'])?.id ?? asks[0]?.id;
-  // tried on every platform and nothing came of it: the topic stands with the reason of each
-  const tried = nothing && last?.topic_id && Object.keys(last.channels).length ? bot.topics.find((x) => x.id === last.topic_id) : undefined;
+  // nothing came of it, or the review sent a post of it back: the topic stands with the reason of each platform
+  const tried = of && (nothing && last || sentBack) ? of : undefined;
   /** Again what failed, and only that: its platforms, with what the person had asked for. */
   const again = (r: Run) => {
-    // what is ready already is not written once more
-    const channels = Object.entries(r.channels).filter(([, c]) => c.result !== 'ready').map(([id]) => id);
+    // what is ready is not written once more, nor what the plan left out
+    const each = Object.entries(r.channels).filter(([, c]) => !c.result || c.result === 'failed').map(([id]) => id);
+    const channels = each.length ? each : r.asked?.channels ?? [];     // it ended before any platform's turn
     const post = channels.length === 1 ? bot.posts.find((p) => p.topic_id === r.topic_id && p.channel === channels[0] && p.state === 'ready') : undefined;
     const kept = post && editOf(`${BOT}/remark/${post.id}`)?.text;
-    const said = kept && (JSON.parse(kept) as string).trim();
+    const said = (kept && (JSON.parse(kept) as string).trim()) || (channels.length === 1 && r.asked?.remark) || undefined;
     void make({ ...(r.topic_id && { topic_id: r.topic_id }), ...(channels.length > 0 && { channels }), ...(said && { remark: said }) });
   };
   const off = putOff(bot);
@@ -92,8 +97,8 @@ export function Today() {
         {ready.map((c, i) => <TopicCard key={c.key} card={c} first={!i && !asks.length} open={c === shown} onToggle={() => hold(zone, c.key)} />)}
         {apart && <RunCard run={apart} first={!ready.length && !asks.length} />}
       </div>
-      {nothing && <Nothing last={last} quiet={asks.length > 0} again={again} />}
-      {tried && <div className="mt-3"><TopicCard card={{ key: tried.id, topic: tried, title: tried.title, line: tried.line, rows: rowsOf(bot, tried.id, tried) }} first={false} open /></div>}
+      {nothing && <Nothing last={last} quiet={asks.length > 0} sentBack={sentBack} again={again} />}
+      {tried && <div className="mt-3"><TopicCard card={{ key: tried.id, topic: tried, title: tried.title, line: tried.line, rows: triedRows }} first={false} open /></div>}
       <ToComments />
       {done.length > 0 && <Done cards={done} />}
       <Rest zone="social-rest" groups={rest} />
@@ -102,8 +107,9 @@ export function Today() {
 
 }
 
-/** A day with nothing: why, when it goes on and with what. `quiet`: a question is asked over it. */
-function Nothing({ last, quiet, again }: { last: Run | null; quiet: boolean; again: (r: Run) => void }) {
+/** A day with nothing: why, when it goes on and with what. `quiet`: a question is asked over it. `sentBack`: what
+ *  was written stands under it, with why. */
+function Nothing({ last, quiet, sentBack, again }: { last: Run | null; quiet: boolean; sentBack: boolean; again: (r: Run) => void }) {
   const { t, i18n } = useTranslation();
   const { bot, busy, show } = useSocial();
   const make = useMake();
@@ -111,19 +117,19 @@ function Nothing({ last, quiet, again }: { last: Run | null; quiet: boolean; aga
   const topic = nextTopic(bot);
   const failed = last?.result === 'failed';
   const on = onChannels(bot);
-  const why = last && whyText(last.reason, t);
+  const why = last && !sentBack && whyText(last.reason, t);
   const what = topic ? { topic_id: topic.id, channels: on.filter((c) => openFor(topic, c.id)).map((c) => c.id) } : {};
   return (
     <article className={quiet ? 'lk-card so-plain pb-nothing mt-3' : 'lk-focus pb-nothing'} data-hue={failed ? 'error' : 4} data-testid="social-nothing" data-why={last?.reason?.code}>
       <Mark icon={failed ? 'error' : 'edit_note'} hue={4} />
       <div>
-        <h3 className="bt-ask">{last ? endedText(last, t) : t(turn.is === 'today' ? 'ui.Social.early' : 'ui.Social.noneToday')}</h3>
+        <h3 className="bt-ask">{sentBack ? t('ui.Social.ended_sent_back') : last ? endedText(last, t) : t(turn.is === 'today' ? 'ui.Social.early' : 'ui.Social.noneToday')}</h3>
         {why && <p className="pb-claim" data-testid="social-reason">{why}</p>}
         <p className="pb-claim" data-testid="social-next-up">{turnText(turn, bot.settings?.at ?? '', t, i18n.language)}{topic && <> {t('ui.Social.nextTopic')} <b>{topic.title}</b></>}</p>
       </div>
       <div className="lk-acts">
         <Act main={!quiet && on.length > 0} icon={failed ? 'refresh' : 'edit_note'} disabled={!!busy || !bot.here || !on.length} onClick={() => { if (failed) again(last); else void make(what); }} data-testid="social-make">{t(failed ? 'ui.Bots.tryAgain' : 'ui.Social.writeNow')}</Act>
-        {bot.topics.some((x) => !x.out) && <Act icon="lightbulb" onClick={() => show('topics')} data-testid="social-pick-topic">{t('ui.Publish.pickTopic')}</Act>}
+        {bot.topics.some((x) => !x.out) && <Act icon="lightbulb" onClick={() => show('topics')} data-testid="social-pick-topic">{t('ui.Social.pickTopic')}</Act>}
       </div>
     </article>
   );
@@ -140,7 +146,7 @@ function Done({ cards: all }: { cards: Card[] }) {
           <div key={`${c.key}/${r.channel.id}`} className="lk-row" data-testid="social-done-row">
             <Icon n="check_circle" />
             <span className="lk-say"><b className="font-semibold">{c.title}</b><small>{name(r.channel.id)} · {rowText(r, t, i18n.language)}</small></span>
-            {r.post && <Act small icon="bar_chart" onClick={() => openPost(r.post!)}>{t('ui.Publish.itsNumbers')}</Act>}
+            {r.post && <Act small icon="bar_chart" onClick={() => openPost(r.post!)}>{t('ui.Social.itsNumbers')}</Act>}
           </div>
         )))}
       </div></div>
@@ -157,7 +163,7 @@ function RunCard({ run, first }: { run: Run; first: boolean }) {
   const each = Object.entries(run.channels);
   return (
     <article className={first ? 'lk-focus' : 'lk-card so-plain'} data-hue={4} data-testid="social-run">
-      <h3 className="bt-ask">{topic ? t('ui.Publish.writingTopic', { title: topic.title }) : t('ui.Social.writingNow')}</h3>
+      <h3 className="bt-ask">{topic ? t('ui.Social.writingTopic', { title: topic.title }) : t('ui.Social.writingNow')}</h3>
       <Steps steps={STEPS.map((id, i) => ({ id, label: t(`ui.Social.step_${id}`), state: at < 0 || i < at ? 'done' : i === at ? 'now' : 'todo' }))} />
       {each.length > 0 && (
         <ul className="so-run" data-testid="social-run-platforms">
@@ -168,6 +174,7 @@ function RunCard({ run, first }: { run: Run; first: boolean }) {
           ))}
         </ul>
       )}
+      {run.installing && <p className="bt-note" data-testid="social-installing">{t('ui.Social.installing')}</p>}
       <p className="bt-note">{t('ui.Social.since', { time: clockTime(run.started_at) })}</p>
     </article>
   );

@@ -1,4 +1,4 @@
-"""The publishing Bot's window (bot_plugins/publishing/window.py, bot_plugins/publishing/driver/).
+"""The Social Bot's window (bot_plugins/social/window.py, bot_plugins/social/driver/).
 
 What is tested: on a page that stands in for the platform, the real driver on the pinned
 Chromium fills in everything, presses neither publish nor a copy that is not meant to be seen,
@@ -8,7 +8,7 @@ follows; a read hands over only the platform's JSON.
 
 Method: a local web server plays the platform and the person (their clicks are the page's own
 ``click()``, so every trusted click is the driver's); the person closes the window through the
-browser's debugging port. Headless here only. The store and the service are small fakes.
+browser's debugging port. Headless here only. The store is a small fake.
 Needs the pinned runtime (``THUMBS_TEST_BROWSER`` names a folder of it), else those tests are
 skipped. The real platform is never opened.
 """
@@ -18,7 +18,6 @@ import asyncio
 import json
 import os
 import signal
-import sys
 import threading
 import time
 import types
@@ -31,8 +30,7 @@ import psutil
 import pytest
 
 from core.feature_map import runtime
-from bot_plugins.publishing import read
-from bot_plugins.publishing import window as win
+from bot_plugins.social import read, window as win
 
 FORM = """
 <button data-name="film-tab">上传视频</button>
@@ -161,7 +159,7 @@ class Platform:
 
 
 class Store:
-    """What bot_plugins/publishing/store.py promises, in memory."""
+    """What bot_plugins/social/notes.py promises, in memory."""
 
     def __init__(self, folder: Path, port: int, **notes) -> None:
         at = f"http://127.0.0.1:{port}"
@@ -213,16 +211,13 @@ def data(tmp_path, monkeypatch) -> Path:
 
 @pytest.fixture()
 def taken(monkeypatch) -> list:
-    """What the service was handed."""
+    """What the store was handed."""
     got: list = []
 
-    async def on_payloads(store, payloads):
+    async def on_payloads(_store, payloads):
         got.append(payloads)
         return {"notes": 1}
-    fake = types.ModuleType("bot_plugins.publishing.service")
-    fake.on_payloads = on_payloads
-    monkeypatch.setitem(sys.modules, "bot_plugins.publishing.service", fake)
-    monkeypatch.setattr("bot_plugins.publishing.service", fake, raising=False)
+    monkeypatch.setattr(Store, "on_payloads", on_payloads, raising=False)
     return got
 
 
@@ -695,10 +690,10 @@ class TestNotStarted:
         go = asyncio.Event()
         answers = [{"notes": 1}, {"error": "page_changed"}]
 
-        async def slow(store, payloads):
+        async def slow(_store, payloads):
             await go.wait()
             return answers.pop(0)
-        sys.modules["bot_plugins.publishing.service"].on_payloads = slow
+        monkeypatch.setattr(Store, "on_payloads", slow)
         window._loop = asyncio.get_running_loop()
         window._job = window._asked_read = 1
         for event in A_READ:

@@ -37,7 +37,7 @@ export const item = (id: string, over: Partial<ItemOut> = {}): ItemOut => ({
 export const due = (id: string, days: number, over: Partial<ItemOut> = {}) => item(id, { lane: 'aware', needs_action: true, due: inDays(days),
   when: days < 0 ? 'late' : days <= 7 ? 'week' : 'later', ...over });
 /** The plugin the backend says draws the Bots of these ids. */
-const DRAWN: Record<string, string> = { inbox: 'inbox', github: 'github', signals: 'signals', xiaohongshu: 'publishing' };
+const DRAWN: Record<string, string> = { inbox: 'inbox', github: 'github', signals: 'signals', social: 'social' };
 export const row = (id: string, over: Partial<RosterRow> = {}): RosterRow => ({
   id, name: id, kind: 'bot', group: 'work', status: 'online', status_reason: '', status_code: 'online', status_params: {},
   attention_count: 0, last_wake_at: null, waits: {}, fresh: 0, plugin: DRAWN[id] ?? '', ...over });

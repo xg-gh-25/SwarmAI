@@ -11,7 +11,7 @@ import functools
 import json
 import logging
 
-from bot_plugins.publishing import cards
+from bot_plugins.social import cards
 
 logger = logging.getLogger(__name__)
 

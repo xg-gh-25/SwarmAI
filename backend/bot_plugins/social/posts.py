@@ -27,10 +27,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
-from bot_plugins.publishing import learning, topics as topic_rules
-from bot_plugins.publishing.store import COUNTS, MAX_COVER, MAX_FILM, METRICS, Invalid, NotFound, Refused, _time, now, number
-from bot_plugins.social import channels, codes, comments as comment_rules
-from bot_plugins.social.store import ChannelStore
+from bot_plugins.social import channels, codes, comments as comment_rules, learning, topics as topic_rules
+from bot_plugins.social.platforms import COUNTS, METRICS
+from bot_plugins.social.notes import MAX_COVER, MAX_FILM, ChannelStore, Invalid, NotFound, Refused, _time, now, number
 from core import executors
 from core.bots import model_gate
 
@@ -154,7 +153,7 @@ def _still_ready(note: dict) -> None:
 async def _redraw(store: ChannelStore, note_id: str, new: "list[dict]") -> None:
     """Draw *new* and take the pages and the cards together. Raises what ``cards`` does: the post then keeps
     its old ones."""
-    from bot_plugins.publishing import cards
+    from bot_plugins.social import cards
     settings = await _io(store.settings)
     work = store.work_dir / f"redraw-{secrets.token_hex(8)}"
 
@@ -180,7 +179,7 @@ _OF_KIND = {"pages": ("body", "cards"), "posts": ("posts",), "film": ("body",)}
 async def edit(store: ChannelStore, note_id: str, changes: dict, *, edited_at: Optional[str], by_person: bool) -> dict:
     """Change the words of a post; new ``cards`` are drawn and taken with their pages. What the checks say
     stays in ``problems``: it stops the way out, not the edit."""
-    from bot_plugins.publishing import checks
+    from bot_plugins.social import checks
     async with _post_lock(store, note_id):
         note = await _io(store.note, note_id)
         if note["edited_at"] != edited_at:
@@ -244,7 +243,7 @@ def _plain_file(value: str, field: str) -> Path:
 
 async def add_film(store: ChannelStore, fields: dict, *, file: str, cover: str, by_person: bool) -> dict:
     """A finished film becomes a ``ready`` post; its files are copied."""
-    from bot_plugins.publishing import checks
+    from bot_plugins.social import checks
 
     def add() -> dict:
         if not store.is_set_up():
@@ -271,7 +270,7 @@ async def add_film(store: ChannelStore, fields: dict, *, file: str, cover: str, 
 def _problems_now(store: ChannelStore, note: dict) -> "list[dict]":
     """What stops it now: the limits and words as the settings are today, and what the last check of a
     model's text left (``codes.PERSON_PROBLEMS`` are the ones asked again)."""
-    from bot_plugins.publishing import checks
+    from bot_plugins.social import checks
     left = [p for p in note["problems"] if p.get("code") not in codes.PERSON_PROBLEMS]
     return checks.problems(store, note, by_person=True) + left
 
@@ -279,7 +278,7 @@ def _problems_now(store: ChannelStore, note: dict) -> "list[dict]":
 async def set_state(store: ChannelStore, note_id: str, to: str, *, seen: Optional[str] = None) -> dict:
     """The person's click. Taking back a rejected post draws its pages first, and so does a dropped one whose
     pages went. ``published`` is said here only of a post the window was used for; else ``sent`` says it."""
-    from bot_plugins.publishing import checks
+    from bot_plugins.social import checks
     async with _post_lock(store, note_id):
         note = await _io(store.note, note_id)
         if note["state"] == to:
@@ -310,7 +309,7 @@ async def set_state(store: ChannelStore, note_id: str, to: str, *, seen: Optiona
             return view(store, note_id)
         moved = await _io(move)
         if uploading:       # nothing more is filled into a page that is theirs again
-            from bot_plugins.publishing import window as window_part
+            from bot_plugins.social import window as window_part
             await window_part.of(store).leave(note_id)
         return moved
 
@@ -340,7 +339,7 @@ def window_state(store: ChannelStore) -> Optional[dict]:
     """What the window shows; None for a channel without one, or while it is off."""
     if not window_on(store):
         return None
-    from bot_plugins.publishing import window as window_part
+    from bot_plugins.social import window as window_part
     return window_part.of(store).state()
 
 
@@ -349,7 +348,7 @@ async def window(store: ChannelStore, for_: str, note_id: Optional[str] = None) 
     the open one forward. The window's state."""
     if not await _io(window_on, store):
         raise Refused("window_off", "the window is not turned on for this channel")
-    from bot_plugins.publishing import window as window_part
+    from bot_plugins.social import window as window_part
     mine = window_part.of(store)
     if for_ == "front":
         await mine.front()
@@ -359,7 +358,7 @@ async def window(store: ChannelStore, for_: str, note_id: Optional[str] = None) 
 
 async def let_go(store: ChannelStore) -> None:
     """The person turned the window off: nothing more is filled into one that is open, which stays theirs."""
-    from bot_plugins.publishing import window as window_part
+    from bot_plugins.social import window as window_part
     mine = window_part.of(store)
     state = await _io(mine.state)
     note_id = state["note_id"] if state["open"] and state["for"] == "upload" else None
@@ -408,7 +407,7 @@ def reveal(store: ChannelStore, note_id: str) -> dict:
     try:
         _open_folder(folder)
     except OSError as exc:
-        raise Refused("cannot_open", f"this computer opened no folder ({type(exc).__name__})") from None
+        raise Refused("cannot_open", f"this computer opened no folder ({type(exc).__name__})", path=str(folder)) from None
     return view(store, note_id)
 
 
@@ -420,22 +419,16 @@ async def _learn(store: ChannelStore, note_ids: "list[str]") -> None:
         async with _post_lock(store, "learning"):
             for note_id in note_ids:
                 await comment_rules.read_new(store, note_id)
-            await _io(_refresh, store)
+            await _io(learning.refresh, store)
             for note_id in note_ids:
                 await learning.judge(store, note_id)
     except Exception:  # noqa: BLE001: the next read does it
         logger.exception("social: learning from the numbers failed")
 
 
-def _refresh(store: ChannelStore) -> None:
-    """What readers asked, as it is now. No groups of posts are compared: with the few posts of the first
-    months a rule finds differences where there are none."""
-    learning.refresh(store, compare=False)
-
-
 async def read_pictures(store: ChannelStore, note_id: str, pictures: "list[bytes]") -> dict:
     """What the pictures say, for the person to confirm; nothing is stored."""
-    from bot_plugins.publishing import screenshot
+    from bot_plugins.social import screenshot
     note = await _io(store.note, note_id)
     if note["state"] != "published":
         raise Refused("state", "the post is not published", state=note["state"])
@@ -460,7 +453,7 @@ async def add_numbers(store: ChannelStore, note_id: str, numbers: dict, comments
         else:
             store.add_read(note_id, {**numbers, "how": how})
         store.add_comments(note_id, [{"text": c, "how": how} for c in comments])
-        _refresh(store)
+        learning.refresh(store)
         return view(store, note_id)
     out = await _io(keep)
     _spawn(_learn(store, [note_id]))
@@ -479,7 +472,7 @@ def _known(name: str, value: Any) -> Any:
 async def on_payloads(store: ChannelStore, payloads: "list[dict]") -> dict:
     """What the platform's page loaded for itself: the numbers and comments of the posts it names.
     ``{"notes": n}``, or ``{"error": "page_changed"}`` when nothing in it was known."""
-    from bot_plugins.publishing import read
+    from bot_plugins.social import read
 
     def keep() -> "tuple[int, list[str]]":
         if not window_on(store):        # turned off while it was read
@@ -504,7 +497,7 @@ async def on_payloads(store: ChannelStore, payloads: "list[dict]") -> dict:
         for note_id, rows in _by_post(store, wrote).items():
             if store.add_comments(note_id, rows) and note_id not in touched:
                 touched.append(note_id)
-        _refresh(store)
+        learning.refresh(store)
         return count, touched
     count, touched = await _io(keep)
     if count < 0:
@@ -531,13 +524,13 @@ def _by_post(store: ChannelStore, rows: "list[dict]") -> "dict[str, list[dict]]"
 
 def patch_comment(store: ChannelStore, comment_id: str, state: str) -> dict:
     out = store.update_comment(comment_id, state=state)
-    _refresh(store)
+    learning.refresh(store)
     return comment_view(out)
 
 
 def comment_topic(store: ChannelStore, comment_id: str) -> dict:
     topic = topic_rules.from_comment(store, comment_id)
-    _refresh(store)
+    learning.refresh(store)
     return topic
 
 

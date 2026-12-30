@@ -1,0 +1,9 @@
+# The session that reviews the thread: another first text.
+when: ["```review-json", "/for-x/"]
+take: {brief: 'Read (/\S+/brief\.json) first'}
+steps:
+  - tool_use: {name: Read, input: {file_path: "{brief}"}}
+  - text: |
+      ```review-json
+      {"score": 9, "reason": "True, and of use.", "changes": [{"what": "A calmer opening", "why": "The evidence tells of one summer"}], "note": {"title": "A third is enough", "posts": ["I change a third of the soil in my pots each spring. That gave 14 tomatoes in one summer.", "What changes is not the soil but the water: after a year the soil packs down, and it runs off along the wall of the pot."], "blocks": ["b1", "b3"]}}
+      ```

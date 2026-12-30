@@ -49,7 +49,7 @@ describe('type in the component stylesheets', () => {
 
   it('finds the page stylesheets', () => {
     const names = files.map((f) => relative(SRC, f).replace(/\\/g, '/'));
-    expect(names).toEqual(expect.arrayContaining(['components/bots/bots.css', 'components/places/place.css', 'components/places/needs/needs.css', 'botPlugins/publishing/publish.css']));
+    expect(names).toEqual(expect.arrayContaining(['components/bots/bots.css', 'components/places/place.css', 'components/places/needs/needs.css', 'botPlugins/social/social.css']));
   });
 
   it('every step has a size and a line height in index.css: an undefined one falls back silently', () => {

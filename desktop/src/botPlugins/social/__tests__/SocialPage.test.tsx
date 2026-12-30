@@ -20,14 +20,11 @@ import { openBots, row, said, serve, writeNow } from '../../../components/bots/_
 import { ApiError } from '../../../services/api';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { openExternal } from '../../../utils/openExternal';
-import { socialService } from '../../publishing/social';
 import { dateOf } from '../model';
 import { social, type Post, type SocialBot } from '../routes';
 import { line } from '../row';
-import { window_ } from '../../publishing/__tests__/fixtures';
-import { asking, blocks, bot, channelPage, earlier, own, pictures, post, published, onePlatform, run, soil, texts, thread, THREAD, topic, twenty, whole, type Lang } from './fixtures';
+import { asking, blocks, bot, channelPage, earlier, own, pictures, post, published, onePlatform, run, soil, texts, thread, THREAD, topic, twenty, whole, window_, type Lang } from './fixtures';
 
-vi.mock('../../../components/bots/plugins', async (old) => ({ ...await old<object>(), social: (await import('..')).social }));
 vi.mock('../../../utils/clipboard', () => ({ copyToClipboard: vi.fn(async () => true) }));
 vi.mock('../../../utils/openExternal', () => ({ openExternal: vi.fn(async () => undefined) }));
 
@@ -40,18 +37,16 @@ const spy = <S extends object>(s: S) => Object.fromEntries(Object.keys(s).map((k
 let state: SocialBot;
 let changed: Record<string, Partial<Post>>;
 let api: Spies<typeof social>;
-let engine: Spies<typeof socialService>;
 beforeEach(() => {
   changed = {};
   localStorage.clear();
   vi.mocked(copyToClipboard).mockClear();
   vi.mocked(openExternal).mockClear();
   api = spy(social);
-  engine = spy(socialService);
   api.page.mockImplementation(async () => state);
   api.channel.mockImplementation(async (id: string) => (id === 'xiaohongshu' ? onePlatform() : channelPage()));
-  engine.note.mockImplementation(async (_c: string, id: string) => ({ ...whole([...state.posts, ...onePlatform().notes].find((p) => p.id === id)!), ...changed[id] }));
-  engine.edit.mockImplementation(async (_c: string, id: string, { edited_at: _at, ...to }: Partial<Post>) => { changed[id] = { ...changed[id], ...to }; });
+  api.note.mockImplementation(async (_c: string, id: string) => ({ ...whole([...state.posts, ...onePlatform().notes].find((p) => p.id === id)!), ...changed[id] }));
+  api.edit.mockImplementation(async (_c: string, id: string, { edited_at: _at, ...to }: Partial<Post>) => { changed[id] = { ...changed[id], ...to }; });
 });
 afterEach(async () => { cleanup(); vi.restoreAllMocks(); await i18n.changeLanguage('en'); });
 
@@ -84,7 +79,7 @@ describe('a topic\'s card', () => {
     open(ready());
     await screen.findByTestId('social-post');
     await click('social-go-xiaohongshu');
-    expect(engine.upload).not.toHaveBeenCalled();
+    expect(api.upload).not.toHaveBeenCalled();
     expect(byId('social-tick').textContent).toContain('笔记含AI合成内容');
     const way: string[] = [];
     for (const step of ['social-folder', 'social-copy-title', 'social-open', 'social-copy-body', 'social-copy-tags']) { way.push(mains().join()); await click(step); await waitFor(() => expect(mains()).not.toEqual([step])); }
@@ -109,7 +104,7 @@ describe('a topic\'s card', () => {
     expect(api.sent).toHaveBeenCalledWith('x', 't-1', 0, 'https://x.com/me/status/12');
   });
 
-  const half = (url: string | null) => ready({ posts: [thread('t-1', { sent: [{ n: 0, url, at: earlier() }], address: 'https://platform.example/window?text=2&under=1' })] });
+  const half = (url: string | null) => ready({ posts: [thread('t-1', { sent: [{ n: 0, url, at: earlier() }]})] });
   it('a thread half out goes on under its last text, and can no longer be taken back', async () => {
     open(half('https://x.com/me/status/12'));
     await screen.findByTestId('social-thread');
@@ -124,7 +119,7 @@ describe('a topic\'s card', () => {
     expect(openExternal).not.toHaveBeenCalled();
     expect(mains()).toEqual(['social-open']);
     await click('social-open');
-    expect(openExternal).toHaveBeenCalledWith('https://platform.example/window?text=2&under=1');
+    expect(openExternal).toHaveBeenCalledWith('https://platform.example/window?text=2');
     await click('social-out');
     expect(api.sent).toHaveBeenCalledWith('x', 't-1', 1, undefined);
   });
@@ -140,10 +135,20 @@ describe('a topic\'s card', () => {
   });
 
   it('with no address the texts can still be copied', async () => {
-    open(ready({ posts: [thread('t-1', { address: null })] }));
+    open(ready({ posts: [thread('t-1', { addresses: { publish: '', home: '', intent: [null, null, null] } })] }));
     await screen.findByTestId('social-thread');
     await click('social-go-x');
     expect((await screen.findByTestId('social-open-failed')).textContent).toContain('X did not open');
+    expect(mains()).toEqual(['social-copy-post-0']);
+  });
+
+  it('a window the computer did not open is not counted as opened', async () => {
+    open(ready({ posts: [thread('t-1')] }));
+    await screen.findByTestId('social-thread');
+    vi.mocked(openExternal).mockRejectedValueOnce(new Error('no browser'));
+    await click('social-go-x');
+    await screen.findByTestId('social-open-failed');
+    expect(byId('social-step-copy')).not.toHaveAttribute('data-done');
     expect(mains()).toEqual(['social-copy-post-0']);
   });
 
@@ -151,7 +156,7 @@ describe('a topic\'s card', () => {
     open(ready({ posts: [thread('t-1')] }));
     await screen.findByTestId('social-thread');
     let stored: () => void = () => undefined;
-    engine.edit.mockImplementationOnce((_c: string, id: string, to: Partial<Post>) => new Promise<void>((ok) => { stored = () => { changed[id] = { posts: to.posts }; ok(); }; }));
+    api.edit.mockImplementationOnce((_c: string, id: string, to: Partial<Post>) => new Promise<void>((ok) => { stored = () => { changed[id] = { posts: to.posts }; ok(); }; }));
     type('social-post-0', 'Another beginning');
     fireEvent.blur(byId('social-post-0'));
     await click('social-go-x');
@@ -163,7 +168,7 @@ describe('a topic\'s card', () => {
     vi.mocked(openExternal).mockClear();
     open(ready({ posts: [thread('t-1')] }));
     await screen.findByTestId('social-thread');
-    engine.edit.mockRejectedValue(refusal(422, { code: 'invalid' }));
+    api.edit.mockRejectedValue(refusal(422, { code: 'invalid' }));
     type('social-post-0', 'Refused');
     await click('social-go-x');
     await screen.findByTestId('social-unsaved');
@@ -192,7 +197,7 @@ describe('a topic\'s card', () => {
     await click('social-go-xiaohongshu');
     await click('social-out');
     await act(async () => { fireEvent.click(byId('bots-undo')); });
-    expect(engine.setState).toHaveBeenCalledWith('xiaohongshu', 'n-1', 'ready', 'published');
+    expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'n-1', 'ready', 'published');
   });
 
   it('a later text that is changed does not ask to open the earlier one once more', async () => {
@@ -208,10 +213,10 @@ describe('a topic\'s card', () => {
   it('a press whose post could not be read opens nothing later', async () => {
     open(ready());
     await screen.findByTestId('social-post');
-    engine.note.mockRejectedValue(refusal(500, {}));
+    api.note.mockRejectedValue(refusal(500, {}));
     await click('social-go-x');
     expect(await screen.findByText('This post could not be read.')).toBeTruthy();
-    engine.note.mockImplementation(async (_c: string, id: string) => whole(state.posts.find((p) => p.id === id)!));
+    api.note.mockImplementation(async (_c: string, id: string) => whole(state.posts.find((p) => p.id === id)!));
     await click('social-pick-xiaohongshu');
     await click('social-pick-x');
     await screen.findByTestId('social-thread');
@@ -234,7 +239,7 @@ describe('a topic\'s card', () => {
     open(ready({ channels: [pictures({ way: 'window', settings: own({ window: true }) }), texts()] }));
     await screen.findByTestId('social-post');
     await click('social-go-xiaohongshu');
-    await waitFor(() => expect(engine.upload).toHaveBeenCalledWith('xiaohongshu', 'n-1'));
+    await waitFor(() => expect(api.upload).toHaveBeenCalledWith('xiaohongshu', 'n-1'));
     none('social-go');
     cleanup();
     open(ready({ channels: [pictures({ way: 'window', settings: own({ window: true }), window_state: window_(null, { error: { code: 'no_chrome' } }) }), texts()] }));
@@ -242,7 +247,7 @@ describe('a topic\'s card', () => {
   });
 
   it('a platform left out says why in its row and can be written all the same', async () => {
-    open(ready({ posts: [post('n-1')], topics: [soil('en', { at: { x: { state: 'skipped', why: { code: 'does_not_fit', params: { why: 'It needs its pictures.' } }, note_id: null } } })] }));
+    open(ready({ posts: [post('n-1')], topics: [soil('en', { at: { x: { state: 'skipped', why: { code: 'left_out', params: { why: 'It needs its pictures.' } }, note_id: null } } })] }));
     expect(said(await screen.findByTestId('social-row-x'))).toContain('Left out: It needs its pictures.');
     await click('social-anyway-x');
     expect(api.make).toHaveBeenCalledWith({ topic_id: 'soil', channels: ['x'] });
@@ -275,7 +280,7 @@ describe('a topic\'s card', () => {
     none('social-row-xiaohongshu');
     expect(byId('social-row-x')).toBeTruthy();
     await writeNow();
-    expect(engine.setState).toHaveBeenCalledWith('xiaohongshu', 'n-1', 'dropped', 'ready');
+    expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'n-1', 'dropped', 'ready');
     await click('social-not-today');
     await writeNow();
     const tomorrow = new Date();
@@ -302,7 +307,7 @@ describe('a post, as its readers see it', () => {
     type('social-post-0', 'New soil:\n\n14 tomatoes');
     expect(said(byId('social-count-post-0'))).toBe('22/280');
     await act(async () => { fireEvent.blur(byId('social-post-0')); });
-    expect(engine.edit).toHaveBeenCalledWith('x', 't-1', { posts: ['New soil:\n\n14 tomatoes', THREAD.en[1], THREAD.en[2]], edited_at: null });
+    expect(api.edit).toHaveBeenCalledWith('x', 't-1', { posts: ['New soil:\n\n14 tomatoes', THREAD.en[1], THREAD.en[2]], edited_at: null });
   });
   it('one that is too long is said while it is typed, and nothing of it is opened', async () => {
     open(ready({ posts: [thread('t-1')] }));
@@ -321,7 +326,7 @@ describe('a post, as its readers see it', () => {
     vi.mocked(openExternal).mockClear();
     type('social-post-0', 'Another beginning');
     await click('social-open');
-    expect(engine.edit.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(openExternal).mock.invocationCallOrder[0]);
+    expect(api.edit.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(openExternal).mock.invocationCallOrder[0]);
     expect(changed['t-1'].posts?.[0]).toBe('Another beginning');
   });
   it('a post with something to fix leads there, not out', async () => {
@@ -340,9 +345,9 @@ describe('a post, as its readers see it', () => {
     expect((await screen.findByTestId('social-conflict')).textContent).toContain('Theirs');
     expect(byId('social-post-0')).toHaveValue('Mine');
     await act(async () => { fireEvent.blur(byId('social-post-0')); });
-    expect(engine.edit).not.toHaveBeenCalled();
+    expect(api.edit).not.toHaveBeenCalled();
     await click('social-keep-mine');
-    await waitFor(() => expect(engine.edit).toHaveBeenCalled());
+    await waitFor(() => expect(api.edit).toHaveBeenCalled());
   });
 });
 
@@ -353,6 +358,16 @@ describe('questions', () => {
     expect(byId('bot-title').textContent).toBe('2 posts ready to publish, 1 topic waits for your answer');
     expect(card.compareDocumentPosition(byId('social-card')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(card).getAllByTestId('social-question')).toHaveLength(2);
+    // both platforms have their post today: an answer is kept, and nothing is said to be written now
+    type('social-answer-q1', 'Basil.');
+    type('social-answer-q2', '7 weeks');
+    expect(said(byId('social-answer-save'))).toBe('Save the answer');
+    expect(card.textContent).toContain("Today's posts are made");
+    cleanup();
+    open(bot({ topics: [asking()] }));
+    await screen.findByTestId('social-asks');
+    type('social-answer-q1', '');
+    type('social-answer-q2', '');
     expect(byId('social-answer-save')).toBeDisabled();
     type('social-answer-q1', 'Basil. It was gone by July.');
     expect(said(byId('social-answer-save'))).toBe('Save the answer');
@@ -407,13 +422,48 @@ describe('the states of the day', () => {
     await click('social-trouble-action');
     expect(api.make).toHaveBeenCalledWith({ topic_id: 'soil', channels: ['x'], remark: 'start with the failure' });
   });
-  it('tried on every platform and nothing came of it: each says why', async () => {
-    const no = (code: string, why: string) => ({ step: 'done' as const, result: 'rejected' as const, reason: { code, params: { score: 6, min: 8, why } }, note_id: null });
-    open(bot({ topics: [soil('en', { at: {} })], run: run({ result: 'nothing', channels: { xiaohongshu: no('score_low', 'Thin.'), x: no('score_low', 'Flat.') } }) }));
-    await screen.findByTestId('social-nothing');
-    expect([said(byId('social-row-xiaohongshu')), said(byId('social-row-x'))]).toEqual([expect.stringContaining('Thin.'), expect.stringContaining('Flat.')]);
+  it('what the plan left out is not written when the rest is tried again', async () => {
+    const row = (result: 'failed' | 'skipped') => ({ step: 'done' as const, result, reason: { code: result === 'failed' ? 'interrupted' : 'left_out', params: { why: 'No case.' } }, note_id: null });
+    open(ready({ posts: [], topics: [soil('en', { at: {} })], run: run({ result: 'failed', reason: { code: 'interrupted' }, channels: { xiaohongshu: row('failed'), x: row('skipped') } }) }));
+    await click((await screen.findAllByRole('button', { name: /try again/i }))[0].dataset.testid!);
+    expect(api.make).toHaveBeenCalledWith({ topic_id: 'soil', channels: ['xiaohongshu'] });
+  });
+  const sentBack = (...ids: string[]) => ({ result: 'nothing' as const, reason: { code: 'score_low', params: { score: 6, min: 7, why: 'Thin.' } }, channels: Object.fromEntries(ids.map((id) => [id, {
+    step: 'done' as const, result: 'rejected' as const, reason: { code: 'score_low', params: { score: 6, min: 7, why: 'Thin.' } }, note_id: `rej-${id}` }])) });
+  const low = (id: string) => (id === 'x' ? thread : post)(`rej-${id}`, { state: 'rejected', score: 6 });
+  it('a post below the bar stands on Today with its score and why; it is read there and can be taken all the same', async () => {
+    open(bot({ topics: [soil('en', { at: {} })], posts: [low('x'), low('xiaohongshu')], run: run(sentBack('xiaohongshu', 'x')) }));
+    expect((await screen.findByTestId('social-nothing')).textContent).toContain('The review sent back what was written today');
+    expect([said(byId('social-row-xiaohongshu')), said(byId('social-row-x'))]).toEqual([expect.stringContaining('gave it 6 of 10; your bar is 7'), expect.stringContaining('gave it 6 of 10; your bar is 7')]);
+    expect(byId('social-sent-back').textContent).toContain('Thin.');
+    fireEvent.click(byId('social-pick-x'));
+    expect(await within(byId('social-sent-back')).findByTestId('social-post-0')).toHaveAttribute('readonly');
     await click('social-again-x');
     expect(api.make).toHaveBeenCalledWith({ topic_id: 'soil', channels: ['x'] });
+    await click('social-take-anyway');
+    expect(api.setState).toHaveBeenCalledExactlyOnceWith('x', 'rej-x', 'ready', 'rejected');
+  });
+  it('it counts as something to decide, also the day after', async () => {
+    const day = new Date(Date.now() - 86_400_000).toISOString();
+    open(bot({ topics: [soil('en', { at: {} })], posts: [low('x')], run: run({ ...sentBack('x'), started_at: day, ended_at: day }) }));
+    await screen.findByTestId('social-sent-back');
+    expect(byId('bot-title').textContent).toBe('1 post below your bar waits for your decision');
+  });
+  it('a rewrite that failed before its platform had a turn is tried again as it was asked for', async () => {
+    open(bot({ topics: [soil()], posts: [thread('t-1')], run: run({ by: 'person', result: 'failed', reason: { code: 'interrupted' }, channels: {}, asked: { channels: ['x'], remark: 'shorter' } }) }));
+    await click((await screen.findByTestId('social-trouble-action')).dataset.testid!);
+    expect(api.make).toHaveBeenCalledWith({ topic_id: 'soil', channels: ['x'], remark: 'shorter' });
+  });
+  it('it stands beside other cards, and beside the one of its topic that is ready', async () => {
+    open(bot({ topics: [soil('en', { at: {} }), topic('other')], posts: [post('n-2', { topic_id: 'other' }), low('x')], run: run(sentBack('x')) }));
+    await waitFor(() => expect(screen.getAllByTestId('social-card')).toHaveLength(2));
+    none('social-nothing');
+    cleanup();
+    open(bot({ topics: [soil('en', { at: {} })], posts: [post('n-1'), low('x')], run: run({ ...sentBack('x'), result: 'made', reason: null }) }));
+    await screen.findByTestId('social-post');
+    expect(screen.getAllByTestId('social-card')).toHaveLength(1);
+    fireEvent.click(byId('social-look-x'));
+    expect(byId('social-sent-back').textContent).toContain('Thin.');
   });
   it.each([undefined, 'x'])('the card being read stays open when another topic becomes ready (link: %s)', async (channel) => {
     const { qc } = open(ready({ topics: [soil(), topic('new')], posts: [thread('t-1')] }), { channel });
@@ -446,6 +496,8 @@ describe('the states of the day', () => {
     type('publish-type-folder', '/');
     fireEvent.click(byId('publish-type-folder-go'));
     await click('social-set-up-next');
+    expect(byId('social-set-up-save')).toBeDisabled();      // no platform is chosen for the person
+    await click('social-first-x');
     await click('social-set-up-save');
     expect((await screen.findByTestId('social-refused')).textContent).toContain('A folder cannot be used');
     expect(byId('social-set-up-form').dataset.step).toBe('1');
@@ -545,12 +597,12 @@ describe('topics', () => {
 
 describe('published', () => {
   const show = async () => { open(bot({ topics: twenty(), posts: published() })); await click((await screen.findByTestId('social-view-published')).dataset.testid!); await screen.findByTestId('social-comments'); };
-  it('a topic has its posts under it, and what nobody knows is a dash, never 0', async () => {
+  it('a topic has its posts under it, and what nobody knows is a dash, never 0, and what the platform has no number for is empty', async () => {
     await show();
     const first = screen.getAllByTestId('social-published-topic')[0];
     expect(within(first).getAllByTestId('social-published-post')).toHaveLength(2);
     const cells = [...within(first).getAllByTestId('social-published-post')[1].querySelectorAll('[data-col]')].map((x) => [x.getAttribute('data-col'), x.lastChild?.textContent]);
-    expect(cells).toEqual([['shown', '5,320'], ['views', '–'], ['likes', '48'], ['collects', '–'], ['comments', '7'], ['follows', '–']]);
+    expect(cells).toEqual([['shown', '5,320'], ['views', undefined], ['likes', '48'], ['collects', '–'], ['comments', '7'], ['follows', undefined]]);
   });
   it('a comment has points with their sources, and nothing copies a reply', async () => {
     await show();
@@ -559,7 +611,7 @@ describe('published', () => {
     expect(byId('bots-work').querySelector('textarea')).toBeNull();
     await click('social-comment-answered');
     await writeNow();
-    expect(engine.comment.mock.calls.map((c) => c.slice(0, 3))).toEqual([['xiaohongshu', 'c-1', { state: 'answered' }], ['xiaohongshu', 'c-2', { state: 'answered' }]]);
+    expect(api.comment.mock.calls.map((c) => c.slice(0, 3))).toEqual([['xiaohongshu', 'c-1', { state: 'answered' }], ['xiaohongshu', 'c-2', { state: 'answered' }]]);
   });
   it('what the review sent back can still go out, on Today', async () => {
     await show();
@@ -567,7 +619,7 @@ describe('published', () => {
     fireEvent.click(within(byId('bot-line-rej-1')).getAllByRole('button')[0]);
     expect(byId('social-why-back').textContent).toContain('One trial');
     await click('social-still');
-    expect(engine.setState).toHaveBeenCalledWith('xiaohongshu', 'rej-1', 'ready', 'rejected');
+    expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'rej-1', 'ready', 'rejected');
     await waitFor(() => expect(byId('social-view-today')).toHaveAttribute('aria-selected', 'true'));
   });
   it('a post opens with its numbers and as it went out, and nothing in it can be typed into', async () => {
@@ -579,6 +631,14 @@ describe('published', () => {
     expect(byId('publish-screenshot')).toBeEnabled();
     fireEvent.keyDown(window, { key: 'Escape' });
     await screen.findByTestId('social-published');
+  });
+  it('a post that is out for longer than the list goes back is opened from its platform', async () => {
+    const [old, ...rest] = published();
+    open(bot({ topics: twenty(), posts: rest.filter((p) => p.topic_id !== old.topic_id) }));
+    await click((await screen.findByTestId('social-view-published')).dataset.testid!);
+    fireEvent.click(await screen.findByTestId('bot-rest-older'));
+    fireEvent.click(document.querySelector(`[data-testid="social-published-post"][data-item-id="${old.id}"]`)!);
+    expect((await screen.findByTestId('social-post-page')).textContent).toContain('2,140');
   });
 });
 
@@ -628,7 +688,7 @@ describe('from elsewhere', () => {
   });
   it('its row in the list says what waits', () => {
     const says = (status_params: object) => line({ ...ROW, status_params } as never, i18n.t);
-    expect([says({ ready: 2, questions: 1 }), says({ today: 'writing' }), says({ moved: 'failed' }), says({}), says({ today: 'new' })]).toEqual(['2 posts ready · 1 topic waits for your answer', 'Writing', 'Not brought over yet', '', '']);
+    expect([says({ ready: 2, questions: 1 }), says({ today: 'writing' }), says({ moved: 'failed' }), says({}), says({ today: 'new' })]).toEqual(['2 posts ready · 1 question for you', 'Writing', 'Not brought over yet', '', '']);
   });
 });
 

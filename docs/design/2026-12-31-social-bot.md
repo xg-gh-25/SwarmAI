@@ -6,7 +6,7 @@ status: active
 ---
 # The Social Bot: one topic, each channel in its own words
 
-It replaces the publishing Bot of `2026-12-29-publishing-bot.md`, whose engine it keeps: that document stays in force for what this one does not change (the store's rules, checks, drawing, the read side, routes of one post).
+It replaced the publishing Bot of `2026-12-29-publishing-bot.md`, whose engine it keeps: that document stays in force for what this one does not change (the store's rules, checks, drawing, the window, the read side). Code: `backend/bot_plugins/social/`, `desktop/src/botPlugins/social/`.
 
 A Bot for a person who publishes on several platforms. It keeps **one** pool of topics with their evidence, and writes for each channel a post of its own, by that channel's handbook. The person picks the channels, answers what only they know, and publishes.
 
@@ -36,7 +36,7 @@ Services/social/
   <channel>/ settings.json topics.json run.json       from before the move: never read again for these, never written
 ```
 
-- `shared/settings.json`: `lines, sources, use_signals, banned, stance, links, at, enabled, notify, min_score, language` (`language`: the person's own, for topics, questions and messages). `stance`: what holds in anything published. `links`: the person's own addresses, the only ones a post may carry. 
+- `shared/settings.json`: `lines, sources, use_signals, banned, stance, links, at, enabled, notify, min_score, language` (`language`: the person's own, for topics, questions and messages; `min_score`: 7 in a new installation, a person's own is moved as it is). `stance`: what holds in anything published. `links`: the person's own addresses, the only ones a post may carry. 
 - `<channel>/channel.json`: `on, days` (weekdays 0-6 it gets a post), `reader, voice, language, account, window` (false: by hand).
 - **The move**, once, at start, when `shared/` is not there and one channel has the old shape: a checked backup first, everything new written under another name and renamed in one step, the old files left as they are.
   - To shared: `lines, sources, use_signals, banned, at, enabled, notify, min_score, language`, and the day the timer last took its turn, so an update on a day that had its post makes no second one. To the channel: `reader, voice, language, account`, `on: true`, every day, `window: false`.
@@ -56,7 +56,7 @@ Services/social/
  "core": null,                                   // or:
    // {"version": 1, "made_at": "…", "blocks": [{"id": "b1", "kind": "number|story|steps|fact|quote|limit",
    //   "text": "…", "holds_when": "…", "from": "<source ref>|signal:<url>|answer:<question id>|person", "own": true}]}   // own: always computed by the server
- "questions": [{"id": "q1", "text": "…", "why": "…", "answer": null}],     // at most 3
+ "questions": [{"id": "q1", "text": "…", "why": "…", "answer": null, "read": null}],     // at most 3; read: the answer as evidence was taken from it
  "at": {"<channel>": {"state": "writing|written|skipped|dropped", "why": {"code","params"}|null, "note_id": null}}}   // absent: open
 // computed for the page: "waits": true when a question is unanswered and no block is `own`; the timer passes such a topic by
 
@@ -67,18 +67,21 @@ Services/social/
  "remark": null,                                  // what the person asked for when it was written again
  "alike": null,                                   // the channel whose post it is too close to
  "sent": [{"n": 0, "url": "https://x.com/…/status/…"|null, "at": "…"}]}
-// computed, never stored: "stale": the topic's core has a newer version than the one it was written from
+// computed, never stored: "stale": the topic's core has a newer version than the one it was written from;
+// "addresses": {"publish": "…", "home": "…", "intent": ["…"|null]}: what the person's browser opens; `intent` has one a text, null for
+// one that is out, that a problem stops, or that answers a text whose link nobody pasted
 
 // shared/run.json: the day's work, one at a time
 {"id": "…", "by": "timer|person", "topic_id": "…", "timer_day": "2026-12-31", "step": "material|core|plan|channels|done",
  "channels": {"<channel>": {"step": "writing|review|pages|done", "result": "ready|rejected|skipped|failed|null", "reason": {"code","params"}, "note_id": null}},
- "started_at": "…", "ended_at": null, "result": "made|asked|nothing|failed|waiting|null", "reason": null}
+ "started_at": "…", "ended_at": null, "result": "made|asked|nothing|failed|waiting|null", "reason": null,
+ "installing": false, "asked": null}              // the drawing program is being installed; what the person asked for, of one that waits for the model or failed
 ```
 
 Notes made before stay readable: the new fields are absent, `core_version` null (never stale).
 
 **A post is checked against its blocks.** Its sources are the `from` of the blocks it names, its numbers must stand in their text; the blocks are kept in the note, as a signal's text is today, so an answer of the person or a block they typed is a source like a document (`checks.py`, `Store.resolve` know no such source today and would refuse it). A post without a named block is refused.
-A person's change of a core (a block edited, added or taken out, an answer) raises `version`; a post from an older one says "its evidence changed since". Nothing is rewritten by itself.
+A person's change of a core (a block edited, added or taken out, an answer) raises `version`; a post from an older one says "its evidence changed since". Nothing is rewritten by itself. A block that came from an answer follows it: with other words the block says those until the next run reads them, without an answer it goes; one the person edited is theirs and stays, and an answer that was read once is not read again, so what they took out does not come back.
 
 ## A channel is a handbook
 
@@ -106,7 +109,7 @@ At `at`, once a day, by the rules of today (late start, model unreachable, one a
 5. **Too alike?** one call without tools reads the posts side by side: same opening, same order of thought, or one the other shortened → `alike` on the later one, said on the page. Nothing is written again by itself.
 
 One message to the person at the end: what is ready where, or the questions.
-By hand the person may start it for a topic and for chosen channels, also one that was left out. **Write again**: for one channel, with a remark in their words ("start with the failure"), which goes to the writer above the plan; the new post takes the place of the one that is ready (which goes to "put away"), and a published one is never replaced. The rule that a claim is made once counts per channel and leaves out the topic's own posts that were put away.
+By hand the person may start it for a topic and for chosen channels, also one that was left out. **Write again**: for one channel, with a remark in their words ("start with the failure"), which goes to the writer above the plan; the new post takes the place of the one that is ready (which goes to "put away"), and a published one is never replaced. One the person sent or changed meanwhile stays, and the new one is what is put away. The rule that a claim is made once counts per channel and leaves out the topic's own posts that were put away.
 
 ## Numbers and learning
 
@@ -119,7 +122,7 @@ Everything of one post stays `/api/social/{channel}/…` as today. New, same gua
 
 | route | does |
 |---|---|
-| `GET /api/social` | `{set_up, here, settings, moved, channels: [{id, names, kinds, way, limits, count, links, ai_label, red_lines, checked, set_up, settings, window_state}], run, topics: [topic with "stale" where computed], posts: [note row with `channel`: every ready one, and those published in the last 30 days], questions_open, can_notify, set_aside}` |
+| `GET /api/social` | `{set_up, here, settings, moved, channels: [{id, names, kinds, ways, way, language, limits, count, links, numbers, ai_label, red_lines, checked, set_up, settings, window_state, due}], run, topics: [topic with "stale" where computed], posts: [note row with `channel`: every ready one, those published in the last 30 days, and what the last run's review sent back], questions_open, can_notify, set_aside}` |
 | `GET /api/social/{channel}` | one channel in full, as today without topics, run and settings: all its notes (also rejected and put away), comments, findings, totals, `window_state` |
 | `POST /api/social/move` | try the move again |
 | `POST /api/social/setup` · `PUT /api/social/settings` | the shared settings; setup also `{channels: {<id>: its settings}}` |
@@ -138,12 +141,12 @@ Everything of one post stays `/api/social/{channel}/…` as today. New, same gua
 
 Three views and the settings: **Today**, **Topics**, **Published**. In the look of the Bots pages.
 
-- **Today** answers: what can I publish now, and what does Swarm need from me. One card a topic: its title, then a row a channel: the channel, what it is ("10 pages", "a thread of 3", "left out: …"), and one button by its way ("Publish" opens the steps; X: "Open in X"), and "write again…", "not for this channel", "not today". The row picked shows its post beside it as readers will see it, edited in place, each text with its count. Open questions come first, answered right there. A run shows which channel is at which step. Nothing today: why, and what comes next.
+- **Today** answers: what can I publish now, and what does Swarm need from me. One card a topic: its title, then a row a channel: the channel, what it is ("10 pages", "a thread of 3", "left out: …"), and one button by its way ("Publish" opens the steps; X: "Open in X"), and "write again…", "not for this channel", "not today". The row picked shows its post beside it as readers will see it, edited in place, each text with its count. Open questions come first, answered right there. A run shows which channel is at which step. A post the review sent back stands there with its score and the reviewer's sentence, is read there and can be taken all the same. Nothing today: why, and what comes next.
 - **Topics**: the pool in order; a topic opened shows its claim, its evidence with sources, the channels to write for (ticked), where it was already written, "Write now".
-- **Published**: per topic, its posts across channels with their numbers and dates; a dash is unknown. Numbers by screenshot or typed; by window only when it is on. Suggestions, comments worth answering, and what was rejected or put away ("publish anyway", "take back") are on the channel picked here.
+- **Published**: per topic, its posts across channels with their numbers and dates; a dash is unknown. Numbers by screenshot or typed; by window only when it is on. The list goes back 30 days; what is out for longer, suggestions, comments worth answering, and what was rejected or put away ("publish anyway", "take back") are on the channel picked here.
 - **Settings**: what is shared, then a row a channel: on or off, days, language, reader, voice, account, how it goes out, its red lines with their sources and the day they were checked.
 
-First set-up: the shared part, then the first channel. An installation that was moved sees its Bot as before, one line saying that Xiaohongshu now goes out by hand and why, with the switch.
+First set-up: the shared part, then the first channel. An installation that was moved sees its Bot as before, one notice: which Bot this is and where another platform is turned on, and that Xiaohongshu now goes out by hand and why.
 
 ## What it touches outside the plugin
 
@@ -153,34 +156,14 @@ First set-up: the shared part, then the first channel. An installation that was 
 
 Replies and finding posts to join (X can only be read through its paid API), LinkedIn and WeChat, films made by the Bot, a post made with Pollinate and handed back, publishing by an API, one approval step apart from publishing (the person's own publish is the approval), "follow up on what does well" and comparing groups of posts (both need more posts than the first months have), pictures for X.
 
-## How it is built: beside the old one, switched last
+## Parts
 
-The new Bot is a plugin of its own, `backend/bot_plugins/social/` and `desktop/src/botPlugins/social/`, on the engine that stays in `publishing/` (cards, checks, window, read, screenshot, sources, the store of one channel's notes) and on its components. Until the last step it is in no plugin list: the publishing Bot runs as it does, and every landed step leaves the product whole. What a part changes in `publishing/` keeps the old Bot working. The last step switches the lists, moves what is still used into `social/`, deletes the old page, routes, service, making and tests with every text only they used, and marks the old design document as replaced where it is.
+| part | files (`backend/bot_plugins/social/`) |
+|---|---|
+| what all channels share | `store.py` (`Social`: settings, topics, the core, the run), `topics.py`, `move.py` |
+| one channel | `channels.py` and `handbooks/`, `notes.py` (`ChannelStore`: posts, comments, findings), `platforms.py` (a window and what a handbook leaves to code) |
+| a run | `making.py`, with `evidence.py`, `plan.py`, `writing.py`, `alike.py`; `steps.py` (a sealed session and its answer), `sources.py`, `templates/` |
+| one post | `posts.py`, `checks.py`, `cards.py`, `window.py` and `driver/`, `read.py`, `screenshot.py`, `comments.py`, `learning.py` |
+| from outside | `service.py` (the timer, one run at a time, the message), `routes.py`, `cli.py`, `codes.py`, `plugin.py`, `manifest.py` |
 
-What the parts call of each other, so that each is written and tested alone:
-
-```python
-# social/channels.py: reads the handbooks once
-@dataclass(frozen=True)
-class Channel: id; names; kinds; ways; way; language; limits; count; links; ai_label; red_lines; numbers; checked; platform   # platform: publishing.platforms.Platform for what cards, checks and the window ask
-CHANNELS: Mapping[str, Channel];  def get(id) -> Channel
-def handbook(id) -> dict                     # {"guide": str, "templates": str, "template_ids": [str]}
-def length(channel, text) -> int             # as the platform counts
-def address(channel, what: "publish|home|intent", *, text="", reply_to=None) -> str      # the only place an outgoing address is made
-def status_id(url) -> str | None             # the digits of an x.com or twitter.com status link, else None
-# social/store.py
-class Social:                                # Social(workspace=None)
-    def is_set_up(self) -> bool; def moved(self) -> str | None
-    def settings(self) -> dict; def save_settings(self, body, *, first: bool) -> dict
-    def channel_settings(self, id) -> dict | None; def save_channel(self, id, body) -> dict; def on(self) -> list[str]
-    def topics(self) -> list[dict]; def topic(self, id) -> dict; def add_topics(self, rows) -> list[dict]; def update_topic(self, id, **changes) -> dict
-    def stand(self, id, channel, state: str | None, *, why=None, note_id=None) -> dict       # None: open again
-    def set_core(self, id, blocks, *, version=None) -> dict     # checked, `own` computed, version raised; version given and not the stored one: Refused("edited")
-    def ask(self, id, questions) -> dict; def answer(self, id, answers: dict) -> dict
-    def run(self) -> dict | None; def set_run(self, **changes) -> dict; def timer_day(self) -> str | None; def set_timer_day(self, day) -> None
-    def notes(self, channel) -> "ChannelStore"   # publishing.store.Store of that channel, whose settings() is shared and channel together
-# social/making.py
-async def make(social, *, by: str, topic_id=None, channels: list[str] | None = None, remark: str | None = None) -> dict      # the ended run; what it raises, the service ends as failed
-# social/service.py: timer, one run at a time, routes' work, the message; the only caller of making.make
-# publishing/checks.py: problems(store, note, by_person=...) also takes a note with `blocks` (its only sources then) and `posts`
-```
+`service.py` alone calls `making.make`; an address is made in `channels.address` alone; what is stored is written by `store.py`, `notes.py` and `move.py` alone.

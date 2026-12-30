@@ -27,10 +27,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from starlette.datastructures import UploadFile
 
-from bot_plugins.publishing.codes import PROBLEMS
-from bot_plugins.publishing.store import Invalid, NotFound, StoreError
 from bot_plugins.social import posts, service
-from bot_plugins.social.store import ChannelStore, Social
+from bot_plugins.social.codes import PROBLEMS
+from bot_plugins.social.notes import ChannelStore, Invalid, NotFound, StoreError
+from bot_plugins.social.store import Social
 from core import caller_identity, executors
 
 router = APIRouter(prefix="/api/social", tags=["social"])

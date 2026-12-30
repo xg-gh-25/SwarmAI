@@ -1,4 +1,4 @@
-# The publishing Bot's session that proposes topics: it reads its brief, then names two.
+# The Social Bot's session that proposes topics: it reads its brief, then names two.
 when: "```topics-json"
 take: {brief: 'Read (/\S+/brief\.json) first', line: '"id": "(line-[0-9a-f]+)"', ref: '"ref": "([0-9a-f]+:soil\.md)"'}
 steps:

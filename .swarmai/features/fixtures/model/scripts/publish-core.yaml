@@ -1,0 +1,12 @@
+# The session that collects a topic's evidence: two things only this person has, and one that is general.
+when: "```core-json"
+take: {brief: 'Read (/\S+/brief\.json) first', ref: '"ref": "([0-9a-z-]+:soil\.md)"'}
+steps:
+  - tool_use: {name: Read, input: {file_path: "{brief}"}}
+  - text: |
+      ```core-json
+      {"blocks": [{"kind": "number", "whose": "person", "text": "With a third of the soil changed each spring there were 14 tomatoes.", "holds_when": "tomatoes, one summer", "from": "{ref}"},
+                  {"kind": "story", "whose": "person", "text": "The pot whose soil was not changed gave 9 tomatoes.", "holds_when": "", "from": "{ref}"},
+                  {"kind": "fact", "whose": "others", "text": "After a year soil packs down and water runs off along the wall of the pot.", "holds_when": "", "from": "{ref}"}],
+       "questions": [{"text": "Which pot did worst?", "why": "Without a case of yours it is only advice."}]}
+      ```

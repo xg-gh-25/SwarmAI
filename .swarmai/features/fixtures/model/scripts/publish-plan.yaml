@@ -1,0 +1,10 @@
+# The session that plans: each platform by another way in.
+when: "```plan-json"
+take: {brief: 'Read (/\S+/brief\.json) first'}
+steps:
+  - tool_use: {name: Read, input: {file_path: "{brief}"}}
+  - text: |
+      ```plan-json
+      {"channels": {"x": {"write": true, "template": "one-claim", "angle": "Open with the count.", "blocks": ["b1", "b3"]},
+                    "xiaohongshu": {"write": true, "template": "what-broke", "angle": "Open with the pot that did worst.", "blocks": ["b2", "b1", "b3"]}}}
+      ```

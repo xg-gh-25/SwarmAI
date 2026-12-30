@@ -10,6 +10,6 @@ PLUGINS = (
     "inbox",
     "review",
     "github",
-    "publishing",
+    "social",
     "signals",
 )

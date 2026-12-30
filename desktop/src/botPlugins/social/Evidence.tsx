@@ -7,14 +7,13 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { OpenLink } from '../../components/bots/kit';
+import { OpenLink, useBots } from '../../components/bots/kit';
 import { Act, Icon, Tag } from '../../components/look';
-import { useHeld } from '../publishing/api';
-import { refusalOf } from '../publishing/words';
+import { useHeld } from './edit';
+import { refusalOf, refusal, sourceName } from './words';
 import { useSocial } from './api';
 import { BOT } from './queries';
 import { social, type BlockKind, type Topic } from './routes';
-import { refusal, sourceName } from './words';
 
 const KINDS: BlockKind[] = ['number', 'story', 'steps', 'fact', 'quote', 'limit'];
 /** A piece being typed: what it began from, and nothing of the store for a new one. */
@@ -30,13 +29,19 @@ export function Evidence({ topic: x }: { topic: Topic }) {
   const [held, hold, now] = useHeld<Drafts>(`${BOT}/evidence/${x.id}`);
   const [problem, setProblem] = useState('');
   const drafts = held ?? {};
-  const blocks = x.core?.blocks ?? [];
+  const { gone, putAway } = useBots();
+  const blocks = (x.core?.blocks ?? []).filter((b) => !gone.has(`${x.id}/${b.id}`));
   const off = !!busy || !bot.here;
   const put = (id: string, d: Draft | null) => {
     const { [id]: _old, ...rest } = now() ?? {};
     const next = d ? { ...rest, [id]: d } : rest;
     hold(Object.keys(next).length ? next : null);
   };
+  // it may be the person's own words: a way back first, then that one is taken out of what is there by then
+  const out = (id: string) => putAway({ ids: [`${x.id}/${id}`], bot: BOT, said: t('ui.Social.evidenceIsOut'), write: async () => {
+    const core = (await social.page()).topics.find((y) => y.id === x.id)?.core;
+    if (core) await social.core(x.id, core.version, core.blocks.filter((b) => b.id !== id));
+  } });
   const save = async (next: Parameters<typeof social.core>[2], id?: string) => {
     setProblem('');
     const sent = id === undefined ? undefined : drafts[id]?.text;
@@ -60,7 +65,7 @@ export function Evidence({ topic: x }: { topic: Topic }) {
         {!stored && <div className="lk-seg" role="group" aria-label={t('ui.Social.kindOf')}>{KINDS.map((k) => <button key={k} type="button" aria-pressed={d.kind === k} onClick={() => put(id, { ...d, kind: k })}>{t(`ui.Social.kind_${k}`)}</button>)}</div>}
         {stored && d.from !== null && stored.text !== d.from && <p className="so-beside" data-testid="social-evidence-now">{t('ui.Social.evidenceNow', { text: stored.text })}</p>}
         <textarea className="pb-input" rows={2} value={d.text} aria-label={t('ui.Social.evidenceText')} placeholder={t('ui.Social.evidenceHint')} onChange={(e) => put(id, { ...d, text: e.target.value })} data-testid="social-evidence-text" />
-        <div className="lk-acts"><Act small submit icon="save" disabled={off || !d.text.trim()} data-testid="social-evidence-save">{t('ui.Social.evidenceSave')}</Act><Act small icon="close" onClick={() => { put(id, null); setProblem(''); }}>{t('ui.Publish.cancel')}</Act></div>
+        <div className="lk-acts"><Act small submit icon="save" disabled={off || !d.text.trim()} data-testid="social-evidence-save">{t('ui.Social.evidenceSave')}</Act><Act small icon="close" onClick={() => { put(id, null); setProblem(''); }}>{t('ui.Social.cancel')}</Act></div>
       </form>
     );
   };
@@ -77,12 +82,13 @@ export function Evidence({ topic: x }: { topic: Topic }) {
               <div className="min-w-0 flex-1"><p>{b.text}</p><small>{b.own && <span className="so-own"><Icon n="person" size="xs" />{t('ui.Social.own')}</span>}<From from={b.from} />{b.holds_when && <span>{t('ui.Social.holdsWhen', { when: b.holds_when })}</span>}</small></div>
               <div className="lk-acts">
                 <Act small icon="edit" disabled={off} aria-label={t('ui.Social.evidenceChange')} title={t('ui.Social.evidenceChange')} onClick={() => put(b.id, { kind: b.kind, text: b.text, from: b.text })} data-testid="social-piece-edit" />
-                <Act small icon="close" disabled={off} aria-label={t('ui.Social.evidenceOut')} title={t('ui.Social.evidenceOut')} onClick={() => { void save(blocks.filter((y) => y.id !== b.id)); }} data-testid="social-piece-out" />
+                <Act small icon="close" disabled={off} aria-label={t('ui.Social.evidenceOut')} title={t('ui.Social.evidenceOut')} onClick={() => out(b.id)} data-testid="social-piece-out" />
               </div>
             </li>
           )))}
         </ul>
       ) : <p className="bt-note" data-testid="social-no-evidence">{t(x.sources.length ? 'ui.Social.noEvidence' : 'ui.Social.noEvidenceAtAll')}</p>}
+      {!x.core && x.sources.length > 0 && <ul className="so-from" aria-label={t('ui.Social.readFrom')}>{x.sources.map((s) => <li key={s}><From from={s} /></li>)}</ul>}
       {loose.map((id) => <div key={id}>{form(id)}</div>)}
       {!drafts[NEW] && <Act small icon="add" disabled={off} onClick={() => put(NEW, { kind: 'number', text: '', from: null })} data-testid="social-evidence-add">{t('ui.Social.evidenceAdd')}</Act>}
       {problem && <p className="bt-note" data-tone="error" role="alert" data-testid="social-evidence-problem">{problem}</p>}

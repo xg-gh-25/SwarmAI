@@ -1,4 +1,4 @@
-"""Numbers and comments out of a data page's JSON (bot_plugins/publishing/read.py).
+"""Numbers and comments out of a data page's JSON (bot_plugins/social/read.py).
 
 What is tested: numbers in every form the platform writes them, what is missing stays None,
 notes are found at any depth and under either spelling of a field, a list that is no list of
@@ -13,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from bot_plugins.publishing import read
+from bot_plugins.social.platforms import METRICS
+from bot_plugins.social import read
 
 ZONE = timezone(timedelta(hours=8))
 URL = "https://creator.example/api/list"
@@ -100,7 +101,7 @@ def test_the_known_list_becomes_notes_with_none_for_the_unknown():
                    "comments": 0, "shares": None, "follows": 9}
     assert datetime.fromisoformat(one["published_at"]).timestamp() == 1798345200
     assert two["shown"] is None and two["cover_rate"] is None and two["follows"] is None
-    assert set(read.NUMBERS) <= set(two)
+    assert set(METRICS) <= set(two)
 
 
 def test_counts_in_an_object_inside_and_a_list_deep_down():

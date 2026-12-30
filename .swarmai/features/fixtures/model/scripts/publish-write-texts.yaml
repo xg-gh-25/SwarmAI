@@ -1,0 +1,9 @@
+# The session that writes the thread.
+when: ["```post-json", "/for-x/"]
+take: {brief: 'Read (/\S+/brief\.json) first'}
+steps:
+  - tool_use: {name: Read, input: {file_path: "{brief}"}}
+  - text: |
+      ```post-json
+      {"title": "A third is enough", "posts": ["I change a third of the soil in my pots each spring. 14 tomatoes, a record!", "What changes is not the soil but the water: after a year the soil packs down, and it runs off along the wall of the pot."], "blocks": ["b1", "b3"]}
+      ```

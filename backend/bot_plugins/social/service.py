@@ -33,10 +33,9 @@ from datetime import timedelta
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import quote
 
-from bot_plugins.publishing import comments as engine_comments
-from bot_plugins.publishing.store import Invalid, NotFound, Refused, StoreError, _bad, _time, now
-from bot_plugins.social import channels, codes, move, posts
-from bot_plugins.social.store import ChannelStore, Social, check_channel
+from bot_plugins.social import channels, codes, comments, move, posts
+from bot_plugins.social.notes import ChannelStore, Invalid, NotFound, Refused, StoreError, _bad, _time, now
+from bot_plugins.social.store import Social, check_channel
 from core import executors
 from core.bots import dm, model_gate
 
@@ -309,9 +308,10 @@ async def _make(social: Social, by: str, topic_id: Optional[str], wish: dict) ->
             logger.exception("social: a run failed")
             run = await _io(_failed, social, by, topic_id, type(exc).__name__)
         waits = run["result"] == "waiting"
+        if waits or by == "person" and run["result"] == "failed":       # tried again, it is what was asked for
+            await _io(lambda: social.set_run(asked=wish))
         if waits:
             _state.retry_at = time.monotonic() + (0.0 if model_gate.blocked() else RETRY_S)
-            await _io(lambda: social.set_run(asked=wish))
             if by == "timer":
                 await _io(social.set_timer_day, None)       # its turn is still to come
         if run["topic_id"]:
@@ -434,6 +434,19 @@ def _channel_row(social: Social, channel: channels.Channel, on: bool) -> dict:
             "set_up": settings is not None, "settings": settings, "window_state": window}
 
 
+def _sent_back(run: Optional[dict]) -> "set[str]":
+    """The posts the review of the last run sent back: the person's to decide, until the next run."""
+    return {r["note_id"] for r in (run or {}).get("channels", {}).values() if r["result"] == "rejected"}
+
+
+def _takes_today(social: Social, channel_id: str) -> bool:
+    try:
+        from bot_plugins.social import making
+        return making.due(social, channel_id) == ""
+    except (ImportError, OSError):      # the page stands without it
+        return False
+
+
 def overview(social: Social) -> dict:
     """Everything the page shows first. Blocking."""
     settings, on = social.settings(), here()
@@ -441,12 +454,15 @@ def overview(social: Social) -> dict:
     # shows at worst "still going", and looks again in seconds
     moved, run = social.moved(), _shown_run(social)
     rows = [_channel_row(social, c, on) for c in channels.CHANNELS.values()]
+    for row in rows:        # as the run decides it: the page promises no post that will not come
+        row["due"] = bool((row["settings"] or {}).get("on")) and _takes_today(social, row["id"])
     topics, since = social.topics(), now() - timedelta(days=SHOWN_DAYS)
     versions = posts.versions(topics)
+    sent_back = _sent_back(run)
 
     def shown(note: dict) -> bool:
         return note["state"] in ("ready", "uploading") or note["state"] == "published" and (
-            (at := _time(note["published_at"])) is not None and at >= since)
+            (at := _time(note["published_at"])) is not None and at >= since) or note["state"] == "rejected" and note["id"] in sent_back
     found = _each(social, lambda s: ([posts.row(s, n, versions) for n in s.notes() if shown(n)], {c["id"]: c["text"] for c in s.comments()}))
     out = sorted((n for notes, _ in found.values() for n in notes), key=lambda n: str(n["made_at"]), reverse=True)
     texts = {k: v for _, said in found.values() for k, v in said.items()}
@@ -476,15 +492,17 @@ def channel_view(store: ChannelStore) -> dict:
 def standing(social: Social) -> Optional[dict]:
     """How the Bot stands, for its row in the roster; None before it is set up. Blocking."""
     settings, moved = social.settings(), social.moved()
-    if moved:
-        return {"enabled": False, "waiting": 1 if moved == "failed" else 0, "last_wake_at": None, "params": {"moved": moved}}
+    if moved:       # enabled: False would say that the person paused it
+        return {"enabled": True, "waiting": 1 if moved == "failed" else 0, "last_wake_at": None, "params": {"moved": moved}}
     if not settings:
         return None
     run, day, on = social.run(), now().date().isoformat(), social.on()
     notes = _each(social, ChannelStore.notes)
-    asked = sum(sum(map(engine_comments.worth_answering, rows)) for rows in _each(social, ChannelStore.comments).values())
+    asked = sum(sum(map(comments.worth_answering, rows)) for rows in _each(social, ChannelStore.comments).values())
     every = [n for rows in notes.values() for n in rows]
     ready, questions = sum(n["state"] == "ready" for n in every), _questions_open(social.topics())
+    back = _sent_back(run)
+    sent_back = sum(n["state"] == "rejected" and n["id"] in back for n in every)
     todays = [n for c in on for n in notes.get(c, ()) if n["state"] != "rejected" and day in (_day(n["made_at"]), _day(n["published_at"]))]
     if _state.making:
         today = "writing"
@@ -493,9 +511,9 @@ def standing(social: Social) -> Optional[dict]:
     else:       # also when the day's post was put away: nothing goes out
         ended = run and run["result"] not in (None, "waiting") and _day(run["ended_at"]) == day
         today = "none" if ended or todays else "open"
-    return {"enabled": settings["enabled"], "waiting": ready + asked + questions,
+    return {"enabled": settings["enabled"], "waiting": ready + sent_back + asked + questions,
             "last_wake_at": (run["ended_at"] or run["started_at"]) if run else None,
-            "params": {"ready": ready, "uploading": sum(n["state"] == "uploading" for n in every), "comments": asked,
+            "params": {"ready": ready, "sent_back": sent_back, "uploading": sum(n["state"] == "uploading" for n in every), "comments": asked,
                        "questions": questions, "today": today, "moved": None}}
 
 

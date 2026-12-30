@@ -34,7 +34,7 @@ services:
   - id: api
     # subprocess mode: no channel gateway, no scheduled jobs; NO_CLI_SWEEP: a throwaway
     # instance never sweeps the machine's claude processes (the new-user smoke test's settings)
-    # serve.py is `uvicorn main:app` with the publishing Bot's platform and browser stood in for,
+    # serve.py is `uvicorn main:app` with the Social Bot's platforms and browser stood in for,
     # so that no walk can open the real ones
     argv: [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
            "{checkout}/.swarmai/features/fixtures/publish_bot/serve.py", --port, "{port.api}",
@@ -52,7 +52,7 @@ services:
            "{checkout}/.swarmai/features/fixtures/busy_app/relay.py", --port, "{port.busy}",
            --to, "http://127.0.0.1:{port.api}"]
     ready: "http://127.0.0.1:{port.busy}/health"
-  # the platform the publishing Bot's window opens, and the person's hands in it
+  # the platform the Social Bot's window opens, and the person's hands in it
   - id: platform
     argv: [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
            "{checkout}/.swarmai/features/fixtures/publish_bot/stand_in.py", --port, "{port.platform}",
@@ -172,7 +172,7 @@ start_states:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/long_unit/seed.py"]
-  # signed in as in `chat`, with a folder of notes for the publishing Bot, which is not set up yet
+  # signed in as in `chat`, with a folder of notes for the Social Bot, which is not set up yet
   # (fixtures/publish_bot/seed.py)
   publish-new:
     setup:
@@ -184,7 +184,7 @@ start_states:
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/publish_bot/seed.py", "{state_dir}/material"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
-  # the same some days on: a post is out, one is finished, three topics wait
+  # the same for a person who had the Bot before it: its posts, topics and settings were moved; one topic asks
   publish-later:
     setup:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]

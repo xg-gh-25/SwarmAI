@@ -28,8 +28,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from bot_plugins.publishing import store as engine
-from bot_plugins.publishing.platforms import PLATFORMS
+from bot_plugins.social import notes
+from bot_plugins.social.platforms import PLATFORMS
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,7 @@ def _topics(old: "list[dict]", channel: str, notes: "dict[str, str]") -> "list[d
 def _share(social: Path, channel: str, copy: Path) -> None:
     from bot_plugins.social import store
     home = social / channel
-    with engine._lock:
+    with notes._lock:
         had = {}
         for name in (*_OLD, "run.json"):
             file = home / name
@@ -168,12 +168,12 @@ def _share(social: Path, channel: str, copy: Path) -> None:
         settings, topics = _json(had["settings.json"], dict), _json(had["topics.json"], list)
         new: "dict[str, Any]" = {}
         if settings is not None:
-            known = {**engine._SETTINGS, **settings}
+            known = {**store.SHARED, **store.CHANNEL, "min_score": 8, **settings}     # 8: what it was there without a word
             new["settings.json"] = {k: known.get(k, default) for k, default in store.SHARED.items()}
             own = {k: known.get(k, default) for k, default in store.CHANNEL.items()}
-            engine._write(home / "channel.json", {**own, "on": True, "days": list(range(7)), "window": False})
+            notes._write(home / "channel.json", {**own, "on": True, "days": list(range(7)), "window": False})
         if topics is not None:
-            new["topics.json"] = _topics(engine._rows(topics), channel, _written_by(home))
+            new["topics.json"] = _topics(notes._rows(topics), channel, _written_by(home))
         day = (_json(had["run.json"], dict) or {}).get("timer_day")
         if isinstance(day, str):
             new["run.json"] = {"timer_day": day}
@@ -182,7 +182,7 @@ def _share(social: Path, channel: str, copy: Path) -> None:
         try:
             fresh.mkdir()
             for name, value in new.items():
-                engine._write(fresh / name, value)
+                notes._write(fresh / name, value)
                 if _json((fresh / name).read_bytes(), type(value)) != value:
                     raise _NotMoved(f"what was written of {name} is not what was there")
             for name in _OLD:

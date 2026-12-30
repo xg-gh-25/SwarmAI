@@ -16,9 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from bot_plugins.publishing import steps
-from bot_plugins.publishing.steps import End, one_line
-from bot_plugins.social import evidence
+from bot_plugins.social import evidence, steps
+from bot_plugins.social.steps import End, one_line
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +112,7 @@ async def plan(work: Path, topic: dict, channels: "list[Turn]", elsewhere: "list
     """What each of *channels* does with *topic*; None for one whose plan cannot be followed.
     *elsewhere*: the topic's posts on other channels, as ``(channel, note)``."""
     await steps.io(_brief, work, topic, channels, elsewhere, language=language, comments=comments, remark=remark)
-    rules, blocks = await steps.io(steps.rules, "social", "plan"), {b["id"]: b for b in topic["core"]["blocks"]}
+    rules, blocks = await steps.io(steps.rules, "plan"), {b["id"]: b for b in topic["core"]["blocks"]}
     told = {i: lead for i, n in elsewhere if (lead := _lead(n)) and i not in {c.id for c in channels}}
 
     async def once() -> "tuple[dict, dict[str, Optional[Planned]], list[str]]":

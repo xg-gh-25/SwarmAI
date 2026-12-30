@@ -1,16 +1,24 @@
 /** Made-up answers of `/api/social` for one made-up person (a balcony gardener), in the shapes of
  *  docs/design/2026-12-31-social-bot.md. Dates count from now, so "today" stays what it says. */
-import { ago, BODY, earlier, finding as findingOf, note, settings, type Lang } from '../../publishing/__tests__/fixtures';
-import type { Finding, NoteRead } from '../../publishing/social';
-import type { Block, Channel, ChannelPage, ChannelSettings, Comment, Post, PostRow, Run, Shared, SocialBot, Topic } from '../routes';
+import type { Block, Channel, ChannelPage, ChannelSettings, Comment, Finding, NoteRead, Post, PostRow, Run, Shared, SocialBot, SocialWindow, Topic, WindowStep } from '../routes';
 
-export { ago, earlier, type Lang };
+const DAY = 86_400_000;
+export const ago = (days: number, minutes = 0) => new Date(Date.now() - days * DAY - minutes * 60_000).toISOString();
+/** Earlier today, whatever the hour the test runs at. */
+export const earlier = () => new Date(Math.max(new Date().setHours(0, 0, 1, 0), Date.now() - 40 * 60_000)).toISOString();
+
+export type Lang = 'zh' | 'en';
 const of = (lang: Lang) => (zh: string, en: string) => (lang === 'zh' ? zh : en);
 const WEEK = [0, 1, 2, 3, 4, 5, 6];
 
 export const shared = (lang: Lang = 'en', over: Partial<Shared> = {}): Shared => {
-  const { lines, sources, use_signals, banned, at, enabled, notify, min_score } = settings(lang);
-  return { lines, sources, use_signals, banned, at, enabled, notify, min_score, language: lang, stance: of(lang)('没试过的，就说没试过', 'What was not tried is said to be not tried'), links: ['https://garden.example/log'], ...over };
+  const s = of(lang);
+  return {
+    lines: [{ id: 'veg', name: s('阳台种菜', 'Balcony vegetables'), about: s('一平米能种出什么，种不出什么', 'What a square metre can grow, and what it cannot') },
+      { id: 'soil', name: s('土和肥', 'Soil and feed'), about: s('为什么同样的盆，别人的长得好', 'Why the same pot does better at the neighbour\'s') },
+      { id: 'year', name: s('四季安排', 'The year'), about: s('每个月做什么', 'What to do in each month') }],
+    sources: [{ id: 's1', path: '/home/me/garden-notes', pattern: '*.md' }], use_signals: true, banned: [s('绝对', 'miracle')], min_score: 8, at: '12:00', enabled: true, notify: true,
+    language: lang, stance: s('没试过的，就说没试过', 'What was not tried is said to be not tried'), links: ['https://garden.example/log'], ...over };
 };
 export const own = (over: Partial<ChannelSettings> = {}): ChannelSettings => ({ on: true, days: WEEK, reader: '', voice: '', language: 'en', account: 'Balcony Log', window: false, ...over });
 const rule = (value: number, stops = true) => ({ value, stops, source: 'https://rules.example/limits', checked: '2026-12-31' });
@@ -21,11 +29,13 @@ export const pictures = (over: Partial<Channel> = {}): Channel => ({
   ai_label: { must: true, say: { en: 'On the publish page, choose 「笔记含AI合成内容」.', zh: '在发布页选「笔记含AI合成内容」。' }, source: 'https://rules.example/ai', checked: '2026-12-31' },
   red_lines: [{ text: { en: 'An account whose posts are all published by AI is closed.', zh: '主页内容全部由 AI 托管代发的账号会被封禁。' }, source: 'https://rules.example/ai-hosting', checked: '2026-12-31' },
     { text: { en: 'No links and no contact details in the text.', zh: '正文里不能有链接和联系方式。' }, source: 'https://rules.example/links', checked: '2026-12-29' }],
+  numbers: ['shown', 'cover_rate', 'views', 'likes', 'collects', 'comments', 'shares', 'follows'], due: true,
   checked: '2026-12-29', set_up: true, settings: own({ language: 'zh', reader: 'People who grow vegetables on a balcony for the first time' }), window_state: null, ...over });
 /** Short texts, through the platform's own window. */
 export const texts = (over: Partial<Channel> = {}): Channel => ({
   id: 'x', names: { en: 'X', zh: 'X' }, kinds: ['posts'], way: 'intent', ways: ['intent', 'by_hand'], limits: { text_max: rule(280) }, count: 'x', language: 'en', links: 'own',
   ai_label: null, red_lines: [{ text: { en: 'No program may operate the website; an account that does is suspended.', zh: '不能用程序操作网页，违反会被封号。' }, source: 'https://rules.example/automation', checked: '2026-12-31' }],
+  numbers: ['shown', 'likes', 'collects', 'comments', 'shares'], due: true,
   checked: '2026-12-31', set_up: true, settings: own({ days: [0, 2, 4] }), window_state: null, ...over });
 
 export const blocks = (lang: Lang = 'en'): Block[] => {
@@ -42,11 +52,28 @@ export const THREAD = {
   en: ['I grew the same tomato in three pots for a year.\n\nNew soil: 14 tomatoes.\nA third new: 13.\nOld soil: 9.\n\nYou do not have to change it all.', 'It is not how new the soil is.\n\nAfter a year it packs down. Water runs along the wall of the pot and out at the bottom. The roots stay dry.', 'What I do now in spring:\n\n1. Take out the top third\n2. Crumble the rest\n3. A handful of coarse sand\n4. Fill up with new soil\n\nTomatoes and peppers only. How do your pots drain?'],
   zh: ['同样的番茄，我用三个盆种了一年。\n\n全换新土：14 颗\n只换三分之一：13 颗\n不换：9 颗\n\n不用每年全换。', '差别不在土有多新。\n\n用了一年的土会板结，水从盆边流走，根喝不到。', '我现在春天这样做：\n\n1. 挖掉上面三分之一\n2. 剩下的捏碎\n3. 掺一把粗砂\n4. 补上新土\n\n只试过番茄和辣椒。你家的盆排水怎么样？'] };
 
+const BODY = {
+  zh: '不用每年全换。我记了一年，换掉三分之一就够了。\n\n第一盆整盆换新土，第二盆只换上面三分之一，第三盆不动。到八月，第一盆结了 14 颗番茄，第二盆 13 颗，第三盆 9 颗。\n\n差别不在土有多新，在水能不能下得去。用了一年的土会板结，浇下去的水从盆边流走，根喝不到。\n\n所以我现在的做法是：春天挖掉上面三分之一，剩下的捏碎，掺一把粗砂，再补新土。\n\n只试过番茄和辣椒，叶菜可能不一样。\n\n你家的盆，浇水以后多久才从底下流出来？',
+  en: 'Not all of it, every year. I kept notes for a year, and a third is enough.\n\nThe first pot got new soil, the second only its top third, the third nothing. By August the first had 14 tomatoes, the second 13, the third 9.\n\nIt is not how new the soil is but whether water gets through. After a year soil packs down, the water runs off along the wall of the pot, and the roots stay dry.\n\nSo in spring I now take out the top third, crumble the rest, mix in a handful of coarse sand and fill up with new soil.\n\nI only tried tomatoes and peppers. Leafy greens may differ.\n\nHow long does it take until water comes out at the bottom of your pot?' };
+
 /** A post as the page's list has it, on pictures. */
-export const post = (id: string, over: Partial<PostRow> = {}, lang: Lang = 'en'): PostRow => ({ ...note(id, { topic_id: 'soil', title: of(lang)('盆里的土，不用年年全换', 'A third is enough'), ...over }, lang),
-  channel: 'xiaohongshu', core_version: 1, blocks: blocks(lang), template: 'one-claim', angle: '', remark: null, alike: null, sent: [], stale: false, address: 'https://platform.example/publish', ...over });
-export const thread = (id: string, over: Partial<PostRow> = {}, lang: Lang = 'en'): PostRow => post(id, { channel: 'x', kind: 'posts', pages: null, posts: THREAD[lang], tags: [], sources: [], form: { cover: '', title: '' },
-  address: 'https://platform.example/window?text=1', ...over } as Partial<PostRow>, lang);
+export const post = (id: string, over: Partial<PostRow> = {}, lang: Lang = 'en'): PostRow => {
+  const s = of(lang);
+  return {
+    id, state: 'ready', kind: 'pages', line: 'soil', topic_id: 'soil', title: s('盆里的土，不用年年全换', 'A third is enough'),
+    tags: lang === 'zh' ? ['阳台种菜', '种菜新手', '土壤', '家庭园艺'] : ['balcony', 'gardening', 'soil', 'beginners'], pages: 6, film_s: null,
+    sources: [{ ref: 's1:soil/2025-log.md', title: s('2025 年换土记录', 'Soil log 2025') }], score: 8, review: { reason: '', changes: [
+      { what: s('去掉「所有植物都适用」', 'Took out "works for every plant"'), why: s('材料里只试过番茄和辣椒', 'Only tomatoes and peppers were tried') }] },
+    problems: [], made_at: earlier(), published_at: null, published_by: null, judgment: null, edited_at: null, last_read: null, media: `key-of-${id}`,
+    channel: 'xiaohongshu', core_version: 1, blocks: blocks(lang), template: 'one-claim', angle: '', remark: null, alike: null, sent: [], stale: false,
+    addresses: { publish: 'https://platform.example/publish', home: 'https://platform.example/home' }, ...over };
+};
+/** The addresses of the platform's own window, as the backend gives them: none for a text that is out, or whose
+ *  predecessor has no link. */
+export const windows = (n: number, sent: PostRow['sent'] = []): PostRow['addresses'] => ({ publish: 'https://platform.example/publish', home: 'https://platform.example/home',
+  intent: Array.from({ length: n }, (_, i) => (sent.some((s) => s.n === i) || (i > 0 && !sent.find((s) => s.n === i - 1)?.url) ? null : `https://platform.example/window?text=${i + 1}`)) });
+export const thread = (id: string, over: Partial<PostRow> = {}, lang: Lang = 'en'): PostRow => post(id, { channel: 'x', kind: 'posts', pages: null, posts: THREAD[lang], tags: [], sources: [],
+  addresses: windows(3, over.sent), ...over } as Partial<PostRow>, lang);
 export const whole = (row: PostRow, over: Partial<Post> = {}, lang: Lang = 'en'): Post => {
   const { last_read, ...rest } = row;
   return { ...rest, body: row.kind === 'posts' ? '' : BODY[lang], reads: last_read ? [last_read] : [], comments: [], ...over };
@@ -56,9 +83,20 @@ export const run = (over: Partial<Run> = {}): Run => ({ id: 'run-1', by: 'timer'
 export const question = (id: string, text: string, why: string, answer: string | null = null) => ({ id, text, why, answer });
 export const comment = (id: string, over: Partial<Comment> = {}): Comment => ({ id, note_id: 'pub-1', text: `Comment ${id}`, at: ago(1), kind: 'question', same_as: null, state: 'open', how: 'screenshot', points: [], ...over });
 
-export const bot = (over: Partial<SocialBot> = {}, lang: Lang = 'en'): SocialBot => ({ set_up: true, here: true, settings: shared(lang), moved: null, channels: [pictures(), texts()], run: null, topics: [], posts: [], questions_open: 0, can_notify: true, set_aside: [], ...over });
+/** `due` as the backend says it (service.overview): on, one of its days, fewer than three waiting, none made or out today. */
+const today_ = (at: string | null) => !!at && new Date(at).toDateString() === new Date().toDateString();
+const due = (c: Channel, posts: PostRow[]) => { const mine = posts.filter((p) => p.channel === c.id && p.state !== 'rejected');
+  return !!c.settings?.on && c.settings.days.includes((new Date().getDay() + 6) % 7) && mine.filter((p) => p.state === 'ready').length < 3 && !mine.some((p) => today_(p.made_at) || today_(p.published_at)); };
+export const bot = (over: Partial<SocialBot> = {}, lang: Lang = 'en'): SocialBot => {
+  const b: SocialBot = { set_up: true, here: true, settings: shared(lang), moved: null, channels: [pictures(), texts()], run: null, topics: [], posts: [], questions_open: 0, can_notify: true, set_aside: [], ...over };
+  return { ...b, channels: b.channels.map((c) => ({ ...c, due: due(c, b.posts) })) };
+};
 export const channelPage = (over: Partial<ChannelPage> = {}): ChannelPage => ({ notes: [], comments: [], findings: [], totals: { days: 30, notes: 0, views: null, likes: null, collects: null, comments: null, follows: null }, window_state: null, ...over });
-export const finding = (id: string, over: Partial<Finding> = {}): Finding => findingOf(id, { about: 'note', code: 'next_note', params: {}, text: 'Put the common mistake on the cover, not the conclusion.', state: 'suggested', evidence: [{ note_id: 'pub-1', value: null }], ...over });
+export const finding = (id: string, over: Partial<Finding> = {}): Finding => ({ id, about: 'note', code: 'next_note', comment_ids: [], params: {}, text: 'Put the common mistake on the cover, not the conclusion.',
+  state: 'suggested', evidence: [{ note_id: 'pub-1', value: null }], made_at: ago(2), decided_at: null, ...over });
+const STEPS: WindowStep['id'][] = ['sign_in', 'choose', 'upload', 'fill', 'publish'];
+export const window_ = (now: WindowStep['id'] | null, over: Partial<SocialWindow> = {}): SocialWindow => ({ open: !!now, for: 'upload', note_id: 'n-1', filled: now === 'publish', last_read_at: null, error: null,
+  steps: STEPS.map((id, i) => ({ id, state: !now || i > STEPS.indexOf(now) ? 'todo' : i === STEPS.indexOf(now) ? 'now' : 'done' })), ...over });
 
 export const soil = (lang: Lang = 'en', over: Partial<Topic> = {}): Topic => {
   const s = of(lang);
@@ -80,13 +118,13 @@ export const twenty = (lang: Lang = 'en'): Topic[] => {
   const s = of(lang);
   const lines = ['veg', 'soil', 'year'];
   return [...TITLES.map(([zh, en], i) => topic(`t-${i}`, { title: s(zh, en), claim: s('打顶让果子早两周红，但总数会少三成。', 'It ripens two weeks earlier but bears a third less.'), line: lines[i % 3], next: i === 0, from: i === 6 ? 'person' : 'sources', sources: i === 6 ? [] : [`s1:notes/${i}.md`, ...(i % 4 ? [] : ['signal:https://example.org/study'])],
-    channels: i === 4 ? ['x'] : null, at: i === 2 ? { x: { state: 'skipped', why: { code: 'does_not_fit', params: { why: s('三件事都要配图才看得懂', 'The three things need pictures to be understood') } }, note_id: null } } : i === 5 ? { xiaohongshu: { state: 'written', why: null, note_id: 'pub-1' } } : {} })),
+    channels: i === 4 ? ['x'] : null, at: i === 2 ? { x: { state: 'skipped', why: { code: 'left_out', params: { why: s('三件事都要配图才看得懂', 'The three things need pictures to be understood') } }, note_id: null } } : i === 5 ? { xiaohongshu: { state: 'written', why: null, note_id: 'pub-1' } } : {} })),
   asking(lang), topic('t-19', { line: 'year', title: s('十二月的阳台还能种什么', 'What still grows on a balcony in December'), claim: s('只要不结冰，菠菜一直能收。', 'Spinach goes on as long as it does not freeze.') })];
 };
 /** Two weeks in: posts of several topics with their numbers. */
 export const published = (lang: Lang = 'en'): PostRow[] => {
   const s = of(lang);
-  const out = (p: PostRow, days: number, r: Partial<NoteRead> | null): PostRow => ({ ...p, state: 'published', published_at: ago(days), published_by: 'person', made_at: ago(days, 90), last_read: r && read(Math.max(1, days - 1), r), address: null,
+  const out = (p: PostRow, days: number, r: Partial<NoteRead> | null): PostRow => ({ ...p, state: 'published', published_at: ago(days), published_by: 'person', made_at: ago(days, 90), last_read: r && read(Math.max(1, days - 1), r),
     sent: Array.from({ length: p.posts?.length ?? 1 }, (_, n) => ({ n, url: p.kind === 'posts' ? `https://platform.example/status/${n + 1}` : null, at: ago(days) })) });
   return [
     out(post('pub-1', { topic_id: 't-5', title: s('一平米阳台，一年能收多少菜', 'What one square metre yields in a year'), judgment: s('收藏多，读者把它当对照表用。', 'Many saves: readers keep it as a checklist.') }, lang), 4, { shown: 17800, views: 2140, likes: 96, collects: 257, comments: 18, follows: 21 }),

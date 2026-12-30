@@ -14,6 +14,7 @@ Public: ``Material``, ``propose``, ``make_core``, ``has_own``, ``unread``, ``sho
 """
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import re
@@ -23,10 +24,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from bot_plugins.publishing import checks, sources, steps
-from bot_plugins.publishing.steps import End, one_line
-from bot_plugins.publishing.store import Refused
-from bot_plugins.social.store import BLOCK_CHARS, BLOCK_KINDS, HOLDS_CHARS, MAX_BLOCKS, MAX_QUESTIONS, OWN_KINDS, QUESTION_CHARS
+from bot_plugins.social import checks, sources, steps
+from bot_plugins.social.steps import End, one_line
+from bot_plugins.social.notes import Refused
+from bot_plugins.social.store import (BLOCK_CHARS, BLOCK_KINDS, HOLDS_CHARS, MAX_BLOCKS, MAX_QUESTIONS, OWN_KINDS,
+                                      QUESTION_CHARS, unread)
 
 logger = logging.getLogger(__name__)
 
@@ -52,12 +54,6 @@ class Material:
 
 def has_own(topic: dict) -> bool:
     return any(b.get("own") for b in (topic["core"] or {}).get("blocks", ()))
-
-
-def unread(topic: dict) -> "list[dict]":
-    """The questions whose answer stands in no block yet."""
-    read = {b["from"] for b in (topic["core"] or {}).get("blocks", ())}
-    return [q for q in topic["questions"] if q["answer"] and f"{ANSWER}{q['id']}" not in read]
 
 
 def comments_of(social: Any, topic: dict, channel_ids: "list[str]") -> "list[dict]":
@@ -113,7 +109,7 @@ async def propose(social: Any, work: Path, material: Material, notes: "list[dict
             **from_strangers([], material.feed)})
         return given
     given = await steps.folders("material", fill)
-    answer = await steps.ask(work, await steps.io(steps.rules, "social", "topics"), workspace=material.store.workspace,
+    answer = await steps.ask(work, await steps.io(steps.rules, "topics"), workspace=material.store.workspace,
                              step="material", answer="topics-json", title="social: topics")
     if not isinstance(answer, list):
         raise End("failed", "bad_answer", step="material")
@@ -169,8 +165,10 @@ async def make_core(social: Any, work: Path, topic: dict, material: Optional[Mat
     store, language = material.store, material.settings["language"]
     line = next(x for x in material.settings["lines"] if x["id"] == topic["line"])
     core = topic["core"] or {}
-    standing = core.get("blocks") or []
     answers = [{"id": f"{ANSWER}{q['id']}", "question": q["text"], "answer": q["answer"]} for q in unread(topic)]
+    again = {a["id"] for a in answers}      # what stands from one that was changed is taken from its new words
+    before = [b for b in core.get("blocks") or [] if b["from"] in again]
+    standing = [b for b in core.get("blocks") or [] if b["from"] not in again]
 
     def fill() -> "dict[str, str]":
         given = _folder(work, store, sources.for_topic(store, material.docs, topic, line))
@@ -185,19 +183,23 @@ async def make_core(social: Any, work: Path, topic: dict, material: Optional[Mat
     texts = await steps.folders("core", fill)
     if not texts:
         raise End("nothing", "no_material")
-    answer = await steps.ask(work, await steps.io(steps.rules, "social", "core"), workspace=store.workspace,
+    answer = await steps.ask(work, await steps.io(steps.rules, "core"), workspace=store.workspace,
                              step="core", answer="core-json", title=f"social: {topic['title']}")
     if isinstance(answer, dict) and isinstance(answer.get("none"), str):
         raise End("nothing", "sources_dont_carry", why=one_line(answer["none"]))
     if not isinstance(answer, dict) or not all(isinstance(answer.get(k), list) for k in ("blocks", "questions")):
         raise End("failed", "bad_answer", step="core")
     new = _blocks(answer, texts)
-    new += [{"kind": "fact", "text": a["answer"], "holds_when": "", "from": a["id"]} for a in answers
-            if a["id"] not in {b["from"] for b in new}]
+    told = {b["from"] for b in new}
+    new += [b for b in before if b["from"] not in told]
+    told |= {b["from"] for b in before}
+    new += [{"kind": "fact", "text": a["answer"], "holds_when": "", "from": a["id"]} for a in answers if a["id"] not in told]
     if new:
         blocks = [*standing, *new][:MAX_BLOCKS]
+        stand = {b["from"] for b in blocks}     # one there was no room for is read again when there is
         try:
-            await steps.io(social.set_core, topic["id"], blocks, version=core.get("version", 0))
+            await steps.io(functools.partial(social.set_core, topic["id"], blocks, version=core.get("version", 0),
+                                             read={a["id"].removeprefix(ANSWER): a["answer"] for a in answers if a["id"] in stand}))
         except Refused:         # the person changed it meanwhile: theirs stands
             logger.warning("social: the evidence of topic %s changed while it was collected", topic["id"])
     topic = await steps.io(social.topic, topic["id"])

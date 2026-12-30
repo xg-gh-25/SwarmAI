@@ -1,5 +1,5 @@
 """The Social Bot's names and folders: data only, no import (``core.bots.manifest`` says what each
-means). Read by nobody until ``social`` is in the list of plugins (``bot_plugins.PLUGINS``)."""
+means; the backend does not start when it cannot be read)."""
 
 IDS = ("social",)
 #: a Bot of its own before; now a channel of this one

@@ -7,9 +7,8 @@
  * @exports onChannels, wants, openFor, parts, outOf, nextPart, rowsOf, cards, doneToday, putOff, mainRow, running,
  *   needsWatching, asking, asksNow, dateOf, nextTurn, nextTopic, pool, count, limit, noteLimits, problemsLive, canWindow, wasMoved, byTopic, type Row, type Card, type Turn
  */
-import { problemsNow, today, type Field } from '../publishing/model';
-import type { Coded, Limits } from '../publishing/social';
-import type { Channel, Post, PostRow, Question, Run, SocialBot, Topic } from './routes';
+import { problemsNow, today, type Field, type Limits } from './note';
+import type { Coded, Channel, Post, PostRow, Question, Run, SocialBot, Topic } from './routes';
 
 /** From this many ready posts on a channel gets no more (design, "The day"). */
 const ENOUGH = 3;
@@ -40,7 +39,8 @@ export const nextPart = (p: Pick<PostRow, 'kind' | 'posts' | 'sent'>): number | 
 
 export type Row = { channel: Channel; /** it is being written (again) */ step?: string; why?: Coded | null } & (
   | { is: 'half' | 'window' | 'stopped' | 'ready' | 'published'; post: PostRow }
-  | { is: 'writing' | 'left_out' | 'not_written' | 'said_no' | 'sent_back' | 'open' | 'written'; post?: undefined });
+  | { is: 'sent_back'; /** to be read and taken all the same */ post: PostRow }
+  | { is: 'writing' | 'left_out' | 'not_written' | 'said_no' | 'open' | 'written'; post?: undefined });
 export interface Card { key: string; topic: Topic | null; title: string; line: string; rows: Row[] }
 
 const waiting = (p: PostRow) => p.state === 'ready' || p.state === 'uploading';
@@ -57,8 +57,10 @@ function rowOf(b: SocialBot, key: string, x: Topic | null, channel: Channel): Ro
     return { channel, is, post, step };
   }
   if (step) return { channel, is: 'writing', step };
-  // what the run says of it holds until something was decided about it since
-  if (run?.result === 'rejected' || run?.result === 'failed') return { channel, is: run.result === 'rejected' ? 'sent_back' : 'not_written', why: run.reason };
+  // what the last run's review sent back is in the list until something was decided about it
+  const back = run?.result === 'rejected' ? mine.find((p) => p.state === 'rejected') : undefined;
+  if (back) return { channel, is: 'sent_back', post: back, why: run?.reason };
+  if (run?.result === 'failed') return { channel, is: 'not_written', why: run.reason };
   const at = x?.at[channel.id];
   if (at?.state === 'skipped') return { channel, is: 'left_out', why: at.why };
   if (at?.state === 'dropped') return { channel, is: at.why ? 'not_written' : 'said_no', why: at.why };
@@ -135,20 +137,25 @@ export function pool(b: SocialBot, gone: ReadonlySet<string>, now = new Date()) 
 export type Turn = { is: 'off' | 'none' | 'full' | 'soon' } | { is: 'today' | 'tomorrow' | 'day'; date: Date; channels: Channel[] };
 const weekday = (d: Date) => (d.getDay() + 6) % 7;
 const isBefore = (at: string, now: Date) => { const [h, m] = at.split(':').map(Number); return now.getHours() * 60 + now.getMinutes() < h * 60 + m; };
-/** When the timer writes next, and for which channels: those that are on, have that weekday and have
- *  fewer than three waiting. `soon`: today's run waits for the model. */
+/** The channels a run of *date* writes for: those that are on, have that weekday and fewer than three waiting;
+ *  for the day it is the backend says it (`due`). */
+export function due(b: SocialBot, date: Date, now = date): Channel[] {
+  if (dateOf(date) === dateOf(now)) return onChannels(b).filter((c) => c.due);
+  return onChannels(b).filter((c) => c.settings?.days.includes(weekday(date))
+    && b.posts.filter((p) => p.channel === c.id && waiting(p)).length < ENOUGH);
+}
+/** When the timer writes next, and for which channels (`due`). `soon`: today's run waits for the model. */
 export function nextTurn(b: SocialBot, now = new Date()): Turn {
   if (!b.settings?.enabled) return { is: 'off' };
   const on = onChannels(b).filter((c) => c.settings?.days.length);
   if (!on.length) return { is: 'none' };
   if (b.run?.result === 'waiting' && today(b.run.started_at, now)) return { is: 'soon' };
-  const free = on.filter((c) => b.posts.filter((p) => p.channel === c.id && waiting(p)).length < ENOUGH);
-  if (!free.length) return { is: 'full' };
+  if (on.every((c) => b.posts.filter((p) => p.channel === c.id && waiting(p)).length >= ENOUGH)) return { is: 'full' };
   for (let i = 0; i < 8; i += 1) {
     const date = new Date(now);
     date.setDate(now.getDate() + i);
     if (!i && (!isBefore(b.settings.at, now) || b.run?.timer_day === dateOf(now) || running(b.run))) continue;
-    const channels = free.filter((c) => c.settings?.days.includes(weekday(date)) && (i || !b.posts.some((p) => p.channel === c.id && today(p.made_at, now))));
+    const channels = due(b, date, now);
     if (channels.length) return { is: i === 0 ? 'today' : i === 1 ? 'tomorrow' : 'day', date, channels };
   }
   return { is: 'none' };
@@ -156,9 +163,9 @@ export function nextTurn(b: SocialBot, now = new Date()): Turn {
 /** What it takes then: the one the person marked, else the first that can be written. */
 export function nextTopic(b: SocialBot, now = new Date()): Topic | undefined {
   const turn = nextTurn(b, now);
-  const due = 'channels' in turn ? turn.channels : onChannels(b);
+  const its = 'channels' in turn ? turn.channels : onChannels(b);
   const day = 'date' in turn ? turn.date : now;
-  const can = (x: Topic) => !x.out && !x.waits && !later(x, day) && due.some((c) => openFor(x, c.id));
+  const can = (x: Topic) => !x.out && !x.waits && !later(x, day) && its.some((c) => openFor(x, c.id));
   return b.topics.find((x) => x.next && can(x)) ?? b.topics.find(can);
 }
 
@@ -166,8 +173,9 @@ export function nextTopic(b: SocialBot, now = new Date()): Topic | undefined {
 
 /** The signs X counts as one; every other is two (CJK, most symbols). */
 const LIGHT: Array<[number, number]> = [[0, 0x10ff], [0x2000, 0x200d], [0x2010, 0x201f], [0x2032, 0x2037]];
-/** A link ends at a space, at any sign that is not plain ASCII, and before the punctuation of the sentence. */
-const LINK = /https?:\/\/[\x21-\x7e]*[^\s.,;:!?'")\]\u0080-\u{10ffff}]/gu;
+/** What X makes a link of, also without its https (the same as the backend's, bot_plugins/social/channels.py): it ends
+ *  at a space, at any sign that is not plain ASCII, and before the punctuation of the sentence. */
+const LINK = /https?:\/\/[!-~]*[a-z0-9/=&#_-]|(?<![a-z0-9@._-])(?:[a-z0-9-]{1,63}\.){1,4}(?:com|cn|org|net|io|dev|ai|app|co|me|ly|cc|gg|tv|to|xyz|top|info|edu|gov|link|site|page)(?![a-z0-9_-])(?:\/(?:[!-~]*[a-z0-9/=&#_-])?)?/gi;
 const signs = (text: string): string[] => {
   const S = (Intl as unknown as { Segmenter?: new (l?: string, o?: object) => { segment: (s: string) => Iterable<{ segment: string }> } }).Segmenter;
   return S ? Array.from(new S(undefined, { granularity: 'grapheme' }).segment(text), (x) => x.segment) : [...text];
@@ -203,5 +211,6 @@ export function problemsLive(p: Pick<Post, 'kind' | 'posts' | 'problems'>, edite
 }
 
 /** A channel that was filled in a window before the move and goes out by hand now: it still has a post
- *  from before, which names no evidence of a topic. */
-export const wasMoved = (b: SocialBot) => b.channels.find((c) => canWindow(c) && c.settings && !c.settings.window && b.posts.some((p) => p.channel === c.id && p.core_version == null));
+ *  from before, or its topic, and neither has evidence. A film of today has none either. */
+export const wasMoved = (b: SocialBot) => b.channels.find((c) => canWindow(c) && c.settings && !c.settings.window
+  && (b.posts.some((p) => p.channel === c.id && p.kind !== 'film' && p.core_version == null) || b.topics.some((x) => x.at[c.id]?.state === 'written' && !x.core)));

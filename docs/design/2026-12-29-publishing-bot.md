@@ -1,16 +1,18 @@
 ---
 title: The publishing Bot, first for Xiaohongshu
 created: 2026-12-29
-updated: 2026-12-30
-status: active
+updated: 2026-12-31
+status: superseded in part by 2026-12-31-social-bot.md
 ---
 # The publishing Bot, first for Xiaohongshu
 
-Status: in force. Code: `backend/bot_plugins/publishing/`
-(a plugin: `2026-12-30-bots-as-plugins.md`),
-`desktop/src/botPlugins/publishing/PublishPage.tsx` and what it imports.
+Status: **replaced as a Bot** by the Social Bot (`2026-12-31-social-bot.md`), which took over its data and its
+parts; the code is in `backend/bot_plugins/social/` and `desktop/src/botPlugins/social/`. In force here is only what
+that document does not change: what must hold (but for 5 and 9), the shapes of a note, a comment, a finding and the
+window, the moves of a note's state, cards, checks, drawing, the window and its driver, the read side. A section
+that is replaced says so under its title.
 
-A Bot in the group External that writes one post a day from the person's own published
+What it was: A Bot in the group External that writes one post a day from the person's own published
 material, lets the person pick topics and edit, fills the platform's publish page in a visible
 Chrome window, reads how each post did, and uses that for the next one. The approved mockup is
 `3-gates/publishing-bot-mockup/index.html` in the SwarmAI Brain: its texts and layout are the
@@ -60,7 +62,7 @@ acceptance of the page ("Where the page differs from the mockup", below).
 
 ## What is kept, and where
 
-`<workspace>/Services/social/<platform>/`, written only by the backend (`bot_plugins/publishing/store.py`,
+`<workspace>/Services/social/<platform>/`, written only by the backend (`bot_plugins/social/notes.py`,
 one lock, each file replaced whole by a rename):
 
 ```
@@ -187,7 +189,7 @@ as one; every text is plain, `title` may hold one line break):
 The limits of one page do not all fit at once: `cards.ROOM` says what surely does beside the longest
 title, the sessions read it in their brief, and a page that is too full is `card_too_long`.
 
-**Codes** (closed lists in `bot_plugins/publishing/codes.py`; the page has a sentence for each):
+**Codes** (closed lists in `bot_plugins/social/codes.py`; the page has a sentence for each):
 
 | list | codes (params) |
 |---|---|
@@ -217,6 +219,8 @@ again" starts from it); `nothing` with `sources_dont_carry` → `dropped` with t
 
 ### Routes: `/api/social/{platform}`
 
+> Replaced by "Routes" of `2026-12-31-social-bot.md`. The rules of who may ask and the codes of a refusal hold as they stand here.
+
 A change answers with what it changed: the settings, the note (whole, with its comments), the topic,
 the comment, the finding, the run, the window's state. A refusal's `detail` is `{code, message,
 params}`, with `field` for a value that cannot be taken: 404 `not_found`; 422 `invalid`, `bad_source` or the
@@ -231,7 +235,7 @@ so their address carries the note's own `media` (query `k`), which only those tw
 opens this one note's pictures until the backend ends. Every change needs the person, except those
 marked **chat**, which an owner's chat session may also make. Where the service does not run every
 change is 409 `not_here`: a second backend would write over what the first one does, and the page
-only shows. All codes stand in `bot_plugins/publishing/codes.py`; a test compares them with the page's texts.
+only shows. All codes stand in `bot_plugins/social/codes.py`; a test compares them with the page's texts.
 
 | route | does |
 |---|---|
@@ -258,10 +262,12 @@ answering, `fresh: 0`, `waits: {}`, `last_wake_at`, `sources: []`) and
 apart from the Inbox's rows, so an Inbox store that cannot be read does not hide it. The platform's
 id is a reserved Bot id. Where the service does not run (a Hive, a second backend: `here` false),
 making and the window answer 409 `not_here`. What a chat changes is checked as a run's note is; what
-the person types is checked for the limits and the banned words. An agent in a chat uses `"$SWARM_BACKEND_BIN" py -m bot_plugins.publishing.cli note show|note edit|topic
+the person types is checked for the limits and the banned words. An agent in a chat uses `"$SWARM_BACKEND_BIN" py -m bot_plugins.social.cli note show|note edit|topic
 add|topics` over these routes; the prompts the page puts into a chat name that command.
 
-## How a note is made (`bot_plugins/publishing/making.py`)
+## How a note is made
+
+> Replaced by "The day" of `2026-12-31-social-bot.md`; the timer's rules, the checks and the drawing hold as they stand here.
 
 One at a time. By the timer at `at` (local time, once a day, made up after a late start on the
 same day), or when the person asks. The timer writes nothing on a day that has a note made or
@@ -279,19 +285,19 @@ a time that had passed when it was set (at the setup, or changed later) is not m
    workspace, where a sealed session cannot read. With them goes `brief.json`: the settings, the topic,
    past titles and claims, the applied findings as sentences, the signals (fenced).
 2. **Writing.** A sealed read-only session whose scope is that one folder. The rules are
-   `bot_plugins/publishing/templates/writer.md` (product text), then the person's `voice` and `reader`. It ends
+   `bot_plugins/social/templates/writer.md` (product text), then the person's `voice` and `reader`. It ends
    with one `note-json` block of one note, or of `{"none": "<why>"}`.
-3. **Review.** Another sealed session with the same scope and `bot_plugins/publishing/templates/reviewer.md`: it
+3. **Review.** Another sealed session with the same scope and `bot_plugins/social/templates/reviewer.md`: it
    did not write the note, holds each claim against its source, corrects, scores, and lists what
    it changed and why.
-4. **Checks**, code only (`bot_plugins/publishing/checks.py`), after the review and after each edit: the
+4. **Checks**, code only (`bot_plugins/social/checks.py`), after the review and after each edit: the
    platform's limits; a banned word, a link or contact details; every number of two digits or more
    stands in a named source; a card's text fits; the claim is not one already used. A
    feed item alone carries no note (`no_source`). A film without sources was finished elsewhere:
    its numbers are not checked. A person's own
    edit is checked for the platform's limits, those of a card and the banned words only: the text is theirs, and
    what stands in `problems` stops the upload.
-5. **Pages** (`bot_plugins/publishing/cards.py`): fixed layouts filled with escaped text, never HTML from the
+5. **Pages** (`bot_plugins/social/cards.py`): fixed layouts filled with escaped text, never HTML from the
    model; drawn by the pinned headless Chromium at the platform's size; a text that does not fit
    is made smaller down to a floor, then refused; so is a character no font of the machine has. The
    settings' `account` stands at the foot of each page.
@@ -299,7 +305,7 @@ a time that had passed when it was set (at the setup, or changed later) is not m
 Below `min_score` or failing a check: `rejected`, with the reason in words, and "still publish" on
 the page. Then one message to the person when `notify` is on: ready, or why there is none.
 
-## The window (`bot_plugins/publishing/window.py`, `bot_plugins/publishing/driver/`)
+## The window (`bot_plugins/social/window.py`, `bot_plugins/social/driver/`)
 
 The installed Google Chrome with the kept profile, driven by the pinned Node Playwright
 (`channel: 'chrome'`, headed, `chromiumSandbox: true`: this browser is signed in and on the open
@@ -323,7 +329,7 @@ route refuses a note with `problems`; the window does not look at them. A topic 
 offer of that very word, after some seconds the first offer that has it, else the plain word.
 
 Read: in the same window, before an upload and on "Update the numbers": the account's own data
-page is opened, and the JSON the page loads from the platform's own hosts goes to `service.on_payloads`. `bot_plugins/publishing/
+page is opened, and the JSON the page loads from the platform's own hosts goes to the store's `on_payloads`. `bot_plugins/social/
 read.py` finds notes by title and publishing day and writes a read; the same for comments when
 the page has them. A shape it does not know gives `page_changed`, no number, and the screenshot
 way stays. At most one read of the same page in ten minutes:
@@ -332,7 +338,9 @@ only when a published note is there. A payload is `{"url": <address without its 
 <the JSON>}`; what the sign-in page loaded is not among them. The window's folder holds
 `last-read.json`, `window.json` (when a read was tried, when it gave numbers, how the last one failed) and `driver.log`.
 
-## What is learned (`bot_plugins/publishing/learning.py`)
+## What is learned (`bot_plugins/social/learning.py`)
+
+> Replaced by "Numbers and learning" of `2026-12-31-social-bot.md`: groups of posts are not compared, and no reply is drafted.
 
 - **Comparison**, code only. Of one day the newer number holds, and one it does not know stays from an
   earlier read of that day; a rate is taken from the latest read that knows both its numbers. The rate is collects per 100 views, follows per 1000 views and the
@@ -356,6 +364,8 @@ comment's id, never the comment's text; the writer gets the topic's own claim, a
 as fenced data.
 
 ## The page
+
+> Replaced by "The page" of `2026-12-31-social-bot.md`.
 
 As in the mockup, in the look of `2026-12-28-page-look.md`; all its marks in the Bot's own hue. One
 coloured main card per state (a note to look at, the window with what is left to the person,
@@ -406,57 +416,3 @@ the post itself.
   settings; a run that finds nothing in the folders says so.
 - Tried only on macOS. On Windows and Linux the same Chrome and Playwright are used, unverified.
 - One account per platform. Films are added finished; the Bot does not make them.
-
-## Parts
-
-| part | files |
-|---|---|
-| store, routes, roster, learning, CLI | `bot_plugins/publishing/{manifest,plugin,platforms,codes,store,learning,topics,comments,service,routes,cli}.py`, connected through `core/bots/plugins.py` |
-| making and drawing | `bot_plugins/publishing/{making,sources,checks,cards}.py`, `bot_plugins/publishing/cards_driver.mjs`, `bot_plugins/publishing/templates/` |
-| window and reading | `bot_plugins/publishing/{window,read,screenshot}.py`, `bot_plugins/publishing/driver/`; `desktop/scripts/build-backend.sh` packs every file of `bot_plugins/` |
-| the page | `desktop/src/botPlugins/publishing/`, the touched Bots files, locales |
-
-What the parts call of each other, so that each is written and tested alone (a stub in the tests):
-
-```python
-# store.py
-class Store:                       # Store(platform_id, workspace=None)
-    def settings(self) -> dict; def topics(self) -> list[dict]; def notes(self) -> list[dict]
-    def note(self, note_id) -> dict; def note_dir(self, note_id) -> Path
-    def new_note(self, fields: dict) -> dict; def update_note(self, note_id, *, expect_state=None, **changes) -> dict
-    def update_topic(self, topic_id, **changes) -> dict; def add_topics(self, rows: list[dict]) -> list[dict]
-    def comments(self) -> list[dict]; def add_comments(self, note_id, rows: list[dict]) -> int
-    def add_read(self, note_id, read: dict) -> None; def findings(self) -> list[dict]
-    def resolve(self, ref: str) -> Path | None   # a source ref inside its folder, or None
-    def swap_pages(self, note_id, new_dir: Path, *, cards: list[dict]) -> dict   # pages and cards together
-    def run(self) -> dict | None; def set_run(self, **changes) -> dict   # a `result` ends the run; after that `by` or a step begins a new one, its id and start issued here
-    platform: Platform; platform_id: str; workspace: Path; root: Path; work_dir: Path     # a run's folder is work_dir / run["id"]
-# StoreError(code, params): NotFound, Refused (the state it is in), Invalid (a value; params["field"])
-# platforms.py: Platform(id, title_max, title_min, body_min, body_max, tags_max, page_px, page_max, profile, hosts, publish_url, data_url, home_url, driver, names (by language), tags_min, ai_label); PLATFORMS; get(id)
-#   profile: the folder's name; hosts: names without scheme or port, their subdomains count; driver: the file's name in driver/, e.g. "xiaohongshu"
-# making.py
-async def make(store: Store, *, by: str, topic_id: str | None = None) -> dict      # the ended run; what it raises, `service` ends as failed
-async def redraw(store: Store, note_id: str, cards: list[dict]) -> dict            # drawn, then swapped in; raises cards.CardProblem(code, params) with these as attributes, or cards.DrawFailed (`draw_failed`, `runtime_missing`; params: detail) when the machine cannot draw
-def problems(store: Store, note: dict, *, by_person: bool) -> list[dict]           # in checks.py
-# window.py
-class Window:                      # one per platform: window.of(store)
-    def state(self) -> dict
-    async def open(self, for_: str, note_id: str | None = None) -> dict; async def front(self) -> None
-    # open("upload", id) moves the note to "uploading" itself; a refusal is an exception with `code` ("busy")
-    async def leave(self, note_id: str) -> None    # after the store has the new state of a note that was `uploading`; the window stays
-# open answers at once; what fails later is in state()["error"]. It raises window.Busy (409), and for a note that cannot be uploaded what the store raises, or FileNotFoundError without its files
-# read.py / screenshot.py
-def notes_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{title, published_at, platform_id, numbers…}]; `page_changed` when this and the comments are both empty
-def only_known(platform, payload: dict) -> dict   # {"url", "fields": [names]}, and "body" with the notes and comments found in it
-def comments_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{platform_id, title, text, at}], one of the first two may be None; [] when there are none
-def match(notes: list[dict], found: list[dict]) -> list[tuple[str, dict]]     # (note id, the found one with its `day`); only published notes
-def day_of(published_at: str, now=None) -> int | None; def number(raw) -> int | None; def rate(raw) -> float | None
-async def from_pictures(platform, note: dict, pictures: list[bytes]) -> dict   # {"found": {shown, cover_rate, views, likes, collects, comments, shares, follows}, "comments": ["…"]}; screenshot.NotAPicture (a ValueError) for a file that is none
-# service.py: the one place that joins the parts
-def start(store) -> None; async def stop() -> None                      # timer, tidying at start; from main.py only
-async def make_now(store, *, by, topic_id=None) -> dict                 # starts making.make in a task, then after_run
-async def after_run(store, run: dict) -> None                           # topic state (what it was before, from the topic's `was`), message to the person
-async def on_payloads(store, payloads: list[dict]) -> dict              # match, add_read, add_comments, read_new, refresh, judge -> {"notes": n} or {"error": code}
-# learning.py: def refresh(store) -> None; async def judge(store, note_id) -> None
-# comments.py: async def read_new(store, note_id) -> None        # kind, same_as, draft
-```

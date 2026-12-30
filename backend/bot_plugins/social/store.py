@@ -1,11 +1,11 @@
-"""What the Social Bot keeps, and the only code that writes it (docs/design/2026-12-31-social-bot.md,
+"""What the channels of the Social Bot share, and the only code that writes it (docs/design/2026-12-31-social-bot.md,
 "What is kept").
 
 ``Social`` is what all channels share, in ``<workspace>/Services/social/shared/``: ``settings.json``,
-``topics.json`` and ``run.json``. ``Social.notes(channel)`` is one channel's own: its settings
-(``channel.json``) and, by the store of the publishing Bot's engine (``bot_plugins/publishing/store.py``),
-its posts, comments and findings. All of it changes under that store's one lock, each file replaced whole,
-a file that is no JSON set aside and named (``set_aside``); every function blocks.
+``topics.json`` and ``run.json``, and a channel's own settings (``<channel>/channel.json``). ``Social.notes(channel)``
+is one channel's posts, comments and findings (``notes.ChannelStore``). All of it changes under one lock
+(``notes``), each file replaced whole, a file that is no JSON set aside and named (``set_aside``); every function
+blocks.
 
 - A topic stands once in the pool. How it stands for a channel is ``at[channel]``, absent while it is
   open there. ``waits`` is computed on the way out and never stored.
@@ -14,33 +14,33 @@ a file that is no JSON set aside and named (``set_aside``); every function block
   neither read for these nor written (``move``).
 
 Fields beyond the design's shapes, each because a rule needs it: in ``at``, a channel being written keeps
-what it was (``was``), so a failed rewrite leaves the post that stands; in ``run.json`` ``timer_day``, as
-before, ``installing`` (the drawing program is being installed: minutes, once) and ``asked`` (what the
-person asked for, to make a run that waits for the model again as it was).
+what it was (``was``), so a failed rewrite leaves the post that stands; in ``run.json`` ``timer_day`` (the day the
+timer last took its turn), ``installing`` (the drawing program is being installed: minutes, once) and ``asked`` (what
+the person asked for, to make a run that waits for the model again as it was).
 
-Public: ``Social``, ``ChannelStore``, ``SHARED``, ``CHANNEL``, ``BLOCK_KINDS``, ``OWN_KINDS``.
+Public: ``Social``, ``check_channel``, ``SHARED``, ``CHANNEL``, ``BLOCK_KINDS``, ``OWN_KINDS``.
 """
 from __future__ import annotations
 
 import copy
 import logging
+import os
 import re
 import shutil
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Callable, Iterable, Optional, Union
+from typing import Any, Callable, Optional
 
-from bot_plugins.publishing import checks, sources, store as engine, topics as topic_rules
-from bot_plugins.publishing.store import ID, Invalid, NotFound, Refused, Store, _bad, _find, _new_id, _read, _rows, _str, _time, _write, now
-from bot_plugins.social import channels, move
+from bot_plugins.social import channels, checks, move, notes, sources, topics as topic_rules
+from bot_plugins.social.notes import (ID, ChannelStore, Invalid, Refs, Refused, _bad, _find, _lock, _new_id, _read, _rows, _str, _time,
+                                      _write, now)
 
 logger = logging.getLogger(__name__)
 
 #: the shared settings, and a channel's, with what each is before the person says it. ``days``: 0 is Monday
 SHARED: "dict[str, Any]" = {
     "lines": [], "sources": [], "use_signals": True, "banned": [], "stance": "", "links": [], "at": "12:00",
-    "enabled": True, "notify": True, "min_score": 8, "language": "en"}
+    "enabled": True, "notify": True, "min_score": 7, "language": "en"}
 CHANNEL: "dict[str, Any]" = {
     "on": True, "days": list(range(7)), "reader": "", "voice": "", "language": "en", "account": "", "window": False}
 
@@ -64,8 +64,9 @@ _RUN: "dict[str, Any]" = {
     "started_at": None, "ended_at": None, "result": None, "reason": None, "installing": False, "asked": None}
 _ANSWER = re.compile(r"answer:(q[0-9]{1,4})")
 _BLOCK_ID = re.compile(r"b[0-9]{1,4}")
-#: a comparison of groups, which nothing makes any more
-_COMPARED = ("line", "kind", "cover", "title")
+_LINE_ID = re.compile(r"[a-z0-9-]{1,40}")
+_AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_LANGUAGE = re.compile(r"[a-z]{2}(-[A-Za-z]{2,4})?")
 
 
 def _known(raw: Any, fields: "dict[str, Any]") -> "dict[str, Any]":
@@ -78,10 +79,74 @@ def _known(raw: Any, fields: "dict[str, Any]") -> "dict[str, Any]":
     return raw
 
 
+def _source(raw: Any, field: str, known: dict[str, dict]) -> dict:
+    if not isinstance(raw, dict):
+        raise _bad(field, "a source is a folder and a pattern")
+    pattern = _str(raw.get("pattern", "*.md"), f"{field}.pattern", 100, 1)
+    if "/" in pattern or "\\" in pattern:
+        raise _bad(f"{field}.pattern", "the pattern is one for file names, such as *.md")
+    folder = Path(os.path.expanduser(_str(raw.get("path"), f"{field}.path", 1000, 1)))
+    # the id stays only with its folder: a topic's sources name a file inside that one
+    sid = raw.get("id")
+    same = known.get(sid) if isinstance(sid, str) else None
+    if same and same["path"] == str(folder):
+        # not looked for again: a drive that is not connected now stops no other change
+        return {"id": sid, "path": str(folder), "pattern": pattern}
+    try:
+        there = folder.is_absolute() and folder.is_dir()
+        wide = there and folder.resolve() in (Path(folder.anchor), Path.home().resolve())
+    except (OSError, ValueError):
+        there = wide = False
+    if not there:
+        raise _bad(f"{field}.path", "there is no such folder")
+    if wide:
+        raise _bad(f"{field}.path", "choose the folder that holds the material, not a whole disk or home folder")
+    return {"id": _new_id(), "path": str(folder), "pattern": pattern}
+
+
+def _flags(raw: dict, *keys: str) -> dict:
+    for key in keys:
+        if not isinstance(raw[key], bool):
+            raise _bad(key, f"{key} is on or off")
+    return {key: raw[key] for key in keys}
+
+
+def _language(raw: dict) -> str:
+    if not isinstance(raw["language"], str) or not _LANGUAGE.fullmatch(raw["language"]):
+        raise _bad("language", "a language code, such as zh or en")
+    return raw["language"]
+
+
 def check_shared(raw: dict, old: dict) -> dict:
     """The shared settings, whole; ``Invalid`` names the first field that cannot be."""
-    out = {k: v for k, v in engine.check_settings({k: raw[k] for k in raw if k in engine._SETTINGS}, old).items() if k in SHARED}
-    out["stance"] = _str(raw["stance"], "stance", 8000)
+    lines = raw["lines"]
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 8:
+        raise _bad("lines", "1 to 8 lines to write about")
+    out: "dict[str, Any]" = {"lines": []}
+    for i, line in enumerate(lines):
+        if not isinstance(line, dict):
+            raise _bad(f"lines[{i}]", "a line has a name and what it is about")
+        lid = line.get("id") or _new_id()
+        if not isinstance(lid, str) or not _LINE_ID.fullmatch(lid) or lid in {x["id"] for x in out["lines"]}:
+            raise _bad(f"lines[{i}].id", "each line has its own id of a-z, 0-9 and -")
+        out["lines"].append({"id": lid, "name": _str(line.get("name"), f"lines[{i}].name", 60, 1),
+                             "about": _str(line.get("about", ""), f"lines[{i}].about", 1000)})
+    if not isinstance(raw["sources"], list) or len(raw["sources"]) > 20:
+        raise _bad("sources", "at most 20 folders")
+    known = {s["id"]: s for s in old.get("sources") or []}
+    out["sources"] = [_source(s, f"sources[{i}]", known) for i, s in enumerate(raw["sources"])]
+    if len({s["id"] for s in out["sources"]}) != len(out["sources"]):
+        raise _bad("sources", "each folder once")
+    if not isinstance(raw["banned"], list) or len(raw["banned"]) > 300:
+        raise _bad("banned", "at most 300 words")
+    words = [_str(w, f"banned[{i}]", 60) for i, w in enumerate(raw["banned"])]
+    out["banned"] = list({w.casefold(): w for w in words if w}.values())
+    if type(raw["min_score"]) is not int or not 7 <= raw["min_score"] <= 10:
+        raise _bad("min_score", "a whole number from 7 to 10")
+    if not isinstance(raw["at"], str) or not _AT.fullmatch(raw["at"]):
+        raise _bad("at", "a time as HH:MM")
+    out |= {"min_score": raw["min_score"], "at": raw["at"], **_flags(raw, "use_signals", "enabled", "notify"),
+            "language": _language(raw), "stance": _str(raw["stance"], "stance", 8000)}
     if not isinstance(raw["links"], list) or len(raw["links"]) > MAX_LINKS:
         raise _bad("links", f"at most {MAX_LINKS} addresses")
     for i, link in enumerate(raw["links"]):
@@ -97,11 +162,7 @@ def check_channel(channel_id: str, raw: Any, old: Optional[dict]) -> dict:
     """A channel's settings, whole: *raw* over *old*, or over what the channel is without a word."""
     channel = channels.get(channel_id)
     raw = {**CHANNEL, "language": channel.language, **(old or {}), **_known(raw, CHANNEL)}
-    out: "dict[str, Any]" = {}
-    for key in ("on", "window"):
-        if not isinstance(raw[key], bool):
-            raise _bad(key, f"{key} is on or off")
-        out[key] = raw[key]
+    out: "dict[str, Any]" = _flags(raw, "on", "window")
     if out["window"] and "window" not in channel.ways:
         raise _bad("window", "there is no window for this channel")
     days = raw["days"]
@@ -109,38 +170,22 @@ def check_channel(channel_id: str, raw: Any, old: Optional[dict]) -> dict:
         raise _bad("days", "days of the week, 0 (Monday) to 6")
     out["days"] = sorted(set(days))
     out["reader"], out["voice"] = _str(raw["reader"], "reader", 2000), _str(raw["voice"], "voice", 8000)
-    if not isinstance(raw["language"], str) or not engine._LANGUAGE.fullmatch(raw["language"]):
-        raise _bad("language", "a language code, such as zh or en")
-    out["language"], out["account"] = raw["language"], _str(raw["account"], "account", 100)
+    out["language"], out["account"] = _language(raw), _str(raw["account"], "account", 100)
     return {k: out[k] for k in CHANNEL}
 
 
-class _Shared(Store):
-    """The engine's store over ``shared/``: its settings, the sources in them, the timer's day."""
-
-    def __init__(self, root: Path) -> None:
-        self.platform, self.platform_id = SimpleNamespace(id=move.SHARED), move.SHARED
-        self.root, self.workspace = root / move.SHARED, root.parents[1]
-
-    def settings(self) -> dict:
-        with engine._lock:
-            got = _read(self.root / "settings.json", dict)
-        return {k: got.get(k, copy.deepcopy(default)) for k, default in SHARED.items()} if got else {}
-
-
-class Social:
+class Social(Refs):
     """What all channels share, in one workspace (module docstring)."""
 
     def __init__(self, workspace: Optional[Path] = None) -> None:
-        self.root = engine.social_root(workspace)
-        self.workspace = self.root.parents[1]
-        self._shared = _Shared(self.root)
-        self.dir = self._shared.root
+        self.root = notes.social_root(workspace)
+        self.workspace = self.root.parents[1]       # what a session's read scope is bound to
+        self.dir = self.root / move.SHARED
 
     @property
     def work_dir(self) -> Path:
         """Where what a run may read is copied, removed when it ends."""
-        return self._shared.work_dir
+        return self.dir / "work"
 
     # ── settings ──
 
@@ -153,7 +198,9 @@ class Social:
 
     def settings(self) -> dict:
         """The shared settings, ``{}`` before the Bot is set up."""
-        return self._shared.settings()
+        with _lock:
+            got = _read(self.dir / "settings.json", dict)
+        return {k: got.get(k, copy.deepcopy(default)) for k, default in SHARED.items()} if got else {}
 
     def _there(self, first: bool) -> None:
         if self.moved():
@@ -169,7 +216,7 @@ class Social:
             self._there(first)
             old = self.settings()
             new = check_shared({**copy.deepcopy(SHARED), **old, **body}, old)     # looks at the person's folders: not under the lock
-            with engine._lock:
+            with _lock:
                 if self.settings() != old:
                     continue
                 self._there(first)
@@ -179,19 +226,20 @@ class Social:
                 _write(self.dir / "settings.json", new)
                 return new
 
-    def channel_settings(self, channel_id: str) -> Optional[dict]:
-        """A channel's own settings, None while it is not set up."""
+    def channel_settings(self, channel_id: str, *, unset: bool = False) -> Optional[dict]:
+        """A channel's own settings, None while it is not set up; with *unset* what it is then: off."""
         channel = channels.get(channel_id)
-        with engine._lock:
+        with _lock:
             got = _read(self.root / channel.id / "channel.json", dict)
-        if got is None:
+        if got is None and not unset:
             return None
-        return {k: got.get(k, copy.deepcopy(default)) for k, default in {**CHANNEL, "language": channel.language}.items()}
+        return {k: ({"on": False} if got is None else got).get(k, copy.deepcopy(default))
+                for k, default in {**CHANNEL, "language": channel.language}.items()}
 
     def save_channel(self, channel_id: str, body: Any) -> dict:
         """Change a channel's settings, or set it up: *body* over what is there."""
         channel = channels.get(channel_id)
-        with engine._lock:
+        with _lock:
             self._there(False)
             new = check_channel(channel.id, body, self.channel_settings(channel.id))
             _write(self.root / channel.id / "channel.json", new)
@@ -211,12 +259,12 @@ class Social:
     # ── topics ──
 
     def _pool(self) -> "list[dict]":
-        with engine._lock:
+        with _lock:
             return [{**copy.deepcopy(_TOPIC), **t} for t in _rows(_read(self.dir / "topics.json", list))]
 
     def _change(self, topic_id: Optional[str], fn: "Callable[[list[dict], dict], Any]") -> dict:
         """Change the pool under the lock by *fn* (the pool, the topic); the topic after it."""
-        with engine._lock:
+        with _lock:
             pool = self._pool()
             topic = _find(pool, topic_id, "topic")
             before = copy.deepcopy(pool)
@@ -232,11 +280,18 @@ class Social:
     def topic(self, topic_id: str) -> dict:
         return _seen(_find(self._pool(), topic_id, "topic"))
 
-    def _new_topic(self, row: dict) -> dict:
+    def new_topic(self, row: dict) -> dict:
         """*row* as a new topic; ``Invalid`` for a line or a source the settings do not have."""
-        got = self._shared._topic(row)
-        got.pop("state")
-        return {**got, **{k: v for k, v in copy.deepcopy(_TOPIC).items() if k not in got}}
+        if row.get("line") not in {x["id"] for x in self.settings().get("lines") or []}:
+            raise Invalid("invalid", "no such line", field="line")
+        refs = list(dict.fromkeys(str(r) for r in row.get("sources") or []))
+        if len(refs) > topic_rules.MAX_SOURCES:
+            raise Invalid("invalid", "too many sources", field="sources")
+        self._check_refs(refs)
+        return {**copy.deepcopy(_TOPIC), "id": _new_id(), "line": row["line"],
+                "title": _str(row.get("title"), "title", topic_rules.TITLE_CHARS, 1),
+                "claim": _str(row.get("claim") or "", "claim", topic_rules.CLAIM_CHARS), "sources": refs,
+                "from": row.get("from") or "sources", "comment_ids": list(row.get("comment_ids") or []), "created_at": now().isoformat()}
 
     def add_topics(self, rows: "list[dict]") -> "list[dict]":
         """Add the topics whose claim is new and return them. Of the ones a session proposed
@@ -244,15 +299,16 @@ class Social:
         new = []
         for row in rows:        # looks at the person's folders: not under the lock
             try:
-                new.append(self._new_topic(row))
+                new.append(self.new_topic(row))
             except Invalid as exc:
                 if (row.get("from") or "sources") != "sources":
                     raise
                 logger.info("social: a proposed topic was left out: %s", exc)
-        return self._append(new)
+        return self.append_topics(new)
 
-    def _append(self, new: "list[dict]") -> "list[dict]":
-        with engine._lock:
+    def append_topics(self, new: "list[dict]") -> "list[dict]":
+        """Add those of *new* whose claim nobody made and return them."""
+        with _lock:
             pool = self._pool()
             posts = []
             for store in self.every_channel():
@@ -343,10 +399,10 @@ class Social:
         came = block["from"]
         asked = _ANSWER.fullmatch(came) if isinstance(came, str) else None
         said = asked and next((q["answer"] for q in topic["questions"] if q["id"] == asked[1]), None)
-        if not said and (asked or came != "person" and not self._shared.ref_ok(came)):
+        if not said and (asked or came != "person" and not self.ref_ok(came)):
             raise Invalid("bad_source", "a block names where it comes from", field=f"{at}.from", ref=str(came)[:300])
         if came != "person" and not came.startswith(sources.SIGNAL):     # a feed's text is not kept here to look in
-            there = checks._numbers(said or sources.read(self._shared, came) or "")
+            there = checks._numbers(said or sources.read(self, came) or "")
             known = {form for number in there for form in (number, *checks._date_parts(number))}
             for number in checks._numbers(block["text"]):
                 parts = checks._date_parts(number)
@@ -354,10 +410,12 @@ class Social:
                     raise Invalid("number_unsourced", "a number that does not stand in its source", field=f"{at}.text", number=number)
         return {**block, "own": self._own(block)}
 
-    def set_core(self, topic_id: str, blocks: Any, *, version: Optional[int] = None) -> dict:
+    def set_core(self, topic_id: str, blocks: Any, *, version: Optional[int] = None, read: "Optional[dict[str, str]]" = None) -> dict:
         """The blocks a topic is written from. Each is checked unless it stands there already: it names its
         source, and its numbers stand in it. The version rises when anything changed. *version*: the one the
-        caller saw, 0 for none; ``Refused`` (``edited``) when it is another one now."""
+        caller saw, 0 for none; ``Refused`` (``edited``) when it is another one now. *read*: the answers the blocks
+        were taken from, by question. Each is marked as read; a block of one that says something else by now is
+        left out, and its question stays unread."""
         if not isinstance(blocks, list) or len(blocks) > MAX_BLOCKS:
             raise _bad("blocks", f"at most {MAX_BLOCKS} blocks")
         while True:
@@ -366,19 +424,29 @@ class Social:
             if version is not None and version != core["version"]:
                 raise Refused("edited", "the evidence was changed meanwhile", version=core["version"])
             there = {b["id"]: b for b in core["blocks"]}
+            says = {q["id"]: q["answer"] for q in topic["questions"]}
+            taken = {qid for qid, text in (read or {}).items() if says.get(qid) == text}
+            changed = {f"answer:{qid}" for qid in read or {} if qid not in taken}
             new: "list[dict]" = []
             for i, raw in enumerate(blocks):        # looks at the person's folders: not under the lock
+                if isinstance(raw, dict) and raw.get("from") in changed:
+                    continue
                 same = there.get(raw.get("id")) if isinstance(raw, dict) and isinstance(raw.get("id"), str) else None
                 keep = same is not None and all(raw.get(k, same[k]) == same[k] for k in ("kind", "text", "holds_when", "from"))
                 new.append(dict(same) if keep else self._block(raw, f"blocks[{i}]", topic))
             _name_blocks(new, set(there))
-            with engine._lock:
-                if self.topic(topic_id)["core"] != topic["core"]:
+            with _lock:
+                fresh = self.topic(topic_id)
+                if fresh["core"] != topic["core"] or read and fresh["questions"] != topic["questions"]:
                     continue
-                if topic["core"] is not None and new == core["blocks"]:
-                    return topic
-                return self._change(topic_id, lambda _pool, t: t.update(core={
-                    "version": core["version"] + 1, "made_at": now().isoformat(), "blocks": new}))
+
+                def one(_pool: "list[dict]", t: dict) -> None:
+                    for q in t["questions"]:
+                        if q["id"] in taken:
+                            q["read"] = q["answer"]
+                    if new != core["blocks"] or t["core"] is None and not read:
+                        t["core"] = {"version": core["version"] + 1, "made_at": now().isoformat(), "blocks": new}
+                return self._change(topic_id, one)
 
     def ask(self, topic_id: str, questions: Any) -> dict:
         """Put at most ``MAX_QUESTIONS`` questions ``{"text", "why"}`` to the person, in place of those not
@@ -391,12 +459,13 @@ class Social:
         def one(_pool: "list[dict]", topic: dict) -> None:
             last = max((int(q["id"][1:]) for q in topic["questions"]), default=0)
             topic["questions"] = [q for q in topic["questions"] if q["answer"]] + [
-                {"id": f"q{last + i}", **q, "answer": None} for i, q in enumerate(new, 1)]
+                {"id": f"q{last + i}", **q, "answer": None, "read": None} for i, q in enumerate(new, 1)]
         return self._change(topic_id, one)
 
     def answer(self, topic_id: str, answers: Any) -> dict:
         """Keep the person's answers, by question; an empty one takes it back. A core that stands is newer
-        then: what was written from it did not know the answer."""
+        then: what was written from it did not know the answer. What stands in it from an answer says what the
+        answer says now, or goes with it; a block the person changed is theirs (``from: person``) and stays."""
         if not isinstance(answers, dict) or not answers:
             raise _bad("answers", "an answer for each question by its id")
         said = {k: _str(v if v is not None else "", f"answers.{str(k)[:20]}", ANSWER_CHARS) or None for k, v in answers.items()}
@@ -404,17 +473,25 @@ class Social:
         def one(_pool: "list[dict]", topic: dict) -> None:
             before = copy.deepcopy(topic["questions"])
             for qid, text in said.items():
-                _find(topic["questions"], qid, "question")["answer"] = text
+                question = _find(topic["questions"], qid, "question")
+                if topic["core"] and question["answer"] != text:
+                    _follow(topic["core"], f"answer:{qid}", text)
+                if question["answer"] != text:      # given again in the same words it is read again too
+                    question["read"] = None
+                question["answer"] = text
             if topic["core"] and topic["questions"] != before:
                 topic["core"]["version"] += 1
         return self._change(topic_id, one)
 
     # ── the run ──
 
+    def _run_file(self) -> dict:
+        return _read(self.dir / "run.json", dict) or {}
+
     def run(self) -> Optional[dict]:
         """The last or the running day's work."""
-        with engine._lock:
-            got = self._shared._run_file()
+        with _lock:
+            got = self._run_file()
         if not (isinstance(got.get("id"), str) and ID.fullmatch(got["id"])):
             return None             # its work folder is made from the id
         return {**copy.deepcopy(_RUN), **{k: v for k, v in got.items() if k in _RUN}}
@@ -428,7 +505,7 @@ class Social:
             raise ValueError(f"not a run's field: {', '.join(sorted(unknown))}")
         if "id" in changes and not (isinstance(changes["id"], str) and ID.fullmatch(changes["id"])):
             raise ValueError("not an id")
-        with engine._lock:
+        with _lock:
             run = self.run()
             day = changes.pop("timer_day", self.timer_day())
             begins = {"id", "by", "started_at"} & set(changes) or changes.get("step", "done") != "done"
@@ -445,14 +522,16 @@ class Social:
 
     def timer_day(self) -> Optional[str]:
         """The local day the timer last took its turn."""
-        return self._shared.timer_day()
+        with _lock:
+            return self._run_file().get("timer_day")
 
     def set_timer_day(self, day: Optional[str]) -> None:
-        self._shared.set_timer_day(day)
+        with _lock:
+            _write(self.dir / "run.json", {**self._run_file(), "timer_day": day})
 
     # ── the channels, and order ──
 
-    def notes(self, channel: str) -> "ChannelStore":
+    def notes(self, channel: str) -> ChannelStore:
         """The store of one channel; KeyError for one there is not."""
         return ChannelStore(self, channel)
 
@@ -462,7 +541,8 @@ class Social:
 
     def set_aside(self) -> "list[str]":
         """The files that were no JSON, by where they are now; the page says them."""
-        return sorted(f"{store.root.name}/{name}" for store in (self._shared, *self.every_channel()) for name in store.set_aside())
+        shared = [f"{move.SHARED}/{p.name}" for p in self.dir.glob("*.json.corrupt-*")]
+        return sorted(shared + [f"{store.root.name}/{name}" for store in self.every_channel() for name in store.set_aside()])
 
     def settle(self, topic_id: str, since: Optional[str] = None) -> None:
         """What is left of a run that ended: where the topic is still being written, it was written when a
@@ -507,6 +587,20 @@ def _seen(topic: dict) -> dict:
     return {**topic, "waits": not own and any(not q.get("answer") for q in topic["questions"])}
 
 
+def unread(topic: dict) -> "list[dict]":
+    """The questions with an answer no session has taken evidence from. It is kept with the question (``read``: the words
+    that were read) and not seen from the blocks: one the person corrected or took out must not come back."""
+    return [q for q in topic["questions"] if q["answer"] and q.get("read") != q["answer"]]
+
+
+def _follow(core: dict, ref: str, text: Optional[str]) -> None:
+    """The blocks from the answer *ref* were cut from words that are not there any more: until the next session reads
+    the new ones, one block says them whole, the person's own before another; without an answer all go."""
+    mine = sorted((b for b in core["blocks"] if b["from"] == ref), key=lambda b: not b["own"])
+    kept = [{**mine[0], "text": text, "holds_when": ""}] if mine and text else []
+    core["blocks"] = [k for b in core["blocks"] for k in ([b] if b["from"] != ref else kept if b is mine[0] else [])]
+
+
 def _name_blocks(blocks: "list[dict]", known: "set[str]") -> None:
     """Each block has an id of its own; a new one gets one no block had in this core."""
     used: "set[str]" = set()
@@ -516,142 +610,3 @@ def _name_blocks(blocks: "list[dict]", known: "set[str]") -> None:
             last += 1
             block["id"] = f"b{last}"
         used.add(block["id"])
-
-
-class ChannelStore(Store):
-    """One channel's posts, comments and findings, by the engine's rules. ``settings()`` is the shared
-    ones with the channel's own over them (``language`` is what is written here, ``own_language`` the
-    person's); topics, the run and the timer's day are the shared ones."""
-
-    NOTE = {**engine._NOTE, "posts": [], "core_version": None, "blocks": None, "template": None, "angle": "",
-            "remark": None, "alike": None, "sent": []}
-    TEXT = engine._TEXT | {"posts"}
-
-    def __init__(self, social: Social, channel: str) -> None:
-        self.social, self.channel = social, channels.get(channel)
-        self.platform, self.platform_id = self.channel.platform, self.channel.id
-        self.root, self.workspace = social.root / self.channel.id, social.workspace
-
-    # ── settings, topics and the run: shared ──
-
-    def settings(self) -> dict:
-        shared = self.social.settings()
-        if not shared:
-            return {}
-        own = self.social.channel_settings(self.channel.id) or {**CHANNEL, "on": False, "language": self.channel.language}
-        return {**shared, **own, "own_language": shared["language"]}
-
-    def is_set_up(self) -> bool:
-        return self.social.is_set_up() and self.social.channel_settings(self.channel.id) is not None
-
-    def save_settings(self, raw: Any, *, first: Optional[bool] = None) -> dict:
-        raise TypeError("a channel's settings are changed by Social.save_channel, the shared ones by Social.save_settings")
-
-    def topics(self) -> "list[dict]":
-        return self.social.topics()
-
-    def topic(self, topic_id: str) -> dict:
-        return self.social.topic(topic_id)
-
-    def add_topics(self, rows: "list[dict]") -> "list[dict]":
-        return self.social.add_topics(rows)
-
-    def _topic(self, row: dict) -> dict:
-        # made of comments: the sources of the post they are under, of which an answer is no file
-        refs = [r for r in row.get("sources") or [] if self.social._shared.ref_ok(r)]
-        return self.social._new_topic({**row, "sources": refs})
-
-    def _append_topics(self, new: "list[dict]") -> "list[dict]":
-        return self.social._append(new)
-
-    def update_topic(self, topic_id: str, *, unless: Optional[str] = None, **changes: Any) -> dict:
-        return self.social.update_topic(topic_id, **changes)
-
-    def order_topic(self, *_args: Any, **_kwargs: Any) -> dict:
-        raise TypeError("a topic of the shared pool is changed by Social.update_topic and Social.stand")
-
-    def run(self) -> Optional[dict]:
-        return self.social.run()
-
-    def set_run(self, **changes: Any) -> dict:
-        return self.social.set_run(**changes)
-
-    def timer_day(self) -> Optional[str]:
-        return self.social.timer_day()
-
-    def set_timer_day(self, day: Optional[str]) -> None:
-        self.social.set_timer_day(day)
-
-    def tidy(self) -> None:
-        self.tidy_notes()
-        self.expire()
-
-    # ── posts ──
-
-    def length(self, text: str) -> int:
-        """How long *text* is, as the channel counts it."""
-        return channels.length(self.channel, text)
-
-    def ref_ok(self, ref: Any) -> bool:
-        """Also what the person answered or typed: its words are kept in the post, as a feed's are."""
-        return ref == "person" or isinstance(ref, str) and _ANSWER.fullmatch(ref) is not None or super().ref_ok(ref)
-
-    def note(self, note_id: str) -> dict:
-        # one made before the move has none of the new fields, and is never stale
-        return {"core_version": None, **super().note(note_id)}
-
-    def new_note(self, fields: dict, **files: Any) -> dict:
-        if "blocks" not in fields:          # added finished: it was not written from any
-            fields = {**fields, "blocks": None}
-        return super().new_note(fields, **files)
-
-    def update_note(self, note_id: str, *, expect_state: Union[str, Iterable[str], None] = None, **changes: Any) -> dict:
-        """As the engine, and what is out stays as it went out: such a post is not dropped, and none of its
-        texts that are out changes. Taken back, nothing of it is out."""
-        with engine._lock:
-            note = self.note(note_id)
-            out, posts = [s["n"] for s in note.get("sent") or []], changes.get("posts")
-            if out and note["state"] != "published":
-                if changes.get("state") == "dropped":
-                    raise Refused("published", "a part of it is out")
-                if posts is not None and any(n >= len(posts) or posts[n] != note["posts"][n] for n in out):
-                    raise Refused("published", "this text is out", n=out[-1])
-            if note["state"] == "published" and changes.get("state") == "ready" and "sent" in note:
-                changes = {**changes, "sent": []}
-            return super().update_note(note_id, expect_state=expect_state, **changes)
-
-    def sent(self, note_id: str, n: int, url: Optional[str]) -> dict:
-        """The person says that text *n* is out, at *url* when they give it. They go out in their order;
-        after the last one the post is published. Said again, only the link changes."""
-        with engine._lock:
-            note = self.note(note_id)
-            rows, count = note.get("sent") or [], len(note["posts"]) if note["kind"] == "posts" else 1
-            before = next((s for s in rows if s["n"] == n), None)
-            if note["state"] != "ready" and not (note["state"] == "published" and before):
-                raise Refused("uploading" if note["state"] == "uploading" else "state", f"the post is {note['state']}", state=note["state"])
-            if type(n) is not int or not 0 <= n < count or n > len(rows):
-                raise _bad("n", "the texts of a post go out one after another")
-            if url is not None and "intent" in self.channel.ways:
-                if (url := channels.status_url(url)) is None:
-                    raise _bad("url", "not the link of a post on X")
-            elif url is not None:
-                try:
-                    channels.web_address(url := url.strip()[:2000], "it")
-                except channels.HandbookError:
-                    raise _bad("url", "an address that begins with https://") from None
-            row = {"n": n, "url": url, "at": before["at"] if before else now().isoformat()}
-            rows = sorted([*(s for s in rows if s["n"] != n), row], key=lambda s: s["n"])
-            if note["state"] == "ready" and len(rows) == count:
-                return self.update_note(note_id, expect_state="ready", sent=rows, state="published")
-            return self.update_note(note_id, sent=rows)
-
-    # ── comments and findings ──
-
-    def findings(self) -> "list[dict]":
-        """Without the comparisons code made before; what the person decided about one stays."""
-        return [f for f in super().findings() if f.get("about") not in _COMPARED or f.get("decided_at")]
-
-    async def on_payloads(self, payloads: "list[dict]") -> dict:
-        """What the platform's page loaded in the window (``publishing.window``)."""
-        from bot_plugins.social import posts
-        return await posts.on_payloads(self, payloads)

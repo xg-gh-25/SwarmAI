@@ -3,8 +3,7 @@
  * 2026-12-30-all-bots-as-plugins §2.4).
  *
  * 1. Shared code imports no plugin; only the list (components/bots/plugins.ts) does.
- * 2. A plugin imports shared modules from ALLOWED only, and never another plugin (one exception while one
- *    replaces the other: TAKES_OVER).
+ * 2. A plugin imports shared modules from ALLOWED only, and never another plugin.
  * 3. The page and the backend (backend/bot_plugins) list the same plugins.
  * 4. The shared Bots pages do not ask which Bot it is: nothing in them is compared with, or keyed
  *    by, a name a plugin registers there (a Bot, an input, a kind of source, an action).
@@ -49,9 +48,6 @@ const ALLOWED = [
   'utils/clipboard',
   'utils/openExternal',
 ];
-/** A plugin that is built beside the one it replaces, on its parts. The last step of docs/design/2026-12-31-social-bot.md
- *  moves what is still used and takes this line out; it holds only while the new one is in no list. */
-const TAKES_OVER: Readonly<Record<string, string>> = { social: 'publishing' };
 function importsOf(file: string, text: string): string[] {
   const out: string[] = [];
   const add = (n: ts.Node | undefined) => { if (n && ts.isStringLiteralLike(n)) out.push(n.text); };
@@ -74,7 +70,7 @@ function faults(file: string, text: string): string[] {
     const target = posix.join(posix.dirname(file), spec).replace(/\/index$/, '');
     const other = pluginOfPath(target);
     if (!own) return other && file !== LIST ? [`${file} imports the plugin ${other}: only ${LIST} may`] : [];
-    if (other) return other === own || TAKES_OVER[own] === other ? [] : [`${file} imports the plugin ${other}: plugins do not import each other`];
+    if (other) return other === own ? [] : [`${file} imports the plugin ${other}: plugins do not import each other`];
     return ALLOWED.includes(target) ? [] : [`${file} imports ${target}, which is not in ALLOWED`];
   });
 }
@@ -100,25 +96,21 @@ describe('the line between the app and the Bot plugins', () => {
     expect(ALLOWED.filter((x) => !used.has(x))).toEqual([]);
   });
 
-  it('the plugin that takes over another\'s parts is in no list yet', () => {
-    expect(Object.keys(TAKES_OVER).filter((p) => p in pagePlugins && TAKES_OVER[p] in pagePlugins)).toEqual([]);
-  });
-
   it.each([
-    ['shared code that imports a plugin', 'components/bots/HomePage.tsx', "import { mainOf } from '../../botPlugins/publishing/model';"],
-    ['only its types', 'services/bots.ts', "import type { Note } from '../botPlugins/publishing/social';"],
-    ['when it is needed', 'components/bots/GearPage.tsx', "const S = lazy(() => import('../../botPlugins/publishing/Settings'));"],
-    ['passed on', 'components/bots/kit.tsx', "export * from '../../botPlugins/publishing';"],
-    ['a file beside the plugins', 'botPlugins/all.ts', "import { publishing } from './publishing';"],
-    ['a plugin that imports another', 'botPlugins/publishing/row.ts', "import { x } from '../weather';"],
-    ['a plugin that imports what is not allowed', 'botPlugins/publishing/row.ts', "import { rosterRows } from '../../components/bots/roster';"],
-    ['the same, for its types inline', 'botPlugins/publishing/row.ts', "let r: import('../../components/bots/roster').BotRow;"],
+    ['shared code that imports a plugin', 'components/bots/HomePage.tsx', "import { mainOf } from '../../botPlugins/social/model';"],
+    ['only its types', 'services/bots.ts', "import type { Note } from '../botPlugins/social/routes';"],
+    ['when it is needed', 'components/bots/GearPage.tsx', "const S = lazy(() => import('../../botPlugins/social/Settings'));"],
+    ['passed on', 'components/bots/kit.tsx', "export * from '../../botPlugins/social';"],
+    ['a file beside the plugins', 'botPlugins/all.ts', "import { social } from './social';"],
+    ['a plugin that imports another', 'botPlugins/social/row.ts', "import { x } from '../weather';"],
+    ['a plugin that imports what is not allowed', 'botPlugins/social/row.ts', "import { rosterRows } from '../../components/bots/roster';"],
+    ['the same, for its types inline', 'botPlugins/social/row.ts', "let r: import('../../components/bots/roster').BotRow;"],
   ])('refuses %s', (_what, file, text) => { expect(faults(file, text)).toHaveLength(1); });
 
   it.each([
-    ['the list', LIST, "export { publishing } from '../../botPlugins/publishing';"],
-    ['its own files, what is allowed, and packages', 'botPlugins/publishing/deep/x.tsx', "import a from '../model';\nimport { Act } from '../../../components/look';\nimport { useState } from 'react';"],
-    ['a comment or a text about one', 'components/bots/kit.tsx', "// import x from '../../botPlugins/publishing'\nexport const s = \"import '../../botPlugins/publishing'\";"],
+    ['the list', LIST, "export { social } from '../../botPlugins/social';"],
+    ['its own files, what is allowed, and packages', 'botPlugins/social/deep/x.tsx', "import a from '../model';\nimport { Act } from '../../../components/look';\nimport { useState } from 'react';"],
+    ['a comment or a text about one', 'components/bots/kit.tsx', "// import x from '../../botPlugins/social'\nexport const s = \"import '../../botPlugins/social'\";"],
   ])('allows %s', (_what, file, text) => { expect(faults(file, text)).toEqual([]); });
 });
 
@@ -188,7 +180,7 @@ describe('the shared Bots pages do not ask which Bot it is', () => {
   const shared = sources.filter(({ file }) => SHARED.test(file) && !file.endsWith('.css'));
 
   it('in none of them', () => {
-    expect([...names]).toEqual(expect.arrayContaining(['inbox', 'calendar', 'code_review', 'github', 'feed', 'signals', 'xiaohongshu', 'publish_review']));
+    expect([...names]).toEqual(expect.arrayContaining(['inbox', 'calendar', 'code_review', 'github', 'feed', 'signals', 'social', 'publish_review']));
     expect(shared.length).toBeGreaterThan(20);   // the folders were read at all
     expect(shared.flatMap(({ file, text }) => asked(file, text, names))).toEqual([]);
   });

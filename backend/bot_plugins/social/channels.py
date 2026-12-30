@@ -4,7 +4,7 @@
 ``handbook.json`` says what code needs: names, forms (``kinds``), ways out, limits and rules, each with
 its source and the day it was checked. ``guide.md`` and ``templates.md`` are for the sessions that
 write (``handbook``). A new channel is a folder; only a new form or way out is code. What is code and
-not text: a Chrome window (``publishing.platforms.PLATFORMS``), how a platform counts (``length``),
+not text: a Chrome window (``platforms.PLATFORMS``), how a platform counts (``length``),
 and every address that is opened (``address``, the one place, which a walk's server replaces).
 
 **Limits.** These names mean something to code: ``title_min/max``, ``body_min/max``, ``tags_min/max``
@@ -29,8 +29,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Optional, Union
 from urllib.parse import quote, urlsplit
 
-from bot_plugins.publishing.platforms import PLATFORMS, Platform
-from bot_plugins.publishing.store import METRICS
+from bot_plugins.social.platforms import METRICS, PLATFORMS, Platform
 from utils.backend_bin import bundled_path
 
 KINDS = ("pages", "posts", "film")
@@ -70,7 +69,7 @@ class Channel:
     links: str
     ai_label: Mapping[str, Any]
     red_lines: "tuple[Mapping[str, Any], ...]"
-    #: the numbers it gives, of ``publishing.store.METRICS``
+    #: the numbers it gives, of ``platforms.METRICS``
     numbers: "tuple[str, ...]"
     #: the oldest day something of its handbook was checked
     checked: str
@@ -124,7 +123,7 @@ def _some(doc: dict, key: str, known: "tuple[str, ...]") -> "tuple[str, ...]":
 
 
 def _platform(cid: str, doc: dict, ai_label: dict) -> Platform:
-    """The declaration of publishing/platforms.py, its limits as the handbook says them."""
+    """The declaration of platforms.py, its limits as the handbook says them."""
     declared, bounds = PLATFORMS.get(cid), {}
     for name, free in _BOUNDS.items():
         limit = doc["limits"].get(name)
@@ -152,7 +151,7 @@ def _channel(folder: Path) -> Channel:
         ways = (*ways, "window")
     by_itself = tuple(w for w in ways if w != "window")
     if not by_itself or "window" in ways and cid not in PLATFORMS:
-        raise HandbookError("ways: one without a window, and a window only where publishing/platforms.py has one")
+        raise HandbookError("ways: one without a window, and a window only where platforms.py has one")
     days = []
     for name, limit in _said(doc, "limits", dict).items():
         if not isinstance(limit, dict) or limit.get("value") is None or not isinstance(limit.get("stops"), bool):

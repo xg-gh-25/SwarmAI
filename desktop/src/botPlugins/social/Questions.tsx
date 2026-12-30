@@ -9,9 +9,9 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useArrive, useBots } from '../../components/bots/kit';
 import { Act, Icon } from '../../components/look';
-import { useHeld } from '../publishing/api';
+import { useHeld } from './edit';
 import { useSocial } from './api';
-import { asking, dateOf } from './model';
+import { asking, dateOf, due, openFor } from './model';
 import { BOT } from './queries';
 import { social, type Topic } from './routes';
 import { refusal } from './words';
@@ -20,19 +20,21 @@ import { refusal } from './words';
 export function Questions({ topic: x, main }: { topic: Topic; main?: boolean }) {
   const { t } = useTranslation();
   const id = useId();
-  const { run, busy } = useSocial();
+  const { bot, run, busy } = useSocial();
   const [typed, hold, now] = useHeld<Record<string, string>>(`${BOT}/answers/${x.id}`);
   const [problem, setProblem] = useState('');
   const open = asking(x);
   const said = Object.fromEntries(open.flatMap((q) => (typed?.[q.id]?.trim() ? [[q.id, typed[q.id].trim()]] : [])));
   const n = Object.keys(said).length;
   const all = n === open.length;
+  // a platform that has its post today gets no second one: the topic then waits for its turn
+  const today = due(bot, new Date()).some((c) => openFor(x, c.id));
   const had = x.questions.some((q) => q.answer);
   const send = async (write?: boolean) => {
     setProblem('');
     let no = '';
     const ok = await run('answer', async () => { try { await social.answers(x.id, said, write); } catch (e) { no = refusal(e, t); throw e; } },
-      t(all || write ? 'ui.Social.answeredAll' : 'ui.Social.answeredSome'));
+      t(!all && !write ? 'ui.Social.answeredSome' : today ? 'ui.Social.answeredAll' : 'ui.Social.answeredLater'));
     if (!ok) { setProblem(no); return; }
     // what was typed while it was being saved stays
     const left = Object.fromEntries(Object.entries(now() ?? {}).filter(([k, v]) => v.trim() !== said[k]));
@@ -51,9 +53,9 @@ export function Questions({ topic: x, main }: { topic: Topic; main?: boolean }) 
         </div>
       )))}
       <div className="lk-acts">
-        <Act main={main} submit icon={all ? 'edit_note' : 'save'} disabled={!n || !!busy} data-testid="social-answer-save">{t(all ? 'ui.Social.answerWrite' : 'ui.Social.answerSave')}</Act>
-        {!all && (n > 0 || had) && <Act icon="edit_note" disabled={!!busy} onClick={() => { void send(true); }} data-testid="social-answer-write">{t('ui.Social.writeWithThis')}</Act>}
-        <span className="so-beside">{t(all && n ? 'ui.Social.answerAllNote' : 'ui.Social.answerNote')}</span>
+        <Act main={main} submit icon={all && today ? 'edit_note' : 'save'} disabled={!n || !!busy} data-testid="social-answer-save">{t(all && today ? 'ui.Social.answerWrite' : 'ui.Social.answerSave')}</Act>
+        {!all && today && (n > 0 || had) && <Act icon="edit_note" disabled={!!busy} onClick={() => { void send(true); }} data-testid="social-answer-write">{t('ui.Social.writeWithThis')}</Act>}
+        <span className="so-beside">{t(!all || !n ? 'ui.Social.answerNote' : today ? 'ui.Social.answerAllNote' : 'ui.Social.answerLaterNote')}</span>
       </div>
       {problem && <p className="bt-note" data-tone="error" role="alert" data-testid="social-answer-problem">{problem}</p>}
     </form>

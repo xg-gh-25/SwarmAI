@@ -1,6 +1,5 @@
 /** The Social Bot as the Bots page takes it in (components/bots/botPlugin): one topic, a post for each
- *  platform in its own words (docs/design/2026-12-31-social-bot.md). It is in no list yet: the
- *  publishing Bot runs until the last step switches them. */
+ *  platform in its own words (docs/design/2026-12-31-social-bot.md). */
 import { lazy } from 'react';
 import type { BotPlugin } from '../../components/bots/botPlugin';
 import { BOT } from './queries';

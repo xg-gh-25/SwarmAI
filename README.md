@@ -72,7 +72,7 @@ The model itself, in 27 moving slides: [Autonomous Factory](#autonomous-factory-
 
 **Also in the app:**
 
-- **Bots** work on what comes in by themselves: your Slack and mail inbox, code reviews, GitHub, watched feeds and scheduled jobs. A publishing Bot writes a post a day from your own material, for you to publish (Xiaohongshu first). They draft; a reply or a review comment goes out when you send it, unless you turned that on.
+- **Bots** work on what comes in by themselves: your Slack and mail inbox, code reviews, GitHub, watched feeds and scheduled jobs. A Social Bot takes one topic a day from your own material and writes a post of its own for each platform you turn on (Xiaohongshu and X), for you to publish. They draft; a reply or a review comment goes out when you send it, unless you turned that on.
 - **Outputs** keeps everything SwarmAI made, by day, with pictures and the way back to the chat that made it.
 - **Computer use and voice** (macOS): SwarmAI can operate your Mac's own apps, and a shortcut lets you say what you want. Password managers and system settings are off limits; sending, deleting and paying need your confirmation.
 - **Chats go on by themselves** after a restart or when the model could not be reached, and each one says plainly whether the work is finished and what is still open.
@@ -232,7 +232,7 @@ cd ../desktop && npm install && npm run tauri:dev
 | **Swarm Out & Hives** | Dispatch to your Hives in parallel; everything comes home; the dispatching agent owns the run | [design](./docs/design/2026-12-28-swarm-out-and-settings.md) · [your own machine](./docs/design/2026-12-14-persistent-ssh-machine-hive.md) · [agent owns its runs](./docs/design/2026-10-31-swarm-out-agent-owns-its-runs.md) |
 | **Authorization** | Whoever dispatches answers for the work; one registry of every Swarm Out and Hive operation | [approvals](./docs/design/2026-10-31-hive-approvals-person-and-host.md) · [registry](./docs/design/2026-10-31-swarm-out-ops-registry.md) |
 | **Ship loop** | After the merge: push, watch CI, and hand a red build to the chat that caused it, for repositories you allow | [design](./docs/design/2026-12-01-ship-loop.md) |
-| **Bots** | Agents that each own a source: inbox, code reviews, GitHub, feeds, scheduled jobs | [design](./docs/design/2026-12-27-bots-redesign.md) |
+| **Bots** | Agents that each own a source: inbox, code reviews, GitHub, feeds, social platforms, scheduled jobs | [design](./docs/design/2026-12-27-bots-redesign.md) |
 | **Canvas** | Read, comment, edit and finish a result beside the chat | [design](./docs/design/2026-12-27-canvas-review-in-place.md) |
 | **Computer use** | Operates native Mac apps through one guarded tool layer | [design](./docs/design/2026-12-18-computer-use.md) |
 | **Code intelligence** | A code graph per repo, built automatically; reviews see which callers a change can break | [design](./docs/design/2026-10-29-code-intel-unification.md) |

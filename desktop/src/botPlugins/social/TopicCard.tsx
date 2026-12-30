@@ -10,10 +10,11 @@ import { useTranslation } from 'react-i18next';
 import { useArrive, useBots } from '../../components/bots/kit';
 import { Act, Chevron, Icon, Tag } from '../../components/look';
 import { OfChannel, useMake, useSocial } from './api';
-import { dateOf, mainRow, nextPart, outOf, parts, type Card, type Row } from './model';
+import { dateOf, mainRow, nextPart, outOf, parts, running, type Card, type Row } from './model';
 import { BOT } from './queries';
 import { useGoing } from './going';
 import { PostPanel } from './PostPanel';
+import { ReadPost } from './PostView';
 import { social } from './routes';
 import { doingText, isForm, whyText, named, outTime } from './words';
 
@@ -69,7 +70,8 @@ export function TopicCard({ card, first, open, onToggle }: { card: Card; first: 
           {card.rows.map((r) => <PlatformRow key={r.channel.id} card={card} row={r} lead={r === main && !steps} picked={r === shown} onPick={(start) => pickRow(r.channel.id, start)} />)}
         </ul>
         <div className="so-shown">
-          {shown?.post ? <OfChannel key={shown.post.id} id={shown.channel.id}><PostPanel card={card} row={shown as Row & { post: NonNullable<Row['post']> }} lead={steps} start={pressed === shown.channel.id} onStarted={() => setPressed(null)} /></OfChannel>
+          {shown?.is === 'sent_back' ? <SentBack key={shown.post.id} row={shown} topic={card.topic?.id} />
+            : shown?.post ? <OfChannel key={shown.post.id} id={shown.channel.id}><PostPanel card={card} row={shown as Row & { post: NonNullable<Row['post']> }} lead={steps} start={pressed === shown.channel.id} onStarted={() => setPressed(null)} /></OfChannel>
             : shown && <NoPost row={shown} />}
         </div>
       </div>
@@ -96,9 +98,10 @@ function PlatformRow({ card, row: r, lead, picked, onPick }: { card: Card; row: 
       case 'half': return <Act small main={lead} icon="arrow_forward" disabled={off || (going?.on && picked)} onClick={() => { onPick(); setGoing({ on: true }); }} data-testid={`social-go-${c.id}`}>{t('ui.Social.goOn')}</Act>;
       case 'stopped': return <Act small main={lead} icon="build" onClick={() => { onPick(); pick('social-fix', `fix-${p!.id}`); }} data-testid={`social-fix-${c.id}`}>{t('ui.Social.fix', { count: p!.problems.length })}</Act>;
       case 'window': return !picked && <Act small icon="visibility" onClick={() => onPick()}>{t('ui.Social.look')}</Act>;
-      case 'published': return <Act small icon="bar_chart" onClick={() => openPost(p!)} data-testid={`social-numbers-${c.id}`}>{t('ui.Publish.itsNumbers')}</Act>;
+      case 'published': return <Act small icon="bar_chart" onClick={() => openPost(p!)} data-testid={`social-numbers-${c.id}`}>{t('ui.Social.itsNumbers')}</Act>;
       case 'left_out': return write(t('ui.Social.writeAnyway'), `social-anyway-${c.id}`);
-      case 'not_written': case 'sent_back': return write(t('ui.Social.writeAgain'), `social-again-${c.id}`);
+      case 'sent_back': return !picked && <Act small icon="visibility" onClick={() => onPick()} data-testid={`social-look-${c.id}`}>{t('ui.Social.look')}</Act>;
+      case 'not_written': return write(t('ui.Social.writeAgain'), `social-again-${c.id}`);
       case 'said_no': return <Act small icon="undo" disabled={off} onClick={() => { void run('back', () => social.topic(card.topic!.id, { at: { [c.id]: 'open' } })); }} data-testid={`social-back-${c.id}`}>{t('ui.Social.afterAll')}</Act>;
       case 'open': return write(t('ui.Social.writeIt'), `social-write-${c.id}`);
       default: return null;
@@ -129,11 +132,31 @@ export function rowText(r: Row, t: ReturnType<typeof useTranslation>['t'], lang:
     case 'writing': return doingText(r.step, t);
     case 'left_out': return t('ui.Social.leftOut', { why: whyText(r.why, t) || t('ui.Social.noReason') });
     case 'not_written': return t('ui.Social.notWritten', { why: whyText(r.why, t) || t('ui.Social.noReason') });
-    case 'sent_back': return t('ui.Social.sentBack', { why: whyText(r.why, t) || t('ui.Social.noReason') });
+    case 'sent_back': return t(r.why?.code === 'score_low' ? 'ui.Social.belowBar' : 'ui.Social.sentBack', { why: whyText(r.why, t) || t('ui.Social.noReason'), score: r.why?.params?.score, min: r.why?.params?.min });
     case 'said_no': return t('ui.Social.notFor');
     case 'written': return t('ui.Social.writtenBefore');
     default: return t('ui.Social.notYet');
   }
+}
+
+/** A post the review sent back: its score, what it says, and the post to be read. The person may take it all the same. */
+function SentBack({ row: { channel: c, post: p, why }, topic }: { row: Row & { is: 'sent_back' }; topic?: string }) {
+  const { t } = useTranslation();
+  const { bot, busy, run } = useSocial();
+  const make = useMake();
+  const off = !!busy || !bot.here;
+  return (
+    <div data-testid="social-sent-back" data-item-id={p.id}>
+      <div className="so-fix">
+        <p className="pb-claim">{whyText(why, t) || t('ui.Social.noReason')}</p>
+        <div className="lk-acts so-after">
+          <Act small icon="publish" disabled={off} onClick={() => { void run('ready', () => social.setState(c.id, p.id, 'ready', p.state)); }} data-testid="social-take-anyway">{t('ui.Social.takeAnyway')}</Act>
+          <Act small icon="edit_note" disabled={off || running(bot.run) || !topic} onClick={() => { void make({ topic_id: topic, channels: [c.id] }); }} data-testid={`social-again-${c.id}`}>{t('ui.Social.writeAgain')}</Act>
+        </div>
+      </div>
+      <OfChannel id={c.id}><ReadPost channel={c} post={p} /></OfChannel>
+    </div>
+  );
 }
 
 /** The row picked has no post: why, whole. */

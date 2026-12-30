@@ -5,7 +5,7 @@
  *
  * This is the only shared file that may import a plugin (src/__tests__/botPlugins.test.ts).
  */
-export { publishing } from '../../botPlugins/publishing';
+export { social } from '../../botPlugins/social';
 export { inbox } from '../../botPlugins/inbox';
 export { review } from '../../botPlugins/review';
 export { github } from '../../botPlugins/github';
