@@ -343,14 +343,17 @@ def _load(workspace: Path, bot_id: str) -> WakeState:
 
 
 def tries_since_of(bot_id: str, accepted: Optional[dict]) -> Optional[str]:
-    """The later of the Bot's last resume and its acceptance: either is the person saying
+    """The latest of the Bot's last resume, its acceptance and the moment the person confirmed
+    that it reviews every change of a source (``every_change``): each is the person saying
     "try again" (a change's review tries count from it, ``core.bots.review.failed_tries``,
-    and what a wake left on purpose is handled only after it, ``review.handled``).
+    and what a wake left on purpose is handled only after it, ``review.handled``: one left
+    because no Brain binds its packages is reviewed once every change is).
     Blocking."""
     from core.bots import store
-    resumed = store.resumed_at(bot_id)
-    return max((x for x in (resumed, (accepted or {}).get("at")) if isinstance(x, str) and x),
-               default=None)
+    accepted = accepted or {}
+    every = accepted.get("every_change")
+    moments = (store.resumed_at(bot_id), accepted.get("at"), *(every.values() if isinstance(every, dict) else ()))
+    return max((x for x in moments if isinstance(x, str) and x), default=None)
 
 
 #: the most items a digest lists (design §8.2 A: 3 to 5)

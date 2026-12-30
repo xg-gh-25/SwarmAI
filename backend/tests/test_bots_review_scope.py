@@ -115,6 +115,18 @@ def test_the_key_counts_once_confirmed_and_brings_nothing_that_was_there(bot):
     assert wake(bot.ws) == "done" and reviewed() == ["CR-3"]
 
 
+def test_a_change_left_out_for_its_packages_is_reviewed_once_every_change_is(bot):
+    """A wake left it on purpose; the person's confirm alone (no new SOP accepted) brings it back."""
+    bot.src.threads = [change("CR-9", 1, packages=("PkgUnbound",))]
+    wake(bot.ws)
+    assert reviewed() == []
+    left = [r[review.LEFT] for r in ledger.read_ledger(BOT) if r["kind"] == "wake" and r.get(review.LEFT)]
+    assert left == [{"crux:CR-9": 1}]
+    edit(bot, bot.yaml.read_text(encoding="utf-8") + KEY)
+    wake(bot.ws)
+    assert reviewed() == ["CR-9"]
+
+
 async def test_what_wakes_the_bot_is_asked_with_the_same_moment(bot):
     edit_ = bot.yaml.read_text() + KEY
     bot.yaml.write_text(edit_, encoding="utf-8")
