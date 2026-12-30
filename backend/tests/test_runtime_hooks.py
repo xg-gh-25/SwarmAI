@@ -43,10 +43,10 @@ class TestRegisterRuntimeHooks:
                                         "[Swarm Out] A run you dispatched has ended."])
     async def test_every_turn_is_told_its_reply_is_read_alone(self, session_context, prompt):
         """What the CLI gets for a turn's prompt, a short one and SwarmAI's own included:
-        the two reminders beside the language one, which they do not replace."""
+        the three reminders beside the language one, which they do not replace."""
         from core.hook_builder import HookRegistry
         from core.runtime_hooks import (
-            _LANGUAGE_REMINDERS, CLAIM_REMINDER, REPLY_READER_REMINDER, register_runtime_hooks)
+            _LANGUAGE_REMINDERS, CLAIM_REMINDER, FIX_REMINDER, REPLY_READER_REMINDER, register_runtime_hooks)
 
         registry = HookRegistry()
         register_runtime_hooks(registry, session_context)
@@ -57,6 +57,7 @@ class TestRegisterRuntimeHooks:
                 added.append((out.get("hookSpecificOutput") or {}).get("additionalContext") or "")
         assert "\n".join(added).count(REPLY_READER_REMINDER) == 1
         assert "\n".join(added).count(CLAIM_REMINDER) == 1
+        assert "\n".join(added).count(FIX_REMINDER) == 1
         if prompt.startswith("现在"):
             assert _LANGUAGE_REMINDERS["zh"] in "\n".join(added)
 
@@ -907,9 +908,12 @@ async def test_pre_compact_still_flags_when_the_run_index_fails(session_context,
 
 
 def test_the_notes_ask_where_the_request_stands_and_what_exists_first():
-    from core.runtime_hooks import CLAIM_REMINDER, REPLY_READER_REMINDER
+    from core.runtime_hooks import CLAIM_REMINDER, FIX_REMINDER, REPLY_READER_REMINDER
     assert "what already works for them, what you do now and what is left" in REPLY_READER_REMINDER
     assert "Say what exists and how to reach it before you say what is missing" in CLAIM_REMINDER
+    # a leftover that only moves a number is left; one that can lose something never is
+    assert "take the next hundred cases like the last ones through your fix" in FIX_REMINDER
+    assert "can lose work or data, let someone in, or leave something stuck" in FIX_REMINDER
 
 
 def test_text_the_person_sends_holds_only_what_they_said_unless_they_asked_for_ideas():

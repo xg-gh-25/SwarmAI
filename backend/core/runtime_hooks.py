@@ -707,15 +707,32 @@ CLAIM_REMINDER = (
     "reach it before you say what is missing."
 )
 
+# Also here a fix is chosen or reported. One file was consolidated by hand three times and grew
+# back, because each "lasting" fix still added a line per repeat; and follow-up fixes went out
+# after the defect was gone, for a share that was only a measure of ours. Measured on those two
+# moments, six tries each way: the mistake came 12 of 12 times without this text and in none of 12
+# with it. The list of what is always fixed is there for a reason: with "only a gap that did harm
+# is fixed" a queue that drops jobs unseen was left alone in 4 of 5 tries, with the list in none
+# of 6; a one-line fix stayed one line.
+FIX_REMINDER = (
+    "Before you choose a fix or report one: when what the person came for works, say so. A gap "
+    "you found on the way is fixed when it did harm in a case at hand, or can lose work or data, "
+    "let someone in, or leave something stuck; one that only moves a number of yours you leave, "
+    "in one line. When the thing came back or keeps growing, take the next hundred cases like "
+    "the last ones through your fix: if each still adds something to what is carried or shown, "
+    "or still gets through, that is a cleanup, and the fix is the rule that lets it in, changed "
+    "once where it starts."
+)
+
 
 def create_reply_reader_reminder():
-    """Factory: a UserPromptSubmit hook that adds ``REPLY_READER_REMINDER`` and
-    ``CLAIM_REMINDER`` to every turn, those SwarmAI starts included (a wake's report is read
+    """Factory: a UserPromptSubmit hook that adds ``REPLY_READER_REMINDER``,
+    ``CLAIM_REMINDER`` and ``FIX_REMINDER`` to every turn, those SwarmAI starts included (a wake's report is read
     by the same person)."""
 
     async def _hook(input_data: Any, tool_use_id: Any, context: Any) -> dict:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                       "additionalContext": f"{REPLY_READER_REMINDER} {CLAIM_REMINDER}"}}
+                                       "additionalContext": f"{REPLY_READER_REMINDER} {CLAIM_REMINDER} {FIX_REMINDER}"}}
 
     return _hook
 
